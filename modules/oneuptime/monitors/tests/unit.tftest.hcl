@@ -63,16 +63,16 @@ variables {
   }
 
   label_ids = {
-    "core"        = "label-core"
-    "platform"    = "label-platform"
-    "application" = "label-application"
-    "devops"      = "label-devops"
-    "developers"  = "label-developers"
+    "core"        = "e476c4a4-cc86-5f6e-ae25-e8454e1b705c"
+    "platform"    = "6d82496a-fa73-5eb9-b53b-f4c238215a6e"
+    "application" = "cb5b72e1-9dd3-5876-9e5f-ff3f4c904968"
+    "devops"      = "52e66ab4-f302-5e9f-b1f2-caffa57a09cc"
+    "developers"  = "4de13809-4246-5728-88a6-ad8e29ac227a"
   }
 
   team_ids = {
-    "devops"     = "team-devops"
-    "developers" = "team-developers"
+    "devops"     = "4f90349a-2b4f-5e9f-8959-78dd2ae57c65"
+    "developers" = "e455cbec-96a1-547e-a842-07dfbf4e94fb"
   }
 
   monitors_component_mapping = {
@@ -319,29 +319,29 @@ run "monitors_carry_component_group_and_application_labels" {
   command = plan
 
   assert {
-    condition     = oneuptime_monitor.this["api"].labels == toset(["label-application", "label-developers", "label-devops", "label-core"])
+    condition     = oneuptime_monitor.this["api"].labels == toset(["cb5b72e1-9dd3-5876-9e5f-ff3f4c904968", "4de13809-4246-5728-88a6-ad8e29ac227a", "52e66ab4-f302-5e9f-b1f2-caffa57a09cc", "e476c4a4-cc86-5f6e-ae25-e8454e1b705c"])
     error_message = "A monitor should carry its component label, every owning group's label and the application label."
   }
 
   assert {
-    condition     = oneuptime_monitor.this["edge"].labels == toset(["label-platform", "label-devops", "label-core"])
+    condition     = oneuptime_monitor.this["edge"].labels == toset(["6d82496a-fa73-5eb9-b53b-f4c238215a6e", "52e66ab4-f302-5e9f-b1f2-caffa57a09cc", "e476c4a4-cc86-5f6e-ae25-e8454e1b705c"])
     error_message = "A platform monitor should carry the platform, devops and core labels."
   }
 
   assert {
-    condition     = oneuptime_monitor_group.this["application"].labels == toset(["label-application", "label-developers", "label-devops"])
+    condition     = oneuptime_monitor_group.this["application"].labels == toset(["cb5b72e1-9dd3-5876-9e5f-ff3f4c904968", "4de13809-4246-5728-88a6-ad8e29ac227a", "52e66ab4-f302-5e9f-b1f2-caffa57a09cc"])
     error_message = "A monitor group should carry the component label plus its group labels."
   }
 
   assert {
-    condition     = oneuptime_monitor_owner_rule.this["application"].owner_teams == toset(["team-developers", "team-devops"])
+    condition     = oneuptime_monitor_owner_rule.this["application"].owner_teams == toset(["e455cbec-96a1-547e-a842-07dfbf4e94fb", "4f90349a-2b4f-5e9f-8959-78dd2ae57c65"])
     error_message = "A component owned by two groups should get one owner rule naming both teams."
   }
 
   assert {
     condition = alltrue([
       for key, rule in oneuptime_monitor_owner_rule.this :
-      rule.monitor_labels == toset(["label-${key}"]) && rule.notify_owners && rule.is_enabled
+      rule.monitor_labels == toset([var.label_ids[key]]) && rule.notify_owners && rule.is_enabled
     ])
     error_message = "Owner rules should match on the component label, be enabled and notify owners."
   }
@@ -349,14 +349,14 @@ run "monitors_carry_component_group_and_application_labels" {
   // Monitors already carry the component label (it is what the rule matches
   // on), so the label rule only adds the owning groups' labels - see main.tf.
   assert {
-    condition     = oneuptime_monitor_label_rule.this["application"].labels_to_add == toset(["label-developers", "label-devops"])
+    condition     = oneuptime_monitor_label_rule.this["application"].labels_to_add == toset(["4de13809-4246-5728-88a6-ad8e29ac227a", "52e66ab4-f302-5e9f-b1f2-caffa57a09cc"])
     error_message = "The application label rule should add both owning groups' labels."
   }
 
   assert {
     condition = alltrue([
       for key, rule in oneuptime_monitor_label_rule.this :
-      rule.monitor_labels == toset(["label-${key}"]) && rule.is_enabled
+      rule.monitor_labels == toset([var.label_ids[key]]) && rule.is_enabled
     ])
     error_message = "Label rules should be enabled and match on the component label."
   }

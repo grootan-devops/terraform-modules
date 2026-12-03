@@ -2,7 +2,15 @@
 // the parent module (modules/oneuptime) would pass it. No OneUptime instance or
 // API key: the mock provider answers every call, so `command = apply` only
 // builds state in memory.
-mock_provider "oneuptime" {}
+mock_provider "oneuptime" {
+  // The provider checks that ids it is given are UUIDs, so the workflow the
+  // variables point at needs a UUID rather than the mock's random string.
+  mock_resource "oneuptime_workflow" {
+    defaults = {
+      id = "0b6f6b3e-5c2a-4d47-9a51-2f0c3b1e7a10"
+    }
+  }
+}
 
 variables {
   // From the parent: the project id and the monitors submodule's status ids.

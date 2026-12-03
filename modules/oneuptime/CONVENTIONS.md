@@ -41,8 +41,7 @@ team_ids  = { for name, team in oneuptime_team.this : name => team.id }
 
 The same rule decides where a **data source** lives: a lookup only one area
 needs belongs to that area. Monitor statuses and severities sit in
-[`monitors/data.tf`](monitors/data.tf); custom domains sit in
-[`status-pages/data.tf`](status-pages/data.tf).
+[`monitors/data.tf`](monitors/data.tf).
 
 ### Cross-area dependencies are data, never `depends_on`
 

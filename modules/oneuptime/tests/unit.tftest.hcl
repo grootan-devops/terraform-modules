@@ -4,6 +4,65 @@
 // labels, teams, the wiring between areas - and every input validation.
 mock_provider "oneuptime" {}
 
+// The provider checks that ids it is given are UUIDs, and the mock provider's
+// own ids are random strings: give each resource the tests create its own UUID.
+override_resource {
+  target = oneuptime_label.this["core"]
+  values = { id = "e476c4a4-cc86-5f6e-ae25-e8454e1b705c" }
+}
+override_resource {
+  target = oneuptime_label.this["platform"]
+  values = { id = "6d82496a-fa73-5eb9-b53b-f4c238215a6e" }
+}
+override_resource {
+  target = oneuptime_label.this["application"]
+  values = { id = "cb5b72e1-9dd3-5876-9e5f-ff3f4c904968" }
+}
+override_resource {
+  target = oneuptime_label.this["devops"]
+  values = { id = "52e66ab4-f302-5e9f-b1f2-caffa57a09cc" }
+}
+override_resource {
+  target = oneuptime_label.this["developers"]
+  values = { id = "4de13809-4246-5728-88a6-ad8e29ac227a" }
+}
+override_resource {
+  target = oneuptime_team.this["devops"]
+  values = { id = "4f90349a-2b4f-5e9f-8959-78dd2ae57c65" }
+}
+override_resource {
+  target = oneuptime_team.this["developers"]
+  values = { id = "e455cbec-96a1-547e-a842-07dfbf4e94fb" }
+}
+override_resource {
+  target = module.oncall.oneuptime_on_call_policy.this["platform"]
+  values = { id = "71479947-bb73-591c-8051-87e1a8a6a6d5" }
+}
+override_resource {
+  target = module.oncall.oneuptime_on_call_policy.this["application"]
+  values = { id = "d333a9ec-9f45-5448-818a-14452392946b" }
+}
+override_resource {
+  target = module.oncall.oneuptime_escalation_rule.this["platform"]
+  values = { id = "5b20638b-a5d6-5008-b8f9-f20e4c3df36f" }
+}
+override_resource {
+  target = module.oncall.oneuptime_escalation_rule.this["application"]
+  values = { id = "43014717-fad2-5057-afc1-540c4a603e69" }
+}
+override_resource {
+  target = module.oncall.oneuptime_on_call_policy_schedule.this["platform"]
+  values = { id = "bc218250-9f8e-5376-96da-204394cf5bcd" }
+}
+override_resource {
+  target = module.oncall.oneuptime_on_call_policy_schedule.this["application"]
+  values = { id = "db3469b5-8ba3-542e-946c-b4301e0615e3" }
+}
+override_resource {
+  target = module.workflows.oneuptime_workflow.this["notify"]
+  values = { id = "708ae505-fede-5b86-9ed4-b657686dc57c" }
+}
+
 variables {
   application = "core"
 

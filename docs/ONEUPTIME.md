@@ -141,7 +141,7 @@ terraform {
   required_providers {
     oneuptime = {
       source  = "oneuptime/oneuptime"
-      version = ">= 13.0.6, < 14.0.0"
+      version = ">= 18.2.1, < 19.0.0"
     }
   }
 }
@@ -235,7 +235,7 @@ module "oneuptime" {
       monitor_rules = {
         "services" = { group_key = "services", label_names = ["application"] }
       }
-      domain            = { domain_name = "example.com", subdomain = "status" }
+      domain            = { domain_id = "<domain-id-from-project-settings>", subdomain = "status" }
       owner_group_names = ["devops"]
     }
   }
@@ -306,7 +306,7 @@ terraform {
   required_providers {
     oneuptime = {
       source  = "oneuptime/oneuptime"
-      version = ">= 13.0.6, < 14.0.0"
+      version = ">= 18.2.1, < 19.0.0"
     }
   }
 }

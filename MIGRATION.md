@@ -10,7 +10,21 @@ Newer sections are split into **Required** (the upgrade breaks or misbehaves wit
 
 ## 3.0.0
 
-No migration is required. This release only updates dependencies.
+### Required
+
+- **Use provider 18.x.** The OneUptime module needs `oneuptime/oneuptime` `>= 18.2.1, < 19.0.0`. Keep the
+  stack's own provider pin inside that range and run `terraform init -upgrade`.
+- **Give status page domains by id.** Replace `domain = { domain_name = "example.com", ... }` with
+  `domain = { domain_id = "<id>", ... }`, using the id from OneUptime's Project Settings, Domains.
+  `domain_name` is removed: the provider cannot look a domain up by name.
+- **Rename uptime precision values.** `99% (One Decimal)` becomes `99.9% (One Decimal)` and
+  `99% (Two Decimal)` becomes `99.99% (Two Decimal)` in `status_page_defaults` and status page,
+  group and resource settings. `99% (No Decimal)` is unchanged.
+
+### Verify
+
+- `terraform plan` shows no changes to existing status page domains: the domain id is the same one
+  the name lookup returned.
 
 ## 2.4.0
 

@@ -52,7 +52,7 @@ governance and the provider per family:
 | `rendered_name` | Names come from caller keys: a component's rules carry the component name, on-call objects `<component>-oncall-*`, monitors their `display_name`. |
 | CMEK, TLS, deletion protection | `not_applicable`: the provider schema has no such arguments; OneUptime runs the service. |
 | Credentials | `api_key` belongs to the calling stack's provider block, or `ONEUPTIME_API_KEY`. Monitors reference credentials as `{{monitorSecrets.<name>}}`. |
-| Version constraint | `>= 13.0.6, < 14.0.0`: provider majors change resource schemas, so the bound follows the validated major. |
+| Version constraint | `>= 18.2.1, < 19.0.0`: provider majors change resource schemas, so the bound follows the validated major. |
 
 The catalog, baselines and a Terragrunt dev/prod layout are in [docs/ONEUPTIME.md](ONEUPTIME.md).
 
