@@ -4,10 +4,27 @@
 // `command = apply` only builds state in memory.
 mock_provider "oneuptime" {}
 
-// The custom domain must already exist in OneUptime; give the lookup a fixed id.
-override_data {
-  target = data.oneuptime_domain.by_name
-  values = { id = "domain-example" }
+// The provider checks that ids it is given are UUIDs, and the mock provider's
+// own ids are random strings: give each status page the tests create its own UUID.
+override_resource {
+  target = oneuptime_status_page.this["core"]
+  values = { id = "868c765b-dc62-5ab6-8ebc-871d742495d1" }
+}
+override_resource {
+  target = oneuptime_status_page.this["internal"]
+  values = { id = "f4cb70bd-e058-5707-8882-f7061b83ce54" }
+}
+override_resource {
+  target = oneuptime_status_page_group.this["core.application"]
+  values = { id = "3363890c-0b58-5ff6-a435-2db9e0ec82ae" }
+}
+override_resource {
+  target = oneuptime_status_page_group.this["core.platform"]
+  values = { id = "e80b06ab-d4b0-5cfd-8a7e-d475e001de7d" }
+}
+override_resource {
+  target = oneuptime_status_page_group.this["core.tools"]
+  values = { id = "98d0a174-6f6f-56af-9a61-4c713101ea68" }
 }
 
 variables {
@@ -27,16 +44,16 @@ variables {
   }
 
   label_ids = {
-    "core"        = "label-core"
-    "platform"    = "label-platform"
-    "application" = "label-application"
-    "devops"      = "label-devops"
-    "developers"  = "label-developers"
+    "core"        = "e476c4a4-cc86-5f6e-ae25-e8454e1b705c"
+    "platform"    = "6d82496a-fa73-5eb9-b53b-f4c238215a6e"
+    "application" = "cb5b72e1-9dd3-5876-9e5f-ff3f4c904968"
+    "devops"      = "52e66ab4-f302-5e9f-b1f2-caffa57a09cc"
+    "developers"  = "4de13809-4246-5728-88a6-ad8e29ac227a"
   }
 
   team_ids = {
-    "devops"     = "team-devops"
-    "developers" = "team-developers"
+    "devops"     = "4f90349a-2b4f-5e9f-8959-78dd2ae57c65"
+    "developers" = "e455cbec-96a1-547e-a842-07dfbf4e94fb"
   }
 
   // Read only for a published monitor's display_name.
@@ -50,12 +67,12 @@ variables {
 
   // From the monitors submodule.
   monitor_ids = {
-    "api" = "monitor-api"
+    "api" = "00000000-0000-4000-8000-00000000a001"
   }
 
   monitor_group_ids = {
-    "platform"    = "monitor-group-platform"
-    "application" = "monitor-group-application"
+    "platform"    = "f5d4203d-73d1-51d7-afb5-cd973b2ebe7f"
+    "application" = "87c4b0fe-b76c-51f2-9e93-dcb232d7e1a2"
   }
 
   // status_page_defaults = {} after the parent's optional() defaults
@@ -269,7 +286,7 @@ variables {
       page_title                       = "Core service status"
       is_public_status_page            = false
       show_uptime_history_in_days      = 60
-      overall_uptime_percent_precision = "99% (Two Decimal)"
+      overall_uptime_percent_precision = "99.99% (Two Decimal)"
       enable_email_subscribers         = true
       default_bar_color                = "#123456"
 
@@ -304,10 +321,10 @@ variables {
           display_name      = "Platform"
         })
         "external" = merge(var.blank_resource, {
-          monitor_id               = "external-monitor-id"
+          monitor_id               = "144cf4e0-f0bf-5de6-a715-ab727aca9fa1"
           order                    = 7
           show_uptime_percent      = false
-          uptime_percent_precision = "99% (One Decimal)"
+          uptime_percent_precision = "99.9% (One Decimal)"
         })
       }
 
@@ -336,8 +353,8 @@ variables {
       }
 
       domain = {
-        domain_name = "example.com"
-        subdomain   = "status"
+        domain_id = "3c00db0a-ee32-53aa-bc74-d4d3b160426d"
+        subdomain = "status"
       }
 
       private_users = {
@@ -356,7 +373,7 @@ variables {
       }
 
       owner_group_names = toset(["devops", "developers"])
-      owner_user_ids    = toset(["user-1234"])
+      owner_user_ids    = toset(["2275ec5a-1606-511b-80bb-97cc8e8ebbc3"])
     })
 
     // A page that sets nothing.
@@ -413,12 +430,12 @@ run "pages_are_named_after_name_or_key" {
   }
 
   assert {
-    condition     = oneuptime_status_page.this["core"].labels == toset(["label-platform", "label-devops", "label-core"])
+    condition     = oneuptime_status_page.this["core"].labels == toset(["6d82496a-fa73-5eb9-b53b-f4c238215a6e", "52e66ab4-f302-5e9f-b1f2-caffa57a09cc", "e476c4a4-cc86-5f6e-ae25-e8454e1b705c"])
     error_message = "A page with label_names should carry those labels plus the groups that own each component label."
   }
 
   assert {
-    condition     = oneuptime_status_page.this["internal"].labels == toset(["label-core"])
+    condition     = oneuptime_status_page.this["internal"].labels == toset(["e476c4a4-cc86-5f6e-ae25-e8454e1b705c"])
     error_message = "A page without label_names should carry the application label."
   }
 }
@@ -489,7 +506,7 @@ run "page_values_win_over_the_defaults" {
     condition = (
       oneuptime_status_page.this["core"].is_public_status_page == false
       && oneuptime_status_page.this["core"].show_uptime_history_in_days == 60
-      && oneuptime_status_page.this["core"].overall_uptime_percent_precision == "99% (Two Decimal)"
+      && oneuptime_status_page.this["core"].overall_uptime_percent_precision == "99.99% (Two Decimal)"
       && oneuptime_status_page.this["core"].enable_email_subscribers == true
       && oneuptime_status_page.this["core"].default_bar_color == "#123456"
     )
@@ -513,7 +530,7 @@ run "stack_defaults_apply_where_a_page_is_silent" {
       show_uptime_history_in_days   = 45
       enable_search_engine_indexing = false
       group                         = merge(var.status_page_defaults.group, { view_mode = "Grid" })
-      resource                      = merge(var.status_page_defaults.resource, { uptime_percent_precision = "99% (One Decimal)" })
+      resource                      = merge(var.status_page_defaults.resource, { uptime_percent_precision = "99.9% (One Decimal)" })
       subscriber                    = merge(var.status_page_defaults.subscriber, { send_you_have_subscribed_message = false })
       announcement                  = { should_status_page_subscribers_be_notified = false }
     })
@@ -538,8 +555,8 @@ run "stack_defaults_apply_where_a_page_is_silent" {
 
   assert {
     condition = (
-      oneuptime_status_page_resource.this["core.api"].uptime_percent_precision == "99% (One Decimal)"
-      && oneuptime_status_page_monitor_rule.this["core.platform"].uptime_percent_precision == "99% (One Decimal)"
+      oneuptime_status_page_resource.this["core.api"].uptime_percent_precision == "99.9% (One Decimal)"
+      && oneuptime_status_page_monitor_rule.this["core.platform"].uptime_percent_precision == "99.9% (One Decimal)"
     )
     error_message = "status_page_defaults.resource should reach resources and monitor rules alike."
   }
@@ -608,7 +625,7 @@ run "resources_resolve_their_monitor_and_fall_back_on_names" {
 
   assert {
     condition = (
-      oneuptime_status_page_resource.this["core.api"].monitor_id == "monitor-api"
+      oneuptime_status_page_resource.this["core.api"].monitor_id == "00000000-0000-4000-8000-00000000a001"
       && oneuptime_status_page_resource.this["core.api"].display_name == "Core API"
     )
     error_message = "A monitor_key resource should publish that monitor's id under its display_name."
@@ -616,7 +633,7 @@ run "resources_resolve_their_monitor_and_fall_back_on_names" {
 
   assert {
     condition = (
-      oneuptime_status_page_resource.this["core.platform-group"].monitor_group_id == "monitor-group-platform"
+      oneuptime_status_page_resource.this["core.platform-group"].monitor_group_id == "f5d4203d-73d1-51d7-afb5-cd973b2ebe7f"
       && oneuptime_status_page_resource.this["core.platform-group"].display_name == "Platform"
     )
     error_message = "A monitor_group_key resource should publish that component's monitor group under its own display_name."
@@ -624,7 +641,7 @@ run "resources_resolve_their_monitor_and_fall_back_on_names" {
 
   assert {
     condition = (
-      oneuptime_status_page_resource.this["core.external"].monitor_id == "external-monitor-id"
+      oneuptime_status_page_resource.this["core.external"].monitor_id == "144cf4e0-f0bf-5de6-a715-ab727aca9fa1"
       && oneuptime_status_page_resource.this["core.external"].display_name == "external"
     )
     error_message = "A monitor_id resource should pass the id through and fall back to its key for a name."
@@ -646,7 +663,7 @@ run "resources_resolve_their_monitor_and_fall_back_on_names" {
       && oneuptime_status_page_resource.this["core.api"].show_uptime_percent == true
       && oneuptime_status_page_resource.this["core.api"].uptime_percent_precision == "99% (No Decimal)"
       && oneuptime_status_page_resource.this["core.external"].show_uptime_percent == false
-      && oneuptime_status_page_resource.this["core.external"].uptime_percent_precision == "99% (One Decimal)"
+      && oneuptime_status_page_resource.this["core.external"].uptime_percent_precision == "99.9% (One Decimal)"
     )
     error_message = "Resources should take status_page_defaults.resource unless they set their own."
   }
@@ -659,7 +676,7 @@ run "monitor_rules_publish_by_label_or_pattern" {
     condition = (
       oneuptime_status_page_monitor_rule.this["core.platform"].name == "platform"
       && oneuptime_status_page_monitor_rule.this["core.platform"].is_enabled == true
-      && oneuptime_status_page_monitor_rule.this["core.platform"].monitor_labels == toset(["label-platform"])
+      && oneuptime_status_page_monitor_rule.this["core.platform"].monitor_labels == toset(["6d82496a-fa73-5eb9-b53b-f4c238215a6e"])
     )
     error_message = "A label rule should be named after its key, enabled, and match the named labels' ids."
   }
@@ -770,15 +787,15 @@ run "subscribers_private_users_and_owners" {
   assert {
     condition = (
       keys(oneuptime_status_page_team_owner.this) == ["core.developers"]
-      && oneuptime_status_page_team_owner.this["core.developers"].team_id == "team-developers"
+      && oneuptime_status_page_team_owner.this["core.developers"].team_id == "e455cbec-96a1-547e-a842-07dfbf4e94fb"
     )
     error_message = "owner_group_names should resolve to team ids, except groups the status page owner rule already makes owners through the page's component labels."
   }
 
   assert {
     condition = (
-      keys(oneuptime_status_page_user_owner.this) == ["core.user-1234"]
-      && oneuptime_status_page_user_owner.this["core.user-1234"].user_id == "user-1234"
+      keys(oneuptime_status_page_user_owner.this) == ["core.2275ec5a-1606-511b-80bb-97cc8e8ebbc3"]
+      && oneuptime_status_page_user_owner.this["core.2275ec5a-1606-511b-80bb-97cc8e8ebbc3"].user_id == "2275ec5a-1606-511b-80bb-97cc8e8ebbc3"
     )
     error_message = "owner_user_ids should pass through as raw ids."
   }
@@ -786,10 +803,10 @@ run "subscribers_private_users_and_owners" {
   assert {
     condition = (
       keys(oneuptime_status_page_domain.this) == ["core"]
-      && oneuptime_status_page_domain.this["core"].domain_id == "domain-example"
+      && oneuptime_status_page_domain.this["core"].domain_id == "3c00db0a-ee32-53aa-bc74-d4d3b160426d"
       && oneuptime_status_page_domain.this["core"].subdomain == "status"
     )
-    error_message = "A page's domain should be looked up by name and attached with its subdomain."
+    error_message = "A page's domain should be attached by its id with its subdomain."
   }
 }
 
@@ -817,7 +834,7 @@ run "announcements_without_pages_target_every_page" {
 
   assert {
     condition = (
-      oneuptime_status_page_announcement.this["api-maintenance"].monitors == toset(["monitor-api"])
+      oneuptime_status_page_announcement.this["api-maintenance"].monitors == toset(["00000000-0000-4000-8000-00000000a001"])
       && oneuptime_status_page_announcement.this["api-maintenance"].end_announcement_at == "2026-09-02T09:30:00Z"
       && oneuptime_status_page_announcement.this["api-maintenance"].should_status_page_subscribers_be_notified == false
     )
@@ -841,7 +858,7 @@ run "one_owner_and_label_rule_per_component_once_a_page_exists" {
       for key, rule in oneuptime_status_page_owner_rule.this :
       rule.name == key
       && rule.description == "status page owner rule for component ${key}"
-      && rule.status_page_labels == toset(["label-${key}"])
+      && rule.status_page_labels == toset([var.label_ids[key]])
       && rule.notify_owners
       && rule.is_enabled
     ])
@@ -849,7 +866,7 @@ run "one_owner_and_label_rule_per_component_once_a_page_exists" {
   }
 
   assert {
-    condition     = oneuptime_status_page_owner_rule.this["application"].owner_teams == toset(["team-developers", "team-devops"])
+    condition     = oneuptime_status_page_owner_rule.this["application"].owner_teams == toset(["e455cbec-96a1-547e-a842-07dfbf4e94fb", "4f90349a-2b4f-5e9f-8959-78dd2ae57c65"])
     error_message = "A component owned by two groups should get one owner rule naming both teams."
   }
 
@@ -858,7 +875,7 @@ run "one_owner_and_label_rule_per_component_once_a_page_exists" {
       for key, rule in oneuptime_status_page_label_rule.this :
       rule.name == key
       && rule.description == "status page label rule for component ${key}"
-      && rule.status_page_labels == toset(["label-${key}"])
+      && rule.status_page_labels == toset([var.label_ids[key]])
       && rule.is_enabled
     ])
     error_message = "Label rules should be named after the component and match its label."
@@ -867,7 +884,7 @@ run "one_owner_and_label_rule_per_component_once_a_page_exists" {
   // The component label is what the rule matches on, so it only adds the
   // owning groups' labels - see main.tf.
   assert {
-    condition     = oneuptime_status_page_label_rule.this["application"].labels_to_add == toset(["label-developers", "label-devops"])
+    condition     = oneuptime_status_page_label_rule.this["application"].labels_to_add == toset(["4de13809-4246-5728-88a6-ad8e29ac227a", "52e66ab4-f302-5e9f-b1f2-caffa57a09cc"])
     error_message = "The application label rule should add both owning groups' labels."
   }
 }
@@ -945,14 +962,14 @@ run "children_attach_to_their_page_and_group" {
   }
 }
 
-run "a_domain_given_by_id_skips_the_name_lookup" {
+run "a_domain_is_attached_by_id_with_the_root_subdomain" {
   command = plan
 
   variables {
     status_page_configs = {
       "core" = merge(var.blank_page, {
         domain = {
-          domain_id = "domain-direct"
+          domain_id = "1de71536-c392-5901-b3e3-9ae7954849c0"
           subdomain = "@"
         }
       })
@@ -961,10 +978,9 @@ run "a_domain_given_by_id_skips_the_name_lookup" {
 
   assert {
     condition = (
-      oneuptime_status_page_domain.this["core"].domain_id == "domain-direct"
+      oneuptime_status_page_domain.this["core"].domain_id == "1de71536-c392-5901-b3e3-9ae7954849c0"
       && oneuptime_status_page_domain.this["core"].subdomain == ""
-      && length(data.oneuptime_domain.by_name) == 0
     )
-    error_message = "A domain given by domain_id should be attached without a name lookup, and subdomain \"@\" sent as the empty subdomain OneUptime stores."
+    error_message = "A domain given by domain_id should be attached as is, and subdomain \"@\" sent as the empty subdomain OneUptime stores."
   }
 }

@@ -5,6 +5,17 @@ All notable changes to this project will be documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.0.0] - 2026-11-30
+
+### Changed
+
+- Updated [`grootantech/toolkit`](https://github.com/grootan-devops/toolkit) from `2.0.1` to `2.3.0`
+- Updated [`oneuptime`](https://github.com/OneUptime/terraform-provider-oneuptime) from [`>= 13.0.6, < 14.0.0` to `>= 18.2.1, < 19.0.0`](https://app.renovatebot.com/package-diff?name=oneuptime%2Foneuptime&from=13.0.8&to=18.2.1)
+- The OneUptime module and its submodules require `oneuptime/oneuptime` `>= 18.2.1, < 19.0.0`, the latest provider major; run them against a OneUptime server of the same major.
+- Status page `domain` takes `domain_id` only: the provider cannot look a domain up by name, so `domain_name` and the `oneuptime_domain` lookup are removed.
+- Uptime precision values follow the provider's enum: `99.9% (One Decimal)`, `99.99% (Two Decimal)` and the new `99.999% (Three Decimal)`; `99% (No Decimal)` is unchanged.
+- Unit tests use UUID fixtures, since the provider rejects ids that are not UUIDs.
+
 ## [2.4.0] - 2026-11-20
 
 ### Changed

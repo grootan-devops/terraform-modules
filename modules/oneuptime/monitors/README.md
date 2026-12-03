@@ -9,7 +9,7 @@ submodule receives them already normalized, along with resolved label and team
 ids. See [../README.md](../README.md) for how to call the module; this
 file is the reference for everything monitor-shaped you can put in it.
 
-The module requires provider `oneuptime/oneuptime` `>= 13.0.6, < 14.0.0`; the
+The module requires provider `oneuptime/oneuptime` `>= 18.2.1, < 19.0.0`; the
 allowed values below were collected against 12.0.24. Values outside the listed
 sets are rejected client-side by the provider, or are accepted by the API but not
 selectable in the OneUptime dashboard afterwards.

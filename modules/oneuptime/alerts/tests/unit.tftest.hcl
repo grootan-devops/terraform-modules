@@ -18,16 +18,16 @@ variables {
   }
 
   label_ids = {
-    "core"        = "label-core"
-    "platform"    = "label-platform"
-    "application" = "label-application"
-    "devops"      = "label-devops"
-    "developers"  = "label-developers"
+    "core"        = "e476c4a4-cc86-5f6e-ae25-e8454e1b705c"
+    "platform"    = "6d82496a-fa73-5eb9-b53b-f4c238215a6e"
+    "application" = "cb5b72e1-9dd3-5876-9e5f-ff3f4c904968"
+    "devops"      = "52e66ab4-f302-5e9f-b1f2-caffa57a09cc"
+    "developers"  = "4de13809-4246-5728-88a6-ad8e29ac227a"
   }
 
   team_ids = {
-    "devops"     = "team-devops"
-    "developers" = "team-developers"
+    "devops"     = "4f90349a-2b4f-5e9f-8959-78dd2ae57c65"
+    "developers" = "e455cbec-96a1-547e-a842-07dfbf4e94fb"
   }
 
   // The shipped default of alert_grouping_rule_config in
@@ -118,17 +118,17 @@ run "a_component_with_two_owning_groups_gets_one_rule_naming_both_teams" {
   command = plan
 
   assert {
-    condition     = oneuptime_alert_owner_rule.this["application"].owner_teams == toset(["team-developers", "team-devops"])
+    condition     = oneuptime_alert_owner_rule.this["application"].owner_teams == toset(["e455cbec-96a1-547e-a842-07dfbf4e94fb", "4f90349a-2b4f-5e9f-8959-78dd2ae57c65"])
     error_message = "The application owner rule should own alerts for both of its owning teams."
   }
 
   assert {
-    condition     = oneuptime_alert_owner_rule.this["platform"].owner_teams == toset(["team-devops"])
+    condition     = oneuptime_alert_owner_rule.this["platform"].owner_teams == toset(["4f90349a-2b4f-5e9f-8959-78dd2ae57c65"])
     error_message = "The platform owner rule should be owned by devops only."
   }
 
   assert {
-    condition     = oneuptime_alert_grouping_rule.this["application"].episode_owner_teams == toset(["team-developers", "team-devops"])
+    condition     = oneuptime_alert_grouping_rule.this["application"].episode_owner_teams == toset(["e455cbec-96a1-547e-a842-07dfbf4e94fb", "4f90349a-2b4f-5e9f-8959-78dd2ae57c65"])
     error_message = "The application episode should be owned by both owning teams."
   }
 
@@ -147,27 +147,27 @@ run "rules_match_the_component_label_and_add_the_group_labels" {
   assert {
     condition = alltrue(flatten([
       for key, _ in var.component_definitions : [
-        oneuptime_alert_owner_rule.this[key].monitor_labels == toset(["label-${key}"]),
-        oneuptime_alert_label_rule.this[key].monitor_labels == toset(["label-${key}"]),
-        oneuptime_alert_grouping_rule.this[key].monitor_labels == toset(["label-${key}"]),
-        oneuptime_alert_grouping_rule.this[key].alert_labels == toset(["label-${key}"]),
+        oneuptime_alert_owner_rule.this[key].monitor_labels == toset([var.label_ids[key]]),
+        oneuptime_alert_label_rule.this[key].monitor_labels == toset([var.label_ids[key]]),
+        oneuptime_alert_grouping_rule.this[key].monitor_labels == toset([var.label_ids[key]]),
+        oneuptime_alert_grouping_rule.this[key].alert_labels == toset([var.label_ids[key]]),
       ]
     ]))
     error_message = "Every rule should match monitors (and grouped alerts) on the component label alone."
   }
 
   assert {
-    condition     = oneuptime_alert_label_rule.this["application"].labels_to_add == toset(["label-application", "label-developers", "label-devops"])
+    condition     = oneuptime_alert_label_rule.this["application"].labels_to_add == toset(["cb5b72e1-9dd3-5876-9e5f-ff3f4c904968", "4de13809-4246-5728-88a6-ad8e29ac227a", "52e66ab4-f302-5e9f-b1f2-caffa57a09cc"])
     error_message = "The application label rule should add the component label plus both group labels."
   }
 
   assert {
-    condition     = oneuptime_alert_label_rule.this["platform"].labels_to_add == toset(["label-platform", "label-devops"])
+    condition     = oneuptime_alert_label_rule.this["platform"].labels_to_add == toset(["6d82496a-fa73-5eb9-b53b-f4c238215a6e", "52e66ab4-f302-5e9f-b1f2-caffa57a09cc"])
     error_message = "The platform label rule should add the component label plus the devops label."
   }
 
   assert {
-    condition     = oneuptime_alert_grouping_rule.this["application"].episode_labels == toset(["label-application", "label-developers", "label-devops"])
+    condition     = oneuptime_alert_grouping_rule.this["application"].episode_labels == toset(["cb5b72e1-9dd3-5876-9e5f-ff3f4c904968", "4de13809-4246-5728-88a6-ad8e29ac227a", "52e66ab4-f302-5e9f-b1f2-caffa57a09cc"])
     error_message = "The application episode should carry the component label plus both group labels."
   }
 
@@ -282,16 +282,16 @@ run "routed_alerts_page_their_components_policy" {
   variables {
     route_to_on_call = true
     on_call_policy_ids = {
-      "platform"    = "policy-platform"
-      "application" = "policy-application"
+      "platform"    = "71479947-bb73-591c-8051-87e1a8a6a6d5"
+      "application" = "d333a9ec-9f45-5448-818a-14452392946b"
     }
   }
 
   assert {
     condition = (
       toset(keys(oneuptime_alert_on_call_rule.this)) == toset(["platform", "application"])
-      && oneuptime_alert_on_call_rule.this["platform"].on_call_duty_policies == toset(["policy-platform"])
-      && oneuptime_alert_on_call_rule.this["platform"].monitor_labels == toset(["label-platform"])
+      && oneuptime_alert_on_call_rule.this["platform"].on_call_duty_policies == toset(["71479947-bb73-591c-8051-87e1a8a6a6d5"])
+      && oneuptime_alert_on_call_rule.this["platform"].monitor_labels == toset(["6d82496a-fa73-5eb9-b53b-f4c238215a6e"])
       && oneuptime_alert_on_call_rule.this["application"].is_enabled
     )
     error_message = "A routed component's alerts should match its label and run its own on-call policy."

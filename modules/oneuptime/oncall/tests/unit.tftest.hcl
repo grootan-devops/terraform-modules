@@ -4,6 +4,33 @@
 // state in memory.
 mock_provider "oneuptime" {}
 
+// The provider checks that ids it is given are UUIDs, and the mock provider's
+// own ids are random strings: give each resource the tests create its own UUID.
+override_resource {
+  target = oneuptime_on_call_policy.this["platform"]
+  values = { id = "71479947-bb73-591c-8051-87e1a8a6a6d5" }
+}
+override_resource {
+  target = oneuptime_on_call_policy.this["application"]
+  values = { id = "d333a9ec-9f45-5448-818a-14452392946b" }
+}
+override_resource {
+  target = oneuptime_on_call_policy_schedule.this["platform"]
+  values = { id = "bc218250-9f8e-5376-96da-204394cf5bcd" }
+}
+override_resource {
+  target = oneuptime_on_call_policy_schedule.this["application"]
+  values = { id = "db3469b5-8ba3-542e-946c-b4301e0615e3" }
+}
+override_resource {
+  target = oneuptime_escalation_rule.this["platform"]
+  values = { id = "5b20638b-a5d6-5008-b8f9-f20e4c3df36f" }
+}
+override_resource {
+  target = oneuptime_escalation_rule.this["application"]
+  values = { id = "43014717-fad2-5057-afc1-540c4a603e69" }
+}
+
 variables {
   // What modules/oneuptime/locals.tf derives from
   //   rbac_component_mapping = { platform = ["devops"], application = ["developers", "devops"] }
@@ -19,16 +46,16 @@ variables {
   }
 
   label_ids = {
-    "core"        = "label-core"
-    "platform"    = "label-platform"
-    "application" = "label-application"
-    "devops"      = "label-devops"
-    "developers"  = "label-developers"
+    "core"        = "e476c4a4-cc86-5f6e-ae25-e8454e1b705c"
+    "platform"    = "6d82496a-fa73-5eb9-b53b-f4c238215a6e"
+    "application" = "cb5b72e1-9dd3-5876-9e5f-ff3f4c904968"
+    "devops"      = "52e66ab4-f302-5e9f-b1f2-caffa57a09cc"
+    "developers"  = "4de13809-4246-5728-88a6-ad8e29ac227a"
   }
 
   team_ids = {
-    "devops"     = "team-devops"
-    "developers" = "team-developers"
+    "devops"     = "4f90349a-2b4f-5e9f-8959-78dd2ae57c65"
+    "developers" = "e455cbec-96a1-547e-a842-07dfbf4e94fb"
   }
 
   // The shipped defaults in modules/oneuptime/variables-oncall.tf.
@@ -137,27 +164,27 @@ run "policies_carry_component_and_group_labels_and_every_owning_team" {
   command = plan
 
   assert {
-    condition     = oneuptime_on_call_policy.this["application"].labels == toset(["label-application", "label-developers", "label-devops"])
+    condition     = oneuptime_on_call_policy.this["application"].labels == toset(["cb5b72e1-9dd3-5876-9e5f-ff3f4c904968", "4de13809-4246-5728-88a6-ad8e29ac227a", "52e66ab4-f302-5e9f-b1f2-caffa57a09cc"])
     error_message = "The application policy should carry the component label plus both group labels."
   }
 
   assert {
-    condition     = oneuptime_on_call_policy.this["platform"].labels == toset(["label-platform", "label-devops"])
+    condition     = oneuptime_on_call_policy.this["platform"].labels == toset(["6d82496a-fa73-5eb9-b53b-f4c238215a6e", "52e66ab4-f302-5e9f-b1f2-caffa57a09cc"])
     error_message = "The platform policy should carry the component label plus the devops label."
   }
 
   assert {
-    condition     = oneuptime_on_call_policy_owner_rule.this["application"].on_call_duty_policy_labels == toset(["label-application", "label-developers", "label-devops"])
+    condition     = oneuptime_on_call_policy_owner_rule.this["application"].on_call_duty_policy_labels == toset(["cb5b72e1-9dd3-5876-9e5f-ff3f4c904968", "4de13809-4246-5728-88a6-ad8e29ac227a", "52e66ab4-f302-5e9f-b1f2-caffa57a09cc"])
     error_message = "The application owner rule should match on the component label plus both group labels."
   }
 
   assert {
-    condition     = oneuptime_on_call_policy_owner_rule.this["application"].owner_teams == toset(["team-developers", "team-devops"])
+    condition     = oneuptime_on_call_policy_owner_rule.this["application"].owner_teams == toset(["e455cbec-96a1-547e-a842-07dfbf4e94fb", "4f90349a-2b4f-5e9f-8959-78dd2ae57c65"])
     error_message = "A component owned by two groups should get one owner rule naming both teams."
   }
 
   assert {
-    condition     = oneuptime_on_call_policy_owner_rule.this["platform"].owner_teams == toset(["team-devops"])
+    condition     = oneuptime_on_call_policy_owner_rule.this["platform"].owner_teams == toset(["4f90349a-2b4f-5e9f-8959-78dd2ae57c65"])
     error_message = "The platform owner rule should name the devops team only."
   }
 }
@@ -430,8 +457,8 @@ run "escalation_rule_pages_every_owning_team" {
   assert {
     condition = (
       toset(keys(oneuptime_team_on_call_duty_escalation_rule.this)) == toset(["platform.devops", "application.developers", "application.devops"])
-      && oneuptime_team_on_call_duty_escalation_rule.this["application.developers"].team_id == "team-developers"
-      && oneuptime_team_on_call_duty_escalation_rule.this["platform.devops"].team_id == "team-devops"
+      && oneuptime_team_on_call_duty_escalation_rule.this["application.developers"].team_id == "e455cbec-96a1-547e-a842-07dfbf4e94fb"
+      && oneuptime_team_on_call_duty_escalation_rule.this["platform.devops"].team_id == "4f90349a-2b4f-5e9f-8959-78dd2ae57c65"
     )
     error_message = "Each component's escalation rule should page every group that owns the component, one entry per component and group."
   }

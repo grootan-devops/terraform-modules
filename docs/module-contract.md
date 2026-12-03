@@ -97,7 +97,7 @@ plan. Today `secrets-manager` is the single module at `>= 1.11.0`; every other m
 OneUptime, declares `>= 1.9.0`, and `tests/verify_modules.py` rejects anything lower.
 
 > **OneUptime:** [`modules/oneuptime`](../modules/oneuptime) and its submodules declare
-> `oneuptime/oneuptime` `>= 13.0.6, < 14.0.0`. The upper bound is deliberate: 14.x removes the
-> `name` argument of the `oneuptime_domain` data source the module looks domains up by.
+> `oneuptime/oneuptime` `>= 18.2.1, < 19.0.0`. The bound follows the provider major the module is
+> validated against; run it against a OneUptime server of the same major.
 
 [Documentation index](../README.md#documentation)

@@ -28,8 +28,8 @@ on-call never touches monitors.
 | [Workflows](workflows/README.md) | `oneuptime_workflow`, `oneuptime_workflow_variable` | entry in `workflow_configs` |
 
 Read-only lookups: the `Operational` / `Degraded` / `Offline` monitor statuses and the incident
-and alert severities (in `monitors`), and custom domains by name (in
-`status-pages`). They already exist in every OneUptime project.
+and alert severities (in `monitors`). They already exist in every OneUptime project. Custom
+status page domains are given by id (`domain_id`).
 
 [`workflows-templates/teams-notification`](workflows-templates/teams-notification/README.md)
 creates nothing: it builds `workflow_configs` for the five standard Microsoft Teams
@@ -77,12 +77,12 @@ OneUptime API has no such arguments. Labels take the place of governance tags.
 | Requirement | Version |
 | --- | --- |
 | `terraform` | `>= 1.9.0` |
-| `oneuptime` (`oneuptime/oneuptime`) | `>= 13.0.6, < 14.0.0` |
+| `oneuptime` (`oneuptime/oneuptime`) | `>= 18.2.1, < 19.0.0` |
 
 Terraform `1.9.0` is the floor because validations compare one input against another
 (`monitors_component_mapping` against `monitor_configs`, for example). The provider is bounded
-to the major the module is validated against: 14.x drops the `name` argument of the
-`oneuptime_domain` data source that custom status page domains are looked up by.
+to the major the module is validated against; run it against a OneUptime server of the same
+major.
 
 ---
 
@@ -204,7 +204,7 @@ module "oneuptime" {
         "platform"    = { group_key = "platform", label_names = ["platform"] }
         "application" = { group_key = "application", label_names = ["application"] }
       }
-      domain            = { domain_name = "example.com", subdomain = "status" }
+      domain            = { domain_id = "<domain-id-from-project-settings>", subdomain = "status" }
       owner_group_names = ["devops"]
     }
   }
