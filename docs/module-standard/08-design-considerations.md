@@ -14,8 +14,10 @@ Work through each heading below before writing HCL. Record the answer in the mod
 
 ### 8.2 Inputs and outputs (integration)
 
-- Inputs are typed contracts, not raw ARNs in loose variables: `targets`, `event_sources`,
-  `producers`, `certificate_arn`, `security_group_ids`, `subnet_ids`.
+- Inputs are typed contracts. Where a contract is a bare ARN, such as `producers` or
+  `event_sources` as maps of ARNs, each ARN is validated by pattern and the module derives its type
+  from it. Loose, unvalidated ARN variables are not allowed: `targets`, `event_sources`,
+  `producers`, `certificate_arn`, `security_group_ids` and `subnet_ids` are validated before use.
 - Each contract drives the least-privilege IAM or resource policy the module writes. The caller
   does not hand-write those.
 - Outputs follow section 4. Downstream modules read the outputs, so an output a consumer needs is a
@@ -38,7 +40,7 @@ Work through each heading below before writing HCL. Record the answer in the mod
 
 ### 8.4 High availability
 
-- Use the HA setting that the service offers, per `environment` (section 2): multi-AZ subnets,
+- Use the HA setting that the service offers, through the caller's `ha` input (section 2): multi-AZ subnets,
   multi-AZ replicas, or multiple tasks across AZs.
 - Note the services that are regional by design and have no AZ setting. For those, the HA control is
   the failover or recovery path, not a flag.
@@ -48,7 +50,7 @@ Work through each heading below before writing HCL. Record the answer in the mod
 
 - Native recovery first (PITR, automated backups, versioning). AWS Backup only where the service has
   no native option.
-- Retention by environment (section 2). Vault lock is an option in prod. Services AWS Backup does not
+- Retention is a caller input with a stated default (section 3.2). Vault lock is an option where the caller needs it. Services AWS Backup does not
   support are exempt (section 3.2).
 - Restore is tested. The module README names the restore procedure, and the team schedules a
   restore test.

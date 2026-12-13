@@ -45,7 +45,9 @@ variable "grants" {
     - aws_principals: IAM role or user ARNs (for example consumer or producer roles).
     - service_principals: AWS service principals (for example sns.amazonaws.com).
     - actions: kms actions, such as kms:Decrypt or kms:GenerateDataKey.
-    - condition: optional IAM condition block, such as { StringEquals = { "kms:ViaService" = "sqs.<region>.amazonaws.com" } }.
+    - condition: optional IAM condition block, such as { StringEquals = {
+      "kms:ViaService" = "sqs.<region>.amazonaws.com"
+    } }.
     Each grant needs at least one principal. Resource is always "*", which in a key policy means this key.
   EOT
   type = list(object({

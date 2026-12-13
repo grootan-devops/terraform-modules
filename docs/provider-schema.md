@@ -5,7 +5,7 @@ documentation, which shows the latest provider and describes nested blocks loose
 gives exact types, marks `sensitive` and `computed` attributes, and exposes write-only
 arguments (such as `secret_string_wo`). It proves which arguments exist; it does not prove
 runtime behaviour or migration safety — replacement decisions come from a representative plan
-(see [State migration](state-migration.md)).
+(see [State and versioning](module-standard/05-state-and-versioning.md)).
 
 ## Extract it
 
@@ -57,6 +57,6 @@ The output is keyed by provider, then resource type:
   is useful to callers.
 - `"sensitive": true` means the variable or output mapped to it is `sensitive = true`.
 - An argument absent from the schema is never invented — see the capability statuses in
-  [Security baselines](security-baselines.md#capability-aware-controls).
+  the capability statuses in this document.
 
 [Documentation index](../README.md#documentation)

@@ -14,7 +14,7 @@ variable "application" {
 }
 
 variable "environment" {
-  description = "Deployment environment. Selects the environment-driven defaults and the prod preconditions (alarm SNS topic, DLQ, 14-day DLQ retention). Promotion to prod is a change to this value."
+  description = "Deployment environment. Labels the resources. It does not change any default, so promotion is a change to this value."
   type        = string
   nullable    = false
 
@@ -30,7 +30,7 @@ variable "environment" {
 }
 
 variable "name" {
-  description = "Queue name suffix. The queue is named {application}-{environment}-{name} and the dead-letter queue {application}-{environment}-{name}-dlq (plus .fifo for FIFO queues)."
+  description = "Queue name suffix. The queue is named {application}-{environment}-{name} and the dead-letter queue {application}-{environment}-{name}-dlq."
   type        = string
   nullable    = false
 
@@ -38,13 +38,6 @@ variable "name" {
     condition     = can(regex("^[a-z0-9-]+$", var.name))
     error_message = "name must contain only lowercase letters, digits and hyphens."
   }
-}
-
-variable "create" {
-  description = "Set to false to create nothing: no queue, DLQ, policies, KMS key, alarms or IAM attachments. Outputs are null or empty."
-  type        = bool
-  default     = true
-  nullable    = false
 }
 
 ###############################################################################
@@ -59,7 +52,7 @@ variable "queue" {
     deduplication_scope               = optional(string, null)
     fifo_throughput_limit             = optional(string, null)
     visibility_timeout_seconds        = optional(number, 30)
-    message_retention_seconds         = optional(number, 345600)
+    message_retention_seconds         = optional(number, 604800)
     max_message_size                  = optional(number, 262144)
     delay_seconds                     = optional(number, 0)
     receive_wait_time_seconds         = optional(number, 20)
@@ -119,10 +112,10 @@ variable "queue" {
 }
 
 variable "dlq" {
-  description = "Dead-letter queue. create = true (default) builds a DLQ with the same FIFO setting and KMS key as the source queue, attaches it through aws_sqs_queue_redrive_policy and restricts it to this source queue through aws_sqs_queue_redrive_allow_policy (byQueue). prod requires create = true."
+  description = "Dead-letter queue. Always created, because redrive is the recovery path. Builds a DLQ with the same FIFO setting and KMS key as the source queue, attaches it through aws_sqs_queue_redrive_policy and restricts it to this source queue through aws_sqs_queue_redrive_allow_policy (byQueue). message_retention_seconds is the recovery window: failed messages stay there and can be redriven. Default 604800 (7 days), maximum 1209600 (14 days). It must be at least queue.message_retention_seconds."
   type = object({
-    create            = optional(bool, true)
-    max_receive_count = optional(number, 5)
+    max_receive_count         = optional(number, 5)
+    message_retention_seconds = optional(number, 604800)
   })
   default  = {}
   nullable = false
@@ -131,6 +124,11 @@ variable "dlq" {
     condition     = var.dlq.max_receive_count >= 3 && var.dlq.max_receive_count <= 1000 && floor(var.dlq.max_receive_count) == var.dlq.max_receive_count
     error_message = "dlq.max_receive_count must be a whole number between 3 (the standard's minimum) and 1000 (the SQS maximum)."
   }
+
+  validation {
+    condition     = var.dlq.message_retention_seconds >= 60 && var.dlq.message_retention_seconds <= 1209600
+    error_message = "dlq.message_retention_seconds must be between 60 and 1209600 (14 days)."
+  }
 }
 
 ###############################################################################
@@ -138,43 +136,60 @@ variable "dlq" {
 ###############################################################################
 
 variable "producers" {
-  description = "Who may send to the queue, keyed by a stable name. type = \"sns\" (arn is the topic ARN), \"eventbridge\" (arn is the rule ARN) or \"iam_role\" (arn is the producer role ARN). The module writes the queue policy (sqs:SendMessage only) and, when it creates the KMS key, the key policy statements each producer needs."
-  type = map(object({
-    type = string
-    arn  = string
+  description = "Who may send to the queue, as a map of stable name to ARN. The type is read from the ARN: an SNS topic (sns), an EventBridge rule (eventbridge), an S3 bucket (s3) or an IAM role (iam_role). The module writes the queue policy (sqs:SendMessage only) and, when it creates the KMS key, the key policy statements each producer needs."
+  type        = map(string)
+  default     = {}
+  nullable    = false
+
+  validation {
+    # Same patterns as producer_patterns in locals.tf.
+    condition = alltrue([
+      for arn in values(var.producers) : anytrue([
+        can(regex("^arn:[^:]+:sns:[^:]+:[0-9]{12}:[A-Za-z0-9_.-]+$", arn)),
+        can(regex("^arn:[^:]+:events:[^:]+:[0-9]{12}:rule/.+$", arn)),
+        can(regex("^arn:[^:]+:s3:::[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$", arn)),
+        can(regex("^arn:[^:]+:iam::[0-9]{12}:role/.+$", arn)),
+      ])
+    ])
+    error_message = "producers must be SNS topic, EventBridge rule, S3 bucket or IAM role ARNs."
+  }
+}
+
+variable "queue_policy_statements" {
+  description = "Extra statements appended to the queue policy, for services or accounts not covered by producers and event_sources (for example Lambda or another account). The TLS-only deny is always present and cannot be replaced. condition is optional and passed through as written."
+  type = list(object({
+    sid    = string
+    effect = optional(string, "Allow")
+    principal = object({
+      type        = string
+      identifiers = list(string)
+    })
+    actions   = list(string)
+    condition = optional(any)
   }))
-  default  = {}
+  default  = []
   nullable = false
 
   validation {
-    condition     = alltrue([for p in values(var.producers) : contains(["sns", "eventbridge", "iam_role"], p.type)])
-    error_message = "producers[*].type must be \"sns\", \"eventbridge\" or \"iam_role\"."
+    condition     = alltrue([for s in var.queue_policy_statements : contains(["Allow", "Deny"], s.effect)])
+    error_message = "queue_policy_statements[*].effect must be \"Allow\" or \"Deny\"."
   }
 
   validation {
-    condition = alltrue([
-      for p in values(var.producers) : (
-        p.type == "sns" ? can(regex("^arn:[^:]+:sns:[^:]+:[0-9]{12}:[A-Za-z0-9_.-]+$", p.arn)) :
-        p.type == "eventbridge" ? can(regex("^arn:[^:]+:events:[^:]+:[0-9]{12}:rule/.+$", p.arn)) :
-        can(regex("^arn:[^:]+:iam::[0-9]{12}:role/.+$", p.arn))
-      )
-    ])
-    error_message = "producers[*].arn must match its type: an SNS topic ARN, an EventBridge rule ARN, or an IAM role ARN."
+    condition     = alltrue([for s in var.queue_policy_statements : contains(["AWS", "Service"], s.principal.type) && length(s.principal.identifiers) > 0 && length(s.actions) > 0])
+    error_message = "queue_policy_statements[*].principal.type must be \"AWS\" or \"Service\", with at least one identifier and one action."
   }
 }
 
 variable "event_sources" {
-  description = "Consumers of the queue (Lambda or ECS task roles), keyed by a stable name. For each, the module creates a least-privilege IAM policy (sqs:ReceiveMessage, sqs:DeleteMessage, sqs:GetQueueAttributes, sqs:ChangeMessageVisibility on this queue, plus kms:Decrypt on the queue's key) and attaches it to the role unless attach_policy = false (use false for roles in another account; attach the output policy there instead)."
-  type = map(object({
-    role_arn      = string
-    attach_policy = optional(bool, true)
-  }))
-  default  = {}
-  nullable = false
+  description = "Consumers of the queue, as a map of stable name to IAM role ARN (Lambda or ECS task roles). The module creates a least-privilege policy for each (sqs:ReceiveMessage, sqs:DeleteMessage, sqs:GetQueueAttributes, sqs:ChangeMessageVisibility on this queue, plus kms:Decrypt on the queue's key). It attaches the policy to roles in this account. For roles in another account, attach consumer_policy_arns[key] there yourself."
+  type        = map(string)
+  default     = {}
+  nullable    = false
 
   validation {
-    condition     = alltrue([for c in values(var.event_sources) : can(regex("^arn:[^:]+:iam::[0-9]{12}:role/.+$", c.role_arn))])
-    error_message = "event_sources[*].role_arn must be an IAM role ARN (arn:<partition>:iam::<account-id>:role/<name>)."
+    condition     = alltrue([for arn in values(var.event_sources) : can(regex("^arn:[^:]+:iam::[0-9]{12}:role/.+$", arn))])
+    error_message = "event_sources must be IAM role ARNs (arn:<partition>:iam::<account-id>:role/<name>)."
   }
 }
 
@@ -183,9 +198,9 @@ variable "event_sources" {
 ###############################################################################
 
 variable "alarms" {
-  description = "CloudWatch alarms. Set create = false to skip them all, or list alarm keys in disabled to skip single ones. Keys: dlq_visible_messages, queue_oldest_message_age. thresholds overrides a default threshold by key. prod requires sns_topic_arn."
+  description = "CloudWatch alarms, off by default. Set create = true to create them. disabled skips single alarm keys. Keys: dlq_visible_messages, queue_oldest_message_age. thresholds overrides a default threshold by key. sns_topic_arn receives ALARM and OK notifications; without it the alarms record state only."
   type = object({
-    create        = optional(bool, true)
+    create        = optional(bool, false)
     sns_topic_arn = optional(string, null)
     disabled      = optional(set(string), [])
     thresholds    = optional(map(number), {})
@@ -194,66 +209,52 @@ variable "alarms" {
   nullable = false
 
   # The key list is repeated here because it must be checkable at plan time from the
-  # variable alone. Keep it in step with local.alarm_threshold_defaults.
-  validation {
-    condition     = alltrue([for k in var.alarms.disabled : contains(["dlq_visible_messages", "queue_oldest_message_age"], k)])
-    error_message = "alarms.disabled contains an unknown key. Valid keys: dlq_visible_messages, queue_oldest_message_age."
-  }
-
+  # variable alone. Keep it in step with the keys of local.alarms and local.alarm_thresholds.
   validation {
     condition     = alltrue([for k in keys(var.alarms.thresholds) : contains(["dlq_visible_messages", "queue_oldest_message_age"], k)])
     error_message = "alarms.thresholds contains an unknown key. Valid keys: dlq_visible_messages, queue_oldest_message_age."
   }
 
   validation {
-    condition     = var.alarms.sns_topic_arn == null ? true : can(regex("^arn:[^:]+:sns:[^:]+:[0-9]{12}:[A-Za-z0-9_.-]+$", var.alarms.sns_topic_arn))
+    condition     = alltrue([for k in var.alarms.disabled : contains(["dlq_visible_messages", "queue_oldest_message_age"], k)])
+    error_message = "alarms.disabled contains an unknown key. Valid keys: dlq_visible_messages, queue_oldest_message_age."
+  }
+
+  validation {
+    condition     = var.alarms.sns_topic_arn == null || can(regex("^arn:[^:]+:sns:[^:]+:[0-9]{12}:[A-Za-z0-9_.-]+$", var.alarms.sns_topic_arn))
     error_message = "alarms.sns_topic_arn must be an SNS topic ARN."
   }
 }
 
 variable "kms" {
-  description = "Encryption key. mode = \"create\" makes a dedicated key with rotation and a least-privilege key policy; mode = \"existing\" uses key_arn and does not change that key's policy. administrator_arns replaces the account root as key administrator (the Terraform role must be in the list or key creation fails the lockout check). deletion_window_in_days defaults to 7 in dev and staging and 30 in prod."
+  description = <<-EOT
+    Encryption for both queues.
+    - create = true (default): encrypt with a customer managed key.
+    - create = false: no customer managed key. Both queues use SQS-owned encryption, and key_id must be unset.
+    - Leave key_id null (default): the module creates a customer managed key with rotation, a
+      least-privilege key policy, and an alias.
+    - Set key_id to an existing customer managed symmetric key, given as a key ID or a key ARN.
+      The module reads it at plan time and does not change its policy. The caller grants the
+      producers and consumers on that key.
+    administrator_arns and deletion_window_in_days (7 to 30, default 30) apply to a created key only.
+  EOT
   type = object({
-    mode                    = optional(string, "create")
-    key_arn                 = optional(string, null)
+    create                  = optional(bool, true)
+    key_id                  = optional(string, null)
     administrator_arns      = optional(list(string), [])
-    deletion_window_in_days = optional(number, null)
+    deletion_window_in_days = optional(number, 30)
   })
   default  = {}
   nullable = false
 
   validation {
-    condition     = contains(["create", "existing"], var.kms.mode)
-    error_message = "kms.mode must be \"create\" or \"existing\"."
-  }
-
-  validation {
-    condition     = var.kms.mode == "create" ? var.kms.key_arn == null : var.kms.key_arn != null
-    error_message = "kms.mode = \"existing\" requires kms.key_arn. kms.mode = \"create\" must not set kms.key_arn."
-  }
-
-  validation {
-    condition     = var.kms.key_arn == null ? true : can(regex("^arn:[^:]+:kms:[^:]+:[0-9]{12}:key/.+$", var.kms.key_arn))
-    error_message = "kms.key_arn must be a KMS key ARN (arn:<partition>:kms:<region>:<account-id>:key/<key-id>), not an alias. The consumer IAM policy scopes kms:Decrypt to this ARN."
-  }
-
-  validation {
-    condition     = var.kms.deletion_window_in_days == null ? true : (var.kms.deletion_window_in_days >= 7 && var.kms.deletion_window_in_days <= 30)
+    condition     = var.kms.deletion_window_in_days >= 7 && var.kms.deletion_window_in_days <= 30
     error_message = "kms.deletion_window_in_days must be between 7 and 30."
   }
-}
-
-variable "backup" {
-  description = "Message recovery window. SQS has no native backup and AWS Backup does not support SQS, so recovery is the DLQ: failed messages are kept there for dlq_message_retention_seconds and redriven to the source queue. Default 1209600 (14 days, the SQS maximum) in every environment; prod requires the maximum. Must be at least queue.message_retention_seconds."
-  type = object({
-    dlq_message_retention_seconds = optional(number, null)
-  })
-  default  = {}
-  nullable = false
 
   validation {
-    condition     = var.backup.dlq_message_retention_seconds == null ? true : (var.backup.dlq_message_retention_seconds >= 60 && var.backup.dlq_message_retention_seconds <= 1209600)
-    error_message = "backup.dlq_message_retention_seconds must be between 60 and 1209600 (14 days)."
+    condition     = var.kms.create || var.kms.key_id == null
+    error_message = "kms.key_id cannot be set when kms.create = false. Set create = true to use the key, or unset key_id to use SQS-owned encryption."
   }
 }
 

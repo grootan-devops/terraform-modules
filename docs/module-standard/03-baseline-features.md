@@ -6,9 +6,9 @@ Each module provides the following. A module that cannot support one states why 
 
 ```hcl
 variable "alarms" {
-  description = "CloudWatch alarms. Set create = false to skip them all, or list alarm keys in disabled to skip single ones."
+  description = "CloudWatch alarms, off by default. Set create = true to create them. disabled skips single alarm keys."
   type = object({
-    create        = optional(bool, true)
+    create        = optional(bool, false)
     sns_topic_arn = optional(string, null)
     disabled      = optional(set(string), [])
     thresholds    = optional(map(number), {})
@@ -17,8 +17,10 @@ variable "alarms" {
 }
 ```
 
+- Alarms are off by default (`create = false`). A caller turns them on with `create = true`, and
+  `disabled` skips single keys. `disabled = []` skips none.
 - Each alarm has a stable key (for example `dlq_visible_messages`). Keys are documented in the
-  module README and never renamed without a `moved` block.
+  module README. Renaming a key is a breaking change (the alarm is recreated).
 - Default thresholds live in `locals`. A caller overrides one by key in `thresholds`.
 - Unknown keys in `thresholds` or `disabled` fail validation.
 - Alarms use `for_each` over the key set, not `count`.
@@ -32,7 +34,8 @@ Starting metrics per service are listed in section 8a and in the module README.
   automated backups, S3 versioning, EFS backup policy.
 - Otherwise, if AWS Backup supports the resource type, create a plan and vault.
 - Resource types AWS Backup does not support are exempt. SQS is one. The module creates no vault for
-  them, and its README states the exemption and the retention control used instead.
+  them. Its README states the exemption and the retention control used instead, for SQS
+  `dlq.message_retention_seconds` (default 7 days, maximum 14).
 - `backup.vault = "create" | "existing"` and `backup.vault_arn` select the vault. The default is
   `"create"`.
 - The vault uses the module's KMS key (see 3.3).
@@ -42,22 +45,27 @@ Starting metrics per service are listed in section 8a and in the module README.
 
 ```hcl
 variable "kms" {
-  description = "Encryption key. mode = \"create\" makes a dedicated key with rotation; mode = \"existing\" uses key_arn."
+  description = "Encryption. create = true (default) makes a dedicated key with rotation; key_id uses an existing key; create = false uses the service's own encryption where it has one."
   type = object({
-    mode    = optional(string, "create")
-    key_arn = optional(string, null)
+    create                  = optional(bool, true)
+    key_id                  = optional(string, null)
+    administrator_arns      = optional(list(string), [])
+    deletion_window_in_days = optional(number, 30)
   })
-  default = {}
+  default  = {}
+  nullable = false
+
   validation {
-    condition     = contains(["create", "existing"], var.kms.mode)
-    error_message = "kms.mode must be \"create\" or \"existing\"."
+    condition     = var.kms.create || var.kms.key_id == null
+    error_message = "kms.key_id cannot be set when kms.create = false."
   }
 }
 ```
 
-- `create` makes a dedicated key with rotation on, a key policy that grants only the service
-  principal and the module's own role, and an alias that follows the naming standard.
-- `existing` requires `key_arn`. A precondition checks that the key is enabled, customer managed and
+- `create = true` and `key_id` unset makes a dedicated key with rotation on, a key policy that grants
+  only the administrators, the service principals and the module's own roles, and an alias that
+  follows the naming standard. `deletion_window_in_days` is 7 to 30, default 30.
+- `key_id` set uses an existing key. A precondition checks that the key is enabled, customer managed and
   symmetric. No provider data source returns a key policy, so the module cannot verify that the key
   policy grants the service what it needs. The README lists the actions the service principal and
   the module's role must have, and the caller confirms them. The module does not change the existing
@@ -74,50 +82,16 @@ variable "kms" {
 ### 3.5 High availability
 
 - Use the module's `ha` object (for example `ha.multi_az`) where the service supports it.
-- In prod, the default is on and a precondition rejects `false`. In dev, the default is off.
+- The default is set per module and stated in its README. It does not depend on `environment`.
 
 ### 3.6 Tags and naming
 
-**Mandatory tags.** Every module applies these four to every resource that accepts `tags`:
+Names and tags are defined in [12-naming-and-tagging.md](12-naming-and-tagging.md). That file is the
+only place these rules live.
 
-| Tag | Value | Notes |
-| --- | --- | --- |
-| `Application` | `var.application` | Required input |
-| `Environment` | `var.environment` | Validated: `dev`, `staging` or `prod` |
-| `Name` | Rendered name, or the sub-resource name | A sub-resource overrides only `Name` |
-| `ManagedBy` | `"Terraform"` | Literal, never overridable |
-
-Organization tags such as cost centre or owner are not module inputs. They come from the stack's
-provider `default_tags`, and an SCP or tag policy enforces them. That is the one place they are set.
-
-**Additional tags.** Every module takes `tags = optional(map(string), {})` for caller metadata.
-Consumer tags are merged first and governance tags last, so a caller cannot overwrite a mandatory tag:
-
-```hcl
-locals {
-  governance_tags = {
-    Application = var.application
-    Environment = var.environment
-    Name        = local.rendered_name
-    ManagedBy   = "Terraform"
-  }
-  tags = merge(var.tags, local.governance_tags)
-}
-```
-
-- Apply `local.tags` to every resource whose provider schema has a `tags` argument. Do not force
-  tags onto a resource that has none.
-- Support for additional tags is required on every supported resource, including alarms, KMS keys,
-  queues, policies and roles where the provider accepts `tags`.
-- The provider's `default_tags` merge with module tags. If a key collides, the module tag wins.
-
-**Names.** Each module renders its names from `application`, `environment` and `name`, using the
-pattern `{application}-{environment}-{name}`. Sub-resources append a suffix such as `-dlq`. A module
-truncates or validates a name that exceeds the service's length limit, and it fails at plan time
-rather than at apply.
 
 ### 3.7 Logging
 
-- Log groups have a retention default from `logging.retention_in_days`. Dev defaults to 30 days,
-  prod to 365.
+- Log groups have a retention default from `logging.retention_in_days`, set per module and stated in its
+  README. It does not depend on `environment`.
 - Log groups use the module's KMS key.

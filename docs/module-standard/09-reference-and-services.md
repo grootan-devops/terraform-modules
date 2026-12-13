@@ -31,8 +31,9 @@ example. Do not skip a step, and record the output of each step in the module RE
    another module are inputs, not outputs of this module.
 5. **Read the official AWS guidance** for the service's security, resilience, quotas and failure
    modes. Record the page URL for each claim in the module README.
-6. **Decide the baseline** using section 3: create switch, alarms and their keys, backup or native
-   recovery, KMS mode, HA by environment, prod preconditions, and the output contract (section 4).
+6. **Decide the baseline** using section 3: a switch for each optional resource (alarms, KMS), alarms
+   and their keys, backup or native recovery, KMS `create` and `key_id`, the HA input, and the output
+   contract (section 4).
 7. **Decide the triggers and integrations** as contracts (consumers, producers, target ARNs,
    security group IDs). Write the least-privilege IAM and resource policies they require.
 8. **Check for region and multi-region needs.** A few services are regional constraints, such as
@@ -62,12 +63,12 @@ module is written.
 | Resource | Role | Required when |
 | --- | --- | --- |
 | `aws_sqs_queue` | Source queue | Always |
-| `aws_sqs_queue` (DLQ) | Dead-letter queue | `create_dlq = true` |
+| `aws_sqs_queue` (DLQ) | Dead-letter queue | Always (the recovery path) |
 | `aws_sqs_queue_redrive_policy` | Attaches the DLQ to the source queue | DLQ enabled |
 | `aws_sqs_queue_redrive_allow_policy` | Lets only the source queue use the DLQ | DLQ enabled |
 | `aws_sqs_queue_policy` | Resource policy for producers (for example EventBridge or SNS) | Any producer besides the owner account |
-| `aws_cloudwatch_metric_alarm` | Alarms (see 3.1) | `alarms.create = true` |
-| `aws_kms_key` and `aws_kms_alias` | Dedicated encryption key | `kms.mode = "create"` |
+| `aws_cloudwatch_metric_alarm` | Alarms (see 3.1) | `alarms.create = true` (off by default) |
+| `aws_kms_key` and `aws_kms_alias` | Dedicated encryption key | `kms.create = true` and no `kms.key_id` |
 | `aws_iam_policy_document` | Consumer and producer statements | Integration inputs are set |
 
 Use the separate `aws_sqs_queue_redrive_policy` and `aws_sqs_queue_redrive_allow_policy` resources. The
@@ -80,25 +81,31 @@ provider docs recommend the separate resources.
 - `fifo_queue`, `content_based_deduplication`, `deduplication_scope`, `fifo_throughput_limit`:
   FIFO-only. The DLQ must match the source queue's FIFO setting.
 - `visibility_timeout_seconds`: 0 to 43200. Set it above the consumer's worst-case processing time.
-- `message_retention_seconds`: 60 to 1209600 (14 days). The module default is 7 days in every
-  environment, and the caller can change it up to the 14-day cap. The DLQ retention is a separate
-  input with the same 7-day default, and it should be at least as long as the source queue's.
+- `message_retention_seconds`: 60 to 1209600 (14 days). The module default is 7 days, and the
+  caller can change it up to the 14-day cap. The DLQ's retention is `dlq.message_retention_seconds`,
+  with the same 7-day default. A precondition requires it to be at least the source queue's.
 - `receive_wait_time_seconds`: 0 to 20. Default 0 (short polling). The module defaults to 20 for
   long polling, which reduces empty receives.
 - `delay_seconds`: 0 to 900.
 - `max_message_size`: 1024 to 1048576 bytes.
 - `kms_master_key_id` and `kms_data_key_reuse_period_seconds` (60 to 86400, default 300): encryption.
-  `sqs_managed_sse_enabled` is the SQS-owned key alternative. Use one or the other.
+  `sqs_managed_sse_enabled` is set only when `kms.create = false` (SQS-owned encryption). The two
+  never apply together.
 - `policy`: the provider docs warn that a queue policy without `"Version": "2012-10-17"` can hang
   create or update. The module always sets the version.
 
 **Triggers and integrations** (inputs, not owned resources):
 
-- `event_sources`: consumer Lambda or ECS services. The module adds `sqs:ReceiveMessage`,
-  `DeleteMessage` and `GetQueueAttributes` for the consumer role, and `kms:Decrypt` when the queue
-  uses a CMK.
-- `producers`: `sns`, `eventbridge` or `iam_role`. A queue cannot send to another queue, so queues are
-  not producer types. The module writes the queue policy and grants only `sqs:SendMessage`.
+- `event_sources`: a map of consumer IAM role ARNs (Lambda or ECS). The module writes a consumer
+  policy with `sqs:ReceiveMessage`, `DeleteMessage`, `GetQueueAttributes` and `ChangeMessageVisibility`,
+  plus `kms:Decrypt` when the queue uses a CMK. It attaches the policy to roles in the queue's account.
+  A role in another account gets the policy output, which the caller attaches there.
+- `producers`: a map of ARNs. The type comes from the ARN: an SNS topic (`sns`), an EventBridge rule
+  (`eventbridge`), an S3 bucket (`s3`) or an IAM role (`iam_role`). S3 cannot send to FIFO queues. A
+  queue cannot send to another queue, so queues are not producer types. The module writes the queue
+  policy, grants only `sqs:SendMessage`, and writes the matching key policy statements.
+- `queue_policy_statements`: extra queue policy statements for services or accounts that are not
+  producers or consumers. The TLS-only deny is always present and cannot be replaced.
 
 **AWS guidance applied** (AWS docs; search results from the AWS documentation tool):
 
@@ -113,8 +120,8 @@ provider docs recommend the separate resources.
   policy must grant those to each producer and consumer. Cross-account access requires a customer
   managed key, not the AWS managed `alias/aws/sqs` key.
 - **Key policy (least privilege).** The module's key policy grants: administrators full control;
-  read-only key metadata; the SNS service to publish when SNS is a producer; and consumers `Decrypt`
-  only. `kms_data_key_reuse_period_seconds` trades KMS cost against refresh frequency; the module
+  read-only key metadata; the SNS, EventBridge and S3 services when they are producers, scoped with
+  `aws:SourceAccount`; and consumers `Decrypt` only. `kms_data_key_reuse_period_seconds` trades KMS cost against refresh frequency; the module
   default is 300 seconds.
 - **Resilience.** The provider exposes no multi-AZ setting for `aws_sqs_queue`. For this module the
   HA controls are the DLQ, the alarms and the retention window. I did not verify the AWS
@@ -124,11 +131,9 @@ provider docs recommend the separate resources.
   standard still does not expose it (see [Region and providers](06-provider-terraform-secrets.md#region-and-providers)). The stack
   sets the region through its provider.
 
-**Pilot gaps against the current `sqs` module** (to fix during the pilot):
-
-- No `create`, `alarms`, `backup` or `kms` objects. Current input is `kms_key_arn` only.
-- No producer/consumer contracts, so IAM is hand-written by the caller.
-- `receive_wait_time_seconds` defaults to 0. Set it to 20 in the pilot.
-- `allow_eventbridge` and `policy` are two separate paths that merge into one `policy`. Replace them
-  with the `producers` contract.
-- The DLQ's `visibility_timeout_seconds` copies the source queue. Keep that, but document it.
+**Status in `modules/aws/integration/sqs`** (the pilot). Resolved there: `create` switch (removed,
+replaced by per-object switches), alarms object (`disabled`, off by default), `kms` object (`create`,
+`key_id`), the DLQ always created with `dlq.message_retention_seconds`, ARN-only `producers` and
+`event_sources` with types derived from the ARN, `queue_policy_statements`, and no environment-driven
+defaults. The old `modules/aws/integration/sqs` still has the previous shape and is replaced by the
+sample when the pilot is promoted.

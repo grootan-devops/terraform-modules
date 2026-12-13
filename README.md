@@ -11,11 +11,11 @@ and the OneUptime monitoring that watches it.
 | --- | --- |
 | Find a module and see how the repository is laid out | [Repository layout](docs/repository-layout.md) |
 | Consume modules in a Terraform or Terragrunt stack | [Consuming modules](docs/consumption.md), [Terragrunt architecture](docs/terragrunt.md) |
-| Design a module's public API | [Module contract](docs/module-contract.md), [Provider schema](docs/provider-schema.md) |
-| Name resources and emit tags | [Naming and tagging](docs/naming-and-tagging.md), [Other providers](docs/other-providers.md) |
-| Choose security controls | [Security baselines](docs/security-baselines.md), [AWS catalog](docs/AWS.md), [OneUptime catalog](docs/ONEUPTIME.md), [Other providers](docs/other-providers.md) |
-| Write a module README | [Module README standard](docs/module-readme.md) |
-| Classify a change and release it | [Versioning and releases](docs/versioning.md), [State migration](docs/state-migration.md), [MIGRATION.md](MIGRATION.md) |
+| Design a module's public API | [AWS module standard](docs/module-standard/README.md), [Provider schema](docs/provider-schema.md) |
+| Name resources and emit tags | [AWS naming and tagging](docs/module-standard/12-naming-and-tagging.md), [Other providers](docs/other-providers.md) |
+| Choose security controls | [AWS module standard](docs/module-standard/README.md), [AWS catalog](docs/AWS.md), [OneUptime catalog](docs/ONEUPTIME.md), [Other providers](docs/other-providers.md) |
+| Write a module README | [Module README](docs/module-standard/11-module-readme.md) |
+| Classify a change and release it | [Breaking changes and versioning](docs/module-standard/05-state-and-versioning.md), [MIGRATION.md](MIGRATION.md) |
 | Test and verify a module | [Development and testing](docs/testing.md) |
 | Monitor a stack with OneUptime | [OneUptime catalog](docs/ONEUPTIME.md), [OneUptime module](modules/oneuptime/README.md), [Other providers](docs/other-providers.md#oneuptime) |
 

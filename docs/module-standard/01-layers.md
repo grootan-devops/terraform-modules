@@ -3,7 +3,7 @@
 | Layer | Location | Audience | Purpose |
 | --- | --- | --- | --- |
 | 1. Service module | `modules/aws/<category>/<service>` | Platform and power users | One resource family, typed `object()` inputs with `optional(type, default)`. |
-| 2. Pattern | `patterns/<name>` | Product developers | Golden-path composition of Layer 1 modules, for example `patterns/async-worker` = SQS + DLQ + Lambda + KMS + alarms + backup. |
+| 2. Pattern | `patterns/<name>` | Product developers | Golden-path composition of Layer 1 modules, for example `patterns/async-worker` = SQS + DLQ + Lambda + KMS + alarms. |
 
 Developers use Layer 2 by default and drop to Layer 1 only for options a pattern does not expose.
 A Layer 1 module never creates a stateful resource owned by another module. Integrations are

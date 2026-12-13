@@ -1,5 +1,8 @@
 # Unit tests. mock_provider "aws" makes no AWS calls. Runs that assert on computed
 # values or JSON policy content use command = apply, which is safe with a mock.
+# Tests cannot read resources inside child modules, so the KMS grants and alarms are
+# checked through local.kms_grants, local.alarms and module outputs, and the key policy
+# through a run of the security/kms module itself.
 
 mock_provider "aws" {
   mock_data "aws_caller_identity" {
@@ -70,77 +73,67 @@ run "dev_defaults" {
   }
 
   assert {
-    condition     = aws_sqs_queue.this[0].name == "core-dev-orders"
+    condition     = aws_sqs_queue.this.name == "core-dev-orders"
     error_message = "Source queue name must follow {application}-{environment}-{name}."
   }
 
   assert {
-    condition     = aws_sqs_queue.dlq[0].name == "core-dev-orders-dlq"
+    condition     = aws_sqs_queue.dlq.name == "core-dev-orders-dlq"
     error_message = "DLQ name must be the source name plus -dlq."
   }
 
   assert {
-    condition     = aws_sqs_queue.this[0].receive_wait_time_seconds == 20
+    condition     = aws_sqs_queue.this.receive_wait_time_seconds == 20
     error_message = "Long polling (20 s) must be the default."
   }
 
   assert {
-    condition     = aws_sqs_queue.dlq[0].message_retention_seconds == 1209600
-    error_message = "DLQ retention must default to the 14-day maximum."
+    condition     = aws_sqs_queue.dlq.message_retention_seconds == 604800
+    error_message = "DLQ retention must default to 7 days and be configurable."
   }
 
   assert {
-    condition     = aws_sqs_queue.this[0].kms_master_key_id == aws_kms_key.this[0].arn && aws_sqs_queue.dlq[0].kms_master_key_id == aws_kms_key.this[0].arn
+    condition     = aws_sqs_queue.this.kms_master_key_id == module.kms[0].key_arn && aws_sqs_queue.dlq.kms_master_key_id == module.kms[0].key_arn
     error_message = "Both queues must use the module's KMS key."
   }
 
   assert {
-    condition     = aws_kms_key.this[0].enable_key_rotation && aws_kms_key.this[0].deletion_window_in_days == 7
-    error_message = "dev key must rotate and use a 7-day deletion window."
+    condition     = var.kms.deletion_window_in_days == 30
+    error_message = "The KMS deletion window must default to 30 days."
   }
 
   assert {
-    condition     = aws_kms_alias.this[0].name == "alias/core-dev-orders-sqs"
-    error_message = "KMS alias must follow the naming standard."
-  }
-
-  assert {
-    condition     = jsondecode(aws_sqs_queue_redrive_policy.this[0].redrive_policy).maxReceiveCount == 5
+    condition     = jsondecode(aws_sqs_queue_redrive_policy.this.redrive_policy).maxReceiveCount == 5
     error_message = "maxReceiveCount must default to 5."
   }
 
   assert {
-    condition     = jsondecode(aws_sqs_queue_redrive_allow_policy.this[0].redrive_allow_policy).redrivePermission == "byQueue"
+    condition     = jsondecode(aws_sqs_queue_redrive_allow_policy.this.redrive_allow_policy).redrivePermission == "byQueue"
     error_message = "Redrive allow policy must be byQueue."
   }
 
   assert {
-    condition     = jsondecode(aws_sqs_queue_policy.this[0].policy).Version == "2012-10-17" && jsondecode(aws_sqs_queue_policy.dlq[0].policy).Version == "2012-10-17"
+    condition     = jsondecode(aws_sqs_queue_policy.this.policy).Version == "2012-10-17" && jsondecode(aws_sqs_queue_policy.dlq.policy).Version == "2012-10-17"
     error_message = "Queue policies must set Version 2012-10-17 or AWS can hang."
   }
 
   assert {
-    condition     = jsondecode(aws_sqs_queue_policy.this[0].policy).Statement[0].Sid == "DenyInsecureTransport"
-    error_message = "Queue policy must deny non-TLS requests."
+    condition     = jsondecode(aws_sqs_queue_policy.this.policy).Statement[0].Sid == "DenyInsecureTransport" && jsondecode(aws_sqs_queue_policy.dlq.policy).Statement[0].Sid == "DenyInsecureTransport"
+    error_message = "Both queue policies must deny non-TLS requests."
   }
 
   assert {
-    condition     = jsondecode(aws_kms_key.this[0].policy).Version == "2012-10-17"
-    error_message = "Key policy must set Version 2012-10-17."
+    condition     = length(module.alarms.alarm_arns) == 0
+    error_message = "Alarms are off by default."
   }
 
   assert {
-    condition     = length(aws_cloudwatch_metric_alarm.this) == 2 && length(aws_cloudwatch_metric_alarm.this["dlq_visible_messages"].alarm_actions) == 0
-    error_message = "dev must create both alarms with no actions when no SNS topic is set."
-  }
-
-  assert {
-    condition     = aws_sqs_queue.this[0].tags["Environment"] == "dev" && aws_sqs_queue.this[0].tags["Team"] == "payments" && aws_sqs_queue.this[0].tags["ManagedBy"] == "Terraform"
+    condition     = aws_sqs_queue.this.tags["Environment"] == "dev" && aws_sqs_queue.this.tags["Team"] == "payments" && aws_sqs_queue.this.tags["ManagedBy"] == "Terraform"
     error_message = "Governance tags must win over caller tags; caller tags must still be added."
   }
 }
 
-run "fifo_naming" {
+run "fifo_settings_on_dlq" {
   command = plan
 
   variables {
@@ -151,37 +144,15 @@ run "fifo_naming" {
   }
 
   assert {
-    condition     = aws_sqs_queue.this[0].name == "core-dev-orders.fifo" && aws_sqs_queue.dlq[0].name == "core-dev-orders-dlq.fifo"
-    error_message = "FIFO queue and DLQ names must end in .fifo."
+    condition     = aws_sqs_queue.this.name == "core-dev-orders" && aws_sqs_queue.dlq.name == "core-dev-orders-dlq"
+    error_message = "Queue and DLQ names carry no FIFO suffix; the name is {application}-{environment}-{name}."
   }
 
   assert {
-    condition     = aws_sqs_queue.dlq[0].fifo_queue
+    condition     = aws_sqs_queue.dlq.fifo_queue
     error_message = "A FIFO source queue needs a FIFO DLQ."
   }
 }
-
-run "create_false_creates_nothing" {
-  command = apply
-
-  variables {
-    create = false
-  }
-
-  assert {
-    condition     = length(aws_sqs_queue.this) == 0 && length(aws_sqs_queue.dlq) == 0 && length(aws_kms_key.this) == 0 && length(aws_cloudwatch_metric_alarm.this) == 0
-    error_message = "create = false must create nothing."
-  }
-
-  assert {
-    condition     = output.arn == null && output.kms_key_arn == null && length(output.alarm_arns) == 0
-    error_message = "Outputs must be null or empty when create = false."
-  }
-}
-
-###############################################################################
-# Environment validation and prod preconditions
-###############################################################################
 
 run "rejects_unknown_environment" {
   command = plan
@@ -203,97 +174,32 @@ run "rejects_uppercase_environment" {
   expect_failures = [var.environment]
 }
 
-run "prod_requires_sns_topic" {
-  command = plan
-
-  variables {
-    environment = "prod"
-  }
-
-  expect_failures = [aws_sqs_queue.this]
-}
-
-run "prod_requires_dlq" {
-  command = plan
-
-  variables {
-    environment = "prod"
-    alarms      = { sns_topic_arn = "arn:aws:sns:us-east-1:123456789012:alerts" }
-    dlq         = { create = false }
-  }
-
-  expect_failures = [aws_sqs_queue.this]
-}
-
-run "prod_requires_max_dlq_retention" {
-  command = plan
-
-  variables {
-    environment = "prod"
-    alarms      = { sns_topic_arn = "arn:aws:sns:us-east-1:123456789012:alerts" }
-    backup      = { dlq_message_retention_seconds = 604800 }
-  }
-
-  expect_failures = [aws_sqs_queue.this]
-}
-
-run "prod_defaults" {
-  command = apply
-
-  variables {
-    environment = "prod"
-    alarms      = { sns_topic_arn = "arn:aws:sns:us-east-1:123456789012:alerts" }
-  }
-
-  assert {
-    condition     = aws_kms_key.this[0].deletion_window_in_days == 30
-    error_message = "prod key must use a 30-day deletion window."
-  }
-
-  assert {
-    condition     = contains(aws_cloudwatch_metric_alarm.this["queue_oldest_message_age"].alarm_actions, "arn:aws:sns:us-east-1:123456789012:alerts")
-    error_message = "prod alarms must notify the SNS topic."
-  }
-}
-
 ###############################################################################
-# DLQ and backup
+# DLQ retention
 ###############################################################################
 
 run "dlq_retention_must_cover_source_retention" {
   command = plan
 
   variables {
-    queue  = { message_retention_seconds = 1209600 }
-    backup = { dlq_message_retention_seconds = 604800 }
+    queue = {
+      message_retention_seconds = 1209600
+    }
+    dlq = {
+      message_retention_seconds = 604800
+    }
   }
 
   expect_failures = [aws_sqs_queue.dlq]
-}
-
-run "dev_without_dlq" {
-  command = apply
-
-  variables {
-    dlq = { create = false }
-  }
-
-  assert {
-    condition     = length(aws_sqs_queue.dlq) == 0 && length(aws_sqs_queue_redrive_policy.this) == 0 && length(aws_sqs_queue_redrive_allow_policy.this) == 0
-    error_message = "dlq.create = false must skip the DLQ and both redrive resources."
-  }
-
-  assert {
-    condition     = length(aws_cloudwatch_metric_alarm.this) == 1 && contains(keys(aws_cloudwatch_metric_alarm.this), "queue_oldest_message_age")
-    error_message = "The DLQ alarm must not exist without a DLQ."
-  }
 }
 
 run "rejects_low_max_receive_count" {
   command = plan
 
   variables {
-    dlq = { max_receive_count = 1 }
+    dlq = {
+      max_receive_count = 1
+    }
   }
 
   expect_failures = [var.dlq]
@@ -303,19 +209,37 @@ run "rejects_low_max_receive_count" {
 # Alarms
 ###############################################################################
 
-run "alarm_disable_and_override" {
+run "alarms_disable_one" {
   command = apply
 
   variables {
     alarms = {
-      disabled   = ["dlq_visible_messages"]
-      thresholds = { queue_oldest_message_age = 300 }
+      create   = true
+      disabled = ["dlq_visible_messages"]
     }
   }
 
   assert {
-    condition     = length(aws_cloudwatch_metric_alarm.this) == 1 && aws_cloudwatch_metric_alarm.this["queue_oldest_message_age"].threshold == 300
-    error_message = "A disabled key must be skipped and a threshold override applied."
+    condition     = length(module.alarms.alarm_arns) == 1 && contains(keys(module.alarms.alarm_arns), "queue_oldest_message_age")
+    error_message = "disabled must skip only the listed alarm."
+  }
+}
+
+run "alarm_threshold_override" {
+  command = apply
+
+  variables {
+    alarms = {
+      create = true
+      thresholds = {
+        queue_oldest_message_age = 300
+      }
+    }
+  }
+
+  assert {
+    condition     = length(module.alarms.alarm_arns) == 2 && local.alarm_thresholds["queue_oldest_message_age"] == 300
+    error_message = "Both alarms must exist and the threshold override must apply."
   }
 }
 
@@ -323,7 +247,11 @@ run "rejects_unknown_alarm_key" {
   command = plan
 
   variables {
-    alarms = { thresholds = { not_an_alarm = 1 } }
+    alarms = {
+      thresholds = {
+        not_an_alarm = 1
+      }
+    }
   }
 
   expect_failures = [var.alarms]
@@ -333,43 +261,50 @@ run "rejects_unknown_alarm_key" {
 # KMS
 ###############################################################################
 
-run "kms_existing_requires_key_arn" {
+run "kms_create_false_uses_sqs_owned_encryption" {
   command = plan
 
   variables {
-    kms = { mode = "existing" }
+    kms = {
+      create = false
+    }
+  }
+
+  assert {
+    condition     = aws_sqs_queue.this.sqs_managed_sse_enabled == true && aws_sqs_queue.this.kms_master_key_id == null && aws_sqs_queue.dlq.sqs_managed_sse_enabled == true
+    error_message = "kms.create = false must use SQS-owned encryption on both queues."
+  }
+}
+
+run "kms_create_false_rejects_key_id" {
+  command = plan
+
+  variables {
+    kms = {
+      create = false
+      key_id = "arn:aws:kms:us-east-1:123456789012:key/22222222-2222-4222-a222-222222222222"
+    }
   }
 
   expect_failures = [var.kms]
 }
 
-run "kms_rejects_unknown_mode" {
-  command = plan
-
-  variables {
-    kms = { mode = "shared" }
-  }
-
-  expect_failures = [var.kms]
-}
-
-run "kms_existing_key" {
+run "kms_existing_key_id" {
   command = apply
 
   variables {
     kms = {
-      mode    = "existing"
-      key_arn = "arn:aws:kms:us-east-1:123456789012:key/22222222-2222-2222-2222-222222222222"
+      key_id = "arn:aws:kms:us-east-1:123456789012:key/22222222-2222-4222-a222-222222222222"
     }
     event_sources = {
-      worker = { role_arn = "arn:aws:iam::123456789012:role/orders-worker" }
+      worker = "arn:aws:iam::123456789012:role/orders-worker"
     }
   }
 
   override_data {
     target = data.aws_kms_key.existing[0]
     values = {
-      arn         = "arn:aws:kms:us-east-1:123456789012:key/22222222-2222-2222-2222-222222222222"
+      arn         = "arn:aws:kms:us-east-1:123456789012:key/22222222-2222-4222-a222-222222222222"
       enabled     = true
       key_manager = "CUSTOMER"
       key_usage   = "ENCRYPT_DECRYPT"
@@ -378,17 +313,17 @@ run "kms_existing_key" {
   }
 
   assert {
-    condition     = length(aws_kms_key.this) == 0 && length(aws_kms_alias.this) == 0
-    error_message = "existing mode must not create a key."
+    condition     = length(module.kms) == 0
+    error_message = "An existing key must not create a key."
   }
 
   assert {
-    condition     = aws_sqs_queue.this[0].kms_master_key_id == "arn:aws:kms:us-east-1:123456789012:key/22222222-2222-2222-2222-222222222222"
-    error_message = "existing mode must encrypt with kms.key_arn."
+    condition     = aws_sqs_queue.this.kms_master_key_id == "arn:aws:kms:us-east-1:123456789012:key/22222222-2222-4222-a222-222222222222"
+    error_message = "An existing key must encrypt the queues with kms.key_id."
   }
 
   assert {
-    condition     = jsondecode(aws_iam_policy.consumer["worker"].policy).Statement[1].Resource == "arn:aws:kms:us-east-1:123456789012:key/22222222-2222-2222-2222-222222222222"
+    condition     = jsondecode(aws_iam_policy.consumer["worker"].policy).Statement[1].Resource == "arn:aws:kms:us-east-1:123456789012:key/22222222-2222-4222-a222-222222222222"
     error_message = "Consumer kms:Decrypt must be scoped to the existing key."
   }
 }
@@ -398,15 +333,14 @@ run "kms_existing_disabled_key_fails" {
 
   variables {
     kms = {
-      mode    = "existing"
-      key_arn = "arn:aws:kms:us-east-1:123456789012:key/22222222-2222-2222-2222-222222222222"
+      key_id = "arn:aws:kms:us-east-1:123456789012:key/22222222-2222-4222-a222-222222222222"
     }
   }
 
   override_data {
     target = data.aws_kms_key.existing[0]
     values = {
-      arn         = "arn:aws:kms:us-east-1:123456789012:key/22222222-2222-2222-2222-222222222222"
+      arn         = "arn:aws:kms:us-east-1:123456789012:key/22222222-2222-4222-a222-222222222222"
       enabled     = false
       key_manager = "CUSTOMER"
       key_usage   = "ENCRYPT_DECRYPT"
@@ -415,6 +349,47 @@ run "kms_existing_disabled_key_fails" {
   }
 
   expect_failures = [data.aws_kms_key.existing]
+}
+
+run "kms_module_key_policy" {
+  command = apply
+
+  module {
+    source = "../../security/kms"
+  }
+
+  variables {
+    grants = [
+      {
+        sid                = "AllowSnsToSendToSqs"
+        service_principals = ["sns.amazonaws.com"]
+        actions            = ["kms:Decrypt", "kms:GenerateDataKey"]
+      },
+    ]
+  }
+
+  assert {
+    condition     = aws_kms_key.this.enable_key_rotation && aws_kms_key.this.deletion_window_in_days == 30
+    error_message = "The key must rotate and default to a 30-day deletion window."
+  }
+
+  assert {
+    condition     = aws_kms_alias.this.name == "alias/core-dev-orders"
+    error_message = "KMS alias must be alias/{application}-{environment}-{name}."
+  }
+
+  assert {
+    condition     = jsondecode(aws_kms_key.this.policy).Version == "2012-10-17"
+    error_message = "Key policy must set Version 2012-10-17."
+  }
+
+  assert {
+    condition = length([
+      for s in jsondecode(aws_kms_key.this.policy).Statement : s
+      if s.Sid == "AllowSnsToSendToSqs" && keys(s.Principal) == ["Service"] && !contains(keys(s), "Condition")
+    ]) == 1
+    error_message = "A grant must become one statement with only its non-empty principal type and no Condition when none is given."
+  }
 }
 
 ###############################################################################
@@ -426,12 +401,12 @@ run "producer_and_consumer_contracts" {
 
   variables {
     producers = {
-      order_events = { type = "sns", arn = "arn:aws:sns:us-east-1:123456789012:order-events" }
-      nightly      = { type = "eventbridge", arn = "arn:aws:events:us-east-1:123456789012:rule/nightly" }
-      api          = { type = "iam_role", arn = "arn:aws:iam::123456789012:role/orders-api" }
+      order_events = "arn:aws:sns:us-east-1:123456789012:order-events"
+      nightly      = "arn:aws:events:us-east-1:123456789012:rule/nightly"
+      api          = "arn:aws:iam::123456789012:role/orders-api"
     }
     event_sources = {
-      worker = { role_arn = "arn:aws:iam::123456789012:role/service/orders-worker" }
+      worker = "arn:aws:iam::123456789012:role/service/orders-worker"
     }
   }
 
@@ -453,41 +428,41 @@ run "producer_and_consumer_contracts" {
   }
 
   assert {
-    condition     = length([for s in jsondecode(aws_sqs_queue_policy.this[0].policy).Statement : s if s.Sid == "AllowSnsSendMessage" && s.Action == "sqs:SendMessage"]) == 1
+    condition     = length([for s in jsondecode(aws_sqs_queue_policy.this.policy).Statement : s if s.Sid == "AllowSnsSendMessage" && s.Action == "sqs:SendMessage"]) == 1
     error_message = "SNS producer must get sqs:SendMessage only."
   }
 
   assert {
-    condition     = length([for s in jsondecode(aws_sqs_queue_policy.this[0].policy).Statement : s if s.Sid == "AllowEventBridgeSendMessage"]) == 1
+    condition     = length([for s in jsondecode(aws_sqs_queue_policy.this.policy).Statement : s if s.Sid == "AllowEventBridgeSendMessage"]) == 1
     error_message = "EventBridge producer statement is missing."
   }
 
   assert {
     condition = length([
-      for s in jsondecode(aws_kms_key.this[0].policy).Statement : s
-      if s.Sid == "ConsumersDecryptViaSqs" && s.Action == "kms:Decrypt" && try(s.Condition.StringEquals["kms:ViaService"], "") == "sqs.us-east-1.amazonaws.com"
+      for g in local.kms_grants : g
+      if g.sid == "ConsumersDecryptViaSqs" && g.actions == ["kms:Decrypt"] && try(g.condition.StringEquals["kms:ViaService"], "") == "sqs.us-east-1.amazonaws.com"
     ]) == 1
-    error_message = "Key policy must give consumers kms:Decrypt via SQS only."
+    error_message = "Key policy grants must give consumers kms:Decrypt via SQS only."
   }
 
   assert {
-    condition     = length([for s in jsondecode(aws_kms_key.this[0].policy).Statement : s if s.Sid == "AllowSnsToSendToSqs"]) == 1
-    error_message = "Key policy must let SNS use the key when SNS is a producer."
+    condition     = length([for g in local.kms_grants : g if g.sid == "AllowSnsToSendToSqs"]) == 1
+    error_message = "Key policy grants must let SNS use the key when SNS is a producer."
   }
 }
 
-run "consumer_without_attachment" {
+run "cross_account_consumer_not_attached" {
   command = apply
 
   variables {
     event_sources = {
-      remote = { role_arn = "arn:aws:iam::210987654321:role/remote-worker", attach_policy = false }
+      remote = "arn:aws:iam::210987654321:role/remote-worker"
     }
   }
 
   assert {
     condition     = length(aws_iam_role_policy_attachment.consumer) == 0 && length(output.consumer_policy_arns) == 1
-    error_message = "attach_policy = false must create the policy but not attach it."
+    error_message = "A role in another account must get the policy output but no attachment."
   }
 }
 
@@ -496,7 +471,7 @@ run "rejects_unknown_producer_type" {
 
   variables {
     producers = {
-      bucket = { type = "s3", arn = "arn:aws:s3:::bucket" }
+      stream = "arn:aws:kinesis:eu-west-1:123456789012:stream/orders"
     }
   }
 
@@ -507,7 +482,9 @@ run "rejects_fifo_setting_on_standard_queue" {
   command = plan
 
   variables {
-    queue = { content_based_deduplication = true }
+    queue = {
+      content_based_deduplication = true
+    }
   }
 
   expect_failures = [var.queue]

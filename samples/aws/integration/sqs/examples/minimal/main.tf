@@ -1,7 +1,7 @@
 # Minimal dev queue: three inputs. You get a source queue with long polling, a
-# 14-day DLQ restricted to this queue, a dedicated rotating KMS key, TLS-only queue
+# 7-day DLQ restricted to this queue, a dedicated rotating KMS key, TLS-only queue
 # policies and two CloudWatch alarms (no notifications until alarms.sns_topic_arn
-# is set). Promote by changing environment; prod then asks for an SNS topic.
+# is set). environment is a label only: set the prod values in your stack, not by a switch.
 
 terraform {
   required_version = ">= 1.9.0"
@@ -19,8 +19,9 @@ provider "aws" {
 }
 
 module "orders_queue" {
-  # Placeholder ref: replace with the released tag your stack pins.
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sqs?ref=aws/sqs/v1.0.0"
+  # This sample module. A stack outside this repository uses the git source with the
+  # released tag it pins (see the README usage examples).
+  source = "../.."
 
   application = "core"
   environment = "dev"

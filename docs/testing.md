@@ -65,7 +65,7 @@ A suite covers, for every resource the module manages:
    and any truncation or override the module implements.
 2. **Tags** — `Application`, `Environment` and `Name` on every taggable resource, caller tags
    kept, and sub-resource `Name` overrides. Assert governance precedence only on a module that
-   merges governance tags last ([governance tags](naming-and-tagging.md#governance-tags-and-merge-precedence)), and never assert the overwrite.
+   merges governance tags last ([mandatory tags](module-standard/12-naming-and-tagging.md#additional-tags-and-merge-order)), and never assert the overwrite.
 3. **Security defaults** — KMS wiring, encryption, TLS, public access, deletion protection,
    logging and retention: whatever the module enforces.
 4. **Parameters** — the shipped defaults, a run that overrides several optional inputs, and
