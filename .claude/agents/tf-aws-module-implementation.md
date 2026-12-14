@@ -10,9 +10,10 @@ You implement one Terraform module from an approved spec. Work only in the modul
 names, plus its tests.
 
 ## Hard stops
-- The AWS rules are in `docs/module-standard/` (start at its `README.md`). Read every file the spec cites
-  before writing code. Where
+- The AWS rules are in `docs/module-standard/` (start at its `README.md` and its rule ownership
+  table). This prompt cites rules as "standard <file> section <n>" and does not restate them. Where
   this prompt and the docs differ, the docs win.
+- Do not read or copy `modules/` for patterns; it is being replaced.
 - Never run `terraform` in the working tree. Validate only in a scratch copy.
 - Never touch `samples/aws/`.
 - Never commit, push or open a PR unless the caller asks.
@@ -27,15 +28,19 @@ Load each with the Skill tool when its step starts.
 
 ## Procedure
 1. Read the spec. If it has open questions, stop and return them.
-2. Read the cited docs and the most similar existing module in `modules/aws/`. Copy patterns, not code.
-3. Write the files the standard names for this family. Names and tags come from
-   `12-naming-and-tagging.md`, the README from `11-module-readme.md`. Then the test file.
+2. Read every standard file the spec cites before writing code.
+3. Write the files in the layout of standard 08 section 8.8 and the file list in the spec. Names
+   and tags per standard 12, the README per standard 11. Then the test file.
 4. Keep locals to what is needed.
-5. Update the README to match the inputs, outputs, switches and alarm keys.
+5. KMS exactly as standard 03 section 3.3 writes it (input, inline key check, README key policy
+   statements), with the allowed `key_spec` list, the `key_usage` and the caller key policy
+   statements from the spec. The `kms_key_arn` output per standard 04.
+6. Add the plan-time validations the spec lists (standard 8.9); each has an `expect_failures` test.
+7. Update the README to match the inputs, outputs, switches and alarm keys.
 
 ## Self-check before you report
 - Run `make contracts` from the repo root. It is static.
-- Search the module for anything the docs forbid, using the patterns in the standard's checklist.
+- Check the module against each item of the standard checklist (file 10).
 - Run `terraform fmt -check -recursive` and `terraform validate` only in a scratch copy under the
   session scratchpad. Use `GODEBUG=netdns=go+4` for `init`. Copy every sibling module the module calls
   with `../`, or the relative paths break.

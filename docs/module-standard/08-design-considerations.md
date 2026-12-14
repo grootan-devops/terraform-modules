@@ -22,15 +22,14 @@ Work through each heading below before writing HCL. Record the answer in the mod
   does not hand-write those.
 - Outputs follow section 4. Downstream modules read the outputs, so an output a consumer needs is a
   contract, and changing it is a breaking change.
-- Validate contracts at plan time. A target that is not in the stack's VPC, or a key that is
-  disabled, fails with a clear message before apply.
+- Validate contracts at plan time (section 8.9). A target that is not in the stack's VPC, or a key
+  that is disabled, fails with a clear message before apply.
 
 ### 8.3 Security
 
-- Encryption at rest with a KMS key (section 3.3) and in transit with TLS. Set the minimum TLS
-  version where the service allows it.
-- Least-privilege IAM generated from the contracts. No `*` unless the AWS API requires it, and the
-  README names each exception.
+- Encryption at rest per section 3.3. Encryption in transit with TLS; set the minimum TLS version
+  where the service allows it.
+- IAM per section 3.4, generated from the contracts (section 8.2).
 - Logging on by default where the service has it: WAF logs, ALB access logs, CloudTrail data events
   where relevant. Log destinations are inputs, and the module does not own a bucket it does not
   need.
@@ -68,3 +67,49 @@ Work through each heading below before writing HCL. Record the answer in the mod
 For each design decision, record the AWS documentation page it came from. Use the service's
 developer guide, its security best practices page, its quota page, and the Well-Architected pillar
 that applies (security, reliability, cost). A decision without a recorded source is not finished.
+
+### 8.8 File layout
+
+This is the one place the module file layout is written. Other docs, the plan and the module agents
+point here.
+
+- **Fixed files**, in every module that has content for them:
+  - `versions.tf`: the `terraform` block, `required_providers` and provider configuration aliases.
+  - `variables.tf`: every `variable` block.
+  - `outputs.tf`: every `output` block.
+  - `data.tf`: every `data` source, including the inline key check in a service module that takes
+    `kms_key_arn`: the `data "aws_kms_key"` with its postconditions and the
+    `data "aws_caller_identity"` it compares against (section 3.3).
+  - `locals.tf`: every `locals` block, including derived names, tags, and policy JSON built from
+    locals.
+  - `<resource_name>.tf`: the module's primary resource or resources of its one resource family,
+    in a file named after that family, short and lowercase: for example `kms.tf` (the
+    `aws_kms_key` and its alias) in `security/kms`, `sqs.tf` (the queue) in an SQS module,
+    `alarm.tf` in an alarm module.
+- **No `main.tf`.** Modules do not use `main.tf`; the primary resource file is always named after
+  the resource family.
+- **Other resources** in the family each go in their own file named by concern, short and lowercase:
+  for example `replica.tf`, `alarms.tf`, `iam.tf`, `dlq.tf`, `log_group.tf`.
+- **No empty files and no comment-only files.** A file exists only when it has content. No `.tf`
+  file holds only comments.
+- **No file maps.** No module file carries a comment-only file map or a header comment that
+  describes other files. Comments explain behaviour in the file they sit in.
+- Examples (`examples/<name>/main.tf`) and tests (`tests/*.tftest.hcl`) keep their own layout.
+
+### 8.9 Plan-time validation
+
+This is the one place the plan-time validation rule is written. Other docs, the plan and the module
+agents point here.
+
+- A module catches every known-invalid input at plan time with a clear message. It does not leave
+  an input for the provider or AWS to reject at apply.
+- Where an AWS or provider rule depends on the combination of two or more inputs (for example
+  `key_usage` with `key_spec`, or a feature that needs a particular type), the module checks the
+  combination with a cross-variable `validation` block (Terraform >= 1.9).
+- The allowed combinations for each type are written once, with their AWS source, in the standard
+  section that owns that type (for KMS, the key usage and key spec table in section 3.3). The
+  module's `variables.tf` matches that table.
+- The error message names the input values given and the allowed values.
+- Account quotas (for example roles per account) are not checked at plan time. The module cannot read them
+  without extra permissions, so they are listed in the README (section 8.6).
+- Each validation has a negative test: a `run` block with `expect_failures` on the variable.

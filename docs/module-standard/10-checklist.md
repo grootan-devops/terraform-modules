@@ -1,18 +1,24 @@
 ## 10. Checklist for a new or changed module
 
-- [ ] `application`, `environment`, `name` present; `environment` validated as a label
-- [ ] No default or precondition depends on `environment`
-- [ ] No top-level `create`; optional resources have a switch in their own object (`alarms.create`, `kms.create`); always-needed resources (for example the SQS DLQ) are always created
-- [ ] Alarms object with `create` (default off), `sns_topic_arn`, `disabled` and `thresholds`; alarm keys documented
-- [ ] Recovery: native where supported; SQS uses the DLQ with `dlq.message_retention_seconds` (7-day default, caller-configurable, capped at 14); exemptions stated
-- [ ] `kms` object with `create`, `key_id`, `administrator_arns` and `deletion_window_in_days`; `create = false` behaviour stated
-- [ ] Integration inputs are ARN maps validated per type where the type comes from the ARN; the module writes the policies
-- [ ] HA setting from the caller's input where the service supports it
-- [ ] No `region`; aliases only when needed
-- [ ] `required_version` matches features used
-- [ ] No plain-string secrets, no `data` secret reads
-- [ ] Roles scoped from integrations, no unexplained `*`
-- [ ] `permissions_boundary_arn` optional, default `null`
-- [ ] `for_each` for every collection; no `moved`/`removed` shims (breaking changes accepted)
-- [ ] Baseline outputs, plus module-specific outputs in the README
-- [ ] Tests, examples, README and CHANGELOG updated
+Each item cites the section that owns the rule (see the rule ownership table in
+[README.md](README.md#rule-ownership)). The checklist states no rule of its own.
+
+- [ ] File layout: file 08 section 8.8
+- [ ] Plan-time validation, each with an `expect_failures` test: file 08 section 8.9
+- [ ] Required `application`, `environment`, `name`; `environment` as a label: file 02 section 2
+- [ ] Switches (no top-level `create`, per-object switches, always-created resources): file 02 section 2
+- [ ] Alarms object and documented keys: file 03 section 3.1
+- [ ] Recovery, or a stated exemption: file 03 section 3.2 (SQS: file 09 section 8a.1)
+- [ ] `kms_key_arn`, the inline key check, no key created, caller key policy statements in the README: file 03 section 3.3
+- [ ] Baseline outputs (including `kms_key_arn`), module-specific outputs in the README: file 04
+- [ ] Integration contracts: file 08 section 8.2
+- [ ] IAM, `permissions_boundary_arn`, no guardrails: file 03 section 3.4
+- [ ] HA: file 03 section 3.5
+- [ ] Region, provider blocks and aliases: file 06 Region and providers
+- [ ] `required_version` and provider floor: file 06
+- [ ] Secrets: file 06 Secrets
+- [ ] `for_each`, no backward compatibility, no `moved`/`removed`: file 05
+- [ ] Names and tags: file 12
+- [ ] Latest resources only: file 09 section 8a
+- [ ] README sections: file 11
+- [ ] Tests and examples (file 07), README and `CHANGELOG.md` (file 05) updated

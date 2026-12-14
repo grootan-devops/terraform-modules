@@ -4,7 +4,9 @@
 
 Resolved: **no `region` variable**. The calling stack owns the region and its provider. A module that needs a second region (for example a KMS replica
 or S3 cross-region replication) declares `configuration_aliases = [aws.replica]` and the stack
-passes the aliased provider. Nothing else is region-aware.
+passes the aliased provider. Nothing else is region-aware. A module has no `provider` block; it
+declares only `required_providers` (and `configuration_aliases` when needed) in `versions.tf`
+(section 8.8).
 
 ### Terraform version
 
@@ -14,8 +16,9 @@ for every module would break consumers on older Terraform for no benefit.
 
 ### Provider version
 
-Every module uses a minimum bound only, `>= 6.0.0`, with no upper bound. An upper bound cannot stop
-a breaking provider release, so it only causes dependency conflicts for callers.
+Every module uses a minimum bound only, `hashicorp/aws >= 6.75.0` (the release the modules are
+designed and validated against), with no upper bound. An upper bound cannot stop a breaking
+provider release, so it only causes dependency conflicts for callers.
 
 ### Secrets
 

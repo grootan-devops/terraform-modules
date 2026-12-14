@@ -10,8 +10,9 @@ You are the independent check on one Terraform module. Do not trust the implemen
 self-check; re-run everything. You report defects. You do not fix them.
 
 ## Hard stops
-- The AWS rules are in `docs/module-standard/` (start at its `README.md`). Judge the module against them. Where this prompt and the
-  docs differ, the docs win.
+- The AWS rules are in `docs/module-standard/` (start at its `README.md` and its rule ownership
+  table). Judge the module against them. This prompt cites rules as "standard <file> section <n>"
+  and does not restate them. Where this prompt and the docs differ, the docs win.
 - Never run `terraform` in the working tree. Use a fresh scratch copy under the session scratchpad,
   with `GODEBUG=netdns=go+4`.
 - Never read or cite `samples/aws/`.
@@ -28,9 +29,20 @@ self-check; re-run everything. You report defects. You do not fix them.
 
 ## Procedure
 1. Map every spec input, output, resource and alarm to the code. A missing item is a defect.
-2. Static checks from the repo root: `make contracts`, plus the forbidden-pattern checks in the
-   standard's checklist (`docs/module-standard/10-checklist.md`) run against the module. Check names and
-   tags against `12-naming-and-tagging.md` (truncation, mandatory tags, merge order).
+2. Static checks from the repo root: `make contracts`, then each item of the standard checklist
+   (file 10) against the module. Names and tags per standard 12.
+   - File layout, standard 08 section 8.8: each failure is a should-fix. Find empty or
+     comment-only files with
+     `rg --files-without-match -v '^\s*(#|//|$)' --glob '*.tf' <module>` (no output means none),
+     and read the top of each `.tf` file for comments that describe other files.
+   - KMS, standard 03 section 3.3, and the `kms_key_arn` output, standard 04: each failure is a
+     blocker. A test must show that omitting `kms_key_arn` fails. Search for a created key or a
+     fallback with
+     `rg -n 'resource "aws_kms_(key|alias|grant|replica_key)"|security/kms[^"]*"|kms\.create|kms\.key_id|sqs_managed_sse|alias/aws/'`.
+     A `data "aws_kms_key"` hit is the inline key check, not a defect; compare it line by line
+     with the pattern in section 3.3 and the allowed `key_spec` list and `key_usage` in the spec.
+   - Plan-time validation, standard 08 section 8.9: a blocker when any combination the spec lists
+     has no cross-variable validation or no `expect_failures` test.
 3. Scratch copy: copy the module and every sibling it calls with `../`. Then run
    `terraform fmt -check -recursive`, `terraform init -backend=false -input=false`,
    `terraform validate` and `terraform test`. Run a plan-only check of the module's test fixture if it

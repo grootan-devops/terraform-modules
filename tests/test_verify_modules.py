@@ -1,6 +1,7 @@
 """Regression tests for the native module documentation contract."""
 
 from pathlib import Path
+import shutil
 import tempfile
 import unittest
 
@@ -226,6 +227,224 @@ class ProviderFamilyContractTests(unittest.TestCase):
             verify_modules.contract_checks(module),
             ["modules/azure/storage/account: provider family 'azure' has no contract in FAMILIES"],
         )
+
+
+README_SECTIONS = """# AWS Example Module
+Provisions an example.
+
+### Architecture & Managed Resources
+### Security & Compliance Guardrails
+## Requirements & Providers
+## Usage Examples
+### Minimal Working Example
+### Complete Production Example
+## Inputs Specification
+## Outputs Specification
+"""
+
+
+class RebuiltModuleStandardTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        root = Path(self.temp.name)
+        for name in ("ROOT", "MODULES"):
+            original = getattr(verify_modules, name)
+            self.addCleanup(setattr, verify_modules, name, original)
+        verify_modules.ROOT = root
+        verify_modules.MODULES = root / "modules"
+        self.module = root / "modules/aws/messaging/queue"
+        self.module.mkdir(parents=True)
+        (self.module / "variables.tf").write_text(
+            'variable "application" {}\nvariable "environment" {}\nvariable "name" {}\n'
+        )
+        (self.module / "README.md").write_text(README_SECTIONS)
+        for example in ("minimal", "complete"):
+            (self.module / "examples" / example).mkdir(parents=True)
+            (self.module / "examples" / example / "main.tf").write_text("module \"q\" {}\n")
+
+    def findings(self):
+        return verify_modules.standard_checks(self.module)
+
+    def add(self, filename, text):
+        (self.module / filename).write_text(text)
+
+    def test_examples_are_not_modules(self):
+        (self.module / "main.tf").write_text('resource "aws_sqs_queue" "this" {}\n')
+        self.assertEqual(verify_modules.modules(), [self.module])
+
+    def test_example_directory_is_checked_through_its_parent(self):
+        self.assertEqual(
+            verify_modules.example_directories(self.module),
+            [self.module / "examples/complete", self.module / "examples/minimal"],
+        )
+
+    def test_compliant_rebuilt_module_has_no_findings(self):
+        self.assertEqual(self.findings(), [])
+
+    def test_old_module_without_examples_is_not_checked(self):
+        shutil.rmtree(self.module / "examples")
+        (self.module / "README.md").write_text("# Old\n")
+        self.add("variables.tf", 'variable "region" {}\n')
+        self.assertEqual(self.findings(), [])
+
+    def test_standard_rejects_region_variable(self):
+        self.add("extra.tf", 'variable "region" {\n  type = string\n}\n')
+        self.assertTrue(any("region" in item for item in self.findings()))
+
+    def test_standard_rejects_provider_block(self):
+        self.add("extra.tf", 'provider "aws" {\n  region = "us-east-1"\n}\n')
+        self.assertTrue(any("provider block" in item for item in self.findings()))
+
+    def test_standard_rejects_moved_and_removed_blocks(self):
+        self.add("extra.tf", 'moved {\n  from = a.b\n  to   = a.c\n}\n')
+        self.assertTrue(any("moved" in item for item in self.findings()))
+        self.add("extra.tf", 'removed {\n  from = a.b\n}\n')
+        self.assertTrue(any("removed" in item for item in self.findings()))
+
+    def test_standard_rejects_top_level_create(self):
+        self.add("extra.tf", 'variable "create" {\n  type = bool\n}\n')
+        self.assertTrue(any("top-level create" in item for item in self.findings()))
+
+    def test_standard_rejects_is_prod(self):
+        self.add("extra.tf", "locals {\n  is_prod = var.environment == \"prod\"\n}\n")
+        self.assertTrue(any("is_prod" in item for item in self.findings()))
+
+    def test_comments_do_not_trigger_forbidden_patterns(self):
+        self.add("extra.tf", '# no provider "aws" {, no variable "region", no is_prod here\n')
+        self.assertEqual(self.findings(), [])
+
+    def test_standard_requires_name_variable(self):
+        self.add("variables.tf", 'variable "application" {}\nvariable "environment" {}\n')
+        self.assertTrue(any("'name'" in item for item in self.findings()))
+
+    def test_standard_requires_both_examples(self):
+        for example in ("minimal", "complete"):
+            with self.subTest(example=example):
+                shutil.rmtree(self.module / "examples" / example)
+                self.assertTrue(any(f"examples/{example}" in item for item in self.findings()))
+                (self.module / "examples" / example).mkdir()
+                (self.module / "examples" / example / "main.tf").write_text("\n")
+
+    def test_example_directory_without_terraform_files_does_not_count(self):
+        (self.module / "examples/minimal/main.tf").unlink()
+        self.assertTrue(any("examples/minimal" in item for item in self.findings()))
+
+    def test_readme_must_have_every_section_in_order(self):
+        for heading in README_SECTIONS.splitlines()[3:]:
+            if not heading.startswith("#"):
+                continue
+            with self.subTest(heading=heading):
+                self.add("README.md", README_SECTIONS.replace(heading + "\n", ""))
+                self.assertTrue(any(heading in item for item in self.findings()))
+        self.add("README.md", README_SECTIONS.replace(
+            "## Inputs Specification\n## Outputs Specification\n",
+            "## Outputs Specification\n## Inputs Specification\n",
+        ))
+        self.assertTrue(any("Outputs Specification" in item for item in self.findings()))
+
+    def test_missing_readme_is_left_to_contract_checks(self):
+        (self.module / "README.md").unlink()
+        self.assertEqual(self.findings(), [])
+
+    def test_example_sources_are_localised_only_in_the_scratch_copy(self):
+        text = (
+            'module "q" {\n  source = "git::https://github.com/grootan-devops/terraform-modules.git//'
+            'modules/aws/messaging/queue?ref=<version>"\n}\n'
+        )
+        localised = verify_modules.localise_sources(text, Path("/scratch"))
+        self.assertIn('source = "/scratch/modules/aws/messaging/queue"', localised)
+        self.assertNotIn("git::", localised)
+
+    def test_example_validation_runs_in_a_scratch_copy(self):
+        for example in ("minimal", "complete"):
+            (self.module / "examples" / example / "main.tf").write_text(
+                'module "q" {\n  source = "git::https://github.com/grootan-devops/terraform-modules.git//'
+                'modules/aws/messaging/queue?ref=<version>"\n}\n'
+            )
+        calls = []
+
+        def fake_run(command, cwd, allowed_errors=()):
+            calls.append((command, cwd))
+            self.assertNotIn(verify_modules.ROOT, [cwd, *cwd.parents])
+            self.assertIn("/modules/aws/messaging/queue", (cwd / "main.tf").read_text())
+            return True
+
+        original = verify_modules.run
+        verify_modules.run = fake_run
+        self.addCleanup(setattr, verify_modules, "run", original)
+        verify_modules.validate_examples(self.module)
+        commands = [c[0][:3] for c in calls if c[1].name == "minimal"]
+        self.assertEqual(
+            commands,
+            [["terraform", "fmt", "-check"], ["terraform", "init", "-backend=false"], ["terraform", "validate"]],
+        )
+        self.assertIn(
+            "git::", (self.module / "examples/minimal/main.tf").read_text(), "working tree untouched"
+        )
+
+
+class KmsKeyContractTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        root = Path(self.temp.name)
+        for name in ("ROOT", "MODULES"):
+            original = getattr(verify_modules, name)
+            self.addCleanup(setattr, verify_modules, name, original)
+        verify_modules.ROOT = root
+        verify_modules.MODULES = root / "modules"
+        self.module = root / "modules/aws/integration/sqs"
+        self.module.mkdir(parents=True)
+        (self.module / "examples").mkdir()
+        self.variables = self.module / "variables.tf"
+
+    def findings(self):
+        return verify_modules.kms_key_checks(self.module)
+
+    def test_module_without_examples_is_not_checked(self):
+        (self.module / "examples").rmdir()
+        self.variables.write_text('variable "kms_key_arn" {\n  type = string\n  default = null\n}\n')
+        self.assertEqual(self.findings(), [])
+
+    def test_rebuilt_module_missing_nullable_is_flagged(self):
+        self.variables.write_text('variable "kms_key_arn" {\n  type = string\n}\n')
+        self.assertEqual(
+            self.findings(),
+            [f"{self.variables.relative_to(verify_modules.ROOT)}: variable 'kms_key_arn' must set nullable = false"],
+        )
+
+    def test_required_non_null_key_passes(self):
+        self.variables.write_text(
+            'variable "kms_key_arn" {\n  type     = string\n  nullable = false\n}\n'
+        )
+        self.assertEqual(self.findings(), [])
+
+    def test_key_with_default_is_reported(self):
+        self.variables.write_text(
+            'variable "kms_key_arn" {\n  type     = string\n  default  = null\n  nullable = false\n}\n'
+        )
+        self.assertEqual(
+            self.findings(),
+            [f"{self.variables.relative_to(verify_modules.ROOT)}: variable 'kms_key_arn' must not set a default"],
+        )
+
+    def test_key_without_nullable_false_is_reported(self):
+        self.variables.write_text('variable "kms_key_id" {\n  type = string\n}\n')
+        self.assertEqual(
+            self.findings(),
+            [f"{self.variables.relative_to(verify_modules.ROOT)}: variable 'kms_key_id' must set nullable = false"],
+        )
+
+    def test_module_without_the_key_variable_is_not_checked(self):
+        self.variables.write_text('variable "name" {\n  type = string\n  default = "x"\n}\n')
+        self.assertEqual(self.findings(), [])
+
+    def test_commented_out_variable_is_not_checked(self):
+        self.variables.write_text(
+            '# variable "kms_key_arn" {\n#   default = null\n# }\n'
+        )
+        self.assertEqual(self.findings(), [])
 
 
 if __name__ == "__main__":

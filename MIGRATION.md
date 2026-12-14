@@ -8,6 +8,78 @@ To upgrade, apply every section after your pinned version up to the target, olde
 Newer sections are split into **Required** (the upgrade breaks or misbehaves without it),
 **Recommended** (aligns an existing stack with the current standards) and **Verify**.
 
+## Unreleased (Wave 0)
+
+Applies to the next release only. Apply every item below that touches your stack.
+
+### Required
+
+- **Rewritten `security/kms`: inputs and outputs renamed.** Old way:
+
+  ```hcl
+  module "kms" {
+    source              = ".../modules/aws/security/kms?ref=3.1.0"
+    application         = "orders"
+    environment         = "prod"
+    name                = "data"
+    customer_master_key_spec = "SYMMETRIC_DEFAULT"
+    enable_key_rotation = true
+    rotation_period_in_days = 365
+    replica_key         = { create = true, region = "us-west-2" }
+    policy_json         = data.aws_iam_policy_document.kms.json
+  }
+  output "key" { value = module.kms.key_arn }
+  ```
+
+  New way: the module needs both providers, typed inputs and the new output names.
+
+  ```hcl
+  module "kms" {
+    source      = ".../modules/aws/security/kms?ref=<version>"
+    providers   = { aws = aws, aws.replica = aws.replica }
+    application = "orders"
+    environment = "prod"
+    name        = "data"
+    key_spec    = "SYMMETRIC_DEFAULT"
+    rotation    = { period_in_days = 365 }
+    multi_region = true
+    replica     = { create = true }
+    administrator_arns = ["arn:aws:iam::111122223333:role/kms-admin"]
+    key_user_arns      = { api = "arn:aws:iam::111122223333:role/orders-api" }
+  }
+  output "key" { value = module.kms.arn }
+  ```
+
+  Renames: `customer_master_key_spec` to `key_spec`; `enable_key_rotation` and `rotation_period_in_days` to
+  `rotation`; `replica_key` to `replica` (no `region`: the replica Region is the `aws.replica` provider).
+  Removed: `policy_json` (use `administrator_arns`, `key_user_arns`, `decrypt_only_arns`, `grant_user_arns`
+  and `service_principals`) and `is_enabled`. Outputs: `key_arn` to `arn`, `key_id` to `id`,
+  `replica_key_arn` to `replica_arn`.
+
+- **Replica keys stay in the same module.** Old way: a replica was created by the module with a
+  `region` value. New way: set `multi_region = true` and `replica = { create = true }`, and map `aws.replica`
+  to a provider for the replica Region. There is no separate replica module.
+
+- **Alias and key policy change.** The alias is now `alias/<application>-<environment>-<name>` (it was
+  `alias/<name>-key`), so Terraform replaces the alias. Point consumers at the key `arn` output, not the alias
+  name. The key policy is now inline on the key (no `aws_kms_key_policy`). Read the plan: the key is replaced
+  only when `key_usage`, `key_spec` or `multi_region` changes.
+
+- **Service modules take a key ARN; they do not create keys.** Create the key once at the stack root with
+  `security/kms` and pass its `arn` as `kms_key_arn` to each service module. A service module does not call
+  `security/kms` or any child of it.
+
+- **Monitoring modules moved to observability.** Old path: `monitoring/cloudwatch/alarm`. New
+  path: `modules/aws/observability/cloudwatch/alarm` (also `composite-alarm` and `log-group`). The old
+  `samples/aws` tree was removed; a stack that used it switches to the module path, and there is no `moved` block.
+
+### Verify
+
+- `terraform plan` on a stack that used the old KMS module shows the alias replaced and no change to the
+  key's `arn` unless `key_usage`, `key_spec` or `multi_region` changed. Stop and review if it shows the key
+  replaced.
+- `terraform validate` passes, which shows any old input name still in use.
+
 ## 3.1.0
 
 No migration is required. This release only updates dependencies.

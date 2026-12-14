@@ -26,6 +26,7 @@ terraform.rc
 
 # Ignore lock files
 .terraform.lock.hcl
+!**/examples/**/.terraform.lock.hcl
 
 # OS & Editor files
 .DS_Store

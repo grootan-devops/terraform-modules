@@ -30,24 +30,34 @@ All AWS modules are organized into functional domain categories under `modules/a
 | | [`modules/aws/network/cloudfront`](../modules/aws/network/cloudfront) | `aws_cloudfront_distribution`, `aws_cloudfront_origin_access_control` | CIS CloudFront 1.1 |
 | | [`modules/aws/network/vpc`](../modules/aws/network/vpc) | `aws_vpc`, `aws_subnet`, `aws_flow_log`, `aws_vpc_endpoint` | CIS VPC 3.1 - 3.9 |
 | | [`modules/aws/network/waf`](../modules/aws/network/waf) | `aws_wafv2_web_acl`, `aws_wafv2_ip_set`, `aws_wafv2_logging_configuration` | OWASP Top 10 |
+| **Observability** | [`modules/aws/observability/cloudwatch/alarm`](../modules/aws/observability/cloudwatch/alarm) | `aws_cloudwatch_metric_alarm`, `aws_cloudwatch_alarm_mute_rule` | Alarm Coverage |
+| | [`modules/aws/observability/cloudwatch/composite-alarm`](../modules/aws/observability/cloudwatch/composite-alarm) | `aws_cloudwatch_composite_alarm` | Alarm Hierarchy |
+| | [`modules/aws/observability/cloudwatch/log-group`](../modules/aws/observability/cloudwatch/log-group) | `aws_cloudwatch_log_group`, `aws_cloudwatch_log_resource_policy`, `aws_cloudwatch_log_data_protection_policy` | KMS-encrypted Logs |
 | **Security** | [`modules/aws/security/cognito`](../modules/aws/security/cognito) | `aws_cognito_user_pool`, `aws_cognito_user_pool_risk_configuration` | NIST SP 800-63B |
+| | [`modules/aws/security/iam/role`](../modules/aws/security/iam/role) | `aws_iam_role`, `aws_iam_role_policy`, `aws_iam_role_policy_attachment` | Least-privilege IAM |
 | | [`modules/aws/security/kms`](../modules/aws/security/kms) | `aws_kms_key`, `aws_kms_alias`, `aws_kms_replica_key` | CIS KMS 2.8, 2.9 |
 | | [`modules/aws/security/secrets-manager`](../modules/aws/security/secrets-manager) | `aws_secretsmanager_secret`, `aws_secretsmanager_secret_rotation` | CIS Secrets 1.1 |
 | **Storage** | [`modules/aws/storage/amplify`](../modules/aws/storage/amplify) | `aws_amplify_app`, `aws_amplify_branch`, `aws_amplify_domain_association` | Static Web Baseline |
 | | [`modules/aws/storage/efs`](../modules/aws/storage/efs) | `aws_efs_file_system`, `aws_efs_mount_target`, `aws_efs_file_system_policy` | CIS EFS 1.1 |
 | | [`modules/aws/storage/s3`](../modules/aws/storage/s3) | `aws_s3_bucket`, `aws_s3_bucket_public_access_block`, `aws_s3_bucket_policy` | CIS S3 2.1.1 - 2.1.5 |
 
+Wave 0 catalogue notes:
+
+- `integration/sqs` is not a Wave 0 module. It is rewritten in Wave 1 (plan task 1.2) and creates its own DLQ (`<name>-dlq`) with the same `kms_key_arn`.
+- There is no `integration/dlq` module. The DLQ is part of `integration/sqs`.
+
 ---
 
 ## 2. Mandatory Cryptographic Key Governance (KMS CMK)
 
-Silent fallbacks to AWS default managed keys (`aws/s3`, `aws/rds`, `aws/sqs`) are strictly prohibited across all modules:
+The KMS rules (required `kms_key_arn`, no key created by a service module, no AWS owned, AWS managed
+or service-managed fallback, the inline key check, the `kms_key_arn` output) are written once in
+[standard section 3.3](module-standard/03-baseline-features.md#33-kms). SQS specifics are in
+[standard section 8a.1](module-standard/09-reference-and-services.md) and log groups in
+[standard section 3.7](module-standard/03-baseline-features.md#37-logging). Module-specific notes:
 
-1. **Explicit Customer Managed Keys Only**: Every module supporting data-at-rest encryption strictly requires an explicit Customer Managed Key (`kms_key_arn` or `kms_key_id`) as a mandatory, non-default variable.
-2. **Annual Key Rotation**: Customer managed keys provisioned via `modules/aws/security/kms` enforce automated annual rotation (`enable_key_rotation = true`).
-3. **SQS Key Evasion Prevention**: SQS queues enforce `kms_master_key_id = var.kms_key_arn` and disable `sqs_managed_sse_enabled = false` to guarantee cryptographic boundaries.
-4. **S3 Bucket Key Optimization**: S3 buckets enforce S3 Bucket Keys (`bucket_key_enabled = true`), reducing AWS KMS API request costs by up to 99% for high-throughput operations.
-5. **Log Group CMK Encryption**: All CloudWatch log groups created across modules enforce customer managed key encryption (`kms_key_id = var.kms_key_arn`).
+1. **Annual Key Rotation**: Symmetric customer managed keys provisioned via `modules/aws/security/kms` enforce automated annual rotation (`rotation` defaults to on, 365 days, for symmetric encryption keys). Asymmetric, HMAC and key-agreement keys have rotation off (standard 3.3).
+2. **S3 Bucket Key Optimization**: S3 buckets enforce S3 Bucket Keys (`bucket_key_enabled = true`), reducing AWS KMS API request costs by up to 99% for high-throughput operations.
 
 ---
 
@@ -116,11 +126,15 @@ provider "aws" {
 module "kms" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
 
+  providers = {
+    aws         = aws
+    aws.replica = aws
+  }
+
   application             = "core"
   environment             = "prod"
   name                    = "primary"
   description             = "Primary customer managed key for core production stack"
-  enable_key_rotation     = true
   deletion_window_in_days = 30
 }
 
@@ -138,13 +152,13 @@ module "vpc" {
   private_subnet_cidrs        = ["10.0.10.0/24", "10.0.20.0/24", "10.0.30.0/24"]
   intra_subnet_cidrs          = ["10.0.100.0/24", "10.0.200.0/24", "10.0.300.0/24"]
 
-  kms_key_arn = module.kms.key_arn
+  kms_key_arn = module.kms.arn
 
   cloudwatch_logs = {
     enabled           = true
     exports           = ["vpc_flow"]
     retention_in_days = { vpc_flow = 90 }
-    kms_key_arn       = module.kms.key_arn
+    kms_key_arn       = module.kms.arn
   }
 }
 
@@ -156,7 +170,7 @@ module "app_storage" {
   environment = "prod"
   name        = "app-data"
 
-  kms_key_arn       = module.kms.key_arn
+  kms_key_arn       = module.kms.arn
   enable_versioning = true
 }
 
@@ -174,7 +188,7 @@ module "db" {
 
   vpc_id     = module.vpc.vpc_id
   subnet_ids = module.vpc.intra_subnet_ids
-  kms_key_id = module.kms.key_arn
+  kms_key_id = module.kms.arn
 
   credential = {
     username = "dbadmin"
@@ -192,7 +206,7 @@ module "db" {
   cloudwatch_logs = {
     exports           = ["postgresql", "upgrade"]
     retention_in_days = { postgresql = 90, upgrade = 90 }
-    kms_key_arn       = module.kms.key_arn
+    kms_key_arn       = module.kms.arn
   }
 }
 
@@ -204,7 +218,7 @@ module "ecs" {
   environment = "prod"
   name        = "cluster"
 
-  kms_key_arn = module.kms.key_arn
+  kms_key_arn = module.kms.arn
   vpc_id      = module.vpc.vpc_id
 
   services = {
@@ -337,11 +351,15 @@ The `resources/` directory wires together the modular building blocks from `modu
 module "kms" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
 
+  providers = {
+    aws         = aws
+    aws.replica = aws
+  }
+
   application             = var.application
   environment             = var.environment
   name                    = "primary"
   description             = "KMS CMK for ${var.application}-${var.environment}"
-  enable_key_rotation     = true
   deletion_window_in_days = 30
 }
 ```
@@ -360,13 +378,13 @@ module "vpc" {
   public_subnet_cidrs         = var.public_subnet_cidrs
   private_subnet_cidrs        = var.private_subnet_cidrs
   intra_subnet_cidrs          = var.intra_subnet_cidrs
-  kms_key_arn                 = module.kms.key_arn
+  kms_key_arn                 = module.kms.arn
 
   cloudwatch_logs = {
     enabled           = true
     exports           = ["vpc_flow"]
     retention_in_days = { vpc_flow = var.log_retention_days }
-    kms_key_arn       = module.kms.key_arn
+    kms_key_arn       = module.kms.arn
   }
 }
 ```
@@ -386,7 +404,7 @@ module "rds" {
 
   vpc_id     = module.vpc.vpc_id
   subnet_ids = module.vpc.intra_subnet_ids
-  kms_key_id = module.kms.key_arn
+  kms_key_id = module.kms.arn
 
   credential = {
     username = var.db_username
@@ -406,7 +424,7 @@ module "rds" {
   cloudwatch_logs = {
     exports           = ["postgresql", "upgrade"]
     retention_in_days = { postgresql = var.log_retention_days, upgrade = var.log_retention_days }
-    kms_key_arn       = module.kms.key_arn
+    kms_key_arn       = module.kms.arn
   }
 }
 ```

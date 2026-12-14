@@ -5,8 +5,8 @@ points here, and nothing else restates these rules.
 
 ### Deterministic naming
 
-`application`, `environment` and `name` are required inputs. Every module renders its base name
-through one local, with no optional branch:
+Every module renders its base name from the required `application`, `environment` and `name`
+inputs (file 02) through one local, with no optional branch:
 
 ```hcl
 locals {
@@ -26,9 +26,9 @@ changes. Plain concatenation is unsafe on the short limits, so a module truncate
 | --- | :---: | --- | --- |
 | `aws_lb`, `aws_lb_target_group` | 1–32 | `^[a-zA-Z0-9-]+$`, no leading or trailing hyphen | Truncate to 27 characters, then `-`, then a 4-character MD5 of the full name |
 | `aws_s3_bucket` | 3–63 | lowercase, digits, hyphen, period | Global namespace. Use `bucket_name_override`, or append a deterministic account or region hash |
-| `aws_iam_role` | 1–64 | `^[a-zA-Z0-9+=,.@_-]+$` | Truncate to 58 characters plus a 5-character hash |
+| `aws_iam_role` | 1–64 | `^[a-zA-Z0-9+=,.@_-]+$` | Truncate the name to 58 characters, then `-`, then a 5-character MD5 of the full name (64 characters in total) |
 | `aws_db_instance` | 1–63 | lowercase, digits, hyphen | Truncate to 57 characters plus a 5-character hash |
-| `aws_kms_key` alias | 1–256 | `^[a-zA-Z0-9:/_-]+$`, `alias/` prefix | None needed. A rename is non-destructive |
+| `aws_kms_alias` | 1–256 including `alias/` | `^alias/[a-zA-Z0-9/_-]+$`; must not begin with `alias/aws/` | No truncation; validate the rendered alias at plan time. A rename replaces the alias (`name` is ForceNew), not the key, so consumers reference the key ARN |
 
 Truncation keeps a readable prefix and appends a hash, so names that share a prefix cannot collide:
 
@@ -44,12 +44,13 @@ long name fails before apply.
 
 ### Mandatory tags
 
-Every module applies these four tags to every resource that accepts `tags`:
+Every module applies these four tags to every resource that accepts `tags`. AWS allows 50 tags per
+resource; a module keeps its own tag count at 46 or fewer, leaving headroom for the stack's `default_tags`:
 
 | Tag | Value | Notes |
 | --- | --- | --- |
 | `Application` | `var.application` | Required input |
-| `Environment` | `var.environment` | Validated: `dev`, `staging` or `prod` |
+| `Environment` | `var.environment` | Validated per file 02 |
 | `Name` | `local.rendered_name`, or the sub-resource name | A sub-resource overrides only `Name` |
 | `ManagedBy` | `"Terraform"` | Literal, never overridable |
 

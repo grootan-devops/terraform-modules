@@ -23,7 +23,8 @@ terraform-modules/
     │   ├── database/                   # dynamodb, elasticache/valkey, rds/postgres, rds/proxy
     │   ├── integration/                # api-gateway, eventbridge, sqs, step-functions
     │   ├── network/                    # alb, cloudfront, vpc, waf
-    │   ├── security/                   # cognito, kms, secrets-manager
+    │   ├── observability/              # cloudwatch/alarm, cloudwatch/composite-alarm, cloudwatch/log-group
+    │   ├── security/                   # cognito, iam/role, kms, secrets-manager
     │   └── storage/                    # amplify, efs, s3
     └── oneuptime/                      # OneUptime monitors, on-call, status pages, workflows
         ├── <area>/                     # internal areas: alerts, incidents, monitors, oncall, status-pages, workflows

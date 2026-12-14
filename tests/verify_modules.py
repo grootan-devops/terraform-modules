@@ -3,8 +3,10 @@
 
 import argparse
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 
@@ -20,8 +22,39 @@ FAMILIES = {
 }
 
 
+README_HEADINGS = (
+    "### Architecture & Managed Resources",
+    "### Security & Compliance Guardrails",
+    "## Requirements & Providers",
+    "## Usage Examples",
+    "### Minimal Working Example",
+    "### Complete Production Example",
+    "## Inputs Specification",
+    "## Outputs Specification",
+)
+REQUIRED_EXAMPLES = ("minimal", "complete")
+PUBLIC_SOURCE = re.compile(
+    r"git::https://github\.com/grootan-devops/terraform-modules\.git//"
+    r"(?P<path>modules/[^?\"]+)\?ref=[^\"&]+(?:&[^\"]*)?"
+)
+
+
 def modules():
-    return sorted({p.parent for p in MODULES.rglob("*.tf") if p.name != ".terraform"})
+    # An examples/ folder is not a module; its parent module owns the checks.
+    return sorted(
+        {
+            p.parent
+            for p in MODULES.rglob("*.tf")
+            if p.name != ".terraform" and "examples" not in p.relative_to(MODULES).parts
+        }
+    )
+
+
+def example_directories(module):
+    base = module / "examples"
+    if not base.is_dir():
+        return []
+    return sorted(d for d in base.iterdir() if d.is_dir() and any(d.glob("*.tf")))
 
 
 def run(command, cwd, allowed_errors=()):
@@ -94,6 +127,123 @@ def contract_checks(module):
     return errors
 
 
+def uncommented(text):
+    return "\n".join(
+        line for line in text.splitlines() if not line.lstrip().startswith(("#", "//"))
+    )
+
+
+def standard_checks(module):
+    """Static checks for rebuilt modules; a module without examples/ is an old one."""
+    if not (module / "examples").is_dir():
+        return []
+    rel = module.relative_to(ROOT)
+    text = uncommented(source(module))
+    errors = []
+    for name in REQUIRED_EXAMPLES:
+        if not any((module / "examples" / name).glob("*.tf")):
+            errors.append(f"{rel}: examples/{name} is missing or has no Terraform files")
+    for name in ("application", "environment", "name"):
+        if not re.search(rf'variable\s+"{name}"', text):
+            errors.append(f"{rel}: required variable {name!r} is missing")
+    forbidden = (
+        (r'(?m)^[ \t]*variable[ \t]+"region"', 'variable "region" is forbidden'),
+        (r'(?m)^[ \t]*variable[ \t]+"create"', 'top-level create variable is forbidden'),
+        (r'(?m)^[ \t]*provider[ \t]+"', "provider block is forbidden in a module"),
+        (r"(?m)^[ \t]*moved[ \t]*\{", "moved block is forbidden"),
+        (r"(?m)^[ \t]*removed[ \t]*\{", "removed block is forbidden"),
+        (r"\bis_prod\b", "is_prod is forbidden"),
+    )
+    for pattern, message in forbidden:
+        if re.search(pattern, text):
+            errors.append(f"{rel}: {message}")
+    readme = module / "README.md"
+    if readme.exists():
+        content = readme.read_text()
+        position = 0
+        for heading in README_HEADINGS:
+            found = re.compile(rf"(?m)^{re.escape(heading)}[ \t]*$").search(content, position)
+            if not found:
+                errors.append(
+                    f"{rel}: README.md section {heading!r} is missing or out of order (file 11)"
+                )
+            else:
+                position = found.end()
+    return errors
+
+
+KMS_KEY_VARIABLES = ("kms_key_arn", "kms_key_id")
+
+
+def variable_blocks(text, name):
+    """Yield the body of each `variable "<name>"` block in uncommented text."""
+    for start in re.finditer(rf'(?m)^[ \t]*variable[ \t]+"{re.escape(name)}"[ \t]*\{{', text):
+        depth = 0
+        for index in range(start.end() - 1, len(text)):
+            if text[index] == "{":
+                depth += 1
+            elif text[index] == "}":
+                depth -= 1
+                if depth == 0:
+                    yield text[start.end():index]
+                    break
+
+
+def kms_key_checks(module):
+    """AWS service modules must take their KMS key as a required, non-null input."""
+    rel = module.relative_to(ROOT)
+    # Only rebuilt modules (those with examples/) are held to the rule; old ones wait for rebuild.
+    if rel.parts[:2] != ("modules", "aws") or not (module / "examples").is_dir():
+        return []
+    errors = []
+    for path in sorted(module.glob("*.tf")):
+        text = uncommented(path.read_text())
+        for name in KMS_KEY_VARIABLES:
+            for body in variable_blocks(text, name):
+                if re.search(r"(?m)^[ \t]*default[ \t]*=", body):
+                    errors.append(
+                        f"{path.relative_to(ROOT)}: variable {name!r} must not set a default"
+                    )
+                if not re.search(r"\bnullable[ \t]*=[ \t]*false\b", body):
+                    errors.append(
+                        f"{path.relative_to(ROOT)}: variable {name!r} must set nullable = false"
+                    )
+    return errors
+
+
+def localise_sources(text, scratch):
+    """Point public Git sources at the scratch copy of the same module path."""
+    return PUBLIC_SOURCE.sub(lambda m: f"{scratch.as_posix()}/{m.group('path')}", text)
+
+
+def validate_examples(module):
+    """fmt and validate each example in a scratch copy; the working tree is never touched."""
+    examples = example_directories(module)
+    if not examples:
+        return
+    with tempfile.TemporaryDirectory() as scratch_dir:
+        scratch = Path(scratch_dir)
+        shutil.copytree(
+            MODULES,
+            scratch / "modules",
+            ignore=shutil.ignore_patterns(".terraform", ".terraform.lock.hcl"),
+        )
+        for example in examples:
+            target = scratch / example.relative_to(ROOT)
+            for tf in target.glob("*.tf"):
+                tf.write_text(localise_sources(tf.read_text(), scratch))
+            run(["terraform", "fmt", "-check", "-recursive", "."], target)
+            run(["terraform", "init", "-backend=false", "-input=false"], target)
+            run(
+                ["terraform", "validate"],
+                target,
+                allowed_errors=(
+                    "Failed to load plugin schemas",
+                    "Provider configuration not present",
+                ),
+            )
+
+
 def documentation_checks():
     errors = []
     relative_source = re.compile(r'source\s*=\s*"\.\.?/')
@@ -116,6 +266,8 @@ def main():
     failures.extend(documentation_checks())
     for module in discovered:
         failures.extend(contract_checks(module))
+        failures.extend(standard_checks(module))
+        failures.extend(kms_key_checks(module))
         if args.static_only:
             continue
         try:
@@ -131,6 +283,7 @@ def main():
             )
             if any(module.rglob("*.tftest.hcl")):
                 run(["terraform", "test"], module)
+            validate_examples(module)
         except (AssertionError, FileNotFoundError) as exc:
             failures.append(str(exc))
     if failures:
