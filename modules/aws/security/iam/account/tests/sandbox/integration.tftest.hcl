@@ -8,8 +8,8 @@ variables {
 
 run "password_policy" {
   assert {
-    condition     = can(regex("^[0-9]{12}$", output.id)) && !aws_iam_account_password_policy.this[0].expire_passwords
-    error_message = "The policy must be on the account, and passwords must not expire."
+    condition     = !aws_iam_account_password_policy.this[0].expire_passwords
+    error_message = "Passwords must not expire by default."
   }
 }
 

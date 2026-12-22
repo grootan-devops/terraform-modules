@@ -39,7 +39,7 @@ flowchart LR
 | `aws_iam_outbound_web_identity_federation.this[0]` | When asked | `outbound_federation_enabled` |
 | `aws_iam_organizations_features.this[0]` | When asked | `organization_features` |
 
-The module also reads the account ID and, with `organization_features`, the organization. These settings take no
+With `organization_features`, the module also reads the account ID and the organization. These settings take no
 tags. Not covered: the password policy of the root user, which AWS sets.
 
 #### Choosing inputs
@@ -201,10 +201,9 @@ output "issuer_url" {
 
 | Name | Description | Sensitive |
 | --- | --- | --- |
-| `id` | AWS account ID. | No |
 | `outbound_federation_issuer_url` | Issuer URL for the service outside AWS. Null when the feature is off. | No |
 
-There is no `arn` output: these settings have no ARN.
+There is no `id` or `arn` output: these settings have no ARN, and their ID is only the account ID.
 
 ## Lifecycle and Recreation
 

@@ -36,8 +36,8 @@ run "defaults" {
   }
 
   assert {
-    condition     = length(aws_iam_account_alias.this) + length(aws_iam_security_token_service_preferences.this) + length(aws_iam_outbound_web_identity_federation.this) + length(aws_iam_organizations_features.this) == 0 && length(data.aws_organizations_organization.current) == 0
-    error_message = "Every other setting must be left alone, and the organization must not be read."
+    condition     = length(aws_iam_account_alias.this) + length(aws_iam_security_token_service_preferences.this) + length(aws_iam_outbound_web_identity_federation.this) + length(aws_iam_organizations_features.this) == 0 && length(data.aws_organizations_organization.current) == 0 && length(data.aws_caller_identity.current) == 0
+    error_message = "Every other setting must be left alone, and neither the account nor the organization must be read."
   }
 }
 
@@ -486,8 +486,8 @@ run "all_on" {
   }
 
   assert {
-    condition     = output.id == "111122223333" && output.outbound_federation_issuer_url == "https://example.tokens.sts.global.api.aws"
-    error_message = "The outputs must give the account and the issuer."
+    condition     = output.outbound_federation_issuer_url == "https://example.tokens.sts.global.api.aws"
+    error_message = "The output must give the issuer."
   }
 
   assert {
