@@ -65,7 +65,8 @@ AWS then takes the paid one. The Cloud Control resource of the same provider can
 | Security Hub in this account | Nothing more: that is the default |
 | Security Hub in every account of the organization | A `SECURITYHUB_POLICY` in `security/organization`, see [below](#turn-it-on-in-every-account) |
 | Findings of all Regions in one place | `aggregation = {}` |
-| To change or hide findings as they arrive | `automation_rules` |
+| To hide findings (suppress them) | `automation_rules` with `update = { status_id = 3 }` |
+| To change the severity or status of findings as they arrive | `automation_rules` |
 | Exposure findings, attack paths or network scanning | `plan = "essentials"`, which is paid |
 | Findings by email, in a chat or in a Lambda function | An EventBridge rule, see [below](#send-findings-somewhere) |
 
@@ -281,7 +282,7 @@ There is no `id` output: Security Hub has only an ARN.
 
 | You see | Cause | Do |
 | --- | --- | --- |
-| An error that Security Hub is on already | AWS or somebody else turned it on | Import it with its ARN, or leave it to the policy with `enabled = false` |
+| An error that Security Hub is on already | Somebody turned it on by hand, or a policy did. The Cloud Control resource **cannot be imported** | Set `enabled = false`: `aggregation` and `automation_rules` still work. Or turn it off in the console and apply. That deletes its findings, and does not work if a policy turned it on |
 | `ConflictException` about the plan | An organization policy sets another plan | Use `enabled = false`, or change the policy |
 | Access denied for `cloudformation:` | Cloud Control needs more permissions | Allow the role that runs Terraform `cloudformation:CreateResource`, `GetResource`, `UpdateResource`, `DeleteResource`, `GetResourceRequestStatus` and `DescribeType` |
 | An error for `network_scanning` | An organization policy controls it | Leave the input out |
