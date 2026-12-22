@@ -13,38 +13,61 @@ provider "aws" {
   region = "us-east-1"
 }
 
-# EKS cluster issuer (IRSA) and a corporate SAML identity provider in one call.
-# The metadata document is a placeholder; replace it with the identity provider's XML.
-module "identity_providers" {
+variable "okta_metadata" {
+  description = "SAML metadata XML downloaded from Okta."
+  type        = string
+}
+
+module "github" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/identity-provider?ref=<version>"
 
   application = "platform"
   environment = "prod"
-  name        = "workforce"
-
-  tags = {
-    Team = "platform-security"
-  }
+  name        = "github"
+  tags        = { Team = "platform" }
 
   oidc = {
-    create     = true
-    url        = "https://oidc.eks.us-east-1.amazonaws.com/id/EXAMPLE0000000000000000000000000"
-    client_ids = ["sts.amazonaws.com"]
-    thumbprints = [
-      "9e99a48a9960b14926bb7f3b02e22da2b0ab7280",
-    ]
-  }
-
-  saml = {
-    create            = true
-    metadata_document = <<-XML
-      <md:EntityDescriptor xmlns:md="urn:oasis:names:tc:SAML:2.0:metadata" entityID="https://idp.example.com/saml">
-        <md:IDPSSODescriptor protocolSupportEnumeration="urn:oasis:names:tc:SAML:2.0:protocol"/>
-      </md:EntityDescriptor>
-    XML
+    url         = "https://token.actions.githubusercontent.com"
+    client_ids  = ["sts.amazonaws.com"]
+    thumbprints = []
   }
 }
 
-output "saml_provider_arn" {
-  value = module.identity_providers.saml_provider_arn
+module "okta" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/identity-provider?ref=<version>"
+
+  application = "platform"
+  environment = "prod"
+  name        = "okta"
+
+  saml = {
+    metadata_document = var.okta_metadata
+  }
+}
+
+module "deploy_role" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
+
+  application = "platform"
+  environment = "prod"
+  name        = "deploy"
+
+  trusted_oidc = {
+    github = {
+      provider_arn = module.github.arn
+      subjects     = ["repo:my-org/my-repo:ref:refs/heads/main"]
+    }
+  }
+}
+
+module "support_role" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
+
+  application = "platform"
+  environment = "prod"
+  name        = "support"
+
+  trusted_saml = {
+    okta = { provider_arn = module.okta.arn }
+  }
 }

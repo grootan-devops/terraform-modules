@@ -4,8 +4,15 @@ Releases are tagged `aws/security/iam/identity-provider/v<semver>`.
 
 ## Unreleased
 
-- Breaking: needs Terraform `>= 1.17.0`.
-- New module. Creates an IAM OIDC identity provider and/or an IAM SAML identity provider.
-- No IAM users, access keys or login profiles. No secrets are created or stored by the module.
-- No KMS key input: IAM identity providers have no encryption-at-rest setting.
-- Plan-time validation of the issuer URL, client IDs, thumbprint format and count, and SAML metadata.
+New module. Registers one OIDC or SAML provider with IAM.
+
+Changes since the first version in this repository, which was never released:
+
+- One provider per call. Set `oidc` or `saml`; the `create` flags are gone. Call the module twice for both.
+- `oidc.client_ids` defaults to `["sts.amazonaws.com"]`.
+- The outputs are `id` and `arn`. `name`, `oidc_provider_arn`, `oidc_provider_url` and `saml_provider_arn` are
+  removed.
+- The resources have the address `this[0]` instead of `this["this"]`. Move them in an existing state:
+  `terraform state mv 'module.<label>.aws_iam_openid_connect_provider.this["this"]' 'module.<label>.aws_iam_openid_connect_provider.this[0]'`
+- SAML names above 128 characters are shortened, and metadata under 1,000 characters is refused.
+- Needs Terraform `>= 1.17.0`.

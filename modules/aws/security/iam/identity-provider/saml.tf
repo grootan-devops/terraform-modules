@@ -1,7 +1,7 @@
 resource "aws_iam_saml_provider" "this" {
-  for_each = local.saml_set
+  count = var.saml != null ? 1 : 0
 
-  name                   = local.rendered_name
+  name                   = local.provider_name
   saml_metadata_document = var.saml.metadata_document
   tags                   = local.tags
 }

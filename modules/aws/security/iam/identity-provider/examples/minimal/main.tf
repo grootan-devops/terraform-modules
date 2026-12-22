@@ -13,21 +13,14 @@ provider "aws" {
   region = "us-east-1"
 }
 
-# OIDC provider for a GitHub Actions issuer.
-module "ci_identity_provider" {
+module "github" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/identity-provider?ref=<version>"
 
   application = "platform"
   environment = "prod"
-  name        = "ci"
+  name        = "github"
 
   oidc = {
-    create     = true
-    url        = "https://token.actions.githubusercontent.com"
-    client_ids = ["sts.amazonaws.com"]
+    url = "https://token.actions.githubusercontent.com"
   }
-}
-
-output "oidc_provider_arn" {
-  value = module.ci_identity_provider.oidc_provider_arn
 }
