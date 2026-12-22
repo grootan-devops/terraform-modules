@@ -106,15 +106,3 @@ variable "outbound_federation_enabled" {
   default     = false
   nullable    = false
 }
-
-variable "organization_features" {
-  description = "Central root access for every member account: RootCredentialsManagement deletes and recovers their root credentials, RootSessions runs root-only tasks in them. Only for the management account of the organization. Empty leaves it off."
-  type        = set(string)
-  default     = []
-  nullable    = false
-
-  validation {
-    condition     = length(setsubtract(var.organization_features, ["RootCredentialsManagement", "RootSessions"])) == 0
-    error_message = "organization_features takes RootCredentialsManagement and RootSessions. Got: ${join(", ", [for feature in var.organization_features : coalesce(feature, "null")])}."
-  }
-}

@@ -5,21 +5,6 @@ variables {
 }
 
 mock_provider "aws" {
-  override_data {
-    target = data.aws_caller_identity.current
-    values = {
-      account_id = "111122223333"
-    }
-  }
-
-  override_data {
-    target = data.aws_organizations_organization.current
-    values = {
-      master_account_id             = "111122223333"
-      aws_service_access_principals = ["iam.amazonaws.com"]
-    }
-  }
-
   mock_resource "aws_iam_outbound_web_identity_federation" {
     defaults = {
       issuer_identifier = "https://example.tokens.sts.global.api.aws"
@@ -36,8 +21,8 @@ run "defaults" {
   }
 
   assert {
-    condition     = length(aws_iam_account_alias.this) + length(aws_iam_security_token_service_preferences.this) + length(aws_iam_outbound_web_identity_federation.this) + length(aws_iam_organizations_features.this) == 0 && length(data.aws_organizations_organization.current) == 0 && length(data.aws_caller_identity.current) == 0
-    error_message = "Every other setting must be left alone, and neither the account nor the organization must be read."
+    condition     = length(aws_iam_account_alias.this) + length(aws_iam_security_token_service_preferences.this) + length(aws_iam_outbound_web_identity_federation.this) == 0
+    error_message = "Every other setting must be left alone."
   }
 }
 
@@ -411,69 +396,6 @@ run "sts_token_version_unknown" {
   expect_failures = [var.sts_token_version]
 }
 
-run "organization_features" {
-  command = plan
-
-  variables {
-    organization_features = ["RootCredentialsManagement", "RootSessions"]
-  }
-
-  assert {
-    condition     = aws_iam_organizations_features.this[0].enabled_features == toset(["RootCredentialsManagement", "RootSessions"])
-    error_message = "Both features must be on."
-  }
-}
-
-run "organization_features_unknown" {
-  command = plan
-
-  variables {
-    organization_features = ["RootEverything"]
-  }
-
-  expect_failures = [var.organization_features]
-}
-
-run "organization_features_null_value" {
-  command = plan
-
-  variables {
-    organization_features = [null]
-  }
-
-  expect_failures = [var.organization_features]
-}
-
-run "organization_features_member_account" {
-  command = plan
-
-  override_data {
-    target = data.aws_organizations_organization.current
-    values = { master_account_id = "444455556666", aws_service_access_principals = ["iam.amazonaws.com"] }
-  }
-
-  variables {
-    organization_features = ["RootSessions"]
-  }
-
-  expect_failures = [aws_iam_organizations_features.this]
-}
-
-run "organization_features_no_trusted_access" {
-  command = plan
-
-  override_data {
-    target = data.aws_organizations_organization.current
-    values = { master_account_id = "111122223333", aws_service_access_principals = ["sso.amazonaws.com"] }
-  }
-
-  variables {
-    organization_features = ["RootSessions"]
-  }
-
-  expect_failures = [aws_iam_organizations_features.this]
-}
-
 run "all_on" {
   state_key = "toggle"
   command   = apply
@@ -482,7 +404,6 @@ run "all_on" {
     account_alias               = { enabled = true }
     sts_token_version           = "v2Token"
     outbound_federation_enabled = true
-    organization_features       = ["RootSessions"]
   }
 
   assert {
@@ -491,7 +412,7 @@ run "all_on" {
   }
 
   assert {
-    condition     = length(aws_iam_account_alias.this) + length(aws_iam_security_token_service_preferences.this) + length(aws_iam_outbound_web_identity_federation.this) + length(aws_iam_organizations_features.this) == 4
+    condition     = length(aws_iam_account_alias.this) + length(aws_iam_security_token_service_preferences.this) + length(aws_iam_outbound_web_identity_federation.this) == 3
     error_message = "Every setting must be managed."
   }
 }
@@ -505,7 +426,7 @@ run "all_off" {
   }
 
   assert {
-    condition     = length(aws_iam_account_alias.this) + length(aws_iam_security_token_service_preferences.this) + length(aws_iam_outbound_web_identity_federation.this) + length(aws_iam_organizations_features.this) + length(aws_iam_account_password_policy.this) == 0 && output.outbound_federation_issuer_url == null
+    condition     = length(aws_iam_account_alias.this) + length(aws_iam_security_token_service_preferences.this) + length(aws_iam_outbound_web_identity_federation.this) + length(aws_iam_account_password_policy.this) == 0 && output.outbound_federation_issuer_url == null
     error_message = "Every setting must be released on the same state."
   }
 }
@@ -518,11 +439,10 @@ run "null_inputs" {
     password_policy             = null
     sts_token_version           = null
     outbound_federation_enabled = null
-    organization_features       = null
   }
 
   assert {
-    condition     = aws_iam_account_password_policy.this[0].minimum_password_length == 14 && aws_iam_account_password_policy.this[0].require_lowercase_characters && aws_iam_account_password_policy.this[0].require_uppercase_characters && aws_iam_account_password_policy.this[0].require_numbers && aws_iam_account_password_policy.this[0].require_symbols && aws_iam_account_password_policy.this[0].password_reuse_prevention == 24 && aws_iam_account_password_policy.this[0].max_password_age == 0 && !aws_iam_account_password_policy.this[0].hard_expiry && aws_iam_account_password_policy.this[0].allow_users_to_change_password && length(aws_iam_account_alias.this) + length(aws_iam_security_token_service_preferences.this) + length(aws_iam_outbound_web_identity_federation.this) + length(aws_iam_organizations_features.this) == 0
+    condition     = aws_iam_account_password_policy.this[0].minimum_password_length == 14 && aws_iam_account_password_policy.this[0].require_lowercase_characters && aws_iam_account_password_policy.this[0].require_uppercase_characters && aws_iam_account_password_policy.this[0].require_numbers && aws_iam_account_password_policy.this[0].require_symbols && aws_iam_account_password_policy.this[0].password_reuse_prevention == 24 && aws_iam_account_password_policy.this[0].max_password_age == 0 && !aws_iam_account_password_policy.this[0].hard_expiry && aws_iam_account_password_policy.this[0].allow_users_to_change_password && length(aws_iam_account_alias.this) + length(aws_iam_security_token_service_preferences.this) + length(aws_iam_outbound_web_identity_federation.this) == 0
     error_message = "Null must mean the default."
   }
 }

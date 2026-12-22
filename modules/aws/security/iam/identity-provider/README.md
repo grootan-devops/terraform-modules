@@ -35,7 +35,7 @@ in `-` and a 5-character hash. An OIDC provider has no name of its own; the full
 | EKS service accounts (IRSA) | `oidc_providers`: `{ url = module.cluster.oidc_issuer_url }` |
 | Okta, Entra ID or another SAML provider | `saml_providers`: `{ metadata_document = ... }` |
 | Google, Facebook or Amazon Cognito | Nothing: they are built into AWS |
-| Sign-in for the people in your company, across accounts | `security/identity-center` instead |
+| Sign-in for the people in your company, across accounts | `security/iam/identity-center` instead |
 
 Leave `thumbprints` out. AWS uses them only for an issuer whose certificate no public authority signed.
 
@@ -52,8 +52,14 @@ Every argument of the two resources in `hashicorp/aws` v6.75.0, and the input th
 | | `saml_metadata_document` | `saml_providers[*].metadata_document` |
 | Both | `tags` | `tags` plus the governance tags |
 
-IAM also supports encrypted SAML assertions and trusted identity propagation. The provider has no argument for
-them yet.
+#### What this module cannot set
+
+The Terraform provider has no argument for these settings (checked with 6.75.0 on 2026-12-23).
+
+| Setting | How to set it |
+| --- | --- |
+| Encrypted SAML assertions and their private key | AWS CLI or API |
+| Trusted identity propagation, and the link to Identity Center | AWS CLI or API |
 
 ### Security & Compliance Guardrails
 

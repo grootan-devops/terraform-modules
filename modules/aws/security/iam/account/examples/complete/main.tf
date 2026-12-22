@@ -40,8 +40,6 @@ module "account" {
 
   sts_token_version           = "v2Token"
   outbound_federation_enabled = true
-
-  organization_features = ["RootCredentialsManagement", "RootSessions"]
 }
 
 output "issuer_url" {

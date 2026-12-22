@@ -40,8 +40,7 @@ Design record (standard 08 sections 8.1 to 8.7, standard 09 section 8a.0):
   [Sharing your AWS resources](https://docs.aws.amazon.com/ram/latest/userguide/getting-started-sharing.html).
 - **Integrations.** Producers of `resource_arns`: `network/vpc` subnets, `network/transit-gateway`,
   `network/route53/resolver` rules, `management/license-manager` license configurations. OU
-  principals will come from `security/org/ou` once that module exists; until then they are
-  strings. No consumer in this repository reads this module's outputs. Shareable resource types:
+  principals come from `organizational_unit_arns` of `security/organization`. No consumer in this repository reads this module's outputs. Shareable resource types:
   [Shareable AWS resources](https://docs.aws.amazon.com/ram/latest/userguide/shareable.html).
 - **Alarms (standard 03 section 3.1): not applicable.** The provider docs for the RAM resources
   list no metric and RAM publishes none for shares. Sharing changes are visible in CloudTrail,

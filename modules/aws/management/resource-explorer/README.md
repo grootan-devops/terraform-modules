@@ -13,7 +13,7 @@ per Region per account.
 | --- | --- | --- | --- |
 | `aws_resourceexplorer2_index` | Owned | Always created | Primary resource. `index.type` `LOCAL` (default) or `AGGREGATOR`. |
 | `aws_resourceexplorer2_view` | Owned | one per `views` key | The key is the view name. Created after the index. |
-| Organization, OU or account root ARNs (`views.*.scope`) | Referenced | | From the organization stack or `security/org/ou` when those exist; otherwise passed by the caller. |
+| Organization, OU or account root ARNs (`views.*.scope`) | Referenced | | From `security/organization`, or passed by the caller. |
 | Searches (`aws_resourceexplorer2_search` data source) | Not used | | Read-only queries are the caller's concern. |
 | Other Regions' indexes | Not managed | | Each Region runs its own instance (no provider aliases, standard 06). |
 

@@ -1,34 +1,28 @@
 # AWS IAM Account Module
 
-Sets the IAM settings that exist once per AWS account: the sign-in alias, the password policy, the STS token
-version and outbound identity federation. In the management account it can also turn on central root access
-for the whole organization. **Call it once per account.**
+Sets the IAM settings that exist once per AWS account: the sign-in alias, the password policy, the STS token version
+and outbound identity federation. **Call it once per account.**
 
-With only `application`, `environment` and `name` set, it applies a strong password policy and changes nothing
-else.
+- For the management account of an organization, you can use `management_account_settings` of `security/organization`
+  instead. It calls this module for you.
+- For any other account, call this module with a provider for that account.
+
+With only `application`, `environment` and `name` set, it applies a strong password policy and changes nothing else.
 
 ### Architecture & Managed Resources
 
 ```mermaid
 flowchart LR
-  subgraph account[Every account]
-    alias["aws_iam_account_alias.this[0]"]
-    password["aws_iam_account_password_policy.this[0]"]
-    sts["aws_iam_security_token_service_preferences.this[0]"]
-    outbound["aws_iam_outbound_web_identity_federation.this[0]"]
-  end
-
-  subgraph management[Management account only]
-    features["aws_iam_organizations_features.this[0]"]
-  end
+  alias["aws_iam_account_alias.this[0]"]
+  password["aws_iam_account_password_policy.this[0]"]
+  sts["aws_iam_security_token_service_preferences.this[0]"]
+  outbound["aws_iam_outbound_web_identity_federation.this[0]"]
 
   aliasin[account_alias] --> alias
   passwordin[password_policy] --> password
   stsin[sts_token_version] --> sts
   outboundin[outbound_federation_enabled] --> outbound
-  featuresin[organization_features] --> features
   outbound -->|outbound_federation_issuer_url| external[Service outside AWS]
-  features --> members[Every member account]
 ```
 
 | Resource | Created | Controlled by |
@@ -37,10 +31,8 @@ flowchart LR
 | `aws_iam_account_alias.this[0]` | When asked | `account_alias` |
 | `aws_iam_security_token_service_preferences.this[0]` | When asked | `sts_token_version` |
 | `aws_iam_outbound_web_identity_federation.this[0]` | When asked | `outbound_federation_enabled` |
-| `aws_iam_organizations_features.this[0]` | When asked | `organization_features` |
 
-With `organization_features`, the module also reads the account ID and the organization. These settings take no
-tags. Not covered: the password policy of the root user, which AWS sets.
+These settings take no tags.
 
 #### Choosing inputs
 
@@ -51,11 +43,19 @@ tags. Not covered: the password policy of the root user, which AWS sets.
 | To leave the password policy to another tool | `password_policy = { enabled = false }` |
 | Credentials from the global STS endpoint to work in Regions you turned on yourself | `sts_token_version = "v2Token"` |
 | Workloads in AWS to sign in to Azure, Google Cloud or a SaaS API without a stored key | `outbound_federation_enabled = true` |
-| To remove and control the root users of all member accounts | `organization_features`, in the management account |
+
+#### What this module cannot set
+
+The Terraform provider has no resource for these settings (checked with 6.75.0 on 2026-12-23).
+
+| Setting | How to set it |
+| --- | --- |
+| Password and MFA of the root user | Console |
+| Password policy of the root user | Fixed by AWS |
 
 #### Argument coverage
 
-Every argument of the five resources in `hashicorp/aws` v6.75.0, and the input that sets it.
+Every argument of the four resources in `hashicorp/aws` v6.75.0, and the input that sets it.
 
 | Resource | Argument | Input |
 | --- | --- | --- |
@@ -69,7 +69,6 @@ Every argument of the five resources in `hashicorp/aws` v6.75.0, and the input t
 | | `allow_users_to_change_password` | `password_policy.users_can_change` |
 | `aws_iam_security_token_service_preferences` | `global_endpoint_token_version` | `sts_token_version` |
 | `aws_iam_outbound_web_identity_federation` | None | `outbound_federation_enabled` creates it |
-| `aws_iam_organizations_features` | `enabled_features` | `organization_features` |
 
 ### Security & Compliance Guardrails
 
@@ -79,24 +78,7 @@ The defaults are at least 14 characters, with lower case, upper case, a number a
 last 24 passwords. 14 characters is what the CIS AWS Foundations Benchmark asks for (Security Hub control
 IAM.15). Passwords do not expire unless you set `max_age_days`.
 
-The policy covers IAM users only. People who sign in through `security/identity-center` are not affected.
-
-#### Central root access
-
-| Feature | What the management account can do |
-| --- | --- |
-| `RootCredentialsManagement` | Delete the root password, keys and MFA of a member account |
-| `RootSessions` | Run the few tasks in a member account that need root, and allow password recovery again |
-
-Turn on both: AWS needs `RootSessions` to recover root credentials that you deleted. The module checks at plan
-that this is the management account and that trusted access for IAM is on:
-
-```hcl
-resource "aws_organizations_organization" "this" {
-  feature_set                   = "ALL"
-  aws_service_access_principals = ["iam.amazonaws.com"]
-}
-```
+The policy covers IAM users only. People who sign in through `security/iam/identity-center` are not affected.
 
 #### Outbound federation
 
@@ -140,7 +122,7 @@ module "account" {
 
 ### Complete Production Example
 
-Every input, for a management account. `my-company-prod` is a placeholder.
+Every input. `my-company-prod` is a placeholder.
 
 ```hcl
 provider "aws" {
@@ -175,7 +157,6 @@ module "account" {
   sts_token_version           = "v2Token"
   outbound_federation_enabled = true
 
-  organization_features = ["RootCredentialsManagement", "RootSessions"]
 }
 
 output "issuer_url" {
@@ -195,7 +176,6 @@ output "issuer_url" {
 | `password_policy` | `{ enabled = true, minimum_length = 14, require_lowercase = true, require_uppercase = true, require_numbers = true, require_symbols = true, reuse_prevention = 24, max_age_days = null, admin_reset_when_expired = false, users_can_change = true }`. | `object({...})` | `{}` | No |
 | `sts_token_version` | `v1Token` or `v2Token`. Null leaves the account as it is. | `string` | `null` | No |
 | `outbound_federation_enabled` | Let roles request signed tokens for services outside AWS. | `bool` | `false` | No |
-| `organization_features` | `RootCredentialsManagement`, `RootSessions`. Management account only. | `set(string)` | `[]` | No |
 
 ## Outputs Specification
 
@@ -214,7 +194,6 @@ There is no `id` or `arn` output: these settings have no ARN, and their ID is on
 | `password_policy.enabled = false`, or destroy | Deletes the policy. The account falls back to the AWS default. |
 | `sts_token_version` back to null, or destroy | Changes nothing in AWS. Set the other version to switch back. |
 | `outbound_federation_enabled` off and on again | New signing keys. Services outside AWS may refuse tokens for a few hours. |
-| `organization_features` emptied, or destroy | Turns central root access off for the organization |
 
 A stricter password policy applies when a user next changes the password. Setting `max_age_days` also expires
 passwords that are already older.
@@ -224,8 +203,6 @@ passwords that are already older.
 | You see | Cause | Do |
 | --- | --- | --- |
 | `EntityAlreadyExists` for the alias | Another AWS customer has it | Choose another `account_alias.name` |
-| "works only in the management account" | `organization_features` is set in a member account | Move it to the management account |
-| "needs trusted access for IAM" | `iam.amazonaws.com` is not enabled in the organization | Add it, see above |
 | Settings change back and forth | Two stacks call this module in one account | Keep one call |
 
 ### Sandbox test
@@ -234,13 +211,11 @@ passwords that are already older.
 
 - **It overwrites the account's password policy, and deletes it at the end.** Use an account where nobody
   relies on that policy or on outbound federation.
-- It does not test the alias, the STS version or `organization_features`: the alias may already be in use, the
-  STS version cannot be put back by a destroy, and the last one affects a whole organization.
+- It does not test the alias, which may already be in use, or the STS version, which a destroy cannot put back.
 - It works in any Region.
 
 ## AWS References
 
 - Password policy: https://docs.aws.amazon.com/IAM/latest/UserGuide/id_credentials_passwords_account-policy.html
-- Central root access: https://docs.aws.amazon.com/IAM/latest/UserGuide/id_root-enable-root-access.html
 - Outbound federation: https://docs.aws.amazon.com/IAM/latest/UserGuide/id_roles_providers_outbound.html
 - STS token versions: https://docs.aws.amazon.com/IAM/latest/APIReference/API_SetSecurityTokenServicePreferences.html
