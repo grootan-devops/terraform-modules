@@ -18,7 +18,7 @@ owner. The standard wins over the plan, the agent prompts and every other doc.
 
 | Rule topic | Owner |
 | --- | --- |
-| Layers, layer boundaries, nesting depth | [01](01-layers.md) section 1 |
+| Layers, layer boundaries, nesting depth, when to split or remove a module | [01](01-layers.md) section 1 |
 | Required `application`, `environment`, `name` inputs | [02](02-consumer-contract.md) section 2 |
 | Environment is a label: allowed values, no default, precondition or flag (`is_prod`) depends on it | [02](02-consumer-contract.md) section 2 and Defaults |
 | What is mandatory, on by default or offered; services that do not support a feature | [03](03-baseline-features.md) section 3 |
@@ -36,7 +36,7 @@ owner. The standard wins over the plan, the agent prompts and every other doc.
 | Latest Terraform version | [06](06-provider-terraform.md) Terraform version |
 | Latest provider version | [06](06-provider-terraform.md) Provider version |
 | Secrets | [08](08-design-considerations.md) section 8.3 |
-| Verification gate, examples | [07](07-verification-and-rollout.md) section 7 |
+| Verification gate, scanner rules and skips, unit and sandbox tests, examples | [07](07-verification-and-rollout.md) section 7 |
 | Owned and referenced resources | [08](08-design-considerations.md) section 8.1 |
 | Integration contracts (validated ARN maps, module-written policies) | [08](08-design-considerations.md) section 8.2 |
 | Encryption in transit, public exposure, logging defaults | [08](08-design-considerations.md) section 8.3 |
@@ -46,7 +46,7 @@ owner. The standard wins over the plan, the agent prompts and every other doc.
 | Reference sources and their order; nothing retired or deprecated | [09](09-reference-and-services.md) section 8a |
 | Build procedure for any service | [09](09-reference-and-services.md) section 8a.0 |
 | Checklist (cites the owners, states no rule) | [10](10-checklist.md) section 10 |
-| Variable and output fields, where a check goes, `depends_on`, `providers`, `lifecycle` | [13](13-terraform-code.md) section 13 |
+| No comments in code, variable and output fields, where a check goes, `depends_on`, `providers`, `lifecycle` | [13](13-terraform-code.md) section 13 |
 | Module README sections and tables | [11](11-module-readme.md) section 11 |
 | Names, truncation, mandatory tags, tag merge order | [12](12-naming-and-tagging.md) section 12 |
 
@@ -64,13 +64,13 @@ owner. The standard wins over the plan, the agent prompts and every other doc.
 
 | File | Covers |
 | --- | --- |
-| [01-layers.md](01-layers.md) | Service modules and patterns |
+| [01-layers.md](01-layers.md) | Service modules and patterns, when to split or remove a module |
 | [02-consumer-contract.md](02-consumer-contract.md) | What a developer sets, defaults |
 | [03-baseline-features.md](03-baseline-features.md) | What is mandatory where supported: KMS, IAM, backup, deletion protection, logging, alarms, HA |
 | [04-outputs.md](04-outputs.md) | Output contract |
 | [05-state-and-versioning.md](05-state-and-versioning.md) | for_each, breaking changes and recreation, IAM consistency risk |
 | [06-provider-terraform.md](06-provider-terraform.md) | Region, latest Terraform and provider versions |
-| [07-verification-and-rollout.md](07-verification-and-rollout.md) | Verification gate and examples |
+| [07-verification-and-rollout.md](07-verification-and-rollout.md) | Verification gate, scanner rules, unit and sandbox tests, examples |
 | [08-design-considerations.md](08-design-considerations.md) | Resources, integration, security and secrets, HA, backup, resilience, file layout, validation, cost, later changes, Regions |
 | [09-reference-and-services.md](09-reference-and-services.md) | Reference sources, the retired-service check, procedure for any service |
 | [10-checklist.md](10-checklist.md) | Checklist for a new or changed module |

@@ -1,6 +1,3 @@
-# Unit tests for security/kms. Mock providers only: no credentials, no AWS calls.
-# Primary Region us-east-1, replica Regions us-west-2 and eu-west-1, example account 111122223333.
-
 mock_provider "aws" {
   mock_data "aws_caller_identity" {
     defaults = {
@@ -40,10 +37,6 @@ variables {
   environment = "dev"
   name        = "data"
 }
-
-# ---------------------------------------------------------------------------
-# Positive runs
-# ---------------------------------------------------------------------------
 
 run "defaults" {
   command = plan
@@ -533,10 +526,6 @@ run "key_agreement_key_users" {
   }
 }
 
-# Allowed key_usage and key_spec pairs (standard 3.3). The runs above already cover
-# SYMMETRIC_DEFAULT and RSA_2048 for ENCRYPT_DECRYPT, ECC_NIST_P256 for SIGN_VERIFY and
-# KEY_AGREEMENT, and HMAC_256 for GENERATE_VERIFY_MAC.
-
 run "pair_encrypt_decrypt_rsa_4096" {
   command = plan
 
@@ -713,7 +702,6 @@ run "alias_256_passes" {
   command = plan
 
   variables {
-    # alias/orders-dev- (17 characters) + 239 = 256, the maximum.
     name = format("%0239d", 0)
   }
 
@@ -737,10 +725,6 @@ run "rotation_disabled_explicitly" {
     error_message = "rotation.enabled = false must pass null to enable_key_rotation."
   }
 }
-
-# ---------------------------------------------------------------------------
-# Key options, alias, custom policy statements, grants and replicas
-# ---------------------------------------------------------------------------
 
 run "outputs" {
   command = apply
@@ -1072,9 +1056,139 @@ run "replicas" {
   }
 }
 
-# ---------------------------------------------------------------------------
-# Negative runs
-# ---------------------------------------------------------------------------
+run "null_inputs" {
+  command = plan
+
+  variables {
+    tags                               = null
+    description                        = null
+    key_usage                          = null
+    key_spec                           = null
+    multi_region                       = true
+    rotation                           = { enabled = null, period_in_days = null }
+    deletion_window_in_days            = null
+    enabled                            = null
+    custom_key_store_id                = null
+    xks_key_id                         = null
+    bypass_policy_lockout_safety_check = null
+    create_timeout                     = null
+    alias                              = { name = null, name_prefix = null }
+    administrator_arns                 = null
+    key_user_arns                      = null
+    decrypt_only_arns                  = null
+    grant_user_arns                    = null
+    service_principals                 = null
+    key_policy_statements              = null
+    grants = {
+      reader = {
+        grantee_principal     = "arn:aws:iam::111122223333:role/orders-api"
+        operations            = ["Decrypt"]
+        constraints           = null
+        retiring_principal    = null
+        retire_on_delete      = null
+        grant_creation_tokens = null
+        replica               = null
+      }
+    }
+    replicas = {
+      dr = {
+        region                             = "us-west-2"
+        description                        = null
+        enabled                            = null
+        deletion_window_in_days            = null
+        bypass_policy_lockout_safety_check = null
+        tags                               = null
+        service_principals                 = null
+      }
+    }
+  }
+
+  assert {
+    condition = (
+      aws_kms_key.this.description == "KMS key orders-dev-data" &&
+      aws_kms_key.this.enable_key_rotation == true &&
+      aws_kms_key.this.rotation_period_in_days == 365 &&
+      aws_kms_key.this.deletion_window_in_days == 30 &&
+      aws_kms_key.this.is_enabled == true &&
+      aws_kms_key.this.bypass_policy_lockout_safety_check == false &&
+      aws_kms_alias.this.name == "alias/orders-dev-data"
+    )
+    error_message = "A null input must behave like an input that is not set."
+  }
+
+  assert {
+    condition = (
+      aws_kms_replica_key.this["dr"].enabled == true &&
+      aws_kms_replica_key.this["dr"].deletion_window_in_days == 30 &&
+      aws_kms_replica_key.this["dr"].bypass_policy_lockout_safety_check == false
+    )
+    error_message = "A null replica field must use the secure default."
+  }
+
+  assert {
+    condition     = length(aws_kms_grant.this["reader"].constraints) == 0 && aws_kms_grant.this["reader"].retire_on_delete == false
+    error_message = "Null grant fields must leave the grant unconstrained and revoked on destroy."
+  }
+}
+
+run "china_partition" {
+  command = plan
+
+  override_data {
+    target = data.aws_partition.current
+    values = { partition = "aws-cn" }
+  }
+
+  variables {
+    administrator_arns = ["arn:aws-cn:iam::111122223333:role/kms-admin"]
+  }
+
+  assert {
+    condition     = jsondecode(aws_kms_key_policy.this.policy).Statement[0].Principal.AWS == "arn:aws-cn:iam::111122223333:root"
+    error_message = "The account root ARN must use the partition of the provider."
+  }
+}
+
+run "options_on" {
+  command   = apply
+  state_key = "on_off"
+
+  variables {
+    multi_region       = true
+    administrator_arns = ["arn:aws:iam::111122223333:role/kms-admin"]
+    replicas           = { dr = { region = "us-west-2" } }
+    grants = {
+      reader = {
+        grantee_principal = "arn:aws:iam::111122223333:role/orders-api"
+        operations        = ["Decrypt"]
+      }
+    }
+  }
+
+  assert {
+    condition     = length(aws_kms_replica_key.this) == 1 && length(aws_kms_grant.this) == 1 && length(jsondecode(aws_kms_key_policy.this.policy).Statement) == 2
+    error_message = "The replica, the grant and the administrator statement must exist."
+  }
+}
+
+run "options_off_again" {
+  command   = apply
+  state_key = "on_off"
+
+  variables {
+    multi_region = true
+  }
+
+  assert {
+    condition     = length(aws_kms_replica_key.this) == 0 && length(aws_kms_alias.replica) == 0 && length(aws_kms_grant.this) == 0
+    error_message = "Removing the inputs must remove the replica, its alias and the grant."
+  }
+
+  assert {
+    condition     = length(jsondecode(aws_kms_key_policy.this.policy).Statement) == 1 && aws_kms_key.this.arn == run.options_on.arn
+    error_message = "The policy must return to the default and the key must stay the same."
+  }
+}
 
 run "window_6_fails" {
   command = plan
@@ -1144,7 +1258,6 @@ run "alias_too_long_fails" {
   command = plan
 
   variables {
-    # alias/orders-dev- (17 characters) + 240 = 257, one over the limit.
     name = format("%0240d", 0)
   }
 

@@ -3,10 +3,14 @@
 ## Verify a change
 
 ```bash
-make verify      # contract checks + fmt + init + validate + terraform test
-make contracts   # contract checks only, no Terraform binary required
-make validate    # full run (same as verify's second half)
+make verify MODULE=modules/aws/security/kms   # everything, for one module
+make verify                                   # everything, for every module
+make contracts                                # contract checks only, no tools required
 ```
+
+`make verify` needs `terraform`, `tflint`, `trivy` and `terraform-docs`. What each step checks is in
+[file 07 of the module standard](module-standard/07-verification-and-rollout.md). Terraform runs in a
+scratch copy, so nothing is written to the working tree. `JOBS=8` checks eight modules at a time.
 
 `tests/verify_modules.py` is the gate. For every module it asserts:
 
@@ -22,10 +26,12 @@ make validate    # full run (same as verify's second half)
   An internal submodule — a module inside another module's directory, such as an area of
   `modules/oneuptime` — needs a README, and takes its governance variables and published
   examples from the parent.
-- No Markdown anywhere in the repository points a module `source` at a relative path.
+- No Markdown in the repository points a module `source` at a relative path. The agent skills in
+  `.claude/skills` are not checked.
 - A native test suite exists under `tests/*.tftest.hcl`.
-- `terraform fmt -check -recursive`, `terraform init -backend=false`, and
-  `terraform validate` all pass, and `terraform test` passes.
+- `terraform fmt`, `tflint`, `trivy config`, `terraform validate` and `terraform test` pass, for the
+  module and its examples.
+- The README tables list the inputs and outputs that `terraform-docs` finds in the code.
 
 Individual commands, run inside a module directory:
 
@@ -40,11 +46,11 @@ terraform test          # tests/*.tftest.hcl; the suites need Terraform >= 1.10 
 
 | Level | What it covers | State today |
 | :---: | --- | --- |
-| 0 | `fmt`, `validate`, contract checks | Enforced by `make verify` on all 32 module directories |
-| 1 | Static security and secret scanning | Not wired into this repository |
+| 0 | `fmt`, `validate`, `tflint`, README tables, contract checks | Run by `make verify` |
+| 1 | Static security scanning with `trivy config` | Run by `make verify`; secret scanning runs in CI |
 | 2 | `terraform test` with `mock_provider`, no credentials | Every module directory, required by the gate: naming, tags, security defaults, parameters, validation |
-| 3 | Plan analysis for unexpected `delete` actions | Not wired in; no `examples/` fixtures exist |
-| 4 | Terratest apply/idempotency/destroy against real cloud | Not wired in |
+| 3 | Plan analysis for unexpected `delete` actions | Not wired in |
+| 4 | Sandbox test against a real AWS account, `tests/sandbox/` | Run by hand, never by the gate: [file 07](module-standard/07-verification-and-rollout.md#run-the-sandbox-test) |
 | 5 | Upgrade tests across a `moved` block | Not wired in |
 | 6 | Terraform core and provider version matrix | Not wired in |
 
@@ -135,7 +141,7 @@ under `modules/oneuptime/<area>/tests/`.
 
 ## Terratest — `test/<module>_test.go`
 
-For behaviour only a live API shows. It costs real money and time, so add it on request, not
+For behaviour that the sandbox test of level 4 cannot show, such as an empty second plan. It costs real money and time, so add it on request, not
 by default. It needs a fixture such as `examples/minimal`, which this repository does not ship
 yet, so the fixture comes with the test.
 

@@ -12,3 +12,16 @@ A module never creates a resource from another family for convenience: a compute
 creates no database and no load balancer.
 
 Nesting stays at most two levels deep below `modules/aws/<category>/`.
+
+### When to split or remove a module
+
+- **One owner per resource.** A resource type that callers create on its own has one module. Before you add
+  a module, check that no existing one already creates that resource.
+- **Extend** the existing module when the new resource cannot work without its main resource and lives in
+  the same stack. Add it as an optional input that is off by default.
+- **Split** when part of a module has its own lifecycle, its own owner, or is used without the rest.
+- **Remove** a module in the same change in which another one covers it. Do not keep both. Record the
+  replacement in the `CHANGELOG.md` of the module that stays.
+
+Example: `security/kms-multi-region` created a replica of a KMS key. `security/kms` now creates replicas
+through its `replicas` input, so the separate module was removed.

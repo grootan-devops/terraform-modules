@@ -3,6 +3,16 @@
 How to write variables, outputs and meta-arguments. Some rules live elsewhere: which inputs exist in file
 02, which outputs in file 04, `for_each` in file 05, file layout and validation rules in file 08.
 
+### 13.0 No comments
+
+- Write no comments in `.tf` and `.tftest.hcl` files. That covers resources, variables, locals, outputs,
+  examples and tests, and the code blocks in a README.
+- Say it with the code instead: a clear name, the `description` of a variable or output, the
+  `error_message` of a check, and the name of a test `run`.
+- What a caller or maintainer must still know goes in the module README.
+- The one exception is a scanner directive such as `#trivy:ignore:<rule>`, because the tool reads it (file
+  07). Its reason goes in the README.
+
 ### 13.1 Variables
 
 ```hcl
@@ -83,9 +93,9 @@ one for something you can check earlier.
 
 | Code | Rule |
 | --- | --- |
-| `depends_on` | Only when Terraform cannot see the dependency, for example an IAM policy that must exist before the service uses the role. Add a comment that says why. Avoid it on a `module` block: it can delay every data source in that module until apply. |
+| `depends_on` | Only when Terraform cannot see the dependency, for example an IAM policy that must exist before the service uses the role. Say why in the README. Avoid it on a `module` block: it can delay every data source in that module until apply. |
 | `providers` | Not needed for one default provider. Pass it to create a module's resources in another Region or account: `providers = { aws = aws.us_east_1 }`. |
-| `ignore_changes` | Only for an attribute that something outside Terraform changes by design, such as `desired_size` under autoscaling. Name the attribute and add a comment that says what changes it. Never `all`, and never for encryption, access, network exposure or tags. |
+| `ignore_changes` | Only for an attribute that something outside Terraform changes by design, such as `desired_size` under autoscaling. Name the attribute, and say in the README what changes it. Never `all`, and never for encryption, access, network exposure or tags. |
 | `create_before_destroy` | When a replacement would cause an outage and two copies can exist at once, so the name must not be fixed. |
 | `replace_triggered_by` | Only when AWS needs a replacement that the provider does not plan by itself. |
 | `prevent_destroy` | Never in a module: a caller cannot turn it off. Use deletion protection (file 03 section 3.8). |

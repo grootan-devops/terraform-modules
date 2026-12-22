@@ -1,5 +1,3 @@
-# The key carries no inline policy: aws_kms_key_policy.this owns it. Until that resource is applied the
-# key has the AWS default policy, which trusts only the account root.
 resource "aws_kms_key" "this" {
   description                        = local.description
   key_usage                          = var.key_usage

@@ -1,5 +1,3 @@
-# id and arn wait for the key policy and the replicas, so a consumer never uses the key before its
-# policy allows it. They do not wait for grants: a grantee may be created by a module that takes this arn.
 output "id" {
   description = "Key ID of the primary key."
   type        = string

@@ -104,9 +104,6 @@ variable "key_spec" {
     error_message = "key_spec is \"${var.key_spec}\". Allowed: SYMMETRIC_DEFAULT, RSA_2048, RSA_3072, RSA_4096, HMAC_224, HMAC_256, HMAC_384, HMAC_512, ECC_NIST_P256, ECC_NIST_P384, ECC_NIST_P521, ECC_SECG_P256K1, ML_DSA_44, ML_DSA_65, ML_DSA_87, SM2 (China Regions only), ECC_NIST_EDWARDS25519."
   }
 
-  # Allowed key_usage and key_spec pairs, matching the table in the README. SM2 is
-  # China Regions only; no Region check is made. An unknown key_usage passes here and fails on the
-  # key_usage validation instead. The map is repeated in error_message; keep both copies equal.
   validation {
     condition = contains(lookup({
       ENCRYPT_DECRYPT     = ["SYMMETRIC_DEFAULT", "RSA_2048", "RSA_3072", "RSA_4096", "SM2"]
@@ -253,7 +250,6 @@ variable "alias" {
     error_message = "alias.name and alias.name_prefix must match ^[a-zA-Z0-9/_-]+$ and must not begin with alias/ (the module adds it) or aws/ (reserved by AWS)."
   }
 
-  # 256 characters including alias/; the provider adds a 26-character suffix to a prefix.
   validation {
     condition = (
       (var.alias.name == null ? true : length(var.alias.name) <= 250) &&
@@ -333,8 +329,6 @@ variable "service_principals" {
     error_message = "service_principals[*].service must match ^[a-z0-9.-]+\\.amazonaws\\.com(\\.cn)?$. Invalid keys: ${join(", ", [for key, sp in var.service_principals : key if !can(regex("^[a-z0-9.-]+\\.amazonaws\\.com(\\.cn)?$", sp.service))])}."
   }
 
-  # No wildcards: kms:*, kms:Create* and similar would grant root-only or administrator actions,
-  # and would hide kms:CreateGrant from the GrantIsForAWSResource split.
   validation {
     condition = alltrue([
       for sp in values(var.service_principals) : length(sp.actions) > 0 && alltrue([
@@ -344,8 +338,6 @@ variable "service_principals" {
     error_message = "service_principals[*].actions must hold at least one exact action matching ^kms:[A-Za-z0-9]+$ (no wildcards; CreateGrant spelled kms:CreateGrant). Invalid keys: ${join(", ", [for key, sp in var.service_principals : key if !(length(sp.actions) > 0 && alltrue([for action in sp.actions : can(regex("^kms:[A-Za-z0-9]+$", action)) && (lower(action) != "kms:creategrant" || action == "kms:CreateGrant")]))])}."
   }
 
-  # Administrator and root-only actions are never granted to a service. kms:CreateGrant is allowed and
-  # always split into its own statement with kms:GrantIsForAWSResource = true.
   validation {
     condition     = alltrue([for sp in values(var.service_principals) : length(setintersection([for action in sp.actions : lower(action)], ["kms:putkeypolicy", "kms:schedulekeydeletion", "kms:disablekey", "kms:cancelkeydeletion", "kms:replicatekey", "kms:updateprimaryregion"])) == 0])
     error_message = "service_principals[*].actions must not include administrator or root-only actions (kms:PutKeyPolicy, kms:ScheduleKeyDeletion, kms:DisableKey, kms:CancelKeyDeletion, kms:ReplicateKey, kms:UpdatePrimaryRegion). Invalid keys: ${join(", ", [for key, sp in var.service_principals : key if length(setintersection([for action in sp.actions : lower(action)], ["kms:putkeypolicy", "kms:schedulekeydeletion", "kms:disablekey", "kms:cancelkeydeletion", "kms:replicatekey", "kms:updateprimaryregion"])) > 0])}."
@@ -423,7 +415,6 @@ variable "key_policy_statements" {
     error_message = "key_policy_statements[*].conditions need at least one value each, and each test and variable pair may appear once. Invalid keys: ${join(", ", [for key, statement in var.key_policy_statements : key if !(alltrue([for condition in statement.conditions : length(condition.values) > 0]) && length(distinct([for condition in statement.conditions : "${condition.test} ${lower(condition.variable)}"])) == length(statement.conditions))])}."
   }
 
-  # Never public: "*" is accepted only when a condition pins the caller to known accounts or an organization.
   validation {
     condition = alltrue([for statement in values(var.key_policy_statements) : statement.effect == "Deny" || !contains(lookup(statement.principals, "AWS", []), "*") || anytrue([
       for condition in statement.conditions :
@@ -437,7 +428,6 @@ variable "key_policy_statements" {
     ]))])}."
   }
 
-  # Confused-deputy protection for AWS services.
   validation {
     condition = alltrue([for statement in values(var.key_policy_statements) : statement.effect == "Deny" || !contains(keys(statement.principals), "Service") || anytrue([
       for condition in statement.conditions :
@@ -578,7 +568,6 @@ variable "replicas" {
     error_message = "replicas[*].tags together with tags must be at most 46 entries, and no key may start with aws:. Invalid keys: ${join(", ", [for key, replica in var.replicas : key if !(length(merge(var.tags, replica.tags)) <= 46 && alltrue([for tag in keys(replica.tags) : !startswith(lower(tag), "aws:")]))])}."
   }
 
-  # The replica's Name tag is <rendered_name>-<key>; AWS tag values are at most 256 characters.
   validation {
     condition     = alltrue([for key in keys(var.replicas) : length("${var.application}-${var.environment}-${var.name}-${key}") <= 256])
     error_message = "The replica Name tag \"${var.application}-${var.environment}-${var.name}-<key>\" must be at most 256 characters. Shorten name or the replicas key."
@@ -599,7 +588,6 @@ variable "replicas" {
     error_message = "replicas[*].description must be at most 8192 characters. Invalid keys: ${join(", ", [for key, replica in var.replicas : key if !(replica.description == null ? true : length(replica.description) <= 8192)])}."
   }
 
-  # The same rules as var.service_principals, in one check.
   validation {
     condition = alltrue(flatten([for replica in values(var.replicas) : [for sp in values(replica.service_principals == null ? {} : replica.service_principals) : (
       can(regex("^[a-z0-9.-]+\\.amazonaws\\.com(\\.cn)?$", sp.service)) &&

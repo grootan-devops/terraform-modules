@@ -72,6 +72,9 @@ flowchart LR
 
 The module also reads the caller's account, partition and, with replicas, Region.
 
+The key policy is its own resource, `aws_kms_key_policy.this`, not an argument of the key. Until it is
+applied, the key has the AWS default policy, which trusts only the account root.
+
 Not covered: importing your own key material (`aws_kms_external_key`), creating a custom key store
 (pass the ID of an existing one), and `ENCAPSULATE_DECAPSULATE` keys.
 
@@ -292,7 +295,6 @@ data "aws_iam_policy_document" "assume" {
   }
 }
 
-# Stand-ins for the roles your stack already has.
 resource "aws_iam_role" "this" {
   for_each = toset(["admin", "api", "batch", "reporting", "worker"])
 
@@ -309,7 +311,6 @@ module "kms" {
   description = "Encrypts order events and order records."
   tags        = { Team = "payments" }
 
-  # aws_kms_key. Everything here except multi_region is the default, shown for reference.
   key_usage                          = "ENCRYPT_DECRYPT"
   key_spec                           = "SYMMETRIC_DEFAULT"
   enabled                            = true
@@ -319,16 +320,13 @@ module "kms" {
   bypass_policy_lockout_safety_check = false
   create_timeout                     = "2m"
 
-  # aws_kms_alias. Omit for alias/orders-prod-data.
   alias = { name = "orders/prod/data" }
 
-  # aws_kms_key_policy: ready-made statements for roles in this account.
   administrator_arns = [aws_iam_role.this["admin"].arn]
   key_user_arns      = { api = aws_iam_role.this["api"].arn }
   decrypt_only_arns  = { reporting = aws_iam_role.this["reporting"].arn }
   grant_user_arns    = { batch = aws_iam_role.this["batch"].arn }
 
-  # aws_kms_key_policy: AWS services.
   service_principals = {
     sns = {
       service         = "sns.amazonaws.com"
@@ -338,7 +336,6 @@ module "kms" {
     }
   }
 
-  # aws_kms_key_policy: anything else, one statement per map key.
   key_policy_statements = {
     org-decrypt = {
       principals = { AWS = ["*"] }
@@ -357,13 +354,11 @@ module "kms" {
     }
   }
 
-  # aws_kms_replica_key, plus an alias in each Region.
   replicas = {
     dr = {
       region = "us-west-2"
       tags   = { Role = "failover" }
 
-      # source_arns above names us-east-1, so this replica needs its own statement.
       service_principals = {
         sns = {
           service         = "sns.amazonaws.com"
@@ -375,7 +370,6 @@ module "kms" {
     }
   }
 
-  # aws_kms_grant: the map key is the grant name, and the module supplies the key ID.
   grants = {
     worker = {
       grantee_principal = aws_iam_role.this["worker"].arn
@@ -530,6 +524,15 @@ After the window nobody can recover the key or the data it encrypted, AWS includ
   month each. Requests are charged on top ([pricing](https://aws.amazon.com/kms/pricing/)).
 - Default quotas: 100,000 keys per Region, 50 aliases and 50,000 grants per key. All can be raised
   ([quotas](https://docs.aws.amazon.com/kms/latest/developerguide/resource-limits.html)).
+
+### Sandbox test
+
+`tests/sandbox` creates real, paid keys in the account you are logged in to. How to run it:
+[module standard, file 07](../../../../docs/module-standard/07-verification-and-rollout.md#run-the-sandbox-test).
+
+- Use any Region except `us-west-2`: the test puts its replica there.
+- Its keys stay in "Pending deletion" for 7 days. The multi-Region primary takes longer, because its 7
+  days start once the replica is gone.
 
 ## Known Caveats
 

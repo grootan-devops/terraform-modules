@@ -2,16 +2,21 @@
 """Offline contract and Terraform validation for every reusable module."""
 
 import argparse
+import json
+import os
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
 MODULES = ROOT / "modules"
+TFLINT_CONFIG = ROOT / ".tflint.hcl"
+TOOLS = ("terraform", "tflint", "trivy", "terraform-docs")
 
 # Per provider family under modules/: the provider its modules require, the
 # governance variables they declare, and the token their governance local
@@ -65,16 +70,16 @@ def run(command, cwd, allowed_errors=()):
     result = subprocess.run(command, cwd=cwd, text=True, capture_output=True)
     if result.returncode:
         output = result.stdout + result.stderr
+        # cwd is in the scratch copy; report the path a developer knows.
+        place = cwd.as_posix()
+        place = place[place.index("/modules/") + 1:] if "/modules/" in place else place
         if any(message in output for message in allowed_errors):
             print(
-                f"SKIP: {' '.join(command)} in {cwd.relative_to(ROOT)}: "
+                f"SKIP: {' '.join(command)} in {place}: "
                 "requires a compatible provider runtime or consumer provider aliases"
             )
             return False
-        raise AssertionError(
-            f"{' '.join(command)} failed in {cwd.relative_to(ROOT)}\n"
-            f"{output}"
-        )
+        raise AssertionError(f"{' '.join(command)} failed in {place}\n{output}")
     return True
 
 
@@ -215,43 +220,156 @@ def kms_key_checks(module):
     return errors
 
 
-def localise_sources(text, scratch):
-    """Point public Git sources at the scratch copy of the same module path."""
-    return PUBLIC_SOURCE.sub(lambda m: f"{scratch.as_posix()}/{m.group('path')}", text)
+def readme_names(readme, heading):
+    """Map each name in the table under a README heading to its cells."""
+    section = re.search(rf"(?ms)^{re.escape(heading)}[ \t]*$(.*?)(?=^## |\Z)", readme)
+    rows = {}
+    for line in section.group(1).splitlines() if section else ():
+        # A pipe inside a cell is written \\|.
+        cells = [cell.strip() for cell in re.split(r"(?<!\\)\|", line.strip())[1:-1]]
+        name = re.fullmatch(r"\**`([A-Za-z0-9_-]+)`\**", cells[0]) if cells else None
+        if name:
+            rows[name.group(1)] = cells
+    return rows
 
 
-def validate_examples(module):
-    """fmt and validate each example in a scratch copy; the working tree is never touched."""
-    examples = example_directories(module)
-    if not examples:
-        return
-    with tempfile.TemporaryDirectory() as scratch_dir:
-        scratch = Path(scratch_dir)
-        shutil.copytree(
-            MODULES,
-            scratch / "modules",
-            ignore=shutil.ignore_patterns(".terraform", ".terraform.lock.hcl"),
+def readme_table_checks(module, docs):
+    """Compare the README tables with the inputs and outputs terraform-docs reads from the code."""
+    rel = module.relative_to(ROOT)
+    readme = module / "README.md"
+    # As in standard_checks: a module without examples/ is an old one.
+    if not readme.exists() or not (module / "examples").is_dir():
+        return []
+    content = readme.read_text()
+    errors = []
+    for kind, heading in (("inputs", "## Inputs Specification"), ("outputs", "## Outputs Specification")):
+        rows = readme_names(content, heading)
+        declared = {item["name"]: item for item in docs.get(kind) or []}
+        for name in sorted(declared.keys() - rows.keys()):
+            errors.append(f"{rel}: README.md does not list {kind[:-1]} {name!r}")
+        for name in sorted(rows.keys() - declared.keys()):
+            errors.append(f"{rel}: README.md lists {kind[:-1]} {name!r}, which the module does not have")
+        if kind == "inputs":
+            for name in sorted(declared.keys() & rows.keys()):
+                required = rows[name][-1].strip("*` ").lower() == "yes"
+                if required != declared[name]["required"]:
+                    errors.append(f"{rel}: README.md is wrong about whether input {name!r} is required")
+    return errors
+
+
+def localise_sources(text, scratch, directory):
+    """Point public Git sources at the same module in the scratch copy.
+
+    The path is relative: Terraform copies an absolute one as a package, which breaks modules that
+    use a sibling through ../.
+    """
+    return PUBLIC_SOURCE.sub(
+        lambda m: Path(os.path.relpath(scratch / m.group("path"), directory)).as_posix(), text
+    )
+
+
+def scratch_copy(scratch):
+    """Copy modules/ so that no command writes to the working tree."""
+    shutil.copytree(
+        MODULES,
+        scratch / "modules",
+        ignore=shutil.ignore_patterns(".terraform", ".terraform.lock.hcl"),
+    )
+    for tf in (scratch / "modules").rglob("examples/*/*.tf"):
+        tf.write_text(localise_sources(tf.read_text(), scratch, tf.parent))
+
+
+VALIDATE_SKIPS = ("Failed to load plugin schemas", "Provider configuration not present")
+
+
+def tool_steps(module, scratch):
+    """Yield each tool check of one module as a callable that raises or returns findings."""
+    target = scratch / module.relative_to(ROOT)
+    examples = [scratch / example.relative_to(ROOT) for example in example_directories(module)]
+
+    def docs():
+        result = subprocess.run(
+            ["terraform-docs", "json", "."], cwd=target, text=True, capture_output=True
         )
-        for example in examples:
-            target = scratch / example.relative_to(ROOT)
-            for tf in target.glob("*.tf"):
-                tf.write_text(localise_sources(tf.read_text(), scratch))
-            run(["terraform", "fmt", "-check", "-recursive", "."], target)
-            run(["terraform", "init", "-backend=false", "-input=false"], target)
-            run(
-                ["terraform", "validate"],
-                target,
-                allowed_errors=(
-                    "Failed to load plugin schemas",
-                    "Provider configuration not present",
-                ),
-            )
+        if result.returncode:
+            raise AssertionError(f"terraform-docs failed in {module.relative_to(ROOT)}\n{result.stderr}")
+        return readme_table_checks(module, json.loads(result.stdout))
+
+    def terraform(directory):
+        run(["terraform", "init", "-backend=false", "-input=false"], directory)
+        run(["terraform", "validate"], directory, allowed_errors=VALIDATE_SKIPS)
+
+    def unit():
+        terraform(target)
+        if any((target / "tests").glob("*.tftest.hcl")):
+            run(["terraform", "test"], target)
+
+    yield lambda: run(["terraform", "fmt", "-check", "-recursive", "."], target)
+    for directory in (target, *examples):
+        yield lambda directory=directory: run(
+            ["tflint", f"--config={TFLINT_CONFIG}", "--format=compact"], directory
+        )
+    yield lambda: run(
+        ["trivy", "config", "--quiet", "--exit-code=1", "--skip-check-update",
+         "--skip-dirs=**/.terraform", "."],
+        target,
+    )
+    yield docs
+    yield unit
+    for example in examples:
+        yield lambda example=example: terraform(example)
 
 
-def documentation_checks():
+def tool_checks(module, scratch):
+    """Run every step, so one failure does not hide the next."""
+    failures = []
+    for step in tool_steps(module, scratch):
+        try:
+            findings = step()
+        except (AssertionError, FileNotFoundError) as exc:
+            failures.append(str(exc))
+        else:
+            if isinstance(findings, list):
+                failures.extend(findings)
+    return failures
+
+
+def prepare_tools(scratch):
+    """Download the providers, tflint rules and trivy checks once, before modules run in parallel."""
+    run(["tflint", "--init", f"--config={TFLINT_CONFIG}"], scratch)
+    empty = scratch / "empty"
+    empty.mkdir()
+    run(["trivy", "config", "--quiet", "."], empty)
+    if "TF_CLI_CONFIG_FILE" in os.environ:
+        return
+    providers = scratch / "providers"
+    providers.mkdir()
+    sources = sorted(provider for provider, _, _ in FAMILIES.values())
+    required = "\n".join(f'    p{i} = {{ source = "{name}" }}' for i, name in enumerate(sources))
+    (providers / "versions.tf").write_text(
+        f"terraform {{\n  required_providers {{\n{required}\n  }}\n}}\n"
+    )
+    run(["terraform", "init", "-backend=false", "-input=false"], providers)
+    mirror = (providers / ".terraform/providers").as_posix()
+    names = json.dumps([f"registry.terraform.io/{name}" for name in sources])
+    config = scratch / "terraform.rc"
+    config.write_text(
+        "provider_installation {\n"
+        f'  filesystem_mirror {{\n    path    = "{mirror}"\n    include = {names}\n  }}\n'
+        f"  direct {{\n    exclude = {names}\n  }}\n}}\n"
+    )
+    os.environ["TF_CLI_CONFIG_FILE"] = config.as_posix()
+
+
+def documentation_checks(directories=None):
+    """Check the Markdown below the given directories; the whole repository by default."""
     errors = []
     relative_source = re.compile(r'source\s*=\s*"\.\.?/')
-    for document in ROOT.rglob("*.md"):
+    documents = {d for directory in directories or [ROOT] for d in directory.rglob("*.md")}
+    for document in sorted(documents):
+        # Agent skills are general guides, not documentation of these modules.
+        if document.is_relative_to(ROOT / ".claude/skills"):
+            continue
         if relative_source.search(document.read_text()):
             errors.append(
                 f"{document.relative_to(ROOT)}: documentation must not use a local source"
@@ -259,37 +377,44 @@ def documentation_checks():
     return errors
 
 
+def select(discovered, paths):
+    """Keep the modules at or below the given paths; every module when there are none."""
+    if not paths:
+        return discovered
+    wanted = [(ROOT / path).resolve() for path in paths]
+    return [m for m in discovered if any(m == w or w in m.parents for w in wanted)]
+
+
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--static-only", action="store_true")
+    parser.add_argument("--static-only", action="store_true", help="contract checks only, no tools")
+    parser.add_argument("--module", action="append", default=[], help="module path; repeatable")
+    parser.add_argument("--jobs", type=int, default=4, help="modules to check at the same time")
     args = parser.parse_args()
     failures = []
-    discovered = modules()
+    discovered = select(modules(), args.module)
     if not discovered:
         failures.append("no Terraform modules discovered")
-    failures.extend(documentation_checks())
+    failures.extend(documentation_checks(discovered if args.module else None))
     for module in discovered:
         failures.extend(contract_checks(module))
         failures.extend(standard_checks(module))
         failures.extend(kms_key_checks(module))
-        if args.static_only:
-            continue
-        try:
-            run(["terraform", "fmt", "-check", "-recursive", "."], module)
-            run(["terraform", "init", "-backend=false", "-input=false"], module)
-            run(
-                ["terraform", "validate"],
-                module,
-                allowed_errors=(
-                    "Failed to load plugin schemas",
-                    "Provider configuration not present",
-                ),
-            )
-            if any(module.rglob("*.tftest.hcl")):
-                run(["terraform", "test"], module)
-            validate_examples(module)
-        except (AssertionError, FileNotFoundError) as exc:
-            failures.append(str(exc))
+    if discovered and not args.static_only:
+        missing = [tool for tool in TOOLS if not shutil.which(tool)]
+        if missing:
+            failures.append(f"not installed: {', '.join(missing)}")
+        else:
+            with tempfile.TemporaryDirectory() as directory:
+                scratch = Path(directory).resolve()
+                try:
+                    scratch_copy(scratch)
+                    prepare_tools(scratch)
+                    with ThreadPoolExecutor(args.jobs) as pool:
+                        for found in pool.map(lambda m: tool_checks(m, scratch), discovered):
+                            failures.extend(found)
+                except AssertionError as exc:
+                    failures.append(str(exc))
     if failures:
         print("\n".join(f"ERROR: {item}" for item in failures), file=sys.stderr)
         return 1

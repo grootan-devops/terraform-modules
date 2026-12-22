@@ -12,11 +12,9 @@ locals {
 
   tags = merge(var.tags, local.governance_tags)
 
-  # Automatic rotation needs a symmetric encryption key in the KMS key store; null means "on where supported".
   symmetric_encryption = var.key_spec == "SYMMETRIC_DEFAULT" && var.key_usage == "ENCRYPT_DECRYPT"
   rotation_enabled     = var.rotation.enabled != null ? var.rotation.enabled : local.symmetric_encryption && var.custom_key_store_id == null
 
-  # AWS default key policy administrator actions (wildcards as AWS publishes them).
   administrator_actions = concat(
     [
       "kms:Create*",
@@ -93,7 +91,6 @@ locals {
     values(var.grant_user_arns),
   )
 
-  # Role ARNs outside this account or partition; checked by a precondition on aws_kms_key_policy.this.
   foreign_principal_arns = [
     for arn in local.principal_arns : arn
     if split(":", arn)[1] != data.aws_partition.current.partition || split(":", arn)[4] != data.aws_caller_identity.current.account_id
@@ -162,13 +159,11 @@ locals {
     ] : [],
   )
 
-  # "primary" is reserved: var.replicas rejects it as a key.
   service_principal_sets = merge(
     { primary = var.service_principals },
     { for key, replica in var.replicas : key => replica.service_principals != null ? replica.service_principals : var.service_principals },
   )
 
-  # Condition block per service principal: StringEquals for accounts and encryption context, ArnLike for source ARNs.
   service_conditions = {
     for scope, principals in local.service_principal_sets : scope => {
       for key, sp in principals : key => merge(
@@ -191,7 +186,6 @@ locals {
     }
   }
 
-  # The CreateGrant split compares case-insensitively; validation also rejects other spellings and wildcards.
   service_statements = {
     for scope, principals in local.service_principal_sets : scope => flatten([
       for key, sp in principals : concat(
@@ -227,7 +221,6 @@ locals {
     ])
   }
 
-  # Conditions with the same test are grouped into one operator block, as IAM JSON requires.
   custom_statements = {
     for key, statement in var.key_policy_statements : key => merge(
       {

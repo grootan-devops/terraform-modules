@@ -1,11 +1,16 @@
 .PHONY: contracts validate test verify
 
+# One or more module paths, for example MODULE=modules/aws/security/kms. Empty means every module.
+MODULE ?=
+JOBS ?= 4
+VERIFY = python3 tests/verify_modules.py $(foreach path,$(MODULE),--module $(path))
+
 contracts:
 	python3 -m unittest discover -s tests -p 'test_*.py' -v
-	python3 tests/verify_modules.py --static-only
+	$(VERIFY) --static-only
 
 validate:
-	python3 tests/verify_modules.py
+	$(VERIFY) --jobs $(JOBS)
 
 test: validate
 

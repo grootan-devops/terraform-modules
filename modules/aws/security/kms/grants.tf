@@ -1,4 +1,3 @@
-# The map key is the grant name. Every argument is ForceNew: a changed grant is replaced.
 resource "aws_kms_grant" "this" {
   for_each = var.grants
 

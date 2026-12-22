@@ -2,6 +2,7 @@
 
 from pathlib import Path
 import shutil
+import subprocess
 import tempfile
 import unittest
 
@@ -247,7 +248,7 @@ class RebuiltModuleStandardTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
-        root = Path(self.temp.name)
+        root = Path(self.temp.name).resolve()
         for name in ("ROOT", "MODULES"):
             original = getattr(verify_modules, name)
             self.addCleanup(setattr, verify_modules, name, original)
@@ -352,43 +353,125 @@ class RebuiltModuleStandardTests(unittest.TestCase):
             'module "q" {\n  source = "git::https://github.com/grootan-devops/terraform-modules.git//'
             'modules/aws/messaging/queue?ref=<version>"\n}\n'
         )
-        localised = verify_modules.localise_sources(text, Path("/scratch"))
-        self.assertIn('source = "/scratch/modules/aws/messaging/queue"', localised)
+        example = Path("/scratch/modules/aws/messaging/queue/examples/minimal")
+        localised = verify_modules.localise_sources(text, Path("/scratch"), example)
+        self.assertIn('source = "../.."', localised)
         self.assertNotIn("git::", localised)
 
-    def test_example_validation_runs_in_a_scratch_copy(self):
+    def scratch(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        scratch = Path(temp.name).resolve()
         for example in ("minimal", "complete"):
             (self.module / "examples" / example / "main.tf").write_text(
                 'module "q" {\n  source = "git::https://github.com/grootan-devops/terraform-modules.git//'
                 'modules/aws/messaging/queue?ref=<version>"\n}\n'
             )
+        verify_modules.scratch_copy(scratch)
+        return scratch
+
+    def patch(self, target, name, value):
+        original = getattr(target, name)
+        setattr(target, name, value)
+        self.addCleanup(setattr, target, name, original)
+
+    def test_every_tool_runs_in_the_scratch_copy(self):
+        for folder in ("tests", "tests/sandbox"):
+            (self.module / folder).mkdir()
+            (self.module / folder / "a.tftest.hcl").write_text('run "plan" {}\n')
+        scratch = self.scratch()
         calls = []
 
         def fake_run(command, cwd, allowed_errors=()):
-            calls.append((command, cwd))
-            self.assertNotIn(verify_modules.ROOT, [cwd, *cwd.parents])
-            self.assertIn("/modules/aws/messaging/queue", (cwd / "main.tf").read_text())
+            self.assertNotIn("sandbox", " ".join(command), "the sandbox test creates real resources")
+            calls.append((" ".join(command[:2]), cwd.relative_to(scratch).name))
             return True
 
-        original = verify_modules.run
-        verify_modules.run = fake_run
-        self.addCleanup(setattr, verify_modules, "run", original)
-        verify_modules.validate_examples(self.module)
-        commands = [c[0][:3] for c in calls if c[1].name == "minimal"]
-        self.assertEqual(
-            commands,
-            [["terraform", "fmt", "-check"], ["terraform", "init", "-backend=false"], ["terraform", "validate"]],
-        )
+        def fake_process(command, cwd, **_):
+            calls.append((" ".join(command[:2]), cwd.relative_to(scratch).name))
+            return subprocess.CompletedProcess(command, 0, stdout="{}", stderr="")
+
+        self.patch(verify_modules, "run", fake_run)
+        self.patch(verify_modules.subprocess, "run", fake_process)
+        verify_modules.tool_checks(self.module, scratch)
+        for tool in ("terraform fmt", "trivy config", "terraform-docs json"):
+            self.assertEqual(calls.count((tool, "queue")), 1, tool)
+        for directory in ("queue", "minimal", "complete"):
+            self.assertIn(("terraform validate", directory), calls)
+            self.assertEqual(sum(c[0].startswith("tflint") and c[1] == directory for c in calls), 1)
+        self.assertEqual(calls.count(("terraform test", "queue")), 1)
         self.assertIn(
             "git::", (self.module / "examples/minimal/main.tf").read_text(), "working tree untouched"
         )
+
+    def test_one_failing_tool_does_not_hide_the_next(self):
+        def fail(command, cwd, allowed_errors=()):
+            raise AssertionError(command[0])
+
+        def fail_docs(command, **_):
+            return subprocess.CompletedProcess(command, 1, stdout="", stderr="broken")
+
+        scratch = self.scratch()
+        self.patch(verify_modules, "run", fail)
+        self.patch(verify_modules.subprocess, "run", fail_docs)
+        found = "\n".join(verify_modules.tool_checks(self.module, scratch))
+        for tool in verify_modules.TOOLS:
+            self.assertIn(tool, found)
+
+    def test_failure_names_the_module_and_not_the_scratch_copy(self):
+        with self.assertRaisesRegex(AssertionError, "failed in modules/aws/messaging/queue\n"):
+            verify_modules.run(["false"], self.scratch() / "modules/aws/messaging/queue")
+
+    def test_readme_tables_must_match_the_code(self):
+        docs = {
+            "inputs": [{"name": "name", "required": True}, {"name": "tags", "required": False}],
+            "outputs": [{"name": "arn"}],
+        }
+        good = README_SECTIONS.replace(
+            "## Inputs Specification\n",
+            "## Inputs Specification\n| Name | Type | Required |\n| --- | --- | --- |\n"
+            "| `name` | `a \\| b` | Yes |\n| `tags` | map | No |\n",
+        ) + "| Name | Sensitive |\n| --- | --- |\n| `arn` | No |\n"
+        self.add("README.md", good)
+        self.assertEqual(verify_modules.readme_table_checks(self.module, docs), [])
+        for old, new, expected in (
+            ("| `tags` | map | No |\n", "", "does not list input 'tags'"),
+            ("| `tags` |", "| `labels` |", "lists input 'labels'"),
+            ("| map | No |", "| map | Yes |", "whether input 'tags' is required"),
+            ("| `arn` | No |\n", "", "does not list output 'arn'"),
+        ):
+            with self.subTest(expected=expected):
+                self.add("README.md", good.replace(old, new))
+                found = verify_modules.readme_table_checks(self.module, docs)
+                self.assertTrue(any(expected in item for item in found), found)
+
+    def test_documentation_checks_cover_the_repository_or_the_selected_modules(self):
+        bad = 'source = "../queue"\n'
+        for path in ("docs/a.md", ".claude/skills/x/SKILL.md"):
+            document = verify_modules.ROOT / path
+            document.parent.mkdir(parents=True)
+            document.write_text(bad)
+        self.assertEqual(
+            verify_modules.documentation_checks(),
+            ["docs/a.md: documentation must not use a local source"],
+        )
+        self.assertEqual(verify_modules.documentation_checks([self.module]), [])
+        self.add("README.md", bad)
+        self.assertEqual(len(verify_modules.documentation_checks([self.module])), 1)
+
+    def test_module_selection(self):
+        other = verify_modules.MODULES / "aws/messaging/queue-extra"
+        found = [self.module, other]
+        self.assertEqual(verify_modules.select(found, []), found)
+        self.assertEqual(verify_modules.select(found, ["modules/aws/messaging/queue/"]), [self.module])
+        self.assertEqual(verify_modules.select(found, ["modules/aws"]), found)
 
 
 class KmsKeyContractTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
-        root = Path(self.temp.name)
+        root = Path(self.temp.name).resolve()
         for name in ("ROOT", "MODULES"):
             original = getattr(verify_modules, name)
             self.addCleanup(setattr, verify_modules, name, original)

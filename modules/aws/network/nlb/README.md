@@ -677,7 +677,7 @@ The spec's open questions had no owner answers; the recommended default applies 
 - The minimal example has seven inputs, above the three to five of standard 07; it needs an
   owner waiver (see Deviations from the Spec).
 - The SNS wiring test gap above, until `observability/cloudwatch/alarm` exposes its actions.
-- `tflint`, `trivy` or `checkov`, and `terraform-docs` were not run (not installed locally).
+- `tflint`, `trivy` and `terraform-docs` were not run (not installed locally).
 
 ## References
 

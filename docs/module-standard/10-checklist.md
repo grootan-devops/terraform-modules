@@ -4,6 +4,7 @@ Each item names the file that owns the rule. The checklist states no rule of its
 
 **Design**
 
+- [ ] No other module already creates this resource: file 01
 - [ ] **Nothing retired or deprecated, checked against the AWS lists and the provider schema: file 09 section 8a**
 - [ ] Every row of the baseline table that the service supports; one README line for each it does not: file 03
 - [ ] Required inputs, `environment` as a label: file 02
@@ -13,6 +14,7 @@ Each item names the file that owns the rule. The checklist states no rule of its
 
 - [ ] File layout: file 08 section 8.8
 - [ ] Variables, outputs, checks and meta-arguments: file 13
+- [ ] No comments in the code: file 13 section 13.0
 - [ ] `id` and `arn`, plus only the outputs another module uses: file 04
 - [ ] Every invalid input fails at plan, each with an `expect_failures` test: file 08 section 8.9
 - [ ] `for_each`, and no `moved` or `removed`: file 05
@@ -23,6 +25,8 @@ Each item names the file that owns the rule. The checklist states no rule of its
 
 **Finish**
 
-- [ ] Minimal and complete examples, and tests: file 07
+- [ ] The unit test covers every case in the table: file 07
+- [ ] The sandbox test exists, and a person ran it before the first release: file 07
+- [ ] `make verify MODULE=<path>` passes, and every skipped scanner rule has a reason: file 07
 - [ ] README: file 11
 - [ ] `CHANGELOG.md`: file 05

@@ -1,11 +1,3 @@
-# Sandbox integration tests for security/kms. They create real AWS resources and cost money.
-# Run only in a sandbox account, from the module root:
-#   terraform test -test-directory=tests/sandbox
-# The calling shell supplies credentials and the Region (AWS_REGION, any Region except us-west-2).
-# A plain `terraform test` never reads this directory.
-#
-# KMS cannot delete a key at once: every key made here stays in "pending deletion" for 7 days.
-
 provider "aws" {}
 
 variables {
@@ -28,7 +20,6 @@ run "setup_role" {
   }
 }
 
-# AWS accepts the rendered key policy (presets, service and custom statements) and a constrained grant.
 run "policy_and_grant" {
   variables {
     key_user_arns = { user = run.setup_role.arn }
@@ -70,7 +61,6 @@ run "policy_and_grant" {
   }
 }
 
-# A replica in us-west-2 through the region argument, with no second provider.
 run "replica" {
   state_key = "multi_region"
 

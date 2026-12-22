@@ -79,7 +79,7 @@ Link the AWS page behind each decision that is not obvious. Sources and their or
 | `<concern>.tf` | Each other group of resources, such as `alarms.tf`, `iam.tf` or `replicas.tf` |
 
 - No `main.tf` in a module. Examples do use `main.tf`.
-- No empty files, no files with only comments, and no comments that describe other files.
+- No empty files, and no comments (file 13 section 13.0).
 
 ### 8.9 Plan-time validation
 

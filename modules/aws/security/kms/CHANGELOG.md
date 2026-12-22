@@ -5,6 +5,8 @@ Releases are tagged `aws/security/kms/v<semver>`.
 ## Unreleased
 
 - Breaking: needs Terraform `>= 1.17.0`.
+- Replaces `security/kms-multi-region`, which is removed: create replicas with `replicas`.
+- Tests also cover null inputs, options switched off again and the `aws-cn` partition.
 
 Breaking changes:
 

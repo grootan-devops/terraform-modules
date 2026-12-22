@@ -3,18 +3,110 @@
 Modules are written and validated against the latest stable Terraform release. Older releases are
 not tested.
 
-Every PR that touches a module runs:
+### What the gate runs
 
-1. `terraform fmt -check`
-2. `terraform validate`
-3. `tflint` with the AWS ruleset
-4. `trivy` or `checkov`
-5. `terraform-docs` check against the module README
-6. Native `tests/unit.tftest.hcl` with mock providers
-7. `tests/sandbox/integration.tftest.hcl` in a sandbox account, on a schedule or label, run with
-   `terraform test -test-directory=tests/sandbox`. A plain `terraform test` reads only top-level
-   `tests/*.tftest.hcl` and never applies to AWS
-8. `make contracts`, which runs `tests/verify_modules.py`
+`make verify` runs all of this. `make verify MODULE=modules/aws/security/kms` runs it for one module.
+
+| Step | Fails when |
+| --- | --- |
+| Contract checks | A rule in `tests/verify_modules.py` is broken |
+| `terraform fmt -check` | A file is not formatted |
+| `tflint` with the AWS ruleset | The module or an example has a finding |
+| `trivy config` | The module or an example has a finding of any severity |
+| `terraform-docs` | The README tables miss an input or output, list one that does not exist, or are wrong about what is required |
+| `terraform validate` | The module or an example is not valid |
+| `terraform test` | A unit test fails |
+
+- It needs `terraform`, `tflint`, `trivy` and `terraform-docs`, and fails if one is missing.
+- Terraform runs in a scratch copy with mock providers. The gate never calls AWS.
+- The sandbox test is not part of the gate, because it creates real resources.
+
+### Scanner rules
+
+- `trivy` is the only security scanner. `tflint` checks code quality and invalid AWS values.
+- `.tflint.hcl` in the repository root holds the `tflint` rules for every module. A module has no
+  configuration of its own.
+- Every rule is on, except those switched off in `.tflint.hcl` with the reason next to them. Today that is
+  only `terraform_standard_module_structure`, which wants a `main.tf` (file 08 section 8.8).
+- Fix a finding first. If it is wrong or does not apply, skip that one rule on that one resource, and
+  give the reason in the README under Security & Compliance Guardrails:
+
+  ```hcl
+  #trivy:ignore:AWS-0086
+  resource "aws_s3_bucket_public_access_block" "website" {
+  ```
+
+- Never skip a rule for a whole module, and never lower the severity to make a finding go away.
+
+### Test files
+
+Every module has these two:
+
+| File | Question it answers | Touches AWS |
+| --- | --- | --- |
+| `tests/unit.tftest.hcl` | Is the module's logic right? | No, mock providers |
+| `tests/sandbox/integration.tftest.hcl` | Does AWS accept what the module creates? | Yes, real resources that cost money |
+
+They stay in separate folders. A plain `terraform test` reads only `tests/`, so it can never start the
+sandbox test by accident. The examples need no test file: the gate validates them.
+
+### What the unit test must cover
+
+| Case | What to check |
+| --- | --- |
+| Defaults | Only the required inputs: every secure default, name and tag, and that optional resources do not exist |
+| Every optional feature | On: each of its fields reaches the resource. Off: it creates nothing |
+| On, then off | Two `apply` runs with the same `state_key`: the extra resources go, and the main one stays |
+| Null inputs | Every optional input and object field set to `null` behaves as if it was not set |
+| Limits | The lowest and highest accepted values |
+| Wrong inputs | One `expect_failures` run for each `validation` and `precondition` |
+| Policies | The rendered JSON: principals, actions and conditions |
+| Outputs | Each output, in an `apply` run |
+| Partition | A run with `aws-cn`, when the module builds an ARN |
+
+Then prove that the tests work: in a scratch copy, disable a validation or remove an argument, and check
+that a test fails. If none does, a test is missing.
+
+[`security/kms`](../../modules/aws/security/kms/tests/) is a full example.
+
+### What the sandbox test must cover
+
+Only what a mock cannot show. Do not repeat the unit tests here.
+
+- The main resource with the defaults, and that AWS accepts it.
+- Every policy the module writes: AWS checks its principals and actions only on a real call.
+- Each feature that depends on another service, account setting or Region, such as a grant or a replica.
+- At least one `assert` per run on a value that AWS returns, such as the ID or ARN.
+
+Rules for the file:
+
+- The README has a "Sandbox test" section: which Regions the test cannot use, and what stays behind after
+  the run.
+- No account ID, profile, Region or credential in the file. The shell supplies them.
+- Use the smallest size, the shortest deletion window, and no deletion protection, so that Terraform can
+  remove everything.
+- Use an `application` value that ends in `-sbx`, so leftovers are easy to find by tag.
+- Create what the module needs, such as an IAM role or a VPC, in a `setup_` run. Do not rely on resources
+  that already exist in the account.
+
+### Run the sandbox test
+
+A person runs it by hand, in a sandbox account only. Agents and CI never run it. Run it before the first
+release of a module, and after a change to a policy or to anything else in the list above.
+
+```bash
+cd modules/aws/security/kms
+export AWS_PROFILE=<sandbox-profile>
+export AWS_REGION=us-east-1
+aws sts get-caller-identity   # stop if this is not the sandbox account
+terraform init -test-directory=tests/sandbox
+terraform test -test-directory=tests/sandbox
+```
+
+Terraform removes the resources at the end, also when a check fails. If the run is interrupted, delete what
+it lists, and search for the `-sbx` tag. Write in the pull request that you ran it, and the result.
+
+### Examples
 
 Each module ships `examples/minimal` (three to five inputs) and `examples/complete`, using the
 external caller `source` syntax so they can be copied as-is.

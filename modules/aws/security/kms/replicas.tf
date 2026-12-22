@@ -1,5 +1,3 @@
-# One replica key and alias per var.replicas entry. The region argument places each one, so the caller
-# passes no second provider.
 resource "aws_kms_replica_key" "this" {
   for_each = var.replicas
 

@@ -32,10 +32,11 @@ self-check; re-run everything. You report defects. You do not fix them.
 2. Static checks from the repo root: `make contracts`, then each item of the standard checklist
    (file 10) against the module. Names and tags per standard 12, and code per standard 13. Repeat the standard 09
    section 8a retirement check: any hit is a blocker.
-   - File layout, standard 08 section 8.8: each failure is a should-fix. Find empty or
-     comment-only files with
+   - File layout, standard 08 section 8.8: each failure is a should-fix. Find empty files with
      `rg --files-without-match -v '^\s*(#|//|$)' --glob '*.tf' <module>` (no output means none),
-     and read the top of each `.tf` file for comments that describe other files.
+     and comments, which standard 13 section 13.0 forbids, with
+     `rg -n '^\s*(#|//|/\*)' --glob '*.tf' --glob '*.tftest.hcl' <module>`. Only scanner directives may
+     remain.
    - KMS, standard 03 section 3.3: each failure is a
      blocker. A test must show that omitting `kms_key_arn` fails. Search for a created key or a
      fallback with
