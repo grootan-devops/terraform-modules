@@ -34,7 +34,7 @@ Not covered, on purpose:
 
 | You need | Use |
 | --- | --- |
-| Access for people in your company | `security/identity-center`, not an IAM group |
+| Access for people in your company | `security/iam/identity-center`, not an IAM group |
 | Permissions for this group only | `inline_policies` |
 | A policy that already exists | `managed_policy_arns` |
 | More than 5,120 characters of policy | `managed_policy_arns` |

@@ -1,7 +1,7 @@
 # AWS IAM User Module
 
 Creates one IAM user with its groups, policies and optional credentials. **Use it only for a tool that cannot use
-a role.** People sign in through `security/identity-center`; workloads use `security/iam/role`.
+a role.** People sign in through `security/iam/identity-center`; workloads use `security/iam/role`.
 
 With only `application`, `environment` and `name` set, you get a user with no permissions and no way to sign in.
 
