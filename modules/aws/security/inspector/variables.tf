@@ -1,201 +1,235 @@
 variable "application" {
-  description = "Application label. First part of the rendered name <application>-<environment>-<name> and the Application tag."
+  description = "First part of the filter names and Name tags <application>-<environment>-<name>-<key>."
   type        = string
   nullable    = false
+
+  validation {
+    condition     = can(regex("^[A-Za-z0-9_.-]+$", var.application))
+    error_message = "application must be non-empty and contain only letters, digits and _ . -. Got \"${var.application}\"."
+  }
 }
 
 variable "environment" {
-  description = "Environment label: dev, staging or prod. A label only; no default or switch depends on it."
+  description = "Environment label: dev, staging or prod. No default depends on it."
   type        = string
   nullable    = false
 
   validation {
     condition     = contains(["dev", "staging", "prod"], var.environment)
-    error_message = "environment is \"${var.environment}\". Allowed values: dev, staging, prod."
+    error_message = "environment must be one of dev, staging or prod. Got \"${var.environment}\"."
   }
 }
 
 variable "name" {
-  description = "Instance name. Last part of the rendered name <application>-<environment>-<name>, which prefixes every filter name and sets the Name tag."
+  description = "Last part of the filter names and Name tags <application>-<environment>-<name>-<key>."
   type        = string
   nullable    = false
+
+  validation {
+    condition     = can(regex("^[A-Za-z0-9_.-]+$", var.name))
+    error_message = "name must be non-empty and contain only letters, digits and _ . -. Got \"${var.name}\"."
+  }
+
+  validation {
+    condition     = length(var.application) + length(var.environment) + length(var.name) + 2 <= 62
+    error_message = "The rendered name <application>-<environment>-<name> must be at most 62 characters, because a filter name has at most 64. Got ${length(var.application) + length(var.environment) + length(var.name) + 2}."
+  }
 }
 
 variable "tags" {
-  description = "Caller tags for every filter. The mandatory tags (Application, Environment, Name, ManagedBy) merge last and win. The enabler and organization resources take no tags."
+  description = "Additional tags. At most 46. The governance tags Application, Environment, Name and ManagedBy always win."
   type        = map(string)
   default     = {}
   nullable    = false
 
   validation {
-    condition     = length(merge(var.tags, { Application = "", Environment = "", Name = "", ManagedBy = "" })) <= 46
-    error_message = "tags has ${length(var.tags)} keys. With the four mandatory tags a resource may carry at most 46 module tags (standard 12); remove caller tags."
+    condition     = length(var.tags) <= 46
+    error_message = "tags allows at most 46 entries (AWS takes 50 tags and the 4 governance tags use the rest). Got ${length(var.tags)}."
+  }
+
+  validation {
+    condition     = alltrue([for key, value in var.tags : can(regex("^[a-zA-Z0-9+=._:/-]{1,128}$", key)) && try(length(value) <= 256, false)])
+    error_message = "tags keys must be 1 to 128 letters, digits and + = . _ : / -, and values at most 256 characters. Invalid keys: ${join(", ", [for key, value in var.tags : key if !(can(regex("^[a-zA-Z0-9+=._:/-]{1,128}$", key)) && try(length(value) <= 256, false))])}."
+  }
+
+  validation {
+    condition     = alltrue([for key in keys(var.tags) : !startswith(lower(key), "aws:")])
+    error_message = "tags keys must not start with aws: in any case (reserved by AWS). Invalid: ${join(", ", [for key in keys(var.tags) : key if startswith(lower(key), "aws:")])}."
   }
 }
 
-variable "enabler" {
-  description = "Amazon Inspector scan enablement for this account and Region. Off by default because scanning is charged per resource. account_ids is the calling account or member accounts associated with this delegated administrator; resource_types is any of EC2, ECR, LAMBDA, LAMBDA_CODE, CODE_REPOSITORY."
-  type = object({
-    create         = optional(bool, false)
-    account_ids    = optional(set(string), [])
-    resource_types = optional(set(string), [])
-  })
-  default  = {}
-  nullable = false
+variable "delegated_admin_account_id" {
+  description = "Account that manages Amazon Inspector for the organization. Set it only in a call that runs in the management account. null leaves it alone."
+  type        = string
+  default     = null
 
-  # V1
   validation {
-    condition = (
-      alltrue([for id in var.enabler.account_ids : can(regex("^[0-9]{12}$", id))]) &&
-      length(var.enabler.account_ids) <= 100 &&
-      (!var.enabler.create || length(var.enabler.account_ids) > 0)
-    )
-    error_message = "enabler.account_ids is ${jsonencode(var.enabler.account_ids)}. Each element must be a 12-digit account ID, at most 100 of them, and at least one is required when enabler.create = true."
-  }
-
-  # V2
-  validation {
-    condition = (
-      alltrue([for type in var.enabler.resource_types : contains(["EC2", "ECR", "LAMBDA", "LAMBDA_CODE", "CODE_REPOSITORY"], type)]) &&
-      (!var.enabler.create || length(var.enabler.resource_types) > 0)
-    )
-    error_message = "enabler.resource_types is ${jsonencode(var.enabler.resource_types)}. Allowed values: EC2, ECR, LAMBDA, LAMBDA_CODE, CODE_REPOSITORY; at least one is required when enabler.create = true."
-  }
-
-  # V3: AWS requires Lambda standard scanning before Lambda code scanning.
-  validation {
-    condition     = !contains(var.enabler.resource_types, "LAMBDA_CODE") || contains(var.enabler.resource_types, "LAMBDA")
-    error_message = "enabler.resource_types is ${jsonencode(var.enabler.resource_types)}. LAMBDA_CODE requires LAMBDA in the same set (Lambda code scanning needs Lambda standard scanning)."
+    condition     = var.delegated_admin_account_id == null || can(regex("^[0-9]{12}$", var.delegated_admin_account_id))
+    error_message = "delegated_admin_account_id must be a 12-digit account ID. Got \"${coalesce(var.delegated_admin_account_id, "null")}\"."
   }
 }
 
-variable "organization" {
-  description = "Organization setup. delegated_admin_account_id is set only in the management account's instance. auto_enable and member_account_ids are set only in the delegated administrator's instance; the module cannot check the account at plan time."
-  type = object({
-    delegated_admin_account_id = optional(string, null)
-    auto_enable = optional(object({
-      ec2             = bool
-      ecr             = bool
-      code_repository = optional(bool, false)
-      lambda          = optional(bool, false)
-      lambda_code     = optional(bool, false)
-    }), null)
-    member_account_ids = optional(set(string), [])
-  })
-  default  = {}
-  nullable = false
+variable "scan_types" {
+  description = "What Inspector scans in this account: EC2, ECR, LAMBDA, LAMBDA_CODE, CODE_REPOSITORY. An empty set scans nothing."
+  type        = set(string)
+  default     = ["EC2", "ECR", "LAMBDA"]
+  nullable    = false
 
-  # V4
   validation {
-    condition     = var.organization.delegated_admin_account_id == null ? true : can(regex("^[0-9]{12}$", var.organization.delegated_admin_account_id))
-    error_message = "organization.delegated_admin_account_id is \"${coalesce(var.organization.delegated_admin_account_id, "null")}\". It must be a 12-digit account ID."
+    condition     = length(setsubtract(var.scan_types, ["EC2", "ECR", "LAMBDA", "LAMBDA_CODE", "CODE_REPOSITORY"])) == 0
+    error_message = "scan_types must be EC2, ECR, LAMBDA, LAMBDA_CODE or CODE_REPOSITORY. Got: ${join(", ", [for type in var.scan_types : coalesce(type, "null")])}."
   }
 
-  # V5
   validation {
-    condition     = alltrue([for id in var.organization.member_account_ids : can(regex("^[0-9]{12}$", id))])
-    error_message = "organization.member_account_ids is ${jsonencode(var.organization.member_account_ids)}. Each element must be a 12-digit account ID."
+    condition     = !contains(var.scan_types, "LAMBDA_CODE") || contains(var.scan_types, "LAMBDA")
+    error_message = "scan_types needs LAMBDA when it has LAMBDA_CODE. Got: ${join(", ", [for type in var.scan_types : coalesce(type, "null")])}."
+  }
+}
+
+variable "members" {
+  description = "Member accounts to scan: account ID to scan types. Set it only in the delegated administrator account. An empty set adds the account without scanning it."
+  type        = map(set(string))
+  default     = {}
+  nullable    = false
+
+  validation {
+    condition     = alltrue([for key in keys(var.members) : can(regex("^[0-9]{12}$", key))])
+    error_message = "members keys must be 12-digit account IDs. Invalid keys: ${join(", ", [for key in keys(var.members) : key if !can(regex("^[0-9]{12}$", key))])}."
   }
 
-  # V6: the provider docs require lambda = true when lambda_code = true.
   validation {
-    condition     = var.organization.auto_enable == null ? true : (!var.organization.auto_enable.lambda_code || var.organization.auto_enable.lambda)
-    error_message = "organization.auto_enable sets lambda_code = true with lambda = false. Lambda code scanning needs Lambda standard scanning; set lambda = true."
+    condition     = alltrue([for types in values(var.members) : types != null])
+    error_message = "members entries must not be null; remove the key instead. Null keys: ${join(", ", [for key, types in var.members : key if types == null])}."
+  }
+
+  validation {
+    condition     = alltrue([for key, types in var.members : types == null || try(length(setsubtract(types, ["EC2", "ECR", "LAMBDA", "LAMBDA_CODE", "CODE_REPOSITORY"])) == 0, false)])
+    error_message = "members values must be EC2, ECR, LAMBDA, LAMBDA_CODE or CODE_REPOSITORY. Invalid keys: ${join(", ", [for key, types in var.members : key if !(types == null || try(length(setsubtract(types, ["EC2", "ECR", "LAMBDA", "LAMBDA_CODE", "CODE_REPOSITORY"])) == 0, false))])}."
+  }
+
+  validation {
+    condition     = alltrue([for key, types in var.members : types == null || try(!contains(types, "LAMBDA_CODE") || contains(types, "LAMBDA"), false)])
+    error_message = "members need LAMBDA when they have LAMBDA_CODE. Invalid keys: ${join(", ", [for key, types in var.members : key if !(types == null || try(!contains(types, "LAMBDA_CODE") || contains(types, "LAMBDA"), false))])}."
+  }
+
+  validation {
+    condition     = length(var.members) == 0 || length(var.scan_types) > 0
+    error_message = "members need scan_types: Inspector must be on in the administrator account first. Got ${length(var.members)} members and no scan_types."
+  }
+}
+
+variable "new_account_scan_types" {
+  description = "What Inspector scans in accounts that join the organization later. Set it only in the delegated administrator account. An empty set scans nothing; null leaves the setting alone."
+  type        = set(string)
+  default     = null
+
+  validation {
+    condition     = var.new_account_scan_types == null || try(length(setsubtract(var.new_account_scan_types, ["EC2", "ECR", "LAMBDA", "LAMBDA_CODE", "CODE_REPOSITORY"])) == 0, false)
+    error_message = "new_account_scan_types must be EC2, ECR, LAMBDA, LAMBDA_CODE or CODE_REPOSITORY. Got: ${join(", ", [for type in coalesce(var.new_account_scan_types, []) : coalesce(type, "null")])}."
+  }
+
+  validation {
+    condition     = var.new_account_scan_types == null || try(!contains(var.new_account_scan_types, "LAMBDA_CODE") || contains(var.new_account_scan_types, "LAMBDA"), false)
+    error_message = "new_account_scan_types needs LAMBDA when it has LAMBDA_CODE. Got: ${join(", ", [for type in coalesce(var.new_account_scan_types, []) : coalesce(type, "null")])}."
+  }
+
+  validation {
+    condition     = var.new_account_scan_types == null || length(var.scan_types) > 0
+    error_message = "new_account_scan_types needs scan_types: Inspector must be on in the administrator account first."
   }
 }
 
 variable "filters" {
-  description = "Inspector finding filters keyed by name. action NONE keeps matching findings visible; SUPPRESS hides them and requires reason. criteria is a typed subset of the provider's filter_criteria; each list takes { comparison = EQUALS | PREFIX | NOT_EQUALS, value }."
+  description = "Saved filters and suppression rules. Per label: suppress = true hides the findings and needs a reason; match maps a field to its rules; packages match vulnerable packages. Values of one field are combined with OR, fields with AND."
   type = map(object({
-    action      = optional(string, "NONE")
     description = optional(string, null)
     reason      = optional(string, null)
-    criteria = object({
-      aws_account_id   = optional(list(object({ comparison = string, value = string })), [])
-      resource_id      = optional(list(object({ comparison = string, value = string })), [])
-      resource_type    = optional(list(object({ comparison = string, value = string })), [])
-      severity         = optional(list(object({ comparison = string, value = string })), [])
-      finding_status   = optional(list(object({ comparison = string, value = string })), [])
-      finding_type     = optional(list(object({ comparison = string, value = string })), [])
-      vulnerability_id = optional(list(object({ comparison = string, value = string })), [])
-      title            = optional(list(object({ comparison = string, value = string })), [])
-      component_id     = optional(list(object({ comparison = string, value = string })), [])
-    })
-    tags = optional(map(string), {})
+    suppress    = optional(bool, false)
+    match = optional(map(list(object({
+      comparison = optional(string, "EQUALS")
+      value      = optional(string, null)
+      key        = optional(string, null)
+      min        = optional(number, null)
+      max        = optional(number, null)
+      start      = optional(string, null)
+      end        = optional(string, null)
+    }))), {})
+    packages = optional(list(object({
+      name                    = optional(string, null)
+      version                 = optional(string, null)
+      release                 = optional(string, null)
+      epoch                   = optional(number, null)
+      architecture            = optional(string, null)
+      file_path               = optional(string, null)
+      source_lambda_layer_arn = optional(string, null)
+      source_layer_hash       = optional(string, null)
+    })), [])
   }))
   default  = {}
   nullable = false
 
-  # V7
   validation {
-    condition     = alltrue([for key in keys(var.filters) : can(regex("^[A-Za-z0-9_-]{1,128}$", key))])
-    error_message = "filters keys are ${jsonencode(keys(var.filters))}. Each key must match ^[A-Za-z0-9_-]{1,128}$ (letters, digits, underscore, hyphen; no spaces)."
+    condition     = alltrue([for key in keys(var.filters) : can(regex("^[a-z][a-z0-9_-]{0,63}$", key))])
+    error_message = "filters keys must start with a lowercase letter and have only lowercase letters, digits, _ and -, at most 64. Invalid keys: ${join(", ", [for key in keys(var.filters) : key if !can(regex("^[a-z][a-z0-9_-]{0,63}$", key))])}."
   }
 
-  # V8
   validation {
-    condition     = alltrue([for filter in values(var.filters) : contains(["NONE", "SUPPRESS"], filter.action)])
-    error_message = "filters actions are ${jsonencode({ for key, filter in var.filters : key => filter.action })}. Allowed values: NONE, SUPPRESS."
+    condition     = alltrue([for filter in values(var.filters) : filter != null])
+    error_message = "filters entries must not be null; remove the key instead. Null keys: ${join(", ", [for key, filter in var.filters : key if filter == null])}."
   }
 
-  # V9: at least one criterion per filter.
   validation {
-    condition     = alltrue([for filter in values(var.filters) : length(flatten([for field, entries in filter.criteria : entries])) > 0])
-    error_message = "filters ${jsonencode([for key, filter in var.filters : key if length(flatten([for field, entries in filter.criteria : entries])) == 0])} have no criteria. Each filter needs at least one non-empty criteria list."
+    condition     = alltrue([for key in keys(var.filters) : length(var.application) + length(var.environment) + length(var.name) + length(key) + 3 <= 64])
+    error_message = "filters names <application>-<environment>-<name>-<key> must be at most 64 characters. Too long: ${join(", ", [for key in keys(var.filters) : key if length(var.application) + length(var.environment) + length(var.name) + length(key) + 3 > 64])}."
   }
 
-  # V9: comparison values from the provider docs (string filter).
   validation {
-    condition = alltrue(flatten([
-      for filter in values(var.filters) : [
-        for field, entries in filter.criteria : [
-          for entry in entries : contains(["EQUALS", "PREFIX", "NOT_EQUALS"], entry.comparison)
-        ]
-      ]
-    ]))
-    error_message = "filters use comparison values ${jsonencode(distinct(flatten([for filter in values(var.filters) : [for field, entries in filter.criteria : [for entry in entries : entry.comparison]]])))}. Allowed values: EQUALS, PREFIX, NOT_EQUALS."
+    condition     = alltrue([for key, filter in var.filters : filter == null || try((filter.description == null || try(length(filter.description) >= 1 && length(filter.description) <= 512, false)) && (filter.reason == null || try(length(filter.reason) >= 1 && length(filter.reason) <= 512, false)), false)])
+    error_message = "filters[*].description and reason must be 1 to 512 characters. Invalid keys: ${join(", ", [for key, filter in var.filters : key if !(filter == null || try((filter.description == null || try(length(filter.description) >= 1 && length(filter.description) <= 512, false)) && (filter.reason == null || try(length(filter.reason) >= 1 && length(filter.reason) <= 512, false)), false))])}."
   }
 
-  # V9: Inspector API FilterCriteria allows 1 to 10 entries per field and StringFilter values of
-  # 1 to 1024 characters.
   validation {
-    condition = alltrue(flatten([
-      for filter in values(var.filters) : [
-        for field, entries in filter.criteria : concat(
-          [length(entries) <= 10],
-          [for entry in entries : length(entry.value) >= 1 && length(entry.value) <= 1024],
-        )
-      ]
-    ]))
-    error_message = "A filters criteria list has more than 10 entries or a value outside 1 to 1024 characters. Inspector allows at most 10 entries per criteria field and values of 1 to 1024 characters."
+    condition     = alltrue([for key, filter in var.filters : filter == null || try(filter.suppress == false || length(trimspace(filter.reason)) > 0, false)])
+    error_message = "filters[*].reason is required when suppress is true, so that everybody can see why findings are hidden. Invalid keys: ${join(", ", [for key, filter in var.filters : key if !(filter == null || try(filter.suppress == false || length(trimspace(filter.reason)) > 0, false))])}."
   }
 
-  # V10: a suppression rule records why it hides findings.
   validation {
-    condition     = alltrue([for filter in values(var.filters) : filter.action != "SUPPRESS" || try(length(trimspace(filter.reason)) > 0, false)])
-    error_message = "filters ${jsonencode([for key, filter in var.filters : key if filter.action == "SUPPRESS" && try(length(trimspace(filter.reason)) == 0, true)])} set action = \"SUPPRESS\" without reason. A SUPPRESS filter requires a non-empty reason."
+    condition     = alltrue([for key, filter in var.filters : filter == null || try(length(filter.match) + length(filter.packages) > 0, false)])
+    error_message = "filters[*] need at least one entry in match or packages. Invalid keys: ${join(", ", [for key, filter in var.filters : key if !(filter == null || try(length(filter.match) + length(filter.packages) > 0, false))])}."
   }
 
-  # Inspector API CreateFilter: description and reason are 1 to 512 characters.
   validation {
-    condition = alltrue(flatten([
-      for filter in values(var.filters) : [
-        for text in [filter.description, filter.reason] : text == null ? true : (length(text) >= 1 && length(text) <= 512)
-      ]
-    ]))
-    error_message = "filters ${jsonencode([for key, filter in var.filters : key if anytrue([for text in [filter.description, filter.reason] : text == null ? false : (length(text) < 1 || length(text) > 512)])])} have a description or reason outside 1 to 512 characters."
+    condition     = alltrue([for key, filter in var.filters : filter == null || try(length(setsubtract(keys(filter.match), concat(local.string_fields, local.number_fields, local.date_fields, ["port_range", "resource_tags"]))) == 0, false)])
+    error_message = "filters[*].match has an unknown field. See the README for the names. Invalid keys: ${join(", ", [for key, filter in var.filters : key if !(filter == null || try(length(setsubtract(keys(filter.match), concat(local.string_fields, local.number_fields, local.date_fields, ["port_range", "resource_tags"]))) == 0, false))])}."
   }
 
-  # V11: the filter name <application>-<environment>-<name>-<key> follows the Inspector API rule
-  # (3 to 64 characters: letters, digits, dot, underscore, hyphen).
   validation {
-    condition     = alltrue([for key in keys(var.filters) : can(regex("^[A-Za-z0-9._-]{3,64}$", "${var.application}-${var.environment}-${var.name}-${key}"))])
-    error_message = "Filter names ${jsonencode([for key in keys(var.filters) : "${var.application}-${var.environment}-${var.name}-${key}" if !can(regex("^[A-Za-z0-9._-]{3,64}$", "${var.application}-${var.environment}-${var.name}-${key}"))])} are invalid. A filter name <application>-<environment>-<name>-<key> must be 3 to 64 characters of letters, digits, dot, underscore or hyphen; shorten name or the key."
+    condition     = alltrue([for key, filter in var.filters : filter == null || try(alltrue([for rules in values(filter.match) : length(rules) >= 1 && length(rules) <= 10]) && length(filter.packages) <= 10, false)])
+    error_message = "filters[*].match must have 1 to 10 entries for each field, and packages at most 10. Invalid keys: ${join(", ", [for key, filter in var.filters : key if !(filter == null || try(alltrue([for rules in values(filter.match) : length(rules) >= 1 && length(rules) <= 10]) && length(filter.packages) <= 10, false))])}."
   }
 
-  # Standard 12: at most 46 module tags per filter (caller, per-filter and mandatory tags together).
   validation {
-    condition     = alltrue([for filter in values(var.filters) : length(merge(var.tags, filter.tags, { Application = "", Environment = "", Name = "", ManagedBy = "" })) <= 46])
-    error_message = "filters ${jsonencode([for key, filter in var.filters : key if length(merge(var.tags, filter.tags, { Application = "", Environment = "", Name = "", ManagedBy = "" })) > 46])} carry more than 46 tags with tags, their own tags and the four mandatory tags. Remove caller tags."
+    condition     = alltrue([for key, filter in var.filters : filter == null || try(alltrue([for field, rules in filter.match : alltrue([for rule in rules : !contains(local.string_fields, field) || contains(["EQUALS", "PREFIX", "NOT_EQUALS"], rule.comparison) && length(rule.value) >= 1 && length(rule.value) <= 1024])]), false)])
+    error_message = "filters[*].match text fields need value, 1 to 1,024 characters, and comparison EQUALS, PREFIX or NOT_EQUALS. Invalid keys: ${join(", ", [for key, filter in var.filters : key if !(filter == null || try(alltrue([for field, rules in filter.match : alltrue([for rule in rules : !contains(local.string_fields, field) || contains(["EQUALS", "PREFIX", "NOT_EQUALS"], rule.comparison) && length(rule.value) >= 1 && length(rule.value) <= 1024])]), false))])}."
+  }
+
+  validation {
+    condition     = alltrue([for key, filter in var.filters : filter == null || try(alltrue([for rule in lookup(filter.match, "resource_tags", []) : rule.comparison == "EQUALS" && length(rule.key) >= 1 && length(rule.value) >= 0]), false)])
+    error_message = "filters[*].match.resource_tags needs key and value, and allows only comparison EQUALS. Invalid keys: ${join(", ", [for key, filter in var.filters : key if !(filter == null || try(alltrue([for rule in lookup(filter.match, "resource_tags", []) : rule.comparison == "EQUALS" && length(rule.key) >= 1 && length(rule.value) >= 0]), false))])}."
+  }
+
+  validation {
+    condition     = alltrue([for key, filter in var.filters : filter == null || try(alltrue([for field, rules in filter.match : alltrue([for rule in rules : !contains(concat(local.number_fields, ["port_range"]), field) || rule.min <= rule.max])]), false)])
+    error_message = "filters[*].match number fields and port_range need min and max, with min not above max. Invalid keys: ${join(", ", [for key, filter in var.filters : key if !(filter == null || try(alltrue([for field, rules in filter.match : alltrue([for rule in rules : !contains(concat(local.number_fields, ["port_range"]), field) || rule.min <= rule.max])]), false))])}."
+  }
+
+  validation {
+    condition     = alltrue([for key, filter in var.filters : filter == null || try(alltrue([for field, rules in filter.match : alltrue([for rule in rules : !contains(local.date_fields, field) || (rule.start != null || rule.end != null) && (rule.start == null || can(formatdate("YYYY", rule.start))) && (rule.end == null || can(formatdate("YYYY", rule.end)))])]), false)])
+    error_message = "filters[*].match date fields need start, end or both, such as 2026-01-31T00:00:00Z. Invalid keys: ${join(", ", [for key, filter in var.filters : key if !(filter == null || try(alltrue([for field, rules in filter.match : alltrue([for rule in rules : !contains(local.date_fields, field) || (rule.start != null || rule.end != null) && (rule.start == null || can(formatdate("YYYY", rule.start))) && (rule.end == null || can(formatdate("YYYY", rule.end)))])]), false))])}."
+  }
+
+  validation {
+    condition     = alltrue([for key, filter in var.filters : filter == null || try(alltrue([for package in filter.packages : length([for value in values(package) : value if value != null]) > 0]), false)])
+    error_message = "filters[*].packages entries must set at least one field. Invalid keys: ${join(", ", [for key, filter in var.filters : key if !(filter == null || try(alltrue([for package in filter.packages : length([for value in values(package) : value if value != null]) > 0]), false))])}."
   }
 }

@@ -1,34 +1,21 @@
-# Changelog
+# Changelog: `security/inspector`
+
+Releases are tagged `aws/security/inspector/v<semver>`.
 
 ## Unreleased
 
-- Breaking: needs Terraform `>= 1.17.0`.
+New module. Turns on Amazon Inspector for one account or an organization.
 
-First release of `security/inspector` to the AWS module standard.
+Changes since the first version in this repository, which was never released:
 
-### Added
-
-- `aws_inspector2_enabler` behind `enabler.create` (default `false`), with `account_ids` and
-  `resource_types` (`EC2`, `ECR`, `LAMBDA`, `LAMBDA_CODE`, `CODE_REPOSITORY`).
-- Organization setup: `aws_inspector2_delegated_admin_account`
-  (`organization.delegated_admin_account_id`), `aws_inspector2_organization_configuration`
-  (`organization.auto_enable`) and `aws_inspector2_member_association` per account ID
-  (`organization.member_account_ids`).
-- `aws_inspector2_filter` per key of `filters`, named `<application>-<environment>-<name>-<key>`,
-  `action` default `NONE`, `reason` required for `SUPPRESS`, typed subset of `filter_criteria`.
-- Plan-time checks: account IDs, scan types, `LAMBDA_CODE` with `LAMBDA`, auto-enable Lambda
-  dependency, filter keys, actions, criteria, text lengths, filter name rule, tag count; plus
-  preconditions that the calling account is enabled alone and is not its own member.
-- Outputs `id`, `name`, `enabled_resource_types`, `delegated_admin_relationship_status`,
-  `member_relationship_status`, `organization_max_account_limit_reached`, `filter_arns`.
-- No `kms_key_arn` (no resource in the family takes a key), no alarms, no role, no backup vault;
-  each stated in the README.
-
-### Recreation
-
-- Changing `name`, `application`, `environment` or a `filters` key renames the filter, which
-  replaces it.
-- Changing `organization.delegated_admin_account_id` or a member account ID replaces the
-  designation or association.
-- Removing the enabler disables every scan type enabled for its accounts; an account with no scan
-  type left is deactivated and AWS deletes its filters, suppression rules and findings.
+- Scanning of this account is on by default. `enabler` is replaced by `scan_types`; set `[]` in the management account.
+- One call in the administrator account now handles its own scanning and its members. `organization.member_account_ids`
+  and the second module call are replaced by `members`, a map of account ID to scan types.
+- `organization.delegated_admin_account_id` is now `delegated_admin_account_id`, and `organization.auto_enable` is now
+  `new_account_scan_types`.
+- `filters` support every field of the provider. `criteria` is now `match`, `action` is now `suppress`, and `packages`
+  is new. `filters[*].tags` is removed.
+- The only output is `filter_arns`.
+- A member's scanning has a new address. To keep it running, apply the new call before you remove the old one, or move
+  nothing and let Terraform turn it off and on again.
+- Needs Terraform `>= 1.17.0`.

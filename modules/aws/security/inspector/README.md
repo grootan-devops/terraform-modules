@@ -1,302 +1,318 @@
 # AWS Inspector Module
 
-Turns on Amazon Inspector vulnerability scanning for one account and Region, sets up the Inspector
-organization (delegated administrator, auto-enable for new members, member associations) and keeps
-finding filters and suppression rules. Each object is opt-in; with only the three required inputs
-the module plans nothing. One instance runs in one account and one Region.
+Turns on Amazon Inspector, which looks for known vulnerabilities in EC2 instances, container images and Lambda
+functions. With only the required inputs it scans this account, in this Region. It can also scan the other accounts of
+the organization, and save filters or hide findings that you accept.
 
-![security/inspector architecture: caller inputs, owned resources, outputs](docs/architecture.svg)
+It uses only `aws_inspector2_*`. The older Inspector Classic (`aws_inspector_*`) is not used.
 
 ### Architecture & Managed Resources
 
-| Resource | Owned or referenced | Created when | Account the instance runs in |
-| --- | --- | --- | --- |
-| `aws_inspector2_enabler` (primary) | Owned | `enabler.create = true` (default `false`) | Standalone account, or the delegated administrator |
-| `aws_inspector2_delegated_admin_account` | Owned | `organization.delegated_admin_account_id` is set | Organization management account |
-| `aws_inspector2_organization_configuration` | Owned | `organization.auto_enable` is set | Delegated administrator |
-| `aws_inspector2_member_association` | Owned, one per account ID | `organization.member_account_ids` is not empty | Delegated administrator |
-| `aws_inspector2_filter` | Owned, one per key of `filters` | `filters` is not empty | Standalone account, or the delegated administrator |
-| `data.aws_caller_identity` | Read | Always | Any |
-| Member accounts, organization, findings, Security Hub, EventBridge rules | Referenced or out of scope | Never created here | |
+```mermaid
+flowchart LR
+  types[scan_types] --> own["aws_inspector2_enabler.this"]
+  membersin[members] --> assoc["aws_inspector2_member_association.this[account]"]
+  own -->|first| assoc
+  assoc -->|account_ids| menabler["aws_inspector2_enabler.member[account]"]
+  newin[new_account_scan_types] --> orgconf[aws_inspector2_organization_configuration.this]
+  adminin[delegated_admin_account_id] --> admin[aws_inspector2_delegated_admin_account.this]
+  filtersin[filters] --> filter["aws_inspector2_filter.this[label]"]
+  own --> findings[Findings]
+  menabler --> findings
+  findings --> hub[security/security-hub]
+```
 
-Scope (standard 09 section 8a.0 step 1): the module does not create findings, EventBridge rules,
-Security Hub integration, notification topics, keys or roles. Findings reach consumers through
-Security Hub and EventBridge, not through module outputs.
+| Resource | Created | Controlled by |
+| --- | --- | --- |
+| `aws_inspector2_enabler.this[0]` | By default | `scan_types` |
+| `aws_inspector2_delegated_admin_account.this[0]` | When asked | `delegated_admin_account_id` |
+| `aws_inspector2_member_association.this["<account>"]` | One per `members` entry | `members` |
+| `aws_inspector2_enabler.member["<account>"]` | One per `members` entry that has scan types | `members` |
+| `aws_inspector2_organization_configuration.this[0]` | When asked | `new_account_scan_types` |
+| `aws_inspector2_filter.this["<label>"]` | One per `filters` entry | `filters` |
 
-Order inside one instance: member associations are created before the enabler (a member must be
-associated before the administrator enables scanning for it) and removed after it. Filters are
-created after the enabler and removed before it, because deactivating Inspector deletes the
-account's filters and suppression rules.
+A filter is named `<application>-<environment>-<name>-<label>`. The module turns scanning on in this account before it
+adds members and filters, and takes them away in the opposite order, because Inspector deletes the filters of an account
+when its last scan type goes off.
 
-#### Organization placement
+#### Choosing inputs
 
-One module instance per account and Region (no provider alias, standard 06):
-
-1. Management account instance: `organization.delegated_admin_account_id`. AWS allows one
-   delegated administrator per organization, and the same account in every Region.
-2. Delegated administrator, own scanning: `enabler.account_ids = [<administrator account>]`.
-3. Delegated administrator, members: `organization.auto_enable`, `organization.member_account_ids`,
-   `enabler.account_ids = <member accounts>` and `filters`.
-
-Instances 2 and 3 are separate because the provider docs accept, in one enabler, either the
-calling (administrator) account alone or member accounts only. The module checks this at plan with
-a precondition. Make instance 3 depend on instance 2, so the administrator is enabled first and
-disabled last, after every member is disassociated (AWS requires that order to deactivate the
-administrator). `examples/complete` shows all three.
-
-A standalone account (no organization) uses one instance with `enabler.account_ids = [<own account>]`.
-
-#### Baseline features (standard 03)
-
-| Feature | Status in this module |
+| You need | Use |
 | --- | --- |
-| Alarms (3.1) | None. No `alarms` input. The provider docs describe no CloudWatch metric for these resources and none was verified for Inspector. Finding and coverage monitoring goes through Security Hub and EventBridge, which the consumer owns. |
-| Backup and recovery (3.2) | Exempt. AWS Backup does not support Inspector configuration. Recovery is re-applying this module; findings are regenerated by the next scan. |
-| KMS (3.3) | Not applicable. No resource in the family has a KMS argument (provider docs checked for the enabler, delegated administrator, member association, organization configuration and filter). No `kms_key_arn` input or output, and no key policy statements are needed. Inspector stores findings with AWS owned encryption, which the module cannot change. |
-| IAM (3.4) | No role is created. Inspector uses its service-linked role, which AWS manages. `permissions_boundary_arn` does not apply. |
-| High availability (3.5) | Regional service with no AZ setting. The HA control is one instance per Region. No `ha` input. |
-| Logging (3.7) | No log group. Inspector API calls are recorded by the caller's CloudTrail. |
+| To scan this account only | Nothing more: that is the default |
+| To name the security account for the organization | In the management account: `delegated_admin_account_id`, with `scan_types = []` |
+| To scan accounts that exist already | In the security account: `members` |
+| To scan accounts that join later | In the security account: `new_account_scan_types` |
+| To force scanning, so that no account can turn it off | An `INSPECTOR_POLICY` in `security/organization`, see [below](#force-scanning-with-an-organization-policy) |
+| A saved view of findings | `filters` |
+| To hide findings that you accept | `filters` with `suppress = true` and a `reason` |
+
+`LAMBDA_CODE` needs `LAMBDA`. Do not use `members` or `new_account_scan_types` for a scan type that an organization
+policy sets: AWS refuses the call.
+
+#### Filter fields
+
+`match` maps a field to a list of rules. Rules of one field are combined with OR, fields with AND.
+
+| Rule | Fields |
+| --- | --- |
+| `{ value, comparison = "EQUALS" }`, or `PREFIX`, `NOT_EQUALS` | `aws_account_id`, `code_repository_project_name`, `code_repository_provider_type`, `code_vulnerability_detector_name`, `code_vulnerability_detector_tags`, `code_vulnerability_file_path`, `component_id`, `component_type`, `ec2_instance_image_id`, `ec2_instance_subnet_id`, `ec2_instance_vpc_id`, `ecr_image_architecture`, `ecr_image_hash`, `ecr_image_registry`, `ecr_image_repository_name`, `ecr_image_tags`, `exploit_available`, `finding_arn`, `finding_status`, `finding_type`, `fix_available`, `lambda_function_execution_role_arn`, `lambda_function_layers`, `lambda_function_name`, `lambda_function_runtime`, `network_protocol`, `related_vulnerabilities`, `resource_id`, `resource_type`, `severity`, `title`, `vendor_severity`, `vulnerability_id`, `vulnerability_source` |
+| `{ min, max }` | `ecr_image_in_use_count`, `epss_score`, `inspector_score`, `port_range` |
+| `{ start, end }`, one or both, such as `2026-01-31T00:00:00Z` | `ecr_image_last_in_use_at`, `ecr_image_pushed_at`, `first_observed_at`, `lambda_function_last_modified_at`, `last_observed_at`, `updated_at` |
+| `{ key, value }` | `resource_tags` |
+
+`packages` matches vulnerable packages: `name`, `version`, `release`, `epoch`, `architecture`, `file_path`,
+`source_lambda_layer_arn` and `source_layer_hash`. Each one that you set must be equal.
+
+#### Accounts and Regions
+
+| Need | How |
+| --- | --- |
+| Create it in another account | One call in the security account covers the others with `members` and `new_account_scan_types`. Without an organization, one call for each account: `providers = { aws = aws.<alias> }` |
+| Use it from another account | The delegated administrator sees the findings of all members. The management account names it with `delegated_admin_account_id` |
+| Create it in another Region | One call for each Region: `providers = { aws = aws.<alias> }`. That includes naming the administrator |
+| Copy it to other Regions | Not supported by AWS. To see findings of all Regions together, use `aggregation` of `security/security-hub` |
+
+#### Argument coverage
+
+Every argument of the five resources in `hashicorp/aws` v6.75.0, and the input that sets it.
+
+| Resource | Argument | Input |
+| --- | --- | --- |
+| `aws_inspector2_enabler` | `account_ids` | This account, or the keys of `members` |
+| | `resource_types` | `scan_types`, or the values of `members` |
+| `aws_inspector2_delegated_admin_account` | `account_id` | `delegated_admin_account_id` |
+| `aws_inspector2_member_association` | `account_id` | The keys of `members` |
+| `aws_inspector2_organization_configuration` | `auto_enable` | `new_account_scan_types` |
+| `aws_inspector2_filter` | `name`, `tags` | Built from the name, the label and `tags` |
+| | `action` | `filters[*].suppress` |
+| | `description`, `reason` | Same name in `filters` |
+| | `filter_criteria` | `filters[*].match` and `.packages` |
+| All | `region`, `timeouts` | Not an input: the provider's Region and the defaults |
+
+#### What this module cannot set
+
+The Terraform provider has no resource or argument for these settings (checked with 6.75.0 on 2026-12-23).
+
+| Setting | How to set it | Recommendation |
+| --- | --- | --- |
+| EC2 scan mode, and how long ECR images are scanned again | `aws inspector2 update-configuration` | The defaults are fine to start with |
+| Extra paths for EC2 deep inspection | `aws inspector2 update-ec2-deep-inspection-configuration` | |
+| CIS scans of the operating system | `aws inspector2 create-cis-scan-configuration` | |
+| Connection to GitHub or GitLab for code scanning | Console, or `aws inspector2 create-code-security-integration` | Needed before `CODE_REPOSITORY` finds anything |
+| Scanning of machine images (AMIs) | `ami_scanning` in an `INSPECTOR_POLICY` | |
+| Your own KMS key for code findings | `aws inspector2 update-encryption-key` | |
+| Filter fields for other clouds (`cloud*` in the API) | `aws inspector2 create-filter` | |
+
+#### What Terraform does not show
+
+- Scanning that another account, the console or an organization policy turned on is not in the plan.
+- The module does not know whether an instance is really scanned. An EC2 instance without the SSM agent may be missing:
+  look at "Account management" and "Resources coverage" in the console.
 
 ### Security & Compliance Guardrails
 
-- **Cost on enable.** Scanning is charged per resource scanned. `enabler.create` defaults to
-  `false`; the caller opts in.
-- **Suppression hides findings.** A `SUPPRESS` filter hides matching findings in the account and
-  Region for every member. `action` defaults to `NONE`, and `SUPPRESS` requires a non-empty
-  `reason`. Only a standalone account or the delegated administrator can create suppression rules.
-- **Auto-enable changes future accounts.** `organization.auto_enable` applies to accounts that join
-  later. `ec2` and `ecr` have no default; the other fields default to `false`.
-- **Destroying the enabler disables scanning.** The provider's delete disables every scan type
-  that is enabled for the listed accounts, not only the types in `enabler.resource_types`. When
-  every type of an account is disabled, Inspector is deactivated for it, and AWS deletes that
-  account's filters, suppression rules and findings. Consumers that depend on findings see them
-  stop.
-- **Lambda code scanning.** `LAMBDA_CODE` requires `LAMBDA` in the same set, and
-  `auto_enable.lambda_code` requires `auto_enable.lambda` (checked at plan). Inspector does not scan
-  Lambda functions encrypted with customer managed keys.
-- **Secrets (standard 06).** No input is a secret. Account IDs and filter values are stored in state.
-- **No guardrails.** The module writes no SCP, RCP or deny policy.
+- **Hiding needs a reason.** `suppress = true` without `reason` fails at plan.
+- Nothing here is secret, and the module creates no role. Inspector uses its own service-linked role.
+- **It costs money.** AWS charges for each scanned resource. `LAMBDA_CODE` costs extra and is off by default.
 
-Plan-time checks (standard 08 section 8.9), each with a negative unit test:
+#### Baseline features
 
-| # | Input | Rule |
-| --- | --- | --- |
-| | `environment` | `dev`, `staging` or `prod` |
-| | `tags` | With the four mandatory tags, at most 46 module tags |
-| V1 | `enabler.account_ids` | 12 digits each, at most 100 (Inspector `Enable` API), at least one when `enabler.create = true` |
-| V2 | `enabler.resource_types` | `EC2`, `ECR`, `LAMBDA`, `LAMBDA_CODE`, `CODE_REPOSITORY`; at least one when `enabler.create = true` |
-| V3 | `enabler.resource_types` | `LAMBDA_CODE` requires `LAMBDA` |
-| | `enabler.account_ids` (precondition) | The calling account alone, or member accounts only |
-| V4 | `organization.delegated_admin_account_id` | 12 digits when set |
-| V5 | `organization.member_account_ids` | 12 digits each |
-| | `organization.member_account_ids` (precondition) | Does not contain the calling account |
-| V6 | `organization.auto_enable` | `lambda_code = true` requires `lambda = true` |
-| V7 | `filters` keys | `^[A-Za-z0-9_-]{1,128}$` |
-| V8 | `filters.action` | `NONE` or `SUPPRESS` |
-| V9 | `filters.criteria` | At least one entry; `comparison` is `EQUALS`, `PREFIX` or `NOT_EQUALS`; at most 10 entries per field; values 1 to 1024 characters |
-| V10 | `filters.reason` | Required when `action = "SUPPRESS"` |
-| | `filters.description`, `filters.reason` | 1 to 512 characters when set |
-| V11 | Filter name | `<application>-<environment>-<name>-<key>` is 3 to 64 characters of letters, digits, `.`, `_`, `-` |
-| | `filters.tags` | Module-wide, per-filter and mandatory tags together at most 46 |
-
-Security best practices: <https://docs.aws.amazon.com/inspector/latest/user/security.html>.
+| Feature | Behaviour |
+| --- | --- |
+| Encryption | Not possible with the provider: findings are encrypted with a key that AWS owns. There is no KMS input. |
+| Deletion protection | Inspector has no such switch. See [Lifecycle](#lifecycle-and-recreation). |
+| Backup | Not supported. Applying again turns scanning on, and the next scan finds the open problems again. |
+| High availability | Inspector is Regional and managed by AWS. |
+| Logging | The module creates no log group. CloudTrail records the calls. |
+| Alarms | None. Inspector publishes no CloudWatch metric. Send findings to people through `security/security-hub` or EventBridge. |
 
 ## Requirements & Providers
 
 | Name | Version |
 | --- | --- |
-| Terraform | `>= 1.17.0` |
-| `hashicorp/aws` | `>= 6.75.0` (validated against 6.75.0) |
+| terraform | `>= 1.17.0` |
+| aws (`hashicorp/aws`) | `>= 6.75.0` |
 
-No `provider` block and no `region` variable: the calling stack configures the provider and its
-Region (standard 06).
+Tested with provider 6.75.0. On 2026-12-23 none of the resources or arguments was deprecated in the provider, and Amazon Inspector
+was on none of the AWS maintenance, sunset or shutdown lists.
 
 ## Usage Examples
 
 ### Minimal Working Example
 
 ```hcl
-data "aws_caller_identity" "current" {}
-
 module "inspector" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/inspector?ref=<version>"
 
-  application = "orders"
-  environment = "dev"
+  application = "security"
+  environment = "prod"
   name        = "scan"
-  enabler = {
-    create         = true
-    account_ids    = [data.aws_caller_identity.current.account_id]
-    resource_types = ["EC2", "ECR"]
-  }
 }
 ```
 
 ### Complete Production Example
 
-Three instances (management account, administrator's own scanning, members); see
-`examples/complete/main.tf` for the providers and variables.
+The management account names the security account, and the security account scans everybody. All IDs are placeholders.
 
 ```hcl
-module "inspector_management" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/inspector?ref=<version>"
-
-  providers = {
-    aws = aws.management
-  }
-
-  application = "security"
-  environment = "prod"
-  name        = "inspector-org"
-
-  organization = {
-    delegated_admin_account_id = data.aws_caller_identity.admin.account_id
-  }
+provider "aws" {
+  region = "us-east-1"
 }
 
-module "inspector_admin_self" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/inspector?ref=<version>"
+provider "aws" {
+  alias  = "management"
+  region = "us-east-1"
 
-  application = "security"
-  environment = "prod"
-  name        = "inspector-self"
-
-  enabler = {
-    create         = true
-    account_ids    = [data.aws_caller_identity.admin.account_id]
-    resource_types = ["EC2", "ECR", "LAMBDA", "LAMBDA_CODE"]
+  assume_role {
+    role_arn = "arn:aws:iam::111122223333:role/terraform"
   }
-
-  depends_on = [module.inspector_management]
 }
 
 module "inspector_admin" {
+  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/inspector?ref=<version>"
+  providers = { aws = aws.management }
+
+  application = "security"
+  environment = "prod"
+  name        = "scan"
+
+  scan_types                 = []
+  delegated_admin_account_id = "444455556666"
+}
+
+module "inspector" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/inspector?ref=<version>"
 
   application = "security"
   environment = "prod"
-  name        = "inspector"
+  name        = "scan"
+  tags        = { Team = "security" }
 
-  enabler = {
-    create         = true
-    account_ids    = var.member_account_ids
-    resource_types = ["EC2", "ECR", "LAMBDA", "LAMBDA_CODE"]
-  }
+  scan_types             = ["EC2", "ECR", "LAMBDA", "LAMBDA_CODE"]
+  new_account_scan_types = ["EC2", "ECR", "LAMBDA"]
 
-  organization = {
-    auto_enable = {
-      ec2         = true
-      ecr         = true
-      lambda      = true
-      lambda_code = true
-    }
-    member_account_ids = var.member_account_ids
+  members = {
+    "777788889999" = ["EC2", "ECR", "LAMBDA"]
+    "123456789012" = ["ECR"]
   }
 
   filters = {
-    accepted-openssl-cve = {
-      action      = "SUPPRESS"
-      description = "Accepted risk for one OpenSSL CVE on the legacy build image."
-      reason      = "Risk accepted by the security owner until the image is retired."
-      criteria = {
-        vulnerability_id = [{ comparison = "EQUALS", value = "CVE-2024-0001" }]
-        resource_type    = [{ comparison = "EQUALS", value = "AWS_ECR_CONTAINER_IMAGE" }]
+    critical = {
+      description = "Critical, with a fix and a known exploit."
+      match = {
+        severity          = [{ value = "CRITICAL" }]
+        fix_available     = [{ value = "YES" }]
+        exploit_available = [{ value = "YES" }]
       }
     }
-    critical-sandbox = {
-      description = "Saved view of critical findings in sandbox accounts."
-      criteria = {
-        severity       = [{ comparison = "EQUALS", value = "CRITICAL" }]
-        finding_status = [{ comparison = "EQUALS", value = "ACTIVE" }]
+
+    sandbox-low = {
+      suppress = true
+      reason   = "Low findings in the sandbox are accepted."
+      match = {
+        aws_account_id = [{ value = "123456789012" }]
+        severity       = [{ value = "LOW" }, { value = "INFORMATIONAL" }]
       }
+    }
+
+    old-openssl = {
+      packages = [{ name = "openssl", version = "1.1.1" }]
     }
   }
 
-  tags = {
-    DataClassification = "internal"
-  }
-
-  depends_on = [module.inspector_admin_self]
+  depends_on = [module.inspector_admin]
 }
 ```
+
+`depends_on` is needed here: AWS accepts members only after the administrator is named.
+
+#### Force scanning with an organization policy
+
+This replaces `members` and `new_account_scan_types`. New accounts get it by themselves, and nobody can turn it off.
+Add it to your `security/organization` call, and keep `delegated_admin_account_id` in this module:
+
+```hcl
+trusted_services = ["inspector2.amazonaws.com"]
+
+policies = {
+  inspector = {
+    type = "INSPECTOR_POLICY"
+    root = true
+    json = jsonencode({
+      inspector = {
+        enablement = {
+          ec2_scanning = {
+            enable_in_regions  = { "@@assign" = ["us-east-1", "eu-west-1"] }
+            disable_in_regions = { "@@assign" = [] }
+          }
+        }
+      }
+    })
+  }
+}
+```
+
+#### Send findings to Security Hub
+
+There is nothing to connect. When Inspector and `security/security-hub` are both on in an account and Region, findings
+go there by themselves.
 
 ## Inputs Specification
 
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | --- |
-| `application` | Application label. First part of the rendered name and the `Application` tag. | `string` | **Required** | Yes |
-| `environment` | Environment label: `dev`, `staging` or `prod`. A label only. | `string` | **Required** | Yes |
-| `name` | Instance name. Last part of the rendered name `<application>-<environment>-<name>`, which prefixes every filter name. | `string` | **Required** | Yes |
-| `tags` | Caller tags for every filter. Mandatory tags merge last and win. The enabler and organization resources take no tags. | `map(string)` | `{}` | No |
-| `enabler` | Scan enablement: `create` (default `false`), `account_ids` (the calling account alone, or member accounts only), `resource_types`. | `object({...})` | `{}` | No |
-| `organization` | `delegated_admin_account_id` (management account instance), `auto_enable` with `ec2`, `ecr` required and `code_repository`, `lambda`, `lambda_code` default `false` (administrator instance), `member_account_ids` (administrator instance). | `object({...})` | `{}` | No |
-| `filters` | Finding filters keyed by name: `action` (default `NONE`), `description`, `reason`, `criteria` (typed subset of `filter_criteria`), `tags`. | `map(object({...}))` | `{}` | No |
+| `application` | First part of the name. | `string` | `**Required**` | Yes |
+| `environment` | `dev`, `staging` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
+| `name` | Last part of the name. Letters, digits and `_ . -`. | `string` | `**Required**` | Yes |
+| `tags` | Extra tags, at most 46. `Application`, `Environment`, `Name` and `ManagedBy` always win. | `map(string)` | `{}` | No |
+| `delegated_admin_account_id` | Account that manages Inspector for the organization. Only in a call for the management account. | `string` | `null` | No |
+| `scan_types` | What to scan in this account: `EC2`, `ECR`, `LAMBDA`, `LAMBDA_CODE`, `CODE_REPOSITORY`. | `set(string)` | `["EC2", "ECR", "LAMBDA"]` | No |
+| `members` | Account ID to scan types. Only in the delegated administrator account. | `map(set(string))` | `{}` | No |
+| `new_account_scan_types` | Scan types for accounts that join later. `[]` turns it off, `null` leaves it alone. | `set(string)` | `null` | No |
+| `filters` | Label to `{ description = null, reason = null, suppress = false, match = {}, packages = [] }`. See [Filter fields](#filter-fields). | `map(object({...}))` | `{}` | No |
 
-`filters.criteria` fields, each `list(object({ comparison = string, value = string }))`, default
-`[]`: `aws_account_id`, `resource_id`, `resource_type`, `severity`, `finding_status`,
-`finding_type`, `vulnerability_id`, `title`, `component_id`. The provider's other criteria (dates,
-numbers, port range, resource tags, packages, and the remaining string fields) are not exposed.
+`application`, `environment` and `name` together with a filter label have at most 64 characters.
 
 ## Outputs Specification
 
 | Name | Description | Sensitive |
 | --- | --- | --- |
-| `id` | Enabler ID (sorted account IDs and resource types). `null` when `enabler.create = false`. | No |
-| `name` | Rendered name `<application>-<environment>-<name>`. | No |
-| `enabled_resource_types` | Map of account ID to the set of enabled resource types. An echo of the input, not a read of AWS state. `{}` when the enabler is off. | No |
-| `delegated_admin_relationship_status` | Relationship status of the delegated administrator. `null` when not set. | No |
-| `member_relationship_status` | Map of member account ID to relationship status. `{}` when there are no members. | No |
-| `organization_max_account_limit_reached` | Whether the organization configuration reached the account limit. `null` when `auto_enable` is not set. | No |
-| `filter_arns` | Map of filter key to ARN. `{}` when there are no filters. | No |
+| `filter_arns` | Label to ARN of each filter. | No |
 
-Deviation from standard 04 (spec OQ-7, recommended default taken): there is no `arn` output,
-because the enabler has no ARN attribute; `id` is `null` when the enabler is off. There is no
-`kms_key_arn`, `alarm_arns`, `role_arn`, `endpoint` or `backup_plan_arn`, because the module takes
-no key and creates no alarm, role, endpoint or backup plan.
+There is no `id` or `arn` output: turning Inspector on creates nothing that has one.
 
-## Open-question defaults taken
+## Lifecycle and Recreation
 
-The spec (`docs/superpowers/specs/aws/security-inspector.md`, section 8) left these open. The
-module uses the recommended default; the owner confirms or changes them.
-
-| OQ | Default used |
+| Change | Effect |
 | --- | --- |
-| 1 | `enabler.create` defaults to `false` (cost). |
-| 2 | One instance per Region; no provider alias. |
-| 3 | `member_account_ids` is documented as valid only in the delegated administrator instance. The module rejects the calling account as a member, and cannot otherwise detect which account it runs in. |
-| 4 | `criteria` is the typed subset above. The provider docs restrict only the map filter (`resource_tags`, not exposed) to `EQUALS`, so no exposed field is restricted to `EQUALS`. |
-| 5 | `reason` is required for `SUPPRESS`. The provider and the API mark it optional (1 to 512 characters). |
-| 6 | Filter names are checked at 3 to 64 characters, letters, digits, `.`, `_`, `-`: the `CreateFilter` API text states that limit, while its length constraint field states 1 to 128. The stricter rule is used. |
-| 7 | Singleton `id` (null when off), no `arn`, the `enabled_resource_types` echo, keyed maps for members and filters. |
-| 8 | No alarms. |
-| 9 | Destroying the enabler disables scanning (see the guardrails above). Confirm in the sandbox test. |
+| `scan_types`, the scan types of a member | In place |
+| `scan_types = []`, or destroying the module | Turns Inspector off. **AWS deletes the findings and filters of the account.** |
+| Removing a member | Stops its scanning and takes it out of the organization's Inspector |
+| `application`, `environment`, `name`, a filter label | Replaces the filters |
+| `delegated_admin_account_id` | Replaces the administrator. The members must be added again. |
+| `new_account_scan_types` back to `null` | Turns scanning off for new accounts. Existing ones do not change. |
 
-## Failure modes and quotas
+### What can fail
 
-| Failure | What happens | Operator action |
+| You see | Cause | Do |
 | --- | --- | --- |
-| Enabler in a Region where Inspector or a scan type is unsupported | `AccessDeniedException` at apply | Remove the scan type or the Region instance. |
-| Member association from an account that is not the delegated administrator | Apply fails | Run `member_account_ids` only in the delegated administrator instance. |
-| Second delegated administrator | Apply fails; one per organization | Keep one `delegated_admin_account_id`. |
-| Organization configuration outside the delegated administrator | Apply fails | Set `auto_enable` only in the delegated administrator instance. |
-| Administrator deactivated while members are associated | AWS refuses; the provider leaves the administrator enabled with a warning | Disassociate members first (instance order in the placement section). |
-| AWS Organizations policy manages Inspector enablement | Policy settings win over the enabler | Change the organization policy. |
+| `AccessDeniedException` for a member | This account is not the delegated administrator in this Region | Name it first, in the same Region |
+| An error that the resource is managed by a policy | An `INSPECTOR_POLICY` sets this scan type | Remove it from `members` and `new_account_scan_types` |
+| `Invalid for_each argument` | The IDs in `members` come from accounts created in the same apply | Create the accounts first, or write the IDs |
+| The administrator cannot be removed | It still has members | Remove the members first |
 
-Quotas (<https://docs.aws.amazon.com/inspector/latest/user/quotas.html>): 10,000 member accounts per
-delegated administrator; 500 suppression rules per account per Region (no increase). Not checked at
-plan (standard 08 section 8.9).
+### Sandbox test
 
-## References
+`tests/sandbox` turns on real EC2 scanning and creates two filters. How to run it:
+[module standard, file 07](../../../../docs/module-standard/07-verification-and-rollout.md#run-the-sandbox-test).
 
-- Provider docs `hashicorp/terraform-provider-aws` v6.75.0: `r/inspector2_enabler`,
-  `r/inspector2_delegated_admin_account`, `r/inspector2_organization_configuration`,
-  `r/inspector2_member_association`, `r/inspector2_filter`; provider schema checked with
-  `terraform providers schema -json` at 6.75.0.
-- Inspector `Enable` API: <https://docs.aws.amazon.com/inspector/v2/APIReference/API_Enable.html>
-- Inspector `CreateFilter` API: <https://docs.aws.amazon.com/inspector/v2/APIReference/API_CreateFilter.html>
-- Inspector `FilterCriteria` and `StringFilter`: <https://docs.aws.amazon.com/inspector/v2/APIReference/API_FilterCriteria.html>
-- Lambda scanning: <https://docs.aws.amazon.com/inspector/latest/user/scanning-lambda.html>
-- Delegated administrator: <https://docs.aws.amazon.com/inspector/latest/user/designating-admin.html>
-- Suppression rules: <https://docs.aws.amazon.com/inspector/latest/user/findings-managing-supression-rules.html>
-- Deactivating Inspector: <https://docs.aws.amazon.com/inspector/latest/user/deactivating-best-practices.html>
-- Quotas: <https://docs.aws.amazon.com/inspector/latest/user/quotas.html>
+- Use an account where Inspector is off. At the end the test turns Inspector off, and AWS deletes the findings.
+- It costs very little and works in any Region with Inspector.
+- It does not test members or the administrator, which need an organization.
+
+## AWS References
+
+- Several accounts: https://docs.aws.amazon.com/inspector/latest/user/managing-multiple-accounts.html
+- Suppression rules: https://docs.aws.amazon.com/inspector/latest/user/findings-managing-supression-rules.html
+- Inspector policies: https://docs.aws.amazon.com/organizations/latest/userguide/orgs_manage_policies_inspector.html

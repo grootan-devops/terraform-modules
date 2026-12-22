@@ -8,17 +8,55 @@ locals {
     ManagedBy   = "Terraform"
   }
 
-  # Inspector filter names are account-wide in the Region, so each one carries the rendered name.
-  filter_names = { for key, filter in var.filters : key => "${local.rendered_name}-${key}" }
+  string_fields = [
+    "aws_account_id",
+    "code_repository_project_name",
+    "code_repository_provider_type",
+    "code_vulnerability_detector_name",
+    "code_vulnerability_detector_tags",
+    "code_vulnerability_file_path",
+    "component_id",
+    "component_type",
+    "ec2_instance_image_id",
+    "ec2_instance_subnet_id",
+    "ec2_instance_vpc_id",
+    "ecr_image_architecture",
+    "ecr_image_hash",
+    "ecr_image_registry",
+    "ecr_image_repository_name",
+    "ecr_image_tags",
+    "exploit_available",
+    "finding_arn",
+    "finding_status",
+    "finding_type",
+    "fix_available",
+    "lambda_function_execution_role_arn",
+    "lambda_function_layers",
+    "lambda_function_name",
+    "lambda_function_runtime",
+    "network_protocol",
+    "related_vulnerabilities",
+    "resource_id",
+    "resource_type",
+    "severity",
+    "title",
+    "vendor_severity",
+    "vulnerability_id",
+    "vulnerability_source",
+  ]
 
-  # Caller tags (module-wide, then per filter) merge first; governance tags and the filter's own
-  # Name merge last, so a caller cannot overwrite a mandatory tag.
-  filter_tags = {
-    for key, filter in var.filters : key => merge(
-      var.tags,
-      filter.tags,
-      local.governance_tags,
-      { Name = local.filter_names[key] },
-    )
-  }
+  number_fields = [
+    "ecr_image_in_use_count",
+    "epss_score",
+    "inspector_score",
+  ]
+
+  date_fields = [
+    "ecr_image_last_in_use_at",
+    "ecr_image_pushed_at",
+    "first_observed_at",
+    "lambda_function_last_modified_at",
+    "last_observed_at",
+    "updated_at",
+  ]
 }
