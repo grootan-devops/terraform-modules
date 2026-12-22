@@ -24,7 +24,7 @@ terraform-modules/
     │   ├── integration/                # api-gateway, eventbridge, sqs, step-functions
     │   ├── network/                    # alb, cloudfront, vpc, waf
     │   ├── observability/              # cloudwatch/alarm, cloudwatch/composite-alarm, cloudwatch/log-group
-    │   ├── security/                   # cognito, iam (account, group, identity-center, identity-provider, role, user), kms, organization, secrets-manager
+    │   ├── security/                   # cognito, detective, iam (account, group, identity-center, identity-provider, role, user), inspector, kms, organization, secrets-manager, security-hub
     │   └── storage/                    # amplify, efs, s3
     └── oneuptime/                      # OneUptime monitors, on-call, status pages, workflows
         ├── <area>/                     # internal areas: alerts, incidents, monitors, oncall, status-pages, workflows

@@ -42,7 +42,7 @@ owner. The standard wins over the plan, the agent prompts and every other doc.
 | Encryption in transit, public exposure, logging defaults | [08](08-design-considerations.md) section 8.3 |
 | Module file layout | [08](08-design-considerations.md) section 8.8 |
 | Plan-time validation | [08](08-design-considerations.md) section 8.9 |
-| Cost; changes after the first apply; accounts, partitions and Regions | [08](08-design-considerations.md) sections 8.10 to 8.12 |
+| Cost; free and paid plans; changes after the first apply; accounts, partitions and Regions | [08](08-design-considerations.md) sections 8.10 to 8.12 |
 | Reference sources and their order; nothing retired or deprecated | [09](09-reference-and-services.md) section 8a |
 | Build procedure for any service | [09](09-reference-and-services.md) section 8a.0 |
 | Checklist (cites the owners, states no rule) | [10](10-checklist.md) section 10 |
@@ -71,7 +71,7 @@ owner. The standard wins over the plan, the agent prompts and every other doc.
 | [05-state-and-versioning.md](05-state-and-versioning.md) | for_each, breaking changes and recreation, IAM consistency risk |
 | [06-provider-terraform.md](06-provider-terraform.md) | Region, latest Terraform and provider versions |
 | [07-verification-and-rollout.md](07-verification-and-rollout.md) | Verification gate, scanner rules, unit and sandbox tests, examples |
-| [08-design-considerations.md](08-design-considerations.md) | Resources, integration, security and secrets, HA, backup, resilience, file layout, validation, cost, later changes, Regions |
+| [08-design-considerations.md](08-design-considerations.md) | Resources, integration, security and secrets, HA, backup, resilience, file layout, validation, cost and plans, later changes, Regions |
 | [09-reference-and-services.md](09-reference-and-services.md) | Reference sources, the retired-service check, procedure for any service |
 | [10-checklist.md](10-checklist.md) | Checklist for a new or changed module |
 | [11-module-readme.md](11-module-readme.md) | Module README sections and table conventions |

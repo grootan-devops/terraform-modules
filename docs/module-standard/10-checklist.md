@@ -22,6 +22,7 @@ Each item names the file that owns the rule. The checklist states no rule of its
 - [ ] Region, providers, and the latest Terraform and provider versions: file 06
 - [ ] Secrets, encryption in transit and public access: file 08 section 8.3
 - [ ] Cost and later changes: file 08 sections 8.10 and 8.11
+- [ ] The free plan is the default and is sent to AWS, and inputs that need a paid plan fail without it: file 08 section 8.10
 - [ ] Inputs for use from another account and copies to another Region, where AWS supports them: file 08 section 8.12
 
 **Finish**
@@ -32,6 +33,7 @@ Each item names the file that owns the rule. The checklist states no rule of its
 - [ ] Inputs for another account or Region are tested, on and off: file 07
 - [ ] README: file 11
 - [ ] The README has "Accounts and Regions", with all four rows: file 11
+- [ ] "Plans", if the service has more than one: file 11
 - [ ] Settings that the provider cannot control are listed, with the version and date of the check: file 11
 - [ ] The list was checked again after a provider upgrade: file 06
 - [ ] `CHANGELOG.md`: file 05

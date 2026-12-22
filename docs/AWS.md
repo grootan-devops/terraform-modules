@@ -41,15 +41,18 @@ All AWS modules are organized into functional domain categories under `modules/a
 | | [`modules/aws/observability/cloudwatch/composite-alarm`](../modules/aws/observability/cloudwatch/composite-alarm) | `aws_cloudwatch_composite_alarm` | Alarm Hierarchy |
 | | [`modules/aws/observability/cloudwatch/log-group`](../modules/aws/observability/cloudwatch/log-group) | `aws_cloudwatch_log_group`, `aws_cloudwatch_log_resource_policy`, `aws_cloudwatch_log_data_protection_policy` | KMS-encrypted Logs |
 | **Security** | [`modules/aws/security/cognito`](../modules/aws/security/cognito) | `aws_cognito_user_pool`, `aws_cognito_user_pool_risk_configuration` | NIST SP 800-63B |
+| | [`modules/aws/security/detective`](../modules/aws/security/detective) | `aws_detective_graph`, `aws_detective_member`, `aws_detective_organization_configuration` | Investigation |
 | | [`modules/aws/security/iam/account`](../modules/aws/security/iam/account) | `aws_iam_account_alias`, `aws_iam_account_password_policy`, `aws_iam_outbound_web_identity_federation` | CIS IAM Password Policy |
 | | [`modules/aws/security/iam/group`](../modules/aws/security/iam/group) | `aws_iam_group`, `aws_iam_group_policy`, `aws_iam_group_policy_attachment` | Least-privilege IAM |
 | | [`modules/aws/security/iam/identity-center`](../modules/aws/security/iam/identity-center) | `aws_ssoadmin_permission_set`, `aws_ssoadmin_account_assignment`, `aws_identitystore_user`, `aws_identitystore_group` | Workforce Access |
 | | [`modules/aws/security/iam/identity-provider`](../modules/aws/security/iam/identity-provider) | `aws_iam_openid_connect_provider`, `aws_iam_saml_provider` | Federated Access |
 | | [`modules/aws/security/iam/role`](../modules/aws/security/iam/role) | `aws_iam_role`, `aws_iam_role_policy`, `aws_iam_policy`, `aws_iam_role_policy_attachment`, `aws_iam_instance_profile` | Least-privilege IAM |
 | | [`modules/aws/security/iam/user`](../modules/aws/security/iam/user) | `aws_iam_user`, `aws_iam_user_group_membership`, `aws_iam_service_specific_credential` | Least-privilege IAM |
+| | [`modules/aws/security/inspector`](../modules/aws/security/inspector) | `aws_inspector2_enabler`, `aws_inspector2_member_association`, `aws_inspector2_filter` | Vulnerability Management |
 | | [`modules/aws/security/kms`](../modules/aws/security/kms) | `aws_kms_key`, `aws_kms_alias`, `aws_kms_key_policy`, `aws_kms_grant`, `aws_kms_replica_key` | CIS KMS 2.8, 2.9 |
 | | [`modules/aws/security/organization`](../modules/aws/security/organization) | `aws_organizations_organization`, `aws_organizations_organizational_unit`, `aws_organizations_account`, `aws_organizations_policy` | Multi-account Governance |
 | | [`modules/aws/security/secrets-manager`](../modules/aws/security/secrets-manager) | `aws_secretsmanager_secret`, `aws_secretsmanager_secret_rotation` | CIS Secrets 1.1 |
+| | [`modules/aws/security/security-hub`](../modules/aws/security/security-hub) | `aws_cloudcontrolapi_resource` (`AWS::SecurityHub::HubV2`), `aws_securityhub_aggregator_v2`, `aws_securityhub_automation_rule_v2` | Central Findings |
 | **Storage** | [`modules/aws/storage/amplify`](../modules/aws/storage/amplify) | `aws_amplify_app`, `aws_amplify_branch`, `aws_amplify_domain_association` | Static Web Baseline |
 | | [`modules/aws/storage/efs`](../modules/aws/storage/efs) | `aws_efs_file_system`, `aws_efs_mount_target`, `aws_efs_file_system_policy` | CIS EFS 1.1 |
 | | [`modules/aws/storage/s3`](../modules/aws/storage/s3) | `aws_s3_bucket`, `aws_s3_bucket_public_access_block`, `aws_s3_bucket_policy` | CIS S3 2.1.1 - 2.1.5 |

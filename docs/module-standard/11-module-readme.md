@@ -22,9 +22,10 @@ Add more when it helps, after these or as `####` parts inside them. Useful ones 
 - **Lifecycle and recreation**: which changes replace a resource or lose data.
 - **Known caveats** and **AWS references**.
 
-Two of these parts have their own rules:
+Some of these parts have their own rules:
 
 - [Accounts and Regions](#accounts-and-regions): required in every module.
+- [Plans](#plans): required when the service has more than one plan.
 - [What this module cannot set](#what-this-module-cannot-set): required when it applies.
 
 [`security/kms`](../../modules/aws/security/kms/README.md) is a full example.
@@ -59,6 +60,17 @@ For example, in a module for an IAM role:
 - If a choice cannot be changed later without replacing the resource, say so here.
 
 What the module must support: file 08 section 8.12. What to test: file 07.
+
+### Plans
+
+If the service has more than one plan, tier or edition, add `#### Plans` under `### Architecture & Managed Resources`:
+
+- A table with one row for each feature, the input that uses it, and one column for each plan: `Yes`, `No`, or
+  `Fails at plan`.
+- How each paid plan is billed, with a link to the prices. No amounts, because they change.
+- How to go up and how to go back, and what is lost.
+
+Which plan is the default, and how the inputs behave: file 08 section 8.10.
 
 ### What this module cannot set
 

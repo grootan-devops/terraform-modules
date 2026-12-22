@@ -61,12 +61,13 @@ sandbox test by accident. The examples need no test file: the gate validates the
 | Limits | The lowest and highest accepted values |
 | Wrong inputs | One `expect_failures` run for each `validation` and `precondition` |
 | Policies | The rendered JSON: principals, actions and conditions |
+| Plan | Default: the free plan is sent to AWS. Each input that needs a higher plan fails on a lower one and works on the higher one. Up and back down with the same `state_key` |
 | Another account | Default: no other account has access. Input set: the policy names exactly the given principals and conditions |
 | Another Region | Default: no copy exists. Input set: each copy has the given `region`, and its own name, key and policy where it needs them |
 | Outputs | Each output, in an `apply` run |
 | Partition | A run with `aws-cn`, when the module builds an ARN |
 
-The two rows about another account and another Region apply only to a module that has such an input.
+The rows about plans, another account and another Region apply only to a module that has such an input.
 
 Then prove that the tests work: in a scratch copy, disable a validation or remove an argument, and check
 that a test fails. If none does, a test is missing.

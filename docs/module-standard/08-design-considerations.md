@@ -99,6 +99,28 @@ Which kind of check to use: file 13 section 13.3.
   default or named in the README.
 - Give data that grows, such as logs, versions and backups, a retention period or lifecycle rule.
 
+#### Free and paid plans
+
+Some services come in plans, tiers or editions, such as the free and the Essentials plan of Security Hub.
+
+- **The default is the free plan**, or the cheapest one if none is free. Take a higher one only if the cheap one breaks
+  a mandatory rule of file 03, and say why in the README.
+- **One input chooses the plan**, named `plan`, or the name that AWS uses, such as `tier` or `edition`. A paid plan
+  is always a visible choice in the caller's code.
+- **Always send the plan to AWS**, also the default one. When it is left out, AWS sometimes picks the paid plan: read
+  the default in the API reference (file 09).
+- **An input that needs a higher plan fails at plan** on a lower one. The message names the input, the plan that it
+  needs, and that it is paid. Never ignore the input, and never move to the paid plan by itself.
+- A higher plan only allows its features. Each one keeps its own input and stays off until the caller sets it, unless
+  AWS turns it on with the plan. The README says which.
+- **Going back must work:** removing the plan and its inputs in one change returns to the free plan. The README says
+  what stops and what is lost.
+- If the provider cannot set the plan, use `aws_cloudcontrolapi_resource` when AWS has a CloudFormation type that can.
+  If that is not possible either, list it under "What this module cannot set" with the plan that the caller gets.
+
+The README shows what each plan allows: file 11. [`security/security-hub`](../../modules/aws/security/security-hub/README.md#plans)
+is an example.
+
 ### 8.11 Changes after the first apply
 
 - The README lists each input that replaces a resource, loses data or causes downtime.

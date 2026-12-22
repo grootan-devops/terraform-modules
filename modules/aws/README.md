@@ -90,9 +90,8 @@ All deprecated, retired, sunsetting, and closed-to-new-customers services are om
 - [Detective](https://ap-south-1.console.aws.amazon.com/detective/home?region=ap-south-1)
 - [Security Lake](https://ap-south-1.console.aws.amazon.com/securitylake/home?region=ap-south-1)
 - [Amazon Verified Permissions](https://ap-south-1.console.aws.amazon.com/verifiedpermissions/home?region=ap-south-1)
-- [Security Hub CSPM](https://ap-south-1.console.aws.amazon.com/securityhub/home?region=ap-south-1)
 - [IAM](https://console.aws.amazon.com/iam/home?region=ap-south-1)
-- [WAF & Shield](https://ap-south-1.console.aws.amazon.com/wafv2-pro/home?region=ap-south-1)
+- [WAF](https://ap-south-1.console.aws.amazon.com/wafv2-pro/home?region=ap-south-1)
 - [Security Hub](https://ap-south-1.console.aws.amazon.com/securityhub/v2/home?region=ap-south-1)
 - [Network Security Manager](https://ap-south-1.console.aws.amazon.com/network-security-manager/home?region=ap-south-1)
 
@@ -146,6 +145,11 @@ Managed open-source services that have an AWS-native alternative in Section 1:
 ### Storage
 
 - [AWS Elastic Disaster Recovery](https://ap-south-1.console.aws.amazon.com/drs/home?region=ap-south-1)
+
+### Security, Identity, & Compliance
+
+- [Security Hub CSPM](https://ap-south-1.console.aws.amazon.com/securityhub/home?region=ap-south-1) *(paid for each check and overlaps with AWS Config rules; Security Hub stays in Section 1)*
+- [Shield](https://ap-south-1.console.aws.amazon.com/wafv2-pro/home?region=ap-south-1) *(Standard is free and always on; Advanced is a paid subscription. WAF stays in Section 1)*
 
 ### Migration & Transfer
 
