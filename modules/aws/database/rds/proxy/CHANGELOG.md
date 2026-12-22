@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Breaking: needs Terraform `>= 1.17.0`.
+- The limit of 10,240 characters for the role policy is now checked by `security/iam/role`.
 
 Breaking rewrite of `database/rds/proxy` to the AWS module standard. No `moved` or `removed`
 blocks are provided: plan for the recreation listed below before upgrading an existing proxy.

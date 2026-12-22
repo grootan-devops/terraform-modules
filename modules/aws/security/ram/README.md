@@ -78,7 +78,7 @@ Design record (standard 08 sections 8.1 to 8.7, standard 09 section 8a.0):
   apply (spec OQ-1).
 - **Principals are restricted.** Only 12-digit account IDs, the organization ARN and OU ARNs are
   accepted (V3). IAM roles, IAM users and service principals are rejected; for cross-account role
-  access use `security/iam/cross-account-role`, not RAM.
+  access use `trusted_principals` in `security/iam/role`, not RAM.
 - **IAM resources are not shareable here.** Resource ARNs with the `iam` service fail V2.
 - **Organization sharing is account-wide.** `organization.enable_sharing` defaults to `false`. When
   on, in-organization principals get access without an invitation.

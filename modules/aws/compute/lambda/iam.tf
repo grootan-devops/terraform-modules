@@ -8,7 +8,7 @@ module "role" {
   description = "Execution role of Lambda function ${local.function_name}"
 
   trusted_services         = local.role_trusted_services
-  inline_policies          = local.inline_policies
+  inline_policies          = { for name, policy in local.inline_policies : name => { json = policy } }
   managed_policy_arns      = var.role.managed_policy_arns
   permissions_boundary_arn = var.permissions_boundary_arn
 }

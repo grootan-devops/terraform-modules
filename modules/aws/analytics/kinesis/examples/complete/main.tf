@@ -35,7 +35,7 @@ module "producer_role" {
   environment      = "prod"
   name             = "events-producer"
   trusted_services = ["ecs-tasks.amazonaws.com"]
-  inline_policies  = { kinesis-producer = module.kinesis.producer_policy_json }
+  inline_policies  = { kinesis-producer = { json = module.kinesis.producer_policy_json } }
 }
 
 module "reader_role" {
@@ -45,7 +45,7 @@ module "reader_role" {
   environment      = "prod"
   name             = "events-reader"
   trusted_services = ["lambda.amazonaws.com"]
-  inline_policies  = { kinesis-reader = module.kinesis.consumer_policy_json }
+  inline_policies  = { kinesis-reader = { json = module.kinesis.consumer_policy_json } }
 }
 
 module "analytics_role" {
@@ -55,7 +55,7 @@ module "analytics_role" {
   environment      = "prod"
   name             = "events-analytics"
   trusted_services = ["ecs-tasks.amazonaws.com"]
-  inline_policies  = { kinesis-analytics = module.kinesis.consumer_efo_policy_json["analytics"] }
+  inline_policies  = { kinesis-analytics = { json = module.kinesis.consumer_efo_policy_json["analytics"] } }
 }
 
 module "kinesis" {

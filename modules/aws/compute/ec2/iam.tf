@@ -13,7 +13,7 @@ module "role" {
 
   trusted_services    = [local.instance_role_service]
   managed_policy_arns = local.managed_policy_arns
-  inline_policies     = var.instance_profile.inline_policies
+  inline_policies     = { for name, policy in var.instance_profile.inline_policies : name => { json = policy } }
 
   permissions_boundary_arn = local.role_permissions_boundary_arn
 }

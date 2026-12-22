@@ -16,7 +16,7 @@ module "execution_role" {
   }
 
   inline_policies = {
-    canary = data.aws_iam_policy_document.execution.json
+    canary = { json = data.aws_iam_policy_document.execution.json }
   }
 
   tags = var.tags

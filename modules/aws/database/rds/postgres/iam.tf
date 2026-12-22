@@ -17,7 +17,7 @@ module "monitoring_role" {
   }
 
   inline_policies = {
-    enhanced-monitoring = local.monitoring_policy
+    enhanced-monitoring = { json = local.monitoring_policy }
   }
 
   permissions_boundary_arn = var.permissions_boundary_arn

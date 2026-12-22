@@ -567,7 +567,7 @@ run "iam_auth_disabled" {
 
 # ---------------------------------------------------------------------------------------------
 # Negative runs: each expects exactly one failing object. Plan-time rules (V1 to V13) fail on the
-# variable; late checks (V14 to V28) fail on the data source or resource that carries them.
+# variable; late checks (V14 to V27) fail on the data source or resource that carries them.
 # ---------------------------------------------------------------------------------------------
 
 # V1
@@ -1504,17 +1504,6 @@ run "v27_endpoints_multi_az_cluster" {
   }
 
   expect_failures = [aws_db_proxy_endpoint.this]
-}
-
-# V28: 120 secrets with long ARNs exceed 10,240 characters
-run "v28_role_policy_too_large" {
-  command = plan
-
-  variables {
-    secret_arns = { for index in range(120) : "s${index}" => "arn:aws:secretsmanager:us-east-1:111122223333:secret:orders-dev-application-database-user-number-${index}-with-a-long-name-AbCdEf" }
-  }
-
-  expect_failures = [aws_db_proxy.this]
 }
 
 # check: warning only

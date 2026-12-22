@@ -147,7 +147,7 @@ module "ingest_role" {
   environment      = "prod"
   name             = "orders-ingest"
   trusted_services = ["lambda.amazonaws.com"]
-  inline_policies  = { keyspaces-write = module.keyspaces.writer_policy_json }
+  inline_policies  = { keyspaces-write = { json = module.keyspaces.writer_policy_json } }
 }
 ```
 

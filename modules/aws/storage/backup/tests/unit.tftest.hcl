@@ -158,7 +158,7 @@ run "defaults" {
   }
 
   assert {
-    condition     = keys(aws_backup_vault.this) == ["this"] && keys(aws_backup_plan.this) == ["this"] && keys(module.role) == ["this"]
+    condition     = keys(aws_backup_vault.this) == ["this"] && keys(aws_backup_plan.this) == ["this"] && toset(keys(module.role)) == toset(["this"])
     error_message = "Optional single objects must use for_each with the fixed key \"this\" (standard 05)."
   }
 }

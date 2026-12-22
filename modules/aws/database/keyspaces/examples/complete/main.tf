@@ -98,7 +98,7 @@ module "api_role" {
   trusted_services = ["ecs-tasks.amazonaws.com"]
 
   inline_policies = {
-    keyspaces-read = module.keyspaces.reader_policy_json
+    keyspaces-read = { json = module.keyspaces.reader_policy_json }
   }
 }
 
@@ -111,7 +111,7 @@ module "ingest_role" {
   trusted_services = ["lambda.amazonaws.com"]
 
   inline_policies = {
-    keyspaces-write = module.keyspaces.writer_policy_json
+    keyspaces-write = { json = module.keyspaces.writer_policy_json }
   }
 }
 

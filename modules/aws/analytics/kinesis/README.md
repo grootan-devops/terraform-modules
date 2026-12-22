@@ -221,7 +221,7 @@ module "reader_role" {
   environment      = "prod"
   name             = "events-reader"
   trusted_services = ["lambda.amazonaws.com"]
-  inline_policies  = { kinesis-reader = module.kinesis.consumer_policy_json }
+  inline_policies  = { kinesis-reader = { json = module.kinesis.consumer_policy_json } }
 }
 ```
 

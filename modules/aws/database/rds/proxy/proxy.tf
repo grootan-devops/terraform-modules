@@ -55,10 +55,5 @@ resource "aws_db_proxy" "this" {
       condition     = data.aws_db_subnet_group.target.vpc_id == local.vpc_id
       error_message = "The target database is in VPC ${data.aws_db_subnet_group.target.vpc_id} (DB subnet group ${data.aws_db_subnet_group.target.name}); the proxy subnets are in VPC ${local.vpc_id}. RDS Proxy must be in the database's VPC."
     }
-
-    precondition {
-      condition     = length(local.role_policy_json) <= 10240
-      error_message = "The proxy role policy is ${length(local.role_policy_json)} characters; IAM allows 10,240 per role (inline policies, whitespace not counted). Use fewer secret_arns or split the secrets across proxies."
-    }
   }
 }

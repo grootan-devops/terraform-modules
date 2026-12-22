@@ -39,7 +39,7 @@ module "task_execution_role" {
   environment      = "prod"
   name             = "api-task-execution"
   trusted_services = ["ecs-tasks.amazonaws.com"]
-  inline_policies  = { ecr-pull = module.ecr.pull_policy_json }
+  inline_policies  = { ecr-pull = { json = module.ecr.pull_policy_json } }
 }
 
 # CodeBuild role that builds and pushes the image; it gets push_policy_json as an inline policy.
@@ -50,7 +50,7 @@ module "image_builder_role" {
   environment      = "prod"
   name             = "image-builder"
   trusted_services = ["codebuild.amazonaws.com"]
-  inline_policies  = { ecr-push = module.ecr.push_policy_json }
+  inline_policies  = { ecr-push = { json = module.ecr.push_policy_json } }
 }
 
 module "ecr" {

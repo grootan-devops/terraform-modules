@@ -175,7 +175,7 @@ module "ingest_role" {
   trusted_services = ["lambda.amazonaws.com"]
 
   inline_policies = {
-    aoss-data-plane = module.search.data_plane_policy_json
+    aoss-data-plane = { json = module.search.data_plane_policy_json }
   }
 }
 

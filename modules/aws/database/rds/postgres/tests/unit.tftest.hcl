@@ -240,7 +240,7 @@ run "defaults" {
   }
 
   assert {
-    condition     = keys(module.monitoring_role) == ["this"] && module.monitoring_role["this"].name == "orders-dev-ledger-monitoring"
+    condition     = toset(keys(module.monitoring_role)) == toset(["this"]) && module.monitoring_role["this"].name == "orders-dev-ledger-monitoring"
     error_message = "One monitoring role named <rendered_name>-monitoring."
   }
 

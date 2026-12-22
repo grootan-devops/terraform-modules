@@ -12,7 +12,7 @@ module "role" {
   trusted_services = ["rds.amazonaws.com"]
 
   inline_policies = {
-    secrets = local.role_policy_json
+    secrets = { json = local.role_policy_json }
   }
 
   permissions_boundary_arn = var.permissions_boundary_arn

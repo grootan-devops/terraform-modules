@@ -12,7 +12,7 @@ module "flow_log_role" {
   trust_conditions = local.flow_log_trust_conditions
 
   inline_policies = {
-    flow-logs-delivery = local.flow_log_policy
+    flow-logs-delivery = { json = local.flow_log_policy }
   }
 
   permissions_boundary_arn = var.permissions_boundary_arn

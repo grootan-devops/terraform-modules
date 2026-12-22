@@ -9,29 +9,14 @@ terraform {
   }
 }
 
-variable "queue_arn" {
-  description = "ARN of the SQS queue the worker reads from."
-  type        = string
-}
-
-variable "permissions_boundary_arn" {
-  description = "ARN of the permissions boundary policy the account requires on workload roles."
-  type        = string
-}
-
-variable "schedule_group_arn" {
-  description = "ARN of the EventBridge Scheduler schedule group allowed to assume the role."
-  type        = string
+provider "aws" {
+  region = "us-east-1"
 }
 
 data "aws_caller_identity" "current" {}
 
-data "aws_iam_policy_document" "consume" {
-  statement {
-    sid       = "ConsumeQueue"
-    actions   = ["sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:GetQueueAttributes", "sqs:ChangeMessageVisibility"]
-    resources = [var.queue_arn]
-  }
+locals {
+  account_id = data.aws_caller_identity.current.account_id
 }
 
 module "role" {
@@ -40,39 +25,102 @@ module "role" {
   application = "orders"
   environment = "prod"
   name        = "worker"
-  description = "Orders worker: consumes the orders queue."
+  description = "Orders worker on EC2."
+  tags        = { Team = "payments" }
 
-  trusted_services = ["lambda.amazonaws.com", "scheduler.amazonaws.com"]
+  path                     = "/orders/"
+  max_session_duration     = 7200
+  permissions_boundary_arn = "arn:aws:iam::${local.account_id}:policy/workload-boundary"
+  force_detach_policies    = false
+
+  trusted_services = ["ec2.amazonaws.com", "scheduler.amazonaws.com"]
   trust_conditions = {
     "scheduler.amazonaws.com" = {
-      source_accounts = [data.aws_caller_identity.current.account_id]
-      source_arns     = [var.schedule_group_arn]
+      source_accounts = [local.account_id]
+      source_arns     = ["arn:aws:scheduler:us-east-1:${local.account_id}:schedule-group/orders"]
+    }
+  }
+
+  trusted_principals = {
+    operators = {
+      account_ids = [local.account_id]
+      require_mfa = true
+    }
+
+    partner = {
+      account_ids = ["444455556666"]
+      third_party = true
+      external_id = "orders-7f3a9c"
+    }
+  }
+
+  trusted_oidc = {
+    github = {
+      provider_arn = "arn:aws:iam::${local.account_id}:oidc-provider/token.actions.githubusercontent.com"
+      subjects     = ["repo:my-org/orders:ref:refs/heads/main"]
+    }
+  }
+
+  trusted_saml = {
+    okta = {
+      provider_arn = "arn:aws:iam::${local.account_id}:saml-provider/okta"
     }
   }
 
   inline_policies = {
-    consume = data.aws_iam_policy_document.consume.json
+    consume-queue = {
+      statements = {
+        ConsumeQueue = {
+          actions   = ["sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:GetQueueAttributes"]
+          resources = ["arn:aws:sqs:us-east-1:${local.account_id}:orders"]
+        }
+      }
+    }
+  }
+
+  managed_policies = {
+    read-files = {
+      description = "Read the files of the orders bucket."
+
+      statements = {
+        ReadFiles = {
+          actions   = ["s3:GetObject"]
+          resources = ["arn:aws:s3:::my-orders-bucket/*"]
+          conditions = [
+            { test = "StringEquals", variable = "aws:ResourceAccount", values = [local.account_id] },
+          ]
+        }
+
+        DenyPlainHttp = {
+          effect    = "Deny"
+          actions   = ["s3:*"]
+          resources = ["*"]
+          conditions = [
+            { test = "Bool", variable = "aws:SecureTransport", values = ["false"] },
+          ]
+        }
+      }
+    }
   }
 
   managed_policy_arns = {
-    lambda_basic_execution = "arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"
+    session_manager = "arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore"
   }
 
-  permissions_boundary_arn = var.permissions_boundary_arn
-  path                     = "/service-role/"
-  max_session_duration     = 3600
+  remove_unlisted_inline_policies    = true
+  keep_inline_policy_names           = ["security-scanner"]
+  remove_unlisted_policy_attachments = true
+  keep_policy_arns                   = ["arn:aws:iam::aws:policy/CloudWatchAgentServerPolicy"]
 
-  tags = {
-    Team = "payments"
-  }
+  create_instance_profile = true
 }
 
 output "role_arn" {
-  description = "ARN of the role, to hand to the service that assumes it."
+  description = "ARN of the role."
   value       = module.role.arn
 }
 
-output "role_name" {
-  description = "Name of the role as created (truncated with a hash above 64 characters)."
-  value       = module.role.name
+output "instance_profile_name" {
+  description = "Value for iam_instance_profile of an EC2 instance."
+  value       = module.role.instance_profile_name
 }

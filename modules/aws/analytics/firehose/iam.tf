@@ -7,6 +7,6 @@ module "role" {
   tags                     = var.tags
   description              = "Firehose delivery role for stream ${local.stream_name}. Used by this stream only."
   trusted_services         = ["firehose.amazonaws.com"]
-  inline_policies          = { delivery = local.delivery_policy_json }
+  inline_policies          = { delivery = { json = local.delivery_policy_json } }
   permissions_boundary_arn = var.permissions_boundary_arn
 }

@@ -11,6 +11,6 @@ module "replication_role" {
   tags                     = var.tags
 
   inline_policies = {
-    replication = local.replication_policy
+    replication = { json = local.replication_policy }
   }
 }

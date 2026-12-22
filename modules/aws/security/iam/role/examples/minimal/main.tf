@@ -9,6 +9,10 @@ terraform {
   }
 }
 
+provider "aws" {
+  region = "us-east-1"
+}
+
 module "role" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
 
@@ -16,9 +20,4 @@ module "role" {
   environment      = "dev"
   name             = "worker"
   trusted_services = ["lambda.amazonaws.com"]
-}
-
-output "role_arn" {
-  description = "ARN of the role, to hand to the service that assumes it."
-  value       = module.role.arn
 }

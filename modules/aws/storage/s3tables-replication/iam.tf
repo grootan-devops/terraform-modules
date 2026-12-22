@@ -11,7 +11,7 @@ module "role" {
   trusted_services = ["replication.s3tables.amazonaws.com"]
 
   inline_policies = {
-    s3tables-replication = local.replication_policy
+    s3tables-replication = { json = local.replication_policy }
   }
 
   permissions_boundary_arn = var.role.permissions_boundary_arn

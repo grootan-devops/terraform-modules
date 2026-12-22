@@ -8,7 +8,7 @@ module "logging_role" {
   tags                     = var.tags
   trusted_services         = ["appsync.amazonaws.com"]
   trust_conditions         = { "appsync.amazonaws.com" = { source_accounts = [data.aws_caller_identity.current.account_id] } }
-  inline_policies          = { logs = local.logging_policy }
+  inline_policies          = { logs = { json = local.logging_policy } }
   permissions_boundary_arn = var.permissions_boundary_arn
 }
 
@@ -23,6 +23,6 @@ module "data_source_role" {
   tags                     = var.tags
   trusted_services         = ["appsync.amazonaws.com"]
   trust_conditions         = { "appsync.amazonaws.com" = { source_accounts = [data.aws_caller_identity.current.account_id] } }
-  inline_policies          = { access = each.value }
+  inline_policies          = { access = { json = each.value } }
   permissions_boundary_arn = var.permissions_boundary_arn
 }

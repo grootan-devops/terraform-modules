@@ -184,8 +184,8 @@ module "ecr" {
 }
 
 # Attach the identity policies to the roles (security/iam/role inline_policies).
-#   task_execution_role: inline_policies = { ecr-pull = module.ecr.pull_policy_json }
-#   image_builder_role:  inline_policies = { ecr-push = module.ecr.push_policy_json }
+#   task_execution_role: inline_policies = { ecr-pull = { json = module.ecr.pull_policy_json } }
+#   image_builder_role:  inline_policies = { ecr-push = { json = module.ecr.push_policy_json } }
 ```
 
 `examples/minimal` and `examples/complete` hold runnable versions, including the key

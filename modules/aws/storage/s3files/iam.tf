@@ -11,7 +11,7 @@ module "service_role" {
   trust_conditions = local.service_role_trust_conditions
 
   inline_policies = {
-    s3files-bucket-sync = local.service_role_policy
+    s3files-bucket-sync = { json = local.service_role_policy }
   }
 
   permissions_boundary_arn = var.permissions_boundary_arn

@@ -41,7 +41,7 @@ All AWS modules are organized into functional domain categories under `modules/a
 | | [`modules/aws/observability/cloudwatch/composite-alarm`](../modules/aws/observability/cloudwatch/composite-alarm) | `aws_cloudwatch_composite_alarm` | Alarm Hierarchy |
 | | [`modules/aws/observability/cloudwatch/log-group`](../modules/aws/observability/cloudwatch/log-group) | `aws_cloudwatch_log_group`, `aws_cloudwatch_log_resource_policy`, `aws_cloudwatch_log_data_protection_policy` | KMS-encrypted Logs |
 | **Security** | [`modules/aws/security/cognito`](../modules/aws/security/cognito) | `aws_cognito_user_pool`, `aws_cognito_user_pool_risk_configuration` | NIST SP 800-63B |
-| | [`modules/aws/security/iam/role`](../modules/aws/security/iam/role) | `aws_iam_role`, `aws_iam_role_policy`, `aws_iam_role_policy_attachment` | Least-privilege IAM |
+| | [`modules/aws/security/iam/role`](../modules/aws/security/iam/role) | `aws_iam_role`, `aws_iam_role_policy`, `aws_iam_policy`, `aws_iam_role_policy_attachment`, `aws_iam_instance_profile` | Least-privilege IAM |
 | | [`modules/aws/security/kms`](../modules/aws/security/kms) | `aws_kms_key`, `aws_kms_alias`, `aws_kms_key_policy`, `aws_kms_grant`, `aws_kms_replica_key` | CIS KMS 2.8, 2.9 |
 | | [`modules/aws/security/secrets-manager`](../modules/aws/security/secrets-manager) | `aws_secretsmanager_secret`, `aws_secretsmanager_secret_rotation` | CIS Secrets 1.1 |
 | **Storage** | [`modules/aws/storage/amplify`](../modules/aws/storage/amplify) | `aws_amplify_app`, `aws_amplify_branch`, `aws_amplify_domain_association` | Static Web Baseline |

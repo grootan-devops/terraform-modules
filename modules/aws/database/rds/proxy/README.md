@@ -275,7 +275,7 @@ check runs before the proxy is created:
 | V25 | Cluster target: engine `aurora-postgresql` or `postgres`, not Aurora Serverless v1 | postcondition, `data.aws_rds_cluster.target` |
 | V26 | The target's DB subnet group is in the subnets' VPC | precondition, `aws_db_proxy.this` |
 | V27 | `endpoints` need engine `aurora-postgresql` | precondition, `aws_db_proxy_endpoint.this` |
-| V28 | The role policy is at most 10,240 characters | precondition, `aws_db_proxy.this` |
+| V28 | The role policy is at most 10,240 characters | precondition of the role in `security/iam/role` |
 
 V28 uses the IAM quota "Role policy size can't exceed 10,240 characters" (aggregate of a role's
 inline policies; IAM does not count white space), read from the
