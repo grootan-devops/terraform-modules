@@ -39,6 +39,15 @@ in `-` and a 5-character hash. An OIDC provider has no name of its own; the full
 
 Leave `thumbprints` out. AWS uses them only for an issuer whose certificate no public authority signed.
 
+#### Accounts and Regions
+
+| Need | How |
+| --- | --- |
+| Create it in another account | One call for each account: `providers = { aws = aws.<alias> }` |
+| Use it from another account | Not supported by AWS: a role can trust only a provider in its own account. Create the provider in each account |
+| Create it in another Region | Global: one call covers every Region |
+| Copy it to other Regions | Not needed: IAM is global |
+
 #### Argument coverage
 
 Every argument of the two resources in `hashicorp/aws` v6.75.0, and the input that sets it.

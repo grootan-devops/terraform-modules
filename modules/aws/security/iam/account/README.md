@@ -44,6 +44,15 @@ These settings take no tags.
 | Credentials from the global STS endpoint to work in Regions you turned on yourself | `sts_token_version = "v2Token"` |
 | Workloads in AWS to sign in to Azure, Google Cloud or a SaaS API without a stored key | `outbound_federation_enabled = true` |
 
+#### Accounts and Regions
+
+| Need | How |
+| --- | --- |
+| Create it in another account | One call for each account: `providers = { aws = aws.<alias> }`. For the management account, `security/organization` can do it with `management_account_settings` |
+| Use it from another account | Not supported by AWS: the settings belong to one account |
+| Create it in another Region | Global: one call covers every Region |
+| Copy it to other Regions | Not needed: IAM is global |
+
 #### What this module cannot set
 
 The Terraform provider has no resource for these settings (checked with 6.75.0 on 2026-12-23).

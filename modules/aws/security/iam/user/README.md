@@ -70,6 +70,17 @@ and creating a standalone policy, which `managed_policies` in `security/iam/role
 An API key works only if the user also has permissions. For Bedrock, attach
 `arn:aws:iam::aws:policy/AmazonBedrockLimitedAccess` in `managed_policy_arns`.
 
+#### Accounts and Regions
+
+| Need | How |
+| --- | --- |
+| Create it in another account | One call for each account: `providers = { aws = aws.<alias> }` |
+| Use it from another account | No input: the user takes a role in the other account. Create that role with `trusted_principals` of `security/iam/role`, and allow `sts:AssumeRole` in the user's policy |
+| Create it in another Region | Global: one call covers every Region |
+| Copy it to other Regions | Not needed: IAM is global |
+
+For people who need many accounts, use `security/iam/identity-center` instead.
+
 #### Argument coverage
 
 Every argument of the eight resources in `hashicorp/aws` v6.75.0, and the input that sets it.

@@ -75,6 +75,18 @@ An OU has one resource per level, because Terraform cannot let a resource point 
 3. Keep labels and paths the same. A new label for an account means **another account**.
 4. Run no workloads in the management account. SCPs and RCPs do not limit it.
 
+#### Accounts and Regions
+
+| Need | How |
+| --- | --- |
+| Create it in another account | One call for the whole organization, with the provider of the management account. It creates member accounts with `accounts`, but nothing inside them |
+| Use it from another account | `delegated_administrators` lets a member account manage a service, and `resource_policy_json` lets it manage parts of the organization. A role or user there needs its own permission too |
+| Create it in another Region | Global: one call covers every Region |
+| Copy it to other Regions | Not needed: Organizations is global |
+
+To set up something inside a member account, such as its password policy, call that module with a provider for the
+account.
+
 #### From the console to Terraform
 
 | Page in the AWS Organizations console | Input |

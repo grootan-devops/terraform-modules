@@ -91,6 +91,15 @@ What the role may do:
    one.
 4. Pass `module.<label>.arn` to the service that uses the role. EC2 takes `instance_profile_name` instead.
 
+#### Accounts and Regions
+
+| Need | How |
+| --- | --- |
+| Create it in another account | One call for each account: `providers = { aws = aws.<alias> }` |
+| Use it from another account | `trusted_principals`. The other account must also allow its own role or user to call `sts:AssumeRole` on this role |
+| Create it in another Region | Global: one call covers every Region |
+| Copy it to other Regions | Not needed: IAM is global |
+
 #### Argument coverage
 
 Every argument of the five resources in `hashicorp/aws` v6.75.0, and the input that sets it.

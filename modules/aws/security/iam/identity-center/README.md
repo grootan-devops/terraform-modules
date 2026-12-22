@@ -75,6 +75,15 @@ the module does not remove what someone adds by hand.
 2. Pass `module.organization.account_ids` as `accounts`, and use the labels in `account_access`.
 3. Keep admin sessions short: `session_hours = 1`.
 
+#### Accounts and Regions
+
+| Need | How |
+| --- | --- |
+| Create it in another account | Not needed: there is one instance for the organization. One call gives access to many accounts with `accounts` and `account_access` |
+| Use it from another account | People sign in to every account in `account_access`; nothing to set up there, except that `customer_managed_policies` and an own permissions boundary must exist in each account. To run this module from another account, make it a delegated administrator |
+| Create it in another Region | Not possible: an organization has one instance, in the Region where you switched it on. The provider must use that Region |
+| Copy it to other Regions | `additional_regions`. Needs a multi-Region KMS key of your own on the instance, and an external identity provider or the Identity Center directory: Active Directory does not work |
+
 #### Where your users come from
 
 You choose the **identity source** once in the console, under Settings. AWS has no Terraform resource for it.

@@ -867,6 +867,18 @@ run "custom_policy_statements" {
   }
 
   assert {
+    condition = jsonencode([for s in jsondecode(aws_kms_key_policy.this.policy).Statement : s if s.Sid == "Custom-org"][0]) == jsonencode({
+      Sid       = "Custom-org"
+      Effect    = "Allow"
+      Principal = { AWS = ["*"] }
+      Action    = ["kms:Decrypt"]
+      Resource  = "*"
+      Condition = { StringEquals = { "aws:PrincipalOrgID" = ["o-a1b2c3d4e5"] } }
+    })
+    error_message = "An organization statement must be limited to that organization."
+  }
+
+  assert {
     condition     = !can([for s in jsondecode(aws_kms_key_policy.this.policy).Statement : s if s.Sid == "Custom-deny-external"][0].Condition)
     error_message = "A statement with no conditions must have no Condition element."
   }
@@ -1048,6 +1060,13 @@ run "replicas" {
   }
 
   assert {
+    condition = alltrue([
+      for replica in values(aws_kms_replica_key.this) : jsonencode([for s in jsondecode(replica.policy).Statement : s if s.Sid == "Custom-everywhere"][0]) == jsonencode([for s in jsondecode(aws_kms_key_policy.this.policy).Statement : s if s.Sid == "Custom-everywhere"][0])
+    ])
+    error_message = "Another account must get the same access on each replica as on the primary."
+  }
+
+  assert {
     condition = (
       aws_kms_grant.this["dr-reader"].region == "us-west-2" &&
       aws_kms_grant.this["dr-reader"].key_id == aws_kms_replica_key.this["dr"].key_id
@@ -1157,6 +1176,9 @@ run "options_on" {
     multi_region       = true
     administrator_arns = ["arn:aws:iam::111122223333:role/kms-admin"]
     replicas           = { dr = { region = "us-west-2" } }
+    key_policy_statements = {
+      partner = { principals = { AWS = ["444455556666"] }, actions = ["kms:Decrypt"] }
+    }
     grants = {
       reader = {
         grantee_principal = "arn:aws:iam::111122223333:role/orders-api"
@@ -1166,8 +1188,8 @@ run "options_on" {
   }
 
   assert {
-    condition     = length(aws_kms_replica_key.this) == 1 && length(aws_kms_grant.this) == 1 && length(jsondecode(aws_kms_key_policy.this.policy).Statement) == 2
-    error_message = "The replica, the grant and the administrator statement must exist."
+    condition     = length(aws_kms_replica_key.this) == 1 && length(aws_kms_grant.this) == 1 && length(jsondecode(aws_kms_key_policy.this.policy).Statement) == 3
+    error_message = "The replica, the grant, the administrator statement and the statement for another account must exist."
   }
 }
 

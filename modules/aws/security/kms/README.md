@@ -110,6 +110,17 @@ Follow these rules when you write a call to this module, by hand or with an AI a
 7. Replicas need no second provider. Add `providers = { aws = aws.<alias> }` only to create the primary
    key in another Region than your default provider, as a Route 53 DNSSEC key needs outside `us-east-1`.
 
+#### Accounts and Regions
+
+| Need | How |
+| --- | --- |
+| Create it in another account | One call for each account: `providers = { aws = aws.<alias> }` |
+| Use it from another account | `key_policy_statements`, or `grants` for a single role or user. With `key_policy_statements`, the other account must also allow its own role or user to use the key. It uses the key ARN, because an alias works only in its own account |
+| Create it in another Region | One call for each Region: `providers = { aws = aws.<alias> }`. That makes a separate key |
+| Copy it to other Regions | `multi_region = true` and `replicas`, without a second provider. The copies stay in the same account |
+
+Choose `multi_region` at the start: changing it later replaces the key.
+
 #### Argument coverage
 
 Every argument of the five resources in `hashicorp/aws` v6.75.0, and the input that sets it.

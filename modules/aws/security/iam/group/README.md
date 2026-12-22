@@ -39,6 +39,17 @@ Not covered, on purpose:
 | A policy that already exists | `managed_policy_arns` |
 | More than 5,120 characters of policy | `managed_policy_arns` |
 
+#### Accounts and Regions
+
+| Need | How |
+| --- | --- |
+| Create it in another account | One call for each account: `providers = { aws = aws.<alias> }` |
+| Use it from another account | Not supported by AWS: a policy cannot name a group as principal. To let its members work in another account, allow `sts:AssumeRole` in the group's policy, and create a role there with `trusted_principals` of `security/iam/role` |
+| Create it in another Region | Global: one call covers every Region |
+| Copy it to other Regions | Not needed: IAM is global |
+
+For people who need many accounts, use `security/iam/identity-center` instead.
+
 #### Argument coverage
 
 Every argument of the three resources in `hashicorp/aws` v6.75.0, and the input that sets it.

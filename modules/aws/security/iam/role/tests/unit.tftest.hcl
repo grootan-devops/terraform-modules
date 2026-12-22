@@ -1695,6 +1695,12 @@ run "everything_on" {
     inline_policies         = { read = { statements = { Read = { actions = ["s3:GetObject"], resources = ["*"] } } } }
     managed_policies        = { orders = { statements = { Read = { actions = ["s3:GetObject"], resources = ["arn:aws:s3:::orders/*"] } } } }
     managed_policy_arns     = ["arn:aws:iam::aws:policy/ReadOnlyAccess"]
+    trusted_principals      = { partner = { account_ids = ["444455556666"] } }
+  }
+
+  assert {
+    condition     = [for s in jsondecode(aws_iam_role.this.assume_role_policy).Statement : s.Principal if can(s.Principal.AWS)] == [{ AWS = ["arn:aws:iam::444455556666:root"] }]
+    error_message = "Only the given account may be trusted."
   }
 
   assert {
@@ -1724,6 +1730,11 @@ run "everything_off" {
 
   variables {
     trusted_services = ["ec2.amazonaws.com"]
+  }
+
+  assert {
+    condition     = jsondecode(aws_iam_role.this.assume_role_policy).Statement[*].Principal == [{ Service = ["ec2.amazonaws.com"] }]
+    error_message = "The other account must no longer be trusted."
   }
 
   assert {
