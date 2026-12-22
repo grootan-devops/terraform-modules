@@ -6,11 +6,11 @@ That is not a gap, and a review does not flag it.
 
 | Feature | Rule where the service supports it | Section |
 | --- | --- | --- |
-| Encryption at rest | **Mandatory.** Customer managed key, no off switch | 3.3 |
 | Encryption in transit, private by default | **Mandatory** | [08](08-design-considerations.md) section 8.3 |
 | Least-privilege IAM | **Mandatory** when the module writes a role or policy | 3.4 |
 | Names and tags | **Mandatory** | 3.6 |
 | Log retention and encryption | **Mandatory** when the module creates a log group | 3.7 |
+| Encryption at rest | **On by default** with the caller's key; the caller can choose the AWS key or turn it off | 3.3 |
 | Native backup or recovery | **On by default**, caller can change it | 3.2 |
 | Deletion protection | **On by default** for resources that hold data | 3.8 |
 | Alarms | Offered, off by default | 3.1 |
@@ -30,7 +30,8 @@ variable "alarms" {
     disabled      = optional(set(string), [])
     thresholds    = optional(map(number), {})
   })
-  default = {}
+  default  = {}
+  nullable = false
 }
 ```
 
@@ -51,29 +52,57 @@ variable "alarms" {
 
 ### 3.3 KMS
 
-Every resource that supports a customer managed key is encrypted with the caller's key.
+Encryption at rest is on by default with the caller's own key. The caller can choose the AWS key instead,
+or turn encryption off where the service allows it. Either one is a visible choice in the caller's code.
 
-- The input is `kms_key_arn`: required, no default. A module whose resources do not support a customer
-  managed key does not have it.
-- There is no fallback to AWS owned or AWS managed encryption, and no switch to turn encryption off.
+| `encryption` | Result | `kms_key_arn` |
+| --- | --- | --- |
+| `"customer_key"` (default) | Encrypted with the caller's key | Required |
+| `"aws_key"` | Encrypted with the key AWS owns or manages for the service | Must be null |
+| `"off"` | Not encrypted | Must be null |
+
+- Leaving out `kms_key_arn` with the default fails at plan. The module never switches to the AWS key by
+  itself.
+- Offer only the values the service supports. Many services, such as S3 and DynamoDB, always encrypt, so
+  they have no `"off"`. Say in the README which values exist.
+- Accept a key ARN, and a key ID too when the resource takes one. Never an alias.
+- A module whose resources do not support a customer managed key has neither input.
 - A service module never creates a key, key policy, alias or grant. The caller creates the key with
   `security/kms` and passes its `arn`.
-- The README lists the key policy statements the service needs: principal, actions and conditions.
+- The README lists the key policy statements the service needs: principal, actions and conditions. It also
+  names each input that replaces the resource when `encryption` or the key changes.
 
 ```hcl
-variable "kms_key_arn" {
-  description = "ARN of the customer managed KMS key that encrypts every resource this module creates. Create it with security/kms and pass its arn."
+variable "encryption" {
+  description = "Encryption at rest: customer_key uses kms_key_arn, aws_key uses the AWS key for the service, off stores data unencrypted."
   type        = string
+  default     = "customer_key"
   nullable    = false
 
   validation {
-    condition     = can(regex("^arn:aws[a-z-]*:kms:[a-z0-9-]+:[0-9]{12}:key/(mrk-)?[0-9a-f-]+$", var.kms_key_arn)) || can(regex("^[0-9a-f-]{36}$|^mrk-[0-9a-f]{32}$", var.kms_key_arn))
-    error_message = "kms_key_arn must be a KMS key ARN or key ID. Aliases and AWS managed keys are not accepted."
+    condition     = contains(["customer_key", "aws_key", "off"], var.encryption)
+    error_message = "encryption is \"${var.encryption}\". Allowed: customer_key, aws_key, off."
+  }
+}
+
+variable "kms_key_arn" {
+  description = "ARN or ID of the customer managed KMS key. Required while encryption is customer_key. Create it with security/kms and pass its arn."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.kms_key_arn == null ? true : can(regex("^(arn:aws[a-z-]*:kms:[a-z0-9-]+:[0-9]{12}:key/)?(mrk-[0-9a-f]{32}|[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12})$", var.kms_key_arn))
+    error_message = "kms_key_arn is \"${coalesce(var.kms_key_arn, "null")}\". Allowed: a KMS key ARN or key ID, not an alias."
+  }
+
+  validation {
+    condition     = (var.encryption == "customer_key") == (var.kms_key_arn != null)
+    error_message = "kms_key_arn is \"${coalesce(var.kms_key_arn, "null")}\" and encryption is \"${var.encryption}\". Set kms_key_arn with customer_key, and leave it out with aws_key and off."
   }
 }
 ```
 
-**Inline key check.** The module checks the key in its `data.tf`. Set the allowed `key_spec` and
+**Inline key check.** The module checks the caller's key in its `data.tf`. Set the allowed `key_spec` and
 `key_usage` to what the service accepts; most accept only the values below. The check cannot see the
 key policy.
 
@@ -81,6 +110,8 @@ key policy.
 data "aws_caller_identity" "current" {}
 
 data "aws_kms_key" "this" {
+  count = var.encryption == "customer_key" ? 1 : 0
+
   key_id = var.kms_key_arn
 
   lifecycle {
@@ -130,7 +161,7 @@ See [12-naming-and-tagging.md](12-naming-and-tagging.md).
 ### 3.7 Logging
 
 A log group the module creates always has a retention period (`logging.retention_in_days`, default in
-the README) and is encrypted with `kms_key_arn`. When logging is on by default is in
+the README) and is encrypted as `encryption` says (section 3.3). When logging is on by default is in
 [08](08-design-considerations.md) section 8.3.
 
 ### 3.8 Deletion protection

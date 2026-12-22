@@ -38,8 +38,8 @@ self-check; re-run everything. You report defects. You do not fix them.
      `rg -n '^\s*(#|//|/\*)' --glob '*.tf' --glob '*.tftest.hcl' <module>`. Only scanner directives may
      remain.
    - KMS, standard 03 section 3.3: each failure is a
-     blocker. A test must show that omitting `kms_key_arn` fails. Search for a created key or a
-     fallback with
+     blocker. Tests must show that omitting `kms_key_arn` fails by default, and what each
+     other `encryption` value does. Search for a created key or a silent fallback with
      `rg -n 'resource "aws_kms_(key|alias|grant|replica_key)"|security/kms[^"]*"|kms\.create|kms\.key_id|sqs_managed_sse|alias/aws/'`.
      A `data "aws_kms_key"` hit is the inline key check, not a defect; compare it line by line
      with the pattern in section 3.3 and the allowed `key_spec` list and `key_usage` in the spec.

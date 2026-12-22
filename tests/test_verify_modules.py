@@ -490,12 +490,14 @@ class KmsKeyContractTests(unittest.TestCase):
         self.variables.write_text('variable "kms_key_arn" {\n  type = string\n  default = null\n}\n')
         self.assertEqual(self.findings(), [])
 
-    def test_rebuilt_module_missing_nullable_is_flagged(self):
-        self.variables.write_text('variable "kms_key_arn" {\n  type = string\n}\n')
-        self.assertEqual(
-            self.findings(),
-            [f"{self.variables.relative_to(verify_modules.ROOT)}: variable 'kms_key_arn' must set nullable = false"],
-        )
+    def test_required_key_needs_nullable_false(self):
+        for name in ("kms_key_arn", "kms_key_id"):
+            with self.subTest(name=name):
+                self.variables.write_text(f'variable "{name}" {{\n  type = string\n}}\n')
+                self.assertEqual(
+                    self.findings(),
+                    [f"modules/aws/integration/sqs: required variable '{name}' must set nullable = false"],
+                )
 
     def test_required_non_null_key_passes(self):
         self.variables.write_text(
@@ -503,21 +505,25 @@ class KmsKeyContractTests(unittest.TestCase):
         )
         self.assertEqual(self.findings(), [])
 
-    def test_key_with_default_is_reported(self):
-        self.variables.write_text(
-            'variable "kms_key_arn" {\n  type     = string\n  default  = null\n  nullable = false\n}\n'
+    def test_optional_key_needs_an_explicit_encryption_choice(self):
+        choice = 'variable "encryption" {\n  type    = string\n  default = "%s"\n}\n'
+        linked = (
+            'variable "kms_key_arn" {\n  type    = string\n  default = %s\n  validation {\n'
+            '    condition = (var.encryption == "customer_key") == (var.kms_key_arn != null)\n  }\n}\n'
         )
-        self.assertEqual(
-            self.findings(),
-            [f"{self.variables.relative_to(verify_modules.ROOT)}: variable 'kms_key_arn' must not set a default"],
-        )
-
-    def test_key_without_nullable_false_is_reported(self):
-        self.variables.write_text('variable "kms_key_id" {\n  type = string\n}\n')
-        self.assertEqual(
-            self.findings(),
-            [f"{self.variables.relative_to(verify_modules.ROOT)}: variable 'kms_key_id' must set nullable = false"],
-        )
+        unlinked = 'variable "kms_key_arn" {\n  type    = string\n  default = null\n}\n'
+        for text, ok in (
+            (choice % "customer_key" + linked % "null", True),
+            (choice % "aws_key" + linked % "null", False),
+            (choice % "off" + linked % "null", False),
+            (choice % "customer_key" + linked % '"alias/aws/sqs"', False),
+            (choice % "customer_key" + unlinked, False),
+            (linked % "null", False),
+            (unlinked, False),
+        ):
+            with self.subTest(text=text):
+                self.variables.write_text(text)
+                self.assertEqual(self.findings() == [], ok)
 
     def test_module_without_the_key_variable_is_not_checked(self):
         self.variables.write_text('variable "name" {\n  type = string\n  default = "x"\n}\n')

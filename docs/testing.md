@@ -85,7 +85,7 @@ variables {
   application = "core"
   environment = "prod"
   name        = "test-resource"
-  kms_key_arn = "arn:aws:kms:us-west-2:123456789012:key/12345678-1234-1234-1234-123456789012"
+  kms_key_arn = "arn:aws:kms:us-west-2:123456789012:key/1234abcd-12ab-4cd5-86ef-1234567890ab"
 }
 
 run "verify_security_defaults" {

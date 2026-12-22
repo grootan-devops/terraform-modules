@@ -199,24 +199,28 @@ def variable_blocks(text, name):
 
 
 def kms_key_checks(module):
-    """AWS service modules must take their KMS key as a required, non-null input."""
+    """The KMS key must be required, or optional behind an explicit encryption choice (file 03)."""
     rel = module.relative_to(ROOT)
     # Only rebuilt modules (those with examples/) are held to the rule; old ones wait for rebuild.
     if rel.parts[:2] != ("modules", "aws") or not (module / "examples").is_dir():
         return []
+    text = uncommented(source(module))
+    choice = any(
+        re.search(r'(?m)^[ \t]*default[ \t]*=[ \t]*"customer_key"', body)
+        for body in variable_blocks(text, "encryption")
+    )
     errors = []
-    for path in sorted(module.glob("*.tf")):
-        text = uncommented(path.read_text())
-        for name in KMS_KEY_VARIABLES:
-            for body in variable_blocks(text, name):
-                if re.search(r"(?m)^[ \t]*default[ \t]*=", body):
+    for name in KMS_KEY_VARIABLES:
+        for body in variable_blocks(text, name):
+            optional = re.search(r"(?m)^[ \t]*default[ \t]*=[ \t]*(.+)", body)
+            if optional:
+                if optional.group(1).strip() != "null" or not choice or "var.encryption" not in body:
                     errors.append(
-                        f"{path.relative_to(ROOT)}: variable {name!r} must not set a default"
+                        f"{rel}: variable {name!r} may default to null only with an encryption variable "
+                        'that defaults to "customer_key" and a validation that links the two'
                     )
-                if not re.search(r"\bnullable[ \t]*=[ \t]*false\b", body):
-                    errors.append(
-                        f"{path.relative_to(ROOT)}: variable {name!r} must set nullable = false"
-                    )
+            elif not re.search(r"\bnullable[ \t]*=[ \t]*false\b", body):
+                errors.append(f"{rel}: required variable {name!r} must set nullable = false")
     return errors
 
 

@@ -24,7 +24,7 @@ owner. The standard wins over the plan, the agent prompts and every other doc.
 | What is mandatory, on by default or offered; services that do not support a feature | [03](03-baseline-features.md) section 3 |
 | Alarms object, keys, thresholds | [03](03-baseline-features.md) section 3.1 |
 | Backup and recovery, exemptions | [03](03-baseline-features.md) section 3.2 |
-| KMS: required `kms_key_arn`, no key created by a service module, no AWS managed fallback, inline key check, caller key policy statements | [03](03-baseline-features.md) section 3.3 |
+| KMS: encryption on by default with the caller's key, `encryption` to choose the AWS key or off, no key created by a service module, inline key check, caller key policy statements | [03](03-baseline-features.md) section 3.3 |
 | IAM least privilege, no `*`, `permissions_boundary_arn`, no guardrails | [03](03-baseline-features.md) section 3.4 |
 | High availability default | [03](03-baseline-features.md) section 3.5 |
 | Log retention and encryption | [03](03-baseline-features.md) section 3.7 |

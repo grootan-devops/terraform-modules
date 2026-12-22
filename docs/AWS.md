@@ -57,8 +57,8 @@ Wave 0 catalogue notes:
 
 ## 2. Mandatory Cryptographic Key Governance (KMS CMK)
 
-The KMS rules (required `kms_key_arn`, no key created by a service module, no AWS owned, AWS managed
-or service-managed fallback, the inline key check) are written once in
+The KMS rules (encryption on by default with the caller's key, `encryption` to choose the AWS key or turn
+it off, no key created by a service module, the inline key check) are written once in
 [standard section 3.3](module-standard/03-baseline-features.md#33-kms). SQS specifics are in
 [the module README](../modules/aws/integration/sqs/README.md) and log groups in
 [standard section 3.7](module-standard/03-baseline-features.md#37-logging). Module-specific notes:
