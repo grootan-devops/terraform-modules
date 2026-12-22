@@ -111,3 +111,8 @@ Which kind of check to use: file 13 section 13.3.
   in the China and GovCloud partitions.
 - Some features are missing in some Regions. Say so in the README.
 - A setting that applies to a whole account or Region belongs in its own module, never as a side effect.
+- If AWS lets another account use the resource, the module has an input for it. It is off by default, and the
+  caller names each account, principal or organization.
+- If AWS can copy the resource to another Region, the module has an input for it, off by default. File 06 says how
+  to pass the Region.
+- The README says how the module works across accounts and Regions: file 11.

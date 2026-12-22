@@ -22,9 +22,43 @@ Add more when it helps, after these or as `####` parts inside them. Useful ones 
 - **Lifecycle and recreation**: which changes replace a resource or lose data.
 - **Known caveats** and **AWS references**.
 
-One part is required when it applies: [What this module cannot set](#what-this-module-cannot-set).
+Two of these parts have their own rules:
+
+- [Accounts and Regions](#accounts-and-regions): required in every module.
+- [What this module cannot set](#what-this-module-cannot-set): required when it applies.
 
 [`security/kms`](../../modules/aws/security/kms/README.md) is a full example.
+
+### Accounts and Regions
+
+Every README says how the module works across accounts and across Regions. If one does not apply, it says why, so
+that nobody has to search for it.
+
+Add `#### Accounts and Regions` under `### Architecture & Managed Resources`, with this table. All four rows are
+always there:
+
+| Row | Say |
+| --- | --- |
+| Create it in another account | Which provider to pass, or that one call manages many accounts and with which input |
+| Use it from another account | The input that allows it, and what the other account must set up; or "Not supported by AWS" |
+| Create it in another Region | Which provider to pass, or "Global: one call covers every Region" |
+| Copy it to other Regions | The input that does it, and what it needs; or why there is none |
+
+For example, in a module for an IAM role:
+
+```markdown
+| Need | How |
+| --- | --- |
+| Create it in another account | One call for each account: `providers = { aws = aws.<alias> }` |
+| Use it from another account | `trusted_principals`. The other account must also allow its own role or user to call `sts:AssumeRole` |
+| Create it in another Region | Global: IAM is the same in every Region |
+| Copy it to other Regions | Not needed: IAM is global |
+```
+
+- If AWS supports it and the module does not, say so, with the reason.
+- If a choice cannot be changed later without replacing the resource, say so here.
+
+What the module must support: file 08 section 8.12. What to test: file 07.
 
 ### What this module cannot set
 

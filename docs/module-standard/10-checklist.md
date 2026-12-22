@@ -21,14 +21,17 @@ Each item names the file that owns the rule. The checklist states no rule of its
 - [ ] Names, length limits and tags: file 12
 - [ ] Region, providers, and the latest Terraform and provider versions: file 06
 - [ ] Secrets, encryption in transit and public access: file 08 section 8.3
-- [ ] Cost, later changes, accounts and Regions: file 08 sections 8.10 to 8.12
+- [ ] Cost and later changes: file 08 sections 8.10 and 8.11
+- [ ] Inputs for use from another account and copies to another Region, where AWS supports them: file 08 section 8.12
 
 **Finish**
 
 - [ ] The unit test covers every case in the table: file 07
 - [ ] The sandbox test exists, and a person ran it before the first release: file 07
 - [ ] `make verify MODULE=<path>` passes, and every skipped scanner rule has a reason: file 07
+- [ ] Inputs for another account or Region are tested, on and off: file 07
 - [ ] README: file 11
+- [ ] The README has "Accounts and Regions", with all four rows: file 11
 - [ ] Settings that the provider cannot control are listed, with the version and date of the check: file 11
 - [ ] The list was checked again after a provider upgrade: file 06
 - [ ] `CHANGELOG.md`: file 05

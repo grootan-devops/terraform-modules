@@ -47,7 +47,7 @@ owner. The standard wins over the plan, the agent prompts and every other doc.
 | Build procedure for any service | [09](09-reference-and-services.md) section 8a.0 |
 | Checklist (cites the owners, states no rule) | [10](10-checklist.md) section 10 |
 | No comments in code, variable and output fields, where a check goes, `depends_on`, `providers`, `lifecycle` | [13](13-terraform-code.md) section 13 |
-| Module README sections and tables | [11](11-module-readme.md) section 11 |
+| Module README sections and tables, including how the module works across accounts and Regions | [11](11-module-readme.md) section 11 |
 | Names, truncation, mandatory tags, tag merge order | [12](12-naming-and-tagging.md) section 12 |
 
 ### Process rules (owned by the agents and the plan, not by this standard)
