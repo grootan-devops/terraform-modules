@@ -37,7 +37,8 @@ Check all of these before you start a module, and again before each release:
 1. **Check it is current**, with the table above. Stop here if it is not.
 2. **Scope it.** Name the one resource family and its main resource, and write down what is left out.
 3. **Read the sources** for every resource in the family. Note each argument's type, range, default and
-   whether a change replaces the resource.
+   whether a change replaces the resource. Compare the API actions of the service with the provider schema, and
+   note each setting that the provider lacks (file 11, "What this module cannot set").
 4. **Map the dependencies.** For each related resource, decide whether the module creates it or takes it
    as an input (file 08 section 8.1).
 5. **Read the AWS guidance** on security, resilience, quotas and failure modes.

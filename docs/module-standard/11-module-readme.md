@@ -22,7 +22,35 @@ Add more when it helps, after these or as `####` parts inside them. Useful ones 
 - **Lifecycle and recreation**: which changes replace a resource or lose data.
 - **Known caveats** and **AWS references**.
 
+One part is required when it applies: [What this module cannot set](#what-this-module-cannot-set).
+
 [`security/kms`](../../modules/aws/security/kms/README.md) is a full example.
+
+### What this module cannot set
+
+AWS often has a setting before the Terraform provider does, and some settings exist only in the console. If you
+know of one that belongs to the service, list it in the README, so that nobody searches for it or thinks it was
+forgotten.
+
+Add `#### What this module cannot set` under `### Architecture & Managed Resources`, with one line that names the
+provider version and date of the check, and this table:
+
+| Column | Contains |
+| --- | --- |
+| Setting | The name that the AWS console uses |
+| How to set it | Console, AWS CLI command, or the other module of this repository that does it |
+| Recommendation | Optional: the safe value, and what stops working without it |
+
+- Check it, do not guess: look in the provider schema and in the API reference of the service (file 09).
+- If the provider has an open issue for it, link the issue.
+- List only what the **provider** cannot do. What the provider can do and the module leaves out belongs in "Not
+  covered", with the reason.
+- If somebody can change something by hand and `terraform plan` does not show it, say so under `#### What Terraform
+  does not show`.
+- Never add an input that only pretends to control such a setting.
+
+[`security/iam/identity-center`](../../modules/aws/security/iam/identity-center/README.md#what-this-module-cannot-set)
+is an example. File 06 says when to check the list again.
 
 ### Diagram
 

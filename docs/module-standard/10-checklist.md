@@ -29,4 +29,6 @@ Each item names the file that owns the rule. The checklist states no rule of its
 - [ ] The sandbox test exists, and a person ran it before the first release: file 07
 - [ ] `make verify MODULE=<path>` passes, and every skipped scanner rule has a reason: file 07
 - [ ] README: file 11
+- [ ] Settings that the provider cannot control are listed, with the version and date of the check: file 11
+- [ ] The list was checked again after a provider upgrade: file 06
 - [ ] `CHANGELOG.md`: file 05
