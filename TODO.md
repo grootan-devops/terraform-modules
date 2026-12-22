@@ -1,6 +1,17 @@
 # TODO
 
-- [ ] `security/security-hub`: add an `alerts` input, off by default, that sends critical and high findings to an SNS topic through an EventBridge rule. Inspector and GuardDuty findings arrive there too, so one alert covers them. Security Hub, Inspector and Detective publish no CloudWatch metrics, so an alarm is not possible. Revisit when the CloudWatch module is set up.
+## `security/security-hub`: visit later
+
+- [ ] **Add an `alerts` input**, off by default, when the CloudWatch module is set up. Today findings reach EventBridge, but nobody is told.
+  - A map, so that each entry has its own filter and SNS topic: `critical = { sns_topic_arn, severities, account_ids }`.
+  - It creates the EventBridge rule and target. The caller owns the SNS topic, whose policy must allow `events.amazonaws.com`.
+  - Write `event_bus_name = "default"` in the code. Security Hub sends only to that bus; another bus needs a rule that forwards.
+  - Match `source = aws.securityhub`, `detail-type = Findings Imported V2` and `status = New`, so that hidden findings send nothing.
+  - Only Security Hub as source: GuardDuty and Inspector findings are in it, and matching them too would alert twice.
+  - AWS sends an event again when a finding changes. Decide how to avoid repeated emails.
+  - No CloudWatch alarm is possible: Security Hub, Inspector and Detective publish no metrics.
+- [ ] **Make `aggregation.mode` required.** `aggregation = {}` looks like "off" but turns on every Region.
+- [ ] **Use the free plan in the complete example**, and show `essentials` in its own example marked as paid.
 
 ## Goal: multi-account setup
 
@@ -37,7 +48,7 @@ Finish one before the next. Each module must meet the module standard, including
 - [ ] 2. Findings: `security/guardduty`, then `security/macie`. `inspector`, `detective` and `security-hub` are reworked
 - [ ] 3. View everything in Monitoring: `observability/cloudwatch/cross-account-observability` (logs, metrics, traces, Application Signals, Internet Monitor)
 - [ ] 4. Copy logs to Monitoring: new module for `aws_observabilityadmin_centralization_rule_for_organization`
-- [ ] 5. Alarms and dashboards in Monitoring, and the `alerts` input above
+- [ ] 5. Alarms and dashboards in Monitoring, and the `alerts` input of `security/security-hub` above
 - [ ] 6. Backups copied to the Backup account: `storage/backup`
 - [ ] 7. When needed: events to a central EventBridge bus, Health, Resource Explorer, Systems Manager, IPAM, Security Lake
 
