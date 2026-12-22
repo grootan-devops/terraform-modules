@@ -7,6 +7,4 @@ locals {
     Name        = local.rendered_name
     ManagedBy   = "Terraform"
   }
-
-  tags = merge(var.tags, local.governance_tags)
 }

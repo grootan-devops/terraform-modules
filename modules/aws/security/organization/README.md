@@ -65,6 +65,7 @@ An OU has one resource per level, because Terraform cannot let a resource point 
 | Rules for tags, backups, AI opt-out and so on | `policies` with that `type`, and `json` |
 | To let IAM Identity Center or CloudTrail work in every account | `trusted_services` |
 | A security account that runs GuardDuty for everyone | `delegated_administrators` |
+| A security account for Inspector or Detective | `trusted_services` here, and `delegated_admin_account_id` of `security/inspector` or `security/detective` |
 | No root passwords in member accounts | `root_access_features` |
 | A password policy or alias for the management account | `management_account_settings` |
 | The same for a member account | Call `security/iam/account` with a provider for that account |
