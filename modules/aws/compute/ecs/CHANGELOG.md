@@ -4,6 +4,7 @@ Releases are tagged `aws/compute/ecs/v<semver>`.
 
 ## Unreleased
 
+- Breaking: needs Terraform `>= 1.17.0`.
 - Breaking rewrite of the partial module. Standard layout (no `main.tf`), `for_each` throughout,
   and the flat `kms_key_arn` input with the standard inline key check plus single-Region and
   Region checks.

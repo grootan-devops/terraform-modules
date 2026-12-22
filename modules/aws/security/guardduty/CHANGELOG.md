@@ -4,6 +4,7 @@ Releases are tagged `aws/security/guardduty/v<semver>`.
 
 ## Unreleased
 
+- Breaking: needs Terraform `>= 1.17.0`.
 - New module. One GuardDuty detector per Region, a managed set of features with runtime agent options,
   and an S3 findings export encrypted with the caller's KMS key.
 - Outputs the bucket policy statements for `storage/s3` instead of writing a bucket policy.

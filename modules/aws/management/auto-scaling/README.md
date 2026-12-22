@@ -107,7 +107,7 @@ Design record (standard 08 sections 8.1 to 8.7, standard 09 section 8a.0):
 
 | Name | Version |
 | --- | --- |
-| terraform | `>= 1.9.0` |
+| terraform | `>= 1.17.0` |
 | hashicorp/aws | `>= 6.75.0` |
 
 No provider block and no `configuration_aliases`. Validated with Terraform 1.17.3 and

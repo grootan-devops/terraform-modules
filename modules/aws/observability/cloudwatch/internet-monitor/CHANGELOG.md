@@ -4,6 +4,7 @@ Releases are tagged `aws/observability/cloudwatch/internet-monitor/v<semver>`.
 
 ## Unreleased
 
+- Breaking: needs Terraform `>= 1.17.0`.
 - New module. Creates one CloudWatch Internet Monitor monitor (`aws_internetmonitor_monitor`)
   named `<application>-<environment>-<name>`, scoped to an explicit, non-empty set of VPC ARNs.
 - Optional S3 delivery of internet measurement logs to a caller-owned bucket.

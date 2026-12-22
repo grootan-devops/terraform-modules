@@ -5,6 +5,8 @@ All notable changes to `modules/aws/network/gwlb` are recorded here. Releases ar
 
 ## Unreleased
 
+- Breaking: needs Terraform `>= 1.17.0`.
+
 ### Added
 
 - New module: one Gateway Load Balancer (`aws_lb`, type `gateway`), GENEVE target groups keyed by

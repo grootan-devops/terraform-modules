@@ -162,7 +162,7 @@ AWS security best practices:
 
 | Name | Version |
 | --- | --- |
-| Terraform | `>= 1.9.0` (validated and tested on 1.16.0) |
+| Terraform | `>= 1.17.0` (validated and tested on 1.16.0) |
 | `hashicorp/aws` | `>= 6.75.0` (validated against 6.75.0) |
 
 Child modules: `security/iam/role`, `observability/cloudwatch/log-group`,

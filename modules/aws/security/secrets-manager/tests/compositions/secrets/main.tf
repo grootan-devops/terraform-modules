@@ -1,5 +1,5 @@
 terraform {
-  required_version = ">= 1.11.0"
+  required_version = ">= 1.17.0"
 
   required_providers {
     aws = {
@@ -37,11 +37,6 @@ module "reader_role" {
 # The reader gets kms:Decrypt on the key; the secret's resource policy gives it GetSecretValue.
 module "kms" {
   source = "../../../../kms"
-
-  providers = {
-    aws         = aws
-    aws.replica = aws
-  }
 
   application = local.application
   environment = local.environment

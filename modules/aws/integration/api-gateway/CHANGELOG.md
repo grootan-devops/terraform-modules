@@ -5,6 +5,8 @@ per module (standard 05).
 
 ## Unreleased
 
+- Breaking: needs Terraform `>= 1.17.0`.
+
 ### Breaking
 
 - Rewritten for HTTP and WebSocket APIs (`aws_apigatewayv2_*`). The previous REST API resources

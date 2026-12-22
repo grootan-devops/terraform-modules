@@ -4,6 +4,7 @@ Releases are tagged `aws/database/elasticache/serverless/v<semver>`.
 
 ## Unreleased
 
+- Breaking: needs Terraform `>= 1.17.0`.
 - New module. Creates one ElastiCache serverless cache (Valkey or Memcached) encrypted with the caller's
   KMS key, a default-deny security group on the engine's two ports, IAM-authenticated Valkey users and
   their user group, daily snapshots, optional usage limits and optional CloudWatch alarms.

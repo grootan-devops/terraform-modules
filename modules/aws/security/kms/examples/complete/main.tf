@@ -1,5 +1,5 @@
 terraform {
-  required_version = ">= 1.9.0"
+  required_version = ">= 1.17.0"
 
   required_providers {
     aws = {
@@ -13,76 +13,135 @@ provider "aws" {
   region = "us-east-1"
 }
 
-provider "aws" {
-  alias  = "replica"
-  region = "us-west-2"
+data "aws_caller_identity" "current" {}
+
+data "aws_iam_policy_document" "assume" {
+  statement {
+    actions = ["sts:AssumeRole"]
+
+    principals {
+      type        = "Service"
+      identifiers = ["ecs-tasks.amazonaws.com"]
+    }
+  }
+}
+
+# Stand-ins for the roles your stack already has.
+resource "aws_iam_role" "this" {
+  for_each = toset(["admin", "api", "batch", "reporting", "worker"])
+
+  name               = "orders-prod-${each.key}"
+  assume_role_policy = data.aws_iam_policy_document.assume.json
 }
 
 module "kms" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
 
-  providers = {
-    aws         = aws
-    aws.replica = aws.replica
-  }
-
   application = "orders"
   environment = "prod"
   name        = "data"
   description = "Encrypts order events and order records."
+  tags        = { Team = "payments" }
 
-  tags = {
-    Team = "payments"
-  }
+  # aws_kms_key. Everything here except multi_region is the default, shown for reference.
+  key_usage                          = "ENCRYPT_DECRYPT"
+  key_spec                           = "SYMMETRIC_DEFAULT"
+  enabled                            = true
+  multi_region                       = true
+  rotation                           = { period_in_days = 365 }
+  deletion_window_in_days            = 30
+  bypass_policy_lockout_safety_check = false
+  create_timeout                     = "2m"
 
-  deletion_window_in_days = 30
-  multi_region            = true
+  # aws_kms_alias. Omit for alias/orders-prod-data.
+  alias = { name = "orders/prod/data" }
 
-  rotation = {
-    period_in_days = 365
-  }
+  # aws_kms_key_policy: ready-made statements for roles in this account.
+  administrator_arns = [aws_iam_role.this["admin"].arn]
+  key_user_arns      = { api = aws_iam_role.this["api"].arn }
+  decrypt_only_arns  = { reporting = aws_iam_role.this["reporting"].arn }
+  grant_user_arns    = { batch = aws_iam_role.this["batch"].arn }
 
-  administrator_arns = ["arn:aws:iam::111122223333:role/kms-admin"]
-
-  key_user_arns = {
-    api    = "arn:aws:iam::111122223333:role/orders-api"
-    worker = "arn:aws:iam::111122223333:role/orders-worker"
-  }
-
-  decrypt_only_arns = {
-    reporting = "arn:aws:iam::111122223333:role/orders-reporting"
-  }
-
-  grant_user_arns = {
-    batch = "arn:aws:iam::111122223333:role/orders-batch"
-  }
-
+  # aws_kms_key_policy: AWS services.
   service_principals = {
     sns = {
       service         = "sns.amazonaws.com"
       actions         = ["kms:GenerateDataKey", "kms:Decrypt"]
-      source_accounts = ["111122223333"]
-      source_arns     = ["arn:aws:sns:us-east-1:111122223333:orders-events"]
+      source_accounts = [data.aws_caller_identity.current.account_id]
+      source_arns     = ["arn:aws:sns:us-east-1:${data.aws_caller_identity.current.account_id}:orders-events"]
     }
   }
 
-  replica = {
-    create                  = true
-    deletion_window_in_days = 30
+  # aws_kms_key_policy: anything else, one statement per map key.
+  key_policy_statements = {
+    org-decrypt = {
+      principals = { AWS = ["*"] }
+      actions    = ["kms:Decrypt", "kms:DescribeKey"]
+      conditions = [
+        { test = "StringEquals", variable = "aws:PrincipalOrgID", values = ["o-a1b2c3d4e5"] },
+        { test = "StringEquals", variable = "kms:EncryptionContext:Department", values = ["Finance"] },
+      ]
+    }
+
+    deny-lockout-bypass = {
+      effect     = "Deny"
+      principals = { AWS = ["*"] }
+      actions    = ["kms:PutKeyPolicy"]
+      conditions = [{ test = "Bool", variable = "kms:BypassPolicyLockoutSafetyCheck", values = ["true"] }]
+    }
+  }
+
+  # aws_kms_replica_key, plus an alias in each Region.
+  replicas = {
+    dr = {
+      region = "us-west-2"
+      tags   = { Role = "failover" }
+
+      # source_arns above names us-east-1, so this replica needs its own statement.
+      service_principals = {
+        sns = {
+          service         = "sns.amazonaws.com"
+          actions         = ["kms:GenerateDataKey", "kms:Decrypt"]
+          source_accounts = [data.aws_caller_identity.current.account_id]
+          source_arns     = ["arn:aws:sns:us-west-2:${data.aws_caller_identity.current.account_id}:orders-events"]
+        }
+      }
+    }
+  }
+
+  # aws_kms_grant: the map key is the grant name, and the module supplies the key ID.
+  grants = {
+    worker = {
+      grantee_principal = aws_iam_role.this["worker"].arn
+      operations        = ["Encrypt", "Decrypt", "GenerateDataKey"]
+      constraints = {
+        encryption_context_equals = { Department = "Finance" }
+      }
+    }
+
+    worker-dr = {
+      replica            = "dr"
+      grantee_principal  = aws_iam_role.this["worker"].arn
+      operations         = ["Decrypt"]
+      retiring_principal = aws_iam_role.this["admin"].arn
+      constraints = {
+        encryption_context_subset = { Department = "Finance" }
+      }
+    }
   }
 }
 
-output "key_arn" {
-  description = "ARN of the primary key."
+output "id" {
+  description = "Key ID."
+  value       = module.kms.id
+}
+
+output "arn" {
+  description = "Key ARN. Pass it to kms_key_arn of other modules."
   value       = module.kms.arn
 }
 
-output "alias_name" {
-  description = "Alias name of the key."
-  value       = module.kms.name
-}
-
-output "replica_key_arn" {
-  description = "ARN of the replica key in us-west-2."
-  value       = module.kms.replica_arn
+output "alias" {
+  description = "Alias name."
+  value       = module.kms.alias
 }

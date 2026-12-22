@@ -4,6 +4,7 @@ Releases are tagged `aws/storage/backup/v<semver>`.
 
 ## Unreleased
 
+- Breaking: needs Terraform `>= 1.17.0`.
 - New module `storage/backup`. It creates one AWS Backup vault encrypted with the caller's
   customer managed key (or uses an existing vault with the same key), an optional vault lock,
   vault notifications to a caller-owned SNS topic, one backup plan with keyed rules and copy

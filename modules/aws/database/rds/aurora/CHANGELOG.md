@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Breaking: needs Terraform `>= 1.17.0`.
+
 New module `database/rds/aurora` (plan row 2.7).
 
 ### Added

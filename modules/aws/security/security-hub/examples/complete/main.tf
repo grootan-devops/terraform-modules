@@ -1,5 +1,5 @@
 terraform {
-  required_version = ">= 1.9.0"
+  required_version = ">= 1.17.0"
 
   required_providers {
     aws = {
@@ -14,20 +14,9 @@ provider "aws" {
   region = "eu-west-1"
 }
 
-# security/kms declares an aws.replica alias for multi-Region keys; this key is single-Region.
-provider "aws" {
-  alias  = "replica"
-  region = "eu-central-1"
-}
-
 # Customer managed key for the connectors. The caller owns the key and its policy.
 module "connector_key" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-
-  providers = {
-    aws         = aws
-    aws.replica = aws.replica
-  }
 
   application = "payments"
   environment = "prod"

@@ -108,7 +108,7 @@ config).
 
 | Name | Version |
 | --- | --- |
-| Terraform | `>= 1.9.0` (cross-variable validation) |
+| Terraform | `>= 1.17.0` |
 | `hashicorp/aws` | `>= 6.75.0` (`capacity_provider_config`, `durable_config`, `publish_to`, `aws_lambda_function_scaling_config`, `invoked_via_function_url`) |
 
 Validated against `hashicorp/aws` **6.75.0** with Terraform 1.16.0 (`terraform validate`, unit

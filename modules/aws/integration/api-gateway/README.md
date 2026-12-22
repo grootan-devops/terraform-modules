@@ -160,7 +160,7 @@ Security Hub API Gateway controls: <https://docs.aws.amazon.com/securityhub/late
 
 | Name | Version |
 | --- | --- |
-| Terraform | `>= 1.9.0` |
+| Terraform | `>= 1.17.0` |
 | `hashicorp/aws` | `>= 6.75.0` |
 
 Designed and validated against `hashicorp/aws` 6.75.0. Unit and composition tests were run on

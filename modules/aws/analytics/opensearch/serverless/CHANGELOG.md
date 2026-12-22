@@ -5,6 +5,8 @@ are tagged per module with semver (standard 05).
 
 ## Unreleased
 
+- Breaking: needs Terraform `>= 1.17.0`.
+
 ### Added
 
 - New module: one Amazon OpenSearch Serverless NextGen collection encrypted with the caller's

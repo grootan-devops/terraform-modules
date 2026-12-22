@@ -4,6 +4,7 @@ Releases are tagged `aws/analytics/glue/v<semver>`.
 
 ## Unreleased
 
+- Breaking: needs Terraform `>= 1.17.0`.
 - New module. Creates Data Catalog databases, the account Data Catalog encryption settings (SSE-KMS),
   one security configuration, keyed crawlers, keyed jobs and keyed JDBC connections.
 - Every encrypted resource uses the caller's `kms_key_arn`, checked inline in `data.tf`. The module

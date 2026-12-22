@@ -1,5 +1,5 @@
 terraform {
-  required_version = ">= 1.9.0"
+  required_version = ">= 1.17.0"
 
   required_providers {
     aws = {
@@ -62,11 +62,6 @@ locals {
 # group, scoped by the log group ARN encryption context. KP3: secret readers, decrypt only.
 module "kms" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-
-  providers = {
-    aws         = aws
-    aws.replica = aws
-  }
 
   application = local.application
   environment = local.environment

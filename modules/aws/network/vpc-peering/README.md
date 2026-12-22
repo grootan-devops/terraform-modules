@@ -39,7 +39,7 @@ Official sources: [VPC peering basics](https://docs.aws.amazon.com/vpc/latest/pe
 
 | Name | Version |
 | --- | --- |
-| terraform | >= 1.9.0 |
+| terraform | >= 1.17.0 |
 | aws | >= 6.75.0, with `configuration_aliases = [aws.accepter]` |
 
 ### Validating the module

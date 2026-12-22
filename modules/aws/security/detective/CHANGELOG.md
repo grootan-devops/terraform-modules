@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Breaking: needs Terraform `>= 1.17.0`.
+
 First release of `security/detective` to the AWS module standard.
 
 ### Added

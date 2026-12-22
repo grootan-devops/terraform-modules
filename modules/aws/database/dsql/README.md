@@ -85,12 +85,11 @@ AWS references: [Data encryption](https://docs.aws.amazon.com/aurora-dsql/latest
 
 | Name | Version |
 | --- | --- |
-| Terraform | `>= 1.9.0` (cross-variable validation) |
+| Terraform | `>= 1.17.0` |
 | `hashicorp/aws` | `>= 6.75.0` |
 
 Validated against `hashicorp/aws` **6.75.0** with Terraform 1.17.3 (mock-provider unit tests
-only; the sandbox test is written, not run). The unit tests use `state_key` in one run and so need
-Terraform 1.11 or later; the module itself needs 1.9. The module declares no `provider` block and
+only; the sandbox test is written, not run). The module declares no `provider` block and
 no `region` input; the calling stack's provider sets the Region. Child modules (same repository and
 release): `observability/cloudwatch/alarm` (`source = "../../observability/cloudwatch/alarm"`) and
 `storage/backup` (`source = "../../storage/backup"`, at `modules/aws/storage/backup`), which in

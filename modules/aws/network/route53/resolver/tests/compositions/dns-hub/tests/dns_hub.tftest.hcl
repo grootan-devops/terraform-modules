@@ -32,10 +32,6 @@ mock_provider "aws" {
   }
 }
 
-mock_provider "aws" {
-  alias = "replica"
-}
-
 # Plan only: the key, VPC, subnets and topic are unknown until apply, so the resolver's key and
 # subnet checks are deferred; the unit test covers them with known values.
 run "dns_hub_plan" {

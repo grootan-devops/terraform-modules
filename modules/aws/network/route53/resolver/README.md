@@ -174,7 +174,7 @@ internet access, `INBOUND_DELEGATION` endpoints and `DELEGATE` rules (no provide
 
 | Name | Version |
 | --- | --- |
-| Terraform | `>= 1.9.0` (cross-variable validation) |
+| Terraform | `>= 1.17.0` |
 | `hashicorp/aws` | `>= 6.75.0` (`rni_enhanced_metrics_enabled`, `target_name_server_metrics_enabled`) |
 
 Validated against `hashicorp/aws` **6.75.0** with Terraform 1.16.0 (mock provider tests only). The

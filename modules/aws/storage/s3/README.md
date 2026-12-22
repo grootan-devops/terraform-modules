@@ -147,11 +147,11 @@ Example KP4 statement in the replica key's policy:
 
 | Name | Version |
 | --- | --- |
-| terraform | `>= 1.9.0` |
+| terraform | `>= 1.17.0` |
 | aws (`hashicorp/aws`) | `>= 6.75.0` |
 
 The module has no `provider` block and no `region` input; the calling stack owns the provider and
-the Region. Unit tests need Terraform 1.10 or later and were run with Terraform 1.17.3.
+the Region. Unit tests were run with Terraform 1.17.3.
 
 | Child module | Purpose |
 | --- | --- |

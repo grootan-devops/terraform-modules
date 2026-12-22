@@ -1,5 +1,5 @@
 terraform {
-  required_version = ">= 1.9.0"
+  required_version = ">= 1.17.0"
 
   required_providers {
     aws = {
@@ -11,11 +11,6 @@ terraform {
 
 provider "aws" {
   region = "eu-west-1"
-}
-
-provider "aws" {
-  alias  = "replica"
-  region = "eu-central-1"
 }
 
 data "aws_caller_identity" "current" {}
@@ -45,11 +40,6 @@ locals {
 # Caller-owned key with the statements the domain needs (module README, caller key policy K1 and K3).
 module "kms" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-
-  providers = {
-    aws         = aws
-    aws.replica = aws.replica
-  }
 
   application = local.application
   environment = local.environment

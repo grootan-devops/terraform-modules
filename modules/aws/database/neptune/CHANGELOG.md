@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Breaking: needs Terraform `>= 1.17.0`.
+
 New module `database/neptune` (Neptune DB clusters; Neptune Analytics is not covered).
 
 ### Added

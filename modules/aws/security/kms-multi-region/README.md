@@ -47,7 +47,7 @@ the primary, or the replica call fails at apply.
 
 | Name | Version |
 | --- | --- |
-| terraform | >= 1.9.0 |
+| terraform | >= 1.17.0 |
 | aws | >= 6.75.0 |
 
 Providers: the default provider is the primary Region. The caller passes `aws.replica` for the replica

@@ -4,6 +4,7 @@ Releases are tagged `aws/security/org/backup-policy/v<semver>`.
 
 ## Unreleased
 
+- Breaking: needs Terraform `>= 1.17.0`.
 - New module. Creates one backup policy from keyed plans, rules and tag selections, and explicit attachments keyed by target name.
 - Vaults and the backup service role are referenced by name, never created.
 - Account-wide backup settings (vault lock, vault policies, advanced settings) are excluded.

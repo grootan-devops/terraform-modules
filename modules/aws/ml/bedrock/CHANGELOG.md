@@ -4,6 +4,7 @@ Releases are tagged `aws/ml/bedrock/v<semver>`.
 
 ## Unreleased
 
+- Breaking: needs Terraform `>= 1.17.0`.
 - New module. Creates a Bedrock guardrail (content filters, PII, denied topics, word lists) encrypted
   with the caller's KMS key, with an optional published version; an optional knowledge base over an
   existing OpenSearch Serverless collection with an S3 data source; and optional model invocation

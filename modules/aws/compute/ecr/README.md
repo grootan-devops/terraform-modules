@@ -127,14 +127,12 @@ no durability claim.
 
 | Name | Version |
 | --- | --- |
-| Terraform | `>= 1.9.0` (cross-variable validation) |
+| Terraform | `>= 1.17.0` |
 | `hashicorp/aws` | `>= 6.75.0` |
 
 Validated against `hashicorp/aws` **6.75.0** with Terraform 1.17.3. The pinned provider schema
 (`terraform providers schema -json`) confirms the argument names used here, including the `id`
-attribute of `aws_ecr_repository` (the provider's identity is the repository name). The
-composition test uses `override_during` and so needs Terraform 1.11 or later; the module itself
-needs 1.9. The module declares no `provider` block and no `region` input; the calling stack's
+attribute of `aws_ecr_repository` (the provider's identity is the repository name). The module declares no `provider` block and no `region` input; the calling stack's
 provider sets the Region. No child modules.
 
 ## Usage Examples

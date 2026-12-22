@@ -4,6 +4,7 @@ Releases are tagged `aws/observability/cloudwatch/application-insights/v<semver>
 
 ## Unreleased
 
+- Breaking: needs Terraform `>= 1.17.0`.
 - Initial module (plan row 5.21). It creates one Application Insights application from an existing
   resource group, with OpsCenter and CloudWatch Events monitoring as opt-in switches.
 - No `kms_key_arn`: `aws_applicationinsights_application` has no customer managed key argument in

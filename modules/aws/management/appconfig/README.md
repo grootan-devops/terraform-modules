@@ -56,7 +56,7 @@ Out of scope: extensions and extension associations.
 
 | Name | Version |
 | --- | --- |
-| Terraform | >= 1.9.0 |
+| Terraform | >= 1.17.0 |
 | hashicorp/aws | >= 6.75.0 |
 
 ### Usage Examples

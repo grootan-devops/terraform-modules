@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Breaking: needs Terraform `>= 1.17.0`.
+
 First release of `network/route53/resolver`, written to the AWS module standard and validated
 against `hashicorp/aws` 6.75.0 with Terraform 1.16.0 (mock provider tests only).
 

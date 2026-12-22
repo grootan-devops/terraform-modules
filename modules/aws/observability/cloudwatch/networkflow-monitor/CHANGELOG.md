@@ -4,6 +4,7 @@ Releases are tagged `aws/observability/cloudwatch/networkflow-monitor/v<semver>`
 
 ## Unreleased
 
+- Breaking: needs Terraform `>= 1.17.0`.
 - New module. Creates one Network Flow Monitor monitor (`aws_networkflowmonitor_monitor`) named
   `<application>-<environment>-<name>`, scoped to one caller-supplied VPC or subnet ARN, with optional
   local and remote resource lists.

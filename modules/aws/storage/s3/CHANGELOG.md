@@ -4,6 +4,8 @@ Releases are tagged `aws/storage/s3/v<semver>`.
 
 ## Unreleased
 
+- Breaking: needs Terraform `>= 1.17.0`.
+
 ### Changed (breaking rewrite)
 
 - The module is rewritten to the AWS module standard. No input, output or resource address of the

@@ -131,7 +131,7 @@ Firehose is the caller's archive path.
 
 | Name | Version |
 | --- | --- |
-| Terraform | `>= 1.9.0` (cross-variable validation) |
+| Terraform | `>= 1.17.0` |
 | `hashicorp/aws` | `>= 6.75.0` |
 
 Validated against `hashicorp/aws` **6.75.0**. The module declares no `provider` block and no
@@ -457,8 +457,7 @@ recreates that child. No `moved` blocks are provided (standard 05).
   `command = apply` runs at the end, still under the mock, read computed values (ARNs, IDs) and
   check that output keys equal input keys. Loads and passes on the latest Terraform release.
 - `tests/sandbox/integration.tftest.hcl`: real AWS, sandbox account only, not run in CI by default
-  (`terraform test -test-directory=tests/sandbox -var kms_key_arn=<arn>`; needs Terraform `>= 1.11` for
-  run-block `state_key`). It covers OQ2, OQ12,
+  (`terraform test -test-directory=tests/sandbox -var kms_key_arn=<arn>`). It covers OQ2, OQ12,
   OQ13 (including data protection, log streams and a resource policy on `DELIVERY`), OQ14 and OQ17 and lists the manual checks for OQ4, OQ10, OQ18 and OQ22.
 
 ## AWS references

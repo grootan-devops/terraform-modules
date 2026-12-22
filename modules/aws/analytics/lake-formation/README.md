@@ -61,7 +61,7 @@ The caller adds these to the key from `security/kms`. Glue reads and writes the 
 
 | Name | Version |
 | --- | --- |
-| terraform | >= 1.9.0 |
+| terraform | >= 1.17.0 |
 | aws (hashicorp/aws) | >= 6.75.0 |
 
 ## Usage Examples

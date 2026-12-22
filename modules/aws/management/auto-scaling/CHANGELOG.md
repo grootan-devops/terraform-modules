@@ -6,6 +6,8 @@ All notable changes to `modules/aws/management/auto-scaling` are recorded here. 
 
 ## [Unreleased]
 
+- Breaking: needs Terraform `>= 1.17.0`.
+
 ### Added
 
 - New module. Registers one Application Auto Scaling scalable target

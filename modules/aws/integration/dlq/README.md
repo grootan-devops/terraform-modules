@@ -103,7 +103,7 @@ key policy. `security/kms` adds the account-root statement itself.
 
 | Name | Version |
 | --- | --- |
-| Terraform | `>= 1.9.0` |
+| Terraform | `>= 1.17.0` |
 | `hashicorp/aws` | `>= 6.75.0` (validated against v6.75.0) |
 
 | Module | Source | Purpose |
@@ -111,8 +111,7 @@ key policy. `security/kms` adds the account-root statement itself.
 | `alarms` | `observability/cloudwatch/alarm` | DLQ alarms |
 
 The module has no `provider` block and no `region` input; the calling stack's provider sets the
-Region. The test files need Terraform `>= 1.11`, because they use the run-block `state_key` (added
-in Terraform 1.11).
+Region.
 
 ## Usage Examples
 

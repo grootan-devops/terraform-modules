@@ -4,6 +4,7 @@ Releases are tagged `aws/management/appconfig/v<semver>`.
 
 ## Unreleased
 
+- Breaking: needs Terraform `>= 1.17.0`.
 - New module. One AppConfig application with environments (CloudWatch rollback monitors),
   configuration profiles (hosted, or SSM Parameter Store through `management/ssm` outputs),
   custom deployment strategies and deployments.

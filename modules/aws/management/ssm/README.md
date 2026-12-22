@@ -6,7 +6,7 @@ parameters hold secrets, encrypted with the caller's customer managed KMS key, a
 write-only: they reach AWS but never the plan, state or outputs. SSM documents hold Command,
 Automation and Session documents. Associations, maintenance windows and patching are out of scope.
 
-Validated against Terraform 1.17.3 and `hashicorp/aws` v6.75.0. Requires Terraform 1.10 or later.
+Validated against Terraform 1.17.3 and `hashicorp/aws` v6.75.0. Requires Terraform `>= 1.17.0`.
 
 ### Architecture & Managed Resources
 
@@ -41,7 +41,7 @@ Out of scope: associations, maintenance windows, patch baselines, activations, r
 
 | Name | Version |
 | --- | --- |
-| Terraform | >= 1.10.0 |
+| Terraform | >= 1.17.0 |
 | hashicorp/aws | >= 6.75.0 |
 
 ### Usage Examples

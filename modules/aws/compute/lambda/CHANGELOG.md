@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Breaking: needs Terraform `>= 1.17.0`.
+
 Breaking rewrite of `compute/lambda` to the AWS module standard. Bump the major version (the minor
 version while pre-1.0). No `moved` or `removed` blocks are provided: every resource address
 changes, so every resource is recreated. Plan the upgrade as a new deployment.

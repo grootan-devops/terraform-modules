@@ -7,8 +7,7 @@ module as `kms_key_arn`. The VPC's `id` and `subnet_ids["private"]` feed `networ
 group ARN stands in for `network/alb`, which is not built yet.
 
 `tests/ec2_fleet.tftest.hcl` is plan-only with a mock provider (no AWS calls, account
-`111122223333`). `override_during = plan` makes the mocked computed values known at plan, so the
-test needs Terraform 1.11 or later. Real child modules: `security/kms`, `security/iam/role` and
+`111122223333`). `override_during = plan` makes the mocked computed values known at plan. Real child modules: `security/kms`, `security/iam/role` and
 `observability/cloudwatch/alarm`. Overridden: `network/vpc` (mocked subnet IDs are random strings
 that cannot pass the EC2 subnet ID checks; the VPC module has its own tests) and `storage/backup`
 (Task 1.4, not validated yet).

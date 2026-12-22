@@ -36,7 +36,7 @@ Official sources: [Site-to-site VPN](https://docs.aws.amazon.com/vpn/latest/s2sv
 
 | Name | Version |
 | --- | --- |
-| terraform | >= 1.9.0 |
+| terraform | >= 1.17.0 |
 | aws | >= 6.75.0 |
 
 ## Usage Examples
@@ -94,7 +94,7 @@ Waivers for the module owner to accept. They are not accepted until the owner re
 
 | Rule | Deviation | Reason | Compensating control | Exit condition |
 | --- | --- | --- | --- | --- |
-| Standard 06 Secrets: no secret in state; use `ephemeral` inputs with `_wo` arguments | `tunnel_preshared_keys` is a `sensitive` (not `ephemeral`) input, and both customer-provided and AWS-generated pre-shared keys are stored in Terraform state. | `aws_vpn_connection` in `hashicorp/aws` 6.75.0 has no write-only pre-shared key argument, and an `ephemeral` value cannot be assigned to a non-write-only argument. | Keys are created manually by the owner and supplied at run time, never in code or tfvars; the variable is `sensitive` and validated without echoing the key; no key output; the remote state backend is encrypted with a customer managed KMS key and access-restricted, with state access audited. | Move the input to `ephemeral` with `tunnelN_preshared_key_wo` and a `_wo_version`, and raise the Terraform floor to `>= 1.11.0`, once the provider offers a write-only key argument. |
+| Standard 06 Secrets: no secret in state; use `ephemeral` inputs with `_wo` arguments | `tunnel_preshared_keys` is a `sensitive` (not `ephemeral`) input, and both customer-provided and AWS-generated pre-shared keys are stored in Terraform state. | `aws_vpn_connection` in `hashicorp/aws` 6.75.0 has no write-only pre-shared key argument, and an `ephemeral` value cannot be assigned to a non-write-only argument. | Keys are created manually by the owner and supplied at run time, never in code or tfvars; the variable is `sensitive` and validated without echoing the key; no key output; the remote state backend is encrypted with a customer managed KMS key and access-restricted, with state access audited. | Move the input to `ephemeral` with `tunnelN_preshared_key_wo` and a `_wo_version`, once the provider offers a write-only key argument. |
 
 ## Cost
 

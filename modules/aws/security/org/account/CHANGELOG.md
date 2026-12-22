@@ -4,6 +4,7 @@ Releases are tagged `aws/security/org/account/v<semver>`.
 
 ## Unreleased
 
+- Breaking: needs Terraform `>= 1.17.0`.
 - New module. Creates one member account through `aws_organizations_account`, under an explicit
   `parent_id`.
 - Refuses at plan an email equal to the management account's root email or to an entry in

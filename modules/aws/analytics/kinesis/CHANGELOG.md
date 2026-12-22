@@ -5,6 +5,8 @@ changes and resource recreation. Each release has its own semver tag.
 
 ## 0.1.0 (unreleased)
 
+- Breaking: needs Terraform `>= 1.17.0`.
+
 ### Added
 
 - Kinesis data stream `<application>-<environment>-<name>`, always encrypted with the caller's

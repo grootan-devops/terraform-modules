@@ -5,7 +5,7 @@
 # tests/sandbox/integration.tftest.hcl.
 
 terraform {
-  required_version = ">= 1.9.0"
+  required_version = ">= 1.17.0"
 
   required_providers {
     aws = {

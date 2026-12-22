@@ -107,7 +107,7 @@ Secrets: no input is a secret.
 
 | Name | Version |
 | --- | --- |
-| terraform | >= 1.9.0 |
+| terraform | >= 1.17.0 |
 | hashicorp/aws | >= 6.75.0 |
 
 Validated against `hashicorp/aws` 6.75.0 with Terraform 1.16.0 (unit tests with a mocked provider;

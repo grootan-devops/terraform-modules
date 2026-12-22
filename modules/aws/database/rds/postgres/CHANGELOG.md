@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Breaking: needs Terraform `>= 1.17.0`.
+
 Breaking rewrite of `database/rds/postgres` to the AWS module standard. No `moved` or `removed`
 blocks are provided: read "State migration from the previous release" in the README and plan for
 the recreations listed below before upgrading an existing instance.

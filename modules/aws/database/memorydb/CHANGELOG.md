@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Breaking: needs Terraform `>= 1.17.0`.
+
 First release of `database/memorydb` (plan row 2.10, new module), written to the AWS module standard
 from the approved discovery spec `docs/superpowers/specs/aws/database-memorydb.md` with every section
 11 default (O1 to O16). Release it as the first minor version of a pre-1.0 module.

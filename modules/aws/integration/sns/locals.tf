@@ -123,65 +123,6 @@ locals {
     )
   })
 
-  data_protection_policy = jsonencode({
-    for field, value in {
-      Name        = coalesce(var.data_protection.name, local.rendered_name)
-      Description = var.data_protection.description
-      Version     = "2021-06-01"
-      Statement = [
-        for statement in var.data_protection.statements : {
-          Sid            = statement.sid
-          DataDirection  = statement.direction
-          Principal      = statement.principals
-          DataIdentifier = statement.data_identifiers
-          Operation = {
-            for operation, body in {
-              Deny = {}
-              Audit = statement.audit == null ? null : {
-                for field, value in {
-                  SampleRate = tostring(statement.audit.sample_rate)
-                  FindingsDestination = {
-                    for target, destination in {
-                      CloudWatchLogs = {
-                        LogGroup = statement.audit.findings_destination.log_group
-                      }
-                      Firehose = {
-                        DeliveryStream = statement.audit.findings_destination.delivery_stream
-                      }
-                      S3 = {
-                        Bucket = statement.audit.findings_destination.bucket
-                      }
-                    } : target => destination if one(values(destination)) != null
-                  }
-                  NoFindingsDestination = {
-                    for target, destination in {
-                      CloudWatchLogs = {
-                        LogGroup = statement.audit.no_findings_destination.log_group
-                      }
-                      Firehose = {
-                        DeliveryStream = statement.audit.no_findings_destination.delivery_stream
-                      }
-                      S3 = {
-                        Bucket = statement.audit.no_findings_destination.bucket
-                      }
-                    } : target => destination if one(values(destination)) != null
-                  }
-                } : field => value if length(value) > 0
-              }
-              Deidentify = statement.deidentify == null ? null : {
-                for config, body in {
-                  RedactConfig = {}
-                  MaskConfig = {
-                    MaskWithCharacter = statement.deidentify.mask_character
-                  }
-                } : config => body if(config == "RedactConfig") == statement.deidentify.redact
-              }
-            } : operation => body if operation == statement.operation
-          }
-        }
-      ]
-    } : field => value if value != null
-  })
 
   # Default alarm definitions (standard 03 section 3.1); callers override thresholds by key.
   alarm_defaults = {

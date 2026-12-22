@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Breaking: needs Terraform `>= 1.17.0`.
+
 First release of `database/memorydb-multi-region` (plan row 6.20, new module), written from the spec
 `docs/superpowers/specs/aws/database-memorydb-multi-region.md`. Release it as the first minor version of
 a pre-1.0 module.

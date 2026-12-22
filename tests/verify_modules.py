@@ -21,6 +21,10 @@ FAMILIES = {
     "oneuptime": ("oneuptime/oneuptime", ("application",), "oneuptime_label"),
 }
 
+# Lowest Terraform minor a module may declare. AWS modules track the latest
+# release (module standard, file 06); 1.9 lets one input validate another.
+MINIMUM_TERRAFORM = {"aws": (1, 17), "oneuptime": (1, 9)}
+
 
 README_HEADINGS = (
     "### Architecture & Managed Resources",
@@ -91,9 +95,9 @@ def contract_checks(module):
     )
     errors = []
     match = re.search(r'required_version\s*=\s*">=\s*([0-9]+)\.([0-9]+)', text)
-    # 1.9 is the floor: modules validate one input against another.
-    if not match or tuple(map(int, match.groups())) < (1, 9):
-        errors.append(f"{rel}: Terraform >= 1.9.0 contract is missing")
+    major, minor = MINIMUM_TERRAFORM[rel.parts[1]]
+    if not match or tuple(map(int, match.groups())) < (major, minor):
+        errors.append(f"{rel}: Terraform >= {major}.{minor}.0 contract is missing")
     declares_objects = re.search(r'(?m)^[ \t]*(?:resource|data)[ \t]+"', text)
     if declares_objects and not re.search(rf'source\s*=\s*"{re.escape(provider)}"', text):
         errors.append(f"{rel}: {provider} provider contract is missing")

@@ -12,8 +12,8 @@ policies, endpoints that front a load balancer or network interface, and instanc
 - Referenced, not owned: the load balancer or network interface behind each endpoint, the ACM certificate for
   each endpoint domain, the endpoint security groups, the log group or Firehose stream, and the KMS key.
 - Identity: IAM Identity Center (`iam-identity-center`). Device: Jamf, CrowdStrike, JumpCloud.
-- Not built: OIDC trust providers (the client secret would be stored in state, and standard 06 forbids that at
-  the 1.9 Terraform floor), `cidr` and `rds` endpoints.
+- Not built: OIDC trust providers (the client secret would be stored in state, which standard 08
+  section 8.3 forbids), `cidr` and `rds` endpoints.
 
 ### Security & Compliance Guardrails
 
@@ -43,7 +43,7 @@ policies, endpoints that front a load balancer or network interface, and instanc
 
 | Name | Version |
 | --- | --- |
-| terraform | >= 1.9.0 |
+| terraform | >= 1.17.0 |
 | aws | >= 6.75.0 |
 
 ## Usage Examples

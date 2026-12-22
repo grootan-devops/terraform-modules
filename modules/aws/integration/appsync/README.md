@@ -122,7 +122,7 @@ fail with an invalid-principal error (IAM eventual consistency, standard 05); ru
 
 | Name | Version |
 | --- | --- |
-| Terraform | `>= 1.9.0` |
+| Terraform | `>= 1.17.0` |
 | `hashicorp/aws` | `>= 6.75.0` (validated against 6.75.0 with Terraform 1.17.3) |
 
 Child modules (same repository and tag): `security/iam/role`,

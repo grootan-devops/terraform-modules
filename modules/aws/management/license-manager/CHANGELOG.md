@@ -5,6 +5,8 @@ tagged `aws/license-manager/v<semver>`.
 
 ## Unreleased
 
+- Breaking: needs Terraform `>= 1.17.0`.
+
 ### Added
 
 - First version of the License Manager module (provider `hashicorp/aws >= 6.75.0`, Terraform

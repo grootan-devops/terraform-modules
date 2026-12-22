@@ -67,7 +67,7 @@ global clusters, Serverless (`db.serverless`), I/O-Optimized storage (`iopt1`) a
 
 | Name | Version |
 | --- | --- |
-| terraform | `>= 1.11.0` (write-only `master_password_wo` with an ephemeral input) |
+| terraform | `>= 1.17.0` (write-only `master_password_wo` with an ephemeral input) |
 | hashicorp/aws | `>= 6.75.0` |
 
 Validated with Terraform 1.16.0 and `hashicorp/aws` 6.75.0 (mock providers only; no sandbox run yet).

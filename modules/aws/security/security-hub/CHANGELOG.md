@@ -5,6 +5,8 @@ All notable changes to `modules/aws/security/security-hub` are recorded here. Re
 
 ## Unreleased
 
+- Breaking: needs Terraform `>= 1.17.0`.
+
 ### Added
 
 - First version of the Security Hub V2 module on the `aws_securityhub_*_v2` resources (provider

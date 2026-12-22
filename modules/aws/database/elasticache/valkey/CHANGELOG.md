@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Breaking: needs Terraform `>= 1.17.0`.
+
 Breaking rewrite of `database/elasticache/valkey` to the AWS module standard (plan row 2.9). Bump
 the major version (the minor version while the module is pre-1.0). No `moved` or `removed` blocks
 are provided (standard 05). **Every existing cache is replaced**: the subnet group is renamed

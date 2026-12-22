@@ -5,6 +5,8 @@ All notable changes to `modules/aws/network/nlb` are recorded here. Releases are
 
 ## Unreleased (0.1.0)
 
+- Breaking: needs Terraform `>= 1.17.0`.
+
 ### Added
 
 - New module: one Network Load Balancer with keyed target groups, static attachments, TCP, TLS,

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Breaking: needs Terraform `>= 1.17.0`.
 - New module `storage/s3vectors`: vector bucket encrypted with the caller's KMS key, indexes keyed
   by index name, authoritative bucket policy (TLS-only deny, `ReaderRoles`, `WriterRoles`, caller
   statements), and `reader_policy_json` / `writer_policy_json` outputs.

@@ -1,115 +1,113 @@
-## 9. Design considerations for every module
+## 8. Design considerations for every module
 
-Work through each heading below before writing HCL. Record the answer in the module README.
+Work through these before writing code. Service names here are only examples.
 
 ### 8.1 Resources and dependent resources
 
-- List the primary resource and every dependent resource the service needs to work. A WAF web ACL
-  depends on rule groups, IP sets, a logging configuration and an association to the protected
-  resource. The module owns the ones that have no life outside it, and takes the rest as inputs.
-- Separate **owned** resources (created and destroyed with the module) from **referenced** resources
-  (ARNs or IDs passed in). A rule group shared by several web ACLs is referenced, not owned.
-- Use separate resources for attachments and policies where the provider recommends them, so
-  drift detection works (see the SQS example in 8a.1).
+- List the main resource and everything it needs to work.
+- **Owned**: a resource with no use outside this module. The module creates and destroys it.
+- **Referenced**: a resource that is shared, holds data of its own, or belongs to another module. Take
+  its ARN or ID as an input.
+- Prefer the separate resource for a policy or attachment over an inline block when the provider
+  recommends it, so Terraform detects drift. Never use both for the same thing.
 
 ### 8.2 Inputs and outputs (integration)
 
-- Inputs are typed contracts. Where a contract is a bare ARN, such as `producers` or
-  `event_sources` as maps of ARNs, each ARN is validated by pattern and the module derives its type
-  from it. Loose, unvalidated ARN variables are not allowed: `targets`, `event_sources`,
-  `producers`, `certificate_arn`, `security_group_ids` and `subnet_ids` are validated before use.
-- Each contract drives the least-privilege IAM or resource policy the module writes. The caller
-  does not hand-write those.
-- Outputs follow section 4. Downstream modules read the outputs, so an output a consumer needs is a
-  contract, and changing it is a breaking change.
-- Validate contracts at plan time (section 8.9). A target that is not in the stack's VPC, or a key
-  that is disabled, fails with a clear message before apply.
+- Take what connects to the module as typed inputs, and check the format of every ARN and ID.
+- Build the least-privilege policy from those inputs. The caller does not write it by hand.
+- Use a map with stable keys for anything that can repeat. The key must be known at plan, so never use
+  an ARN or ID as the key.
+- Outputs: file 04.
 
 ### 8.3 Security
 
-- Encryption at rest per section 3.3. Encryption in transit with TLS; set the minimum TLS version
-  where the service allows it.
-- IAM per section 3.4, generated from the contracts (section 8.2).
-- Logging on by default where the service has it: WAF logs, ALB access logs, CloudTrail data events
-  where relevant. Log destinations are inputs, and the module does not own a bucket it does not
-  need.
-- Public exposure is an explicit opt-in input, never a default. Default-deny on security groups and
-  public access blocks on storage.
-- Check the AWS security best practices page for the service and record the URL in the README.
+**Encryption and access**
+
+- Encryption at rest and IAM: file 03 sections 3.3 and 3.4.
+- Encryption in transit is always on. Refuse plain-text connections, and set the newest TLS policy that
+  the service offers as the default.
+- Nothing is public by default. Public access is a separate, clearly named input.
+- Security groups open no ports by default. Never default to `0.0.0.0/0` or `::/0`.
+- A resource policy that lets an AWS service in always limits it by source account or source ARN.
+- Turn on access or audit logging by default when the module can do so without a destination from the
+  caller. Otherwise offer it as an input.
+
+**Secrets**
+
+- Never put a secret in a plain variable, a `default`, a tag, `user_data`, an environment variable or
+  state.
+- Best: let AWS create and store it, and take or return only the secret's ARN.
+- If a value must pass through, use an `ephemeral` input with the `_wo` argument, plus a `_wo_version`
+  number that the caller raises to rotate it.
+- Never read a secret with a normal `data` source, because that saves it in state. Use an `ephemeral`
+  resource.
+- If the provider can only store the secret in state, leave the feature out.
 
 ### 8.4 High availability
 
-- Use the HA setting that the service offers, through the caller's `ha` input (section 2): multi-AZ subnets,
-  multi-AZ replicas, or multiple tasks across AZs.
-- Note the services that are regional by design and have no AZ setting. For those, the HA control is
-  the failover or recovery path, not a flag.
-- Health checks and their thresholds are inputs with defaults that match the service's own guidance.
+- Input and default: file 03 section 3.5.
+- Require subnets in at least two Availability Zones when the service spreads across them.
+- For a Regional service, say in the README what the recovery path is.
+- Health checks are inputs, with the defaults AWS recommends.
 
 ### 8.5 Backup and recovery
 
-- Native recovery first (PITR, automated backups, versioning). AWS Backup only where the service has
-  no native option.
-- Retention is a caller input with a stated default (section 3.2). Vault lock is an option where the caller needs it. Services AWS Backup does not
-  support are exempt (section 3.2).
-- Restore is tested. The module README names the restore procedure, and the team schedules a
-  restore test.
+- What is on by default: file 03 sections 3.2 and 3.8.
+- The README says how to restore. Restoring usually creates a new resource, so say what the caller must
+  repoint.
 
 ### 8.6 Resilience
 
-- Retries and timeouts are configured on the caller side where the service needs them. The module
-  sets sane defaults, such as the SQS redrive count in 8a.1.
-- Failure modes are documented per resource: what fails, what the module alarms on, and what the
-  operator does.
-- Quotas and limits that a dev could hit are listed in the README, with the AWS quota page URL.
+- Set safe defaults for timeouts, retries and limits.
+- The README lists what can fail, how you notice it and what to do.
+- It also lists the AWS quotas a caller could reach, with a link, and says which can be raised.
 
 ### 8.7 Official AWS reference
 
-For each design decision, record the AWS documentation page it came from. Use the service's
-developer guide, its security best practices page, its quota page, and the Well-Architected pillar
-that applies (security, reliability, cost). A decision without a recorded source is not finished.
+Link the AWS page behind each decision that is not obvious. Sources and their order: file 09.
 
 ### 8.8 File layout
 
-This is the one place the module file layout is written. Other docs, the plan and the module agents
-point here.
+| File | Holds |
+| --- | --- |
+| `versions.tf` | `terraform` block, providers and aliases |
+| `variables.tf` | Every `variable` |
+| `outputs.tf` | Every `output` |
+| `data.tf` | Every `data` source, including the KMS key check (file 03 section 3.3) |
+| `locals.tf` | Every `locals` block |
+| `<family>.tf` | The main resource, named after the service, such as `kms.tf` |
+| `<concern>.tf` | Each other group of resources, such as `alarms.tf`, `iam.tf` or `replicas.tf` |
 
-- **Fixed files**, in every module that has content for them:
-  - `versions.tf`: the `terraform` block, `required_providers` and provider configuration aliases.
-  - `variables.tf`: every `variable` block.
-  - `outputs.tf`: every `output` block.
-  - `data.tf`: every `data` source, including the inline key check in a service module that takes
-    `kms_key_arn`: the `data "aws_kms_key"` with its postconditions and the
-    `data "aws_caller_identity"` it compares against (section 3.3).
-  - `locals.tf`: every `locals` block, including derived names, tags, and policy JSON built from
-    locals.
-  - `<resource_name>.tf`: the module's primary resource or resources of its one resource family,
-    in a file named after that family, short and lowercase: for example `kms.tf` (the
-    `aws_kms_key` and its alias) in `security/kms`, `sqs.tf` (the queue) in an SQS module,
-    `alarm.tf` in an alarm module.
-- **No `main.tf`.** Modules do not use `main.tf`; the primary resource file is always named after
-  the resource family.
-- **Other resources** in the family each go in their own file named by concern, short and lowercase:
-  for example `replica.tf`, `alarms.tf`, `iam.tf`, `dlq.tf`, `log_group.tf`.
-- **No empty files and no comment-only files.** A file exists only when it has content. No `.tf`
-  file holds only comments.
-- **No file maps.** No module file carries a comment-only file map or a header comment that
-  describes other files. Comments explain behaviour in the file they sit in.
-- Examples (`examples/<name>/main.tf`) and tests (`tests/*.tftest.hcl`) keep their own layout.
+- No `main.tf` in a module. Examples do use `main.tf`.
+- No empty files, no files with only comments, and no comments that describe other files.
 
 ### 8.9 Plan-time validation
 
-This is the one place the plan-time validation rule is written. Other docs, the plan and the module
-agents point here.
+- Every wrong input fails at plan with a clear message. Do not leave it for AWS to reject.
+- Check combinations too, when one input limits another.
+- The message gives the value received and the values allowed.
+- List allowed combinations once, in the module README, with a link to the AWS page.
+- Do not check account quotas: the module cannot see them. List them in the README.
+- Every validation has a test with `expect_failures`.
 
-- A module catches every known-invalid input at plan time with a clear message. It does not leave
-  an input for the provider or AWS to reject at apply.
-- Where an AWS or provider rule depends on the combination of two or more inputs (for example
-  `key_usage` with `key_spec`, or a feature that needs a particular type), the module checks the
-  combination with a cross-variable `validation` block (Terraform >= 1.9).
-- The allowed combinations for each type are written once, with their AWS source, in the standard
-  section that owns that type (for KMS, the key usage and key spec table in section 3.3). The
-  module's `variables.tf` matches that table.
-- The error message names the input values given and the allowed values.
-- Account quotas (for example roles per account) are not checked at plan time. The module cannot read them
-  without extra permissions, so they are listed in the README (section 8.6).
-- Each validation has a negative test: a `run` block with `expect_failures` on the variable.
+Which kind of check to use: file 13 section 13.3.
+
+### 8.10 Cost
+
+- The default is the smallest setup that is still secure and recoverable.
+- Anything that adds a fixed charge while idle, such as provisioned capacity or an extra copy, is off by
+  default or named in the README.
+- Give data that grows, such as logs, versions and backups, a retention period or lifecycle rule.
+
+### 8.11 Changes after the first apply
+
+- The README lists each input that replaces a resource, loses data or causes downtime.
+- Where the provider can apply a change now or in the maintenance window, the window is the default.
+- Setting an optional feature on and later off must work without a manual step. If it cannot, say so.
+
+### 8.12 Accounts, partitions and Regions
+
+- Never hardcode an account ID, Region or partition. Read them from data sources, so the module also works
+  in the China and GovCloud partitions.
+- Some features are missing in some Regions. Say so in the README.
+- A setting that applies to a whole account or Region belongs in its own module, never as a side effect.

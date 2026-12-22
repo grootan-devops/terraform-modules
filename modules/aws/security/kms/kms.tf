@@ -1,24 +1,20 @@
+# The key carries no inline policy: aws_kms_key_policy.this owns it. Until that resource is applied the
+# key has the AWS default policy, which trusts only the account root.
 resource "aws_kms_key" "this" {
   description                        = local.description
   key_usage                          = var.key_usage
   customer_master_key_spec           = var.key_spec
+  is_enabled                         = var.enabled
   multi_region                       = var.multi_region
+  custom_key_store_id                = var.custom_key_store_id
+  xks_key_id                         = var.xks_key_id
   deletion_window_in_days            = var.deletion_window_in_days
   enable_key_rotation                = local.rotation_enabled ? true : null
   rotation_period_in_days            = local.rotation_enabled ? var.rotation.period_in_days : null
-  bypass_policy_lockout_safety_check = false
-  policy                             = local.policy["primary"]
+  bypass_policy_lockout_safety_check = var.bypass_policy_lockout_safety_check
   tags                               = local.tags
 
-  lifecycle {
-    precondition {
-      condition     = length(local.foreign_principal_arns) == 0
-      error_message = "Role ARNs must be in account ${data.aws_caller_identity.current.account_id} and partition ${data.aws_partition.current.partition}; cross-account principals are not supported. Rejected: ${join(", ", local.foreign_principal_arns)}."
-    }
+  timeouts {
+    create = var.create_timeout
   }
-}
-
-resource "aws_kms_alias" "this" {
-  name          = local.alias_name
-  target_key_id = aws_kms_key.this.key_id
 }

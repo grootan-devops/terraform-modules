@@ -77,13 +77,11 @@ certificate is `ISSUED`.
 
 | Name | Version |
 | --- | --- |
-| Terraform | `>= 1.9.0` (cross-variable validation) |
+| Terraform | `>= 1.17.0` |
 | `hashicorp/aws` | `>= 6.75.0` |
 
 Validated against `hashicorp/aws` **6.75.0** with Terraform 1.17.3 (mock provider; no live AWS
-run). The unit tests use run
-`state_key` and the composition test uses `override_during`, so the tests need Terraform 1.11 or
-later; the module itself needs 1.9. The module declares no `provider` block, no
+run). The module declares no `provider` block, no
 `configuration_aliases` and no `region` input; the calling stack's provider sets the Region. Child
 module: `observability/cloudwatch/alarm` (same repository and release).
 

@@ -4,6 +4,7 @@ Releases are tagged `aws/observability/cloudwatch/observability/v<semver>`.
 
 ## Unreleased
 
+- Breaking: needs Terraform `>= 1.17.0`.
 - Initial module (plan row 5.19, scoped). It manages account-level CloudWatch Observability Admin
   settings: telemetry evaluation (one per account, optional) and telemetry rules (one per map key).
 - Not in this module: cross-account sharing (OAM sink, sink policy and link) is row 6.14,

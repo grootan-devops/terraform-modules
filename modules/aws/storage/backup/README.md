@@ -275,7 +275,7 @@ and job events go to the notification topic and EventBridge.
 
 | Name | Version |
 | --- | --- |
-| Terraform | `>= 1.9.0` (cross-variable validation) |
+| Terraform | `>= 1.17.0` |
 | `hashicorp/aws` | `>= 6.75.0` |
 
 Written for `hashicorp/aws` **6.75.0** and Terraform **1.17.3** (`terraform validate` in a scratch

@@ -93,11 +93,10 @@ the subnet and parameter group names yet; they follow `<identifier>-sng` and
 
 | Name | Version |
 | --- | --- |
-| Terraform | `>= 1.9.0` (cross-variable validation) |
+| Terraform | `>= 1.17.0` |
 | `hashicorp/aws` | `>= 6.75.0` (`database_insights_mode`, `engine_lifecycle_support`, `master_user_secret_kms_key_id`) |
 
-Validated against `hashicorp/aws` **6.75.0** with Terraform 1.16.0. The unit and composition tests
-use `override_during = plan` and so need Terraform 1.11 or later; the module itself needs 1.9. The
+Validated against `hashicorp/aws` **6.75.0** with Terraform 1.16.0. The
 module declares no `provider` block and no `region` input; the calling stack's provider sets the
 Region. Child modules: `observability/cloudwatch/log-group`, `security/iam/role`,
 `observability/cloudwatch/alarm` (same repository and release).

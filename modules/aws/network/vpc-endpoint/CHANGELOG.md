@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Breaking: needs Terraform `>= 1.17.0`.
+
 First release of `network/vpc-endpoint` (plan row 6.19, new module), written from the spec
 `docs/superpowers/specs/aws/network-vpc-endpoint.md`. Release it as the first minor version of a pre-1.0
 module.

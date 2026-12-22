@@ -87,7 +87,7 @@ provisioned instances (all instances share `capacity.instance_class`).
 
 | Name | Version |
 | --- | --- |
-| terraform | `>= 1.9.0` |
+| terraform | `>= 1.17.0` |
 | hashicorp/aws | `>= 6.75.0` |
 
 Validated with Terraform 1.16.0 and `hashicorp/aws` 6.75.0 (mock providers only; no sandbox run yet).

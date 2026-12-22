@@ -45,10 +45,6 @@ mock_provider "aws" {
   }
 }
 
-mock_provider "aws" {
-  alias = "replica"
-}
-
 run "proxy_plans_with_unknown_ids" {
   command = plan
 

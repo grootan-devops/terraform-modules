@@ -169,12 +169,11 @@ zone is as available as the VPC resolvers it is associated with.
 
 | Name | Version |
 | --- | --- |
-| Terraform | `>= 1.9.0` (cross-variable validation) |
+| Terraform | `>= 1.17.0` |
 | `hashicorp/aws` | `>= 6.75.0` (`aws_route53_zone.enable_accelerated_recovery`), with `configuration_aliases = [aws.us_east_1]` |
 
 Validated against `hashicorp/aws` **6.75.0** with Terraform 1.17.3 (mock providers; no live AWS
-run). The unit and composition tests use `override_during = plan` and so need Terraform 1.11 or
-later; the module itself needs 1.9. Child modules: `observability/cloudwatch/log-group` and
+run). Child modules: `observability/cloudwatch/log-group` and
 `observability/cloudwatch/alarm` (same repository and release), both called with `aws.us_east_1`.
 
 **Known limitation: standalone `terraform validate`.** Run in this folder, `terraform init` succeeds

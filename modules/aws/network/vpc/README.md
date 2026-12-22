@@ -308,11 +308,10 @@ multi-AZ services need at least two AZs.
 
 | Name | Version |
 | --- | --- |
-| Terraform | `>= 1.9.0` (cross-variable validation) |
+| Terraform | `>= 1.17.0` |
 | `hashicorp/aws` | `>= 6.75.0` (`aws_nat_gateway.availability_mode`, `aws_vpc_encryption_control`) |
 
-Validated against `hashicorp/aws` **6.75.0** with Terraform 1.17.3. The unit tests use run
-`state_key` and so need Terraform 1.11 or later; the module itself needs 1.9. The module declares no
+Validated against `hashicorp/aws` **6.75.0** with Terraform 1.17.3. The module declares no
 `provider` block and no `region` input; the calling stack's provider sets the Region. Child
 modules: `observability/cloudwatch/log-group`, `security/iam/role`,
 `observability/cloudwatch/alarm` (same repository and release).

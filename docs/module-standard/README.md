@@ -21,31 +21,32 @@ owner. The standard wins over the plan, the agent prompts and every other doc.
 | Layers, layer boundaries, nesting depth | [01](01-layers.md) section 1 |
 | Required `application`, `environment`, `name` inputs | [02](02-consumer-contract.md) section 2 |
 | Environment is a label: allowed values, no default, precondition or flag (`is_prod`) depends on it | [02](02-consumer-contract.md) section 2 and Defaults |
-| No top-level `create`; per-object switches; always-created resources | [02](02-consumer-contract.md) section 2 |
-| Typed objects per concern; flat variables | [02](02-consumer-contract.md) section 2 |
+| What is mandatory, on by default or offered; services that do not support a feature | [03](03-baseline-features.md) section 3 |
 | Alarms object, keys, thresholds | [03](03-baseline-features.md) section 3.1 |
 | Backup and recovery, exemptions | [03](03-baseline-features.md) section 3.2 |
-| KMS: required `kms_key_arn`, no key created by a service module, no AWS managed fallback, inline key check, caller key policy statements, `security/kms` key policy rules, key usage and key spec table | [03](03-baseline-features.md) section 3.3 |
+| KMS: required `kms_key_arn`, no key created by a service module, no AWS managed fallback, inline key check, caller key policy statements | [03](03-baseline-features.md) section 3.3 |
 | IAM least privilege, no `*`, `permissions_boundary_arn`, no guardrails | [03](03-baseline-features.md) section 3.4 |
 | High availability default | [03](03-baseline-features.md) section 3.5 |
 | Log retention and encryption | [03](03-baseline-features.md) section 3.7 |
-| Outputs: baseline set, `kms_key_arn` output always set, no whole-resource output | [04](04-outputs.md) section 4 |
-| `for_each`, no backward compatibility, recreation accepted, no `moved`/`removed`, semver tags, `CHANGELOG.md`, IAM eventual consistency | [05](05-state-and-versioning.md) section 5 |
-| No `region` variable, no `provider` block, `configuration_aliases` | [06](06-provider-terraform-secrets.md) Region and providers |
-| Terraform version floor | [06](06-provider-terraform-secrets.md) Terraform version |
-| Provider version floor | [06](06-provider-terraform-secrets.md) Provider version |
-| Secrets | [06](06-provider-terraform-secrets.md) Secrets |
+| Deletion protection and final snapshots | [03](03-baseline-features.md) section 3.8 |
+| `security/kms` key policy rules, key usage and key spec table | [`security/kms` README](../../modules/aws/security/kms/README.md) |
+| Outputs: `id` and `arn` always, others only when another module takes them as an input, no whole-resource output | [04](04-outputs.md) section 4 |
+| `for_each`, no backward compatibility, recreation accepted, no `moved`/`removed`, version bumps, `CHANGELOG.md` | [05](05-state-and-versioning.md) section 5 |
+| No `region` variable, no `provider` block, `configuration_aliases` | [06](06-provider-terraform.md) Region and providers |
+| Latest Terraform version | [06](06-provider-terraform.md) Terraform version |
+| Latest provider version | [06](06-provider-terraform.md) Provider version |
+| Secrets | [08](08-design-considerations.md) section 8.3 |
 | Verification gate, examples | [07](07-verification-and-rollout.md) section 7 |
-| Pilot and rollout order | [07](07-verification-and-rollout.md) section 8 |
 | Owned and referenced resources | [08](08-design-considerations.md) section 8.1 |
 | Integration contracts (validated ARN maps, module-written policies) | [08](08-design-considerations.md) section 8.2 |
 | Encryption in transit, public exposure, logging defaults | [08](08-design-considerations.md) section 8.3 |
 | Module file layout | [08](08-design-considerations.md) section 8.8 |
 | Plan-time validation | [08](08-design-considerations.md) section 8.9 |
-| Reference sources and their order; latest resources only | [09](09-reference-and-services.md) section 8a |
+| Cost; changes after the first apply; accounts, partitions and Regions | [08](08-design-considerations.md) sections 8.10 to 8.12 |
+| Reference sources and their order; nothing retired or deprecated | [09](09-reference-and-services.md) section 8a |
 | Build procedure for any service | [09](09-reference-and-services.md) section 8a.0 |
-| SQS specifics | [09](09-reference-and-services.md) section 8a.1 |
 | Checklist (cites the owners, states no rule) | [10](10-checklist.md) section 10 |
+| Variable and output fields, where a check goes, `depends_on`, `providers`, `lifecycle` | [13](13-terraform-code.md) section 13 |
 | Module README sections and tables | [11](11-module-readme.md) section 11 |
 | Names, truncation, mandatory tags, tag merge order | [12](12-naming-and-tagging.md) section 12 |
 
@@ -65,13 +66,14 @@ owner. The standard wins over the plan, the agent prompts and every other doc.
 | --- | --- |
 | [01-layers.md](01-layers.md) | Service modules and patterns |
 | [02-consumer-contract.md](02-consumer-contract.md) | What a developer sets, defaults |
-| [03-baseline-features.md](03-baseline-features.md) | Alarms, backup, KMS, IAM, HA, tags, logging |
+| [03-baseline-features.md](03-baseline-features.md) | What is mandatory where supported: KMS, IAM, backup, deletion protection, logging, alarms, HA |
 | [04-outputs.md](04-outputs.md) | Output contract |
 | [05-state-and-versioning.md](05-state-and-versioning.md) | for_each, breaking changes and recreation, IAM consistency risk |
-| [06-provider-terraform-secrets.md](06-provider-terraform-secrets.md) | Region, Terraform and provider versions, secrets |
-| [07-verification-and-rollout.md](07-verification-and-rollout.md) | Verification gate, pilot and rollout |
-| [08-design-considerations.md](08-design-considerations.md) | Resources, integration, security, HA, backup, resilience, AWS references, file layout (8.8), plan-time validation (8.9) |
-| [09-reference-and-services.md](09-reference-and-services.md) | Reference sources, latest resources, service procedure, SQS worked example |
+| [06-provider-terraform.md](06-provider-terraform.md) | Region, latest Terraform and provider versions |
+| [07-verification-and-rollout.md](07-verification-and-rollout.md) | Verification gate and examples |
+| [08-design-considerations.md](08-design-considerations.md) | Resources, integration, security and secrets, HA, backup, resilience, file layout, validation, cost, later changes, Regions |
+| [09-reference-and-services.md](09-reference-and-services.md) | Reference sources, the retired-service check, procedure for any service |
 | [10-checklist.md](10-checklist.md) | Checklist for a new or changed module |
 | [11-module-readme.md](11-module-readme.md) | Module README sections and table conventions |
 | [12-naming-and-tagging.md](12-naming-and-tagging.md) | Deterministic names, length limits, mandatory and merged tags |
+| [13-terraform-code.md](13-terraform-code.md) | Variables, outputs, checks and meta-arguments |

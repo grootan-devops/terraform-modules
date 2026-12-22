@@ -4,6 +4,8 @@ Releases are tagged `aws/storage/s3tables-replication/v<semver>`.
 
 ## Unreleased
 
+- Breaking: needs Terraform `>= 1.17.0`.
+
 ### Added
 
 - New module: bucket-level replication (`bucket_replication.create`, off by default) and

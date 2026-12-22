@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Breaking: needs Terraform `>= 1.17.0`.
+
 First release of `network/route53/zone` (plan row 1.6), built to the AWS module standard. There is
 no earlier version, so nothing is recreated on upgrade.
 

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Breaking: needs Terraform `>= 1.17.0`.
+
 Breaking rewrite of `security/secrets-manager` to the AWS module standard. No `moved` or `removed`
 blocks are provided. Read "Upgrade steps" before applying to an existing secret.
 

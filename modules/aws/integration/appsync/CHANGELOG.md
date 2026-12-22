@@ -6,6 +6,8 @@ module's own SemVer tag. Breaking changes and resource recreation are listed exp
 
 ## Unreleased
 
+- Breaking: needs Terraform `>= 1.17.0`.
+
 ### Added
 
 - New module: AppSync GraphQL API (`aws_appsync_graphql_api`) with a schema from text or a file,

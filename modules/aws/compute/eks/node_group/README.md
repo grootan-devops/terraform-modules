@@ -7,7 +7,7 @@ subnets. Nodes run the managed AMI that `compute.ami_type` selects. EKS updates 
 replacements.
 
 Source of truth for the design: `docs/superpowers/specs/aws/compute-eks.md` (section `node_group`).
-Provider: `hashicorp/aws` 6.75.0. Terraform `>= 1.9.0`. Best-practice reference:
+Provider: `hashicorp/aws` 6.75.0. Terraform `>= 1.17.0`. Best-practice reference:
 [EKS security best practices](https://docs.aws.amazon.com/eks/latest/best-practices/security.html).
 
 ### Architecture & Managed Resources
@@ -102,7 +102,7 @@ keys fail validation.
 
 | Name | Version |
 | --- | --- |
-| terraform | >= 1.9.0 |
+| terraform | >= 1.17.0 |
 | aws (hashicorp/aws) | >= 6.75.0 |
 
 ### Usage Examples

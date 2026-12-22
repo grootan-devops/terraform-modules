@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Breaking: needs Terraform `>= 1.17.0`.
+
 ### Breaking
 
 - `name` is required and always part of the rendered name (`<application>-<environment>-<name>`).

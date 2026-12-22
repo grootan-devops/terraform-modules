@@ -1,5 +1,5 @@
 terraform {
-  required_version = ">= 1.9.0"
+  required_version = ">= 1.17.0"
 
   required_providers {
     aws = {
@@ -33,8 +33,7 @@ module "query_log_key" {
   source = "../../../../../../security/kms"
 
   providers = {
-    aws         = aws.us_east_1
-    aws.replica = aws.us_east_1
+    aws = aws.us_east_1
   }
 
   application = local.application
@@ -64,8 +63,7 @@ module "dnssec_key" {
   source = "../../../../../../security/kms"
 
   providers = {
-    aws         = aws.us_east_1
-    aws.replica = aws.us_east_1
+    aws = aws.us_east_1
   }
 
   application = local.application

@@ -85,7 +85,7 @@ typed value per control; adding it is a separate spec change). Manage them outsi
 
 | Name | Version |
 | --- | --- |
-| terraform | >= 1.9.0 |
+| terraform | >= 1.17.0 |
 | aws (`hashicorp/aws`) | >= 6.75.0 |
 
 | Provider | Version |

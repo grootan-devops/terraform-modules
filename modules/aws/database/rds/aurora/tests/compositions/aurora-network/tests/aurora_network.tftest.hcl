@@ -54,10 +54,6 @@ mock_provider "aws" {
   }
 }
 
-mock_provider "aws" {
-  alias = "replica"
-}
-
 # Plan only: the key, VPC, subnets and security group do not exist yet, so subnet and security
 # group IDs are unknown and the late network checks wait for apply. The plan must still succeed.
 run "aurora_on_new_network" {

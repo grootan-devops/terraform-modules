@@ -128,12 +128,12 @@ Defaults (the same in every environment; `environment` is a label only):
 
 | Name | Version |
 | --- | --- |
-| Terraform | `>= 1.9.0` (cross-variable validation) |
+| Terraform | `>= 1.17.0` |
 | `hashicorp/aws` | `>= 6.75.0` |
 
 Validated against `hashicorp/aws` **6.75.0** with Terraform 1.16.0 (argument names checked against
 `terraform providers schema -json` for that version). The composition test uses
-`override_during = plan` and needs Terraform 1.11 or later. The module declares no `provider` block
+`override_during = plan`. The module declares no `provider` block
 and no `region` input; the calling stack's provider sets the Region. Child modules (same repository
 and release): `security/iam/role`, `storage/backup`, `observability/cloudwatch/alarm`.
 

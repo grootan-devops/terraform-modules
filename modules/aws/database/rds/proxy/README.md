@@ -121,11 +121,11 @@ not exist yet: a known ARN is read at plan and fails because the database is not
 
 | Name | Version |
 | --- | --- |
-| Terraform | `>= 1.9.0` (cross-variable validation) |
+| Terraform | `>= 1.17.0` |
 | `hashicorp/aws` | `>= 6.75.0` |
 
 Validated against `hashicorp/aws` **6.75.0** with Terraform 1.17.3 (mock-provider unit and
-composition tests; the composition uses `override_during`, Terraform 1.11 or later). The module
+composition tests; the composition uses `override_during`). The module
 declares no `provider` block and no `region` input; the calling stack's provider sets the Region.
 Child modules: `security/iam/role`, `observability/cloudwatch/alarm` (same repository and release).
 

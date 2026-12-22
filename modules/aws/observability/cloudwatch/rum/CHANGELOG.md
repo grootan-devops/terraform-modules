@@ -4,6 +4,7 @@ Releases are tagged `aws/observability/cloudwatch/rum/v<semver>`.
 
 ## Unreleased
 
+- Breaking: needs Terraform `>= 1.17.0`.
 - New module. Creates one CloudWatch RUM app monitor (`aws_rum_app_monitor`) named
   `<application>-<environment>-<name>` for one domain, using a caller-supplied Cognito identity pool.
 - The identity pool is given as its ARN; the module passes the pool ID to the provider.

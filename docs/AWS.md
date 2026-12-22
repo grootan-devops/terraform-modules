@@ -42,7 +42,7 @@ All AWS modules are organized into functional domain categories under `modules/a
 | | [`modules/aws/observability/cloudwatch/log-group`](../modules/aws/observability/cloudwatch/log-group) | `aws_cloudwatch_log_group`, `aws_cloudwatch_log_resource_policy`, `aws_cloudwatch_log_data_protection_policy` | KMS-encrypted Logs |
 | **Security** | [`modules/aws/security/cognito`](../modules/aws/security/cognito) | `aws_cognito_user_pool`, `aws_cognito_user_pool_risk_configuration` | NIST SP 800-63B |
 | | [`modules/aws/security/iam/role`](../modules/aws/security/iam/role) | `aws_iam_role`, `aws_iam_role_policy`, `aws_iam_role_policy_attachment` | Least-privilege IAM |
-| | [`modules/aws/security/kms`](../modules/aws/security/kms) | `aws_kms_key`, `aws_kms_alias`, `aws_kms_replica_key` | CIS KMS 2.8, 2.9 |
+| | [`modules/aws/security/kms`](../modules/aws/security/kms) | `aws_kms_key`, `aws_kms_alias`, `aws_kms_key_policy`, `aws_kms_grant`, `aws_kms_replica_key` | CIS KMS 2.8, 2.9 |
 | | [`modules/aws/security/secrets-manager`](../modules/aws/security/secrets-manager) | `aws_secretsmanager_secret`, `aws_secretsmanager_secret_rotation` | CIS Secrets 1.1 |
 | **Storage** | [`modules/aws/storage/amplify`](../modules/aws/storage/amplify) | `aws_amplify_app`, `aws_amplify_branch`, `aws_amplify_domain_association` | Static Web Baseline |
 | | [`modules/aws/storage/efs`](../modules/aws/storage/efs) | `aws_efs_file_system`, `aws_efs_mount_target`, `aws_efs_file_system_policy` | CIS EFS 1.1 |
@@ -58,9 +58,9 @@ Wave 0 catalogue notes:
 ## 2. Mandatory Cryptographic Key Governance (KMS CMK)
 
 The KMS rules (required `kms_key_arn`, no key created by a service module, no AWS owned, AWS managed
-or service-managed fallback, the inline key check, the `kms_key_arn` output) are written once in
+or service-managed fallback, the inline key check) are written once in
 [standard section 3.3](module-standard/03-baseline-features.md#33-kms). SQS specifics are in
-[standard section 8a.1](module-standard/09-reference-and-services.md) and log groups in
+[the module README](../modules/aws/integration/sqs/README.md) and log groups in
 [standard section 3.7](module-standard/03-baseline-features.md#37-logging). Module-specific notes:
 
 1. **Annual Key Rotation**: Symmetric customer managed keys provisioned via `modules/aws/security/kms` enforce automated annual rotation (`rotation` defaults to on, 365 days, for symmetric encryption keys). Asymmetric, HMAC and key-agreement keys have rotation off (standard 3.3).
@@ -115,7 +115,7 @@ The following complete configuration demonstrates how to compose the categorized
 
 ```hcl
 terraform {
-  required_version = ">= 1.9.0"
+  required_version = ">= 1.17.0"
 
   required_providers {
     aws = {
@@ -132,11 +132,6 @@ provider "aws" {
 # 1. Primary Encryption Key (Security)
 module "kms" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-
-  providers = {
-    aws         = aws
-    aws.replica = aws
-  }
 
   application             = "core"
   environment             = "prod"
@@ -317,7 +312,7 @@ generate "provider" {
   if_exists = "overwrite_terragrunt"
   contents  = <<EOF
 terraform {
-  required_version = ">= 1.9.0"
+  required_version = ">= 1.17.0"
 
   required_providers {
     aws = {
@@ -337,11 +332,6 @@ provider "aws" {
     }
   }
 }
-
-provider "aws" {
-  alias  = "replica"
-  region = "us-east-1"
-}
 EOF
 }
 ```
@@ -357,11 +347,6 @@ The `resources/` directory wires together the modular building blocks from `modu
 ```hcl
 module "kms" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-
-  providers = {
-    aws         = aws
-    aws.replica = aws
-  }
 
   application             = var.application
   environment             = var.environment

@@ -42,7 +42,7 @@ management account) and the policy `igw_firewall_config` and `waf_config` blocks
 
 | Name | Version |
 | --- | --- |
-| Terraform | >= 1.9.0 |
+| Terraform | >= 1.17.0 |
 | hashicorp/aws | >= 6.75.0 |
 
 ### Usage Examples

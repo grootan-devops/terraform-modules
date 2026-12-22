@@ -9,10 +9,6 @@
 
 provider "aws" {}
 
-provider "aws" {
-  alias = "replica"
-}
-
 variables {
   application = "kinesis-sbx"
   environment = "dev"
@@ -22,11 +18,6 @@ variables {
 run "setup_key" {
   module {
     source = "../../security/kms"
-  }
-
-  providers = {
-    aws         = aws
-    aws.replica = aws.replica
   }
 
   variables {
@@ -41,11 +32,6 @@ run "setup_rsa_key" {
 
   module {
     source = "../../security/kms"
-  }
-
-  providers = {
-    aws         = aws
-    aws.replica = aws.replica
   }
 
   variables {

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Breaking: needs Terraform `>= 1.17.0`.
+
 First release of `database/keyspaces` (tag `aws/database/keyspaces/v0.1.0` when released).
 
 ### Added

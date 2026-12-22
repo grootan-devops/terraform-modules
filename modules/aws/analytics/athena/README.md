@@ -54,7 +54,7 @@ and [data catalogs](https://docs.aws.amazon.com/athena/latest/ug/connect-to-a-da
 
 | Name | Version |
 | --- | --- |
-| terraform | `>= 1.9.0` |
+| terraform | `>= 1.17.0` |
 | aws (`hashicorp/aws`) | `>= 6.75.0` |
 
 The module has no `provider` block and no `region` input. Tests are written for Terraform 1.17.3 with

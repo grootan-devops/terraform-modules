@@ -4,6 +4,8 @@ Releases are tagged `aws/storage/s3tables-table/v<semver>`.
 
 ## Unreleased
 
+- Breaking: needs Terraform `>= 1.17.0`.
+
 ### Added
 
 - New module: one Apache Iceberg table in an S3 table bucket, named exactly as given

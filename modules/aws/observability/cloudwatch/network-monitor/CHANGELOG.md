@@ -4,6 +4,7 @@ Releases are tagged `aws/observability/cloudwatch/network-monitor/v<semver>`.
 
 ## Unreleased
 
+- Breaking: needs Terraform `>= 1.17.0`.
 - New module. Creates one CloudWatch Network Monitor monitor (`aws_networkmonitor_monitor`) named
   `<application>-<environment>-<name>` with explicitly listed probes (`aws_networkmonitor_probe`, one per key:
   subnet source, IP destination, TCP or ICMP). No default probes.

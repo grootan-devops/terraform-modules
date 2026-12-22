@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Breaking: needs Terraform `>= 1.17.0`.
+
 First release of `database/dsql` (Aurora DSQL), built to the AWS module standard and validated
 against `hashicorp/aws` 6.75.0 with Terraform 1.17.3 (mock-provider unit tests).
 

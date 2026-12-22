@@ -1,6 +1,6 @@
 locals {
   rendered_name = "${var.application}-${var.environment}-${var.name}"
-  alias_name    = "alias/${local.rendered_name}"
+  alias_name    = var.alias.name != null ? var.alias.name : local.rendered_name
   description   = var.description != null ? var.description : "KMS key ${local.rendered_name}"
 
   governance_tags = {
@@ -12,9 +12,9 @@ locals {
 
   tags = merge(var.tags, local.governance_tags)
 
-  # Rotation is only supported on symmetric encryption keys; null means "on where supported".
+  # Automatic rotation needs a symmetric encryption key in the KMS key store; null means "on where supported".
   symmetric_encryption = var.key_spec == "SYMMETRIC_DEFAULT" && var.key_usage == "ENCRYPT_DECRYPT"
-  rotation_enabled     = var.rotation.enabled != null ? var.rotation.enabled : local.symmetric_encryption
+  rotation_enabled     = var.rotation.enabled != null ? var.rotation.enabled : local.symmetric_encryption && var.custom_key_store_id == null
 
   # AWS default key policy administrator actions (wildcards as AWS publishes them).
   administrator_actions = concat(
@@ -93,7 +93,7 @@ locals {
     values(var.grant_user_arns),
   )
 
-  # Role ARNs outside this account or partition; checked by a precondition on aws_kms_key.this.
+  # Role ARNs outside this account or partition; checked by a precondition on aws_kms_key_policy.this.
   foreign_principal_arns = [
     for arn in local.principal_arns : arn
     if split(":", arn)[1] != data.aws_partition.current.partition || split(":", arn)[4] != data.aws_caller_identity.current.account_id
@@ -162,10 +162,11 @@ locals {
     ] : [],
   )
 
-  service_principal_sets = {
-    primary = var.service_principals
-    replica = var.replica.service_principals != null ? var.replica.service_principals : var.service_principals
-  }
+  # "primary" is reserved: var.replicas rejects it as a key.
+  service_principal_sets = merge(
+    { primary = var.service_principals },
+    { for key, replica in var.replicas : key => replica.service_principals != null ? replica.service_principals : var.service_principals },
+  )
 
   # Condition block per service principal: StringEquals for accounts and encryption context, ArnLike for source ARNs.
   service_conditions = {
@@ -226,10 +227,43 @@ locals {
     ])
   }
 
-  policy = {
-    for scope, statements in local.service_statements : scope => jsonencode({
-      Version   = "2012-10-17"
-      Statement = concat(local.principal_statements, statements)
+  # Conditions with the same test are grouped into one operator block, as IAM JSON requires.
+  custom_statements = {
+    for key, statement in var.key_policy_statements : key => merge(
+      {
+        Sid       = "Custom-${key}"
+        Effect    = statement.effect
+        Principal = statement.principals
+        Action    = statement.actions
+        Resource  = "*"
+      },
+      length(statement.conditions) > 0 ? {
+        Condition = {
+          for test in distinct(statement.conditions[*].test) : test => {
+            for condition in statement.conditions : condition.variable => condition.values if condition.test == test
+          }
+        }
+      } : {},
+    )
+  }
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = concat(
+      local.principal_statements,
+      local.service_statements["primary"],
+      values(local.custom_statements),
+    )
+  })
+
+  replica_policies = {
+    for key in keys(var.replicas) : key => jsonencode({
+      Version = "2012-10-17"
+      Statement = concat(
+        local.principal_statements,
+        local.service_statements[key],
+        [for name, statement in local.custom_statements : statement if var.key_policy_statements[name].include_replicas],
+      )
     })
   }
 }

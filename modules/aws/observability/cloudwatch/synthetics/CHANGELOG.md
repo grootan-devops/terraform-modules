@@ -4,6 +4,7 @@ Releases are tagged `aws/observability/cloudwatch/synthetics/v<semver>`.
 
 ## Unreleased
 
+- Breaking: needs Terraform `>= 1.17.0`.
 - New module. Creates one CloudWatch Synthetics canary (`aws_synthetics_canary`). The canary name is the
   rendered name lowercased, truncated to 21 characters with a 4-character hash when longer.
 - Script source is an S3 zip object (`code`). Artifacts go to a caller-owned S3 location.

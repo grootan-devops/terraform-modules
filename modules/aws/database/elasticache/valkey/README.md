@@ -103,7 +103,7 @@ cannot meet the mandatory-CMK rule. Serverless Memcached belongs to the serverle
 
 | Name | Version |
 | --- | --- |
-| terraform | >= 1.11.0 (write-only `passwords_wo`, ephemeral `user_passwords`) |
+| terraform | >= 1.17.0 (write-only `passwords_wo`, ephemeral `user_passwords`) |
 | hashicorp/aws | >= 6.75.0 |
 
 Designed and validated against `hashicorp/aws` 6.75.0 and Terraform 1.16.0 (`fmt`, `validate`,

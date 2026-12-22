@@ -4,6 +4,7 @@ Releases are tagged `aws/security/cognito/v<semver>`.
 
 ## Unreleased
 
+- Breaking: needs Terraform `>= 1.17.0`.
 - Breaking rewrite of the partial module. The module now uses the standard layout (no `main.tf`),
   `for_each` throughout, and the flat `kms_key_arn` input with the standard inline key check.
 - New typed inputs: `user_pool`, `email`, `lambda_triggers`, `clients` (map), `groups` (map),

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Breaking: needs Terraform `>= 1.17.0`.
+
 Breaking rewrite of `network/vpc` to the AWS module standard. No `moved` or `removed` blocks are
 provided: plan for recreation of the resources listed below before upgrading an existing VPC.
 

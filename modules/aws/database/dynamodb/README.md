@@ -179,12 +179,10 @@ on the first Kinesis destination; the Application Auto Scaling role).
 
 | Name | Version |
 | --- | --- |
-| Terraform | `>= 1.9.0` (cross-variable validation) |
+| Terraform | `>= 1.17.0` |
 | `hashicorp/aws` | `>= 6.75.0` (GSI `key_schema`, Contributor Insights `mode`, warm throughput, `replica` `consistency_mode`, data source `region` argument) |
 
-Validated against `hashicorp/aws` **6.75.0** with Terraform 1.17.3. The unit tests use run
-`state_key` (added in Terraform 1.11.0) and so need Terraform 1.11 or later; the module itself
-needs 1.9. The module declares no
+Validated against `hashicorp/aws` **6.75.0** with Terraform 1.17.3. The module declares no
 `provider` block, no `region` input and no provider alias; the calling stack's provider sets the
 table's Region, and the replica Regions are the keys of `replicas` (see Global tables). Child module:
 `observability/cloudwatch/alarm` (same repository and release).
@@ -253,7 +251,7 @@ module "dynamodb" {
 
   # Global table replica; its key is the us-west-2 replica of a multi-Region security/kms key.
   replicas = {
-    "us-west-2" = { kms_key_arn = module.kms.replica_arn }
+    "us-west-2" = { kms_key_arn = replace(module.kms.arn, "us-east-1", "us-west-2") }
   }
 
   alarms = { create = true, sns_topic_arn = var.alarm_topic_arn }
@@ -325,7 +323,7 @@ table. Add these when you create the key with `security/kms`. `<account>` is the
 | KP3 | Each `reader_role_arns` role | `kms:Decrypt` | Recommended in the role's IAM policy: `kms:ViaService = dynamodb.<region>.amazonaws.com` | `decrypt_only_arns = { <label> = <role arn> }`, or the role's IAM policy |
 | KP4 | Each `writer_role_arns` role | `kms:Decrypt` (whether writes need `kms:GenerateDataKey` is not documented, spec O6) | As KP3 | As KP3; add `kms:GenerateDataKey` if the sandbox run shows a denial |
 | KP5 | Stream readers (for example a Lambda role) | None documented (spec O6) | n/a | Not added |
-| KP6 | Each replica key (`replicas["<region>"].kms_key_arn`) | KP1 for the role that runs Terraform (`kms:ViaService = dynamodb.<replica region>.amazonaws.com`), plus KP3 and KP4 for the roles that read and write the replica in that Region; `kms:DescribeKey` for the deployer is needed for the inline check | As KP1 and KP3, with the replica's Region | A multi-Region `security/kms` key with `replica.create = true` carries the primary's statements to the replica; otherwise create a key per Region with the same statements. No statement for the replication service-linked role is documented (unverified; the sandbox run confirms) |
+| KP6 | Each replica key (`replicas["<region>"].kms_key_arn`) | KP1 for the role that runs Terraform (`kms:ViaService = dynamodb.<replica region>.amazonaws.com`), plus KP3 and KP4 for the roles that read and write the replica in that Region; `kms:DescribeKey` for the deployer is needed for the inline check | As KP1 and KP3, with the replica's Region | A multi-Region `security/kms` key with a `replicas` entry for that Region carries the primary's statements to the replica; otherwise create a key per Region with the same statements. No statement for the replication service-linked role is documented (unverified; the sandbox run confirms) |
 
 DynamoDB creates table-specific grants bound by the encryption context (`aws:dynamodb:tableName`,
 `aws:dynamodb:subscriberId`); do not revoke them. `aws:SourceAccount` and `aws:SourceArn` are not
@@ -355,7 +353,7 @@ replica (provider behaviour), and key changes are blocked while a replica is bei
 | `alarms.sns_topic_arn` | `integration/sns` `arn` | Alarm actions |
 | `stream_arn` (output) | Consumed by `compute/lambda` `event_sources` | Stream processing |
 | `arn`, `index_arns` (outputs) | Consumed by identity policies of other modules | Table and index access |
-| `replicas[*].kms_key_arn` | `security/kms` `replica_arn` (multi-Region key) or a `security/kms` key created with the replica Region's provider | Replica encryption |
+| `replicas[*].kms_key_arn` | `security/kms` `arn` with the Region replaced (multi-Region key with a `replicas` entry) or a `security/kms` key created with the replica Region's provider | Replica encryption |
 | `replica_arns`, `replica_stream_arns` (outputs) | Identity policies and stream consumers in replica Regions | Replica access, replica stream processing |
 
 - Use static labels in the role maps (`{ worker = module.lambda.role_arn }`): the label is the map

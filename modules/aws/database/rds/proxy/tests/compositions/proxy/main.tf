@@ -1,5 +1,5 @@
 terraform {
-  required_version = ">= 1.11.0"
+  required_version = ">= 1.17.0"
 
   required_providers {
     aws = {
@@ -13,11 +13,6 @@ provider "aws" {
   region = "us-east-1"
 }
 
-provider "aws" {
-  alias  = "replica"
-  region = "us-east-1"
-}
-
 locals {
   application = "orders"
   environment = "dev"
@@ -26,11 +21,6 @@ locals {
 # The key policy names no proxy role (KP1 is optional): key, secret and proxy form no cycle.
 module "kms" {
   source = "../../../../../../security/kms"
-
-  providers = {
-    aws         = aws
-    aws.replica = aws.replica
-  }
 
   application = local.application
   environment = local.environment

@@ -4,6 +4,8 @@ Releases are tagged `aws/storage/s3tables/v<semver>`.
 
 ## Unreleased
 
+- Breaking: needs Terraform `>= 1.17.0`.
+
 ### Added
 
 - New module: one S3 table bucket named `<application>-<environment>-<name>`, encrypted by default

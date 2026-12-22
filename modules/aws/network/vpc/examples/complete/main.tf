@@ -1,5 +1,5 @@
 terraform {
-  required_version = ">= 1.9.0"
+  required_version = ">= 1.17.0"
 
   required_providers {
     aws = {
@@ -38,11 +38,6 @@ locals {
 # The key policy lets CloudWatch Logs use the key for this one log group (KP1 in the module README).
 module "kms" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-
-  providers = {
-    aws         = aws
-    aws.replica = aws
-  }
 
   application = "orders"
   environment = "prod"

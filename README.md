@@ -21,7 +21,7 @@ and the OneUptime monitoring that watches it.
 
 ## Requirements
 
-Terraform `>= 1.9.0`; a module that uses newer features declares a higher minimum in its
+Terraform `>= 1.17.0` for AWS modules and `>= 1.9.0` for OneUptime modules, declared in each
 `versions.tf`. Each module's README lists its provider bounds under Requirements & Providers.
 
 ## Reading with an AI assistant

@@ -84,7 +84,7 @@ hash-truncated above 64 characters), so the destination side can name it before 
 
 | Name | Version |
 | --- | --- |
-| terraform | `>= 1.9.0` |
+| terraform | `>= 1.17.0` |
 | aws (`hashicorp/aws`) | `>= 6.75.0` |
 
 The module has no `provider` block and no `region` input. It runs in the source Region.

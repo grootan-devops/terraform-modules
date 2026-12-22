@@ -1,5 +1,5 @@
 terraform {
-  required_version = ">= 1.9.0"
+  required_version = ">= 1.17.0"
 
   required_providers {
     aws = {
@@ -22,11 +22,6 @@ variable "alarms" {
 # One key for the source queue and its dead-letter queue, as the sqs and dlq READMEs advise.
 module "kms" {
   source = "../../../../../security/kms"
-
-  providers = {
-    aws         = aws
-    aws.replica = aws
-  }
 
   application = "shop"
   environment = "dev"

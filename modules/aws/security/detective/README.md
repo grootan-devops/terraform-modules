@@ -95,7 +95,7 @@ Security best practices: <https://docs.aws.amazon.com/detective/latest/userguide
 
 | Name | Version |
 | --- | --- |
-| Terraform | `>= 1.9.0` (cross-variable validation) |
+| Terraform | `>= 1.17.0` |
 | `hashicorp/aws` | `>= 6.75.0` (validated against 6.75.0) |
 
 No `provider` block and no `region` variable: the calling stack configures the provider and its

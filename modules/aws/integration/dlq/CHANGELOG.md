@@ -4,6 +4,8 @@ Releases are tagged `aws/integration/dlq/v<semver>`.
 
 ## Unreleased
 
+- Breaking: needs Terraform `>= 1.17.0`.
+
 ### Added
 
 - New module: one SQS dead-letter queue (standard or FIFO), named

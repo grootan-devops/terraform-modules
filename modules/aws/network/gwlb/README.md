@@ -92,7 +92,7 @@ or endpoint service resource type, so there is no backup plan or vault. Recovery
 
 | Name | Version |
 | --- | --- |
-| terraform | `>= 1.9.0` |
+| terraform | `>= 1.17.0` |
 | aws (`hashicorp/aws`) | `>= 6.75.0` |
 
 No `provider` block and no provider aliases: the calling stack configures the AWS provider and its

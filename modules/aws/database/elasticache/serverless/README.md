@@ -92,7 +92,7 @@ Alarms (namespace `AWS/ElastiCache`, dimension `clusterId`, 3 of 5 one-minute pe
 
 | Name | Version |
 | --- | --- |
-| terraform | >= 1.9.0 |
+| terraform | >= 1.17.0 |
 | aws (hashicorp/aws) | >= 6.75.0 |
 
 Child module: `observability/cloudwatch/alarm` (same release).

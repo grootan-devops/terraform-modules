@@ -81,7 +81,7 @@ AWS references (the aggregator page was read during discovery; the others on 202
 
 | Name | Version |
 | --- | --- |
-| terraform | `>= 1.9.0` |
+| terraform | `>= 1.17.0` |
 | hashicorp/aws | `>= 6.75.0` (validated against 6.75.0) |
 
 The module has no provider block and no provider aliases.

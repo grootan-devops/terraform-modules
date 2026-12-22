@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Breaking: needs Terraform `>= 1.17.0`.
+
 New module `compute/eks/node_group`: one EKS managed node group with its own launch template and node
 IAM role, CloudWatch alarms (off by default), and the AWS references in the README.
 

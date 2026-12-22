@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Breaking: needs Terraform `>= 1.17.0`.
+
 First release of `security/verified-access` (plan row 6.18, new module), written from the spec
 `docs/superpowers/specs/aws/security-verified-access.md`. Release it as the first minor version of a pre-1.0
 module.

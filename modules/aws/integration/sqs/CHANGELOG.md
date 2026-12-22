@@ -4,6 +4,7 @@ Releases are tagged `aws/integration/sqs/v<semver>`.
 
 ## Unreleased
 
+- Breaking: needs Terraform `>= 1.17.0`.
 - Breaking rewrite of `integration/sqs`. The module now creates one queue (standard or FIFO) with
   its encryption, redrive pointer to an existing dead-letter queue ARN, queue policy and alarms.
   The dead-letter queue itself moved to `integration/dlq`.

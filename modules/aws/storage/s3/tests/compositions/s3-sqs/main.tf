@@ -1,5 +1,5 @@
 terraform {
-  required_version = ">= 1.9.0"
+  required_version = ">= 1.17.0"
 
   required_providers {
     aws = {
@@ -13,11 +13,6 @@ terraform {
 # kms:Decrypt on the queue key to deliver notifications to an encrypted queue.
 module "kms" {
   source = "../../../../../security/kms"
-
-  providers = {
-    aws         = aws
-    aws.replica = aws
-  }
 
   application = "shop"
   environment = "dev"

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Breaking: needs Terraform `>= 1.17.0`.
+
 Breaking rewrite of `database/rds/proxy` to the AWS module standard. No `moved` or `removed`
 blocks are provided: plan for the recreation listed below before upgrading an existing proxy.
 

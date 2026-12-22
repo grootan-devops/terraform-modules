@@ -3,7 +3,7 @@
 Provisions an Amazon Verified Permissions policy store with an optional Cedar schema, static
 policies, policy templates and template-linked policies.
 
-Provider validated against: `hashicorp/aws` 6.75.0 (minimum bound only). Terraform >= 1.9.0.
+Provider validated against: `hashicorp/aws` 6.75.0 (minimum bound only). Terraform >= 1.17.0.
 
 ## Resources
 

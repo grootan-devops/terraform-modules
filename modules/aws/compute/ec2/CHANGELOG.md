@@ -2,6 +2,8 @@
 
 ## Unreleased (planned tag `aws/ec2/v0.1.0`)
 
+- Breaking: needs Terraform `>= 1.17.0`.
+
 First release of `compute/ec2`. New module; nothing to migrate.
 
 ### Added

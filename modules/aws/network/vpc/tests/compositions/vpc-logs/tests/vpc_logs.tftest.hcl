@@ -73,10 +73,6 @@ mock_provider "aws" {
   }
 }
 
-mock_provider "aws" {
-  alias = "replica"
-}
-
 run "key_feeds_vpc_flow_logs" {
   command = apply
 

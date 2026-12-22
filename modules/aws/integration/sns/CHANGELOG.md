@@ -4,6 +4,10 @@ Releases are tagged `aws/integration/sns/v<semver>`.
 
 ## Unreleased
 
+- Breaking: needs Terraform `>= 1.17.0`.
+- Breaking: `data_protection` is removed, because AWS closed SNS message data protection to new
+  customers. Remove the input from your call. The next apply deletes an existing data protection policy.
+
 ### Added
 
 - New module: one SNS topic (standard or FIFO) encrypted with the caller's `kms_key_arn` and
@@ -12,7 +16,6 @@ Releases are tagged `aws/integration/sns/v<semver>`.
   publisher, and Allow-only `policy_statements`.
 - SQS and Lambda subscriptions from `subscriptions`, with a redrive policy to each
   `dead_letter_queue_arn` (required for SQS).
-- Opt-in message data protection policy (`data_protection.create`, off by default).
 - Alarms `notifications_failed`, `redriven_to_dlq` and `redrive_failed` through
   `observability/cloudwatch/alarm` (`alarms.create`, off by default).
 - Outputs `id`, `arn`, `name`, `kms_key_arn`, `alarm_arns`, `subscription_arns`.

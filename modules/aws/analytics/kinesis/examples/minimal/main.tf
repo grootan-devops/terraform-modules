@@ -1,5 +1,5 @@
 terraform {
-  required_version = ">= 1.9.0"
+  required_version = ">= 1.17.0"
 
   required_providers {
     aws = {
@@ -13,14 +13,9 @@ provider "aws" {
   region = "us-east-1"
 }
 
-# The stream key. security/kms always needs aws.replica; without a replica, pass the default provider.
+# The stream key.
 module "kms" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-
-  providers = {
-    aws         = aws
-    aws.replica = aws
-  }
 
   application = "orders"
   environment = "dev"

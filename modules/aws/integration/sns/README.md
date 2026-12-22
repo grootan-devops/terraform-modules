@@ -4,7 +4,7 @@ Creates one Amazon SNS topic, standard or FIFO, encrypted with the caller's cust
 key. The module writes the topic policy itself (TLS-only deny, one statement per service
 publisher, optional extra Allow statements), subscribes SQS queues and Lambda functions in the
 same account and Region, attaches a redrive policy to each subscription that has a dead-letter
-queue, and can add a message data protection policy and CloudWatch alarms. It is the fan-out
+queue, and can add CloudWatch alarms. It is the fan-out
 point that `integration/sqs` `producers` and every module's `alarms.sns_topic_arn` consume.
 
 ### Architecture & Managed Resources
@@ -16,7 +16,6 @@ publishers (S3, CloudWatch alarms, Backup, policy_statements principals)
 aws_sns_topic.this  (kms_key_arn, standard or .fifo)
         |-- aws_sns_topic_subscription.this[key] --> SQS queue  (redrive --> SQS DLQ)
         |-- aws_sns_topic_subscription.this[key] --> Lambda function (optional DLQ)
-        |-- aws_sns_topic_data_protection_policy.this["this"]  (opt-in)
         '-- module.alarms (observability/cloudwatch/alarm) --> alarms.sns_topic_arn
 ```
 
@@ -25,7 +24,6 @@ aws_sns_topic.this  (kms_key_arn, standard or .fifo)
 | `aws_sns_topic.this` | Owned | Always |
 | `aws_sns_topic_policy.this` | Owned | Always (the TLS-only deny is mandatory) |
 | `aws_sns_topic_subscription.this` | Owned, `for_each` over `subscriptions` | One per `subscriptions` entry |
-| `aws_sns_topic_data_protection_policy.this` | Owned | `data_protection.create = true` (off by default) |
 | `module.alarms` (`observability/cloudwatch/alarm`) | Owned child | `alarms.create = true` (off by default) |
 | `data.aws_kms_key.this`, `data.aws_caller_identity.current`, `data.aws_partition.current`, `data.aws_region.current` | Read | Always (inline key check and the account and Region checks) |
 | KMS key, key policy, SQS queues, DLQs, queue policies, Lambda functions and permissions, alarm topic | Referenced (ARNs in) | Owned by `security/kms`, `integration/sqs`, `integration/dlq`, `compute/lambda` and the caller |
@@ -35,7 +33,7 @@ permission or log group. It does not subscribe email, SMS, HTTP(S), Firehose or 
 endpoints, and it does not make cross-account or cross-Region subscriptions. It has no `region`
 input, no `provider` block and no top-level `create` switch.
 
-Delivery order inside one apply: topic, then subscriptions, policy, data protection policy and
+Delivery order inside one apply: topic, then subscriptions, policy and
 alarms. Another module's alarms that publish to this topic create no resource-level cycle.
 
 **Names.** The topic is named `<application>-<environment>-<name>`. A FIFO topic gets the `.fifo`
@@ -53,7 +51,7 @@ the alarm child sets `Name` to that alarm's name (`<application>-<environment>-<
 Caller `tags` merge first and cannot override them. Subscriptions, the topic policy and the data
 protection policy have no `tags` argument.
 
-**Switches.** `fifo.enabled`, `data_protection.create` and `alarms.create`, all `false` by default.
+**Switches.** `fifo.enabled` and `alarms.create`, both `false` by default.
 Defaults are the same in every environment; `environment` is a label only.
 
 **Recovery, HA and logging.**
@@ -166,9 +164,7 @@ causes a perpetual diff. `*` is rejected in actions and principals. Resource is 
 2. A trailing `alarm:*` in a CloudWatch publisher's `aws:SourceArn`, when the caller passes it
    (recommended: it lets every alarm in the account and Region publish, scoped by
    `aws:SourceAccount`).
-3. `Principal ["*"]`, the default of `data_protection.statements[*].principals`. This is data
-   protection policy syntax for "every principal", not an IAM grant.
-4. `Resource: "*"` in the caller's key policy statements K2 to K4 (meaning "this key").
+3. `Resource: "*"` in the caller's key policy statements K2 to K4 (meaning "this key").
 
 **Subscriber grants** (owned by the subscriber's module; listed so the caller can wire them):
 
@@ -186,8 +182,8 @@ SNS does not retry client-side errors such as a missing grant, so a missing gran
 to the DLQ or drops them. The `notifications_failed`, `redriven_to_dlq` and `redrive_failed` alarms
 catch this.
 
-**Secrets.** The module has no secret input. Do not put secrets in filter policies, policy
-statements or data protection documents; they are stored in state and in AWS in plain text.
+**Secrets.** The module has no secret input. Do not put secrets in filter policies or policy
+statements; they are stored in state and in AWS in plain text.
 
 **Public exposure.** None by default. A topic is reachable only by its owner account, the
 generated publisher statements and the caller's `policy_statements`.
@@ -198,7 +194,7 @@ Security best practices: <https://docs.aws.amazon.com/sns/latest/dg/sns-security
 
 | Name | Version |
 | --- | --- |
-| Terraform | `>= 1.9.0` (the test files need `>= 1.11`: they use `override_during` and the run-block `state_key`, both added in Terraform 1.11) |
+| Terraform | `>= 1.17.0` |
 | `hashicorp/aws` | `>= 6.75.0` |
 
 Validated against Terraform 1.17.3 and `hashicorp/aws` 6.75.0 (argument names and types checked
@@ -323,14 +319,6 @@ The runnable versions are in `examples/minimal` and `examples/complete`.
 | `subscriptions` | Map of key (`^[a-z][a-z0-9_]{0,63}$`) to `endpoint_arn` (SQS queue or Lambda function ARN), `dead_letter_queue_arn` (SQS ARN; required for SQS), `raw_message_delivery` (SQS only, default `false`), `filter_policy` (JSON), `filter_policy_scope` (`MessageAttributes` or `MessageBody`, needs `filter_policy`). | `map(object({...}))` | `{}` | No |
 | `policy_statements` | Map of Sid to extra Allow statements: `actions` (SNS actions, no `*`), `service_principals`, `aws_principals` (full IAM ARNs), `conditions` (`test`, `variable`, `values`). | `map(object({...}))` | `{}` | No |
 | `alarms` | `create` (default `false`), `sns_topic_arn` (`null` or an SNS topic ARN), `disabled` (alarm keys to skip), `thresholds` (alarm key to threshold, each greater than 0). | `object({...})` | `{}` | No |
-| `data_protection` | Opt-in message data protection policy: `create` (default `false`), `name` (default the rendered name), `description`, `statements` (`sid`, `direction`, `principals`, `data_identifiers`, `operation`, `audit`, `deidentify`). | `object({...})` | `{}` | No |
-
-`data_protection.statements[*]` fields: `direction` is `Inbound` or `Outbound`; `principals`
-defaults to `["*"]`; `operation` is `Audit`, `Deny` or `Deidentify`. `audit` (required for and only
-with `Audit`) has `sample_rate` (0 to 99) and `findings_destination` and `no_findings_destination`,
-each with optional `log_group` (must start with `/aws/vendedlogs/`), `delivery_stream` and
-`bucket`. `deidentify` (required for and only with `Deidentify`) has either one `mask_character` or
-`redact = true`. The module renders `Version "2021-06-01"`.
 
 ## Outputs Specification
 
@@ -378,7 +366,6 @@ plan. Two `check` warnings: alarms on with `sns_topic_arn = null` (the alarms ha
 | Account and Region (precondition) | Subscriber, DLQ, CloudWatch or Backup publisher ARN in another partition, account or Region |
 | Policy statements | Sid not alphanumeric, or reserved; empty actions, non-SNS actions or `*`; no principal; `aws_principals` that are not full IAM ARNs; invalid service principals |
 | Alarms | `sns_topic_arn` that is not null or an SNS topic ARN; a threshold of 0 or less; unknown keys in `disabled` or `thresholds`; with `create = true`, an alarm name `<application>-<environment>-<name>-<key>` over 255 characters |
-| Data protection | `create = true` without statements; invalid `direction`, `operation`, empty `sid`, `data_identifiers` or `principals`; more than one `Audit`; `audit` or `deidentify` block not matching the operation, or both or neither of `mask_character` and `redact`; `sample_rate` outside 0 to 99; log group not under `/aws/vendedlogs/`; rendered policy over 30720 characters (precondition) |
 
 ## Ownership, Lifecycle and Caveats
 
@@ -392,9 +379,8 @@ plan. Two `check` warnings: alarms on with `sns_topic_arn = null` (the alarms ha
 - **Topic policy replacement.** The policy is replaced whole on every change; one bad
   `policy_statements` entry can lock out publishers. Destroying the module resets the topic policy
   to the AWS default before the topic is deleted.
-- **Data protection availability.** AWS closed message data protection to new customers on
-  2026-04-30; existing users keep it. Behaviour on apply in a new account and FIFO support are not
-  documented. The AWS alternative is a Lambda and Bedrock Guardrails design.
+- **No message data protection.** AWS closed that feature to new customers, so the module does not
+  offer it. The AWS alternative is a Lambda function with Bedrock Guardrails.
 - **`signature_version` default is 2** (SHA256). The AWS default is 1.
 - **Cross-account and cross-Region** subscriptions are out of scope and fail at plan.
 
@@ -402,8 +388,7 @@ plan. Two `check` warnings: alarms on with `sns_topic_arn = null` (the alarms ha
 
 From [SNS quotas](https://docs.aws.amazon.com/general/latest/gr/sns.html) and the `CreateTopic`
 API: topic names up to 256 characters including `.fifo`; messages up to 262144 bytes by default and
-1048576 with `maximum_message_size` (only up to 100 subscriptions); data protection policy up to
-30720 characters; archive retention 1 to 365 days.
+1048576 with `maximum_message_size` (only up to 100 subscriptions); archive retention 1 to 365 days.
 
 Not checked at plan, because they are adjustable quotas (standard 08 section 8.9; AWS raises them
 on a quota increase request):
@@ -419,10 +404,9 @@ on a quota increase request):
 `sns:CreateTopic`, `sns:TagResource`, `sns:SetTopicAttributes`, `sns:GetTopicAttributes`,
 `sns:DeleteTopic`, `sns:Subscribe`, `sns:SetSubscriptionAttributes`,
 `sns:GetSubscriptionAttributes`, `sns:Unsubscribe`, `sns:ListSubscriptionsByTopic` (the provider
-tolerates its absence), `sns:PutDataProtectionPolicy`, `sns:GetDataProtectionPolicy`,
+tolerates its absence),
 `kms:DescribeKey` for the key check, and the CloudWatch alarm permissions listed in
-`observability/cloudwatch/alarm`. Data protection audit destinations need extra `logs:`,
-`firehose:` or `s3:` actions. Whether `SetTopicAttributes` with a KMS key needs KMS actions on the
+`observability/cloudwatch/alarm`. Whether `SetTopicAttributes` with a KMS key needs KMS actions on the
 deployer is checked in the sandbox test.
 
 ## Open Questions
@@ -437,7 +421,7 @@ is accepted as an endpoint (accepted here).
 ## Sources
 
 - Provider `hashicorp/aws` v6.75.0: `website/docs/r/sns_topic`, `sns_topic_policy`,
-  `sns_topic_subscription`, `sns_topic_data_protection_policy`; `internal/service/sns/topic.go`,
+  `sns_topic_subscription`; `internal/service/sns/topic.go`,
   `topic_subscription.go`, `topic_policy.go`.
 - SNS developer guide: [server-side encryption](https://docs.aws.amazon.com/sns/latest/dg/sns-server-side-encryption.html),
   [key management](https://docs.aws.amazon.com/sns/latest/dg/sns-key-management.html),
@@ -446,8 +430,7 @@ is accepted as an endpoint (accepted here).
   [dead-letter queues](https://docs.aws.amazon.com/sns/latest/dg/sns-dead-letter-queues.html),
   [FIFO topics](https://docs.aws.amazon.com/sns/latest/dg/sns-fifo-topics.html),
   [message archiving](https://docs.aws.amazon.com/sns/latest/dg/message-archiving-and-replay-topic-owner.html),
-  [monitoring](https://docs.aws.amazon.com/sns/latest/dg/sns-monitoring-using-cloudwatch.html),
-  [data protection policies](https://docs.aws.amazon.com/sns/latest/dg/sns-message-data-protection-policies.html).
+  [monitoring](https://docs.aws.amazon.com/sns/latest/dg/sns-monitoring-using-cloudwatch.html).
 - SNS API: [CreateTopic](https://docs.aws.amazon.com/sns/latest/api/API_CreateTopic.html),
   [Subscribe](https://docs.aws.amazon.com/sns/latest/api/API_Subscribe.html).
 - Lambda: [using Lambda with SNS](https://docs.aws.amazon.com/lambda/latest/dg/with-sns.html).

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Breaking: needs Terraform `>= 1.17.0`.
+
 Breaking rewrite of `compute/eks/cluster` to the AWS module standard. No `moved` or `removed`
 blocks are provided (standard 05). Plan for the state steps and recreations below before upgrading
 an existing cluster, and read the plan before you apply.

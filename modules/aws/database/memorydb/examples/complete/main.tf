@@ -1,5 +1,5 @@
 terraform {
-  required_version = ">= 1.9.0"
+  required_version = ">= 1.17.0"
 
   required_providers {
     aws = {
@@ -11,12 +11,6 @@ terraform {
 
 provider "aws" {
   region = "us-east-1"
-}
-
-# security/kms declares an aws.replica alias; this example creates no replica key.
-provider "aws" {
-  alias  = "replica"
-  region = "us-west-2"
 }
 
 data "aws_caller_identity" "current" {}
@@ -32,11 +26,6 @@ locals {
 # role that runs Terraform is a key user (README statement KP1). AWS creates one grant per cluster.
 module "kms" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-
-  providers = {
-    aws         = aws
-    aws.replica = aws.replica
-  }
 
   application = "orders"
   environment = "prod"

@@ -4,6 +4,7 @@ Releases are tagged `aws/analytics/redshift/v<semver>`.
 
 ## Unreleased
 
+- Breaking: needs Terraform `>= 1.17.0`.
 - New module. Creates one Redshift Serverless namespace (encrypted with the caller's `kms_key_arn`,
   admin password managed by Redshift in Secrets Manager) and one workgroup, private by default.
 - The admin password is never an input and never in state.

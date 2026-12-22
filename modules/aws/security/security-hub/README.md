@@ -126,7 +126,7 @@ CSPM; the pages below are the Security Hub (V2) ones this module manages:
 
 | Name | Version |
 | --- | --- |
-| terraform | `>= 1.9.0` |
+| terraform | `>= 1.17.0` |
 | hashicorp/aws | `>= 6.75.0` (validated against 6.75.0) |
 
 The module has no provider block and no provider aliases.
@@ -161,11 +161,6 @@ the key policy statements K1 to K3. The full file is `examples/complete/main.tf`
 ```hcl
 module "connector_key" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-
-  providers = {
-    aws         = aws
-    aws.replica = aws.replica
-  }
 
   application = "payments"
   environment = "prod"

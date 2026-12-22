@@ -167,7 +167,7 @@ Security: [Security in AWS Network Firewall](https://docs.aws.amazon.com/network
 
 | Name | Version |
 | --- | --- |
-| terraform | >= 1.9.0 |
+| terraform | >= 1.17.0 |
 | aws (`hashicorp/aws`) | >= 6.75.0 |
 
 Validated against Terraform 1.17.3 and `hashicorp/aws` 6.75.0. The module has no `provider` block and

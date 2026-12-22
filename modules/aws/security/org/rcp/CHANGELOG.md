@@ -4,6 +4,7 @@ Releases are tagged `aws/security/org/rcp/v<semver>`.
 
 ## Unreleased
 
+- Breaking: needs Terraform `>= 1.17.0`.
 - New module. Creates one resource control policy and explicit attachments keyed by target name.
 - `Principal` is rendered as `"*"`, as AWS requires; callers do not set it.
 - Refuses an `Allow` statement without a principal-scoping condition key, and an `Allow` with `Action "*"` and `Resource "*"`.

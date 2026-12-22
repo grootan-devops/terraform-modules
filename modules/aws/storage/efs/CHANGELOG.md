@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Breaking: needs Terraform `>= 1.17.0`.
+
 Breaking rewrite of `storage/efs` to the AWS module standard. No backward compatibility is kept and
 no `moved` or `removed` blocks are provided (standard 05). Bump the major version (or the minor
 version while pre-1.0). Read the migration notes before upgrading an existing file system.

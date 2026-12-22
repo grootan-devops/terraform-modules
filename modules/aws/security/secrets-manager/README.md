@@ -178,7 +178,7 @@ CloudTrail to EventBridge (`RotationFailed`, `RotationAbandoned`, `TestRotationF
 
 | Name | Version |
 | --- | --- |
-| Terraform | `>= 1.11.0` (ephemeral input and write-only argument) |
+| Terraform | `>= 1.17.0` (ephemeral input and write-only argument) |
 | `hashicorp/aws` | `>= 6.75.0` |
 
 Validated against `hashicorp/aws` **6.75.0** with Terraform 1.17.3 (mock provider; no live AWS

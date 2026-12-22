@@ -1,5 +1,5 @@
 terraform {
-  required_version = ">= 1.9.0"
+  required_version = ">= 1.17.0"
 
   required_providers {
     aws = {
@@ -12,11 +12,6 @@ terraform {
 # security/kms creates the key; its ARN is unknown until apply.
 module "kms" {
   source = "../../../../../security/kms"
-
-  providers = {
-    aws         = aws
-    aws.replica = aws
-  }
 
   application = "orders"
   environment = "dev"

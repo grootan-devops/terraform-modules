@@ -1,67 +1,199 @@
 # AWS KMS Key Module
 
-Creates one customer managed AWS KMS key with an inline key policy built from typed inputs, an alias
-`alias/<application>-<environment>-<name>`, and optionally one multi-Region replica key with its own
-alias. The caller uses it at the root of its stack and passes the key `arn` to service modules.
-Service modules do not call it; each one validates the key it is given inline (module standard 3.3).
+Creates one customer managed AWS KMS key with its alias, key policy, grants and multi-Region replicas.
+Call it at the root of a stack and pass its `arn` to the `kms_key_arn` input of other modules. Service
+modules never call it; each one checks the key it is given (module standard 3.3).
+
+With only `application`, `environment` and `name` set, you get an enabled symmetric key, rotated every
+365 days, deleted only after a 30-day window, that trusts this AWS account and nothing outside it.
 
 ### Architecture & Managed Resources
 
-| Resource | Owned | When |
+```mermaid
+flowchart LR
+  subgraph inputs[Inputs]
+    names[application, environment, name]
+    keyopts[key_usage, key_spec, rotation, enabled, multi_region, ...]
+    presets[administrator_arns, key_user_arns, decrypt_only_arns, grant_user_arns]
+    services[service_principals]
+    custom[key_policy_statements]
+    grantsin[grants]
+    replicasin[replicas]
+  end
+
+  subgraph primary[Primary Region]
+    key[aws_kms_key.this]
+    alias[aws_kms_alias.this]
+    policy[aws_kms_key_policy.this]
+    grant["aws_kms_grant.this[name]"]
+  end
+
+  subgraph other[Each replica Region]
+    rkey["aws_kms_replica_key.this[label]"]
+    ralias["aws_kms_alias.replica[label]"]
+  end
+
+  subgraph outputs[Outputs]
+    id[id]
+    arn[arn]
+    aliasout[alias]
+  end
+
+  names --> key
+  names --> alias
+  keyopts --> key
+  presets --> policy
+  services --> policy
+  custom --> policy
+  policy -->|key_id| key
+  alias -->|target_key_id| key
+  grantsin --> grant
+  grant -->|key_id| key
+  grant -.->|when replica is set| rkey
+  replicasin --> rkey
+  rkey -->|primary_key_arn| key
+  policy -.->|same statements| rkey
+  ralias -->|target_key_id| rkey
+
+  key --> id
+  key --> arn
+  alias --> aliasout
+  arn -->|kms_key_arn| consumer[S3, RDS, SQS and other modules]
+```
+
+| Resource | Created | Controlled by |
 | --- | --- | --- |
-| `aws_kms_key.this` | Yes | Always |
-| `aws_kms_alias.this` | Yes | Always, `alias/<rendered_name>` |
-| `aws_kms_replica_key.this[0]` | Yes | `replica.create = true` (requires `multi_region = true`), through the `aws.replica` provider |
-| `aws_kms_alias.replica[0]` | Yes | With the replica, same alias name in the replica Region |
-| `data.aws_caller_identity.current`, `data.aws_partition.current` | Read | Always: root principal and the same-account check |
-| `data.aws_region.primary[0]`, `data.aws_region.replica[0]` | Read | With the replica: the two Regions must differ |
-| IAM roles, service resources | Referenced | ARNs passed in through `administrator_arns`, `key_user_arns`, `decrypt_only_arns`, `grant_user_arns`, `service_principals` |
+| `aws_kms_key.this` | Always | The key inputs |
+| `aws_kms_alias.this` | Always | `alias`; default `alias/<application>-<environment>-<name>` |
+| `aws_kms_key_policy.this` | Always | The five principal inputs and `key_policy_statements` |
+| `aws_kms_grant.this["<grant name>"]` | One per `grants` entry | `grants` |
+| `aws_kms_replica_key.this["<label>"]` | One per `replicas` entry | `replicas` |
+| `aws_kms_alias.replica["<label>"]` | One per `replicas` entry | Same alias name as the primary |
 
-Out of scope: `aws_kms_grant` (`grant_user_arns` only writes the policy statement), imported key
-material, external and custom key stores, `is_enabled`, cross-account principals, a second replica
-Region per module call, a `region` input, and changing an existing key's policy.
+The module also reads the caller's account, partition and, with replicas, Region.
 
-Rotation is on by default for symmetric `ENCRYPT_DECRYPT` keys (365 days, `rotation.period_in_days`
-90 to 2560). It is off for asymmetric, HMAC and key-agreement keys, because AWS does not rotate them.
-When rotation is off the module passes `null` for both rotation arguments.
+Not covered: importing your own key material (`aws_kms_external_key`), creating a custom key store
+(pass the ID of an existing one), and `ENCAPSULATE_DECAPSULATE` keys.
 
-Baseline features (standard section 3):
+#### Choosing inputs
 
-| Feature | Behaviour |
+Follow these rules when you write a call to this module, by hand or with an AI assistant.
+
+| You need to | Use |
 | --- | --- |
-| Alarms | None. `SuccessfulRequest` has no meaningful threshold, `SecondsUntilKeyMaterialExpiration` applies to imported key material only, and the CloudHSM and XKS metrics apply to custom key stores only. None of these are in scope. |
-| Backup | Exempt. Recovery comes from the 7 to 30 day deletion window (`deletion_window_in_days`, default 30) and the optional replica. A scheduled deletion can be cancelled within the window. |
-| KMS | This module is the key. Flat inputs replace the `kms` object. |
-| HA | `multi_region` plus `replica.create`. KMS is Regional; the replica is the failover path. No `ha` object. |
-| Logging | None. CloudTrail records KMS API calls. |
+| Encrypt data in S3, RDS, SQS and similar | The defaults. Do not set `key_usage` or `key_spec`. |
+| Let a role in this account use the key | `key_user_arns` |
+| Let a role in this account only read | `decrypt_only_arns` |
+| Let a role manage the key | `administrator_arns` |
+| Let a role hand the key to AWS services such as EBS | `grant_user_arns` |
+| Let an AWS service use the key directly | `service_principals`, with `source_accounts` and `source_arns` |
+| Let another account or the organization use the key | `key_policy_statements` |
+| Deny something, or use a condition the other inputs lack | `key_policy_statements` |
+| Give access to a role created by a module that takes this key's `arn` | `grants` |
+| Limit access to one encryption context | `grants` with `constraints` |
+| Use the key in another Region | `multi_region = true` and `replicas` |
+| Sign data, or Route 53 DNSSEC | `key_usage = "SIGN_VERIFY"` and a matching `key_spec` |
+| Stop all use of the key for now | `enabled = false` |
+
+1. Set `application`, `environment` and `name`. Add another input only when the table calls for it.
+2. Pass `module.<label>.arn` to other modules, never the alias.
+3. Use map keys that stay the same. A changed key in `grants` or `replicas` destroys the old object and
+   creates a new one.
+4. Do not put a role in `key_user_arns` or the other policy inputs if its module takes this key's `arn`:
+   Terraform reports a cycle. Use `grants`, because the outputs do not wait for grants.
+5. Decide `multi_region`, `key_usage`, `key_spec`, `custom_key_store_id` and `xks_key_id` up front.
+   Changing any of them replaces the key, and data encrypted with the old key is lost once it is deleted.
+6. Leave `bypass_policy_lockout_safety_check` at `false`.
+7. Replicas need no second provider. Add `providers = { aws = aws.<alias> }` only to create the primary
+   key in another Region than your default provider, as a Route 53 DNSSEC key needs outside `us-east-1`.
+
+#### Argument coverage
+
+Every argument of the five resources in `hashicorp/aws` v6.75.0, and the input that sets it.
+
+`aws_kms_key`
+
+| Argument | Input |
+| --- | --- |
+| `description` | `description` |
+| `key_usage` | `key_usage` |
+| `customer_master_key_spec` | `key_spec` |
+| `is_enabled` | `enabled` |
+| `multi_region` | `multi_region` |
+| `enable_key_rotation`, `rotation_period_in_days` | `rotation.enabled`, `rotation.period_in_days` |
+| `deletion_window_in_days` | `deletion_window_in_days` |
+| `custom_key_store_id` | `custom_key_store_id` |
+| `xks_key_id` | `xks_key_id` |
+| `bypass_policy_lockout_safety_check` | `bypass_policy_lockout_safety_check` |
+| `tags` | `tags` plus the governance tags |
+| `timeouts.create` | `create_timeout` |
+| `policy` | Not set here; `aws_kms_key_policy` owns it |
+| `region` | Not an input: the key is created in the provider's Region (module standard, file 06) |
+
+`aws_kms_alias`
+
+| Argument | Input |
+| --- | --- |
+| `name` | `alias.name`, or built from `application`, `environment` and `name` |
+| `name_prefix` | `alias.name_prefix` |
+| `target_key_id` | Set by the module |
+| `region` | Provider Region; `replicas[*].region` for a replica's alias |
+
+`aws_kms_key_policy`
+
+| Argument | Input |
+| --- | --- |
+| `policy` | Built from the principal inputs and `key_policy_statements` |
+| `key_id` | Set by the module |
+| `bypass_policy_lockout_safety_check` | `bypass_policy_lockout_safety_check` |
+| `region` | Provider Region |
+
+`aws_kms_grant`
+
+| Argument | Input |
+| --- | --- |
+| `name` | The `grants` map key |
+| `key_id` | Set by the module; `grants[*].replica` selects a replica |
+| `grantee_principal` | `grants[*].grantee_principal` |
+| `operations` | `grants[*].operations` |
+| `constraints` | `grants[*].constraints` |
+| `retiring_principal` | `grants[*].retiring_principal` |
+| `retire_on_delete` | `grants[*].retire_on_delete` |
+| `grant_creation_tokens` | `grants[*].grant_creation_tokens` |
+| `region` | Set by the module |
+
+`aws_kms_replica_key`
+
+| Argument | Input |
+| --- | --- |
+| `region` | `replicas[*].region` |
+| `primary_key_arn` | Set by the module |
+| `description` | `replicas[*].description`, or the primary's |
+| `enabled` | `replicas[*].enabled` |
+| `deletion_window_in_days` | `replicas[*].deletion_window_in_days` |
+| `bypass_policy_lockout_safety_check` | `replicas[*].bypass_policy_lockout_safety_check` |
+| `policy` | The primary's statements, with `replicas[*].service_principals` when set |
+| `tags` | `tags`, `replicas[*].tags` and the governance tags |
 
 ### Security & Compliance Guardrails
 
 #### Key policy
 
-Statements are rendered in this fixed order with `jsonencode`. Every statement uses
-`Resource = "*"`, which in a key policy means "this key". KMS requires it.
+Statements appear in this order. `Resource = "*"` in a key policy means this key only.
 
-1. `EnableRootAccountPermissions`: the account root (`arn:<partition>:iam::<account>:root`) gets
-   `kms:*`. Always present.
-2. `KeyAdministrators` (when `administrator_arns` is not empty): the AWS default administrator
-   actions, with AWS's wildcards: `kms:Create*`, `kms:Describe*`, `kms:Enable*`, `kms:List*`,
-   `kms:Put*`, `kms:Update*`, `kms:Revoke*`, `kms:Disable*`, `kms:Get*`, `kms:Delete*`,
-   `kms:TagResource`, `kms:UntagResource`, `kms:ScheduleKeyDeletion`, `kms:CancelKeyDeletion`,
-   `kms:RotateKeyOnDemand`. With `multi_region = true`, also `kms:ReplicateKey` and
-   `kms:UpdatePrimaryRegion`.
-3. `KeyUsers` (when `key_user_arns` is not empty): the action set for the key type (table below).
-4. `DecryptOnly` (when `decrypt_only_arns` is not empty): `kms:Decrypt`. Only for `ENCRYPT_DECRYPT` keys.
-5. `GrantUsers` (when `grant_user_arns` is not empty): `kms:CreateGrant`, `kms:ListGrants`,
-   `kms:RevokeGrant` with `Bool kms:GrantIsForAWSResource = "true"`.
-6. `Service-<key>` per `service_principals` entry: `Principal.Service`, the listed actions, and the
-   conditions `StringEquals aws:SourceAccount`, `ArnLike aws:SourceArn` and
-   `StringEquals kms:EncryptionContext:<key>`. Each entry must set at least one of them.
-   `kms:CreateGrant` is moved into `Service-<key>-CreateGrant` with the same conditions plus
-   `Bool kms:GrantIsForAWSResource = "true"`. The split compares case-insensitively, and actions
-   are exact names (wildcards are rejected), so no wildcard can carry `kms:CreateGrant` past it.
+| Sid | From | Grants |
+| --- | --- | --- |
+| `EnableRootAccountPermissions` | Always | `kms:*` to this account's root |
+| `KeyAdministrators` | `administrator_arns` | The AWS default administrator actions, which use wildcards such as `kms:Create*` and `kms:Put*`, but never `kms:*` |
+| `KeyUsers` | `key_user_arns` | The actions for the key type, below |
+| `DecryptOnly` | `decrypt_only_arns` | `kms:Decrypt` |
+| `GrantUsers` | `grant_user_arns` | Create, list and revoke grants, only for AWS resources |
+| `Service-<label>` | `service_principals` | The listed actions, under the source or encryption context conditions |
+| `Service-<label>-CreateGrant` | `service_principals` with `kms:CreateGrant` | `kms:CreateGrant`, only for AWS resources |
+| `Custom-<label>` | `key_policy_statements` | What you write |
 
-Key-user actions by key type:
+The account root statement keeps the key manageable. It also means that any principal in the account
+whose IAM policy allows KMS actions on the key can use it, so control access to the key in IAM too.
 
 | Key type | Actions |
 | --- | --- |
@@ -71,72 +203,58 @@ Key-user actions by key type:
 | `GENERATE_VERIFY_MAC` | `kms:DescribeKey`, `kms:GenerateMac`, `kms:VerifyMac` |
 | `KEY_AGREEMENT` | `kms:DescribeKey`, `kms:GetPublicKey`, `kms:DeriveSharedSecret` |
 
-#### Key policy rule (standard 3.3)
+#### Checks at plan
 
-This module implements the key policy that standard 3.3 sets for every dedicated key:
+- An `Allow` in `key_policy_statements` needs exact action names. `*` as principal is accepted only
+  with a condition that limits it to named accounts or an organization, so the key is never public.
+- An `Allow` for an AWS service needs a source account, source ARN, organization or encryption context
+  condition, and cannot include administrator actions.
+- The four role inputs accept only roles in this account and partition. Use `key_policy_statements`
+  for another account.
+- A grant cannot go to an account root or a wildcard, its operations must suit the key type, and
+  `constraints` must set exactly one kind of encryption context.
+- `key_usage` and `key_spec` must be a pair that KMS allows, below.
 
-- **Account root, always.** `arn:<partition>:iam::<account>:root` gets `kms:*`. The key stays
-  manageable when `administrator_arns` is empty, and the root statement satisfies the KMS
-  policy-lockout safety check (`bypass_policy_lockout_safety_check` is always `false`). So a caller
-  that is not in `administrator_arns` can still create the key.
-- **Administrators, listed explicitly.** `administrator_arns` (may be empty) get the AWS default
-  key-administrator actions listed above, never `kms:*`. `kms:ReplicateKey` and
-  `kms:UpdatePrimaryRegion` are added only for multi-Region keys.
-- **Service principals, listed explicitly.** Each `service_principals` entry gets only the exact
-  actions it names, scoped by `aws:SourceAccount`, `aws:SourceArn` or an encryption-context
-  condition. Wildcards and administrator or root-only actions are rejected (see below).
-- **Roles, listed explicitly.** `key_user_arns`, `decrypt_only_arns` and `grant_user_arns` get the
-  fixed action sets above.
+These checks do not catch a `Deny` that locks out your own administrators. The KMS lockout check
+refuses a policy that would stop the caller from changing it again.
 
-Consequence of the root statement: any IAM principal in the account whose IAM policy allows KMS
-actions on the key can use or administer it. Isolation of the key depends on IAM policies in the
-account.
+#### Allowed key types
 
-#### Other controls
+`variables.tf` must match this table. `SM2` exists only in China Regions. Source:
+[Key spec reference](https://docs.aws.amazon.com/kms/latest/developerguide/symm-asymm-choose-key-spec.html).
 
-- Role ARNs in every principal input must be IAM role ARNs. A precondition on `aws_kms_key.this`
-  rejects any ARN outside the caller's account or partition. Cross-account principals are not
-  supported.
-- Service principals must match `^[a-z0-9.-]+\.amazonaws\.com(\.cn)?$`. Service actions must be
-  exact names matching `^kms:[A-Za-z0-9]+$`. Wildcards are rejected (`kms:*`, `kms:Create*`,
-  `kms:GenerateDataKey*` and so on): a wildcard could grant the root-only or administrator actions,
-  or hide `kms:CreateGrant` from the grant split. `kms:CreateGrant` must be spelled exactly so;
-  another casing such as `kms:creategrant` is rejected. Administrator and root-only actions are
-  also rejected for services, in any casing: `kms:PutKeyPolicy`, `kms:ScheduleKeyDeletion`,
-  `kms:DisableKey`, `kms:CancelKeyDeletion`, `kms:ReplicateKey`, `kms:UpdatePrimaryRegion`.
-  `kms:CreateGrant` is allowed, and only ever granted through the split statement with
-  `kms:GrantIsForAWSResource = "true"`. The same rules apply to `replica.service_principals`, and
-  each error names the failing map keys.
-- The key policy and `description` are stored in Terraform state and in CloudTrail. Do not put
-  secrets in either. The module handles no key material.
-- **IAM eventual consistency.** If a role and this key are created in the same apply, KMS can reject
-  the policy with an invalid-principal error, because the new role is not yet visible to KMS. Rerun
-  the apply. Where possible, create roles in an earlier apply.
+| `key_usage` | Allowed `key_spec` |
+| --- | --- |
+| `ENCRYPT_DECRYPT` | `SYMMETRIC_DEFAULT`, `RSA_2048`, `RSA_3072`, `RSA_4096`, `SM2` |
+| `SIGN_VERIFY` | `RSA_2048`, `RSA_3072`, `RSA_4096`, `ECC_NIST_P256`, `ECC_NIST_P384`, `ECC_NIST_P521`, `ECC_SECG_P256K1`, `ECC_NIST_EDWARDS25519`, `ML_DSA_44`, `ML_DSA_65`, `ML_DSA_87`, `SM2` |
+| `GENERATE_VERIFY_MAC` | `HMAC_224`, `HMAC_256`, `HMAC_384`, `HMAC_512` |
+| `KEY_AGREEMENT` | `ECC_NIST_P256`, `ECC_NIST_P384`, `ECC_NIST_P521`, `SM2` |
 
-#### Provider passing (`aws.replica`)
+#### Baseline features
 
-The module declares `configuration_aliases = [aws.replica]`, so every caller passes both providers.
-Without a replica, map the default provider:
+| Feature | Behaviour |
+| --- | --- |
+| Rotation | On for symmetric encryption keys, every 365 days. Off for other key types and custom key stores, where KMS does not rotate automatically. |
+| Deletion protection | KMS has no such switch. The deletion window (30 days by default) is the safeguard. |
+| Backup | Not supported by KMS. See [Restore](#restore) below. |
+| High availability | KMS is Regional and spans Availability Zones by design. `replicas` covers the loss of a Region. |
+| Logging | The module creates no log group. CloudTrail records KMS API calls. |
+| Alarms | None. KMS has no metric for the health of a normal key; its metrics cover imported key material and custom key stores. |
 
-```hcl
-providers = {
-  aws         = aws
-  aws.replica = aws
-}
-```
-
-With a replica, map an aliased provider for the replica Region. The replica Region must differ from
-the primary Region (a precondition checks it). A caller that omits `aws.replica` fails at
-`terraform init` with "Missing required provider configuration".
+Never put secrets in `description`, tags or encryption context: they appear in plain text in state and
+CloudTrail.
 
 ## Requirements & Providers
 
 | Name | Version |
 | --- | --- |
-| terraform | `>= 1.9.0` |
-| aws (`hashicorp/aws`) | `>= 6.75.0`, configuration aliases: `aws.replica` |
+| terraform | `>= 1.17.0` |
+| aws (`hashicorp/aws`) | `>= 6.75.0` |
 
-Validated against `hashicorp/aws` v6.75.0. The module has no `provider` block and no `region` input.
+One default `aws` provider is enough, including for replicas.
+
+Tested with Terraform 1.17.3 and provider 6.75.0. On 2026-12-22 none of the resources or arguments was
+deprecated in the provider, and AWS KMS was on none of the AWS maintenance, sunset or shutdown lists.
 
 ## Usage Examples
 
@@ -146,11 +264,6 @@ Validated against `hashicorp/aws` v6.75.0. The module has no `provider` block an
 module "kms" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
 
-  providers = {
-    aws         = aws
-    aws.replica = aws
-  }
-
   application = "orders"
   environment = "dev"
   name        = "data"
@@ -159,81 +272,164 @@ module "kms" {
 
 ### Complete Production Example
 
+All five resources. The organization ID is a placeholder.
+
 ```hcl
 provider "aws" {
   region = "us-east-1"
 }
 
-provider "aws" {
-  alias  = "replica"
-  region = "us-west-2"
+data "aws_caller_identity" "current" {}
+
+data "aws_iam_policy_document" "assume" {
+  statement {
+    actions = ["sts:AssumeRole"]
+
+    principals {
+      type        = "Service"
+      identifiers = ["ecs-tasks.amazonaws.com"]
+    }
+  }
+}
+
+# Stand-ins for the roles your stack already has.
+resource "aws_iam_role" "this" {
+  for_each = toset(["admin", "api", "batch", "reporting", "worker"])
+
+  name               = "orders-prod-${each.key}"
+  assume_role_policy = data.aws_iam_policy_document.assume.json
 }
 
 module "kms" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
 
-  providers = {
-    aws         = aws
-    aws.replica = aws.replica
-  }
-
   application = "orders"
   environment = "prod"
   name        = "data"
   description = "Encrypts order events and order records."
+  tags        = { Team = "payments" }
 
-  tags = {
-    Team = "payments"
-  }
+  # aws_kms_key. Everything here except multi_region is the default, shown for reference.
+  key_usage                          = "ENCRYPT_DECRYPT"
+  key_spec                           = "SYMMETRIC_DEFAULT"
+  enabled                            = true
+  multi_region                       = true
+  rotation                           = { period_in_days = 365 }
+  deletion_window_in_days            = 30
+  bypass_policy_lockout_safety_check = false
+  create_timeout                     = "2m"
 
-  deletion_window_in_days = 30
-  multi_region            = true
+  # aws_kms_alias. Omit for alias/orders-prod-data.
+  alias = { name = "orders/prod/data" }
 
-  rotation = {
-    period_in_days = 365
-  }
+  # aws_kms_key_policy: ready-made statements for roles in this account.
+  administrator_arns = [aws_iam_role.this["admin"].arn]
+  key_user_arns      = { api = aws_iam_role.this["api"].arn }
+  decrypt_only_arns  = { reporting = aws_iam_role.this["reporting"].arn }
+  grant_user_arns    = { batch = aws_iam_role.this["batch"].arn }
 
-  administrator_arns = ["arn:aws:iam::111122223333:role/kms-admin"]
-
-  key_user_arns = {
-    api    = "arn:aws:iam::111122223333:role/orders-api"
-    worker = "arn:aws:iam::111122223333:role/orders-worker"
-  }
-
-  decrypt_only_arns = {
-    reporting = "arn:aws:iam::111122223333:role/orders-reporting"
-  }
-
-  grant_user_arns = {
-    batch = "arn:aws:iam::111122223333:role/orders-batch"
-  }
-
+  # aws_kms_key_policy: AWS services.
   service_principals = {
     sns = {
       service         = "sns.amazonaws.com"
       actions         = ["kms:GenerateDataKey", "kms:Decrypt"]
-      source_accounts = ["111122223333"]
-      source_arns     = ["arn:aws:sns:us-east-1:111122223333:orders-events"]
+      source_accounts = [data.aws_caller_identity.current.account_id]
+      source_arns     = ["arn:aws:sns:us-east-1:${data.aws_caller_identity.current.account_id}:orders-events"]
     }
   }
 
-  replica = {
-    create                  = true
-    deletion_window_in_days = 30
+  # aws_kms_key_policy: anything else, one statement per map key.
+  key_policy_statements = {
+    org-decrypt = {
+      principals = { AWS = ["*"] }
+      actions    = ["kms:Decrypt", "kms:DescribeKey"]
+      conditions = [
+        { test = "StringEquals", variable = "aws:PrincipalOrgID", values = ["o-a1b2c3d4e5"] },
+        { test = "StringEquals", variable = "kms:EncryptionContext:Department", values = ["Finance"] },
+      ]
+    }
+
+    deny-lockout-bypass = {
+      effect     = "Deny"
+      principals = { AWS = ["*"] }
+      actions    = ["kms:PutKeyPolicy"]
+      conditions = [{ test = "Bool", variable = "kms:BypassPolicyLockoutSafetyCheck", values = ["true"] }]
+    }
+  }
+
+  # aws_kms_replica_key, plus an alias in each Region.
+  replicas = {
+    dr = {
+      region = "us-west-2"
+      tags   = { Role = "failover" }
+
+      # source_arns above names us-east-1, so this replica needs its own statement.
+      service_principals = {
+        sns = {
+          service         = "sns.amazonaws.com"
+          actions         = ["kms:GenerateDataKey", "kms:Decrypt"]
+          source_accounts = [data.aws_caller_identity.current.account_id]
+          source_arns     = ["arn:aws:sns:us-west-2:${data.aws_caller_identity.current.account_id}:orders-events"]
+        }
+      }
+    }
+  }
+
+  # aws_kms_grant: the map key is the grant name, and the module supplies the key ID.
+  grants = {
+    worker = {
+      grantee_principal = aws_iam_role.this["worker"].arn
+      operations        = ["Encrypt", "Decrypt", "GenerateDataKey"]
+      constraints = {
+        encryption_context_equals = { Department = "Finance" }
+      }
+    }
+
+    worker-dr = {
+      replica            = "dr"
+      grantee_principal  = aws_iam_role.this["worker"].arn
+      operations         = ["Decrypt"]
+      retiring_principal = aws_iam_role.this["admin"].arn
+      constraints = {
+        encryption_context_subset = { Department = "Finance" }
+      }
+    }
   }
 }
 ```
 
-Route 53 DNSSEC signing key (the key must be in `us-east-1`):
+#### Use the key in another module
+
+```hcl
+module "queue" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sqs?ref=<version>"
+
+  application = "orders"
+  environment = "prod"
+  name        = "events"
+  kms_key_arn = module.kms.arn
+}
+```
+
+#### Use a replica in another Region
+
+A replica has the primary's key ID and account, so only the Region in the ARN differs. `arn` waits for
+the replicas, so the replica exists before anything uses this value:
+
+```hcl
+locals {
+  replica_key_arn = replace(module.kms.arn, "us-east-1", "us-west-2")
+}
+```
+
+#### Route 53 DNSSEC signing key
+
+The key must be in `us-east-1`. If your default provider is in another Region, add
+`providers = { aws = aws.<us-east-1 alias> }`.
 
 ```hcl
 module "dnssec_key" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-
-  providers = {
-    aws         = aws
-    aws.replica = aws
-  }
 
   application = "edge"
   environment = "prod"
@@ -256,68 +452,96 @@ module "dnssec_key" {
 
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | --- |
-| `application` | Application label; first part of the rendered name. | `string` | `**Required**` | Yes |
-| `environment` | `dev`, `staging` or `prod`. A label only. | `string` | `**Required**` | Yes |
-| `name` | Key name. `alias/<application>-<environment>-<name>` must match `^alias/[a-zA-Z0-9/_-]+$`, be at most 256 characters, and not begin with `alias/aws/`. | `string` | `**Required**` | Yes |
-| `tags` | Additional tags. Governance tags win. | `map(string)` | `{}` | No |
-| `description` | Key description, at most 8192 characters. No secrets. | `string` | `null` (renders `KMS key <rendered_name>`) | No |
-| `key_usage` | `ENCRYPT_DECRYPT`, `SIGN_VERIFY`, `GENERATE_VERIFY_MAC` or `KEY_AGREEMENT`. Replaces the key on change. | `string` | `"ENCRYPT_DECRYPT"` | No |
-| `key_spec` | `SYMMETRIC_DEFAULT`, `RSA_2048/3072/4096`, `HMAC_224/256/384/512`, `ECC_NIST_P256/P384/P521`, `ECC_SECG_P256K1`, `ML_DSA_44/65/87`, `SM2` (China Regions), `ECC_NIST_EDWARDS25519`. Replaces the key on change. | `string` | `"SYMMETRIC_DEFAULT"` | No |
-| `multi_region` | Multi-Region primary key. Replaces the key on change. | `bool` | `false` | No |
-| `rotation` | `enabled` (`null` = on for symmetric encryption keys, off otherwise; `true` only for symmetric encryption keys) and `period_in_days` (90 to 2560). | `object({...})` | `{}` (`enabled = null`, `period_in_days = 365`) | No |
-| `deletion_window_in_days` | 7 to 30. | `number` | `30` | No |
-| `administrator_arns` | IAM role ARNs in this account. May be empty. | `list(string)` | `[]` | No |
-| `key_user_arns` | Label to IAM role ARN; key-user actions for the key type. | `map(string)` | `{}` | No |
-| `decrypt_only_arns` | Label to IAM role ARN; `kms:Decrypt` only. `ENCRYPT_DECRYPT` keys only. | `map(string)` | `{}` | No |
-| `grant_user_arns` | Label to IAM role ARN; grant actions for AWS resources only. | `map(string)` | `{}` | No |
-| `service_principals` | Label to `{ service, actions, source_accounts = [], source_arns = [], encryption_context = {} }`. Actions are exact `kms:` names: no wildcards, no administrator or root-only actions. At least one condition; `encryption_context` only on symmetric encryption keys. | `map(object({...}))` | `{}` | No |
-| `replica` | `{ create = false, deletion_window_in_days = 30, description = null, service_principals = null }`. `create = true` needs `multi_region = true`, and `<rendered_name>-replica` (the replica `Name` tag) must be at most 256 characters. `service_principals = null` reuses the primary's. | `object({...})` | `{}` | No |
+| `application` | First part of the name. | `string` | `**Required**` | Yes |
+| `environment` | `dev`, `staging` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
+| `name` | Last part of the name. Letters, digits, `/`, `_` and `-`. | `string` | `**Required**` | Yes |
+| `tags` | Extra tags, at most 46. `Application`, `Environment`, `Name` and `ManagedBy` always win. | `map(string)` | `{}` | No |
+| `description` | Key description. | `string` | `null` (`KMS key <application>-<environment>-<name>`) | No |
+| `key_usage` | `ENCRYPT_DECRYPT`, `SIGN_VERIFY`, `GENERATE_VERIFY_MAC` or `KEY_AGREEMENT`. Replaces the key. | `string` | `"ENCRYPT_DECRYPT"` | No |
+| `key_spec` | Key type; must suit `key_usage`. Replaces the key. | `string` | `"SYMMETRIC_DEFAULT"` | No |
+| `multi_region` | Multi-Region primary key. Needed for `replicas`. Replaces the key. | `bool` | `false` | No |
+| `rotation` | `{ enabled, period_in_days }`. `enabled = null` means on where KMS supports it. Period 90 to 2560. | `object({...})` | `{}` (on where supported, 365 days) | No |
+| `deletion_window_in_days` | Days before a destroyed key is deleted, 7 to 30. | `number` | `30` | No |
+| `enabled` | `false` blocks all use of the primary key. | `bool` | `true` | No |
+| `custom_key_store_id` | Existing CloudHSM or external key store. Symmetric, single-Region keys only. Replaces the key. | `string` | `null` | No |
+| `xks_key_id` | Key ID in an external key store. Needs `custom_key_store_id`. Replaces the key. | `string` | `null` | No |
+| `bypass_policy_lockout_safety_check` | Skip the KMS lockout check. Keep `false`. | `bool` | `false` | No |
+| `create_timeout` | How long to wait for the key to be created. | `string` | `"2m"` | No |
+| `alias` | `{ name, name_prefix }`, without `alias/`. Set at most one. | `object({...})` | `{}` | No |
+| `administrator_arns` | Roles that manage the key. | `list(string)` | `[]` | No |
+| `key_user_arns` | Label to role ARN: use the key. | `map(string)` | `{}` | No |
+| `decrypt_only_arns` | Label to role ARN: decrypt only. | `map(string)` | `{}` | No |
+| `grant_user_arns` | Label to role ARN: manage grants for AWS resources. | `map(string)` | `{}` | No |
+| `service_principals` | Label to `{ service, actions, source_accounts, source_arns, encryption_context }`. At least one of the last three. | `map(object({...}))` | `{}` | No |
+| `key_policy_statements` | Label to `{ effect = "Allow", principals, actions, conditions = [], include_replicas = true }`. `principals` is `{ AWS = [...], Service = [...] }`; a condition is `{ test, variable, values }`. | `map(object({...}))` | `{}` | No |
+| `grants` | Grant name to `{ grantee_principal, operations, constraints = null, retiring_principal = null, retire_on_delete = false, grant_creation_tokens = null, replica = null }`. `constraints` is `{ encryption_context_equals }` or `{ encryption_context_subset }`. | `map(object({...}))` | `{}` | No |
+| `replicas` | Label to `{ region, description = null, enabled = true, deletion_window_in_days = 30, bypass_policy_lockout_safety_check = false, tags = {}, service_principals = null }`. Null `service_principals` reuses the primary's. | `map(object({...}))` | `{}` | No |
 
 ## Outputs Specification
 
 | Name | Description | Sensitive |
 | --- | --- | --- |
-| `id` | Key ID of the primary key. | No |
-| `arn` | Key ARN. Consumers reference this, not the alias. | No |
-| `name` | Alias name `alias/<rendered_name>`. | No |
-| `alias_arn` | Alias ARN. | No |
-| `replica_arn` | Replica key ARN; `null` unless `replica.create = true`. | No |
-| `replica_id` | Replica key ID; `null` unless `replica.create = true`. | No |
-| `replica_alias_arn` | Replica alias ARN; `null` unless `replica.create = true`. | No |
+| `id` | Key ID. | No |
+| `arn` | Key ARN. Used by the `kms_key_arn` input of other modules. | No |
+| `alias` | Alias name, including `alias/`. For application code that names the key in SDK calls, for example through an environment variable. | No |
 
-`id`, `arn` and `name` are the file 04 baseline. `alias_arn` and the three replica outputs are
-module-specific. The module creates no role, alarm or backup plan, so `role_arn`, `alarm_arns`,
-`backup_plan_arn` and `kms_key_arn` are not exported.
+`id` and `arn` are ready only after the key policy and the replicas are applied.
 
 ## Lifecycle and Recreation
 
-- `key_spec`, `key_usage` and `multi_region` replace the key. The old key enters its deletion window.
-- The alias `name` is ForceNew. Changing `application`, `environment` or `name` recreates the alias,
-  not the key, and leaves a short gap with no alias. Consumers reference `arn`, not the alias.
-- A replica's `primary_key_arn` is ForceNew, so replacing the primary also replaces the replica.
-- Destroying the key schedules deletion after `deletion_window_in_days` (7 to 30, default 30).
-- To remove a replica, set `replica.create = false` and apply first. Remove the `aws.replica`
-  mapping or the aliased provider only after that apply. Removing the provider while the replica
-  exists leaves Terraform unable to destroy it.
-- One replica Region per module call: the provider alias is static.
+| Change | Effect |
+| --- | --- |
+| `key_usage`, `key_spec`, `multi_region`, `custom_key_store_id`, `xks_key_id` | **Replaces the key.** The old one is scheduled for deletion, and after the window its data cannot be read. |
+| `application`, `environment`, `name`, `alias` | Replaces the alias, not the key |
+| Anything in a `grants` entry, or its name | Replaces the grant, so access stops briefly |
+| The label or `region` of a `replicas` entry | Replaces the replica key |
+| `enabled = false` | Stops all use of the primary key until you set it back |
+
+- By default a destroyed grant is revoked. `retire_on_delete = true` retires it instead, which works
+  only if Terraform runs as a principal that may retire it.
+- Disabling the primary key does not disable its replicas. Set `enabled` on each one.
+- KMS does not create grants on a disabled key. Add grants before you set `enabled = false`.
+- Rotation is set on the primary key and applies to its replicas.
+
+### Restore
+
+To undo a deletion inside the window:
+
+1. Cancel it with `aws kms cancel-key-deletion --key-id <id>`. The key comes back disabled.
+2. Turn it on with `aws kms enable-key --key-id <id>`.
+3. If Terraform already removed the key from state, bring it back with
+   `terraform import 'module.kms.aws_kms_key.this' <id>`, then apply.
+
+After the window nobody can recover the key or the data it encrypted, AWS included.
+
+### What can fail
+
+| You see | Cause | Do |
+| --- | --- | --- |
+| Apply fails with an invalid principal | A role created in the same apply is not visible to KMS yet | Apply again |
+| `Cycle` error at plan | A role from a module that takes this key's `arn` is in a policy input | Give it access through `grants` |
+| `AccessDenied` for a role that was recreated | A recreated role is a new principal to KMS | Apply again |
+| `DisabledException` | The key is disabled or was scheduled for deletion | Set `enabled = true`, or restore it |
+| `ThrottlingException` | The account's KMS request quota | Use data key caching or S3 Bucket Keys, or request more |
+
+### Cost and quotas
+
+- Each key costs $1 a month, and **each replica is a key of its own**. The first two rotations add $1 a
+  month each. Requests are charged on top ([pricing](https://aws.amazon.com/kms/pricing/)).
+- Default quotas: 100,000 keys per Region, 50 aliases and 50,000 grants per key. All can be raised
+  ([quotas](https://docs.aws.amazon.com/kms/latest/developerguide/resource-limits.html)).
 
 ## Known Caveats
 
-- KMS limits the number of tags per key. The four governance tags, caller `tags` and the provider's
-  `default_tags` all count against that limit.
-- The module checks the account and partition of role ARNs, not that the roles exist. A role that
-  is deleted and recreated with the same name is a new principal to KMS; check the key policy after
-  recreating a role.
-- Key policies are limited in size by KMS. Very large principal or service maps can exceed it, and
-  that fails at apply.
+- A key policy can be at most 32 KB. Use grants for many principals.
+- `SM2` keys exist only in China Regions. The module does not check the Region for you.
 
 ## AWS References
 
+- Key policies: https://docs.aws.amazon.com/kms/latest/developerguide/key-policies.html
 - Default key policy: https://docs.aws.amazon.com/kms/latest/developerguide/key-policy-default.html
-- Key policy conditions (`kms:GrantIsForAWSResource`, `kms:EncryptionContext:`): https://docs.aws.amazon.com/kms/latest/developerguide/conditions-kms.html
-- Key rotation: https://docs.aws.amazon.com/kms/latest/developerguide/rotate-keys.html
+- KMS condition keys: https://docs.aws.amazon.com/kms/latest/developerguide/conditions-kms.html
+- Grants: https://docs.aws.amazon.com/kms/latest/developerguide/grants.html
 - Multi-Region keys: https://docs.aws.amazon.com/kms/latest/developerguide/multi-region-keys-overview.html
-- CreateKey and ReplicateKey API: https://docs.aws.amazon.com/kms/latest/APIReference/API_CreateKey.html, https://docs.aws.amazon.com/kms/latest/APIReference/API_ReplicateKey.html
-- CreateAlias API (alias rules): https://docs.aws.amazon.com/kms/latest/APIReference/API_CreateAlias.html
+- Key rotation: https://docs.aws.amazon.com/kms/latest/developerguide/rotate-keys.html
 - Quotas: https://docs.aws.amazon.com/kms/latest/developerguide/limits.html
-- Route 53 DNSSEC key requirements: https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/dns-configuring-dnssec-cmk-requirements.html

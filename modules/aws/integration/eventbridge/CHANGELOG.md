@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Breaking: needs Terraform `>= 1.17.0`.
 - Breaking: `name` is required and validated (1 to 40 lowercase letters, digits or hyphens). The
   empty default is removed; the rendered name is always `<application>-<environment>-<name>`.
 - Breaking: `environment` must be one of `dev`, `staging`, `prod`.

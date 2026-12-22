@@ -134,7 +134,7 @@ Namespace `AWS/Bedrock-AgentCore`, dimension `Resource` (the gateway ARN), one 5
 
 | Name | Version |
 | --- | --- |
-| terraform | >= 1.9.0 |
+| terraform | >= 1.17.0 |
 | aws (hashicorp/aws) | >= 6.75.0 |
 
 Child module: `observability/cloudwatch/alarm` (same release).

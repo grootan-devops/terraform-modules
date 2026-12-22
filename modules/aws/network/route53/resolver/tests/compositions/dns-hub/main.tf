@@ -1,5 +1,5 @@
 terraform {
-  required_version = ">= 1.9.0"
+  required_version = ">= 1.17.0"
 
   required_providers {
     aws = {
@@ -10,11 +10,6 @@ terraform {
 }
 
 provider "aws" {
-  region = "us-east-1"
-}
-
-provider "aws" {
-  alias  = "replica"
   region = "us-east-1"
 }
 
@@ -35,11 +30,6 @@ locals {
 
 module "kms" {
   source = "../../../../../../security/kms"
-
-  providers = {
-    aws         = aws
-    aws.replica = aws.replica
-  }
 
   application = local.application
   environment = local.environment

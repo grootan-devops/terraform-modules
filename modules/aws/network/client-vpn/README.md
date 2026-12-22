@@ -45,7 +45,7 @@ Official sources: [Client VPN](https://docs.aws.amazon.com/vpn/latest/clientvpn-
 
 | Name | Version |
 | --- | --- |
-| terraform | >= 1.9.0 |
+| terraform | >= 1.17.0 |
 | aws | >= 6.75.0 |
 
 ## Usage Examples

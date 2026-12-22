@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Breaking: needs Terraform `>= 1.17.0`.
+
 ### Added
 
 - `analytics/firehose`: one Amazon Data Firehose stream per module call, with exactly one

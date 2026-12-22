@@ -6,6 +6,8 @@ All notable changes to `modules/aws/security/ram` are recorded here. The format 
 
 ## [Unreleased]
 
+- Breaking: needs Terraform `>= 1.17.0`.
+
 ### Added
 
 - New module. Creates RAM resource shares (`aws_ram_resource_share`) keyed by `shares`, named

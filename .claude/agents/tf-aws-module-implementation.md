@@ -34,7 +34,7 @@ Load each with the Skill tool when its step starts.
 4. Keep locals to what is needed.
 5. KMS exactly as standard 03 section 3.3 writes it (input, inline key check, README key policy
    statements), with the allowed `key_spec` list, the `key_usage` and the caller key policy
-   statements from the spec. The `kms_key_arn` output per standard 04.
+   statements from the spec. Outputs per standard 04.
 6. Add the plan-time validations the spec lists (standard 8.9); each has an `expect_failures` test.
 7. Update the README to match the inputs, outputs, switches and alarm keys.
 

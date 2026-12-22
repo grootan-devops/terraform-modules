@@ -115,12 +115,11 @@ Example KP1 statement for an SNS producer:
 
 | Name | Version |
 | --- | --- |
-| terraform | `>= 1.9.0` |
+| terraform | `>= 1.17.0` |
 | aws (`hashicorp/aws`) | `>= 6.75.0` |
 
 The module has no `provider` block and no `region` input; the calling stack owns the provider and
-the Region. The module needs Terraform `>= 1.9.0`; the test files need Terraform `>= 1.11`, because
-they use the run-block `state_key` (added in Terraform 1.11). They were run with Terraform 1.17.3.
+the Region. The module needs Terraform `>= 1.17.0`. The tests were run with Terraform 1.17.3.
 `tests/compositions/queue-dlq` is a mock-only composition root (`security/kms`, `integration/dlq`
 and this module) that checks the two queues share the key and that their alarm keys are disjoint;
 see its README for how to run it.

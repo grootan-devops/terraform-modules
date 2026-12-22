@@ -96,14 +96,13 @@ reserved nodes or Service Quotas.
 
 | Name | Version |
 | --- | --- |
-| terraform | >= 1.9.0 |
+| terraform | >= 1.17.0 |
 | hashicorp/aws | >= 6.75.0 |
 
 Designed against `hashicorp/aws` 6.75.0 (argument names and types checked with
 `terraform providers schema -json`) and checked on Terraform 1.16.0 and on the latest stable
 release, 1.17.3 (standard 07): `fmt`, `validate`, unit tests with mock providers, the composition and
-both examples pass on both, with no AWS calls. No `ephemeral` or write-only
-argument is used, so the floor stays 1.9.0. Child module: `observability/cloudwatch/alarm` (same
+both examples pass on both, with no AWS calls. Child module: `observability/cloudwatch/alarm` (same
 release).
 
 ## Usage Examples

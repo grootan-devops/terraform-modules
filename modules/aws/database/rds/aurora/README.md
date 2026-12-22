@@ -128,7 +128,7 @@ Auto Scaling on secondaries (AWS does not support it).
 
 | Name | Version |
 | --- | --- |
-| terraform | `>= 1.11.0` (write-only `master_password_wo` with an ephemeral input) |
+| terraform | `>= 1.17.0` (write-only `master_password_wo` with an ephemeral input) |
 | hashicorp/aws | `>= 6.75.0`, configuration aliases: `aws.secondary` |
 
 Validated with Terraform 1.17.3 and `hashicorp/aws` 6.75.0 (mock providers only; no sandbox run yet).

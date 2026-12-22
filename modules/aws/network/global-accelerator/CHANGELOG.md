@@ -5,6 +5,8 @@ tagged `aws/network/global-accelerator/v<version>` (standard 05).
 
 ## Unreleased (0.1.0)
 
+- Breaking: needs Terraform `>= 1.17.0`.
+
 ### Added
 
 - New module: one Global Accelerator standard accelerator (IPV4 or DUAL_STACK, optional BYOIP

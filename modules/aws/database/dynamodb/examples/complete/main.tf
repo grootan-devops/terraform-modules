@@ -1,5 +1,5 @@
 terraform {
-  required_version = ">= 1.9.0"
+  required_version = ">= 1.17.0"
 
   required_providers {
     aws = {
@@ -11,12 +11,6 @@ terraform {
 
 provider "aws" {
   region = "us-east-1"
-}
-
-# Region of the global table replica and of the replica key.
-provider "aws" {
-  alias  = "us_west_2"
-  region = "us-west-2"
 }
 
 variable "deployer_role_arn" {
@@ -52,18 +46,13 @@ variable "alarm_topic_arn" {
 module "kms" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
 
-  providers = {
-    aws         = aws
-    aws.replica = aws.us_west_2
-  }
-
   application  = "orders"
   environment  = "prod"
   name         = "orders-table"
   multi_region = true
 
-  replica = {
-    create = true
+  replicas = {
+    west = { region = "us-west-2" }
   }
 
   key_user_arns = {
@@ -156,7 +145,8 @@ module "dynamodb" {
   # capacity). deletion_protection and point_in_time_recovery default to true.
   replicas = {
     "us-west-2" = {
-      kms_key_arn = module.kms.replica_arn
+      # A multi-Region replica key has the primary's ARN with its own Region.
+      kms_key_arn = replace(module.kms.arn, "us-east-1", "us-west-2")
     }
   }
 

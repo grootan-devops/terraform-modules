@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Breaking: needs Terraform `>= 1.17.0`.
+
 Breaking rewrite of `database/dynamodb` to the AWS module standard. Bump the major version (the
 minor version while the module is pre-1.0). No `moved` or `removed` blocks are provided. The table
 keeps its address `aws_dynamodb_table.this`, so state keeps the table; read the recreation notes

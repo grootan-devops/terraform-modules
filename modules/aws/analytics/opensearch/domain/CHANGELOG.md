@@ -5,6 +5,8 @@ per module (semver). Breaking changes and resource recreation are called out.
 
 ## [0.1.0] - Unreleased
 
+- Breaking: needs Terraform `>= 1.17.0`.
+
 ### Added
 
 - First release. One `aws_opensearch_domain` (OpenSearch engine only), validated against `hashicorp/aws` 6.75.0.

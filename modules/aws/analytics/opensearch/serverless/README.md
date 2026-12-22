@@ -90,13 +90,11 @@ Data access permission sets (source: [data access control](https://docs.aws.amaz
 
 | Name | Version |
 | --- | --- |
-| terraform | >= 1.9.0 |
+| terraform | >= 1.17.0 |
 | aws (`hashicorp/aws`) | >= 6.75.0 |
 
 Validated against `hashicorp/aws` 6.75.0 (provider docs, Go source and `terraform providers schema -json`).
-`fmt`, `validate` and the unit tests ran on Terraform 1.17.3; the spec names Terraform 1.16.0 as the
-test version. **Owner to confirm** which version the tests must run on. The floor is 1.9.0 because
-validations compare inputs with each other. No `ephemeral` or `_wo` arguments. No `region` variable
+`fmt`, `validate` and the unit tests ran on Terraform 1.17.3. No `ephemeral` or `_wo` arguments. No `region` variable
 and no provider block; the calling stack owns the Region.
 
 Schema note: in 6.75.0 `encryption_config`, `vector_options` and `capacity_limits` are list-of-object
@@ -144,11 +142,6 @@ private Dashboards, and alarms. Full file: `examples/complete/main.tf`.
 ```hcl
 module "kms" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-
-  providers = {
-    aws         = aws
-    aws.replica = aws
-  }
 
   application = "search"
   environment = "prod"

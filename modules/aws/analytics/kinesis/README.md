@@ -130,7 +130,7 @@ with an invalid-principal error; apply again once the roles exist.
 
 | Name | Version |
 | --- | --- |
-| terraform | >= 1.9.0 |
+| terraform | >= 1.17.0 |
 | aws (`hashicorp/aws`) | >= 6.75.0 |
 
 Validated against `hashicorp/aws` 6.75.0 with Terraform 1.17.3. The module has no `provider`
@@ -147,11 +147,6 @@ block and no `region` input: the calling stack's provider sets the Region.
 ```hcl
 module "kms" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-
-  providers = {
-    aws         = aws
-    aws.replica = aws
-  }
 
   application = "orders"
   environment = "dev"

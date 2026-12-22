@@ -1,17 +1,29 @@
 ## 4. Outputs
 
-Every module exports a baseline and nothing else unless it is listed in the module README:
+Every module exports `id` and `arn`. Add another output only when another module takes that value as an
+input.
 
 | Output | When |
 | --- | --- |
 | `id` | Always |
 | `arn` | Always |
-| `name` | Always |
-| `role_arn` | When the module creates a role alongside other resources. A module whose only resource is the role exports `arn` and no `role_arn` (for example `security/iam/role`) |
-| `kms_key_arn` | Always on a module that takes `kms_key_arn`: the caller's key, echoed or read back. Never null |
-| `endpoint` | When the resource has one |
-| `alarm_arns` | Map of alarm key to ARN, empty when alarms are off |
-| `backup_plan_arn` | When a backup plan is created |
+| Anything else | Only when another module needs it as an input |
 
-Do not export a whole resource. Outputs are a curated consumption surface, not a dump of resource
-attributes, because a whole-resource output freezes the provider schema into the module's API.
+Examples of outputs that pass this test:
+
+| Output | Passed to |
+| --- | --- |
+| `subnet_ids`, `vpc_id` from `network/vpc` | Databases, load balancers, compute |
+| `role_arn` from a module that creates a role | The key policy or resource policy that must allow the role |
+| `consumer_policy_json` from `integration/sqs` | `security/iam/role` |
+| `endpoint` from a database | The environment variables of a Lambda function or container |
+| `alarm_arns` | A composite alarm |
+
+- Do not output a value the caller already has: an input such as `kms_key_arn`, or a name built from
+  `application`, `environment` and `name`.
+- If the module manages several main resources, `id` and `arn` become the maps `ids` and `arns`, with
+  the same keys as the input map.
+- If AWS gives the resource no ARN or no ID, leave that output out and say so in the README.
+- In the README's outputs table, name the module or input that uses each output other than `id` and `arn`.
+- Fields to set on each output: file 13 section 13.2.
+- Adding an output later is safe. Removing one breaks callers, so when in doubt leave it out.

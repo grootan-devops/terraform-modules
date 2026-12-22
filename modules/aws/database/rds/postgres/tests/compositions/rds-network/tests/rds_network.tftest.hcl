@@ -150,11 +150,6 @@ mock_provider "aws" {
   }
 }
 
-mock_provider "aws" {
-  alias           = "replica"
-  override_during = plan
-}
-
 override_resource {
   target          = module.vpc.aws_subnet.this["private-0"]
   override_during = plan

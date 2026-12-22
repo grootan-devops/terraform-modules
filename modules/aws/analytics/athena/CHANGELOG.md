@@ -4,6 +4,7 @@ Releases are tagged `aws/analytics/athena/v<semver>`.
 
 ## Unreleased
 
+- Breaking: needs Terraform `>= 1.17.0`.
 - New module. Creates one Athena workgroup, encrypted with the caller's `kms_key_arn` for query
   results and customer content, and keyed data catalogs (GLUE or LAMBDA).
 - Workgroup configuration is enforced by default.

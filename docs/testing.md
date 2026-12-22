@@ -10,7 +10,7 @@ make validate    # full run (same as verify's second half)
 
 `tests/verify_modules.py` is the gate. For every module it asserts:
 
-- `required_version >= 1.9.0`, and the provider of its family (`hashicorp/aws`,
+- `required_version` is at least `>= 1.17.0` on AWS and `>= 1.9.0` on OneUptime, and the provider of its family (`hashicorp/aws`,
   `oneuptime/oneuptime`) wherever it declares a resource or data source.
 - The family's governance variables are declared: `application` and `environment` on AWS,
   `application` on OneUptime.

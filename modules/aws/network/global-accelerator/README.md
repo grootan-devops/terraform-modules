@@ -107,7 +107,7 @@ Design notes (standard 08 sections 8.1 to 8.6):
 
 | Name | Version |
 | --- | --- |
-| terraform | >= 1.9.0 |
+| terraform | >= 1.17.0 |
 | aws (`hashicorp/aws`) | >= 6.75.0 |
 
 Validated against Terraform 1.17.3 and `hashicorp/aws` 6.75.0. The provider passed to the module

@@ -1,5 +1,5 @@
 terraform {
-  required_version = ">= 1.11.0"
+  required_version = ">= 1.17.0"
 
   required_providers {
     aws = {
@@ -30,11 +30,6 @@ data "aws_caller_identity" "current" {}
 # need key access too (see "Caller key policy statements" in the module README).
 module "kms" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-
-  providers = {
-    aws         = aws
-    aws.replica = aws
-  }
 
   application = "orders"
   environment = "prod"

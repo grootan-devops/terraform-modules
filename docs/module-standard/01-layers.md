@@ -8,7 +8,7 @@
 Developers use Layer 2 by default and drop to Layer 1 only for options a pattern does not expose.
 A Layer 1 module never creates a stateful resource owned by another module. Integrations are
 passed in as contracts (section 8.2).
-Long-lived stateful resources are never created inside compute modules, and an ALB is never
-created inside an EC2 module.
+A module never creates a resource from another family for convenience: a compute module, for example,
+creates no database and no load balancer.
 
 Nesting stays at most two levels deep below `modules/aws/<category>/`.

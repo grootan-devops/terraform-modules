@@ -4,6 +4,7 @@ Releases are tagged `aws/security/org/ou/v<semver>`.
 
 ## Unreleased
 
+- Breaking: needs Terraform `>= 1.17.0`.
 - New module. Creates an OU tree keyed by name under `parent_id`, with `parent` naming another key or
   null.
 - Creates no account and moves no account.

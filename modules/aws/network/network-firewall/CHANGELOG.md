@@ -5,6 +5,8 @@ per module (standard 05).
 
 ## Unreleased
 
+- Breaking: needs Terraform `>= 1.17.0`.
+
 ### Added
 
 - New module: VPC-attached AWS Network Firewall (`aws_networkfirewall_firewall`) with subnet mappings,

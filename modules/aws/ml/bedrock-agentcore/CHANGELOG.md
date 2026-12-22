@@ -4,6 +4,7 @@ Releases are tagged `aws/ml/bedrock-agentcore/v<semver>`.
 
 ## Unreleased
 
+- Breaking: needs Terraform `>= 1.17.0`.
 - New module. Creates an AgentCore harness (a managed agent) on a Bedrock, OpenAI, Gemini or LiteLLM
   model, with its execution role, managed memory encrypted with the caller's KMS key, an optional Bedrock
   guardrail, an optional VPC placement and an optional OAuth authorizer.

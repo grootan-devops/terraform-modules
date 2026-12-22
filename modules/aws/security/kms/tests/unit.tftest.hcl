@@ -1,5 +1,5 @@
 # Unit tests for security/kms. Mock providers only: no credentials, no AWS calls.
-# Primary Region us-east-1, replica Region us-west-2, example account 111122223333.
+# Primary Region us-east-1, replica Regions us-west-2 and eu-west-1, example account 111122223333.
 
 mock_provider "aws" {
   mock_data "aws_caller_identity" {
@@ -27,32 +27,10 @@ mock_provider "aws" {
     }
   }
 
-  mock_resource "aws_kms_alias" {
-    defaults = {
-      arn = "arn:aws:kms:us-east-1:111122223333:alias/orders-dev-data"
-    }
-  }
-}
-
-mock_provider "aws" {
-  alias = "replica"
-
-  mock_data "aws_region" {
-    defaults = {
-      region = "us-west-2"
-    }
-  }
-
   mock_resource "aws_kms_replica_key" {
     defaults = {
       arn    = "arn:aws:kms:us-west-2:111122223333:key/mrk-1234abcd12ab34cd56ef1234567890ab"
       key_id = "mrk-1234abcd12ab34cd56ef1234567890ab"
-    }
-  }
-
-  mock_resource "aws_kms_alias" {
-    defaults = {
-      arn = "arn:aws:kms:us-west-2:111122223333:alias/orders-dev-data"
     }
   }
 }
@@ -70,19 +48,14 @@ variables {
 run "defaults" {
   command = plan
 
-  providers = {
-    aws         = aws
-    aws.replica = aws.replica
-  }
-
   assert {
     condition     = aws_kms_alias.this.name == "alias/orders-dev-data"
     error_message = "Alias must be alias/<application>-<environment>-<name>."
   }
 
   assert {
-    condition     = output.name == "alias/orders-dev-data"
-    error_message = "Output name must be the alias name."
+    condition     = output.alias == "alias/orders-dev-data"
+    error_message = "Output alias must be the alias name."
   }
 
   assert {
@@ -121,21 +94,21 @@ run "defaults" {
   }
 
   assert {
-    condition     = length(jsondecode(aws_kms_key.this.policy).Statement) == 1
+    condition     = length(jsondecode(aws_kms_key_policy.this.policy).Statement) == 1
     error_message = "Default policy must hold only the root statement."
   }
 
   assert {
-    condition     = jsondecode(aws_kms_key.this.policy).Version == "2012-10-17"
+    condition     = jsondecode(aws_kms_key_policy.this.policy).Version == "2012-10-17"
     error_message = "Policy version must be 2012-10-17."
   }
 
   assert {
     condition = (
-      jsondecode(aws_kms_key.this.policy).Statement[0].Sid == "EnableRootAccountPermissions" &&
-      jsondecode(aws_kms_key.this.policy).Statement[0].Principal.AWS == "arn:aws:iam::111122223333:root" &&
-      jsondecode(aws_kms_key.this.policy).Statement[0].Action == "kms:*" &&
-      jsondecode(aws_kms_key.this.policy).Statement[0].Resource == "*"
+      jsondecode(aws_kms_key_policy.this.policy).Statement[0].Sid == "EnableRootAccountPermissions" &&
+      jsondecode(aws_kms_key_policy.this.policy).Statement[0].Principal.AWS == "arn:aws:iam::111122223333:root" &&
+      jsondecode(aws_kms_key_policy.this.policy).Statement[0].Action == "kms:*" &&
+      jsondecode(aws_kms_key_policy.this.policy).Statement[0].Resource == "*"
     )
     error_message = "First statement must grant kms:* to the account root."
   }
@@ -146,18 +119,18 @@ run "defaults" {
   }
 
   assert {
-    condition     = output.replica_arn == null && output.replica_id == null && output.replica_alias_arn == null
-    error_message = "Replica outputs must be null without a replica."
+    condition     = length(aws_kms_grant.this) == 0
+    error_message = "No grant by default."
+  }
+
+  assert {
+    condition     = aws_kms_key.this.is_enabled == true && aws_kms_key_policy.this.bypass_policy_lockout_safety_check == false
+    error_message = "The key must be enabled and the key policy lockout check on by default."
   }
 }
 
 run "environment_label_only" {
   command = plan
-
-  providers = {
-    aws         = aws
-    aws.replica = aws.replica
-  }
 
   variables {
     environment = "prod"
@@ -174,7 +147,7 @@ run "environment_label_only" {
       aws_kms_key.this.rotation_period_in_days == 365 &&
       aws_kms_key.this.deletion_window_in_days == 30 &&
       aws_kms_key.this.multi_region == false &&
-      length(jsondecode(aws_kms_key.this.policy).Statement) == 1
+      length(jsondecode(aws_kms_key_policy.this.policy).Statement) == 1
     )
     error_message = "prod must use the same defaults as dev."
   }
@@ -182,11 +155,6 @@ run "environment_label_only" {
 
 run "tag_precedence" {
   command = plan
-
-  providers = {
-    aws         = aws
-    aws.replica = aws.replica
-  }
 
   variables {
     tags = {
@@ -217,11 +185,6 @@ run "tag_precedence" {
 run "principal_statements" {
   command = plan
 
-  providers = {
-    aws         = aws
-    aws.replica = aws.replica
-  }
-
   variables {
     administrator_arns = ["arn:aws:iam::111122223333:role/kms-admin"]
     key_user_arns = {
@@ -236,12 +199,12 @@ run "principal_statements" {
   }
 
   assert {
-    condition     = [for s in jsondecode(aws_kms_key.this.policy).Statement : s.Sid] == ["EnableRootAccountPermissions", "KeyAdministrators", "KeyUsers", "DecryptOnly", "GrantUsers"]
+    condition     = [for s in jsondecode(aws_kms_key_policy.this.policy).Statement : s.Sid] == ["EnableRootAccountPermissions", "KeyAdministrators", "KeyUsers", "DecryptOnly", "GrantUsers"]
     error_message = "Statements must follow the fixed order."
   }
 
   assert {
-    condition = toset([for s in jsondecode(aws_kms_key.this.policy).Statement : s if s.Sid == "KeyAdministrators"][0].Action) == toset([
+    condition = toset([for s in jsondecode(aws_kms_key_policy.this.policy).Statement : s if s.Sid == "KeyAdministrators"][0].Action) == toset([
       "kms:Create*",
       "kms:Describe*",
       "kms:Enable*",
@@ -262,12 +225,12 @@ run "principal_statements" {
   }
 
   assert {
-    condition     = [for s in jsondecode(aws_kms_key.this.policy).Statement : s if s.Sid == "KeyAdministrators"][0].Principal.AWS == ["arn:aws:iam::111122223333:role/kms-admin"]
+    condition     = [for s in jsondecode(aws_kms_key_policy.this.policy).Statement : s if s.Sid == "KeyAdministrators"][0].Principal.AWS == ["arn:aws:iam::111122223333:role/kms-admin"]
     error_message = "Administrator principal must be the given role."
   }
 
   assert {
-    condition = toset([for s in jsondecode(aws_kms_key.this.policy).Statement : s if s.Sid == "KeyUsers"][0].Action) == toset([
+    condition = toset([for s in jsondecode(aws_kms_key_policy.this.policy).Statement : s if s.Sid == "KeyUsers"][0].Action) == toset([
       "kms:Encrypt",
       "kms:Decrypt",
       "kms:ReEncryptFrom",
@@ -280,44 +243,39 @@ run "principal_statements" {
   }
 
   assert {
-    condition     = [for s in jsondecode(aws_kms_key.this.policy).Statement : s if s.Sid == "KeyUsers"][0].Principal.AWS == ["arn:aws:iam::111122223333:role/orders-api"]
+    condition     = [for s in jsondecode(aws_kms_key_policy.this.policy).Statement : s if s.Sid == "KeyUsers"][0].Principal.AWS == ["arn:aws:iam::111122223333:role/orders-api"]
     error_message = "Key user principal must be the given role."
   }
 
   assert {
-    condition     = [for s in jsondecode(aws_kms_key.this.policy).Statement : s if s.Sid == "DecryptOnly"][0].Action == ["kms:Decrypt"]
+    condition     = [for s in jsondecode(aws_kms_key_policy.this.policy).Statement : s if s.Sid == "DecryptOnly"][0].Action == ["kms:Decrypt"]
     error_message = "Decrypt-only principals must get kms:Decrypt only."
   }
 
   assert {
     condition = (
-      toset([for s in jsondecode(aws_kms_key.this.policy).Statement : s if s.Sid == "GrantUsers"][0].Action) == toset(["kms:CreateGrant", "kms:ListGrants", "kms:RevokeGrant"]) &&
-      [for s in jsondecode(aws_kms_key.this.policy).Statement : s if s.Sid == "GrantUsers"][0].Condition.Bool["kms:GrantIsForAWSResource"] == "true"
+      toset([for s in jsondecode(aws_kms_key_policy.this.policy).Statement : s if s.Sid == "GrantUsers"][0].Action) == toset(["kms:CreateGrant", "kms:ListGrants", "kms:RevokeGrant"]) &&
+      [for s in jsondecode(aws_kms_key_policy.this.policy).Statement : s if s.Sid == "GrantUsers"][0].Condition.Bool["kms:GrantIsForAWSResource"] == "true"
     )
     error_message = "Grant users must get CreateGrant, ListGrants and RevokeGrant with GrantIsForAWSResource = true."
   }
 
   assert {
     condition = alltrue([
-      for s in jsondecode(aws_kms_key.this.policy).Statement :
+      for s in jsondecode(aws_kms_key_policy.this.policy).Statement :
       s.Sid == "EnableRootAccountPermissions" || !contains(flatten([s.Action]), "kms:*")
     ])
     error_message = "kms:* must appear only in the account root statement."
   }
 
   assert {
-    condition     = alltrue([for s in jsondecode(aws_kms_key.this.policy).Statement : s.Resource == "*"])
+    condition     = alltrue([for s in jsondecode(aws_kms_key_policy.this.policy).Statement : s.Resource == "*"])
     error_message = "Every key policy statement uses Resource \"*\" (the key itself)."
   }
 }
 
 run "multi_region_admin_actions" {
   command = plan
-
-  providers = {
-    aws         = aws
-    aws.replica = aws.replica
-  }
 
   variables {
     multi_region       = true
@@ -326,8 +284,8 @@ run "multi_region_admin_actions" {
 
   assert {
     condition = (
-      contains([for s in jsondecode(aws_kms_key.this.policy).Statement : s if s.Sid == "KeyAdministrators"][0].Action, "kms:ReplicateKey") &&
-      contains([for s in jsondecode(aws_kms_key.this.policy).Statement : s if s.Sid == "KeyAdministrators"][0].Action, "kms:UpdatePrimaryRegion")
+      contains([for s in jsondecode(aws_kms_key_policy.this.policy).Statement : s if s.Sid == "KeyAdministrators"][0].Action, "kms:ReplicateKey") &&
+      contains([for s in jsondecode(aws_kms_key_policy.this.policy).Statement : s if s.Sid == "KeyAdministrators"][0].Action, "kms:UpdatePrimaryRegion")
     )
     error_message = "multi_region must add ReplicateKey and UpdatePrimaryRegion to the administrator actions."
   }
@@ -340,11 +298,6 @@ run "multi_region_admin_actions" {
 
 run "service_principal_conditions" {
   command = plan
-
-  providers = {
-    aws         = aws
-    aws.replica = aws.replica
-  }
 
   variables {
     service_principals = {
@@ -375,38 +328,38 @@ run "service_principal_conditions" {
 
   assert {
     condition = (
-      [for s in jsondecode(aws_kms_key.this.policy).Statement : s if s.Sid == "Service-sns"][0].Principal.Service == "sns.amazonaws.com" &&
-      [for s in jsondecode(aws_kms_key.this.policy).Statement : s if s.Sid == "Service-sns"][0].Condition.StringEquals["aws:SourceAccount"] == ["111122223333"]
+      [for s in jsondecode(aws_kms_key_policy.this.policy).Statement : s if s.Sid == "Service-sns"][0].Principal.Service == "sns.amazonaws.com" &&
+      [for s in jsondecode(aws_kms_key_policy.this.policy).Statement : s if s.Sid == "Service-sns"][0].Condition.StringEquals["aws:SourceAccount"] == ["111122223333"]
     )
     error_message = "Source accounts must render as StringEquals aws:SourceAccount."
   }
 
   assert {
     condition = (
-      [for s in jsondecode(aws_kms_key.this.policy).Statement : s if s.Sid == "Service-events"][0].Condition.ArnLike["aws:SourceArn"] == ["arn:aws:events:us-east-1:111122223333:rule/orders"] &&
-      !can([for s in jsondecode(aws_kms_key.this.policy).Statement : s if s.Sid == "Service-events"][0].Condition.ArnEquals)
+      [for s in jsondecode(aws_kms_key_policy.this.policy).Statement : s if s.Sid == "Service-events"][0].Condition.ArnLike["aws:SourceArn"] == ["arn:aws:events:us-east-1:111122223333:rule/orders"] &&
+      !can([for s in jsondecode(aws_kms_key_policy.this.policy).Statement : s if s.Sid == "Service-events"][0].Condition.ArnEquals)
     )
     error_message = "Source ARNs must render as ArnLike aws:SourceArn."
   }
 
   assert {
-    condition     = [for s in jsondecode(aws_kms_key.this.policy).Statement : s if s.Sid == "Service-logs"][0].Condition.StringEquals["kms:EncryptionContext:aws:logs:arn"] == ["arn:aws:logs:us-east-1:111122223333:log-group:orders"]
+    condition     = [for s in jsondecode(aws_kms_key_policy.this.policy).Statement : s if s.Sid == "Service-logs"][0].Condition.StringEquals["kms:EncryptionContext:aws:logs:arn"] == ["arn:aws:logs:us-east-1:111122223333:log-group:orders"]
     error_message = "Encryption context must render as StringEquals kms:EncryptionContext:<key>."
   }
 
   assert {
     condition = (
-      [for s in jsondecode(aws_kms_key.this.policy).Statement : s if s.Sid == "Service-rds"][0].Action == ["kms:Decrypt"] &&
-      [for s in jsondecode(aws_kms_key.this.policy).Statement : s if s.Sid == "Service-rds-CreateGrant"][0].Action == ["kms:CreateGrant"] &&
-      [for s in jsondecode(aws_kms_key.this.policy).Statement : s if s.Sid == "Service-rds-CreateGrant"][0].Condition.Bool["kms:GrantIsForAWSResource"] == "true" &&
-      [for s in jsondecode(aws_kms_key.this.policy).Statement : s if s.Sid == "Service-rds-CreateGrant"][0].Condition.StringEquals["aws:SourceAccount"] == ["111122223333"]
+      [for s in jsondecode(aws_kms_key_policy.this.policy).Statement : s if s.Sid == "Service-rds"][0].Action == ["kms:Decrypt"] &&
+      [for s in jsondecode(aws_kms_key_policy.this.policy).Statement : s if s.Sid == "Service-rds-CreateGrant"][0].Action == ["kms:CreateGrant"] &&
+      [for s in jsondecode(aws_kms_key_policy.this.policy).Statement : s if s.Sid == "Service-rds-CreateGrant"][0].Condition.Bool["kms:GrantIsForAWSResource"] == "true" &&
+      [for s in jsondecode(aws_kms_key_policy.this.policy).Statement : s if s.Sid == "Service-rds-CreateGrant"][0].Condition.StringEquals["aws:SourceAccount"] == ["111122223333"]
     )
     error_message = "kms:CreateGrant must split into its own statement with GrantIsForAWSResource and the same source conditions."
   }
 
   assert {
     condition = alltrue([
-      for s in jsondecode(aws_kms_key.this.policy).Statement : (
+      for s in jsondecode(aws_kms_key_policy.this.policy).Statement : (
         can(s.Condition.StringEquals["aws:SourceAccount"]) ||
         can(s.Condition.ArnLike["aws:SourceArn"]) ||
         length([for k in keys(try(s.Condition.StringEquals, {})) : k if startswith(k, "kms:EncryptionContext:")]) > 0
@@ -416,13 +369,13 @@ run "service_principal_conditions" {
   }
 
   assert {
-    condition     = length(jsondecode(aws_kms_key.this.policy).Statement) == 6
+    condition     = length(jsondecode(aws_kms_key_policy.this.policy).Statement) == 6
     error_message = "Expected root plus five service statements (rds split in two)."
   }
 
   assert {
     condition = alltrue([
-      for s in jsondecode(aws_kms_key.this.policy).Statement :
+      for s in jsondecode(aws_kms_key_policy.this.policy).Statement :
       s.Sid == "EnableRootAccountPermissions" || !contains(flatten([s.Action]), "kms:*")
     ])
     error_message = "kms:* must appear only in the account root statement (service principals)."
@@ -431,11 +384,6 @@ run "service_principal_conditions" {
 
 run "asymmetric_dnssec" {
   command = plan
-
-  providers = {
-    aws         = aws
-    aws.replica = aws.replica
-  }
 
   variables {
     key_usage = "SIGN_VERIFY"
@@ -464,13 +412,13 @@ run "asymmetric_dnssec" {
   }
 
   assert {
-    condition     = toset([for s in jsondecode(aws_kms_key.this.policy).Statement : s if s.Sid == "KeyUsers"][0].Action) == toset(["kms:DescribeKey", "kms:GetPublicKey", "kms:Sign", "kms:Verify"])
+    condition     = toset([for s in jsondecode(aws_kms_key_policy.this.policy).Statement : s if s.Sid == "KeyUsers"][0].Action) == toset(["kms:DescribeKey", "kms:GetPublicKey", "kms:Sign", "kms:Verify"])
     error_message = "SIGN_VERIFY key users must get DescribeKey, GetPublicKey, Sign and Verify."
   }
 
   assert {
     condition = alltrue([
-      for s in jsondecode(aws_kms_key.this.policy).Statement :
+      for s in jsondecode(aws_kms_key_policy.this.policy).Statement :
       length(setintersection(toset(flatten([s.Action])), toset(["kms:Encrypt", "kms:Decrypt", "kms:GenerateDataKey"]))) == 0
     ])
     error_message = "An asymmetric signing key must not grant Encrypt, Decrypt or GenerateDataKey."
@@ -478,17 +426,17 @@ run "asymmetric_dnssec" {
 
   assert {
     condition = (
-      toset([for s in jsondecode(aws_kms_key.this.policy).Statement : s if s.Sid == "Service-dnssec"][0].Action) == toset(["kms:DescribeKey", "kms:GetPublicKey", "kms:Sign"]) &&
-      [for s in jsondecode(aws_kms_key.this.policy).Statement : s if s.Sid == "Service-dnssec"][0].Principal.Service == "dnssec-route53.amazonaws.com" &&
-      [for s in jsondecode(aws_kms_key.this.policy).Statement : s if s.Sid == "Service-dnssec"][0].Condition.ArnLike["aws:SourceArn"] == ["arn:aws:route53:::hostedzone/*"] &&
-      [for s in jsondecode(aws_kms_key.this.policy).Statement : s if s.Sid == "Service-dnssec-CreateGrant"][0].Condition.Bool["kms:GrantIsForAWSResource"] == "true"
+      toset([for s in jsondecode(aws_kms_key_policy.this.policy).Statement : s if s.Sid == "Service-dnssec"][0].Action) == toset(["kms:DescribeKey", "kms:GetPublicKey", "kms:Sign"]) &&
+      [for s in jsondecode(aws_kms_key_policy.this.policy).Statement : s if s.Sid == "Service-dnssec"][0].Principal.Service == "dnssec-route53.amazonaws.com" &&
+      [for s in jsondecode(aws_kms_key_policy.this.policy).Statement : s if s.Sid == "Service-dnssec"][0].Condition.ArnLike["aws:SourceArn"] == ["arn:aws:route53:::hostedzone/*"] &&
+      [for s in jsondecode(aws_kms_key_policy.this.policy).Statement : s if s.Sid == "Service-dnssec-CreateGrant"][0].Condition.Bool["kms:GrantIsForAWSResource"] == "true"
     )
     error_message = "DNSSEC statements must match the Route 53 requirements."
   }
 
   assert {
     condition = alltrue([
-      for s in jsondecode(aws_kms_key.this.policy).Statement :
+      for s in jsondecode(aws_kms_key_policy.this.policy).Statement :
       s.Sid == "EnableRootAccountPermissions" || !contains(flatten([s.Action]), "kms:*")
     ])
     error_message = "kms:* must appear only in the account root statement (DNSSEC)."
@@ -497,11 +445,6 @@ run "asymmetric_dnssec" {
 
 run "asymmetric_encryption_key_users" {
   command = plan
-
-  providers = {
-    aws         = aws
-    aws.replica = aws.replica
-  }
 
   variables {
     key_usage = "ENCRYPT_DECRYPT"
@@ -512,7 +455,7 @@ run "asymmetric_encryption_key_users" {
   }
 
   assert {
-    condition     = toset([for s in jsondecode(aws_kms_key.this.policy).Statement : s if s.Sid == "KeyUsers"][0].Action) == toset(["kms:Encrypt", "kms:Decrypt", "kms:ReEncryptFrom", "kms:ReEncryptTo", "kms:DescribeKey", "kms:GetPublicKey"])
+    condition     = toset([for s in jsondecode(aws_kms_key_policy.this.policy).Statement : s if s.Sid == "KeyUsers"][0].Action) == toset(["kms:Encrypt", "kms:Decrypt", "kms:ReEncryptFrom", "kms:ReEncryptTo", "kms:DescribeKey", "kms:GetPublicKey"])
     error_message = "asymmetric encryption key users must get exactly the asymmetric encryption action set."
   }
 
@@ -523,7 +466,7 @@ run "asymmetric_encryption_key_users" {
 
   assert {
     condition = alltrue([
-      for s in jsondecode(aws_kms_key.this.policy).Statement :
+      for s in jsondecode(aws_kms_key_policy.this.policy).Statement :
       s.Sid == "EnableRootAccountPermissions" || !contains(flatten([s.Action]), "kms:*")
     ])
     error_message = "kms:* must appear only in the account root statement (asymmetric encryption)."
@@ -532,11 +475,6 @@ run "asymmetric_encryption_key_users" {
 
 run "mac_key_users" {
   command = plan
-
-  providers = {
-    aws         = aws
-    aws.replica = aws.replica
-  }
 
   variables {
     key_usage = "GENERATE_VERIFY_MAC"
@@ -547,7 +485,7 @@ run "mac_key_users" {
   }
 
   assert {
-    condition     = toset([for s in jsondecode(aws_kms_key.this.policy).Statement : s if s.Sid == "KeyUsers"][0].Action) == toset(["kms:DescribeKey", "kms:GenerateMac", "kms:VerifyMac"])
+    condition     = toset([for s in jsondecode(aws_kms_key_policy.this.policy).Statement : s if s.Sid == "KeyUsers"][0].Action) == toset(["kms:DescribeKey", "kms:GenerateMac", "kms:VerifyMac"])
     error_message = "MAC key users must get exactly the MAC action set."
   }
 
@@ -558,7 +496,7 @@ run "mac_key_users" {
 
   assert {
     condition = alltrue([
-      for s in jsondecode(aws_kms_key.this.policy).Statement :
+      for s in jsondecode(aws_kms_key_policy.this.policy).Statement :
       s.Sid == "EnableRootAccountPermissions" || !contains(flatten([s.Action]), "kms:*")
     ])
     error_message = "kms:* must appear only in the account root statement (MAC)."
@@ -567,11 +505,6 @@ run "mac_key_users" {
 
 run "key_agreement_key_users" {
   command = plan
-
-  providers = {
-    aws         = aws
-    aws.replica = aws.replica
-  }
 
   variables {
     key_usage = "KEY_AGREEMENT"
@@ -582,7 +515,7 @@ run "key_agreement_key_users" {
   }
 
   assert {
-    condition     = toset([for s in jsondecode(aws_kms_key.this.policy).Statement : s if s.Sid == "KeyUsers"][0].Action) == toset(["kms:DescribeKey", "kms:GetPublicKey", "kms:DeriveSharedSecret"])
+    condition     = toset([for s in jsondecode(aws_kms_key_policy.this.policy).Statement : s if s.Sid == "KeyUsers"][0].Action) == toset(["kms:DescribeKey", "kms:GetPublicKey", "kms:DeriveSharedSecret"])
     error_message = "key agreement key users must get exactly the key agreement action set."
   }
 
@@ -593,7 +526,7 @@ run "key_agreement_key_users" {
 
   assert {
     condition = alltrue([
-      for s in jsondecode(aws_kms_key.this.policy).Statement :
+      for s in jsondecode(aws_kms_key_policy.this.policy).Statement :
       s.Sid == "EnableRootAccountPermissions" || !contains(flatten([s.Action]), "kms:*")
     ])
     error_message = "kms:* must appear only in the account root statement (key agreement)."
@@ -606,11 +539,6 @@ run "key_agreement_key_users" {
 
 run "pair_encrypt_decrypt_rsa_4096" {
   command = plan
-
-  providers = {
-    aws         = aws
-    aws.replica = aws.replica
-  }
 
   variables {
     key_usage = "ENCRYPT_DECRYPT"
@@ -626,11 +554,6 @@ run "pair_encrypt_decrypt_rsa_4096" {
 run "pair_encrypt_decrypt_sm2" {
   command = plan
 
-  providers = {
-    aws         = aws
-    aws.replica = aws.replica
-  }
-
   variables {
     key_usage = "ENCRYPT_DECRYPT"
     key_spec  = "SM2"
@@ -644,11 +567,6 @@ run "pair_encrypt_decrypt_sm2" {
 
 run "pair_sign_verify_rsa_3072" {
   command = plan
-
-  providers = {
-    aws         = aws
-    aws.replica = aws.replica
-  }
 
   variables {
     key_usage = "SIGN_VERIFY"
@@ -664,11 +582,6 @@ run "pair_sign_verify_rsa_3072" {
 run "pair_sign_verify_ml_dsa_65" {
   command = plan
 
-  providers = {
-    aws         = aws
-    aws.replica = aws.replica
-  }
-
   variables {
     key_usage = "SIGN_VERIFY"
     key_spec  = "ML_DSA_65"
@@ -682,11 +595,6 @@ run "pair_sign_verify_ml_dsa_65" {
 
 run "pair_sign_verify_ecc_nist_edwards25519" {
   command = plan
-
-  providers = {
-    aws         = aws
-    aws.replica = aws.replica
-  }
 
   variables {
     key_usage = "SIGN_VERIFY"
@@ -702,11 +610,6 @@ run "pair_sign_verify_ecc_nist_edwards25519" {
 run "pair_sign_verify_ecc_secg_p256k1" {
   command = plan
 
-  providers = {
-    aws         = aws
-    aws.replica = aws.replica
-  }
-
   variables {
     key_usage = "SIGN_VERIFY"
     key_spec  = "ECC_SECG_P256K1"
@@ -720,11 +623,6 @@ run "pair_sign_verify_ecc_secg_p256k1" {
 
 run "pair_sign_verify_sm2" {
   command = plan
-
-  providers = {
-    aws         = aws
-    aws.replica = aws.replica
-  }
 
   variables {
     key_usage = "SIGN_VERIFY"
@@ -740,11 +638,6 @@ run "pair_sign_verify_sm2" {
 run "pair_mac_hmac_512" {
   command = plan
 
-  providers = {
-    aws         = aws
-    aws.replica = aws.replica
-  }
-
   variables {
     key_usage = "GENERATE_VERIFY_MAC"
     key_spec  = "HMAC_512"
@@ -758,11 +651,6 @@ run "pair_mac_hmac_512" {
 
 run "pair_key_agreement_ecc_nist_p521" {
   command = plan
-
-  providers = {
-    aws         = aws
-    aws.replica = aws.replica
-  }
 
   variables {
     key_usage = "KEY_AGREEMENT"
@@ -778,11 +666,6 @@ run "pair_key_agreement_ecc_nist_p521" {
 run "pair_key_agreement_sm2" {
   command = plan
 
-  providers = {
-    aws         = aws
-    aws.replica = aws.replica
-  }
-
   variables {
     key_usage = "KEY_AGREEMENT"
     key_spec  = "SM2"
@@ -794,68 +677,8 @@ run "pair_key_agreement_sm2" {
   }
 }
 
-run "replica_service_principals_override" {
-  command = plan
-
-  providers = {
-    aws         = aws
-    aws.replica = aws.replica
-  }
-
-  variables {
-    multi_region = true
-    service_principals = {
-      sns = {
-        service         = "sns.amazonaws.com"
-        actions         = ["kms:Decrypt"]
-        source_accounts = ["111122223333"]
-      }
-    }
-    replica = {
-      create = true
-      service_principals = {
-        events = {
-          service     = "events.amazonaws.com"
-          actions     = ["kms:GenerateDataKey"]
-          source_arns = ["arn:aws:events:us-west-2:111122223333:rule/orders"]
-        }
-      }
-    }
-  }
-
-  assert {
-    condition = (
-      contains([for s in jsondecode(aws_kms_replica_key.this[0].policy).Statement : s.Sid], "Service-events") &&
-      !contains([for s in jsondecode(aws_kms_replica_key.this[0].policy).Statement : s.Sid], "Service-sns") &&
-      contains([for s in jsondecode(aws_kms_key.this.policy).Statement : s.Sid], "Service-sns")
-    )
-    error_message = "replica.service_principals must replace the primary's service statements in the replica policy only."
-  }
-
-  assert {
-    condition = alltrue([
-      for s in jsondecode(aws_kms_key.this.policy).Statement :
-      s.Sid == "EnableRootAccountPermissions" || !contains(flatten([s.Action]), "kms:*")
-    ])
-    error_message = "kms:* must appear only in the account root statement (primary)."
-  }
-
-  assert {
-    condition = alltrue([
-      for s in jsondecode(aws_kms_replica_key.this[0].policy).Statement :
-      s.Sid == "EnableRootAccountPermissions" || !contains(flatten([s.Action]), "kms:*")
-    ])
-    error_message = "kms:* must appear only in the account root statement (replica)."
-  }
-}
-
 run "boundaries_low" {
   command = plan
-
-  providers = {
-    aws         = aws
-    aws.replica = aws.replica
-  }
 
   variables {
     deletion_window_in_days = 7
@@ -873,11 +696,6 @@ run "boundaries_low" {
 run "boundaries_high" {
   command = plan
 
-  providers = {
-    aws         = aws
-    aws.replica = aws.replica
-  }
-
   variables {
     deletion_window_in_days = 30
     rotation = {
@@ -894,11 +712,6 @@ run "boundaries_high" {
 run "alias_256_passes" {
   command = plan
 
-  providers = {
-    aws         = aws
-    aws.replica = aws.replica
-  }
-
   variables {
     # alias/orders-dev- (17 characters) + 239 = 256, the maximum.
     name = format("%0239d", 0)
@@ -913,11 +726,6 @@ run "alias_256_passes" {
 run "rotation_disabled_explicitly" {
   command = plan
 
-  providers = {
-    aws         = aws
-    aws.replica = aws.replica
-  }
-
   variables {
     rotation = {
       enabled = false
@@ -931,16 +739,345 @@ run "rotation_disabled_explicitly" {
 }
 
 # ---------------------------------------------------------------------------
+# Key options, alias, custom policy statements, grants and replicas
+# ---------------------------------------------------------------------------
+
+run "outputs" {
+  command = apply
+
+  assert {
+    condition = (
+      output.id == "mrk-1234abcd12ab34cd56ef1234567890ab" &&
+      output.arn == "arn:aws:kms:us-east-1:111122223333:key/mrk-1234abcd12ab34cd56ef1234567890ab" &&
+      output.alias == "alias/orders-dev-data"
+    )
+    error_message = "id, arn and alias must describe the primary key."
+  }
+
+  assert {
+    condition     = aws_kms_key_policy.this.key_id == output.id && aws_kms_alias.this.target_key_id == output.id
+    error_message = "The key policy and the alias must target the module's key."
+  }
+}
+
+run "key_disabled" {
+  command = plan
+
+  variables {
+    enabled        = false
+    create_timeout = "5m"
+  }
+
+  assert {
+    condition     = aws_kms_key.this.is_enabled == false && aws_kms_key.this.timeouts.create == "5m"
+    error_message = "enabled and create_timeout must reach the key."
+  }
+}
+
+run "lockout_check_bypassed" {
+  command = plan
+
+  variables {
+    bypass_policy_lockout_safety_check = true
+  }
+
+  assert {
+    condition     = aws_kms_key.this.bypass_policy_lockout_safety_check && aws_kms_key_policy.this.bypass_policy_lockout_safety_check
+    error_message = "bypass_policy_lockout_safety_check must reach the key and the key policy."
+  }
+}
+
+run "external_key_store" {
+  command = plan
+
+  variables {
+    custom_key_store_id = "cks-1234567890abcdef0"
+    xks_key_id          = "bb8562717f809024"
+  }
+
+  assert {
+    condition     = aws_kms_key.this.custom_key_store_id == "cks-1234567890abcdef0" && aws_kms_key.this.xks_key_id == "bb8562717f809024"
+    error_message = "The key store and external key IDs must reach the key."
+  }
+
+  assert {
+    condition     = aws_kms_key.this.enable_key_rotation != true
+    error_message = "Automatic rotation must be off for a key in a custom key store."
+  }
+}
+
+run "alias_name_override" {
+  command = plan
+
+  variables {
+    alias = { name = "shared/orders" }
+  }
+
+  assert {
+    condition     = aws_kms_alias.this.name == "alias/shared/orders" && aws_kms_key.this.tags["Name"] == "orders-dev-data"
+    error_message = "alias.name must change the alias and leave the Name tag."
+  }
+}
+
+run "alias_name_prefix" {
+  command = plan
+
+  variables {
+    alias = { name_prefix = "orders-" }
+  }
+
+  assert {
+    condition     = aws_kms_alias.this.name_prefix == "alias/orders-"
+    error_message = "alias.name_prefix must reach the alias with alias/ added."
+  }
+}
+
+run "custom_policy_statements" {
+  command = plan
+
+  variables {
+    key_policy_statements = {
+      partner = {
+        principals = { AWS = ["arn:aws:iam::444455556666:role/partner-reader"] }
+        actions    = ["kms:Decrypt", "kms:DescribeKey"]
+        conditions = [
+          { test = "StringEquals", variable = "kms:EncryptionContext:tenant", values = ["partner"] },
+          { test = "StringEquals", variable = "kms:ViaService", values = ["s3.us-east-1.amazonaws.com"] },
+          { test = "Bool", variable = "aws:SecureTransport", values = ["true"] },
+        ]
+      }
+      org = {
+        principals = { AWS = ["*"] }
+        actions    = ["kms:Decrypt"]
+        conditions = [{ test = "StringEquals", variable = "aws:PrincipalOrgID", values = ["o-a1b2c3d4e5"] }]
+      }
+      deny-external = {
+        effect     = "Deny"
+        principals = { AWS = ["*"] }
+        actions    = ["kms:ScheduleKey*"]
+      }
+      logs = {
+        principals = { Service = ["logs.us-east-1.amazonaws.com"] }
+        actions    = ["kms:Encrypt"]
+        conditions = [{ test = "ArnLike", variable = "aws:SourceArn", values = ["arn:aws:logs:us-east-1:111122223333:*"] }]
+      }
+    }
+  }
+
+  assert {
+    condition = jsonencode([for s in jsondecode(aws_kms_key_policy.this.policy).Statement : s if s.Sid == "Custom-partner"][0]) == jsonencode({
+      Sid       = "Custom-partner"
+      Effect    = "Allow"
+      Principal = { AWS = ["arn:aws:iam::444455556666:role/partner-reader"] }
+      Action    = ["kms:Decrypt", "kms:DescribeKey"]
+      Resource  = "*"
+      Condition = {
+        StringEquals = {
+          "kms:EncryptionContext:tenant" = ["partner"]
+          "kms:ViaService"               = ["s3.us-east-1.amazonaws.com"]
+        }
+        Bool = { "aws:SecureTransport" = ["true"] }
+      }
+    })
+    error_message = "Conditions with the same test must share one operator block."
+  }
+
+  assert {
+    condition     = !can([for s in jsondecode(aws_kms_key_policy.this.policy).Statement : s if s.Sid == "Custom-deny-external"][0].Condition)
+    error_message = "A statement with no conditions must have no Condition element."
+  }
+
+  assert {
+    condition = (
+      length(jsondecode(aws_kms_key_policy.this.policy).Statement) == 5 &&
+      jsondecode(aws_kms_key_policy.this.policy).Statement[0].Sid == "EnableRootAccountPermissions"
+    )
+    error_message = "Custom statements must be added to the account root statement, never replace it."
+  }
+}
+
+run "grants" {
+  command = apply
+
+  variables {
+    grants = {
+      my-grant = {
+        grantee_principal = "arn:aws:iam::111122223333:role/orders-api"
+        operations        = ["Encrypt", "Decrypt", "GenerateDataKey"]
+        constraints       = { encryption_context_equals = { Department = "Finance" } }
+      }
+      autoscaling = {
+        grantee_principal     = "arn:aws:iam::111122223333:role/aws-service-role/autoscaling.amazonaws.com/AWSServiceRoleForAutoScaling"
+        operations            = ["Decrypt", "CreateGrant"]
+        constraints           = { encryption_context_subset = { Department = "Finance" } }
+        retiring_principal    = "arn:aws:iam::111122223333:role/kms-admin"
+        retire_on_delete      = true
+        grant_creation_tokens = ["token-1"]
+      }
+    }
+  }
+
+  assert {
+    condition = (
+      aws_kms_grant.this["my-grant"].name == "my-grant" &&
+      aws_kms_grant.this["my-grant"].key_id == aws_kms_key.this.key_id &&
+      aws_kms_grant.this["my-grant"].operations == toset(["Encrypt", "Decrypt", "GenerateDataKey"]) &&
+      one(aws_kms_grant.this["my-grant"].constraints).encryption_context_equals == tomap({ Department = "Finance" }) &&
+      aws_kms_grant.this["my-grant"].retire_on_delete == false
+    )
+    error_message = "The map key must be the grant name, the key ID the module's key, and revoke the default on destroy."
+  }
+
+  assert {
+    condition = (
+      one(aws_kms_grant.this["autoscaling"].constraints).encryption_context_subset == tomap({ Department = "Finance" }) &&
+      aws_kms_grant.this["autoscaling"].retiring_principal == "arn:aws:iam::111122223333:role/kms-admin" &&
+      aws_kms_grant.this["autoscaling"].retire_on_delete == true &&
+      aws_kms_grant.this["autoscaling"].grant_creation_tokens == toset(["token-1"])
+    )
+    error_message = "Every grant field must reach aws_kms_grant."
+  }
+}
+
+run "grant_operations_mac" {
+  command = plan
+
+  variables {
+    key_usage = "GENERATE_VERIFY_MAC"
+    key_spec  = "HMAC_256"
+    grants = {
+      signer = {
+        grantee_principal = "arn:aws:iam::111122223333:role/orders-api"
+        operations        = ["GenerateMac", "VerifyMac"]
+      }
+    }
+  }
+
+  assert {
+    condition     = aws_kms_grant.this["signer"].operations == toset(["GenerateMac", "VerifyMac"])
+    error_message = "HMAC keys must accept the MAC grant operations."
+  }
+}
+
+run "replicas" {
+  command = apply
+
+  variables {
+    multi_region = true
+    tags         = { Team = "payments" }
+    service_principals = {
+      sns = {
+        service         = "sns.amazonaws.com"
+        actions         = ["kms:Decrypt"]
+        source_accounts = ["111122223333"]
+      }
+    }
+    key_policy_statements = {
+      everywhere = {
+        principals = { AWS = ["444455556666"] }
+        actions    = ["kms:Decrypt"]
+      }
+      primary-only = {
+        principals       = { AWS = ["444455556666"] }
+        actions          = ["kms:Encrypt"]
+        include_replicas = false
+      }
+    }
+    replicas = {
+      dr = {
+        region = "us-west-2"
+        tags   = { Role = "failover", Name = "ignored" }
+      }
+      eu = {
+        region                             = "eu-west-1"
+        description                        = "EU copy"
+        enabled                            = false
+        deletion_window_in_days            = 7
+        bypass_policy_lockout_safety_check = true
+        service_principals = {
+          events = {
+            service     = "events.amazonaws.com"
+            actions     = ["kms:GenerateDataKey", "kms:CreateGrant"]
+            source_arns = ["arn:aws:events:eu-west-1:111122223333:rule/orders"]
+          }
+        }
+      }
+    }
+    grants = {
+      dr-reader = {
+        grantee_principal = "arn:aws:iam::111122223333:role/orders-dr"
+        operations        = ["Decrypt"]
+        replica           = "dr"
+      }
+    }
+  }
+
+  assert {
+    condition = (
+      aws_kms_replica_key.this["dr"].region == "us-west-2" &&
+      aws_kms_replica_key.this["dr"].primary_key_arn == aws_kms_key.this.arn &&
+      aws_kms_replica_key.this["dr"].description == "KMS key orders-dev-data" &&
+      aws_kms_replica_key.this["dr"].enabled == true &&
+      aws_kms_replica_key.this["dr"].deletion_window_in_days == 30 &&
+      aws_kms_replica_key.this["dr"].bypass_policy_lockout_safety_check == false
+    )
+    error_message = "A replica with only a region must use the secure defaults."
+  }
+
+  assert {
+    condition = aws_kms_replica_key.this["dr"].tags == tomap({
+      Application = "orders"
+      Environment = "dev"
+      Name        = "orders-dev-data-dr"
+      ManagedBy   = "Terraform"
+      Team        = "payments"
+      Role        = "failover"
+    })
+    error_message = "Replica tags must merge both tag maps, with the governance tags winning."
+  }
+
+  assert {
+    condition = (
+      aws_kms_replica_key.this["eu"].description == "EU copy" &&
+      aws_kms_replica_key.this["eu"].enabled == false &&
+      aws_kms_replica_key.this["eu"].deletion_window_in_days == 7 &&
+      aws_kms_replica_key.this["eu"].bypass_policy_lockout_safety_check == true
+    )
+    error_message = "Every replica field must reach aws_kms_replica_key."
+  }
+
+  assert {
+    condition = (
+      aws_kms_alias.replica["dr"].name == "alias/orders-dev-data" && aws_kms_alias.replica["dr"].region == "us-west-2" &&
+      aws_kms_alias.replica["eu"].name == "alias/orders-dev-data" && aws_kms_alias.replica["eu"].region == "eu-west-1"
+    )
+    error_message = "Each replica Region must have the primary's alias name."
+  }
+
+  assert {
+    condition = (
+      [for s in jsondecode(aws_kms_key_policy.this.policy).Statement : s.Sid] == ["EnableRootAccountPermissions", "Service-sns", "Custom-everywhere", "Custom-primary-only"] &&
+      [for s in jsondecode(aws_kms_replica_key.this["dr"].policy).Statement : s.Sid] == ["EnableRootAccountPermissions", "Service-sns", "Custom-everywhere"] &&
+      [for s in jsondecode(aws_kms_replica_key.this["eu"].policy).Statement : s.Sid] == ["EnableRootAccountPermissions", "Service-events", "Service-events-CreateGrant", "Custom-everywhere"]
+    )
+    error_message = "Null service_principals must reuse the primary's, a map must replace them, and include_replicas = false must keep a statement off replicas."
+  }
+
+  assert {
+    condition = (
+      aws_kms_grant.this["dr-reader"].region == "us-west-2" &&
+      aws_kms_grant.this["dr-reader"].key_id == aws_kms_replica_key.this["dr"].key_id
+    )
+    error_message = "grants[*].replica must put the grant on that replica, in its Region."
+  }
+}
+
+# ---------------------------------------------------------------------------
 # Negative runs
 # ---------------------------------------------------------------------------
 
 run "window_6_fails" {
   command = plan
-
-  providers = {
-    aws         = aws
-    aws.replica = aws.replica
-  }
 
   variables {
     deletion_window_in_days = 6
@@ -952,11 +1089,6 @@ run "window_6_fails" {
 run "window_31_fails" {
   command = plan
 
-  providers = {
-    aws         = aws
-    aws.replica = aws.replica
-  }
-
   variables {
     deletion_window_in_days = 31
   }
@@ -966,11 +1098,6 @@ run "window_31_fails" {
 
 run "rotation_89_fails" {
   command = plan
-
-  providers = {
-    aws         = aws
-    aws.replica = aws.replica
-  }
 
   variables {
     rotation = {
@@ -984,11 +1111,6 @@ run "rotation_89_fails" {
 run "rotation_2561_fails" {
   command = plan
 
-  providers = {
-    aws         = aws
-    aws.replica = aws.replica
-  }
-
   variables {
     rotation = {
       period_in_days = 2561
@@ -1001,11 +1123,6 @@ run "rotation_2561_fails" {
 run "environment_qa_fails" {
   command = plan
 
-  providers = {
-    aws         = aws
-    aws.replica = aws.replica
-  }
-
   variables {
     environment = "qa"
   }
@@ -1016,11 +1133,6 @@ run "environment_qa_fails" {
 run "alias_invalid_character_fails" {
   command = plan
 
-  providers = {
-    aws         = aws
-    aws.replica = aws.replica
-  }
-
   variables {
     name = "my.app"
   }
@@ -1030,11 +1142,6 @@ run "alias_invalid_character_fails" {
 
 run "alias_too_long_fails" {
   command = plan
-
-  providers = {
-    aws         = aws
-    aws.replica = aws.replica
-  }
 
   variables {
     # alias/orders-dev- (17 characters) + 240 = 257, one over the limit.
@@ -1047,11 +1154,6 @@ run "alias_too_long_fails" {
 run "alias_aws_prefix_fails" {
   command = plan
 
-  providers = {
-    aws         = aws
-    aws.replica = aws.replica
-  }
-
   variables {
     application = "aws/orders"
   }
@@ -1061,11 +1163,6 @@ run "alias_aws_prefix_fails" {
 
 run "description_too_long_fails" {
   command = plan
-
-  providers = {
-    aws         = aws
-    aws.replica = aws.replica
-  }
 
   variables {
     description = format("%8193s", "x")
@@ -1077,11 +1174,6 @@ run "description_too_long_fails" {
 run "key_usage_invalid_fails" {
   command = plan
 
-  providers = {
-    aws         = aws
-    aws.replica = aws.replica
-  }
-
   variables {
     key_usage = "ENCAPSULATE_DECAPSULATE"
   }
@@ -1092,11 +1184,6 @@ run "key_usage_invalid_fails" {
 run "key_spec_invalid_fails" {
   command = plan
 
-  providers = {
-    aws         = aws
-    aws.replica = aws.replica
-  }
-
   variables {
     key_spec = "ML_KEM_768"
   }
@@ -1106,11 +1193,6 @@ run "key_spec_invalid_fails" {
 
 run "pair_symmetric_default_sign_verify_fails" {
   command = plan
-
-  providers = {
-    aws         = aws
-    aws.replica = aws.replica
-  }
 
   variables {
     key_usage = "SIGN_VERIFY"
@@ -1123,11 +1205,6 @@ run "pair_symmetric_default_sign_verify_fails" {
 run "pair_rsa_2048_mac_fails" {
   command = plan
 
-  providers = {
-    aws         = aws
-    aws.replica = aws.replica
-  }
-
   variables {
     key_usage = "GENERATE_VERIFY_MAC"
     key_spec  = "RSA_2048"
@@ -1138,11 +1215,6 @@ run "pair_rsa_2048_mac_fails" {
 
 run "pair_hmac_256_encrypt_decrypt_fails" {
   command = plan
-
-  providers = {
-    aws         = aws
-    aws.replica = aws.replica
-  }
 
   variables {
     key_usage = "ENCRYPT_DECRYPT"
@@ -1155,11 +1227,6 @@ run "pair_hmac_256_encrypt_decrypt_fails" {
 run "pair_ecc_nist_p256_encrypt_decrypt_fails" {
   command = plan
 
-  providers = {
-    aws         = aws
-    aws.replica = aws.replica
-  }
-
   variables {
     key_usage = "ENCRYPT_DECRYPT"
     key_spec  = "ECC_NIST_P256"
@@ -1170,11 +1237,6 @@ run "pair_ecc_nist_p256_encrypt_decrypt_fails" {
 
 run "pair_ecc_nist_p256_mac_fails" {
   command = plan
-
-  providers = {
-    aws         = aws
-    aws.replica = aws.replica
-  }
 
   variables {
     key_usage = "GENERATE_VERIFY_MAC"
@@ -1187,11 +1249,6 @@ run "pair_ecc_nist_p256_mac_fails" {
 run "pair_ml_dsa_44_encrypt_decrypt_fails" {
   command = plan
 
-  providers = {
-    aws         = aws
-    aws.replica = aws.replica
-  }
-
   variables {
     key_usage = "ENCRYPT_DECRYPT"
     key_spec  = "ML_DSA_44"
@@ -1202,11 +1259,6 @@ run "pair_ml_dsa_44_encrypt_decrypt_fails" {
 
 run "pair_ecc_secg_p256k1_key_agreement_fails" {
   command = plan
-
-  providers = {
-    aws         = aws
-    aws.replica = aws.replica
-  }
 
   variables {
     key_usage = "KEY_AGREEMENT"
@@ -1219,11 +1271,6 @@ run "pair_ecc_secg_p256k1_key_agreement_fails" {
 run "pair_ecc_nist_edwards25519_key_agreement_fails" {
   command = plan
 
-  providers = {
-    aws         = aws
-    aws.replica = aws.replica
-  }
-
   variables {
     key_usage = "KEY_AGREEMENT"
     key_spec  = "ECC_NIST_EDWARDS25519"
@@ -1234,11 +1281,6 @@ run "pair_ecc_nist_edwards25519_key_agreement_fails" {
 
 run "pair_rsa_2048_key_agreement_fails" {
   command = plan
-
-  providers = {
-    aws         = aws
-    aws.replica = aws.replica
-  }
 
   variables {
     key_usage = "KEY_AGREEMENT"
@@ -1251,11 +1293,6 @@ run "pair_rsa_2048_key_agreement_fails" {
 run "administrator_user_arn_fails" {
   command = plan
 
-  providers = {
-    aws         = aws
-    aws.replica = aws.replica
-  }
-
   variables {
     administrator_arns = ["arn:aws:iam::111122223333:user/alice"]
   }
@@ -1265,11 +1302,6 @@ run "administrator_user_arn_fails" {
 
 run "key_user_wrong_service_arn_fails" {
   command = plan
-
-  providers = {
-    aws         = aws
-    aws.replica = aws.replica
-  }
 
   variables {
     key_user_arns = {
@@ -1283,11 +1315,6 @@ run "key_user_wrong_service_arn_fails" {
 run "decrypt_only_malformed_arn_fails" {
   command = plan
 
-  providers = {
-    aws         = aws
-    aws.replica = aws.replica
-  }
-
   variables {
     decrypt_only_arns = {
       reader = "orders-reader"
@@ -1299,11 +1326,6 @@ run "decrypt_only_malformed_arn_fails" {
 
 run "grant_user_malformed_arn_fails" {
   command = plan
-
-  providers = {
-    aws         = aws
-    aws.replica = aws.replica
-  }
 
   variables {
     grant_user_arns = {
@@ -1317,42 +1339,27 @@ run "grant_user_malformed_arn_fails" {
 run "other_account_arn_fails" {
   command = plan
 
-  providers = {
-    aws         = aws
-    aws.replica = aws.replica
-  }
-
   variables {
     key_user_arns = {
       partner = "arn:aws:iam::000000000000:role/partner"
     }
   }
 
-  expect_failures = [aws_kms_key.this]
+  expect_failures = [aws_kms_key_policy.this]
 }
 
 run "wrong_partition_arn_fails" {
   command = plan
 
-  providers = {
-    aws         = aws
-    aws.replica = aws.replica
-  }
-
   variables {
     administrator_arns = ["arn:aws-cn:iam::111122223333:role/kms-admin"]
   }
 
-  expect_failures = [aws_kms_key.this]
+  expect_failures = [aws_kms_key_policy.this]
 }
 
 run "service_principal_no_condition_fails" {
   command = plan
-
-  providers = {
-    aws         = aws
-    aws.replica = aws.replica
-  }
 
   variables {
     service_principals = {
@@ -1368,11 +1375,6 @@ run "service_principal_no_condition_fails" {
 
 run "service_principal_bad_service_fails" {
   command = plan
-
-  providers = {
-    aws         = aws
-    aws.replica = aws.replica
-  }
 
   variables {
     service_principals = {
@@ -1390,11 +1392,6 @@ run "service_principal_bad_service_fails" {
 run "service_principal_bad_action_fails" {
   command = plan
 
-  providers = {
-    aws         = aws
-    aws.replica = aws.replica
-  }
-
   variables {
     service_principals = {
       sns = {
@@ -1410,11 +1407,6 @@ run "service_principal_bad_action_fails" {
 
 run "service_principal_bad_account_fails" {
   command = plan
-
-  providers = {
-    aws         = aws
-    aws.replica = aws.replica
-  }
 
   variables {
     service_principals = {
@@ -1432,11 +1424,6 @@ run "service_principal_bad_account_fails" {
 run "service_principal_bad_source_arn_fails" {
   command = plan
 
-  providers = {
-    aws         = aws
-    aws.replica = aws.replica
-  }
-
   variables {
     service_principals = {
       events = {
@@ -1452,11 +1439,6 @@ run "service_principal_bad_source_arn_fails" {
 
 run "encryption_context_on_asymmetric_fails" {
   command = plan
-
-  providers = {
-    aws         = aws
-    aws.replica = aws.replica
-  }
 
   variables {
     key_usage = "SIGN_VERIFY"
@@ -1478,11 +1460,6 @@ run "encryption_context_on_asymmetric_fails" {
 run "decrypt_only_on_sign_verify_fails" {
   command = plan
 
-  providers = {
-    aws         = aws
-    aws.replica = aws.replica
-  }
-
   variables {
     key_usage = "SIGN_VERIFY"
     key_spec  = "ECC_NIST_P256"
@@ -1497,11 +1474,6 @@ run "decrypt_only_on_sign_verify_fails" {
 run "rotation_enabled_on_asymmetric_fails" {
   command = plan
 
-  providers = {
-    aws         = aws
-    aws.replica = aws.replica
-  }
-
   variables {
     key_usage = "SIGN_VERIFY"
     key_spec  = "ECC_NIST_P256"
@@ -1513,92 +1485,8 @@ run "rotation_enabled_on_asymmetric_fails" {
   expect_failures = [var.rotation]
 }
 
-run "replica_without_multi_region_fails" {
-  command = plan
-
-  providers = {
-    aws         = aws
-    aws.replica = aws.replica
-  }
-
-  variables {
-    replica = {
-      create = true
-    }
-  }
-
-  expect_failures = [var.replica]
-}
-
-run "replica_window_fails" {
-  command = plan
-
-  providers = {
-    aws         = aws
-    aws.replica = aws.replica
-  }
-
-  variables {
-    multi_region = true
-    replica = {
-      create                  = true
-      deletion_window_in_days = 31
-    }
-  }
-
-  expect_failures = [var.replica]
-}
-
-run "replica_description_too_long_fails" {
-  command = plan
-
-  providers = {
-    aws         = aws
-    aws.replica = aws.replica
-  }
-
-  variables {
-    multi_region = true
-    replica = {
-      create      = true
-      description = format("%8193s", "x")
-    }
-  }
-
-  expect_failures = [var.replica]
-}
-
-run "replica_service_principal_no_condition_fails" {
-  command = plan
-
-  providers = {
-    aws         = aws
-    aws.replica = aws.replica
-  }
-
-  variables {
-    multi_region = true
-    replica = {
-      create = true
-      service_principals = {
-        sns = {
-          service = "sns.amazonaws.com"
-          actions = ["kms:Decrypt"]
-        }
-      }
-    }
-  }
-
-  expect_failures = [var.replica]
-}
-
 run "service_principal_kms_star_fails" {
   command = plan
-
-  providers = {
-    aws         = aws
-    aws.replica = aws.replica
-  }
 
   variables {
     service_principals = {
@@ -1616,11 +1504,6 @@ run "service_principal_kms_star_fails" {
 run "service_principal_create_wildcard_fails" {
   command = plan
 
-  providers = {
-    aws         = aws
-    aws.replica = aws.replica
-  }
-
   variables {
     service_principals = {
       rds = {
@@ -1637,11 +1520,6 @@ run "service_principal_create_wildcard_fails" {
 run "service_principal_lowercase_creategrant_fails" {
   command = plan
 
-  providers = {
-    aws         = aws
-    aws.replica = aws.replica
-  }
-
   variables {
     service_principals = {
       rds = {
@@ -1655,193 +1533,8 @@ run "service_principal_lowercase_creategrant_fails" {
   expect_failures = [var.service_principals]
 }
 
-run "replica_service_principal_kms_star_fails" {
-  command = plan
-
-  providers = {
-    aws         = aws
-    aws.replica = aws.replica
-  }
-
-  variables {
-    multi_region = true
-    replica = {
-      create = true
-      service_principals = {
-        rds = {
-          service         = "rds.amazonaws.com"
-          actions         = ["kms:*"]
-          source_accounts = ["111122223333"]
-        }
-      }
-    }
-  }
-
-  expect_failures = [var.replica]
-}
-
-run "replica_service_principal_create_wildcard_fails" {
-  command = plan
-
-  providers = {
-    aws         = aws
-    aws.replica = aws.replica
-  }
-
-  variables {
-    multi_region = true
-    replica = {
-      create = true
-      service_principals = {
-        rds = {
-          service         = "rds.amazonaws.com"
-          actions         = ["kms:Create*"]
-          source_accounts = ["111122223333"]
-        }
-      }
-    }
-  }
-
-  expect_failures = [var.replica]
-}
-
-run "replica_service_principal_bad_service_fails" {
-  command = plan
-
-  providers = {
-    aws         = aws
-    aws.replica = aws.replica
-  }
-
-  variables {
-    multi_region = true
-    replica = {
-      create = true
-      service_principals = {
-        bad = {
-          service         = "sns.example.com"
-          actions         = ["kms:Decrypt"]
-          source_accounts = ["111122223333"]
-        }
-      }
-    }
-  }
-
-  expect_failures = [var.replica]
-}
-
-run "replica_service_principal_bad_account_fails" {
-  command = plan
-
-  providers = {
-    aws         = aws
-    aws.replica = aws.replica
-  }
-
-  variables {
-    multi_region = true
-    replica = {
-      create = true
-      service_principals = {
-        sns = {
-          service         = "sns.amazonaws.com"
-          actions         = ["kms:Decrypt"]
-          source_accounts = ["12345"]
-        }
-      }
-    }
-  }
-
-  expect_failures = [var.replica]
-}
-
-run "replica_service_principal_bad_source_arn_fails" {
-  command = plan
-
-  providers = {
-    aws         = aws
-    aws.replica = aws.replica
-  }
-
-  variables {
-    multi_region = true
-    replica = {
-      create = true
-      service_principals = {
-        events = {
-          service     = "events.amazonaws.com"
-          actions     = ["kms:GenerateDataKey"]
-          source_arns = ["rule/orders"]
-        }
-      }
-    }
-  }
-
-  expect_failures = [var.replica]
-}
-
-run "replica_encryption_context_on_asymmetric_fails" {
-  command = plan
-
-  providers = {
-    aws         = aws
-    aws.replica = aws.replica
-  }
-
-  variables {
-    key_usage    = "SIGN_VERIFY"
-    key_spec     = "ECC_NIST_P256"
-    multi_region = true
-    replica = {
-      create = true
-      service_principals = {
-        signer = {
-          service         = "dnssec-route53.amazonaws.com"
-          actions         = ["kms:Sign"]
-          source_accounts = ["111122223333"]
-          encryption_context = {
-            purpose = "dnssec"
-          }
-        }
-      }
-    }
-  }
-
-  expect_failures = [var.replica]
-}
-
-run "replica_service_principal_lowercase_creategrant_fails" {
-  command = plan
-
-  providers = {
-    aws         = aws
-    aws.replica = aws.replica
-  }
-
-  variables {
-    multi_region = true
-    replica = {
-      create = true
-      service_principals = {
-        rds = {
-          service         = "rds.amazonaws.com"
-          actions         = ["kms:Decrypt", "kms:creategrant"]
-          source_accounts = ["111122223333"]
-        }
-      }
-    }
-  }
-
-  expect_failures = [var.replica]
-}
-
 run "service_principal_admin_action_fails" {
   command = plan
-
-  providers = {
-    aws         = aws
-    aws.replica = aws.replica
-  }
 
   variables {
     service_principals = {
@@ -1856,150 +1549,982 @@ run "service_principal_admin_action_fails" {
   expect_failures = [var.service_principals]
 }
 
-run "replica_service_principal_admin_action_fails" {
+run "key_store_bad_id_fails" {
   command = plan
 
-  providers = {
-    aws         = aws
-    aws.replica = aws.replica
+  variables {
+    custom_key_store_id = "store-1"
   }
 
+  expect_failures = [var.custom_key_store_id]
+}
+
+run "key_store_asymmetric_fails" {
+  command = plan
+
   variables {
-    multi_region = true
-    replica = {
-      create = true
-      service_principals = {
-        rds = {
-          service         = "rds.amazonaws.com"
-          actions         = ["kms:Decrypt", "kms:ScheduleKeyDeletion"]
-          source_accounts = ["111122223333"]
+    custom_key_store_id = "cks-1234567890abcdef0"
+    key_spec            = "RSA_2048"
+  }
+
+  expect_failures = [var.custom_key_store_id]
+}
+
+run "key_store_multi_region_fails" {
+  command = plan
+
+  variables {
+    custom_key_store_id = "cks-1234567890abcdef0"
+    multi_region        = true
+  }
+
+  expect_failures = [var.custom_key_store_id]
+}
+
+run "key_store_rotation_fails" {
+  command = plan
+
+  variables {
+    custom_key_store_id = "cks-1234567890abcdef0"
+    rotation            = { enabled = true }
+  }
+
+  expect_failures = [var.rotation]
+}
+
+run "xks_without_key_store_fails" {
+  command = plan
+
+  variables {
+    xks_key_id = "bb8562717f809024"
+  }
+
+  expect_failures = [var.xks_key_id]
+}
+
+run "xks_bad_id_fails" {
+  command = plan
+
+  variables {
+    custom_key_store_id = "cks-1234567890abcdef0"
+    xks_key_id          = "bad id"
+  }
+
+  expect_failures = [var.xks_key_id]
+}
+
+run "create_timeout_fails" {
+  command = plan
+
+  variables {
+    create_timeout = "soon"
+  }
+
+  expect_failures = [var.create_timeout]
+}
+
+run "alias_both_fails" {
+  command = plan
+
+  variables {
+    alias = { name = "a", name_prefix = "b" }
+  }
+
+  expect_failures = [var.alias]
+}
+
+run "alias_with_alias_prefix_fails" {
+  command = plan
+
+  variables {
+    alias = { name = "alias/orders" }
+  }
+
+  expect_failures = [var.alias]
+}
+
+run "alias_reserved_fails" {
+  command = plan
+
+  variables {
+    alias = { name = "aws/orders" }
+  }
+
+  expect_failures = [var.alias]
+}
+
+run "alias_prefix_too_long_fails" {
+  command = plan
+
+  variables {
+    alias = { name_prefix = join("", [for i in range(225) : "a"]) }
+  }
+
+  expect_failures = [var.alias]
+}
+
+run "statement_bad_key_fails" {
+  command = plan
+
+  variables {
+    key_policy_statements = {
+      "has space" = {
+        principals = { AWS = ["444455556666"] }
+        actions    = ["kms:Decrypt"]
+      }
+    }
+  }
+
+  expect_failures = [var.key_policy_statements]
+}
+
+run "statement_bad_effect_fails" {
+  command = plan
+
+  variables {
+    key_policy_statements = {
+      test = {
+        principals = { AWS = ["444455556666"] }
+        actions    = ["kms:Decrypt"]
+        effect     = "Maybe"
+      }
+    }
+  }
+
+  expect_failures = [var.key_policy_statements]
+}
+
+run "statement_bad_principal_type_fails" {
+  command = plan
+
+  variables {
+    key_policy_statements = {
+      test = {
+        principals = { Federated = ["accounts.google.com"] }
+        actions    = ["kms:Decrypt"]
+      }
+    }
+  }
+
+  expect_failures = [var.key_policy_statements]
+}
+
+run "statement_empty_principals_fails" {
+  command = plan
+
+  variables {
+    key_policy_statements = {
+      test = {
+        principals = { AWS = [] }
+        actions    = ["kms:Decrypt"]
+      }
+    }
+  }
+
+  expect_failures = [var.key_policy_statements]
+}
+
+run "statement_bad_principal_fails" {
+  command = plan
+
+  variables {
+    key_policy_statements = {
+      test = {
+        principals = { AWS = ["arn:aws:iam::444455556666:role/*"] }
+        actions    = ["kms:Decrypt"]
+      }
+    }
+  }
+
+  expect_failures = [var.key_policy_statements]
+}
+
+run "statement_bad_service_fails" {
+  command = plan
+
+  variables {
+    key_policy_statements = {
+      test = {
+        principals = { Service = ["example.com"] }
+        actions    = ["kms:Decrypt"]
+        conditions = [{ test = "StringEquals", variable = "aws:SourceAccount", values = ["111122223333"] }]
+      }
+    }
+  }
+
+  expect_failures = [var.key_policy_statements]
+}
+
+run "statement_allow_wildcard_action_fails" {
+  command = plan
+
+  variables {
+    key_policy_statements = {
+      test = {
+        principals = { AWS = ["444455556666"] }
+        actions    = ["kms:*"]
+      }
+    }
+  }
+
+  expect_failures = [var.key_policy_statements]
+}
+
+run "statement_other_service_action_fails" {
+  command = plan
+
+  variables {
+    key_policy_statements = {
+      test = {
+        principals = { AWS = ["444455556666"] }
+        actions    = ["s3:GetObject"]
+      }
+    }
+  }
+
+  expect_failures = [var.key_policy_statements]
+}
+
+run "statement_no_actions_fails" {
+  command = plan
+
+  variables {
+    key_policy_statements = {
+      test = {
+        principals = { AWS = ["444455556666"] }
+        actions    = []
+      }
+    }
+  }
+
+  expect_failures = [var.key_policy_statements]
+}
+
+run "statement_duplicate_condition_fails" {
+  command = plan
+
+  variables {
+    key_policy_statements = {
+      test = {
+        principals = { AWS = ["444455556666"] }
+        actions    = ["kms:Decrypt"]
+        conditions = [
+          { test = "StringEquals", variable = "kms:ViaService", values = ["a"] },
+          { test = "StringEquals", variable = "kms:viaservice", values = ["b"] },
+        ]
+      }
+    }
+  }
+
+  expect_failures = [var.key_policy_statements]
+}
+
+run "statement_empty_condition_fails" {
+  command = plan
+
+  variables {
+    key_policy_statements = {
+      test = {
+        principals = { AWS = ["444455556666"] }
+        actions    = ["kms:Decrypt"]
+        conditions = [{ test = "StringEquals", variable = "kms:ViaService", values = [] }]
+      }
+    }
+  }
+
+  expect_failures = [var.key_policy_statements]
+}
+
+run "statement_public_fails" {
+  command = plan
+
+  variables {
+    key_policy_statements = {
+      test = {
+        principals = { AWS = ["*"] }
+        actions    = ["kms:Decrypt"]
+      }
+    }
+  }
+
+  expect_failures = [var.key_policy_statements]
+}
+
+run "statement_public_unrelated_condition_fails" {
+  command = plan
+
+  variables {
+    key_policy_statements = {
+      test = {
+        principals = { AWS = ["*"] }
+        actions    = ["kms:Decrypt"]
+        conditions = [{ test = "Bool", variable = "aws:SecureTransport", values = ["true"] }]
+      }
+    }
+  }
+
+  expect_failures = [var.key_policy_statements]
+}
+
+run "statement_public_negated_condition_fails" {
+  command = plan
+
+  variables {
+    key_policy_statements = {
+      test = {
+        principals = { AWS = ["*"] }
+        actions    = ["kms:Decrypt"]
+        conditions = [{ test = "StringNotEquals", variable = "aws:PrincipalOrgID", values = ["o-a1b2c3d4e5"] }]
+      }
+    }
+  }
+
+  expect_failures = [var.key_policy_statements]
+}
+
+run "statement_public_any_org_path_fails" {
+  command = plan
+
+  variables {
+    key_policy_statements = {
+      test = {
+        principals = { AWS = ["*"] }
+        actions    = ["kms:Decrypt"]
+        conditions = [{ test = "ForAnyValue:StringLike", variable = "aws:PrincipalOrgPaths", values = ["o-*/*"] }]
+      }
+    }
+  }
+
+  expect_failures = [var.key_policy_statements]
+}
+
+run "statement_service_no_source_fails" {
+  command = plan
+
+  variables {
+    key_policy_statements = {
+      test = {
+        principals = { Service = ["sns.amazonaws.com"] }
+        actions    = ["kms:Decrypt"]
+      }
+    }
+  }
+
+  expect_failures = [var.key_policy_statements]
+}
+
+run "statement_service_any_source_fails" {
+  command = plan
+
+  variables {
+    key_policy_statements = {
+      test = {
+        principals = { Service = ["sns.amazonaws.com"] }
+        actions    = ["kms:Decrypt"]
+        conditions = [{ test = "ArnLike", variable = "aws:SourceArn", values = ["*"] }]
+      }
+    }
+  }
+
+  expect_failures = [var.key_policy_statements]
+}
+
+run "statement_service_admin_action_fails" {
+  command = plan
+
+  variables {
+    key_policy_statements = {
+      test = {
+        principals = { Service = ["sns.amazonaws.com"] }
+        actions    = ["kms:PutKeyPolicy"]
+        conditions = [{ test = "StringEquals", variable = "aws:SourceAccount", values = ["111122223333"] }]
+      }
+    }
+  }
+
+  expect_failures = [var.key_policy_statements]
+}
+
+run "statement_service_create_grant_fails" {
+  command = plan
+
+  variables {
+    key_policy_statements = {
+      test = {
+        principals = { Service = ["sns.amazonaws.com"] }
+        actions    = ["kms:CreateGrant"]
+        conditions = [{ test = "StringEquals", variable = "aws:SourceAccount", values = ["111122223333"] }]
+      }
+    }
+  }
+
+  expect_failures = [var.key_policy_statements]
+}
+
+run "statement_context_on_mac_fails" {
+  command = plan
+
+  variables {
+    key_usage = "GENERATE_VERIFY_MAC"
+    key_spec  = "HMAC_256"
+    key_policy_statements = {
+      test = {
+        principals = { AWS = ["444455556666"] }
+        actions    = ["kms:GenerateMac"]
+        conditions = [{ test = "StringEquals", variable = "kms:EncryptionContext:a", values = ["b"] }]
+      }
+    }
+  }
+
+  expect_failures = [var.key_policy_statements]
+}
+
+run "grant_bad_name_fails" {
+  command = plan
+
+  variables {
+    grants = {
+      "has space" = {
+        grantee_principal = "arn:aws:iam::111122223333:role/orders-api"
+        operations        = ["Decrypt"]
+      }
+    }
+  }
+
+  expect_failures = [var.grants]
+}
+
+run "grant_root_grantee_fails" {
+  command = plan
+
+  variables {
+    grants = {
+      test = {
+        grantee_principal = "arn:aws:iam::111122223333:root"
+        operations        = ["Decrypt"]
+      }
+    }
+  }
+
+  expect_failures = [var.grants]
+}
+
+run "grant_wildcard_grantee_fails" {
+  command = plan
+
+  variables {
+    grants = {
+      test = {
+        grantee_principal = "arn:aws:iam::111122223333:role/*"
+        operations        = ["Decrypt"]
+      }
+    }
+  }
+
+  expect_failures = [var.grants]
+}
+
+run "grant_bad_retiring_principal_fails" {
+  command = plan
+
+  variables {
+    grants = {
+      test = {
+        grantee_principal  = "arn:aws:iam::111122223333:role/orders-api"
+        operations         = ["Decrypt"]
+        retiring_principal = "admin"
+      }
+    }
+  }
+
+  expect_failures = [var.grants]
+}
+
+run "grant_no_operations_fails" {
+  command = plan
+
+  variables {
+    grants = {
+      test = {
+        grantee_principal = "arn:aws:iam::111122223333:role/orders-api"
+        operations        = []
+      }
+    }
+  }
+
+  expect_failures = [var.grants]
+}
+
+run "grant_kms_prefixed_operation_fails" {
+  command = plan
+
+  variables {
+    grants = {
+      test = {
+        grantee_principal = "arn:aws:iam::111122223333:role/orders-api"
+        operations        = ["kms:Decrypt"]
+      }
+    }
+  }
+
+  expect_failures = [var.grants]
+}
+
+run "grant_operation_for_other_key_type_fails" {
+  command = plan
+
+  variables {
+    grants = {
+      test = {
+        grantee_principal = "arn:aws:iam::111122223333:role/orders-api"
+        operations        = ["Sign"]
+      }
+    }
+  }
+
+  expect_failures = [var.grants]
+}
+
+run "grant_empty_constraints_fails" {
+  command = plan
+
+  variables {
+    grants = {
+      test = {
+        grantee_principal = "arn:aws:iam::111122223333:role/orders-api"
+        operations        = ["Decrypt"]
+        constraints       = {}
+      }
+    }
+  }
+
+  expect_failures = [var.grants]
+}
+
+run "grant_both_constraints_fails" {
+  command = plan
+
+  variables {
+    grants = {
+      test = {
+        grantee_principal = "arn:aws:iam::111122223333:role/orders-api"
+        operations        = ["Decrypt"]
+        constraints = {
+          encryption_context_equals = { a = "b" }
+          encryption_context_subset = { a = "b" }
         }
       }
     }
   }
 
-  expect_failures = [var.replica]
+  expect_failures = [var.grants]
 }
 
-run "replica_name_too_long_fails" {
+run "grant_constraints_on_mac_fails" {
   command = plan
 
-  providers = {
-    aws         = aws
-    aws.replica = aws.replica
-  }
-
   variables {
-    # orders-dev- (11 characters) + 239 = 250; the alias (256) passes, <rendered_name>-replica (258) does not.
-    name         = format("%0239d", 0)
-    multi_region = true
-    replica = {
-      create = true
+    key_usage = "GENERATE_VERIFY_MAC"
+    key_spec  = "HMAC_256"
+    grants = {
+      test = {
+        grantee_principal = "arn:aws:iam::111122223333:role/orders-api"
+        operations        = ["GenerateMac"]
+        constraints       = { encryption_context_equals = { a = "b" } }
+      }
     }
   }
 
-  expect_failures = [var.replica]
+  expect_failures = [var.grants]
 }
 
-run "replica_same_region_fails" {
+run "grant_unknown_replica_fails" {
   command = plan
 
-  providers = {
-    aws         = aws
-    aws.replica = aws.replica
-  }
-
   variables {
-    multi_region = true
-    replica = {
-      create = true
+    grants = {
+      test = {
+        grantee_principal = "arn:aws:iam::111122223333:role/orders-api"
+        operations        = ["Decrypt"]
+        replica           = "dr"
+      }
     }
   }
 
-  override_data {
-    target = data.aws_region.replica
-    values = {
-      region = "us-east-1"
-    }
-  }
-
-  expect_failures = [aws_kms_replica_key.this]
+  expect_failures = [var.grants]
 }
 
-# Last run on purpose: it is the only apply run, and without state_key (Terraform 1.10+) its
-# in-memory state would otherwise be shared with the plan runs after it.
-run "replica" {
-  command = apply
-
-  providers = {
-    aws         = aws
-    aws.replica = aws.replica
-  }
+run "replicas_without_multi_region_fails" {
+  command = plan
 
   variables {
-    multi_region = true
-    replica = {
-      create = true
+    multi_region = false
+
+    replicas = {
+      dr = {
+        region = "us-west-2"
+      }
     }
   }
 
-  assert {
-    condition     = aws_kms_replica_key.this[0].primary_key_arn == aws_kms_key.this.arn
-    error_message = "Replica primary_key_arn must be the primary key ARN."
+  expect_failures = [var.replicas]
+}
+
+run "replicas_reserved_key_fails" {
+  command = plan
+
+  variables {
+    multi_region = true
+
+    replicas = {
+      primary = {
+        region = "us-west-2"
+      }
+    }
   }
 
-  assert {
-    condition     = aws_kms_replica_key.this[0].policy == aws_kms_key.this.policy
-    error_message = "Replica policy must equal the primary policy by default."
+  expect_failures = [var.replicas]
+}
+
+run "replicas_same_region_twice_fails" {
+  command = plan
+
+  variables {
+    multi_region = true
+    replicas = {
+      a = { region = "us-west-2" }
+      b = { region = "us-west-2" }
+    }
   }
 
-  assert {
-    condition = (
-      aws_kms_replica_key.this[0].deletion_window_in_days == 30 &&
-      aws_kms_replica_key.this[0].bypass_policy_lockout_safety_check == false &&
-      aws_kms_replica_key.this[0].description == "KMS key orders-dev-data"
-    )
-    error_message = "Replica defaults: window 30, lockout check on, primary description."
+  expect_failures = [var.replicas]
+}
+
+run "replicas_bad_region_fails" {
+  command = plan
+
+  variables {
+    multi_region = true
+
+    replicas = {
+      dr = {
+        region = "west"
+      }
+    }
   }
 
-  assert {
-    condition = aws_kms_replica_key.this[0].tags == tomap({
-      Application = "orders"
-      Environment = "dev"
-      Name        = "orders-dev-data-replica"
-      ManagedBy   = "Terraform"
-    })
-    error_message = "Replica must carry the governance tags with Name <rendered_name>-replica."
+  expect_failures = [var.replicas]
+}
+
+run "replicas_window_fails" {
+  command = plan
+
+  variables {
+    multi_region = true
+
+    replicas = {
+      dr = {
+        region                  = "us-west-2"
+        deletion_window_in_days = 31
+      }
+    }
   }
 
-  assert {
-    condition     = aws_kms_alias.replica[0].name == "alias/orders-dev-data"
-    error_message = "Replica alias must use the primary alias name."
+  expect_failures = [var.replicas]
+}
+
+run "replicas_description_too_long_fails" {
+  command = plan
+
+  variables {
+    multi_region = true
+
+    replicas = {
+      dr = {
+        region      = "us-west-2"
+        description = format("%8193s", "a")
+      }
+    }
   }
 
-  assert {
-    condition     = output.replica_arn != null && output.replica_id != null && output.replica_alias_arn != null
-    error_message = "Replica outputs must be set when replica.create = true."
+  expect_failures = [var.replicas]
+}
+
+run "replicas_name_too_long_fails" {
+  command = plan
+
+  variables {
+    multi_region = true
+    name         = join("", [for i in range(239) : "a"])
+    replicas = {
+      failover = {
+        region = "us-west-2"
+      }
+    }
   }
 
-  assert {
-    condition     = output.replica_arn == "arn:aws:kms:us-west-2:111122223333:key/mrk-1234abcd12ab34cd56ef1234567890ab"
-    error_message = "replica_arn must come from the replica key."
+  expect_failures = [var.replicas]
+}
+
+run "replicas_service_bad_service_fails" {
+  command = plan
+
+  variables {
+    multi_region = true
+
+    replicas = {
+      dr = {
+        region = "us-west-2"
+        service_principals = {
+          sns = {
+            service         = "example.com"
+            actions         = ["kms:Decrypt"]
+            source_accounts = ["111122223333"]
+          }
+        }
+      }
+    }
   }
 
-  assert {
-    condition = alltrue([
-      for s in jsondecode(aws_kms_key.this.policy).Statement :
-      s.Sid == "EnableRootAccountPermissions" || !contains(flatten([s.Action]), "kms:*")
-    ])
-    error_message = "kms:* must appear only in the account root statement (primary)."
+  expect_failures = [var.replicas]
+}
+
+run "replicas_service_wildcard_fails" {
+  command = plan
+
+  variables {
+    multi_region = true
+
+    replicas = {
+      dr = {
+        region = "us-west-2"
+        service_principals = {
+          sns = {
+            service         = "sns.amazonaws.com"
+            actions         = ["kms:Create*"]
+            source_accounts = ["111122223333"]
+          }
+        }
+      }
+    }
   }
 
-  assert {
-    condition = alltrue([
-      for s in jsondecode(aws_kms_replica_key.this[0].policy).Statement :
-      s.Sid == "EnableRootAccountPermissions" || !contains(flatten([s.Action]), "kms:*")
-    ])
-    error_message = "kms:* must appear only in the account root statement (replica)."
+  expect_failures = [var.replicas]
+}
+
+run "replicas_service_lowercase_creategrant_fails" {
+  command = plan
+
+  variables {
+    multi_region = true
+
+    replicas = {
+      dr = {
+        region = "us-west-2"
+        service_principals = {
+          sns = {
+            service         = "sns.amazonaws.com"
+            actions         = ["kms:creategrant"]
+            source_accounts = ["111122223333"]
+          }
+        }
+      }
+    }
   }
+
+  expect_failures = [var.replicas]
+}
+
+run "replicas_service_admin_action_fails" {
+  command = plan
+
+  variables {
+    multi_region = true
+
+    replicas = {
+      dr = {
+        region = "us-west-2"
+        service_principals = {
+          sns = {
+            service         = "sns.amazonaws.com"
+            actions         = ["kms:PutKeyPolicy"]
+            source_accounts = ["111122223333"]
+          }
+        }
+      }
+    }
+  }
+
+  expect_failures = [var.replicas]
+}
+
+run "replicas_service_bad_account_fails" {
+  command = plan
+
+  variables {
+    multi_region = true
+
+    replicas = {
+      dr = {
+        region = "us-west-2"
+        service_principals = {
+          sns = {
+            service         = "sns.amazonaws.com"
+            actions         = ["kms:Decrypt"]
+            source_accounts = ["123"]
+          }
+        }
+      }
+    }
+  }
+
+  expect_failures = [var.replicas]
+}
+
+run "replicas_service_bad_source_arn_fails" {
+  command = plan
+
+  variables {
+    multi_region = true
+
+    replicas = {
+      dr = {
+        region = "us-west-2"
+        service_principals = {
+          sns = {
+            service     = "sns.amazonaws.com"
+            actions     = ["kms:Decrypt"]
+            source_arns = ["not-an-arn"]
+          }
+        }
+      }
+    }
+  }
+
+  expect_failures = [var.replicas]
+}
+
+run "replicas_service_no_condition_fails" {
+  command = plan
+
+  variables {
+    multi_region = true
+
+    replicas = {
+      dr = {
+        region = "us-west-2"
+        service_principals = {
+          sns = {
+            service = "sns.amazonaws.com"
+            actions = ["kms:Decrypt"]
+
+          }
+        }
+      }
+    }
+  }
+
+  expect_failures = [var.replicas]
+}
+
+run "replicas_service_context_on_asymmetric_fails" {
+  command = plan
+
+  variables {
+    multi_region = true
+    key_spec     = "RSA_2048"
+    replicas = {
+      dr = {
+        region = "us-west-2"
+        service_principals = {
+          sns = {
+            service            = "sns.amazonaws.com"
+            actions            = ["kms:Decrypt"]
+            encryption_context = { a = "b" }
+          }
+        }
+      }
+    }
+  }
+
+  expect_failures = [var.replicas]
+}
+
+run "replicas_primary_region_fails" {
+  command = plan
+
+  variables {
+    multi_region = true
+
+    replicas = {
+      dr = {
+        region = "us-east-1"
+      }
+    }
+  }
+
+  expect_failures = [aws_kms_replica_key.this["dr"]]
+}
+
+run "tags_too_many_fails" {
+  command = plan
+
+  variables {
+    tags = { for i in range(47) : "tag-${i}" => "x" }
+  }
+
+  expect_failures = [var.tags]
+}
+
+run "tags_reserved_prefix_fails" {
+  command = plan
+
+  variables {
+    tags = { "AWS:team" = "payments" }
+  }
+
+  expect_failures = [var.tags]
+}
+
+run "application_empty_fails" {
+  command = plan
+
+  variables {
+    application = ""
+  }
+
+  expect_failures = [var.application]
+}
+
+run "replicas_tags_reserved_prefix_fails" {
+  command = plan
+
+  variables {
+    multi_region = true
+    replicas = {
+      dr = {
+        region = "us-west-2"
+        tags   = { "aws:team" = "payments" }
+      }
+    }
+  }
+
+  expect_failures = [var.replicas]
+}
+
+run "replicas_tags_too_many_fails" {
+  command = plan
+
+  variables {
+    multi_region = true
+    tags         = { for i in range(40) : "tag-${i}" => "x" }
+    replicas = {
+      dr = {
+        region = "us-west-2"
+        tags   = { for i in range(10) : "replica-tag-${i}" => "x" }
+      }
+    }
+  }
+
+  expect_failures = [var.replicas]
 }

@@ -28,12 +28,6 @@ provider "aws" {
   region = "us-east-1"
 }
 
-# security/kms declares an aws.replica alias; no replica key is created here.
-provider "aws" {
-  alias  = "replica"
-  region = "us-east-1"
-}
-
 variables {
   application = "sandbox"
   environment = "dev"
@@ -43,11 +37,6 @@ variables {
 run "kms" {
   module {
     source = "../../security/kms"
-  }
-
-  providers = {
-    aws         = aws
-    aws.replica = aws.replica
   }
 
   variables {

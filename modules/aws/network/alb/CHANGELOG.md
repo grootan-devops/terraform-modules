@@ -7,6 +7,8 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- Breaking: needs Terraform `>= 1.17.0`.
+
 ### Changed
 
 - **Breaking:** the module is rewritten to the AWS module standard. No input, output or state

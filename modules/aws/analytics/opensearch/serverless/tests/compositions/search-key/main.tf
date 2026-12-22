@@ -1,5 +1,5 @@
 terraform {
-  required_version = ">= 1.9.0"
+  required_version = ">= 1.17.0"
 
   required_providers {
     aws = {
@@ -11,11 +11,6 @@ terraform {
 
 module "kms" {
   source = "../../../../../../security/kms"
-
-  providers = {
-    aws         = aws
-    aws.replica = aws
-  }
 
   application = "search"
   environment = "dev"

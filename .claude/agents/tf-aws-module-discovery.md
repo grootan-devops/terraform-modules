@@ -17,16 +17,17 @@ read-only.
 ## Read first
 - The AWS rules are in `docs/module-standard/` (AWS only). Start at `docs/module-standard/README.md`
   and its rule ownership table, then read every file the service touches, including
-  `12-naming-and-tagging.md`, `11-module-readme.md`, and section 8a of
+  `12-naming-and-tagging.md`, `13-terraform-code.md`, `11-module-readme.md`, and section 8a of
   `09-reference-and-services.md`, which sets the source order. Cite rules as
   "standard <file> section <n>"; do not restate them. Where this prompt and the standard differ,
   the standard wins.
 - Do not read `modules/`. It is being replaced; the new standard is the only repo reference.
 
 ## Version (required)
-- Latest resources only: standard 09 section 8a. Record the provider version you read in the spec,
-  and list the current resources and their status.
-- A legacy resource goes in open questions with the reason; do not design around it silently.
+- First, run every check in standard 09 section 8a "Nothing retired or deprecated". If one stops you, do
+  not write a spec: report what is retired, the source page and the replacement.
+- Record the provider version you read and the date of the check in the spec, and list the current
+  resources and their status.
 - Read the provider docs at the latest release tag. Use the registry URLs the user gives as the
   address of each page, and read the matching source file on GitHub.
 
@@ -61,7 +62,8 @@ read-only.
 3. **Inputs**: name, type, default, validation, and its switch if any, including `kms_key_arn`
    where standard 03 section 3.3 requires it.
    Plan-time validation: list each cross-input combination that AWS rejects, cite standard 8.9 and the table for the type; do not restate the table.
-4. **Outputs**: name and description; note when a value can be null.
+4. **Outputs** per standard 04: name and description, and the module input that uses each one other
+   than `id` and `arn`; note when a value can be null.
 5. **Integrations**: each producer or consumer type, its service principal, and the policy it
    needs, with the AWS page cited. List separately the **caller key policy statements** and the
    allowed `key_spec` list and `key_usage` from the KMS section above.

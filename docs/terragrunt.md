@@ -47,7 +47,7 @@ generate "provider" {
   if_exists = "overwrite_terragrunt"
   contents  = <<EOF
 terraform {
-  required_version = ">= 1.9.0"
+  required_version = ">= 1.17.0"
 
   required_providers {
     aws = {
@@ -67,11 +67,6 @@ provider "aws" {
     }
   }
 }
-
-provider "aws" {
-  alias  = "replica"
-  region = "us-east-1"
-}
 EOF
 }
 ```
@@ -86,7 +81,6 @@ module "kms" {
   application             = var.application
   environment             = var.environment
   name                    = "primary"
-  enable_key_rotation     = true
   deletion_window_in_days = 30
 }
 
@@ -102,7 +96,7 @@ module "vpc" {
   public_subnet_cidrs         = var.public_subnet_cidrs
   private_subnet_cidrs        = var.private_subnet_cidrs
   intra_subnet_cidrs          = var.intra_subnet_cidrs
-  kms_key_arn                 = module.kms.key_arn
+  kms_key_arn                 = module.kms.arn
 }
 
 # resources/rds.tf
@@ -118,7 +112,7 @@ module "rds" {
 
   vpc_id     = module.vpc.vpc_id
   subnet_ids = module.vpc.intra_subnet_ids
-  kms_key_id = module.kms.key_arn
+  kms_key_id = module.kms.arn
 
   credential = {
     username = var.db_username

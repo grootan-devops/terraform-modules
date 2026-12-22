@@ -5,6 +5,8 @@ tagged per module (standard 05). Breaking changes and resource recreation are ca
 
 ## [Unreleased]
 
+- Breaking: needs Terraform `>= 1.17.0`.
+
 ### Added
 
 - Initial module, from the discovery spec `docs/superpowers/specs/aws/security-identity-center.md`

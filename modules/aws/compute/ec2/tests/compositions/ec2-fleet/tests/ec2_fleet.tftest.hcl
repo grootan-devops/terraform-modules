@@ -138,11 +138,6 @@ mock_provider "aws" {
   }
 }
 
-mock_provider "aws" {
-  alias           = "replica"
-  override_during = plan
-}
-
 # network/vpc under mock: its subnet IDs would be random strings that fail the EC2 subnet ID checks,
 # so its outputs are pinned. network/vpc has its own unit and composition tests.
 override_module {

@@ -4,6 +4,8 @@ Releases are tagged `aws/storage/s3files/v<semver>`.
 
 ## Unreleased
 
+- Breaking: needs Terraform `>= 1.17.0`.
+
 ### Added
 
 - New module: one Amazon S3 Files file system linked to a caller bucket (optionally a prefix),

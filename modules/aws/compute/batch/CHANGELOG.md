@@ -4,6 +4,7 @@ Releases are tagged `aws/compute/batch/v<semver>`.
 
 ## Unreleased
 
+- Breaking: needs Terraform `>= 1.17.0`.
 - Breaking rewrite of the partial module. Standard layout, `for_each` throughout (the `count`
   switches for the scheduling policy and the EventBridge resources are removed), and the flat
   `kms_key_arn` input with the standard inline key check.

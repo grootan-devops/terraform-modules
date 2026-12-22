@@ -1,5 +1,5 @@
 terraform {
-  required_version = ">= 1.9.0"
+  required_version = ">= 1.17.0"
 
   required_providers {
     aws = {
@@ -13,21 +13,25 @@ provider "aws" {
   region = "us-east-1"
 }
 
-# The module always needs aws.replica. Without a replica, pass the default provider.
 module "kms" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-
-  providers = {
-    aws         = aws
-    aws.replica = aws
-  }
 
   application = "orders"
   environment = "dev"
   name        = "data"
 }
 
-output "key_arn" {
-  description = "ARN of the key."
+output "id" {
+  description = "Key ID."
+  value       = module.kms.id
+}
+
+output "arn" {
+  description = "Key ARN. Pass it to kms_key_arn of other modules."
   value       = module.kms.arn
+}
+
+output "alias" {
+  description = "Alias name."
+  value       = module.kms.alias
 }

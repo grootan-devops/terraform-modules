@@ -88,10 +88,6 @@ mock_provider "aws" {
   }
 }
 
-mock_provider "aws" {
-  alias = "replica"
-}
-
 # Every role ARN and the key ARN are unknown at plan. The plan still succeeds, so the repository
 # policy's for_each (driven by the length of the principal lists) is known at plan (R4), and the
 # graph has no cycle: the key policy names the deployer, not the repository, and the roles take
@@ -114,8 +110,7 @@ run "wiring_plan" {
   command = plan
 
   providers = {
-    aws         = aws.planned
-    aws.replica = aws.replica
+    aws = aws.planned
   }
 
   override_resource {

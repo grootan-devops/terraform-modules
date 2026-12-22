@@ -150,11 +150,10 @@ Failure modes (standard 08 section 8.6):
 
 | Name | Version |
 | --- | --- |
-| Terraform | `>= 1.9.0` (cross-variable validation) |
+| Terraform | `>= 1.17.0` |
 | `hashicorp/aws` | `>= 6.75.0` |
 
-Validated against `hashicorp/aws` **6.75.0** with Terraform 1.16.0. The unit tests use
-`override_during` and need Terraform 1.11 or later; the module itself needs 1.9. The module
+Validated against `hashicorp/aws` **6.75.0** with Terraform 1.16.0. The module
 declares no `provider` block and no `region` input; the calling stack's provider sets the Region.
 Child module: `observability/cloudwatch/alarm` (same repository and release).
 
