@@ -77,9 +77,20 @@ module "bedrock" {
     retention_in_days = 90
   }
 
+  inference_profiles = {
+    chat = {
+      model_arn   = "arn:aws:bedrock:us-east-1::foundation-model/amazon.nova-pro-v1:0"
+      description = "Customer assistant chat model."
+    }
+  }
+
   tags = {
     Team = "customer-platform"
   }
+}
+
+output "inference_profile_arns" {
+  value = module.bedrock.inference_profile_arns
 }
 
 output "guardrail_version" {

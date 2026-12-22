@@ -20,7 +20,7 @@ terraform-modules/
 └── modules/
     ├── aws/                            # AWS infrastructure modules
     │   ├── compute/                    # batch, ecs, eks, lambda
-    │   ├── database/                   # dynamodb, elasticache/valkey, rds/postgres, rds/proxy
+    │   ├── database/                   # dynamodb, elasticache/valkey, elasticache/serverless, rds/postgres, rds/proxy
     │   ├── integration/                # api-gateway, eventbridge, sqs, step-functions
     │   ├── network/                    # alb, cloudfront, vpc, waf
     │   ├── observability/              # cloudwatch/alarm, cloudwatch/composite-alarm, cloudwatch/log-group

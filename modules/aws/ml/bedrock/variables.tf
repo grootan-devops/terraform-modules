@@ -222,3 +222,34 @@ variable "invocation_logging" {
     error_message = "invocation_logging.retention_in_days must be one of the CloudWatch Logs retention values (0 never expires, 1, 3, 5, 7, 14, 30, 60, 90, 120, 150, 180, 365, 400, 545, 731, 1096, 1827, 2192, 2557, 2922, 3288, 3653). Got ${var.invocation_logging.retention_in_days}."
   }
 }
+
+variable "inference_profiles" {
+  description = "Application inference profiles, map of key to profile, empty by default. Each profile is named <application>-<environment>-<name>-<key> and tracks usage and cost for one model through its tags. model_arn is a foundation model ARN (one Region) or a system-defined cross-Region inference profile ARN. Changing model_arn, description or the key replaces the profile and changes its ARN."
+  type = map(object({
+    model_arn   = string
+    description = optional(string, null)
+  }))
+  default  = {}
+  nullable = false
+
+  validation {
+    condition     = alltrue([for key in keys(var.inference_profiles) : can(regex("^[a-z0-9]+(-[a-z0-9]+)*$", key))])
+    error_message = "inference_profiles keys ${jsonencode([for key in keys(var.inference_profiles) : key if !can(regex("^[a-z0-9]+(-[a-z0-9]+)*$", key))])} are invalid. Allowed: lowercase letters, digits and single hyphens (^[a-z0-9]+(-[a-z0-9]+)*$)."
+  }
+
+  # The service pattern is ([0-9a-zA-Z][ _-]?)+ with at most 64 characters.
+  validation {
+    condition     = alltrue([for key in keys(var.inference_profiles) : length("${var.application}-${var.environment}-${var.name}-${key}") <= 64 && can(regex("^([0-9a-zA-Z][_-]?)+$", "${var.application}-${var.environment}-${var.name}-${key}"))])
+    error_message = "inference_profiles names ${jsonencode([for key in keys(var.inference_profiles) : "${var.application}-${var.environment}-${var.name}-${key}" if !(length("${var.application}-${var.environment}-${var.name}-${key}") <= 64 && can(regex("^([0-9a-zA-Z][_-]?)+$", "${var.application}-${var.environment}-${var.name}-${key}")))])} are invalid. Allowed: at most 64 characters, starting with a letter or digit, with no two hyphens or underscores in a row."
+  }
+
+  validation {
+    condition     = alltrue([for profile in values(var.inference_profiles) : can(regex("^arn:aws[a-z-]*:bedrock:[a-z0-9-]+:(:foundation-model/[a-z0-9.:-]+|[0-9]{12}:inference-profile/[a-z0-9.:-]+)$", profile.model_arn))])
+    error_message = "inference_profiles model_arn is invalid for ${jsonencode({ for key, profile in var.inference_profiles : key => profile.model_arn if !can(regex("^arn:aws[a-z-]*:bedrock:[a-z0-9-]+:(:foundation-model/[a-z0-9.:-]+|[0-9]{12}:inference-profile/[a-z0-9.:-]+)$", profile.model_arn)) })}. Allowed: arn:<partition>:bedrock:<region>::foundation-model/<model id> or arn:<partition>:bedrock:<region>:<account>:inference-profile/<system profile id>. An application profile cannot be copied."
+  }
+
+  validation {
+    condition     = alltrue([for profile in values(var.inference_profiles) : profile.description == null ? true : length(profile.description) >= 1 && length(profile.description) <= 200])
+    error_message = "inference_profiles descriptions must be null or 1 to 200 characters. Invalid: ${jsonencode([for key, profile in var.inference_profiles : key if profile.description == null ? false : !(length(profile.description) >= 1 && length(profile.description) <= 200)])}."
+  }
+}

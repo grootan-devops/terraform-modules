@@ -26,6 +26,29 @@ mock_provider "aws" {
     }
   }
 
+  mock_resource "aws_bedrock_inference_profile" {
+    defaults = {
+      arn = "arn:aws:bedrock:us-east-1:111122223333:application-inference-profile/abc123def456"
+      models = [
+        { model_arn = "arn:aws:bedrock:us-east-1::foundation-model/amazon.nova-pro-v1:0" },
+        { model_arn = "arn:aws:bedrock:us-west-2::foundation-model/amazon.nova-pro-v1:0" }
+      ]
+    }
+  }
+
+  # Read by the key check inside the log-group child.
+  mock_data "aws_partition" {
+    defaults = {
+      partition = "aws"
+    }
+  }
+
+  mock_data "aws_region" {
+    defaults = {
+      region = "us-east-1"
+    }
+  }
+
   mock_data "aws_caller_identity" {
     defaults = {
       account_id = "111122223333"
@@ -185,4 +208,101 @@ run "rejects_alias_kms_key" {
   }
 
   expect_failures = [var.kms_key_arn]
+}
+
+run "no_inference_profile_by_default" {
+  command = plan
+
+  assert {
+    condition     = length(aws_bedrock_inference_profile.this) == 0 && length(output.inference_profile_arns) == 0
+    error_message = "No inference profile may be created by default."
+  }
+}
+
+run "inference_profiles" {
+  command = apply
+
+  variables {
+    inference_profiles = {
+      chat = {
+        model_arn   = "arn:aws:bedrock:us-east-1:111122223333:inference-profile/us.amazon.nova-pro-v1:0"
+        description = "Chat model."
+      }
+      embed = {
+        model_arn = "arn:aws:bedrock:us-east-1::foundation-model/amazon.titan-embed-text-v2:0"
+      }
+    }
+    tags = { Team = "platform", ManagedBy = "someone" }
+  }
+
+  assert {
+    condition     = aws_bedrock_inference_profile.this["chat"].name == "shop-dev-assistant-chat" && aws_bedrock_inference_profile.this["embed"].name == "shop-dev-assistant-embed"
+    error_message = "Each profile must be named <rendered>-<key>."
+  }
+
+  assert {
+    condition     = aws_bedrock_inference_profile.this["chat"].model_source[0].copy_from == "arn:aws:bedrock:us-east-1:111122223333:inference-profile/us.amazon.nova-pro-v1:0"
+    error_message = "The profile must copy from model_arn."
+  }
+
+  assert {
+    condition     = aws_bedrock_inference_profile.this["chat"].tags["Team"] == "platform" && aws_bedrock_inference_profile.this["chat"].tags["ManagedBy"] == "Terraform"
+    error_message = "Caller tags must be kept and the mandatory tags must win."
+  }
+
+  assert {
+    condition     = length(output.inference_profile_invoke_arns["chat"]) == 3 && output.inference_profile_invoke_arns["chat"][0] == output.inference_profile_arns["chat"]
+    error_message = "invoke_arns must hold the profile and each underlying model."
+  }
+}
+
+run "rejects_inference_profile_key" {
+  command = plan
+
+  variables {
+    inference_profiles = {
+      "Chat_Model" = { model_arn = "arn:aws:bedrock:us-east-1::foundation-model/amazon.nova-pro-v1:0" }
+    }
+  }
+
+  expect_failures = [var.inference_profiles]
+}
+
+run "rejects_long_inference_profile_name" {
+  command = plan
+
+  variables {
+    inference_profiles = {
+      "a-key-that-makes-the-whole-profile-name-longer-than-64" = { model_arn = "arn:aws:bedrock:us-east-1::foundation-model/amazon.nova-pro-v1:0" }
+    }
+  }
+
+  expect_failures = [var.inference_profiles]
+}
+
+run "rejects_application_profile_as_source" {
+  command = plan
+
+  variables {
+    inference_profiles = {
+      chat = { model_arn = "arn:aws:bedrock:us-east-1:111122223333:application-inference-profile/abc123def456" }
+    }
+  }
+
+  expect_failures = [var.inference_profiles]
+}
+
+run "rejects_empty_inference_profile_description" {
+  command = plan
+
+  variables {
+    inference_profiles = {
+      chat = {
+        model_arn   = "arn:aws:bedrock:us-east-1::foundation-model/amazon.nova-pro-v1:0"
+        description = ""
+      }
+    }
+  }
+
+  expect_failures = [var.inference_profiles]
 }

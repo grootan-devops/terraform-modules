@@ -21,6 +21,7 @@ All AWS modules are organized into functional domain categories under `modules/a
 | | `compute/eks/node_group` (planned, not built) | Managed Node Group, IMDSv2 Launch Template, KMS EBS Encryption | CIS EKS Worker Nodes |
 | | [`modules/aws/compute/lambda`](../modules/aws/compute/lambda) | `aws_lambda_function`, `aws_lambda_alias`, `aws_cloudwatch_log_group` | CIS Serverless 1.1 |
 | **Database** | [`modules/aws/database/dynamodb`](../modules/aws/database/dynamodb) | `aws_dynamodb_table`, `aws_dynamodb_contributor_insights` | CIS DynamoDB 1.1 |
+| | [`modules/aws/database/elasticache/serverless`](../modules/aws/database/elasticache/serverless) | `aws_elasticache_serverless_cache`, `aws_elasticache_user`, `aws_security_group` | Valkey and Memcached, KMS-encrypted |
 | | [`modules/aws/database/elasticache/valkey`](../modules/aws/database/elasticache/valkey) | `aws_elasticache_replication_group`, `aws_elasticache_parameter_group` | PCI-DSS In-Transit |
 | | [`modules/aws/database/rds/postgres`](../modules/aws/database/rds/postgres) | `aws_db_instance`, `aws_db_parameter_group`, `aws_db_subnet_group` | CIS RDS 2.3.1 - 2.3.3 |
 | | [`modules/aws/database/rds/proxy`](../modules/aws/database/rds/proxy) | `aws_db_proxy`, `aws_db_proxy_default_target_group`, `aws_iam_role` | Connection Resilience |
@@ -28,6 +29,8 @@ All AWS modules are organized into functional domain categories under `modules/a
 | | [`modules/aws/integration/eventbridge`](../modules/aws/integration/eventbridge) | `aws_cloudwatch_event_bus`, `aws_cloudwatch_event_rule`, `aws_cloudwatch_event_target` | Enterprise Event Mesh |
 | | [`modules/aws/integration/sqs`](../modules/aws/integration/sqs) | `aws_sqs_queue`, `aws_sqs_queue_redrive_policy`, `aws_sqs_queue_policy` | Resilient Messaging |
 | | [`modules/aws/integration/step-functions`](../modules/aws/integration/step-functions) | `aws_sfn_state_machine`, `aws_cloudwatch_log_group`, `aws_iam_role` | Orchestration Security |
+| **Machine Learning** | [`modules/aws/ml/bedrock`](../modules/aws/ml/bedrock) | `aws_bedrock_guardrail`, `aws_bedrockagent_knowledge_base`, `aws_bedrock_inference_profile` | KMS-encrypted Guardrails |
+| | [`modules/aws/ml/bedrock-agentcore`](../modules/aws/ml/bedrock-agentcore) | `aws_bedrockagentcore_harness`, `aws_bedrockagentcore_gateway`, `aws_bedrockagentcore_gateway_target` | Least-privilege Agents |
 | **Network** | [`modules/aws/network/alb`](../modules/aws/network/alb) | `aws_lb`, `aws_lb_listener`, `aws_lb_target_group` | AWS Well-Architected |
 | | [`modules/aws/network/cloudfront`](../modules/aws/network/cloudfront) | `aws_cloudfront_distribution`, `aws_cloudfront_origin_access_control` | CIS CloudFront 1.1 |
 | | [`modules/aws/network/gwlb`](../modules/aws/network/gwlb) | `aws_lb`, `aws_lb_listener`, `aws_lb_target_group`, `aws_vpc_endpoint_service` | AWS Well-Architected |
