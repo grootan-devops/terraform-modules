@@ -33,7 +33,7 @@ module "role" {
   permissions_boundary_arn = "arn:aws:iam::${local.account_id}:policy/workload-boundary"
   force_detach_policies    = false
 
-  trusted_services = ["ec2.amazonaws.com", "scheduler.amazonaws.com"]
+  trusted_services = ["scheduler.amazonaws.com"]
   trust_conditions = {
     "scheduler.amazonaws.com" = {
       source_accounts = [local.account_id]
@@ -103,14 +103,7 @@ module "role" {
     }
   }
 
-  managed_policy_arns = {
-    session_manager = "arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore"
-  }
-
-  remove_unlisted_inline_policies    = true
-  keep_inline_policy_names           = ["security-scanner"]
-  remove_unlisted_policy_attachments = true
-  keep_policy_arns                   = ["arn:aws:iam::aws:policy/CloudWatchAgentServerPolicy"]
+  managed_policy_arns = ["arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore"]
 
   create_instance_profile = true
 }

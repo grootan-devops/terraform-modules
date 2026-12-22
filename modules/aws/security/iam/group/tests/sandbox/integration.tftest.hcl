@@ -24,13 +24,11 @@ run "policies" {
       }
     }
 
-    managed_policy_arns = {
-      security_audit = "arn:aws:iam::aws:policy/SecurityAudit"
-    }
+    managed_policy_arns = ["arn:aws:iam::aws:policy/SecurityAudit"]
   }
 
   assert {
-    condition     = output.arn == run.defaults.arn && length(aws_iam_group_policy_attachments_exclusive.this[0].policy_arns) == 1
+    condition     = output.arn == run.defaults.arn && length(aws_iam_group_policy_attachment.this) == 1
     error_message = "IAM must accept both policies on the same group."
   }
 }

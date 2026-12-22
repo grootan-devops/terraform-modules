@@ -1,11 +1,10 @@
 # AWS IAM Role Module
 
 Creates one IAM role with everything that belongs to it: who may assume it, its inline policies, new
-standalone policies, attached existing policies, and an instance profile for EC2. Two guards remove
-policies that someone adds outside Terraform.
+standalone policies, attached existing policies, and an instance profile for EC2.
 
 With only `application`, `environment`, `name` and one trust input set, you get a role with no
-permissions, one-hour sessions, and both guards on.
+permissions and one-hour sessions.
 
 ### Architecture & Managed Resources
 
@@ -28,9 +27,7 @@ flowchart LR
   inline["aws_iam_role_policy.this[name]"]
   policy["aws_iam_policy.this[key]"]
   created["aws_iam_role_policy_attachment.created[key]"]
-  attached["aws_iam_role_policy_attachment.this[key]"]
-  guardinline["aws_iam_role_policies_exclusive.this[0]"]
-  guardattached["aws_iam_role_policy_attachments_exclusive.this[0]"]
+  attached["aws_iam_role_policy_attachment.this[number]"]
   profile["aws_iam_instance_profile.this[0]"]
 
   services --> role
@@ -40,9 +37,6 @@ flowchart LR
   inlinein --> inline --> role
   managedin --> policy --> created --> role
   arnsin --> attached --> role
-  inline --> guardinline
-  created --> guardattached
-  attached --> guardattached
   role --> profile
   role -->|arn| consumer[Lambda, ECS, EKS and other services]
   profile -->|instance_profile_name| ec2[EC2 instance]
@@ -54,9 +48,7 @@ flowchart LR
 | `aws_iam_role_policy.this["<name>"]` | One per `inline_policies` entry | `inline_policies` |
 | `aws_iam_policy.this["<key>"]` | One per `managed_policies` entry | `managed_policies` |
 | `aws_iam_role_policy_attachment.created["<key>"]` | One per `managed_policies` entry | Attaches the policy above |
-| `aws_iam_role_policy_attachment.this["<key>"]` | One per `managed_policy_arns` entry | `managed_policy_arns` |
-| `aws_iam_role_policies_exclusive.this[0]` | By default | `remove_unlisted_inline_policies`, `keep_inline_policy_names` |
-| `aws_iam_role_policy_attachments_exclusive.this[0]` | By default | `remove_unlisted_policy_attachments`, `keep_policy_arns` |
+| `aws_iam_role_policy_attachment.this[<number>]` | One per `managed_policy_arns` entry | `managed_policy_arns` |
 | `aws_iam_instance_profile.this[0]` | When asked | `create_instance_profile` |
 
 The role is named `<application>-<environment>-<name>`. Above 64 characters it is cut to 58 and ends in
@@ -90,8 +82,7 @@ What the role may do:
 | A policy that other roles use too, or one too long for inline | `managed_policies` |
 | A policy that already exists, AWS managed or your own | `managed_policy_arns` |
 | A cap on what the role can ever do | `permissions_boundary_arn` |
-| To use the role on an EC2 instance | `create_instance_profile = true` |
-| Another stack or tool to keep its policy on this role | `keep_inline_policy_names` or `keep_policy_arns` |
+| To use the role on an EC2 instance | `create_instance_profile = true`. EC2 is trusted for you. |
 
 1. Write policies with `statements`. Use `json` only for a document that another module gives you, or for
    something `statements` cannot express, such as `NotAction`.
@@ -99,12 +90,10 @@ What the role may do:
 3. Use map keys that stay the same. A changed key destroys the old policy or attachment and creates a new
    one.
 4. Pass `module.<label>.arn` to the service that uses the role. EC2 takes `instance_profile_name` instead.
-5. Leave both guards on. Turn one off only when another stack manages policies on this role and you cannot
-   list them.
 
 #### Argument coverage
 
-Every argument of the seven resources in `hashicorp/aws` v6.75.0, and the input that sets it.
+Every argument of the five resources in `hashicorp/aws` v6.75.0, and the input that sets it.
 
 | Resource | Argument | Input |
 | --- | --- | --- |
@@ -120,8 +109,6 @@ Every argument of the seven resources in `hashicorp/aws` v6.75.0, and the input 
 | | `tags` | Same as the role, with its own `Name` |
 | | `delay_after_policy_creation_in_ms` | Not an input: it only slows down policy updates |
 | `aws_iam_role_policy_attachment` | `policy_arn` | `managed_policies` and `managed_policy_arns` |
-| `aws_iam_role_policies_exclusive` | `policy_names` | The `inline_policies` keys plus `keep_inline_policy_names` |
-| `aws_iam_role_policy_attachments_exclusive` | `policy_arns` | Every attached policy plus `keep_policy_arns` |
 | `aws_iam_instance_profile` | `name`, `path`, `role`, `tags` | Same as the role |
 | All | `name_prefix` | Not an input: names follow the module standard, file 12 |
 
@@ -158,19 +145,10 @@ Every argument of the seven resources in `hashicorp/aws` v6.75.0, and the input 
 - Inline policies fit 10,240 characters together and each managed policy fits 6,144, not counting white
   space.
 - Every ARN is in the partition of the provider.
-- `create_instance_profile` needs EC2 in `trusted_services`.
 
-#### The two guards
+#### Changes made outside Terraform
 
-Both compare the role with your inputs on every apply:
-
-| Someone adds outside Terraform | Guard | Next apply |
-| --- | --- | --- |
-| An inline policy, for example in the console | `remove_unlisted_inline_policies` | Deletes it |
-| An attached policy | `remove_unlisted_policy_attachments` | Detaches it; the policy itself stays |
-
-They act only when Terraform applies; they do not block the change when it happens. `terraform plan` shows
-it.
+A policy that someone adds by hand, for example in the console, stays, and `terraform plan` does not show it.
 
 #### Baseline features
 
@@ -192,7 +170,7 @@ Never put secrets in policies, tags or `external_id`: they are plain text in sta
 | terraform | `>= 1.17.0` |
 | aws (`hashicorp/aws`) | `>= 6.75.0` |
 
-Tested with Terraform 1.17.3 and provider 6.75.0. On 2026-12-22 none of the seven resources was deprecated
+Tested with Terraform 1.17.3 and provider 6.75.0. On 2026-12-22 none of the five resources was deprecated
 in the provider, the module used none of their deprecated arguments, and IAM was on none of the AWS
 maintenance, sunset or shutdown lists.
 
@@ -241,7 +219,7 @@ module "role" {
   permissions_boundary_arn = "arn:aws:iam::${local.account_id}:policy/workload-boundary"
   force_detach_policies    = false
 
-  trusted_services = ["ec2.amazonaws.com", "scheduler.amazonaws.com"]
+  trusted_services = ["scheduler.amazonaws.com"]
   trust_conditions = {
     "scheduler.amazonaws.com" = {
       source_accounts = [local.account_id]
@@ -311,14 +289,7 @@ module "role" {
     }
   }
 
-  managed_policy_arns = {
-    session_manager = "arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore"
-  }
-
-  remove_unlisted_inline_policies    = true
-  keep_inline_policy_names           = ["security-scanner"]
-  remove_unlisted_policy_attachments = true
-  keep_policy_arns                   = ["arn:aws:iam::aws:policy/CloudWatchAgentServerPolicy"]
+  managed_policy_arns = ["arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore"]
 
   create_instance_profile = true
 }
@@ -351,7 +322,7 @@ module "consumer_role" {
 #### Share a created policy with a second role
 
 ```hcl
-managed_policy_arns = { read_files = module.role.policy_arns["read-files"] }
+managed_policy_arns = [module.role.policy_arns["read-files"]]
 ```
 
 ## Inputs Specification
@@ -374,14 +345,11 @@ managed_policy_arns = { read_files = module.role.policy_arns["read-files"] }
 | `trusted_saml` | Label to `{ provider_arn, audiences = [] }`. Empty uses the global sign-in URL; China needs its own. | `map(object({...}))` | `{}` | No |
 | `inline_policies` | Policy name to `{ json }` or `{ statements }`. `statements` is Sid to `{ effect = "Allow", actions, resources, conditions = [] }`; a condition is `{ test, variable, values }`. | `map(object({...}))` | `{}` | No |
 | `managed_policies` | Name suffix to the same, plus `description = null` and `path = null` (the role's). Changing either replaces the policy. | `map(object({...}))` | `{}` | No |
-| `managed_policy_arns` | Label to the ARN of an existing policy. | `map(string)` | `{}` | No |
-| `remove_unlisted_inline_policies` | Guard for inline policies. | `bool` | `true` | No |
-| `keep_inline_policy_names` | Inline policies from another stack that the guard leaves alone. | `set(string)` | `[]` | No |
-| `remove_unlisted_policy_attachments` | Guard for attached policies. | `bool` | `true` | No |
-| `keep_policy_arns` | Policies attached by another stack that the guard leaves attached. It attaches a listed policy that is missing. | `set(string)` | `[]` | No |
-| `create_instance_profile` | Create an instance profile for EC2. | `bool` | `false` | No |
+| `managed_policy_arns` | ARNs of existing policies to attach, also one created in the same apply. | `list(string)` | `[]` | No |
+| `create_instance_profile` | Create an instance profile and let EC2 use the role. | `bool` | `false` | No |
 
-At least one of `trusted_services`, `trusted_principals`, `trusted_oidc` and `trusted_saml` is needed.
+At least one of `trusted_services`, `trusted_principals`, `trusted_oidc`, `trusted_saml` and
+`create_instance_profile` is needed.
 
 ## Outputs Specification
 
@@ -400,12 +368,11 @@ At least one of `trusted_services`, `trusted_principals`, `trusted_oidc` and `tr
 | --- | --- |
 | `application`, `environment`, `name`, `path` | **Replaces the role**, its policies and its instance profile. Whatever uses the old ARN stops working until it gets the new one. |
 | `description` or `path` of a `managed_policies` entry | Replaces that policy |
-| A key in `inline_policies`, `managed_policies` or `managed_policy_arns` | Replaces that policy or attachment |
+| A key in `inline_policies` or `managed_policies` | Replaces that policy |
 | Anything else | In place |
 
-- Moving an ARN to another `managed_policy_arns` key can leave the policy detached after one apply. Apply
-  again and check that the plan is empty.
-- Turning a guard off changes nothing on the role. It only stops the clean-up.
+- Removing an entry from the middle of `managed_policy_arns` detaches the policies after it and attaches them
+  again in the same apply, so access stops for a moment. Add new ones at the end.
 
 ### What can fail
 
@@ -413,8 +380,7 @@ At least one of `trusted_services`, `trusted_principals`, `trusted_oidc` and `tr
 | --- | --- | --- |
 | A service "cannot assume" a role made in the same apply | IAM needs a few seconds to spread a new role | Apply again |
 | Apply fails with an invalid principal in the trust policy | A role in `trusted_principals[*].arns` does not exist | Create that role first |
-| `DeleteConflict` on destroy | A policy was attached outside Terraform | Apply, then destroy; or set `force_detach_policies = true` |
-| The plan keeps adding an inline policy name | `keep_inline_policy_names` lists a policy that does not exist | Remove the name; the guard cannot create it |
+| `DeleteConflict` on destroy | A policy was attached outside Terraform | Detach it, or set `force_detach_policies = true` and apply, then destroy again |
 | `EntityAlreadyExists` | The name is taken; IAM ignores upper and lower case | Change `name` |
 | `LimitExceeded` | An IAM quota | See below |
 

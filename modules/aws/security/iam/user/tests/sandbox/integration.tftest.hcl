@@ -53,9 +53,4 @@ run "group_policies_and_credentials" {
     condition     = alltrue([for credential in nonsensitive(output.service_credentials) : credential.username != null && credential.secret != null])
     error_message = "IAM must return a user name and a secret for both kinds of credential."
   }
-
-  assert {
-    condition     = length(aws_iam_user_policy_attachments_exclusive.this[0].policy_arns) == 0
-    error_message = "The user must have no managed policy."
-  }
 }

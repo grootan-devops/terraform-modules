@@ -1,20 +1,17 @@
 # AWS IAM Group Module
 
-Creates one IAM group with its inline policies and attached policies. Two guards remove policies that someone
-adds outside Terraform. Users join it through the `groups` input of `security/iam/user`.
+Creates one IAM group with its inline policies and attached policies. Users join it through the `groups` input of `security/iam/user`.
 
-With only `application`, `environment` and `name` set, you get a group with no permissions and both guards on.
+With only `application`, `environment` and `name` set, you get a group with no permissions.
 
 ### Architecture & Managed Resources
 
 ```mermaid
 flowchart LR
   inlinein[inline_policies] --> inline["aws_iam_group_policy.this[name]"]
-  arnsin[managed_policy_arns] --> attached["aws_iam_group_policy_attachment.this[label]"]
+  arnsin[managed_policy_arns] --> attached["aws_iam_group_policy_attachment.this[number]"]
   inline --> group[aws_iam_group.this]
   attached --> group
-  inline --> guardinline["aws_iam_group_policies_exclusive.this[0]"]
-  attached --> guardattached["aws_iam_group_policy_attachments_exclusive.this[0]"]
   group -->|id| user[security/iam/user]
 ```
 
@@ -22,9 +19,7 @@ flowchart LR
 | --- | --- | --- |
 | `aws_iam_group.this` | Always | `application`, `environment`, `name`, `path` |
 | `aws_iam_group_policy.this["<name>"]` | One per `inline_policies` entry | `inline_policies` |
-| `aws_iam_group_policy_attachment.this["<label>"]` | One per `managed_policy_arns` entry | `managed_policy_arns` |
-| `aws_iam_group_policies_exclusive.this[0]` | By default | `remove_unlisted_inline_policies`, `keep_inline_policy_names` |
-| `aws_iam_group_policy_attachments_exclusive.this[0]` | By default | `remove_unlisted_policy_attachments`, `keep_policy_arns` |
+| `aws_iam_group_policy_attachment.this[<number>]` | One per `managed_policy_arns` entry | `managed_policy_arns` |
 
 The group is named `<application>-<environment>-<name>`. Above 128 characters it is cut to 122 and ends in `-`
 and a 5-character hash. IAM groups take no tags.
@@ -43,11 +38,10 @@ Not covered, on purpose:
 | Permissions for this group only | `inline_policies` |
 | A policy that already exists | `managed_policy_arns` |
 | More than 5,120 characters of policy | `managed_policy_arns` |
-| Another stack to keep its policy on this group | `keep_inline_policy_names` or `keep_policy_arns` |
 
 #### Argument coverage
 
-Every argument of the five resources in `hashicorp/aws` v6.75.0, and the input that sets it.
+Every argument of the three resources in `hashicorp/aws` v6.75.0, and the input that sets it.
 
 | Resource | Argument | Input |
 | --- | --- | --- |
@@ -56,8 +50,6 @@ Every argument of the five resources in `hashicorp/aws` v6.75.0, and the input t
 | `aws_iam_group_policy` | `name`, `policy` | The `inline_policies` key and entry |
 | | `name_prefix` | Not an input: names follow the module standard, file 12 |
 | `aws_iam_group_policy_attachment` | `policy_arn` | `managed_policy_arns` |
-| `aws_iam_group_policies_exclusive` | `policy_names` | The `inline_policies` keys plus `keep_inline_policy_names` |
-| `aws_iam_group_policy_attachments_exclusive` | `policy_arns` | `managed_policy_arns` plus `keep_policy_arns` |
 
 `group` and `group_name` are always set by the module.
 
@@ -79,17 +71,9 @@ statement of the complete example, with the actions you want to protect.
 Scanner rule skipped: `AWS-0123` on `aws_iam_group.this`, which wants that for every group. It would lock out tools
 that use an API key, because they cannot use MFA.
 
-#### The two guards
+#### Changes made outside Terraform
 
-Both compare the group with your inputs on every apply:
-
-| Someone adds outside Terraform | Guard | Next apply |
-| --- | --- | --- |
-| An inline policy | `remove_unlisted_inline_policies` | Deletes it |
-| An attached policy | `remove_unlisted_policy_attachments` | Detaches it; the policy itself stays |
-
-They act only when Terraform applies. If another stack manages a policy on this group, list it in
-`keep_inline_policy_names` or `keep_policy_arns`.
+A policy that someone adds by hand, for example in the console, stays, and `terraform plan` does not show it.
 
 #### Baseline features
 
@@ -124,9 +108,7 @@ module "group" {
   environment = "prod"
   name        = "support"
 
-  managed_policy_arns = {
-    read_only = "arn:aws:iam::aws:policy/ReadOnlyAccess"
-  }
+  managed_policy_arns = ["arn:aws:iam::aws:policy/ReadOnlyAccess"]
 }
 ```
 
@@ -172,14 +154,8 @@ module "group" {
     }
   }
 
-  managed_policy_arns = {
-    cloudwatch_read = "arn:aws:iam::aws:policy/CloudWatchReadOnlyAccess"
-  }
+  managed_policy_arns = ["arn:aws:iam::aws:policy/CloudWatchReadOnlyAccess"]
 
-  remove_unlisted_inline_policies    = true
-  keep_inline_policy_names           = ["security-scanner"]
-  remove_unlisted_policy_attachments = true
-  keep_policy_arns                   = ["arn:aws:iam::aws:policy/SecurityAudit"]
 }
 
 module "user" {
@@ -201,11 +177,7 @@ module "user" {
 | `name` | Last part of the name. Letters, digits and `_ + = . @ -`. | `string` | `**Required**` | Yes |
 | `path` | IAM path. Changes the ARN. | `string` | `"/"` | No |
 | `inline_policies` | Policy name to `{ json }` or `{ statements }`. `statements` is Sid to `{ effect = "Allow", actions, resources, conditions = [] }`; a condition is `{ test, variable, values }`. | `map(object({...}))` | `{}` | No |
-| `managed_policy_arns` | Label to the ARN of an existing policy. At most 10 with `keep_policy_arns`. | `map(string)` | `{}` | No |
-| `remove_unlisted_inline_policies` | Guard for inline policies. | `bool` | `true` | No |
-| `remove_unlisted_policy_attachments` | Guard for attached policies. | `bool` | `true` | No |
-| `keep_inline_policy_names` | Inline policies from another stack that the guard leaves alone. | `set(string)` | `[]` | No |
-| `keep_policy_arns` | Policies attached by another stack that the guard leaves attached. It attaches a listed policy that is missing. | `set(string)` | `[]` | No |
+| `managed_policy_arns` | ARNs of existing policies to attach, at most 10, also one created in the same apply. | `list(string)` | `[]` | No |
 
 ## Outputs Specification
 
@@ -220,18 +192,17 @@ module "user" {
 | --- | --- |
 | `application`, `environment`, `name` | Renames the group in place and replaces its policies, so access stops briefly. The ARN changes. |
 | `path` | In place. The ARN changes. |
-| A key in `inline_policies` or `managed_policy_arns` | Replaces that policy or attachment |
+| A key in `inline_policies` | Replaces that policy |
 
-Moving an ARN to another `managed_policy_arns` key can leave the policy detached after one apply. Apply again and
-check that the plan is empty.
+- Removing an entry from the middle of `managed_policy_arns` detaches the policies after it and attaches them
+  again in the same apply, so access stops for a moment. Add new ones at the end.
 
 ### What can fail
 
 | You see | Cause | Do |
 | --- | --- | --- |
-| `DeleteConflict` on destroy | The group still has users, or a policy from outside | Remove the users; apply, then destroy |
+| `DeleteConflict` on destroy | The group still has users, or a policy from outside | Remove the users and that policy, then destroy again |
 | `EntityAlreadyExists` | The name is taken; IAM ignores upper and lower case | Change `name` |
-| The plan keeps adding an inline policy name | `keep_inline_policy_names` lists a policy that does not exist | Remove the name |
 
 An account can have 300 groups, up to 500 on request
 ([quotas](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_iam-quotas.html)).

@@ -9,7 +9,7 @@ module "node_role" {
 
   trusted_services = ["ec2.amazonaws.com"]
 
-  managed_policy_arns = merge(
+  managed_policy_arns = values(merge(
     {
       eks_worker_node = "arn:${data.aws_partition.current.partition}:iam::aws:policy/AmazonEKSWorkerNodePolicy"
       ecr_read_only   = "arn:${data.aws_partition.current.partition}:iam::aws:policy/AmazonEC2ContainerRegistryReadOnly"
@@ -17,7 +17,7 @@ module "node_role" {
     var.node_role.cni_policy ? {
       eks_cni = "arn:${data.aws_partition.current.partition}:iam::aws:policy/AmazonEKS_CNI_Policy"
     } : {}
-  )
+  ))
 
   permissions_boundary_arn = var.permissions_boundary_arn
 }

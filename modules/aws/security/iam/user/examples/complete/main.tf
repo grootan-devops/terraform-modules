@@ -54,14 +54,7 @@ module "user" {
     }
   }
 
-  managed_policy_arns = {
-    bedrock = "arn:aws:iam::aws:policy/AmazonBedrockLimitedAccess"
-  }
-
-  remove_unlisted_inline_policies    = true
-  keep_inline_policy_names           = ["security-scanner"]
-  remove_unlisted_policy_attachments = true
-  keep_policy_arns                   = ["arn:aws:iam::aws:policy/SecurityAudit"]
+  managed_policy_arns = ["arn:aws:iam::aws:policy/AmazonBedrockLimitedAccess"]
 
   login_profile = {
     pgp_key                 = var.pgp_public_key

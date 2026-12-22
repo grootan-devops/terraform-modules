@@ -93,13 +93,8 @@ run "defaults" {
   }
 
   assert {
-    condition     = aws_iam_role_policies_exclusive.this[0].role_name == "shop-dev-worker" && length(aws_iam_role_policies_exclusive.this[0].policy_names) == 0
-    error_message = "The inline exclusive resource must exist with an empty set."
-  }
-
-  assert {
-    condition     = aws_iam_role_policy_attachments_exclusive.this[0].role_name == "shop-dev-worker" && length(aws_iam_role_policy_attachments_exclusive.this[0].policy_arns) == 0
-    error_message = "The attachments exclusive resource must exist with an empty set."
+    condition     = length(aws_iam_role_policy.this) + length(aws_iam_role_policy_attachment.this) + length(aws_iam_policy.this) + length(aws_iam_role_policy_attachment.created) + length(aws_iam_instance_profile.this) == 0
+    error_message = "Exactly the expected optional resources must exist."
   }
 }
 
@@ -262,10 +257,6 @@ run "long_name_hash" {
     error_message = "The Name tag must keep the full untruncated rendered name."
   }
 
-  assert {
-    condition     = aws_iam_role_policies_exclusive.this[0].role_name == aws_iam_role.this.name && aws_iam_role_policy_attachments_exclusive.this[0].role_name == aws_iam_role.this.name
-    error_message = "Exclusive resources must use the truncated role name."
-  }
 }
 
 run "inline_policy_json_unchanged" {
@@ -315,9 +306,7 @@ run "managed_policy_arns_sns" {
   command = plan
 
   variables {
-    managed_policy_arns = {
-      topic = "arn:aws:sns:us-east-1:111122223333:orders"
-    }
+    managed_policy_arns = ["arn:aws:sns:us-east-1:111122223333:orders"]
   }
 
   expect_failures = [var.managed_policy_arns]
@@ -480,20 +469,13 @@ run "inline_policies" {
     error_message = "Inline policies must target the role."
   }
 
-  assert {
-    condition     = aws_iam_role_policies_exclusive.this[0].policy_names == toset(["read", "write"])
-    error_message = "policy_names must equal the inline_policies keys."
-  }
 }
 
 run "managed_policies" {
   command = plan
 
   variables {
-    managed_policy_arns = {
-      read_only = "arn:aws:iam::aws:policy/ReadOnlyAccess"
-      orders    = "arn:aws:iam::111122223333:policy/app/orders-access"
-    }
+    managed_policy_arns = ["arn:aws:iam::aws:policy/ReadOnlyAccess", "arn:aws:iam::111122223333:policy/app/orders-access"]
   }
 
   assert {
@@ -502,28 +484,10 @@ run "managed_policies" {
   }
 
   assert {
-    condition     = aws_iam_role_policy_attachment.this["read_only"].policy_arn == "arn:aws:iam::aws:policy/ReadOnlyAccess" && aws_iam_role_policy_attachment.this["orders"].role == "shop-dev-worker"
+    condition     = aws_iam_role_policy_attachment.this[0].policy_arn == "arn:aws:iam::aws:policy/ReadOnlyAccess" && aws_iam_role_policy_attachment.this[0].role == "shop-dev-worker"
     error_message = "Attachments must carry the ARN and the role."
   }
 
-  assert {
-    condition     = aws_iam_role_policy_attachments_exclusive.this[0].policy_arns == toset(["arn:aws:iam::aws:policy/ReadOnlyAccess", "arn:aws:iam::111122223333:policy/app/orders-access"])
-    error_message = "policy_arns must equal the managed_policy_arns values."
-  }
-}
-
-run "exclusive_empty" {
-  command = plan
-
-  variables {
-    inline_policies     = {}
-    managed_policy_arns = {}
-  }
-
-  assert {
-    condition     = length(aws_iam_role_policies_exclusive.this[0].policy_names) == 0 && length(aws_iam_role_policy_attachments_exclusive.this[0].policy_arns) == 0
-    error_message = "Both exclusive resources must be planned with empty sets."
-  }
 }
 
 run "wildcard_passthrough" {
@@ -595,46 +559,6 @@ run "apply_mock" {
   assert {
     condition     = output.unique_id == "AROAEXAMPLEUNIQUEID01"
     error_message = "unique_id output must be set."
-  }
-}
-
-run "managed_policy_key_rename_applied" {
-  command = apply
-
-  variables {
-    managed_policy_arns = {
-      read_only = "arn:aws:iam::aws:policy/ReadOnlyAccess"
-    }
-  }
-
-  assert {
-    condition     = keys(aws_iam_role_policy_attachment.this) == ["read_only"]
-    error_message = "The attachment must be applied under the original key."
-  }
-
-  assert {
-    condition     = aws_iam_role_policy_attachments_exclusive.this[0].policy_arns == toset(["arn:aws:iam::aws:policy/ReadOnlyAccess"])
-    error_message = "The exclusive policy_arns set must hold the attached ARN."
-  }
-}
-
-run "managed_policy_key_rename" {
-  command = plan
-
-  variables {
-    managed_policy_arns = {
-      readonly_access = "arn:aws:iam::aws:policy/ReadOnlyAccess"
-    }
-  }
-
-  assert {
-    condition     = keys(aws_iam_role_policy_attachment.this) == ["readonly_access"] && aws_iam_role_policy_attachment.this["readonly_access"].policy_arn == "arn:aws:iam::aws:policy/ReadOnlyAccess"
-    error_message = "A key rename plans one attachment under the new key for the same ARN."
-  }
-
-  assert {
-    condition     = aws_iam_role_policy_attachments_exclusive.this[0].policy_arns == toset(["arn:aws:iam::aws:policy/ReadOnlyAccess"])
-    error_message = "The exclusive policy_arns set is unchanged by a key rename, so it does not re-attach a policy the old key's destroy detaches."
   }
 }
 
@@ -1039,25 +963,11 @@ run "inline_policies_json_array" {
   expect_failures = [var.inline_policies]
 }
 
-run "managed_policy_arns_bad_key" {
-  command = plan
-
-  variables {
-    managed_policy_arns = {
-      ReadOnly = "arn:aws:iam::aws:policy/ReadOnlyAccess"
-    }
-  }
-
-  expect_failures = [var.managed_policy_arns]
-}
-
 run "managed_policy_arns_null" {
   command = plan
 
   variables {
-    managed_policy_arns = {
-      read_only = null
-    }
+    managed_policy_arns = [null]
   }
 
   expect_failures = [var.managed_policy_arns]
@@ -1067,10 +977,7 @@ run "managed_policy_arns_duplicate" {
   command = plan
 
   variables {
-    managed_policy_arns = {
-      read_only = "arn:aws:iam::aws:policy/ReadOnlyAccess"
-      readonly  = "arn:aws:iam::aws:policy/ReadOnlyAccess"
-    }
+    managed_policy_arns = ["arn:aws:iam::aws:policy/ReadOnlyAccess", "arn:aws:iam::aws:policy/ReadOnlyAccess"]
   }
 
   expect_failures = [var.managed_policy_arns]
@@ -1193,9 +1100,7 @@ run "managed_policy_other_partition" {
   command = plan
 
   variables {
-    managed_policy_arns = {
-      read_only = "arn:aws-cn:iam::aws:policy/ReadOnlyAccess"
-    }
+    managed_policy_arns = ["arn:aws-cn:iam::aws:policy/ReadOnlyAccess"]
   }
 
   expect_failures = [aws_iam_role_policy_attachment.this]
@@ -1252,9 +1157,7 @@ run "china_partition_accepted" {
         source_arns = ["arn:aws-cn:lambda:cn-north-1:111122223333:function:orders"]
       }
     }
-    managed_policy_arns = {
-      read_only = "arn:aws-cn:iam::aws:policy/ReadOnlyAccess"
-    }
+    managed_policy_arns      = ["arn:aws-cn:iam::aws:policy/ReadOnlyAccess"]
     permissions_boundary_arn = "arn:aws-cn:iam::111122223333:policy/boundary"
   }
 
@@ -1732,53 +1635,6 @@ run "white_space_not_counted" {
   }
 }
 
-run "keep_lists" {
-  command = plan
-
-  variables {
-    inline_policies          = { read = { statements = { Read = { actions = ["s3:GetObject"], resources = ["*"] } } } }
-    managed_policy_arns      = { read_only = "arn:aws:iam::aws:policy/ReadOnlyAccess" }
-    keep_inline_policy_names = ["scanner"]
-    keep_policy_arns         = ["arn:aws:iam::111122223333:policy/security/scanner"]
-  }
-
-  assert {
-    condition     = aws_iam_role_policies_exclusive.this[0].policy_names == toset(["read", "scanner"]) && keys(aws_iam_role_policy.this) == ["read"]
-    error_message = "Kept names must be allowed but not created."
-  }
-
-  assert {
-    condition     = aws_iam_role_policy_attachments_exclusive.this[0].policy_arns == toset(["arn:aws:iam::aws:policy/ReadOnlyAccess", "arn:aws:iam::111122223333:policy/security/scanner"]) && keys(aws_iam_role_policy_attachment.this) == ["read_only"]
-    error_message = "Kept ARNs must be allowed but not given their own attachment."
-  }
-}
-
-run "inline_guard_off" {
-  command = plan
-
-  variables {
-    remove_unlisted_inline_policies = false
-  }
-
-  assert {
-    condition     = length(aws_iam_role_policies_exclusive.this) == 0 && length(aws_iam_role_policy_attachments_exclusive.this) == 1
-    error_message = "Only the inline guard must be off."
-  }
-}
-
-run "attachment_guard_off" {
-  command = plan
-
-  variables {
-    remove_unlisted_policy_attachments = false
-  }
-
-  assert {
-    condition     = length(aws_iam_role_policies_exclusive.this) == 1 && length(aws_iam_role_policy_attachments_exclusive.this) == 0
-    error_message = "Only the attachment guard must be off."
-  }
-}
-
 run "force_detach_on" {
   command = plan
 
@@ -1838,7 +1694,7 @@ run "everything_on" {
     create_instance_profile = true
     inline_policies         = { read = { statements = { Read = { actions = ["s3:GetObject"], resources = ["*"] } } } }
     managed_policies        = { orders = { statements = { Read = { actions = ["s3:GetObject"], resources = ["arn:aws:s3:::orders/*"] } } } }
-    managed_policy_arns     = { read_only = "arn:aws:iam::aws:policy/ReadOnlyAccess" }
+    managed_policy_arns     = ["arn:aws:iam::aws:policy/ReadOnlyAccess"]
   }
 
   assert {
@@ -1857,8 +1713,8 @@ run "everything_on" {
   }
 
   assert {
-    condition     = aws_iam_role_policy_attachments_exclusive.this[0].policy_arns == toset(["arn:aws:iam::aws:policy/ReadOnlyAccess", "arn:aws:iam::111122223333:policy/shop-dev-worker-orders"])
-    error_message = "The attachment guard must list created and existing policies, or it would detach them."
+    condition     = length(aws_iam_role_policy.this) + length(aws_iam_role_policy_attachment.this) + length(aws_iam_policy.this) + length(aws_iam_role_policy_attachment.created) + length(aws_iam_instance_profile.this) == 5
+    error_message = "Exactly the expected optional resources must exist."
   }
 }
 
@@ -1867,14 +1723,17 @@ run "everything_off" {
   command   = apply
 
   variables {
-    trusted_services                   = ["ec2.amazonaws.com"]
-    remove_unlisted_inline_policies    = false
-    remove_unlisted_policy_attachments = false
+    trusted_services = ["ec2.amazonaws.com"]
   }
 
   assert {
-    condition     = length(aws_iam_role_policy.this) + length(aws_iam_policy.this) + length(aws_iam_role_policy_attachment.this) + length(aws_iam_role_policy_attachment.created) + length(aws_iam_instance_profile.this) + length(aws_iam_role_policies_exclusive.this) + length(aws_iam_role_policy_attachments_exclusive.this) == 0
-    error_message = "Every optional resource must go away on the same state."
+    condition     = output.instance_profile_name == null && length(output.policy_arns) == 0
+    error_message = "The outputs of switched off features must be empty."
+  }
+
+  assert {
+    condition     = length(aws_iam_role_policy.this) + length(aws_iam_role_policy_attachment.this) + length(aws_iam_policy.this) + length(aws_iam_role_policy_attachment.created) + length(aws_iam_instance_profile.this) == 0
+    error_message = "Exactly the expected optional resources must exist."
   }
 
   assert {
@@ -1887,29 +1746,30 @@ run "null_inputs" {
   command = plan
 
   variables {
-    tags                               = null
-    path                               = null
-    max_session_duration               = null
-    force_detach_policies              = null
-    trust_conditions                   = null
-    trusted_principals                 = null
-    trusted_oidc                       = null
-    trusted_saml                       = null
-    inline_policies                    = null
-    managed_policies                   = null
-    managed_policy_arns                = null
-    remove_unlisted_inline_policies    = null
-    keep_inline_policy_names           = null
-    remove_unlisted_policy_attachments = null
-    keep_policy_arns                   = null
-    create_instance_profile            = null
-    description                        = null
-    permissions_boundary_arn           = null
+    tags                     = null
+    path                     = null
+    max_session_duration     = null
+    force_detach_policies    = null
+    trust_conditions         = null
+    trusted_principals       = null
+    trusted_oidc             = null
+    trusted_saml             = null
+    inline_policies          = null
+    managed_policies         = null
+    managed_policy_arns      = null
+    create_instance_profile  = null
+    description              = null
+    permissions_boundary_arn = null
   }
 
   assert {
-    condition     = aws_iam_role.this.path == "/" && aws_iam_role.this.max_session_duration == 3600 && !aws_iam_role.this.force_detach_policies && length(aws_iam_role_policies_exclusive.this) == 1 && length(aws_iam_role_policy_attachments_exclusive.this) == 1 && length(aws_iam_instance_profile.this) == 0
-    error_message = "Null must mean the default for every optional input."
+    condition     = length(aws_iam_role_policy.this) + length(aws_iam_role_policy_attachment.this) + length(aws_iam_policy.this) + length(aws_iam_role_policy_attachment.created) + length(aws_iam_instance_profile.this) == 0
+    error_message = "Exactly the expected optional resources must exist."
+  }
+
+  assert {
+    condition     = aws_iam_role.this.path == "/"
+    error_message = "Null must mean the default path."
   }
 }
 
@@ -2562,88 +2422,6 @@ run "deny_star_accepted" {
   }
 }
 
-run "keep_inline_policy_names_bad_name" {
-  command = plan
-
-  variables {
-    keep_inline_policy_names = ["bad name"]
-  }
-
-  expect_failures = [var.keep_inline_policy_names]
-}
-
-run "keep_inline_policy_names_null_name" {
-  command = plan
-
-  variables {
-    keep_inline_policy_names = [null]
-  }
-
-  expect_failures = [var.keep_inline_policy_names]
-}
-
-run "keep_inline_policy_names_guard_off" {
-  command = plan
-
-  variables {
-    remove_unlisted_inline_policies = false
-    keep_inline_policy_names        = ["scanner"]
-  }
-
-  expect_failures = [var.keep_inline_policy_names]
-}
-
-run "keep_policy_arns_bad_arn" {
-  command = plan
-
-  variables {
-    keep_policy_arns = ["ReadOnlyAccess"]
-  }
-
-  expect_failures = [var.keep_policy_arns]
-}
-
-run "keep_policy_arns_null_arn" {
-  command = plan
-
-  variables {
-    keep_policy_arns = [null]
-  }
-
-  expect_failures = [var.keep_policy_arns]
-}
-
-run "keep_policy_arns_guard_off" {
-  command = plan
-
-  variables {
-    remove_unlisted_policy_attachments = false
-    keep_policy_arns                   = ["arn:aws:iam::aws:policy/ReadOnlyAccess"]
-  }
-
-  expect_failures = [var.keep_policy_arns]
-}
-
-run "keep_policy_arns_other_partition" {
-  command = plan
-
-  variables {
-    keep_policy_arns = ["arn:aws-cn:iam::aws:policy/ReadOnlyAccess"]
-  }
-
-  expect_failures = [aws_iam_role_policy_attachments_exclusive.this]
-}
-
-run "create_instance_profile_without_ec2" {
-  command = plan
-
-  variables {
-    create_instance_profile = true
-  }
-
-  expect_failures = [var.create_instance_profile]
-}
-
 run "trusted_principals_other_partition" {
   command = plan
 
@@ -2708,5 +2486,88 @@ run "null_object_fields" {
   assert {
     condition     = aws_iam_role_policy.this["b"].policy == aws_iam_policy.this["b"].policy && jsondecode(aws_iam_policy.this["b"].policy).Statement[0].Effect == "Allow" && !can(jsondecode(aws_iam_policy.this["b"].policy).Statement[0].Condition)
     error_message = "A statement with null fields must be an Allow without conditions."
+  }
+}
+
+run "managed_policy_arns_list" {
+  command = plan
+
+  variables {
+    managed_policy_arns = ["arn:aws:iam::aws:policy/ReadOnlyAccess", "arn:aws:iam::111122223333:policy/app/orders"]
+  }
+
+  assert {
+    condition     = [for attachment in aws_iam_role_policy_attachment.this : attachment.policy_arn] == ["arn:aws:iam::aws:policy/ReadOnlyAccess", "arn:aws:iam::111122223333:policy/app/orders"] && alltrue([for attachment in aws_iam_role_policy_attachment.this : attachment.role == "shop-dev-worker"])
+    error_message = "Each listed policy must be attached to the role, in the given order."
+  }
+}
+
+run "instance_profile_alone" {
+  command = plan
+
+  variables {
+    trusted_services        = []
+    create_instance_profile = true
+  }
+
+  assert {
+    condition     = length(jsondecode(aws_iam_role.this.assume_role_policy).Statement) == 1 && jsondecode(aws_iam_role.this.assume_role_policy).Statement[0].Principal.Service == ["ec2.amazonaws.com"] && length(aws_iam_instance_profile.this) == 1
+    error_message = "create_instance_profile alone must trust EC2."
+  }
+}
+
+run "instance_profile_with_other_service" {
+  command = plan
+
+  variables {
+    trusted_services        = ["lambda.amazonaws.com"]
+    create_instance_profile = true
+  }
+
+  assert {
+    condition     = length(jsondecode(aws_iam_role.this.assume_role_policy).Statement) == 1 && jsondecode(aws_iam_role.this.assume_role_policy).Statement[0].Principal.Service == ["ec2.amazonaws.com", "lambda.amazonaws.com"] && length(aws_iam_instance_profile.this) == 1
+    error_message = "EC2 must be added to the other services."
+  }
+}
+
+run "instance_profile_alone_china" {
+  command = plan
+
+  override_data {
+    target = data.aws_partition.current
+    values = {
+      partition = "aws-cn"
+    }
+  }
+
+  variables {
+    trusted_services        = []
+    create_instance_profile = true
+  }
+
+  assert {
+    condition     = length(jsondecode(aws_iam_role.this.assume_role_policy).Statement) == 1 && jsondecode(aws_iam_role.this.assume_role_policy).Statement[0].Principal.Service == ["ec2.amazonaws.com.cn"] && length(aws_iam_instance_profile.this) == 1
+    error_message = "China must use its own EC2 principal."
+  }
+}
+
+run "instance_profile_ec2_listed" {
+  command = plan
+
+  override_data {
+    target = data.aws_partition.current
+    values = {
+      partition = "aws-cn"
+    }
+  }
+
+  variables {
+    trusted_services        = ["ec2.amazonaws.com"]
+    create_instance_profile = true
+  }
+
+  assert {
+    condition     = length(jsondecode(aws_iam_role.this.assume_role_policy).Statement) == 1 && jsondecode(aws_iam_role.this.assume_role_policy).Statement[0].Principal.Service == ["ec2.amazonaws.com"] && length(aws_iam_instance_profile.this) == 1
+    error_message = "EC2 must not be trusted twice."
   }
 }

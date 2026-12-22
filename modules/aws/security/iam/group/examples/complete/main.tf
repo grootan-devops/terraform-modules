@@ -46,14 +46,7 @@ module "group" {
     }
   }
 
-  managed_policy_arns = {
-    cloudwatch_read = "arn:aws:iam::aws:policy/CloudWatchReadOnlyAccess"
-  }
-
-  remove_unlisted_inline_policies    = true
-  keep_inline_policy_names           = ["security-scanner"]
-  remove_unlisted_policy_attachments = true
-  keep_policy_arns                   = ["arn:aws:iam::aws:policy/SecurityAudit"]
+  managed_policy_arns = ["arn:aws:iam::aws:policy/CloudWatchReadOnlyAccess"]
 }
 
 module "user" {

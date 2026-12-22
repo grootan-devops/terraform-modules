@@ -331,8 +331,8 @@ twice.
 
 ## Consumers
 
-- Attach `consumer_policy_json` to each consumer role in that role's own module. The module never
-  attaches a policy to a role, because `security/iam/role` removes policies it did not create.
+- Pass `consumer_policy_json` to `inline_policies` of `security/iam/role` for each consumer role. This module
+  never attaches a policy to a role.
 - The `ConsumerRoles` queue-policy statement lets roles in other accounts receive; for a role in
   this account it is redundant but harmless.
 - Lambda: set `visibility_timeout_seconds` to at least six times the function timeout, and keep

@@ -48,8 +48,7 @@ changes, so every resource is recreated. Plan the upgrade as a new deployment.
   `observability/cloudwatch/log-group`; `deletion_protection_enabled` now defaults to `false`; the
   per-group `kms_key_id` override is removed (one key); retention stays 14 days.
 - `custom_iam_policies` (list of ARNs) becomes `role.managed_policy_arns` (map). The execution role
-  is created by `security/iam/role`, is named `<application>-<environment>-<name>-exec`, and is
-  exclusive: inline policies and attachments not passed through `role` are removed on apply. The
+  is created by `security/iam/role`, and is named `<application>-<environment>-<name>-exec`. The
   customer managed policy and the AWS managed X-Ray attachment are replaced by generated inline
   policies.
 - The deployer role (`create_deployer_role`, `deployer_role_name`,

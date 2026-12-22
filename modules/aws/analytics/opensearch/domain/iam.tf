@@ -11,7 +11,5 @@ module "cognito_role" {
   permissions_boundary_arn = var.permissions_boundary_arn
   tags                     = var.tags
 
-  managed_policy_arns = {
-    cognito_access = "arn:${local.partition}:iam::aws:policy/AmazonOpenSearchServiceCognitoAccess"
-  }
+  managed_policy_arns = ["arn:${local.partition}:iam::aws:policy/AmazonOpenSearchServiceCognitoAccess"]
 }

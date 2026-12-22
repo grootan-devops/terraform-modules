@@ -15,9 +15,7 @@ module "monitoring_role" {
     }
   }
 
-  managed_policy_arns = {
-    enhanced_monitoring = "arn:${data.aws_partition.current.partition}:iam::aws:policy/service-role/AmazonRDSEnhancedMonitoringRole"
-  }
+  managed_policy_arns = ["arn:${data.aws_partition.current.partition}:iam::aws:policy/service-role/AmazonRDSEnhancedMonitoringRole"]
 
   permissions_boundary_arn = var.permissions_boundary_arn
 }

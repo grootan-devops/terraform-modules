@@ -9,9 +9,7 @@ module "cluster_role" {
 
   trusted_services = ["eks.amazonaws.com"]
 
-  managed_policy_arns = {
-    eks_cluster = "arn:${data.aws_partition.current.partition}:iam::aws:policy/AmazonEKSClusterPolicy"
-  }
+  managed_policy_arns = ["arn:${data.aws_partition.current.partition}:iam::aws:policy/AmazonEKSClusterPolicy"]
 
   permissions_boundary_arn = var.permissions_boundary_arn
 }

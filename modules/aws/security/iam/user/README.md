@@ -24,14 +24,12 @@ flowchart LR
 
   user[aws_iam_user.this]
   inline["aws_iam_user_policy.this[name]"]
-  attached["aws_iam_user_policy_attachment.this[label]"]
+  attached["aws_iam_user_policy_attachment.this[number]"]
   service["aws_iam_service_specific_credential.this[label]"]
 
   groupsin --> membership["aws_iam_user_group_membership.this[0]"] --> user
   inlinein --> inline --> user
   arnsin --> attached --> user
-  inline --> guardinline["aws_iam_user_policies_exclusive.this[0]"]
-  attached --> guardattached["aws_iam_user_policy_attachments_exclusive.this[0]"]
   loginin --> login["aws_iam_user_login_profile.this[0]"] --> user
   servicein --> service --> user
   sshin --> ssh["aws_iam_user_ssh_key.this[label]"] --> user
@@ -44,9 +42,7 @@ flowchart LR
 | `aws_iam_user.this` | Always | The user settings |
 | `aws_iam_user_group_membership.this[0]` | With `groups` | `groups` |
 | `aws_iam_user_policy.this["<name>"]` | One per `inline_policies` entry | `inline_policies` |
-| `aws_iam_user_policy_attachment.this["<label>"]` | One per `managed_policy_arns` entry | `managed_policy_arns` |
-| `aws_iam_user_policies_exclusive.this[0]` | By default | `remove_unlisted_inline_policies`, `keep_inline_policy_names` |
-| `aws_iam_user_policy_attachments_exclusive.this[0]` | By default | `remove_unlisted_policy_attachments`, `keep_policy_arns` |
+| `aws_iam_user_policy_attachment.this[<number>]` | One per `managed_policy_arns` entry | `managed_policy_arns` |
 | `aws_iam_user_login_profile.this[0]` | When asked | `login_profile` |
 | `aws_iam_service_specific_credential.this["<label>"]` | One per `service_credentials` entry | `service_credentials` |
 | `aws_iam_user_ssh_key.this["<label>"]` | One per `ssh_public_keys` entry | `ssh_public_keys` |
@@ -72,12 +68,11 @@ and creating a standalone policy, which `managed_policies` in `security/iam/role
 | To block a credential now | `active = false` on its entry |
 
 An API key works only if the user also has permissions. For Bedrock, attach
-`arn:aws:iam::aws:policy/AmazonBedrockLimitedAccess` in `managed_policy_arns`; otherwise the guard also detaches it
-if something else attached it.
+`arn:aws:iam::aws:policy/AmazonBedrockLimitedAccess` in `managed_policy_arns`.
 
 #### Argument coverage
 
-Every argument of the ten resources in `hashicorp/aws` v6.75.0, and the input that sets it.
+Every argument of the eight resources in `hashicorp/aws` v6.75.0, and the input that sets it.
 
 | Resource | Argument | Input |
 | --- | --- | --- |
@@ -89,8 +84,6 @@ Every argument of the ten resources in `hashicorp/aws` v6.75.0, and the input th
 | `aws_iam_user_policy` | `name`, `policy` | The `inline_policies` key and entry |
 | | `name_prefix` | Not an input: names follow the module standard, file 12 |
 | `aws_iam_user_policy_attachment` | `policy_arn` | `managed_policy_arns` |
-| `aws_iam_user_policies_exclusive` | `policy_names` | The `inline_policies` keys plus `keep_inline_policy_names` |
-| `aws_iam_user_policy_attachments_exclusive` | `policy_arns` | `managed_policy_arns` plus `keep_policy_arns` |
 | `aws_iam_user_login_profile` | `pgp_key`, `password_length`, `password_reset_required` | Same name in `login_profile` |
 | `aws_iam_service_specific_credential` | `service_name` | `service_credentials[*].service_name` |
 | | `credential_age_days` | `service_credentials[*].expires_in_days` |
@@ -129,17 +122,9 @@ with its own permissions needs no group. Prefer `groups` when several users shar
 The module cannot require MFA. For a user with a console password, add a policy that denies actions without it;
 the complete example of `security/iam/group` has one.
 
-#### The two guards
+#### Changes made outside Terraform
 
-Both compare the user with your inputs on every apply:
-
-| Someone adds outside Terraform | Guard | Next apply |
-| --- | --- | --- |
-| An inline policy | `remove_unlisted_inline_policies` | Deletes it |
-| An attached policy | `remove_unlisted_policy_attachments` | Detaches it; the policy itself stays |
-
-They act only when Terraform applies. If another stack manages a policy on this user, list it in
-`keep_inline_policy_names` or `keep_policy_arns`.
+A policy that someone adds by hand, for example in the console, stays, and `terraform plan` does not show it.
 
 #### Baseline features
 
@@ -227,14 +212,7 @@ module "user" {
     }
   }
 
-  managed_policy_arns = {
-    bedrock = "arn:aws:iam::aws:policy/AmazonBedrockLimitedAccess"
-  }
-
-  remove_unlisted_inline_policies    = true
-  keep_inline_policy_names           = ["security-scanner"]
-  remove_unlisted_policy_attachments = true
-  keep_policy_arns                   = ["arn:aws:iam::aws:policy/SecurityAudit"]
+  managed_policy_arns = ["arn:aws:iam::aws:policy/AmazonBedrockLimitedAccess"]
 
   login_profile = {
     pgp_key                 = var.pgp_public_key
@@ -303,11 +281,7 @@ resource "aws_secretsmanager_secret_version" "bedrock" {
 | `force_destroy` | Destroy the user with credentials from outside, instead of failing. | `bool` | `false` | No |
 | `groups` | Names of the user's groups, at most 10. Groups added elsewhere are left alone. | `set(string)` | `[]` | No |
 | `inline_policies` | Policy name to `{ json }` or `{ statements }`. `statements` is Sid to `{ effect = "Allow", actions, resources, conditions = [] }`; a condition is `{ test, variable, values }`. | `map(object({...}))` | `{}` | No |
-| `managed_policy_arns` | Label to the ARN of an existing policy. At most 20 with `keep_policy_arns`. | `map(string)` | `{}` | No |
-| `remove_unlisted_inline_policies` | Guard for inline policies. | `bool` | `true` | No |
-| `remove_unlisted_policy_attachments` | Guard for attached policies. | `bool` | `true` | No |
-| `keep_inline_policy_names` | Inline policies from another stack that the guard leaves alone. | `set(string)` | `[]` | No |
-| `keep_policy_arns` | Policies attached by another stack that the guard leaves attached. It attaches a listed policy that is missing. | `set(string)` | `[]` | No |
+| `managed_policy_arns` | ARNs of existing policies to attach, at most 20, also one created in the same apply. | `list(string)` | `[]` | No |
 | `login_profile` | `{ pgp_key, password_length = 20, password_reset_required = true }`. `pgp_key` is `keybase:<username>` or a base64 public key. | `object({...})` | `null` | No |
 | `service_credentials` | Label to `{ service_name, active = true, expires_in_days = null }`. Two per service. | `map(object({...}))` | `{}` | No |
 | `ssh_public_keys` | Label to `{ public_key, active = true }`. RSA, at most five. | `map(object({...}))` | `{}` | No |
@@ -334,6 +308,8 @@ resource "aws_secretsmanager_secret_version" "bedrock" {
 | `active` | In place |
 | `public_key`, `certificate_body`, or any map key | Replaces that object |
 
+- Removing an entry from the middle of `managed_policy_arns` detaches the policies after it and attaches them
+  again in the same apply, so access stops for a moment. Add new ones at the end.
 - An API key that has expired is not renewed. Add a new entry, then remove the old one.
 - An imported login profile or credential has no password in the state: AWS shows it only once.
 

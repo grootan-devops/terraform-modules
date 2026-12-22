@@ -93,8 +93,7 @@ not exist yet: a known ARN is read at plan and fails because the database is not
     partition's DNS suffix, `amazonaws.com` in the `aws` partition).
 
   `secretsmanager:DescribeSecret` is not granted (AWS's proxy policy example has only
-  `GetSecretValue`). The role takes `permissions_boundary_arn`. The child owns its inline policies
-  and managed policy attachments exclusively, so policies attached outside Terraform are removed.
+  `GetSecretValue`). The role takes `permissions_boundary_arn`.
 - **No `kms_key_arn` input (standard 03 section 3.3 does not apply as written):** RDS Proxy has no
   encryption-at-rest setting and stores no data. The only keys in play encrypt the secrets. The
   module reads each secret's key and checks it inline with the five checks of standard 03 section

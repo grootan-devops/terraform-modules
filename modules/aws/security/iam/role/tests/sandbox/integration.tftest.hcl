@@ -41,9 +41,7 @@ run "policies_and_instance_profile" {
       }
     }
 
-    managed_policy_arns = {
-      session_manager = "arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore"
-    }
+    managed_policy_arns = ["arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore"]
   }
 
   assert {
@@ -54,11 +52,6 @@ run "policies_and_instance_profile" {
   assert {
     condition     = endswith(output.policy_arns["deny-users"], ":policy/iamrole-sbx-dev-worker-deny-users") && startswith(aws_iam_instance_profile.this[0].unique_id, "AIPA")
     error_message = "IAM must return the ARN of the created policy and the ID of the instance profile."
-  }
-
-  assert {
-    condition     = length(aws_iam_role_policy_attachments_exclusive.this[0].policy_arns) == 2
-    error_message = "The attachment guard must list both attached policies."
   }
 }
 

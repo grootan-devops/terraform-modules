@@ -46,8 +46,8 @@ run "defaults" {
   }
 
   assert {
-    condition     = length(aws_iam_user_policy.this) + length(aws_iam_user_policy_attachment.this) + length(aws_iam_user_policies_exclusive.this) + length(aws_iam_user_policy_attachments_exclusive.this) + length(aws_iam_user_group_membership.this) + length(aws_iam_user_login_profile.this) + length(aws_iam_service_specific_credential.this) + length(aws_iam_user_ssh_key.this) + length(aws_iam_signing_certificate.this) == 2
-    error_message = "By default a user must have only the two guards: no permissions, groups or credentials."
+    condition     = length(aws_iam_user_policy.this) + length(aws_iam_user_policy_attachment.this) + length(aws_iam_user_group_membership.this) + length(aws_iam_user_login_profile.this) + length(aws_iam_service_specific_credential.this) + length(aws_iam_user_ssh_key.this) + length(aws_iam_signing_certificate.this) == 0
+    error_message = "Exactly the expected optional resources must exist."
   }
 }
 
@@ -432,77 +432,15 @@ run "attached_and_kept" {
   command = plan
 
   variables {
-    inline_policies          = { read = { statements = { Read = { actions = ["s3:GetObject"], resources = ["*"] } } } }
-    managed_policy_arns      = { read_only = "arn:aws:iam::aws:policy/ReadOnlyAccess" }
-    keep_inline_policy_names = ["scanner"]
-    keep_policy_arns         = ["arn:aws:iam::111122223333:policy/scanner"]
+    inline_policies     = { read = { statements = { Read = { actions = ["s3:GetObject"], resources = ["*"] } } } }
+    managed_policy_arns = ["arn:aws:iam::aws:policy/ReadOnlyAccess"]
   }
 
   assert {
-    condition     = aws_iam_user_policy_attachment.this["read_only"].policy_arn == "arn:aws:iam::aws:policy/ReadOnlyAccess" && aws_iam_user_policy_attachment.this["read_only"].user == "shop-dev-worker" && length(aws_iam_user_policy_attachment.this) == 1
+    condition     = aws_iam_user_policy_attachment.this[0].policy_arn == "arn:aws:iam::aws:policy/ReadOnlyAccess" && aws_iam_user_policy_attachment.this[0].user == "shop-dev-worker" && length(aws_iam_user_policy_attachment.this) == 1
     error_message = "Only the listed policy must be attached."
   }
 
-  assert {
-    condition     = aws_iam_user_policies_exclusive.this[0].policy_names == toset(["read", "scanner"]) && aws_iam_user_policies_exclusive.this[0].user_name == "shop-dev-worker"
-    error_message = "The inline guard must list own and kept names."
-  }
-
-  assert {
-    condition     = aws_iam_user_policy_attachments_exclusive.this[0].policy_arns == toset(["arn:aws:iam::aws:policy/ReadOnlyAccess", "arn:aws:iam::111122223333:policy/scanner"]) && aws_iam_user_policy_attachments_exclusive.this[0].user_name == "shop-dev-worker"
-    error_message = "The attachment guard must list own and kept ARNs."
-  }
-}
-
-run "inline_guard_off" {
-  command = plan
-
-  variables {
-    remove_unlisted_inline_policies = false
-  }
-
-  assert {
-    condition     = length(aws_iam_user_policies_exclusive.this) == 0 && length(aws_iam_user_policy_attachments_exclusive.this) == 1
-    error_message = "Only the inline guard must be off."
-  }
-}
-
-run "attachment_guard_off" {
-  command = plan
-
-  variables {
-    remove_unlisted_policy_attachments = false
-  }
-
-  assert {
-    condition     = length(aws_iam_user_policies_exclusive.this) == 1 && length(aws_iam_user_policy_attachments_exclusive.this) == 0
-    error_message = "Only the attachment guard must be off."
-  }
-}
-
-run "attachments_at_limit" {
-  command = plan
-
-  variables {
-    managed_policy_arns = { for i in range(19) : "p${i}" => "arn:aws:iam::111122223333:policy/p${i}" }
-    keep_policy_arns    = ["arn:aws:iam::aws:policy/ReadOnlyAccess", "arn:aws:iam::111122223333:policy/p0"]
-  }
-
-  assert {
-    condition     = length(aws_iam_user_policy_attachments_exclusive.this[0].policy_arns) == 20
-    error_message = "20 different policies must be accepted."
-  }
-}
-
-run "attachments_too_many" {
-  command = plan
-
-  variables {
-    managed_policy_arns = { for i in range(20) : "p${i}" => "arn:aws:iam::111122223333:policy/p${i}" }
-    keep_policy_arns    = ["arn:aws:iam::aws:policy/ReadOnlyAccess"]
-  }
-
-  expect_failures = [var.keep_policy_arns]
 }
 
 run "inline_policies_null_entry" {
@@ -635,21 +573,11 @@ run "inline_policies_condition_twice" {
   expect_failures = [var.inline_policies]
 }
 
-run "managed_policy_arns_bad_key" {
-  command = plan
-
-  variables {
-    managed_policy_arns = { ReadOnly = "arn:aws:iam::aws:policy/ReadOnlyAccess" }
-  }
-
-  expect_failures = [var.managed_policy_arns]
-}
-
 run "managed_policy_arns_null_arn" {
   command = plan
 
   variables {
-    managed_policy_arns = { read_only = null }
+    managed_policy_arns = [null]
   }
 
   expect_failures = [var.managed_policy_arns]
@@ -659,7 +587,7 @@ run "managed_policy_arns_not_policy" {
   command = plan
 
   variables {
-    managed_policy_arns = { read_only = "arn:aws:iam::111122223333:role/app" }
+    managed_policy_arns = ["arn:aws:iam::111122223333:role/app"]
   }
 
   expect_failures = [var.managed_policy_arns]
@@ -669,72 +597,20 @@ run "managed_policy_arns_duplicate" {
   command = plan
 
   variables {
-    managed_policy_arns = { a = "arn:aws:iam::aws:policy/ReadOnlyAccess", b = "arn:aws:iam::aws:policy/ReadOnlyAccess" }
+    managed_policy_arns = ["arn:aws:iam::aws:policy/ReadOnlyAccess", "arn:aws:iam::aws:policy/ReadOnlyAccess"]
   }
 
   expect_failures = [var.managed_policy_arns]
-}
-
-run "keep_inline_policy_names_bad_name" {
-  command = plan
-
-  variables {
-    keep_inline_policy_names = ["bad name"]
-  }
-
-  expect_failures = [var.keep_inline_policy_names]
-}
-
-run "keep_inline_policy_names_guard_off" {
-  command = plan
-
-  variables {
-    remove_unlisted_inline_policies = false
-    keep_inline_policy_names        = ["scanner"]
-  }
-
-  expect_failures = [var.keep_inline_policy_names]
-}
-
-run "keep_policy_arns_bad_arn" {
-  command = plan
-
-  variables {
-    keep_policy_arns = ["ReadOnlyAccess"]
-  }
-
-  expect_failures = [var.keep_policy_arns]
-}
-
-run "keep_policy_arns_guard_off" {
-  command = plan
-
-  variables {
-    remove_unlisted_policy_attachments = false
-    keep_policy_arns                   = ["arn:aws:iam::aws:policy/ReadOnlyAccess"]
-  }
-
-  expect_failures = [var.keep_policy_arns]
 }
 
 run "managed_policy_other_partition" {
   command = plan
 
   variables {
-    managed_policy_arns = { read_only = "arn:aws-cn:iam::aws:policy/ReadOnlyAccess" }
+    managed_policy_arns = ["arn:aws-cn:iam::aws:policy/ReadOnlyAccess"]
   }
 
   expect_failures = [aws_iam_user_policy_attachment.this]
-}
-
-run "keep_policy_other_partition" {
-  command = plan
-
-  variables {
-    keep_policy_arns = ["arn:aws-cn:iam::aws:policy/ReadOnlyAccess"]
-  }
-
-  expect_failures = [aws_iam_user_policy_attachments_exclusive.this]
 }
 
 run "user_settings" {
@@ -1317,7 +1193,7 @@ run "all_on" {
 
   variables {
     inline_policies      = { read = { statements = { Read = { actions = ["s3:GetObject"], resources = ["*"] } } } }
-    managed_policy_arns  = { read_only = "arn:aws:iam::aws:policy/ReadOnlyAccess" }
+    managed_policy_arns  = ["arn:aws:iam::aws:policy/ReadOnlyAccess"]
     groups               = ["developers"]
     login_profile        = { pgp_key = "keybase:jane" }
     service_credentials  = { git = { service_name = "codecommit.amazonaws.com" } }
@@ -1341,8 +1217,8 @@ run "all_on" {
   }
 
   assert {
-    condition     = length(aws_iam_user_policy.this) + length(aws_iam_user_policy_attachment.this) + length(aws_iam_user_policies_exclusive.this) + length(aws_iam_user_policy_attachments_exclusive.this) + length(aws_iam_user_group_membership.this) + length(aws_iam_user_login_profile.this) + length(aws_iam_service_specific_credential.this) + length(aws_iam_user_ssh_key.this) + length(aws_iam_signing_certificate.this) == 9
-    error_message = "Every optional resource must exist."
+    condition     = length(aws_iam_user_policy.this) + length(aws_iam_user_policy_attachment.this) + length(aws_iam_user_group_membership.this) + length(aws_iam_user_login_profile.this) + length(aws_iam_service_specific_credential.this) + length(aws_iam_user_ssh_key.this) + length(aws_iam_signing_certificate.this) == 7
+    error_message = "Exactly the expected optional resources must exist."
   }
 }
 
@@ -1351,13 +1227,16 @@ run "all_off" {
   command   = apply
 
   variables {
-    remove_unlisted_inline_policies    = false
-    remove_unlisted_policy_attachments = false
   }
 
   assert {
-    condition     = length(aws_iam_user_policy.this) + length(aws_iam_user_policy_attachment.this) + length(aws_iam_user_policies_exclusive.this) + length(aws_iam_user_policy_attachments_exclusive.this) + length(aws_iam_user_group_membership.this) + length(aws_iam_user_login_profile.this) + length(aws_iam_service_specific_credential.this) + length(aws_iam_user_ssh_key.this) + length(aws_iam_signing_certificate.this) == 0 && output.encrypted_password == null && length(output.ssh_key_ids) == 0 && length(output.service_credentials) == 0
-    error_message = "Every optional resource and output must go away on the same state."
+    condition     = length(aws_iam_user_policy.this) + length(aws_iam_user_policy_attachment.this) + length(aws_iam_user_group_membership.this) + length(aws_iam_user_login_profile.this) + length(aws_iam_service_specific_credential.this) + length(aws_iam_user_ssh_key.this) + length(aws_iam_signing_certificate.this) == 0
+    error_message = "Exactly the expected optional resources must exist."
+  }
+
+  assert {
+    condition     = output.encrypted_password == null && length(output.ssh_key_ids) == 0 && length(output.service_credentials) == 0
+    error_message = "The outputs of switched off features must be empty."
   }
 }
 
@@ -1388,26 +1267,27 @@ run "null_inputs" {
   command = plan
 
   variables {
-    path                               = null
-    inline_policies                    = null
-    managed_policy_arns                = null
-    remove_unlisted_inline_policies    = null
-    remove_unlisted_policy_attachments = null
-    keep_inline_policy_names           = null
-    keep_policy_arns                   = null
-    tags                               = null
-    force_destroy                      = null
-    permissions_boundary_arn           = null
-    groups                             = null
-    login_profile                      = null
-    service_credentials                = null
-    ssh_public_keys                    = null
-    signing_certificates               = null
+    path                     = null
+    inline_policies          = null
+    managed_policy_arns      = null
+    tags                     = null
+    force_destroy            = null
+    permissions_boundary_arn = null
+    groups                   = null
+    login_profile            = null
+    service_credentials      = null
+    ssh_public_keys          = null
+    signing_certificates     = null
   }
 
   assert {
-    condition     = length(aws_iam_user_policy.this) + length(aws_iam_user_policy_attachment.this) + length(aws_iam_user_policies_exclusive.this) + length(aws_iam_user_policy_attachments_exclusive.this) + length(aws_iam_user_group_membership.this) + length(aws_iam_user_login_profile.this) + length(aws_iam_service_specific_credential.this) + length(aws_iam_user_ssh_key.this) + length(aws_iam_signing_certificate.this) == 2 && aws_iam_user.this.path == "/" && !aws_iam_user.this.force_destroy
-    error_message = "Null must mean the default."
+    condition     = length(aws_iam_user_policy.this) + length(aws_iam_user_policy_attachment.this) + length(aws_iam_user_group_membership.this) + length(aws_iam_user_login_profile.this) + length(aws_iam_service_specific_credential.this) + length(aws_iam_user_ssh_key.this) + length(aws_iam_signing_certificate.this) == 0
+    error_message = "Exactly the expected optional resources must exist."
+  }
+
+  assert {
+    condition     = aws_iam_user.this.path == "/"
+    error_message = "Null must mean the default path."
   }
 }
 
@@ -1436,7 +1316,7 @@ run "china_partition" {
   }
 
   variables {
-    managed_policy_arns      = { read_only = "arn:aws-cn:iam::aws:policy/ReadOnlyAccess" }
+    managed_policy_arns      = ["arn:aws-cn:iam::aws:policy/ReadOnlyAccess"]
     permissions_boundary_arn = "arn:aws-cn:iam::111122223333:policy/boundary"
   }
 
@@ -1444,4 +1324,40 @@ run "china_partition" {
     condition     = aws_iam_user.this.permissions_boundary == "arn:aws-cn:iam::111122223333:policy/boundary"
     error_message = "aws-cn ARNs must be accepted in aws-cn."
   }
+}
+
+run "managed_policy_arns_list" {
+  command = plan
+
+  variables {
+    managed_policy_arns = ["arn:aws:iam::aws:policy/ReadOnlyAccess", "arn:aws:iam::111122223333:policy/app/orders"]
+  }
+
+  assert {
+    condition     = [for attachment in aws_iam_user_policy_attachment.this : attachment.policy_arn] == ["arn:aws:iam::aws:policy/ReadOnlyAccess", "arn:aws:iam::111122223333:policy/app/orders"] && alltrue([for attachment in aws_iam_user_policy_attachment.this : attachment.user == "shop-dev-worker"])
+    error_message = "Each listed policy must be attached to the user, in the given order."
+  }
+}
+
+run "managed_policy_arns_at_limit" {
+  command = plan
+
+  variables {
+    managed_policy_arns = [for i in range(20) : "arn:aws:iam::111122223333:policy/p${i}"]
+  }
+
+  assert {
+    condition     = length(aws_iam_user_policy_attachment.this) == 20
+    error_message = "20 policies must be accepted."
+  }
+}
+
+run "managed_policy_arns_too_many" {
+  command = plan
+
+  variables {
+    managed_policy_arns = [for i in range(21) : "arn:aws:iam::111122223333:policy/p${i}"]
+  }
+
+  expect_failures = [var.managed_policy_arns]
 }

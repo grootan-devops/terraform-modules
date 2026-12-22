@@ -12,9 +12,13 @@ locals {
 
   tags = merge(var.tags, local.governance_tags)
 
+  ec2_service      = data.aws_partition.current.partition == "aws-cn" ? "ec2.amazonaws.com.cn" : "ec2.amazonaws.com"
+  ec2_trusted      = length(setintersection(var.trusted_services, ["ec2.amazonaws.com", "ec2.amazonaws.com.cn"])) > 0
+  trusted_services = setunion(var.trusted_services, var.create_instance_profile && !local.ec2_trusted ? [local.ec2_service] : [])
+
   pod_identity_service   = "pods.eks.amazonaws.com"
-  conditioned_services   = sort([for service in var.trusted_services : service if contains(keys(var.trust_conditions), service)])
-  unconditioned_services = sort([for service in var.trusted_services : service if !contains(keys(var.trust_conditions), service) && service != local.pod_identity_service])
+  conditioned_services   = sort([for service in local.trusted_services : service if contains(keys(var.trust_conditions), service)])
+  unconditioned_services = sort([for service in local.trusted_services : service if !contains(keys(var.trust_conditions), service) && service != local.pod_identity_service])
 
   service_trust_statements = concat(
     [
@@ -25,7 +29,7 @@ locals {
       } if length(services) > 0
     ],
     [
-      for service in var.trusted_services : {
+      for service in local.trusted_services : {
         Effect    = "Allow"
         Principal = { Service = [service] }
         Action    = ["sts:AssumeRole", "sts:TagSession"]

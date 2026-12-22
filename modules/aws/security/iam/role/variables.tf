@@ -134,8 +134,8 @@ variable "trusted_services" {
   nullable    = false
 
   validation {
-    condition     = length(var.trusted_services) + length(var.trusted_principals) + length(var.trusted_oidc) + length(var.trusted_saml) > 0
-    error_message = "Nobody can assume the role. Set at least one of trusted_services, trusted_principals, trusted_oidc and trusted_saml."
+    condition     = var.create_instance_profile || length(var.trusted_services) + length(var.trusted_principals) + length(var.trusted_oidc) + length(var.trusted_saml) > 0
+    error_message = "Nobody can assume the role. Set at least one of trusted_services, trusted_principals, trusted_oidc, trusted_saml and create_instance_profile."
   }
 
   validation {
@@ -420,83 +420,25 @@ variable "managed_policies" {
 }
 
 variable "managed_policy_arns" {
-  description = "Existing policies to attach: stable label to policy ARN, AWS managed or your own."
-  type        = map(string)
-  default     = {}
-  nullable    = false
-
-  validation {
-    condition     = alltrue([for key in keys(var.managed_policy_arns) : can(regex("^[a-z][a-z0-9_]{0,63}$", key))])
-    error_message = "managed_policy_arns keys must match ^[a-z][a-z0-9_]{0,63}$. Invalid: ${join(", ", [for key in keys(var.managed_policy_arns) : key if !can(regex("^[a-z][a-z0-9_]{0,63}$", key))])}."
-  }
-
-  validation {
-    condition     = alltrue([for key, arn in var.managed_policy_arns : try(can(regex("^arn:aws[a-z-]*:iam::(aws|[0-9]{12}):policy/.+$", arn)) && length(arn) >= 20 && length(arn) <= 2048, false)])
-    error_message = "managed_policy_arns values must be IAM policy ARNs (arn:<partition>:iam::<aws or account>:policy/<path><name>, 20 to 2,048 characters). Invalid keys: ${join(", ", [for key, arn in var.managed_policy_arns : key if !try(can(regex("^arn:aws[a-z-]*:iam::(aws|[0-9]{12}):policy/.+$", arn)) && length(arn) >= 20 && length(arn) <= 2048, false)])}."
-  }
-
-  validation {
-    condition     = length(distinct(values(var.managed_policy_arns))) == length(var.managed_policy_arns)
-    error_message = "managed_policy_arns must not list the same ARN under two keys. Duplicated: ${join(", ", distinct([for key, arn in var.managed_policy_arns : arn if length([for other in values(var.managed_policy_arns) : other if other == arn]) > 1]))}."
-  }
-}
-
-variable "remove_unlisted_inline_policies" {
-  description = "Remove inline policies that someone added to the role outside this module (aws_iam_role_policies_exclusive)."
-  type        = bool
-  default     = true
-  nullable    = false
-}
-
-variable "remove_unlisted_policy_attachments" {
-  description = "Detach policies that someone attached to the role outside this module (aws_iam_role_policy_attachments_exclusive). List policies attached by another stack in keep_policy_arns, or set false."
-  type        = bool
-  default     = true
-  nullable    = false
-}
-
-variable "keep_inline_policy_names" {
-  description = "Names of inline policies written by another stack or tool that remove_unlisted_inline_policies must leave alone. The policies of this module are always kept."
-  type        = set(string)
+  description = "ARNs of existing policies to attach, AWS managed or your own. Add new ones at the end: removing one detaches the ones after it for a moment."
+  type        = list(string)
   default     = []
   nullable    = false
 
   validation {
-    condition     = alltrue([for name in var.keep_inline_policy_names : can(regex("^[A-Za-z0-9_+=,.@-]{1,128}$", name))])
-    error_message = "keep_inline_policy_names must be 1 to 128 letters, digits and _ + = , . @ -. Invalid: ${join(", ", [for name in var.keep_inline_policy_names : coalesce(name, "null") if !can(regex("^[A-Za-z0-9_+=,.@-]{1,128}$", name))])}."
+    condition     = alltrue([for arn in var.managed_policy_arns : try(can(regex("^arn:aws[a-z-]*:iam::(aws|[0-9]{12}):policy/.+$", arn)) && length(arn) >= 20 && length(arn) <= 2048, false)])
+    error_message = "managed_policy_arns must be IAM policy ARNs (arn:<partition>:iam::<aws or account>:policy/<path><name>, 20 to 2,048 characters). Invalid: ${join(", ", [for arn in var.managed_policy_arns : coalesce(arn, "null") if !try(can(regex("^arn:aws[a-z-]*:iam::(aws|[0-9]{12}):policy/.+$", arn)) && length(arn) >= 20 && length(arn) <= 2048, false)])}."
   }
 
   validation {
-    condition     = length(var.keep_inline_policy_names) == 0 || var.remove_unlisted_inline_policies
-    error_message = "keep_inline_policy_names has no effect when remove_unlisted_inline_policies is false. Got: ${join(", ", [for name in var.keep_inline_policy_names : coalesce(name, "null")])}."
-  }
-}
-
-variable "keep_policy_arns" {
-  description = "ARNs of policies attached by another stack or tool that remove_unlisted_policy_attachments must leave attached. A listed policy that is not attached gets attached. The policies of this module are always kept."
-  type        = set(string)
-  default     = []
-  nullable    = false
-
-  validation {
-    condition     = alltrue([for arn in var.keep_policy_arns : can(regex("^arn:aws[a-z-]*:iam::(aws|[0-9]{12}):policy/.+$", arn))])
-    error_message = "keep_policy_arns must be IAM policy ARNs. Invalid: ${join(", ", [for arn in var.keep_policy_arns : coalesce(arn, "null") if !can(regex("^arn:aws[a-z-]*:iam::(aws|[0-9]{12}):policy/.+$", arn))])}."
-  }
-
-  validation {
-    condition     = length(var.keep_policy_arns) == 0 || var.remove_unlisted_policy_attachments
-    error_message = "keep_policy_arns has no effect when remove_unlisted_policy_attachments is false. Got: ${join(", ", [for arn in var.keep_policy_arns : coalesce(arn, "null")])}."
+    condition     = length(distinct(var.managed_policy_arns)) == length(var.managed_policy_arns)
+    error_message = "managed_policy_arns must not list an ARN twice. Got: ${join(", ", [for arn in var.managed_policy_arns : coalesce(arn, "null")])}."
   }
 }
 
 variable "create_instance_profile" {
-  description = "Create an instance profile with the name of the role, so that EC2 instances can use it. Needs ec2.amazonaws.com in trusted_services."
+  description = "Create an instance profile with the name of the role, so that EC2 instances can use it. EC2 is then trusted automatically."
   type        = bool
   default     = false
   nullable    = false
-
-  validation {
-    condition     = !var.create_instance_profile || length(setintersection(var.trusted_services, ["ec2.amazonaws.com", "ec2.amazonaws.com.cn"])) > 0
-    error_message = "create_instance_profile = true needs ec2.amazonaws.com in trusted_services. Got: ${join(", ", var.trusted_services)}."
-  }
 }

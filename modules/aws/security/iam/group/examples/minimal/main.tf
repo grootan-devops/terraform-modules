@@ -20,7 +20,5 @@ module "group" {
   environment = "prod"
   name        = "support"
 
-  managed_policy_arns = {
-    read_only = "arn:aws:iam::aws:policy/ReadOnlyAccess"
-  }
+  managed_policy_arns = ["arn:aws:iam::aws:policy/ReadOnlyAccess"]
 }

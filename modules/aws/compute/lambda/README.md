@@ -30,7 +30,7 @@ This table stands in for the architecture diagram from the standard 11 template.
 | `aws_lambda_function_url.this` | `function_url.tf` | `function_url.create` (default `false`) |
 | `aws_security_group.this` (no ingress, no egress by default) | `security_group.tf` | `network` set |
 | `aws_vpc_security_group_egress_rule.this[<key>]` | `security_group.tf` | One per `network.egress_rules` key |
-| `module.role` (`security/iam/role`, role `<rendered>-exec`, exclusive inline policies and attachments) and `terraform_data.role_identity` | `iam.tf` | Always |
+| `module.role` (`security/iam/role`, role `<rendered>-exec`, with its inline policies and attachments) and `terraform_data.role_identity` | `iam.tf` | Always |
 | `module.log_group` (`observability/cloudwatch/log-group`, `/aws/lambda/<rendered>`, no resource policy) | `log_group.tf` | Always |
 | `module.alarms` (`observability/cloudwatch/alarm`) | `alarms.tf` | `alarms.create` (default `false`) |
 | `data.aws_kms_key.this`, `aws_caller_identity`, `aws_partition`, `aws_region`, `aws_subnet.network` | `data.tf` | Always (subnets with `network`) |
@@ -70,8 +70,7 @@ config).
   [Execution role policies](#execution-role-policies)), each scoped to exact ARNs. No AWS managed
   policy is attached. The trust policy allows `lambda.amazonaws.com` only, with no source condition
   (spec OQ-14; the sandbox test S3 checks the conditions). `permissions_boundary_arn` is passed to
-  the role. The role is exclusive: inline policies and managed attachments not passed through
-  `role` are removed on apply.
+  the role.
 - **Resources with `*`** (standard 3.4). Only where AWS offers no resource scoping:
   the six `ec2` actions of the `vpc` policy (`CreateNetworkInterface`, `DescribeNetworkInterfaces`,
   `DescribeSubnets`, `DeleteNetworkInterface`, `AssignPrivateIpAddresses`,
@@ -413,7 +412,6 @@ provider swaps groups before destroy. The function delete timeout is 60 minutes.
 - **IAM eventual consistency** (standard 5). A function created right after its role can fail with
   "role cannot be assumed", and a key policy that names a new role can fail with an invalid
   principal. Re-run the apply; name the role in a key or queue policy only after it exists.
-- **Exclusive role.** Policies attached to the role outside this module are removed on apply.
 - **Drift.** Code deployed outside Terraform (`update-function-code`) is reverted on the next apply
   (spec OQ-7). Each change publishes a version that counts toward the code storage quota.
 - **Late log group.** If the function runs after its log group is deleted, Lambda re-creates

@@ -101,8 +101,7 @@ Defaults (the same in every environment; `environment` is a label only):
   statements (an AWS API requirement for the SSM agent actions); pass `managed_policy_arns = {}` and
   your own policies to replace it. The agent needs outbound HTTPS (VPC endpoints or NAT): add an
   egress rule.
-- **IAM exclusivity.** The role module removes every policy not passed through
-  `instance_profile.managed_policy_arns` and `inline_policies`. With an existing role
+- **IAM role.** Policies come from `instance_profile.managed_policy_arns` and `inline_policies`. With an existing role
   (`instance_profile.role_name`), the module attaches nothing; the role's trust policy must name
   `ec2.amazonaws.com` (checked at plan). `permissions_boundary_arn` is passed to the instance role and
   to the backup role. No guardrails (SCP, deny policies) are created.

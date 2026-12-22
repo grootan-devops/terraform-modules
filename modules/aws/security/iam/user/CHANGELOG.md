@@ -6,7 +6,7 @@ Releases are tagged `aws/security/iam/user/v<semver>`.
 
 New module. One IAM user for a tool that cannot use a role:
 
-- Groups, inline policies, attached policies, and guards that remove policies added outside Terraform.
+- Groups, inline policies and attached policies.
 - A console password that is always encrypted with a PGP key.
 - Service passwords and API keys. An API key must have an expiry.
 - SSH public keys and signing certificates.
