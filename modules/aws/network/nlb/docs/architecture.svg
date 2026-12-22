@@ -1,0 +1,130 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 540" width="100%" height="100%">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0f172a" />
+      <stop offset="100%" stop-color="#1e293b" />
+    </linearGradient>
+    <linearGradient id="boxGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#1e293b" />
+      <stop offset="100%" stop-color="#334155" />
+    </linearGradient>
+    <filter id="shadow" x="-5%" y="-5%" width="110%" height="115%" filterUnits="userSpaceOnUse">
+      <feDropShadow dx="0" dy="4" stdDeviation="6" flood-color="#000000" flood-opacity="0.4"/>
+    </filter>
+  </defs>
+
+  <rect width="960" height="540" fill="url(#bgGrad)" />
+
+  <text x="480" y="42" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="20" font-weight="700" fill="#f8fafc" text-anchor="middle" letter-spacing="0.5">
+    network/nlb: Network Load Balancer
+  </text>
+  <text x="480" y="65" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="12" font-weight="400" fill="#94a3b8" text-anchor="middle">
+    TCP, TLS, UDP listeners • Internal by default • Default-deny security group • Access logs on
+  </text>
+
+  <!-- 1. Caller stack: referenced, never created by the module -->
+  <rect x="40" y="95" width="260" height="405" rx="8" fill="url(#boxGrad)" stroke="#475569" stroke-width="1.5" filter="url(#shadow)" />
+  <rect x="40" y="95" width="260" height="38" rx="8" fill="#1e293b" />
+  <text x="55" y="119" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="13" font-weight="700" fill="#38bdf8">1. CALLER STACK (INPUTS)</text>
+
+  <g transform="translate(55, 145)" font-family="ui-monospace, monospace" font-size="11" fill="#cbd5e1">
+    <rect x="0" y="0" width="230" height="48" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="12" y="20" font-weight="600" fill="#f1f5f9">network/vpc, Elastic IPs</text>
+    <text x="12" y="36" fill="#94a3b8">network: vpc_id, subnets</text>
+
+    <rect x="0" y="56" width="230" height="48" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="12" y="76" font-weight="600" fill="#f1f5f9">application, environment,</text>
+    <text x="12" y="92" font-weight="600" fill="#f1f5f9">name, tags</text>
+
+    <rect x="0" y="112" width="230" height="48" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="12" y="132" font-weight="600" fill="#f1f5f9">listeners, target_groups</text>
+    <text x="12" y="148" fill="#94a3b8">security_group, ha, alarms</text>
+
+    <rect x="0" y="168" width="230" height="48" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="12" y="188" font-weight="600" fill="#f1f5f9">security/acm, trust store</text>
+    <text x="12" y="204" fill="#94a3b8">certificate_arn, mTLS (verify)</text>
+
+    <rect x="0" y="224" width="230" height="48" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="12" y="244" font-weight="600" fill="#f1f5f9">log bucket (SSE-S3 or CMK)</text>
+    <text x="12" y="260" fill="#94a3b8">access_logs.bucket, prefix</text>
+
+    <rect x="0" y="280" width="230" height="48" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="12" y="300" font-weight="600" fill="#f1f5f9">targets (instance, IP, ALB)</text>
+    <text x="12" y="316" fill="#94a3b8">target_id, sns_topic_arn</text>
+  </g>
+
+  <path d="M 300 290 L 350 290" stroke="#38bdf8" stroke-width="2" stroke-dasharray="4,4" fill="none" />
+  <polygon points="350,286 358,290 350,294" fill="#38bdf8" />
+
+  <!-- 2. Module: owned resources -->
+  <rect x="350" y="95" width="290" height="405" rx="8" fill="url(#boxGrad)" stroke="#475569" stroke-width="1.5" filter="url(#shadow)" />
+  <rect x="350" y="95" width="290" height="38" rx="8" fill="#1e293b" />
+  <text x="365" y="119" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="13" font-weight="700" fill="#a78bfa">2. MODULE (OWNED RESOURCES)</text>
+
+  <g transform="translate(365, 145)" font-family="ui-monospace, monospace" font-size="11" fill="#cbd5e1">
+    <rect x="0" y="0" width="260" height="42" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="10" y="18" fill="#38bdf8">data.tf: subnet, SG, cert checks</text>
+    <text x="10" y="34" fill="#94a3b8">in vpc_id, one subnet per AZ</text>
+
+    <rect x="0" y="48" width="260" height="56" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="10" y="66" fill="#38bdf8">nlb.tf: aws_lb (network)</text>
+    <text x="10" y="82" fill="#94a3b8">internal, deletion protection on,</text>
+    <text x="10" y="98" fill="#94a3b8">access logs on, cross-zone off</text>
+
+    <rect x="0" y="110" width="260" height="42" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="10" y="128" fill="#38bdf8">security_group.tf (default on)</text>
+    <text x="10" y="144" fill="#94a3b8">no rules by default; rule resources</text>
+
+    <rect x="0" y="158" width="260" height="56" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="10" y="176" fill="#38bdf8">target_group.tf, attachment.tf</text>
+    <text x="10" y="192" fill="#94a3b8">instance, ip, alb; hashed names,</text>
+    <text x="10" y="208" fill="#94a3b8">create_before_destroy</text>
+
+    <rect x="0" y="220" width="260" height="56" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="10" y="238" fill="#38bdf8">listener*.tf, rule.tf</text>
+    <text x="10" y="254" fill="#94a3b8">forward to 1-5 groups, TLS 1.2+</text>
+    <text x="10" y="270" fill="#94a3b8">policy, source-IP rules (dualstack)</text>
+
+    <rect x="0" y="282" width="260" height="42" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="10" y="300" fill="#38bdf8">alarms.tf: cloudwatch/alarm</text>
+    <text x="10" y="316" fill="#94a3b8">AWS/NetworkELB, off by default</text>
+  </g>
+
+  <path d="M 640 290 L 680 290" stroke="#a78bfa" stroke-width="2" stroke-dasharray="4,4" fill="none" />
+  <polygon points="680,286 688,290 680,294" fill="#a78bfa" />
+
+  <!-- 3. Outputs and consumers -->
+  <rect x="680" y="95" width="240" height="405" rx="8" fill="url(#boxGrad)" stroke="#475569" stroke-width="1.5" filter="url(#shadow)" />
+  <rect x="680" y="95" width="240" height="38" rx="8" fill="#1e293b" />
+  <text x="695" y="119" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="13" font-weight="700" fill="#34d399">3. OUTPUTS AND CONSUMERS</text>
+
+  <g transform="translate(695, 145)" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="11" fill="#cbd5e1">
+    <rect x="0" y="0" width="210" height="40" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="10" y="16" font-weight="600" fill="#f8fafc">dns_name, zone_id</text>
+    <text x="10" y="31" fill="#94a3b8" font-size="10">Route 53 alias records</text>
+
+    <rect x="0" y="48" width="210" height="40" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="10" y="64" font-weight="600" fill="#f8fafc">id, arn, name</text>
+    <text x="10" y="79" fill="#94a3b8" font-size="10">caller's PrivateLink endpoint service</text>
+
+    <rect x="0" y="96" width="210" height="40" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="10" y="112" font-weight="600" fill="#f8fafc">target_group_arns</text>
+    <text x="10" y="127" fill="#94a3b8" font-size="10">ECS service, Auto Scaling group</text>
+
+    <rect x="0" y="144" width="210" height="40" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="10" y="160" font-weight="600" fill="#f8fafc">security_group_id(s)</text>
+    <text x="10" y="175" fill="#94a3b8" font-size="10">targets allow it on traffic ports</text>
+
+    <rect x="0" y="192" width="210" height="40" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="10" y="208" font-weight="600" fill="#f8fafc">access_logs_*_statement_json</text>
+    <text x="10" y="223" fill="#94a3b8" font-size="10">bucket policy; key via security/kms</text>
+
+    <rect x="0" y="240" width="210" height="40" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="10" y="256" font-weight="600" fill="#f8fafc">arn_suffix, alarm_arns</text>
+    <text x="10" y="271" fill="#94a3b8" font-size="10">dashboards; {} when alarms are off</text>
+
+    <rect x="0" y="288" width="210" height="40" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="10" y="304" font-weight="600" fill="#f8fafc">Not managed</text>
+    <text x="10" y="319" fill="#94a3b8" font-size="10">VPC, certificates, bucket, KMS, IAM</text>
+  </g>
+</svg>

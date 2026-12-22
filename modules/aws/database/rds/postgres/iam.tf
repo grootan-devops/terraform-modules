@@ -1,26 +1,24 @@
-data "aws_iam_policy_document" "enhanced_monitoring_assume_role" {
-  statement {
-    actions = ["sts:AssumeRole"]
+module "monitoring_role" {
+  source   = "../../../security/iam/role"
+  for_each = local.monitoring_role_keys
 
-    principals {
-      type        = "Service"
-      identifiers = ["monitoring.rds.amazonaws.com"]
+  application = var.application
+  environment = var.environment
+  name        = "${var.name}-monitoring"
+  tags        = var.tags
+  description = "Enhanced Monitoring for RDS instance ${local.identifier}"
+
+  trusted_services = ["monitoring.rds.amazonaws.com"]
+  trust_conditions = {
+    "monitoring.rds.amazonaws.com" = {
+      source_accounts = [data.aws_caller_identity.current.account_id]
+      source_arns     = [local.db_instance_arn]
     }
   }
-}
 
-resource "aws_iam_role" "enhanced_monitoring" {
-  count = var.monitoring_interval > 0 ? 1 : 0
+  inline_policies = {
+    enhanced-monitoring = local.monitoring_policy
+  }
 
-  name               = "${local.rendered_name}-monitoring-role"
-  assume_role_policy = data.aws_iam_policy_document.enhanced_monitoring_assume_role.json
-
-  tags = merge(local.tags, { Name = "${local.rendered_name}-monitoring-role" })
-}
-
-resource "aws_iam_role_policy_attachment" "enhanced_monitoring" {
-  count = var.monitoring_interval > 0 ? 1 : 0
-
-  role       = aws_iam_role.enhanced_monitoring[0].name
-  policy_arn = "arn:${data.aws_partition.current.partition}:iam::aws:policy/service-role/AmazonRDSEnhancedMonitoringRole"
+  permissions_boundary_arn = var.permissions_boundary_arn
 }

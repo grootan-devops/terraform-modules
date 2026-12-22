@@ -1,0 +1,127 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 540" width="100%" height="100%">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0f172a" />
+      <stop offset="100%" stop-color="#1e293b" />
+    </linearGradient>
+    <linearGradient id="boxGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#1e293b" />
+      <stop offset="100%" stop-color="#334155" />
+    </linearGradient>
+    <filter id="shadow" x="-5%" y="-5%" width="110%" height="115%" filterUnits="userSpaceOnUse">
+      <feDropShadow dx="0" dy="4" stdDeviation="6" flood-color="#000000" flood-opacity="0.4"/>
+    </filter>
+  </defs>
+
+  <rect width="960" height="540" fill="url(#bgGrad)" />
+
+  <text x="480" y="42" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="20" font-weight="700" fill="#f8fafc" text-anchor="middle" letter-spacing="0.5">
+    network/gwlb: Gateway Load Balancer
+  </text>
+  <text x="480" y="65" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="12" font-weight="400" fill="#94a3b8" text-anchor="middle">
+    GENEVE appliances • One subnet per zone • Endpoint service with explicit principals • No public exposure
+  </text>
+
+  <!-- 1. Caller stack: referenced, never created by the module -->
+  <rect x="40" y="95" width="260" height="405" rx="8" fill="url(#boxGrad)" stroke="#475569" stroke-width="1.5" filter="url(#shadow)" />
+  <rect x="40" y="95" width="260" height="38" rx="8" fill="#1e293b" />
+  <text x="55" y="119" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="13" font-weight="700" fill="#38bdf8">1. CALLER STACK (INPUTS)</text>
+
+  <g transform="translate(55, 145)" font-family="ui-monospace, monospace" font-size="11" fill="#cbd5e1">
+    <rect x="0" y="0" width="230" height="48" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="12" y="20" font-weight="600" fill="#f1f5f9">network/vpc</text>
+    <text x="12" y="36" fill="#94a3b8">network: vpc_id, subnet_ids</text>
+
+    <rect x="0" y="56" width="230" height="48" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="12" y="76" font-weight="600" fill="#f1f5f9">application, environment,</text>
+    <text x="12" y="92" font-weight="600" fill="#f1f5f9">name, tags</text>
+
+    <rect x="0" y="112" width="230" height="48" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="12" y="132" font-weight="600" fill="#f1f5f9">target_groups, listener</text>
+    <text x="12" y="148" fill="#94a3b8">ha, load_balancer, alarms</text>
+
+    <rect x="0" y="168" width="230" height="48" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="12" y="188" font-weight="600" fill="#f1f5f9">appliances (EC2 or ASG)</text>
+    <text x="12" y="204" fill="#94a3b8">attachments, or the ASG</text>
+
+    <rect x="0" y="224" width="230" height="48" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="12" y="244" font-weight="600" fill="#f1f5f9">consumer accounts</text>
+    <text x="12" y="260" fill="#94a3b8">allowed_principals (IAM ARNs)</text>
+
+    <rect x="0" y="280" width="230" height="48" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="12" y="300" font-weight="600" fill="#f1f5f9">SNS topic (optional)</text>
+    <text x="12" y="316" fill="#94a3b8">alarms.sns_topic_arn</text>
+  </g>
+
+  <path d="M 300 290 L 350 290" stroke="#38bdf8" stroke-width="2" stroke-dasharray="4,4" fill="none" />
+  <polygon points="350,286 358,290 350,294" fill="#38bdf8" />
+
+  <!-- 2. Module: owned resources -->
+  <rect x="350" y="95" width="290" height="405" rx="8" fill="url(#boxGrad)" stroke="#475569" stroke-width="1.5" filter="url(#shadow)" />
+  <rect x="350" y="95" width="290" height="38" rx="8" fill="#1e293b" />
+  <text x="365" y="119" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="13" font-weight="700" fill="#a78bfa">2. MODULE (OWNED RESOURCES)</text>
+
+  <g transform="translate(365, 145)" font-family="ui-monospace, monospace" font-size="11" fill="#cbd5e1">
+    <rect x="0" y="0" width="260" height="56" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="10" y="18" fill="#38bdf8">data.tf: subnet checks</text>
+    <text x="10" y="34" fill="#94a3b8">in vpc_id, owned by the caller,</text>
+    <text x="10" y="50" fill="#94a3b8">IPv6 CIDR with dualstack</text>
+
+    <rect x="0" y="62" width="260" height="56" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="10" y="80" fill="#38bdf8">gwlb.tf: aws_lb (gateway)</text>
+    <text x="10" y="96" fill="#94a3b8">one subnet per zone, deletion</text>
+    <text x="10" y="112" fill="#94a3b8">protection on, cross-zone off</text>
+
+    <rect x="0" y="124" width="260" height="56" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="10" y="142" fill="#38bdf8">target_group.tf, attachment.tf</text>
+    <text x="10" y="158" fill="#94a3b8">GENEVE 6081, explicit health</text>
+    <text x="10" y="174" fill="#94a3b8">checks, hashed names</text>
+
+    <rect x="0" y="186" width="260" height="42" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="10" y="204" fill="#38bdf8">listener.tf: aws_lb_listener</text>
+    <text x="10" y="220" fill="#94a3b8">exactly one, forwards to a group</text>
+
+    <rect x="0" y="234" width="260" height="56" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="10" y="252" fill="#38bdf8">endpoint_service*.tf (default on)</text>
+    <text x="10" y="268" fill="#94a3b8">acceptance required, one resource</text>
+    <text x="10" y="284" fill="#94a3b8">per principal, "*" rejected</text>
+
+    <rect x="0" y="296" width="260" height="42" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="10" y="314" fill="#38bdf8">alarms.tf: cloudwatch/alarm</text>
+    <text x="10" y="330" fill="#94a3b8">AWS/GatewayELB, off by default</text>
+  </g>
+
+  <path d="M 640 290 L 680 290" stroke="#a78bfa" stroke-width="2" stroke-dasharray="4,4" fill="none" />
+  <polygon points="680,286 688,290 680,294" fill="#a78bfa" />
+
+  <!-- 3. Outputs and consumers -->
+  <rect x="680" y="95" width="240" height="405" rx="8" fill="url(#boxGrad)" stroke="#475569" stroke-width="1.5" filter="url(#shadow)" />
+  <rect x="680" y="95" width="240" height="38" rx="8" fill="#1e293b" />
+  <text x="695" y="119" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="13" font-weight="700" fill="#34d399">3. OUTPUTS AND CONSUMERS</text>
+
+  <g transform="translate(695, 145)" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="11" fill="#cbd5e1">
+    <rect x="0" y="0" width="210" height="44" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="10" y="18" font-weight="600" fill="#f8fafc">endpoint_service_name</text>
+    <text x="10" y="34" fill="#94a3b8" font-size="10">consumer GWLB endpoints use it</text>
+
+    <rect x="0" y="52" width="210" height="44" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="10" y="70" font-weight="600" fill="#f8fafc">target_group_arns</text>
+    <text x="10" y="86" fill="#94a3b8" font-size="10">appliance Auto Scaling group</text>
+
+    <rect x="0" y="104" width="210" height="44" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="10" y="122" font-weight="600" fill="#f8fafc">id, arn, name, arn_suffix</text>
+    <text x="10" y="138" fill="#94a3b8" font-size="10">baseline outputs, alarm dimension</text>
+
+    <rect x="0" y="156" width="210" height="44" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="10" y="174" font-weight="600" fill="#f8fafc">listener_arn, dns_name</text>
+    <text x="10" y="190" fill="#94a3b8" font-size="10">dns_name for diagnostics only</text>
+
+    <rect x="0" y="208" width="210" height="44" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="10" y="226" font-weight="600" fill="#f8fafc">alarm_arns</text>
+    <text x="10" y="242" fill="#94a3b8" font-size="10">{} when alarms are off</text>
+
+    <rect x="0" y="260" width="210" height="44" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="10" y="278" font-weight="600" fill="#f8fafc">Not managed</text>
+    <text x="10" y="294" fill="#94a3b8" font-size="10">consumer endpoints, KMS, backup</text>
+  </g>
+</svg>

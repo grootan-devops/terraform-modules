@@ -1,0 +1,5 @@
+resource "aws_ram_resource_share_accepter" "this" {
+  for_each = var.invitations
+
+  share_arn = each.value.share_arn
+}

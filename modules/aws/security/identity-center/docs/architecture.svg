@@ -1,0 +1,90 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 540" width="100%" height="100%">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0f172a" />
+      <stop offset="100%" stop-color="#1e293b" />
+    </linearGradient>
+    <linearGradient id="boxGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#1e293b" />
+      <stop offset="100%" stop-color="#334155" />
+    </linearGradient>
+    <filter id="shadow" x="-5%" y="-5%" width="110%" height="115%" filterUnits="userSpaceOnUse">
+      <feDropShadow dx="0" dy="4" stdDeviation="6" flood-color="#000000" flood-opacity="0.4"/>
+    </filter>
+  </defs>
+
+  <rect width="960" height="540" fill="url(#bgGrad)" />
+
+  <text x="480" y="42" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="20" font-weight="700" fill="#f8fafc" text-anchor="middle" letter-spacing="0.5">security/identity-center</text>
+  <text x="480" y="65" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="12" fill="#94a3b8" text-anchor="middle">Permission sets and account assignments in one IAM Identity Center instance (home Region)</text>
+
+  <!-- Caller inputs -->
+  <rect x="30" y="95" width="270" height="415" rx="8" fill="url(#boxGrad)" stroke="#475569" stroke-width="1.5" filter="url(#shadow)" />
+  <text x="45" y="119" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="13" font-weight="700" fill="#38bdf8">1. CALLER INPUTS</text>
+  <g transform="translate(45, 135)" font-family="ui-monospace, monospace" font-size="11" fill="#cbd5e1">
+    <rect x="0" y="0" width="240" height="30" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="10" y="19">application / environment / name</text>
+    <rect x="0" y="38" width="240" height="30" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="10" y="57">instance_arn (or lookup)</text>
+    <rect x="0" y="76" width="240" height="30" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="10" y="95">permission_sets (key = name)</text>
+    <rect x="0" y="114" width="240" height="30" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="10" y="133">existing_permission_set_arns</text>
+    <rect x="0" y="152" width="240" height="30" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="10" y="171">account_assignments</text>
+    <rect x="0" y="190" width="240" height="30" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="10" y="209">tags</text>
+    <text x="0" y="250" fill="#94a3b8" font-size="10">Referenced, not owned:</text>
+    <text x="0" y="268" fill="#94a3b8" font-size="10">- Identity Center instance</text>
+    <text x="0" y="284" fill="#94a3b8" font-size="10">- users and groups (principal IDs)</text>
+    <text x="0" y="300" fill="#94a3b8" font-size="10">- IAM policies named by ARN or name</text>
+    <text x="0" y="316" fill="#94a3b8" font-size="10">- target AWS accounts</text>
+    <text x="0" y="332" fill="#94a3b8" font-size="10">- roles AWS creates in each account</text>
+  </g>
+
+  <path d="M 300 300 L 340 300" stroke="#38bdf8" stroke-width="2" stroke-dasharray="4,4" fill="none" />
+  <polygon points="340,296 348,300 340,304" fill="#38bdf8" />
+
+  <!-- Owned resources -->
+  <rect x="350" y="95" width="320" height="415" rx="8" fill="url(#boxGrad)" stroke="#475569" stroke-width="1.5" filter="url(#shadow)" />
+  <text x="365" y="119" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="13" font-weight="700" fill="#a78bfa">2. OWNED RESOURCES</text>
+  <g transform="translate(365, 135)" font-family="ui-monospace, monospace" font-size="11" fill="#cbd5e1">
+    <rect x="0" y="0" width="290" height="30" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="10" y="19"><tspan fill="#38bdf8">data.aws_ssoadmin_instances</tspan> (when null)</text>
+    <rect x="0" y="44" width="290" height="30" rx="4" fill="#0f172a" stroke="#a78bfa" />
+    <text x="10" y="63"><tspan fill="#a78bfa">aws_ssoadmin_permission_set</tspan></text>
+    <rect x="20" y="82" width="270" height="26" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="30" y="99">managed_policy_attachment</text>
+    <rect x="20" y="114" width="270" height="26" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="30" y="131">customer_managed_policy_attachment</text>
+    <rect x="20" y="146" width="270" height="26" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="30" y="163">permission_set_inline_policy</text>
+    <rect x="20" y="178" width="270" height="26" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="30" y="195">permissions_boundary_attachment</text>
+    <rect x="0" y="218" width="290" height="30" rx="4" fill="#0f172a" stroke="#a78bfa" />
+    <text x="10" y="237"><tspan fill="#a78bfa">aws_ssoadmin_account_assignment</tspan></text>
+    <text x="0" y="280" fill="#94a3b8" font-size="10">Attachments are non-exclusive.</text>
+    <text x="0" y="296" fill="#94a3b8" font-size="10">Assignments wait for attachments, then AWS</text>
+    <text x="0" y="312" fill="#94a3b8" font-size="10">provisions the set as a role in the account.</text>
+    <text x="0" y="328" fill="#94a3b8" font-size="10">No KMS key, alarm, backup or role (README).</text>
+  </g>
+
+  <path d="M 670 300 L 710 300" stroke="#a78bfa" stroke-width="2" stroke-dasharray="4,4" fill="none" />
+  <polygon points="710,296 718,300 710,304" fill="#a78bfa" />
+
+  <!-- Outputs -->
+  <rect x="720" y="95" width="210" height="415" rx="8" fill="url(#boxGrad)" stroke="#475569" stroke-width="1.5" filter="url(#shadow)" />
+  <text x="735" y="119" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="13" font-weight="700" fill="#34d399">3. OUTPUTS</text>
+  <g transform="translate(735, 135)" font-family="ui-monospace, monospace" font-size="11" fill="#cbd5e1">
+    <rect x="0" y="0" width="180" height="30" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="10" y="19">name</text>
+    <rect x="0" y="38" width="180" height="30" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="10" y="57">instance_arn</text>
+    <rect x="0" y="76" width="180" height="30" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="10" y="95">identity_store_id</text>
+    <rect x="0" y="114" width="180" height="30" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="10" y="133">permission_set_arns</text>
+    <rect x="0" y="152" width="180" height="30" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="10" y="171">account_assignment_ids</text>
+  </g>
+</svg>

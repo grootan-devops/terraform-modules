@@ -1,50 +1,19 @@
-data "aws_iam_policy_document" "rds_proxy_assume_role" {
-  statement {
-    actions = ["sts:AssumeRole"]
+# RDS Proxy supports no global condition context keys, so the trust has no source conditions;
+# the exact Resource lists in the inline policy are the limit.
+module "role" {
+  source = "../../../security/iam/role"
 
-    principals {
-      type        = "Service"
-      identifiers = ["rds.amazonaws.com"]
-    }
-  }
-}
+  application = var.application
+  environment = var.environment
+  name        = "${var.name}-proxy"
+  tags        = var.tags
+  description = "RDS Proxy ${local.rendered_name} reads its Secrets Manager secrets."
 
-resource "aws_iam_role" "rds_proxy" {
-  name               = "${local.rendered_name}-proxy-role"
-  assume_role_policy = data.aws_iam_policy_document.rds_proxy_assume_role.json
+  trusted_services = ["rds.amazonaws.com"]
 
-  tags = merge(local.tags, { Name = "${local.rendered_name}-proxy-role" })
-}
-
-locals {
-  secret_arns = compact([for auth in var.auth_blocks : lookup(auth, "secret_arn", null)])
-}
-
-data "aws_iam_policy_document" "rds_proxy_secrets" {
-  count = length(var.auth_blocks) > 0 ? 1 : 0
-
-  statement {
-    actions = [
-      "secretsmanager:GetSecretValue",
-      "secretsmanager:DescribeSecret"
-    ]
-    resources = local.secret_arns
+  inline_policies = {
+    secrets = local.role_policy_json
   }
 
-  dynamic "statement" {
-    for_each = var.kms_key_arn != null ? [var.kms_key_arn] : []
-    content {
-      actions = [
-        "kms:Decrypt"
-      ]
-      resources = [statement.value]
-    }
-  }
-}
-
-resource "aws_iam_role_policy" "rds_proxy_secrets" {
-  count  = length(var.auth_blocks) > 0 ? 1 : 0
-  name   = "${local.rendered_name}-proxy-secrets-policy"
-  role   = aws_iam_role.rds_proxy.id
-  policy = data.aws_iam_policy_document.rds_proxy_secrets[0].json
+  permissions_boundary_arn = var.permissions_boundary_arn
 }

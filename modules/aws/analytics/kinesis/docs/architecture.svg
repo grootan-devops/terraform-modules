@@ -1,0 +1,130 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 540" width="100%" height="100%" role="img" aria-label="analytics/kinesis architecture: caller inputs, owned resources, outputs">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0f172a" />
+      <stop offset="100%" stop-color="#1e293b" />
+    </linearGradient>
+    <linearGradient id="boxGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#1e293b" />
+      <stop offset="100%" stop-color="#334155" />
+    </linearGradient>
+    <filter id="shadow" x="-5%" y="-5%" width="110%" height="115%" filterUnits="userSpaceOnUse">
+      <feDropShadow dx="0" dy="4" stdDeviation="6" flood-color="#000000" flood-opacity="0.4"/>
+    </filter>
+  </defs>
+
+  <!-- Background -->
+  <rect width="960" height="540" fill="url(#bgGrad)" />
+
+  <!-- Title Header -->
+  <text x="480" y="42" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="20" font-weight="700" fill="#f8fafc" text-anchor="middle" letter-spacing="0.5">
+    analytics/kinesis: Kinesis Data Stream Module
+  </text>
+  <text x="480" y="65" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="12" font-weight="400" fill="#94a3b8" text-anchor="middle">
+    Caller KMS key • 24-hour retention • Same-account role ARNs only • Alarms off by default
+  </text>
+
+  <!-- Container 1: Caller inputs -->
+  <rect x="40" y="95" width="260" height="405" rx="8" fill="url(#boxGrad)" stroke="#475569" stroke-width="1.5" filter="url(#shadow)" />
+  <rect x="40" y="95" width="260" height="38" rx="8" fill="#1e293b" />
+  <text x="55" y="119" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="13" font-weight="700" fill="#38bdf8">1. CALLER INPUTS (REFERENCED)</text>
+
+  <g transform="translate(55, 145)" font-family="ui-monospace, monospace" font-size="11" fill="#cbd5e1">
+    <rect x="0" y="0" width="230" height="44" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="12" y="18" font-weight="600" fill="#f1f5f9">kms_key_arn</text>
+    <text x="12" y="34" fill="#94a3b8">security/kms key ARN or ID</text>
+
+    <rect x="0" y="52" width="230" height="44" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="12" y="70" font-weight="600" fill="#f1f5f9">producer_role_arns</text>
+    <text x="12" y="86" fill="#f1f5f9" font-weight="600">consumer_role_arns</text>
+
+    <rect x="0" y="104" width="230" height="44" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="12" y="122" font-weight="600" fill="#f1f5f9">consumers{key}.role_arns</text>
+    <text x="12" y="138" fill="#94a3b8">enhanced fan-out, at most 20</text>
+
+    <rect x="0" y="156" width="230" height="44" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="12" y="174" font-weight="600" fill="#f1f5f9">capacity, stream</text>
+    <text x="12" y="190" fill="#94a3b8">on_demand | provisioned</text>
+
+    <rect x="0" y="208" width="230" height="44" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="12" y="226" font-weight="600" fill="#f1f5f9">alarms.sns_topic_arn</text>
+    <text x="12" y="242" fill="#94a3b8">caller SNS topic (optional)</text>
+
+    <rect x="0" y="260" width="230" height="44" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="12" y="278" font-weight="600" fill="#f1f5f9">application, environment,</text>
+    <text x="12" y="294" fill="#94a3b8">name, tags</text>
+  </g>
+
+  <!-- Arrow 1 -> 2 -->
+  <path d="M 300 290 L 342 290" stroke="#38bdf8" stroke-width="2" stroke-dasharray="4,4" fill="none" />
+  <polygon points="342,286 350,290 342,294" fill="#38bdf8" />
+
+  <!-- Container 2: Owned resources -->
+  <rect x="350" y="95" width="290" height="405" rx="8" fill="url(#boxGrad)" stroke="#475569" stroke-width="1.5" filter="url(#shadow)" />
+  <rect x="350" y="95" width="290" height="38" rx="8" fill="#1e293b" />
+  <text x="365" y="119" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="13" font-weight="700" fill="#a78bfa">2. MODULE (OWNED)</text>
+
+  <g transform="translate(365, 145)" font-family="ui-monospace, monospace" font-size="11" fill="#cbd5e1">
+    <rect x="0" y="0" width="260" height="28" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="10" y="18" fill="#e2e8f0"><tspan fill="#38bdf8">data.tf</tspan> key check (5 rules)</text>
+
+    <rect x="0" y="34" width="260" height="62" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="10" y="52" fill="#e2e8f0"><tspan fill="#38bdf8">aws_kinesis_stream</tspan></text>
+    <text x="10" y="68" fill="#94a3b8">&lt;app&gt;-&lt;env&gt;-&lt;name&gt;, KMS</text>
+    <text x="10" y="84" fill="#94a3b8">retention 24 h</text>
+
+    <rect x="0" y="102" width="260" height="44" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="10" y="120" fill="#e2e8f0"><tspan fill="#38bdf8">aws_kinesis_stream_consumer</tspan></text>
+    <text x="10" y="136" fill="#94a3b8">&lt;stream name&gt;-&lt;key&gt;</text>
+
+    <rect x="0" y="152" width="260" height="44" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="10" y="170" fill="#e2e8f0"><tspan fill="#38bdf8">aws_kinesis_resource_policy</tspan></text>
+    <text x="10" y="186" fill="#94a3b8">stream + per consumer, &lt;= 20480 B</text>
+
+    <rect x="0" y="202" width="260" height="44" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="10" y="220" fill="#e2e8f0"><tspan fill="#38bdf8">module.alarms</tspan></text>
+    <text x="10" y="236" fill="#94a3b8">AWS/Kinesis, off by default</text>
+
+    <rect x="0" y="252" width="260" height="44" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="10" y="270" fill="#e2e8f0"><tspan fill="#38bdf8">locals.tf</tspan> identity policy JSON</text>
+    <text x="10" y="286" fill="#94a3b8">aws:kinesis:arn context</text>
+
+    <rect x="0" y="302" width="260" height="28" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="10" y="320" fill="#94a3b8">No key, role or topic created</text>
+  </g>
+
+  <!-- Arrow 2 -> 3 -->
+  <path d="M 640 290 L 680 290" stroke="#a78bfa" stroke-width="2" stroke-dasharray="4,4" fill="none" />
+  <polygon points="680,286 688,290 680,294" fill="#a78bfa" />
+
+  <!-- Container 3: Outputs -->
+  <rect x="680" y="95" width="240" height="405" rx="8" fill="url(#boxGrad)" stroke="#475569" stroke-width="1.5" filter="url(#shadow)" />
+  <rect x="680" y="95" width="240" height="38" rx="8" fill="#1e293b" />
+  <text x="695" y="119" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="13" font-weight="700" fill="#34d399">3. OUTPUTS</text>
+
+  <g transform="translate(695, 145)" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="11" fill="#cbd5e1">
+    <rect x="0" y="0" width="210" height="44" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="10" y="18" font-weight="600" fill="#f8fafc">id, arn, stream_arn, name</text>
+    <text x="10" y="34" fill="#94a3b8" font-size="10">Lambda / Firehose source</text>
+
+    <rect x="0" y="52" width="210" height="44" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="10" y="70" font-weight="600" fill="#f8fafc">kms_key_arn</text>
+    <text x="10" y="86" fill="#94a3b8" font-size="10">read back from the key check</text>
+
+    <rect x="0" y="104" width="210" height="44" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="10" y="122" font-weight="600" fill="#f8fafc">consumer_arns</text>
+    <text x="10" y="138" fill="#94a3b8" font-size="10">map keyed by consumers key</text>
+
+    <rect x="0" y="156" width="210" height="44" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="10" y="174" font-weight="600" fill="#f8fafc">producer_policy_json</text>
+    <text x="10" y="190" fill="#94a3b8" font-size="10">consumer_policy_json</text>
+
+    <rect x="0" y="208" width="210" height="44" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="10" y="226" font-weight="600" fill="#f8fafc">consumer_efo_policy_json</text>
+    <text x="10" y="242" fill="#94a3b8" font-size="10">attach to caller roles</text>
+
+    <rect x="0" y="260" width="210" height="44" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="10" y="278" font-weight="600" fill="#f8fafc">alarm_arns</text>
+    <text x="10" y="294" fill="#94a3b8" font-size="10">empty when alarms are off</text>
+  </g>
+</svg>

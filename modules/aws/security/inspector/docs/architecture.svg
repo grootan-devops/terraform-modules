@@ -1,0 +1,119 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 540" width="100%" height="100%">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0f172a" />
+      <stop offset="100%" stop-color="#1e293b" />
+    </linearGradient>
+    <linearGradient id="boxGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#1e293b" />
+      <stop offset="100%" stop-color="#334155" />
+    </linearGradient>
+    <filter id="shadow" x="-5%" y="-5%" width="110%" height="115%" filterUnits="userSpaceOnUse">
+      <feDropShadow dx="0" dy="4" stdDeviation="6" flood-color="#000000" flood-opacity="0.4"/>
+    </filter>
+  </defs>
+
+  <rect width="960" height="540" fill="url(#bgGrad)" />
+
+  <text x="480" y="42" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="20" font-weight="700" fill="#f8fafc" text-anchor="middle" letter-spacing="0.5">
+    security/inspector: caller inputs, owned resources, outputs
+  </text>
+  <text x="480" y="65" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="12" font-weight="400" fill="#94a3b8" text-anchor="middle">
+    One instance per account and Region • no KMS key • no IAM role (service-linked roles) • no alarms
+  </text>
+
+  <!-- Column 1: caller inputs -->
+  <rect x="40" y="95" width="260" height="405" rx="8" fill="url(#boxGrad)" stroke="#475569" stroke-width="1.5" filter="url(#shadow)" />
+  <rect x="40" y="95" width="260" height="38" rx="8" fill="#1e293b" />
+  <text x="55" y="119" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="13" font-weight="700" fill="#38bdf8">1. CALLER INPUTS</text>
+
+  <g transform="translate(55, 145)" font-family="ui-monospace, monospace" font-size="11" fill="#cbd5e1">
+    <rect x="0" y="0" width="230" height="44" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="12" y="18" font-weight="600" fill="#f1f5f9">application, environment,</text>
+    <text x="12" y="34" font-weight="600" fill="#f1f5f9">name, tags</text>
+
+    <rect x="0" y="54" width="230" height="60" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="12" y="72" font-weight="600" fill="#f1f5f9">enabler</text>
+    <text x="24" y="88" fill="#94a3b8">create (false), account_ids,</text>
+    <text x="24" y="104" fill="#94a3b8">resource_types</text>
+
+    <rect x="0" y="124" width="230" height="76" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="12" y="142" font-weight="600" fill="#f1f5f9">organization</text>
+    <text x="24" y="158" fill="#94a3b8">delegated_admin_account_id</text>
+    <text x="24" y="174" fill="#94a3b8">auto_enable</text>
+    <text x="24" y="190" fill="#94a3b8">member_account_ids</text>
+
+    <rect x="0" y="210" width="230" height="60" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="12" y="228" font-weight="600" fill="#f1f5f9">filters (map by key)</text>
+    <text x="24" y="244" fill="#94a3b8">action NONE | SUPPRESS,</text>
+    <text x="24" y="260" fill="#94a3b8">reason, criteria, tags</text>
+
+    <rect x="0" y="280" width="230" height="44" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="12" y="298" fill="#94a3b8">Plan-time checks: account IDs,</text>
+    <text x="12" y="314" fill="#94a3b8">scan types, filter names, tags</text>
+  </g>
+
+  <path d="M 300 290 L 350 290" stroke="#38bdf8" stroke-width="2" stroke-dasharray="4,4" fill="none" />
+  <polygon points="350,286 358,290 350,294" fill="#38bdf8" />
+
+  <!-- Column 2: owned resources -->
+  <rect x="350" y="95" width="290" height="405" rx="8" fill="url(#boxGrad)" stroke="#475569" stroke-width="1.5" filter="url(#shadow)" />
+  <rect x="350" y="95" width="290" height="38" rx="8" fill="#1e293b" />
+  <text x="365" y="119" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="13" font-weight="700" fill="#a78bfa">2. OWNED RESOURCES</text>
+
+  <g transform="translate(365, 145)" font-family="ui-monospace, monospace" font-size="11" fill="#cbd5e1">
+    <text x="0" y="10" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="10" fill="#94a3b8">Management account instance</text>
+    <rect x="0" y="18" width="260" height="40" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="10" y="35" fill="#38bdf8">aws_inspector2_delegated_</text>
+    <text x="10" y="50" fill="#38bdf8">admin_account (0..1)</text>
+
+    <text x="0" y="78" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="10" fill="#94a3b8">Delegated administrator instance</text>
+    <rect x="0" y="86" width="260" height="40" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="10" y="103" fill="#38bdf8">aws_inspector2_organization_</text>
+    <text x="10" y="118" fill="#38bdf8">configuration (0..1)</text>
+
+    <rect x="0" y="134" width="260" height="40" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="10" y="151" fill="#38bdf8">aws_inspector2_member_</text>
+    <text x="10" y="166" fill="#38bdf8">association (per account ID)</text>
+
+    <text x="0" y="194" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="10" fill="#94a3b8">Any instance</text>
+    <rect x="0" y="202" width="260" height="40" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="10" y="219" fill="#38bdf8">aws_inspector2_enabler (0..1)</text>
+    <text x="10" y="234" fill="#94a3b8">after member associations</text>
+
+    <rect x="0" y="250" width="260" height="40" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="10" y="267" fill="#38bdf8">aws_inspector2_filter</text>
+    <text x="10" y="282" fill="#94a3b8">&lt;rendered_name&gt;-&lt;key&gt;, tagged</text>
+
+    <rect x="0" y="298" width="260" height="38" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="10" y="321" fill="#94a3b8">Not created: key, role, alarm, rules</text>
+  </g>
+
+  <path d="M 640 290 L 680 290" stroke="#a78bfa" stroke-width="2" stroke-dasharray="4,4" fill="none" />
+  <polygon points="680,286 688,290 680,294" fill="#a78bfa" />
+
+  <!-- Column 3: outputs -->
+  <rect x="680" y="95" width="240" height="405" rx="8" fill="url(#boxGrad)" stroke="#475569" stroke-width="1.5" filter="url(#shadow)" />
+  <rect x="680" y="95" width="240" height="38" rx="8" fill="#1e293b" />
+  <text x="695" y="119" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="13" font-weight="700" fill="#34d399">3. OUTPUTS</text>
+
+  <g transform="translate(695, 145)" font-family="ui-monospace, monospace" font-size="11" fill="#cbd5e1">
+    <rect x="0" y="0" width="210" height="30" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="10" y="19">id, name</text>
+    <rect x="0" y="38" width="210" height="30" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="10" y="57">enabled_resource_types</text>
+    <rect x="0" y="76" width="210" height="44" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="10" y="94">delegated_admin_</text>
+    <text x="10" y="110">relationship_status</text>
+    <rect x="0" y="128" width="210" height="30" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="10" y="147">member_relationship_status</text>
+    <rect x="0" y="166" width="210" height="44" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="10" y="184">organization_max_</text>
+    <text x="10" y="200">account_limit_reached</text>
+    <rect x="0" y="218" width="210" height="30" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="10" y="237">filter_arns</text>
+    <text x="0" y="276" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="10" fill="#94a3b8">Findings reach consumers through</text>
+    <text x="0" y="291" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="10" fill="#94a3b8">Security Hub and EventBridge, not</text>
+    <text x="0" y="306" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="10" fill="#94a3b8">through module outputs.</text>
+  </g>
+</svg>

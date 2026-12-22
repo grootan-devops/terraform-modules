@@ -1,0 +1,24 @@
+type Order @aws_cognito_user_pools @aws_iam {
+  id: ID!
+  customerId: ID!
+  status: String
+}
+
+type Query {
+  getOrder(id: ID!): Order
+  listOrders(customerId: ID!): [Order]
+}
+
+type Mutation {
+  placeOrder(customerId: ID!): Order
+}
+
+type Subscription {
+  onPlaceOrder: Order @aws_subscribe(mutations: ["placeOrder"])
+}
+
+schema {
+  query: Query
+  mutation: Mutation
+  subscription: Subscription
+}

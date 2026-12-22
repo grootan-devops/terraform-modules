@@ -1,0 +1,117 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 540" width="100%" height="100%">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0f172a" />
+      <stop offset="100%" stop-color="#1e293b" />
+    </linearGradient>
+    <linearGradient id="boxGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#1e293b" />
+      <stop offset="100%" stop-color="#334155" />
+    </linearGradient>
+    <filter id="shadow" x="-5%" y="-5%" width="110%" height="115%" filterUnits="userSpaceOnUse">
+      <feDropShadow dx="0" dy="4" stdDeviation="6" flood-color="#000000" flood-opacity="0.4"/>
+    </filter>
+  </defs>
+
+  <rect width="960" height="540" fill="url(#bgGrad)" />
+
+  <text x="480" y="42" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="20" font-weight="700" fill="#f8fafc" text-anchor="middle" letter-spacing="0.5">
+    compute/ecr: Private ECR Repository
+  </text>
+  <text x="480" y="65" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="12" font-weight="400" fill="#94a3b8" text-anchor="middle">
+    Caller key • Immutable tags • Scan on push • Least-privilege repository policy
+  </text>
+
+  <!-- 1. Caller stack: referenced, never created by the module -->
+  <rect x="40" y="95" width="260" height="405" rx="8" fill="url(#boxGrad)" stroke="#475569" stroke-width="1.5" filter="url(#shadow)" />
+  <rect x="40" y="95" width="260" height="38" rx="8" fill="#1e293b" />
+  <text x="55" y="119" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="13" font-weight="700" fill="#38bdf8">1. CALLER STACK (INPUTS)</text>
+
+  <g transform="translate(55, 145)" font-family="ui-monospace, monospace" font-size="11" fill="#cbd5e1">
+    <rect x="0" y="0" width="230" height="64" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="12" y="20" font-weight="600" fill="#f1f5f9">security/kms</text>
+    <text x="12" y="38" fill="#94a3b8">kms_key_arn (required)</text>
+    <text x="12" y="54" fill="#94a3b8">KP2 for the deployer role</text>
+
+    <rect x="0" y="74" width="230" height="48" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="12" y="94" font-weight="600" fill="#f1f5f9">pull roles (ECS, Lambda...)</text>
+    <text x="12" y="110" fill="#94a3b8">pull_principal_arns</text>
+
+    <rect x="0" y="132" width="230" height="48" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="12" y="152" font-weight="600" fill="#f1f5f9">push roles (CI, CodeBuild)</text>
+    <text x="12" y="168" fill="#94a3b8">push_principal_arns</text>
+
+    <rect x="0" y="190" width="230" height="48" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="12" y="210" font-weight="600" fill="#f1f5f9">application, environment,</text>
+    <text x="12" y="226" font-weight="600" fill="#f1f5f9">name, tags</text>
+
+    <rect x="0" y="248" width="230" height="48" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="12" y="268" font-weight="600" fill="#f1f5f9">repository,</text>
+    <text x="12" y="284" font-weight="600" fill="#f1f5f9">lifecycle_policy</text>
+  </g>
+
+  <path d="M 300 290 L 350 290" stroke="#38bdf8" stroke-width="2" stroke-dasharray="4,4" fill="none" />
+  <polygon points="350,286 358,290 350,294" fill="#38bdf8" />
+
+  <!-- 2. Module: owned resources -->
+  <rect x="350" y="95" width="290" height="405" rx="8" fill="url(#boxGrad)" stroke="#475569" stroke-width="1.5" filter="url(#shadow)" />
+  <rect x="350" y="95" width="290" height="38" rx="8" fill="#1e293b" />
+  <text x="365" y="119" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="13" font-weight="700" fill="#a78bfa">2. MODULE (OWNED RESOURCES)</text>
+
+  <g transform="translate(365, 145)" font-family="ui-monospace, monospace" font-size="11" fill="#cbd5e1">
+    <rect x="0" y="0" width="260" height="64" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="10" y="20" fill="#38bdf8">data.tf</text>
+    <text x="10" y="38" fill="#94a3b8">inline key check: enabled, CUSTOMER,</text>
+    <text x="10" y="54" fill="#94a3b8">SYMMETRIC, same account and Region</text>
+
+    <rect x="0" y="74" width="260" height="80" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="10" y="94" fill="#38bdf8">ecr.tf: aws_ecr_repository</text>
+    <text x="10" y="112" fill="#94a3b8">KMS with the read-back key ARN</text>
+    <text x="10" y="128" fill="#94a3b8">IMMUTABLE tags, scan on push</text>
+    <text x="10" y="144" fill="#94a3b8">force_delete = false</text>
+
+    <rect x="0" y="164" width="260" height="64" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="10" y="184" fill="#38bdf8">repository_policy.tf</text>
+    <text x="10" y="202" fill="#94a3b8">PullPrincipals, PushPrincipals</text>
+    <text x="10" y="218" fill="#94a3b8">only when a principal list is set</text>
+
+    <rect x="0" y="238" width="260" height="64" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="10" y="258" fill="#38bdf8">lifecycle_policy.tf</text>
+    <text x="10" y="276" fill="#94a3b8">default: expire untagged after 14 d</text>
+    <text x="10" y="292" fill="#94a3b8">rules emitted in priority order</text>
+  </g>
+
+  <path d="M 640 290 L 680 290" stroke="#a78bfa" stroke-width="2" stroke-dasharray="4,4" fill="none" />
+  <polygon points="680,286 688,290 680,294" fill="#a78bfa" />
+
+  <!-- 3. Outputs and consumers -->
+  <rect x="680" y="95" width="240" height="405" rx="8" fill="url(#boxGrad)" stroke="#475569" stroke-width="1.5" filter="url(#shadow)" />
+  <rect x="680" y="95" width="240" height="38" rx="8" fill="#1e293b" />
+  <text x="695" y="119" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="13" font-weight="700" fill="#34d399">3. OUTPUTS AND CONSUMERS</text>
+
+  <g transform="translate(695, 145)" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="11" fill="#cbd5e1">
+    <rect x="0" y="0" width="210" height="44" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="10" y="18" font-weight="600" fill="#f8fafc">repository_url</text>
+    <text x="10" y="34" fill="#94a3b8" font-size="10">image prefix for ECS, Lambda, Batch</text>
+
+    <rect x="0" y="52" width="210" height="44" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="10" y="70" font-weight="600" fill="#f8fafc">pull_policy_json</text>
+    <text x="10" y="86" fill="#94a3b8" font-size="10">caller attaches to pull roles</text>
+
+    <rect x="0" y="104" width="210" height="44" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="10" y="122" font-weight="600" fill="#f8fafc">push_policy_json</text>
+    <text x="10" y="138" fill="#94a3b8" font-size="10">caller attaches to push roles</text>
+
+    <rect x="0" y="156" width="210" height="44" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="10" y="174" font-weight="600" fill="#f8fafc">kms_key_arn</text>
+    <text x="10" y="190" fill="#94a3b8" font-size="10">read back by the key check</text>
+
+    <rect x="0" y="208" width="210" height="44" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="10" y="226" font-weight="600" fill="#f8fafc">id, arn, name</text>
+    <text x="10" y="242" fill="#94a3b8" font-size="10">baseline outputs</text>
+
+    <rect x="0" y="260" width="210" height="44" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="10" y="278" font-weight="600" fill="#f8fafc">Not managed</text>
+    <text x="10" y="294" fill="#94a3b8" font-size="10">registry settings, alarms, backup</text>
+  </g>
+</svg>

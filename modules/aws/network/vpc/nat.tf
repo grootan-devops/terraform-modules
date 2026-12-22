@@ -1,72 +1,42 @@
-locals {
-  nat_enabled   = lookup(var.nat, "enabled", true)
-  nat_mode      = lookup(var.nat, "mode", "regional")
-  create_single = local.nat_enabled && local.nat_mode == "single_az"
-  create_per_az = local.nat_enabled && local.nat_mode == "per_az"
-  create_region = local.nat_enabled && local.nat_mode == "regional"
-
-  nat_azs = local.create_per_az || local.create_region ? var.aws_availability_zone_names : (local.create_single && length(var.aws_availability_zone_names) > 0 ? [var.aws_availability_zone_names[0]] : [])
-
-  eips_to_create = { for az in local.nat_azs : az => az if !contains(keys(lookup(var.nat, "eip_allocation_ids", {})), az) }
-}
-
 resource "aws_eip" "nat" {
   for_each = local.eips_to_create
 
-  domain           = "vpc"
-  public_ipv4_pool = "amazon"
+  domain = "vpc"
 
-  tags = merge(local.tags, {
-    Name = "${local.rendered_name}-nat-${each.key}"
-  })
+  tags = merge(local.tags, { Name = "${local.rendered_name}-nat-${each.value}" })
+
+  depends_on = [aws_internet_gateway.this]
 }
 
-locals {
-  nat_allocation_ids = { for az in local.nat_azs : az => lookup(lookup(var.nat, "eip_allocation_ids", {}), az, lookup(aws_eip.nat, az, null) != null ? aws_eip.nat[az].id : null) }
-}
+# Key "regional": one regional NAT gateway (auto mode lets AWS manage EIPs and AZ expansion; manual
+# mode pins one EIP per AZ). Keys "<az_index>": zonal NAT gateways in the public subnets.
+resource "aws_nat_gateway" "this" {
+  for_each = toset(local.nat_keys)
 
-resource "aws_nat_gateway" "regional" {
-  count = local.create_region ? 1 : 0
-
-  availability_mode = "regional"
+  availability_mode = each.key == "regional" ? "regional" : "zonal"
   connectivity_type = "public"
-  vpc_id            = aws_vpc.main.id
+  vpc_id            = each.key == "regional" ? aws_vpc.this.id : null
+  subnet_id         = each.key == "regional" ? null : aws_subnet.this["public-${each.key}"].id
+  allocation_id     = each.key == "regional" ? null : local.eip_allocation_ids[each.key]
 
   dynamic "availability_zone_address" {
-    for_each = local.nat_azs
+    for_each = each.key == "regional" && !local.regional_auto ? local.eip_allocation_ids : {}
+
     content {
-      allocation_ids    = [local.nat_allocation_ids[availability_zone_address.value]]
-      availability_zone = availability_zone_address.value
+      availability_zone = local.azs[tonumber(availability_zone_address.key)]
+      allocation_ids    = [availability_zone_address.value]
     }
   }
 
-  tags = merge(local.tags, {
-    Name = "${local.rendered_name}-regional-nat"
-  })
-}
+  tags = merge(local.tags, { Name = each.key == "regional" ? "${local.rendered_name}-nat-regional" : "${local.rendered_name}-nat-${local.azs[tonumber(each.key)]}" })
 
-resource "aws_nat_gateway" "single" {
-  count = local.create_single ? 1 : 0
+  depends_on = [aws_internet_gateway.this]
 
-  availability_mode = "zonal"
-  connectivity_type = "public"
-  subnet_id         = aws_subnet.public["0"].id
-  allocation_id     = local.nat_allocation_ids[local.nat_azs[0]]
-
-  tags = merge(local.tags, {
-    Name = "${local.rendered_name}-single-nat"
-  })
-}
-
-resource "aws_nat_gateway" "per_az" {
-  for_each = local.create_per_az ? toset(local.nat_azs) : toset([])
-
-  availability_mode = "zonal"
-  connectivity_type = "public"
-  subnet_id         = aws_subnet.public[tostring(index(var.aws_availability_zone_names, each.value))].id
-  allocation_id     = local.nat_allocation_ids[each.value]
-
-  tags = merge(local.tags, {
-    Name = "${local.rendered_name}-nat-${each.value}"
-  })
+  lifecycle {
+    # V14
+    precondition {
+      condition     = length(setsubtract(keys(var.nat.eip_allocation_ids), [for index in local.eip_indexes : local.azs[tonumber(index)]])) == 0
+      error_message = "nat.eip_allocation_ids keys must be AZ names that get a NAT EIP: ${jsonencode([for index in local.eip_indexes : local.azs[tonumber(index)]])}. Unknown: ${join(", ", setsubtract(keys(var.nat.eip_allocation_ids), [for index in local.eip_indexes : local.azs[tonumber(index)]]))}."
+    }
+  }
 }

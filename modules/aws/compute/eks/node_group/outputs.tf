@@ -1,19 +1,44 @@
-output "node_group_arns" {
-  description = "Map of node group keys to their resource ARNs."
-  value       = { for k, v in aws_eks_node_group.this : k => v.arn }
+output "id" {
+  description = "Node group ID, <cluster name>:<node group name>."
+  value       = aws_eks_node_group.this.id
 }
 
-output "node_group_ids" {
-  description = "Map of node group keys to their resource IDs."
-  value       = { for k, v in aws_eks_node_group.this : k => v.id }
+output "arn" {
+  description = "ARN of the node group."
+  value       = aws_eks_node_group.this.arn
 }
 
-output "node_role_arn" {
-  description = "ARN of the IAM role used by the worker nodes."
-  value       = aws_iam_role.node_group.arn
+output "name" {
+  description = "Node group name (the rendered name)."
+  value       = aws_eks_node_group.this.node_group_name
 }
 
-output "launch_template_ids" {
-  description = "Map of launch template IDs created for the node groups."
-  value       = { for k, v in aws_launch_template.eks_node_group : k => v.id }
+output "kms_key_arn" {
+  description = "ARN of the KMS key that encrypts the node root volumes (read back from the key lookup)."
+  value       = data.aws_kms_key.this.arn
+}
+
+output "role_arn" {
+  description = "ARN of the node IAM role."
+  value       = module.node_role.arn
+}
+
+output "autoscaling_group_name" {
+  description = "Name of the Auto Scaling group that EKS created for the node group."
+  value       = local.asg_name
+}
+
+output "launch_template_id" {
+  description = "ID of the launch template the node group uses."
+  value       = aws_launch_template.this.id
+}
+
+output "launch_template_latest_version" {
+  description = "Latest version number of the launch template."
+  value       = aws_launch_template.this.latest_version
+}
+
+output "alarm_arns" {
+  description = "Map of alarm key to alarm ARN. Empty when alarms.create is false."
+  value       = module.alarms.alarm_arns
 }

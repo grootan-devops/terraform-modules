@@ -1358,7 +1358,7 @@ run "autoscaling_action_with_threshold_metric_id_fails" {
   variables {
     alarms = {
       cpu_band = merge(var.anomaly_alarm, {
-        alarm_actions = ["arn:aws:autoscaling:us-east-1:111122223333:scalingPolicy:0e3d9a6f-1111-2222-3333-444455556666:autoScalingGroupName/web:policyName/scale-out"]
+        alarm_actions = ["arn:aws:autoscaling:us-east-1:111122223333:scalingPolicy:0e3d9a6f-1111-2222-3333-000000000000:autoScalingGroupName/web:policyName/scale-out"]
       })
     }
   }

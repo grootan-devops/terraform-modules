@@ -482,7 +482,7 @@ run "subscription_filters" {
         destination_arn = "arn:aws:lambda:us-east-1:111122223333:function:log-shipper"
       }
       central = {
-        destination_arn = "arn:aws:logs:us-east-1:444455556666:destination:central"
+        destination_arn = "arn:aws:logs:us-east-1:000000000000:destination:central"
       }
     }
   }
@@ -1253,7 +1253,7 @@ run "subscription_filters_logs_destination_with_role" {
   variables {
     subscription_filters = {
       central = {
-        destination_arn = "arn:aws:logs:us-east-1:444455556666:destination:central"
+        destination_arn = "arn:aws:logs:us-east-1:000000000000:destination:central"
         role_arn        = "arn:aws:iam::111122223333:role/cwl-to-destination"
       }
     }
@@ -1266,7 +1266,7 @@ run "subscription_filters_foreign_account" {
   variables {
     subscription_filters = {
       kinesis = {
-        destination_arn = "arn:aws:kinesis:us-east-1:444455556666:stream/central-logs"
+        destination_arn = "arn:aws:kinesis:us-east-1:000000000000:stream/central-logs"
         role_arn        = "arn:aws:iam::111122223333:role/cwl-to-kinesis"
       }
     }
@@ -1279,7 +1279,7 @@ run "subscription_filters_destination_other_region" {
   variables {
     subscription_filters = {
       central = {
-        destination_arn = "arn:aws:logs:eu-west-1:444455556666:destination:central"
+        destination_arn = "arn:aws:logs:eu-west-1:000000000000:destination:central"
       }
     }
   }
@@ -2022,7 +2022,7 @@ run "kms_key_foreign_account" {
       key_manager    = "CUSTOMER"
       key_spec       = "SYMMETRIC_DEFAULT"
       key_usage      = "ENCRYPT_DECRYPT"
-      aws_account_id = "444455556666"
+      aws_account_id = "000000000000"
     }
   }
   expect_failures = [data.aws_kms_key.this]

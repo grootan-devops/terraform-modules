@@ -1,126 +1,106 @@
 # AWS Batch Module
 
-The `batch` module manages AWS Batch compute environments (Fargate), job queues with fair-share scheduling, containerized job definitions, and scheduled EventBridge triggers.
+Creates an AWS Batch setup for Fargate jobs: managed compute environments (on-demand or Spot),
+fair-share scheduling policies, job queues, container job definitions, the execution role those jobs
+use to pull images, read secrets and write logs, and an encrypted job log group. The module creates
+no KMS key, no network and no job role: those are inputs.
 
-## Architecture & Managed Resources
+Validated against Terraform 1.17.3 and `hashicorp/aws` v6.75.0 (unit tests use `mock_provider`).
 
-- `aws_batch_compute_environment.this`: Managed Fargate batch compute.
-- `aws_batch_job_queue.this`: Priority and fair-share job queues.
-- `aws_batch_job_definition.this`: Containerized task execution specs.
-- `aws_cloudwatch_log_group.this`: KMS-encrypted batch execution log group.
+Specification: [`docs/superpowers/specs/aws/compute-batch.md`](../../../../docs/superpowers/specs/aws/compute-batch.md).
 
-### Security & Compliance Guardrails
+## Managed resources
 
-- **Mandatory KMS Logging**: CloudWatch logs encrypted with `kms_key_arn`.
-- **Private Subnet Placement**: Tasks run exclusively across private subnets.
+| Resource | Owned or referenced | Notes |
+| --- | --- | --- |
+| `aws_batch_compute_environment.this` | Owned, `for_each` on `compute_environments` | Name `<rendered>-<key>`. Type MANAGED, Fargate only. |
+| `aws_batch_scheduling_policy.this` | Owned, `for_each` on `scheduling_policies` | Fair share. |
+| `aws_batch_job_queue.this` | Owned, `for_each` on `job_queues` | Compute environments ordered by list position. |
+| `aws_batch_job_definition.this` | Owned, `for_each` on `job_definitions` | Container type, `FARGATE` only. |
+| `aws_iam_role.execution` | Owned, one per module | ECS task execution role (`ecs-tasks.amazonaws.com`). Not the AWS managed execution policy. |
+| `aws_iam_role_policy.execution` | Owned | Scoped to the ECR repositories, secrets and parameters the jobs name. |
+| `aws_cloudwatch_log_group.this` | Owned, `this` | `/aws/batch/<rendered>`, encrypted with `kms_key_arn`. |
+| Job role | Referenced | `job_definitions[*].job_role_arn`, created by the caller. |
+| Service role | Referenced | `compute_environments[*].service_role_arn`, optional. |
+| Subnets and security groups | Referenced | Created by the network stack. Default-deny rules are the caller's. |
+| KMS key | Referenced | Created by the caller with `security/kms`. |
 
----
+## Security
 
-## Requirements & Providers
+- **Encryption at rest.** The job log group is encrypted with `kms_key_arn`. The key is checked inline
+  in `data.tf` (standard 03 section 3.3). Fargate task ephemeral storage is not a KMS input of Batch
+  (open item O1).
+- **Secrets by ARN only.** `job_definitions[*].secrets` maps variable names to Secrets Manager or SSM
+  Parameter Store ARNs. Plain values are rejected at plan time. Secret values never reach state.
+- **Image pulls** are limited to the ECR repositories named by the images. Images from other registries
+  are not granted by the module.
+- **Execution role trust** has `aws:SourceAccount`. The `ecr:GetAuthorizationToken` action is on `*`
+  because the API requires it.
+- **Logs** are on by default with 30 days retention (`logs.retention_in_days`).
 
-| Requirement | Version |
-| --- | --- |
-| `terraform` | `>= 1.9.0` |
-| `aws` | `>= 6.0.0, < 7.0.0` |
+## Caller key policy
 
----
+The module changes no key policy. Put this statement in the key created with `security/kms`:
 
-## Usage Examples
+- **KP1** `logs.<region>.amazonaws.com`: `kms:Encrypt`, `kms:Decrypt`, `kms:ReEncrypt*`,
+  `kms:GenerateDataKey*` and `kms:Describe*`, conditioned on `kms:EncryptionContext:aws:logs:arn`
+  equal to `arn:<partition>:logs:<region>:<account>:log-group:/aws/batch/<rendered name>`.
 
-### Minimal Working Example
+The execution role needs no key-policy statement (root delegation). A key without the root statement
+needs the role added as a decrypt-only principal after it exists (standard 05 retry).
 
-```hcl
-module "batch" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/compute/batch?ref=<version>"
+## Inputs
 
-  application = "core"
-  environment = "prod"
-  name        = "etl"
+| Name | Type | Default | Rule |
+| --- | --- | --- | --- |
+| `application`, `environment`, `name` | string | required | `environment` is dev, staging or prod. The rendered prefix is at most 86 characters. |
+| `kms_key_arn` | string | required, not nullable | Standard KMS block. |
+| `tags` | map(string) | `{}` | At most 46. |
+| `logs` | object | `{ retention_in_days = 30 }` | 1 to 3653 days. |
+| `compute_environments` | map(object) | `{}` | Subnets and security groups are IDs, validated. `fargate_spot` (false), `max_vcpus` (16), `state`, `service_role_arn`. |
+| `scheduling_policies` | map(object) | `{}` | `share_decay_seconds` (3600), `share_distribution`. |
+| `job_queues` | map(object) | `{}` | `priority` 0 to 1000, `compute_environment_keys` (must exist), `scheduling_policy_key`, `state`. |
+| `job_definitions` | map(object) | `{}` | `image`, `command`, `vcpu` and `memory_mib` (a Fargate pair), `ephemeral_storage_gib` (21 to 200), `environment`, `secrets`, `job_role_arn`, `assign_public_ip` (false), `readonly_root_filesystem` (true), `platform_version` (LATEST), `retry_attempts` (1), `timeout_seconds` (3600). |
 
-  vpc_id      = "vpc-0a1b2c3d4e5f67890"
-  subnet_ids  = ["subnet-0123456789abcdef0", "subnet-0fedcba9876543210"]
-  kms_key_arn = "arn:aws:kms:us-west-2:123456789012:key/bc4465aa-1234-5678-abcd-0123456789ab"
-}
-```
+Cross-checks at plan time: queue compute environment and scheduling policy keys exist; vCPU and memory
+form a Fargate pair; secret values are ARNs; ECR image URIs are scoped by the role.
 
-### Complete Production Example
+## Outputs
 
-```hcl
-module "batch" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/compute/batch?ref=<version>"
+`compute_environment_arns`, `job_queue_arns`, `job_definition_arns`, `scheduling_policy_arns` (maps),
+`execution_role_arn`, `log_group_name`, `kms_key_arn`. None sensitive.
 
-  application = "analytics"
-  environment = "prod"
-  name        = "nightly-etl"
+## Deferred and gaps
 
-  vpc_id      = "vpc-0a1b2c3d4e5f67890"
-  subnet_ids  = ["subnet-0123456789abcdef0", "subnet-0fedcba9876543210"]
-  kms_key_arn = "arn:aws:kms:us-west-2:123456789012:key/bc4465aa-1234-5678-abcd-0123456789ab"
+- **EventBridge rules and targets** (the partial module had them) are not in this version. Schedule
+  jobs from the caller's EventBridge rules with the queue and definition ARNs, or add a follow-up
+  module that owns the scheduler role.
+- **Alarms.** None in this version. Job failure and queue backlog signals are better taken from
+  EventBridge job state events and the queue metrics; a follow-up adds them through
+  `observability/cloudwatch/alarm`.
+- **EC2 compute environments** are not supported. Fargate only.
+- **Ephemeral storage encryption.** Batch does not take a customer key for Fargate task storage (open
+  item O1).
+- **Backup.** Exempt: the module is configuration only. Recovery is redeploy from Terraform with the
+  same image digests.
+- **Quotas.** Account and Fargate vCPU quotas are listed in the AWS Batch quotas page. Not checked at plan.
 
-  compute_environments = {
-    fargate_pool = {
-      type             = "MANAGED"
-      state            = "ENABLED"
-      compute_type     = "FARGATE"
-      max_vcpus        = 128
-      security_subnets = ["subnet-0123456789abcdef0", "subnet-0fedcba9876543210"]
-    }
-  }
+## Examples
 
-  job_queues = {
-    high_priority = {
-      priority             = 10
-      state                = "ENABLED"
-      compute_environments = ["fargate_pool"]
-    }
-  }
+- `examples/minimal`: one queue, one on-demand compute environment, one job from a public image.
+- `examples/complete`: on-demand and Spot compute, fair-share policy, a job with secrets and a job role.
 
-  job_definitions = {
-    data_sync = {
-      type       = "container"
-      image      = "123456789012.dkr.ecr.us-west-2.amazonaws.com/etl-sync:v1.0"
-      vcpus      = 2.0
-      memory     = 4096
-      fargate    = true
-    }
-  }
+## Tests
 
-  tags = {
-    Workload = "DataPipeline"
-  }
-}
-```
+`tests/unit.tftest.hcl` uses `mock_provider` with `mock_data` for the identity, Region, partition and
+key. It checks names, tags, the Fargate type, the key on the log group, the execution role, the
+container properties JSON (role, secrets, read-only root), and plan-time rejections (environment, key
+alias, Fargate memory pair, plain secret value, unknown compute environment, subnet ID, name length).
 
----
+## Sources
 
-## Inputs Specification
-
-| Name | Description | Type | Default | Required |
-| --- | --- | --- | --- | :---: |
-| `application` | The name of the application. | `string` | **Required** | Yes |
-| `environment` | Deployment environment name (e.g. dev, staging, prod). | `string` | **Required** | Yes |
-| `name` | The name suffix for AWS Batch resources. | `string` | `""` | No |
-| `tags` | Common tags to apply to all resources. | `map(string)` | `{}` | No |
-| `create_scheduling_policy` | Whether to create an AWS Batch scheduling policy. | `bool` | `false` | No |
-| `scheduling_policy_name` | Custom name for the scheduling policy. If not provided, a rendered name will be used. | `string` | `null` | No |
-| `scheduling_policy_fair_share_policy` | The fair share policy block for the scheduling policy. | `object({...})` | `null` | No |
-| `compute_environments` | Map of compute environments to create. | `map(object({...}))` | `{}` | No |
-| `job_queues` | Map of job queues to create. | `map(object({...}))` | `{}` | No |
-| `custom_ecs_execution_policies` | List of additional IAM policy ARNs to attach to the ECS Task Execution Role. | `list(string)` | `[]` | No |
-| `custom_ecs_job_role_policies` | List of IAM policy ARNs to attach to the ECS Task Job Role. | `list(string)` | `[]` | No |
-| `job_definitions` | Map of job definitions to create. | `map(object({...}))` | `{}` | No |
-| `custom_eventbridge_policies` | List of additional IAM policy ARNs to attach to the automatically created EventBridge execution role. | `list(string)` | `[]` | No |
-| `eventbridge_rules` | Map of EventBridge rules for scheduling or triggering jobs. | `map(object({...}))` | `{}` | No |
-| `eventbridge_targets` | Map of EventBridge targets pointing to the AWS Batch queues and job definitions. | `map(object({...}))` | `{}` | No |
-| `cloudwatch_logs` | CloudWatch logs configuration for AWS Batch containers. | `object({...})` | `null` | No |
-| `kms_key_arn` | KMS Key ARN used for encrypting AWS Batch CloudWatch logs and compute storage. Strictly required. | `string` | **Required** | Yes |
-
----
-
-## Outputs Specification
-
-| Name | Description | Sensitive |
-| --- | --- | :---: |
-| `job_queue_arns` | Map of Job Queue ARNs to be used with EventBridge targets. | No |
-| `job_definition_arns` | Map of Job Definition ARNs to be used with EventBridge targets. | No |
-| `eventbridge_role_arn` | The IAM Role ARN required by EventBridge / Scheduler to trigger these Batch jobs. | No |
+- AWS Batch user guide: Fargate compute environments, job definitions (container properties for
+  Fargate), scheduling policies, job queues, execution role.
+- Amazon ECS task size table for the vCPU and memory pairs.
+- `hashicorp/aws` v6.75.0: `aws_batch_*` resources and `aws_cloudwatch_log_group`.
+- Module standard files 02, 03 (3.3, 3.4), 05, 06, 08, 12.

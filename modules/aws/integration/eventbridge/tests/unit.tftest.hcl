@@ -1,20 +1,20 @@
 mock_provider "aws" {
-  mock_data "aws_region" {
-    defaults = {
-      name   = "us-west-2"
-      region = "us-west-2"
+  override_data {
+    target = data.aws_kms_key.this
+    values = {
+      key_state      = "Enabled"
+      enabled        = true
+      key_manager    = "CUSTOMER"
+      key_spec       = "SYMMETRIC_DEFAULT"
+      key_usage      = "ENCRYPT_DECRYPT"
+      aws_account_id = "111122223333"
     }
   }
 
-  mock_data "aws_caller_identity" {
-    defaults = {
-      account_id = "123456789012"
-    }
-  }
-
-  mock_data "aws_iam_policy_document" {
-    defaults = {
-      json = "{\"Version\":\"2012-10-17\",\"Statement\":[]}"
+  override_data {
+    target = data.aws_caller_identity.current
+    values = {
+      account_id = "111122223333"
     }
   }
 }
@@ -23,7 +23,7 @@ variables {
   application = "core"
   environment = "prod"
   name        = "bus"
-  kms_key_arn = "arn:aws:kms:us-west-2:123456789012:key/12345678-1234-1234-1234-123456789012"
+  kms_key_arn = "arn:aws:kms:us-west-2:111122223333:key/12345678-1234-1234-1234-111122223333"
 }
 
 run "verify_naming" {
@@ -40,35 +40,64 @@ run "verify_naming" {
   }
 }
 
-run "verify_name_fallback_when_empty" {
+run "reject_empty_name" {
   command = plan
 
   variables {
     name = ""
   }
 
-  assert {
-    condition     = aws_cloudwatch_event_bus.this[0].name == "core-prod"
-    error_message = "Event bus name must fall back to <application>-<environment> when name is empty."
-  }
-
-  assert {
-    condition     = aws_cloudwatch_event_bus.this[0].tags["Name"] == "core-prod"
-    error_message = "Event bus Name tag must fall back to <application>-<environment> when name is empty."
-  }
+  expect_failures = [var.name]
 }
 
-run "verify_name_fallback_when_null" {
+run "reject_alias_kms_key" {
   command = plan
 
   variables {
-    name = null
+    kms_key_arn = "alias/my-key"
+  }
+
+  expect_failures = [var.kms_key_arn]
+}
+
+run "verify_archive_and_schedule" {
+  command = plan
+
+  variables {
+    archives = {
+      orders = { retention_days = 30 }
+    }
+    schedules = {
+      nightly = {
+        schedule_expression = "cron(0 2 * * ? *)"
+        target_arn          = "arn:aws:lambda:us-west-2:111122223333:function:report"
+        role_arn            = "arn:aws:iam::111122223333:role/scheduler"
+      }
+    }
   }
 
   assert {
-    condition     = aws_cloudwatch_event_bus.this[0].name == "core-prod"
-    error_message = "Event bus name must fall back to <application>-<environment> when name is null."
+    condition     = aws_cloudwatch_event_archive.this["orders"].name == "core-prod-bus-orders"
+    error_message = "Archive name must render as <rendered name>-<key>."
   }
+
+  assert {
+    condition     = aws_scheduler_schedule.this["nightly"].name == "core-prod-bus-nightly"
+    error_message = "Schedule name must render as <rendered name>-<key>."
+  }
+}
+
+run "reject_archive_without_custom_bus" {
+  command = plan
+
+  variables {
+    create_bus = false
+    archives = {
+      orders = { retention_days = 30 }
+    }
+  }
+
+  expect_failures = [var.archives]
 }
 
 run "verify_bus_name_override" {
@@ -112,8 +141,8 @@ run "verify_optional_features_off_by_default" {
   }
 
   assert {
-    condition     = length(aws_cloudwatch_log_group.this) == 0 && length(aws_cloudwatch_log_resource_policy.this) == 0
-    error_message = "No log group or log resource policy must be created by default."
+    condition     = length(aws_cloudwatch_log_group.this) == 0 && output.log_group_arn == null
+    error_message = "No log group must be created by default."
   }
 }
 
@@ -138,7 +167,7 @@ run "verify_tags" {
     }
     cloudwatch_logs = {
       retention_in_days = 30
-      kms_key_arn       = "arn:aws:kms:us-west-2:123456789012:key/12345678-1234-1234-1234-123456789012"
+      kms_key_arn       = "arn:aws:kms:us-west-2:111122223333:key/12345678-1234-1234-1234-111122223333"
     }
   }
 
@@ -200,14 +229,14 @@ run "verify_rules_and_targets" {
       nightly = {
         schedule_expression = "cron(0 2 * * ? *)"
         state               = "DISABLED"
-        role_arn            = "arn:aws:iam::123456789012:role/core-prod-scheduler"
+        role_arn            = "arn:aws:iam::111122223333:role/core-prod-scheduler"
       }
     }
     targets = {
       dispatch_queue = {
         rule_name       = "order_created"
-        arn             = "arn:aws:sqs:us-west-2:123456789012:core-prod-orders.fifo"
-        dead_letter_arn = "arn:aws:sqs:us-west-2:123456789012:core-prod-orders-dlq"
+        arn             = "arn:aws:sqs:us-west-2:111122223333:core-prod-orders.fifo"
+        dead_letter_arn = "arn:aws:sqs:us-west-2:111122223333:core-prod-orders-dlq"
         retry_policy = {
           maximum_event_age_in_seconds = 86400
           maximum_retry_attempts       = 5
@@ -218,8 +247,8 @@ run "verify_rules_and_targets" {
       }
       nightly_job = {
         rule_name = "nightly"
-        arn       = "arn:aws:states:us-west-2:123456789012:stateMachine:core-prod-nightly"
-        role_arn  = "arn:aws:iam::123456789012:role/core-prod-invoke-sfn"
+        arn       = "arn:aws:states:us-west-2:111122223333:stateMachine:core-prod-nightly"
+        role_arn  = "arn:aws:iam::111122223333:role/core-prod-invoke-sfn"
         input_transformer = {
           input_paths = {
             time = "$.time"
@@ -246,7 +275,7 @@ run "verify_rules_and_targets" {
   }
 
   assert {
-    condition     = aws_cloudwatch_event_rule.this["nightly"].schedule_expression == "cron(0 2 * * ? *)" && aws_cloudwatch_event_rule.this["nightly"].state == "DISABLED" && aws_cloudwatch_event_rule.this["nightly"].role_arn == "arn:aws:iam::123456789012:role/core-prod-scheduler"
+    condition     = aws_cloudwatch_event_rule.this["nightly"].schedule_expression == "cron(0 2 * * ? *)" && aws_cloudwatch_event_rule.this["nightly"].state == "DISABLED" && aws_cloudwatch_event_rule.this["nightly"].role_arn == "arn:aws:iam::111122223333:role/core-prod-scheduler"
     error_message = "Rule schedule expression, state and role must flow through."
   }
 
@@ -256,12 +285,12 @@ run "verify_rules_and_targets" {
   }
 
   assert {
-    condition     = aws_cloudwatch_event_target.this["dispatch_queue"].arn == "arn:aws:sqs:us-west-2:123456789012:core-prod-orders.fifo"
+    condition     = aws_cloudwatch_event_target.this["dispatch_queue"].arn == "arn:aws:sqs:us-west-2:111122223333:core-prod-orders.fifo"
     error_message = "Target ARN must flow through."
   }
 
   assert {
-    condition     = aws_cloudwatch_event_target.this["dispatch_queue"].dead_letter_config[0].arn == "arn:aws:sqs:us-west-2:123456789012:core-prod-orders-dlq"
+    condition     = aws_cloudwatch_event_target.this["dispatch_queue"].dead_letter_config[0].arn == "arn:aws:sqs:us-west-2:111122223333:core-prod-orders-dlq"
     error_message = "Target dead-letter queue must flow through."
   }
 
@@ -281,7 +310,7 @@ run "verify_rules_and_targets" {
   }
 
   assert {
-    condition     = aws_cloudwatch_event_target.this["nightly_job"].role_arn == "arn:aws:iam::123456789012:role/core-prod-invoke-sfn"
+    condition     = aws_cloudwatch_event_target.this["nightly_job"].role_arn == "arn:aws:iam::111122223333:role/core-prod-invoke-sfn"
     error_message = "Target role ARN must flow through."
   }
 
@@ -306,7 +335,12 @@ run "verify_default_bus_when_create_bus_false" {
         schedule_expression = "rate(5 minutes)"
       }
     }
-    bus_policy = "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Sid\":\"AllowAccountPut\",\"Effect\":\"Allow\",\"Principal\":{\"AWS\":\"arn:aws:iam::123456789012:root\"},\"Action\":\"events:PutEvents\",\"Resource\":\"arn:aws:events:us-west-2:123456789012:event-bus/default\"}]}"
+    targets = {
+      heartbeat_queue = {
+        rule_name = "heartbeat"
+        arn       = "arn:aws:sqs:us-west-2:111122223333:core-prod-heartbeat"
+      }
+    }
   }
 
   assert {
@@ -315,8 +349,8 @@ run "verify_default_bus_when_create_bus_false" {
   }
 
   assert {
-    condition     = aws_cloudwatch_event_rule.this["heartbeat"].event_bus_name == "default"
-    error_message = "Rules must attach to the default bus when create_bus is false."
+    condition     = aws_cloudwatch_event_rule.this["heartbeat"].event_bus_name == "default" && aws_cloudwatch_event_target.this["heartbeat_queue"].event_bus_name == "default"
+    error_message = "Rules and targets must attach to the default bus when create_bus is false."
   }
 
   assert {
@@ -325,8 +359,49 @@ run "verify_default_bus_when_create_bus_false" {
   }
 
   assert {
-    condition     = length(aws_cloudwatch_event_bus_policy.this) == 1 && aws_cloudwatch_event_bus_policy.this[0].event_bus_name == "default"
-    error_message = "Bus policy must be attached to the default bus when create_bus is false."
+    condition     = length(aws_cloudwatch_event_bus_policy.this) == 0
+    error_message = "No bus policy must be created when create_bus is false."
+  }
+}
+
+run "verify_bus_policy_on_default_bus_fails" {
+  command = plan
+
+  variables {
+    create_bus = false
+    rules = {
+      heartbeat = {
+        schedule_expression = "rate(5 minutes)"
+      }
+    }
+    bus_policy = "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Sid\":\"AllowAccountPut\",\"Effect\":\"Allow\",\"Principal\":{\"AWS\":\"arn:aws:iam::111122223333:root\"},\"Action\":\"events:PutEvents\",\"Resource\":\"arn:aws:events:us-west-2:111122223333:event-bus/default\"}]}"
+  }
+
+  expect_failures = [var.bus_policy]
+}
+
+run "verify_bus_policy_requires_create_bus" {
+  command = plan
+
+  variables {
+    create_bus = false
+    bus_name   = "shared-bus"
+    bus_policy = "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Sid\":\"AllowAccountPut\",\"Effect\":\"Allow\",\"Principal\":{\"AWS\":\"arn:aws:iam::111122223333:root\"},\"Action\":\"events:PutEvents\",\"Resource\":\"arn:aws:events:us-west-2:111122223333:event-bus/shared-bus\"}]}"
+  }
+
+  expect_failures = [var.bus_policy]
+}
+
+run "verify_bus_policy_on_custom_bus" {
+  command = plan
+
+  variables {
+    bus_policy = "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Sid\":\"AllowAccountPut\",\"Effect\":\"Allow\",\"Principal\":{\"AWS\":\"arn:aws:iam::111122223333:root\"},\"Action\":\"events:PutEvents\",\"Resource\":\"*\"}]}"
+  }
+
+  assert {
+    condition     = length(aws_cloudwatch_event_bus_policy.this) == 1 && aws_cloudwatch_event_bus_policy.this[0].event_bus_name == "core-prod-bus"
+    error_message = "Bus policy must be attached to the custom bus."
   }
 
   assert {
@@ -335,34 +410,14 @@ run "verify_default_bus_when_create_bus_false" {
   }
 }
 
-run "verify_bus_policy_on_custom_bus" {
-  command = plan
-
-  variables {
-    bus_policy = "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Sid\":\"AllowAccountPut\",\"Effect\":\"Allow\",\"Principal\":{\"AWS\":\"arn:aws:iam::123456789012:root\"},\"Action\":\"events:PutEvents\",\"Resource\":\"*\"}]}"
-  }
-
-  assert {
-    condition     = length(aws_cloudwatch_event_bus_policy.this) == 1 && aws_cloudwatch_event_bus_policy.this[0].event_bus_name == "core-prod-bus"
-    error_message = "Bus policy must be attached to the custom bus."
-  }
-}
-
 run "verify_cloudwatch_logs_enabled" {
-  command = apply
+  command = plan
 
   variables {
     cloudwatch_logs = {
       retention_in_days           = 90
-      kms_key_arn                 = "arn:aws:kms:us-west-2:123456789012:key/87654321-4321-4321-4321-210987654321"
+      kms_key_arn                 = "arn:aws:kms:us-west-2:111122223333:key/87654321-4321-4321-4321-210987654321"
       deletion_protection_enabled = true
-    }
-  }
-
-  override_resource {
-    target = aws_cloudwatch_log_group.this
-    values = {
-      arn = "arn:aws:logs:us-west-2:123456789012:log-group:/aws/events/core-prod-bus"
     }
   }
 
@@ -372,7 +427,7 @@ run "verify_cloudwatch_logs_enabled" {
   }
 
   assert {
-    condition     = aws_cloudwatch_log_group.this[0].kms_key_id == "arn:aws:kms:us-west-2:123456789012:key/87654321-4321-4321-4321-210987654321"
+    condition     = aws_cloudwatch_log_group.this[0].kms_key_id == "arn:aws:kms:us-west-2:111122223333:key/87654321-4321-4321-4321-210987654321"
     error_message = "Log group must be encrypted with cloudwatch_logs.kms_key_arn."
   }
 
@@ -384,31 +439,6 @@ run "verify_cloudwatch_logs_enabled" {
   assert {
     condition     = aws_cloudwatch_log_group.this[0].deletion_protection_enabled == true && aws_cloudwatch_log_group.this[0].log_group_class == "STANDARD"
     error_message = "Log group must honour deletion protection and use the STANDARD class."
-  }
-
-  assert {
-    condition     = aws_cloudwatch_log_resource_policy.this[0].policy_name == "core-prod-bus-eb-log-policy"
-    error_message = "Log resource policy must be named <rendered_name>-eb-log-policy."
-  }
-
-  assert {
-    condition     = aws_cloudwatch_log_resource_policy.this[0].policy_document == data.aws_iam_policy_document.eventbridge_log_policy[0].json
-    error_message = "Log resource policy must be rendered from the module's policy document."
-  }
-
-  assert {
-    condition     = toset(data.aws_iam_policy_document.eventbridge_log_policy[0].statement[0].resources) == toset(["arn:aws:logs:us-west-2:123456789012:log-group:/aws/events/core-prod-bus:*"])
-    error_message = "Log resource policy must be scoped to the module's log group."
-  }
-
-  assert {
-    condition     = toset(data.aws_iam_policy_document.eventbridge_log_policy[0].statement[0].actions) == toset(["logs:CreateLogStream", "logs:PutLogEvents"])
-    error_message = "Log resource policy must only grant CreateLogStream and PutLogEvents."
-  }
-
-  assert {
-    condition     = toset(flatten([for p in data.aws_iam_policy_document.eventbridge_log_policy[0].statement[0].principals : p.identifiers])) == toset(["events.amazonaws.com", "delivery.logs.amazonaws.com"])
-    error_message = "Log resource policy must only trust the EventBridge and log delivery service principals."
   }
 }
 

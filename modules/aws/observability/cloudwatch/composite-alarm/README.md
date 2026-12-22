@@ -117,7 +117,7 @@ exported; it equals the alarm name.
 Validated against `hashicorp/aws` 6.75.0 (argument names checked with
 `terraform providers schema -json`). The module declares no provider block and no provider alias;
 the calling stack's `aws` provider sets the Region. The unit tests target the latest Terraform
-release (validated on 1.17.3).
+release (validated on 1.16.0).
 
 ## Usage Examples
 

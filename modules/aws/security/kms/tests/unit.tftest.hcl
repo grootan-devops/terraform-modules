@@ -1324,7 +1324,7 @@ run "other_account_arn_fails" {
 
   variables {
     key_user_arns = {
-      partner = "arn:aws:iam::444455556666:role/partner"
+      partner = "arn:aws:iam::000000000000:role/partner"
     }
   }
 

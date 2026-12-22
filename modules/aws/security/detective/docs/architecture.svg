@@ -1,0 +1,115 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 540" width="100%" height="100%">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0f172a" />
+      <stop offset="100%" stop-color="#1e293b" />
+    </linearGradient>
+    <linearGradient id="boxGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#1e293b" />
+      <stop offset="100%" stop-color="#334155" />
+    </linearGradient>
+    <filter id="shadow" x="-5%" y="-5%" width="110%" height="115%" filterUnits="userSpaceOnUse">
+      <feDropShadow dx="0" dy="4" stdDeviation="6" flood-color="#000000" flood-opacity="0.4"/>
+    </filter>
+  </defs>
+
+  <rect width="960" height="540" fill="url(#bgGrad)" />
+
+  <text x="480" y="42" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="20" font-weight="700" fill="#f8fafc" text-anchor="middle" letter-spacing="0.5">
+    security/detective: caller inputs, owned resources, outputs
+  </text>
+  <text x="480" y="65" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="12" font-weight="400" fill="#94a3b8" text-anchor="middle">
+    One instance per account and Region • no KMS key • no IAM role (service-linked roles) • no alarms
+  </text>
+
+  <!-- Column 1: caller inputs -->
+  <rect x="40" y="95" width="260" height="405" rx="8" fill="url(#boxGrad)" stroke="#475569" stroke-width="1.5" filter="url(#shadow)" />
+  <rect x="40" y="95" width="260" height="38" rx="8" fill="#1e293b" />
+  <text x="55" y="119" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="13" font-weight="700" fill="#38bdf8">1. CALLER INPUTS</text>
+
+  <g transform="translate(55, 145)" font-family="ui-monospace, monospace" font-size="11" fill="#cbd5e1">
+    <rect x="0" y="0" width="230" height="44" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="12" y="18" font-weight="600" fill="#f1f5f9">application, environment,</text>
+    <text x="12" y="34" font-weight="600" fill="#f1f5f9">name, tags</text>
+
+    <rect x="0" y="54" width="230" height="44" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="12" y="72" font-weight="600" fill="#f1f5f9">graph.create (false)</text>
+    <text x="12" y="88" fill="#94a3b8">or graph_arn (existing graph)</text>
+
+    <rect x="0" y="108" width="230" height="44" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="12" y="126" font-weight="600" fill="#f1f5f9">members (by account ID)</text>
+    <text x="12" y="142" fill="#94a3b8">email_address, message</text>
+
+    <rect x="0" y="162" width="230" height="44" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="12" y="180" font-weight="600" fill="#f1f5f9">invitation</text>
+    <text x="12" y="196" fill="#94a3b8">accept, graph_arn (member side)</text>
+
+    <rect x="0" y="216" width="230" height="44" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="12" y="234" font-weight="600" fill="#f1f5f9">organization</text>
+    <text x="12" y="250" fill="#94a3b8">admin_account_id, auto_enable</text>
+
+    <rect x="0" y="270" width="230" height="44" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="12" y="288" fill="#94a3b8">Plan-time checks: account IDs,</text>
+    <text x="12" y="304" fill="#94a3b8">emails, graph ARNs, graph needed</text>
+  </g>
+
+  <path d="M 300 290 L 350 290" stroke="#38bdf8" stroke-width="2" stroke-dasharray="4,4" fill="none" />
+  <polygon points="350,286 358,290 350,294" fill="#38bdf8" />
+
+  <!-- Column 2: owned resources -->
+  <rect x="350" y="95" width="290" height="405" rx="8" fill="url(#boxGrad)" stroke="#475569" stroke-width="1.5" filter="url(#shadow)" />
+  <rect x="350" y="95" width="290" height="38" rx="8" fill="#1e293b" />
+  <text x="365" y="119" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="13" font-weight="700" fill="#a78bfa">2. OWNED RESOURCES</text>
+
+  <g transform="translate(365, 145)" font-family="ui-monospace, monospace" font-size="11" fill="#cbd5e1">
+    <text x="0" y="10" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="10" fill="#94a3b8">Management account instance</text>
+    <rect x="0" y="18" width="260" height="40" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="10" y="35" fill="#38bdf8">aws_detective_organization_</text>
+    <text x="10" y="50" fill="#38bdf8">admin_account (0..1)</text>
+
+    <text x="0" y="78" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="10" fill="#94a3b8">Graph administrator instance</text>
+    <rect x="0" y="86" width="260" height="34" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="10" y="107" fill="#38bdf8">aws_detective_graph (0..1), tagged</text>
+    <rect x="0" y="128" width="260" height="34" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="10" y="149" fill="#38bdf8">aws_detective_member (per account)</text>
+    <rect x="0" y="170" width="260" height="40" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="10" y="187" fill="#38bdf8">aws_detective_organization_</text>
+    <text x="10" y="202" fill="#38bdf8">configuration (0..1)</text>
+
+    <text x="0" y="230" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="10" fill="#94a3b8">Member account instance</text>
+    <rect x="0" y="238" width="260" height="40" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="10" y="255" fill="#38bdf8">aws_detective_invitation_</text>
+    <text x="10" y="270" fill="#38bdf8">accepter (0..1)</text>
+
+    <rect x="0" y="290" width="260" height="38" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="10" y="313" fill="#94a3b8">Not created: key, role, alarm</text>
+  </g>
+
+  <path d="M 640 290 L 680 290" stroke="#a78bfa" stroke-width="2" stroke-dasharray="4,4" fill="none" />
+  <polygon points="680,286 688,290 680,294" fill="#a78bfa" />
+
+  <!-- Column 3: outputs -->
+  <rect x="680" y="95" width="240" height="405" rx="8" fill="url(#boxGrad)" stroke="#475569" stroke-width="1.5" filter="url(#shadow)" />
+  <rect x="680" y="95" width="240" height="38" rx="8" fill="#1e293b" />
+  <text x="695" y="119" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="13" font-weight="700" fill="#34d399">3. OUTPUTS</text>
+
+  <g transform="translate(695, 145)" font-family="ui-monospace, monospace" font-size="11" fill="#cbd5e1">
+    <rect x="0" y="0" width="210" height="30" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="10" y="19">id, arn, name</text>
+    <rect x="0" y="38" width="210" height="30" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="10" y="57">graph_arn</text>
+    <rect x="0" y="76" width="210" height="30" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="10" y="95">member_statuses</text>
+    <rect x="0" y="114" width="210" height="44" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="10" y="132">organization_admin_</text>
+    <text x="10" y="148">account_id</text>
+    <rect x="0" y="166" width="210" height="30" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="10" y="185">organization_auto_enable</text>
+    <rect x="0" y="204" width="210" height="30" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="10" y="223">invitation_accepted</text>
+    <text x="0" y="262" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="10" fill="#94a3b8">graph_arn goes, through the caller,</text>
+    <text x="0" y="277" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="10" fill="#94a3b8">to member-side instances as</text>
+    <text x="0" y="292" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="10" fill="#94a3b8">invitation.graph_arn. No email</text>
+    <text x="0" y="307" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="10" fill="#94a3b8">address is output.</text>
+  </g>
+</svg>

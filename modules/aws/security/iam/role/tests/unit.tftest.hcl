@@ -377,7 +377,7 @@ run "trust_conditions" {
         source_arns     = ["arn:aws:events:us-east-1:111122223333:rule/*"]
       }
       "scheduler.amazonaws.com" = {
-        source_accounts = ["111122223333", "444455556666"]
+        source_accounts = ["111122223333", "000000000000"]
       }
     }
   }
@@ -416,7 +416,7 @@ run "trust_conditions" {
           Action = "sts:AssumeRole"
           Condition = {
             StringEquals = {
-              "aws:SourceAccount" = ["111122223333", "444455556666"]
+              "aws:SourceAccount" = ["111122223333", "000000000000"]
             }
           }
         },

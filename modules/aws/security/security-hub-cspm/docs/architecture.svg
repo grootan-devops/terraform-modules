@@ -1,0 +1,93 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 540" width="100%" height="100%">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0f172a" />
+      <stop offset="100%" stop-color="#1e293b" />
+    </linearGradient>
+    <linearGradient id="boxGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#1e293b" />
+      <stop offset="100%" stop-color="#334155" />
+    </linearGradient>
+    <filter id="shadow" x="-5%" y="-5%" width="110%" height="115%" filterUnits="userSpaceOnUse">
+      <feDropShadow dx="0" dy="4" stdDeviation="6" flood-color="#000000" flood-opacity="0.4"/>
+    </filter>
+  </defs>
+
+  <rect width="960" height="540" fill="url(#bgGrad)" />
+
+  <text x="480" y="42" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="20" font-weight="700" fill="#f8fafc" text-anchor="middle" letter-spacing="0.5">security/security-hub-cspm</text>
+  <text x="480" y="65" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="12" fill="#94a3b8" text-anchor="middle">Security Hub CSPM (classic) per account and Region: standards, controls, organization and central configuration</text>
+
+  <!-- Caller inputs -->
+  <rect x="30" y="95" width="250" height="415" rx="8" fill="url(#boxGrad)" stroke="#475569" stroke-width="1.5" filter="url(#shadow)" />
+  <text x="45" y="119" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="13" font-weight="700" fill="#38bdf8">1. CALLER INPUTS</text>
+  <g transform="translate(45, 135)" font-family="ui-monospace, monospace" font-size="11" fill="#cbd5e1">
+    <rect x="0" y="0" width="220" height="30" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="10" y="19">application / environment / name</text>
+    <rect x="0" y="38" width="220" height="30" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="10" y="57">account</text>
+    <rect x="0" y="76" width="220" height="30" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="10" y="95">standards (ARN set)</text>
+    <rect x="0" y="114" width="220" height="30" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="10" y="133">control_overrides (control ARN)</text>
+    <rect x="0" y="152" width="220" height="30" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="10" y="171">organization</text>
+    <rect x="0" y="190" width="220" height="30" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="10" y="209">members (account ID)</text>
+    <text x="0" y="250" fill="#94a3b8" font-size="10">Referenced, not owned:</text>
+    <text x="0" y="268" fill="#94a3b8" font-size="10">- AWS Organizations, OUs, accounts</text>
+    <text x="0" y="284" fill="#94a3b8" font-size="10">- AWS-managed standards and controls</text>
+    <text x="0" y="300" fill="#94a3b8" font-size="10">- AWS Config recorder (some controls)</text>
+    <text x="0" y="316" fill="#94a3b8" font-size="10">- service-linked role (AWS managed)</text>
+  </g>
+
+  <path d="M 280 300 L 320 300" stroke="#38bdf8" stroke-width="2" stroke-dasharray="4,4" fill="none" />
+  <polygon points="320,296 328,300 320,304" fill="#38bdf8" />
+
+  <!-- Owned resources -->
+  <rect x="330" y="95" width="370" height="415" rx="8" fill="url(#boxGrad)" stroke="#475569" stroke-width="1.5" filter="url(#shadow)" />
+  <text x="345" y="119" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="13" font-weight="700" fill="#a78bfa">2. OWNED RESOURCES</text>
+  <g transform="translate(345, 135)" font-family="ui-monospace, monospace" font-size="11" fill="#cbd5e1">
+    <rect x="0" y="0" width="340" height="28" rx="4" fill="#0f172a" stroke="#a78bfa" />
+    <text x="10" y="18"><tspan fill="#a78bfa">aws_securityhub_account</tspan> (always)</text>
+    <rect x="20" y="34" width="320" height="26" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="30" y="51">standards_subscription (for_each)</text>
+    <rect x="20" y="66" width="320" height="26" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="30" y="83">standards_control (adopted, for_each)</text>
+    <rect x="20" y="98" width="320" height="26" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="30" y="115">member (invitation, for_each)</text>
+    <text x="0" y="146" fill="#38bdf8" font-size="10">Management account instance:</text>
+    <rect x="20" y="152" width="320" height="26" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="30" y="169">organization_admin_account (0..1)</text>
+    <text x="0" y="200" fill="#38bdf8" font-size="10">Delegated administrator instance:</text>
+    <rect x="20" y="206" width="320" height="26" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="30" y="223">finding_aggregator (0..1)</text>
+    <rect x="20" y="238" width="320" height="26" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="30" y="255">organization_configuration (0..1)</text>
+    <rect x="20" y="270" width="320" height="26" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="30" y="287">configuration_policy (for_each, CENTRAL)</text>
+    <rect x="20" y="302" width="320" height="26" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="30" y="319">configuration_policy_association</text>
+    <text x="0" y="352" fill="#94a3b8" font-size="10">No KMS key, tags, alarm, backup or role (README).</text>
+  </g>
+
+  <path d="M 700 300 L 740 300" stroke="#a78bfa" stroke-width="2" stroke-dasharray="4,4" fill="none" />
+  <polygon points="740,296 748,300 740,304" fill="#a78bfa" />
+
+  <!-- Outputs -->
+  <rect x="750" y="95" width="180" height="415" rx="8" fill="url(#boxGrad)" stroke="#475569" stroke-width="1.5" filter="url(#shadow)" />
+  <text x="765" y="119" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="13" font-weight="700" fill="#34d399">3. OUTPUTS</text>
+  <g transform="translate(762, 135)" font-family="ui-monospace, monospace" font-size="10" fill="#cbd5e1">
+    <text x="0" y="14">id / arn / name</text>
+    <text x="0" y="40">standards_subscription_arns</text>
+    <text x="0" y="66">control_override_ids</text>
+    <text x="0" y="92">organization_admin_</text>
+    <text x="10" y="106">account_id</text>
+    <text x="0" y="132">organization_</text>
+    <text x="10" y="146">configuration_type</text>
+    <text x="0" y="172">finding_aggregator_arn</text>
+    <text x="0" y="198">configuration_policy_ids</text>
+    <text x="0" y="224">configuration_policy_arns</text>
+    <text x="0" y="250">member_ids</text>
+  </g>
+</svg>

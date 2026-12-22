@@ -1,0 +1,93 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 540" width="100%" height="100%" role="img" aria-label="management/auto-scaling architecture: caller inputs, owned resources, outputs">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0f172a" />
+      <stop offset="100%" stop-color="#1e293b" />
+    </linearGradient>
+    <linearGradient id="boxGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#1e293b" />
+      <stop offset="100%" stop-color="#334155" />
+    </linearGradient>
+    <filter id="shadow" x="-5%" y="-5%" width="110%" height="115%" filterUnits="userSpaceOnUse">
+      <feDropShadow dx="0" dy="4" stdDeviation="6" flood-color="#000000" flood-opacity="0.4"/>
+    </filter>
+  </defs>
+
+  <rect width="960" height="540" fill="url(#bgGrad)" />
+
+  <text x="480" y="42" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="20" font-weight="700" fill="#f8fafc" text-anchor="middle" letter-spacing="0.5">management/auto-scaling</text>
+  <text x="480" y="65" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="12" fill="#94a3b8" text-anchor="middle">One Application Auto Scaling target per instance, its policies and scheduled actions</text>
+
+  <!-- Column 1: caller inputs -->
+  <rect x="40" y="95" width="260" height="405" rx="8" fill="url(#boxGrad)" stroke="#475569" stroke-width="1.5" filter="url(#shadow)" />
+  <rect x="40" y="95" width="260" height="38" rx="8" fill="#1e293b" />
+  <text x="55" y="119" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="13" font-weight="700" fill="#38bdf8">1. CALLER INPUTS</text>
+  <g transform="translate(55, 145)" font-family="ui-monospace, monospace" font-size="11" fill="#cbd5e1">
+    <rect x="0" y="0" width="230" height="32" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="12" y="20">application / environment / name</text>
+    <rect x="0" y="42" width="230" height="64" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="12" y="62" font-weight="600" fill="#f1f5f9">target</text>
+    <text x="12" y="80" fill="#94a3b8">namespace, resource_id,</text>
+    <text x="12" y="96" fill="#94a3b8">dimension, min / max</text>
+    <rect x="0" y="116" width="230" height="32" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="12" y="136">policies (map)</text>
+    <rect x="0" y="158" width="230" height="32" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="12" y="178">scheduled_actions (map)</text>
+    <rect x="0" y="200" width="230" height="32" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="12" y="220">tags</text>
+    <rect x="0" y="242" width="230" height="64" rx="4" fill="#0f172a" stroke="#475569" stroke-dasharray="4,3" />
+    <text x="12" y="262" fill="#f1f5f9">Scaled resource (not owned)</text>
+    <text x="12" y="280" fill="#94a3b8">ECS service, DynamoDB table,</text>
+    <text x="12" y="296" fill="#94a3b8">Lambda alias, Aurora cluster ...</text>
+  </g>
+
+  <path d="M 300 290 L 350 290" stroke="#38bdf8" stroke-width="2" stroke-dasharray="4,4" fill="none" />
+  <polygon points="350,286 358,290 350,294" fill="#38bdf8" />
+
+  <!-- Column 2: owned resources -->
+  <rect x="350" y="95" width="290" height="405" rx="8" fill="url(#boxGrad)" stroke="#475569" stroke-width="1.5" filter="url(#shadow)" />
+  <rect x="350" y="95" width="290" height="38" rx="8" fill="#1e293b" />
+  <text x="365" y="119" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="13" font-weight="700" fill="#a78bfa">2. OWNED RESOURCES</text>
+  <g transform="translate(365, 145)" font-family="ui-monospace, monospace" font-size="11" fill="#cbd5e1">
+    <rect x="0" y="0" width="260" height="58" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="10" y="20"><tspan fill="#38bdf8">aws_appautoscaling_target</tspan></text>
+    <text x="10" y="38" fill="#94a3b8">always, one per instance</text>
+    <text x="10" y="52" fill="#94a3b8">tags: mandatory + caller</text>
+    <rect x="0" y="70" width="260" height="58" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="10" y="90"><tspan fill="#38bdf8">aws_appautoscaling_policy</tspan></text>
+    <text x="10" y="108" fill="#94a3b8">for_each policies</text>
+    <text x="10" y="122" fill="#94a3b8">TargetTracking | StepScaling</text>
+    <rect x="0" y="140" width="260" height="44" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="10" y="160"><tspan fill="#38bdf8">aws_appautoscaling_scheduled_action</tspan></text>
+    <text x="10" y="176" fill="#94a3b8">for_each scheduled_actions</text>
+    <rect x="0" y="196" width="260" height="58" rx="4" fill="#0f172a" stroke="#475569" stroke-dasharray="4,3" />
+    <text x="10" y="216" fill="#f1f5f9">CloudWatch alarms (AWS-managed)</text>
+    <text x="10" y="234" fill="#94a3b8">created by AAS for target</text>
+    <text x="10" y="248" fill="#94a3b8">tracking; step alarms: caller</text>
+    <rect x="0" y="266" width="260" height="44" rx="4" fill="#0f172a" stroke="#475569" stroke-dasharray="4,3" />
+    <text x="10" y="286" fill="#f1f5f9">AAS service-linked role</text>
+    <text x="10" y="302" fill="#94a3b8">used unless target.role_arn is set</text>
+  </g>
+
+  <path d="M 640 290 L 680 290" stroke="#a78bfa" stroke-width="2" stroke-dasharray="4,4" fill="none" />
+  <polygon points="680,286 688,290 680,294" fill="#a78bfa" />
+
+  <!-- Column 3: outputs -->
+  <rect x="680" y="95" width="240" height="405" rx="8" fill="url(#boxGrad)" stroke="#475569" stroke-width="1.5" filter="url(#shadow)" />
+  <rect x="680" y="95" width="240" height="38" rx="8" fill="#1e293b" />
+  <text x="695" y="119" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="13" font-weight="700" fill="#34d399">3. OUTPUTS</text>
+  <g transform="translate(695, 145)" font-family="ui-monospace, monospace" font-size="11" fill="#cbd5e1">
+    <rect x="0" y="0" width="210" height="32" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="10" y="20">id / target_id / arn</text>
+    <rect x="0" y="42" width="210" height="32" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="10" y="62">name (policy name prefix)</text>
+    <rect x="0" y="84" width="210" height="32" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="10" y="104">policy_arns</text>
+    <rect x="0" y="126" width="210" height="32" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="10" y="146">policy_alarm_arns</text>
+    <rect x="0" y="168" width="210" height="32" rx="4" fill="#0f172a" stroke="#334155" />
+    <text x="10" y="188">scheduled_action_arns</text>
+    <text x="0" y="230" fill="#94a3b8" font-size="10">No kms_key_arn: nothing to encrypt.</text>
+    <text x="0" y="246" fill="#94a3b8" font-size="10">No role_arn: no role created.</text>
+  </g>
+</svg>

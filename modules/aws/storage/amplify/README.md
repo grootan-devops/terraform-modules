@@ -1,17 +1,26 @@
-# AWS Amplify Web Hosting Module
+# AWS Amplify Hosting Module
 
-The `amplify` module provisions AWS Amplify Web Hosting apps with multi-branch deployment pipelines, custom domain associations, and staging basic authentication.
+Provisions one Amplify Hosting app (WEB platform) with branches, custom rewrite and redirect rules,
+custom response headers and custom domain associations. The app is deployed by the caller's CI or
+Amplify branch builds; auto build is off on every branch so a branch build only starts when the
+caller triggers it.
 
-## Architecture & Managed Resources
+### Architecture & Managed Resources
 
-- `aws_amplify_app.this`: Amplify hosting application container.
-- `aws_amplify_branch.this`: Managed deployment branches (`main`, `preview`).
-- `aws_amplify_domain_association.this`: Custom domain and sub-domain SSL associations.
+- `aws_amplify_app.this`: the hosting app, named `<application>-<environment>-<name>`.
+- `aws_amplify_branch.this`: one per entry in `branches`, auto build off.
+- `aws_amplify_domain_association.this`: one per entry in `domain_associations`, with optional sub-domain to branch mappings.
+
+No Git repository is connected by this module. No secret is accepted or stored.
 
 ### Security & Compliance Guardrails
 
-- **Managed S3 Isolation**: Assets are deployed to dedicated AWS Amplify hosting infrastructure.
-- **Custom SSL Integration**: Supports custom ACM certificates or automated Amplify-managed certificates.
+- **Encryption at rest**: Amplify does not accept a customer managed KMS key for hosted content or build
+  data, so the module has no `kms_key_arn` input. This is the one exception to standard 03 section 3.3.
+- **TLS**: custom domains use an ACM certificate you supply (`CUSTOM`), or an Amplify managed certificate
+  when `acm_certificate_arn` is null. A custom certificate must be in `us-east-1`.
+- **No basic auth**: the module does not enable basic auth. Its credentials would be stored in state.
+- **Governance tags** `Application`, `Environment`, `Name` and `ManagedBy` cannot be overridden.
 
 ---
 
@@ -20,20 +29,24 @@ The `amplify` module provisions AWS Amplify Web Hosting apps with multi-branch d
 | Requirement | Version |
 | --- | --- |
 | `terraform` | `>= 1.9.0` |
-| `aws` | `>= 6.0.0, < 7.0.0` |
+| `aws` | `>= 6.75.0` |
 
 ---
 
 ## Usage Examples
 
+Pin the release tag your stack uses.
+
 ### Minimal Working Example
+
+See [examples/minimal](examples/minimal/main.tf).
 
 ```hcl
 module "amplify" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/amplify?ref=<version>"
+  source = "git::https://github.com/grootantech/terraform-modules.git//modules/aws/storage/amplify?ref=aws/amplify/v1.0.0"
 
   application = "core"
-  environment = "prod"
+  environment = "dev"
   name        = "frontend"
   branches    = ["main"]
 }
@@ -41,43 +54,8 @@ module "amplify" {
 
 ### Complete Production Example
 
-```hcl
-module "amplify" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/amplify?ref=<version>"
-
-  application = "portal"
-  environment = "prod"
-  name        = "web-app"
-  branches    = ["main", "staging"]
-
-  basic_auth = {
-    enable   = false
-    username = "admin"
-    password = var.staging_password
-  }
-
-  domain_associations = {
-    "company.com" = {
-      sub_domains = [
-        { branch_name = "main", prefix = "app" },
-        { branch_name = "staging", prefix = "staging-app" }
-      ]
-    }
-  }
-
-  custom_rules = [
-    {
-      source = "/<*>"
-      target = "/index.html"
-      status = "200"
-    }
-  ]
-
-  tags = {
-    FrontEndTier = "SinglePageApp"
-  }
-}
-```
+See [examples/complete](examples/complete/main.tf): rewrite rules, custom headers, a custom domain with
+sub-domains mapped to two branches, and extra tags.
 
 ---
 
@@ -85,15 +63,14 @@ module "amplify" {
 
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | :---: |
-| `application` | Application name | `string` | **Required** | Yes |
-| `environment` | Deployment environment name (e.g. dev, staging, prod). | `string` | **Required** | Yes |
-| `branches` | List of branch names to create in Amplify | `list(string)` | **Required** | Yes |
-| `domain_associations` | Map of domain names to their subdomains and branch associations | `map(object({...}))` | `{}` | No |
-| `custom_rules` | List of custom rewrite/redirect rules | `list(object({...}))` | `[]` | No |
-| `custom_headers` | Optional custom headers YAML configuration | `string` | `null` | No |
-| `basic_auth` | Basic auth configuration for the Amplify app | `object({...})` | `{}` | No |
-| `name` | Name for the resource. If not provided, will be derived from application and environment. | `string` | `null` | No |
-| `tags` | Additional tags to apply to all resources | `map(string)` | `{}` | No |
+| `application` | Application name. Part of the rendered name and the Application tag. | `string` | **Required** | Yes |
+| `environment` | Deployment environment name. Lowercase letters, digits, hyphens. | `string` | **Required** | Yes |
+| `name` | App name within the application and environment. 1 to 40 lowercase letters, digits, hyphens. | `string` | **Required** | Yes |
+| `branches` | Branch names to create. Auto build off. Non-empty. | `set(string)` | **Required** | Yes |
+| `domain_associations` | Custom domains keyed by domain. `acm_certificate_arn`, `wait_for_verification` (default true), `sub_domains` map of `{branch_name, prefix}`. | `map(object({...}))` | `{}` | No |
+| `custom_rules` | Rewrite and redirect rules, applied in order: `source`, `target`, optional `status`, `condition`. | `list(object({...}))` | `[]` | No |
+| `custom_headers` | Custom response headers as an Amplify YAML document. | `string` | `null` | No |
+| `tags` | Additional tags. Governance tags win on collision. | `map(string)` | `{}` | No |
 
 ---
 
@@ -101,7 +78,9 @@ module "amplify" {
 
 | Name | Description | Sensitive |
 | --- | --- | :---: |
-| `app_id` | Unique ID of the Amplify App. | No |
-| `app_arn` | ARN of the Amplify App. | No |
-| `default_domain` | Default domain for the Amplify App. | No |
-| `branch_arns` | Map of branch names to branch ARNs. | No |
+| `id` | ID of the Amplify app. | No |
+| `arn` | ARN of the Amplify app. | No |
+| `name` | Rendered name of the Amplify app. | No |
+| `default_domain` | Default Amplify domain of the app. | No |
+| `branch_arns` | Map of branch name to branch ARN. | No |
+| `domain_association_arns` | Map of domain name to domain association ARN. | No |

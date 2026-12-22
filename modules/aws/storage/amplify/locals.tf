@@ -1,12 +1,12 @@
 locals {
-  rendered_name = var.name != null && var.name != "" ? "${var.application}-${var.environment}-${var.name}" : "${var.application}-${var.environment}"
+  rendered_name = "${var.application}-${var.environment}-${var.name}"
 
-  tags = merge(
-    {
-      Application = var.application
-      Environment = var.environment
-      Name        = local.rendered_name
-    },
-    var.tags
-  )
+  governance_tags = {
+    Application = var.application
+    Environment = var.environment
+    Name        = local.rendered_name
+    ManagedBy   = "Terraform"
+  }
+
+  tags = merge(var.tags, local.governance_tags)
 }

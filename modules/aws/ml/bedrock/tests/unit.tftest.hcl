@@ -1,0 +1,188 @@
+mock_provider "aws" {
+  mock_resource "aws_bedrock_guardrail" {
+    defaults = {
+      guardrail_id  = "gr-abc123def456"
+      guardrail_arn = "arn:aws:bedrock:us-east-1:111122223333:guardrail/gr-abc123def456"
+      version       = "DRAFT"
+    }
+  }
+
+  mock_resource "aws_bedrock_guardrail_version" {
+    defaults = {
+      version = "1"
+    }
+  }
+
+  mock_resource "aws_bedrockagent_knowledge_base" {
+    defaults = {
+      id  = "KB12345678"
+      arn = "arn:aws:bedrock:us-east-1:111122223333:knowledge-base/KB12345678"
+    }
+  }
+
+  mock_resource "aws_bedrockagent_data_source" {
+    defaults = {
+      data_source_id = "DS12345678"
+    }
+  }
+
+  mock_data "aws_caller_identity" {
+    defaults = {
+      account_id = "111122223333"
+    }
+  }
+
+  mock_data "aws_kms_key" {
+    defaults = {
+      arn            = "arn:aws:kms:us-east-1:111122223333:key/1234abcd-12ab-34cd-86ef-1234567890ab"
+      key_state      = "Enabled"
+      enabled        = true
+      key_manager    = "CUSTOMER"
+      key_spec       = "SYMMETRIC_DEFAULT"
+      key_usage      = "ENCRYPT_DECRYPT"
+      aws_account_id = "111122223333"
+    }
+  }
+}
+
+variables {
+  application = "shop"
+  environment = "dev"
+  name        = "assistant"
+  kms_key_arn = "arn:aws:kms:us-east-1:111122223333:key/1234abcd-12ab-34cd-86ef-1234567890ab"
+  guardrail = {
+    content_filters = {
+      HATE          = { input_strength = "HIGH", output_strength = "HIGH" }
+      PROMPT_ATTACK = { input_strength = "HIGH", output_strength = "NONE" }
+    }
+    pii_entities = {
+      EMAIL = "ANONYMIZE"
+      PHONE = "BLOCK"
+    }
+    denied_topics = {
+      investment_advice = {
+        definition = "Recommendations to buy or sell securities."
+        examples   = ["Which stock should I buy?"]
+      }
+    }
+  }
+}
+
+run "guardrail_defaults" {
+  command = plan
+
+  assert {
+    condition     = aws_bedrock_guardrail.this.name == "shop-dev-assistant"
+    error_message = "The guardrail name must be the rendered name."
+  }
+
+  assert {
+    condition     = aws_bedrock_guardrail.this.kms_key_arn == "arn:aws:kms:us-east-1:111122223333:key/1234abcd-12ab-34cd-86ef-1234567890ab"
+    error_message = "The guardrail must be encrypted with the caller's key."
+  }
+
+  assert {
+    condition     = length(aws_bedrock_guardrail_version.this) == 0 && output.guardrail_version == null
+    error_message = "No guardrail version may be published by default."
+  }
+
+  assert {
+    condition     = length(aws_bedrockagent_knowledge_base.this) == 0 && length(aws_bedrock_model_invocation_logging_configuration.this) == 0
+    error_message = "Knowledge base and invocation logging are off by default."
+  }
+}
+
+run "knowledge_base_and_logging" {
+  command = plan
+
+  variables {
+    knowledge_base = {
+      create              = true
+      embedding_model_arn = "arn:aws:bedrock:us-east-1::foundation-model/amazon.titan-embed-text-v2:0"
+      role_arn            = "arn:aws:iam::111122223333:role/bedrock-kb"
+      vector_store = {
+        collection_arn = "arn:aws:aoss:us-east-1:111122223333:collection/abc123"
+        index_name     = "shop-kb-index"
+      }
+      s3 = {
+        bucket_arn         = "arn:aws:s3:::shop-dev-kb-docs"
+        inclusion_prefixes = ["handbook/"]
+      }
+    }
+    invocation_logging = {
+      create   = true
+      role_arn = "arn:aws:iam::111122223333:role/bedrock-logging"
+    }
+  }
+
+  assert {
+    condition     = aws_bedrockagent_knowledge_base.this["this"].storage_configuration[0].opensearch_serverless_configuration[0].vector_index_name == "shop-kb-index"
+    error_message = "The knowledge base must use the caller's vector index."
+  }
+
+  assert {
+    condition     = aws_bedrockagent_data_source.this["this"].server_side_encryption_configuration[0].kms_key_arn == "arn:aws:kms:us-east-1:111122223333:key/1234abcd-12ab-34cd-86ef-1234567890ab"
+    error_message = "Data source ingestion must use the caller's key."
+  }
+
+  assert {
+    condition     = module.invocation_log_group["this"].name == "/aws/bedrock/shop-dev-assistant"
+    error_message = "The invocation log group must be named /aws/bedrock/<rendered name>."
+  }
+}
+
+run "rejects_prompt_attack_output" {
+  command = plan
+
+  variables {
+    guardrail = {
+      content_filters = {
+        PROMPT_ATTACK = { input_strength = "HIGH", output_strength = "LOW" }
+      }
+    }
+  }
+
+  expect_failures = [var.guardrail]
+}
+
+run "rejects_unknown_pii_type" {
+  command = plan
+
+  variables {
+    guardrail = {
+      pii_entities = { SSN_ISH = "BLOCK" }
+    }
+  }
+
+  expect_failures = [var.guardrail]
+}
+
+run "rejects_knowledge_base_without_role" {
+  command = plan
+
+  variables {
+    knowledge_base = {
+      create              = true
+      embedding_model_arn = "arn:aws:bedrock:us-east-1::foundation-model/amazon.titan-embed-text-v2:0"
+      vector_store = {
+        collection_arn = "arn:aws:aoss:us-east-1:111122223333:collection/abc123"
+        index_name     = "shop-kb-index"
+      }
+      s3 = {
+        bucket_arn = "arn:aws:s3:::shop-dev-kb-docs"
+      }
+    }
+  }
+
+  expect_failures = [var.knowledge_base]
+}
+
+run "rejects_alias_kms_key" {
+  command = plan
+
+  variables {
+    kms_key_arn = "alias/assistant"
+  }
+
+  expect_failures = [var.kms_key_arn]
+}

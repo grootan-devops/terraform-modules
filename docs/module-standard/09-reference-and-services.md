@@ -69,15 +69,14 @@ module is written.
 | Resource | Role | Required when |
 | --- | --- | --- |
 | `aws_sqs_queue` | Source queue | Always |
-| `aws_sqs_queue` (DLQ) | Dead-letter queue | Always (the recovery path) |
-| `aws_sqs_queue_redrive_policy` | Attaches the DLQ to the source queue | DLQ enabled |
-| `aws_sqs_queue_redrive_allow_policy` | Lets only the source queue use the DLQ | DLQ enabled |
+| `integration/dlq` (separate module) | Dead-letter queue, its redrive allow policy and its alarms | Always, when a queue has a DLQ (see the `dlq` module) |
+| `aws_sqs_queue_redrive_policy` | Attaches the DLQ to the source queue | Always (the DLQ ARN is an input) |
 | `aws_sqs_queue_policy` | Resource policy for producers (for example EventBridge or SNS) | Any producer besides the owner account |
 | `aws_cloudwatch_metric_alarm` | Alarms (see 3.1) | `alarms.create = true` (off by default) |
 | `aws_kms_key` and `aws_caller_identity` (data sources) | The inline key check (file 03 3.3): checks the caller's `kms_key_arn` (customer managed, enabled, spec, usage, account) | Always. The module creates no key, alias or key policy |
 | `aws_iam_policy_document` | Consumer and producer statements | Integration inputs are set |
 
-Use the separate `aws_sqs_queue_redrive_policy` and `aws_sqs_queue_redrive_allow_policy` resources. The
+Use the separate `aws_sqs_queue_redrive_policy` resource (source queue) and `aws_sqs_queue_redrive_allow_policy` (in `integration/dlq`). The
 inline `redrive_policy` and `redrive_allow_policy` arguments drift-detect only when configured, and the
 provider docs recommend the separate resources.
 
@@ -88,8 +87,8 @@ provider docs recommend the separate resources.
   FIFO-only. The DLQ must match the source queue's FIFO setting.
 - `visibility_timeout_seconds`: 0 to 43200. Set it above the consumer's worst-case processing time.
 - `message_retention_seconds`: 60 to 1209600 (14 days). The module default is 7 days, and the
-  caller can change it up to the 14-day cap. The DLQ's retention is `dlq.message_retention_seconds`,
-  with the same 7-day default. A precondition requires it to be at least the source queue's.
+  caller can change it up to the 14-day cap. The DLQ is created by `integration/dlq`, which
+  takes its own retention. The `sqs` module checks the DLQ ARN it receives and does not create one.
 - `receive_wait_time_seconds`: 0 to 20. Default 0 (short polling). The module defaults to 20 for
   long polling, which reduces empty receives.
 - `delay_seconds`: 0 to 900.
@@ -104,8 +103,10 @@ provider docs recommend the separate resources.
 
 - `event_sources`: a map of consumer IAM role ARNs (Lambda or ECS). The module writes a consumer
   policy with `sqs:ReceiveMessage`, `DeleteMessage`, `GetQueueAttributes` and `ChangeMessageVisibility`,
-  plus `kms:Decrypt` on the caller's key. It attaches the policy to roles in the queue's account.
-  A role in another account gets the policy output, which the caller attaches there.
+  plus `kms:Decrypt` on the caller's key. The module does not attach the policy to any role, because
+  `security/iam/role` removes policies it did not create. The module outputs `consumer_policy_json` and
+  adds one `ConsumerRoles` statement to the queue policy. The caller attaches the JSON to each consumer role,
+  in any account.
 - `producers`: a map of ARNs. The type comes from the ARN: an SNS topic (`sns`), an EventBridge rule
   (`eventbridge`), an S3 bucket (`s3`) or an IAM role (`iam_role`). S3 cannot send to FIFO queues. A
   queue cannot send to another queue, so queues are not producer types. The module writes the queue

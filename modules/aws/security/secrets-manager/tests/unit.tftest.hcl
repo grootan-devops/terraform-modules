@@ -1,542 +1,1302 @@
+# Unit tests for security/secrets-manager. Mock provider only: no credentials, no AWS calls.
+# Example account 111122223333, Region us-east-1. Every secret value below is a fake placeholder.
+
 mock_provider "aws" {
+  mock_data "aws_caller_identity" {
+    defaults = {
+      account_id = "111122223333"
+      arn        = "arn:aws:iam::111122223333:role/terraform"
+      user_id    = "AROAEXAMPLEID:terraform"
+    }
+  }
+
+  mock_data "aws_partition" {
+    defaults = {
+      partition          = "aws"
+      dns_suffix         = "amazonaws.com"
+      reverse_dns_prefix = "com.amazonaws"
+    }
+  }
+
+  mock_data "aws_kms_key" {
+    defaults = {
+      arn            = "arn:aws:kms:us-east-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
+      key_state      = "Enabled"
+      enabled        = true
+      key_manager    = "CUSTOMER"
+      key_spec       = "SYMMETRIC_DEFAULT"
+      key_usage      = "ENCRYPT_DECRYPT"
+      aws_account_id = "111122223333"
+    }
+  }
+
   mock_resource "aws_secretsmanager_secret" {
     defaults = {
-      arn = "arn:aws:secretsmanager:us-west-2:123456789012:secret:core-prod-db-credentials-AbCdEf"
-      id  = "arn:aws:secretsmanager:us-west-2:123456789012:secret:core-prod-db-credentials-AbCdEf"
+      id  = "arn:aws:secretsmanager:us-east-1:111122223333:secret:orders-dev-db-AbCdEf"
+      arn = "arn:aws:secretsmanager:us-east-1:111122223333:secret:orders-dev-db-AbCdEf"
+    }
+  }
+
+  mock_resource "aws_secretsmanager_secret_version" {
+    defaults = {
+      version_id = "11111111-2222-3333-4444-555555555555"
     }
   }
 }
 
 variables {
-  application = "core"
-  environment = "prod"
-  name        = "db-credentials"
-  kms_key_arn = "arn:aws:kms:us-west-2:123456789012:key/12345678-1234-1234-1234-123456789012"
+  application = "orders"
+  environment = "dev"
+  name        = "db"
+  kms_key_arn = "arn:aws:kms:us-east-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
 }
 
-# ------------------------------------------------------------------------------
-# Naming
-# ------------------------------------------------------------------------------
+# ---------------------------------------------------------------------------------------------
+# B1 defaults and outputs
+# ---------------------------------------------------------------------------------------------
 
-run "naming_renders_application_environment_name" {
+run "defaults" {
   command = plan
 
   assert {
-    condition     = aws_secretsmanager_secret.this.name == "core-prod-db-credentials"
-    error_message = "Secret name must be <application>-<environment>-<name>."
+    condition     = aws_secretsmanager_secret.this.name == "orders-dev-db"
+    error_message = "The secret is named <application>-<environment>-<name>."
   }
 
   assert {
-    condition     = aws_secretsmanager_secret.this.tags["Name"] == "core-prod-db-credentials"
-    error_message = "Name tag must be the rendered secret name."
+    condition     = aws_secretsmanager_secret.this.kms_key_id == "arn:aws:kms:us-east-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
+    error_message = "kms_key_id is the key ARN read back from KMS."
+  }
+
+  assert {
+    condition     = aws_secretsmanager_secret.this.recovery_window_in_days == 30 && aws_secretsmanager_secret.this.description == null
+    error_message = "Defaults: 30-day recovery window, no description."
+  }
+
+  assert {
+    condition     = aws_secretsmanager_secret.this.type == null && length(aws_secretsmanager_secret.this.replica) == 0 && aws_secretsmanager_secret.this.force_overwrite_replica_secret == null
+    error_message = "No managed external secret type or replica is set."
+  }
+
+  assert {
+    condition     = length(aws_secretsmanager_secret_version.this) == 0 && length(aws_secretsmanager_secret_policy.this) == 0 && length(aws_secretsmanager_secret_rotation.this) == 0
+    error_message = "By default no version, resource policy or rotation is created."
+  }
+
+  assert {
+    condition     = aws_secretsmanager_secret.this.tags == tomap({ Application = "orders", Environment = "dev", Name = "orders-dev-db", ManagedBy = "Terraform" })
+    error_message = "The secret carries exactly the four governance tags by default."
   }
 }
 
-run "naming_does_not_double_prefix_a_rendered_name" {
+run "key_id_accepted" {
   command = plan
 
   variables {
-    name = "core-prod-db-credentials"
+    kms_key_arn = "0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
   }
 
   assert {
-    condition     = aws_secretsmanager_secret.this.name == "core-prod-db-credentials"
-    error_message = "A name already starting with <application>-<environment> must not be prefixed again."
+    condition     = aws_secretsmanager_secret.this.kms_key_id == "arn:aws:kms:us-east-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
+    error_message = "A key ID is accepted and kms_key_id is set from the resolved key ARN."
   }
 }
 
-run "naming_falls_back_when_name_is_null" {
+run "outputs_shape" {
+  command = apply
+
+  assert {
+    condition     = output.id == "arn:aws:secretsmanager:us-east-1:111122223333:secret:orders-dev-db-AbCdEf" && output.arn == output.id
+    error_message = "id and arn are the secret ARN."
+  }
+
+  assert {
+    condition     = output.name == "orders-dev-db"
+    error_message = "name is the rendered name."
+  }
+
+  assert {
+    condition     = output.kms_key_arn == "arn:aws:kms:us-east-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
+    error_message = "kms_key_arn is set and is the key ARN."
+  }
+
+  assert {
+    condition     = output.version_id == null
+    error_message = "version_id is null when no value is written."
+  }
+}
+
+# ---------------------------------------------------------------------------------------------
+# B2, B3 tags and naming
+# ---------------------------------------------------------------------------------------------
+
+run "governance_tags_win" {
   command = plan
 
   variables {
-    name = null
+    tags = {
+      Name        = "override"
+      Application = "override"
+      Environment = "override"
+      ManagedBy   = "override"
+      CostCentre  = "cc-1"
+    }
   }
 
   assert {
-    condition     = aws_secretsmanager_secret.this.name == "core-prod"
-    error_message = "With a null name the secret name must fall back to <application>-<environment>."
-  }
-
-  assert {
-    condition     = aws_secretsmanager_secret.this.tags["Name"] == "core-prod"
-    error_message = "With a null name the Name tag must fall back to <application>-<environment>."
+    condition     = aws_secretsmanager_secret.this.tags == tomap({ Application = "orders", Environment = "dev", Name = "orders-dev-db", ManagedBy = "Terraform", CostCentre = "cc-1" })
+    error_message = "Caller tags are added, governance tags win."
   }
 }
 
-run "naming_falls_back_when_name_is_empty" {
+run "tags_42_pass" {
+  command = plan
+
+  variables {
+    tags = { for index in range(42) : "key${index}" => "value" }
+  }
+
+  assert {
+    condition     = length(aws_secretsmanager_secret.this.tags) == 46
+    error_message = "42 caller tags plus the 4 governance tags fit the 46-tag cap."
+  }
+}
+
+run "tags_46_with_governance_keys_pass" {
+  command = plan
+
+  variables {
+    tags = merge({ for index in range(42) : "key${index}" => "value" }, { Name = "override", Application = "override", Environment = "override", ManagedBy = "override" })
+  }
+
+  assert {
+    condition     = length(aws_secretsmanager_secret.this.tags) == 46
+    error_message = "Caller keys that repeat a governance key are counted once."
+  }
+}
+
+# 43 distinct caller keys plus the 4 governance tags are 47 keys. Every key and value is valid,
+# so only the cap fails.
+run "tags_too_many_fails" {
+  command = plan
+
+  variables {
+    tags = { for index in range(43) : "key${index}" => "value" }
+  }
+
+  expect_failures = [var.tags]
+}
+
+run "tags_aws_prefix_fails" {
+  command = plan
+
+  variables {
+    tags = { "aws:reserved" = "x" }
+  }
+
+  expect_failures = [var.tags]
+}
+
+run "tags_bad_character_fails" {
+  command = plan
+
+  variables {
+    tags = { team = "a|b" }
+  }
+
+  expect_failures = [var.tags]
+}
+
+run "path_name_accepted" {
+  command = plan
+
+  variables {
+    name = "db/master+user=1@x.y_z"
+  }
+
+  assert {
+    condition     = aws_secretsmanager_secret.this.name == "orders-dev-db/master+user=1@x.y_z"
+    error_message = "Every character of the secret name set is accepted in name."
+  }
+}
+
+run "name_charset_fails" {
+  command = plan
+
+  variables {
+    name = "db password"
+  }
+
+  expect_failures = [var.name]
+}
+
+run "name_empty_fails" {
   command = plan
 
   variables {
     name = ""
   }
 
-  assert {
-    condition     = aws_secretsmanager_secret.this.name == "core-prod"
-    error_message = "With an empty name the secret name must fall back to <application>-<environment>."
-  }
+  expect_failures = [var.name]
 }
 
-run "naming_uses_name_prefix_when_set" {
+run "application_charset_fails" {
   command = plan
 
   variables {
-    name        = null
-    name_prefix = "core-prod-api-key-"
+    application = "orders!"
   }
 
-  assert {
-    condition     = aws_secretsmanager_secret.this.name_prefix == "core-prod-api-key-"
-    error_message = "name_prefix must flow through to the secret."
-  }
-
-  assert {
-    condition     = aws_secretsmanager_secret.this.tags["Name"] == "core-prod-api-key-"
-    error_message = "With name_prefix the Name tag must be the prefix."
-  }
+  expect_failures = [var.application]
 }
 
-# ------------------------------------------------------------------------------
-# Tags
-# ------------------------------------------------------------------------------
-
-run "tags_include_governance_and_caller_tags" {
+run "rendered_name_256_pass" {
   command = plan
 
   variables {
-    tags = {
-      CostCenter = "1234"
-      Team       = "platform"
-    }
+    name = replace(format("%245s", ""), " ", "n")
   }
 
   assert {
-    condition     = aws_secretsmanager_secret.this.tags["Application"] == "core"
-    error_message = "Secret must carry the Application governance tag."
-  }
-
-  assert {
-    condition     = aws_secretsmanager_secret.this.tags["Environment"] == "prod"
-    error_message = "Secret must carry the Environment governance tag."
-  }
-
-  assert {
-    condition     = aws_secretsmanager_secret.this.tags["Name"] == "core-prod-db-credentials"
-    error_message = "Secret must carry the Name governance tag."
-  }
-
-  assert {
-    condition     = aws_secretsmanager_secret.this.tags["ManagedBy"] == "Terraform"
-    error_message = "Secret must carry ManagedBy = Terraform."
-  }
-
-  assert {
-    condition     = aws_secretsmanager_secret.this.tags["CostCenter"] == "1234" && aws_secretsmanager_secret.this.tags["Team"] == "platform"
-    error_message = "Caller tags from var.tags must be preserved on the secret."
+    condition     = length(aws_secretsmanager_secret.this.name) == 256
+    error_message = "A rendered name of 256 characters is accepted."
   }
 }
 
-run "tags_governance_take_precedence_over_caller_tags" {
+run "rendered_name_too_long_fails" {
   command = plan
 
   variables {
-    tags = {
-      Application = "other-app"
-      Environment = "dev"
-      Name        = "other-name"
-      ManagedBy   = "Manual"
-      CostCenter  = "1234"
-    }
-  }
-
-  assert {
-    condition     = aws_secretsmanager_secret.this.tags["Application"] == "core"
-    error_message = "A caller tag must not overwrite the Application governance tag."
-  }
-
-  assert {
-    condition     = aws_secretsmanager_secret.this.tags["Environment"] == "prod"
-    error_message = "A caller tag must not overwrite the Environment governance tag."
-  }
-
-  assert {
-    condition     = aws_secretsmanager_secret.this.tags["Name"] == "core-prod-db-credentials"
-    error_message = "A caller tag must not overwrite the Name governance tag."
-  }
-
-  assert {
-    condition     = aws_secretsmanager_secret.this.tags["ManagedBy"] == "Terraform"
-    error_message = "A caller tag must not overwrite the ManagedBy governance tag."
-  }
-
-  assert {
-    condition     = aws_secretsmanager_secret.this.tags["CostCenter"] == "1234"
-    error_message = "Non-governance caller tags must still be preserved."
-  }
-}
-
-# ------------------------------------------------------------------------------
-# Security defaults and shipped parameter defaults
-# ------------------------------------------------------------------------------
-
-run "security_defaults_enforced" {
-  command = plan
-
-  assert {
-    condition     = aws_secretsmanager_secret.this.kms_key_id == var.kms_key_arn
-    error_message = "The secret must be encrypted with the caller's KMS key."
-  }
-
-  assert {
-    condition     = aws_secretsmanager_secret.this.recovery_window_in_days == 30
-    error_message = "Default recovery window must be 30 days."
-  }
-
-  assert {
-    condition     = aws_secretsmanager_secret.this.force_overwrite_replica_secret == false
-    error_message = "Replica secrets must not be force-overwritten by default."
-  }
-
-  assert {
-    condition     = aws_secretsmanager_secret.this.description == null && aws_secretsmanager_secret.this.type == null
-    error_message = "description and type must default to null."
-  }
-
-  assert {
-    condition     = length(aws_secretsmanager_secret_policy.this) == 0
-    error_message = "No resource policy must be attached by default."
-  }
-
-  assert {
-    condition     = length(aws_secretsmanager_secret_rotation.this) == 0
-    error_message = "Rotation must be off by default."
-  }
-
-  assert {
-    condition     = length(aws_secretsmanager_secret_version.this) == 0
-    error_message = "No secret version must be created without a payload."
-  }
-
-  assert {
-    condition     = output.version_id == null && output.policy_id == null
-    error_message = "version_id and policy_id outputs must be null when those resources are not created."
-  }
-}
-
-run "resource_policy_blocks_public_access_by_default" {
-  command = apply
-
-  variables {
-    policy = "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Sid\":\"AllowAppRole\",\"Effect\":\"Allow\",\"Principal\":{\"AWS\":\"arn:aws:iam::123456789012:role/core-prod-app\"},\"Action\":\"secretsmanager:GetSecretValue\",\"Resource\":\"*\"}]}"
-  }
-
-  assert {
-    condition     = length(aws_secretsmanager_secret_policy.this) == 1
-    error_message = "A resource policy must be attached when policy is set."
-  }
-
-  assert {
-    condition     = aws_secretsmanager_secret_policy.this[0].block_public_policy == true
-    error_message = "block_public_policy must default to true."
-  }
-
-  assert {
-    condition     = aws_secretsmanager_secret_policy.this[0].policy == var.policy
-    error_message = "The resource policy must be the policy passed in."
-  }
-
-  assert {
-    condition     = aws_secretsmanager_secret_policy.this[0].secret_arn == aws_secretsmanager_secret.this.arn
-    error_message = "The resource policy must be attached to the module's secret."
-  }
-
-  assert {
-    condition     = output.policy_id == aws_secretsmanager_secret_policy.this[0].id
-    error_message = "policy_id output must expose the resource policy id."
-  }
-}
-
-run "rotation_wired_when_configured" {
-  command = apply
-
-  variables {
-    rotation_config = {
-      rotation_lambda_arn = "arn:aws:lambda:us-west-2:123456789012:function:core-prod-secrets-rotator"
-      rotation_rules = {
-        automatically_after_days = 30
-      }
-    }
-  }
-
-  assert {
-    condition     = length(aws_secretsmanager_secret_rotation.this) == 1
-    error_message = "Rotation must be configured when rotation_config is set."
-  }
-
-  assert {
-    condition     = aws_secretsmanager_secret_rotation.this[0].secret_id == aws_secretsmanager_secret.this.id
-    error_message = "Rotation must target the module's secret."
-  }
-
-  assert {
-    condition     = aws_secretsmanager_secret_rotation.this[0].rotation_lambda_arn == "arn:aws:lambda:us-west-2:123456789012:function:core-prod-secrets-rotator"
-    error_message = "rotation_lambda_arn must flow through to the rotation."
-  }
-
-  assert {
-    condition     = aws_secretsmanager_secret_rotation.this[0].rotate_immediately == true
-    error_message = "rotate_immediately must default to true."
-  }
-
-  assert {
-    condition     = aws_secretsmanager_secret_rotation.this[0].rotation_rules[0].automatically_after_days == 30
-    error_message = "rotation_rules.automatically_after_days must flow through to the rotation."
-  }
-}
-
-run "rotation_schedule_overrides_flow_through" {
-  command = plan
-
-  variables {
-    rotation_config = {
-      rotation_lambda_arn = "arn:aws:lambda:us-west-2:123456789012:function:core-prod-secrets-rotator"
-      rotate_immediately  = false
-      rotation_rules = {
-        duration            = "3h"
-        schedule_expression = "rate(10 days)"
-      }
-    }
-  }
-
-  assert {
-    condition     = aws_secretsmanager_secret_rotation.this[0].rotate_immediately == false
-    error_message = "rotate_immediately = false must flow through to the rotation."
-  }
-
-  assert {
-    condition     = aws_secretsmanager_secret_rotation.this[0].rotation_rules[0].schedule_expression == "rate(10 days)"
-    error_message = "rotation_rules.schedule_expression must flow through to the rotation."
-  }
-
-  assert {
-    condition     = aws_secretsmanager_secret_rotation.this[0].rotation_rules[0].duration == "3h"
-    error_message = "rotation_rules.duration must flow through to the rotation."
-  }
-
-  assert {
-    condition     = aws_secretsmanager_secret_rotation.this[0].rotation_rules[0].automatically_after_days == null
-    error_message = "Unset rotation_rules.automatically_after_days must stay null."
-  }
-}
-
-# ------------------------------------------------------------------------------
-# Secret payloads
-# ------------------------------------------------------------------------------
-
-run "secret_string_creates_version" {
-  command = apply
-
-  variables {
-    secret_string = "{\"username\":\"app\",\"password\":\"example-only\"}"
-  }
-
-  assert {
-    condition     = length(aws_secretsmanager_secret_version.this) == 1
-    error_message = "A secret version must be created when secret_string is set."
-  }
-
-  assert {
-    condition     = aws_secretsmanager_secret_version.this[0].secret_id == aws_secretsmanager_secret.this.id
-    error_message = "The secret version must belong to the module's secret."
-  }
-
-  assert {
-    condition     = aws_secretsmanager_secret_version.this[0].secret_string == var.secret_string
-    error_message = "secret_string must flow through to the secret version."
-  }
-
-  assert {
-    condition     = output.version_id == aws_secretsmanager_secret_version.this[0].version_id
-    error_message = "version_id output must expose the secret version id."
-  }
-}
-
-run "secret_binary_creates_version" {
-  command = plan
-
-  variables {
-    secret_binary = base64encode("example-binary-payload")
-  }
-
-  assert {
-    condition     = length(aws_secretsmanager_secret_version.this) == 1
-    error_message = "A secret version must be created when secret_binary is set."
-  }
-
-  assert {
-    condition     = aws_secretsmanager_secret_version.this[0].secret_binary == var.secret_binary
-    error_message = "secret_binary must flow through to the secret version."
-  }
-
-  assert {
-    condition     = aws_secretsmanager_secret_version.this[0].secret_string == null
-    error_message = "secret_string must stay null when only secret_binary is set."
-  }
-}
-
-run "write_only_secret_string_kept_out_of_state" {
-  command = apply
-
-  variables {
-    secret_string_wo         = "{\"username\":\"app\",\"password\":\"example-only\"}"
-    secret_string_wo_version = 1
-  }
-
-  assert {
-    condition     = length(aws_secretsmanager_secret_version.this) == 1
-    error_message = "A secret version must be created when secret_string_wo is set."
-  }
-
-  assert {
-    condition     = aws_secretsmanager_secret_version.this[0].secret_string_wo == null
-    error_message = "secret_string_wo is write-only and must never be persisted in state."
-  }
-
-  assert {
-    condition     = aws_secretsmanager_secret_version.this[0].secret_string == null
-    error_message = "The write-only payload must not be copied into the stateful secret_string."
-  }
-
-  assert {
-    condition     = aws_secretsmanager_secret_version.this[0].secret_string_wo_version == 1
-    error_message = "secret_string_wo_version must flow through to trigger write-only updates."
-  }
-}
-
-# ------------------------------------------------------------------------------
-# Parameter overrides
-# ------------------------------------------------------------------------------
-
-run "parameter_overrides_flow_through" {
-  command = plan
-
-  variables {
-    description                    = "Database credentials for the core service"
-    recovery_window_in_days        = 7
-    force_overwrite_replica_secret = true
-    region                         = "us-west-2"
-    policy                         = "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Sid\":\"AllowAppRole\",\"Effect\":\"Allow\",\"Principal\":{\"AWS\":\"arn:aws:iam::123456789012:role/core-prod-app\"},\"Action\":\"secretsmanager:GetSecretValue\",\"Resource\":\"*\"}]}"
-    block_public_policy            = false
-    secret_string                  = "example-only"
-    version_stages                 = ["AWSCURRENT", "INITIAL"]
-  }
-
-  assert {
-    condition     = aws_secretsmanager_secret.this.description == "Database credentials for the core service"
-    error_message = "description must flow through to the secret."
-  }
-
-  assert {
-    condition     = aws_secretsmanager_secret.this.recovery_window_in_days == 7
-    error_message = "recovery_window_in_days must flow through to the secret."
-  }
-
-  assert {
-    condition     = aws_secretsmanager_secret.this.force_overwrite_replica_secret == true
-    error_message = "force_overwrite_replica_secret must flow through to the secret."
-  }
-
-  assert {
-    condition     = aws_secretsmanager_secret.this.region == "us-west-2" && aws_secretsmanager_secret_policy.this[0].region == "us-west-2" && aws_secretsmanager_secret_version.this[0].region == "us-west-2"
-    error_message = "region must flow through to the secret, its policy and its version."
-  }
-
-  assert {
-    condition     = aws_secretsmanager_secret_policy.this[0].block_public_policy == false
-    error_message = "block_public_policy must flow through to the resource policy."
-  }
-
-  assert {
-    condition     = aws_secretsmanager_secret_version.this[0].version_stages == toset(["AWSCURRENT", "INITIAL"])
-    error_message = "version_stages must flow through to the secret version."
-  }
-}
-
-run "recovery_window_zero_allows_force_delete" {
-  command = plan
-
-  variables {
-    recovery_window_in_days = 0
-  }
-
-  assert {
-    condition     = aws_secretsmanager_secret.this.recovery_window_in_days == 0
-    error_message = "recovery_window_in_days = 0 (force delete) must be accepted."
-  }
-}
-
-# ------------------------------------------------------------------------------
-# Validation
-# ------------------------------------------------------------------------------
-
-run "rejects_invalid_environment" {
-  command = plan
-
-  variables {
-    environment = "Prod_Env"
-  }
-
-  expect_failures = [var.environment]
-}
-
-run "rejects_name_and_name_prefix_together" {
-  command = plan
-
-  variables {
-    name        = "db-credentials"
-    name_prefix = "core-prod-db-"
+    name = replace(format("%246s", ""), " ", "n")
   }
 
   expect_failures = [var.name]
 }
 
-run "rejects_recovery_window_between_1_and_6_days" {
+# ---------------------------------------------------------------------------------------------
+# B4 environment is a label
+# ---------------------------------------------------------------------------------------------
+
+run "environment_prod_same_defaults" {
   command = plan
 
   variables {
-    recovery_window_in_days = 5
+    environment = "prod"
   }
 
-  expect_failures = [var.recovery_window_in_days]
+  assert {
+    condition     = aws_secretsmanager_secret.this.name == "orders-prod-db" && aws_secretsmanager_secret.this.recovery_window_in_days == 30 && length(aws_secretsmanager_secret_rotation.this) == 0 && length(aws_secretsmanager_secret_policy.this) == 0
+    error_message = "prod changes only the name and tag; every default is the same as dev."
+  }
 }
 
-run "rejects_recovery_window_above_30_days" {
+run "environment_qa_fails" {
   command = plan
 
   variables {
-    recovery_window_in_days = 31
+    environment = "qa"
   }
 
-  expect_failures = [var.recovery_window_in_days]
+  expect_failures = [var.environment]
 }
 
-run "rejects_secret_string_with_write_only_string" {
+# ---------------------------------------------------------------------------------------------
+# B5 KMS key: input form and the inline key check
+# ---------------------------------------------------------------------------------------------
+
+# kms_key_arn = null is rejected by nullable = false before any validation runs ("required
+# variable may not be set to null"). Terraform reports that as a hard error, not a checkable
+# failure, so expect_failures cannot catch it and a null run would abort this file. The empty
+# string is the checkable form of a missing key.
+run "kms_empty_fails" {
   command = plan
 
   variables {
-    secret_string    = "example-only"
-    secret_string_wo = "example-only"
+    kms_key_arn = ""
   }
 
-  expect_failures = [aws_secretsmanager_secret_version.this]
+  expect_failures = [var.kms_key_arn]
 }
 
-run "rejects_secret_string_with_secret_binary" {
+run "kms_alias_fails" {
   command = plan
 
   variables {
-    secret_string = "example-only"
-    secret_binary = base64encode("example-binary-payload")
+    kms_key_arn = "alias/aws/secretsmanager"
   }
 
-  expect_failures = [aws_secretsmanager_secret_version.this]
+  expect_failures = [var.kms_key_arn]
+}
+
+run "kms_alias_arn_fails" {
+  command = plan
+
+  variables {
+    kms_key_arn = "arn:aws:kms:us-east-1:111122223333:alias/orders"
+  }
+
+  expect_failures = [var.kms_key_arn]
+}
+
+run "kms_disabled_fails" {
+  command = plan
+
+  override_data {
+    target = data.aws_kms_key.this
+    values = {
+      arn            = "arn:aws:kms:us-east-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
+      key_state      = "Disabled"
+      enabled        = false
+      key_manager    = "CUSTOMER"
+      key_spec       = "SYMMETRIC_DEFAULT"
+      key_usage      = "ENCRYPT_DECRYPT"
+      aws_account_id = "111122223333"
+    }
+  }
+
+  expect_failures = [data.aws_kms_key.this]
+}
+
+run "kms_pending_deletion_fails" {
+  command = plan
+
+  override_data {
+    target = data.aws_kms_key.this
+    values = {
+      arn            = "arn:aws:kms:us-east-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
+      key_state      = "PendingDeletion"
+      enabled        = false
+      key_manager    = "CUSTOMER"
+      key_spec       = "SYMMETRIC_DEFAULT"
+      key_usage      = "ENCRYPT_DECRYPT"
+      aws_account_id = "111122223333"
+    }
+  }
+
+  expect_failures = [data.aws_kms_key.this]
+}
+
+run "kms_aws_managed_fails" {
+  command = plan
+
+  override_data {
+    target = data.aws_kms_key.this
+    values = {
+      arn            = "arn:aws:kms:us-east-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
+      key_state      = "Enabled"
+      enabled        = true
+      key_manager    = "AWS"
+      key_spec       = "SYMMETRIC_DEFAULT"
+      key_usage      = "ENCRYPT_DECRYPT"
+      aws_account_id = "111122223333"
+    }
+  }
+
+  expect_failures = [data.aws_kms_key.this]
+}
+
+run "kms_rsa_fails" {
+  command = plan
+
+  override_data {
+    target = data.aws_kms_key.this
+    values = {
+      arn            = "arn:aws:kms:us-east-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
+      key_state      = "Enabled"
+      enabled        = true
+      key_manager    = "CUSTOMER"
+      key_spec       = "RSA_2048"
+      key_usage      = "ENCRYPT_DECRYPT"
+      aws_account_id = "111122223333"
+    }
+  }
+
+  expect_failures = [data.aws_kms_key.this]
+}
+
+run "kms_hmac_fails" {
+  command = plan
+
+  override_data {
+    target = data.aws_kms_key.this
+    values = {
+      arn            = "arn:aws:kms:us-east-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
+      key_state      = "Enabled"
+      enabled        = true
+      key_manager    = "CUSTOMER"
+      key_spec       = "HMAC_256"
+      key_usage      = "GENERATE_VERIFY_MAC"
+      aws_account_id = "111122223333"
+    }
+  }
+
+  expect_failures = [data.aws_kms_key.this]
+}
+
+# Only the example account appears in this file: the caller runs in a different (mocked, non-ID)
+# account, so the key in 111122223333 is in another account than the caller.
+run "kms_other_account_fails" {
+  command = plan
+
+  override_data {
+    target = data.aws_caller_identity.current
+    values = {
+      account_id = "caller-account"
+      arn        = "arn:aws:iam::caller-account:role/terraform"
+      user_id    = "AROAEXAMPLEID:terraform"
+    }
+  }
+
+  expect_failures = [data.aws_kms_key.this]
+}
+
+# ---------------------------------------------------------------------------------------------
+# Secret settings
+# ---------------------------------------------------------------------------------------------
+
+run "secret_settings" {
+  command = plan
+
+  variables {
+    secret = {
+      description             = "Database password for orders."
+      recovery_window_in_days = 7
+    }
+  }
+
+  assert {
+    condition     = aws_secretsmanager_secret.this.description == "Database password for orders." && aws_secretsmanager_secret.this.recovery_window_in_days == 7
+    error_message = "description and recovery_window_in_days are passed through."
+  }
+}
+
+run "recovery_window_zero_pass" {
+  command = plan
+
+  variables {
+    secret = {
+      recovery_window_in_days = 0
+    }
+  }
+
+  assert {
+    condition     = aws_secretsmanager_secret.this.recovery_window_in_days == 0
+    error_message = "0 (delete without recovery) is accepted."
+  }
+}
+
+run "recovery_window_1_fails" {
+  command = plan
+
+  variables {
+    secret = {
+      recovery_window_in_days = 1
+    }
+  }
+
+  expect_failures = [var.secret]
+}
+
+run "recovery_window_6_fails" {
+  command = plan
+
+  variables {
+    secret = {
+      recovery_window_in_days = 6
+    }
+  }
+
+  expect_failures = [var.secret]
+}
+
+run "recovery_window_31_fails" {
+  command = plan
+
+  variables {
+    secret = {
+      recovery_window_in_days = 31
+    }
+  }
+
+  expect_failures = [var.secret]
+}
+
+run "recovery_window_fraction_fails" {
+  command = plan
+
+  variables {
+    secret = {
+      recovery_window_in_days = 7.5
+    }
+  }
+
+  expect_failures = [var.secret]
+}
+
+run "description_too_long_fails" {
+  command = plan
+
+  variables {
+    secret = {
+      description = replace(format("%2049s", ""), " ", "d")
+    }
+  }
+
+  expect_failures = [var.secret]
+}
+
+# ---------------------------------------------------------------------------------------------
+# Write-only value
+# ---------------------------------------------------------------------------------------------
+
+run "write_only_value" {
+  command = apply
+
+  variables {
+    secret_string_wo         = "placeholder-not-a-real-secret"
+    secret_string_wo_version = 1
+  }
+
+  assert {
+    condition     = keys(aws_secretsmanager_secret_version.this) == ["this"]
+    error_message = "A value with a counter creates the version at key \"this\"."
+  }
+
+  assert {
+    condition     = aws_secretsmanager_secret_version.this["this"].secret_string_wo == null
+    error_message = "The write-only value is not stored in state."
+  }
+
+  assert {
+    condition     = aws_secretsmanager_secret_version.this["this"].secret_string == null && aws_secretsmanager_secret_version.this["this"].secret_binary == null
+    error_message = "secret_string and secret_binary are never set."
+  }
+
+  assert {
+    condition     = aws_secretsmanager_secret_version.this["this"].secret_string_wo_version == 1
+    error_message = "The counter is stored in state."
+  }
+
+  assert {
+    condition     = aws_secretsmanager_secret_version.this["this"].secret_id == output.id
+    error_message = "The version is written to this secret."
+  }
+
+  assert {
+    condition     = output.version_id == "11111111-2222-3333-4444-555555555555"
+    error_message = "version_id is exported when a value is written."
+  }
+
+  assert {
+    condition = alltrue([
+      for value in [output.id, output.arn, output.name, output.kms_key_arn, output.version_id] :
+      value != "placeholder-not-a-real-secret" && !strcontains(value, "placeholder-not-a-real-secret")
+    ])
+    error_message = "No output holds or contains the value."
+  }
+}
+
+run "no_value_no_version" {
+  command = plan
+
+  assert {
+    condition     = length(aws_secretsmanager_secret_version.this) == 0
+    error_message = "Without a value and counter no version is created."
+  }
+}
+
+run "value_without_counter_fails" {
+  command = plan
+
+  variables {
+    secret_string_wo = "placeholder-not-a-real-secret"
+  }
+
+  expect_failures = [var.secret_string_wo_version]
+}
+
+run "counter_without_value_fails" {
+  command = plan
+
+  variables {
+    secret_string_wo_version = 1
+  }
+
+  expect_failures = [var.secret_string_wo_version]
+}
+
+run "empty_value_fails" {
+  command = plan
+
+  variables {
+    secret_string_wo         = ""
+    secret_string_wo_version = 1
+  }
+
+  expect_failures = [var.secret_string_wo]
+}
+
+run "value_65536_pass" {
+  command = plan
+
+  variables {
+    secret_string_wo         = replace(format("%65536s", ""), " ", "a")
+    secret_string_wo_version = 1
+  }
+
+  assert {
+    condition     = length(aws_secretsmanager_secret_version.this) == 1
+    error_message = "A value of 65536 characters is accepted."
+  }
+}
+
+run "value_too_long_fails" {
+  command = plan
+
+  variables {
+    secret_string_wo         = replace(format("%65537s", ""), " ", "a")
+    secret_string_wo_version = 1
+  }
+
+  expect_failures = [var.secret_string_wo]
+}
+
+# 32,769 two-byte characters are 65,538 bytes: under the character count, over the byte limit.
+run "value_multibyte_too_long_fails" {
+  command = plan
+
+  variables {
+    secret_string_wo         = replace(format("%32769s", ""), " ", "é")
+    secret_string_wo_version = 1
+  }
+
+  expect_failures = [var.secret_string_wo]
+}
+
+# Byte limit boundary: 32,768 two-byte characters are exactly 65,536 bytes and pass.
+run "value_multibyte_65536_bytes_pass" {
+  command = plan
+
+  variables {
+    secret_string_wo         = replace(format("%32768s", ""), " ", "é")
+    secret_string_wo_version = 1
+  }
+
+  assert {
+    condition     = length(aws_secretsmanager_secret_version.this) == 1
+    error_message = "A value of 32,768 two-byte characters (65,536 bytes) is accepted."
+  }
+}
+
+run "fractional_counter_fails" {
+  command = plan
+
+  variables {
+    secret_string_wo         = "placeholder-not-a-real-secret"
+    secret_string_wo_version = 1.5
+  }
+
+  expect_failures = [var.secret_string_wo_version]
+}
+
+# ---------------------------------------------------------------------------------------------
+# B6, B7 reader resource policy
+# ---------------------------------------------------------------------------------------------
+
+run "policy_off_by_default" {
+  command = plan
+
+  assert {
+    condition     = length(aws_secretsmanager_secret_policy.this) == 0
+    error_message = "No resource policy without reader_role_arns."
+  }
+}
+
+run "policy_shape" {
+  command = plan
+
+  variables {
+    reader_role_arns = {
+      api    = "arn:aws:iam::111122223333:role/orders-dev-api"
+      worker = "arn:aws:iam::111122223333:role/service/orders-dev-worker"
+    }
+  }
+
+  assert {
+    condition     = keys(aws_secretsmanager_secret_policy.this) == ["this"] && aws_secretsmanager_secret_policy.this["this"].block_public_policy == true
+    error_message = "reader_role_arns creates the policy at key \"this\" with block_public_policy = true."
+  }
+
+  assert {
+    condition = jsondecode(aws_secretsmanager_secret_policy.this["this"].policy) == {
+      Version = "2012-10-17"
+      Statement = [
+        {
+          Sid    = "ReaderRoles"
+          Effect = "Allow"
+          Principal = {
+            AWS = ["arn:aws:iam::111122223333:role/orders-dev-api", "arn:aws:iam::111122223333:role/service/orders-dev-worker"]
+          }
+          Action   = "secretsmanager:GetSecretValue"
+          Resource = "*"
+        },
+      ]
+    }
+    error_message = "The policy has one statement: the listed roles may call GetSecretValue on this secret, nothing else."
+  }
+}
+
+run "reader_user_arn_fails" {
+  command = plan
+
+  variables {
+    reader_role_arns = {
+      human = "arn:aws:iam::111122223333:user/alice"
+    }
+  }
+
+  expect_failures = [var.reader_role_arns]
+}
+
+run "reader_sns_arn_fails" {
+  command = plan
+
+  variables {
+    reader_role_arns = {
+      topic = "arn:aws:sns:us-east-1:111122223333:orders"
+    }
+  }
+
+  expect_failures = [var.reader_role_arns]
+}
+
+run "reader_wildcard_fails" {
+  command = plan
+
+  variables {
+    reader_role_arns = {
+      everyone = "*"
+    }
+  }
+
+  expect_failures = [var.reader_role_arns]
+}
+
+# The caller and its key run in a different (mocked, non-ID) account, so a reader role in
+# 111122223333 is a cross-account reader.
+run "reader_cross_account_fails" {
+  command = plan
+
+  override_data {
+    target = data.aws_caller_identity.current
+    values = {
+      account_id = "caller-account"
+      arn        = "arn:aws:iam::caller-account:role/terraform"
+      user_id    = "AROAEXAMPLEID:terraform"
+    }
+  }
+
+  override_data {
+    target = data.aws_kms_key.this
+    values = {
+      arn            = "arn:aws:kms:us-east-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
+      key_state      = "Enabled"
+      enabled        = true
+      key_manager    = "CUSTOMER"
+      key_spec       = "SYMMETRIC_DEFAULT"
+      key_usage      = "ENCRYPT_DECRYPT"
+      aws_account_id = "caller-account"
+    }
+  }
+
+  variables {
+    reader_role_arns = {
+      partner = "arn:aws:iam::111122223333:role/reader"
+    }
+  }
+
+  expect_failures = [aws_secretsmanager_secret_policy.this]
+}
+
+run "reader_other_partition_fails" {
+  command = plan
+
+  variables {
+    reader_role_arns = {
+      gov = "arn:aws-us-gov:iam::111122223333:role/reader"
+    }
+  }
+
+  expect_failures = [aws_secretsmanager_secret_policy.this]
+}
+
+run "policy_too_long_fails" {
+  command = plan
+
+  variables {
+    reader_role_arns = { for index in range(300) : "reader${index}" => "arn:aws:iam::111122223333:role/orders-dev-reader-with-a-long-role-name-${index}" }
+  }
+
+  expect_failures = [aws_secretsmanager_secret_policy.this]
+}
+
+# ---------------------------------------------------------------------------------------------
+# Rotation
+# ---------------------------------------------------------------------------------------------
+
+run "rotation_off_by_default" {
+  command = plan
+
+  assert {
+    condition     = length(aws_secretsmanager_secret_rotation.this) == 0
+    error_message = "rotation.create defaults to false: no rotation resource."
+  }
+}
+
+run "rotation_on" {
+  command = plan
+
+  variables {
+    secret_string_wo         = "placeholder-not-a-real-secret"
+    secret_string_wo_version = 1
+    rotation = {
+      create                   = true
+      lambda_arn               = "arn:aws:lambda:us-east-1:111122223333:function:orders-dev-rotator"
+      automatically_after_days = 30
+    }
+  }
+
+  assert {
+    condition     = keys(aws_secretsmanager_secret_rotation.this) == ["this"]
+    error_message = "rotation.create = true creates the rotation at key \"this\"."
+  }
+
+  assert {
+    condition     = aws_secretsmanager_secret_rotation.this["this"].rotate_immediately == false
+    error_message = "rotate_immediately defaults to false (only testSecret runs at apply)."
+  }
+
+  assert {
+    condition     = aws_secretsmanager_secret_rotation.this["this"].rotation_lambda_arn == "arn:aws:lambda:us-east-1:111122223333:function:orders-dev-rotator"
+    error_message = "The caller's function ARN is used."
+  }
+
+  assert {
+    condition     = aws_secretsmanager_secret_rotation.this["this"].rotation_rules[0].automatically_after_days == 30 && aws_secretsmanager_secret_rotation.this["this"].rotation_rules[0].schedule_expression == null && aws_secretsmanager_secret_rotation.this["this"].rotation_rules[0].duration == null
+    error_message = "Only automatically_after_days is set in rotation_rules."
+  }
+
+  assert {
+    condition     = aws_secretsmanager_secret_rotation.this["this"].external_secret_rotation_role_arn == null && length(aws_secretsmanager_secret_rotation.this["this"].external_secret_rotation_metadata) == 0
+    error_message = "The managed external secret rotation arguments are left unset."
+  }
+}
+
+run "rotation_rate_hours_with_window" {
+  command = plan
+
+  variables {
+    rotation = {
+      create              = true
+      lambda_arn          = "arn:aws:lambda:us-east-1:111122223333:function:orders-dev-rotator:live"
+      schedule_expression = "rate(4 hours)"
+      duration            = "4h"
+      rotate_immediately  = true
+    }
+  }
+
+  assert {
+    condition     = aws_secretsmanager_secret_rotation.this["this"].rotation_rules[0].schedule_expression == "rate(4 hours)" && aws_secretsmanager_secret_rotation.this["this"].rotation_rules[0].duration == "4h" && aws_secretsmanager_secret_rotation.this["this"].rotation_rules[0].automatically_after_days == null
+    error_message = "schedule_expression and duration are passed through."
+  }
+
+  assert {
+    condition     = aws_secretsmanager_secret_rotation.this["this"].rotate_immediately == true
+    error_message = "rotate_immediately = true is passed through."
+  }
+}
+
+run "rotation_cron_pass" {
+  command = plan
+
+  variables {
+    rotation = {
+      create              = true
+      lambda_arn          = "arn:aws:lambda:us-east-1:111122223333:function:orders-dev-rotator"
+      schedule_expression = "cron(0 1 ? 1/3 SUN#1 *)"
+      duration            = "3h"
+    }
+  }
+
+  assert {
+    condition     = aws_secretsmanager_secret_rotation.this["this"].rotation_rules[0].schedule_expression == "cron(0 1 ? 1/3 SUN#1 *)"
+    error_message = "A cron expression from the AWS examples is accepted."
+  }
+}
+
+run "rotation_cron_hour_step_pass" {
+  command = plan
+
+  variables {
+    rotation = {
+      create              = true
+      lambda_arn          = "arn:aws:lambda:us-east-1:111122223333:function:orders-dev-rotator"
+      schedule_expression = "cron(0 8/8 * * ? *)"
+    }
+  }
+
+  assert {
+    condition     = length(aws_secretsmanager_secret_rotation.this) == 1
+    error_message = "An hour increment of 8 is accepted."
+  }
+}
+
+run "rotation_cron_4_hour_list_pass" {
+  command = plan
+
+  variables {
+    rotation = {
+      create              = true
+      lambda_arn          = "arn:aws:lambda:us-east-1:111122223333:function:orders-dev-rotator"
+      schedule_expression = "cron(0 2,6,10,14,18,22 * * ? *)"
+      duration            = "2h"
+    }
+  }
+
+  assert {
+    condition     = aws_secretsmanager_secret_rotation.this["this"].rotation_rules[0].schedule_expression == "cron(0 2,6,10,14,18,22 * * ? *)"
+    error_message = "A 4-hour cadence (4 hours apart, also across midnight) is accepted."
+  }
+}
+
+run "rotation_rate_days_pass" {
+  command = plan
+
+  variables {
+    rotation = {
+      create              = true
+      lambda_arn          = "arn:aws:lambda:us-east-1:111122223333:function:orders-dev-rotator"
+      schedule_expression = "rate(999 days)"
+      duration            = "24h"
+    }
+  }
+
+  assert {
+    condition     = length(aws_secretsmanager_secret_rotation.this) == 1
+    error_message = "rate(999 days) with a 24h window is accepted."
+  }
+}
+
+run "rotation_no_schedule_fails" {
+  command = plan
+
+  variables {
+    rotation = {
+      create     = true
+      lambda_arn = "arn:aws:lambda:us-east-1:111122223333:function:orders-dev-rotator"
+    }
+  }
+
+  expect_failures = [var.rotation]
+}
+
+run "rotation_two_schedules_fails" {
+  command = plan
+
+  variables {
+    rotation = {
+      create                   = true
+      lambda_arn               = "arn:aws:lambda:us-east-1:111122223333:function:orders-dev-rotator"
+      automatically_after_days = 30
+      schedule_expression      = "rate(30 days)"
+    }
+  }
+
+  expect_failures = [var.rotation]
+}
+
+run "rotation_no_lambda_fails" {
+  command = plan
+
+  variables {
+    rotation = {
+      create                   = true
+      automatically_after_days = 30
+    }
+  }
+
+  expect_failures = [var.rotation]
+}
+
+run "rotation_bad_lambda_arn_fails" {
+  command = plan
+
+  variables {
+    rotation = {
+      create                   = true
+      lambda_arn               = "arn:aws:iam::111122223333:role/orders-dev-rotator"
+      automatically_after_days = 30
+    }
+  }
+
+  expect_failures = [var.rotation]
+}
+
+run "rotation_days_zero_fails" {
+  command = plan
+
+  variables {
+    rotation = {
+      create                   = true
+      lambda_arn               = "arn:aws:lambda:us-east-1:111122223333:function:orders-dev-rotator"
+      automatically_after_days = 0
+    }
+  }
+
+  expect_failures = [var.rotation]
+}
+
+run "rotation_days_1001_fails" {
+  command = plan
+
+  variables {
+    rotation = {
+      create                   = true
+      lambda_arn               = "arn:aws:lambda:us-east-1:111122223333:function:orders-dev-rotator"
+      automatically_after_days = 1001
+    }
+  }
+
+  expect_failures = [var.rotation]
+}
+
+run "rotation_cron_minute_fails" {
+  command = plan
+
+  variables {
+    rotation = {
+      create              = true
+      lambda_arn          = "arn:aws:lambda:us-east-1:111122223333:function:orders-dev-rotator"
+      schedule_expression = "cron(5 8 * * ? *)"
+    }
+  }
+
+  expect_failures = [var.rotation]
+}
+
+run "rotation_cron_year_fails" {
+  command = plan
+
+  variables {
+    rotation = {
+      create              = true
+      lambda_arn          = "arn:aws:lambda:us-east-1:111122223333:function:orders-dev-rotator"
+      schedule_expression = "cron(0 8 * * ? 2027)"
+    }
+  }
+
+  expect_failures = [var.rotation]
+}
+
+run "rotation_cron_no_question_mark_fails" {
+  command = plan
+
+  variables {
+    rotation = {
+      create              = true
+      lambda_arn          = "arn:aws:lambda:us-east-1:111122223333:function:orders-dev-rotator"
+      schedule_expression = "cron(0 8 * * * *)"
+    }
+  }
+
+  expect_failures = [var.rotation]
+}
+
+run "rotation_cron_two_question_marks_fails" {
+  command = plan
+
+  variables {
+    rotation = {
+      create              = true
+      lambda_arn          = "arn:aws:lambda:us-east-1:111122223333:function:orders-dev-rotator"
+      schedule_expression = "cron(0 8 ? * ? *)"
+    }
+  }
+
+  expect_failures = [var.rotation]
+}
+
+run "rotation_cron_hour_step_fails" {
+  command = plan
+
+  variables {
+    rotation = {
+      create              = true
+      lambda_arn          = "arn:aws:lambda:us-east-1:111122223333:function:orders-dev-rotator"
+      schedule_expression = "cron(0 0/2 * * ? *)"
+    }
+  }
+
+  expect_failures = [var.rotation]
+}
+
+run "rotation_cron_every_hour_fails" {
+  command = plan
+
+  variables {
+    rotation = {
+      create              = true
+      lambda_arn          = "arn:aws:lambda:us-east-1:111122223333:function:orders-dev-rotator"
+      schedule_expression = "cron(0 * * * ? *)"
+    }
+  }
+
+  expect_failures = [var.rotation]
+}
+
+run "rotation_cron_hour_list_gap_fails" {
+  command = plan
+
+  variables {
+    rotation = {
+      create              = true
+      lambda_arn          = "arn:aws:lambda:us-east-1:111122223333:function:orders-dev-rotator"
+      schedule_expression = "cron(0 0,1,2 * * ? *)"
+    }
+  }
+
+  expect_failures = [var.rotation]
+}
+
+# Just under the boundary: one 3-hour gap (1 to 4); every other gap, and the wrap from 20 to 1
+# (5 hours), is at least 4 hours.
+run "rotation_cron_3_hour_gap_fails" {
+  command = plan
+
+  variables {
+    rotation = {
+      create              = true
+      lambda_arn          = "arn:aws:lambda:us-east-1:111122223333:function:orders-dev-rotator"
+      schedule_expression = "cron(0 1,4,8,12,16,20 * * ? *)"
+    }
+  }
+
+  expect_failures = [var.rotation]
+}
+
+# Fails only across midnight: 2 to 23 is 21 hours, but 23 to 2 the next day is 3 hours.
+run "rotation_cron_midnight_wrap_fails" {
+  command = plan
+
+  variables {
+    rotation = {
+      create              = true
+      lambda_arn          = "arn:aws:lambda:us-east-1:111122223333:function:orders-dev-rotator"
+      schedule_expression = "cron(0 2,23 * * ? *)"
+    }
+  }
+
+  expect_failures = [var.rotation]
+}
+
+run "rotation_rate_3_hours_fails" {
+  command = plan
+
+  variables {
+    rotation = {
+      create              = true
+      lambda_arn          = "arn:aws:lambda:us-east-1:111122223333:function:orders-dev-rotator"
+      schedule_expression = "rate(3 hours)"
+    }
+  }
+
+  expect_failures = [var.rotation]
+}
+
+run "rotation_rate_1000_days_fails" {
+  command = plan
+
+  variables {
+    rotation = {
+      create              = true
+      lambda_arn          = "arn:aws:lambda:us-east-1:111122223333:function:orders-dev-rotator"
+      schedule_expression = "rate(1000 days)"
+    }
+  }
+
+  expect_failures = [var.rotation]
+}
+
+run "rotation_rate_bad_unit_fails" {
+  command = plan
+
+  variables {
+    rotation = {
+      create              = true
+      lambda_arn          = "arn:aws:lambda:us-east-1:111122223333:function:orders-dev-rotator"
+      schedule_expression = "rate(30 minutes)"
+    }
+  }
+
+  expect_failures = [var.rotation]
+}
+
+run "rotation_duration_longer_than_interval_fails" {
+  command = plan
+
+  variables {
+    rotation = {
+      create              = true
+      lambda_arn          = "arn:aws:lambda:us-east-1:111122223333:function:orders-dev-rotator"
+      schedule_expression = "rate(6 hours)"
+      duration            = "7h"
+    }
+  }
+
+  expect_failures = [var.rotation]
+}
+
+run "rotation_duration_format_fails" {
+  command = plan
+
+  variables {
+    rotation = {
+      create                   = true
+      lambda_arn               = "arn:aws:lambda:us-east-1:111122223333:function:orders-dev-rotator"
+      automatically_after_days = 30
+      duration                 = "3 hours"
+    }
+  }
+
+  expect_failures = [var.rotation]
+}
+
+run "rotation_duration_zero_fails" {
+  command = plan
+
+  variables {
+    rotation = {
+      create                   = true
+      lambda_arn               = "arn:aws:lambda:us-east-1:111122223333:function:orders-dev-rotator"
+      automatically_after_days = 30
+      duration                 = "0h"
+    }
+  }
+
+  expect_failures = [var.rotation]
+}
+
+run "rotation_duration_25h_fails" {
+  command = plan
+
+  variables {
+    rotation = {
+      create                   = true
+      lambda_arn               = "arn:aws:lambda:us-east-1:111122223333:function:orders-dev-rotator"
+      automatically_after_days = 30
+      duration                 = "25h"
+    }
+  }
+
+  expect_failures = [var.rotation]
 }

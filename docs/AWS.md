@@ -12,22 +12,26 @@ All AWS modules are organized into functional domain categories under `modules/a
 
 | Domain | Module Directory | Primary AWS Resources Managed | Compliance Baseline |
 | --- | --- | --- | :---: |
+| **Analytics** | [`modules/aws/analytics/opensearch/domain`](../modules/aws/analytics/opensearch/domain) | `aws_opensearch_domain`, `aws_opensearch_domain_saml_options`, `aws_security_group` | Encryption at Rest and In Transit |
+| | [`modules/aws/analytics/opensearch/serverless`](../modules/aws/analytics/opensearch/serverless) | `aws_opensearchserverless_collection`, `aws_opensearchserverless_collection_group`, `aws_opensearchserverless_security_policy`, `aws_opensearchserverless_access_policy` | KMS-encrypted Collections |
 | **Compute** | [`modules/aws/compute/batch`](../modules/aws/compute/batch) | `aws_batch_compute_environment`, `aws_batch_job_queue`, `aws_batch_job_definition` | SOC2 Type II |
 | | [`modules/aws/compute/ecs`](../modules/aws/compute/ecs) | `aws_ecs_cluster`, `aws_ecs_task_definition`, `aws_ecs_service` | AWS Container Security |
-| | [`modules/aws/compute/eks`](../modules/aws/compute/eks) | `aws_eks_cluster`, `aws_eks_node_group`, `aws_eks_addon` | CIS EKS Benchmark v1.4 |
+| | [`modules/aws/compute/eks/cluster`](../modules/aws/compute/eks/cluster) | `aws_eks_cluster`, `aws_eks_access_entry`, `aws_eks_identity_provider_config` | CIS EKS Benchmark v1.4 |
 | | [`modules/aws/compute/eks/cluster`](../modules/aws/compute/eks/cluster) | Standalone Control Plane, Secrets Envelope Encryption, OIDC Provider | CIS EKS Control Plane |
-| | [`modules/aws/compute/eks/node_group`](../modules/aws/compute/eks/node_group) | Managed Node Group, IMDSv2 Launch Template, KMS EBS Encryption | CIS EKS Worker Nodes |
+| | `compute/eks/node_group` (planned, not built) | Managed Node Group, IMDSv2 Launch Template, KMS EBS Encryption | CIS EKS Worker Nodes |
 | | [`modules/aws/compute/lambda`](../modules/aws/compute/lambda) | `aws_lambda_function`, `aws_lambda_alias`, `aws_cloudwatch_log_group` | CIS Serverless 1.1 |
 | **Database** | [`modules/aws/database/dynamodb`](../modules/aws/database/dynamodb) | `aws_dynamodb_table`, `aws_dynamodb_contributor_insights` | CIS DynamoDB 1.1 |
 | | [`modules/aws/database/elasticache/valkey`](../modules/aws/database/elasticache/valkey) | `aws_elasticache_replication_group`, `aws_elasticache_parameter_group` | PCI-DSS In-Transit |
 | | [`modules/aws/database/rds/postgres`](../modules/aws/database/rds/postgres) | `aws_db_instance`, `aws_db_parameter_group`, `aws_db_subnet_group` | CIS RDS 2.3.1 - 2.3.3 |
 | | [`modules/aws/database/rds/proxy`](../modules/aws/database/rds/proxy) | `aws_db_proxy`, `aws_db_proxy_default_target_group`, `aws_iam_role` | Connection Resilience |
-| **Integration** | [`modules/aws/integration/api-gateway`](../modules/aws/integration/api-gateway) | `aws_api_gateway_rest_api`, `aws_api_gateway_stage`, `aws_cloudwatch_log_group` | API Security Top 10 |
+| **Integration** | [`modules/aws/integration/api-gateway`](../modules/aws/integration/api-gateway) | `aws_apigatewayv2_api`, `aws_apigatewayv2_stage`, `aws_cloudwatch_log_group` (HTTP and WebSocket only; REST is out) | API Security Top 10 |
 | | [`modules/aws/integration/eventbridge`](../modules/aws/integration/eventbridge) | `aws_cloudwatch_event_bus`, `aws_cloudwatch_event_rule`, `aws_cloudwatch_event_target` | Enterprise Event Mesh |
 | | [`modules/aws/integration/sqs`](../modules/aws/integration/sqs) | `aws_sqs_queue`, `aws_sqs_queue_redrive_policy`, `aws_sqs_queue_policy` | Resilient Messaging |
 | | [`modules/aws/integration/step-functions`](../modules/aws/integration/step-functions) | `aws_sfn_state_machine`, `aws_cloudwatch_log_group`, `aws_iam_role` | Orchestration Security |
 | **Network** | [`modules/aws/network/alb`](../modules/aws/network/alb) | `aws_lb`, `aws_lb_listener`, `aws_lb_target_group` | AWS Well-Architected |
 | | [`modules/aws/network/cloudfront`](../modules/aws/network/cloudfront) | `aws_cloudfront_distribution`, `aws_cloudfront_origin_access_control` | CIS CloudFront 1.1 |
+| | [`modules/aws/network/gwlb`](../modules/aws/network/gwlb) | `aws_lb`, `aws_lb_listener`, `aws_lb_target_group`, `aws_vpc_endpoint_service` | AWS Well-Architected |
+| | [`modules/aws/network/nlb`](../modules/aws/network/nlb) | `aws_lb`, `aws_lb_listener`, `aws_lb_listener_rule`, `aws_security_group` | AWS Well-Architected |
 | | [`modules/aws/network/vpc`](../modules/aws/network/vpc) | `aws_vpc`, `aws_subnet`, `aws_flow_log`, `aws_vpc_endpoint` | CIS VPC 3.1 - 3.9 |
 | | [`modules/aws/network/waf`](../modules/aws/network/waf) | `aws_wafv2_web_acl`, `aws_wafv2_ip_set`, `aws_wafv2_logging_configuration` | OWASP Top 10 |
 | **Observability** | [`modules/aws/observability/cloudwatch/alarm`](../modules/aws/observability/cloudwatch/alarm) | `aws_cloudwatch_metric_alarm`, `aws_cloudwatch_alarm_mute_rule` | Alarm Coverage |

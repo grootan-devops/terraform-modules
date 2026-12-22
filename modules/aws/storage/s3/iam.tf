@@ -1,87 +1,16 @@
-resource "aws_iam_role" "replication" {
-  count = var.replication_configuration != null && try(var.replication_configuration.role, null) == null ? 1 : 0
+module "replication_role" {
+  source   = "../../security/iam/role"
+  for_each = var.replication.create ? toset(["replication"]) : toset([])
 
-  name = "${local.rendered_name}-replication-role"
-  assume_role_policy = jsonencode({
-    Version = "2012-10-17"
-    Statement = [
-      {
-        Action = "sts:AssumeRole"
-        Effect = "Allow"
-        Principal = {
-          Service = "s3.amazonaws.com"
-        }
-      }
-    ]
-  })
+  application              = var.application
+  environment              = var.environment
+  name                     = "${var.name}-replication"
+  description              = "S3 replication role for bucket ${local.bucket_name}."
+  trusted_services         = ["s3.amazonaws.com"]
+  permissions_boundary_arn = var.permissions_boundary_arn
+  tags                     = var.tags
 
-  tags = local.tags
-}
-
-resource "aws_iam_policy" "replication" {
-  count = var.replication_configuration != null && try(var.replication_configuration.role, null) == null ? 1 : 0
-
-  name        = "${local.rendered_name}-replication-policy"
-  description = "Policy for S3 replication"
-  policy = jsonencode({
-    Version = "2012-10-17"
-    Statement = concat(
-      [
-        {
-          Action = [
-            "s3:GetReplicationConfiguration",
-            "s3:ListBucket"
-          ]
-          Effect   = "Allow"
-          Resource = [aws_s3_bucket.this.arn]
-        },
-        {
-          Action = [
-            "s3:GetObjectVersionForReplication",
-            "s3:GetObjectVersionAcl",
-            "s3:GetObjectVersionTagging"
-          ]
-          Effect   = "Allow"
-          Resource = ["${aws_s3_bucket.this.arn}/*"]
-        },
-        {
-          Action = [
-            "s3:ReplicateObject",
-            "s3:ReplicateDelete",
-            "s3:ReplicateTags"
-          ]
-          Effect   = "Allow"
-          Resource = [for rule in var.replication_configuration.rules : "${rule.destination.bucket}/*"]
-        }
-      ],
-      var.kms_key_arn != null ? [
-        {
-          Action = [
-            "kms:Decrypt",
-            "kms:GenerateDataKey"
-          ]
-          Effect   = "Allow"
-          Resource = [var.kms_key_arn]
-        }
-      ] : [],
-      length(compact([for rule in var.replication_configuration.rules : try(rule.destination.encryption_configuration.replica_kms_key_id, "")])) > 0 ? [
-        {
-          Action = [
-            "kms:Encrypt",
-            "kms:GenerateDataKey"
-          ]
-          Effect   = "Allow"
-          Resource = compact([for rule in var.replication_configuration.rules : try(rule.destination.encryption_configuration.replica_kms_key_id, "")])
-        }
-      ] : []
-    )
-  })
-
-  tags = local.tags
-}
-
-resource "aws_iam_role_policy_attachment" "replication" {
-  count      = var.replication_configuration != null && try(var.replication_configuration.role, null) == null ? 1 : 0
-  role       = aws_iam_role.replication[0].name
-  policy_arn = aws_iam_policy.replication[0].arn
+  inline_policies = {
+    replication = local.replication_policy
+  }
 }

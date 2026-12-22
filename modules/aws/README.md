@@ -29,7 +29,6 @@ All deprecated, retired, sunsetting, and closed-to-new-customers services are om
 ### Database
 
 - [ElastiCache](https://ap-south-1.console.aws.amazon.com/elasticache/home?region=ap-south-1) *(Valkey / Redis OSS / Memcached)*
-- [Amazon Timestream](https://ap-south-1.console.aws.amazon.com/timestream/home?region=ap-south-1) *(Timestream for InfluxDB only — LiveAnalytics is closed to new customers)*
 - [Neptune](https://ap-south-1.console.aws.amazon.com/neptune/home?region=ap-south-1)
 - [Amazon DocumentDB](https://ap-south-1.console.aws.amazon.com/docdb/home?region=ap-south-1)
 - [Amazon Keyspaces](https://ap-south-1.console.aws.amazon.com/keyspaces/v2/home?region=ap-south-1)
@@ -45,6 +44,7 @@ All deprecated, retired, sunsetting, and closed-to-new-customers services are om
 - [Global Accelerator](https://console.aws.amazon.com/globalaccelerator/home?region=ap-south-1)
 - [Route 53](https://console.aws.amazon.com/route53/v2/home?region=ap-south-1)
 - [VPC](https://ap-south-1.console.aws.amazon.com/vpc/home?region=ap-south-1)
+- [AWS Network Firewall](https://ap-south-1.console.aws.amazon.com/vpc/home?region=ap-south-1#NetworkFirewall)
 - [Amazon Route 53 Global Resolver](https://console.aws.amazon.com/route53globalresolver/home?region=ap-south-1)
 
 ### Management & Governance
@@ -57,7 +57,6 @@ All deprecated, retired, sunsetting, and closed-to-new-customers services are om
 - [AWS Resilience Hub](https://ap-south-1.console.aws.amazon.com/resiliencehub/v2/home?region=ap-south-1)
 - [CloudTrail](https://ap-south-1.console.aws.amazon.com/cloudtrailv2/home?region=ap-south-1)
 - [AWS License Manager](https://ap-south-1.console.aws.amazon.com/license-manager/home?region=ap-south-1)
-- [AWS Well-Architected](https://ap-south-1.console.aws.amazon.com/wellarchitected/home?region=ap-south-1)
 - [AWS Resource Explorer](https://resource-explorer.console.aws.amazon.com/resource-explorer/home?region=ap-south-1)
 
 ### Machine Learning
@@ -100,8 +99,6 @@ All deprecated, retired, sunsetting, and closed-to-new-customers services are om
 ### Front-end Web & Mobile
 
 - [AWS AppSync](https://ap-south-1.console.aws.amazon.com/appsync/home?region=ap-south-1)
-- [Device Farm](https://console.aws.amazon.com/devicefarm/home?region=ap-south-1)
-- [Amazon Location Service](https://ap-south-1.console.aws.amazon.com/location/home?region=ap-south-1)
 - [AWS Amplify](https://ap-south-1.console.aws.amazon.com/amplify/home?region=ap-south-1) *(Gen 2 active; Gen 1 EOL May 1, 2027)*
 
 ### Application Integration
@@ -128,6 +125,10 @@ Managed open-source services that have an AWS-native alternative in Section 1:
 - [Managed Apache Flink](https://ap-south-1.console.aws.amazon.com/flink/home?region=ap-south-1) *(Apache Flink — AWS alternative: Kinesis + Lambda / Glue)*
 - [EMR](https://ap-south-1.console.aws.amazon.com/emr/home?region=ap-south-1) *(Apache Spark / Hadoop / Trino / Hive — AWS alternative: AWS Glue / Athena / Redshift)*
 
+### Database
+
+- [Amazon Timestream](https://ap-south-1.console.aws.amazon.com/timestream/home?region=ap-south-1) *(InfluxDB time-series — moved here from Section 1; LiveAnalytics is closed to new customers)*
+
 ### Application Integration
 
 - [Amazon MQ](https://ap-south-1.console.aws.amazon.com/amazon-mq/home?region=ap-south-1) *(RabbitMQ / Apache ActiveMQ — AWS alternative: SQS / SNS / EventBridge)*
@@ -136,6 +137,11 @@ Managed open-source services that have an AWS-native alternative in Section 1:
 ---
 
 ## 3. Excluded Active Services *(Not Deprecated / Not Closed, Remaining Niche & Migration Services)*
+
+### Front-end Web & Mobile
+
+- [Device Farm](https://console.aws.amazon.com/devicefarm/home?region=ap-south-1)
+- [Amazon Location Service](https://ap-south-1.console.aws.amazon.com/location/home?region=ap-south-1)
 
 ### Storage
 

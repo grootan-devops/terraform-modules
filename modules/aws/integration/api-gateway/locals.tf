@@ -1,528 +1,260 @@
 locals {
-  rendered_name             = var.name != null && var.name != "" ? "${var.application}-${var.environment}-${var.name}" : "${var.application}-${var.environment}"
-  rendered_description_name = var.name != null ? "${var.application} ${var.name}" : "${var.application} ${var.environment}"
-  rendered_description      = "REST API Gateway for ${local.rendered_description_name}"
-  stage_name                = coalesce(try(var.stage.stage_name, null), var.environment)
+  rendered_name = "${var.application}-${var.environment}-${var.name}"
 
-  tags = merge(
+  governance_tags = {
+    Application = var.application
+    Environment = var.environment
+    Name        = local.rendered_name
+    ManagedBy   = "Terraform"
+  }
+
+  tags = merge(var.tags, local.governance_tags)
+
+  is_websocket = var.api.protocol_type == "WEBSOCKET"
+
+  # Integration kind, decided by which target object is set. The target values may be unknown at plan
+  # (a function created in the same apply); whether an object is null is always known.
+  integration_kinds = {
+    for key, integration in var.integrations : key => (
+      integration.lambda != null ? "lambda" :
+      integration.http != null ? "url" :
+      integration.load_balancer != null || integration.cloud_map != null ? "private" :
+      integration.aws_service != null ? "aws_service" : "mock"
+    )
+  }
+
+  integration_settings = {
+    for key, integration in var.integrations : key => {
+      type = (
+        local.integration_kinds[key] == "mock" ? "MOCK" :
+        local.integration_kinds[key] == "lambda" ? coalesce(try(integration.websocket.type, null), "AWS_PROXY") :
+        local.integration_kinds[key] == "aws_service" ? "AWS_PROXY" :
+        coalesce(try(integration.websocket.type, null), "HTTP_PROXY")
+      )
+      uri = (
+        integration.lambda != null ? integration.lambda.invoke_arn :
+        integration.http != null ? integration.http.url :
+        integration.load_balancer != null ? integration.load_balancer.listener_arn :
+        integration.cloud_map != null ? integration.cloud_map.service_arn : null
+      )
+      method = integration.method != null ? integration.method : (
+        local.integration_kinds[key] == "lambda" ? "POST" :
+        contains(["url", "private"], local.integration_kinds[key]) ? (local.is_websocket ? "POST" : "ANY") : null
+      )
+      payload_format_version = local.is_websocket ? null : coalesce(integration.payload_format_version, local.integration_kinds[key] == "lambda" ? "2.0" : "1.0")
+      credentials_arn        = integration.aws_service != null ? integration.aws_service.credentials_arn : try(integration.websocket.credentials_arn, null)
+      # ARNs that must be in the caller's account: the function, listener or Cloud Map service, and the credentials role.
+      owned_arns = [
+        for arn in [
+          integration.lambda != null ? regex("functions/(arn:[^/]+)/invocations$", integration.lambda.invoke_arn)[0] : null,
+          try(integration.load_balancer.listener_arn, null),
+          try(integration.cloud_map.service_arn, null),
+          integration.aws_service != null ? integration.aws_service.credentials_arn : try(integration.websocket.credentials_arn, null),
+        ] : arn if arn != null
+      ]
+    }
+  }
+
+  # Unqualified function ARN and qualifier (alias or version) of each Lambda integration and authorizer.
+  # The keys depend only on which objects are set, so for_each works with unknown invoke ARNs.
+  lambda_functions = merge(
     {
-      Application = var.application
-      Environment = var.environment
-      Name        = local.rendered_name
+      for key, integration in var.integrations : "integration-${key}" => regex("functions/(arn:[^/]+)/invocations$", integration.lambda.invoke_arn)[0]
+      if integration.lambda != null
     },
-    var.tags
+    {
+      for key, authorizer in var.authorizers : "authorizer-${key}" => regex("functions/(arn:[^/]+)/invocations$", authorizer.lambda.invoke_arn)[0]
+      if authorizer.lambda != null
+    },
   )
 
-  cors_default_config = {
-    enabled           = var.cors.enabled
-    allow_origins     = var.cors.allow_origins
-    allow_methods     = var.cors.allow_methods
-    allow_headers     = var.cors.allow_headers
-    allow_credentials = var.cors.allow_credentials
-    max_age           = var.cors.max_age
+  # Module stage defaults (not AWS defaults), the one source for explicit stages and the implicit
+  # $default stage. The stages variable leaves these attributes null so they are filled here.
+  stage_defaults = {
+    throttling               = { rate_limit = 100, burst_limit = 200 }
+    detailed_metrics_enabled = false
   }
 
-  route_cors_overrides = {
-    for route_path, route in var.routes : route_path => try(route.cors, null) == null ? {} : {
-      for setting_key, setting_value in route.cors : setting_key => setting_value
-      if setting_value != null
-    }
-  }
-
-  effective_cors_configs = {
-    for route_path, _ in var.routes : route_path => merge(local.cors_default_config, local.route_cors_overrides[route_path])
-  }
-
-  user_method_configs = merge({}, [
-    for route_path, route in var.routes : {
-      for method_name, method in route.methods : "${upper(method_name)} ${route_path}" => {
-        path                  = route_path
-        http_method           = upper(method_name)
-        is_cors               = false
-        authorizer_key        = try(trimspace(method.authorizer_key), "") == "" ? null : trimspace(method.authorizer_key)
-        authorization_type    = try(trimspace(method.authorizer_key), "") == "" ? "NONE" : "COGNITO_USER_POOLS"
-        request_parameters    = try(method.request_parameters, {})
-        request_model_key     = try(method.request_model_key, null)
-        request_validator_key = try(method.request_validator_key, null)
-        operation_name        = try(method.operation_name, null)
-        lambda_function_arn   = try(method.lambda_function_arn, null)
-        is_lambda_backed      = upper(coalesce(try(method.integration.type, null), "AWS_PROXY")) != "MOCK" && !contains(["HTTP", "HTTP_PROXY"], upper(coalesce(try(method.integration.type, null), "AWS_PROXY")))
-        method_setting_path   = route_path == "/" ? "~1/${upper(method_name)}" : "${trim(route_path, "/")}/${upper(method_name)}"
-        method_settings = merge(
-          {
-            for setting_key, setting_value in {
-              throttling_burst_limit = try(route.rate_limiting.burst_limit, null)
-              throttling_rate_limit  = try(route.rate_limiting.rate_limit, null)
-            } : setting_key => setting_value
-            if setting_value != null
-          },
-          try(route.method_settings, null) == null ? {} : {
-            for setting_key, setting_value in route.method_settings : setting_key => setting_value
-            if setting_value != null
-          },
-          {
-            for setting_key, setting_value in {
-              throttling_burst_limit = try(method.rate_limiting.burst_limit, null)
-              throttling_rate_limit  = try(method.rate_limiting.rate_limit, null)
-            } : setting_key => setting_value
-            if setting_value != null
-          },
-          try(method.method_settings, null) == null ? {} : {
-            for setting_key, setting_value in method.method_settings : setting_key => setting_value
-            if setting_value != null
-          }
-        )
-        integration_type = upper(coalesce(try(method.integration.type, null), "AWS_PROXY"))
-        integration_http_method = coalesce(
-          try(method.integration.integration_http_method, null),
-          contains(["AWS", "AWS_PROXY"], upper(coalesce(try(method.integration.type, null), "AWS_PROXY"))) ? "POST" : upper(coalesce(try(method.integration.type, null), "AWS_PROXY")) == "MOCK" ? null : upper(method_name)
-        )
-        integration_uri = coalesce(
-          try(method.integration.uri, null),
-          try(method.lambda_function_arn, null) != null && contains(["AWS", "AWS_PROXY"], upper(coalesce(try(method.integration.type, null), "AWS_PROXY"))) ? "arn:${data.aws_partition.current.partition}:apigateway:${data.aws_region.current.region}:lambda:path/2015-03-31/functions/${method.lambda_function_arn}/invocations" : null
-        )
-        integration_target             = try(method.integration.integration_target, null)
-        connection_type                = try(method.integration.connection_type, null)
-        connection_id                  = try(method.integration.connection_id, null)
-        integration_request_parameters = try(method.integration.request_parameters, {})
-        integration_request_templates  = try(method.integration.request_templates, {})
-        passthrough_behavior           = try(method.integration.passthrough_behavior, null)
-        cache_key_parameters           = try(method.integration.cache_key_parameters, [])
-        cache_namespace                = try(method.integration.cache_namespace, null)
-        content_handling               = try(method.integration.content_handling, null)
-        timeout_milliseconds           = try(method.integration.timeout_milliseconds, null)
-        response_transfer_mode         = try(method.integration.response_transfer_mode, null)
-        tls_config                     = try(method.integration.tls_config, null)
-        method_responses               = try(method.method_responses, {})
-        integration_responses          = try(method.integration_responses, {})
-        source_path_suffix             = route_path == "/" ? "/" : "/${replace(trim(route_path, "/"), "/\\{[^/]+\\}/", "*")}"
-        safe_key                       = replace("${upper(method_name)}_${route_path == "/" ? "root" : trim(route_path, "/")}", "/[^A-Za-z0-9]+/", "_")
+  # An empty stages map on HTTP means one $default stage; variables.tf rejects an empty map on WEBSOCKET.
+  # The implicit stage sets only its name; every other attribute is null or empty, as the variable's
+  # optional() defaults give, and goes through the same merge as an explicit stage.
+  stages = {
+    for key, stage in length(var.stages) > 0 ? var.stages : {
+      default = {
+        name                     = "$default"
+        description              = null
+        auto_deploy              = null
+        variables                = {}
+        throttling               = { rate_limit = null, burst_limit = null }
+        detailed_metrics_enabled = null
+        route_settings           = {}
+        websocket                = null
       }
-    }
-  ]...)
-
-  explicit_options_paths = toset([
-    for _, method in local.user_method_configs : method.path
-    if method.http_method == "OPTIONS"
-  ])
-
-  cors_method_configs = {
-    for route_path, cors in local.effective_cors_configs : "OPTIONS ${route_path}" => {
-      path                           = route_path
-      http_method                    = "OPTIONS"
-      is_cors                        = true
-      authorization_type             = "NONE"
-      authorizer_key                 = null
-      request_parameters             = {}
-      request_model_key              = null
-      request_validator_key          = null
-      operation_name                 = "CorsOptions"
-      lambda_function_arn            = null
-      is_lambda_backed               = false
-      method_setting_path            = route_path == "/" ? "~1/OPTIONS" : "${trim(route_path, "/")}/OPTIONS"
-      method_settings                = {}
-      integration_type               = "MOCK"
-      integration_http_method        = null
-      integration_uri                = null
-      integration_target             = null
-      connection_type                = null
-      connection_id                  = null
-      integration_request_parameters = {}
-      integration_request_templates = {
-        "application/json" = jsonencode({ statusCode = 200 })
-      }
-      passthrough_behavior   = "WHEN_NO_MATCH"
-      cache_key_parameters   = []
-      cache_namespace        = null
-      content_handling       = null
-      timeout_milliseconds   = null
-      response_transfer_mode = null
-      tls_config             = null
-      method_responses = {
-        "200" = {
-          response_models = {}
-          response_parameters = merge({
-            "method.response.header.Access-Control-Allow-Origin"  = true
-            "method.response.header.Access-Control-Allow-Headers" = true
-            "method.response.header.Access-Control-Allow-Methods" = true
-            "method.response.header.Access-Control-Max-Age"       = true
-            }, cors.allow_credentials ? {
-            "method.response.header.Access-Control-Allow-Credentials" = true
-          } : {})
+      } : key => merge(stage, {
+        name        = coalesce(stage.name, key)
+        auto_deploy = coalesce(stage.auto_deploy, !local.is_websocket)
+        throttling = {
+          rate_limit  = coalesce(stage.throttling.rate_limit, local.stage_defaults.throttling.rate_limit)
+          burst_limit = coalesce(stage.throttling.burst_limit, local.stage_defaults.throttling.burst_limit)
         }
-      }
-      integration_responses = {
-        "200" = {
-          selection_pattern = null
-          response_parameters = merge({
-            "method.response.header.Access-Control-Allow-Origin"  = cors.allow_credentials ? "'${cors.allow_origins[0]}'" : "'${join(",", cors.allow_origins)}'"
-            "method.response.header.Access-Control-Allow-Headers" = "'${join(",", cors.allow_headers)}'"
-            "method.response.header.Access-Control-Allow-Methods" = "'${join(",", cors.allow_methods)}'"
-            "method.response.header.Access-Control-Max-Age"       = "'${cors.max_age}'"
-            }, cors.allow_credentials ? {
-            "method.response.header.Access-Control-Allow-Credentials" = "'true'"
-          } : {})
-          response_templates = {}
-          content_handling   = null
-        }
-      }
-      source_path_suffix = route_path == "/" ? "/" : "/${replace(trim(route_path, "/"), "/\\{[^/]+\\}/", "*")}"
-      safe_key           = replace("OPTIONS_${route_path == "/" ? "root" : trim(route_path, "/")}", "/[^A-Za-z0-9]+/", "_")
-    }
-    if cors.enabled && !contains(local.explicit_options_paths, route_path)
-  }
-
-  native_method_configs = merge(local.user_method_configs, local.cors_method_configs)
-
-  route_paths = sort(distinct([
-    for _, method in local.native_method_configs : method.path
-  ]))
-
-  openapi_param_in = {
-    querystring = "query"
-    header      = "header"
-    path        = "path"
-  }
-
-  openapi_path_params = {
-    for method_key, method in local.native_method_configs : method_key => [
-      for match in regexall("\\{([^}+]+)\\+?\\}", method.path) : {
-        name     = match[0]
-        in       = "path"
-        required = true
-        schema   = { type = "string" }
-      }
-    ]
-  }
-
-  openapi_request_params = {
-    for method_key, method in local.native_method_configs : method_key => [
-      for full_key, required in method.request_parameters : {
-        name     = join(".", slice(split(".", full_key), 3, length(split(".", full_key))))
-        in       = lookup(local.openapi_param_in, element(split(".", full_key), 2), "query")
-        required = required
-        schema   = { type = "string" }
-      }
-    ]
-  }
-
-  openapi_parameters = {
-    for method_key, method in local.native_method_configs : method_key => values({
-      for param in concat(local.openapi_path_params[method_key], local.openapi_request_params[method_key]) :
-      "${param.in}:${param.name}" => param
+        detailed_metrics_enabled = coalesce(stage.detailed_metrics_enabled, local.stage_defaults.detailed_metrics_enabled)
     })
   }
 
-  openapi_response_headers = merge([
-    for method_key, method in local.native_method_configs : {
-      for status_code, response in method.method_responses : "${method_key}|${status_code}" => {
-        for full_key, _enabled in response.response_parameters :
-        join(".", slice(split(".", full_key), 3, length(split(".", full_key)))) => { schema = { type = "string" } }
-        if element(split(".", full_key), 2) == "header"
-      }
+  manual_deployment = anytrue([for stage in values(local.stages) : !stage.auto_deploy])
+
+  # Redeploys the manual deployment whenever the API definition changes.
+  deployment_hash = sha1(jsonencode({
+    api          = var.api
+    authorizers  = var.authorizers
+    integrations = var.integrations
+    routes       = var.routes
+    models       = var.websocket_models
+    vpc_links    = var.vpc_links
+  }))
+
+  # AWS JSON example from the HTTP API logging page plus $context.stage, so one log group serves every stage.
+  # WebSocket uses only variables listed on the WebSocket logging page.
+  access_log_format = coalesce(var.logging.format, local.is_websocket ? jsonencode({
+    requestId         = "$context.requestId"
+    extendedRequestId = "$context.extendedRequestId"
+    ip                = "$context.identity.sourceIp"
+    requestTime       = "$context.requestTime"
+    routeKey          = "$context.routeKey"
+    eventType         = "$context.eventType"
+    connectionId      = "$context.connectionId"
+    status            = "$context.status"
+    stage             = "$context.stage"
+    }) : jsonencode({
+    requestId         = "$context.requestId"
+    extendedRequestId = "$context.extendedRequestId"
+    ip                = "$context.identity.sourceIp"
+    requestTime       = "$context.requestTime"
+    httpMethod        = "$context.httpMethod"
+    routeKey          = "$context.routeKey"
+    status            = "$context.status"
+    protocol          = "$context.protocol"
+    responseLength    = "$context.responseLength"
+    stage             = "$context.stage"
+  }))
+
+  created_custom_domains = { for key, domain in var.custom_domains : key => domain if domain.create }
+
+  api_mappings = merge({}, [
+    for domain_key, domain in var.custom_domains : {
+      for mapping_key, mapping in domain.mappings : "${domain_key}/${mapping_key}" => merge(mapping, { domain = domain_key })
     }
   ]...)
 
-  effective_method_responses = {
-    for method_key, method in local.native_method_configs : method_key => (
-      length(method.method_responses) > 0 ? method.method_responses : {
-        "200" = { response_models = {}, response_parameters = {} }
-      }
-    )
-  }
+  created_vpc_links = { for key, link in var.vpc_links : key => link if link.network != null }
 
-  openapi_responses = {
-    for method_key, responses in local.effective_method_responses : method_key => {
-      for status_code, response in responses : status_code => merge(
-        { description = "${status_code} response" },
-        length(lookup(local.openapi_response_headers, "${method_key}|${status_code}", {})) > 0 ? {
-          headers = local.openapi_response_headers["${method_key}|${status_code}"]
-        } : {},
-        length(response.response_models) > 0 ? {
-          content = {
-            for content_type, model_name in response.response_models : content_type => {
-              schema = { "$ref" = "#/components/schemas/${model_name}" }
-            }
-          }
-        } : {}
-      )
+  vpc_link_egress_rules = merge({}, [
+    for link_key, link in local.created_vpc_links : {
+      for rule_key, rule in link.egress_rules : "${link_key}/${rule_key}" => merge(rule, { vpc_link = link_key })
     }
-  }
+  ]...)
 
-  openapi_integrations = {
-    for method_key, method in local.native_method_configs : method_key => merge(
-      { type = lower(method.integration_type) },
-      method.integration_http_method != null ? { httpMethod = method.integration_http_method } : {},
-      method.integration_uri != null ? { uri = method.integration_uri } : {},
-      method.connection_type != null ? { connectionType = upper(method.connection_type) } : {},
-      method.connection_id != null ? { connectionId = method.connection_id } : {},
-      method.integration_target != null ? { integrationTarget = method.integration_target } : {},
-      method.passthrough_behavior != null ? { passthroughBehavior = lower(method.passthrough_behavior) } : {},
-      length(method.integration_request_parameters) > 0 ? { requestParameters = method.integration_request_parameters } : {},
-      length(method.integration_request_templates) > 0 ? { requestTemplates = method.integration_request_templates } : {},
-      length(method.cache_key_parameters) > 0 ? { cacheKeyParameters = method.cache_key_parameters } : {},
-      method.cache_namespace != null ? { cacheNamespace = method.cache_namespace } : {},
-      method.content_handling != null ? { contentHandling = method.content_handling } : {},
-      method.timeout_milliseconds != null ? { timeoutInMillis = method.timeout_milliseconds } : {},
-      method.tls_config != null ? { tlsConfig = { insecureSkipVerification = method.tls_config.insecure_skip_verification } } : {},
-      method.integration_type != "AWS_PROXY" && length(method.integration_responses) > 0 ? {
-        responses = {
-          for status_code, response in method.integration_responses :
-          (response.selection_pattern == null ? "default" : response.selection_pattern) => merge(
-            { statusCode = tostring(status_code) },
-            length(response.response_parameters) > 0 ? { responseParameters = response.response_parameters } : {},
-            length(response.response_templates) > 0 ? { responseTemplates = response.response_templates } : {},
-            response.content_handling != null ? { contentHandling = response.content_handling } : {}
-          )
-        }
-      } : {}
-    )
-  }
-
-  openapi_operations = {
-    for method_key, method in local.native_method_configs : method_key => merge(
-      !method.is_cors && method.operation_name != null ? { operationId = method.operation_name } : {},
-      length(local.openapi_parameters[method_key]) > 0 ? { parameters = local.openapi_parameters[method_key] } : {},
-      method.request_model_key != null ? {
-        requestBody = {
-          content = {
-            "application/json" = { schema = { "$ref" = "#/components/schemas/${var.models[method.request_model_key].name}" } }
-          }
-        }
-      } : {},
-      { responses = local.openapi_responses[method_key] },
-      method.authorizer_key != null ? { security = [{ (method.authorizer_key) = [] }] } : {},
-      method.request_validator_key != null ? {
-        "x-amazon-apigateway-request-validator" = var.request_validators[method.request_validator_key].name
-      } : {},
-      { "x-amazon-apigateway-integration" = local.openapi_integrations[method_key] }
-    )
-  }
-
-  openapi_paths = {
-    for route_path in local.route_paths : route_path => {
-      for method_key, method in local.native_method_configs :
-      (method.http_method == "ANY" ? "x-amazon-apigateway-any-method" : lower(method.http_method)) => local.openapi_operations[method_key]
-      if method.path == route_path
-    }
-  }
-
-  openapi_security_schemes = merge(
-    {
-      for key, authorizer in var.authorizers : key => merge(
-        {
-          type                           = "apiKey"
-          name                           = element(split(".", coalesce(authorizer.identity_source, "method.request.header.Authorization")), length(split(".", coalesce(authorizer.identity_source, "method.request.header.Authorization"))) - 1)
-          in                             = "header"
-          "x-amazon-apigateway-authtype" = "cognito_user_pools"
-          "x-amazon-apigateway-authorizer" = merge(
-            {
-              type         = "cognito_user_pools"
-              providerARNs = authorizer.provider_arns
-            },
-            authorizer.identity_source != null ? { identitySource = authorizer.identity_source } : {},
-            authorizer.authorizer_result_ttl_in_seconds != null ? { authorizerResultTtlInSeconds = authorizer.authorizer_result_ttl_in_seconds } : {}
-          )
-        }
-      )
-    },
-    {
-      for key, authorizer in var.lambda_authorizers : key => {
-        type                           = "apiKey"
-        name                           = "Authorization"
-        in                             = "header"
-        "x-amazon-apigateway-authtype" = "custom"
-        "x-amazon-apigateway-authorizer" = {
-          type                         = "request"
-          authorizerUri                = "arn:${data.aws_partition.current.partition}:apigateway:${data.aws_region.current.region}:lambda:path/2015-03-31/functions/${authorizer.lambda_alias_arn}/invocations"
-          identitySource               = authorizer.identity_source
-          authorizerResultTtlInSeconds = authorizer.authorizer_result_ttl_in_seconds
-        }
-      }
-    }
+  vpc_link_ids = merge(
+    { for key, link in var.vpc_links : key => link.existing_id if link.existing_id != null },
+    { for key, link in aws_apigatewayv2_vpc_link.this : key => link.id },
   )
 
-  openapi_components = merge(
-    length(var.models) > 0 ? { schemas = { for key, model in var.models : model.name => jsondecode(model.schema) } } : {},
-    (length(var.authorizers) > 0 || length(var.lambda_authorizers) > 0) ? { securitySchemes = local.openapi_security_schemes } : {}
-  )
+  route_responses = merge({}, [
+    for route_key, route in var.routes : {
+      for response_key, response in route.websocket.responses : "${route_key}/${response_key}" => merge(response, { route = route_key })
+    } if route.websocket != null
+  ]...)
 
-  openapi_spec = merge(
-    {
-      openapi = "3.0.1"
-      info = {
-        title       = local.rendered_name
-        description = local.rendered_description
-        version     = "1.0"
-      }
-      paths                                   = local.openapi_paths
-      "x-amazon-apigateway-gateway-responses" = local.openapi_gateway_responses
-    },
-    length(local.openapi_components) > 0 ? { components = local.openapi_components } : {},
-    length(var.request_validators) > 0 ? {
-      "x-amazon-apigateway-request-validators" = {
-        for key, validator in var.request_validators : validator.name => {
-          validateRequestBody       = validator.validate_request_body
-          validateRequestParameters = validator.validate_request_parameters
-        }
-      }
-    } : {}
-  )
+  integration_responses = merge({}, [
+    for integration_key, integration in var.integrations : {
+      for response_key, response in integration.websocket.responses : "${integration_key}/${response_key}" => merge(response, { integration = integration_key })
+    } if integration.websocket != null
+  ]...)
 
-  gateway_responses = {
-    BAD_REQUEST_BODY    = "400"
-    UNAUTHORIZED        = "401"
-    ACCESS_DENIED       = "403"
-    RESOURCE_NOT_FOUND  = "404"
-    DEFAULT_5XX         = "500"
-    INTEGRATION_FAILURE = "502"
-    INTEGRATION_TIMEOUT = "504"
-  }
-
-  gateway_response_templates = {
-    "application/json" = jsonencode({
-      message = "$context.error.messageString"
-    })
-  }
-
-  gateway_response_parameters = merge(
-    {
-      "gatewayresponse.header.Access-Control-Allow-Origin"  = var.cors.allow_credentials ? "method.request.header.origin" : "'${join(",", var.cors.allow_origins)}'"
-      "gatewayresponse.header.Access-Control-Allow-Headers" = "'${join(",", var.cors.allow_headers)}'"
-      "gatewayresponse.header.Access-Control-Allow-Methods" = "'${join(",", var.cors.allow_methods)}'"
-    },
-    var.cors.allow_credentials ? {
-      "gatewayresponse.header.Access-Control-Allow-Credentials" = "'true'"
-    } : {}
-  )
-
-  default_openapi_gateway_responses = {
-    for response_type, status_code in local.gateway_responses : response_type => {
-      statusCode         = status_code
-      responseParameters = local.gateway_response_parameters
-      responseTemplates  = local.gateway_response_templates
+  # Module defaults, not AWS guidance. Per-stage keys are <base>__<stage key>.
+  alarm_bases = local.is_websocket ? tomap({
+    ws_integration_error = {
+      metric_name         = "IntegrationError"
+      statistic           = "Sum"
+      extended_statistic  = null
+      comparison_operator = "GreaterThanOrEqualToThreshold"
+      threshold           = 5
+      description         = "The integration returned 4XX/5XX responses. Check the integration's logs (Lambda or HTTP backend) and the access log for the failing routeKey."
     }
-  }
-
-  custom_openapi_gateway_responses = {
-    for response_type, config in var.gateway_responses : response_type => {
-      statusCode         = coalesce(config.status_code, lookup(local.gateway_responses, response_type, "500"))
-      responseParameters = merge(local.gateway_response_parameters, coalesce(config.response_parameters, {}))
-      responseTemplates  = coalesce(config.response_templates, local.gateway_response_templates)
+    ws_execution_error = {
+      metric_name         = "ExecutionError"
+      statistic           = "Sum"
+      extended_statistic  = null
+      comparison_operator = "GreaterThanOrEqualToThreshold"
+      threshold           = 1
+      description         = "API Gateway failed to call the integration. Check integration permissions (Lambda permission, credentials role), the integration timeout and the access log status for the stage."
     }
-  }
-
-  openapi_gateway_responses = merge(
-    local.default_openapi_gateway_responses,
-    local.custom_openapi_gateway_responses
-  )
-
-  default_access_log_format = jsonencode({
-    requestId               = "$context.requestId"
-    extendedRequestId       = "$context.extendedRequestId"
-    sourceIp                = "$context.identity.sourceIp"
-    requestTime             = "$context.requestTime"
-    protocol                = "$context.protocol"
-    httpMethod              = "$context.httpMethod"
-    resourcePath            = "$context.path"
-    status                  = "$context.status"
-    responseLength          = "$context.responseLength"
-    responseLatency         = "$context.responseLatency"
-    integrationLatency      = "$context.integrationLatency"
-    integrationStatus       = "$context.integrationStatus"
-    errorMessage            = "$context.error.message"
-    integrationErrorMessage = "$context.integrationErrorMessage"
-    authorizerPrincipalId   = "$context.authorizer.claims.sub"
-    authorizerError         = "$context.authorizer.error"
-    accountId               = "$context.accountId"
-    apiId                   = "$context.apiId"
-    caller                  = "$context.identity.caller"
-    userAgent               = "$context.identity.userAgent"
+    ws_client_error = {
+      metric_name         = "ClientError"
+      statistic           = "Sum"
+      extended_statistic  = null
+      comparison_operator = "GreaterThanOrEqualToThreshold"
+      threshold           = 100
+      description         = "API Gateway returned 4XX before invoking the integration. Check authorizer denials, throttling and malformed messages in the access log; look for a client release or an attack."
+    }
+    }) : tomap({
+    http_5xx = {
+      metric_name         = "5xx"
+      statistic           = "Sum"
+      extended_statistic  = null
+      comparison_operator = "GreaterThanOrEqualToThreshold"
+      threshold           = 5
+      description         = "The API returned 5XX errors. Check the access log for the failing routeKey and status, then the integration (Lambda errors, backend health, VPC link state, integration timeout)."
+    }
+    http_4xx = {
+      metric_name         = "4xx"
+      statistic           = "Sum"
+      extended_statistic  = null
+      comparison_operator = "GreaterThanOrEqualToThreshold"
+      threshold           = 100
+      description         = "The API returned many 4XX errors. Check the access log for 401/403 (authorizer), 404 (route) and 429 (throttling) and whether a client release or an attack caused it."
+    }
+    latency_p99 = {
+      metric_name         = "Latency"
+      statistic           = null
+      extended_statistic  = "p99"
+      comparison_operator = "GreaterThanThreshold"
+      threshold           = 5000
+      description         = "p99 end-to-end latency is above the threshold (milliseconds). Compare with integration_latency_p99: if both are high the backend is slow; otherwise check authorizer latency."
+    }
+    integration_latency_p99 = {
+      metric_name         = "IntegrationLatency"
+      statistic           = null
+      extended_statistic  = "p99"
+      comparison_operator = "GreaterThanThreshold"
+      threshold           = 4000
+      description         = "p99 integration latency is above the threshold (milliseconds). Check the backend: Lambda duration and cold starts, load balancer target health, downstream dependencies."
+    }
   })
 
-  global_rate_limiting_settings = {
-    for setting_key, setting_value in {
-      throttling_burst_limit = try(var.rate_limiting.burst_limit, null)
-      throttling_rate_limit  = try(var.rate_limiting.rate_limit, null)
-    } : setting_key => setting_value
-    if setting_value != null
-  }
+  # The topic handed to the alarm child as the default alarm and OK action of every alarm.
+  alarm_sns_topic_arn = var.alarms.sns_topic_arn
 
-  global_method_settings = {
-    for setting_key, setting_value in var.method_settings : setting_key => setting_value
-    if setting_value != null
-  }
+  alarm_keys = flatten([for stage_key in keys(local.stages) : [for base in keys(local.alarm_bases) : "${base}__${stage_key}"]])
 
-  global_effective_method_settings = merge(local.global_rate_limiting_settings, local.global_method_settings)
-
-  global_method_settings_by_path = length(local.global_effective_method_settings) > 0 ? {
-    "*/*" = local.global_effective_method_settings
-  } : {}
-
-  route_method_settings = {
-    for _, method in local.user_method_configs : method.method_setting_path => merge(local.global_effective_method_settings, method.method_settings)
-    if length(method.method_settings) > 0
-  }
-
-  effective_method_settings = {
-    for method_path in toset(concat(keys(local.global_method_settings_by_path), keys(local.route_method_settings))) : method_path => merge(
-      try(local.global_method_settings_by_path[method_path], {}),
-      try(local.route_method_settings[method_path], {})
-    )
-  }
-
-  lambda_permission_configs = {
-    for method_key, method in local.native_method_configs : method_key => {
-      function_name      = method.lambda_function_arn
-      http_method        = method.http_method
-      source_path_suffix = method.source_path_suffix
-      statement_id       = "AllowApiGateway${substr(replace(local.rendered_name, "/[^A-Za-z0-9_-]+/", "_"), 0, 32)}${substr(method.safe_key, 0, 32)}${substr(sha1("${local.rendered_name} ${method_key}"), 0, 12)}"
+  alarm_definitions = merge({}, [
+    for stage_key, stage in local.stages : {
+      for base, alarm in local.alarm_bases : "${base}__${stage_key}" => {
+        description         = "${alarm.description} Stage ${stage.name} of API ${local.rendered_name}."
+        namespace           = "AWS/ApiGateway"
+        metric_name         = alarm.metric_name
+        statistic           = alarm.statistic
+        extended_statistic  = alarm.extended_statistic
+        comparison_operator = alarm.comparison_operator
+        threshold           = lookup(var.alarms.thresholds, "${base}__${stage_key}", alarm.threshold)
+        period              = 300
+        evaluation_periods  = 1
+        treat_missing_data  = "notBreaching"
+        dimensions = {
+          ApiId = aws_apigatewayv2_api.this.id
+          Stage = stage.name
+        }
+      }
     }
-    if !method.is_cors &&
-    method.is_lambda_backed
-  }
-
-  validation_errors = concat(
-    [
-      for key, authorizer in var.authorizers : "authorizers[\"${key}\"].provider_arns must be set."
-      if length(try(authorizer.provider_arns, [])) == 0
-    ],
-    [
-      for method_key, method in local.user_method_configs : "routes method ${method_key} references an unknown authorizer_key."
-      if try(method.authorizer_key != null && !contains(keys(var.authorizers), method.authorizer_key) && !contains(keys(var.lambda_authorizers), method.authorizer_key), false)
-    ],
-    [
-      for method_key, method in local.user_method_configs : "routes method ${method_key} references an unknown request_validator_key."
-      if try(method.request_validator_key != null && !contains(keys(var.request_validators), method.request_validator_key), false)
-    ],
-    [
-      for method_key, method in local.user_method_configs : "routes method ${method_key} references an unknown request_model_key."
-      if try(method.request_model_key != null && !contains(keys(var.models), method.request_model_key), false)
-    ],
-    [
-      for method_key, method in local.user_method_configs : "routes method ${method_key} requires lambda_function_arn for AWS_PROXY integrations."
-      if method.integration_type == "AWS_PROXY" && method.lambda_function_arn == null
-    ],
-    [
-      for method_key, method in local.user_method_configs : "routes method ${method_key} requires integration.uri unless it is a MOCK integration or a Lambda-backed AWS/AWS_PROXY integration."
-      if !contains(["MOCK"], method.integration_type) && (method.integration_uri == null || method.integration_uri == "")
-    ],
-    [
-      for route_path, cors in local.effective_cors_configs : "routes[\"${route_path}\"].cors.allow_credentials cannot be true when allow_origins contains *."
-      if cors.enabled && cors.allow_credentials && contains(cors.allow_origins, "*")
-    ],
-    var.custom_domain.enabled && try(var.custom_domain.domain_name, null) == null ? [
-      "custom_domain.domain_name must be set when custom_domain.enabled is true."
-    ] : [],
-    var.custom_domain.enabled && !contains(["REGIONAL", "EDGE", "PRIVATE"], upper(var.custom_domain.endpoint_type)) ? [
-      "custom_domain.endpoint_type must be REGIONAL, EDGE, or PRIVATE."
-    ] : [],
-    var.custom_domain.enabled && try(var.custom_domain.certificate_arn, null) == null ? [
-      "custom_domain.certificate_arn must be set when custom_domain.enabled is true."
-    ] : []
-  )
-
-  deployment_fingerprint = {
-    openapi = local.openapi_spec
-  }
+  ]...)
 }
