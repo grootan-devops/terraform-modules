@@ -18,30 +18,29 @@ variable "okta_metadata" {
   type        = string
 }
 
-module "github" {
+module "identity_providers" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/identity-provider?ref=<version>"
 
   application = "platform"
   environment = "prod"
-  name        = "github"
+  name        = "sso"
   tags        = { Team = "platform" }
 
-  oidc = {
-    url         = "https://token.actions.githubusercontent.com"
-    client_ids  = ["sts.amazonaws.com"]
-    thumbprints = []
+  oidc_providers = {
+    github = {
+      url         = "https://token.actions.githubusercontent.com"
+      client_ids  = ["sts.amazonaws.com"]
+      thumbprints = []
+    }
+
+    gitlab = {
+      url        = "https://gitlab.com"
+      client_ids = ["https://gitlab.com"]
+    }
   }
-}
 
-module "okta" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/identity-provider?ref=<version>"
-
-  application = "platform"
-  environment = "prod"
-  name        = "okta"
-
-  saml = {
-    metadata_document = var.okta_metadata
+  saml_providers = {
+    okta = { metadata_document = var.okta_metadata }
   }
 }
 
@@ -54,7 +53,7 @@ module "deploy_role" {
 
   trusted_oidc = {
     github = {
-      provider_arn = module.github.arn
+      provider_arn = module.identity_providers.oidc_provider_arns["github"]
       subjects     = ["repo:my-org/my-repo:ref:refs/heads/main"]
     }
   }
@@ -68,6 +67,6 @@ module "support_role" {
   name        = "support"
 
   trusted_saml = {
-    okta = { provider_arn = module.okta.arn }
+    okta = { provider_arn = module.identity_providers.saml_provider_arns["okta"] }
   }
 }

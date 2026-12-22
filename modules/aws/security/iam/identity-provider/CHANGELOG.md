@@ -4,15 +4,17 @@ Releases are tagged `aws/security/iam/identity-provider/v<semver>`.
 
 ## Unreleased
 
-New module. Registers one OIDC or SAML provider with IAM.
+New module. Registers OIDC and SAML providers with IAM.
 
 Changes since the first version in this repository, which was never released:
 
-- One provider per call. Set `oidc` or `saml`; the `create` flags are gone. Call the module twice for both.
-- `oidc.client_ids` defaults to `["sts.amazonaws.com"]`.
-- The outputs are `id` and `arn`. `name`, `oidc_provider_arn`, `oidc_provider_url` and `saml_provider_arn` are
-  removed.
-- The resources have the address `this[0]` instead of `this["this"]`. Move them in an existing state:
-  `terraform state mv 'module.<label>.aws_iam_openid_connect_provider.this["this"]' 'module.<label>.aws_iam_openid_connect_provider.this[0]'`
+- `oidc_providers` and `saml_providers` are maps, so one call creates many. They replace `oidc`, `saml` and the
+  `create` flags.
+- `client_ids` defaults to `["sts.amazonaws.com"]`.
+- The outputs are `oidc_provider_arns` and `saml_provider_arns`, by label. `id`, `arn`, `name`,
+  `oidc_provider_arn`, `oidc_provider_url` and `saml_provider_arn` are removed.
+- SAML names now end in the label, which replaces an existing SAML provider. To keep an existing OIDC provider, move
+  it in the state:
+  `terraform state mv 'module.<module>.aws_iam_openid_connect_provider.this["this"]' 'module.<module>.aws_iam_openid_connect_provider.this["<label>"]'`
 - SAML names above 128 characters are shortened, and metadata under 1,000 characters is refused.
 - Needs Terraform `>= 1.17.0`.

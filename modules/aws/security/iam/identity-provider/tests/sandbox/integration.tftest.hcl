@@ -8,13 +8,13 @@ variables {
 
 run "oidc" {
   variables {
-    oidc = {
-      url = "https://gitlab.com"
+    oidc_providers = {
+      gitlab = { url = "https://gitlab.com" }
     }
   }
 
   assert {
-    condition     = endswith(output.arn, ":oidc-provider/gitlab.com")
+    condition     = endswith(output.oidc_provider_arns["gitlab"], ":oidc-provider/gitlab.com")
     error_message = "IAM must return the ARN of the OIDC provider."
   }
 }
@@ -29,7 +29,7 @@ run "role_trusts_provider" {
   variables {
     trusted_oidc = {
       gitlab = {
-        provider_arn = run.oidc.arn
+        provider_arn = run.oidc.oidc_provider_arns["gitlab"]
         subjects     = ["project_path:my-group/my-project:ref_type:branch:ref:main"]
       }
     }

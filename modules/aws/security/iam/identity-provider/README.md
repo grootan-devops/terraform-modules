@@ -1,8 +1,8 @@
 # AWS IAM Identity Provider Module
 
-Registers one outside identity provider with IAM, so that its users or workloads can assume a role without an AWS
-key: an OIDC provider such as GitHub Actions, GitLab or an EKS cluster, or a SAML provider such as Okta or Entra ID.
-**Call it once per provider.**
+Registers outside identity providers with IAM, so that their users or workloads can assume a role without an AWS
+key: OIDC providers such as GitHub Actions, GitLab or an EKS cluster, and SAML providers such as Okta or Entra ID.
+One call can create many.
 
 It gives nobody access. A role does that, through `trusted_oidc` or `trusted_saml` of `security/iam/role`.
 
@@ -10,30 +10,30 @@ It gives nobody access. A role does that, through `trusted_oidc` or `trusted_sam
 
 ```mermaid
 flowchart LR
-  oidcin[oidc] --> oidc["aws_iam_openid_connect_provider.this[0]"]
-  samlin[saml] --> saml["aws_iam_saml_provider.this[0]"]
-  oidc -->|arn| trustoidc[trusted_oidc]
-  saml -->|arn| trustsaml[trusted_saml]
+  oidcin[oidc_providers] --> oidc["aws_iam_openid_connect_provider.this[label]"]
+  samlin[saml_providers] --> saml["aws_iam_saml_provider.this[label]"]
+  oidc -->|oidc_provider_arns| trustoidc[trusted_oidc]
+  saml -->|saml_provider_arns| trustsaml[trusted_saml]
   trustoidc --> role[security/iam/role]
   trustsaml --> role
 ```
 
 | Resource | Created | Controlled by |
 | --- | --- | --- |
-| `aws_iam_openid_connect_provider.this[0]` | With `oidc` | `oidc` |
-| `aws_iam_saml_provider.this[0]` | With `saml` | `saml` |
+| `aws_iam_openid_connect_provider.this["<label>"]` | One per `oidc_providers` entry | `oidc_providers` |
+| `aws_iam_saml_provider.this["<label>"]` | One per `saml_providers` entry | `saml_providers` |
 
-The SAML provider is named `<application>-<environment>-<name>`. Above 128 characters it is cut to 122 and ends in
-`-` and a 5-character hash. An OIDC provider has no name of its own; the full name is in its `Name` tag.
+A SAML provider is named `<application>-<environment>-<name>-<label>`. Above 128 characters it is cut to 122 and ends
+in `-` and a 5-character hash. An OIDC provider has no name of its own; the full name is in its `Name` tag.
 
 #### Choosing inputs
 
 | Provider | Use |
 | --- | --- |
-| GitHub Actions | `oidc = { url = "https://token.actions.githubusercontent.com" }` |
-| GitLab | `oidc = { url = "https://gitlab.com", client_ids = ["<the aud in your job>"] }` |
-| EKS service accounts (IRSA) | `oidc = { url = module.cluster.oidc_issuer_url }` |
-| Okta, Entra ID or another SAML provider | `saml = { metadata_document = ... }` |
+| GitHub Actions | `oidc_providers`: `{ url = "https://token.actions.githubusercontent.com" }` |
+| GitLab | `oidc_providers`: `{ url = "https://gitlab.com", client_ids = ["<the aud in your job>"] }` |
+| EKS service accounts (IRSA) | `oidc_providers`: `{ url = module.cluster.oidc_issuer_url }` |
+| Okta, Entra ID or another SAML provider | `saml_providers`: `{ metadata_document = ... }` |
 | Google, Facebook or Amazon Cognito | Nothing: they are built into AWS |
 | Sign-in for the people in your company, across accounts | `security/identity-center` instead |
 
@@ -45,11 +45,11 @@ Every argument of the two resources in `hashicorp/aws` v6.75.0, and the input th
 
 | Resource | Argument | Input |
 | --- | --- | --- |
-| `aws_iam_openid_connect_provider` | `url` | `oidc.url` |
-| | `client_id_list` | `oidc.client_ids` |
-| | `thumbprint_list` | `oidc.thumbprints` |
-| `aws_iam_saml_provider` | `name` | Built from `application`, `environment` and `name` |
-| | `saml_metadata_document` | `saml.metadata_document` |
+| `aws_iam_openid_connect_provider` | `url` | `oidc_providers[*].url` |
+| | `client_id_list` | `oidc_providers[*].client_ids` |
+| | `thumbprint_list` | `oidc_providers[*].thumbprints` |
+| `aws_iam_saml_provider` | `name` | Built from `application`, `environment`, `name` and the label |
+| | `saml_metadata_document` | `saml_providers[*].metadata_document` |
 | Both | `tags` | `tags` plus the governance tags |
 
 IAM also supports encrypted SAML assertions and trusted identity propagation. The provider has no argument for
@@ -88,22 +88,22 @@ deprecated in the provider, and IAM was on none of the AWS maintenance, sunset o
 ### Minimal Working Example
 
 ```hcl
-module "github" {
+module "identity_providers" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/identity-provider?ref=<version>"
 
   application = "platform"
   environment = "prod"
-  name        = "github"
+  name        = "ci"
 
-  oidc = {
-    url = "https://token.actions.githubusercontent.com"
+  oidc_providers = {
+    github = { url = "https://token.actions.githubusercontent.com" }
   }
 }
 ```
 
 ### Complete Production Example
 
-Both kinds of provider, each with a role that trusts it. The repository is a placeholder.
+Three providers, and two roles that trust them. The repository is a placeholder.
 
 ```hcl
 provider "aws" {
@@ -115,30 +115,29 @@ variable "okta_metadata" {
   type        = string
 }
 
-module "github" {
+module "identity_providers" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/identity-provider?ref=<version>"
 
   application = "platform"
   environment = "prod"
-  name        = "github"
+  name        = "sso"
   tags        = { Team = "platform" }
 
-  oidc = {
-    url         = "https://token.actions.githubusercontent.com"
-    client_ids  = ["sts.amazonaws.com"]
-    thumbprints = []
+  oidc_providers = {
+    github = {
+      url         = "https://token.actions.githubusercontent.com"
+      client_ids  = ["sts.amazonaws.com"]
+      thumbprints = []
+    }
+
+    gitlab = {
+      url        = "https://gitlab.com"
+      client_ids = ["https://gitlab.com"]
+    }
   }
-}
 
-module "okta" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/identity-provider?ref=<version>"
-
-  application = "platform"
-  environment = "prod"
-  name        = "okta"
-
-  saml = {
-    metadata_document = var.okta_metadata
+  saml_providers = {
+    okta = { metadata_document = var.okta_metadata }
   }
 }
 
@@ -151,7 +150,7 @@ module "deploy_role" {
 
   trusted_oidc = {
     github = {
-      provider_arn = module.github.arn
+      provider_arn = module.identity_providers.oidc_provider_arns["github"]
       subjects     = ["repo:my-org/my-repo:ref:refs/heads/main"]
     }
   }
@@ -165,7 +164,7 @@ module "support_role" {
   name        = "support"
 
   trusted_saml = {
-    okta = { provider_arn = module.okta.arn }
+    okta = { provider_arn = module.identity_providers.saml_provider_arns["okta"] }
   }
 }
 ```
@@ -178,24 +177,26 @@ module "support_role" {
 | `environment` | `dev`, `staging` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
 | `name` | Last part of the name. Letters, digits and `_ . -`. | `string` | `**Required**` | Yes |
 | `tags` | Extra tags, at most 46. `Application`, `Environment`, `Name` and `ManagedBy` always win. | `map(string)` | `{}` | No |
-| `oidc` | `{ url, client_ids = ["sts.amazonaws.com"], thumbprints = [] }`. Changing `url` replaces the provider. | `object({...})` | `null` | No |
-| `saml` | `{ metadata_document }`, the XML from the provider. | `object({...})` | `null` | No |
+| `oidc_providers` | Label to `{ url, client_ids = ["sts.amazonaws.com"], thumbprints = [] }`. Each `url` once per account. | `map(object({...}))` | `{}` | No |
+| `saml_providers` | Label to `{ metadata_document }`, the XML from the provider. | `map(object({...}))` | `{}` | No |
 
-Set exactly one of `oidc` and `saml`.
+Set at least one entry in `oidc_providers` or `saml_providers`.
 
 ## Outputs Specification
 
 | Name | Description | Sensitive |
 | --- | --- | --- |
-| `id` | Provider ID, which is its ARN. | No |
-| `arn` | Provider ARN. Used by `trusted_oidc` and `trusted_saml` of `security/iam/role`. | No |
+| `oidc_provider_arns` | Label to ARN. Used by `trusted_oidc` of `security/iam/role`. | No |
+| `saml_provider_arns` | Label to ARN. Used by `trusted_saml` of `security/iam/role`. | No |
+
+There are no `ids` outputs: the ID of a provider is its ARN.
 
 ## Lifecycle and Recreation
 
 | Change | Effect |
 | --- | --- |
-| `oidc.url` | Replaces the provider. Roles must trust the new ARN. |
-| `application`, `environment`, `name` | Replaces a SAML provider; only changes the tags of an OIDC provider |
+| `url`, or a label | Replaces that provider. Roles must trust the new ARN. |
+| `application`, `environment`, `name` | Replaces the SAML providers; only changes the tags of the OIDC providers |
 | `client_ids`, `metadata_document`, `tags` | In place |
 | Removing `thumbprints` | No effect: AWS keeps the old ones. Replace the provider to clear them. |
 

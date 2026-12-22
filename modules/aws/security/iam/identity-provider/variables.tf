@@ -1,5 +1,5 @@
 variable "application" {
-  description = "First part of the SAML provider name and the Name tag <application>-<environment>-<name>."
+  description = "First part of the SAML provider names and the Name tags <application>-<environment>-<name>-<key>."
   type        = string
   nullable    = false
 
@@ -31,8 +31,8 @@ variable "name" {
   }
 
   validation {
-    condition     = length(var.application) + length(var.environment) + length(var.name) + 2 <= 256
-    error_message = "The rendered name <application>-<environment>-<name> must be at most 256 characters (the Name tag value limit). Got application=${length(var.application)}, environment=${length(var.environment)}, name=${length(var.name)}, rendered=${length(var.application) + length(var.environment) + length(var.name) + 2}."
+    condition     = length(var.application) + length(var.environment) + length(var.name) + 2 <= 191
+    error_message = "The rendered name <application>-<environment>-<name> must be at most 191 characters, which leaves room for the key in the Name tag. Got application=${length(var.application)}, environment=${length(var.environment)}, name=${length(var.name)}, rendered=${length(var.application) + length(var.environment) + length(var.name) + 2}."
   }
 }
 
@@ -74,45 +74,72 @@ variable "tags" {
   }
 }
 
-variable "oidc" {
-  description = "OIDC provider, such as GitHub Actions or an EKS cluster. url is the https issuer, client_ids the accepted audiences. thumbprints are only for an issuer whose certificate no public authority signed; once set, removing them has no effect. Changing url replaces the provider."
-  type = object({
+variable "oidc_providers" {
+  description = "OIDC providers, such as GitHub Actions or EKS clusters. Per label: url, the https issuer; client_ids, the accepted audiences; thumbprints, only for an issuer whose certificate no public authority signed. Changing url or the label replaces the provider."
+  type = map(object({
     url         = string
     client_ids  = optional(set(string), ["sts.amazonaws.com"])
     thumbprints = optional(list(string), [])
-  })
-  default = null
+  }))
+  default  = {}
+  nullable = false
 
   validation {
-    condition     = (var.oidc != null) != (var.saml != null)
-    error_message = "Set exactly one of oidc and saml. Call the module once per provider. Got ${var.oidc != null && var.saml != null ? "both" : "neither"}."
+    condition     = length(var.oidc_providers) + length(var.saml_providers) > 0
+    error_message = "Set at least one entry in oidc_providers or saml_providers."
   }
 
   validation {
-    condition     = var.oidc == null || try(can(regex("^https://[A-Za-z0-9.-]+(/[^\\s?#]*)?$", var.oidc.url)) && length(var.oidc.url) <= 255, false)
-    error_message = "oidc.url must be https://<host>/<path> without port, query or fragment, at most 255 characters. Got \"${try(coalesce(var.oidc.url, "null"), "null")}\"."
+    condition     = alltrue([for key in keys(var.oidc_providers) : can(regex("^[a-z][a-z0-9_-]{0,63}$", key))])
+    error_message = "oidc_providers keys must start with a lowercase letter and have only lowercase letters, digits, _ and -, at most 64. Invalid keys: ${join(", ", [for key in keys(var.oidc_providers) : key if !can(regex("^[a-z][a-z0-9_-]{0,63}$", key))])}."
   }
 
   validation {
-    condition     = var.oidc == null || try(length(var.oidc.client_ids) >= 1 && length(var.oidc.client_ids) <= 100 && alltrue([for id in var.oidc.client_ids : length(id) >= 1 && length(id) <= 255]), false)
-    error_message = "oidc.client_ids must be 1 to 100 values of 1 to 255 characters. Got: ${try(join(", ", [for id in var.oidc.client_ids : coalesce(id, "null")]), "null")}."
+    condition     = alltrue([for oidc in values(var.oidc_providers) : oidc != null])
+    error_message = "oidc_providers entries must not be null; remove the key instead. Null keys: ${join(", ", [for key, oidc in var.oidc_providers : key if oidc == null])}."
   }
 
   validation {
-    condition     = var.oidc == null || try(length(var.oidc.thumbprints) <= 5 && alltrue([for thumbprint in var.oidc.thumbprints : can(regex("^[0-9a-f]{40}$", thumbprint))]), false)
-    error_message = "oidc.thumbprints must be at most 5 SHA-1 values of 40 lowercase hex characters. Got: ${try(join(", ", [for thumbprint in var.oidc.thumbprints : coalesce(thumbprint, "null")]), "null")}."
+    condition     = alltrue([for key, oidc in var.oidc_providers : oidc == null || try(can(regex("^https://[A-Za-z0-9.-]+(/[^\\s?#]*)?$", oidc.url)) && length(oidc.url) <= 255, false)])
+    error_message = "oidc_providers[*].url must be https://<host>/<path> without port, query or fragment, at most 255 characters. Invalid keys: ${join(", ", [for key, oidc in var.oidc_providers : key if !(oidc == null || try(can(regex("^https://[A-Za-z0-9.-]+(/[^\\s?#]*)?$", oidc.url)) && length(oidc.url) <= 255, false))])}."
+  }
+
+  validation {
+    condition     = length(distinct([for oidc in values(var.oidc_providers) : try(trimsuffix(lower(oidc.url), "/"), "null")])) == length(var.oidc_providers)
+    error_message = "oidc_providers must not use a url twice: an account can register each issuer once. Got: ${join(", ", [for oidc in values(var.oidc_providers) : try(coalesce(oidc.url, "null"), "null")])}."
+  }
+
+  validation {
+    condition     = alltrue([for key, oidc in var.oidc_providers : oidc == null || try(length(oidc.client_ids) >= 1 && length(oidc.client_ids) <= 100 && alltrue([for id in oidc.client_ids : length(id) >= 1 && length(id) <= 255]), false)])
+    error_message = "oidc_providers[*].client_ids must be 1 to 100 values of 1 to 255 characters. Invalid keys: ${join(", ", [for key, oidc in var.oidc_providers : key if !(oidc == null || try(length(oidc.client_ids) >= 1 && length(oidc.client_ids) <= 100 && alltrue([for id in oidc.client_ids : length(id) >= 1 && length(id) <= 255]), false))])}."
+  }
+
+  validation {
+    condition     = alltrue([for key, oidc in var.oidc_providers : oidc == null || try(length(oidc.thumbprints) <= 5 && alltrue([for thumbprint in oidc.thumbprints : can(regex("^[0-9a-f]{40}$", thumbprint))]), false)])
+    error_message = "oidc_providers[*].thumbprints must be at most 5 SHA-1 values of 40 lowercase hex characters. Invalid keys: ${join(", ", [for key, oidc in var.oidc_providers : key if !(oidc == null || try(length(oidc.thumbprints) <= 5 && alltrue([for thumbprint in oidc.thumbprints : can(regex("^[0-9a-f]{40}$", thumbprint))]), false))])}."
   }
 }
 
-variable "saml" {
-  description = "SAML 2.0 provider, such as Okta or Entra ID. metadata_document is the XML that the provider gives you; it is public."
-  type = object({
+variable "saml_providers" {
+  description = "SAML 2.0 providers, such as Okta or Entra ID. Per label: metadata_document, the XML that the provider gives you; it is public. Changing the label replaces the provider."
+  type = map(object({
     metadata_document = string
-  })
-  default = null
+  }))
+  default  = {}
+  nullable = false
 
   validation {
-    condition     = var.saml == null || try(can(regex("EntityDescriptor", var.saml.metadata_document)) && length(var.saml.metadata_document) >= 1000 && length(var.saml.metadata_document) <= 10000000, false)
-    error_message = "saml.metadata_document must be SAML metadata XML with an EntityDescriptor, 1,000 to 10,000,000 characters. Got ${try(length(var.saml.metadata_document), 0)} characters."
+    condition     = alltrue([for key in keys(var.saml_providers) : can(regex("^[a-z][a-z0-9_-]{0,63}$", key))])
+    error_message = "saml_providers keys must start with a lowercase letter and have only lowercase letters, digits, _ and -, at most 64. Invalid keys: ${join(", ", [for key in keys(var.saml_providers) : key if !can(regex("^[a-z][a-z0-9_-]{0,63}$", key))])}."
+  }
+
+  validation {
+    condition     = alltrue([for saml in values(var.saml_providers) : saml != null])
+    error_message = "saml_providers entries must not be null; remove the key instead. Null keys: ${join(", ", [for key, saml in var.saml_providers : key if saml == null])}."
+  }
+
+  validation {
+    condition     = alltrue([for key, saml in var.saml_providers : saml == null || try(can(regex("EntityDescriptor", saml.metadata_document)) && length(saml.metadata_document) >= 1000 && length(saml.metadata_document) <= 10000000, false)])
+    error_message = "saml_providers[*].metadata_document must be SAML metadata XML with an EntityDescriptor, 1,000 to 10,000,000 characters. Invalid keys: ${join(", ", [for key, saml in var.saml_providers : key if !(saml == null || try(can(regex("EntityDescriptor", saml.metadata_document)) && length(saml.metadata_document) >= 1000 && length(saml.metadata_document) <= 10000000, false))])}."
   }
 }
