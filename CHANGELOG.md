@@ -23,6 +23,9 @@ changed, and AWS builds many resources again.** Read the README of a module befo
   is private. **Moving to this version creates new, empty buckets.** Copy your files first, or stay on the old version.
 - **Breaking:** `security/secrets-manager` never takes a value any more. It creates the secret, you store the value. Values that AWS already has
   stay. New: access for other accounts, copies in other Regions, and alerts. See "Move from 3.1.0" in its README.
+- **Breaking:** `security/cognito` is new from scratch, on the free plan `essentials`. The paid `plus` is a choice. New: Google, Apple, OIDC and SAML,
+  the new sign-in page, APIs, users, threat protection, alarms and alerts. No secret is in the state, so clients with a secret get a new ID.
+  See "Move from 3.1.0" in its README.
 - Logs are off by default and kept for 3 days. Only VPC flow logs are on, and logs that AWS always writes.
 - Alarms and alerts are optional and off by default.
 

@@ -168,7 +168,7 @@ module "appsync" {
   schema      = { file = "${path.module}/schema.graphql" }
 
   authentication = [
-    { type = "AMAZON_COGNITO_USER_POOLS", cognito = { user_pool_id = module.cognito.user_pool_id } },
+    { type = "AMAZON_COGNITO_USER_POOLS", cognito = { user_pool_id = module.cognito.id } },
     { type = "AWS_IAM" },
   ]
 

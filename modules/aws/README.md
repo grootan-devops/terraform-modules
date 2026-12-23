@@ -94,7 +94,7 @@ Settings that exist once for a whole account, or once for each Region of it.
 | [`security/iam/user`](security/iam/user) | IAM | A user with keys. Only for a tool that cannot use a role | New |
 | [`security/iam/group`](security/iam/group) | IAM | A group of IAM users with shared policies | New |
 | [`security/ram`](security/ram) | Resource Access Manager | Shares subnets, transit gateways and more with other accounts | New |
-| [`security/cognito`](security/cognito) | Cognito | Sign-in for the users of your app: user pool, app clients, identity pools | Older |
+| [`security/cognito`](security/cognito) | Cognito | Sign-in for the users of your app: user pool, clients, Google, Apple and company logins, sign-in page, AWS credentials | New |
 | [`security/verified-permissions`](security/verified-permissions) | Verified Permissions | Rules in your own app: may Jane view order 1? | New |
 | [`security/secrets-manager`](security/secrets-manager) | Secrets Manager | One empty secret: who may read it, its key, copies in other Regions, rotation. You store the value yourself | New |
 | [`security/ssm`](security/ssm) | Systems Manager | Parameters and documents. Nothing else of Systems Manager | Older |

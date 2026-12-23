@@ -212,7 +212,7 @@ module "api" {
   authorizers = {
     cognito = {
       jwt = {
-        issuer   = "https://cognito-idp.us-east-1.amazonaws.com/${module.cognito.user_pool_id}"
+        issuer   = module.cognito.issuer_url
         audience = [module.cognito.client_ids["web"]]
       }
     }

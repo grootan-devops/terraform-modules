@@ -21,6 +21,8 @@ Only open work. What is built is in the README of each module, in the table "Bas
 - [ ] `account-settings/s3`: try the Lake Formation role, and the message when somebody changes the account block
 - [ ] `security/secrets-manager`: look if the messages of a failed rotation and a failed copy arrive (the field `additionalEventData.SecretId` is a
   guess), if AWS takes a rotation on an empty secret, and `*` with `aws:PrincipalOrgID`
+- [ ] `security/cognito`: try the secret of Google in the stack, MFA by email without a phone number as the second way to recover, a second plan
+  with SAML, and look if alerts and alarms get data
 
 ## Wait for the Terraform provider
 
@@ -32,6 +34,8 @@ Check again after an upgrade. Not possible in 6.75.0:
 - [ ] `storage/s3/table`: metrics and alarm of a failed copy, access logs, storage class
 - [ ] `security/secrets-manager`: a copy of a secret in another account
 - [ ] `storage/s3/vector`: access logs, and full-text search
+- [ ] `security/cognito`: your own KMS key for the users, a copy in another Region, passkeys with required MFA, SMS through End User Messaging,
+  and TLS 1.3 only on your own domain
 
 ## To decide
 

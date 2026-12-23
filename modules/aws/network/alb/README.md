@@ -207,7 +207,7 @@ module "alb" {
           action = {
             authenticate_cognito = {
               user_pool_arn       = module.cognito.arn
-              user_pool_client_id = module.cognito.client_id
+              user_pool_client_id = module.cognito.client_ids["admin"]
               user_pool_domain    = "auth.shop.example.com"
             }
             forward = { target_groups = { app = {} } }
