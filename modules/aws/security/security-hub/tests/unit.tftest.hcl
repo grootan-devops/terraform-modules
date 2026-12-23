@@ -712,7 +712,7 @@ run "alert_defaults" {
   }
 
   assert {
-    condition     = aws_cloudwatch_event_rule.alert["critical"].name == "shop-dev-hub-critical" && aws_cloudwatch_event_rule.alert["critical"].event_bus_name == "default" && aws_cloudwatch_event_rule.alert["critical"].state == "ENABLED" && aws_cloudwatch_event_rule.alert["critical"].tags["Team"] == "sec" && aws_cloudwatch_event_rule.alert["critical"].tags["Name"] == "shop-dev-hub-critical" && aws_cloudwatch_event_rule.alert["critical"].tags["ManagedBy"] == "Terraform"
+    condition     = aws_cloudwatch_event_rule.alert["critical"].name == "shop-dev-hub-security-hub-critical" && aws_cloudwatch_event_rule.alert["critical"].event_bus_name == "default" && aws_cloudwatch_event_rule.alert["critical"].state == "ENABLED" && aws_cloudwatch_event_rule.alert["critical"].tags["Team"] == "sec" && aws_cloudwatch_event_rule.alert["critical"].tags["Name"] == "shop-dev-hub-security-hub-critical" && aws_cloudwatch_event_rule.alert["critical"].tags["ManagedBy"] == "Terraform"
     error_message = "The rule must be on, on the default bus, with its tags."
   }
 
@@ -834,7 +834,7 @@ run "alert_name_at_limit" {
   command = plan
 
   variables {
-    name   = join("", [for n in range(53) : "n"])
+    name   = join("", [for n in range(40) : "n"])
     alerts = { a = { sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:alerts" } }
   }
 
@@ -932,6 +932,11 @@ run "logs_with_aws_key" {
   assert {
     condition     = length(module.log_group) == 1 && length(module.log_export) == 1
     error_message = "The key of AWS must work without kms_key_arn."
+  }
+
+  assert {
+    condition     = var.finding_logs.retention_in_days == 3
+    error_message = "The log group must keep 3 days by default."
   }
 }
 

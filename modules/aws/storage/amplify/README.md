@@ -177,7 +177,7 @@ The Terraform provider has no safe argument for these settings (checked with 6.7
 | Deletion protection | AWS has no such switch. |
 | Backup | Not applicable: your CI/CD can deploy every version again. |
 | High availability | Served worldwide, managed by AWS. |
-| Logging | Amplify keeps access logs until the app is deleted; you find them in the console. They cannot go to CloudWatch Logs. |
+| Logging | Amplify always writes access logs and keeps them until the app is deleted. AWS has no setting to turn them off or to keep them shorter. You find them in the console. They cannot go to CloudWatch Logs. |
 | Alarms | Off by default: `alarms = { create = true }`. See [Alarms](#alarms). |
 | IAM | No role: Amplify needs none. `deploy_statements` are for the role of your CI/CD. |
 | Public access | Public on purpose. |

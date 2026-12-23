@@ -6,7 +6,7 @@ module "log_group" {
   environment       = var.environment
   name              = "${var.name}-findings"
   tags              = var.tags
-  log_group_name    = "/aws/vendedlogs/security-hub/${local.rendered_name}"
+  log_group_name    = "/aws/vendedlogs/security-hub/${local.rendered_name}/findings"
   retention_in_days = var.finding_logs.retention_in_days
   encryption        = var.encryption
   kms_key_arn       = var.kms_key_arn

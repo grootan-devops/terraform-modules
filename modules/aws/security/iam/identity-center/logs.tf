@@ -6,7 +6,7 @@ module "log_group" {
   environment       = var.environment
   name              = "${var.name}-sync-errors"
   tags              = var.tags
-  log_group_name    = "/aws/vendedlogs/identity-center/${local.rendered_name}"
+  log_group_name    = "/aws/vendedlogs/identity-center/${local.rendered_name}/sync-errors"
   retention_in_days = var.sync_error_logs.retention_in_days
   encryption        = var.encryption
   kms_key_arn       = var.kms_key_arn

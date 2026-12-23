@@ -33,7 +33,7 @@ flowchart LR
 | `module.role["<label>"]`: `aws_iam_role` and one policy | One per metric stream | `metric_streams` |
 | `module.alarms`: `aws_cloudwatch_metric_alarm` | One per metric stream, with `alarms.create = true` | `alarms` |
 
-Everything is named `<application>-<environment>-<name>-<label>`: at most 60 characters for logs and 240 for metric streams.
+Everything is named `<application>-<environment>-<name>-<label>`: at most 60 characters for logs and 225 for metric streams.
 A role adds `-stream`. The log group, bucket and Firehose stream must exist already.
 
 #### Choosing inputs
@@ -80,6 +80,7 @@ Metrics. **Each metric stream needs exactly one of the first three**, because AW
 | `output_format` | `json`, `opentelemetry1.0` or `opentelemetry0.7` | `"json"` |
 | `additional_statistics` | List of `{ namespace, metric_names, statistics }`, at most 100 entries, each with up to 100 metrics and 20 statistics | `[]` |
 | `include_linked_accounts` | Also sends metrics of linked accounts. Only in a monitoring account | `false` |
+| `role` | `{ arn }` of your own role. The module then creates none | `null` |
 | `managed_policy_arns` | ARNs of more policies for the role | `[]` |
 | `permissions_boundary_arn` | Policy that limits the role | `null` |
 
@@ -179,7 +180,7 @@ Terraform.
 | Logging | This is the module for logs. CloudTrail records the calls, and Firehose logs its own errors. |
 | Alarms | `<stream>_publish_errors`, off by default. AWS has no such metric for log deliveries here. See [Alarms](#alarms). |
 | Encryption in transit | All calls to AWS use HTTPS. |
-| IAM | One role for each metric stream. Add rights with `managed_policy_arns`, limit it with `permissions_boundary_arn`. |
+| IAM | One role for each metric stream. Add rights with `managed_policy_arns`, limit it with `permissions_boundary_arn`, or bring your own with `role`. |
 | Public access | Not public. |
 | Secrets | None. |
 | Cost | You pay for each GB and each metric. The destination decides how long data stays. |

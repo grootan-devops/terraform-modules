@@ -995,7 +995,7 @@ run "stream_limits" {
   command = plan
 
   variables {
-    name = join("", [for n in range(226) : "a"])
+    name = join("", [for n in range(211) : "a"])
 
     metric_streams = {
       main = {
@@ -1006,7 +1006,7 @@ run "stream_limits" {
   }
 
   assert {
-    condition     = length(aws_cloudwatch_metric_stream.this["main"].name) == 240
+    condition     = length(aws_cloudwatch_metric_stream.this["main"].name) == 225
     error_message = "The highest accepted values must work."
   }
 }
@@ -1837,6 +1837,29 @@ run "stream_policy_twice" {
 
   variables {
     metric_streams = { main = { firehose_arn = "arn:aws:firehose:us-east-1:111122223333:deliverystream/orders-dev-metrics", all_metrics = true, managed_policy_arns = ["arn:aws:iam::111122223333:policy/extra", "arn:aws:iam::111122223333:policy/extra"] } }
+  }
+
+  expect_failures = [var.metric_streams]
+}
+
+run "stream_own_role" {
+  command = plan
+
+  variables {
+    metric_streams = { own = { firehose_arn = "arn:aws:firehose:us-east-1:111122223333:deliverystream/metrics", all_metrics = true, role = { arn = "arn:aws:iam::111122223333:role/own" } } }
+  }
+
+  assert {
+    condition     = length(module.role) == 0 && aws_cloudwatch_metric_stream.this["own"].role_arn == "arn:aws:iam::111122223333:role/own"
+    error_message = "The stream must use the role of the caller, and the module must create none."
+  }
+}
+
+run "stream_own_role_with_policies" {
+  command = plan
+
+  variables {
+    metric_streams = { own = { firehose_arn = "arn:aws:firehose:us-east-1:111122223333:deliverystream/metrics", all_metrics = true, role = { arn = "arn:aws:iam::111122223333:role/own" }, managed_policy_arns = ["arn:aws:iam::111122223333:policy/extra"] } }
   }
 
   expect_failures = [var.metric_streams]

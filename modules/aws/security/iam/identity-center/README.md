@@ -192,13 +192,13 @@ The main arguments of the 16 resources in `hashicorp/aws` v6.75.0, and the input
 | Deletion protection | None. Read the plan: a removed `account_access` entry takes the access away at once. |
 | Backup | Not supported. Applying again recreates everything, but new users must set a new password. |
 | High availability | `additional_regions` copies the instance to other Regions. |
-| Logging | `sync_error_logs` for Active Directory, off by default, for 7 days. CloudTrail records every change and sign-in. |
+| Logging | `sync_error_logs` for Active Directory, off by default, for 3 days. CloudTrail records every change and sign-in. |
 | Alarms | None. Identity Center publishes no metrics for this. |
 | Encryption in transit | All calls to AWS use HTTPS. |
 | IAM | `permission_sets` with your own statements, policies and boundary. |
 | Public access | Not public. |
 | Secrets | None. Users set their own password. |
-| Cost | Free, except the log group of `sync_error_logs`, which keeps 7 days. |
+| Cost | Free, except the log group of `sync_error_logs`, which keeps 3 days. |
 
 ## Requirements & Providers
 
@@ -266,7 +266,7 @@ module "logs_key" {
         "kms:GenerateDataKeyWithoutPlaintext", "kms:DescribeKey",
       ]
       conditions = [
-        { test = "ArnLike", variable = "kms:EncryptionContext:aws:logs:arn", values = ["arn:aws:logs:us-east-1:111122223333:log-group:/aws/vendedlogs/identity-center/platform-prod-sso"] },
+        { test = "ArnLike", variable = "kms:EncryptionContext:aws:logs:arn", values = ["arn:aws:logs:us-east-1:111122223333:log-group:/aws/vendedlogs/identity-center/platform-prod-sso/sync-errors"] },
       ]
     }
   }
@@ -452,7 +452,7 @@ module "identity_center" {
 | `trusted_token_issuers` | Label to `{ issuer_url, claim = "email", identity_store_attribute = "emails.value" }`. At most 10. | `map(object({...}))` | `{}` | No |
 | `access_control_attributes` | Session tag to user attribute, for example `Department` to `enterprise.department`. | `map(string)` | `{}` | No |
 | `additional_regions` | More Regions for the instance. At most 5. | `set(string)` | `[]` | No |
-| `sync_error_logs` | `{ create = false, sync_profile_arn = null, retention_in_days = 7 }`. **Costs money** for each GB. | `object({...})` | `{}` | No |
+| `sync_error_logs` | `{ create = false, sync_profile_arn = null, retention_in_days = 3 }`. **Costs money** for each GB. | `object({...})` | `{}` | No |
 | `encryption` | Key of the log group: `customer_key` or `aws_key`. | `string` | `"customer_key"` | No |
 | `kms_key_arn` | Your key. Needed exactly when `sync_error_logs.create` is true and `encryption` is `customer_key`. | `string` | `null` | No |
 

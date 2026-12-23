@@ -6,7 +6,7 @@ module "failure_test_logs" {
   environment       = var.environment
   name              = "${var.name}-failure-tests"
   tags              = var.tags
-  log_group_name    = "/aws/fis/${local.rendered_name}"
+  log_group_name    = "/aws/vendedlogs/fis/${local.rendered_name}/failure-tests"
   retention_in_days = var.failure_test_logs.retention_in_days
   encryption        = var.encryption
   kms_key_arn       = local.kms_key_arn
@@ -18,7 +18,7 @@ module "failure_test_role" {
 
   application              = var.application
   environment              = var.environment
-  name                     = "${var.name}-${each.key}-test"
+  name                     = "${var.name}-resilience-hub-${each.key}-test-${data.aws_region.current.region}"
   description              = "Lets AWS Fault Injection Service run the failure test ${each.key}."
   tags                     = var.tags
   trusted_services         = ["fis.amazonaws.com"]

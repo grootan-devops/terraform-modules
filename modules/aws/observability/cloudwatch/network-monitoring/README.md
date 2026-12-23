@@ -33,10 +33,14 @@ flowchart LR
 | `aws_networkmonitor_probe.this["<key>/<probe>"]` | One per probe | `probe_monitors[*].probes` |
 | `aws_networkflowmonitor_scope.this[0]` | If `flow_monitors` has entries, or with `flow_scope = {}`. Never with `flow_scope.arn` | `flow_scope`, `flow_monitors` |
 | `aws_networkflowmonitor_monitor.this["<key>"]` | One per entry | `flow_monitors` |
+| `module.internet_monitor_log_group["<key>/<level>"]` (`observability/cloudwatch/log-group`) | Four for each internet monitor | `internet_monitors`, `internet_monitor_logs` |
 | `module.alarms`: `aws_cloudwatch_metric_alarm` | One per alarm | `alarms` |
 
-Every monitor is named `<application>-<environment>-<name>-<key>`. AWS creates the log groups of Internet Monitor and the
-network interfaces of the probes itself.
+Every monitor is named `<application>-<environment>-<name>-<key>`. AWS creates the network interfaces of the probes itself.
+
+AWS always writes the logs of an internet monitor, to `/aws/internet-monitor/<monitor name>/byCity`, `byCountry`, `byMetro`
+and `bySubdivision`. They cannot be turned off. The module creates these four log groups first, keeps the logs for 3 days and
+encrypts them with your key.
 
 #### Choosing inputs
 
@@ -51,6 +55,8 @@ network interfaces of the probes itself.
 | A limit on the cost | `max_city_networks`. The default is the number that AWS includes |
 | Health events earlier, or later | `health_event_thresholds`. Higher is earlier |
 | All measurements, to query with Athena | `s3_delivery`. The log groups hold only the 500 busiest city-networks |
+| Logs for longer | `internet_monitor_logs = { retention_in_days = 30 }`. It counts for all internet monitors of the call |
+| Logs without a key of your own | `encryption = "aws_key"` |
 | A pause | `enabled = false` |
 
 If the metric `TrafficMonitoredPercent` is far below 100, part of your users is not covered: raise `max_city_networks`.
@@ -149,7 +155,6 @@ The Terraform provider has no resource or argument for these settings (checked w
 | Setting | How to set it | Recommendation |
 | --- | --- | --- |
 | Internet: thresholds for local health events, which concern one city-network | Console, or `aws internetmonitor update-monitor --health-events-config` | Keep the AWS default: a score of 60% and at least 0.1% of your traffic |
-| Internet: retention and KMS key of the log groups that AWS creates | Console, or `aws logs put-retention-policy` and `aws logs associate-kms-key` | Set a retention, or the logs stay for ever |
 | Probes: pause one probe | Console, or `aws networkmonitor update-probe --state INACTIVE` | Remove the entry from `probes` instead |
 | Probes: a packet size from 20 to 55 for TCP | Console, when you create the probe | Only if a firewall drops TCP tests with data. Do not manage that probe here |
 | Flow: performance monitors | Console, or CloudFormation `AWS::NetworkFlowMonitor::PerformanceMonitor` | Remove them before you destroy the scope: AWS does not delete a scope in use |
@@ -172,22 +177,24 @@ The Terraform provider has no resource or argument for these settings (checked w
 - **The bucket of `s3_delivery` needs a policy**, and its KMS key must be your own and allow `delivery.logs.amazonaws.com`.
   The [complete example](#complete-production-example) has both. Without the policy AWS tries to add it to the bucket by
   itself, and Terraform then sees a change that is not in your code.
+- **The key of the log groups must allow CloudWatch Logs**, `logs.<region>.amazonaws.com`, for the names
+  `/aws/internet-monitor/<monitor name>/*`, as in the [complete example](#complete-production-example). Without it the apply fails.
 
 #### Baseline features
 
 | Feature | Behaviour |
 | --- | --- |
-| Encryption | The three services have no KMS setting. The bucket and the log groups use their own encryption. |
+| Encryption | The three services have no KMS setting. The log groups of internet monitors use your key by default. The bucket uses its own encryption. |
 | Deletion protection | AWS has no such switch. |
 | Backup | Not needed: the code recreates everything. AWS keeps internet health events for 400 days. |
 | High availability | Managed by AWS in the Region. For probes use subnets in two or more Availability Zones. |
-| Logging | Internet Monitor writes to `/aws/internet-monitor/<name>/...`. The others write only metrics. The module creates no log group. |
+| Logging | Internet Monitor always writes to `/aws/internet-monitor/<name>/...`; AWS has no switch. The module keeps these logs for 3 days. The others write only metrics. |
 | Alarms | Off by default: `alarms = { create = true }`. See [Alarms](#alarms). |
 | Encryption in transit | All calls to AWS use HTTPS. |
 | IAM | Creates no role. |
 | Public access | Not public. |
 | Secrets | None. |
-| Cost | **Set a retention on the log groups that AWS creates for internet monitors.** They grow for ever otherwise. |
+| Cost | The logs of internet monitors are kept for 3 days. Set a lifecycle rule on the bucket of `s3_delivery`. |
 
 ## Requirements & Providers
 
@@ -232,6 +239,7 @@ module "network" {
   application = "orders"
   environment = "dev"
   name        = "net"
+  kms_key_arn = "arn:aws:kms:us-east-1:111122223333:key/0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
 
   internet_monitors = {
     web = { resource_arns = ["arn:aws:ec2:us-east-1:111122223333:vpc/vpc-0123456789abcdef0"] }
@@ -266,6 +274,19 @@ module "kms" {
   application = "orders"
   environment = "prod"
   name        = "network"
+
+  key_policy_statements = {
+    logs = {
+      principals = { Service = ["logs.us-east-1.amazonaws.com"] }
+      actions = [
+        "kms:Encrypt", "kms:Decrypt", "kms:ReEncryptFrom", "kms:ReEncryptTo", "kms:GenerateDataKey",
+        "kms:GenerateDataKeyWithoutPlaintext", "kms:DescribeKey",
+      ]
+      conditions = [
+        { test = "ArnLike", variable = "kms:EncryptionContext:aws:logs:arn", values = ["arn:aws:logs:us-east-1:111122223333:log-group:/aws/internet-monitor/orders-prod-net-*"] },
+      ]
+    }
+  }
 
   service_principals = {
     log_delivery = {
@@ -374,6 +395,10 @@ module "network" {
       enabled       = false
     }
   }
+
+  internet_monitor_logs = { retention_in_days = 30 }
+  encryption            = "customer_key"
+  kms_key_arn           = module.kms.arn
 
   probe_monitors = {
     datacenter = {
@@ -512,6 +537,9 @@ output "probe_ids" {
 | `probe_monitors` | Label to `{ probes, aggregation_period = 60 }`. `probes` is label to `{ source_subnet_arn, destination, tcp_port = null, packet_size = 56 }`. `destination` is one IP address. | `map(object({...}))` | `{}` | No |
 | `flow_monitors` | Label to `{ local, remote = [] }`. At most 25 entries on each side. | `map(object({...}))` | `{}` | No |
 | `flow_scope` | `{ arn = null, targets = [] }`. `null` creates a scope only if `flow_monitors` has entries, `{}` creates it always, `arn` uses one that exists. A target is `{ account_id, region = null }`, at most 100. | `object({...})` | `null` | No |
+| `internet_monitor_logs` | `{ retention_in_days = 3 }`. For the log groups of all internet monitors. | `object({...})` | `{}` | No |
+| `encryption` | `customer_key` or `aws_key`, for the log groups. | `string` | `"customer_key"` | No |
+| `kms_key_arn` | Your key for the log groups. Needed with `internet_monitors` while `encryption` is `customer_key`, not allowed with `aws_key`. | `string` | `null` | With `internet_monitors` |
 | `alarms` | `{ create = false, sns_topic_arn = null, disabled = [], thresholds = {} }`. See [Alarms](#alarms). | `object({...})` | `{}` | No |
 
 ## Outputs Specification
@@ -520,6 +548,7 @@ output "probe_ids" {
 | --- | --- | --- |
 | `internet_monitor_arns` | ARN of each internet monitor, by its label. | No |
 | `internet_monitor_names` | Name of each internet monitor, for the `MonitorName` dimension of alarms. | No |
+| `internet_monitor_log_group_names` | Name of each log group, by `<monitor label>/<level>`. | No |
 | `probe_monitor_arns` | ARN of each probe monitor, by its label. | No |
 | `probe_monitor_names` | Name of each probe monitor, by its label. | No |
 | `probe_ids` | ID of each probe, by `<monitor label>/<probe label>`. | No |
@@ -532,7 +561,8 @@ output "probe_ids" {
 
 | Change | Effect |
 | --- | --- |
-| `application`, `environment`, `name`, a key of a monitor | Replaces the monitors. The scope and the old log groups stay |
+| `application`, `environment`, `name`, a key of a monitor | Replaces the monitors. The scope stays. The log groups of an internet monitor are replaced too, and the old logs are gone |
+| Removing an internet monitor | Deletes its four log groups with their logs |
 | `tags`, and everything not listed here | In place |
 | Stop S3 delivery | **Needs two applies:** first `s3_delivery.enabled = false`, then remove the block. Removing it at once changes nothing, and AWS keeps writing |
 | `source_subnet_arn`, a key of `probes` | Replaces that probe. It gets a new ID, so alarms on it need a change |
@@ -579,7 +609,8 @@ Import: internet, probe and flow monitors by name, a probe by `<monitor name>,<p
 | You see | Cause | Do |
 | --- | --- | --- |
 | AWS refuses the resources of an internet monitor | None of the VPCs has an internet gateway | Add one that has |
-| An internet monitor has status `FAULT_ACCESS_CLOUDWATCH` | AWS cannot write its logs or metrics, for example because someone deleted a log group | Set `enabled = false`, apply, then `true` again: AWS creates the log groups anew |
+| An internet monitor has status `FAULT_ACCESS_CLOUDWATCH` | AWS cannot write its logs or metrics, for example because someone deleted a log group | Run `apply` to create the log group again. Then set `enabled = false`, apply, and `true` again |
+| `ResourceAlreadyExistsException` for a log group | A log group of an earlier monitor with this name is still there | Delete it, or import it to `module.internet_monitor_log_group["<key>/<level>"].aws_cloudwatch_log_group.this` |
 | Files are missing in the bucket | The policy of the bucket or of its KMS key | See [Security](#security--compliance-guardrails) |
 | AWS refuses the subnet of a probe | Another account owns it | Call the module in the account that owns the subnet |
 | `ServiceQuotaExceededException` for a probe | More than 4 probes from one subnet or 24 in one monitor | Ask AWS for more, or use a second monitor |
@@ -597,6 +628,8 @@ TCP probe; the scope and two flow monitors. How to run it:
 [module standard, file 07](../../../../../docs/module-standard/07-verification-and-rollout.md#run-the-sandbox-test).
 
 - Set `TF_VAR_sandbox_role_arn` to the role that runs the test. The test key needs it.
+- Set `TF_VAR_sandbox_zone` to a zone of the Region, such as `us-east-1a`.
+- AWS does not say that Internet Monitor uses a log group that already exists. This test is the first proof.
 - Expect more than an hour: AWS is slow with the scope. The scope is last, and fails if the account already has one there.
 - The probe destination does not exist, so the probes report packet loss. S3 delivery is not tested.
 - Cheap: a resource and a subnet for the time of the test. The KMS key stays for 7 days until it is deleted.

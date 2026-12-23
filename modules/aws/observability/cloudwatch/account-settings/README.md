@@ -154,7 +154,7 @@ statements, for `key_policy_statements` of `security/kms`:
 | Logging | Changes are in CloudTrail. |
 | Alarms | Off by default: `alarms = { create = true }`. See [Alarms](#alarms). |
 | Encryption in transit | All calls to AWS use HTTPS. |
-| IAM | One role for each use. Add rights with `managed_policy_arns`, limit it with `permissions_boundary_arn`. |
+| IAM | One role for each use. Add rights with `managed_policy_arns`, limit it with `permissions_boundary_arn`, or bring your own with `role`. |
 | Public access | Not public. |
 | Secrets | None. |
 | Cost | `log_storage_tier` makes old logs cheaper. |
@@ -493,8 +493,8 @@ output "log_archive_bucket" {
 | `telemetry_enrichment` | Adds the tags of your resources to metrics and logs. | `bool` | `false` | No |
 | `otel_enrichment` | `{ create = false, include = {}, exclude = {} }`. Both map a namespace to metric names, `[]` for all. **Costs money.** | `object({...})` | `{}` | No |
 | `resource_metrics` | Label to `{ resource_arn, metrics = [] }`. ElastiCache replication groups only. **Costs money.** | `map(object({...}))` | `{}` | No |
-| `pipelines` | Name to `{ data_source = { name, type }, processors = "[]", managed_policy_arns = [], permissions_boundary_arn = null }`, or `{ body }` for your own configuration. At most 20 steps. | `map(object({...}))` | `{}` | No |
-| `s3_tables` | `{ create = false, sources = [{ name = "*", type = "*" }], managed_policy_arns = [], permissions_boundary_arn = null }`. The default sends all logs. | `object({...})` | `{}` | No |
+| `pipelines` | Name to `{ data_source = { name, type }, processors = "[]", role = null, managed_policy_arns = [], permissions_boundary_arn = null }`, or `{ body }` for your own configuration. At most 20 steps. | `map(object({...}))` | `{}` | No |
+| `s3_tables` | `{ create = false, sources = [{ name = "*", type = "*" }], role = null, managed_policy_arns = [], permissions_boundary_arn = null }`. The default sends all logs. | `object({...})` | `{}` | No |
 | `alarms` | `{ create = false, sns_topic_arn = null, disabled = [], thresholds = {} }`. See [Alarms](#alarms). | `object({...})` | `{}` | No |
 
 ## Outputs Specification

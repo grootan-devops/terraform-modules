@@ -1,12 +1,12 @@
 resource "aws_cloudwatch_event_rule" "alert" {
   for_each = local.alert_rules
 
-  name           = "${local.rendered_name}-${each.value.alert}-${each.value.event}"
+  name           = "${local.rendered_name}-license-manager-${each.value.alert}-${each.value.event}"
   description    = local.alert_events[each.value.event].what
   event_bus_name = "default"
   event_pattern  = local.alert_events[each.value.event].pattern
   state          = var.alerts[each.value.alert].enabled ? "ENABLED" : "DISABLED"
-  tags           = merge(local.tags, { Name = "${local.rendered_name}-${each.value.alert}-${each.value.event}" })
+  tags           = merge(local.tags, { Name = "${local.rendered_name}-license-manager-${each.value.alert}-${each.value.event}" })
 }
 
 resource "aws_cloudwatch_event_target" "alert" {

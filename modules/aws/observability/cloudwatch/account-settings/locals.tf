@@ -29,10 +29,10 @@ locals {
             ]
           }
         }
-      } if pipeline.data_source != null
+      } if pipeline.data_source != null && pipeline.role == null
     },
     {
-      for key in var.s3_tables.create ? ["s3-tables"] : [] : key => {
+      for key in var.s3_tables.create && var.s3_tables.role == null ? ["s3-tables"] : [] : key => {
         source_arn               = "${local.log_groups_arn}:*"
         managed_policy_arns      = var.s3_tables.managed_policy_arns
         permissions_boundary_arn = var.s3_tables.permissions_boundary_arn
@@ -55,7 +55,7 @@ locals {
         {
           source = {
             cloudwatch_logs = {
-              aws = { sts_role_arn = module.role["pipeline-${key}"].arn }
+              aws = { sts_role_arn = pipeline.role != null ? pipeline.role.arn : module.role["pipeline-${key}"].arn }
               log_event_metadata = {
                 data_source_name = pipeline.data_source.name
                 data_source_type = pipeline.data_source.type

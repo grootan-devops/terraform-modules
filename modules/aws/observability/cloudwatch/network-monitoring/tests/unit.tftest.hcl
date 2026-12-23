@@ -2,6 +2,7 @@ variables {
   application = "shop"
   environment = "dev"
   name        = "net"
+  kms_key_arn = "arn:aws:kms:eu-west-1:111122223333:key/1234abcd-12ab-34cd-86ef-1234567890ab"
 }
 
 mock_provider "aws" {
@@ -15,6 +16,22 @@ mock_provider "aws" {
 
   mock_data "aws_region" {
     defaults = { region = "eu-west-1" }
+  }
+
+  mock_data "aws_partition" {
+    defaults = { partition = "aws", dns_suffix = "amazonaws.com" }
+  }
+
+  mock_data "aws_kms_key" {
+    defaults = {
+      arn            = "arn:aws:kms:eu-west-1:111122223333:key/1234abcd-12ab-34cd-86ef-1234567890ab"
+      key_state      = "Enabled"
+      enabled        = true
+      key_manager    = "CUSTOMER"
+      key_spec       = "SYMMETRIC_DEFAULT"
+      key_usage      = "ENCRYPT_DECRYPT"
+      aws_account_id = "111122223333"
+    }
   }
 
   mock_resource "aws_internetmonitor_monitor" {
@@ -40,6 +57,15 @@ mock_provider "aws" {
 
 run "nothing_by_default" {
   command = apply
+
+  variables {
+    kms_key_arn = null
+  }
+
+  assert {
+    condition     = length(module.internet_monitor_log_group) == 0 && length(output.internet_monitor_log_group_names) == 0
+    error_message = "No log group without an internet monitor."
+  }
 
   assert {
     condition     = length(aws_internetmonitor_monitor.this) == 0 && length(aws_networkmonitor_monitor.this) == 0 && length(aws_networkmonitor_probe.this) == 0 && length(aws_networkflowmonitor_scope.this) == 0 && length(aws_networkflowmonitor_monitor.this) == 0
@@ -72,6 +98,21 @@ run "internet_defaults" {
   assert {
     condition     = length(aws_internetmonitor_monitor.this["a"].internet_measurements_log_delivery) == 0 && output.internet_monitor_names["a"] == "shop-dev-net-a" && output.internet_monitor_arns["a"] == "arn:aws:internetmonitor:eu-west-1:111122223333:monitor/x"
     error_message = "No S3 delivery by default."
+  }
+
+  assert {
+    condition = jsonencode(output.internet_monitor_log_group_names) == jsonencode({
+      "a/byCity"        = "/aws/internet-monitor/shop-dev-net-a/byCity"
+      "a/byCountry"     = "/aws/internet-monitor/shop-dev-net-a/byCountry"
+      "a/byMetro"       = "/aws/internet-monitor/shop-dev-net-a/byMetro"
+      "a/bySubdivision" = "/aws/internet-monitor/shop-dev-net-a/bySubdivision"
+    })
+    error_message = "The module must own the four log groups that AWS writes to."
+  }
+
+  assert {
+    condition     = var.internet_monitor_logs.retention_in_days == 3 && alltrue([for group in values(module.internet_monitor_log_group) : group.kms_key_arn == "arn:aws:kms:eu-west-1:111122223333:key/1234abcd-12ab-34cd-86ef-1234567890ab"])
+    error_message = "The log groups must keep 3 days and use your key."
   }
 
   assert {
@@ -1396,4 +1437,72 @@ run "alarms_traffic_above_100" {
   }
 
   expect_failures = [var.alarms]
+}
+
+run "internet_logs_with_aws_key" {
+  command = plan
+
+  variables {
+    encryption            = "aws_key"
+    kms_key_arn           = null
+    internet_monitor_logs = { retention_in_days = 30 }
+    internet_monitors     = { a = { resource_arns = ["arn:aws:ec2:eu-west-1:111122223333:vpc/vpc-0a1"] } }
+  }
+
+  assert {
+    condition     = length(module.internet_monitor_log_group) == 4
+    error_message = "The key of AWS must work without kms_key_arn."
+  }
+}
+
+run "internet_logs_without_key" {
+  command = plan
+
+  variables {
+    kms_key_arn       = null
+    internet_monitors = { a = { resource_arns = ["arn:aws:ec2:eu-west-1:111122223333:vpc/vpc-0a1"] } }
+  }
+
+  expect_failures = [var.kms_key_arn]
+}
+
+run "internet_logs_key_with_aws_key" {
+  command = plan
+
+  variables {
+    encryption = "aws_key"
+  }
+
+  expect_failures = [var.kms_key_arn]
+}
+
+run "internet_logs_key_alias" {
+  command = plan
+
+  variables {
+    kms_key_arn = "alias/x"
+  }
+
+  expect_failures = [var.kms_key_arn]
+}
+
+run "internet_logs_bad_encryption" {
+  command = plan
+
+  variables {
+    encryption  = "off"
+    kms_key_arn = null
+  }
+
+  expect_failures = [var.encryption]
+}
+
+run "internet_logs_bad_retention" {
+  command = plan
+
+  variables {
+    internet_monitor_logs = { retention_in_days = 8 }
+  }
+
+  expect_failures = [var.internet_monitor_logs]
 }

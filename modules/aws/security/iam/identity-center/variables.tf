@@ -454,7 +454,7 @@ variable "sync_error_logs" {
   type = object({
     create            = optional(bool, false)
     sync_profile_arn  = optional(string, null)
-    retention_in_days = optional(number, 7)
+    retention_in_days = optional(number, 3)
   })
   default  = {}
   nullable = false

@@ -203,8 +203,8 @@ variable "alerts" {
   nullable = false
 
   validation {
-    condition     = alltrue([for key in keys(var.alerts) : can(regex("^[a-z][a-z0-9-]*$", key)) && length("${var.application}-${var.environment}-${var.name}-${key}") <= 56])
-    error_message = "alerts keys start with a lowercase letter and have only lowercase letters, digits and -, and <application>-<environment>-<name>-<key> must be at most 56 characters. Invalid keys: ${join(", ", [for key in keys(var.alerts) : key if !(can(regex("^[a-z][a-z0-9-]*$", key)) && length("${var.application}-${var.environment}-${var.name}-${key}") <= 56)])}."
+    condition     = alltrue([for key in keys(var.alerts) : can(regex("^[a-z][a-z0-9-]*$", key)) && length("${var.application}-${var.environment}-${var.name}-license-manager-${key}") <= 56])
+    error_message = "alerts keys start with a lowercase letter and have only lowercase letters, digits and -, and <application>-<environment>-<name>-license-manager-<key> must be at most 56 characters. Invalid keys: ${join(", ", [for key in keys(var.alerts) : key if !(can(regex("^[a-z][a-z0-9-]*$", key)) && length("${var.application}-${var.environment}-${var.name}-license-manager-${key}") <= 56)])}."
   }
 
   validation {

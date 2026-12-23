@@ -10,6 +10,12 @@ output "internet_monitor_names" {
   value       = { for key, monitor in aws_internetmonitor_monitor.this : key => monitor.monitor_name }
 }
 
+output "internet_monitor_log_group_names" {
+  description = "Name of each log group of the internet monitors, by <monitor label>/<level>, such as web/byCity."
+  type        = map(string)
+  value       = { for key, group in module.internet_monitor_log_group : key => group.name }
+}
+
 output "probe_monitor_arns" {
   description = "ARN of each probe monitor, by its label."
   type        = map(string)

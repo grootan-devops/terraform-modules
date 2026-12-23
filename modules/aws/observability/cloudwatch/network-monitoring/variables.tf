@@ -124,6 +124,48 @@ variable "internet_monitors" {
   }
 }
 
+variable "internet_monitor_logs" {
+  description = "Log groups of Internet Monitor. AWS always writes these logs, so they cannot be turned off. The module creates four log groups for each internet monitor before AWS does, and sets how long they keep the logs."
+  type = object({
+    retention_in_days = optional(number, 3)
+  })
+  default  = {}
+  nullable = false
+
+  validation {
+    condition     = contains([1, 3, 5, 7, 14, 30, 60, 90, 120, 150, 180, 365, 400, 545, 731, 1096, 1827, 2192, 2557, 2922, 3288, 3653], var.internet_monitor_logs.retention_in_days)
+    error_message = "internet_monitor_logs.retention_in_days must be a number of days that CloudWatch Logs allows, such as 3, 7, 30 or 365. Got ${var.internet_monitor_logs.retention_in_days}."
+  }
+}
+
+variable "encryption" {
+  description = "Encryption of the log groups of the internet monitors: customer_key uses kms_key_arn, aws_key uses a key that AWS owns."
+  type        = string
+  default     = "customer_key"
+  nullable    = false
+
+  validation {
+    condition     = contains(["customer_key", "aws_key"], var.encryption)
+    error_message = "encryption must be customer_key or aws_key. Got \"${var.encryption}\"."
+  }
+}
+
+variable "kms_key_arn" {
+  description = "ARN of your key for the log groups. Required with internet_monitors while encryption is customer_key. Its policy must allow CloudWatch Logs. Create it with security/kms."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.kms_key_arn == null || can(regex("^arn:aws[a-z-]*:kms:[a-z0-9-]+:[0-9]{12}:key/([0-9a-f-]{36}|mrk-[0-9a-f]{32})$", var.kms_key_arn))
+    error_message = "kms_key_arn must be a KMS key ARN. Key IDs and aliases are not accepted. Got \"${coalesce(var.kms_key_arn, "null")}\"."
+  }
+
+  validation {
+    condition     = var.encryption == "customer_key" ? length(var.internet_monitors) == 0 || var.kms_key_arn != null : var.kms_key_arn == null
+    error_message = "kms_key_arn is needed when there are internet_monitors and encryption is customer_key, and not allowed with aws_key. Got encryption \"${var.encryption}\" and kms_key_arn \"${coalesce(var.kms_key_arn, "null")}\"."
+  }
+}
+
 variable "probe_monitors" {
   description = "Monitors that test the network from your subnets to fixed addresses, by label. aggregation_period is 30 or 60 seconds. A probe goes from one subnet to one IP address: with tcp_port it opens a TCP connection, without it sends a ping (ICMP). packet_size is 56 to 8500 bytes."
   type = map(object({

@@ -52,7 +52,7 @@ mock_provider "aws" {
   }
 
   mock_resource "aws_cloudwatch_log_group" {
-    defaults = { arn = "arn:aws:logs:eu-west-1:111122223333:log-group:/aws/fis/shop-dev-rh" }
+    defaults = { arn = "arn:aws:logs:eu-west-1:111122223333:log-group:/aws/vendedlogs/fis/shop-dev-rh/failure-tests" }
   }
 
   mock_resource "aws_cloudwatch_event_rule" {
@@ -190,7 +190,7 @@ run "service_defaults" {
   }
 
   assert {
-    condition     = aws_resiliencehubv2_service.this["api"].permission_model[0].invoker_role_name == "shop-dev-rh-api" && keys(output.role_arns) == tolist(["api"])
+    condition     = aws_resiliencehubv2_service.this["api"].permission_model[0].invoker_role_name == "shop-dev-rh-resilience-hub-api-eu-west-1" && keys(output.role_arns) == tolist(["api"])
     error_message = "The module must create the role."
   }
 
@@ -1358,7 +1358,8 @@ run "test_minimal" {
   command = apply
 
   variables {
-    encryption = "aws_key"
+    encryption        = "aws_key"
+    failure_test_logs = { create = true }
     failure_tests = {
       lose-tasks = {
         description     = "Half of the tasks stop"
@@ -1389,7 +1390,7 @@ run "test_minimal" {
   }
 
   assert {
-    condition     = output.failure_test_log_group_name == "/aws/fis/shop-dev-rh" && keys(output.failure_test_ids) == tolist(["lose-tasks"]) && output.failure_test_role_arns["lose-tasks"] == "arn:aws:iam::111122223333:role/mocked" && aws_fis_experiment_template.this["lose-tasks"].role_arn == "arn:aws:iam::111122223333:role/mocked" && length(aws_fis_safety_lever_state.this) == 0
+    condition     = output.failure_test_log_group_name == "/aws/vendedlogs/fis/shop-dev-rh/failure-tests" && keys(output.failure_test_ids) == tolist(["lose-tasks"]) && output.failure_test_role_arns["lose-tasks"] == "arn:aws:iam::111122223333:role/mocked" && aws_fis_experiment_template.this["lose-tasks"].role_arn == "arn:aws:iam::111122223333:role/mocked" && length(aws_fis_safety_lever_state.this) == 0
     error_message = "Outputs must fit, and the safety lever must stay as it is."
   }
 }
@@ -1399,7 +1400,7 @@ run "test_logs_with_key" {
 
   variables {
     kms_key_arn       = "arn:aws:kms:eu-west-1:111122223333:key/1234abcd-12ab-34cd-86ef-1234567890ab"
-    failure_test_logs = { retention_in_days = 30 }
+    failure_test_logs = { create = true, retention_in_days = 30 }
     failure_tests     = { wait = { description = "x", stop_alarm_arns = ["arn:aws:cloudwatch:eu-west-1:111122223333:alarm:errors"], actions = { wait = { id = "aws:fis:wait", parameters = { duration = "PT1M" } } } } }
   }
 
@@ -1413,13 +1414,17 @@ run "test_without_logs" {
   command = plan
 
   variables {
-    failure_test_logs = { create = false }
-    failure_tests     = { wait = { description = "x", run_without_stop_alarm = true, actions = { wait = { id = "aws:fis:wait", parameters = { duration = "PT1M" } } } } }
+    failure_tests = { wait = { description = "x", run_without_stop_alarm = true, actions = { wait = { id = "aws:fis:wait", parameters = { duration = "PT1M" } } } } }
   }
 
   assert {
     condition     = length(module.failure_test_logs) == 0 && length(aws_fis_experiment_template.this["wait"].log_configuration) == 0 && output.failure_test_log_group_name == null && length(aws_fis_experiment_template.this["wait"].target) == 0 && one(aws_fis_experiment_template.this["wait"].stop_condition).source == "none" && length(local.failure_role_statements["wait"]) == 0
     error_message = "Without logs no key is needed."
+  }
+
+  assert {
+    condition     = !var.failure_test_logs.create && var.failure_test_logs.retention_in_days == 3
+    error_message = "Logs must be off by default, and keep 3 days when on."
   }
 }
 
@@ -1590,7 +1595,7 @@ run "test_other_accounts" {
   }
 
   assert {
-    condition     = join(",", keys(local.failure_role_statements["shared"])) == "UseOtherAccounts,WriteLogs" && local.failure_role_statements["shared"]["UseOtherAccounts"].resources[0] == "arn:aws:iam::444455556666:role/faults" && local.failure_role_statements["shared"]["UseOtherAccounts"].actions[0] == "sts:AssumeRole" && output.failure_test_statements["shared"]["StopInstances0"].resources[0] == "arn:aws:ec2:eu-west-1:*:instance/*"
+    condition     = join(",", keys(local.failure_role_statements["shared"])) == "UseOtherAccounts" && local.failure_role_statements["shared"]["UseOtherAccounts"].resources[0] == "arn:aws:iam::444455556666:role/faults" && local.failure_role_statements["shared"]["UseOtherAccounts"].actions[0] == "sts:AssumeRole" && output.failure_test_statements["shared"]["StopInstances0"].resources[0] == "arn:aws:ec2:eu-west-1:*:instance/*"
     error_message = "The role here may only take the role there, and the output must have the rights for that one."
   }
 }
@@ -1617,7 +1622,7 @@ run "test_report" {
   }
 
   assert {
-    condition     = { for sid, statement in local.failure_role_statements["wait"] : sid => join(" ", concat(statement.actions, statement.resources)) if sid != "WriteLogs" } == { WriteReport = "s3:PutObject s3:GetObject arn:aws:s3:::reports/fis/shop/*", EncryptReport = "kms:GenerateDataKey kms:Decrypt arn:aws:kms:eu-west-1:111122223333:key/1234abcd-12ab-34cd-86ef-1234567890ab", ReadDashboard = "cloudwatch:GetDashboard arn:aws:cloudwatch::111122223333:dashboard/shop", DrawDashboard = "cloudwatch:GetMetricWidgetImage *" } && join(",", keys(local.failure_role_statements["short"])) == "WriteLogs,WriteReport"
+    condition     = { for sid, statement in local.failure_role_statements["wait"] : sid => join(" ", concat(statement.actions, statement.resources)) } == { WriteReport = "s3:PutObject s3:GetObject arn:aws:s3:::reports/fis/shop/*", EncryptReport = "kms:GenerateDataKey kms:Decrypt arn:aws:kms:eu-west-1:111122223333:key/1234abcd-12ab-34cd-86ef-1234567890ab", ReadDashboard = "cloudwatch:GetDashboard arn:aws:cloudwatch::111122223333:dashboard/shop", DrawDashboard = "cloudwatch:GetMetricWidgetImage *" } && join(",", keys(local.failure_role_statements["short"])) == "WriteReport"
     error_message = "The role may write only this folder."
   }
 }
@@ -2404,7 +2409,8 @@ run "rejects_key_missing_for_logs" {
   command = plan
 
   variables {
-    failure_tests = { t = { description = "x", stop_alarm_arns = ["arn:aws:cloudwatch:eu-west-1:111122223333:alarm:errors"], actions = { wait = { id = "aws:fis:wait", parameters = { duration = "PT1M" } } } } }
+    failure_test_logs = { create = true }
+    failure_tests     = { t = { description = "x", stop_alarm_arns = ["arn:aws:cloudwatch:eu-west-1:111122223333:alarm:errors"], actions = { wait = { id = "aws:fis:wait", parameters = { duration = "PT1M" } } } } }
   }
 
   expect_failures = [var.kms_key_arn]
@@ -2421,7 +2427,7 @@ run "alerts_on" {
   }
 
   assert {
-    condition     = join(",", keys(output.alert_rule_arns)) == "night/test,team/assessment,team/dependency,team/test" && aws_cloudwatch_event_rule.alert["team/test"].name == "shop-dev-rh-team-test" && aws_cloudwatch_event_rule.alert["team/test"].event_bus_name == "default" && aws_cloudwatch_event_rule.alert["team/test"].state == "ENABLED" && aws_cloudwatch_event_rule.alert["night/test"].state == "DISABLED" && aws_cloudwatch_event_rule.alert["team/test"].tags["Name"] == "shop-dev-rh-team-test"
+    condition     = join(",", keys(output.alert_rule_arns)) == "night/test,team/assessment,team/dependency,team/test" && aws_cloudwatch_event_rule.alert["team/test"].name == "shop-dev-rh-resilience-hub-team-test" && aws_cloudwatch_event_rule.alert["team/test"].event_bus_name == "default" && aws_cloudwatch_event_rule.alert["team/test"].state == "ENABLED" && aws_cloudwatch_event_rule.alert["night/test"].state == "DISABLED" && aws_cloudwatch_event_rule.alert["team/test"].tags["Name"] == "shop-dev-rh-resilience-hub-team-test"
     error_message = "There must be a rule for each event."
   }
 
@@ -2595,4 +2601,21 @@ run "rejects_schedule_without_key" {
   }
 
   expect_failures = [var.kms_key_arn]
+}
+
+run "test_schedule_own_role" {
+  command = plan
+
+  variables {
+    encryption = "aws_key"
+
+    failure_tests = {
+      monthly = { description = "x", stop_alarm_arns = ["arn:aws:cloudwatch:eu-west-1:111122223333:alarm:errors"], actions = { wait = { id = "aws:fis:wait", parameters = { duration = "PT1M" } } }, schedule = { expression = "cron(0 10 ? * TUE#1 *)", role = { arn = "arn:aws:iam::111122223333:role/own" } } }
+    }
+  }
+
+  assert {
+    condition     = length(module.failure_schedule_role) == 0 && aws_scheduler_schedule.failure_test["monthly"].target[0].role_arn == "arn:aws:iam::111122223333:role/own"
+    error_message = "The schedule must use the role of the caller, and the module must create none."
+  }
 }

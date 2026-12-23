@@ -591,7 +591,7 @@ run "alerts_on" {
   }
 
   assert {
-    condition     = join(",", keys(output.alert_rule_arns)) == "night/expired,team/expired,team/grant,team/token" && aws_cloudwatch_event_rule.alert["team/expired"].name == "shop-dev-lic-team-expired" && aws_cloudwatch_event_rule.alert["team/expired"].event_bus_name == "default" && aws_cloudwatch_event_rule.alert["team/expired"].state == "ENABLED" && aws_cloudwatch_event_rule.alert["night/expired"].state == "DISABLED" && aws_cloudwatch_event_rule.alert["team/expired"].tags["Name"] == "shop-dev-lic-team-expired"
+    condition     = join(",", keys(output.alert_rule_arns)) == "night/expired,team/expired,team/grant,team/token" && aws_cloudwatch_event_rule.alert["team/expired"].name == "shop-dev-lic-license-manager-team-expired" && aws_cloudwatch_event_rule.alert["team/expired"].event_bus_name == "default" && aws_cloudwatch_event_rule.alert["team/expired"].state == "ENABLED" && aws_cloudwatch_event_rule.alert["night/expired"].state == "DISABLED" && aws_cloudwatch_event_rule.alert["team/expired"].tags["Name"] == "shop-dev-lic-license-manager-team-expired"
     error_message = "There must be a rule for each event."
   }
 

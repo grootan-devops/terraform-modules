@@ -41,7 +41,10 @@ mock_provider "aws" {
     }
   }
   mock_resource "aws_synthetics_canary" {
-    defaults = { arn = "arn:aws:synthetics:us-east-1:111122223333:canary:x" }
+    defaults = {
+      arn        = "arn:aws:synthetics:us-east-1:111122223333:canary:x"
+      engine_arn = "arn:aws:lambda:us-east-1:111122223333:function:cwsyn-orders-dev-shop-h-1a2b3c4d:1"
+    }
   }
   mock_resource "aws_synthetics_group" {
     defaults = { arn = "arn:aws:synthetics:us-east-1:111122223333:group:x" }
@@ -2165,12 +2168,45 @@ run "monitor_alarm_page_speed" {
     canaries        = {}
     kms_key_arn     = null
     artifact_bucket = null
-    app_monitors    = { web = { domains = ["shop.example.com"] }, errors-only = { domains = ["docs.example.com"], telemetries = ["errors"] } }
-    alarms          = { create = true, thresholds = { web_page_speed = 2500, errors-only_page_speed = 2500 } }
+    app_monitors    = { web = { domains = ["shop.example.com"] }, errors_only = { domains = ["docs.example.com"], telemetries = ["errors"] } }
+    alarms          = { create = true, thresholds = { web_page_speed = 2500, errors_only_page_speed = 2500 } }
   }
 
   assert {
-    condition     = local.alarms["web_page_speed"].metric_name == "WebVitalsLargestContentfulPaint" && local.alarms["web_page_speed"].namespace == "AWS/RUM" && local.alarms["web_page_speed"].extended_statistic == "p75" && local.alarms["web_page_speed"].threshold == 2500 && local.alarms["web_page_speed"].period == 900 && !contains(keys(local.alarms), "errors-only_page_speed")
+    condition     = local.alarms["web_page_speed"].metric_name == "WebVitalsLargestContentfulPaint" && local.alarms["web_page_speed"].namespace == "AWS/RUM" && local.alarms["web_page_speed"].extended_statistic == "p75" && local.alarms["web_page_speed"].threshold == 2500 && local.alarms["web_page_speed"].period == 900 && !contains(keys(local.alarms), "errors_only_page_speed")
     error_message = "Only a monitor that records speed may have this alarm."
   }
+}
+
+run "canary_log_group_name" {
+  command = apply
+
+  assert {
+    condition     = output.canary_log_group_names["home"] == "/aws/lambda/cwsyn-orders-dev-shop-h-1a2b3c4d"
+    error_message = "The log group of the canary comes from its Lambda function."
+  }
+}
+
+run "canary_own_role" {
+  command = plan
+
+  variables {
+    canary_role = { arn = "arn:aws:iam::111122223333:role/own" }
+  }
+
+  assert {
+    condition     = length(module.canary_role) == 0 && aws_synthetics_canary.this["home"].execution_role_arn == "arn:aws:iam::111122223333:role/own" && output.canary_role_arn == "arn:aws:iam::111122223333:role/own"
+    error_message = "The canaries must use the role of the caller, and the module must create none."
+  }
+}
+
+run "canary_own_role_with_policies" {
+  command = plan
+
+  variables {
+    canary_role        = { arn = "arn:aws:iam::111122223333:role/own" }
+    canary_policy_arns = ["arn:aws:iam::111122223333:policy/extra"]
+  }
+
+  expect_failures = [var.canary_role]
 }

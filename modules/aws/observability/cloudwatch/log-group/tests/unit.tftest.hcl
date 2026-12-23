@@ -81,8 +81,8 @@ run "defaults" {
   }
 
   assert {
-    condition     = aws_cloudwatch_log_group.this.retention_in_days == 7
-    error_message = "Default retention must be 7 days."
+    condition     = aws_cloudwatch_log_group.this.retention_in_days == 3
+    error_message = "Default retention must be 3 days."
   }
 
   assert {
@@ -178,7 +178,7 @@ run "environment_dev" {
   command = plan
 
   assert {
-    condition     = aws_cloudwatch_log_group.this.retention_in_days == 7 && aws_cloudwatch_log_group.this.log_group_class == "STANDARD" && aws_cloudwatch_log_group.this.deletion_protection_enabled == false
+    condition     = aws_cloudwatch_log_group.this.retention_in_days == 3 && aws_cloudwatch_log_group.this.log_group_class == "STANDARD" && aws_cloudwatch_log_group.this.deletion_protection_enabled == false
     error_message = "dev settings must be the defaults."
   }
 }
@@ -191,7 +191,7 @@ run "environment_prod" {
   }
 
   assert {
-    condition     = aws_cloudwatch_log_group.this.retention_in_days == 7 && aws_cloudwatch_log_group.this.log_group_class == "STANDARD" && aws_cloudwatch_log_group.this.deletion_protection_enabled == false
+    condition     = aws_cloudwatch_log_group.this.retention_in_days == 3 && aws_cloudwatch_log_group.this.log_group_class == "STANDARD" && aws_cloudwatch_log_group.this.deletion_protection_enabled == false
     error_message = "prod must get the same settings as dev; environment is a label only."
   }
 
@@ -284,7 +284,7 @@ run "infrequent_access" {
   }
 
   assert {
-    condition     = aws_cloudwatch_log_group.this.log_group_class == "INFREQUENT_ACCESS" && aws_cloudwatch_log_group.this.retention_in_days == 7
+    condition     = aws_cloudwatch_log_group.this.log_group_class == "INFREQUENT_ACCESS" && aws_cloudwatch_log_group.this.retention_in_days == 3
     error_message = "INFREQUENT_ACCESS with compatible children must pass and keep retention."
   }
 

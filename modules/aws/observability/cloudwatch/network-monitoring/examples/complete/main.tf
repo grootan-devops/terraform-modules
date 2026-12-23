@@ -20,6 +20,19 @@ module "kms" {
   environment = "prod"
   name        = "network"
 
+  key_policy_statements = {
+    logs = {
+      principals = { Service = ["logs.us-east-1.amazonaws.com"] }
+      actions = [
+        "kms:Encrypt", "kms:Decrypt", "kms:ReEncryptFrom", "kms:ReEncryptTo", "kms:GenerateDataKey",
+        "kms:GenerateDataKeyWithoutPlaintext", "kms:DescribeKey",
+      ]
+      conditions = [
+        { test = "ArnLike", variable = "kms:EncryptionContext:aws:logs:arn", values = ["arn:aws:logs:us-east-1:111122223333:log-group:/aws/internet-monitor/orders-prod-net-*"] },
+      ]
+    }
+  }
+
   service_principals = {
     log_delivery = {
       service         = "delivery.logs.amazonaws.com"
@@ -127,6 +140,10 @@ module "network" {
       enabled       = false
     }
   }
+
+  internet_monitor_logs = { retention_in_days = 30 }
+  encryption            = "customer_key"
+  kms_key_arn           = module.kms.arn
 
   probe_monitors = {
     datacenter = {

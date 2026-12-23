@@ -3,7 +3,7 @@ module "alarms" {
 
   application   = var.application
   environment   = var.environment
-  name          = var.name
+  name          = "${var.name}-kms"
   tags          = var.tags
   sns_topic_arn = var.alarms.sns_topic_arn
   alarms        = local.alarms

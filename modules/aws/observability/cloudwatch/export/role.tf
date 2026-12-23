@@ -1,10 +1,10 @@
 module "role" {
   source   = "../../../security/iam/role"
-  for_each = var.metric_streams
+  for_each = { for key, stream in var.metric_streams : key => stream if stream.role == null }
 
   application              = var.application
   environment              = var.environment
-  name                     = "${var.name}-${each.key}-stream"
+  name                     = "${var.name}-export-${each.key}-stream-${data.aws_region.current.region}"
   tags                     = var.tags
   description              = "Lets the CloudWatch metric stream ${local.stream_names[each.key]} write to its Firehose stream."
   trusted_services         = ["streams.metrics.cloudwatch.amazonaws.com"]

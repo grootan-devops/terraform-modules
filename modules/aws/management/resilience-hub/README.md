@@ -53,7 +53,7 @@ flowchart LR
 | `aws_fis_target_account_configuration.this["<test>/<label>"]` | One per account | `failure_tests[*].other_account_roles` |
 | `module.failure_test_role["<label>"]` (`security/iam/role`) | For each test without `role` | `failure_tests` |
 | `aws_scheduler_schedule.failure_test["<label>"]` and `module.failure_schedule_role["<label>"]` (`security/iam/role`) | For each test with a schedule | `failure_tests[*].schedule` |
-| `module.failure_test_logs[0]` (`observability/cloudwatch/log-group`) | With the first test | `failure_test_logs` |
+| `module.failure_test_logs[0]` (`observability/cloudwatch/log-group`) | With the first test, when asked | `failure_test_logs` |
 | `aws_fis_safety_lever_state.this[0]` | When set | `safety_lever` |
 
 Policies, systems and services are named `<application>-<environment>-<name>-<label>`, at most 60 characters.
@@ -156,7 +156,7 @@ month at 10:00. It is off by default. Choose an hour when people are at work, ru
 | `actions` | `{}` | Your own failures by name, see below. At most 20 in a test, with the ready-made ones |
 | `stop_alarm_arns` | Required | 1 to 5 alarms. **When one goes off, the test stops** |
 | `run_without_stop_alarm` | `false` | `true` instead of an alarm, only if nothing can break |
-| `schedule` | `null` | `{ expression, timezone = "UTC", enabled = true }`: starts the test without a person. Needs `stop_alarm_arns` |
+| `schedule` | `null` | `{ expression, timezone = "UTC", enabled = true, role = null, managed_policy_arns = [] }`: starts the test without a person. Needs `stop_alarm_arns`. `role = { arn }` is your own role that starts it; the policies are for the one that the module creates |
 | `skip_missing_targets` | `null` | `null` means `true` with `ready_made`, else `false` |
 | `lambda_config_arn` | `null` | Folder in S3 for Lambda actions, the value of `AWS_FIS_CONFIGURATION_LOCATION` |
 | `other_account_roles` | `{}` | Label to `{ role_arn, description = null }`, at most 40 accounts |
@@ -330,24 +330,24 @@ The Terraform provider has no resource or argument for these settings (checked w
 A key of `security/kms` needs no extra statement: its policy lets IAM of the account decide. Whoever runs Terraform or starts an
 assessment needs `kms:DescribeKey`, `kms:GenerateDataKey`, `kms:Encrypt`, `kms:Decrypt` and `kms:CreateGrant` on the key.
 
-The log group of the failure tests needs a statement for `logs.<region>.amazonaws.com`, as in the
+The log group of the failure tests, when you turn it on, needs a statement for `logs.<region>.amazonaws.com`, as in the
 [complete example](#complete-production-example). Without it the apply fails.
 
 #### Baseline features
 
 | Feature | Behaviour |
 | --- | --- |
-| Encryption | On by default with your key, also for the logs. FIS itself has no KMS setting. Test templates always use a key of AWS. |
+| Encryption | On by default with your key, also for the logs when you turn them on. FIS itself has no KMS setting. Test templates always use a key of AWS. |
 | Deletion protection | AWS has no such switch. |
 | Backup | Failure tests: the code is enough. Assessments: not supported by AWS Backup. The code creates the settings again, but **old assessments are lost**. |
 | High availability | Managed by AWS in the Region. |
-| Logging | Every step of a failure test, on by default, for 7 days and with your key. CloudTrail records the calls. |
+| Logging | Every step of a failure test with `failure_test_logs = { create = true }`, off by default, for 3 days and with your key. CloudTrail records the calls. |
 | Alarms | Off by default: `alarms = { create = true }`. See [Alarms](#alarms). For events there are `alerts`, also off by default. |
 | Encryption in transit | All calls to AWS use HTTPS. |
 | IAM | One role for each service and failure test. Add rights with `managed_policy_arns`, limit it with `permissions_boundary_arn`. |
 | Public access | Not public. Policies and systems are shared only when you ask for it. |
 | Secrets | None. Do not write any into `assertions`. |
-| Cost | Each service costs money every month. Logs of failure tests keep 7 days. |
+| Cost | Each service costs money every month. Logs of failure tests are off by default and keep 3 days. |
 
 ## Requirements & Providers
 
@@ -436,7 +436,7 @@ module "kms" {
         "kms:GenerateDataKeyWithoutPlaintext", "kms:DescribeKey",
       ]
       conditions = [
-        { test = "ArnLike", variable = "kms:EncryptionContext:aws:logs:arn", values = ["arn:aws:logs:us-east-1:111122223333:log-group:/aws/fis/orders-prod-app"] },
+        { test = "ArnLike", variable = "kms:EncryptionContext:aws:logs:arn", values = ["arn:aws:logs:us-east-1:111122223333:log-group:/aws/vendedlogs/fis/orders-prod-app/failure-tests"] },
       ]
     }
   }
@@ -801,7 +801,7 @@ output "alarm_arns" {
 | `systems` | Label to `{ description = null, share_with_other_accounts = false, user_journeys = {} }`. A journey is `{ description = null, policy = null }`, by name. | `map(object({...}))` | `{}` | No |
 | `services` | Label to a service, see [Fields of a service](#fields-of-a-service). **Each one costs money.** | `map(object({...}))` | `{}` | No |
 | `failure_tests` | Label to a test, see [Fields of a failure test](#fields-of-a-failure-test). **Breaks things when a person or its `schedule` starts it.** | `map(object({...}))` | `{}` | No |
-| `failure_test_logs` | `{ create = true, retention_in_days = 7 }`. Created with the first test. | `object({...})` | `{}` | No |
+| `failure_test_logs` | `{ create = false, retention_in_days = 3 }`. With `create = true`, created with the first test. | `object({...})` | `{}` | No |
 | `safety_lever` | `{ stop_all, reason }`. `true` stops all tests of the account and Region. `null` does not touch it. | `object({...})` | `null` | No |
 | `alerts` | Label to `{ sns_topic_arn, events = ["assessment", "test"], enabled = true }`. See [Alerts](#alerts). | `map(object({...}))` | `{}` | No |
 | `alarms` | `{ create = false, sns_topic_arn = null, disabled = [] }`. See [Alarms](#alarms). | `object({...})` | `{}` | No |
@@ -884,7 +884,7 @@ topic; without an entry there are none.
 | Dependency discovery finds nothing | The VPC does not use the DNS of Route 53, or it is too early | Wait a day, and check the DNS of the VPC |
 
 | "Target resolution returned empty set" | No resource has all the tags, or it is in another zone | Use the preview, then correct `tags` or `filters` |
-| A failure test ends with access denied | The boundary or an SCP blocks it, or a disk or replica has its own key | Look at the log group, then add the right with `managed_policy_arns` |
+| A failure test ends with access denied | The boundary or an SCP blocks it, or a disk or replica has its own key | Look at the log group (`failure_test_logs = { create = true }`), then add the right with `managed_policy_arns` |
 | The apply wants to change `account_targeting` or remove the report again and again | The provider does not send this change to AWS | `terraform apply -replace='module.<name>.aws_fis_experiment_template.this["<label>"]'` |
 | `safety_lever`: an error about the reason | AWS takes a new reason only together with a new status | Change both, or write the reason that is there |
 

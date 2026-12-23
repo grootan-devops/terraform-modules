@@ -1,13 +1,14 @@
 module "failure_schedule_role" {
   source   = "../../security/iam/role"
-  for_each = local.failure_schedules
+  for_each = { for test, schedule in local.failure_schedules : test => schedule if schedule.role == null }
 
   application              = var.application
   environment              = var.environment
-  name                     = "${var.name}-${each.key}-cron"
+  name                     = "${var.name}-resilience-hub-${each.key}-cron-${data.aws_region.current.region}"
   description              = "Lets EventBridge Scheduler start the failure test ${each.key}."
   tags                     = var.tags
   trusted_services         = ["scheduler.amazonaws.com"]
+  managed_policy_arns      = var.failure_tests[each.key].schedule.managed_policy_arns
   permissions_boundary_arn = var.failure_tests[each.key].permissions_boundary_arn
 
   trust_conditions = {
@@ -39,7 +40,7 @@ resource "aws_scheduler_schedule" "failure_test" {
 
   target {
     arn      = "arn:${local.partition}:scheduler:::aws-sdk:fis:startExperiment"
-    role_arn = module.failure_schedule_role[each.key].arn
+    role_arn = each.value.role != null ? each.value.role.arn : module.failure_schedule_role[each.key].arn
     input    = "{\"ClientToken\":\"<aws.scheduler.execution-id>\",\"ExperimentTemplateId\":\"${aws_fis_experiment_template.this[each.key].id}\"}"
 
     retry_policy {

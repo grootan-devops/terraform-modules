@@ -1298,7 +1298,7 @@ run "alert_defaults" {
   }
 
   assert {
-    condition     = aws_cloudwatch_event_rule.alert["failed"].name == "shop-dev-net-failed" && aws_cloudwatch_event_rule.alert["failed"].event_bus_name == "default" && aws_cloudwatch_event_rule.alert["failed"].state == "ENABLED" && aws_cloudwatch_event_rule.alert["failed"].tags["Name"] == "shop-dev-net-failed" && aws_cloudwatch_event_rule.alert["failed"].tags["ManagedBy"] == "Terraform"
+    condition     = aws_cloudwatch_event_rule.alert["failed"].name == "shop-dev-net-ram-failed" && aws_cloudwatch_event_rule.alert["failed"].event_bus_name == "default" && aws_cloudwatch_event_rule.alert["failed"].state == "ENABLED" && aws_cloudwatch_event_rule.alert["failed"].tags["Name"] == "shop-dev-net-ram-failed" && aws_cloudwatch_event_rule.alert["failed"].tags["ManagedBy"] == "Terraform"
     error_message = "The rule must be on, on the default bus, with its tags."
   }
 
@@ -1411,7 +1411,7 @@ run "alert_name_at_limit" {
   command = plan
 
   variables {
-    name   = join("", [for n in range(53) : "n"])
+    name   = join("", [for n in range(49) : "n"])
     alerts = { a = { sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:alerts" } }
   }
 

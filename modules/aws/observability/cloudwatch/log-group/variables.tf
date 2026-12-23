@@ -123,7 +123,7 @@ variable "kms_key_arn" {
 variable "retention_in_days" {
   description = "Days to keep log events. 0 means never expire (no cost cap). Ignored for the DELIVERY class, whose retention AWS fixes. An account-level retention policy overrides this value."
   type        = number
-  default     = 7
+  default     = 3
   nullable    = false
 
   validation {

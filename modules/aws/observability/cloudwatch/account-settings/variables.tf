@@ -233,13 +233,21 @@ variable "pipelines" {
       name = string
       type = string
     }), null)
-    processors               = optional(string, "[]")
-    body                     = optional(string, null)
+    processors = optional(string, "[]")
+    body       = optional(string, null)
+    role = optional(object({
+      arn = string
+    }), null)
     managed_policy_arns      = optional(list(string), [])
     permissions_boundary_arn = optional(string, null)
   }))
   default  = {}
   nullable = false
+
+  validation {
+    condition     = alltrue([for pipeline in values(var.pipelines) : try(pipeline.role == null, true) ? true : pipeline.data_source != null && can(regex("^arn:aws[a-z-]*:iam::[0-9]{12}:role/.+$", pipeline.role.arn)) && length(pipeline.managed_policy_arns) == 0 && pipeline.permissions_boundary_arn == null])
+    error_message = "pipelines[*].role.arn must be the ARN of an IAM role. It goes with data_source, and without managed_policy_arns and permissions_boundary_arn, which are for the role of the module. Invalid keys: ${join(", ", [for key, pipeline in var.pipelines : key if !(try(pipeline.role == null, true) ? true : pipeline.data_source != null && can(regex("^arn:aws[a-z-]*:iam::[0-9]{12}:role/.+$", pipeline.role.arn)) && length(pipeline.managed_policy_arns) == 0 && pipeline.permissions_boundary_arn == null)])}."
+  }
 
   validation {
     condition     = alltrue([for key in keys(var.pipelines) : can(regex("^[a-z][a-z0-9-]{2,27}$", key))])
@@ -290,11 +298,19 @@ variable "s3_tables" {
       name = string
       type = string
     })), [{ name = "*", type = "*" }])
+    role = optional(object({
+      arn = string
+    }), null)
     managed_policy_arns      = optional(list(string), [])
     permissions_boundary_arn = optional(string, null)
   })
   default  = {}
   nullable = false
+
+  validation {
+    condition     = var.s3_tables.role == null ? true : can(regex("^arn:aws[a-z-]*:iam::[0-9]{12}:role/.+$", var.s3_tables.role.arn)) && length(var.s3_tables.managed_policy_arns) == 0 && var.s3_tables.permissions_boundary_arn == null
+    error_message = "s3_tables.role.arn must be the ARN of an IAM role, without managed_policy_arns and permissions_boundary_arn, which are for the role of the module. Got \"${try(var.s3_tables.role.arn, "null")}\"."
+  }
 
   validation {
     condition     = alltrue([for source in var.s3_tables.sources : try(length(source.name) > 0 && length(source.type) > 0, false)])

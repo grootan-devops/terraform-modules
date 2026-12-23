@@ -25,4 +25,6 @@ resource "aws_internetmonitor_monitor" "this" {
   }
 
   tags = merge(local.tags, { Name = "${local.rendered_name}-${each.key}" })
+
+  depends_on = [module.internet_monitor_log_group]
 }

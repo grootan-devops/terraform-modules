@@ -1736,6 +1736,11 @@ run "logs_with_aws_key" {
     condition     = length(module.log_group) == 1 && length(module.log_export) == 1
     error_message = "The key of AWS must work without kms_key_arn."
   }
+
+  assert {
+    condition     = var.sync_error_logs.retention_in_days == 3
+    error_message = "The log group must keep 3 days by default."
+  }
 }
 
 run "logs_off" {

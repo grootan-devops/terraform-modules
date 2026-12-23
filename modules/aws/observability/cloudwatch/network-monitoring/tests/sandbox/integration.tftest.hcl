@@ -4,10 +4,27 @@ variable "sandbox_role_arn" {
   type = string
 }
 
+variable "sandbox_zone" {
+  type = string
+}
+
 variables {
   application = "nmo-sbx"
   environment = "dev"
   name        = "test"
+}
+
+run "setup_region" {
+  state_key = "region"
+
+  module {
+    source = "../log-group"
+  }
+
+  variables {
+    log_group_name = "/nmo-sbx/region"
+    encryption     = "aws_key"
+  }
 }
 
 run "setup_kms" {
@@ -20,6 +37,19 @@ run "setup_kms" {
   variables {
     deletion_window_in_days = 7
     key_user_arns           = { terraform = var.sandbox_role_arn }
+
+    key_policy_statements = {
+      logs = {
+        principals = { Service = ["logs.${split(":", run.setup_region.arn)[3]}.amazonaws.com"] }
+        actions = [
+          "kms:Encrypt", "kms:Decrypt", "kms:ReEncryptFrom", "kms:ReEncryptTo", "kms:GenerateDataKey",
+          "kms:GenerateDataKeyWithoutPlaintext", "kms:DescribeKey",
+        ]
+        conditions = [
+          { test = "ArnLike", variable = "kms:EncryptionContext:aws:logs:arn", values = ["arn:aws:logs:${split(":", run.setup_region.arn)[3]}:${split(":", run.setup_region.arn)[4]}:log-group:/aws/internet-monitor/nmo-sbx-dev-test-*"] },
+        ]
+      }
+    }
   }
 }
 
@@ -31,12 +61,14 @@ run "setup_vpc" {
   }
 
   variables {
-    kms_key_arn = run.setup_kms.arn
-    cidr_block  = "10.61.0.0/16"
-    ha          = { multi_az = false }
-    subnets     = { public = { cidrs = ["10.61.0.0/24"] }, private = { cidrs = ["10.61.1.0/24"] } }
-    nat         = { mode = "none" }
-    logging     = { create = false }
+    cidr_block = "10.61.0.0/16"
+    encryption = "aws_key"
+    flow_logs  = { cloudwatch = { enabled = false } }
+
+    subnets = {
+      public = { type = "public", cidr_blocks = { (var.sandbox_zone) = "10.61.0.0/24" } }
+      app    = { type = "isolated", cidr_blocks = { (var.sandbox_zone) = "10.61.1.0/24" } }
+    }
   }
 }
 
@@ -44,6 +76,8 @@ run "internet_monitor" {
   state_key = "internet"
 
   variables {
+    kms_key_arn = run.setup_kms.arn
+
     internet_monitors = {
       web = {
         resource_arns           = [run.setup_vpc.arn]
@@ -66,12 +100,19 @@ run "internet_monitor" {
     condition     = can(regex(":internetmonitor:.*:monitor/nmo-sbx-dev-test-web$", output.internet_monitor_arns["web"])) && aws_internetmonitor_monitor.this["web"].status == "ACTIVE"
     error_message = "AWS must create an active monitor."
   }
+
+  assert {
+    condition     = length(output.internet_monitor_log_group_names) == 4 && module.internet_monitor_log_group["web/byCity"].kms_key_arn == run.setup_kms.arn
+    error_message = "AWS must use the four log groups of the module."
+  }
 }
 
 run "internet_monitor_off" {
   state_key = "internet"
 
   variables {
+    kms_key_arn = run.setup_kms.arn
+
     internet_monitors = {
       web = {
         resource_arns           = [run.setup_vpc.arn]
@@ -98,11 +139,11 @@ run "probe_monitor" {
         aggregation_period = 30
         probes = {
           ping = {
-            source_subnet_arn = replace(run.setup_vpc.arn, "vpc/${run.setup_vpc.id}", "subnet/${run.setup_vpc.subnet_ids["private"][0]}")
+            source_subnet_arn = replace(run.setup_vpc.arn, "vpc/${run.setup_vpc.id}", "subnet/${run.setup_vpc.subnet_ids["app"][0]}")
             destination       = "192.0.2.10"
           }
           tcp = {
-            source_subnet_arn = replace(run.setup_vpc.arn, "vpc/${run.setup_vpc.id}", "subnet/${run.setup_vpc.subnet_ids["private"][0]}")
+            source_subnet_arn = replace(run.setup_vpc.arn, "vpc/${run.setup_vpc.id}", "subnet/${run.setup_vpc.subnet_ids["app"][0]}")
             destination       = "192.0.2.10"
             tcp_port          = 443
             packet_size       = 100

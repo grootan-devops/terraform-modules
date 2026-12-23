@@ -3,7 +3,7 @@ resource "aws_synthetics_canary" "this" {
 
   name                     = local.canary_names[each.key]
   artifact_s3_location     = "s3://${var.artifact_bucket}/${local.rendered_name}/${each.key}"
-  execution_role_arn       = module.canary_role[0].arn
+  execution_role_arn       = var.canary_role != null ? var.canary_role.arn : module.canary_role[0].arn
   kms_key_arn              = local.kms_key_arn
   runtime_version          = contains(local.latest_runtimes, each.value.runtime) ? data.aws_synthetics_runtime_version.this[each.value.runtime].version_name : each.value.runtime
   handler                  = each.value.handler

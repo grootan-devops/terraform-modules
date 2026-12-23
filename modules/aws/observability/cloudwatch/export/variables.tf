@@ -179,7 +179,10 @@ variable "metric_streams" {
       metric_names = set(string)
       statistics   = set(string)
     })), [])
-    include_linked_accounts  = optional(bool, false)
+    include_linked_accounts = optional(bool, false)
+    role = optional(object({
+      arn = string
+    }), null)
     managed_policy_arns      = optional(list(string), [])
     permissions_boundary_arn = optional(string, null)
   }))
@@ -187,8 +190,13 @@ variable "metric_streams" {
   nullable = false
 
   validation {
-    condition     = alltrue([for key in keys(var.metric_streams) : can(regex("^[a-z][a-z0-9_-]*$", key)) && length("${var.application}-${var.environment}-${var.name}-${key}") <= 240])
-    error_message = "metric_streams keys take lowercase letters, digits, _ and -, start with a letter, and <application>-<environment>-<name>-<key> must be at most 240 characters, which leaves room for the alarm name. Invalid keys: ${join(", ", [for key in keys(var.metric_streams) : key if !(can(regex("^[a-z][a-z0-9_-]*$", key)) && length("${var.application}-${var.environment}-${var.name}-${key}") <= 240)])}."
+    condition     = alltrue([for stream in values(var.metric_streams) : try(stream.role == null, true) ? true : can(regex("^arn:aws[a-z-]*:iam::[0-9]{12}:role/.+$", stream.role.arn)) && length(stream.managed_policy_arns) == 0 && stream.permissions_boundary_arn == null])
+    error_message = "metric_streams[*].role.arn must be the ARN of an IAM role, without managed_policy_arns and permissions_boundary_arn, which are for the role of the module. Invalid keys: ${join(", ", [for key, stream in var.metric_streams : key if !(try(stream.role == null, true) ? true : can(regex("^arn:aws[a-z-]*:iam::[0-9]{12}:role/.+$", stream.role.arn)) && length(stream.managed_policy_arns) == 0 && stream.permissions_boundary_arn == null)])}."
+  }
+
+  validation {
+    condition     = alltrue([for key in keys(var.metric_streams) : can(regex("^[a-z][a-z0-9_-]*$", key)) && length("${var.application}-${var.environment}-${var.name}-${key}") <= 225])
+    error_message = "metric_streams keys take lowercase letters, digits, _ and -, start with a letter, and <application>-<environment>-<name>-<key> must be at most 225 characters, which leaves room for the alarm name. Invalid keys: ${join(", ", [for key in keys(var.metric_streams) : key if !(can(regex("^[a-z][a-z0-9_-]*$", key)) && length("${var.application}-${var.environment}-${var.name}-${key}") <= 225)])}."
   }
 
   validation {

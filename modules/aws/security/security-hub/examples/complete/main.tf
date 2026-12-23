@@ -28,7 +28,7 @@ module "kms" {
         "kms:GenerateDataKeyWithoutPlaintext", "kms:DescribeKey",
       ]
       conditions = [
-        { test = "ArnLike", variable = "kms:EncryptionContext:aws:logs:arn", values = ["arn:aws:logs:us-east-1:111122223333:log-group:/aws/vendedlogs/security-hub/security-prod-hub"] },
+        { test = "ArnLike", variable = "kms:EncryptionContext:aws:logs:arn", values = ["arn:aws:logs:us-east-1:111122223333:log-group:/aws/vendedlogs/security-hub/security-prod-hub/findings"] },
       ]
     }
   }

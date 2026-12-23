@@ -27,7 +27,7 @@ flowchart LR
 | `module.alarms`: `aws_cloudwatch_metric_alarm` | One per license with a `count` | `alarms` |
 | `aws_cloudwatch_event_rule.alert["<label>/<event>"]` and `aws_cloudwatch_event_target.alert["<label>/<event>"]` | One per event | `alerts` |
 
-Names are `<application>-<environment>-<name>-<label>`.
+Names are `<application>-<environment>-<name>-<label>`, for alarms and alerts `<application>-<environment>-<name>-license-manager-<label>`.
 
 #### Choosing inputs
 

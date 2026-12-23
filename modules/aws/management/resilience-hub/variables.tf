@@ -382,6 +382,10 @@ variable "failure_tests" {
       expression = string
       timezone   = optional(string, "UTC")
       enabled    = optional(bool, true)
+      role = optional(object({
+        arn = string
+      }), null)
+      managed_policy_arns = optional(list(string), [])
     }), null)
     role = optional(object({
       arn = string
@@ -393,8 +397,13 @@ variable "failure_tests" {
   nullable = false
 
   validation {
+    condition     = alltrue([for item in values(var.failure_tests) : try(item.schedule.role == null, true) ? true : can(regex("^arn:aws[a-z-]*:iam::[0-9]{12}:role/.+$", item.schedule.role.arn)) && length(item.schedule.managed_policy_arns) == 0])
+    error_message = "failure_tests schedule.role.arn must be the ARN of an IAM role, without schedule.managed_policy_arns, which is for the role of the module. Invalid keys: ${join(", ", [for key, item in var.failure_tests : key if !(try(item.schedule.role == null, true) ? true : can(regex("^arn:aws[a-z-]*:iam::[0-9]{12}:role/.+$", item.schedule.role.arn)) && length(item.schedule.managed_policy_arns) == 0)])}."
+  }
+
+  validation {
     condition     = alltrue([for key in keys(var.failure_tests) : can(regex("^[a-z][a-z0-9-]*$", key)) && length("${var.application}-${var.environment}-${var.name}-${key}-test") <= 64])
-    error_message = "failure_tests keys start with a lowercase letter and have only lowercase letters, digits and -. The name of the role <application>-<environment>-<name>-<key>-test must be at most 64 characters. Invalid keys: ${join(", ", [for key in keys(var.failure_tests) : key if !(can(regex("^[a-z][a-z0-9-]*$", key)) && length("${var.application}-${var.environment}-${var.name}-${key}-test") <= 64)])}."
+    error_message = "failure_tests keys start with a lowercase letter and have only lowercase letters, digits and -. <application>-<environment>-<name>-<key>-test must be at most 64 characters. Invalid keys: ${join(", ", [for key in keys(var.failure_tests) : key if !(can(regex("^[a-z][a-z0-9-]*$", key)) && length("${var.application}-${var.environment}-${var.name}-${key}-test") <= 64)])}."
   }
 
   validation {
@@ -559,10 +568,10 @@ variable "failure_tests" {
 }
 
 variable "failure_test_logs" {
-  description = "Log group with every step of the failure tests, on by default as soon as there is a test. It uses encryption and kms_key_arn."
+  description = "Log group with every step of the failure tests, off by default: set create = true. It exists only with a test. It uses encryption and kms_key_arn."
   type = object({
-    create            = optional(bool, true)
-    retention_in_days = optional(number, 7)
+    create            = optional(bool, false)
+    retention_in_days = optional(number, 3)
   })
   default  = {}
   nullable = false
@@ -619,8 +628,8 @@ variable "alerts" {
   nullable = false
 
   validation {
-    condition     = alltrue([for key in keys(var.alerts) : can(regex("^[a-z][a-z0-9-]*$", key)) && length("${var.application}-${var.environment}-${var.name}-${key}") <= 53])
-    error_message = "alerts keys start with a lowercase letter and have only lowercase letters, digits and -, and <application>-<environment>-<name>-<key> must be at most 53 characters. Invalid keys: ${join(", ", [for key in keys(var.alerts) : key if !(can(regex("^[a-z][a-z0-9-]*$", key)) && length("${var.application}-${var.environment}-${var.name}-${key}") <= 53)])}."
+    condition     = alltrue([for key in keys(var.alerts) : can(regex("^[a-z][a-z0-9-]*$", key)) && length("${var.application}-${var.environment}-${var.name}-resilience-hub-${key}") <= 53])
+    error_message = "alerts keys start with a lowercase letter and have only lowercase letters, digits and -, and <application>-<environment>-<name>-resilience-hub-<key> must be at most 53 characters. Invalid keys: ${join(", ", [for key in keys(var.alerts) : key if !(can(regex("^[a-z][a-z0-9-]*$", key)) && length("${var.application}-${var.environment}-${var.name}-resilience-hub-${key}") <= 53)])}."
   }
 
   validation {

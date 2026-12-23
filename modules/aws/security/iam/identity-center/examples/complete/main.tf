@@ -28,7 +28,7 @@ module "logs_key" {
         "kms:GenerateDataKeyWithoutPlaintext", "kms:DescribeKey",
       ]
       conditions = [
-        { test = "ArnLike", variable = "kms:EncryptionContext:aws:logs:arn", values = ["arn:aws:logs:us-east-1:111122223333:log-group:/aws/vendedlogs/identity-center/platform-prod-sso"] },
+        { test = "ArnLike", variable = "kms:EncryptionContext:aws:logs:arn", values = ["arn:aws:logs:us-east-1:111122223333:log-group:/aws/vendedlogs/identity-center/platform-prod-sso/sync-errors"] },
       ]
     }
   }

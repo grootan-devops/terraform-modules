@@ -4,7 +4,7 @@ Creates one encrypted CloudWatch log group, and everything that belongs to it: m
 masking of personal data, search indexes, structured logs and saved queries. Every service module of this repository uses
 it for its own logs.
 
-With only the required inputs it creates a log group that is encrypted with your key and keeps logs for 7 days.
+With only the required inputs it creates a log group that is encrypted with your key and keeps logs for 3 days.
 
 ### Architecture & Managed Resources
 
@@ -149,13 +149,13 @@ People and roles that read encrypted logs need `kms:Decrypt` on the key too.
 | Deletion protection | `protection.deletion_protection_enabled`, off by default. |
 | Backup | AWS Backup does not support CloudWatch Logs. Keep logs with `retention_in_days`, or send a copy to S3 with `subscription_filters`. |
 | High availability | CloudWatch Logs is Regional and managed by AWS. |
-| Logging | This is the module for logs. Retention is always set: 7 days by default. |
+| Logging | This is the module for logs. Retention is always set: 3 days by default. |
 | Alarms | Off by default: `alarms = { create = true }`. See [Alarms](#alarms). |
 | Encryption in transit | All calls to AWS use HTTPS. |
 | IAM | `producers` allow AWS services to write, only to this log group. |
 | Public access | Not public. |
 | Secrets | `data_protection` can hide secrets in logs. |
-| Cost | 7 days by default. |
+| Cost | 3 days by default. |
 
 ## Requirements & Providers
 
@@ -509,7 +509,7 @@ module "debug_logs" {
 | `log_group_name` | Full name, often fixed by the service, such as `/aws/lambda/orders`. | `string` | `**Required**` | Yes |
 | `encryption` | `customer_key` or `aws_key`. | `string` | `"customer_key"` | No |
 | `kms_key_arn` | Your key. Required with `customer_key`. | `string` | `null` | No |
-| `retention_in_days` | Days to keep logs. `0` is for ever. | `number` | `7` | No |
+| `retention_in_days` | Days to keep logs. `0` is for ever. | `number` | `3` | No |
 | `log_group_class` | `STANDARD`, `INFREQUENT_ACCESS` or `DELIVERY`. | `string` | `"STANDARD"` | No |
 | `protection` | `{ deletion_protection_enabled = false, skip_destroy = false }`. | `object({...})` | `{}` | No |
 | `producers` | Label to `{ service, source_accounts = [], source_arns = [] }`. | `map(object({...}))` | `{}` | No |

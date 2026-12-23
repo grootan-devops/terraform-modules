@@ -256,6 +256,24 @@ variable "canary_group_names" {
   }
 }
 
+variable "canary_role" {
+  description = "Your own role for the canaries, instead of the one that the module creates. It needs the permissions in the README."
+  type = object({
+    arn = string
+  })
+  default = null
+
+  validation {
+    condition     = var.canary_role == null ? true : can(regex("^arn:aws[a-z-]*:iam::[0-9]{12}:role/.+$", var.canary_role.arn))
+    error_message = "canary_role.arn must be the ARN of an IAM role. Got \"${try(var.canary_role.arn, "null")}\"."
+  }
+
+  validation {
+    condition     = var.canary_role == null || (length(var.canary_policy_arns) == 0 && var.permissions_boundary_arn == null)
+    error_message = "canary_policy_arns and permissions_boundary_arn are for the role of the module. Leave them out with canary_role."
+  }
+}
+
 variable "canary_policy_arns" {
   description = "ARNs of more IAM policies for the canary role, for example to read a secret."
   type        = list(string)

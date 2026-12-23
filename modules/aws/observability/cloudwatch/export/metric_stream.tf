@@ -2,7 +2,7 @@ resource "aws_cloudwatch_metric_stream" "this" {
   for_each = var.metric_streams
 
   name                            = local.stream_names[each.key]
-  role_arn                        = module.role[each.key].arn
+  role_arn                        = each.value.role != null ? each.value.role.arn : module.role[each.key].arn
   firehose_arn                    = each.value.firehose_arn
   output_format                   = each.value.output_format
   include_linked_accounts_metrics = each.value.include_linked_accounts

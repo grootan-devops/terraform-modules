@@ -1,7 +1,7 @@
 resource "aws_observabilityadmin_s3_table_integration" "this" {
   count = var.s3_tables.create ? 1 : 0
 
-  role_arn = module.role["s3-tables"].arn
+  role_arn = var.s3_tables.role != null ? var.s3_tables.role.arn : module.role["s3-tables"].arn
   tags     = local.tags
 
   encryption {

@@ -10,6 +10,12 @@ locals {
 
   tags = merge(var.tags, local.governance_tags)
 
+  internet_log_groups = merge([
+    for key in keys(var.internet_monitors) : {
+      for level in ["byCity", "byCountry", "byMetro", "bySubdivision"] : "${key}/${level}" => { monitor = key, level = level }
+    }
+  ]...)
+
   probes = merge([
     for key, monitor in var.probe_monitors : {
       for label, probe in monitor.probes : "${key}/${label}" => merge(probe, { monitor = key, label = label })

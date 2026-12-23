@@ -8,6 +8,11 @@ output "canary_arns" {
   value       = { for key, canary in aws_synthetics_canary.this : key => canary.arn }
 }
 
+output "canary_log_group_names" {
+  description = "Canary key to the log group that AWS creates for its runs. It has no end date: set the retention after the first apply, see the README."
+  value       = { for key, canary in aws_synthetics_canary.this : key => try("/aws/lambda/${split(":", canary.engine_arn)[6]}", null) }
+}
+
 output "canary_runtime_versions" {
   description = "Canary key to the runtime version it uses."
   value       = { for key, canary in aws_synthetics_canary.this : key => canary.runtime_version }
@@ -15,7 +20,7 @@ output "canary_runtime_versions" {
 
 output "canary_role_arn" {
   description = "ARN of the role that every canary of this call uses, or null without canaries. A bucket policy or key policy can name it."
-  value       = one(module.canary_role[*].arn)
+  value       = var.canary_role != null ? var.canary_role.arn : one(module.canary_role[*].arn)
 }
 
 output "canary_group_arn" {

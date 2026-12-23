@@ -30,7 +30,7 @@ flowchart LR
 | Resource | Created | Controlled by |
 | --- | --- | --- |
 | `aws_synthetics_canary.this["<key>"]` | One per entry | `canaries` |
-| `module.canary_role[0]` | With canaries | `canary_policy_arns`, `permissions_boundary_arn` |
+| `module.canary_role[0]` | With canaries, without `canary_role` | `canary_policy_arns`, `permissions_boundary_arn` |
 | `aws_synthetics_group.this[0]` and `aws_synthetics_group_association.this["<key>"]` | When asked, with canaries | `create_canary_group` |
 | `aws_synthetics_group_association.existing["<group>/<key>"]` | One per group and canary | `canary_group_names` |
 | `aws_rum_app_monitor.this["<key>"]` | One per entry | `app_monitors` |
@@ -120,7 +120,7 @@ because it does not support Cognito as the trusted party.
 | --- | --- |
 | Create it in another account | One call for each account: `providers = { aws = aws.<alias> }` |
 | Use it from another account | To see the metrics and logs: `observability/cloudwatch/cross-account-observability` |
-| Create it in another Region | One call for each Region: `providers = { aws = aws.<alias> }`. The key and the identity pool must be in the same Region. The role name is the same in every Region, so change `name` |
+| Create it in another Region | One call for each Region: `providers = { aws = aws.<alias> }`. The key and the identity pool must be in the same Region. |
 | Copy it to other Regions | Canaries: AWS can run one in several locations, but the provider cannot. Use one call for each Region. App monitors: AWS has no such feature, but visitors from everywhere can send to one |
 
 #### Argument coverage
@@ -165,7 +165,8 @@ AWS has these settings, but the provider does not.
 
 - A new script in the same `zip_file` path or the same `s3_key`. Give it a new name, or a new `s3_version`.
 - Whether the canary succeeds. Use `alarms`.
-- The log groups `/aws/lambda/cwsyn-<canary>-<id>`. AWS creates them, without your key and without a retention time.
+- The log groups `/aws/lambda/cwsyn-<canary>-<id>`. AWS creates them, without your key and without a retention time. See
+  [Logs of canaries](#logs-of-canaries).
 - Whether your pages send data. Look at the metric `SessionCount` in `AWS/RUM`.
 
 ### Security & Compliance Guardrails
@@ -196,6 +197,36 @@ App monitors:
   allow `canary_role_arn` to use `kms:Decrypt` and `kms:GenerateDataKey`.
 - Whoever runs Terraform needs `kms:CreateGrant` and `kms:Encrypt` on the key.
 
+#### Logs of canaries
+
+A canary runs on Lambda, and each run writes a log to `/aws/lambda/cwsyn-<canary>-<id>`. **The module has no switch to
+turn this off:** AWS lists the permissions for CloudWatch Logs as required for the role of a canary.
+
+AWS creates the log group without an end date and without your key. The module cannot create it first: the name is known
+only after the canary exists, and a canary that starts can create the group before Terraform does. So keep the logs for 3
+days after the first apply. Either run
+`aws logs put-retention-policy --log-group-name <name> --retention-in-days 3`, or let Terraform own the group. For that,
+add this to your root module after the first apply:
+
+```hcl
+import {
+  to = module.canary_logs.aws_cloudwatch_log_group.this
+  id = module.website.canary_log_group_names["home"]
+}
+
+module "canary_logs" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/observability/cloudwatch/log-group?ref=<version>"
+
+  application    = "orders"
+  environment    = "prod"
+  name           = "home-canary-logs"
+  log_group_name = module.website.canary_log_group_names["home"]
+  kms_key_arn    = module.kms.arn
+}
+```
+
+The key must allow CloudWatch Logs, or set `encryption = "aws_key"`. A replaced canary gets a new log group.
+
 #### Baseline features
 
 | Feature | Behaviour |
@@ -204,13 +235,13 @@ App monitors:
 | Deletion protection | AWS has none for canaries and app monitors. Results of canaries stay in the bucket. |
 | Backup | Canaries: keep the script in Git. App monitors keep events for 30 days; `copy_to_logs` keeps a copy in CloudWatch Logs. |
 | High availability | Managed by AWS in one Region. With `vpc`, use subnets in two zones. |
-| Logging | Each run of a canary writes a log to the bucket and to CloudWatch Logs. `copy_to_logs` for app monitors is off by default. AWS creates its log group and keeps it for 30 days; you can change the days there. |
+| Logging | Each run of a canary writes a log to the bucket and to CloudWatch Logs; AWS requires this, see [Logs of canaries](#logs-of-canaries). `copy_to_logs` for app monitors is off by default. AWS creates its log group with 30 days; you can change the days there. |
 | Alarms | Off by default: `alarms = { create = true }`. See [Alarms](#alarms). |
 | Encryption in transit | Canaries can test HTTPS addresses. All calls to AWS use HTTPS. |
-| IAM | One role for all canaries. Add rights with `canary_policy_arns`, limit it with `permissions_boundary_arn`. |
+| IAM | One role for all canaries. Add rights with `canary_policy_arns`, limit it with `permissions_boundary_arn`, or bring your own with `canary_role`. |
 | Public access | Only visitors of your `domains` may send data, through your identity pool. |
 | Secrets | Not in `environment_variables`. A canary reads them from Secrets Manager with `canary_policy_arns`. |
-| Cost | **Set a lifecycle rule on the bucket, and a retention on the log groups that AWS creates.** Both grow for ever otherwise. |
+| Cost | **Set a lifecycle rule on the bucket, and 3 days on the log groups of canaries.** Both grow for ever otherwise. |
 
 ## Requirements & Providers
 
@@ -482,6 +513,7 @@ output "app_monitor_ids" {
 | `kms_key_arn` | Your key. Required with canaries and `customer_key`. | `string` | `null` | No |
 | `create_canary_group` | Create a group with every canary of this call, at most 10. | `bool` | `false` | No |
 | `canary_group_names` | Existing groups that every canary joins. | `set(string)` | `[]` | No |
+| `canary_role` | `{ arn }` of your own role for the canaries. The module then creates none. | `object({ arn = string })` | `null` | No |
 | `canary_policy_arns` | More policies for the canary role. | `list(string)` | `[]` | No |
 | `permissions_boundary_arn` | Policy that caps the canary role. | `string` | `null` | No |
 | `app_monitors` | Key to app monitor, see [Fields of an app monitor](#fields-of-an-app-monitor). A key has lowercase letters, digits and `_`. | `map(object({...}))` | `{}` | No |
@@ -493,6 +525,7 @@ output "app_monitor_ids" {
 | --- | --- | --- |
 | `canary_names` | Canary key to name. | No |
 | `canary_arns` | Canary key to ARN. | No |
+| `canary_log_group_names` | Canary key to the log group that AWS creates for its runs. | No |
 | `canary_runtime_versions` | Canary key to runtime version. | No |
 | `canary_role_arn` | Role of the canaries, or null. | No |
 | `canary_group_arn` | Group, or null. | No |

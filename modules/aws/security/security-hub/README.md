@@ -36,7 +36,7 @@ flowchart LR
 | `aws_cloudwatch_event_rule.alert["<label>"]` and `aws_cloudwatch_event_target.alert["<label>"]` | One per entry | `alerts` |
 | `module.log_group[0]` (`observability/cloudwatch/log-group`) and `module.log_export[0]` (`observability/cloudwatch/export`) | When asked | `finding_logs` |
 
-A rule is named `<application>-<environment>-<name>-<label>`.
+A rule is named `<application>-<environment>-<name>-<label>`, an alert `<application>-<environment>-<name>-security-hub-<label>`.
 
 Security Hub itself is not created with `aws_securityhub_account_v2`, because that resource cannot choose a plan, and
 AWS then takes the paid one. The Cloud Control resource of the same provider can.
@@ -151,13 +151,13 @@ The Terraform provider has no resource or argument for these settings (checked w
 | Deletion protection | Security Hub has no such switch. See [Lifecycle](#lifecycle-and-recreation). |
 | Backup | Not supported. Applying again creates the settings; old findings do not come back. |
 | High availability | Security Hub is Regional and managed by AWS. |
-| Logging | `finding_logs`, off by default, for 7 days. CloudTrail records the calls. |
+| Logging | `finding_logs`, off by default, for 3 days. CloudTrail records the calls. |
 | Alarms | Security Hub publishes no CloudWatch metric. Use `alerts`, off by default. See [Get a message](#get-a-message). |
 | Encryption in transit | All calls to AWS use HTTPS. |
 | IAM | Creates no role. |
 | Public access | Not public. |
 | Secrets | None. |
-| Cost | The free plan by default. `finding_logs` keep 7 days. |
+| Cost | The free plan by default. `finding_logs` keep 3 days. |
 
 ## Requirements & Providers
 
@@ -209,7 +209,7 @@ module "kms" {
         "kms:GenerateDataKeyWithoutPlaintext", "kms:DescribeKey",
       ]
       conditions = [
-        { test = "ArnLike", variable = "kms:EncryptionContext:aws:logs:arn", values = ["arn:aws:logs:us-east-1:111122223333:log-group:/aws/vendedlogs/security-hub/security-prod-hub"] },
+        { test = "ArnLike", variable = "kms:EncryptionContext:aws:logs:arn", values = ["arn:aws:logs:us-east-1:111122223333:log-group:/aws/vendedlogs/security-hub/security-prod-hub/findings"] },
       ]
     }
   }
@@ -391,7 +391,7 @@ Each entry of `alerts` is an EventBridge rule that sends findings to an SNS topi
 | `network_scanning` | Checks what the internet can reach. Needs `essentials`. `null` leaves it alone. | `bool` | `null` | No |
 | `aggregation` | `{ mode, regions = [] }`. `mode` is `ALL_REGIONS`, or `SPECIFIED_REGIONS` or `ALL_REGIONS_EXCEPT_SPECIFIED` with `regions`. | `object({...})` | `null` | No |
 | `automation_rules` | Label to `{ description, order, enabled = true, criteria_json, update }`. `order` is 1 to 1000, lowest first. `update` is `{ severity_id, status_id, comment }`, at least one. | `map(object({...}))` | `{}` | No |
-| `finding_logs` | `{ create = false, retention_in_days = 7 }`. **Costs money** for each GB. | `object({...})` | `{}` | No |
+| `finding_logs` | `{ create = false, retention_in_days = 3 }`. **Costs money** for each GB. | `object({...})` | `{}` | No |
 | `encryption` | Key of the log group: `customer_key` or `aws_key`. | `string` | `"customer_key"` | No |
 | `kms_key_arn` | Your key. Needed exactly when `finding_logs.create` is true and `encryption` is `customer_key`. | `string` | `null` | No |
 | `alerts` | Label to `{ sns_topic_arn, severities = ["Critical"], account_ids = [], products = [], enabled = true }`. See [Get a message](#get-a-message). | `map(object({...}))` | `{}` | No |

@@ -1,11 +1,11 @@
 resource "aws_cloudwatch_event_rule" "alert" {
   for_each = var.alerts
 
-  name           = "${local.rendered_name}-${each.key}"
+  name           = "${local.rendered_name}-security-hub-${each.key}"
   description    = "Security Hub findings to ${each.value.sns_topic_arn}."
   event_bus_name = "default"
   state          = each.value.enabled ? "ENABLED" : "DISABLED"
-  tags           = merge(var.tags, local.governance_tags, { Name = "${local.rendered_name}-${each.key}" })
+  tags           = merge(var.tags, local.governance_tags, { Name = "${local.rendered_name}-security-hub-${each.key}" })
 
   event_pattern = jsonencode({
     source        = ["aws.securityhub"]

@@ -1520,3 +1520,29 @@ run "rejects_s3_tables_boundary" {
 
   expect_failures = [var.s3_tables]
 }
+
+run "own_roles" {
+  command = plan
+
+  variables {
+    encryption = "aws_key"
+    pipelines  = { flow = { data_source = { name = "amazon_vpc", type = "flow" }, role = { arn = "arn:aws:iam::111122223333:role/own" } } }
+    s3_tables  = { create = true, role = { arn = "arn:aws:iam::111122223333:role/own" } }
+  }
+
+  assert {
+    condition     = length(module.role) == 0 && strcontains(aws_observabilityadmin_telemetry_pipeline.this["flow"].configuration[0].body, "arn:aws:iam::111122223333:role/own") && aws_observabilityadmin_s3_table_integration.this[0].role_arn == "arn:aws:iam::111122223333:role/own"
+    error_message = "Pipelines and tables must use the roles of the caller, and the module must create none."
+  }
+}
+
+run "own_role_not_an_arn" {
+  command = plan
+
+  variables {
+    encryption = "aws_key"
+    s3_tables  = { create = true, role = { arn = "own" } }
+  }
+
+  expect_failures = [var.s3_tables]
+}
