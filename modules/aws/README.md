@@ -96,7 +96,7 @@ Settings that exist once for a whole account, or once for each Region of it.
 | [`security/ram`](security/ram) | Resource Access Manager | Shares subnets, transit gateways and more with other accounts | New |
 | [`security/cognito`](security/cognito) | Cognito | Sign-in for the users of your app: user pool, app clients, identity pools | Older |
 | [`security/verified-permissions`](security/verified-permissions) | Verified Permissions | Rules in your own app: may Jane view order 1? | New |
-| [`security/secrets-manager`](security/secrets-manager) | Secrets Manager | One secret, with policy and rotation | Older |
+| [`security/secrets-manager`](security/secrets-manager) | Secrets Manager | One empty secret: who may read it, its key, copies in other Regions, rotation. You store the value yourself | New |
 | [`security/ssm`](security/ssm) | Systems Manager | Parameters and documents. Nothing else of Systems Manager | Older |
 | [`security/acm`](security/acm) | Certificate Manager | A public TLS certificate, checked through DNS | Older |
 | [`security/cloudtrail`](security/cloudtrail) | CloudTrail | A trail that records who did what in the account | Older |

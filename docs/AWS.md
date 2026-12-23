@@ -77,7 +77,7 @@ All AWS modules are organized into functional domain categories under `modules/a
 | | [`modules/aws/security/inspector`](../modules/aws/security/inspector) | `aws_inspector2_enabler`, `aws_inspector2_member_association`, `aws_inspector2_filter` | Vulnerability Management |
 | | [`modules/aws/security/kms`](../modules/aws/security/kms) | `aws_kms_key`, `aws_kms_alias`, `aws_kms_key_policy`, `aws_kms_grant`, `aws_kms_replica_key` | CIS KMS 2.8, 2.9 |
 | | [`modules/aws/security/ram`](../modules/aws/security/ram) | `aws_ram_resource_share`, `aws_ram_resource_share_associations_exclusive`, `aws_ram_permission` | Multi-account Sharing |
-| | [`modules/aws/security/secrets-manager`](../modules/aws/security/secrets-manager) | `aws_secretsmanager_secret`, `aws_secretsmanager_secret_rotation` | CIS Secrets 1.1 |
+| | [`modules/aws/security/secrets-manager`](../modules/aws/security/secrets-manager) | `aws_secretsmanager_secret`, `aws_secretsmanager_secret_policy`, `aws_secretsmanager_secret_rotation` | CIS Secrets 1.1 |
 | | [`modules/aws/security/security-hub`](../modules/aws/security/security-hub) | `aws_cloudcontrolapi_resource` (`AWS::SecurityHub::HubV2`), `aws_securityhub_aggregator_v2`, `aws_securityhub_automation_rule_v2` | Central Findings |
 | | [`modules/aws/security/verified-permissions`](../modules/aws/security/verified-permissions) | `aws_verifiedpermissions_policy_store`, `aws_verifiedpermissions_policy`, `aws_verifiedpermissions_identity_source` | Application Authorization |
 | **Storage** | [`modules/aws/storage/efs`](../modules/aws/storage/efs) | `aws_efs_file_system`, `aws_efs_mount_target`, `aws_efs_file_system_policy` | CIS EFS 1.1 |

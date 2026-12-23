@@ -21,6 +21,8 @@ changed, and AWS builds many resources again.** Read the README of a module befo
 - **Breaking:** `storage/amplify` is now `hosting/amplify`, and only hosts static websites. Your CI/CD uploads the files.
 - **Breaking:** `storage/s3` is now `storage/s3/standard`, new from scratch. A bucket gets a name that only your account can use, keeps old versions for 30 days and
   is private. **Moving to this version creates new, empty buckets.** Copy your files first, or stay on the old version.
+- **Breaking:** `security/secrets-manager` never takes a value any more. It creates the secret, you store the value. Values that AWS already has
+  stay. New: access for other accounts, copies in other Regions, and alerts. See "Move from 3.1.0" in its README.
 - Logs are off by default and kept for 3 days. Only VPC flow logs are on, and logs that AWS always writes.
 - Alarms and alerts are optional and off by default.
 

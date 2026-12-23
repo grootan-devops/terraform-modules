@@ -152,8 +152,8 @@ You own the secret. It is JSON with two keys, one for each tunnel:
 3. Choose your KMS key, give it a name, no rotation.
 4. Copy the ARN into `arn`. The version ID is in the tab "Versions". Copy it into `version_id`.
 
-Or use `security/secrets-manager` with `secret_string_wo`, as in the complete example. It does not save the value in the state
-either. An empty secret is not enough: the apply fails until it has both keys.
+Or create the empty secret with `security/secrets-manager`, and store the value in it by hand. That module never takes the value.
+An empty secret is not enough: the apply fails until it has both keys.
 
 **Where the key is**
 
@@ -456,9 +456,8 @@ One call for each target:
 3. `vpn_shop`, two offices on one VPC without a hub. `vpn_shop_fixed_routes` does the same with fixed routes.
 4. `vpn_cloud_wan` on an existing core network.
 
-`vpn_keys` makes one secret for each office. The keys come from `TF_VAR_vpn_keys`, for example
-`{"berlin":{"tunnel1":"...","tunnel2":"..."}, ...}`, and are not saved in the state. For a new key, raise
-`secret_string_wo_version`: the new `version_id` then reaches the VPN in the same apply. `vpn_shop_fixed_routes` uses one secret of
+`vpn_keys` has the ARN and the version of the secret of each office. The secrets must exist and have both keys before you apply. For a
+new key, store a new version in the secret and write its ID into `version_id`. `vpn_shop_fixed_routes` uses one secret of
 another account with the keys of many offices.
 
 The hub has all attachments of the VPN in one table, so the offices reach each other. For the VPCs, add
@@ -469,17 +468,45 @@ provider "aws" {
   region = "eu-west-1"
 }
 
-variable "vpn_keys" {
-  description = "The two pre-shared keys of each office. Not stored in the state. Pass them as TF_VAR_vpn_keys."
-  type        = map(object({ tunnel1 = string, tunnel2 = string }))
-  sensitive   = true
-  ephemeral   = true
-}
-
 locals {
   account_id = "111122223333"
   region     = "eu-west-1"
   topic_arn  = "arn:aws:sns:${local.region}:${local.account_id}:platform-prod-vpn-alerts"
+
+  vpn_keys = {
+    berlin = {
+      arn        = "arn:aws:secretsmanager:eu-west-1:111122223333:secret:platform-prod-vpn-keys-berlin-AbCdEf"
+      version_id = "11111111-1111-4111-8111-000000000001"
+    }
+    chennai = {
+      arn        = "arn:aws:secretsmanager:eu-west-1:111122223333:secret:platform-prod-vpn-keys-chennai-AbCdEf"
+      version_id = "11111111-1111-4111-8111-000000000002"
+    }
+    datacenter = {
+      arn        = "arn:aws:secretsmanager:eu-west-1:111122223333:secret:platform-prod-vpn-keys-datacenter-AbCdEf"
+      version_id = "11111111-1111-4111-8111-000000000003"
+    }
+    lisbon = {
+      arn        = "arn:aws:secretsmanager:eu-west-1:111122223333:secret:platform-prod-vpn-keys-lisbon-AbCdEf"
+      version_id = "11111111-1111-4111-8111-000000000004"
+    }
+    madrid = {
+      arn        = "arn:aws:secretsmanager:eu-west-1:111122223333:secret:platform-prod-vpn-keys-madrid-AbCdEf"
+      version_id = "11111111-1111-4111-8111-000000000005"
+    }
+    paris = {
+      arn        = "arn:aws:secretsmanager:eu-west-1:111122223333:secret:platform-prod-vpn-keys-paris-AbCdEf"
+      version_id = "11111111-1111-4111-8111-000000000006"
+    }
+    rome = {
+      arn        = "arn:aws:secretsmanager:eu-west-1:111122223333:secret:platform-prod-vpn-keys-rome-AbCdEf"
+      version_id = "11111111-1111-4111-8111-000000000007"
+    }
+    warehouse = {
+      arn        = "arn:aws:secretsmanager:eu-west-1:111122223333:secret:platform-prod-vpn-keys-warehouse-AbCdEf"
+      version_id = "11111111-1111-4111-8111-000000000008"
+    }
+  }
 }
 
 module "kms" {
@@ -522,18 +549,6 @@ module "kms" {
       encryption_context = { "aws:sns:topicArn" = local.topic_arn }
     }
   }
-}
-
-module "vpn_keys" {
-  source   = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/secrets-manager?ref=<version>"
-  for_each = toset(["berlin", "chennai", "datacenter", "lisbon", "madrid", "paris", "rome", "warehouse"])
-
-  application              = "platform"
-  environment              = "prod"
-  name                     = "vpn-keys-${each.key}"
-  kms_key_arn              = module.kms.arn
-  secret_string_wo         = jsonencode(var.vpn_keys[each.key])
-  secret_string_wo_version = 1
 }
 
 module "alerts" {
@@ -594,7 +609,7 @@ module "vpn_offices" {
 
   connections = {
     berlin = {
-      preshared_key_secret      = { arn = module.vpn_keys["berlin"].arn, version_id = module.vpn_keys["berlin"].version_id }
+      preshared_key_secret      = local.vpn_keys["berlin"]
       ip_address                = "198.51.100.10"
       bgp_asn                   = 4200000010
       bandwidth                 = "large"
@@ -614,7 +629,7 @@ module "vpn_offices" {
     }
 
     berlin-ipv6 = {
-      preshared_key_secret           = { arn = module.vpn_keys["berlin"].arn, version_id = module.vpn_keys["berlin"].version_id }
+      preshared_key_secret           = local.vpn_keys["berlin"]
       ip_address                     = "198.51.100.10"
       bgp_asn                        = 4200000010
       ip_version                     = "ipv6"
@@ -624,7 +639,7 @@ module "vpn_offices" {
     }
 
     chennai = {
-      preshared_key_secret = { arn = module.vpn_keys["chennai"].arn, version_id = module.vpn_keys["chennai"].version_id }
+      preshared_key_secret = local.vpn_keys["chennai"]
       ip_address           = "203.0.113.20"
       bgp_asn              = 65020
       acceleration         = true
@@ -636,14 +651,14 @@ module "vpn_offices" {
     }
 
     datacenter = {
-      preshared_key_secret = { arn = module.vpn_keys["datacenter"].arn, version_id = module.vpn_keys["datacenter"].version_id }
+      preshared_key_secret = local.vpn_keys["datacenter"]
       ip_address           = "10.250.0.10"
       bgp_asn              = 65030
       direct_connect       = { attachment_id = "tgw-attach-0123456789abcdef0" }
     }
 
     warehouse = {
-      preshared_key_secret = { arn = module.vpn_keys["warehouse"].arn, version_id = module.vpn_keys["warehouse"].version_id }
+      preshared_key_secret = local.vpn_keys["warehouse"]
       ip_address           = "203.0.113.40"
       routing              = "static"
       office_cidr_block    = "192.168.40.0/24"
@@ -694,13 +709,13 @@ module "vpn_branches" {
     paris = {
       ip_address           = "203.0.113.51"
       bgp_asn              = 65051
-      preshared_key_secret = { arn = module.vpn_keys["paris"].arn, version_id = module.vpn_keys["paris"].version_id }
+      preshared_key_secret = local.vpn_keys["paris"]
     }
 
     rome = {
       ip_address           = "203.0.113.52"
       bgp_asn              = 65052
-      preshared_key_secret = { arn = module.vpn_keys["rome"].arn, version_id = module.vpn_keys["rome"].version_id }
+      preshared_key_secret = local.vpn_keys["rome"]
     }
   }
 
@@ -743,14 +758,14 @@ module "vpn_shop" {
     berlin = {
       ip_address           = "198.51.100.10"
       bgp_asn              = 65010
-      preshared_key_secret = { arn = module.vpn_keys["berlin"].arn, version_id = module.vpn_keys["berlin"].version_id }
+      preshared_key_secret = local.vpn_keys["berlin"]
     }
 
     madrid = {
       ip_address           = "198.51.100.60"
       routing              = "static"
       static_routes        = ["192.168.60.0/24"]
-      preshared_key_secret = { arn = module.vpn_keys["madrid"].arn, version_id = module.vpn_keys["madrid"].version_id }
+      preshared_key_secret = local.vpn_keys["madrid"]
     }
   }
 
@@ -799,7 +814,7 @@ module "vpn_cloud_wan" {
       ip_address           = "203.0.113.70"
       bgp_asn              = 65070
       tags                 = { segment = "offices" }
-      preshared_key_secret = { arn = module.vpn_keys["lisbon"].arn, version_id = module.vpn_keys["lisbon"].version_id }
+      preshared_key_secret = local.vpn_keys["lisbon"]
     }
   }
 }

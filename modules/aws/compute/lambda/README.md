@@ -94,7 +94,7 @@ config).
 - **Secrets.** `function.environment_variables`, `event_sources.*.filter_patterns` and
   `role.inline_policies` are stored in Terraform state and shown in plans: configuration only.
   Fetch secrets at runtime by ARN (for example `security/secrets-manager` with this module's
-  `role_arn` in `reader_role_arns`). No Lambda argument has a write-only (`_wo`) form. The key
+  `role_arn` in `reader_arns`). No Lambda argument has a write-only (`_wo`) form. The key
   protects values at rest in AWS, not in state.
 - **Code integrity.** Terraform owns the code reference (no `ignore_changes`); pin images by
   `@sha256:` digest and S3 objects by `s3_object_version`. `code_signing_config_arn` references an
@@ -372,7 +372,7 @@ function timeout, DynamoDB and Kinesis source Regions, and the runtime list itse
 | `integration/sqs` (trigger) | its `arn` into `event_sources`; this `role_arn` into its `event_sources` | queue policy written by `integration/sqs`; identity side here |
 | `integration/dlq` (failure destination) | its `arn` into `failure_destination.arn`; this `role_arn` into its `producers` | `sqs:SendMessage` in its queue policy; key statement K7 |
 | `database/dynamodb`, Kinesis | `stream_arn` / stream ARN into `event_sources` | identity side here; reader maps on the source module if it has one |
-| `security/secrets-manager` | `role_arn` into `reader_role_arns`; or `arn` as the rotation function with an `invokers` entry for `secretsmanager.amazonaws.com` | |
+| `security/secrets-manager` | `role_arn` into `reader_arns`; or `arn` as the rotation function with an `invokers` entry for `secretsmanager.amazonaws.com` | |
 | API Gateway, EventBridge, SNS, S3, CloudWatch Logs subscriptions, Cognito, AppSync, Step Functions | `invoke_arn` or `alias_arn`; an `invokers` entry with the service principal and `source_arn` (S3 also `source_account`) | |
 | `compute/ecr` | `repository_url` into `package.image_uri`; `role_arn` into its pull principals | cross-account pulls need both sides |
 | `storage/efs` | access point ARN into `function.file_system`; `role_arn` into its client roles | file system policy `ClientMount`, `ClientWrite` |

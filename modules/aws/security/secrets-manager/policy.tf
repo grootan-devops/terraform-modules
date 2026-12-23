@@ -1,22 +1,19 @@
-# PutResourcePolicy replaces any existing policy, so statements added outside Terraform are reverted.
 resource "aws_secretsmanager_secret_policy" "this" {
-  for_each = length(var.reader_role_arns) == 0 ? toset([]) : toset(["this"])
+  count = length(var.reader_arns) + length(var.writer_arns) + length(var.policy_statements) > 0 ? 1 : 0
 
   secret_arn          = aws_secretsmanager_secret.this.arn
-  policy              = local.reader_policy
+  policy              = local.secret_policy
   block_public_policy = true
 
   lifecycle {
     precondition {
-      condition = alltrue([
-        for arn in values(var.reader_role_arns) :
-        split(":", arn)[1] == data.aws_partition.current.partition && split(":", arn)[4] == data.aws_caller_identity.current.account_id
-      ])
-      error_message = "reader_role_arns must name roles in account ${data.aws_caller_identity.current.account_id} and partition ${data.aws_partition.current.partition}; cross-account readers are not supported. Other: ${join(", ", [for key, arn in var.reader_role_arns : "${key}=${arn}" if !(split(":", arn)[1] == data.aws_partition.current.partition && split(":", arn)[4] == data.aws_caller_identity.current.account_id)])}."
+      condition     = var.encryption == "customer_key" || length(local.other_account_arns) == 0
+      error_message = "Another account can read a secret only with encryption customer_key: AWS does not share its own key. ARNs of other accounts: ${join(", ", local.other_account_arns)}."
     }
+
     precondition {
-      condition     = length(local.reader_policy) <= 20480
-      error_message = "The reader resource policy is ${length(local.reader_policy)} characters. Allowed: at most 20480 (PutResourcePolicy limit). List fewer reader_role_arns."
+      condition     = length(local.secret_policy) <= 20480
+      error_message = "The policy of the secret has ${length(local.secret_policy)} characters. AWS allows 20,480."
     }
   }
 }

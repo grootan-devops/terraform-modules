@@ -14,7 +14,7 @@ output "name" {
 }
 
 output "role_arn" {
-  description = "Execution role ARN. Pass it to integration/dlq and integration/sqs producers or event_sources, security/secrets-manager reader_role_arns, compute/ecr pull_principal_arns and storage/efs client_role_arns."
+  description = "Execution role ARN. Pass it to integration/dlq and integration/sqs producers or event_sources, security/secrets-manager reader_arns, compute/ecr pull_principal_arns and storage/efs client_role_arns."
   value       = module.role.arn
 }
 

@@ -1,24 +1,29 @@
 output "id" {
-  description = "Secret ID (the secret ARN)."
+  description = "ID of the secret, which is its ARN."
+  type        = string
   value       = aws_secretsmanager_secret.this.id
 }
 
 output "arn" {
-  description = "Secret ARN, including the random six-character suffix AWS adds. Use it, not the name, in IAM policies."
+  description = "ARN of the secret, with the six characters that AWS adds. Pass it to the module that uses the secret. It exists before the secret has a value."
+  type        = string
   value       = aws_secretsmanager_secret.this.arn
 }
 
-output "name" {
-  description = "Secret name <application>-<environment>-<name>."
-  value       = aws_secretsmanager_secret.this.name
+output "replica_arns" {
+  description = "Region to ARN of the copy there, for apps in that Region. Empty without replicas."
+  type        = map(string)
+  value       = local.replica_arns
 }
 
-output "kms_key_arn" {
-  description = "ARN of the KMS key that encrypts the secret, read back from KMS."
-  value       = data.aws_kms_key.this.arn
+output "reader_policy_json" {
+  description = "IAM policy that reads the value here and in the replicas, with kms:Decrypt on your keys. For inline_policies of security/iam/role."
+  type        = string
+  value       = local.access_policy_json["reader"]
 }
 
-output "version_id" {
-  description = "Version ID written from secret_string_wo; null when secret_string_wo_version is null. Holds no part of the value."
-  value       = one([for version in aws_secretsmanager_secret_version.this : version.version_id])
+output "writer_policy_json" {
+  description = "IAM policy that stores a new value, but cannot read it, with the rights on your key. For inline_policies of security/iam/role."
+  type        = string
+  value       = local.access_policy_json["writer"]
 }

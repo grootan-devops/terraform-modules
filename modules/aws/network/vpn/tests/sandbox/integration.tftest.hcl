@@ -49,15 +49,12 @@ run "setup_secret" {
   state_key = "secret"
 
   module {
-    source = "../../security/secrets-manager"
+    source = "./tests/sandbox/keys"
   }
 
   variables {
-    name                     = "keys"
-    kms_key_arn              = run.setup_kms.arn
-    secret                   = { recovery_window_in_days = 0 }
-    secret_string_wo         = jsonencode({ tunnel1 = "a${substr(sha256("first1${run.setup_kms.arn}"), 0, 30)}", tunnel2 = "b${substr(sha256("first2${run.setup_kms.arn}"), 0, 30)}" })
-    secret_string_wo_version = 1
+    kms_key_arn    = run.setup_kms.arn
+    secret_version = 1
   }
 }
 
@@ -107,15 +104,12 @@ run "setup_new_keys" {
   state_key = "secret"
 
   module {
-    source = "../../security/secrets-manager"
+    source = "./tests/sandbox/keys"
   }
 
   variables {
-    name                     = "keys"
-    kms_key_arn              = run.setup_kms.arn
-    secret                   = { recovery_window_in_days = 0 }
-    secret_string_wo         = jsonencode({ tunnel1 = "a${substr(sha256("second1${run.setup_kms.arn}"), 0, 30)}", tunnel2 = "b${substr(sha256("second2${run.setup_kms.arn}"), 0, 30)}" })
-    secret_string_wo_version = 2
+    kms_key_arn    = run.setup_kms.arn
+    secret_version = 2
   }
 }
 

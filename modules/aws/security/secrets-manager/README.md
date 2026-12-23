@@ -1,256 +1,490 @@
-# AWS Secrets Manager Secret Module
+# AWS Secrets Manager Module
 
-Creates one Secrets Manager secret named `<application>-<environment>-<name>`, encrypted with the
-caller's customer managed KMS key. Optionally it writes the secret value through a write-only
-argument (the value never reaches plan or state), attaches a resource policy that lets listed
-same-account roles read the value, and turns on rotation with a caller-owned Lambda function. It
-is the store other modules and applications read credentials from, by ARN.
+Creates one empty secret in Secrets Manager, and decides who may read it, with which key it is encrypted, where copies are and
+how it rotates. **It never takes, reads or changes the value.** You store the value yourself, and other modules get the ARN.
+
+With only the required inputs you get a secret without a value, encrypted with your KMS key, that you can restore for 7 days
+after a delete. Nobody outside the account can read it.
 
 ### Architecture & Managed Resources
 
-This table stands in for the architecture diagram from the standard 11 template.
+```mermaid
+flowchart LR
+  kms[security/kms] -->|kms_key_arn| secret[aws_secretsmanager_secret.this]
+  person[A person or your CI/CD] -->|stores the value| secret
+  access["reader_arns, writer_arns, policy_statements"] --> policy["aws_secretsmanager_secret_policy.this[0]"] --> secret
+  function[Your Lambda function] -->|rotation.lambda_arn| rotation["aws_secretsmanager_secret_rotation.this[0]"] --> secret
+  secret -->|replicas| copy[Copy in another Region]
+  secret -->|events| rule["aws_cloudwatch_event_rule.alert[label]"] --> sns[Your SNS topic]
+  secret -->|arn| other[Module that needs the secret]
+  secret -->|reader_policy_json, writer_policy_json| role[security/iam/role]
+```
 
-| Resource | File | Created when |
+| Resource | Created | Controlled by |
 | --- | --- | --- |
-| `aws_secretsmanager_secret.this` | `secret.tf` | Always |
-| `aws_secretsmanager_secret_version.this["this"]` (write-only value) | `version.tf` | `secret_string_wo_version` is set (and with it `secret_string_wo`) |
-| `aws_secretsmanager_secret_policy.this["this"]` (`block_public_policy = true`) | `policy.tf` | `reader_role_arns` is non-empty |
-| `aws_secretsmanager_secret_rotation.this["this"]` (Lambda rotation) | `rotation.tf` | `rotation.create = true` |
-| `data.aws_caller_identity.current`, `data.aws_partition.current`, `data.aws_kms_key.this` | `data.tf` | Always (inline key check, same-account check on readers) |
+| `aws_secretsmanager_secret.this` | Always | `application`, `environment`, `name`, `secret_name`, `description`, `encryption`, `kms_key_arn`, `recovery_window_in_days`, `replicas`, `overwrite_replicas` |
+| `aws_secretsmanager_secret_policy.this[0]` | With one of the three inputs | `reader_arns`, `writer_arns`, `policy_statements` |
+| `aws_secretsmanager_secret_rotation.this[0]` | With `rotation` | `rotation` |
+| `aws_lambda_permission.rotation[0]` | With `rotation` | Lets Secrets Manager call your function, only for this secret |
+| `aws_cloudwatch_event_rule.alert["<label>"]` and its target | One for each entry | `alerts` |
 
-There is no top-level `create`. The secret is always created. The version, the resource policy
-and the rotation each have their own switch: the counter, a non-empty map and `rotation.create`.
-Optional singletons use `for_each` over `toset(["this"])`, so their addresses end in `["this"]`.
+The rotation waits for the permission on the function, because AWS tries the function at once.
 
-**Owned and referenced resources.** Owned: everything in the table. Referenced (inputs, never
-created): the KMS key (`kms_key_arn`), the reader roles (`reader_role_arns`), and the rotation
-function (`rotation.lambda_arn`) with its resource policy and execution role. Out of scope:
-creating a KMS key, a role, a rotation function or its `aws_lambda_permission`; reading a value
-(`data "aws_secretsmanager_secret_version"` is not used, standard 06); binary values
-(`secret_binary` would be stored in state); replication to other Regions; managed external
-secrets (`type`); `aws_secretsmanager_tag` (meant for secrets created elsewhere, and it fights the
-secret's own `tags`); account-wide or Region-wide Secrets Manager settings; alarms.
+#### Store the value
 
-**Writing the value (write-only).** `secret_string_wo` is an ephemeral, sensitive input passed to
-the provider's write-only `secret_string_wo` argument. Terraform sends it to `PutSecretValue` and
-keeps it out of plan and state; only the integer counter `secret_string_wo_version` is stored.
+Terraform makes the secret, you fill it. The value is then in no Terraform code, plan or state.
 
-- Set both or neither. While the counter is set, pass the value on every plan and apply (the
-  provider requires both together).
-- Terraform cannot see the value, so a new value without a new counter is ignored (no drift is
-  shown). Bump the counter to write a new value: the version resource is replaced and the new
-  version becomes `AWSCURRENT`. The counter must be a literal or another value known at plan.
-- Use an ephemeral source: an `ephemeral` resource (for example
-  `ephemeral "aws_secretsmanager_random_password"`) or an ephemeral variable. A value from a
-  managed resource attribute, a tfvars file or a plain variable is stored in state or on disk by
-  that source; the module cannot detect this.
-- Do not bump the counter more than about once every 10 minutes: each write is a new version and
-  Secrets Manager keeps up to 100 unlabeled versions (see Quotas).
-- With rotation on, keep the counter fixed after the first apply. Bumping it overwrites the value
-  the rotation function wrote, and the credential in the target system no longer matches.
+1. Apply. Take the ARN from the output `arn`.
+2. Store the value in the console, or with the AWS CLI from a file:
 
-**Rotation.** `aws_secretsmanager_secret_rotation` with `rotation_lambda_arn`, one of
-`automatically_after_days` or `schedule_expression`, an optional `duration`, and
-`rotate_immediately` (module default `false`; the provider default is `true`). `rotation_enabled`
-is left unset (it is for secrets whose rotation AWS manages). The resource depends on the
-version, so the first value is written before rotation is configured.
+   ```bash
+   aws secretsmanager put-secret-value --secret-id <arn> --secret-string file://value.json
+   rm value.json
+   ```
 
-- There is no default schedule; the caller sets one. The examples use a weekly `cron()`; 30 days
-  (`automatically_after_days = 30`) is a common starting point.
-- Schedules are UTC. Rotation windows start on the hour; with `rate()` the window starts at
-  midnight. A secret rotates at most every 4 hours. Changing an existing `rate()` schedule can
-  leave an earlier rotation pending; prefer `cron()` when the time of day matters.
-- With `rotate_immediately = false`, Secrets Manager runs the function's `testSecret` step at
-  apply (it creates and removes an `AWSPENDING` version). The function and its resource policy must
-  already work at apply. With `true`, the secret rotates at apply.
-- The first real rotation can invalidate the old credential. Consumers must already read the
-  secret from Secrets Manager (and cache it no longer than the rotation interval) before rotation
-  is turned on.
-- Removing the rotation (or destroying the module) calls `CancelRotateSecret`.
-- The caller owns the function, its resource policy and its execution role (see Rotation function
-  requirements below). Pass `rotation.lambda_arn = aws_lambda_permission.<name>.function_name`
-  (with `function_name` set to the function ARN): the reference orders the rotation after the
-  permission. Do not add a module-level `depends_on`; it defers the module's data sources (the
-  inline key check and the reader account check) from plan to apply. The provider retries
-  `AccessDeniedException` while the permission propagates.
+3. Only now start the app, and turn on `rotation`.
 
-**Backup and recovery (standard 3.2).** AWS Backup does not list Secrets Manager on its feature
-availability page
-(<https://docs.aws.amazon.com/aws-backup/latest/devguide/backup-feature-availability.html>), so the
-module creates no vault or plan. Native recovery is used instead: `secret.recovery_window_in_days`
-(default 30, allowed 0 or 7 to 30) keeps a deleted secret restorable with `RestoreSecret`, and
-Secrets Manager keeps the previous value as `AWSPREVIOUS` after each write or rotation. `0` deletes
-the secret at once with no recovery.
+- Until then a read fails with `ResourceNotFoundException`. Some modules need the value at apply, such as `network/vpn`.
+- **A new value** is the same command again. Terraform shows no change. AWS keeps the last one as `AWSPREVIOUS`.
+- A module that takes a version, such as `version_id` in `network/vpn`, gets the ID that the command prints.
 
-**High availability (standard 3.5).** A secret is a regional resource with no AZ setting; AWS runs
-it across AZs in the Region. There is no `ha` input. Cross-Region copies (replication) are not
-supported by this module; a stack that needs one in another Region creates a second secret there.
+#### Choosing inputs
 
-**Alarms (standard 3.1): exempt.** There is no `alarms` input and no `alarm_arns` output. The
-`AWS/SecretsManager` namespace publishes only an account-wide `SecretCount`; no per-secret metric
-exists to alarm on. Per-secret health comes from rotation events that Secrets Manager sends through
-CloudTrail to EventBridge (`RotationFailed`, `RotationAbandoned`, `TestRotationFailed`,
-`RotationSucceeded`). Recommended: in the calling stack, create an EventBridge rule with
-`integration/eventbridge` that matches `source = ["aws.secretsmanager"]`,
-`detail-type = ["AWS Service Event via CloudTrail"]`, `detail.eventName = ["RotationFailed",
-"RotationAbandoned", "TestRotationFailed"]` and this secret's ARN, and target an SNS topic from
-`integration/sns`. The module does not create it.
+| You need | Use |
+| --- | --- |
+| An app in this account that reads the value | `reader_policy_json` on its role. No input is needed here |
+| A role, user or account outside, or without its own policy | `reader_arns` |
+| Somebody who stores the value but cannot read it | `writer_policy_json` on the role, or `writer_arns` |
+| Your whole organization, an AWS service, or a Deny | `policy_statements` |
+| A service that wants a fixed start of the name | `secret_name`, such as `AmazonMSK_...` or `ecr-pullthroughcache/...` |
+| An app in another Region | `replicas`, and `replica_arns` for the app |
+| A message when something goes wrong | `alerts` |
+
+#### Who can read the value
+
+A reader needs two rights: one on the secret, one on the key.
+
+| Reader | On the secret | On your KMS key |
+| --- | --- | --- |
+| Role of this account | `reader_policy_json`, **or** `reader_arns` | In `reader_policy_json`. With only `reader_arns`: `decrypt_only_arns` of `security/kms` |
+| Role of another account | `reader_arns`, **and** an IAM policy in its account | `kms:Decrypt` in the key policy, **and** in its IAM policy |
+| Everybody in the organization | `policy_statements` with `aws:PrincipalOrgID`, and an IAM policy | The same condition in the key policy |
+
+- **Other accounts cannot read a secret with `encryption = "aws_key"`.** The plan stops.
+- `*` without a condition on the organization or account is refused, and AWS checks each policy again (`block_public_policy`).
+- **Allow does not take rights away.** Every admin of the account with `secretsmanager:GetSecretValue` in an IAM policy can read the
+  value too. To stop that, write a Deny in `policy_statements`. A wrong Deny also locks out Terraform
+  and you.
+- The policy belongs to this module. What you add by hand is removed.
+
+#### Key policy
+
+Secrets Manager uses the key with the rights of the caller, so the key needs no statement for the service itself.
+
+| Who | Needs on the key |
+| --- | --- |
+| A reader | `kms:Decrypt` |
+| Who stores a value, and the role of the rotation function | `kms:GenerateDataKey`, `kms:Decrypt` |
+| The role that runs Terraform | `kms:DescribeKey`. With `replicas` or a new key also `kms:Decrypt`, `kms:Encrypt` and `kms:GenerateDataKey` |
+
+The condition `kms:EncryptionContext:SecretARN` limits a right to one secret, as both policy outputs do. In a key policy use the
+name with `*` at the end, as in the [complete example](#complete-production-example): the real ARN would be a circle.
+
+#### Rotation
+
+The Lambda function is yours: it makes a new value and changes it in the database or app. This module only sets when it runs.
+
+| `rotation` | Meaning |
+| --- | --- |
+| `lambda_arn` | Function in the same account and Region, with or without an alias |
+| `every_days` or `schedule` | 1 to 1000 days, or `rate(...)` or `cron(...)` in UTC. AWS allows a rotation every 4 hours at most |
+| `window_hours` | AWS starts somewhere in this time after the start of the schedule |
+| `rotate_immediately` | `false`: AWS only tests the function at apply. `true`: the value also changes at apply |
+
+- **Store a value first.** Most functions read the current value and fail on an empty secret.
+- The role of the function needs both policy outputs, `secretsmanager:UpdateSecretVersionStage`, and `secretsmanager:GetRandomPassword`
+  on `*`, which has no resource. The complete example has this role.
+- Apps must read the value again after a rotation, not only at the start.
+- Passwords of RDS, Aurora, DocumentDB and Redshift rotate without a function when AWS manages them. Use the setting of the
+  database module.
+
+#### Copies in other Regions
+
+- AWS copies the value, the tags and the policy, also after each change. The ARN is the same except for the Region.
+- A copy can only be read. A new value and the rotation always go to the first secret.
+- With `customer_key`, each copy needs a key of its own Region.
+- The Region must be turned on in the account. China and GovCloud copy only inside themselves.
+- If the first Region fails, make the copy independent with `aws secretsmanager stop-replication-to-replica` in its Region.
+
+#### Accounts and Regions
+
+| Need | How |
+| --- | --- |
+| Create it in another account | One call for each account: `providers = { aws = aws.<alias> }` |
+| Use it from another account | `reader_arns` or `policy_statements`, see [Who can read the value](#who-can-read-the-value) |
+| Create it in another Region | One call for each Region: `providers = { aws = aws.<alias> }`, with a key of that Region |
+| Copy it to other Regions | `replicas` |
+
+#### Argument coverage
+
+Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that sets it.
+
+| Resource | Argument | Input |
+| --- | --- | --- |
+| `aws_secretsmanager_secret` | `name` | `application`, `environment`, `name`, or `secret_name` |
+| | `description`, `recovery_window_in_days` | Same name |
+| | `kms_key_id` | `kms_key_arn` |
+| | `replica`, `force_overwrite_replica_secret` | `replicas`, `overwrite_replicas` |
+| | `tags` | `tags` plus the governance tags |
+| | `policy`, `name_prefix`, `type` | Not used, see [Not covered](#not-covered) |
+| `aws_secretsmanager_secret_policy` | `policy` | `reader_arns`, `writer_arns`, `policy_statements` |
+| | `block_public_policy` | Always `true` |
+| `aws_secretsmanager_secret_rotation` | `rotation_lambda_arn`, `rotate_immediately` | `rotation.lambda_arn`, `rotation.rotate_immediately` |
+| | `rotation_rules` | `rotation.every_days`, `schedule` and `window_hours` |
+| | `rotation_enabled`, `external_secret_rotation_*` | Not used, see [Not covered](#not-covered) |
+| All | `region` | Not an input: the Region of the provider |
+
+#### Not covered
+
+| Left out | Reason |
+| --- | --- |
+| `aws_secretsmanager_secret_version` | The module never handles a value or a version. See [Store the value](#store-the-value) |
+| `aws_secretsmanager_tag` | For single tags on a secret that somebody else created. This module sets all tags of its own secret |
+| Secrets that AWS manages for a database | They belong to the database module. `rotation_enabled` exists only for them |
+| Managed external secrets of partners such as Salesforce (`type`, `external_secret_rotation_*`) | No project needs them |
+| `policy` on the secret, `name_prefix` | The separate policy resource shows changes better, and names are fixed |
+
+#### What this module cannot set
+
+The Terraform provider has no argument for this setting (checked with 6.75.0 on 2026-12-24).
+
+| Setting | How to set it | Recommendation |
+| --- | --- | --- |
+| A copy in another **account** (`CrossAccountPrimaryARN`) | AWS CLI or API | Use `reader_arns`: the other account reads this secret |
+
+#### What Terraform does not show
+
+- The value, and if there is one. Look in the console, or use `aws secretsmanager list-secret-version-ids`.
+- A failed copy: the apply is done before the copy. Look at the status in the console, or use `alerts`.
 
 ### Security & Compliance Guardrails
 
-- **Encryption at rest.** Every version is encrypted with `kms_key_arn`, which is required. There
-  is no fallback to the AWS managed key `aws/secretsmanager`. The input accepts a key ARN or key ID
-  (no alias); the secret's `kms_key_id` is always set to the key ARN read back from KMS. The module
-  never creates a key, key policy, alias or grant.
-- **Inline key check** (`data.tf`, standard 3.3). Postconditions on `data.aws_kms_key.this`:
-  (1) enabled; (2) `key_manager = CUSTOMER`; (3) `key_spec` in `["SYMMETRIC_DEFAULT"]` (Secrets
-  Manager supports only symmetric encryption keys); (4) `key_usage = ENCRYPT_DECRYPT`; (5) the key
-  is in the caller's account. Multi-Region keys and keys in an external key store are allowed (an
-  external key store can be slower and less available). The key's Region is not checked; a key in
-  another Region fails at apply. No data source returns a key policy, so the module cannot verify
-  the statements below.
-- **The value never reaches state.** Only the write-only argument is used; `secret_string` and
-  `secret_binary` are never set; no data source reads the value; the input is ephemeral and
-  sensitive; validation messages never print it; no output holds or derives from it. The unit test
-  asserts that state holds no value.
-- **Resource policy.** Written only from `reader_role_arns`, with `jsonencode` in `locals.tf`: one
-  statement `ReaderRoles`, `Allow`, principal the listed role ARNs, action
-  `secretsmanager:GetSecretValue`. **`*` case:** `Resource` is `"*"`, which in a secret's resource
-  policy means only the secret the policy is attached to (the AWS documented form). Each ARN must
-  be an IAM role ARN (validation names the bad map key), and each must be in the caller's account
-  and partition (precondition at plan; cross-account readers are not supported). The policy is sent
-  with `block_public_policy = true`. `PutResourcePolicy` replaces the whole policy, so statements
-  added outside Terraform are removed on the next apply. A same-account reader can skip this
-  policy if its own IAM policy allows `GetSecretValue` on `arn`.
-- **IAM.** The module creates no role, so there is no `permissions_boundary_arn` input and no
-  `role_arn` output. No guardrails (SCP, RCP or deny statements) are added.
-- **Tag-based access.** IAM policies that use `aws:ResourceTag` or `secretsmanager:ResourceTag`
-  conditions see the four governance tags and the caller's `tags`. Anyone who can tag the secret
-  can change such access; restrict `secretsmanager:TagResource` and `UntagResource` in the stack.
-- **Plan-time validation** (standard 8.9). Each rule fails at plan with a message naming the values
-  given (never the secret value) and has an `expect_failures` test:
-  `application` and `name` use the secret name characters `0-9 A-Z a-z / _ + = . @ -`; rendered
-  name at most 256 characters; `environment` is `dev`, `staging` or `prod`; `tags` at most 46
-  distinct keys counting the 4 governance tags, key and value length and characters, no `aws:`
-  prefix; `kms_key_arn` is a key ARN or key ID;
-  `secret.description` at most 2048 characters; `secret.recovery_window_in_days` 0 or a whole
-  number from 7 to 30; `secret_string_wo` at least 1 character and at most 65,536 bytes (UTF-8; 32,768 two-byte characters pass, 32,769 fail); value and counter set together;
-  counter a whole number; `reader_role_arns` values are IAM role ARNs; `rotation.lambda_arn` is a
-  Lambda function ARN (optionally with a version or alias); `rotation.create = true` needs
-  `lambda_arn` and exactly one of `automatically_after_days` or `schedule_expression`;
-  `automatically_after_days` a whole number from 1 to 1000; `schedule_expression` is
-  `rate(<N> hour|hours|day|days)` or `cron(0 <hours> <day-of-month> <month> <day-of-week> *)`;
-  `rate()` in hours at least 4; `rate()` in days at most 999; `cron()` with exactly one of
-  day-of-month or day-of-week as `?`; `cron()` fire hours (number, list, range or step, 0 to 23)
-  at least 4 hours apart, counting across midnight (a single 3-hour gap fails, and so does
-  `cron(0 2,23 * * ? *)`, whose only short gap is 23 to 2 across midnight); `duration` is `<N>h`
-  with N from 1 to 24; with an hourly `rate()`, `duration` at most N hours. Preconditions on the
-  policy (at plan): readers in the caller's account and partition; policy at most 20,480
-  characters. Data postconditions: the five key checks.
-  Not checked: the overlap of `duration` with a `cron()` or day schedule (AWS rejects a window that
-  runs into the next one or the next UTC day; sandbox), a `rate()` in hours above one day, and
-  whether a rotation function is in the same Region and account. The `cron()` hour check is
-  conservative: it counts the gap from the last hour to the first hour of the next day even when
-  the day fields skip that day (for example `cron(0 1,22 ? * SUN *)` is rejected).
-- **AWS references.** Security best practices
-  <https://docs.aws.amazon.com/secretsmanager/latest/userguide/best-practices.html>; encryption
-  <https://docs.aws.amazon.com/secretsmanager/latest/userguide/security-encryption.html>; resource
-  policies
-  <https://docs.aws.amazon.com/secretsmanager/latest/userguide/auth-and-access_resource-policies.html>;
-  rotation schedules
-  <https://docs.aws.amazon.com/secretsmanager/latest/userguide/rotate-secrets_schedule.html>;
-  rotation function permissions
-  <https://docs.aws.amazon.com/secretsmanager/latest/userguide/rotating-secrets-required-permissions-function.html>;
-  Lambda rotation <https://docs.aws.amazon.com/secretsmanager/latest/userguide/rotate-secrets_lambda.html>;
-  `RotationRulesType`
-  <https://docs.aws.amazon.com/secretsmanager/latest/apireference/API_RotationRulesType.html>;
-  `PutResourcePolicy`
-  <https://docs.aws.amazon.com/secretsmanager/latest/apireference/API_PutResourcePolicy.html>;
-  `PutSecretValue`
-  <https://docs.aws.amazon.com/secretsmanager/latest/apireference/API_PutSecretValue.html>;
-  `CreateSecret` <https://docs.aws.amazon.com/secretsmanager/latest/apireference/API_CreateSecret.html>;
-  `RotateSecret` <https://docs.aws.amazon.com/secretsmanager/latest/apireference/API_RotateSecret.html>;
-  CloudWatch metrics
-  <https://docs.aws.amazon.com/secretsmanager/latest/userguide/monitoring-cloudwatch.html>; quotas
-  <https://docs.aws.amazon.com/secretsmanager/latest/userguide/reference_limits.html>.
+- **The value is never in Terraform.** There is no input for it, and no output has it.
+- **Never public.** `*` needs a condition on your organization or accounts.
+- **The key is checked before anything is created:** enabled, yours, symmetric, and in the same account and Region, also for copies.
+- **Name, description and tags are not encrypted.** Never write a secret there.
+
+#### Baseline features
+
+| Feature | Behaviour |
+| --- | --- |
+| Deletion protection | AWS has no switch. After a delete you can restore the secret for 7 days, the shortest that AWS allows, or up to 30 (`recovery_window_in_days`). A copy is deleted at once |
+| Backup and recovery | `aws secretsmanager restore-secret` in those days. AWS keeps the last value as `AWSPREVIOUS`. AWS Backup does not support it |
+| KMS encryption | Your key by default, `aws_key` as a choice. No `off`: AWS always encrypts |
+| Encryption in transit | Secrets Manager has only HTTPS |
+| Logs | No log group. CloudTrail records every read and change, without the value |
+| Alarms and alerts | No alarm: AWS has only the number of all secrets as a metric. `alerts` for events, off by default |
+| IAM | No role. `reader_policy_json` and `writer_policy_json` name only this secret and its keys |
+| Public access | Never |
+| High availability | More than one zone, managed by AWS. A copy in another Region with `replicas`, off by default |
+| Secrets | This is the module for them. It never knows the value |
+| Cost | A monthly price for each secret and each copy, and for each 10,000 calls. See [prices](https://aws.amazon.com/secrets-manager/pricing/) |
+
+#### Alerts
+
+Off by default. Each entry sends its events to one SNS topic. `enabled = false` pauses it.
+
+| Event | When | Needs a CloudTrail trail |
+| --- | --- | --- |
+| `rotation_failed` | A rotation or its test failed, or AWS gave up | Yes |
+| `replication_failed` | A copy failed | Yes |
+| `deleted` | Somebody deleted the secret | Yes |
+| `policy_changed` | Somebody changed or removed the policy, also Terraform | Yes |
+| `value_changed` | A new current value, by hand or by rotation. Not in the default | No |
+
+- The topic must allow `events.amazonaws.com`, and so must its key. The complete example shows both.
+- AWS shows no example of a failed rotation or copy. That the ARN is in `additionalEventData.SecretId` is not confirmed.
 
 ## Requirements & Providers
 
 | Name | Version |
 | --- | --- |
-| Terraform | `>= 1.17.0` (ephemeral input and write-only argument) |
-| `hashicorp/aws` | `>= 6.75.0` |
+| terraform | `>= 1.17.0` |
+| aws (`hashicorp/aws`) | `>= 6.75.0` |
 
-Validated against `hashicorp/aws` **6.75.0** with Terraform 1.17.3 (mock provider; no live AWS
-run). The module declares no `provider` block and no `region` input; the calling stack's provider
-sets the Region. It calls no child module.
+Tested with Terraform 1.17.3 and provider 6.75.0, without AWS: the sandbox test has not run yet. On 2026-12-24 none of the arguments
+in use was deprecated in the provider.
 
 ## Usage Examples
 
 ### Minimal Working Example
 
-An empty secret with a 30-day recovery window. Write the value later with `secret_string_wo`.
-
 ```hcl
-module "secret" {
+module "payment_api_key" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/secrets-manager?ref=<version>"
 
-  application = "orders"
+  application = "shop"
   environment = "dev"
-  name        = "db"
-  kms_key_arn = module.kms.arn
+  name        = "payment-api-key"
+  kms_key_arn = "arn:aws:kms:us-east-1:111122223333:key/1a2b3c4d-1a2b-4c3d-8e4f-1a2b3c4d5e6f"
 }
 ```
 
 ### Complete Production Example
 
-A generated password written once, one reader role, and weekly rotation by a caller-owned
-function. The full file, with the key and the Lambda permission, is `examples/complete/main.tf`.
+1. `database_password` uses every input: a partner account and the reporting team of the organization read it, `on-call` stores new
+   values, Ireland has a copy, and two alerts go to SNS.
+2. `orders_role` is the app, `rotation_role` is for your rotation function.
+3. `kafka_login` has the name that Amazon MSK wants. `chat_webhook` uses the key of AWS.
+
+**Two steps:** apply, store the values, then set `database_password_is_set = true` and apply again. The function
+`rotate-orders-database` must exist by then. The roles `billing`, `on-call` and `terraform` must exist before the first apply, and
+`terraform` stands for the role that runs Terraform. All IDs are placeholders.
+
+`kms_key_arn` with `encryption = "aws_key"` cannot be combined, nor `every_days` with `schedule`.
 
 ```hcl
-ephemeral "aws_secretsmanager_random_password" "db" {
-  password_length     = 32
-  exclude_punctuation = true
+terraform {
+  required_version = ">= 1.17.0"
+
+  required_providers {
+    aws = {
+      source  = "hashicorp/aws"
+      version = ">= 6.75.0"
+    }
+  }
 }
 
-resource "aws_lambda_permission" "rotation" {
-  statement_id   = "AllowSecretsManagerRotation"
-  action         = "lambda:InvokeFunction"
-  function_name  = var.rotation_lambda_arn
-  principal      = "secretsmanager.amazonaws.com"
-  source_account = data.aws_caller_identity.current.account_id
+provider "aws" {
+  region = local.region
 }
 
-module "secret" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/secrets-manager?ref=<version>"
+provider "aws" {
+  alias  = "ireland"
+  region = "eu-west-1"
+}
 
-  application = "orders"
+variable "database_password_is_set" {
+  description = "false on the first apply. Store the value in the secret by hand, then set true to turn on the rotation."
+  type        = bool
+  default     = false
+}
+
+locals {
+  account_id      = "111122223333"
+  partner_account = "444455556666"
+  organization_id = "o-a1b2c3d4e5"
+  region          = "us-east-1"
+  topic_arn       = "arn:aws:sns:${local.region}:${local.account_id}:shop-prod-secret-alerts"
+  secret_context  = "arn:aws:secretsmanager:*:${local.account_id}:secret:shop-prod-*"
+
+  key_policy_statements = {
+    partner-reads = {
+      principals = { AWS = ["arn:aws:iam::${local.partner_account}:role/billing"] }
+      actions    = ["kms:Decrypt", "kms:DescribeKey"]
+      conditions = [{ test = "ArnLike", variable = "kms:EncryptionContext:SecretARN", values = [local.secret_context] }]
+    }
+
+    organization-reads = {
+      principals = { AWS = ["*"] }
+      actions    = ["kms:Decrypt"]
+      conditions = [
+        { test = "StringEquals", variable = "aws:PrincipalOrgID", values = [local.organization_id] },
+        { test = "ArnLike", variable = "kms:EncryptionContext:SecretARN", values = [local.secret_context] },
+      ]
+    }
+  }
+}
+
+module "kms" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
+
+  application           = "shop"
+  environment           = "prod"
+  name                  = "secrets"
+  key_policy_statements = local.key_policy_statements
+
+  service_principals = {
+    sns = {
+      service            = "sns.amazonaws.com"
+      actions            = ["kms:GenerateDataKey", "kms:Decrypt"]
+      source_accounts    = [local.account_id]
+      encryption_context = { "aws:sns:topicArn" = local.topic_arn }
+    }
+
+    events = {
+      service            = "events.amazonaws.com"
+      actions            = ["kms:GenerateDataKey", "kms:Decrypt"]
+      encryption_context = { "aws:sns:topicArn" = local.topic_arn }
+    }
+  }
+}
+
+module "kms_ireland" {
+  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
+  providers = { aws = aws.ireland }
+
+  application           = "shop"
+  environment           = "prod"
+  name                  = "secrets"
+  key_policy_statements = local.key_policy_statements
+}
+
+module "alerts" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
+
+  application = "shop"
   environment = "prod"
-  name        = "db"
+  name        = "secret-alerts"
   kms_key_arn = module.kms.arn
 
-  tags = {
-    DataClassification = "confidential"
+  policy_statements = {
+    EventBridge = {
+      actions            = ["SNS:Publish"]
+      service_principals = ["events.amazonaws.com"]
+      conditions         = [{ test = "StringEquals", variable = "aws:SourceAccount", values = [local.account_id] }]
+    }
+  }
+}
+
+module "database_password" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/secrets-manager?ref=<version>"
+
+  application             = "shop"
+  environment             = "prod"
+  name                    = "database"
+  description             = "Login of the orders database."
+  tags                    = { Team = "orders" }
+  encryption              = "customer_key"
+  kms_key_arn             = module.kms.arn
+  recovery_window_in_days = 7
+
+  reader_arns = {
+    billing = "arn:aws:iam::${local.partner_account}:role/billing"
   }
 
-  secret = {
-    description             = "Orders database password."
-    recovery_window_in_days = 30
+  writer_arns = {
+    on-call = "arn:aws:iam::${local.account_id}:role/on-call"
   }
 
-  secret_string_wo         = ephemeral.aws_secretsmanager_random_password.db.random_password
-  secret_string_wo_version = 1
+  policy_statements = {
+    OrganizationReads = {
+      actions    = ["secretsmanager:GetSecretValue"]
+      principals = [{ type = "AWS", identifiers = ["*"] }]
+      conditions = [
+        { test = "StringEquals", variable = "aws:PrincipalOrgID", values = [local.organization_id] },
+        { test = "StringEquals", variable = "aws:PrincipalTag/Team", values = ["reporting"] },
+      ]
+    }
 
-  reader_role_arns = {
-    api = var.reader_role_arn
+    OnlyOnCallDeletes = {
+      effect     = "Deny"
+      actions    = ["secretsmanager:DeleteSecret"]
+      principals = [{ type = "AWS", identifiers = ["*"] }]
+      conditions = [{
+        test     = "ArnNotLike"
+        variable = "aws:PrincipalArn"
+        values = [
+          "arn:aws:iam::${local.account_id}:role/on-call",
+          "arn:aws:iam::${local.account_id}:role/terraform",
+        ]
+      }]
+    }
   }
 
-  # The permission's function_name is the function ARN; the reference orders the rotation after it.
-  rotation = {
-    create              = true
-    lambda_arn          = aws_lambda_permission.rotation.function_name
-    schedule_expression = "cron(0 2 ? * SUN *)"
-    duration            = "3h"
+  replicas = {
+    eu-west-1 = { kms_key_arn = module.kms_ireland.arn }
+  }
+
+  overwrite_replicas = false
+
+  rotation = var.database_password_is_set ? {
+    lambda_arn         = "arn:aws:lambda:${local.region}:${local.account_id}:function:rotate-orders-database"
+    schedule           = "cron(0 2 ? * SUN *)"
+    window_hours       = 3
+    rotate_immediately = false
+  } : null
+
+  alerts = {
+    problems = {
+      sns_topic_arn = module.alerts.arn
+      events        = ["deleted", "policy_changed", "replication_failed", "rotation_failed"]
+      enabled       = true
+    }
+
+    changes = {
+      sns_topic_arn = module.alerts.arn
+      events        = ["value_changed"]
+    }
+  }
+}
+
+module "orders_role" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
+
+  application      = "shop"
+  environment      = "prod"
+  name             = "orders"
+  trusted_services = ["lambda.amazonaws.com"]
+
+  inline_policies = {
+    read-database-password = { json = module.database_password.reader_policy_json }
+  }
+}
+
+module "rotation_role" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
+
+  application      = "shop"
+  environment      = "prod"
+  name             = "rotate-orders-database"
+  trusted_services = ["lambda.amazonaws.com"]
+
+  inline_policies = {
+    read  = { json = module.database_password.reader_policy_json }
+    write = { json = module.database_password.writer_policy_json }
+
+    rotate = {
+      statements = {
+        MoveLabels = {
+          actions   = ["secretsmanager:UpdateSecretVersionStage"]
+          resources = [module.database_password.arn]
+        }
+
+        MakePassword = {
+          actions   = ["secretsmanager:GetRandomPassword"]
+          resources = ["*"]
+        }
+      }
+    }
+  }
+}
+
+module "kafka_login" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/secrets-manager?ref=<version>"
+
+  application = "shop"
+  environment = "prod"
+  name        = "kafka"
+  secret_name = "AmazonMSK_shop-prod-kafka"
+  kms_key_arn = module.kms.arn
+}
+
+module "chat_webhook" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/secrets-manager?ref=<version>"
+
+  application = "shop"
+  environment = "prod"
+  name        = "chat-webhook"
+  encryption  = "aws_key"
+}
+
+output "secret_arns" {
+  description = "Store a value in each one after the first apply."
+  value = {
+    database = module.database_password.arn
+    kafka    = module.kafka_login.arn
+    chat     = module.chat_webhook.arn
   }
 }
 ```
@@ -259,121 +493,88 @@ module "secret" {
 
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | --- |
-| `application` | Application label; first part of the secret name and the `Application` tag. Characters `0-9 A-Z a-z / _ + = . @ -`. | `string` | **Required** | Yes |
-| `environment` | `dev`, `staging` or `prod`. A label only. | `string` | **Required** | Yes |
-| `name` | Component name; last part of the secret name. Characters `0-9 A-Z a-z / _ + = . @ -`. Rendered name at most 256 characters. A change replaces the secret. | `string` | **Required** | Yes |
-| `kms_key_arn` | Customer managed symmetric KMS key ARN or key ID in the caller's account (no alias). Encrypts every version. | `string` | **Required** | Yes |
-| `tags` | Additional tags. At most 46 distinct keys counting the 4 governance tags; keys 1 to 128 and values 0 to 256 characters of letters, digits, spaces and `_ . : / = + @ -`; no `aws:` prefix. Governance tags win. | `map(string)` | `{}` | No |
-| `secret` | `description` (null; at most 2048 characters), `recovery_window_in_days` (30; 0 or 7 to 30). | `object({...})` | `{}` | No |
-| `secret_string_wo` | Secret value. Ephemeral, sensitive, write-only (never in plan or state). At least 1 character, at most 65,536 bytes (UTF-8). Set with `secret_string_wo_version`; pass it on every run while the counter is set. | `string` (ephemeral) | `null` | No |
-| `secret_string_wo_version` | Whole-number counter for `secret_string_wo`; set if and only if the value is set. Bump to write a new value. Keep fixed once rotation is on. | `number` | `null` | No |
-| `reader_role_arns` | Label to IAM role ARN in the caller's account and partition. Non-empty: resource policy granting `secretsmanager:GetSecretValue`. | `map(string)` | `{}` | No |
-| `rotation` | `create` (false), `lambda_arn` (null), `automatically_after_days` (null; 1 to 1000), `schedule_expression` (null; `rate()` or `cron()`, at most every 4 hours), `duration` (null; `1h` to `24h`), `rotate_immediately` (false). With `create = true`: `lambda_arn` and exactly one of days or schedule. | `object({...})` | `{}` | No |
+| `application` | First part of the name. Lowercase letters, digits and `-`. **A change replaces the secret** | `string` | `**Required**` | Yes |
+| `environment` | `dev`, `staging` or `prod`. Changes no default. **A change replaces the secret** | `string` | `**Required**` | Yes |
+| `name` | Last part of the name. All three together have at most 90 characters. **A change replaces the secret** | `string` | `**Required**` | Yes |
+| `tags` | Extra tags, at most 46. `Application`, `Environment`, `Name` and `ManagedBy` always win | `map(string)` | `{}` | No |
+| `secret_name` | Own name of the secret, 1 to 512 characters. **A change replaces the secret** | `string` | `null` | No |
+| `description` | What it is for. Not encrypted | `string` | `null` | No |
+| `encryption` | `customer_key` or `aws_key` | `string` | `"customer_key"` | No |
+| `kms_key_arn` | ARN of your symmetric key in the same account and Region. Needed with `customer_key`, not allowed with `aws_key` | `string` | `null` | No |
+| `recovery_window_in_days` | Days to restore a deleted secret: 7 to 30, or 0 for none | `number` | `7` | No |
+| `reader_arns` | Label to the ARN of a role, user or account (`:root`) that may read the value | `map(string)` | `{}` | No |
+| `writer_arns` | Label to the ARN of a role, user or account that may store a value | `map(string)` | `{}` | No |
+| `policy_statements` | Label to `{ effect = "Allow", actions, principals = [{ type, identifiers }], conditions = [{ test, variable, values }] }`. `type` is `AWS` or `Service` | `map(object({...}))` | `{}` | No |
+| `replicas` | Region to `{ kms_key_arn }`, a key of that Region. `{}` with `aws_key` | `map(object({...}))` | `{}` | No |
+| `overwrite_replicas` | A new copy may replace a secret with the same name in its Region | `bool` | `false` | No |
+| `rotation` | `{ lambda_arn, every_days, schedule, window_hours, rotate_immediately = false }`, see [Rotation](#rotation) | `object({...})` | `null` | No |
+| `alerts` | Label to `{ sns_topic_arn, events, enabled = true }`, see [Alerts](#alerts) | `map(object({...}))` | `{}` | No |
 
 ## Outputs Specification
 
 | Name | Description | Sensitive |
 | --- | --- | --- |
-| `id` | Secret ID (the secret ARN). | No |
-| `arn` | Secret ARN, with the six-character suffix AWS adds. Use it, not the name, in IAM policies. | No |
-| `name` | Secret name `<application>-<environment>-<name>`. | No |
-| `kms_key_arn` | Key ARN read back from KMS; never null. | No |
-| `version_id` | Version ID written from `secret_string_wo`; null when no counter is set. Holds no part of the value. | No |
+| `id` | The ARN again: AWS uses it as the ID | No |
+| `arn` | ARN of the secret, for the module that uses it, such as `preshared_key_secret.arn` of `network/vpn` | No |
+| `replica_arns` | Region to the ARN of the copy, for apps there | No |
+| `reader_policy_json` | Reads this secret and its copies. For `inline_policies` of `security/iam/role` | No |
+| `writer_policy_json` | Stores a value in this secret. For `inline_policies` of `security/iam/role` | No |
 
-There is no `endpoint` (a secret has none), no `role_arn` (no role is created), no `alarm_arns`
-(alarms exempt) and no `backup_plan_arn` (exempt). No output holds the value.
+## Lifecycle and Recreation
 
-## Caller key policy statements
-
-The module never changes the key policy. Secrets Manager calls KMS with the identity of the caller
-of each Secrets Manager API, so no service principal statement is needed. Add these when you create
-the key with `security/kms`, or grant them in the principals' IAM policies (the key policy's account
-root statement makes IAM grants effective). `<region>` is the secret's Region, `<account>` the
-account ID and `<secret ARN>` the `arn` output.
-
-| # | Principal | Actions | Recommended conditions | `security/kms` input |
-| --- | --- | --- | --- | --- |
-| KP1 | The role that runs Terraform | `kms:GenerateDataKey`, `kms:Decrypt` (create, write value, validate the key); `kms:Encrypt` when changing `kms_key_arn` | `kms:ViaService = secretsmanager.<region>.amazonaws.com`, `kms:CallerAccount = <account>` | `key_user_arns`, or the role's IAM policy |
-| KP2 | Each reader role (`reader_role_arns`) | `kms:Decrypt` | `kms:ViaService = secretsmanager.<region>.amazonaws.com`; `kms:EncryptionContext:SecretARN = <secret ARN>` | `decrypt_only_arns` |
-| KP3 | The rotation function's execution role | `kms:Decrypt`, `kms:DescribeKey`, `kms:GenerateDataKey` | `kms:EncryptionContext:SecretARN = <secret ARN>` | `key_user_arns`, or the role's IAM policy |
-
-`security/kms` writes `key_user_arns` and `decrypt_only_arns` statements without conditions; it
-cannot express `kms:ViaService`, `kms:CallerAccount` or the encryption-context condition for role
-principals. The table lists the conditioned form for callers who write those statements in IAM
-policies instead (spec OQ13).
-
-Do not put a role in the key policy in the same apply that creates the role: the first apply can
-fail with an invalid-principal error (standard 5, IAM eventual consistency). Create the role first,
-or re-run `terraform apply`.
-
-## Rotation function requirements (caller owned)
-
-- **Resource policy** on the function: principal `secretsmanager.amazonaws.com`, action
-  `lambda:InvokeFunction`, condition `aws:SourceAccount = <account>` (`aws_lambda_permission` with
-  `source_account`). Set `function_name` to the function ARN and pass
-  `aws_lambda_permission.<name>.function_name` as `rotation.lambda_arn`, so the rotation is
-  created after the permission without a module-level `depends_on`.
-- **Execution role**: `secretsmanager:DescribeSecret`, `GetSecretValue`, `PutSecretValue` and
-  `UpdateSecretVersionStage` on `<secret ARN>`; `secretsmanager:GetRandomPassword` on `*` (**`*`
-  case**: the API has no resource; AWS documents it this way); KP3 on the key; and the
-  network permissions the function needs if it runs in a VPC.
-- The function must be in the secret's Region. Whether a qualified (version or alias) or
-  cross-account function ARN works is not confirmed (spec OQ22; sandbox).
-
-## Integration
-
-- Consumers read the secret by `arn` (with `GetSecretValue` from `reader_role_arns` or their own
-  IAM policy, plus KP2). Do not build ARNs from the name: AWS appends a random suffix, and a name
-  that itself ends in a hyphen and six characters can be mistaken for a partial ARN.
-- Pass the `arn` output to other modules (for example a database or container module that takes a
-  secret ARN). Never pass the value.
-- Do not manage this secret's resource policy, rotation or value elsewhere (for example a second
-  `aws_secretsmanager_secret_policy` or `aws_secretsmanager_secret_version`); they overwrite each
-  other.
-
-## Known caveats and recreation risks
-
-- **Name (R3).** `name`, `application` and `environment` form the secret name, which is ForceNew.
-  A change creates a new secret with a new ARN and schedules the old one for deletion; consumers
-  that use the old ARN lose access, and the new secret has no value until the counter writes it.
-  A secret whose name is still scheduled for deletion blocks a new secret with the same name (for
-  example destroy and re-apply, or a rename back). To free a name at once: set
-  `secret.recovery_window_in_days = 0`, apply, then destroy or rename.
-- **Counter (R4, R5).** A value change without a counter bump is invisible. A bump overwrites a
-  rotated value.
-- **Rotation (R6, R7).** See Rotation above. A missing or late Lambda permission fails the apply
-  after the provider's retry window; re-run `terraform apply`.
-- **Key (R9).** A disabled or deleted key makes the secret unreadable, and the next plan fails the
-  key check. Changing `kms_key_arn` re-encrypts only `AWSCURRENT`, `AWSPENDING` and `AWSPREVIOUS`,
-  and only if the deploying role can decrypt with the old key; older versions stay on the old key.
-  Keep the old key enabled until no version uses it, and write a new version to move the current
-  value to the new key.
-- **Deletion (R10).** Destroy schedules deletion after `secret.recovery_window_in_days` (30 by
-  default). `0` deletes the value permanently at once.
-- **Resource policy (R8).** Out-of-band statements are removed on apply. A reader role created in
-  the same apply can fail `PutResourcePolicy` until IAM has propagated it; re-run
-  `terraform apply`.
-- **Tags (R12).** Tag changes can change tag-based access; see Security.
-
-## Quotas and limits
-
-Not checked at plan except where noted; see
-<https://docs.aws.amazon.com/secretsmanager/latest/userguide/reference_limits.html>.
-
-| Quota | Value |
+| Change | Effect |
 | --- | --- |
-| Secret value size | 65,536 bytes (checked at plan, UTF-8 byte length) |
-| Resource policy size | 20,480 characters (checked at plan) |
-| Versions per secret | About 100 unlabeled versions are kept; versions under 24 hours old are not removed |
-| `PutSecretValue` sustained rate | Recommended at most once every 10 minutes per secret |
-| `PutSecretValue`, `UpdateSecret`, `UpdateSecretVersionStage` combined | 50 per second per Region |
-| `RotateSecret` and `CancelRotateSecret` combined | 50 per second per Region |
-| Resource policy APIs combined | 50 per second per Region |
-| Tags per secret | 50 (the module uses 4 and caps caller plus governance tags at 46, leaving room for the stack's `default_tags`; checked at plan) |
-| Rotation interval | At least every 4 hours, at most 999 days (`rate()`); `automatically_after_days` 1 to 1000 |
+| `application`, `environment`, `name`, `secret_name` | **A new, empty secret with a new ARN.** The old one can be restored for `recovery_window_in_days` |
+| `kms_key_arn` | In place. AWS encrypts the current and the last value again. Keep the old key while older versions need it |
+| `customer_key` to `aws_key` | The provider does not send this change, and each plan shows it again. First run `aws secretsmanager update-secret --secret-id <arn> --kms-key-id alias/aws/secretsmanager` |
+| `recovery_window_in_days` | Used only at a delete, and only after an apply |
+| A Region removed from `replicas`, or a new key for it | **The copy is deleted at once**, and made again with the new key |
+| `rotation` removed | The value stays as it is and changes no more |
+| `reader_arns`, `writer_arns` and `policy_statements` all empty | The policy is removed |
 
-## Cost
+#### Move from 3.1.0
 
-Each secret is billed per month, and API calls are billed per 10,000 calls. Rotation invokes the
-caller's Lambda function (billed separately). KMS requests made on behalf of Secrets Manager are
-billed to the key's account.
+The secret and its value stay when the name stays the same. Set `secret_name` when it was not `<application>-<environment>-<name>`.
+
+- The inputs for the value and `version_stages` are gone. The plan destroys `aws_secretsmanager_secret_version`, but AWS keeps the
+  current value.
+- `policy` is now `policy_statements`, and `rotation_config` is `rotation`.
+- **Read the plan: it must not destroy or replace `aws_secretsmanager_secret`.**
+
+#### What can fail
+
+| You see | Cause | Do |
+| --- | --- | --- |
+| `already scheduled for deletion` at create | A deleted secret still has this name | Restore and import it, or delete it with `--force-delete-without-recovery` |
+| `ResourceNotFoundException` when an app reads | The secret has no value yet | [Store the value](#store-the-value) |
+| `AccessDeniedException` with KMS in the text | The reader has no right on the key | [Who can read the value](#who-can-read-the-value) |
+| `MalformedPolicyDocumentException` | A role or user in the policy does not exist | Create it first |
+| Rotation fails | No value yet, wrong rights of the function, or no network to the database and to Secrets Manager | The logs of the function, and [this page](https://docs.aws.amazon.com/secretsmanager/latest/userguide/troubleshoot_rotation.html) |
+
+Do not let a name end with `-` and exactly six characters if you search secrets by a part of the ARN: AWS adds such an end itself.
+
+#### Quotas
+
+500,000 secrets for each Region, 65,536 bytes for each value, 20,480 characters for the policy, and 10,000 reads a second. See
+[the limits](https://docs.aws.amazon.com/secretsmanager/latest/userguide/reference_limits.html).
+
+#### Sandbox test
+
+`tests/sandbox` creates a secret with the key of AWS, then one with two KMS keys, a copy, a policy and an alert, and then a
+rotation. How to run it: [module standard, file 07](../../../../docs/module-standard/07-verification-and-rollout.md#run-the-sandbox-test).
+
+- It uses `us-east-1` and `us-west-2`. A helper stores a test value and makes a Lambda function that does nothing.
+- The KMS keys stay in "Pending deletion" for 7 days.
+- It does not test another account, an organization, or if the messages arrive.
+
+## AWS References
+
+- Secrets Manager: https://docs.aws.amazon.com/secretsmanager/latest/userguide/intro.html
+- Other accounts: https://docs.aws.amazon.com/secretsmanager/latest/userguide/auth-and-access_examples_cross.html
+- Policies: https://docs.aws.amazon.com/secretsmanager/latest/userguide/auth-and-access_resource-policies.html
+- KMS: https://docs.aws.amazon.com/secretsmanager/latest/userguide/security-encryption.html
+- Copies: https://docs.aws.amazon.com/secretsmanager/latest/userguide/create-manage-multi-region-secrets.html
+- Schedules: https://docs.aws.amazon.com/secretsmanager/latest/userguide/rotate-secrets_schedule.html
+- Rights of the function: https://docs.aws.amazon.com/secretsmanager/latest/userguide/rotating-secrets-required-permissions-function.html
+- Events: https://docs.aws.amazon.com/secretsmanager/latest/userguide/monitoring-eventbridge.html
+- Delete and restore: https://docs.aws.amazon.com/secretsmanager/latest/userguide/manage_delete-secret.html

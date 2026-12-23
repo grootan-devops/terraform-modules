@@ -19,6 +19,8 @@ Only open work. What is built is in the README of each module, in the table "Bas
 - [ ] `storage/s3/standard`: try the logs of Global Accelerator, `min_tls_version = "1.3"` with log services, and a copy to another account
 - [ ] `storage/s3/table`: try a copy to another Region in two applies, and `force_destroy` with copied tables
 - [ ] `account-settings/s3`: try the Lake Formation role, and the message when somebody changes the account block
+- [ ] `security/secrets-manager`: look if the messages of a failed rotation and a failed copy arrive (the field `additionalEventData.SecretId` is a
+  guess), if AWS takes a rotation on an empty secret, and `*` with `aws:PrincipalOrgID`
 
 ## Wait for the Terraform provider
 
@@ -28,6 +30,7 @@ Check again after an upgrade. Not possible in 6.75.0:
 - [ ] `network/client-vpn`: certificate revocation lists, and accepting an endpoint on a transit gateway of another account
 - [ ] `account-settings/ec2`: force IMDSv2 for all instances, not only as the default
 - [ ] `storage/s3/table`: metrics and alarm of a failed copy, access logs, storage class
+- [ ] `security/secrets-manager`: a copy of a secret in another account
 - [ ] `storage/s3/vector`: access logs, and full-text search
 
 ## To decide
