@@ -1,280 +1,424 @@
 # AWS License Manager Module
 
-Creates AWS License Manager license configurations and associates them with resources (for example
-AMIs and instances), so License Manager counts licence use against each configuration. One module
-instance per account and Region.
+Counts how many software licenses you use on AWS, such as Windows Server, SQL Server or Oracle that you bought yourself, and
+can stop new servers when they are used up. It also passes licenses from AWS Marketplace on to other accounts.
+
+With only the required inputs it creates nothing.
 
 ### Architecture & Managed Resources
 
-![management/license-manager architecture: caller inputs, owned resources, outputs](docs/architecture.svg)
+```mermaid
+flowchart LR
+  licensesin[licenses] --> lic["aws_licensemanager_license_configuration.this[label]"]
+  lic --> assoc["aws_licensemanager_association.this[label/resource]"]
+  assoc --> ami[AMI, instance or host]
+  grantsin[grants] --> grant["aws_licensemanager_grant.this[label]"]
+  grant -->|grant_arns| accept["aws_licensemanager_grant_accepter.this[label] in the other account"]
+  lic -->|usage metric| alarms[module.alarms]
+  alertsin[alerts] --> alert["aws_cloudwatch_event_rule.alert[label/event]"] --> topic[Your SNS topic]
+```
 
-| Resource | Owned or referenced | Switch | Notes |
-| --- | --- | --- | --- |
-| `aws_licensemanager_license_configuration` | Owned | one per `configurations` key | Primary resource. The key is the configuration name. |
-| `aws_licensemanager_association` | Owned | one per `associations` key | Associates a configuration (by key) with a resource ARN. Has no `tags` argument. |
-| Associated resources (AMIs, instances, launch templates) | Referenced (`associations.*.resource_arn`) | | Owned by their modules, for example `compute/ec2`. |
-| Grants and grant accepters (`aws_licensemanager_grant`, `aws_licensemanager_grant_accepter`) | Not managed | | Cross-account distribution is out of scope (OQ-1). |
-| Organization-wide License Manager settings | Not managed | | The provider has no resource for them at v6.75.0 (OQ-2). |
+| Resource | Created | Controlled by |
+| --- | --- | --- |
+| `aws_licensemanager_license_configuration.this["<label>"]` | One per entry | `licenses` |
+| `aws_licensemanager_association.this["<label>/<resource>"]` | One per resource | `licenses[*].resource_arns` |
+| `aws_licensemanager_grant.this["<label>"]` | One per entry | `grants` |
+| `aws_licensemanager_grant_accepter.this["<label>"]` | One per entry | `accept_grants` |
+| `module.alarms`: `aws_cloudwatch_metric_alarm` | One per license with a `count` | `alarms` |
+| `aws_cloudwatch_event_rule.alert["<label>/<event>"]` and `aws_cloudwatch_event_target.alert["<label>/<event>"]` | One per event | `alerts` |
 
-There is no top-level `create` switch. With all defaults the module plans nothing; each
-configuration and association is created only when the caller names it.
+Names are `<application>-<environment>-<name>-<label>`.
 
-Baseline features (standard 03):
+#### Choosing inputs
 
-| Feature | Decision |
+There are two kinds of licenses. Do not mix them up:
+
+| You have | Use |
 | --- | --- |
-| Alarms (03.1) | Not provided. No CloudWatch metric for these resources is described in the provider docs, and none was verified. Usage against the count is visible in the License Manager console. There is no `alarms` input and no `alarm_arns` output. |
-| Backup and recovery (03.2) | Exempt. License configurations are configuration, not data, and are not an AWS Backup resource type. Recovery is a re-apply. |
-| KMS (03.3) | Not applicable. License configurations and associations have no KMS argument in the provider docs at v6.75.0. The module has no `kms_key_arn` input and no `kms_key_arn` output, and creates nothing that stores data at rest under a caller key. |
-| HA (03.5) | Regional service with no AZ setting. No `ha` input. |
-| Logging (03.7) | No log group is created. API activity is recorded by CloudTrail in the caller's account. |
+| Licenses that you bought outside AWS ("bring your own") | `licenses` |
+| A license from AWS Marketplace or a seller, for other accounts too | `grants` here, and `accept_grants` in the other account |
 
-Defaults (the same in every environment):
+For `licenses`:
 
-| Input | Default |
+| You need | Set |
 | --- | --- |
-| `configurations`, `associations` | `{}` |
-| `configurations.*.license_count` | `null` (no count) |
-| `configurations.*.license_count_hard_limit` | `false` |
-| `configurations.*.license_rules` | `[]` |
-| `configurations.*.description` | `null` |
+| Only to count | `counting_type` |
+| To see how much is left, and an alarm | `count` too |
+| To stop new servers when all are used | `hard_limit = true` |
+| Every server from an image counted by itself | The ARN of the AMI in `resource_arns` |
+| The same license in other accounts | `security/ram` with `license_arns`, as in the [complete example](#complete-production-example) |
 
-Names and tags (standard 12): the base name is `<application>-<environment>-<name>`. The AWS
-configuration name is its `configurations` key, validated and never truncated. Each configuration
-gets `Application`, `Environment`, `Name = <base>-<key>` and `ManagedBy = "Terraform"`; caller `tags`
-and `configurations.*.tags` merge first and cannot override them.
+`counting_type` follows your contract. Each one allows its own `rules`:
+
+| Rule | Value | Core | Instance | Socket | vCPU |
+| --- | --- | --- | --- | --- | --- |
+| `allowedTenancy` | `EC2-Default`, `EC2-DedicatedInstance`, `EC2-DedicatedHost`, or several with a comma | Yes | Yes | Yes | Yes |
+| `includedStoppedInstances` | `True` counts stopped servers too | Yes | Yes | Yes | Yes |
+| `licenseAffinityToHost` | Days that a license stays on a host, 1 to 180 | Yes | No | Yes | No |
+| `honorVcpuOptimization` | `True` counts only the vCPUs that you turned on | No | No | No | Yes |
+| `minimumCores`, `maximumCores` | 1 to 10000 | Yes | No | No | No |
+| `minimumSockets`, `maximumSockets` | 1 to 10000 | No | No | Yes | No |
+| `minimumVcpus`, `maximumVcpus` | 1 to 10000 | No | Yes | No | Yes |
+
+**AWS does not check your contract.** You are responsible that the rules fit it.
+
+#### Accounts and Regions
+
+| Need | How |
+| --- | --- |
+| Create it in another account | One call for each account: `providers = { aws = aws.<alias> }` |
+| Use it from another account | `licenses`: share `license_arns` with `security/ram`. `grants`: `share_with`, and `accept_grants` there |
+| Create it in another Region | `licenses`: one call for each Region, because AWS counts in each Region. `grants` and `accept_grants`: only in `us-east-1` |
+| Copy it to other Regions | Not supported by AWS |
+
+With an organization, turn on trusted access first: `license-manager.amazonaws.com` in `trusted_services` of
+`security/organization`. When License Manager is linked with the organization, member accounts accept grants by themselves.
+
+#### Argument coverage
+
+Every argument of the four resources in `hashicorp/aws` v6.75.0, and the input that sets it.
+
+| Resource | Argument | Input |
+| --- | --- | --- |
+| `aws_licensemanager_license_configuration` | `name`, `tags` | Built from the name, the label and `tags` |
+| | `license_counting_type`, `license_count`, `license_count_hard_limit`, `license_rules`, `description` | `counting_type`, `count`, `hard_limit`, `rules`, `description` in `licenses` |
+| `aws_licensemanager_association` | `license_configuration_arn`, `resource_arn` | `licenses[*].resource_arns` |
+| `aws_licensemanager_grant` | `name` | Built from the name and the label |
+| | `license_arn`, `principal`, `allowed_operations` | `license_arn`, `share_with`, `allowed_operations` in `grants` |
+| `aws_licensemanager_grant_accepter` | `grant_arn` | `accept_grants` |
+| All | `region` | Not an input: the Region of the provider |
+
+#### What this module cannot set
+
+The Terraform provider has no resource or argument for these settings (checked with 6.75.0 on 2026-12-23).
+
+| Setting | How to set it |
+| --- | --- |
+| Finding software by itself, and removing it when it is uninstalled | Console, "Automated discovery" |
+| Expiry date of a license | Console |
+| License asset groups, usage reports | Console |
+| Link with the organization, and the SNS topic of License Manager | Console, "Settings" |
+| Turning an accepted grant on | Console, or `aws license-manager create-grant-version --status ACTIVE` |
+
+Host resource groups are in `management/resource-group`.
+
+#### What Terraform does not show
+
+- Servers that count because they come from an AMI in `resource_arns`. Look at the license in the console.
+- Whether a grant is active. Accepted and active are two steps.
 
 ### Security & Compliance Guardrails
 
-- **Encryption at rest (standard 03.3):** not applicable, see above. No key policy statements are
-  needed.
-- **Secrets (standard 06):** the module takes no secret and stores none in state.
-- **IAM (standard 03.4):** the module creates no role and writes no policy. It applies no guardrail.
-- **Hard limit:** with `license_count_hard_limit = true`, License Manager blocks a launch that would
-  exceed `license_count` (provider description of the hard limit; the exact launch behaviour is a
-  sandbox check). The default is `false`, and a hard limit without a count fails at plan.
-- **Licence terms:** the module does not know the terms of a licence. The owner records the terms
-  and sets the counting type, count and rules to match them.
-- **Rules:** `license_rules` use `#ruleName=value`. Each counting type allows only the rule names
-  below (the `LicenseRules` parameter of `CreateLicenseConfiguration`). Names are case-sensitive.
-  The module checks the form, the name against the counting type and the value, at plan.
+- **`hard_limit` stops people from starting servers**, also in an emergency. Without it AWS only counts.
+- Rules that do not fit the `counting_type` fail at plan.
+- `share_with` takes one account, an organization or an OU, never everybody.
 
-  | `license_counting_type` | Allowed rule names |
-  | --- | --- |
-  | `Core` | `allowedTenancy`, `licenseAffinityToHost`, `minimumCores`, `maximumCores` |
-  | `Instance` | `allowedTenancy`, `minimumVcpus`, `maximumVcpus` |
-  | `Socket` | `allowedTenancy`, `licenseAffinityToHost`, `minimumSockets`, `maximumSockets` |
-  | `vCPU` | `allowedTenancy`, `honorVcpuOptimization`, `minimumVcpus`, `maximumVcpus` |
+#### Baseline features
 
-  | Rule | Allowed value | Source |
-  | --- | --- | --- |
-  | `allowedTenancy` | A comma-separated list of `EC2-Default`, `EC2-DedicatedHost`, `EC2-DedicatedInstance` | API reference (values); provider docs (comma-delimited list) |
-  | `licenseAffinityToHost` | Whole number of days, 1 to 180 | API reference |
-  | `honorVcpuOptimization` | `True` or `False` (case-sensitive) | API reference |
-  | `minimumVcpus`, `minimumCores`, `minimumSockets` | Whole number, 1 or more | Provider docs (default 1) |
-  | `maximumVcpus`, `maximumCores`, `maximumSockets` | Whole number, 1 to 10000 | Provider docs (limit 10000) |
-- **Association scope:** an association applies to a resource in the same account (OQ-9). Accepted
-  resource ARNs are any ARN; the resource types used by the owner are AMIs
-  (`arn:aws:ec2:<region>::image/ami-...`) and instances (`arn:aws:ec2:<region>:<account>:instance/i-...`)
-  (OQ-7).
-
-AWS references (the `CreateLicenseConfiguration` API reference was read on 2026-12-21; confirm the
-others when the module is validated):
-- License Manager user guide: https://docs.aws.amazon.com/license-manager/latest/userguide/license-manager.html
-- Security in License Manager: https://docs.aws.amazon.com/license-manager/latest/userguide/security.html
-- Quotas: https://docs.aws.amazon.com/general/latest/gr/licensemanager.html
-- CreateLicenseConfiguration (rules per counting type): https://docs.aws.amazon.com/license-manager/latest/APIReference/API_CreateLicenseConfiguration.html
+| Feature | Behaviour |
+| --- | --- |
+| Encryption | License Manager has no KMS setting. It keeps its data in a bucket that AWS encrypts. |
+| Deletion protection | AWS has no such switch. It refuses to delete a license that is in use. |
+| Backup | Not applicable: the code is the only copy that is needed. Counts start again. |
+| High availability | Managed by AWS in the Region. |
+| Logging | The module creates no log group. CloudTrail records the calls. |
+| Alarms | Off by default: `alarms = { create = true }`. See [Alarms](#alarms). For events there are `alerts`, also off by default. |
+| Encryption in transit | All calls to AWS use HTTPS. |
+| IAM | Creates no role. |
+| Public access | `share_with` takes one account, an organization or an OU, never everybody. |
+| Secrets | None. |
+| Cost | Free. |
 
 ## Requirements & Providers
 
 | Name | Version |
 | --- | --- |
 | terraform | `>= 1.17.0` |
-| hashicorp/aws | `>= 6.75.0` (validated against 6.75.0) |
+| aws (`hashicorp/aws`) | `>= 6.75.0` |
 
-The module has no provider block and no provider aliases.
+Tested with Terraform 1.17.3 and provider 6.75.0, without AWS: the sandbox test has not run yet. On 2026-12-23 none of
+the resources was deprecated in the provider, the module used none of their deprecated arguments, and License Manager
+was on none of the AWS maintenance, sunset or shutdown lists.
+
+License Manager is free. Alarms have their normal price.
 
 ## Usage Examples
 
 ### Minimal Working Example
 
-Four inputs: one license configuration counted per socket.
-
 ```hcl
-module "license_manager" {
+provider "aws" {
+  region = "us-east-1"
+}
+
+module "licenses" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/management/license-manager?ref=<version>"
 
-  application = "payments"
-  environment = "dev"
+  application = "platform"
+  environment = "prod"
   name        = "licenses"
 
-  configurations = {
-    windows-server = { license_counting_type = "Socket", license_count = 4 }
+  licenses = {
+    windows = { counting_type = "Core", count = 64 }
   }
 }
 ```
 
 ### Complete Production Example
 
-Two configurations (one with a hard limit) and an association of each with a golden AMI. The full
-file is `examples/complete/main.tf`.
+Two licenses of your own with rules and an alarm, shared with a second account, and a license from AWS Marketplace that the
+second account gets too. All IDs are placeholders.
 
 ```hcl
-module "license_manager" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/management/license-manager?ref=<version>"
+provider "aws" {
+  region = "us-east-1"
+}
 
-  application = "payments"
+provider "aws" {
+  alias  = "workload"
+  region = "us-east-1"
+
+  assume_role {
+    role_arn = "arn:aws:iam::444455556666:role/terraform"
+  }
+}
+
+module "kms" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
+
+  application = "platform"
   environment = "prod"
   name        = "licenses"
 
-  configurations = {
-    windows-server = {
-      description           = "Windows Server Datacenter, counted per socket"
-      license_counting_type = "Socket"
-      license_count         = 8
-      license_rules         = ["#minimumSockets=1", "#allowedTenancy=EC2-DedicatedHost"]
-      tags                  = { Vendor = "microsoft" }
+  service_principals = {
+    alarms = {
+      service         = "cloudwatch.amazonaws.com"
+      actions         = ["kms:Decrypt", "kms:GenerateDataKey"]
+      source_accounts = ["111122223333"]
     }
-    sql-enterprise = {
-      description              = "SQL Server Enterprise, counted per vCPU with a hard limit"
-      license_counting_type    = "vCPU"
-      license_count            = 64
-      license_count_hard_limit = true
-      license_rules            = ["#minimumVcpus=4"]
-    }
-  }
 
-  associations = {
-    windows-golden-ami = {
-      license_configuration_key = "windows-server"
-      resource_arn              = "arn:aws:ec2:eu-west-1::image/ami-0123456789abcdef0"
+    events = {
+      service            = "events.amazonaws.com"
+      actions            = ["kms:Decrypt", "kms:GenerateDataKey"]
+      encryption_context = { "aws:sns:topicArn" = "arn:aws:sns:us-east-1:111122223333:platform-prod-licenses-alerts" }
     }
-    sql-golden-ami = {
-      license_configuration_key = "sql-enterprise"
-      resource_arn              = "arn:aws:ec2:eu-west-1::image/ami-0fedcba9876543210"
-    }
-  }
-
-  tags = {
-    CostCentre = "licensing"
   }
 }
+
+module "alerts" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
+
+  application = "platform"
+  environment = "prod"
+  name        = "licenses-alerts"
+  kms_key_arn = module.kms.arn
+  publishers  = { alarms = "arn:aws:cloudwatch:us-east-1:111122223333:alarm:*" }
+
+  policy_statements = {
+    EventBridge = {
+      actions            = ["SNS:Publish"]
+      service_principals = ["events.amazonaws.com"]
+      conditions         = [{ test = "StringEquals", variable = "aws:SourceAccount", values = ["111122223333"] }]
+    }
+  }
+}
+
+module "licenses" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/management/license-manager?ref=<version>"
+
+  application = "platform"
+  environment = "prod"
+  name        = "licenses"
+  tags        = { Team = "platform" }
+
+  licenses = {
+    windows-server = {
+      counting_type = "Core"
+      count         = 64
+      description   = "Windows Server Datacenter, on Dedicated Hosts"
+
+      rules = {
+        allowedTenancy        = "EC2-DedicatedHost"
+        licenseAffinityToHost = "90"
+        minimumCores          = "8"
+      }
+
+      resource_arns = { golden-image = "arn:aws:ec2:us-east-1::image/ami-0123456789abcdef0" }
+    }
+
+    sql-server = {
+      counting_type = "vCPU"
+      count         = 64
+      hard_limit    = true
+      description   = "SQL Server Enterprise"
+
+      rules = {
+        honorVcpuOptimization    = "True"
+        includedStoppedInstances = "True"
+        minimumVcpus             = "4"
+      }
+
+      resource_arns = {
+        golden-image = "arn:aws:ec2:us-east-1::image/ami-0fedcba9876543210"
+        old-server   = "arn:aws:ec2:us-east-1:111122223333:instance/i-0123456789abcdef0"
+      }
+    }
+  }
+
+  grants = {
+    workload = {
+      license_arn        = "arn:aws:license-manager::999988887777:license:l-5805db4afcda4f788aa92f1a05601e29"
+      share_with         = "444455556666"
+      allowed_operations = ["CheckoutLicense", "CheckInLicense", "ExtendConsumptionLicense", "ListPurchasedLicenses"]
+    }
+  }
+
+  alarms = {
+    create        = true
+    sns_topic_arn = module.alerts.arn
+    disabled      = ["windows-server_usage"]
+    thresholds    = { sql-server_usage = 80 }
+  }
+
+  alerts = {
+    team = {
+      sns_topic_arn = module.alerts.arn
+      events        = ["expired", "token", "grant"]
+      enabled       = true
+    }
+  }
+}
+
+module "licenses_workload" {
+  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/management/license-manager?ref=<version>"
+  providers = { aws = aws.workload }
+
+  application = "orders"
+  environment = "prod"
+  name        = "licenses"
+
+  accept_grants = { marketplace = module.licenses.grant_arns["workload"] }
+}
+
+module "share_licenses" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/ram?ref=<version>"
+
+  application = "platform"
+  environment = "prod"
+  name        = "licenses"
+
+  shares = {
+    own-licenses = {
+      resource_arns = values(module.licenses.license_arns)
+      share_with    = ["444455556666"]
+    }
+  }
+}
+
+output "license_arns" {
+  description = "Licenses, for launch templates."
+  value       = module.licenses.license_arns
+}
+
+output "alarm_arns" {
+  description = "ARN of each alarm."
+  value       = module.licenses.alarm_arns
+}
 ```
+
+- `security/ram` needs sharing in the organization to be on, see its README.
+- The alarm `windows-server_usage` is off here to show `disabled`.
 
 ## Inputs Specification
 
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | --- |
-| `application` | Application label. Renders the base name and the `Application` tag. Lowercase letters, digits, hyphens. | `string` | **Required** | Yes |
-| `environment` | Environment label: `dev`, `staging` or `prod`. A label only. | `string` | **Required** | Yes |
-| `name` | Short name of this stack. Lowercase letters, digits, hyphens; the rendered base name is at most 64 characters. | `string` | **Required** | Yes |
-| `tags` | Caller tags merged into every configuration. Mandatory tags win. At most 46 keys including the four mandatory tags. | `map(string)` | `{}` | No |
-| `configurations` | License configurations keyed by name (`description`, `license_counting_type`, `license_count`, `license_count_hard_limit`, `license_rules` with the names the counting type allows, `tags`). | `map(object({...}))` | `{}` | No |
-| `associations` | Associations keyed by association key (`license_configuration_key`, `resource_arn`). | `map(object({...}))` | `{}` | No |
+| `application` | First part of the name. | `string` | `**Required**` | Yes |
+| `environment` | `dev`, `staging` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
+| `name` | Last part of the name. Letters, digits and `_ . -`. | `string` | `**Required**` | Yes |
+| `tags` | Extra tags, at most 46. `Application`, `Environment`, `Name` and `ManagedBy` always win. | `map(string)` | `{}` | No |
+| `licenses` | Label to `{ counting_type, count = null, hard_limit = false, description = null, rules = {}, resource_arns = {} }`. | `map(object({...}))` | `{}` | No |
+| `grants` | Label to `{ license_arn, share_with, allowed_operations }`. Only in `us-east-1`. | `map(object({...}))` | `{}` | No |
+| `accept_grants` | Label to the ARN of a grant. Only in the account that receives it. | `map(string)` | `{}` | No |
+| `alerts` | Label to `{ sns_topic_arn, events = ["expired", "token", "grant"], enabled = true }`. See [Alerts](#alerts). | `map(object({...}))` | `{}` | No |
+| `alarms` | `{ create = false, sns_topic_arn = null, disabled = [], thresholds = {} }`. See [Alarms](#alarms). | `object({...})` | `{}` | No |
 
-Object fields:
-
-| Field | Type | Default |
-| --- | --- | --- |
-| `configurations.<name>.description` | `string` | `null` |
-| `configurations.<name>.license_counting_type` | `string` | required |
-| `configurations.<name>.license_count` | `number` | `null` |
-| `configurations.<name>.license_count_hard_limit` | `bool` | `false` |
-| `configurations.<name>.license_rules` | `list(string)` | `[]` |
-| `configurations.<name>.tags` | `map(string)` | `{}` |
-| `associations.<key>.license_configuration_key` | `string` | required |
-| `associations.<key>.resource_arn` | `string` | required |
-
-Plan-time validations (standard 08 section 8.9; each has an `expect_failures` test in `tests/unit.tftest.hcl`):
-
-| Spec ID | Input | Rule |
-| --- | --- | --- |
-| | `application`, `name` | Lowercase letters, digits and hyphens; start and end with a letter or digit. Rendered base name at most 64 characters. |
-| | `environment` | `dev`, `staging` or `prod`. |
-| | `tags`, `configurations.*.tags` | At most 46 keys including the four mandatory tags. |
-| V1 | `configurations` keys | `^[A-Za-z0-9 _.-]{1,128}$`. Not truncated. |
-| V2 | `configurations.*.license_counting_type` | `vCPU`, `Instance`, `Core` or `Socket` (case-sensitive). |
-| V3 | `configurations.*.license_count` | When set, a whole number of 0 or more. |
-| V4 | `configurations.*.license_count_hard_limit` | `true` needs `license_count`. |
-| V5 | `configurations.*.license_rules` | Each matches `^#[A-Za-z][A-Za-z0-9]*=[^=\s]+$`. |
-| | `configurations.*.license_rules` with `license_counting_type` | Each rule name is allowed for the counting type (table under Security & Compliance Guardrails). |
-| | `configurations.*.license_rules` values | Each value is in range for its rule (table under Security & Compliance Guardrails). |
-| V6 | `configurations.*.description` | Non-empty when set. |
-| V7 | `associations` keys | `^[A-Za-z0-9_-]{1,128}$`. |
-| V8 | `associations.*.license_configuration_key` | A key of `configurations`. |
-| V9 | `associations.*.resource_arn` | An ARN: `^arn:aws[a-z-]*:[a-z0-9-]+:[a-z0-9-]*:([0-9]{12})?:.+$`. |
-| V10 | `associations` | No repeated `license_configuration_key` and `resource_arn` pair. |
+`allowed_operations`: `CheckInLicense`, `CheckoutBorrowLicense`, `CheckoutLicense`, `CreateGrant`, `CreateToken`,
+`ExtendConsumptionLicense`, `ListPurchasedLicenses` and `ListReceivedLicenses`. You can give only what the license allows you.
 
 ## Outputs Specification
 
 | Name | Description | Sensitive |
 | --- | --- | --- |
-| `name` | Rendered base name `<application>-<environment>-<name>`. | No |
-| `license_configuration_arns` | Map of configuration name to license configuration ARN. | No |
-| `license_configuration_owner_account_ids` | Map of configuration name to owner account ID. | No |
-| `association_resource_arns` | Map of association key to the associated resource ARN. | No |
+| `license_arns` | Label to ARN. Used by `security/ram` and by launch templates. | No |
+| `grant_arns` | Label to ARN. Used by `accept_grants` in the other account. | No |
+| `alarm_arns` | Alarm key to ARN. Empty when alarms are off. | No |
+| `alert_rule_arns` | Label and event to the ARN of the rule. | No |
 
-There is no single `id` or `arn` output: the module manages a map of configurations, not one
-primary object (spec OQ-8, recorded deviation from standard 04). The association resource's `id`
-is `<resource_arn>,<license_configuration_arn>` (provider source and import format; the provider
-docs page says it is the configuration ARN). It is not exported: `association_resource_arns`, keyed
-by association key, covers the same data. There is no
-`kms_key_arn`, `alarm_arns`, `role_arn`, `endpoint` or `backup_plan_arn` output.
+## Lifecycle and Recreation
 
-`license_configuration_arns` is the input for sharing a configuration to other accounts with
-`security/ram` (optional wire, OQ-3).
-
-## Ownership and Lifecycle
-
-- Renaming a configuration key recreates the configuration and its associations. Treat a change of
-  `license_counting_type` as a replacement until the sandbox test confirms the provider behaviour
-  (OQ-11); review the plan before apply.
-- Deleting an association stops License Manager from tracking that resource against the
-  configuration.
-- Recreation is accepted (standard 05) and recorded in `CHANGELOG.md` when a release causes it.
-  There are no `moved` or `removed` blocks.
-
-## Open Questions and Defaults Taken
-
-| OQ | Default taken |
+| Change | Effect |
 | --- | --- |
-| OQ-1 | No grants or grant accepters. |
-| OQ-2 | Single account and Region; no organization-level settings (no provider resource at v6.75.0). |
-| OQ-3 | Optional wire to `security/ram` through `license_configuration_arns`; no default share. |
-| OQ-4 | Configuration name pattern V1 as written. |
-| OQ-5 | Hard limit requires a count (V4). |
-| OQ-6 | Rule form (V5), rule name per counting type and rule value checked at plan, from the `CreateLicenseConfiguration` API reference (counts from the provider docs). |
-| OQ-7 | Any ARN accepted (V9); AMIs and instances documented. |
-| OQ-8 | Keyed maps, no `id` or `arn`. |
-| OQ-9 | Associations are same-account only (documented). |
-| OQ-10 | No alarms. |
-| OQ-11 | Counting type change treated as a replacement until confirmed. |
+| `counting_type`, `rules` | **Replaces the license.** AWS refuses it while a resource uses it: remove `resource_arns` first |
+| `count`, `hard_limit`, `description`, the name | In place |
+| `license_arn` or `share_with` of a grant | Replaces the grant. The other account must accept again |
+| A label | Replaces that entry |
 
-Spec deviations:
-- V9 makes the account field optional (`([0-9]{12})?`). The spec pattern requires 12 digits, which
-  rejects AMI ARNs (`arn:aws:ec2:<region>::image/ami-...`), the spec's own positive test case.
-- V3 also rejects fractional counts.
-- The spec's `vcpu_hard_limit` test rule `#minimumVCPUs=4` is written `#minimumVcpus=4`, the name in
-  the provider docs.
-- Tag count checks on `tags` and `configurations.*.tags` are added (standard 12).
-- Rule names are checked against the counting type, and rule values against their range (standard
-  08 section 8.9). The spec checked the form only.
+### Alarms
 
-## Quotas and Failure Modes
+| You want | Set in `alarms` |
+| --- | --- |
+| All alarms | `create = true` |
+| No alarms | Nothing, or `create = false` |
+| All but one | `disabled = ["sql-server_usage"]` |
+| Another limit | `thresholds = { sql-server_usage = 80 }` |
+| A message | `sns_topic_arn`. The topic **and its KMS key** must allow `cloudwatch.amazonaws.com`, as in the [complete example](#complete-production-example) |
 
-| Failure | What happens | Operator action |
+| Key | Goes off when | Default threshold |
 | --- | --- | --- |
-| Launch exceeds a hard limit | The launch is blocked | Raise `license_count` or stop instances that use the licence. |
-| Rule name not allowed for the counting type, or value out of range | Rejected at plan | Use a rule and value from the tables above. |
-| Association to a resource in another account | Apply fails (not verified) | Associate from the account that owns the resource. |
+| `<license>_usage` | This share of `count` is used, in percent | 90 |
 
-License Manager quotas (configurations per account and others) are not checked at plan; see the
-quotas page above.
+- Only licenses with a `count` have an alarm.
+- AWS sends this metric once an hour, so an alarm can come an hour late.
 
-## Sources
+### Alerts
 
-Provider `hashicorp/aws` v6.75.0: `r/licensemanager_license_configuration` (counting types, rules
-section, attributes `arn`, `owner_account_id`), `r/licensemanager_association` (provider source:
-`id` is `resource_arn,license_configuration_arn`), and the v6.75.0 provider schema. AWS:
-`CreateLicenseConfiguration` API reference (`LicenseRules`). Spec:
-`docs/superpowers/specs/aws/management-license-manager.md`.
+An alarm watches a number. An alert tells you that something happened. Each entry of `alerts` sends the events that you choose to an SNS
+topic; without an entry there are none.
+
+| Event | You get a message when |
+| --- | --- |
+| `expired` | A license ran out |
+| `token` | A token for servers outside AWS expires within 15 days |
+| `grant` | A license that somebody shared with this account waits for acceptance |
+
+- `enabled = false` pauses an alert.
+- The topic must be in the same Region, and not FIFO. Its policy **and its KMS key** must allow `events.amazonaws.com`, as in the
+  [complete example](#complete-production-example). In the key use only `aws:sns:topicArn` as the condition.
+- AWS sends these events as well as it can, but does not promise each one.
+- **Only for licenses from a seller**, not for your own `licenses`, and only in the home Region of the license.
+
+### What can fail
+
+| You see | Cause | Do |
+| --- | --- | --- |
+| Instances do not start, with an error about license configuration | `hard_limit` is on and all licenses are used | Raise `count`, or stop an instance |
+| A license cannot be deleted | A resource still uses it | Remove its `resource_arns`, and stop instances from the AMI |
+| A grant is refused | The license does not allow the operation, or the provider is not in `us-east-1` | Ask the seller, or change the provider |
+| The other account cannot use the grant | It is accepted but not active | Turn it on, see [What this module cannot set](#what-this-module-cannot-set) |
+| The first call fails with a missing service-linked role | License Manager was never opened in this account | Open its console once, or create the role with `aws iam create-service-linked-role --aws-service-name license-manager.amazonaws.com` |
+
+### Sandbox test
+
+`tests/sandbox` creates a license of each counting type with rules, and three alarms. How to run it:
+[module standard, file 07](../../../../docs/module-standard/07-verification-and-rollout.md#run-the-sandbox-test).
+
+- It costs a few cents for the alarms, leaves nothing behind and works in any Region.
+- It does not test `resource_arns`, which need an image or server, or grants, which need a license from a seller.
+
+## AWS References
+
+- Rules and parameters: https://docs.aws.amazon.com/license-manager/latest/userguide/config-overview.html
+- Sharing: https://docs.aws.amazon.com/license-manager/latest/userguide/share-license-configuration.html
+- Grants: https://docs.aws.amazon.com/license-manager/latest/userguide/distribute-entitlement.html
+- Metrics: https://docs.aws.amazon.com/license-manager/latest/userguide/monitoring-cloudwatch.html

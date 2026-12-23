@@ -9,37 +9,83 @@ terraform {
   }
 }
 
-# The one Region in the account that holds the aggregator index. Every other Region runs its own
-# instance of this module with the default LOCAL index.
 provider "aws" {
-  region = "eu-west-1"
+  region = "us-east-1"
 }
 
-module "resource_explorer" {
+provider "aws" {
+  alias  = "workload"
+  region = "us-east-1"
+
+  assume_role {
+    role_arn = "arn:aws:iam::444455556666:role/terraform"
+  }
+}
+
+locals {
+  organization = "arn:aws:organizations::123456789012:organization/o-exampleorgid"
+}
+
+module "search" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/management/resource-explorer?ref=<version>"
 
-  application = "payments"
+  application = "platform"
+  environment = "prod"
+  name        = "search"
+  tags        = { Team = "platform" }
+
+  index_type    = "AGGREGATOR"
+  other_regions = ["eu-central-1", "eu-west-1", "us-west-2"]
+
+  views = {
+    all = {
+      default = true
+    }
+
+    production = {
+      filter       = "tag:Environment=prod"
+      include_tags = true
+    }
+
+    no-tags = {
+      filter       = "-tag.key:Application"
+      include_tags = false
+    }
+
+    organization = {
+      scope = local.organization
+    }
+  }
+}
+
+module "search_workload" {
+  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/management/resource-explorer?ref=<version>"
+  providers = { aws = aws.workload }
+
+  application = "orders"
   environment = "prod"
   name        = "search"
 
-  index = { type = "AGGREGATOR" }
+  index_type    = "AGGREGATOR"
+  other_regions = ["eu-central-1", "eu-west-1", "us-west-2"]
+}
 
-  views = {
-    all-resources = {
-      default_view = true
-    }
-    ec2-with-tags = {
-      filters             = "service:ec2"
-      included_properties = ["tags"]
-      tags                = { Purpose = "inventory" }
-    }
-  }
+module "share_view" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/ram?ref=<version>"
 
-  tags = {
-    CostCentre = "platform"
+  application = "platform"
+  environment = "prod"
+  name        = "search"
+
+  shares = {
+    organization-view = {
+      resource_arns = [module.search.view_arns["organization"]]
+      share_with    = [local.organization]
+    }
   }
 }
 
 output "view_arns" {
-  value = module.resource_explorer.view_arns
+  description = "Views, for aws resource-explorer-2 search --view-arn."
+  value       = module.search.view_arns
 }

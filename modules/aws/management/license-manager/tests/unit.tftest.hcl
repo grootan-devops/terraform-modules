@@ -1,175 +1,261 @@
 mock_provider "aws" {
+  mock_data "aws_partition" {
+    defaults = { partition = "aws" }
+  }
+
   mock_resource "aws_licensemanager_license_configuration" {
-    defaults = {
-      arn              = "arn:aws:license-manager:eu-west-1:111122223333:license-configuration:lic-0123456789abcdef0123456789abcdef"
-      owner_account_id = "111122223333"
-    }
+    defaults = { arn = "arn:aws:license-manager:eu-west-1:111122223333:license-configuration:lic-1" }
+  }
+
+  mock_resource "aws_licensemanager_grant" {
+    defaults = { arn = "arn:aws:license-manager::999988887777:grant:g-123e4567e89b12d3a456426655440001" }
+  }
+
+  mock_resource "aws_cloudwatch_event_rule" {
+    defaults = { arn = "arn:aws:events:eu-west-1:111122223333:rule/mocked" }
+  }
+
+  mock_resource "aws_cloudwatch_metric_alarm" {
+    defaults = { arn = "arn:aws:cloudwatch:eu-west-1:111122223333:alarm:mocked" }
   }
 }
 
 variables {
-  application = "payments"
+  application = "shop"
   environment = "dev"
-  name        = "licenses"
+  name        = "lic"
 }
 
-# B1: defaults plan nothing.
 run "defaults" {
   command = plan
 
   assert {
-    condition     = length(aws_licensemanager_license_configuration.this) == 0 && length(aws_licensemanager_association.this) == 0
-    error_message = "Defaults must not create configurations or associations."
+    condition     = length(aws_licensemanager_license_configuration.this) + length(aws_licensemanager_association.this) + length(aws_licensemanager_grant.this) + length(aws_licensemanager_grant_accepter.this) == 0
+    error_message = "Nothing may exist by default."
   }
 
   assert {
-    condition     = output.name == "payments-dev-licenses" && output.license_configuration_arns == {} && output.association_resource_arns == {}
-    error_message = "name renders application-environment-name; maps are empty by default."
+    condition     = length(output.license_arns) + length(output.grant_arns) + length(output.alarm_arns) == 0
+    error_message = "Outputs must be empty."
   }
 }
 
-# B1: one configuration carries the four mandatory tags.
-run "mandatory_tags" {
+run "null_inputs" {
   command = plan
 
   variables {
-    configurations = {
-      windows-server = { license_counting_type = "Socket" }
-    }
+    licenses      = null
+    grants        = null
+    accept_grants = null
+    alarms        = null
+    tags          = null
   }
 
   assert {
-    condition = aws_licensemanager_license_configuration.this["windows-server"].tags == tomap({
-      Application = "payments"
-      Environment = "dev"
-      Name        = "payments-dev-licenses-windows-server"
-      ManagedBy   = "Terraform"
-    })
-    error_message = "A configuration carries exactly the four mandatory tags by default."
-  }
-
-  assert {
-    condition     = aws_licensemanager_license_configuration.this["windows-server"].license_count_hard_limit == false && aws_licensemanager_license_configuration.this["windows-server"].license_rules == null && aws_licensemanager_license_configuration.this["windows-server"].license_count == null
-    error_message = "Defaults: no hard limit, no rules, no count."
+    condition     = length(aws_licensemanager_license_configuration.this) + length(aws_licensemanager_association.this) + length(aws_licensemanager_grant.this) + length(aws_licensemanager_grant_accepter.this) == 0
+    error_message = "null must behave as not set."
   }
 }
 
-run "socket_count" {
+run "license_defaults" {
   command = plan
 
   variables {
-    configurations = {
-      windows-server = {
-        description           = "Windows Server Datacenter"
-        license_counting_type = "Socket"
-        license_count         = 4
-      }
-    }
+    licenses = { a = { counting_type = "Instance" } }
   }
 
   assert {
-    condition     = aws_licensemanager_license_configuration.this["windows-server"].name == "windows-server" && aws_licensemanager_license_configuration.this["windows-server"].license_counting_type == "Socket"
-    error_message = "The configuration name is the key and the counting type is passed through."
+    condition     = aws_licensemanager_license_configuration.this["a"].name == "shop-dev-lic-a" && aws_licensemanager_license_configuration.this["a"].license_counting_type == "Instance" && aws_licensemanager_license_configuration.this["a"].license_count == null && !aws_licensemanager_license_configuration.this["a"].license_count_hard_limit && aws_licensemanager_license_configuration.this["a"].license_rules == null && aws_licensemanager_license_configuration.this["a"].description == null
+    error_message = "Only the counting type may be set."
   }
 
   assert {
-    condition     = aws_licensemanager_license_configuration.this["windows-server"].license_count == 4 && aws_licensemanager_license_configuration.this["windows-server"].license_count_hard_limit == false
-    error_message = "license_count is 4 with no hard limit."
+    condition     = aws_licensemanager_license_configuration.this["a"].tags == tomap({ Application = "shop", Environment = "dev", Name = "shop-dev-lic-a", ManagedBy = "Terraform" })
+    error_message = "The license must have its tags."
   }
 }
 
-run "vcpu_hard_limit" {
-  command = plan
-
-  variables {
-    configurations = {
-      sql-enterprise = {
-        license_counting_type    = "vCPU"
-        license_count            = 64
-        license_count_hard_limit = true
-        license_rules            = ["#minimumVcpus=4", "#allowedTenancy=EC2-Default,EC2-DedicatedHost"]
-      }
-    }
-  }
-
-  assert {
-    condition     = aws_licensemanager_license_configuration.this["sql-enterprise"].license_count_hard_limit == true && aws_licensemanager_license_configuration.this["sql-enterprise"].license_count == 64
-    error_message = "The hard limit is set with its count."
-  }
-
-  assert {
-    condition     = aws_licensemanager_license_configuration.this["sql-enterprise"].license_rules == tolist(["#minimumVcpus=4", "#allowedTenancy=EC2-Default,EC2-DedicatedHost"])
-    error_message = "license_rules are passed through in order."
-  }
-}
-
-run "associated_ami" {
+run "license_every_field" {
   command = apply
 
   variables {
-    configurations = {
-      windows-server = { license_counting_type = "Instance", license_count = 10 }
-    }
-    associations = {
-      golden-ami = {
-        license_configuration_key = "windows-server"
-        resource_arn              = "arn:aws:ec2:eu-west-1::image/ami-0123456789abcdef0"
+    tags = { Team = "it", Name = "x" }
+    licenses = {
+      sql = {
+        counting_type = "vCPU"
+        count         = 64
+        hard_limit    = true
+        description   = "SQL Server"
+        rules         = { minimumVcpus = "4", honorVcpuOptimization = "True" }
+        resource_arns = { ami = "arn:aws:ec2:eu-west-1::image/ami-1", server = "arn:aws:ec2:eu-west-1:111122223333:instance/i-1" }
       }
     }
   }
 
   assert {
-    condition     = aws_licensemanager_association.this["golden-ami"].license_configuration_arn == aws_licensemanager_license_configuration.this["windows-server"].arn
-    error_message = "The association uses the ARN of the configuration named by its key."
+    condition     = aws_licensemanager_license_configuration.this["sql"].license_count == 64 && aws_licensemanager_license_configuration.this["sql"].license_count_hard_limit && aws_licensemanager_license_configuration.this["sql"].description == "SQL Server" && toset(aws_licensemanager_license_configuration.this["sql"].license_rules) == toset(["#minimumVcpus=4", "#honorVcpuOptimization=True"]) && aws_licensemanager_license_configuration.this["sql"].tags["Team"] == "it" && aws_licensemanager_license_configuration.this["sql"].tags["Name"] == "shop-dev-lic-sql"
+    error_message = "Every field must be passed."
   }
 
   assert {
-    condition     = output.association_resource_arns == { golden-ami = "arn:aws:ec2:eu-west-1::image/ami-0123456789abcdef0" }
-    error_message = "association_resource_arns is keyed by association key."
-  }
-
-  assert {
-    condition     = keys(output.license_configuration_arns) == ["windows-server"] && keys(output.license_configuration_owner_account_ids) == ["windows-server"]
-    error_message = "Configuration maps are keyed by configuration name."
+    condition     = keys(aws_licensemanager_association.this) == ["sql/ami", "sql/server"] && aws_licensemanager_association.this["sql/ami"].resource_arn == "arn:aws:ec2:eu-west-1::image/ami-1" && aws_licensemanager_association.this["sql/ami"].license_configuration_arn == output.license_arns["sql"]
+    error_message = "Each resource must use this license."
   }
 }
 
-# B2: caller tags are kept.
-run "caller_tags" {
+run "every_rule" {
   command = plan
 
   variables {
-    tags = { CostCentre = "cc-42" }
-    configurations = {
-      windows-server = { license_counting_type = "Socket", tags = { Vendor = "microsoft" } }
-    }
+    licenses = { core = { counting_type = "Core", rules = { allowedTenancy = "EC2-DedicatedHost", includedStoppedInstances = "True", licenseAffinityToHost = "180", maximumCores = "10000", minimumCores = "1" } }, instance = { counting_type = "Instance", rules = { allowedTenancy = "EC2-Default,EC2-DedicatedInstance", includedStoppedInstances = "False", maximumVcpus = "8", minimumVcpus = "2" } }, socket = { counting_type = "Socket", rules = { allowedTenancy = "EC2-DedicatedHost", includedStoppedInstances = "True", licenseAffinityToHost = "1", maximumSockets = "4", minimumSockets = "1" } }, vcpu = { counting_type = "vCPU", rules = { allowedTenancy = "EC2-Default", honorVcpuOptimization = "False", includedStoppedInstances = "True", maximumVcpus = "8", minimumVcpus = "2" } } }
   }
 
   assert {
-    condition     = aws_licensemanager_license_configuration.this["windows-server"].tags["CostCentre"] == "cc-42" && aws_licensemanager_license_configuration.this["windows-server"].tags["Vendor"] == "microsoft"
-    error_message = "Caller and configuration tags are kept."
+    condition     = length(aws_licensemanager_license_configuration.this["core"].license_rules) == 5 && length(aws_licensemanager_license_configuration.this["instance"].license_rules) == 4 && length(aws_licensemanager_license_configuration.this["socket"].license_rules) == 5 && length(aws_licensemanager_license_configuration.this["vcpu"].license_rules) == 5
+    error_message = "Every rule of every counting type must be accepted."
   }
 }
 
-# B3: caller Name and ManagedBy lose.
-run "tag_precedence" {
+run "null_fields" {
   command = plan
 
   variables {
-    tags = { Name = "caller", ManagedBy = "caller" }
-    configurations = {
-      windows-server = { license_counting_type = "Socket", tags = { Name = "configuration", ManagedBy = "configuration", Environment = "other" } }
-    }
+    licenses = { a = { counting_type = "Core", count = null, hard_limit = null, description = null, rules = null, resource_arns = null } }
   }
 
   assert {
-    condition     = aws_licensemanager_license_configuration.this["windows-server"].tags["Name"] == "payments-dev-licenses-windows-server" && aws_licensemanager_license_configuration.this["windows-server"].tags["ManagedBy"] == "Terraform" && aws_licensemanager_license_configuration.this["windows-server"].tags["Environment"] == "dev"
-    error_message = "Mandatory tags win over caller and configuration tags."
+    condition     = length(aws_licensemanager_license_configuration.this) == 1 && !aws_licensemanager_license_configuration.this["a"].license_count_hard_limit
+    error_message = "null must behave as not set."
   }
 }
 
-# B4: environment is a label.
-run "environment_label_qa" {
+run "limits" {
+  command = plan
+
+  variables {
+    name     = join("", [for n in range(182) : "a"])
+    licenses = { (join("", [for n in range(64) : "a"])) = { counting_type = "Core", count = 0 } }
+  }
+
+  assert {
+    condition     = length(one(values(aws_licensemanager_license_configuration.this)).tags["Name"]) == 256
+    error_message = "The highest accepted values must work."
+  }
+}
+
+run "grants_and_accept" {
+  command = apply
+
+  variables {
+    grants        = { team = { license_arn = "arn:aws:license-manager::999988887777:license:l-5805db4afcda4f788aa92f1a05601e29", share_with = "444455556666", allowed_operations = ["CheckoutLicense"] }, org = { license_arn = "arn:aws:license-manager::999988887777:license:l-5805db4afcda4f788aa92f1a05601e29", share_with = "arn:aws:organizations::111122223333:organization/o-a1b2c3d4e5", allowed_operations = ["CheckoutLicense", "CreateGrant"] } }
+    accept_grants = { vendor = "arn:aws:license-manager::999988887777:grant:g-123e4567e89b12d3a456426655440001" }
+  }
+
+  assert {
+    condition     = aws_licensemanager_grant.this["team"].name == "shop-dev-lic-team" && aws_licensemanager_grant.this["team"].principal == "arn:aws:iam::444455556666:root" && aws_licensemanager_grant.this["team"].license_arn == "arn:aws:license-manager::999988887777:license:l-5805db4afcda4f788aa92f1a05601e29" && aws_licensemanager_grant.this["team"].allowed_operations == toset(["CheckoutLicense"])
+    error_message = "An account ID must become the ARN of the account."
+  }
+
+  assert {
+    condition     = aws_licensemanager_grant.this["org"].principal == "arn:aws:organizations::111122223333:organization/o-a1b2c3d4e5" && length(output.grant_arns) == 2
+    error_message = "The ARN of an organization must stay."
+  }
+
+  assert {
+    condition     = aws_licensemanager_grant_accepter.this["vendor"].grant_arn == "arn:aws:license-manager::999988887777:grant:g-123e4567e89b12d3a456426655440001"
+    error_message = "The grant must be accepted."
+  }
+}
+
+run "china" {
+  command = plan
+
+  override_data {
+    target = data.aws_partition.current
+    values = { partition = "aws-cn" }
+  }
+
+  variables {
+    grants = { team = { license_arn = "arn:aws-cn:license-manager::999988887777:license:l-5805db4afcda4f788aa92f1a05601e29", share_with = "444455556666", allowed_operations = ["CheckoutLicense"] } }
+  }
+
+  assert {
+    condition     = aws_licensemanager_grant.this["team"].principal == "arn:aws-cn:iam::444455556666:root"
+    error_message = "The ARN must have the partition."
+  }
+}
+
+run "alarms_off" {
+  command = plan
+
+  variables {
+    licenses = { sql = { counting_type = "vCPU", count = 10 }, free = { counting_type = "Core" } }
+  }
+
+  assert {
+    condition     = length(local.alarms) == 0
+    error_message = "Alarms must be off by default."
+  }
+}
+
+run "alarms_on" {
+  command = apply
+
+  variables {
+    licenses = { sql = { counting_type = "vCPU", count = 10 }, free = { counting_type = "Core" } }
+    alarms   = { create = true, sns_topic_arn = "arn:aws:sns:eu-west-1:111122223333:alerts" }
+  }
+
+  assert {
+    condition     = join(",", keys(output.alarm_arns)) == "sql_usage" && local.alarms["sql_usage"].threshold == 90 && local.alarms["sql_usage"].comparison_operator == "GreaterThanOrEqualToThreshold" && local.alarms["sql_usage"].treat_missing_data == "ignore"
+    error_message = "Only a license with a count can have an alarm."
+  }
+
+  assert {
+    condition     = local.alarms["sql_usage"].metric_queries.q1.expression == "SELECT MAX(LicenseConfigurationUsagePercentage) FROM \"AWSLicenseManager/licenseUsage\" WHERE LicenseConfigurationArn = '${output.license_arns["sql"]}'"
+    error_message = "The alarm must watch only this license."
+  }
+}
+
+run "alarms_changed" {
+  command = plan
+
+  variables {
+    licenses = { sql = { counting_type = "vCPU", count = 10 }, free = { counting_type = "Core" } }
+    alarms   = { create = true, thresholds = { sql_usage = 50 } }
+  }
+
+  assert {
+    condition     = local.alarms["sql_usage"].threshold == 50
+    error_message = "The threshold must change."
+  }
+}
+
+run "alarms_disabled" {
+  command = plan
+
+  variables {
+    licenses = { sql = { counting_type = "vCPU", count = 10 }, free = { counting_type = "Core" } }
+    alarms   = { create = true, disabled = ["sql_usage"] }
+  }
+
+  assert {
+    condition     = length(local.alarms) == 0
+    error_message = "disabled must win."
+  }
+}
+
+run "rejects_application" {
+  command = plan
+
+  variables {
+    application = "a b"
+  }
+
+  expect_failures = [var.application]
+}
+
+run "rejects_environment" {
   command = plan
 
   variables {
@@ -179,451 +265,416 @@ run "environment_label_qa" {
   expect_failures = [var.environment]
 }
 
-run "environment_label_dev" {
+run "rejects_name" {
   command = plan
 
   variables {
-    environment    = "dev"
-    configurations = { windows-server = { license_counting_type = "Socket", license_count = 4 } }
-  }
-
-  assert {
-    condition     = aws_licensemanager_license_configuration.this["windows-server"].license_count == 4 && aws_licensemanager_license_configuration.this["windows-server"].license_count_hard_limit == false && aws_licensemanager_license_configuration.this["windows-server"].tags["Environment"] == "dev"
-    error_message = "dev plans the same configuration as prod apart from labels."
-  }
-}
-
-run "environment_label_prod" {
-  command = plan
-
-  variables {
-    environment    = "prod"
-    configurations = { windows-server = { license_counting_type = "Socket", license_count = 4 } }
-  }
-
-  assert {
-    condition     = aws_licensemanager_license_configuration.this["windows-server"].license_count == 4 && aws_licensemanager_license_configuration.this["windows-server"].license_count_hard_limit == false && aws_licensemanager_license_configuration.this["windows-server"].tags["Environment"] == "prod"
-    error_message = "prod plans the same configuration as dev apart from labels."
-  }
-}
-
-# B5: a configuration name over 128 characters fails V1, it is not truncated.
-run "long_name" {
-  command = plan
-
-  variables {
-    configurations = {
-      (join("", [for i in range(129) : "a"])) = { license_counting_type = "Socket" }
-    }
-  }
-
-  expect_failures = [var.configurations]
-}
-
-# B6: not applicable. License Manager resources have no KMS argument; the module has no kms_key_arn input.
-# B8 and B9: not applicable (no alarms, no role).
-
-# Governance inputs.
-run "application_invalid" {
-  command = plan
-
-  variables {
-    application = "Payments"
-  }
-
-  expect_failures = [var.application]
-}
-
-run "name_invalid" {
-  command = plan
-
-  variables {
-    name = "licenses_"
+    name = "a b"
   }
 
   expect_failures = [var.name]
 }
 
-run "rendered_name_too_long" {
+run "rejects_long_name" {
   command = plan
 
   variables {
-    name = join("", [for i in range(60) : "a"])
+    application = "shop"
+    environment = "dev"
+    name        = join("", [for n in range(183) : "a"])
   }
 
   expect_failures = [var.name]
 }
 
-run "tags_too_many" {
+run "rejects_many_tags" {
   command = plan
 
   variables {
-    tags = { for i in range(43) : "key${i}" => "value" }
+    tags = { for n in range(47) : "k${n}" => "v" }
   }
 
   expect_failures = [var.tags]
 }
 
-run "configuration_tags_too_many" {
+run "rejects_tag_key" {
   command = plan
 
   variables {
-    configurations = {
-      windows-server = { license_counting_type = "Socket", tags = { for i in range(43) : "key${i}" => "value" } }
-    }
+    tags = { "a b" = "v" }
   }
 
-  expect_failures = [var.configurations]
+  expect_failures = [var.tags]
 }
 
-# V1
-run "configuration_key_with_slash" {
+run "rejects_aws_tag" {
   command = plan
 
   variables {
-    configurations = { "windows/server" = { license_counting_type = "Socket" } }
+    tags = { "AWS:x" = "v" }
   }
 
-  expect_failures = [var.configurations]
+  expect_failures = [var.tags]
 }
 
-# V2
-run "counting_type_lowercase" {
+run "rejects_license_key" {
   command = plan
 
   variables {
-    configurations = { windows-server = { license_counting_type = "socket" } }
+    licenses = { "A b" = { counting_type = "Core" } }
   }
 
-  expect_failures = [var.configurations]
+  expect_failures = [var.licenses]
 }
 
-run "counting_type_unknown" {
+run "rejects_license_null" {
   command = plan
 
   variables {
-    configurations = { windows-server = { license_counting_type = "Seat" } }
+    licenses = { a = null }
   }
 
-  expect_failures = [var.configurations]
+  expect_failures = [var.licenses]
 }
 
-# V3
-run "negative_count" {
+run "rejects_license_type" {
   command = plan
 
   variables {
-    configurations = { windows-server = { license_counting_type = "Socket", license_count = -1 } }
+    licenses = { a = { counting_type = "vcpu" } }
   }
 
-  expect_failures = [var.configurations]
+  expect_failures = [var.licenses]
 }
 
-run "fractional_count" {
+run "rejects_license_count" {
   command = plan
 
   variables {
-    configurations = { windows-server = { license_counting_type = "Socket", license_count = 2.5 } }
+    licenses = { a = { counting_type = "vCPU", count = 1.5 } }
   }
 
-  expect_failures = [var.configurations]
+  expect_failures = [var.licenses]
 }
 
-# V4
-run "hard_limit_without_count" {
+run "rejects_license_negative" {
   command = plan
 
   variables {
-    configurations = { windows-server = { license_counting_type = "Socket", license_count_hard_limit = true } }
+    licenses = { a = { counting_type = "vCPU", count = -1 } }
   }
 
-  expect_failures = [var.configurations]
+  expect_failures = [var.licenses]
 }
 
-# V5
-run "rule_without_hash" {
+run "rejects_license_hard_limit" {
   command = plan
 
   variables {
-    configurations = { windows-server = { license_counting_type = "Socket", license_rules = ["minimumSockets=2"] } }
+    licenses = { a = { counting_type = "vCPU", hard_limit = true } }
   }
 
-  expect_failures = [var.configurations]
+  expect_failures = [var.licenses]
 }
 
-run "rule_with_two_equals" {
+run "rejects_license_rule_of_other_type" {
   command = plan
 
   variables {
-    configurations = { windows-server = { license_counting_type = "Socket", license_rules = ["#minimumSockets=2=3"] } }
+    licenses = { a = { counting_type = "vCPU", rules = { minimumCores = "1" } } }
   }
 
-  expect_failures = [var.configurations]
+  expect_failures = [var.licenses]
 }
 
-# Rule names per counting type (CreateLicenseConfiguration LicenseRules). Every rule here is well
-# formed and has a valid value, so only the rule-name rule trips.
-run "rule_names_per_counting_type" {
+run "rejects_license_unknown_rule" {
   command = plan
 
   variables {
-    configurations = {
-      core = {
-        license_counting_type = "Core"
-        license_rules         = ["#allowedTenancy=EC2-DedicatedHost", "#licenseAffinityToHost=90", "#minimumCores=2", "#maximumCores=64"]
-      }
-      instance = {
-        license_counting_type = "Instance"
-        license_rules         = ["#allowedTenancy=EC2-Default,EC2-DedicatedInstance", "#minimumVcpus=1", "#maximumVcpus=10000"]
-      }
-      socket = {
-        license_counting_type = "Socket"
-        license_rules         = ["#allowedTenancy=EC2-DedicatedHost", "#licenseAffinityToHost=180", "#minimumSockets=1", "#maximumSockets=4"]
-      }
-      vcpu = {
-        license_counting_type = "vCPU"
-        license_rules         = ["#allowedTenancy=EC2-Default", "#honorVcpuOptimization=True", "#minimumVcpus=4", "#maximumVcpus=128"]
-      }
-    }
+    licenses = { a = { counting_type = "vCPU", rules = { x = "1" } } }
+  }
+
+  expect_failures = [var.licenses]
+}
+
+run "rejects_license_rule_value" {
+  command = plan
+
+  variables {
+    licenses = { a = { counting_type = "vCPU", rules = { minimumVcpus = "0" } } }
+  }
+
+  expect_failures = [var.licenses]
+}
+
+run "rejects_license_affinity" {
+  command = plan
+
+  variables {
+    licenses = { a = { counting_type = "Core", rules = { licenseAffinityToHost = "181" } } }
+  }
+
+  expect_failures = [var.licenses]
+}
+
+run "rejects_license_tenancy" {
+  command = plan
+
+  variables {
+    licenses = { a = { counting_type = "vCPU", rules = { allowedTenancy = "Default" } } }
+  }
+
+  expect_failures = [var.licenses]
+}
+
+run "rejects_license_empty_description" {
+  command = plan
+
+  variables {
+    licenses = { a = { counting_type = "vCPU", description = " " } }
+  }
+
+  expect_failures = [var.licenses]
+}
+
+run "rejects_license_resource_arn" {
+  command = plan
+
+  variables {
+    licenses = { a = { counting_type = "vCPU", resource_arns = { x = "ami-1" } } }
+  }
+
+  expect_failures = [var.licenses]
+}
+
+run "rejects_license_same_resource" {
+  command = plan
+
+  variables {
+    licenses = { a = { counting_type = "vCPU", resource_arns = { x = "arn:aws:ec2:eu-west-1::image/ami-1", y = "arn:aws:ec2:eu-west-1::image/ami-1" } } }
+  }
+
+  expect_failures = [var.licenses]
+}
+
+run "rejects_grant_key" {
+  command = plan
+
+  variables {
+    grants = { "A" = { license_arn = "arn:aws:license-manager::999988887777:license:l-5805db4afcda4f788aa92f1a05601e29", share_with = "444455556666", allowed_operations = ["CheckoutLicense"] } }
+  }
+
+  expect_failures = [var.grants]
+}
+
+run "rejects_grant_null" {
+  command = plan
+
+  variables {
+    grants = { a = null }
+  }
+
+  expect_failures = [var.grants]
+}
+
+run "rejects_grant_license" {
+  command = plan
+
+  variables {
+    grants = { a = { license_arn = "l-1", share_with = "444455556666", allowed_operations = ["CheckoutLicense"] } }
+  }
+
+  expect_failures = [var.grants]
+}
+
+run "rejects_grant_principal" {
+  command = plan
+
+  variables {
+    grants = { a = { license_arn = "arn:aws:license-manager::999988887777:license:l-5805db4afcda4f788aa92f1a05601e29", share_with = "*", allowed_operations = ["CheckoutLicense"] } }
+  }
+
+  expect_failures = [var.grants]
+}
+
+run "rejects_grant_no_operation" {
+  command = plan
+
+  variables {
+    grants = { a = { license_arn = "arn:aws:license-manager::999988887777:license:l-5805db4afcda4f788aa92f1a05601e29", share_with = "444455556666", allowed_operations = [] } }
+  }
+
+  expect_failures = [var.grants]
+}
+
+run "rejects_grant_unknown_operation" {
+  command = plan
+
+  variables {
+    grants = { a = { license_arn = "arn:aws:license-manager::999988887777:license:l-5805db4afcda4f788aa92f1a05601e29", share_with = "444455556666", allowed_operations = ["Everything"] } }
+  }
+
+  expect_failures = [var.grants]
+}
+
+run "rejects_accept_grant" {
+  command = plan
+
+  variables {
+    accept_grants = { a = "g-1" }
+  }
+
+  expect_failures = [var.accept_grants]
+}
+
+run "rejects_alarm_topic" {
+  command = plan
+
+  variables {
+    licenses = { sql = { counting_type = "vCPU", count = 10 }, free = { counting_type = "Core" } }
+    alarms   = { sns_topic_arn = "x" }
+  }
+
+  expect_failures = [var.alarms]
+}
+
+run "rejects_alarm_disabled" {
+  command = plan
+
+  variables {
+    licenses = { sql = { counting_type = "vCPU", count = 10 }, free = { counting_type = "Core" } }
+    alarms   = { disabled = ["free_usage"] }
+  }
+
+  expect_failures = [var.alarms]
+}
+
+run "rejects_alarm_threshold_key" {
+  command = plan
+
+  variables {
+    licenses = { sql = { counting_type = "vCPU", count = 10 }, free = { counting_type = "Core" } }
+    alarms   = { thresholds = { x = 1 } }
+  }
+
+  expect_failures = [var.alarms]
+}
+
+run "rejects_alarm_threshold_value" {
+  command = plan
+
+  variables {
+    licenses = { sql = { counting_type = "vCPU", count = 10 }, free = { counting_type = "Core" } }
+    alarms   = { thresholds = { sql_usage = 101 } }
+  }
+
+  expect_failures = [var.alarms]
+}
+
+run "rejects_alarm_threshold_zero" {
+  command = plan
+
+  variables {
+    licenses = { sql = { counting_type = "vCPU", count = 10 }, free = { counting_type = "Core" } }
+    alarms   = { thresholds = { sql_usage = 0 } }
+  }
+
+  expect_failures = [var.alarms]
+}
+
+run "alerts_on" {
+  command = apply
+
+  variables {
+
+    alerts = { team = { sns_topic_arn = "arn:aws:sns:eu-west-1:111122223333:alerts", events = ["expired", "token", "grant"] }, night = { sns_topic_arn = "arn:aws:sns:eu-west-1:111122223333:alerts", events = ["expired"], enabled = false } }
   }
 
   assert {
-    condition     = length(aws_licensemanager_license_configuration.this) == 4 && aws_licensemanager_license_configuration.this["vcpu"].license_rules == tolist(["#allowedTenancy=EC2-Default", "#honorVcpuOptimization=True", "#minimumVcpus=4", "#maximumVcpus=128"])
-    error_message = "Every rule name the counting type allows, with a valid value, plans."
+    condition     = join(",", keys(output.alert_rule_arns)) == "night/expired,team/expired,team/grant,team/token" && aws_cloudwatch_event_rule.alert["team/expired"].name == "shop-dev-lic-team-expired" && aws_cloudwatch_event_rule.alert["team/expired"].event_bus_name == "default" && aws_cloudwatch_event_rule.alert["team/expired"].state == "ENABLED" && aws_cloudwatch_event_rule.alert["night/expired"].state == "DISABLED" && aws_cloudwatch_event_rule.alert["team/expired"].tags["Name"] == "shop-dev-lic-team-expired"
+    error_message = "There must be a rule for each event."
+  }
+
+  assert {
+    condition     = aws_cloudwatch_event_target.alert["team/expired"].arn == "arn:aws:sns:eu-west-1:111122223333:alerts" && aws_cloudwatch_event_target.alert["team/expired"].event_bus_name == "default" && alltrue([for target in aws_cloudwatch_event_target.alert : startswith(target.input_transformer[0].input_template, "\"") && endswith(target.input_transformer[0].input_template, "\"") && alltrue([for name in flatten(regexall("<([a-z]+)>", target.input_transformer[0].input_template)) : contains(keys(target.input_transformer[0].input_paths), name)])])
+    error_message = "Each message must have a path for every word in it."
+  }
+
+  assert {
+    condition     = jsondecode(aws_cloudwatch_event_rule.alert["team/expired"].event_pattern) == jsondecode(jsonencode({ source = ["aws.license-manager"], detail-type = ["License Change"], detail = { eventType = ["LICENSE_EXPIRED"] } })) && jsondecode(aws_cloudwatch_event_rule.alert["team/token"].event_pattern) == jsondecode(jsonencode({ source = ["aws.license-manager"], detail-type = ["License Token Change"], detail = { eventType = ["TOKEN_ABOUT_TO_EXPIRE"] } })) && jsondecode(aws_cloudwatch_event_rule.alert["team/grant"].event_pattern) == jsondecode(jsonencode({ source = ["aws.license-manager"], detail-type = ["Grant Change"], detail = { eventType = ["GRANT_CREATED"], grantStatus = ["PENDING_ACCEPT"] } }))
+    error_message = "Each rule must fit one event of AWS."
   }
 }
 
-run "rule_vcpus_on_socket" {
+run "alerts_default_events" {
   command = plan
 
   variables {
-    configurations = { app = { license_counting_type = "Socket", license_rules = ["#minimumVcpus=2"] } }
+
+    alerts = { team = { sns_topic_arn = "arn:aws:sns:eu-west-1:111122223333:alerts" } }
   }
 
-  expect_failures = [var.configurations]
+  assert {
+    condition     = join(",", keys(aws_cloudwatch_event_rule.alert)) == "team/expired,team/grant,team/token"
+    error_message = "The default events must be right."
+  }
 }
 
-run "rule_sockets_on_vcpu" {
+run "alerts_off" {
   command = plan
 
-  variables {
-    configurations = { app = { license_counting_type = "vCPU", license_rules = ["#maximumSockets=4"] } }
+  assert {
+    condition     = length(aws_cloudwatch_event_rule.alert) + length(aws_cloudwatch_event_target.alert) == 0
+    error_message = "Alerts must be off by default."
   }
-
-  expect_failures = [var.configurations]
 }
 
-run "rule_cores_on_instance" {
+run "alerts_key" {
   command = plan
 
   variables {
-    configurations = { app = { license_counting_type = "Instance", license_rules = ["#minimumCores=2"] } }
+    alerts = { Team = { sns_topic_arn = "arn:aws:sns:eu-west-1:111122223333:alerts" } }
   }
 
-  expect_failures = [var.configurations]
+  expect_failures = [var.alerts]
 }
 
-run "rule_affinity_on_instance" {
+run "alerts_long_key" {
   command = plan
 
   variables {
-    configurations = { app = { license_counting_type = "Instance", license_rules = ["#licenseAffinityToHost=90"] } }
+    alerts = { aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa = { sns_topic_arn = "arn:aws:sns:eu-west-1:111122223333:alerts" } }
   }
 
-  expect_failures = [var.configurations]
+  expect_failures = [var.alerts]
 }
 
-run "rule_affinity_on_vcpu" {
+run "alerts_fifo" {
   command = plan
 
   variables {
-    configurations = { app = { license_counting_type = "vCPU", license_rules = ["#licenseAffinityToHost=90"] } }
+    alerts = { team = { sns_topic_arn = "arn:aws:sns:eu-west-1:111122223333:alerts.fifo" } }
   }
 
-  expect_failures = [var.configurations]
+  expect_failures = [var.alerts]
 }
 
-run "rule_honor_vcpu_optimization_on_core" {
+run "alerts_no_event" {
   command = plan
 
   variables {
-    configurations = { app = { license_counting_type = "Core", license_rules = ["#honorVcpuOptimization=True"] } }
+    alerts = { team = { sns_topic_arn = "arn:aws:sns:eu-west-1:111122223333:alerts", events = [] } }
   }
 
-  expect_failures = [var.configurations]
+  expect_failures = [var.alerts]
 }
 
-# Rule names are case-sensitive: minimumVCPUs is not minimumVcpus.
-run "rule_unknown_name" {
+run "alerts_unknown_event" {
   command = plan
 
   variables {
-    configurations = { app = { license_counting_type = "vCPU", license_rules = ["#minimumVCPUs=4"] } }
+    alerts = { team = { sns_topic_arn = "arn:aws:sns:eu-west-1:111122223333:alerts", events = ["other"] } }
   }
 
-  expect_failures = [var.configurations]
-}
-
-# Rule values. Each rule name is allowed for its counting type, so only the value rule trips.
-run "rule_affinity_over_180" {
-  command = plan
-
-  variables {
-    configurations = { app = { license_counting_type = "Socket", license_rules = ["#licenseAffinityToHost=181"] } }
-  }
-
-  expect_failures = [var.configurations]
-}
-
-run "rule_affinity_zero" {
-  command = plan
-
-  variables {
-    configurations = { app = { license_counting_type = "Core", license_rules = ["#licenseAffinityToHost=0"] } }
-  }
-
-  expect_failures = [var.configurations]
-}
-
-run "rule_tenancy_unknown" {
-  command = plan
-
-  variables {
-    configurations = { app = { license_counting_type = "vCPU", license_rules = ["#allowedTenancy=EC2-Shared"] } }
-  }
-
-  expect_failures = [var.configurations]
-}
-
-run "rule_tenancy_trailing_comma" {
-  command = plan
-
-  variables {
-    configurations = { app = { license_counting_type = "Socket", license_rules = ["#allowedTenancy=EC2-Default,"] } }
-  }
-
-  expect_failures = [var.configurations]
-}
-
-run "rule_honor_vcpu_optimization_lowercase" {
-  command = plan
-
-  variables {
-    configurations = { app = { license_counting_type = "vCPU", license_rules = ["#honorVcpuOptimization=true"] } }
-  }
-
-  expect_failures = [var.configurations]
-}
-
-run "rule_minimum_zero" {
-  command = plan
-
-  variables {
-    configurations = { app = { license_counting_type = "Core", license_rules = ["#minimumCores=0"] } }
-  }
-
-  expect_failures = [var.configurations]
-}
-
-run "rule_maximum_over_10000" {
-  command = plan
-
-  variables {
-    configurations = { app = { license_counting_type = "Instance", license_rules = ["#maximumVcpus=10001"] } }
-  }
-
-  expect_failures = [var.configurations]
-}
-
-run "rule_count_not_a_number" {
-  command = plan
-
-  variables {
-    configurations = { app = { license_counting_type = "Socket", license_rules = ["#maximumSockets=four"] } }
-  }
-
-  expect_failures = [var.configurations]
-}
-
-# V6
-run "empty_description" {
-  command = plan
-
-  variables {
-    configurations = { windows-server = { license_counting_type = "Socket", description = "" } }
-  }
-
-  expect_failures = [var.configurations]
-}
-
-# V7
-run "association_key_with_space" {
-  command = plan
-
-  variables {
-    configurations = { windows-server = { license_counting_type = "Socket" } }
-    associations = {
-      "golden ami" = {
-        license_configuration_key = "windows-server"
-        resource_arn              = "arn:aws:ec2:eu-west-1::image/ami-0123456789abcdef0"
-      }
-    }
-  }
-
-  expect_failures = [var.associations]
-}
-
-# V8
-run "association_unknown_configuration" {
-  command = plan
-
-  variables {
-    configurations = { windows-server = { license_counting_type = "Socket" } }
-    associations = {
-      golden-ami = {
-        license_configuration_key = "sql-server"
-        resource_arn              = "arn:aws:ec2:eu-west-1::image/ami-0123456789abcdef0"
-      }
-    }
-  }
-
-  expect_failures = [var.associations]
-}
-
-# V9 (B7)
-run "association_resource_not_arn" {
-  command = plan
-
-  variables {
-    configurations = { windows-server = { license_counting_type = "Socket" } }
-    associations = {
-      golden-ami = {
-        license_configuration_key = "windows-server"
-        resource_arn              = "ami-0123456789abcdef0"
-      }
-    }
-  }
-
-  expect_failures = [var.associations]
-}
-
-# V10
-run "association_duplicate_pair" {
-  command = plan
-
-  variables {
-    configurations = { windows-server = { license_counting_type = "Socket" } }
-    associations = {
-      golden-ami = {
-        license_configuration_key = "windows-server"
-        resource_arn              = "arn:aws:ec2:eu-west-1::image/ami-0123456789abcdef0"
-      }
-      golden-ami-again = {
-        license_configuration_key = "windows-server"
-        resource_arn              = "arn:aws:ec2:eu-west-1::image/ami-0123456789abcdef0"
-      }
-    }
-  }
-
-  expect_failures = [var.associations]
+  expect_failures = [var.alerts]
 }

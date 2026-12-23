@@ -10,21 +10,17 @@ terraform {
 }
 
 provider "aws" {
-  region = "eu-west-1"
+  region = "us-east-1"
 }
 
-module "license_manager" {
+module "licenses" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/management/license-manager?ref=<version>"
 
-  application = "payments"
-  environment = "dev"
+  application = "platform"
+  environment = "prod"
   name        = "licenses"
 
-  configurations = {
-    windows-server = { license_counting_type = "Socket", license_count = 4 }
+  licenses = {
+    windows = { counting_type = "Core", count = 64 }
   }
-}
-
-output "license_configuration_arns" {
-  value = module.license_manager.license_configuration_arns
 }

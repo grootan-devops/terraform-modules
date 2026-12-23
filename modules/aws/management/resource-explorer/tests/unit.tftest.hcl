@@ -1,168 +1,159 @@
-mock_provider "aws" {}
+mock_provider "aws" {
+  mock_data "aws_region" {
+    defaults = { region = "eu-west-1" }
+  }
+
+  mock_resource "aws_resourceexplorer2_index" {
+    defaults = { arn = "arn:aws:resource-explorer-2:eu-west-1:111122223333:index/1" }
+  }
+
+  mock_resource "aws_resourceexplorer2_view" {
+    defaults = { arn = "arn:aws:resource-explorer-2:eu-west-1:111122223333:view/a/1" }
+  }
+}
 
 variables {
-  application = "payments"
+  application = "shop"
   environment = "dev"
   name        = "search"
 }
 
-# B1: one LOCAL index with the four mandatory tags.
 run "defaults" {
-  command = plan
-
-  assert {
-    condition     = aws_resourceexplorer2_index.this.type == "LOCAL" && length(aws_resourceexplorer2_view.this) == 0
-    error_message = "Defaults plan one LOCAL index and no views."
-  }
-
-  assert {
-    condition = aws_resourceexplorer2_index.this.tags == tomap({
-      Application = "payments"
-      Environment = "dev"
-      Name        = "payments-dev-search"
-      ManagedBy   = "Terraform"
-    })
-    error_message = "The index carries exactly the four mandatory tags by default."
-  }
-
-  assert {
-    condition     = output.name == "payments-dev-search" && output.index_type == "LOCAL" && output.view_arns == {}
-    error_message = "name, index_type and view_arns have their default values."
-  }
-}
-
-run "local_index_only" {
   command = apply
 
   assert {
-    condition     = output.id == output.arn && output.index_arn == output.arn
-    error_message = "id, arn and index_arn are the index ARN."
+    condition     = aws_resourceexplorer2_index.this[0].type == "LOCAL" && aws_resourceexplorer2_index.this[0].tags == tomap({ Application = "shop", Environment = "dev", Name = "shop-dev-search", ManagedBy = "Terraform" }) && length(aws_resourceexplorer2_index.other_region) + length(aws_resourceexplorer2_view.this) == 0
+    error_message = "Only a local index may exist."
+  }
+
+  assert {
+    condition     = output.index_arn == "arn:aws:resource-explorer-2:eu-west-1:111122223333:index/1" && length(output.view_arns) + length(output.other_index_arns) == 0
+    error_message = "Outputs must fit."
   }
 }
 
-run "aggregator_with_view" {
-  command = plan
-
-  variables {
-    index = { type = "AGGREGATOR" }
-    views = {
-      all-resources = { default_view = true }
-    }
-  }
-
-  assert {
-    condition     = aws_resourceexplorer2_index.this.type == "AGGREGATOR" && output.index_type == "AGGREGATOR"
-    error_message = "The index type is AGGREGATOR."
-  }
-
-  assert {
-    condition     = aws_resourceexplorer2_view.this["all-resources"].default_view == true && aws_resourceexplorer2_view.this["all-resources"].name == "all-resources"
-    error_message = "The view is the default view and its name is the key."
-  }
-
-  assert {
-    condition     = length(aws_resourceexplorer2_view.this["all-resources"].filters) == 0 && length(aws_resourceexplorer2_view.this["all-resources"].included_property) == 0
-    error_message = "A view without filters or properties renders neither block."
-  }
-}
-
-run "org_scoped_view" {
-  command = plan
-
-  variables {
-    views = {
-      org-tagged = {
-        scope               = "arn:aws:organizations::111122223333:organization/o-a1b2c3d4e5"
-        included_properties = ["tags"]
-        filters             = "resourcetype:ec2:instance"
-      }
-    }
-  }
-
-  assert {
-    condition     = aws_resourceexplorer2_view.this["org-tagged"].scope == "arn:aws:organizations::111122223333:organization/o-a1b2c3d4e5"
-    error_message = "The organization scope ARN is passed through."
-  }
-
-  assert {
-    condition     = aws_resourceexplorer2_view.this["org-tagged"].included_property[0].name == "tags" && aws_resourceexplorer2_view.this["org-tagged"].filters[0].filter_string == "resourcetype:ec2:instance"
-    error_message = "included_property and filters are rendered."
-  }
-
-  assert {
-    condition     = aws_resourceexplorer2_view.this["org-tagged"].default_view == false
-    error_message = "default_view defaults to false."
-  }
-}
-
-run "two_views" {
+run "all_regions" {
   command = apply
 
   variables {
-    views = {
-      all-resources = { default_view = true }
-      ou-workloads = {
-        scope = "arn:aws:organizations::111122223333:ou/o-a1b2c3d4e5/ou-ab12-cdef3456"
-      }
-      account-root = {
-        scope = "arn:aws:iam::111122223333:root"
-      }
-    }
+    tags          = { Team = "ops", Name = "x" }
+    index_type    = "AGGREGATOR"
+    other_regions = ["us-east-1", "eu-central-1"]
   }
 
   assert {
-    condition     = keys(output.view_arns) == ["account-root", "all-resources", "ou-workloads"]
-    error_message = "view_arns is keyed by view name."
+    condition     = aws_resourceexplorer2_index.this[0].type == "AGGREGATOR" && aws_resourceexplorer2_index.this[0].tags["Team"] == "ops" && aws_resourceexplorer2_index.this[0].tags["Name"] == "shop-dev-search"
+    error_message = "This Region must collect."
   }
 
   assert {
-    condition     = length([for view in aws_resourceexplorer2_view.this : view if view.default_view]) == 1
-    error_message = "Exactly one view is the default view."
+    condition     = alltrue([for region in ["us-east-1", "eu-central-1"] : aws_resourceexplorer2_index.other_region[region].region == region && aws_resourceexplorer2_index.other_region[region].type == "LOCAL" && aws_resourceexplorer2_index.other_region[region].tags["Team"] == "ops"]) && length(output.other_index_arns) == 2
+    error_message = "Each other Region must get its own local index."
   }
 }
 
-# B2: caller tags are kept.
-run "caller_tags" {
+run "views" {
+  command = apply
+
+  variables {
+    views = { a = {}, prod = { filter = "tag:Environment=prod", include_tags = false, scope = "arn:aws:organizations::111122223333:organization/o-a1b2c3d4e5", default = true } }
+  }
+
+  assert {
+    condition     = aws_resourceexplorer2_view.this["a"].name == "shop-dev-search-a" && !aws_resourceexplorer2_view.this["a"].default_view && length(aws_resourceexplorer2_view.this["a"].filters) == 0 && aws_resourceexplorer2_view.this["a"].included_property[0].name == "tags" && aws_resourceexplorer2_view.this["a"].tags["Name"] == "shop-dev-search-a"
+    error_message = "A view must find everything, with tags."
+  }
+
+  assert {
+    condition     = aws_resourceexplorer2_view.this["prod"].filters[0].filter_string == "tag:Environment=prod" && aws_resourceexplorer2_view.this["prod"].default_view && aws_resourceexplorer2_view.this["prod"].scope == "arn:aws:organizations::111122223333:organization/o-a1b2c3d4e5" && length(aws_resourceexplorer2_view.this["prod"].included_property) == 0 && length(output.view_arns) == 2
+    error_message = "Every field must be passed."
+  }
+}
+
+run "views_only" {
   command = plan
 
   variables {
-    tags  = { CostCentre = "cc-42" }
-    views = { all-resources = { tags = { Team = "platform" } } }
+    index_type = null
+    views      = { a = {} }
   }
 
   assert {
-    condition     = aws_resourceexplorer2_index.this.tags["CostCentre"] == "cc-42"
-    error_message = "Index tags keep the caller tags."
-  }
-
-  assert {
-    condition     = aws_resourceexplorer2_view.this["all-resources"].tags["CostCentre"] == "cc-42" && aws_resourceexplorer2_view.this["all-resources"].tags["Team"] == "platform"
-    error_message = "View tags keep the caller and view tags."
+    condition     = length(aws_resourceexplorer2_index.this) == 0 && length(aws_resourceexplorer2_view.this) == 1 && output.index_arn == null
+    error_message = "Views must work with an index from elsewhere."
   }
 }
 
-# B3: caller Name and ManagedBy lose on the index and on a view.
-run "tag_precedence" {
+run "on" {
+  state_key = "onoff"
+  command   = apply
+
+  variables {
+    index_type    = "AGGREGATOR"
+    other_regions = ["us-east-1"]
+    views         = { a = {} }
+  }
+
+  assert {
+    condition     = length(aws_resourceexplorer2_view.this) == 1
+    error_message = "Everything must exist."
+  }
+}
+
+run "off" {
+  state_key = "onoff"
+  command   = apply
+
+  variables {
+    index_type = "LOCAL"
+  }
+
+  assert {
+    condition     = length(aws_resourceexplorer2_index.other_region) + length(aws_resourceexplorer2_view.this) == 0 && aws_resourceexplorer2_index.this[0].type == "LOCAL"
+    error_message = "The extra parts must go."
+  }
+}
+
+run "nulls" {
   command = plan
 
   variables {
-    tags  = { Name = "caller", ManagedBy = "caller" }
-    views = { all-resources = { tags = { Name = "view", ManagedBy = "view", Application = "other" } } }
+    other_regions = null
+    views         = { a = { filter = null, include_tags = null, scope = null, default = null } }
+    tags          = null
   }
 
   assert {
-    condition     = aws_resourceexplorer2_index.this.tags["Name"] == "payments-dev-search" && aws_resourceexplorer2_index.this.tags["ManagedBy"] == "Terraform"
-    error_message = "Mandatory tags win on the index."
-  }
-
-  assert {
-    condition     = aws_resourceexplorer2_view.this["all-resources"].tags["Name"] == "payments-dev-search-all-resources" && aws_resourceexplorer2_view.this["all-resources"].tags["ManagedBy"] == "Terraform" && aws_resourceexplorer2_view.this["all-resources"].tags["Application"] == "payments"
-    error_message = "Mandatory tags win on a view."
+    condition     = length(aws_resourceexplorer2_view.this["a"].included_property) == 1 && !aws_resourceexplorer2_view.this["a"].default_view
+    error_message = "null must behave as not set."
   }
 }
 
-# B4: environment is a label.
-run "environment_label_qa" {
+run "limits" {
+  command = plan
+
+  variables {
+    name  = join("", [for n in range(53) : "a"])
+    views = { for n in range(10) : "${n}" => { filter = join("", [for n in range(1024) : "a"]) } }
+  }
+
+  assert {
+    condition     = length(aws_resourceexplorer2_view.this) == 10 && alltrue([for view in values(aws_resourceexplorer2_view.this) : length(view.name) == 64])
+    error_message = "The highest accepted values must work."
+  }
+}
+
+run "rejects_application" {
+  command = plan
+
+  variables {
+    application = "a b"
+  }
+
+  expect_failures = [var.application]
+}
+
+run "rejects_environment" {
   command = plan
 
   variables {
@@ -172,218 +163,164 @@ run "environment_label_qa" {
   expect_failures = [var.environment]
 }
 
-run "environment_label_dev" {
+run "rejects_name" {
   command = plan
 
   variables {
+    name = "a b"
+  }
+
+  expect_failures = [var.name]
+}
+
+run "rejects_long_name" {
+  command = plan
+
+  variables {
+    application = "shop"
     environment = "dev"
-    views       = { all-resources = { default_view = true } }
-  }
-
-  assert {
-    condition     = aws_resourceexplorer2_index.this.type == "LOCAL" && aws_resourceexplorer2_view.this["all-resources"].default_view == true && aws_resourceexplorer2_index.this.tags["Environment"] == "dev"
-    error_message = "dev plans the same index and view as prod apart from labels."
-  }
-}
-
-run "environment_label_prod" {
-  command = plan
-
-  variables {
-    environment = "prod"
-    views       = { all-resources = { default_view = true } }
-  }
-
-  assert {
-    condition     = aws_resourceexplorer2_index.this.type == "LOCAL" && aws_resourceexplorer2_view.this["all-resources"].default_view == true && aws_resourceexplorer2_index.this.tags["Environment"] == "prod"
-    error_message = "prod plans the same index and view as dev apart from labels."
-  }
-}
-
-# B5: a view name over 64 characters fails V2, it is not truncated.
-run "long_name" {
-  command = plan
-
-  variables {
-    views = {
-      (join("", [for i in range(65) : "a"])) = {}
-    }
-  }
-
-  expect_failures = [var.views]
-}
-
-# B6: not applicable. Resource Explorer has no KMS argument; the module has no kms_key_arn input.
-# B8 and B9: not applicable (no alarms, no role).
-
-# Governance inputs.
-run "application_invalid" {
-  command = plan
-
-  variables {
-    application = "pay ments"
-  }
-
-  expect_failures = [var.application]
-}
-
-run "name_invalid" {
-  command = plan
-
-  variables {
-    name = "Search"
+    name        = join("", [for n in range(54) : "a"])
   }
 
   expect_failures = [var.name]
 }
 
-run "rendered_name_too_long" {
+run "rejects_many_tags" {
   command = plan
 
   variables {
-    name = join("", [for i in range(60) : "a"])
-  }
-
-  expect_failures = [var.name]
-}
-
-run "tags_too_many" {
-  command = plan
-
-  variables {
-    tags = { for i in range(43) : "key${i}" => "value" }
+    tags = { for n in range(47) : "k${n}" => "v" }
   }
 
   expect_failures = [var.tags]
 }
 
-run "view_tags_too_many" {
+run "rejects_tag_key" {
   command = plan
 
   variables {
-    views = { all-resources = { tags = { for i in range(43) : "key${i}" => "value" } } }
+    tags = { "a b" = "v" }
+  }
+
+  expect_failures = [var.tags]
+}
+
+run "rejects_aws_tag" {
+  command = plan
+
+  variables {
+    tags = { "AWS:x" = "v" }
+  }
+
+  expect_failures = [var.tags]
+}
+
+run "rejects_index_type" {
+  command = plan
+
+  variables {
+    index_type = "GLOBAL"
+  }
+
+  expect_failures = [var.index_type]
+}
+
+run "rejects_region_name" {
+  command = plan
+
+  variables {
+    other_regions = ["Ireland"]
+  }
+
+  expect_failures = [var.other_regions]
+}
+
+run "rejects_own_region" {
+  command = plan
+
+  variables {
+    other_regions = ["eu-west-1"]
+  }
+
+  expect_failures = [aws_resourceexplorer2_index.other_region["eu-west-1"]]
+}
+
+run "rejects_view_key" {
+  command = plan
+
+  variables {
+    views = { "A" = {} }
   }
 
   expect_failures = [var.views]
 }
 
-# V1
-run "index_type_global" {
+run "rejects_view_null" {
   command = plan
 
   variables {
-    index = { type = "GLOBAL" }
-  }
-
-  expect_failures = [var.index]
-}
-
-# V2
-run "view_name_underscore" {
-  command = plan
-
-  variables {
-    views = { all_resources = {} }
+    views = { a = null }
   }
 
   expect_failures = [var.views]
 }
 
-# V3
-run "view_empty_filter" {
+run "rejects_view_eleven" {
   command = plan
 
   variables {
-    views = { all-resources = { filters = "" } }
+    views = { for n in range(11) : "v${n}" => {} }
   }
 
   expect_failures = [var.views]
 }
 
-# V3: the filter string is at most 2048 characters.
-run "view_filter_at_2048_allowed" {
+run "rejects_view_long_name" {
   command = plan
 
   variables {
-    views = { all-resources = { filters = "service:${format("%02040d", 0)}" } }
-  }
-
-  assert {
-    condition     = length(aws_resourceexplorer2_view.this["all-resources"].filters[0].filter_string) == 2048
-    error_message = "A 2048-character filter string must plan."
-  }
-}
-
-run "view_filter_over_2048" {
-  command = plan
-
-  variables {
-    views = { all-resources = { filters = "service:${format("%02041d", 0)}" } }
+    name  = join("", [for n in range(53) : "a"])
+    views = { ab = {} }
   }
 
   expect_failures = [var.views]
 }
 
-# V4
-run "view_included_property_owner" {
+run "rejects_view_empty_filter" {
   command = plan
 
   variables {
-    views = { all-resources = { included_properties = ["owner"] } }
+    views = { a = { filter = " " } }
   }
 
   expect_failures = [var.views]
 }
 
-# V5 (B7)
-run "view_scope_iam_user" {
+run "rejects_view_long_filter" {
   command = plan
 
   variables {
-    views = { all-resources = { scope = "arn:aws:iam::111122223333:user/alice" } }
+    views = { a = { filter = "${join("", [for n in range(1024) : "a"])}${join("", [for n in range(1024) : "a"])}a" } }
   }
 
   expect_failures = [var.views]
 }
 
-# V5: an OU ID needs both parts, ou-<root part 4 to 32>-<8 to 32>. "ou-ab12" has only the first.
-run "view_scope_bad_ou" {
+run "rejects_view_scope" {
   command = plan
 
   variables {
-    views = { ou-workloads = { scope = "arn:aws:organizations::111122223333:ou/o-a1b2c3d4e5/ou-ab12" } }
+    views = { a = { scope = "o-a1b2c3d4e5" } }
   }
 
   expect_failures = [var.views]
 }
 
-# V5: the longest OU ID AWS allows (32 + 32 characters after "ou-") is accepted.
-run "view_scope_long_ou" {
+run "rejects_view_two_defaults" {
   command = plan
 
   variables {
-    views = {
-      ou-workloads = {
-        scope = "arn:aws:organizations::111122223333:ou/o-a1b2c3d4e5/ou-abcdefghijklmnopqrstuvwxyz012345-abcdefghijklmnopqrstuvwxyz678901"
-      }
-    }
-  }
-
-  assert {
-    condition     = aws_resourceexplorer2_view.this["ou-workloads"].scope == "arn:aws:organizations::111122223333:ou/o-a1b2c3d4e5/ou-abcdefghijklmnopqrstuvwxyz012345-abcdefghijklmnopqrstuvwxyz678901"
-    error_message = "A 32-plus-32 character OU ID is a valid scope and is passed through."
-  }
-}
-
-# V6
-run "two_default_views" {
-  command = plan
-
-  variables {
-    views = {
-      all-resources = { default_view = true }
-      ec2-only      = { default_view = true, filters = "service:ec2" }
-    }
+    views = { a = { default = true }, b = { default = true } }
   }
 
   expect_failures = [var.views]

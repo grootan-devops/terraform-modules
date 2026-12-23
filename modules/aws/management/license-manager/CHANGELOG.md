@@ -1,36 +1,17 @@
-# Changelog
+# Changelog: `management/license-manager`
 
-All notable changes to `modules/aws/management/license-manager` are recorded here. Releases are
-tagged `aws/license-manager/v<semver>`.
+Releases are tagged `aws/management/license-manager/v<semver>`.
 
 ## Unreleased
 
-- Breaking: needs Terraform `>= 1.17.0`.
+New module. Counts licenses, and shares licenses of AWS Marketplace.
 
-### Added
+Changes since the first version of this module, which was never released:
 
-- First version of the License Manager module (provider `hashicorp/aws >= 6.75.0`, Terraform
-  `>= 1.9.0`).
-- `configurations` (`aws_licensemanager_license_configuration`), keyed by license configuration
-  name, with counting type, count, hard limit, rules and tags.
-- `associations` (`aws_licensemanager_association`), keyed by a stable association key, resolving
-  the configuration by its key.
-- Plan-time validations V1 to V10 and governance input checks, each with a negative unit test.
-- `examples/minimal`, `examples/complete`, `tests/unit.tftest.hcl` and
-  `tests/sandbox/integration.tftest.hcl` (sandbox test not run yet).
-
-### Changed (validation findings, before first release)
-
-- `license_rules` names are checked against `license_counting_type` (Core, Instance, Socket, vCPU
-  rule lists from the `CreateLicenseConfiguration` API reference), and values against their range
-  (`licenseAffinityToHost` 1 to 180, `allowedTenancy` values, `honorVcpuOptimization` `True` or
-  `False`, counts), each with negative tests. A rule that AWS would reject at apply now fails at
-  plan.
-- Removed the unused `local.tags`.
-- The association `id` is documented as the provider's `resource_arn,license_configuration_arn`
-  form.
-
-### Notes
-
-- Renaming a configuration key recreates the configuration and every association that uses it.
-- The module exports keyed maps and no single `id` or `arn` (spec OQ-8, deviation from standard 04).
+- `configurations` is now `licenses`. `license_counting_type`, `license_count`, `license_count_hard_limit` and `license_rules`
+  are now `counting_type`, `count`, `hard_limit` and `rules`, which is a map: `{ minimumVcpus = "4" }`.
+- `associations` is now `licenses[*].resource_arns`.
+- **Names start with `<application>-<environment>-<name>`.** A renamed license keeps its ARN.
+- New: `grants`, `accept_grants`, `alarms`, and the rule `includedStoppedInstances`.
+- The outputs are `license_arns`, `grant_arns` and `alarm_arns`.
+- New: `alerts`, for a license that expired, a token that expires soon, and a grant that waits for acceptance.

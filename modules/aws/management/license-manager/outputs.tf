@@ -1,19 +1,23 @@
-output "name" {
-  description = "Rendered base name application-environment-name, used in the Name tag."
-  value       = local.rendered_name
+output "license_arns" {
+  description = "Label of each license to its ARN. For launch templates, and for shares of security/ram."
+  type        = map(string)
+  value       = { for key, license in aws_licensemanager_license_configuration.this : key => license.arn }
 }
 
-output "license_configuration_arns" {
-  description = "Map of license configuration name to license configuration ARN."
-  value       = { for key, configuration in aws_licensemanager_license_configuration.this : key => configuration.arn }
+output "grant_arns" {
+  description = "Label of each grant to its ARN. The other account passes it to accept_grants."
+  type        = map(string)
+  value       = { for key, grant in aws_licensemanager_grant.this : key => grant.arn }
 }
 
-output "license_configuration_owner_account_ids" {
-  description = "Map of license configuration name to the owner account ID read back from License Manager."
-  value       = { for key, configuration in aws_licensemanager_license_configuration.this : key => configuration.owner_account_id }
+output "alarm_arns" {
+  description = "Alarm key to alarm ARN. Empty when alarms.create is false."
+  type        = map(string)
+  value       = module.alarms.alarm_arns
 }
 
-output "association_resource_arns" {
-  description = "Map of association key to the associated resource ARN."
-  value       = { for key, association in aws_licensemanager_association.this : key => association.resource_arn }
+output "alert_rule_arns" {
+  description = "Alert and event, such as team/expired, to the ARN of the EventBridge rule."
+  type        = map(string)
+  value       = { for key, rule in aws_cloudwatch_event_rule.alert : key => rule.arn }
 }

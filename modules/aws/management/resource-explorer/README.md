@@ -1,136 +1,226 @@
 # AWS Resource Explorer Module
 
-Creates the AWS Resource Explorer index for one Region and the search views in it. The index is
-`LOCAL` by default; one Region per account can hold the `AGGREGATOR` index, which receives a
-replicated copy of every other Region's local index for cross-Region search. One module instance
-per Region per account.
+Finds your AWS resources by name, type or tag, like a search engine: in one Region, in all Regions, or in all accounts of the
+organization. With only the required inputs it makes the resources of one Region searchable.
+
+**Do you need it?** Since October 2025 AWS turns on a simple search by itself when somebody searches for the first time. Use this
+module for more: all Regions in one place, all accounts, or saved searches.
 
 ### Architecture & Managed Resources
 
-![management/resource-explorer architecture: caller inputs, owned resources, outputs](docs/architecture.svg)
+```mermaid
+flowchart LR
+  subgraph here[Region of the provider]
+    index["aws_resourceexplorer2_index.this[0]"] --> view["aws_resourceexplorer2_view.this[label]"]
+  end
+  subgraph others[other_regions]
+    local["aws_resourceexplorer2_index.other_region[Region]"]
+  end
+  local -->|copies, when index_type is AGGREGATOR| index
+  view -->|view_arns| ram[security/ram] --> accounts[Other accounts]
+  people[People] -->|search| view
+```
 
-| Resource | Owned or referenced | Switch | Notes |
-| --- | --- | --- | --- |
-| `aws_resourceexplorer2_index` | Owned | Always created | Primary resource. `index.type` `LOCAL` (default) or `AGGREGATOR`. |
-| `aws_resourceexplorer2_view` | Owned | one per `views` key | The key is the view name. Created after the index. |
-| Organization, OU or account root ARNs (`views.*.scope`) | Referenced | | From `security/organization`, or passed by the caller. |
-| Searches (`aws_resourceexplorer2_search` data source) | Not used | | Read-only queries are the caller's concern. |
-| Other Regions' indexes | Not managed | | Each Region runs its own instance (no provider aliases, standard 06). |
+| Resource | Created | Controlled by |
+| --- | --- | --- |
+| `aws_resourceexplorer2_index.this[0]` | By default | `index_type` |
+| `aws_resourceexplorer2_index.other_region["<Region>"]` | One per Region | `other_regions` |
+| `aws_resourceexplorer2_view.this["<label>"]` | One per entry | `views` |
 
-The index is the module's primary resource and is always created, so it has no switch. There is no
-top-level `create` switch. Views are created only when the caller names them.
+A view is named `<application>-<environment>-<name>-<label>`.
 
-Baseline features (standard 03):
+#### Choosing inputs
 
-| Feature | Decision |
+| You need | Use |
 | --- | --- |
-| Alarms (03.1) | Not provided. No CloudWatch metric for these resources is described in the provider docs, and none was verified. Changes are visible in CloudTrail. There is no `alarms` input and no `alarm_arns` output. |
-| Backup and recovery (03.2) | Exempt. The index is rebuilt by Resource Explorer from the account's resources and is not an AWS Backup resource type. Recovery is a re-apply. |
-| KMS (03.3) | Not applicable. The index and views have no KMS argument in the provider docs at v6.75.0. The module has no `kms_key_arn` input and no `kms_key_arn` output. |
-| HA (03.5) | Regional service with no AZ setting. Cross-Region search is the `AGGREGATOR` index in one Region. No `ha` input. |
-| Logging (03.7) | No log group is created. API activity is recorded by CloudTrail in the caller's account. |
+| Search in one Region | Nothing more: that is the default |
+| Search in all Regions, from one place | `index_type = "AGGREGATOR"` and the others in `other_regions` |
+| Search in all accounts | A view with `scope`, see below |
+| A saved search | `views` with `filter` |
+| A view for a Region that has an index already | `index_type = null` |
 
-Defaults (the same in every environment):
+`filter` uses the [search language of AWS](https://docs.aws.amazon.com/resource-explorer/latest/userguide/using-search-query-syntax.html):
 
-| Input | Default |
+| Finds | `filter` |
 | --- | --- |
-| `index.type` | `LOCAL` |
-| `views` | `{}` |
-| `views.*.default_view` | `false` |
-| `views.*.filters` | `null` (no filter) |
-| `views.*.included_properties` | `[]` (no tags in results) |
-| `views.*.scope` | `null` (this account) |
+| Servers | `service:ec2 resourcetype:ec2:instance` |
+| Everything of production | `tag:Environment=prod` |
+| Everything without the tag `Application` | `-tag.key:Application` |
+| Everything in one Region | `region:eu-west-1` |
 
-Names and tags (standard 12): the base name is `<application>-<environment>-<name>`, used in the
-index `Name` tag. The AWS view name is its `views` key, validated against the AWS rule (1 to 64
-letters, digits and hyphens) and never truncated. The index and every view get `Application`,
-`Environment`, `Name` and `ManagedBy = "Terraform"`; views use `Name = <base>-<key>`. Caller `tags`
-and `views.*.tags` merge first and cannot override the mandatory tags.
+**All accounts of the organization** need four things:
+
+1. `resource-explorer-2.amazonaws.com` in `trusted_services` of `security/organization`.
+2. An index in every account, with the `AGGREGATOR` in **the same Region** everywhere: one call of this module for each account.
+3. A view with `scope`, in the management account or the delegated administrator.
+4. That view shared with `security/ram`, as in the [complete example](#complete-production-example).
+
+#### Accounts and Regions
+
+| Need | How |
+| --- | --- |
+| Create it in another account | One call for each account: `providers = { aws = aws.<alias> }` |
+| Use it from another account | A view with `scope`, shared with `security/ram`. People there also need `resource-explorer-2:Search` and `GetView` in IAM |
+| Create it in another Region | `other_regions`. It needs no other provider |
+| Copy it to other Regions | `index_type = "AGGREGATOR"` collects the other Regions here. The other way round is not possible |
+
+#### Argument coverage
+
+Every argument of the two resources in `hashicorp/aws` v6.75.0, and the input that sets it.
+
+| Resource | Argument | Input |
+| --- | --- | --- |
+| `aws_resourceexplorer2_index` | `type` | `index_type`. Always `LOCAL` in `other_regions` |
+| | `region` | `other_regions` |
+| `aws_resourceexplorer2_view` | `name` | Built from the name and the label |
+| | `filters`, `included_property`, `scope`, `default_view` | `filter`, `include_tags`, `scope`, `default` in `views` |
+| Both | `tags` | `tags` |
+| `aws_resourceexplorer2_index` | `timeouts` | Not an input: the defaults are enough |
+
+#### What Terraform does not show
+
+- Indexes and views that AWS created by itself when somebody searched.
+- How much is indexed already. A new index needs about two hours, sometimes longer, so the first searches may miss resources.
 
 ### Security & Compliance Guardrails
 
-- **Encryption at rest (standard 03.3):** not applicable, see above. No key policy statements are
-  needed.
-- **Secrets (standard 06):** the module takes no secret and stores none in state.
-- **IAM (standard 03.4):** the module creates no role and writes no policy. Access to views is
-  controlled by the caller's IAM permissions (OQ-9). It applies no guardrail.
-- **Aggregator exposure:** with `index.type = "AGGREGATOR"`, views in this Region can return
-  resources from every Region in the account. Choose the aggregator Region on purpose; there is one
-  per account. The module cannot see other Regions, so a second aggregator is rejected by AWS at
-  apply, not at plan (OQ-3).
-- **Tag values in results:** `included_properties = ["tags"]` returns resource tags in search
-  results. Tags can hold sensitive values. The default is `[]`.
-- **Scope:** a view scoped to an organization or OU returns resources from every member account it
-  covers. Such a view needs the management or delegated administrator account (OQ-4). The default
-  scope is this account.
+- **Who can use a view sees names, ARNs and tags of everything in it**, also without rights for the resources. Give
+  `resource-explorer-2:Search` only for the ARN of a view.
+- Tags can be left out with `include_tags = false`.
+- A view with `scope` shows the resources of other accounts. Share it only with accounts that may see them.
 
-AWS references (the aggregator page was read during discovery; the others on 2026-12-21):
-- Aggregator index: https://docs.aws.amazon.com/resource-explorer/latest/userguide/manage-aggregator-region.html
-- Working with views: https://docs.aws.amazon.com/resource-explorer/latest/userguide/views.html
-  (views are per Region and read only that Region's index; account-wide results need a view in the
-  aggregator Region). The old `manage-views-about.html` URL redirects to the welcome page.
-- Setting a default view: https://docs.aws.amazon.com/resource-explorer/latest/userguide/configure-views-set-default.html
-  (one default view per Region; it must be a view in that Region; searches without a view use it).
-- Search query syntax: https://docs.aws.amazon.com/resource-explorer/latest/userguide/using-search-query-syntax.html
-  (a query returns at most 1,000 resources; tags on IAM resources are not indexed).
-- Security in Resource Explorer: https://docs.aws.amazon.com/resource-explorer/latest/userguide/security.html
-  (shared responsibility overview; links to IAM, data protection, resilience and PrivateLink topics).
-- Quotas: https://docs.aws.amazon.com/resource-explorer/latest/userguide/quotas.html
+#### Baseline features
+
+| Feature | Behaviour |
+| --- | --- |
+| Encryption | AWS encrypts the index with its own key. There is no KMS setting. |
+| Deletion protection | AWS has no such switch. An index can be built again. |
+| Backup | Not applicable: AWS builds the index again from your resources. |
+| High availability | Managed by AWS in the Region. |
+| Logging | The module creates no log group. CloudTrail records the calls, also searches. |
+| Alarms | None. Resource Explorer publishes no CloudWatch metric. |
+| Encryption in transit | All calls to AWS use HTTPS. |
+| IAM | Creates no role. |
+| Public access | Not public. |
+| Secrets | None. |
+| Cost | Free. |
 
 ## Requirements & Providers
 
 | Name | Version |
 | --- | --- |
 | terraform | `>= 1.17.0` |
-| hashicorp/aws | `>= 6.75.0` (validated against 6.75.0) |
+| aws (`hashicorp/aws`) | `>= 6.75.0` |
 
-The module has no provider block and no provider aliases.
+Tested with Terraform 1.17.3 and provider 6.75.0, without AWS: the sandbox test has not run yet. On 2026-12-23 none of
+the resources was deprecated in the provider, the module used none of their deprecated arguments, and Resource Explorer
+was on none of the AWS maintenance, sunset or shutdown lists.
+
+Resource Explorer is free.
 
 ## Usage Examples
 
 ### Minimal Working Example
 
-Three inputs: a `LOCAL` index in the provider's Region.
-
 ```hcl
-module "resource_explorer" {
+provider "aws" {
+  region = "us-east-1"
+}
+
+module "search" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/management/resource-explorer?ref=<version>"
 
-  application = "payments"
-  environment = "dev"
+  application = "platform"
+  environment = "prod"
   name        = "search"
 }
 ```
 
 ### Complete Production Example
 
-The aggregator Region of the account, with a default view and a filtered view that returns tags.
-The full file is `examples/complete/main.tf`.
+The account in the example is the delegated administrator of the organization. It searches all Regions and all accounts, and
+shares that view. The second call prepares one more account. All IDs are placeholders.
 
 ```hcl
-module "resource_explorer" {
+provider "aws" {
+  region = "us-east-1"
+}
+
+provider "aws" {
+  alias  = "workload"
+  region = "us-east-1"
+
+  assume_role {
+    role_arn = "arn:aws:iam::444455556666:role/terraform"
+  }
+}
+
+locals {
+  organization = "arn:aws:organizations::123456789012:organization/o-exampleorgid"
+}
+
+module "search" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/management/resource-explorer?ref=<version>"
 
-  application = "payments"
+  application = "platform"
+  environment = "prod"
+  name        = "search"
+  tags        = { Team = "platform" }
+
+  index_type    = "AGGREGATOR"
+  other_regions = ["eu-central-1", "eu-west-1", "us-west-2"]
+
+  views = {
+    all = {
+      default = true
+    }
+
+    production = {
+      filter       = "tag:Environment=prod"
+      include_tags = true
+    }
+
+    no-tags = {
+      filter       = "-tag.key:Application"
+      include_tags = false
+    }
+
+    organization = {
+      scope = local.organization
+    }
+  }
+}
+
+module "search_workload" {
+  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/management/resource-explorer?ref=<version>"
+  providers = { aws = aws.workload }
+
+  application = "orders"
   environment = "prod"
   name        = "search"
 
-  index = { type = "AGGREGATOR" }
+  index_type    = "AGGREGATOR"
+  other_regions = ["eu-central-1", "eu-west-1", "us-west-2"]
+}
 
-  views = {
-    all-resources = {
-      default_view = true
-    }
-    ec2-with-tags = {
-      filters             = "service:ec2"
-      included_properties = ["tags"]
-      tags                = { Purpose = "inventory" }
+module "share_view" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/ram?ref=<version>"
+
+  application = "platform"
+  environment = "prod"
+  name        = "search"
+
+  shares = {
+    organization-view = {
+      resource_arns = [module.search.view_arns["organization"]]
+      share_with    = [local.organization]
     }
   }
+}
 
-  tags = {
-    CostCentre = "platform"
-  }
+output "view_arns" {
+  description = "Views, for aws resource-explorer-2 search --view-arn."
+  value       = module.search.view_arns
 }
 ```
 
@@ -138,98 +228,52 @@ module "resource_explorer" {
 
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | --- |
-| `application` | Application label. Renders the base name and the `Application` tag. Lowercase letters, digits, hyphens. | `string` | **Required** | Yes |
-| `environment` | Environment label: `dev`, `staging` or `prod`. A label only. | `string` | **Required** | Yes |
-| `name` | Short name of this stack. Lowercase letters, digits, hyphens; the rendered base name is at most 64 characters. | `string` | **Required** | Yes |
-| `tags` | Caller tags merged into the index and every view. Mandatory tags win. At most 46 keys including the four mandatory tags. | `map(string)` | `{}` | No |
-| `index` | Index settings (`type`). | `object({...})` | `{}` | No |
-| `views` | Views keyed by view name (`default_view`, `filters`, `included_properties`, `scope`, `tags`). | `map(object({...}))` | `{}` | No |
-
-Object fields:
-
-| Field | Type | Default |
-| --- | --- | --- |
-| `index.type` | `string` | `"LOCAL"` |
-| `views.<name>.default_view` | `bool` | `false` |
-| `views.<name>.filters` | `string` | `null` |
-| `views.<name>.included_properties` | `set(string)` | `[]` |
-| `views.<name>.scope` | `string` | `null` |
-| `views.<name>.tags` | `map(string)` | `{}` |
-
-Plan-time validations (standard 08 section 8.9; each has an `expect_failures` test in `tests/unit.tftest.hcl`):
-
-| Spec ID | Input | Rule |
-| --- | --- | --- |
-| | `application`, `name` | Lowercase letters, digits and hyphens; start and end with a letter or digit. Rendered base name at most 64 characters. |
-| | `environment` | `dev`, `staging` or `prod`. |
-| | `tags`, `views.*.tags` | At most 46 keys including the four mandatory tags. |
-| V1 | `index.type` | `LOCAL` or `AGGREGATOR`. |
-| V2 | `views` keys | `^[A-Za-z0-9-]{1,64}$`. Not truncated. |
-| V3 | `views.*.filters` | Non-empty when set, at most 2048 characters (`SearchFilter.FilterString`). The search query grammar is not checked (OQ-5). |
-| V4 | `views.*.included_properties` | Only `tags`. |
-| V5 | `views.*.scope` | `^arn:aws[a-z-]*:iam::[0-9]{12}:root$`, `^arn:aws[a-z-]*:organizations::[0-9]{12}:ou/o-[a-z0-9]{10,32}/ou-[0-9a-z]{4,32}-[a-z0-9]{8,32}$` (the AWS OU ID form) or `^arn:aws[a-z-]*:organizations::[0-9]{12}:organization/o-[a-z0-9]{10,32}$`. |
-| V6 | `views.*.default_view` | At most one view with `default_view = true`. |
-
-Not checked at plan: V7 (one `AGGREGATOR` index per account; the module cannot see other Regions).
+| `application` | First part of the name. | `string` | `**Required**` | Yes |
+| `environment` | `dev`, `staging` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
+| `name` | Last part of the name. Letters, digits and `-`. | `string` | `**Required**` | Yes |
+| `tags` | Extra tags, at most 46. `Application`, `Environment`, `Name` and `ManagedBy` always win. | `map(string)` | `{}` | No |
+| `index_type` | `LOCAL`, `AGGREGATOR`, or `null` for no index. | `string` | `"LOCAL"` | No |
+| `other_regions` | More Regions that get a `LOCAL` index. | `set(string)` | `[]` | No |
+| `views` | Label to `{ filter = null, include_tags = true, scope = null, default = false }`. At most 10. | `map(object({...}))` | `{}` | No |
 
 ## Outputs Specification
 
 | Name | Description | Sensitive |
 | --- | --- | --- |
-| `id` | ARN of the index. The provider's `id` attribute is deprecated, so the ARN is the identifier. | No |
-| `arn` | ARN of the index. | No |
-| `name` | Rendered base name `<application>-<environment>-<name>`. | No |
-| `index_arn` | ARN of the index. | No |
-| `index_type` | Index type, `LOCAL` or `AGGREGATOR`. | No |
-| `view_arns` | Map of view name to view ARN; `{}` when no views are set. | No |
+| `index_arn` | ARN of the index in this Region, or null. | No |
+| `other_index_arns` | Region to the ARN of its index. | No |
+| `view_arns` | Label to ARN. Used by `security/ram`, IAM policies and searches. | No |
 
-There is no `kms_key_arn`, `alarm_arns`, `role_arn`, `endpoint` or `backup_plan_arn` output.
+## Lifecycle and Recreation
 
-## Ownership and Lifecycle
-
-- Removing the module (or the index) stops search in this Region and removes its views.
-- Changing `index.type` converts the Region between `LOCAL` and `AGGREGATOR` and changes its search
-  scope. Whether the provider updates in place or replaces is a sandbox check (OQ-11); review the
-  plan before apply. Index operations can take up to the provider's default timeouts (create and
-  update 2 hours, delete 10 minutes); the module does not expose `timeouts`.
-- Renaming a view key recreates the view. Recreation is accepted (standard 05) and recorded in
-  `CHANGELOG.md` when a release causes it. There are no `moved` or `removed` blocks.
-
-## Open Questions and Defaults Taken
-
-| OQ | Default taken |
+| Change | Effect |
 | --- | --- |
-| OQ-1 | The aggregator is an explicit `index.type = "AGGREGATOR"` in the one Region the caller chooses; one per account. |
-| OQ-2 | One instance per Region; no provider aliases. |
-| OQ-3 | Aggregator uniqueness documented, not checked at plan. |
-| OQ-4 | Organization and OU scope ARNs accepted; the management or delegated administrator context is the caller's. |
-| OQ-5 | Filters checked for non-empty only. |
-| OQ-6 | The three scope patterns in V5. |
-| OQ-7 | At most one default view per instance (V6); the per-Region rule is documented. |
-| OQ-8 | `id` is output as the index ARN (see deviations). |
-| OQ-9 | No IAM policy written; caller permissions control views. |
-| OQ-10 | No alarms. |
-| OQ-11 | Type change behaviour documented; sandbox check. |
-| OQ-12 | Cost of indexing every Region is unverified; the owner decides which Regions to index. |
+| `index_type` | In place. **After an `AGGREGATOR` becomes `LOCAL`, AWS allows a new one only 24 hours later** |
+| A label of `views`, or a part of the name | Replaces the view, with a new ARN. Share it again |
+| `scope` | Replaces the view |
+| Removing a Region from `other_regions` | Its resources disappear from the search |
 
-Spec deviations:
-- `id` is `aws_resourceexplorer2_index.this.arn`, not `.id`. The v6.75.0 schema marks the index `id`
-  attribute deprecated.
-- `index_type` reads the resource's `type` argument instead of echoing `var.index.type`; the values
-  are the same.
+### What can fail
 
-## Quotas and Failure Modes
-
-| Failure | What happens | Operator action |
+| You see | Cause | Do |
 | --- | --- | --- |
-| Second `AGGREGATOR` in the account | Apply fails (AWS rejects it; not verified) | Keep `LOCAL` in every other Region. |
-| A default view already exists in the Region outside this module | Apply fails (not verified) | Set `default_view = false` here or remove the other default view. |
-| Organization scope from a member account | Apply fails (not verified) | Create the view in the management or delegated administrator account. |
-| More than 10 views in a Region (this module's views plus any others) | Apply fails: 10 views per Region is the default and maximum, and cannot be increased ([quotas](https://docs.aws.amazon.com/resource-explorer/latest/userguide/quotas.html)). Not checked at plan, because views outside this module also count. | Delete unused views or use filters in fewer views. |
-| API rate | `Search` is limited to 5 and other operations to 3 per second per Region (quotas page, fixed). Many views in one apply can be throttled (not verified). | Re-run the apply if it fails on throttling. |
+| `ConflictException` for an index | AWS or somebody created one already | Import it: `terraform import 'module.search.aws_resourceexplorer2_index.this[0]' <ARN>` |
+| A second `AGGREGATOR` is refused | The account has one in another Region, or changed one to `LOCAL` in the last 24 hours | Use that Region, or wait |
+| A view with `scope` is refused | Not the management account or delegated administrator, or trusted access is off | See [Choosing inputs](#choosing-inputs) |
+| An account is missing in the search | It has no index, or its `AGGREGATOR` is in another Region | Call the module there with the same Region |
+| Somebody finds nothing | No rights for the view | Allow `resource-explorer-2:Search` and `GetView` |
 
-## Sources
+### Sandbox test
 
-Provider `hashicorp/aws` v6.75.0: `r/resourceexplorer2_index` (`type` values, timeouts),
-`r/resourceexplorer2_view` (name rule, `default_view`, `filters`, `included_property`, `scope`),
-and the v6.75.0 provider schema. Spec: `docs/superpowers/specs/aws/management-resource-explorer.md`.
+`tests/sandbox` creates a local index, then two views with a filter. How to run it:
+[module standard, file 07](../../../../docs/module-standard/07-verification-and-rollout.md#run-the-sandbox-test).
+
+- **Use a Region without an index.** If somebody ever searched there, AWS has created one: delete it first.
+- It costs nothing and leaves nothing behind. It does not test the `AGGREGATOR`, because AWS then blocks a new one for 24 hours.
+
+## AWS References
+
+- Immediate search: https://docs.aws.amazon.com/resource-explorer/latest/userguide/manage-immediate-resource-discovery-experience.html
+- All Regions: https://docs.aws.amazon.com/resource-explorer/latest/userguide/manage-aggregator-region.html
+- All accounts: https://docs.aws.amazon.com/resource-explorer/latest/userguide/manage-service-multi-account.html
+- Quotas: https://docs.aws.amazon.com/resource-explorer/latest/userguide/quotas.html

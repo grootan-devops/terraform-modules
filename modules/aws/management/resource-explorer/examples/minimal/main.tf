@@ -10,17 +10,13 @@ terraform {
 }
 
 provider "aws" {
-  region = "eu-west-1"
+  region = "us-east-1"
 }
 
-module "resource_explorer" {
+module "search" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/management/resource-explorer?ref=<version>"
 
-  application = "payments"
-  environment = "dev"
+  application = "platform"
+  environment = "prod"
   name        = "search"
-}
-
-output "index_arn" {
-  value = module.resource_explorer.index_arn
 }
