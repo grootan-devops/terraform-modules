@@ -10,18 +10,13 @@ terraform {
 }
 
 provider "aws" {
-  region = "eu-west-1"
+  region = "us-east-1"
 }
 
-module "amplify" {
-  source = "git::https://github.com/grootantech/terraform-modules.git//modules/aws/storage/amplify?ref=aws/amplify/v1.0.0"
+module "website" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/amplify?ref=<version>"
 
-  application = "core"
-  environment = "dev"
-  name        = "frontend"
-  branches    = ["main"]
-}
-
-output "default_domain" {
-  value = module.amplify.default_domain
+  application = "shop"
+  environment = "prod"
+  name        = "website"
 }

@@ -1,19 +1,17 @@
-# Changelog
+# Changelog: `storage/amplify`
+
+Releases are tagged `aws/storage/amplify/v<semver>`.
 
 ## Unreleased
 
-- Breaking: needs Terraform `>= 1.17.0`.
+New module. Hosts a static website or single-page app with Amplify Hosting. Your CI/CD builds and uploads the files.
 
-### Breaking
+Changes since the first version of this module, which was never released:
 
-- `name` is required and always part of the rendered name (`<application>-<environment>-<name>`).
-- `basic_auth` removed. Its password would be stored in state and the provider has no write-only argument for it.
-- `branches` is a `set(string)` and must be non-empty.
-- `domain_associations` gains `wait_for_verification` (default true); `sub_domains` defaults to `{}`.
-- Provider floor is `hashicorp/aws >= 6.75.0` with no upper bound.
-
-### Added
-
-- Validations for environment, name, branch names, sub-domain branch references and ACM ARNs.
-- Outputs `id`, `arn`, `name`, `domain_association_arns`.
-- Unit tests (`tests/unit.tftest.hcl`) and examples `minimal` and `complete`.
+- `branches` is now a map with settings for each branch, with `main` by default. Amplify never builds.
+- `custom_rules` is now `redirects`, with status `302` by default. `domain_associations` is now `domains`, and its `sub_domains` is now
+  `subdomains`, a map of prefix to branch.
+- New: `custom_headers`, `cache_by_cookies` and `alarms`.
+- There is no input for Git, builds, server-side rendering, tokens, passwords or webhooks.
+- The outputs `name`, `default_domain`, `branch_arns` and `domain_association_arns` are removed. New: `branch_urls`, `dns_records`,
+  `deploy_statements` and `alarm_arns`.
