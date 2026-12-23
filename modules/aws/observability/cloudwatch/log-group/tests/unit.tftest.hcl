@@ -1,7 +1,3 @@
-# Every run uses the mock provider; nothing reaches AWS. Plan runs come first. Values the provider
-# computes (ARNs, IDs) are unknown at plan, so the command = apply runs at the end of the file read
-# them from the mock. Targets the latest Terraform release.
-
 variables {
   application    = "orders"
   environment    = "dev"
@@ -11,6 +7,10 @@ variables {
 }
 
 mock_provider "aws" {
+  mock_resource "aws_cloudwatch_metric_alarm" {
+    defaults = { arn = "arn:aws:cloudwatch:us-east-1:111122223333:alarm:mocked" }
+  }
+
   override_data {
     target = data.aws_kms_key.this
     values = {
@@ -71,8 +71,6 @@ mock_provider "aws" {
     }
   }
 }
-
-# Positive runs
 
 run "defaults" {
   command = plan
@@ -678,8 +676,6 @@ run "anomaly_detector_name_at_limit" {
   }
 }
 
-# Negative runs: core inputs
-
 run "environment_invalid" {
   command = plan
   variables {
@@ -872,8 +868,6 @@ run "class_essentials" {
   expect_failures = [var.log_group_class]
 }
 
-# Negative runs: producers
-
 run "producers_bad_service" {
   command = plan
   variables {
@@ -952,8 +946,6 @@ run "producers_policy_too_large" {
   expect_failures = [aws_cloudwatch_log_resource_policy.this]
 }
 
-# Negative runs: log streams
-
 run "log_streams_colon" {
   command = plan
   variables {
@@ -969,8 +961,6 @@ run "log_streams_asterisk" {
   }
   expect_failures = [var.log_streams]
 }
-
-# Negative runs: metric filters
 
 run "metric_filters_bad_key" {
   command = plan
@@ -1160,8 +1150,6 @@ run "metric_filters_delivery" {
   expect_failures = [var.metric_filters]
 }
 
-# Negative runs: subscription filters
-
 run "subscription_filters_bad_key" {
   command = plan
   variables {
@@ -1337,8 +1325,6 @@ run "subscription_filters_not_standard" {
   }
   expect_failures = [var.subscription_filters]
 }
-
-# Negative runs: data protection
 
 run "data_protection_no_identifiers" {
   command = plan
@@ -1805,8 +1791,6 @@ run "data_protection_policy_too_large" {
   expect_failures = [aws_cloudwatch_log_data_protection_policy.this]
 }
 
-# Negative runs: index policy
-
 run "index_policy_no_fields" {
   command = plan
   variables {
@@ -1861,8 +1845,6 @@ run "index_policy_not_standard" {
   }
   expect_failures = [var.index_policy]
 }
-
-# Negative runs: anomaly detector
 
 run "anomaly_detector_visibility_low" {
   command = plan
@@ -1940,8 +1922,6 @@ run "anomaly_detector_not_standard" {
   }
   expect_failures = [var.anomaly_detector]
 }
-
-# Negative runs: inline key check (postconditions on data.aws_kms_key.this)
 
 run "kms_key_disabled" {
   command = plan
@@ -2059,8 +2039,6 @@ run "kms_key_other_partition" {
   expect_failures = [data.aws_kms_key.this]
 }
 
-# Apply runs under the mock (no AWS calls). They come last so their state does not affect the
-# plan runs above.
 run "apply_defaults" {
   command = apply
 
@@ -2173,5 +2151,923 @@ run "apply_all_children" {
   assert {
     condition     = length(aws_cloudwatch_log_data_protection_policy.this) == 1 && length(aws_cloudwatch_log_index_policy.this) == 1
     error_message = "Data protection and index policies must be created."
+  }
+}
+
+run "encryption_customer_key" {
+  command = plan
+
+  assert {
+    condition     = aws_cloudwatch_log_group.this.kms_key_id == "arn:aws:kms:us-east-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
+    error_message = "The key of the caller must be used by default."
+  }
+}
+
+run "encryption_aws_key" {
+  command = plan
+
+  variables {
+    encryption       = "aws_key"
+    kms_key_arn      = null
+    anomaly_detector = { create = true }
+  }
+
+  assert {
+    condition     = aws_cloudwatch_log_group.this.kms_key_id == null && aws_cloudwatch_log_anomaly_detector.this[0].kms_key_id == null && length(data.aws_kms_key.this) == 0
+    error_message = "No key must be used or looked up."
+  }
+}
+
+run "encryption_off_fails" {
+  command = plan
+
+  variables {
+    encryption = "off"
+  }
+
+  expect_failures = [var.encryption]
+}
+
+run "encryption_no_key_fails" {
+  command = plan
+
+  variables {
+    kms_key_arn = null
+  }
+
+  expect_failures = [var.kms_key_arn]
+}
+
+run "encryption_aws_key_with_key_fails" {
+  command = plan
+
+  variables {
+    encryption = "aws_key"
+  }
+
+  expect_failures = [var.kms_key_arn]
+}
+
+run "encryption_null" {
+  command = plan
+
+  variables {
+    encryption = null
+  }
+
+  assert {
+    condition     = aws_cloudwatch_log_group.this.kms_key_id == "arn:aws:kms:us-east-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
+    error_message = "Null must behave like not set."
+  }
+}
+
+run "transformer_order" {
+  command = plan
+
+  variables {
+    transformer = [{ parse_json = {} }, { delete_keys = ["b"] }, { trim_string = ["a"] }]
+  }
+
+  assert {
+    condition     = length(aws_cloudwatch_log_transformer.this[0].transformer_config) == 3 && length(aws_cloudwatch_log_transformer.this[0].transformer_config[0].parse_json) == 1 && aws_cloudwatch_log_transformer.this[0].transformer_config[1].delete_keys[0].with_keys == tolist(["b"]) && aws_cloudwatch_log_transformer.this[0].transformer_config[2].trim_string[0].with_keys == tolist(["a"]) && length(aws_cloudwatch_log_transformer.this[0].transformer_config[1].trim_string) == 0
+    error_message = "The steps must keep their order, with one action each."
+  }
+}
+
+run "transformer_parse_cloudfront" {
+  command = plan
+
+  variables {
+    transformer = [{ parse_aws = "cloudfront" }]
+  }
+
+  assert {
+    condition     = aws_cloudwatch_log_transformer.this[0].transformer_config[0].parse_cloudfront[0].source == "@message" && sum([for name in ["cloudfront", "postgres", "route53", "vpc", "waf"] : length(aws_cloudwatch_log_transformer.this[0].transformer_config[0]["parse_${name}"])]) == 1
+    error_message = "Only this parser must be used."
+  }
+}
+
+run "transformer_parse_postgres" {
+  command = plan
+
+  variables {
+    transformer = [{ parse_aws = "postgres" }]
+  }
+
+  assert {
+    condition     = aws_cloudwatch_log_transformer.this[0].transformer_config[0].parse_postgres[0].source == "@message" && sum([for name in ["cloudfront", "postgres", "route53", "vpc", "waf"] : length(aws_cloudwatch_log_transformer.this[0].transformer_config[0]["parse_${name}"])]) == 1
+    error_message = "Only this parser must be used."
+  }
+}
+
+run "transformer_parse_route53" {
+  command = plan
+
+  variables {
+    transformer = [{ parse_aws = "route53" }]
+  }
+
+  assert {
+    condition     = aws_cloudwatch_log_transformer.this[0].transformer_config[0].parse_route53[0].source == "@message" && sum([for name in ["cloudfront", "postgres", "route53", "vpc", "waf"] : length(aws_cloudwatch_log_transformer.this[0].transformer_config[0]["parse_${name}"])]) == 1
+    error_message = "Only this parser must be used."
+  }
+}
+
+run "transformer_parse_vpc" {
+  command = plan
+
+  variables {
+    transformer = [{ parse_aws = "vpc" }]
+  }
+
+  assert {
+    condition     = aws_cloudwatch_log_transformer.this[0].transformer_config[0].parse_vpc[0].source == "@message" && sum([for name in ["cloudfront", "postgres", "route53", "vpc", "waf"] : length(aws_cloudwatch_log_transformer.this[0].transformer_config[0]["parse_${name}"])]) == 1
+    error_message = "Only this parser must be used."
+  }
+}
+
+run "transformer_parse_waf" {
+  command = plan
+
+  variables {
+    transformer = [{ parse_aws = "waf" }]
+  }
+
+  assert {
+    condition     = aws_cloudwatch_log_transformer.this[0].transformer_config[0].parse_waf[0].source == "@message" && sum([for name in ["cloudfront", "postgres", "route53", "vpc", "waf"] : length(aws_cloudwatch_log_transformer.this[0].transformer_config[0]["parse_${name}"])]) == 1
+    error_message = "Only this parser must be used."
+  }
+}
+
+run "transformer_parse_ocsf" {
+  command = plan
+
+  variables {
+    transformer = [{ parse_ocsf = "VPCFlow" }]
+  }
+
+  assert {
+    condition     = aws_cloudwatch_log_transformer.this[0].transformer_config[0].parse_to_ocsf[0].event_source == "VPCFlow"
+    error_message = "parse_ocsf must reach the transformer."
+  }
+}
+
+run "transformer_parse_json" {
+  command = plan
+
+  variables {
+    transformer = [{ parse_json = { source = "a", destination = "b" } }]
+  }
+
+  assert {
+    condition     = aws_cloudwatch_log_transformer.this[0].transformer_config[0].parse_json[0].source == "a" && aws_cloudwatch_log_transformer.this[0].transformer_config[0].parse_json[0].destination == "b"
+    error_message = "parse_json must reach the transformer."
+  }
+}
+
+run "transformer_parse_key_value" {
+  command = plan
+
+  variables {
+    transformer = [{ parse_key_value = { source = "a", destination = "b", field_delimiter = ";", key_value_delimiter = ":", key_prefix = "p", non_match_value = "n", overwrite = true } }]
+  }
+
+  assert {
+    condition     = aws_cloudwatch_log_transformer.this[0].transformer_config[0].parse_key_value[0].source == "a" && aws_cloudwatch_log_transformer.this[0].transformer_config[0].parse_key_value[0].destination == "b" && aws_cloudwatch_log_transformer.this[0].transformer_config[0].parse_key_value[0].field_delimiter == ";" && aws_cloudwatch_log_transformer.this[0].transformer_config[0].parse_key_value[0].key_value_delimiter == ":" && aws_cloudwatch_log_transformer.this[0].transformer_config[0].parse_key_value[0].key_prefix == "p" && aws_cloudwatch_log_transformer.this[0].transformer_config[0].parse_key_value[0].non_match_value == "n" && aws_cloudwatch_log_transformer.this[0].transformer_config[0].parse_key_value[0].overwrite_if_exists == true
+    error_message = "parse_key_value must reach the transformer."
+  }
+}
+
+run "transformer_csv" {
+  command = plan
+
+  variables {
+    transformer = [{ csv = { source = "a", columns = ["x", "y"], delimiter = ";", quote_character = "q" } }]
+  }
+
+  assert {
+    condition     = aws_cloudwatch_log_transformer.this[0].transformer_config[0].csv[0].source == "a" && aws_cloudwatch_log_transformer.this[0].transformer_config[0].csv[0].columns == tolist(["x", "y"]) && aws_cloudwatch_log_transformer.this[0].transformer_config[0].csv[0].delimiter == ";" && aws_cloudwatch_log_transformer.this[0].transformer_config[0].csv[0].quote_character == "q"
+    error_message = "csv must reach the transformer."
+  }
+}
+
+run "transformer_grok" {
+  command = plan
+
+  variables {
+    transformer = [{ grok = { match = "%%{WORD:a}", source = "b" } }]
+  }
+
+  assert {
+    condition     = aws_cloudwatch_log_transformer.this[0].transformer_config[0].grok[0].match == "%%{WORD:a}" && aws_cloudwatch_log_transformer.this[0].transformer_config[0].grok[0].source == "b"
+    error_message = "grok must reach the transformer."
+  }
+}
+
+run "transformer_add_keys" {
+  command = plan
+
+  variables {
+    transformer = [{ parse_json = {} }, { add_keys = [{ key = "a", value = "b", overwrite = true }, { key = "c", value = "d" }] }]
+  }
+
+  assert {
+    condition     = aws_cloudwatch_log_transformer.this[0].transformer_config[1].add_keys[0].entry[0].key == "a" && aws_cloudwatch_log_transformer.this[0].transformer_config[1].add_keys[0].entry[0].value == "b" && aws_cloudwatch_log_transformer.this[0].transformer_config[1].add_keys[0].entry[0].overwrite_if_exists == true && aws_cloudwatch_log_transformer.this[0].transformer_config[1].add_keys[0].entry[1].overwrite_if_exists == false
+    error_message = "add_keys must reach the transformer."
+  }
+}
+
+run "transformer_copy_value" {
+  command = plan
+
+  variables {
+    transformer = [{ parse_json = {} }, { copy_value = [{ source = "a", target = "b", overwrite = true }] }]
+  }
+
+  assert {
+    condition     = aws_cloudwatch_log_transformer.this[0].transformer_config[1].copy_value[0].entry[0].source == "a" && aws_cloudwatch_log_transformer.this[0].transformer_config[1].copy_value[0].entry[0].target == "b" && aws_cloudwatch_log_transformer.this[0].transformer_config[1].copy_value[0].entry[0].overwrite_if_exists == true
+    error_message = "copy_value must reach the transformer."
+  }
+}
+
+run "transformer_move_keys" {
+  command = plan
+
+  variables {
+    transformer = [{ parse_json = {} }, { move_keys = [{ source = "a", target = "b", overwrite = true }] }]
+  }
+
+  assert {
+    condition     = aws_cloudwatch_log_transformer.this[0].transformer_config[1].move_keys[0].entry[0].source == "a" && aws_cloudwatch_log_transformer.this[0].transformer_config[1].move_keys[0].entry[0].target == "b" && aws_cloudwatch_log_transformer.this[0].transformer_config[1].move_keys[0].entry[0].overwrite_if_exists == true
+    error_message = "move_keys must reach the transformer."
+  }
+}
+
+run "transformer_rename_keys" {
+  command = plan
+
+  variables {
+    transformer = [{ parse_json = {} }, { rename_keys = [{ key = "a", rename_to = "b", overwrite = true }] }]
+  }
+
+  assert {
+    condition     = aws_cloudwatch_log_transformer.this[0].transformer_config[1].rename_keys[0].entry[0].key == "a" && aws_cloudwatch_log_transformer.this[0].transformer_config[1].rename_keys[0].entry[0].rename_to == "b" && aws_cloudwatch_log_transformer.this[0].transformer_config[1].rename_keys[0].entry[0].overwrite_if_exists == true
+    error_message = "rename_keys must reach the transformer."
+  }
+}
+
+run "transformer_split_string" {
+  command = plan
+
+  variables {
+    transformer = [{ parse_json = {} }, { split_string = [{ source = "a", delimiter = "," }] }]
+  }
+
+  assert {
+    condition     = aws_cloudwatch_log_transformer.this[0].transformer_config[1].split_string[0].entry[0].source == "a" && aws_cloudwatch_log_transformer.this[0].transformer_config[1].split_string[0].entry[0].delimiter == ","
+    error_message = "split_string must reach the transformer."
+  }
+}
+
+run "transformer_substitute_string" {
+  command = plan
+
+  variables {
+    transformer = [{ parse_json = {} }, { substitute_string = [{ source = "a", from = "b", to = "c" }] }]
+  }
+
+  assert {
+    condition     = aws_cloudwatch_log_transformer.this[0].transformer_config[1].substitute_string[0].entry[0].source == "a" && aws_cloudwatch_log_transformer.this[0].transformer_config[1].substitute_string[0].entry[0].from == "b" && aws_cloudwatch_log_transformer.this[0].transformer_config[1].substitute_string[0].entry[0].to == "c"
+    error_message = "substitute_string must reach the transformer."
+  }
+}
+
+run "transformer_type_converter" {
+  command = plan
+
+  variables {
+    transformer = [{ parse_json = {} }, { type_converter = [{ key = "a", type = "integer" }] }]
+  }
+
+  assert {
+    condition     = aws_cloudwatch_log_transformer.this[0].transformer_config[1].type_converter[0].entry[0].key == "a" && aws_cloudwatch_log_transformer.this[0].transformer_config[1].type_converter[0].entry[0].type == "integer"
+    error_message = "type_converter must reach the transformer."
+  }
+}
+
+run "transformer_lower_case_string" {
+  command = plan
+
+  variables {
+    transformer = [{ parse_json = {} }, { lower_case_string = ["a"] }]
+  }
+
+  assert {
+    condition     = aws_cloudwatch_log_transformer.this[0].transformer_config[1].lower_case_string[0].with_keys == tolist(["a"])
+    error_message = "lower_case_string must reach the transformer."
+  }
+}
+
+run "transformer_upper_case_string" {
+  command = plan
+
+  variables {
+    transformer = [{ parse_json = {} }, { upper_case_string = ["a"] }]
+  }
+
+  assert {
+    condition     = aws_cloudwatch_log_transformer.this[0].transformer_config[1].upper_case_string[0].with_keys == tolist(["a"])
+    error_message = "upper_case_string must reach the transformer."
+  }
+}
+
+run "transformer_date_time_converter" {
+  command = plan
+
+  variables {
+    transformer = [{ parse_json = {} }, { date_time_converter = { source = "a", target = "b", match_patterns = ["yyyy"], source_timezone = "UTC", target_timezone = "Asia/Tokyo", target_format = "yy", locale = "en" } }]
+  }
+
+  assert {
+    condition     = aws_cloudwatch_log_transformer.this[0].transformer_config[1].date_time_converter[0].source == "a" && aws_cloudwatch_log_transformer.this[0].transformer_config[1].date_time_converter[0].target == "b" && aws_cloudwatch_log_transformer.this[0].transformer_config[1].date_time_converter[0].match_patterns == tolist(["yyyy"]) && aws_cloudwatch_log_transformer.this[0].transformer_config[1].date_time_converter[0].source_timezone == "UTC" && aws_cloudwatch_log_transformer.this[0].transformer_config[1].date_time_converter[0].target_timezone == "Asia/Tokyo" && aws_cloudwatch_log_transformer.this[0].transformer_config[1].date_time_converter[0].target_format == "yy" && aws_cloudwatch_log_transformer.this[0].transformer_config[1].date_time_converter[0].locale == "en"
+    error_message = "date_time_converter must reach the transformer."
+  }
+}
+
+run "transformer_list_to_map" {
+  command = plan
+
+  variables {
+    transformer = [{ parse_json = {} }, { list_to_map = { source = "a", key = "b", value_key = "c", target = "d", flatten = true, flattened_element = "last" } }]
+  }
+
+  assert {
+    condition     = aws_cloudwatch_log_transformer.this[0].transformer_config[1].list_to_map[0].source == "a" && aws_cloudwatch_log_transformer.this[0].transformer_config[1].list_to_map[0].key == "b" && aws_cloudwatch_log_transformer.this[0].transformer_config[1].list_to_map[0].value_key == "c" && aws_cloudwatch_log_transformer.this[0].transformer_config[1].list_to_map[0].target == "d" && aws_cloudwatch_log_transformer.this[0].transformer_config[1].list_to_map[0].flatten == true && aws_cloudwatch_log_transformer.this[0].transformer_config[1].list_to_map[0].flattened_element == "last"
+    error_message = "list_to_map must reach the transformer."
+  }
+}
+
+run "transformer_defaults" {
+  command = plan
+
+  variables {
+    transformer = [{ parse_key_value = {} }, { copy_value = [{ source = "a", target = "b" }] }, { move_keys = [{ source = "a", target = "b" }] }, { rename_keys = [{ key = "a", rename_to = "b" }] }, { list_to_map = { source = "a", key = "b" } }]
+  }
+
+  assert {
+    condition     = !aws_cloudwatch_log_transformer.this[0].transformer_config[0].parse_key_value[0].overwrite_if_exists && !aws_cloudwatch_log_transformer.this[0].transformer_config[1].copy_value[0].entry[0].overwrite_if_exists && !aws_cloudwatch_log_transformer.this[0].transformer_config[2].move_keys[0].entry[0].overwrite_if_exists && !aws_cloudwatch_log_transformer.this[0].transformer_config[3].rename_keys[0].entry[0].overwrite_if_exists && !aws_cloudwatch_log_transformer.this[0].transformer_config[4].list_to_map[0].flatten
+    error_message = "Nothing may be overwritten or flattened by default."
+  }
+}
+
+run "transformer_null_step_fails" {
+  command = plan
+
+  variables {
+    transformer = [{ parse_json = {} }, null]
+  }
+
+  expect_failures = [var.transformer]
+}
+
+run "transformer_empty_step_fails" {
+  command = plan
+
+  variables {
+    transformer = [{ parse_json = {} }, {}]
+  }
+
+  expect_failures = [var.transformer]
+}
+
+run "transformer_two_actions_fails" {
+  command = plan
+
+  variables {
+    transformer = [{ parse_json = {} }, { delete_keys = ["a"], trim_string = ["b"] }]
+  }
+
+  expect_failures = [var.transformer]
+}
+
+run "transformer_no_parser_fails" {
+  command = plan
+
+  variables {
+    transformer = [{ delete_keys = ["a"] }]
+  }
+
+  expect_failures = [var.transformer]
+}
+
+run "transformer_bad_aws_fails" {
+  command = plan
+
+  variables {
+    transformer = [{ parse_aws = "elb" }]
+  }
+
+  expect_failures = [var.transformer]
+}
+
+run "transformer_bad_ocsf_fails" {
+  command = plan
+
+  variables {
+    transformer = [{ parse_ocsf = "Lambda" }]
+  }
+
+  expect_failures = [var.transformer]
+}
+
+run "transformer_six_keys_fails" {
+  command = plan
+
+  variables {
+    transformer = [{ parse_json = {} }, { add_keys = [for i in range(6) : { key = "k${i}", value = "v" }] }]
+  }
+
+  expect_failures = [var.transformer]
+}
+
+run "transformer_no_keys_fails" {
+  command = plan
+
+  variables {
+    transformer = [{ parse_json = {} }, { add_keys = [] }]
+  }
+
+  expect_failures = [var.transformer]
+}
+
+run "transformer_eleven_splits_fails" {
+  command = plan
+
+  variables {
+    transformer = [{ parse_json = {} }, { split_string = [for i in range(11) : { source = "a", delimiter = "," }] }]
+  }
+
+  expect_failures = [var.transformer]
+}
+
+run "transformer_bad_type_fails" {
+  command = plan
+
+  variables {
+    transformer = [{ parse_json = {} }, { type_converter = [{ key = "a", type = "date" }] }]
+  }
+
+  expect_failures = [var.transformer]
+}
+
+run "transformer_flatten_without_element_fails" {
+  command = plan
+
+  variables {
+    transformer = [{ parse_json = {} }, { list_to_map = { source = "a", key = "b", flatten = true } }]
+  }
+
+  expect_failures = [var.transformer]
+}
+
+run "transformer_element_without_flatten_fails" {
+  command = plan
+
+  variables {
+    transformer = [{ parse_json = {} }, { list_to_map = { source = "a", key = "b", flattened_element = "first" } }]
+  }
+
+  expect_failures = [var.transformer]
+}
+
+run "transformer_twice_fails" {
+  command = plan
+
+  variables {
+    transformer = [{ parse_json = {} }, { add_keys = [{ key = "a", value = "b" }] }, { add_keys = [{ key = "c", value = "d" }] }]
+  }
+
+  expect_failures = [var.transformer]
+}
+
+run "transformer_too_many_fails" {
+  command = plan
+
+  variables {
+    transformer = concat([{ parse_json = {} }], [for i in range(20) : { delete_keys = ["a"] }])
+  }
+
+  expect_failures = [var.transformer]
+}
+
+run "transformer_wrong_class_fails" {
+  command = plan
+
+  variables {
+    log_group_class = "INFREQUENT_ACCESS"
+    transformer     = [{ parse_json = {} }]
+  }
+
+  expect_failures = [var.transformer]
+}
+
+run "transformer_20_steps" {
+  command = plan
+
+  variables {
+    transformer = concat([{ parse_json = {} }], [for i in range(19) : { delete_keys = ["a"] }])
+  }
+
+  assert {
+    condition     = length(aws_cloudwatch_log_transformer.this[0].transformer_config) == 20
+    error_message = "20 steps must be accepted."
+  }
+}
+
+run "saved_queries" {
+  command = plan
+
+  variables {
+    saved_queries = { errors = "fields @message | filter level = 'ERROR'" }
+  }
+
+  assert {
+    condition     = aws_cloudwatch_query_definition.this["errors"].name == "orders-dev-api/errors" && aws_cloudwatch_query_definition.this["errors"].query_string == "fields @message | filter level = 'ERROR'" && aws_cloudwatch_query_definition.this["errors"].log_group_names == tolist(["/aws/lambda/orders-api"])
+    error_message = "The query must be saved for this log group."
+  }
+}
+
+run "saved_queries_empty_fails" {
+  command = plan
+
+  variables {
+    saved_queries = { errors = " " }
+  }
+
+  expect_failures = [var.saved_queries]
+}
+
+run "saved_queries_long_fails" {
+  command = plan
+
+  variables {
+    saved_queries = { errors = replace(format("%10001s", ""), " ", "q") }
+  }
+
+  expect_failures = [var.saved_queries]
+}
+
+run "saved_queries_at_limit" {
+  command = plan
+
+  variables {
+    saved_queries = { errors = replace(format("%10000s", ""), " ", "q") }
+  }
+
+  assert {
+    condition     = length(aws_cloudwatch_query_definition.this["errors"].query_string) == 10000
+    error_message = "10,000 characters must be accepted."
+  }
+}
+
+run "saved_queries_long_name_fails" {
+  command = plan
+
+  variables {
+    saved_queries = { (replace(format("%191s", ""), " ", "q")) = "x" }
+  }
+
+  expect_failures = [var.saved_queries]
+}
+
+run "new_features_on" {
+  state_key = "new"
+  command   = apply
+
+  variables {
+    transformer   = [{ parse_json = {} }]
+    saved_queries = { a = "x" }
+  }
+
+  assert {
+    condition     = length(aws_cloudwatch_log_transformer.this) + length(aws_cloudwatch_query_definition.this) == 2
+    error_message = "Both must exist."
+  }
+}
+
+run "new_features_off" {
+  state_key = "new"
+  command   = apply
+
+  assert {
+    condition     = length(aws_cloudwatch_log_transformer.this) + length(aws_cloudwatch_query_definition.this) == 0 && aws_cloudwatch_log_group.this.name == "/aws/lambda/orders-api"
+    error_message = "Both must go away, and the log group must stay."
+  }
+}
+
+run "new_features_null" {
+  command = plan
+
+  variables {
+    transformer   = null
+    saved_queries = null
+  }
+
+  assert {
+    condition     = length(aws_cloudwatch_log_transformer.this) + length(aws_cloudwatch_query_definition.this) == 0
+    error_message = "Null must behave like not set."
+  }
+}
+
+run "alarms_off" {
+  command = plan
+
+  variables {
+    subscription_filters = { archive = { destination_arn = "arn:aws:lambda:us-east-1:111122223333:function:logs" } }
+    transformer          = [{ parse_json = {} }]
+    anomaly_detector     = { create = true }
+    metric_filters = {
+      errors = { pattern = "ERROR", metric_name = "Error Count", metric_namespace = "Orders/Api", metric_value = "1" }
+      routes = { pattern = "{ $.route = * }", metric_name = "Routes", metric_namespace = "Orders/Api", metric_value = "1", dimensions = { Route = "$.route" } }
+    }
+  }
+
+  assert {
+    condition     = length(local.alarms) == 0 && length(output.alarm_arns) == 0
+    error_message = "Alarms must be off by default."
+  }
+}
+
+run "alarms_on" {
+  command = apply
+
+  variables {
+    subscription_filters = { archive = { destination_arn = "arn:aws:lambda:us-east-1:111122223333:function:logs" } }
+    transformer          = [{ parse_json = {} }]
+    anomaly_detector     = { create = true }
+    metric_filters = {
+      errors = { pattern = "ERROR", metric_name = "Error Count", metric_namespace = "Orders/Api", metric_value = "1" }
+      routes = { pattern = "{ $.route = * }", metric_name = "Routes", metric_namespace = "Orders/Api", metric_value = "1", dimensions = { Route = "$.route" } }
+    }
+
+    alarms = { create = true, sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:alerts" }
+  }
+
+  assert {
+    condition     = keys(local.alarms) == ["anomalies", "archive_delivery_errors", "archive_delivery_throttling", "transformation_errors"]
+    error_message = "Every alarm with a default must exist, and none that needs a threshold."
+  }
+
+  assert {
+    condition     = length(output.alarm_arns) == 4
+    error_message = "Outputs must have every alarm."
+  }
+}
+
+run "alarms_with_thresholds" {
+  command = plan
+
+  variables {
+    subscription_filters = { archive = { destination_arn = "arn:aws:lambda:us-east-1:111122223333:function:logs" } }
+    transformer          = [{ parse_json = {} }]
+    anomaly_detector     = { create = true }
+    metric_filters = {
+      errors = { pattern = "ERROR", metric_name = "Error Count", metric_namespace = "Orders/Api", metric_value = "1" }
+      routes = { pattern = "{ $.route = * }", metric_name = "Routes", metric_namespace = "Orders/Api", metric_value = "1", dimensions = { Route = "$.route" } }
+    }
+
+    alarms = { create = true, thresholds = { errors_count = 11, incoming_bytes = 12, incoming_events = 13 } }
+  }
+
+  assert {
+    condition     = length(local.alarms) == 7
+    error_message = "A threshold must turn on an alarm that needs one."
+  }
+
+  assert {
+    condition     = local.alarms["errors_count"].threshold == 11
+    error_message = "The threshold must be used."
+  }
+
+  assert {
+    condition     = local.alarms["incoming_bytes"].threshold == 12
+    error_message = "The threshold must be used."
+  }
+
+  assert {
+    condition     = local.alarms["incoming_events"].threshold == 13
+    error_message = "The threshold must be used."
+  }
+}
+
+run "alarms_all_disabled" {
+  command = plan
+
+  variables {
+    subscription_filters = { archive = { destination_arn = "arn:aws:lambda:us-east-1:111122223333:function:logs" } }
+    transformer          = [{ parse_json = {} }]
+    anomaly_detector     = { create = true }
+    metric_filters = {
+      errors = { pattern = "ERROR", metric_name = "Error Count", metric_namespace = "Orders/Api", metric_value = "1" }
+      routes = { pattern = "{ $.route = * }", metric_name = "Routes", metric_namespace = "Orders/Api", metric_value = "1", dimensions = { Route = "$.route" } }
+    }
+
+    alarms = { create = true, disabled = ["anomalies", "archive_delivery_errors", "archive_delivery_throttling", "errors_count", "incoming_bytes", "incoming_events", "transformation_errors"], thresholds = { archive_delivery_errors = 7 } }
+  }
+
+  assert {
+    condition     = length(local.alarms) == 0
+    error_message = "disabled must win, also over a threshold."
+  }
+}
+
+run "alarms_one_disabled" {
+  command = plan
+
+  variables {
+    subscription_filters = { archive = { destination_arn = "arn:aws:lambda:us-east-1:111122223333:function:logs" } }
+    transformer          = [{ parse_json = {} }]
+    anomaly_detector     = { create = true }
+    metric_filters = {
+      errors = { pattern = "ERROR", metric_name = "Error Count", metric_namespace = "Orders/Api", metric_value = "1" }
+      routes = { pattern = "{ $.route = * }", metric_name = "Routes", metric_namespace = "Orders/Api", metric_value = "1", dimensions = { Route = "$.route" } }
+    }
+
+    alarms = { create = true, disabled = ["archive_delivery_errors"] }
+  }
+
+  assert {
+    condition     = !contains(keys(local.alarms), "archive_delivery_errors") && length(local.alarms) == 3
+    error_message = "Only this alarm may go."
+  }
+}
+
+run "alarms_threshold_changed" {
+  command = plan
+
+  variables {
+    subscription_filters = { archive = { destination_arn = "arn:aws:lambda:us-east-1:111122223333:function:logs" } }
+    transformer          = [{ parse_json = {} }]
+    anomaly_detector     = { create = true }
+    metric_filters = {
+      errors = { pattern = "ERROR", metric_name = "Error Count", metric_namespace = "Orders/Api", metric_value = "1" }
+      routes = { pattern = "{ $.route = * }", metric_name = "Routes", metric_namespace = "Orders/Api", metric_value = "1", dimensions = { Route = "$.route" } }
+    }
+
+    alarms = { create = true, thresholds = { archive_delivery_errors = 42 } }
+  }
+
+  assert {
+    condition     = local.alarms["archive_delivery_errors"].threshold == 42 && endswith(local.alarms["archive_delivery_errors"].description, "Threshold: 42.")
+    error_message = "Alarm and description must have the new threshold."
+  }
+}
+
+run "alarms_bad_topic" {
+  command = plan
+
+  variables {
+    subscription_filters = { archive = { destination_arn = "arn:aws:lambda:us-east-1:111122223333:function:logs" } }
+    transformer          = [{ parse_json = {} }]
+    anomaly_detector     = { create = true }
+    metric_filters = {
+      errors = { pattern = "ERROR", metric_name = "Error Count", metric_namespace = "Orders/Api", metric_value = "1" }
+      routes = { pattern = "{ $.route = * }", metric_name = "Routes", metric_namespace = "Orders/Api", metric_value = "1", dimensions = { Route = "$.route" } }
+    }
+
+    alarms = { sns_topic_arn = "alerts" }
+  }
+
+  expect_failures = [var.alarms]
+}
+
+run "alarms_unknown_disabled" {
+  command = plan
+
+  variables {
+    subscription_filters = { archive = { destination_arn = "arn:aws:lambda:us-east-1:111122223333:function:logs" } }
+    transformer          = [{ parse_json = {} }]
+    anomaly_detector     = { create = true }
+    metric_filters = {
+      errors = { pattern = "ERROR", metric_name = "Error Count", metric_namespace = "Orders/Api", metric_value = "1" }
+      routes = { pattern = "{ $.route = * }", metric_name = "Routes", metric_namespace = "Orders/Api", metric_value = "1", dimensions = { Route = "$.route" } }
+    }
+
+    alarms = { disabled = ["nope"] }
+  }
+
+  expect_failures = [var.alarms]
+}
+
+run "alarms_unknown_threshold" {
+  command = plan
+
+  variables {
+    subscription_filters = { archive = { destination_arn = "arn:aws:lambda:us-east-1:111122223333:function:logs" } }
+    transformer          = [{ parse_json = {} }]
+    anomaly_detector     = { create = true }
+    metric_filters = {
+      errors = { pattern = "ERROR", metric_name = "Error Count", metric_namespace = "Orders/Api", metric_value = "1" }
+      routes = { pattern = "{ $.route = * }", metric_name = "Routes", metric_namespace = "Orders/Api", metric_value = "1", dimensions = { Route = "$.route" } }
+    }
+
+    alarms = { thresholds = { nope = 1 } }
+  }
+
+  expect_failures = [var.alarms]
+}
+
+run "alarms_zero_threshold" {
+  command = plan
+
+  variables {
+    subscription_filters = { archive = { destination_arn = "arn:aws:lambda:us-east-1:111122223333:function:logs" } }
+    transformer          = [{ parse_json = {} }]
+    anomaly_detector     = { create = true }
+    metric_filters = {
+      errors = { pattern = "ERROR", metric_name = "Error Count", metric_namespace = "Orders/Api", metric_value = "1" }
+      routes = { pattern = "{ $.route = * }", metric_name = "Routes", metric_namespace = "Orders/Api", metric_value = "1", dimensions = { Route = "$.route" } }
+    }
+
+    alarms = { thresholds = { archive_delivery_errors = 0 } }
+  }
+
+  expect_failures = [var.alarms]
+}
+
+run "alarms_values" {
+  command = plan
+
+  variables {
+    subscription_filters = { archive = { destination_arn = "arn:aws:lambda:us-east-1:111122223333:function:logs" } }
+    transformer          = [{ parse_json = {} }]
+    anomaly_detector     = { create = true }
+    metric_filters = {
+      errors = { pattern = "ERROR", metric_name = "Error Count", metric_namespace = "Orders/Api", metric_value = "1" }
+      routes = { pattern = "{ $.route = * }", metric_name = "Routes", metric_namespace = "Orders/Api", metric_value = "1", dimensions = { Route = "$.route" } }
+    }
+
+    alarms = { create = true, thresholds = { errors_count = 10, incoming_bytes = 1000, incoming_events = 5 } }
+  }
+
+  assert {
+    condition     = local.alarms["archive_delivery_errors"].metric_queries.q1.expression == "SELECT SUM(DeliveryErrors) FROM \"AWS/Logs\" WHERE LogGroupName = '/aws/lambda/orders-api' AND FilterName = 'orders-dev-api-archive'" && local.alarms["archive_delivery_throttling"].metric_queries.q1.expression == "SELECT SUM(DeliveryThrottling) FROM \"AWS/Logs\" WHERE LogGroupName = '/aws/lambda/orders-api' AND FilterName = 'orders-dev-api-archive'"
+    error_message = "Delivery alarms must watch only this subscription."
+  }
+
+  assert {
+    condition     = local.alarms["errors_count"].metric_queries.q1.expression == "SELECT SUM(\"Error Count\") FROM \"Orders/Api\""
+    error_message = "The alarm must read the metric of the filter."
+  }
+
+  assert {
+    condition     = local.alarms["transformation_errors"].metric_queries.q1.expression == "SELECT SUM(TransformationErrors) FROM SCHEMA(\"AWS/Logs\", LogGroupName) WHERE LogGroupName = '/aws/lambda/orders-api'" && local.alarms["incoming_bytes"].metric_queries.q1.expression == "SELECT SUM(IncomingBytes) FROM SCHEMA(\"AWS/Logs\", LogGroupName) WHERE LogGroupName = '/aws/lambda/orders-api'" && local.alarms["incoming_events"].metric_queries.q1.expression == "SELECT SUM(IncomingLogEvents) FROM SCHEMA(\"AWS/Logs\", LogGroupName) WHERE LogGroupName = '/aws/lambda/orders-api'"
+    error_message = "The alarms must watch only this log group."
+  }
+
+  assert {
+    condition     = local.alarms["anomalies"].metric_queries.q1.expression == "SELECT SUM(AnomalyCount) FROM \"AWS/Logs\" WHERE LogAnomalyDetector = 'orders-dev-api-anomaly' AND LogAnomalyPriority = 'HIGH'"
+    error_message = "The alarm must watch only this detector."
+  }
+
+  assert {
+    condition     = local.alarms["incoming_events"].comparison_operator == "LessThanThreshold" && local.alarms["incoming_events"].treat_missing_data == "breaching" && alltrue([for key, alarm in local.alarms : alarm.comparison_operator == "GreaterThanOrEqualToThreshold" && alarm.treat_missing_data == "notBreaching" if key != "incoming_events"])
+    error_message = "A silent log group must alarm only for incoming_events."
+  }
+
+  assert {
+    condition     = alltrue([for key in ["archive_delivery_errors", "archive_delivery_throttling", "transformation_errors", "anomalies"] : local.alarms[key].threshold == 1])
+    error_message = "One error must be enough."
+  }
+}
+
+run "alarms_filter_with_dimensions" {
+  command = plan
+
+  variables {
+    subscription_filters = { archive = { destination_arn = "arn:aws:lambda:us-east-1:111122223333:function:logs" } }
+    transformer          = [{ parse_json = {} }]
+    anomaly_detector     = { create = true }
+    metric_filters = {
+      errors = { pattern = "ERROR", metric_name = "Error Count", metric_namespace = "Orders/Api", metric_value = "1" }
+      routes = { pattern = "{ $.route = * }", metric_name = "Routes", metric_namespace = "Orders/Api", metric_value = "1", dimensions = { Route = "$.route" } }
+    }
+
+    alarms = { thresholds = { routes_count = 1 } }
+  }
+
+  expect_failures = [var.alarms]
+}
+
+run "alarms_plain_log_group" {
+  command = plan
+
+  variables {
+    alarms = { create = true }
+  }
+
+  assert {
+    condition     = length(local.alarms) == 0
+    error_message = "A plain log group has no alarm without a threshold."
   }
 }

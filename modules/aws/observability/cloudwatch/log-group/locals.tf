@@ -10,7 +10,6 @@ locals {
 
   tags = merge(var.tags, local.governance_tags)
 
-  # AWS fixes retention for the DELIVERY class, so the module sends none.
   retention_effective = var.log_group_class == "DELIVERY" ? null : var.retention_in_days
 
   log_group_arn_prefix = "arn:${data.aws_partition.current.partition}:logs:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:log-group:${var.log_group_name}"
@@ -39,4 +38,101 @@ locals {
       }
     }
   })
+
+  possible_alarms = merge(
+    {
+      for key in keys(var.subscription_filters) : "${key}_delivery_errors" => {
+        problem    = "Log lines of ${var.log_group_name} do not arrive at the destination of subscription ${key}. Check that the destination exists, and its role and KMS key."
+        query      = "SELECT SUM(DeliveryErrors) FROM \"AWS/Logs\" WHERE LogGroupName = '${var.log_group_name}' AND FilterName = '${local.rendered_name}-${key}'"
+        operator   = "GreaterThanOrEqualToThreshold"
+        threshold  = 1
+        period     = 300
+        periods    = 1
+        datapoints = 1
+        missing    = "notBreaching"
+      }
+    },
+    {
+      for key in keys(var.subscription_filters) : "${key}_delivery_throttling" => {
+        problem    = "The destination of subscription ${key} is too slow for the logs of ${var.log_group_name}. Give it more capacity. AWS tries again for 24 hours, then the lines are lost."
+        query      = "SELECT SUM(DeliveryThrottling) FROM \"AWS/Logs\" WHERE LogGroupName = '${var.log_group_name}' AND FilterName = '${local.rendered_name}-${key}'"
+        operator   = "GreaterThanOrEqualToThreshold"
+        threshold  = 1
+        period     = 300
+        periods    = 3
+        datapoints = 3
+        missing    = "notBreaching"
+      }
+    },
+    {
+      for key, filter in var.metric_filters : "${key}_count" => {
+        problem    = "Metric filter ${key} of ${var.log_group_name} counted too much in 5 minutes. Search the log group with the pattern of the filter."
+        query      = "SELECT SUM(\"${filter.metric_name}\") FROM \"${filter.metric_namespace}\""
+        operator   = "GreaterThanOrEqualToThreshold"
+        threshold  = null
+        period     = 300
+        periods    = 1
+        datapoints = 1
+        missing    = "notBreaching"
+      } if try(length(filter.dimensions) == 0, false)
+    },
+    {
+      for key in length(var.transformer) > 0 ? ["transformation_errors"] : [] : key => {
+        problem    = "The transformer cannot read some log lines of ${var.log_group_name}. Compare its parser with a line of the log group."
+        query      = "SELECT SUM(TransformationErrors) FROM SCHEMA(\"AWS/Logs\", LogGroupName) WHERE LogGroupName = '${var.log_group_name}'"
+        operator   = "GreaterThanOrEqualToThreshold"
+        threshold  = 1
+        period     = 300
+        periods    = 1
+        datapoints = 1
+        missing    = "notBreaching"
+      }
+    },
+    {
+      for key in var.anomaly_detector.create ? ["anomalies"] : [] : key => {
+        problem    = "The anomaly detector found unusual lines of high priority in ${var.log_group_name}. Open Log Anomalies in CloudWatch."
+        query      = "SELECT SUM(AnomalyCount) FROM \"AWS/Logs\" WHERE LogAnomalyDetector = '${local.rendered_name}-anomaly' AND LogAnomalyPriority = 'HIGH'"
+        operator   = "GreaterThanOrEqualToThreshold"
+        threshold  = 1
+        period     = 300
+        periods    = 1
+        datapoints = 1
+        missing    = "notBreaching"
+      }
+    },
+    {
+      incoming_bytes = {
+        problem    = "${var.log_group_name} gets more bytes in an hour than expected, and AWS charges for each GB. Look for a debug setting or a loop."
+        query      = "SELECT SUM(IncomingBytes) FROM SCHEMA(\"AWS/Logs\", LogGroupName) WHERE LogGroupName = '${var.log_group_name}'"
+        operator   = "GreaterThanOrEqualToThreshold"
+        threshold  = null
+        period     = 3600
+        periods    = 1
+        datapoints = 1
+        missing    = "notBreaching"
+      }
+      incoming_events = {
+        problem    = "${var.log_group_name} gets fewer log lines in an hour than expected. Check that the app runs and may write logs."
+        query      = "SELECT SUM(IncomingLogEvents) FROM SCHEMA(\"AWS/Logs\", LogGroupName) WHERE LogGroupName = '${var.log_group_name}'"
+        operator   = "LessThanThreshold"
+        threshold  = null
+        period     = 3600
+        periods    = 1
+        datapoints = 1
+        missing    = "breaching"
+      }
+    },
+  )
+
+  alarms = {
+    for key, alarm in local.possible_alarms : key => {
+      description         = "${alarm.problem} Threshold: ${lookup(var.alarms.thresholds, key, alarm.threshold)}."
+      comparison_operator = alarm.operator
+      threshold           = lookup(var.alarms.thresholds, key, alarm.threshold)
+      evaluation_periods  = alarm.periods
+      datapoints_to_alarm = alarm.datapoints
+      treat_missing_data  = alarm.missing
+      metric_queries      = { q1 = { expression = alarm.query, period = alarm.period, return_data = true } }
+    } if var.alarms.create && !contains(var.alarms.disabled, key) && (alarm.threshold != null || contains(keys(var.alarms.thresholds), key))
+  }
 }

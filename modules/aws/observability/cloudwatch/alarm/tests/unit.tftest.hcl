@@ -5,6 +5,12 @@ mock_provider "aws" {
     }
   }
 
+  mock_resource "aws_cloudwatch_composite_alarm" {
+    defaults = {
+      arn = "arn:aws:cloudwatch:us-east-1:111122223333:alarm:composite"
+    }
+  }
+
   mock_resource "aws_cloudwatch_alarm_mute_rule" {
     defaults = {
       arn = "arn:aws:cloudwatch:us-east-1:111122223333:alarm-mute-rule:mock"
@@ -17,7 +23,6 @@ variables {
   environment = "dev"
   name        = "api"
 
-  # Test-only building blocks, merged into the alarms input of each run.
   simple_alarm = {
     description         = "Messages are waiting. Check the consumer."
     namespace           = "AWS/SQS"
@@ -102,10 +107,6 @@ variables {
   topic_arn = "arn:aws:sns:us-east-1:111122223333:alerts"
 }
 
-# ---------------------------------------------------------------------------
-# Positive runs
-# ---------------------------------------------------------------------------
-
 run "empty_inputs_create_nothing" {
   command = plan
 
@@ -115,7 +116,7 @@ run "empty_inputs_create_nothing" {
   }
 
   assert {
-    condition     = length(output.alarm_arns) == 0 && length(output.alarm_names) == 0 && length(output.mute_rule_arns) == 0 && length(output.mute_rule_names) == 0
+    condition     = length(output.alarm_arns) == 0 && length(output.alarm_names) == 0 && length(aws_cloudwatch_composite_alarm.this) == 0
     error_message = "All four outputs must be empty maps."
   }
 }
@@ -552,7 +553,7 @@ run "mute_rule_targets_alarms_of_this_call" {
   }
 
   assert {
-    condition     = aws_cloudwatch_alarm_mute_rule.this["maintenance"].name == "orders-dev-api-maintenance" && output.mute_rule_names["maintenance"] == "orders-dev-api-maintenance"
+    condition     = aws_cloudwatch_alarm_mute_rule.this["maintenance"].name == "orders-dev-api-maintenance"
     error_message = "Mute rule name must be <application>-<environment>-<name>-<key>."
   }
 
@@ -628,14 +629,10 @@ run "apply_outputs_match_input_keys" {
   }
 
   assert {
-    condition     = toset(keys(output.mute_rule_arns)) == toset(["nightly"]) && output.mute_rule_names["nightly"] == "orders-dev-api-nightly"
+    condition     = keys(aws_cloudwatch_alarm_mute_rule.this) == ["nightly"] && aws_cloudwatch_alarm_mute_rule.this["nightly"].name == "orders-dev-api-nightly"
     error_message = "Mute rule output keys must equal the mute_rules keys."
   }
 }
-
-# ---------------------------------------------------------------------------
-# Negative runs: one per validation (standard 8.9)
-# ---------------------------------------------------------------------------
 
 run "environment_qa_fails" {
   command = plan
@@ -677,6 +674,46 @@ run "alarm_key_pattern_fails" {
   }
 
   expect_failures = [var.alarms]
+}
+
+run "alarm_key_too_long_fails" {
+  command = plan
+
+  variables {
+    alarms = {
+      (join("", [for index in range(129) : "k"])) = var.simple_alarm
+    }
+  }
+
+  expect_failures = [var.alarms]
+}
+
+run "keys_with_hyphens" {
+  command = plan
+
+  variables {
+    alarms = {
+      dc-ipv6_loss                                = var.simple_alarm
+      (join("", [for index in range(128) : "k"])) = var.simple_alarm
+    }
+    composite_alarms = {
+      dc-health = {
+        description  = "Look at the runbook."
+        rule         = "ALARM(dc-ipv6_loss) AND NOT ALARM(in-deploy)"
+        other_alarms = { in-deploy = "deploy-running" }
+      }
+    }
+  }
+
+  assert {
+    condition     = aws_cloudwatch_metric_alarm.this["dc-ipv6_loss"].alarm_name == "${local.rendered_name}-dc-ipv6_loss"
+    error_message = "An alarm key may have a hyphen."
+  }
+
+  assert {
+    condition     = local.composite_rules["dc-health"] == "ALARM(\"${local.rendered_name}-dc-ipv6_loss\") AND NOT ALARM(\"deploy-running\")"
+    error_message = "A rule must find keys with hyphens."
+  }
 }
 
 run "alarm_rendered_name_too_long_fails" {
@@ -1882,4 +1919,392 @@ run "mute_rule_empty_timezone_fails" {
   }
 
   expect_failures = [var.mute_rules]
+}
+
+run "composite_minimal" {
+  command = apply
+
+  variables {
+    alarms           = { cpu = var.simple_alarm, errors = var.simple_alarm }
+    sns_topic_arn    = "arn:aws:sns:us-east-1:111122223333:alerts"
+    composite_alarms = { health = { description = "Look at the runbook.", rule = "ALARM(cpu) AND NOT OK(errors)" } }
+  }
+
+  assert {
+    condition     = aws_cloudwatch_composite_alarm.this["health"].alarm_name == "orders-dev-api-health" && aws_cloudwatch_composite_alarm.this["health"].alarm_description == "Look at the runbook." && aws_cloudwatch_composite_alarm.this["health"].alarm_rule == "ALARM(\"orders-dev-api-cpu\") AND NOT OK(\"orders-dev-api-errors\")"
+    error_message = "Keys in the rule must become the names of the alarms."
+  }
+
+  assert {
+    condition     = aws_cloudwatch_composite_alarm.this["health"].actions_enabled && aws_cloudwatch_composite_alarm.this["health"].alarm_actions == toset(["arn:aws:sns:us-east-1:111122223333:alerts"]) && aws_cloudwatch_composite_alarm.this["health"].ok_actions == toset(["arn:aws:sns:us-east-1:111122223333:alerts"]) && length(aws_cloudwatch_composite_alarm.this["health"].insufficient_data_actions) == 0 && length(aws_cloudwatch_composite_alarm.this["health"].actions_suppressor) == 0
+    error_message = "The default actions must go to the topic."
+  }
+
+  assert {
+    condition     = aws_cloudwatch_composite_alarm.this["health"].tags == tomap({ Application = "orders", Environment = "dev", Name = "orders-dev-api-health", ManagedBy = "Terraform" })
+    error_message = "The governance tags must be set."
+  }
+
+  assert {
+    condition     = output.alarm_arns["health"] == "arn:aws:cloudwatch:us-east-1:111122223333:alarm:composite" && output.alarm_names["health"] == "orders-dev-api-health" && length(output.alarm_arns) == 3 && length(output.alarm_names) == 3
+    error_message = "The outputs must hold both kinds of alarms."
+  }
+}
+
+run "composite_every_field" {
+  command = plan
+
+  variables {
+    alarms           = { cpu = var.simple_alarm, errors = var.simple_alarm }
+    composite_alarms = { health = { description = "Look at the runbook.", rule = "AT_LEAST(2, ALARM, (cpu, errors, db)) OR TRUE", other_alarms = { db = "arn:aws:cloudwatch:us-east-1:111122223333:alarm:db" }, actions_enabled = false, alarm_actions = ["arn:aws:sns:us-east-1:111122223333:alerts"], ok_actions = [], insufficient_data_actions = ["arn:aws:sns:us-east-1:111122223333:alerts"], suppressor = { alarm = "cpu", wait_seconds = 0, extension_seconds = 30 } } }
+  }
+
+  assert {
+    condition     = aws_cloudwatch_composite_alarm.this["health"].alarm_rule == "AT_LEAST(2, ALARM, (\"orders-dev-api-cpu\", \"orders-dev-api-errors\", \"arn:aws:cloudwatch:us-east-1:111122223333:alarm:db\")) OR TRUE"
+    error_message = "Alarms of other calls must be accepted in the rule."
+  }
+
+  assert {
+    condition     = !aws_cloudwatch_composite_alarm.this["health"].actions_enabled && aws_cloudwatch_composite_alarm.this["health"].alarm_actions == toset(["arn:aws:sns:us-east-1:111122223333:alerts"]) && length(aws_cloudwatch_composite_alarm.this["health"].ok_actions) == 0 && aws_cloudwatch_composite_alarm.this["health"].insufficient_data_actions == toset(["arn:aws:sns:us-east-1:111122223333:alerts"])
+    error_message = "Own actions must replace the default."
+  }
+
+  assert {
+    condition     = aws_cloudwatch_composite_alarm.this["health"].actions_suppressor[0].alarm == "orders-dev-api-cpu" && aws_cloudwatch_composite_alarm.this["health"].actions_suppressor[0].wait_period == 0 && aws_cloudwatch_composite_alarm.this["health"].actions_suppressor[0].extension_period == 30
+    error_message = "The suppressor must take a key and its times."
+  }
+}
+
+run "composite_suppressor_name" {
+  command = plan
+
+  variables {
+    alarms           = { cpu = var.simple_alarm, errors = var.simple_alarm }
+    composite_alarms = { health = { description = "Look at the runbook.", rule = "ALARM(cpu)", suppressor = { alarm = "deploy-running" } } }
+  }
+
+  assert {
+    condition     = aws_cloudwatch_composite_alarm.this["health"].actions_suppressor[0].alarm == "deploy-running" && aws_cloudwatch_composite_alarm.this["health"].actions_suppressor[0].wait_period == 60 && aws_cloudwatch_composite_alarm.this["health"].actions_suppressor[0].extension_period == 60
+    error_message = "A suppressor from elsewhere must be accepted, with 60 seconds."
+  }
+}
+
+run "composite_muted" {
+  command = plan
+
+  variables {
+    alarms           = { cpu = var.simple_alarm, errors = var.simple_alarm }
+    composite_alarms = { health = { description = "Look at the runbook.", rule = "ALARM(cpu)" } }
+    mute_rules       = { night = { alarm_keys = ["health", "cpu"], expression = "cron(0 2 * * *)", duration = "PT1H" } }
+  }
+
+  assert {
+    condition     = aws_cloudwatch_alarm_mute_rule.this["night"].mute_targets[0].alarm_names == toset(["orders-dev-api-cpu", "orders-dev-api-health"])
+    error_message = "A mute rule must cover both kinds of alarms."
+  }
+}
+
+run "composite_bad_key_fails" {
+  command = plan
+
+  variables {
+    alarms           = { cpu = var.simple_alarm, errors = var.simple_alarm }
+    composite_alarms = { Health = { description = "Look at the runbook.", rule = "ALARM(cpu)" } }
+  }
+
+  expect_failures = [var.composite_alarms]
+}
+
+run "composite_same_key_fails" {
+  command = plan
+
+  variables {
+    alarms           = { cpu = var.simple_alarm, errors = var.simple_alarm }
+    composite_alarms = { cpu = { description = "Look at the runbook.", rule = "ALARM(cpu)" } }
+  }
+
+  expect_failures = [var.composite_alarms]
+}
+
+run "composite_null_fails" {
+  command = plan
+
+  variables {
+    alarms           = { cpu = var.simple_alarm, errors = var.simple_alarm }
+    composite_alarms = { health = null }
+  }
+
+  expect_failures = [var.composite_alarms]
+}
+
+run "composite_empty_description_fails" {
+  command = plan
+
+  variables {
+    alarms           = { cpu = var.simple_alarm, errors = var.simple_alarm }
+    composite_alarms = { health = { description = " ", rule = "ALARM(cpu)" } }
+  }
+
+  expect_failures = [var.composite_alarms]
+}
+
+run "composite_long_description_fails" {
+  command = plan
+
+  variables {
+    alarms           = { cpu = var.simple_alarm, errors = var.simple_alarm }
+    composite_alarms = { health = { description = replace(format("%1025s", ""), " ", "d"), rule = "ALARM(cpu)" } }
+  }
+
+  expect_failures = [var.composite_alarms]
+}
+
+run "composite_description_at_limit" {
+  command = plan
+
+  variables {
+    alarms           = { cpu = var.simple_alarm, errors = var.simple_alarm }
+    composite_alarms = { health = { description = replace(format("%1024s", ""), " ", "d"), rule = "ALARM(cpu)" } }
+  }
+
+  assert {
+    condition     = length(aws_cloudwatch_composite_alarm.this["health"].alarm_description) == 1024
+    error_message = "1,024 characters must be accepted."
+  }
+}
+
+run "composite_name_too_long_fails" {
+  command = plan
+
+  variables {
+    name             = replace(format("%238s", ""), " ", "n")
+    alarms           = { a = var.simple_alarm }
+    composite_alarms = { health = { description = "Look at the runbook.", rule = "ALARM(a)" } }
+  }
+
+  expect_failures = [var.composite_alarms]
+}
+
+run "composite_name_at_limit" {
+  command = plan
+
+  variables {
+    name             = replace(format("%237s", ""), " ", "n")
+    alarms           = { a = var.simple_alarm }
+    composite_alarms = { health = { description = "Look at the runbook.", rule = "ALARM(a)" } }
+  }
+
+  assert {
+    condition     = length(aws_cloudwatch_composite_alarm.this["health"].alarm_name) == 255
+    error_message = "A long name must be accepted."
+  }
+}
+
+run "composite_quoted_name_fails" {
+  command = plan
+
+  variables {
+    alarms           = { cpu = var.simple_alarm, errors = var.simple_alarm }
+    composite_alarms = { health = { description = "Look at the runbook.", rule = "ALARM(\"cpu\")" } }
+  }
+
+  expect_failures = [var.composite_alarms]
+}
+
+run "composite_space_around_fails" {
+  command = plan
+
+  variables {
+    alarms           = { cpu = var.simple_alarm, errors = var.simple_alarm }
+    composite_alarms = { health = { description = "Look at the runbook.", rule = " ALARM(cpu)" } }
+  }
+
+  expect_failures = [var.composite_alarms]
+}
+
+run "composite_empty_rule_fails" {
+  command = plan
+
+  variables {
+    alarms           = { cpu = var.simple_alarm, errors = var.simple_alarm }
+    composite_alarms = { health = { description = "Look at the runbook.", rule = "" } }
+  }
+
+  expect_failures = [var.composite_alarms]
+}
+
+run "composite_unknown_key_fails" {
+  command = plan
+
+  variables {
+    alarms           = { cpu = var.simple_alarm, errors = var.simple_alarm }
+    composite_alarms = { health = { description = "Look at the runbook.", rule = "ALARM(disk)" } }
+  }
+
+  expect_failures = [var.composite_alarms]
+}
+
+run "composite_lower_case_word_fails" {
+  command = plan
+
+  variables {
+    alarms           = { cpu = var.simple_alarm, errors = var.simple_alarm }
+    composite_alarms = { health = { description = "Look at the runbook.", rule = "ALARM(cpu) and OK(errors)" } }
+  }
+
+  expect_failures = [var.composite_alarms]
+}
+
+run "composite_open_parenthesis_fails" {
+  command = plan
+
+  variables {
+    alarms           = { cpu = var.simple_alarm, errors = var.simple_alarm }
+    composite_alarms = { health = { description = "Look at the runbook.", rule = "(ALARM(cpu)" } }
+  }
+
+  expect_failures = [var.composite_alarms]
+}
+
+run "composite_unused_other_fails" {
+  command = plan
+
+  variables {
+    alarms           = { cpu = var.simple_alarm, errors = var.simple_alarm }
+    composite_alarms = { health = { description = "Look at the runbook.", rule = "ALARM(cpu)", other_alarms = { db = "x" } } }
+  }
+
+  expect_failures = [var.composite_alarms]
+}
+
+run "composite_other_same_key_fails" {
+  command = plan
+
+  variables {
+    alarms           = { cpu = var.simple_alarm, errors = var.simple_alarm }
+    composite_alarms = { health = { description = "Look at the runbook.", rule = "ALARM(cpu)", other_alarms = { cpu = "x" } } }
+  }
+
+  expect_failures = [var.composite_alarms]
+}
+
+run "composite_other_quote_fails" {
+  command = plan
+
+  variables {
+    alarms           = { cpu = var.simple_alarm, errors = var.simple_alarm }
+    composite_alarms = { health = { description = "Look at the runbook.", rule = "ALARM(db)", other_alarms = { db = "a\"b" } } }
+  }
+
+  expect_failures = [var.composite_alarms]
+}
+
+run "composite_six_actions_fails" {
+  command = plan
+
+  variables {
+    alarms           = { cpu = var.simple_alarm, errors = var.simple_alarm }
+    composite_alarms = { health = { description = "Look at the runbook.", rule = "ALARM(cpu)", alarm_actions = [for i in range(6) : "arn:aws:sns:us-east-1:111122223333:alerts${i}"] } }
+  }
+
+  expect_failures = [var.composite_alarms]
+}
+
+run "composite_bad_action_fails" {
+  command = plan
+
+  variables {
+    alarms           = { cpu = var.simple_alarm, errors = var.simple_alarm }
+    composite_alarms = { health = { description = "Look at the runbook.", rule = "ALARM(cpu)", ok_actions = ["arn:aws:sqs:us-east-1:111122223333:q"] } }
+  }
+
+  expect_failures = [var.composite_alarms]
+}
+
+run "composite_negative_wait_fails" {
+  command = plan
+
+  variables {
+    alarms           = { cpu = var.simple_alarm, errors = var.simple_alarm }
+    composite_alarms = { health = { description = "Look at the runbook.", rule = "ALARM(cpu)", suppressor = { alarm = "cpu", wait_seconds = -1 } } }
+  }
+
+  expect_failures = [var.composite_alarms]
+}
+
+run "composite_half_extension_fails" {
+  command = plan
+
+  variables {
+    alarms           = { cpu = var.simple_alarm, errors = var.simple_alarm }
+    composite_alarms = { health = { description = "Look at the runbook.", rule = "ALARM(cpu)", suppressor = { alarm = "cpu", extension_seconds = 1.5 } } }
+  }
+
+  expect_failures = [var.composite_alarms]
+}
+
+run "composite_empty_suppressor_fails" {
+  command = plan
+
+  variables {
+    alarms           = { cpu = var.simple_alarm, errors = var.simple_alarm }
+    composite_alarms = { health = { description = "Look at the runbook.", rule = "ALARM(cpu)", suppressor = { alarm = "" } } }
+  }
+
+  expect_failures = [var.composite_alarms]
+}
+
+run "composite_rule_too_long_fails" {
+  command = plan
+
+  variables {
+    alarms           = { cpu = var.simple_alarm, errors = var.simple_alarm }
+    composite_alarms = { health = { description = "Look at the runbook.", rule = join(" OR ", [for i in range(260) : "ALARM(cpu)"]), other_alarms = {} } }
+    name             = replace(format("%40s", ""), " ", "n")
+  }
+
+  expect_failures = [aws_cloudwatch_composite_alarm.this["health"]]
+}
+
+run "composite_on" {
+  state_key = "composite"
+  command   = apply
+
+  variables {
+    alarms           = { cpu = var.simple_alarm, errors = var.simple_alarm }
+    composite_alarms = { health = { description = "Look at the runbook.", rule = "ALARM(cpu)" } }
+  }
+
+  assert {
+    condition     = length(aws_cloudwatch_composite_alarm.this) == 1
+    error_message = "The composite alarm must exist."
+  }
+}
+
+run "composite_off" {
+  state_key = "composite"
+  command   = apply
+
+  variables {
+    alarms = { cpu = var.simple_alarm, errors = var.simple_alarm }
+  }
+
+  assert {
+    condition     = length(aws_cloudwatch_composite_alarm.this) == 0 && length(aws_cloudwatch_metric_alarm.this) == 2
+    error_message = "The composite alarm must go away, and the others must stay."
+  }
+}
+
+run "composite_null_input" {
+  command = plan
+
+  variables {
+    alarms           = { cpu = var.simple_alarm, errors = var.simple_alarm }
+    composite_alarms = null
+  }
+
+  assert {
+    condition     = length(aws_cloudwatch_composite_alarm.this) == 0
+    error_message = "Null must behave like not set."
+  }
 }

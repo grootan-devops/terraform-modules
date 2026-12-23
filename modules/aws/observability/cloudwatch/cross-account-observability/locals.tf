@@ -8,36 +8,46 @@ locals {
     ManagedBy   = "Terraform"
   }
 
-  tags = merge(var.tags, local.governance_tags)
+  resource_types = {
+    metrics              = ["AWS::CloudWatch::Metric"]
+    logs                 = ["AWS::Logs::LogGroup"]
+    traces               = ["AWS::XRay::Trace"]
+    application_signals  = ["AWS::ApplicationSignals::Service", "AWS::ApplicationSignals::ServiceLevelObjective"]
+    application_insights = ["AWS::ApplicationInsights::Application"]
+    internet_monitors    = ["AWS::InternetMonitor::Monitor"]
+  }
 
-  sink_set = var.sink.create ? toset(["this"]) : toset([])
-  link_set = var.link.create ? toset(["this"]) : toset([])
+  allowed_sources = try(var.sink.allowed_sources, [])
 
-  sink_policy_enabled = var.sink.create && (length(var.sink.source_account_ids) > 0 || var.sink.source_org_id != null)
-
-  source_account_statement = length(var.sink.source_account_ids) > 0 ? [{
-    Sid       = "AllowListedSourceAccounts"
-    Effect    = "Allow"
-    Principal = { AWS = [for id in var.sink.source_account_ids : "arn:${data.aws_partition.current.partition}:iam::${id}:root"] }
-    Action    = ["oam:CreateLink", "oam:UpdateLink"]
-    Resource  = "*"
-  }] : []
-
-  source_org_statement = var.sink.source_org_id != null ? [{
-    Sid       = "AllowSourceOrganization"
-    Effect    = "Allow"
-    Principal = { AWS = "*" }
-    Action    = ["oam:CreateLink", "oam:UpdateLink"]
-    Resource  = "*"
-    Condition = {
-      StringEquals = { "aws:PrincipalOrgID" = var.sink.source_org_id }
+  allowed_principals = {
+    AllowAccounts = {
+      sources    = sort([for source in local.allowed_sources : source if can(regex("^[0-9]{12}$", source))])
+      conditions = {}
     }
-  }] : []
+    AllowOrganization = {
+      sources    = sort([for source in local.allowed_sources : source if can(regex("^o-[a-z0-9]+$", source))])
+      conditions = { operator = "StringEquals", key = "aws:PrincipalOrgID", suffix = "" }
+    }
+    AllowOrganizationalUnits = {
+      sources    = sort([for source in local.allowed_sources : source if endswith(source, "/")])
+      conditions = { operator = "ForAnyValue:StringLike", key = "aws:PrincipalOrgPaths", suffix = "*" }
+    }
+  }
 
-  sink_policy_json = jsonencode({
-    Version   = "2012-10-17"
-    Statement = concat(local.source_account_statement, local.source_org_statement)
+  sink_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      for sid, allowed in local.allowed_principals : {
+        Sid       = sid
+        Effect    = "Allow"
+        Principal = { AWS = sid == "AllowAccounts" ? allowed.sources : ["*"] }
+        Action    = ["oam:CreateLink", "oam:UpdateLink"]
+        Resource  = "*"
+        Condition = merge(
+          { "ForAllValues:StringEquals" = { "oam:ResourceTypes" = sort(flatten([for kind in try(var.sink.share, []) : local.resource_types[kind]])) } },
+          { for operator in compact([try(allowed.conditions.operator, null)]) : operator => { (allowed.conditions.key) = [for source in allowed.sources : "${source}${allowed.conditions.suffix}"] } },
+        )
+      } if length(allowed.sources) > 0
+    ]
   })
-
-  link_configuration_enabled = var.link.log_group_filter != null || var.link.metric_filter != null
 }

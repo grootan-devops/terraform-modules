@@ -92,14 +92,31 @@ variable "log_group_name" {
   }
 }
 
-variable "kms_key_arn" {
-  description = "ARN of the customer managed KMS key that encrypts the log group and the anomaly detector. Required. CloudWatch Logs takes the key ARN only (no key ID, no alias); single-Region (key/<uuid>) and multi-Region (key/mrk-<32 hex>) key ARNs are accepted; the key must be symmetric and in the same account, Region and partition. Create the key with security/kms at the root of your stack and pass its arn."
+variable "encryption" {
+  description = "Encryption at rest of the log group and the anomaly detector: customer_key uses kms_key_arn, aws_key uses a key that AWS owns. CloudWatch Logs always encrypts."
   type        = string
+  default     = "customer_key"
   nullable    = false
 
   validation {
-    condition     = length(var.kms_key_arn) <= 256 && can(regex("^arn:aws[a-z-]*:kms:[a-z0-9-]+:[0-9]{12}:key/([0-9a-f-]{36}|mrk-[0-9a-f]{32})$", var.kms_key_arn))
-    error_message = "kms_key_arn must be a KMS key ARN (arn:<partition>:kms:<region>:<account>:key/<key-id>, where <key-id> is a 36-character key ID or mrk-<32 hex> for a multi-Region key; at most 256 characters). Key IDs, aliases and AWS managed keys are not accepted. Got \"${var.kms_key_arn}\"."
+    condition     = contains(["customer_key", "aws_key"], var.encryption)
+    error_message = "encryption must be customer_key or aws_key. Got \"${var.encryption}\"."
+  }
+}
+
+variable "kms_key_arn" {
+  description = "ARN of the customer managed KMS key. Required while encryption is customer_key. It must be symmetric and in the same account and Region, and its policy must allow CloudWatch Logs; see the README. Create it with security/kms."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.kms_key_arn == null || can(regex("^arn:aws[a-z-]*:kms:[a-z0-9-]+:[0-9]{12}:key/([0-9a-f-]{36}|mrk-[0-9a-f]{32})$", var.kms_key_arn))
+    error_message = "kms_key_arn must be a KMS key ARN. Key IDs and aliases are not accepted. Got \"${coalesce(var.kms_key_arn, "null")}\"."
+  }
+
+  validation {
+    condition     = (var.encryption == "customer_key") == (var.kms_key_arn != null)
+    error_message = "kms_key_arn is needed exactly when encryption is customer_key. Got encryption \"${var.encryption}\" and kms_key_arn \"${coalesce(var.kms_key_arn, "null")}\"."
   }
 }
 
@@ -439,5 +456,165 @@ variable "anomaly_detector" {
   validation {
     condition     = !var.anomaly_detector.create || var.log_group_class == "STANDARD"
     error_message = "anomaly_detector needs log_group_class = \"STANDARD\". Got log_group_class = \"${var.log_group_class}\"."
+  }
+}
+
+variable "transformer" {
+  description = "Steps that turn each log event into structured JSON when it arrives, in this order. Each step sets one action, and the first is a parser. Set apply_on_transformed_logs in a filter to use the result."
+  type = list(object({
+    parse_aws  = optional(string)
+    parse_ocsf = optional(string)
+    parse_json = optional(object({
+      source      = optional(string)
+      destination = optional(string)
+    }))
+    parse_key_value = optional(object({
+      source              = optional(string)
+      destination         = optional(string)
+      field_delimiter     = optional(string)
+      key_value_delimiter = optional(string)
+      key_prefix          = optional(string)
+      non_match_value     = optional(string)
+      overwrite           = optional(bool, false)
+    }))
+    csv = optional(object({
+      source          = optional(string)
+      columns         = optional(list(string))
+      delimiter       = optional(string)
+      quote_character = optional(string)
+    }))
+    grok = optional(object({
+      match  = string
+      source = optional(string)
+    }))
+    add_keys          = optional(list(object({ key = string, value = string, overwrite = optional(bool, false) })))
+    copy_value        = optional(list(object({ source = string, target = string, overwrite = optional(bool, false) })))
+    move_keys         = optional(list(object({ source = string, target = string, overwrite = optional(bool, false) })))
+    rename_keys       = optional(list(object({ key = string, rename_to = string, overwrite = optional(bool, false) })))
+    delete_keys       = optional(list(string))
+    split_string      = optional(list(object({ source = string, delimiter = string })))
+    substitute_string = optional(list(object({ source = string, from = string, to = string })))
+    trim_string       = optional(list(string))
+    lower_case_string = optional(list(string))
+    upper_case_string = optional(list(string))
+    type_converter    = optional(list(object({ key = string, type = string })))
+    date_time_converter = optional(object({
+      source          = string
+      target          = string
+      match_patterns  = list(string)
+      source_timezone = optional(string)
+      target_timezone = optional(string)
+      target_format   = optional(string)
+      locale          = optional(string)
+    }))
+    list_to_map = optional(object({
+      source            = string
+      key               = string
+      value_key         = optional(string)
+      target            = optional(string)
+      flatten           = optional(bool, false)
+      flattened_element = optional(string)
+    }))
+  }))
+  default  = []
+  nullable = false
+
+  validation {
+    condition     = alltrue([for step in var.transformer : step != null]) && length(var.transformer) <= 20
+    error_message = "transformer allows at most 20 steps, and none may be null. Got ${length(var.transformer)}."
+  }
+
+  validation {
+    condition     = alltrue([for step in var.transformer : step == null || try(length([for value in values(step) : true if value != null]) == 1, false)])
+    error_message = "transformer steps must set exactly one action each. Invalid steps, counted from 1: ${join(", ", [for index, step in var.transformer : index + 1 if !(step == null || try(length([for value in values(step) : true if value != null]) == 1, false))])}."
+  }
+
+  validation {
+    condition     = length(var.transformer) == 0 || try(length([for name in ["parse_aws", "parse_ocsf", "parse_json", "parse_key_value", "csv", "grok"] : name if var.transformer[0][name] != null]) == 1, false)
+    error_message = "transformer must start with a parser: parse_aws, parse_ocsf, parse_json, parse_key_value, csv or grok."
+  }
+
+  validation {
+    condition     = alltrue([for step in var.transformer : step == null || try(step.parse_aws == null || contains(["cloudfront", "postgres", "route53", "vpc", "waf"], step.parse_aws), false)])
+    error_message = "transformer parse_aws must be cloudfront, postgres, route53, vpc or waf. Invalid steps, counted from 1: ${join(", ", [for index, step in var.transformer : index + 1 if !(step == null || try(step.parse_aws == null || contains(["cloudfront", "postgres", "route53", "vpc", "waf"], step.parse_aws), false))])}."
+  }
+
+  validation {
+    condition     = alltrue([for step in var.transformer : step == null || try(step.parse_ocsf == null || contains(["CloudTrail", "Route53Resolver", "VPCFlow", "EKSAudit", "AWSWAF"], step.parse_ocsf), false)])
+    error_message = "transformer parse_ocsf must be CloudTrail, Route53Resolver, VPCFlow, EKSAudit or AWSWAF. Invalid steps, counted from 1: ${join(", ", [for index, step in var.transformer : index + 1 if !(step == null || try(step.parse_ocsf == null || contains(["CloudTrail", "Route53Resolver", "VPCFlow", "EKSAudit", "AWSWAF"], step.parse_ocsf), false))])}."
+  }
+
+  validation {
+    condition     = alltrue([for step in var.transformer : step == null || try(alltrue([for list in [step.add_keys, step.copy_value, step.move_keys, step.rename_keys, step.type_converter] : list == null || try(length(list) >= 1 && length(list) <= 5, false)]) && alltrue([for list in [step.split_string, step.substitute_string] : list == null || try(length(list) >= 1 && length(list) <= 10, false)]), false)])
+    error_message = "transformer lists allow 1 to 5 entries, and split_string and substitute_string 1 to 10. Invalid steps, counted from 1: ${join(", ", [for index, step in var.transformer : index + 1 if !(step == null || try(alltrue([for list in [step.add_keys, step.copy_value, step.move_keys, step.rename_keys, step.type_converter] : list == null || try(length(list) >= 1 && length(list) <= 5, false)]) && alltrue([for list in [step.split_string, step.substitute_string] : list == null || try(length(list) >= 1 && length(list) <= 10, false)]), false))])}."
+  }
+
+  validation {
+    condition     = alltrue([for step in var.transformer : step == null || try(step.type_converter == null || alltrue([for entry in step.type_converter : contains(["integer", "double", "string", "boolean"], entry.type)]), false)])
+    error_message = "transformer type_converter types must be integer, double, string or boolean. Invalid steps, counted from 1: ${join(", ", [for index, step in var.transformer : index + 1 if !(step == null || try(step.type_converter == null || alltrue([for entry in step.type_converter : contains(["integer", "double", "string", "boolean"], entry.type)]), false))])}."
+  }
+
+  validation {
+    condition     = alltrue([for step in var.transformer : step == null || try(step.list_to_map == null || (step.list_to_map.flatten ? contains(["first", "last"], step.list_to_map.flattened_element) : step.list_to_map.flattened_element == null), false)])
+    error_message = "transformer list_to_map needs flattened_element first or last exactly when flatten is true. Invalid steps, counted from 1: ${join(", ", [for index, step in var.transformer : index + 1 if !(step == null || try(step.list_to_map == null || (step.list_to_map.flatten ? contains(["first", "last"], step.list_to_map.flattened_element) : step.list_to_map.flattened_element == null), false))])}."
+  }
+
+  validation {
+    condition     = alltrue([for name in ["parse_aws", "parse_ocsf", "grok", "add_keys", "copy_value"] : length([for step in var.transformer : true if try(step[name] != null, false)]) <= 1])
+    error_message = "transformer allows parse_aws, parse_ocsf, grok, add_keys and copy_value once each."
+  }
+
+  validation {
+    condition     = length(var.transformer) == 0 || var.log_group_class == "STANDARD"
+    error_message = "transformer needs log_group_class = \"STANDARD\". Got \"${var.log_group_class}\"."
+  }
+}
+
+variable "saved_queries" {
+  description = "CloudWatch Logs Insights queries to keep in the console for this log group: name to query."
+  type        = map(string)
+  default     = {}
+  nullable    = false
+
+  validation {
+    condition     = alltrue([for key in keys(var.saved_queries) : length(trimspace(key)) > 0 && length(key) <= 190])
+    error_message = "saved_queries names must be 1 to 190 characters."
+  }
+
+  validation {
+    condition     = alltrue([for query in values(var.saved_queries) : try(length(trimspace(query)) > 0 && length(query) <= 10000, false)])
+    error_message = "saved_queries must be 1 to 10,000 characters. Invalid: ${join(", ", [for key, query in var.saved_queries : key if !try(length(trimspace(query)) > 0 && length(query) <= 10000, false)])}."
+  }
+}
+
+variable "alarms" {
+  description = "Alarms for this log group, off by default: set create = true. disabled skips single alarms and thresholds changes them. Both use the alarm keys <subscription>_delivery_errors, <subscription>_delivery_throttling, transformation_errors, anomalies, <metric filter>_count, incoming_bytes and incoming_events. The last three exist only with a threshold."
+  type = object({
+    create        = optional(bool, false)
+    sns_topic_arn = optional(string, null)
+    disabled      = optional(set(string), [])
+    thresholds    = optional(map(number), {})
+  })
+  default  = {}
+  nullable = false
+
+  validation {
+    condition     = var.alarms.sns_topic_arn == null || can(regex("^arn:aws[a-z-]*:sns:[a-z0-9-]+:[0-9]{12}:[A-Za-z0-9_-]{1,256}(\\.fifo)?$", var.alarms.sns_topic_arn))
+    error_message = "alarms.sns_topic_arn must be null or an SNS topic ARN. Got \"${coalesce(var.alarms.sns_topic_arn, "null")}\"."
+  }
+
+  validation {
+    condition     = alltrue([for key in var.alarms.disabled : contains(keys(local.possible_alarms), key)])
+    error_message = "alarms.disabled has unknown keys: ${join(", ", [for key in var.alarms.disabled : key if !contains(keys(local.possible_alarms), key)])}. Allowed: ${join(", ", keys(local.possible_alarms))}."
+  }
+
+  validation {
+    condition     = alltrue([for key in keys(var.alarms.thresholds) : contains(keys(local.possible_alarms), key)])
+    error_message = "alarms.thresholds has unknown keys: ${join(", ", [for key in keys(var.alarms.thresholds) : key if !contains(keys(local.possible_alarms), key)])}. Allowed: ${join(", ", keys(local.possible_alarms))}."
+  }
+
+  validation {
+    condition     = alltrue([for value in values(var.alarms.thresholds) : try(value > 0, false)])
+    error_message = "alarms.thresholds must be above 0. Invalid keys: ${join(", ", [for key, value in var.alarms.thresholds : key if !try(value > 0, false)])}."
   }
 }

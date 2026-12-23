@@ -13,20 +13,32 @@ provider "aws" {
   region = "us-east-1"
 }
 
-# Monitoring account: one sink that accepts links from two source accounts.
-module "observability_sink" {
+provider "aws" {
+  alias  = "orders"
+  region = "us-east-1"
+
+  assume_role {
+    role_arn = "arn:aws:iam::444455556666:role/terraform"
+  }
+}
+
+module "monitoring" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/observability/cloudwatch/cross-account-observability?ref=<version>"
 
   application = "platform"
   environment = "prod"
   name        = "monitoring"
 
-  sink = {
-    create             = true
-    source_account_ids = ["111122223333", "444455556666"]
-  }
+  sink = { allowed_sources = ["444455556666"] }
 }
 
-output "sink_arn" {
-  value = module.observability_sink.sink_arn
+module "orders" {
+  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/observability/cloudwatch/cross-account-observability?ref=<version>"
+  providers = { aws = aws.orders }
+
+  application = "orders"
+  environment = "prod"
+  name        = "monitoring"
+
+  links = { monitoring = { sink_arn = module.monitoring.sink_arn } }
 }

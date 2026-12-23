@@ -14,10 +14,27 @@ locals {
     for key in keys(var.alarms) : key => "${local.rendered_name}-${key}"
   }
 
+  composite_alarm_names = {
+    for key in keys(var.composite_alarms) : key => "${local.rendered_name}-${key}"
+  }
+
+  composite_references = {
+    for key, alarm in var.composite_alarms : key => merge(
+      { for child in keys(var.alarms) : child => aws_cloudwatch_metric_alarm.this[child].alarm_name },
+      alarm.other_alarms,
+    )
+  }
+
+  composite_rules = {
+    for key, alarm in var.composite_alarms : key => join("", [
+      for token in regexall("[^A-Za-z0-9_-]+|[A-Za-z0-9_-]+", alarm.rule) :
+      contains(keys(local.composite_references[key]), token) ? "\"${local.composite_references[key][token]}\"" : token
+    ])
+  }
+
   mute_rule_names = {
     for key in keys(var.mute_rules) : key => "${local.rendered_name}-${key}"
   }
 
-  # A per-alarm alarm_actions or ok_actions list replaces this default.
   default_actions = var.sns_topic_arn == null ? [] : [var.sns_topic_arn]
 }

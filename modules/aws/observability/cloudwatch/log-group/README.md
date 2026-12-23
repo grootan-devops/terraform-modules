@@ -1,142 +1,170 @@
 # AWS CloudWatch Log Group Module
 
-Creates one CloudWatch Logs log group, encrypted with the caller's customer managed KMS key, with
-its retention and log class. Optionally it owns the per-log-group children: a data protection
-(masking) policy, a field index policy, an anomaly detector, metric filters, subscription filters,
-pre-created log streams, and a log-group-scoped resource policy for AWS service producers. Service
-modules call it to get a log group whose name their service fixes (for example
-`/aws/lambda/<function>`).
+Creates one encrypted CloudWatch log group, and everything that belongs to it: metrics from log lines, sending logs on,
+masking of personal data, search indexes, structured logs and saved queries. Every service module of this repository uses
+it for its own logs.
+
+With only the required inputs it creates a log group that is encrypted with your key and keeps logs for 7 days.
 
 ### Architecture & Managed Resources
 
-This table stands in for the architecture diagram from the standard 11 template; whether a table
-is enough is a standard owner decision.
+```mermaid
+flowchart LR
+  kms[security/kms] -->|kms_key_arn| lg[aws_cloudwatch_log_group.this]
+  producers[producers] --> rp[aws_cloudwatch_log_resource_policy.this]
+  transformerin[transformer] --> tr[aws_cloudwatch_log_transformer.this]
+  mfin[metric_filters] --> mf["aws_cloudwatch_log_metric_filter.this[key]"]
+  sfin[subscription_filters] --> sf["aws_cloudwatch_log_subscription_filter.this[key]"]
+  dpin[data_protection] --> dp[aws_cloudwatch_log_data_protection_policy.this]
+  ixin[index_policy] --> ix[aws_cloudwatch_log_index_policy.this]
+  adin[anomaly_detector] --> ad[aws_cloudwatch_log_anomaly_detector.this]
+  qin[saved_queries] --> q["aws_cloudwatch_query_definition.this[name]"]
+  rp --> lg
+  tr --> lg
+  dp --> lg
+  ix --> lg
+  ad --> lg
+  q --> lg
+  mf --> lg
+  sf --> lg
+  lg -->|metrics| alarm[module.alarms]
+  mf -->|metric| alarm
+```
 
-| Resource | File | Created when |
+| Resource | Created | Controlled by |
 | --- | --- | --- |
-| `aws_cloudwatch_log_group.this` | `log_group.tf` | Always |
-| `aws_cloudwatch_log_resource_policy.this` (resource scope, `resource_arn` = the log group) | `resource_policy.tf` | `producers` is non-empty |
-| `aws_cloudwatch_log_data_protection_policy.this` | `data_protection.tf` | `data_protection.create = true` |
-| `aws_cloudwatch_log_index_policy.this` | `index_policy.tf` | `index_policy.create = true` |
-| `aws_cloudwatch_log_metric_filter.this[key]` | `metric_filter.tf` | One per `metric_filters` key |
-| `aws_cloudwatch_log_subscription_filter.this[key]` | `subscription_filter.tf` | One per `subscription_filters` key |
-| `aws_cloudwatch_log_stream.this[name]` | `log_stream.tf` | One per `log_streams` entry |
-| `aws_cloudwatch_log_anomaly_detector.this` | `anomaly_detector.tf` | `anomaly_detector.create = true` |
-| `data.aws_kms_key.this`, `data.aws_caller_identity.current`, `data.aws_region.current`, `data.aws_partition.current` | `data.tf` | Always (inline key check) |
-| `data.aws_cloudwatch_log_data_protection_policy_document.this` | `data.tf` | `data_protection.create = true` |
+| `aws_cloudwatch_log_group.this` | Always | `log_group_name`, `retention_in_days`, `log_group_class`, `protection`, `encryption` |
+| `aws_cloudwatch_log_stream.this["<name>"]` | One per entry | `log_streams` |
+| `aws_cloudwatch_log_resource_policy.this[0]` | When asked | `producers` |
+| `aws_cloudwatch_log_transformer.this[0]` | When asked | `transformer` |
+| `aws_cloudwatch_log_metric_filter.this["<key>"]` | One per entry | `metric_filters` |
+| `aws_cloudwatch_log_subscription_filter.this["<key>"]` | One per entry | `subscription_filters` |
+| `aws_cloudwatch_log_data_protection_policy.this[0]` | When asked | `data_protection` |
+| `aws_cloudwatch_log_index_policy.this[0]` | When asked | `index_policy` |
+| `aws_cloudwatch_log_anomaly_detector.this[0]` | When asked | `anomaly_detector` |
+| `aws_cloudwatch_query_definition.this["<name>"]` | One per entry | `saved_queries` |
+| `module.alarms`: `aws_cloudwatch_metric_alarm` | One per alarm | `alarms` |
 
-There is no top-level `create`; each optional child has its own switch or is an empty collection.
+#### Choosing inputs
 
-**Names.** The log group is named by `log_group_name`, which the calling service fixes. It is not
-the rendered name, a recorded deviation from standard 12 because AWS services mandate their log
-group names. The rendered name `<application>-<environment>-<name>` is the `Name` tag and the base
-for child names: metric and subscription filters are `<rendered_name>-<key>`, the anomaly detector
-is `<rendered_name>-anomaly`, and the data protection policy document is named `<rendered_name>`.
-Log stream names are caller input. `application` and `name` may contain only letters, digits,
-spaces and `_ . / = + - @` (the tag value character set without `:`, which filter names do not
-allow), and the rendered name is limited to 256 characters (248 when the anomaly detector is on,
-because `-anomaly` is appended), so the `Name` tag and every child name (at most 321 characters
-against AWS's 512) are valid at plan.
+| You need | Use |
+| --- | --- |
+| Logs for longer, or for ever | `retention_in_days`. `0` keeps them for ever |
+| An alarm when a word appears in the logs | `metric_filters`, and `alarms` with a threshold for it |
+| Logs in S3, OpenSearch or a Lambda function | `subscription_filters` |
+| An AWS service that writes here itself | `producers` |
+| Personal data hidden | `data_protection`. It hides only logs that arrive afterwards |
+| Text logs as JSON, or fields renamed | `transformer` |
+| Faster and cheaper searches | `index_policy` |
+| To hear about unusual log lines | `anomaly_detector` |
+| Cheaper storage for logs that you rarely read | `log_group_class = "INFREQUENT_ACCESS"` |
 
-**Tags.** `local.tags` (caller `tags` merged first, governance tags `Application`, `Environment`,
-`Name`, `ManagedBy` last) on the log group and on the anomaly detector (with `Name` =
-`<rendered_name>-anomaly`). The other children have no `tags` argument in the provider.
+Only the class `STANDARD` supports `metric_filters`, `subscription_filters`, `transformer`, `index_policy` and
+`anomaly_detector`. With another class they fail at plan.
 
-**Defaults** (the same in every environment; `environment` is a label only):
+#### Transformer steps
 
-| Setting | Default | Notes |
+`transformer` is a list. Each step has one action, and the first is a parser.
+
+| Action | Value |
+| --- | --- |
+| `parse_aws` | `cloudfront`, `postgres`, `route53`, `vpc` or `waf`: logs of that service |
+| `parse_ocsf` | `CloudTrail`, `Route53Resolver`, `VPCFlow`, `EKSAudit` or `AWSWAF`, into the OCSF format |
+| `parse_json` | `{ source, destination }`, or `{}` for the whole line |
+| `parse_key_value` | `{ source, destination, field_delimiter, key_value_delimiter, key_prefix, non_match_value, overwrite }` |
+| `csv` | `{ source, columns, delimiter, quote_character }` |
+| `grok` | `{ match, source }` |
+| `add_keys` | List of `{ key, value, overwrite }` |
+| `copy_value`, `move_keys` | List of `{ source, target, overwrite }` |
+| `rename_keys` | List of `{ key, rename_to, overwrite }` |
+| `delete_keys`, `trim_string`, `lower_case_string`, `upper_case_string` | List of fields |
+| `split_string` | List of `{ source, delimiter }` |
+| `substitute_string` | List of `{ source, from, to }` |
+| `type_converter` | List of `{ key, type }`: `integer`, `double`, `string` or `boolean` |
+| `date_time_converter` | `{ source, target, match_patterns, source_timezone, target_timezone, target_format, locale }` |
+| `list_to_map` | `{ source, key, value_key, target, flatten, flattened_element }` |
+
+#### Accounts and Regions
+
+| Need | How |
+| --- | --- |
+| Create it in another account | One call for each account: `providers = { aws = aws.<alias> }` |
+| Use it from another account | To see the logs: `observability/cloudwatch/cross-account-observability`. To copy them: `subscription_filters` with the ARN of a CloudWatch Logs destination in the other account |
+| Create it in another Region | One call for each Region: `providers = { aws = aws.<alias> }`. The key must be in the same Region |
+| Copy it to other Regions | Not covered yet: AWS can do it with a centralization rule for the organization |
+
+#### Argument coverage
+
+Every argument of the ten resources in `hashicorp/aws` v6.75.0, and the input that sets it.
+
+| Resource | Argument | Input |
 | --- | --- | --- |
-| `retention_in_days` | `7` | `0` means never expire and has no cost cap. Ignored for `DELIVERY`, where AWS fixes retention. An account-level retention policy overrides it. |
-| `log_group_class` | `STANDARD` | Read at create only (see Known caveats). |
-| `protection.deletion_protection_enabled` | `false` | Blocks `DeleteLogGroup` in AWS when `true`. |
-| `protection.skip_destroy` | `false` | When `true`, destroy removes the group from state and leaves it, with its data, in AWS. |
-| Every child | off | `create = false` or an empty map or set. |
+| `aws_cloudwatch_log_group` | `name` | `log_group_name` |
+| | `name_prefix` | Not an input: the name is always known |
+| | `kms_key_id` | `encryption` and `kms_key_arn` |
+| | `deletion_protection_enabled`, `skip_destroy` | Same name in `protection` |
+| | `retention_in_days`, `log_group_class`, `tags` | Same name |
+| `aws_cloudwatch_log_stream` | `name` | `log_streams` |
+| `aws_cloudwatch_log_resource_policy` | `policy_document` | `producers` |
+| `aws_cloudwatch_log_transformer` | `transformer_config` | `transformer` |
+| `aws_cloudwatch_log_metric_filter` | All | `metric_filters` |
+| `aws_cloudwatch_log_subscription_filter` | All | Same name in `subscription_filters` |
+| `aws_cloudwatch_log_data_protection_policy` | `policy_document` | `data_protection` |
+| `aws_cloudwatch_log_index_policy` | `policy_document` | `index_policy` |
+| `aws_cloudwatch_log_anomaly_detector` | `anomaly_visibility_time` | `anomaly_detector.visibility_days` |
+| | `kms_key_id` | The key of the log group |
+| | All others | Same name in `anomaly_detector` |
+| `aws_cloudwatch_query_definition` | `name`, `query_string` | `saved_queries` |
 
-**Class compatibility** (checked at plan; AWS log classes page):
+#### What Terraform does not show
 
-| Feature | `STANDARD` | `INFREQUENT_ACCESS` | `DELIVERY` |
-| --- | --- | --- | --- |
-| Metric filters, subscription filters, field index policy, anomaly detector | Yes | Fails at plan | Fails at plan |
-| Data protection, log streams, producers resource policy | Yes | Yes | Allowed at plan; not confirmed, sandbox (OQ13) |
-| KMS (`kms_key_arn`) | Yes | Yes | Allowed at plan; not confirmed, sandbox (OQ13) |
-
-**Alarms.** This module creates no alarms and has no `alarms` object (standard 3.1 exemption): a log
-group is passive state. The service module that owns the workload builds alarm entries from this
-module's outputs and passes them to `observability/cloudwatch/alarm`. Candidate keys, all off and
-owned by the consumer:
-
-| Key | Namespace | Metric | Dimensions | Suggested threshold |
-| --- | --- | --- | --- | --- |
-| `subscription_delivery_errors` | `AWS/Logs` | `DeliveryErrors` (Sum) | `LogGroupName`, `DestinationType`, `FilterName` | `>= 1` |
-| `subscription_delivery_throttling` | `AWS/Logs` | `DeliveryThrottling` (Sum) | same | `>= 1` |
-| `<metric_filters key>` | the filter's `metric_namespace` | the filter's `metric_name` | the filter's `dimensions` | set by the owning service |
-
-AWS retries retryable delivery errors for up to 24 hours and does not retry
-`AccessDeniedException` or `ResourceNotFoundException`; without an alarm those fail silently.
-The `DestinationType` dimension values are not documented (OQ18).
-
-**Backup and recovery.** No backup vault: AWS Backup does not list CloudWatch Logs as a supported
-resource type (standard 3.2 exemption). The retention control is `retention_in_days` (default 7).
-Destroying the log group deletes its data; `protection.skip_destroy` and
-`protection.deletion_protection_enabled` guard against that. Export to S3 or a subscription to
-Firehose is the caller's archive path.
-
-**High availability.** CloudWatch Logs is regional by design and has no AZ setting, so there is no
-`ha` object. The recovery path is the retention window and any subscription the caller sets.
+- Settings for the whole account win over these: an account policy for retention, data protection or subscriptions.
+- Whether a subscription delivers. Turn on [`alarms`](#alarms).
 
 ### Security & Compliance Guardrails
 
-- **Encryption at rest.** The log group and the anomaly detector are encrypted with `kms_key_arn`,
-  which is required. There is no AWS owned or AWS managed key fallback. CloudWatch Logs accepts the
-  key ARN only, so the input takes only the ARN form: `key/<36-character key ID>` or, for a
-  multi-Region key, `key/mrk-<32 hex>`.
-- **Inline key check** (`data.tf`, standard 3.3). Postconditions on `data.aws_kms_key.this`:
-  the key is enabled; `key_manager = CUSTOMER`; `key_spec` in `["SYMMETRIC_DEFAULT"]` (CloudWatch
-  Logs supports only symmetric keys); `key_usage = ENCRYPT_DECRYPT`; the key is in the caller's
-  account; and, specific to this module, the key's partition and Region equal the provider's,
-  because the logs service principal must be in the Region where the key is stored. The log group
-  and the detector reference `data.aws_kms_key.this.arn`, so the check runs before they are
-  created. When the key is created in the same apply, its ARN is unknown at plan and the check
-  runs at apply instead. No data source returns a key policy, so the module cannot verify that the
-  policy grants what the section [Caller key policy statements](#caller-key-policy-statements)
-  lists.
-- **Resource policy.** `producers` drives a module-written policy scoped to this log group:
-  `logs:CreateLogStream` and `logs:PutLogEvents` only, on `<log-group-arn>:log-stream:*`, with
-  `StringEquals aws:SourceAccount` and `ArnLike aws:SourceArn` (confused-deputy protection; each
-  producer needs at least one). Only AWS service principals are accepted.
-- **No IAM role** is created, so there is no `permissions_boundary_arn`. Subscription roles are
-  caller-owned inputs. No guardrails (SCP, deny statements) are added.
-- **Sensitive data.** Log events may contain secrets or personal data. `data_protection` audits and
-  masks matching data for events ingested after the policy exists. Do not put secrets in tags,
-  names or filter patterns; they appear in plans, billing and API responses. No input is marked
-  sensitive because none carries a secret.
-- **Plan-time validation** (standard 8.9). The limits in the input table and the combinations
-  below fail at plan with a message naming the bad value. Limits that depend on the content of a
-  filter pattern or on API rates are not checked (see [Quotas and limits](#quotas-and-limits)).
-  Combinations:
-  metric filters, subscription filters, index policy or anomaly detector with a class other than
-  `STANDARD`; metric filter `dimensions` with `default_value`; subscription `role_arn` present for
-  Lambda and Logs destinations or missing for Kinesis and Firehose; a Kinesis, Firehose or Lambda
-  destination outside the caller's account or a Logs destination outside the log group's Region
-  (preconditions); more than 5 subscription or 100 metric filters; the producers policy over
-  51,200 characters and the data protection policy over 30,720 (preconditions); the key outside
-  the log group's Region or partition (postcondition).
-- AWS security guidance. CloudWatch Logs has no separate best-practices page; its security
-  chapter is "Security in Amazon CloudWatch Logs"
-  (<https://docs.aws.amazon.com/AmazonCloudWatch/latest/logs/security.html>), and the IAM guidance
-  for the deployer and subscription roles is "Security best practices in IAM"
-  (<https://docs.aws.amazon.com/IAM/latest/UserGuide/best-practices.html>).
+- **Encrypted with your key by default.** `encryption = "aws_key"` uses a key that AWS owns. AWS always encrypts logs, so
+  there is no `off`.
+- **The key is checked before the log group is created:** enabled, yours, symmetric, and in the same account and Region.
+- `producers` may only write to this log group, and only for the accounts or ARNs that you name.
+- Log lines can hold passwords and personal data. Limit who may read them, and use `data_protection`.
+
+#### Key policy
+
+The key must allow CloudWatch Logs, or creating the log group fails. The
+[complete example](#complete-production-example) has both statements, for `key_policy_statements` of `security/kms`:
+
+| Statement | Needed for |
+| --- | --- |
+| `logs`: service `logs.<Region>.amazonaws.com`, limited to the log groups of your account | The log group, and the anomaly detector reading it |
+| `anomaly-detector`: the same service, limited to anomaly detectors | Only with `anomaly_detector.create = true` |
+
+People and roles that read encrypted logs need `kms:Decrypt` on the key too.
+
+#### Baseline features
+
+| Feature | Behaviour |
+| --- | --- |
+| Encryption | On by default with your key, see above. |
+| Deletion protection | `protection.deletion_protection_enabled`, off by default. |
+| Backup | AWS Backup does not support CloudWatch Logs. Keep logs with `retention_in_days`, or send a copy to S3 with `subscription_filters`. |
+| High availability | CloudWatch Logs is Regional and managed by AWS. |
+| Logging | This is the module for logs. Retention is always set: 7 days by default. |
+| Alarms | Off by default: `alarms = { create = true }`. See [Alarms](#alarms). |
 
 ## Requirements & Providers
 
 | Name | Version |
 | --- | --- |
-| Terraform | `>= 1.17.0` |
-| `hashicorp/aws` | `>= 6.75.0` |
+| terraform | `>= 1.17.0` |
+| aws (`hashicorp/aws`) | `>= 6.75.0` |
 
-Validated against `hashicorp/aws` **6.75.0**. The module declares no `provider` block and no
-`region` input; the calling stack's provider sets the Region. The unit tests load and pass on
-the latest Terraform release.
+Tested with Terraform 1.17.3 and provider 6.75.0, without AWS: the sandbox test has not run yet. On 2026-12-23 none of
+the resources or arguments was deprecated in the provider, and CloudWatch Logs was on none of the AWS maintenance,
+sunset or shutdown lists.
+
+AWS charges for each GB that arrives, is stored and is searched. `anomaly_detector` is free, `data_protection`
+is free for the Standard class and costs extra for each GB of Infrequent Access.
 
 ## Usage Examples
 
@@ -147,334 +175,413 @@ module "log_group" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/observability/cloudwatch/log-group?ref=<version>"
 
   application    = "orders"
-  environment    = "dev"
+  environment    = "prod"
   name           = "api"
-  log_group_name = "/aws/lambda/orders-dev-api"
-  kms_key_arn    = module.kms.arn
+  log_group_name = "/orders/prod/api"
+  kms_key_arn    = "arn:aws:kms:us-east-1:111122223333:key/1a2b3c4d-1a2b-4c3d-8e4f-1a2b3c4d5e6f"
 }
 ```
 
 ### Complete Production Example
 
+The logs of an API from start to end, with everything around them. All names and IDs are placeholders.
+
+| Module | Shows |
+| --- | --- |
+| `kms`, `alerts` | The key with its policy for CloudWatch Logs, SNS and alarms, and the topic for the alarms |
+| `archive_bucket`, `archive`, `live`, `send_logs_role` | Every log line to S3 through Firehose, errors to Kinesis, and the role for both |
+| `log_group` | The API logs with every feature of the class `STANDARD` |
+| `masking_audit`, `flow_logs` | Log groups that an AWS service writes to. `flow_logs` also goes to another account, where the CloudWatch Logs destination must allow this account |
+| `debug_logs` | Cheaper logs without a key of yours, which stay in AWS after a destroy |
+
 ```hcl
-module "log_group" {
+provider "aws" {
+  region = "us-east-1"
+}
+
+module "kms" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
+
+  application = "orders"
+  environment = "prod"
+  name        = "logs"
+
+  key_policy_statements = {
+    logs = {
+      principals = { Service = ["logs.us-east-1.amazonaws.com"] }
+      actions = [
+        "kms:Encrypt", "kms:Decrypt", "kms:ReEncryptFrom", "kms:ReEncryptTo", "kms:GenerateDataKey",
+        "kms:GenerateDataKeyWithoutPlaintext", "kms:DescribeKey",
+      ]
+      conditions = [
+        { test = "ArnLike", variable = "kms:EncryptionContext:aws:logs:arn", values = ["arn:aws:logs:us-east-1:111122223333:*"] },
+      ]
+    }
+
+    anomaly-detector = {
+      principals = { Service = ["logs.us-east-1.amazonaws.com"] }
+      actions = [
+        "kms:Encrypt", "kms:Decrypt", "kms:ReEncryptFrom", "kms:ReEncryptTo", "kms:GenerateDataKey",
+        "kms:GenerateDataKeyWithoutPlaintext",
+      ]
+      conditions = [
+        { test = "StringEquals", variable = "aws:SourceAccount", values = ["111122223333"] },
+        { test = "StringLike", variable = "kms:EncryptionContext:aws-crypto-ec:aws:logs:arn", values = ["arn:aws:logs:us-east-1:111122223333:anomaly-detector:*"] },
+        { test = "ArnLike", variable = "aws:SourceArn", values = ["arn:aws:logs:us-east-1:111122223333:anomaly-detector:*"] },
+      ]
+    }
+  }
+
+  service_principals = {
+    sns = {
+      service            = "sns.amazonaws.com"
+      actions            = ["kms:GenerateDataKey", "kms:Decrypt"]
+      source_accounts    = ["111122223333"]
+      encryption_context = { "aws:sns:topicArn" = "arn:aws:sns:us-east-1:111122223333:orders-prod-log-alerts" }
+    }
+
+    alarms = {
+      service         = "cloudwatch.amazonaws.com"
+      actions         = ["kms:GenerateDataKey", "kms:Decrypt"]
+      source_accounts = ["111122223333"]
+    }
+  }
+}
+
+module "alerts" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
+
+  application = "orders"
+  environment = "prod"
+  name        = "log-alerts"
+  kms_key_arn = module.kms.arn
+  publishers  = { alarms = "arn:aws:cloudwatch:us-east-1:111122223333:alarm:*" }
+}
+
+module "archive_bucket" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/s3?ref=<version>"
+
+  application = "orders"
+  environment = "prod"
+  name        = "log-archive"
+  kms_key_arn = module.kms.arn
+
+  lifecycle_configuration = {
+    rules = {
+      keep-one-year = {
+        transitions = [{ days = 90, storage_class = "GLACIER_IR" }]
+        expiration  = { days = 365 }
+      }
+    }
+  }
+
+  logging = {
+    create = true
+    s3     = { target_bucket = "orders-prod-access-logs" }
+  }
+}
+
+module "archive" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/analytics/firehose?ref=<version>"
+
+  application = "orders"
+  environment = "prod"
+  name        = "log-archive"
+  kms_key_arn = module.kms.arn
+
+  destination = {
+    extended_s3 = {
+      s3 = {
+        bucket_arn = module.archive_bucket.arn
+        prefix     = "api/"
+      }
+    }
+  }
+}
+
+module "live" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/analytics/kinesis?ref=<version>"
+
+  application = "orders"
+  environment = "prod"
+  name        = "live-logs"
+  kms_key_arn = module.kms.arn
+}
+
+module "send_logs_role" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
+
+  application      = "orders"
+  environment      = "prod"
+  name             = "send-logs"
+  description      = "CloudWatch Logs sends the API logs to Firehose and Kinesis."
+  trusted_services = ["logs.amazonaws.com"]
+  trust_conditions = { "logs.amazonaws.com" = { source_arns = ["arn:aws:logs:us-east-1:111122223333:*"] } }
+
+  inline_policies = {
+    firehose = { json = module.archive.producer_policy_json }
+    kinesis  = { json = module.live.producer_policy_json }
+  }
+}
+
+module "masking_audit" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/observability/cloudwatch/log-group?ref=<version>"
 
-  application    = "orders"
-  environment    = "prod"
-  name           = "api"
-  log_group_name = "/aws/lambda/orders-prod-api"
-  kms_key_arn    = module.kms.arn
-
-  retention_in_days = 90
-  log_group_class   = "STANDARD"
-
-  protection = {
-    deletion_protection_enabled = true
-    skip_destroy                = true
-  }
-
-  tags = {
-    Team = "payments"
-  }
+  application       = "orders"
+  environment       = "prod"
+  name              = "api-masking-audit"
+  log_group_name    = "/aws/vendedlogs/orders/prod/api-masking-audit"
+  kms_key_arn       = module.kms.arn
+  retention_in_days = 365
 
   producers = {
     delivery = {
       service         = "delivery.logs.amazonaws.com"
-      source_accounts = [data.aws_caller_identity.current.account_id]
-      source_arns     = [aws_cloudwatch_log_delivery_source.api.arn]
+      source_accounts = ["111122223333"]
+      source_arns     = ["arn:aws:logs:us-east-1:111122223333:*"]
     }
   }
+}
 
-  log_streams = ["audit"]
+module "log_group" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/observability/cloudwatch/log-group?ref=<version>"
+
+  application       = "orders"
+  environment       = "prod"
+  name              = "api"
+  tags              = { Team = "payments" }
+  log_group_name    = "/orders/prod/api"
+  encryption        = "customer_key"
+  kms_key_arn       = module.kms.arn
+  retention_in_days = 90
+  log_group_class   = "STANDARD"
+  log_streams       = ["app", "audit"]
+
+  protection = {
+    deletion_protection_enabled = true
+    skip_destroy                = false
+  }
+
+  transformer = [
+    { parse_json = {} },
+    { rename_keys = [{ key = "lvl", rename_to = "level" }] },
+    { upper_case_string = ["level"] },
+    { add_keys = [{ key = "service", value = "orders-api" }] },
+    { type_converter = [{ key = "duration", type = "integer" }] },
+    { delete_keys = ["debug"] },
+  ]
 
   metric_filters = {
     errors = {
-      pattern          = "{ $.level = \"ERROR\" }"
-      metric_name      = "ErrorCount"
-      metric_namespace = "Orders/Api"
-      metric_value     = "1"
-      default_value    = 0
-      unit             = "Count"
+      pattern                   = "{ $.level = \"ERROR\" }"
+      metric_name               = "ErrorCount"
+      metric_namespace          = "Orders/Api"
+      metric_value              = "1"
+      default_value             = 0
+      unit                      = "Count"
+      apply_on_transformed_logs = true
+    }
+
+    duration = {
+      pattern                   = "{ $.duration = * }"
+      metric_name               = "Duration"
+      metric_namespace          = "Orders/Api"
+      metric_value              = "$.duration"
+      dimensions                = { Route = "$.route" }
+      unit                      = "Milliseconds"
+      apply_on_transformed_logs = true
     }
   }
 
   subscription_filters = {
-    central = {
-      # Logs destination in the central account; it must be in this log group's Region.
-      destination_arn = var.central_logs_destination_arn
+    archive = {
+      destination_arn = module.archive.arn
+      role_arn        = module.send_logs_role.arn
     }
-    kinesis = {
-      destination_arn = aws_kinesis_stream.logs.arn
-      role_arn        = aws_iam_role.cwl_to_kinesis.arn
-      distribution    = "Random"
+
+    live_errors = {
+      destination_arn           = module.live.arn
+      role_arn                  = module.send_logs_role.arn
+      filter_pattern            = "{ $.level = \"ERROR\" }"
+      distribution              = "Random"
+      emit_system_fields        = ["@aws.account", "@aws.region"]
+      apply_on_transformed_logs = true
     }
   }
 
   data_protection = {
-    create           = true
-    data_identifiers = ["arn:aws:dataprotection::aws:data-identifier/EmailAddress", "order_token"]
+    create             = true
+    description        = "Mask customer data."
+    data_identifiers   = ["arn:aws:dataprotection::aws:data-identifier/EmailAddress", "order_id"]
+    audit_destinations = { cloudwatch_logs_log_group = module.masking_audit.name }
+
     custom_data_identifiers = {
-      order_token = "ord_[a-z0-9]{16}"
+      order_id = "ORD-[0-9]{8}"
     }
   }
 
   index_policy = {
     create = true
-    fields = {
-      RequestId = {}
-      Route     = { type = "FACET" }
-    }
+    fields = { requestId = {}, level = { type = "FACET" } }
   }
 
   anomaly_detector = {
     create               = true
+    enabled              = true
+    visibility_days      = 21
     evaluation_frequency = "FIFTEEN_MIN"
+    filter_pattern       = "{ $.level = \"ERROR\" }"
+  }
+
+  saved_queries = {
+    errors  = "fields @timestamp, @message | filter level = 'ERROR' | sort @timestamp desc | limit 50"
+    slowest = "fields @timestamp, duration | sort duration desc | limit 20"
+  }
+
+  alarms = {
+    create        = true
+    sns_topic_arn = module.alerts.arn
+    disabled      = ["live_errors_delivery_throttling"]
+
+    thresholds = {
+      errors_count            = 10
+      incoming_bytes          = 5000000000
+      incoming_events         = 1
+      archive_delivery_errors = 100
+    }
   }
 }
-```
 
-Runnable copies live in `examples/minimal` and `examples/complete`. Replace `<version>` with the
-release tag your stack pins.
+module "flow_logs" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/observability/cloudwatch/log-group?ref=<version>"
+
+  application    = "orders"
+  environment    = "prod"
+  name           = "flow-logs"
+  log_group_name = "/aws/vendedlogs/orders/prod/flow-logs"
+  kms_key_arn    = module.kms.arn
+  transformer    = [{ parse_aws = "vpc" }]
+
+  producers = {
+    delivery = {
+      service         = "delivery.logs.amazonaws.com"
+      source_accounts = ["111122223333"]
+    }
+  }
+
+  subscription_filters = {
+    security_account = {
+      destination_arn = "arn:aws:logs:us-east-1:444455556666:destination:flow-logs"
+    }
+  }
+}
+
+module "debug_logs" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/observability/cloudwatch/log-group?ref=<version>"
+
+  application       = "orders"
+  environment       = "prod"
+  name              = "debug"
+  log_group_name    = "/orders/prod/debug"
+  encryption        = "aws_key"
+  log_group_class   = "INFREQUENT_ACCESS"
+  retention_in_days = 30
+  protection        = { skip_destroy = true }
+}
+```
 
 ## Inputs Specification
 
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | --- |
-| `application` | Application label; part of the rendered name and the `Application` tag. Non-empty; letters, digits, spaces and `_ . / = + - @` only. | `string` | **Required** | Yes |
-| `environment` | `dev`, `staging` or `prod`. A label only. | `string` | **Required** | Yes |
-| `name` | Component name; part of the rendered name, the `Name` tag and child names. Non-empty; letters, digits, spaces and `_ . / = + - @` only. The rendered name is at most 256 characters (248 with the anomaly detector). | `string` | **Required** | Yes |
-| `log_group_name` | Log group name fixed by the calling service. 1 to 512 characters of `A-Z a-z 0-9 . - _ / #`, not starting with `aws/`. ForceNew: a change replaces the group and deletes its data. | `string` | **Required** | Yes |
-| `kms_key_arn` | Customer managed symmetric KMS key ARN (ARN only, `key/<36-character key ID>` or `key/mrk-<32 hex>` for a multi-Region key, at most 256 characters) in the caller's account, Region and partition. | `string` | **Required** | Yes |
-| `tags` | Additional tags. At most 46 entries; keys 1 to 128 and values 0 to 256 characters of letters, digits, spaces and `_ . : / = + @ -`; keys must not start with `aws:`. Governance tags win. | `map(string)` | `{}` | No |
-| `retention_in_days` | One of `0` (never expire), `1, 3, 5, 7, 14, 30, 60, 90, 120, 150, 180, 365, 400, 545, 731, 1096, 1827, 2192, 2557, 2922, 3288, 3653`. Not sent for `DELIVERY`. | `number` | `7` | No |
-| `log_group_class` | `STANDARD`, `INFREQUENT_ACCESS` or `DELIVERY`. Create-time only. | `string` | `"STANDARD"` | No |
-| `protection` | `deletion_protection_enabled`, `skip_destroy`. | `object({...})` | `{}` | No |
-| `producers` | AWS service producers for the resource policy. Key `^[a-z][a-z0-9]{0,31}$` (Sid suffix). `service` an AWS service principal; at least one of `source_accounts` (12 digits) or `source_arns` (ARNs). | `map(object({...}))` | `{}` | No |
-| `log_streams` | Stream names to pre-create; 1 to 512 characters without `:` or `*`. | `set(string)` | `[]` | No |
-| `metric_filters` | Key `^[a-z][a-z0-9_]{0,63}$`; at most 100. `pattern` (at most 1,024), `metric_name` and `metric_namespace` (1 to 255, no `: * $`), `metric_value` (1 to 100), `default_value`, `dimensions` (at most 3, names and values 1 to 255 characters, not with `default_value`), `unit` (CloudWatch unit, default `None`), `apply_on_transformed_logs`. Needs `STANDARD`. | `map(object({...}))` | `{}` | No |
-| `subscription_filters` | Key `^[a-z][a-z0-9_]{0,63}$`; at most 5. `destination_arn` (Kinesis stream, Firehose stream or Lambda function in the caller's account, or a Logs destination in the log group's Region), `filter_pattern` (at most 1,024, default all events), `role_arn` (required for Kinesis and Firehose, null for Lambda and Logs destinations), `distribution` (`Random` or `ByLogStream`; Kinesis only), `emit_system_fields` (`@aws.account`, `@aws.region`, `@source.log`), `apply_on_transformed_logs`. Needs `STANDARD`. | `map(object({...}))` | `{}` | No |
-| `data_protection` | `create`, `description`, `data_identifiers` (managed identifier ARNs or `custom_data_identifiers` keys; at least 1 when `create`), `audit_destinations` (`cloudwatch_logs_log_group`, `firehose_delivery_stream`, `s3_bucket`, existing resources), `custom_data_identifiers` (name to regex; at most 10, key `^[a-z][a-z0-9_]{0,63}$`, regex 1 to 200 characters). | `object({...})` | `{}` | No |
-| `index_policy` | `create`, `fields` (field name, at most 100 characters, to `{ type = "FIELD_INDEX" \| "FACET" }`; 1 to 20 when `create`). Rendered as `FieldsV2`. Needs `STANDARD`. | `object({...})` | `{}` | No |
-| `anomaly_detector` | `create`, `enabled` (default `true`), `visibility_days` (7 to 90), `evaluation_frequency` (`ONE_MIN`, `FIVE_MIN`, `TEN_MIN`, `FIFTEEN_MIN`, `THIRTY_MIN`, `ONE_HOUR`), `filter_pattern` (at most 1,024). Needs `STANDARD`. | `object({...})` | `{}` | No |
+| `application` | First part of the name. | `string` | `**Required**` | Yes |
+| `environment` | `dev`, `staging` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
+| `name` | Last part of the name. Letters, digits and `_ . -`. | `string` | `**Required**` | Yes |
+| `tags` | Extra tags, at most 46. `Application`, `Environment`, `Name` and `ManagedBy` always win. | `map(string)` | `{}` | No |
+| `log_group_name` | Full name, often fixed by the service, such as `/aws/lambda/orders`. | `string` | `**Required**` | Yes |
+| `encryption` | `customer_key` or `aws_key`. | `string` | `"customer_key"` | No |
+| `kms_key_arn` | Your key. Required with `customer_key`. | `string` | `null` | No |
+| `retention_in_days` | Days to keep logs. `0` is for ever. | `number` | `7` | No |
+| `log_group_class` | `STANDARD`, `INFREQUENT_ACCESS` or `DELIVERY`. | `string` | `"STANDARD"` | No |
+| `protection` | `{ deletion_protection_enabled = false, skip_destroy = false }`. | `object({...})` | `{}` | No |
+| `producers` | Label to `{ service, source_accounts = [], source_arns = [] }`. | `map(object({...}))` | `{}` | No |
+| `log_streams` | Names of streams to create in advance. | `set(string)` | `[]` | No |
+| `metric_filters` | Label to `{ pattern, metric_name, metric_namespace, metric_value, default_value = null, dimensions = {}, unit = "None", apply_on_transformed_logs = false }`. | `map(object({...}))` | `{}` | No |
+| `subscription_filters` | Label to `{ destination_arn, filter_pattern = "", role_arn = null, distribution = null, emit_system_fields = null, apply_on_transformed_logs = false }`. At most 5. | `map(object({...}))` | `{}` | No |
+| `data_protection` | `{ create = false, description, data_identifiers = [], audit_destinations = {}, custom_data_identifiers = {} }`. | `object({...})` | `{}` | No |
+| `index_policy` | `{ create = false, fields = {} }`. A field is `{ type = "FIELD_INDEX" }` or `FACET`. | `object({...})` | `{}` | No |
+| `anomaly_detector` | `{ create = false, enabled = true, visibility_days = null, evaluation_frequency = null, filter_pattern = null }`. | `object({...})` | `{}` | No |
+| `transformer` | Steps, see [Transformer steps](#transformer-steps). At most 20. | `list(object({...}))` | `[]` | No |
+| `saved_queries` | Name to query. | `map(string)` | `{}` | No |
+| `alarms` | `{ create = false, sns_topic_arn = null, disabled = [], thresholds = {} }`. See [Alarms](#alarms). | `object({...})` | `{}` | No |
 
 ## Outputs Specification
 
 | Name | Description | Sensitive |
 | --- | --- | --- |
-| `id` | Log group ID (equals its name). | No |
-| `arn` | Log group ARN without the `:*` suffix. IAM statements for `logs:PutLogEvents` append `:*` themselves. | No |
-| `name` | Log group name. | No |
-| `kms_key_arn` | The caller's key, read back from the log group's `kms_key_id`. Never null. | No |
-| `log_stream_arns` | Map of stream name to ARN; `{}` when `log_streams` is empty. | No |
-| `metric_filter_names` | Map of `metric_filters` key to filter name; `{}` when empty. | No |
-| `subscription_filter_names` | Map of `subscription_filters` key to filter name; `{}` when empty. | No |
-| `anomaly_detector_arn` | Detector ARN; null when `anomaly_detector.create = false`. | No |
+| `id` | Name of the log group. | No |
+| `arn` | ARN without `:*`. | No |
+| `name` | Name, which waits for the log group. Used by service modules. | No |
+| `kms_key_arn` | Key of the log group, or null. Used by service modules. | No |
+| `log_stream_arns` | Name to ARN. | No |
+| `metric_filter_names` | Label to name. | No |
+| `subscription_filter_names` | Label to name. | No |
+| `anomaly_detector_arn` | ARN, or null. | No |
+| `alarm_arns` | Alarm key to ARN. Empty when alarms are off. | No |
 
-There is no `role_arn` (no role), no `alarm_arns` (no alarms), no `endpoint` and no
-`backup_plan_arn`.
+## Lifecycle and Recreation
 
-## Caller key policy statements
-
-The module never changes the key policy. Add these when you create the key with `security/kms`.
-`<region>` is the log group's Region (the key must be in it), `<account>` the account ID.
-
-| # | Principal | Actions | Conditions | `security/kms` input |
-| --- | --- | --- | --- | --- |
-| K1 | `logs.<region>.amazonaws.com` | `kms:Encrypt`, `kms:Decrypt`, `kms:ReEncryptFrom`, `kms:ReEncryptTo`, `kms:GenerateDataKey`, `kms:GenerateDataKeyWithoutPlaintext`, `kms:DescribeKey` (AWS writes `kms:Encrypt`, `kms:Decrypt`, `kms:ReEncrypt*`, `kms:GenerateDataKey*`, `kms:Describe*`; `security/kms` takes exact names, so the wildcards are expanded) | `kms:EncryptionContext:aws:logs:arn` = `arn:aws:logs:<region>:<account>:log-group:<log_group_name>` (no `:*`) | One `service_principals` entry per log group: `{ service = "logs.<region>.amazonaws.com", actions = [...], encryption_context = { "aws:logs:arn" = "<exact ARN>" } }` |
-| K2 | The role that runs Terraform (`CreateLogGroup` with a key, `AssociateKmsKey`) | `kms:DescribeKey` | AWS adds `kms:ViaService = logs.<region>.amazonaws.com` | `key_user_arns` (broader: no `ViaService` condition) or the role's IAM policy |
-| K3 | Roles that write or read encrypted events (`PutLogEvents`, `GetLogEvents`, `FilterLogEvents`, `StartQuery`) | `kms:Encrypt`, `kms:Decrypt`, `kms:ReEncrypt*`, `kms:GenerateDataKey*`, `kms:DescribeKey` | `kms:ViaService = logs.<region>.amazonaws.com` | `key_user_arns`. Whether `decrypt_only_arns` is enough for readers is not documented (OQ20). |
-| K4 | `logs.<region>.amazonaws.com`, only when `anomaly_detector.create = true` | See below | See below | **Not expressible in `security/kms` yet. Write it by hand.** |
-
-AWS's account-wide K1 form (`ArnLike kms:EncryptionContext:aws:logs:arn` =
-`arn:aws:logs:<region>:<account>:*`) is not expressible in `security/kms`, which renders encryption
-context with `StringEquals`; use one K1 entry per log group.
-
-**K4, anomaly detector (manual).** The detector ARN is unknown before creation, so AWS requires
-wildcard encryption-context conditions that `security/kms` cannot render (OQ7). Until it can, a
-caller that turns on the detector must add these statements to the key policy by hand (for example
-in a key policy it manages itself), from the AWS page
-<https://docs.aws.amazon.com/AmazonCloudWatch/latest/logs/LogsAnomalyDetection-KMS.html>:
-
-```json
-[
-  {
-    "Effect": "Allow",
-    "Principal": { "Service": "logs.<region>.amazonaws.com" },
-    "Action": ["kms:Encrypt", "kms:Decrypt", "kms:GenerateDataKey*"],
-    "Resource": "*",
-    "Condition": {
-      "StringEquals": { "aws:SourceAccount": "<account>" },
-      "StringLike": { "kms:EncryptionContext:aws:logs:arn": "arn:aws:logs:<region>:<account>:anomaly-detector:*" },
-      "ArnLike": { "aws:SourceArn": "arn:aws:logs:<region>:<account>:anomaly-detector:*" }
-    }
-  },
-  {
-    "Effect": "Allow",
-    "Principal": { "Service": "logs.<region>.amazonaws.com" },
-    "Action": "kms:DescribeKey",
-    "Resource": "*",
-    "Condition": { "StringEquals": { "aws:SourceAccount": "<account>" } }
-  },
-  {
-    "Effect": "Allow",
-    "Principal": { "Service": "logs.<region>.amazonaws.com" },
-    "Action": ["kms:Encrypt", "kms:Decrypt", "kms:ReEncrypt*", "kms:GenerateDataKey*"],
-    "Resource": "*",
-    "Condition": {
-      "StringEquals": { "aws:SourceAccount": "<account>" },
-      "StringLike": { "kms:EncryptionContext:aws-crypto-ec:aws:logs:arn": "arn:aws:logs:<region>:<account>:anomaly-detector:*" },
-      "ArnLike": { "aws:SourceArn": "arn:aws:logs:<region>:<account>:anomaly-detector:*" }
-    }
-  }
-]
-```
-
-The detector's key cannot be changed: a new `kms_key_arn` replaces the detector.
-
-**Key operations** (AWS KMS for Logs page): association takes up to five minutes to take effect.
-Changing `kms_key_arn` is an in-place `AssociateKmsKey`; earlier events stay encrypted with the old
-key, which must stay enabled for the retention period. Revoking access or deleting the key makes
-encrypted events unreadable. AWS recommends one key per log group.
-
-**Ordering.** Pass `module.kms.arn` so the key and its policy exist before the log group. When a
-key policy names a role created in the same apply, the first apply can fail with an invalid
-principal error (IAM eventual consistency, standard 05); run the apply again.
-
-## Integrations
-
-| Integration | What the caller provides |
+| Change | Effect |
 | --- | --- |
-| Vended logs (`delivery.logs.amazonaws.com`) or another AWS service writing here | A `producers` entry. AWS may also add its own policy when the deploying identity has `logs:PutResourcePolicy` (OQ14). |
-| Lambda subscription | A function in the caller's account. `aws_lambda_permission` for `logs.amazonaws.com`, `lambda:InvokeFunction`, `source_arn = "<arn>:*"`, `source_account`. Create it before the filter. A module-level `depends_on` on this module works but defers every data source in it to apply: `kms_key_id` and the other key-derived values are unknown in that plan, and the inline key check runs at apply. Prefer creating the permission in an earlier apply. No `role_arn`, and the only destination for which the deployer needs no `iam:PassRole`. |
-| Kinesis or Firehose subscription | A stream in the caller's account (checked at plan). A caller-owned role trusted by `logs.amazonaws.com` with `ArnLike aws:SourceArn = arn:aws:logs:<region>:<account>:*`, allowing `kinesis:PutRecord` or `firehose:PutRecord` on the stream. `distribution` applies to Kinesis only. The deployer needs `iam:PassRole`. |
-| Cross-account subscription | The receiving account's CloudWatch Logs destination ARN, in the log group's Region (checked at plan), as `destination_arn`; no `role_arn`. The deployer still needs `iam:PassRole` (PutSubscriptionFilter requires it for every destination except Lambda). |
-| Data protection audit findings | Existing log group, Firehose stream or S3 bucket names in `audit_destinations`. |
-| Alarms on metric filters | Pass `metric_namespace` and `metric_name` to `observability/cloudwatch/alarm`. |
-| Log transformer, V2 delivery, account policies | Separate modules (see Ownership and lifecycle boundaries); they take this module's `arn` or `name`. |
+| `log_group_name` | **Replaces the log group and deletes its logs** |
+| `log_group_class` | No effect on an existing log group, because AWS may show another name for the class than the one you gave. Use `terraform apply -replace`, which deletes the logs |
+| `kms_key_arn`, `encryption` | In place for the log group: old logs keep the old key, so do not delete it. Replaces the anomaly detector |
+| `retention_in_days` to fewer days | AWS deletes the older logs |
+| Destroying the module | Deletes the logs, unless `protection` says otherwise |
 
-**Deployer IAM.** Core: `logs:CreateLogGroup`, `DeleteLogGroup`, `DescribeLogGroups`,
-`PutRetentionPolicy`, `DeleteRetentionPolicy`, `AssociateKmsKey`, `DisassociateKmsKey`,
-`PutLogGroupDeletionProtection`, `TagResource`, `UntagResource`, `ListTagsForResource`,
-`ListTagsLogGroup`, `TagLogGroup`, `UntagLogGroup`. Children: `logs:PutDataProtectionPolicy`,
-`GetDataProtectionPolicy`, `DeleteDataProtectionPolicy`, `PutIndexPolicy`, `DescribeIndexPolicies`,
-`DeleteIndexPolicy`, `PutMetricFilter`, `DescribeMetricFilters`, `DeleteMetricFilter`,
-`PutSubscriptionFilter`, `DescribeSubscriptionFilters`, `DeleteSubscriptionFilter`,
-`CreateLogStream`, `DescribeLogStreams`, `DeleteLogStream`, `PutResourcePolicy`,
-`DescribeResourcePolicies`, `DeleteResourcePolicy`, `CreateLogAnomalyDetector`,
-`GetLogAnomalyDetector`, `UpdateLogAnomalyDetector`, `DeleteLogAnomalyDetector`,
-`ListLogAnomalyDetectors`. Also `iam:PassRole` for every subscription destination except Lambda
-(Kinesis, Firehose and Logs destinations; PutSubscriptionFilter) and `kms:DescribeKey` on the key. `logs:DescribeResourcePolicies` and `logs:DescribeLogGroups` need
-`Resource: "*"` (read APIs without resource scoping, as in AWS's own example); the module itself
-writes no wildcard action.
+### Alarms
 
-## Quotas and limits
-
-From <https://docs.aws.amazon.com/AmazonCloudWatch/latest/logs/cloudwatch_limits_cwl.html> and the
-API reference:
-
-| Limit | Value | Enforced at plan |
-| --- | --- | --- |
-| Metric filters per log group | 100 (not adjustable) | Yes |
-| Subscription filters per log group | 5 | Yes |
-| Tags per log group | 50 (module allows 46 caller tags) | Yes |
-| Resource policy size | 51,200 characters | Yes (precondition) |
-| Data protection policy size | 30,720 characters | Yes (precondition) |
-| `CreateLogGroup` | 10 requests per second (adjustable) | No |
-| `AssociateKmsKey` | 5 per second | No |
-| `PutMetricFilter`, `PutSubscriptionFilter`, `PutRetentionPolicy`, `PutDataProtectionPolicy` | 5 per second (not adjustable) | No |
-| `CreateLogStream` | 50 per second | No |
-| Regular expressions in one metric or subscription filter pattern | 2 | No (pattern content is not parsed) |
-| Regular expressions across filter patterns per log group | 5 | No (pattern content is not parsed) |
-
-Lower `terraform apply -parallelism` when one stack creates many log groups. Metric filters bill
-as custom metrics; high-cardinality dimensions can create many metrics, and AWS may disable a
-filter that emits more than 1,000 name and value pairs in an hour.
-
-## Failure modes
-
-| What fails | Terraform error? | Operator action |
-| --- | --- | --- |
-| Key policy lacks K1 | Possibly at create (OQ17), otherwise writes fail | Add K1 for this log group ARN |
-| Key disabled or deleted later | No; events become unreadable | Re-enable the key; data under a deleted key is lost |
-| Lambda permission missing, wrong role trust, destination throttling | No; `DeliveryErrors` rises | Alarm on `DeliveryErrors`; fix the permission or role |
-| Log group already exists (created by the service first) | Yes, `ResourceAlreadyExistsException` | Import it, or create the group before the service writes (OQ15) |
-| Account-level retention or transformer policy | No; it overrides this module | Change the account policy (`logs-account` module) |
-
-## Ownership and lifecycle boundaries
-
-Owned: the log group and the children listed above. Referenced: the KMS key, subscription
-destinations and roles, audit destinations, Lambda permissions. Not in this module, by design:
-
-| Resource | Where it belongs |
+| You want | Set in `alarms` |
 | --- | --- |
-| `aws_cloudwatch_log_account_policy`, account-scoped `aws_cloudwatch_log_resource_policy`, `aws_cloudwatch_log_storage_tier_policy` | `observability/cloudwatch/logs-account` (later task) |
-| `aws_cloudwatch_log_delivery`, `_delivery_source`, `_delivery_destination`, `_delivery_destination_policy` | `observability/cloudwatch/log-delivery` (later task) |
-| `aws_cloudwatch_log_destination`, `_destination_policy` | `observability/cloudwatch/log-destination` (later task) |
-| `aws_cloudwatch_log_transformer` | `observability/cloudwatch/log-transformer` (later task) |
-| `aws_cloudwatch_query_definition`, `aws_cloudwatch_log_s3_table_integration_source` | Task 5.19 `observability/cloudwatch/observability` |
+| All alarms | `create = true` |
+| No alarms | Nothing, or `create = false` |
+| All but one | `disabled = ["archive_delivery_throttling"]` |
+| Another limit | `thresholds = { errors_count = 10 }` |
+| A message | `sns_topic_arn`. The topic **and its KMS key** must allow `cloudwatch.amazonaws.com`, as in the [complete example](#complete-production-example) |
 
-**Recreation.** `log_group_name` and every child name (filter keys, stream names) are ForceNew:
-renaming one replaces it, and replacing the log group deletes its events. Renaming a map key
-recreates that child. No `moved` blocks are provided (standard 05).
+| Key | Goes off when | Default threshold |
+| --- | --- | --- |
+| `<subscription>_delivery_errors` | This many log lines did not arrive, in 5 minutes | 1 |
+| `<subscription>_delivery_throttling` | The destination is too slow for this many lines, three times in a row | 1 |
+| `transformation_errors` | `transformer` could not read this many lines, in 5 minutes | 1 |
+| `anomalies` | `anomaly_detector` found this many of high priority, in 5 minutes | 1 |
+| `<metric filter>_count` | The metric of the filter adds up to this, in 5 minutes | None: only with a threshold |
+| `incoming_bytes` | This many bytes arrive in one hour. Finds a debug setting before the bill does | None: only with a threshold |
+| `incoming_events` | **Fewer** lines than this arrive in one hour. Finds an app that stopped | None: only with a threshold |
 
-## Deviations from the standard
+- A log group with only the required inputs has no alarm until you give a threshold.
+- `<metric filter>_count` works for filters without `dimensions`. It reads the metric by its name, so give each log group its
+  own `metric_name` or `metric_namespace`. For an average or p99 use `observability/cloudwatch/alarm`.
 
-| Standard | Rule | This module | Reason |
-| --- | --- | --- | --- |
-| 12 | Resource names are the rendered `<application>-<environment>-<name>` | The log group is named by `log_group_name`; the rendered name is the `Name` tag and the base of child names | AWS services mandate their log group names (for example `/aws/lambda/<function>`) |
-| 02; 03 section 3.7 | Settings are grouped into one typed object per concern; flat variables are for identity and `kms_key_arn`. Standard 3.7 names the retention default `logging.retention_in_days` | `retention_in_days` and `log_group_class` are flat inputs | They are the log group's own primary settings, named in the plan interface for every calling service module; decision recorded in spec section 0 |
-| 03 section 3.3 | Five key postconditions | A sixth checks the key's Region and partition | The logs service principal must be in the key's Region (AWS KMS for Logs page) |
-| 03 section 3.3 | `kms_key_arn` pattern `key/[0-9a-f-]+` (or a key ID) | ARN only; `key/<36-character key ID>` or `key/mrk-<32 hex>` | CloudWatch Logs takes only the key ARN; the standard's pattern rejects multi-Region key ARNs. The standard pattern is narrower and needs an owner change (recorded in the spec) |
+### What can fail
 
-## Known caveats
+| You see | Cause | Do |
+| --- | --- | --- |
+| "The specified KMS key does not exist or is not allowed to be used" | The key policy does not allow CloudWatch Logs, or the key is in another Region | See [Key policy](#key-policy) |
+| `ResourceAlreadyExistsException` | The service created the log group itself | Import it |
+| Metrics stay empty | The filter reads the original line and not the transformed one | `apply_on_transformed_logs = true` |
 
-- **Class is create-time only (OQ2).** AWS renamed `INFREQUENT_ACCESS` to `ESSENTIALS` and read
-  APIs may return `ESSENTIALS`. The provider stores the read value on a ForceNew field, which could
-  plan a replacement. The module sets `lifecycle { ignore_changes = [log_group_class] }`, so a
-  changed `log_group_class` input has no effect on an existing group. To change the class, run
-  `terraform apply -replace='module.<name>.aws_cloudwatch_log_group.this'`; this deletes the
-  group's events. `ESSENTIALS` itself is not accepted until the provider supports it (OQ3).
-- **Class checks (OQ4).** AWS documents metric filters, subscription filters, field indexes and
-  anomaly detection as Standard-only; whether the API rejects them on other classes is not yet
-  confirmed in a sandbox (`DELIVERY` is inferred). The plan-time checks stay until it is.
-- **Subscription destinations (OQ10).** The role rule (required for Kinesis and Firehose, absent
-  for Lambda and Logs destinations) and the Firehose destination are inferred from the AWS pages.
-- **`DELIVERY` class (OQ13).** AWS fixes retention (the docs say one or two days); the module sends
-  no retention. AWS does not state whether a `DELIVERY` group accepts a KMS key, a data protection
-  policy, pre-created log streams or a resource policy. The module allows them at plan; they are
-  not confirmed and are checked in the sandbox test.
-- **Resource policy form (OQ14).** The `<arn>:log-stream:*` resource comes from the AWS V2 vended
-  logs example.
-- **Anomaly detector key policy (OQ7).** See K4: it must be written by hand today.
-- **Tag-only updates and `default_tags` merge (OQ22)** are not yet observed in a sandbox.
+### Sandbox test
 
-## Tests
+`tests/sandbox` creates a key and one log group with every feature except subscriptions. How to run it:
+[module standard, file 07](../../../../../docs/module-standard/07-verification-and-rollout.md#run-the-sandbox-test).
 
-- `tests/unit.tftest.hcl`: runs with `mock_provider "aws"` only (no AWS calls). Plan runs for
-  defaults, tag merge, environment as a label, retention values, each class, protection and every
-  child; one `expect_failures` run per validation, precondition and key postcondition. Two
-  `command = apply` runs at the end, still under the mock, read computed values (ARNs, IDs) and
-  check that output keys equal input keys. Loads and passes on the latest Terraform release.
-- `tests/sandbox/integration.tftest.hcl`: real AWS, sandbox account only, not run in CI by default
-  (`terraform test -test-directory=tests/sandbox -var kms_key_arn=<arn>`). It covers OQ2, OQ12,
-  OQ13 (including data protection, log streams and a resource policy on `DELIVERY`), OQ14 and OQ17 and lists the manual checks for OQ4, OQ10, OQ18 and OQ22.
+- The KMS key stays in "Pending deletion" for 7 days. Everything else costs nothing without logs.
+- It works in any Region, in the standard partition only.
 
-## AWS references
+## AWS References
 
-- CreateLogGroup, PutRetentionPolicy, AssociateKmsKey, PutResourcePolicy, PutMetricFilter,
-  MetricTransformation, PutSubscriptionFilter, CreateLogStream, PutDataProtectionPolicy,
-  PutIndexPolicy, CreateLogAnomalyDetector:
-  <https://docs.aws.amazon.com/AmazonCloudWatchLogs/latest/APIReference/>
-- Log classes: <https://docs.aws.amazon.com/AmazonCloudWatch/latest/logs/CloudWatch_Logs_Log_Classes.html>
-- Encrypt log data with AWS KMS: <https://docs.aws.amazon.com/AmazonCloudWatch/latest/logs/encrypt-log-data-kms.html>
-- Anomaly detection and KMS: <https://docs.aws.amazon.com/AmazonCloudWatch/latest/logs/LogsAnomalyDetection-KMS.html>
-- Masking sensitive data: <https://docs.aws.amazon.com/AmazonCloudWatch/latest/logs/mask-sensitive-log-data.html>
-- Field indexing: <https://docs.aws.amazon.com/AmazonCloudWatch/latest/logs/CloudWatchLogs-Field-Indexing.html>
-- Subscriptions: <https://docs.aws.amazon.com/AmazonCloudWatch/latest/logs/SubscriptionFilters.html>,
-  <https://docs.aws.amazon.com/AmazonCloudWatch/latest/logs/CrossAccountSubscriptions.html>
-- Vended logs permissions: <https://docs.aws.amazon.com/AmazonCloudWatch/latest/logs/AWS-logs-infrastructure-V2-CloudWatchLogs.html>
-- Delivery metrics: <https://docs.aws.amazon.com/AmazonCloudWatch/latest/logs/CloudWatch-Logs-Monitoring-CloudWatch-Metrics.html>
-- Quotas: <https://docs.aws.amazon.com/AmazonCloudWatch/latest/logs/cloudwatch_limits_cwl.html>
-- Confused-deputy prevention: <https://docs.aws.amazon.com/AmazonCloudWatch/latest/logs/cross-service-confused-deputy-prevention.html>
-- AWS Backup supported services: <https://docs.aws.amazon.com/aws-backup/latest/devguide/backup-feature-availability.html>
+- Encryption: https://docs.aws.amazon.com/AmazonCloudWatch/latest/logs/encrypt-log-data-kms.html
+- Anomaly detector and KMS: https://docs.aws.amazon.com/AmazonCloudWatch/latest/logs/LogsAnomalyDetection-KMS.html
+- Transformation: https://docs.aws.amazon.com/AmazonCloudWatch/latest/logs/CloudWatch-Logs-Transformation.html
+- Log classes: https://docs.aws.amazon.com/AmazonCloudWatch/latest/logs/CloudWatch_Logs_Log_Classes.html

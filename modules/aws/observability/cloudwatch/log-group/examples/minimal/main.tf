@@ -9,21 +9,16 @@ terraform {
   }
 }
 
-variable "kms_key_arn" {
-  description = "ARN of the customer managed key from security/kms. Its key policy must hold the statements in the module README."
-  type        = string
+provider "aws" {
+  region = "us-east-1"
 }
 
 module "log_group" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/observability/cloudwatch/log-group?ref=<version>"
 
   application    = "orders"
-  environment    = "dev"
+  environment    = "prod"
   name           = "api"
-  log_group_name = "/aws/lambda/orders-dev-api"
-  kms_key_arn    = var.kms_key_arn
-}
-
-output "log_group_arn" {
-  value = module.log_group.arn
+  log_group_name = "/orders/prod/api"
+  kms_key_arn    = "arn:aws:kms:us-east-1:111122223333:key/1a2b3c4d-1a2b-4c3d-8e4f-1a2b3c4d5e6f"
 }

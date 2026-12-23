@@ -17,28 +17,21 @@ module "alarms" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/observability/cloudwatch/alarm?ref=<version>"
 
   application   = "orders"
-  environment   = "dev"
+  environment   = "prod"
   name          = "api"
-  sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:orders-dev-alerts"
+  sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:orders-prod-alerts"
 
   alarms = {
     queue_depth = {
-      description         = "Messages are waiting in orders-dev-api. Check that the consumer is running."
+      description         = "Messages are waiting. Check that the consumer is running."
       namespace           = "AWS/SQS"
       metric_name         = "ApproximateNumberOfMessagesVisible"
+      dimensions          = { QueueName = "orders-prod-api" }
       statistic           = "Maximum"
-      period              = 300
-      evaluation_periods  = 1
-      comparison_operator = "GreaterThanOrEqualToThreshold"
-      threshold           = 100
-      dimensions = {
-        QueueName = "orders-dev-api"
-      }
+      period              = 60
+      evaluation_periods  = 5
+      comparison_operator = "GreaterThanThreshold"
+      threshold           = 1000
     }
   }
-}
-
-output "alarm_arns" {
-  description = "Alarm key to ARN."
-  value       = module.alarms.alarm_arns
 }

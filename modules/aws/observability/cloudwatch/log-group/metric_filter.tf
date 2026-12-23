@@ -14,4 +14,6 @@ resource "aws_cloudwatch_log_metric_filter" "this" {
     dimensions    = length(each.value.dimensions) > 0 ? each.value.dimensions : null
     unit          = each.value.unit
   }
+
+  depends_on = [aws_cloudwatch_log_transformer.this]
 }

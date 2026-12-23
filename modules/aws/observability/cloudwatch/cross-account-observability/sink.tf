@@ -1,13 +1,13 @@
 resource "aws_oam_sink" "this" {
-  for_each = local.sink_set
+  count = var.sink == null ? 0 : 1
 
   name = local.rendered_name
-  tags = local.tags
+  tags = merge(var.tags, local.governance_tags)
 }
 
 resource "aws_oam_sink_policy" "this" {
-  for_each = local.sink_policy_enabled ? local.sink_set : toset([])
+  count = var.sink == null ? 0 : 1
 
-  sink_identifier = aws_oam_sink.this[each.key].id
-  policy          = local.sink_policy_json
+  sink_identifier = aws_oam_sink.this[0].arn
+  policy          = local.sink_policy
 }

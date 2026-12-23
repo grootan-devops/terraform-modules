@@ -5,6 +5,8 @@ data "aws_partition" "current" {}
 data "aws_region" "current" {}
 
 data "aws_kms_key" "this" {
+  count = var.encryption == "customer_key" ? 1 : 0
+
   key_id = var.kms_key_arn
 
   lifecycle {
@@ -28,7 +30,6 @@ data "aws_kms_key" "this" {
       condition     = self.aws_account_id == data.aws_caller_identity.current.account_id
       error_message = "kms_key_arn ${var.kms_key_arn} must name a key in the caller's account."
     }
-    # The logs service principal must be in the Region where the key is stored.
     postcondition {
       condition     = split(":", self.arn)[1] == data.aws_partition.current.partition && split(":", self.arn)[3] == data.aws_region.current.region
       error_message = "kms_key_arn ${var.kms_key_arn} must name a key in partition ${data.aws_partition.current.partition} and Region ${data.aws_region.current.region}, where the log group is created."

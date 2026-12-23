@@ -18,8 +18,10 @@ resource "aws_cloudwatch_alarm_mute_rule" "this" {
     }
   }
 
-  # Targets only alarms of this call; referencing the resource orders the rule after its alarms.
   mute_targets {
-    alarm_names = sort([for key in each.value.alarm_keys : aws_cloudwatch_metric_alarm.this[key].alarm_name])
+    alarm_names = sort([
+      for key in each.value.alarm_keys :
+      contains(keys(var.composite_alarms), key) ? aws_cloudwatch_composite_alarm.this[key].alarm_name : aws_cloudwatch_metric_alarm.this[key].alarm_name
+    ])
   }
 }

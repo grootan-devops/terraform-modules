@@ -37,3 +37,8 @@ output "anomaly_detector_arn" {
   description = "Anomaly detector ARN. Null when anomaly_detector.create is false."
   value       = one(aws_cloudwatch_log_anomaly_detector.this[*].arn)
 }
+
+output "alarm_arns" {
+  description = "Alarm key to alarm ARN. Empty when alarms.create is false."
+  value       = module.alarms.alarm_arns
+}

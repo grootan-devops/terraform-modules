@@ -23,7 +23,6 @@ resource "aws_cloudwatch_metric_alarm" "this" {
   unit               = each.value.unit
   period             = each.value.period
 
-  # PromQL alarms get null here (the provider still sends its own default, "missing"); every other mode defaults to "missing".
   treat_missing_data                    = each.value.promql_query == null ? coalesce(each.value.treat_missing_data, "missing") : null
   evaluate_low_sample_count_percentiles = each.value.evaluate_low_sample_count_percentiles
 
@@ -40,8 +39,7 @@ resource "aws_cloudwatch_metric_alarm" "this" {
       expression  = metric_query.value.expression
       label       = metric_query.value.label
       return_data = metric_query.value.return_data
-      # A metric query carries its period inside the metric block; only expression queries set it here.
-      period = metric_query.value.metric_name == null ? metric_query.value.period : null
+      period      = metric_query.value.metric_name == null ? metric_query.value.period : null
 
       dynamic "metric" {
         for_each = metric_query.value.metric_name == null ? [] : [metric_query.value]

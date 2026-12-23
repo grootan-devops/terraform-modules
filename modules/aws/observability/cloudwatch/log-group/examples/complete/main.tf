@@ -9,136 +9,296 @@ terraform {
   }
 }
 
-variable "kms_key_arn" {
-  description = "ARN of the customer managed key from security/kms. Its key policy must hold the log group statements and, because the anomaly detector is on, the anomaly detector statements listed in the module README."
-  type        = string
+provider "aws" {
+  region = "us-east-1"
 }
 
-variable "kinesis_stream_arn" {
-  description = "Central Kinesis stream that receives the subscription."
-  type        = string
+module "kms" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
+
+  application = "orders"
+  environment = "prod"
+  name        = "logs"
+
+  key_policy_statements = {
+    logs = {
+      principals = { Service = ["logs.us-east-1.amazonaws.com"] }
+      actions = [
+        "kms:Encrypt", "kms:Decrypt", "kms:ReEncryptFrom", "kms:ReEncryptTo", "kms:GenerateDataKey",
+        "kms:GenerateDataKeyWithoutPlaintext", "kms:DescribeKey",
+      ]
+      conditions = [
+        { test = "ArnLike", variable = "kms:EncryptionContext:aws:logs:arn", values = ["arn:aws:logs:us-east-1:111122223333:*"] },
+      ]
+    }
+
+    anomaly-detector = {
+      principals = { Service = ["logs.us-east-1.amazonaws.com"] }
+      actions = [
+        "kms:Encrypt", "kms:Decrypt", "kms:ReEncryptFrom", "kms:ReEncryptTo", "kms:GenerateDataKey",
+        "kms:GenerateDataKeyWithoutPlaintext",
+      ]
+      conditions = [
+        { test = "StringEquals", variable = "aws:SourceAccount", values = ["111122223333"] },
+        { test = "StringLike", variable = "kms:EncryptionContext:aws-crypto-ec:aws:logs:arn", values = ["arn:aws:logs:us-east-1:111122223333:anomaly-detector:*"] },
+        { test = "ArnLike", variable = "aws:SourceArn", values = ["arn:aws:logs:us-east-1:111122223333:anomaly-detector:*"] },
+      ]
+    }
+  }
+
+  service_principals = {
+    sns = {
+      service            = "sns.amazonaws.com"
+      actions            = ["kms:GenerateDataKey", "kms:Decrypt"]
+      source_accounts    = ["111122223333"]
+      encryption_context = { "aws:sns:topicArn" = "arn:aws:sns:us-east-1:111122223333:orders-prod-log-alerts" }
+    }
+
+    alarms = {
+      service         = "cloudwatch.amazonaws.com"
+      actions         = ["kms:GenerateDataKey", "kms:Decrypt"]
+      source_accounts = ["111122223333"]
+    }
+  }
 }
 
-variable "kinesis_role_arn" {
-  description = "Caller-owned role that logs.amazonaws.com assumes to put records on the stream."
-  type        = string
+module "alerts" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
+
+  application = "orders"
+  environment = "prod"
+  name        = "log-alerts"
+  kms_key_arn = module.kms.arn
+  publishers  = { alarms = "arn:aws:cloudwatch:us-east-1:111122223333:alarm:*" }
 }
 
-variable "log_shipper_function_arn" {
-  description = "Lambda function that receives the subscription. The caller adds its aws_lambda_permission for logs.amazonaws.com first."
-  type        = string
+module "archive_bucket" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/s3?ref=<version>"
+
+  application = "orders"
+  environment = "prod"
+  name        = "log-archive"
+  kms_key_arn = module.kms.arn
+
+  lifecycle_configuration = {
+    rules = {
+      keep-one-year = {
+        transitions = [{ days = 90, storage_class = "GLACIER_IR" }]
+        expiration  = { days = 365 }
+      }
+    }
+  }
+
+  logging = {
+    create = true
+    s3     = { target_bucket = "orders-prod-access-logs" }
+  }
 }
 
-variable "central_logs_destination_arn" {
-  description = "Cross-account CloudWatch Logs destination in the central logging account, same Region."
-  type        = string
+module "archive" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/analytics/firehose?ref=<version>"
+
+  application = "orders"
+  environment = "prod"
+  name        = "log-archive"
+  kms_key_arn = module.kms.arn
+
+  destination = {
+    extended_s3 = {
+      s3 = {
+        bucket_arn = module.archive_bucket.arn
+        prefix     = "api/"
+      }
+    }
+  }
 }
 
-variable "delivery_source_arn" {
-  description = "ARN of the CloudWatch Logs delivery source that writes vended logs into this log group."
-  type        = string
+module "live" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/analytics/kinesis?ref=<version>"
+
+  application = "orders"
+  environment = "prod"
+  name        = "live-logs"
+  kms_key_arn = module.kms.arn
 }
 
-data "aws_caller_identity" "current" {}
+module "send_logs_role" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
 
-module "log_group" {
+  application      = "orders"
+  environment      = "prod"
+  name             = "send-logs"
+  description      = "CloudWatch Logs sends the API logs to Firehose and Kinesis."
+  trusted_services = ["logs.amazonaws.com"]
+  trust_conditions = { "logs.amazonaws.com" = { source_arns = ["arn:aws:logs:us-east-1:111122223333:*"] } }
+
+  inline_policies = {
+    firehose = { json = module.archive.producer_policy_json }
+    kinesis  = { json = module.live.producer_policy_json }
+  }
+}
+
+module "masking_audit" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/observability/cloudwatch/log-group?ref=<version>"
 
-  application    = "orders"
-  environment    = "prod"
-  name           = "api"
-  log_group_name = "/aws/lambda/orders-prod-api"
-  kms_key_arn    = var.kms_key_arn
-
-  retention_in_days = 90
-  log_group_class   = "STANDARD"
-
-  protection = {
-    deletion_protection_enabled = true
-    skip_destroy                = true
-  }
-
-  tags = {
-    Team = "payments"
-  }
+  application       = "orders"
+  environment       = "prod"
+  name              = "api-masking-audit"
+  log_group_name    = "/aws/vendedlogs/orders/prod/api-masking-audit"
+  kms_key_arn       = module.kms.arn
+  retention_in_days = 365
 
   producers = {
     delivery = {
       service         = "delivery.logs.amazonaws.com"
-      source_accounts = [data.aws_caller_identity.current.account_id]
-      source_arns     = [var.delivery_source_arn]
+      source_accounts = ["111122223333"]
+      source_arns     = ["arn:aws:logs:us-east-1:111122223333:*"]
     }
   }
+}
 
-  log_streams = ["audit"]
+module "log_group" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/observability/cloudwatch/log-group?ref=<version>"
+
+  application       = "orders"
+  environment       = "prod"
+  name              = "api"
+  tags              = { Team = "payments" }
+  log_group_name    = "/orders/prod/api"
+  encryption        = "customer_key"
+  kms_key_arn       = module.kms.arn
+  retention_in_days = 90
+  log_group_class   = "STANDARD"
+  log_streams       = ["app", "audit"]
+
+  protection = {
+    deletion_protection_enabled = true
+    skip_destroy                = false
+  }
+
+  transformer = [
+    { parse_json = {} },
+    { rename_keys = [{ key = "lvl", rename_to = "level" }] },
+    { upper_case_string = ["level"] },
+    { add_keys = [{ key = "service", value = "orders-api" }] },
+    { type_converter = [{ key = "duration", type = "integer" }] },
+    { delete_keys = ["debug"] },
+  ]
 
   metric_filters = {
     errors = {
-      pattern          = "{ $.level = \"ERROR\" }"
-      metric_name      = "ErrorCount"
-      metric_namespace = "Orders/Api"
-      metric_value     = "1"
-      default_value    = 0
-      unit             = "Count"
+      pattern                   = "{ $.level = \"ERROR\" }"
+      metric_name               = "ErrorCount"
+      metric_namespace          = "Orders/Api"
+      metric_value              = "1"
+      default_value             = 0
+      unit                      = "Count"
+      apply_on_transformed_logs = true
     }
-    latency = {
-      pattern          = "{ $.latency_ms = * }"
-      metric_name      = "LatencyMs"
-      metric_namespace = "Orders/Api"
-      metric_value     = "$.latency_ms"
-      dimensions       = { Route = "$.route" }
-      unit             = "Milliseconds"
+
+    duration = {
+      pattern                   = "{ $.duration = * }"
+      metric_name               = "Duration"
+      metric_namespace          = "Orders/Api"
+      metric_value              = "$.duration"
+      dimensions                = { Route = "$.route" }
+      unit                      = "Milliseconds"
+      apply_on_transformed_logs = true
     }
   }
 
   subscription_filters = {
-    central = {
-      destination_arn = var.central_logs_destination_arn
+    archive = {
+      destination_arn = module.archive.arn
+      role_arn        = module.send_logs_role.arn
     }
-    kinesis = {
-      destination_arn = var.kinesis_stream_arn
-      role_arn        = var.kinesis_role_arn
-      filter_pattern  = "{ $.level = \"ERROR\" }"
-      distribution    = "Random"
-    }
-    shipper = {
-      destination_arn    = var.log_shipper_function_arn
-      emit_system_fields = ["@aws.account", "@aws.region"]
+
+    live_errors = {
+      destination_arn           = module.live.arn
+      role_arn                  = module.send_logs_role.arn
+      filter_pattern            = "{ $.level = \"ERROR\" }"
+      distribution              = "Random"
+      emit_system_fields        = ["@aws.account", "@aws.region"]
+      apply_on_transformed_logs = true
     }
   }
 
   data_protection = {
-    create           = true
-    description      = "Mask e-mail addresses and order tokens"
-    data_identifiers = ["arn:aws:dataprotection::aws:data-identifier/EmailAddress", "order_token"]
+    create             = true
+    description        = "Mask customer data."
+    data_identifiers   = ["arn:aws:dataprotection::aws:data-identifier/EmailAddress", "order_id"]
+    audit_destinations = { cloudwatch_logs_log_group = module.masking_audit.name }
+
     custom_data_identifiers = {
-      order_token = "ord_[a-z0-9]{16}"
+      order_id = "ORD-[0-9]{8}"
     }
   }
 
   index_policy = {
     create = true
-    fields = {
-      RequestId = {}
-      Route     = { type = "FACET" }
-    }
+    fields = { requestId = {}, level = { type = "FACET" } }
   }
 
   anomaly_detector = {
     create               = true
+    enabled              = true
     visibility_days      = 21
     evaluation_frequency = "FIFTEEN_MIN"
+    filter_pattern       = "{ $.level = \"ERROR\" }"
+  }
+
+  saved_queries = {
+    errors  = "fields @timestamp, @message | filter level = 'ERROR' | sort @timestamp desc | limit 50"
+    slowest = "fields @timestamp, duration | sort duration desc | limit 20"
+  }
+
+  alarms = {
+    create        = true
+    sns_topic_arn = module.alerts.arn
+    disabled      = ["live_errors_delivery_throttling"]
+
+    thresholds = {
+      errors_count            = 10
+      incoming_bytes          = 5000000000
+      incoming_events         = 1
+      archive_delivery_errors = 100
+    }
   }
 }
 
-output "log_group_arn" {
-  value = module.log_group.arn
+module "flow_logs" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/observability/cloudwatch/log-group?ref=<version>"
+
+  application    = "orders"
+  environment    = "prod"
+  name           = "flow-logs"
+  log_group_name = "/aws/vendedlogs/orders/prod/flow-logs"
+  kms_key_arn    = module.kms.arn
+  transformer    = [{ parse_aws = "vpc" }]
+
+  producers = {
+    delivery = {
+      service         = "delivery.logs.amazonaws.com"
+      source_accounts = ["111122223333"]
+    }
+  }
+
+  subscription_filters = {
+    security_account = {
+      destination_arn = "arn:aws:logs:us-east-1:444455556666:destination:flow-logs"
+    }
+  }
 }
 
-output "metric_filter_names" {
-  value = module.log_group.metric_filter_names
-}
+module "debug_logs" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/observability/cloudwatch/log-group?ref=<version>"
 
-output "anomaly_detector_arn" {
-  value = module.log_group.anomaly_detector_arn
+  application       = "orders"
+  environment       = "prod"
+  name              = "debug"
+  log_group_name    = "/orders/prod/debug"
+  encryption        = "aws_key"
+  log_group_class   = "INFREQUENT_ACCESS"
+  retention_in_days = 30
+  protection        = { skip_destroy = true }
 }

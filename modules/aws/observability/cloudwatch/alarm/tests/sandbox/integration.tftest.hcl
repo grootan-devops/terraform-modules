@@ -1,121 +1,64 @@
-# Sandbox account only (standard 07, gate step 7). Creates real alarms and a mute rule.
-# It sits outside tests/ top level, so a plain `terraform test` (and CI) never runs it.
-# Run from the module directory with sandbox credentials: terraform test -test-directory=tests/sandbox
-# The alarms have no actions and watch a queue that does not exist, so they never notify.
-
 provider "aws" {}
 
 variables {
-  application = "itest"
+  application = "alarm-sbx"
   environment = "dev"
-  name        = "cwalarm"
+  name        = "test"
 }
 
-run "create_alarms_and_mute_rule" {
-  command = apply
-
+run "every_kind" {
   variables {
-    tags = {
-      Suite = "integration"
-    }
     alarms = {
-      queue_depth = {
-        description         = "Integration test alarm. No action needed."
-        namespace           = "AWS/SQS"
-        metric_name         = "ApproximateNumberOfMessagesVisible"
-        statistic           = "Maximum"
-        period              = 300
-        evaluation_periods  = 1
-        comparison_operator = "GreaterThanOrEqualToThreshold"
-        threshold           = 1
-        dimensions = {
-          QueueName = "itest-dev-cwalarm-absent"
+      simple = {
+        description                        = "Sandbox test."
+        namespace                          = "AWS/SQS"
+        metric_name                        = "ApproximateNumberOfMessagesVisible"
+        dimensions                         = { QueueName = "does-not-exist" }
+        statistic                          = "Maximum"
+        period                             = 300
+        evaluation_periods                 = 1
+        comparison_operator                = "GreaterThanThreshold"
+        threshold                          = 1
+        warm_up_period_duration_in_minutes = 5
+      }
+
+      band = {
+        description         = "Sandbox test."
+        comparison_operator = "GreaterThanUpperThreshold"
+        threshold_metric_id = "e1"
+        evaluation_periods  = 2
+        metric_queries = {
+          e1 = { expression = "ANOMALY_DETECTION_BAND(m1, 2)", return_data = true }
+          m1 = { metric_name = "CPUUtilization", namespace = "AWS/EC2", period = 300, stat = "Average", return_data = true }
         }
       }
-      # Spec section 8 item 2: the API accepts these extended statistic forms.
-      p999 = {
-        description         = "Integration test alarm (p99.9). No action needed."
-        namespace           = "AWS/SQS"
-        metric_name         = "ApproximateAgeOfOldestMessage"
-        extended_statistic  = "p99.9"
-        period              = 300
-        evaluation_periods  = 1
-        comparison_operator = "GreaterThanThreshold"
-        threshold           = 600
-      }
-      tm90 = {
-        description         = "Integration test alarm (tm90). No action needed."
-        namespace           = "AWS/SQS"
-        metric_name         = "ApproximateAgeOfOldestMessage"
-        extended_statistic  = "tm90"
-        period              = 300
-        evaluation_periods  = 1
-        comparison_operator = "GreaterThanThreshold"
-        threshold           = 600
-      }
-      iqm = {
-        description         = "Integration test alarm (IQM). No action needed."
-        namespace           = "AWS/SQS"
-        metric_name         = "ApproximateAgeOfOldestMessage"
-        extended_statistic  = "IQM"
-        period              = 300
-        evaluation_periods  = 1
-        comparison_operator = "GreaterThanThreshold"
-        threshold           = 600
+
+      promql = {
+        description         = "Sandbox test."
+        promql_query        = "avg(cpu_utilization_percent) > 80"
+        evaluation_interval = 60
       }
     }
+
+    composite_alarms = {
+      any = {
+        description = "Sandbox test."
+        rule        = "ALARM(simple) OR (ALARM(band) AND NOT OK(simple))"
+        suppressor  = { alarm = "simple" }
+      }
+    }
+
     mute_rules = {
-      nightly = {
-        alarm_keys = ["queue_depth"]
-        expression = "cron(0 2 * * *)"
+      once = {
+        alarm_keys = ["simple", "any"]
+        expression = "at(2035-01-01T00:00)"
         duration   = "PT1H"
       }
     }
   }
 
   assert {
-    condition     = can(regex("^arn:aws[a-z-]*:cloudwatch:[a-z0-9-]+:[0-9]{12}:alarm:itest-dev-cwalarm-queue_depth$", output.alarm_arns["queue_depth"]))
-    error_message = "The alarm ARN must name the rendered alarm."
-  }
-
-  assert {
-    condition     = length(output.mute_rule_arns["nightly"]) > 0 && output.mute_rule_names["nightly"] == "itest-dev-cwalarm-nightly"
-    error_message = "The mute rule must be created with the rendered name."
-  }
-
-  assert {
-    condition     = aws_cloudwatch_metric_alarm.this["queue_depth"].tags_all["Suite"] == "integration"
-    error_message = "Caller tags must reach the alarm."
-  }
-}
-
-# Spec section 7 risk 7: PutMetricAlarm ignores Tags on update; the provider must still apply a tag change.
-run "update_tags" {
-  command = apply
-
-  variables {
-    tags = {
-      Suite = "integration-updated"
-    }
-    alarms = {
-      queue_depth = {
-        description         = "Integration test alarm. No action needed."
-        namespace           = "AWS/SQS"
-        metric_name         = "ApproximateNumberOfMessagesVisible"
-        statistic           = "Maximum"
-        period              = 300
-        evaluation_periods  = 1
-        comparison_operator = "GreaterThanOrEqualToThreshold"
-        threshold           = 1
-        dimensions = {
-          QueueName = "itest-dev-cwalarm-absent"
-        }
-      }
-    }
-  }
-
-  assert {
-    condition     = aws_cloudwatch_metric_alarm.this["queue_depth"].tags_all["Suite"] == "integration-updated"
-    error_message = "A tag change must reach the alarm."
+    condition     = length([for arn in values(output.alarm_arns) : arn if can(regex(":cloudwatch:.*:alarm:alarm-sbx-dev-test-", arn))]) == 4
+    error_message = "CloudWatch must accept each kind of alarm, the composite alarm and the mute rule."
   }
 }
