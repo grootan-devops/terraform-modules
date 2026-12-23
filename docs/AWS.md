@@ -37,9 +37,14 @@ All AWS modules are organized into functional domain categories under `modules/a
 | | [`modules/aws/network/nlb`](../modules/aws/network/nlb) | `aws_lb`, `aws_lb_listener`, `aws_lb_listener_rule`, `aws_security_group` | AWS Well-Architected |
 | | [`modules/aws/network/vpc`](../modules/aws/network/vpc) | `aws_vpc`, `aws_subnet`, `aws_flow_log`, `aws_vpc_endpoint` | CIS VPC 3.1 - 3.9 |
 | | [`modules/aws/network/waf`](../modules/aws/network/waf) | `aws_wafv2_web_acl`, `aws_wafv2_ip_set`, `aws_wafv2_logging_configuration` | OWASP Top 10 |
-| **Observability** | [`modules/aws/observability/cloudwatch/alarm`](../modules/aws/observability/cloudwatch/alarm) | `aws_cloudwatch_metric_alarm`, `aws_cloudwatch_alarm_mute_rule` | Alarm Coverage |
-| | [`modules/aws/observability/cloudwatch/composite-alarm`](../modules/aws/observability/cloudwatch/composite-alarm) | `aws_cloudwatch_composite_alarm` | Alarm Hierarchy |
+| **Observability** | [`modules/aws/observability/cloudwatch/alarm`](../modules/aws/observability/cloudwatch/alarm) | `aws_cloudwatch_metric_alarm`, `aws_cloudwatch_composite_alarm`, `aws_cloudwatch_alarm_mute_rule` | Alarm Coverage |
 | | [`modules/aws/observability/cloudwatch/log-group`](../modules/aws/observability/cloudwatch/log-group) | `aws_cloudwatch_log_group`, `aws_cloudwatch_log_resource_policy`, `aws_cloudwatch_log_data_protection_policy` | KMS-encrypted Logs |
+| | [`modules/aws/observability/cloudwatch/account-settings`](../modules/aws/observability/cloudwatch/account-settings) | `aws_cloudwatch_log_account_policy`, `aws_observabilityadmin_telemetry_enrichment`, `aws_observabilityadmin_s3_table_integration` | Account-wide Telemetry |
+| | [`modules/aws/observability/cloudwatch/cross-account-observability`](../modules/aws/observability/cloudwatch/cross-account-observability) | `aws_oam_sink`, `aws_oam_sink_policy`, `aws_oam_link` | Many Accounts in One View |
+| | [`modules/aws/observability/cloudwatch/dashboard`](../modules/aws/observability/cloudwatch/dashboard) | `aws_cloudwatch_dashboard`, `aws_cloudwatch_contributor_insight_rule` | Dashboards and Top-N Rules |
+| | [`modules/aws/observability/cloudwatch/export`](../modules/aws/observability/cloudwatch/export) | `aws_cloudwatch_log_delivery`, `aws_cloudwatch_metric_stream` | Logs and Metrics to S3 or Firehose |
+| | [`modules/aws/observability/cloudwatch/network-monitoring`](../modules/aws/observability/cloudwatch/network-monitoring) | `aws_internetmonitor_monitor`, `aws_networkmonitor_probe`, `aws_networkflowmonitor_monitor` | Network Quality |
+| | [`modules/aws/observability/cloudwatch/website-monitoring`](../modules/aws/observability/cloudwatch/website-monitoring) | `aws_synthetics_canary`, `aws_synthetics_group`, `aws_rum_app_monitor` | Website Checks and Real Users |
 | **Security** | [`modules/aws/security/cognito`](../modules/aws/security/cognito) | `aws_cognito_user_pool`, `aws_cognito_user_pool_risk_configuration` | NIST SP 800-63B |
 | | [`modules/aws/security/detective`](../modules/aws/security/detective) | `aws_detective_graph`, `aws_detective_member`, `aws_detective_organization_configuration` | Investigation |
 | | [`modules/aws/security/iam/account`](../modules/aws/security/iam/account) | `aws_iam_account_alias`, `aws_iam_account_password_policy`, `aws_iam_outbound_web_identity_federation` | CIS IAM Password Policy |
@@ -51,8 +56,10 @@ All AWS modules are organized into functional domain categories under `modules/a
 | | [`modules/aws/security/inspector`](../modules/aws/security/inspector) | `aws_inspector2_enabler`, `aws_inspector2_member_association`, `aws_inspector2_filter` | Vulnerability Management |
 | | [`modules/aws/security/kms`](../modules/aws/security/kms) | `aws_kms_key`, `aws_kms_alias`, `aws_kms_key_policy`, `aws_kms_grant`, `aws_kms_replica_key` | CIS KMS 2.8, 2.9 |
 | | [`modules/aws/security/organization`](../modules/aws/security/organization) | `aws_organizations_organization`, `aws_organizations_organizational_unit`, `aws_organizations_account`, `aws_organizations_policy` | Multi-account Governance |
+| | [`modules/aws/security/ram`](../modules/aws/security/ram) | `aws_ram_resource_share`, `aws_ram_resource_share_associations_exclusive`, `aws_ram_permission` | Multi-account Sharing |
 | | [`modules/aws/security/secrets-manager`](../modules/aws/security/secrets-manager) | `aws_secretsmanager_secret`, `aws_secretsmanager_secret_rotation` | CIS Secrets 1.1 |
 | | [`modules/aws/security/security-hub`](../modules/aws/security/security-hub) | `aws_cloudcontrolapi_resource` (`AWS::SecurityHub::HubV2`), `aws_securityhub_aggregator_v2`, `aws_securityhub_automation_rule_v2` | Central Findings |
+| | [`modules/aws/security/verified-permissions`](../modules/aws/security/verified-permissions) | `aws_verifiedpermissions_policy_store`, `aws_verifiedpermissions_policy`, `aws_verifiedpermissions_identity_source` | Application Authorization |
 | **Storage** | [`modules/aws/storage/amplify`](../modules/aws/storage/amplify) | `aws_amplify_app`, `aws_amplify_branch`, `aws_amplify_domain_association` | Static Web Baseline |
 | | [`modules/aws/storage/efs`](../modules/aws/storage/efs) | `aws_efs_file_system`, `aws_efs_mount_target`, `aws_efs_file_system_policy` | CIS EFS 1.1 |
 | | [`modules/aws/storage/s3`](../modules/aws/storage/s3) | `aws_s3_bucket`, `aws_s3_bucket_public_access_block`, `aws_s3_bucket_policy` | CIS S3 2.1.1 - 2.1.5 |

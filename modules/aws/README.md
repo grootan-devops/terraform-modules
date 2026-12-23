@@ -1,177 +1,294 @@
-# AWS Services Catalog
+# AWS Modules and Services
 
-Categorized catalog of active AWS services evaluated for [`modules/aws/`](./) (including **AWS AppConfig** under Management & Governance).
+One page to find out **which module to use**, and **which AWS services have no module and why**. It is for people and for AI
+assistants. It says what exists; the README of each module says how to use it.
 
-All deprecated, retired, sunsetting, and closed-to-new-customers services are omitted, along with excluded service domains (Satellite, IoT, Game Development, Blockchain, Customer Enablement, Developer Tools except AWS AppConfig, Quantum Technologies, Media Services, End User Computing, Business Applications, and Cloud Financial Management).
+| You look for | Go to |
+| --- | --- |
+| A module for a task | [1. Find a module by task](#1-find-a-module-by-task) |
+| Everything we have | [2. All modules](#2-all-modules) |
+| A service that is not there | [3. Supported, but no module yet](#3-supported-but-no-module-yet) |
+| A service that we leave out | [4. Left out on purpose](#4-left-out-on-purpose) and [5. Areas that we do not consider](#5-areas-that-we-do-not-consider) |
 
----
+**How to use this page**
 
-## 1. AWS-Proprietary Services
+1. Find the module here, then open its README. "Choosing inputs" and the complete example are the best start.
+2. Use only modules from section 2. Do not write plain resources for something that a module does.
+3. Is the service in section 3, 4 or 5, or not on this page at all? **Say so and ask first.** Do not build it without a decision.
+4. Never use a service that AWS retires. How to check:
+   [module standard, file 09](../../docs/module-standard/09-reference-and-services.md#nothing-retired-or-deprecated).
+5. New or changed modules follow the [module standard](../../docs/module-standard/README.md). AI assistants use the skill
+   `aws-module-standard` for that.
 
-### Compute
+A module is called like this:
 
-- [Lambda](https://ap-south-1.console.aws.amazon.com/lambda/home?region=ap-south-1)
-- [Batch](https://ap-south-1.console.aws.amazon.com/batch/home?region=ap-south-1)
-- [EC2](https://ap-south-1.console.aws.amazon.com/ec2/home?region=ap-south-1)
+```hcl
+module "logs_key" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
 
-### Containers
+  application = "orders"
+  environment = "prod"
+  name        = "logs"
+}
+```
 
-- [Elastic Container Service](https://ap-south-1.console.aws.amazon.com/ecs/v2/home?region=ap-south-1)
-- [Elastic Kubernetes Service](https://ap-south-1.console.aws.amazon.com/eks/home?region=ap-south-1) *(Kubernetes)*
-- [Elastic Container Registry](https://ap-south-1.console.aws.amazon.com/ecr/home?region=ap-south-1)
+## 1. Find a module by task
 
-### Storage
+| You need | Use |
+| --- | --- |
+| Encryption for anything | `security/kms`, then pass its `arn` as `kms_key_arn` |
+| Permissions for an app or service | `security/iam/role` |
+| Access to accounts for people | `security/iam/identity-center` |
+| Deployments from GitHub or GitLab without AWS keys | `security/iam/identity-provider` and `security/iam/role` |
+| Sign-in for the users of your app | `security/cognito` |
+| A serverless API | `integration/api-gateway`, `compute/lambda`, `database/dynamodb` |
+| A container app | `network/vpc`, `network/alb`, `compute/ecr`, `compute/ecs` |
+| Kubernetes | `network/vpc`, `compute/eks/cluster`, `compute/eks/node_group` |
+| A website with files in S3 | `storage/s3`, `network/cloudfront`, `network/waf`, `security/acm`, `network/route53/zone` |
+| Work in the background | `integration/sqs`, `integration/dlq`, `compute/lambda` |
+| Something on a schedule | `integration/eventbridge` |
+| A relational database | `database/rds/aurora`, or `database/rds/postgres` for one small instance |
+| A cache | `database/elasticache/serverless` |
+| Logs and alarms | `observability/cloudwatch/log-group`, `observability/cloudwatch/alarm`, `integration/sns` |
+| Logs and metrics of all accounts in one place | `observability/cloudwatch/cross-account-observability` |
+| Many AWS accounts | `security/organization`, `security/iam/identity-center`, `security/ram` |
+| Basic security for an account | `security/cloudtrail`, `security/guardduty`, `security/inspector`, `security/security-hub` |
+| A data lake | `storage/s3`, `analytics/glue`, `analytics/lake-formation`, `analytics/athena` |
+| AI answers from your own documents | `ml/bedrock`, `analytics/opensearch/serverless` |
 
-- [S3](https://ap-south-1.console.aws.amazon.com/s3/home?region=ap-south-1)
-- [EFS](https://ap-south-1.console.aws.amazon.com/efs/home?region=ap-south-1)
-- [AWS Backup](https://ap-south-1.console.aws.amazon.com/backup/home?region=ap-south-1)
+## 2. All modules
 
-### Database
+99 modules. **New** means that the module follows the current standard, with a full example and the same README layout. **Older**
+modules wait for their rework: their inputs may still change, and the tests of some fail. Run `make verify MODULE=<path>` before you
+use one for the first time.
 
-- [ElastiCache](https://ap-south-1.console.aws.amazon.com/elasticache/home?region=ap-south-1) *(Valkey / Redis OSS / Memcached)*
-- [Neptune](https://ap-south-1.console.aws.amazon.com/neptune/home?region=ap-south-1)
-- [Amazon DocumentDB](https://ap-south-1.console.aws.amazon.com/docdb/home?region=ap-south-1)
-- [Amazon Keyspaces](https://ap-south-1.console.aws.amazon.com/keyspaces/v2/home?region=ap-south-1)
-- [DynamoDB](https://ap-south-1.console.aws.amazon.com/dynamodbv2/home?region=ap-south-1)
-- [Aurora and RDS](https://ap-south-1.console.aws.amazon.com/rds/home?region=ap-south-1)
-- [Aurora DSQL](https://ap-south-1.console.aws.amazon.com/dsql/home?region=ap-south-1)
-- [Amazon MemoryDB](https://ap-south-1.console.aws.amazon.com/memorydb/home?region=ap-south-1)
+### Security and access
 
-### Networking & Content Delivery
+| Module | Service | What it does | Standard |
+| --- | --- | --- | --- |
+| [`security/kms`](security/kms) | KMS | An encryption key with alias, policy, grants and copies in other Regions. **Create it first:** most modules need its `arn` | New |
+| [`security/iam/role`](security/iam/role) | IAM | A role for a service, another account, GitHub or GitLab, with its policies and instance profile | New |
+| [`security/iam/identity-center`](security/iam/identity-center) | IAM Identity Center | Who in the company gets into which account. Use it for people | New |
+| [`security/iam/identity-provider`](security/iam/identity-provider) | IAM | Trust for GitHub, GitLab, EKS, Okta or Entra ID, for roles without AWS keys | New |
+| [`security/iam/user`](security/iam/user) | IAM | A user with keys. Only for a tool that cannot use a role | New |
+| [`security/iam/group`](security/iam/group) | IAM | A group of IAM users with shared policies | New |
+| [`security/iam/account`](security/iam/account) | IAM | Settings of one account: alias, password policy, STS tokens | New |
+| [`security/organization`](security/organization) | Organizations | OUs, accounts, organization policies (SCP and more), trusted services | New |
+| [`security/ram`](security/ram) | Resource Access Manager | Shares subnets, transit gateways and more with other accounts | New |
+| [`security/cognito`](security/cognito) | Cognito | Sign-in for the users of your app: user pool, app clients, identity pools | Older |
+| [`security/verified-permissions`](security/verified-permissions) | Verified Permissions | Rules in your own app: may Jane view order 1? | New |
+| [`security/verified-access`](security/verified-access) | Verified Access | Access to internal apps by identity and device, without a VPN | Older |
+| [`security/secrets-manager`](security/secrets-manager) | Secrets Manager | One secret, with policy and rotation | Older |
+| [`security/acm`](security/acm) | Certificate Manager | A public TLS certificate, checked through DNS | Older |
+| [`security/cloudtrail`](security/cloudtrail) | CloudTrail | A trail that records who did what in the account | Older |
+| [`security/security-hub`](security/security-hub) | Security Hub | All security findings in one place, with messages to SNS | New |
+| [`security/guardduty`](security/guardduty) | GuardDuty | Finds threats, such as a stolen key in use | Older |
+| [`security/inspector`](security/inspector) | Inspector | Finds known vulnerabilities in EC2, container images and Lambda | New |
+| [`security/macie`](security/macie) | Macie | Finds personal data in S3 | Older |
+| [`security/detective`](security/detective) | Detective | Shows what happened after a finding | New |
+| [`security/security-lake`](security/security-lake) | Security Lake | Security logs in one data lake, for other tools | Older |
 
-- [CloudFront](https://console.aws.amazon.com/cloudfront/v4/home?region=ap-south-1)
-- [API Gateway](https://ap-south-1.console.aws.amazon.com/apigateway/home?region=ap-south-1)
-- [Global Accelerator](https://console.aws.amazon.com/globalaccelerator/home?region=ap-south-1)
-- [Route 53](https://console.aws.amazon.com/route53/v2/home?region=ap-south-1)
-- [VPC](https://ap-south-1.console.aws.amazon.com/vpc/home?region=ap-south-1)
-- [AWS Network Firewall](https://ap-south-1.console.aws.amazon.com/vpc/home?region=ap-south-1#NetworkFirewall)
-- [Amazon Route 53 Global Resolver](https://console.aws.amazon.com/route53globalresolver/home?region=ap-south-1)
+### Monitoring
 
-### Management & Governance
+| Module | Service | What it does | Standard |
+| --- | --- | --- | --- |
+| [`observability/cloudwatch/log-group`](observability/cloudwatch/log-group) | CloudWatch | An encrypted log group with metrics from logs, masking and subscriptions | New |
+| [`observability/cloudwatch/alarm`](observability/cloudwatch/alarm) | CloudWatch | Alarms to an SNS topic. Many modules have an `alarms` input already, so look there first | New |
+| [`observability/cloudwatch/dashboard`](observability/cloudwatch/dashboard) | CloudWatch | Dashboards, and rankings from logs (Contributor Insights) | New |
+| [`observability/cloudwatch/website-monitoring`](observability/cloudwatch/website-monitoring) | CloudWatch | Checks your site on a schedule (canaries), and measures real visitors (RUM) | New |
+| [`observability/cloudwatch/network-monitoring`](observability/cloudwatch/network-monitoring) | CloudWatch | Shows if the internet, the line to your data centre or AWS is the problem | New |
+| [`observability/cloudwatch/export`](observability/cloudwatch/export) | CloudWatch | Sends logs of AWS services, and metrics, to S3, Firehose or a log group | New |
+| [`observability/cloudwatch/account-settings`](observability/cloudwatch/account-settings) | CloudWatch | Log and metric settings for a whole account | New |
+| [`observability/cloudwatch/cross-account-observability`](observability/cloudwatch/cross-account-observability) | CloudWatch | Logs and metrics of many accounts in one monitoring account | New |
 
-- [CloudWatch](https://ap-south-1.console.aws.amazon.com/cloudwatch/home?region=ap-south-1)
-- [AWS Auto Scaling](https://ap-south-1.console.aws.amazon.com/awsautoscaling/home?region=ap-south-1)
-- [AWS Config](https://ap-south-1.console.aws.amazon.com/config/home?region=ap-south-1)
-- [Systems Manager](https://ap-south-1.console.aws.amazon.com/systems-manager/home?region=ap-south-1)
-- [AWS AppConfig](https://ap-south-1.console.aws.amazon.com/systems-manager/appconfig/home?region=ap-south-1)
-- [AWS Resilience Hub](https://ap-south-1.console.aws.amazon.com/resiliencehub/v2/home?region=ap-south-1)
-- [CloudTrail](https://ap-south-1.console.aws.amazon.com/cloudtrailv2/home?region=ap-south-1)
-- [AWS License Manager](https://ap-south-1.console.aws.amazon.com/license-manager/home?region=ap-south-1)
-- [AWS Resource Explorer](https://resource-explorer.console.aws.amazon.com/resource-explorer/home?region=ap-south-1)
+### Compute and containers
 
-### Machine Learning
-
-- [Amazon SageMaker AI](https://ap-south-1.console.aws.amazon.com/sagemaker/home?region=ap-south-1)
-- [Amazon Bedrock](https://ap-south-1.console.aws.amazon.com/bedrock-runtime/home?region=ap-south-1)
-- [Amazon Bedrock AgentCore](https://ap-south-1.console.aws.amazon.com/bedrock-agentcore/home?region=ap-south-1)
-
-### Analytics
-
-- [Athena](https://ap-south-1.console.aws.amazon.com/athena/home?region=ap-south-1)
-- [Amazon OpenSearch Service](https://ap-south-1.console.aws.amazon.com/aos/home?region=ap-south-1) *(OpenSearch / Elasticsearch)*
-- [Kinesis](https://ap-south-1.console.aws.amazon.com/kinesis/home?region=ap-south-1)
-- [AWS Lake Formation](https://ap-south-1.console.aws.amazon.com/lakeformation/home?region=ap-south-1)
-- [Amazon Redshift](https://ap-south-1.console.aws.amazon.com/redshiftv2/home?region=ap-south-1)
-- [Amazon SageMaker](https://ap-south-1.console.aws.amazon.com/datazone/home?region=ap-south-1)
-- [AWS Glue](https://ap-south-1.console.aws.amazon.com/glue/home?region=ap-south-1)
-- [Amazon Data Firehose](https://ap-south-1.console.aws.amazon.com/firehose/home?region=ap-south-1)
-
-### Security, Identity, & Compliance
-
-- [Resource Access Manager](https://ap-south-1.console.aws.amazon.com/ram/home?region=ap-south-1)
-- [Cognito](https://ap-south-1.console.aws.amazon.com/cognito/v2/home?region=ap-south-1)
-- [Secrets Manager](https://ap-south-1.console.aws.amazon.com/secretsmanager/home?region=ap-south-1)
-- [GuardDuty](https://ap-south-1.console.aws.amazon.com/guardduty/home?region=ap-south-1)
-- [Amazon Inspector](https://ap-south-1.console.aws.amazon.com/inspector/v2/home?region=ap-south-1)
-- [Amazon Macie](https://ap-south-1.console.aws.amazon.com/macie/home?region=ap-south-1)
-- [IAM Identity Center](https://ap-south-1.console.aws.amazon.com/singlesignon/home?region=ap-south-1)
-- [Certificate Manager](https://ap-south-1.console.aws.amazon.com/acm/home?region=ap-south-1)
-- [Key Management Service](https://ap-south-1.console.aws.amazon.com/kms/home?region=ap-south-1)
-- [Detective](https://ap-south-1.console.aws.amazon.com/detective/home?region=ap-south-1)
-- [Security Lake](https://ap-south-1.console.aws.amazon.com/securitylake/home?region=ap-south-1)
-- [Amazon Verified Permissions](https://ap-south-1.console.aws.amazon.com/verifiedpermissions/home?region=ap-south-1)
-- [IAM](https://console.aws.amazon.com/iam/home?region=ap-south-1)
-- [WAF](https://ap-south-1.console.aws.amazon.com/wafv2-pro/home?region=ap-south-1)
-- [Security Hub](https://ap-south-1.console.aws.amazon.com/securityhub/v2/home?region=ap-south-1)
-- [Network Security Manager](https://ap-south-1.console.aws.amazon.com/network-security-manager/home?region=ap-south-1)
-
-### Front-end Web & Mobile
-
-- [AWS AppSync](https://ap-south-1.console.aws.amazon.com/appsync/home?region=ap-south-1)
-- [AWS Amplify](https://ap-south-1.console.aws.amazon.com/amplify/home?region=ap-south-1) *(Gen 2 active; Gen 1 EOL May 1, 2027)*
-
-### Application Integration
-
-- [Step Functions](https://ap-south-1.console.aws.amazon.com/states/home?region=ap-south-1)
-- [Simple Notification Service](https://ap-south-1.console.aws.amazon.com/sns/v3/home?region=ap-south-1)
-- [Simple Queue Service](https://ap-south-1.console.aws.amazon.com/sqs/v3/home?region=ap-south-1)
-- [Amazon EventBridge](https://ap-south-1.console.aws.amazon.com/events/home?region=ap-south-1)
-
----
-
-## 2. Managed Open-Source / Self-Installable Engines *(Non-AWS-Proprietary)*
-
-Managed open-source services that have an AWS-native alternative in Section 1:
-
-### Management & Governance
-
-- [Amazon Grafana](https://console.aws.amazon.com/grafana/home?region=ap-south-1) *(Grafana — AWS alternative: CloudWatch)*
-- [Amazon Prometheus](https://console.aws.amazon.com/prometheus/home?region=ap-south-1) *(Prometheus — AWS alternative: CloudWatch)*
-
-### Analytics
-
-- [MSK](https://ap-south-1.console.aws.amazon.com/msk/home?region=ap-south-1) *(Apache Kafka — AWS alternative: Kinesis / EventBridge)*
-- [Managed Apache Flink](https://ap-south-1.console.aws.amazon.com/flink/home?region=ap-south-1) *(Apache Flink — AWS alternative: Kinesis + Lambda / Glue)*
-- [EMR](https://ap-south-1.console.aws.amazon.com/emr/home?region=ap-south-1) *(Apache Spark / Hadoop / Trino / Hive — AWS alternative: AWS Glue / Athena / Redshift)*
-
-### Database
-
-- [Amazon Timestream](https://ap-south-1.console.aws.amazon.com/timestream/home?region=ap-south-1) *(InfluxDB time-series — moved here from Section 1; LiveAnalytics is closed to new customers)*
-
-### Application Integration
-
-- [Amazon MQ](https://ap-south-1.console.aws.amazon.com/amazon-mq/home?region=ap-south-1) *(RabbitMQ / Apache ActiveMQ — AWS alternative: SQS / SNS / EventBridge)*
-- [Managed Apache Airflow](https://ap-south-1.console.aws.amazon.com/mwaa/home?region=ap-south-1) *(Apache Airflow — AWS alternative: Step Functions / EventBridge)*
-
----
-
-## 3. Excluded Active Services *(Not Deprecated / Not Closed, Remaining Niche & Migration Services)*
-
-### Front-end Web & Mobile
-
-- [Device Farm](https://console.aws.amazon.com/devicefarm/home?region=ap-south-1)
-- [Amazon Location Service](https://ap-south-1.console.aws.amazon.com/location/home?region=ap-south-1)
+| Module | Service | What it does | Standard |
+| --- | --- | --- | --- |
+| [`compute/lambda`](compute/lambda) | Lambda | One function with role, log group, alias and event sources | Older |
+| [`compute/ecs`](compute/ecs) | ECS | Containers on Fargate: cluster and services. Not on EC2 | Older |
+| [`compute/eks/cluster`](compute/eks/cluster) | EKS | A Kubernetes control plane | Older |
+| [`compute/eks/node_group`](compute/eks/node_group) | EKS | Worker nodes for that cluster | Older |
+| [`compute/ecr`](compute/ecr) | ECR | A private container registry | Older |
+| [`compute/ec2`](compute/ec2) | EC2 | Virtual machines as an Auto Scaling group, also for a single one | Older |
+| [`compute/batch`](compute/batch) | Batch | Batch jobs on Fargate. Not on EC2 | Older |
+| [`management/auto-scaling`](management/auto-scaling) | Application Auto Scaling | Scaling for ECS, DynamoDB, Lambda, Aurora and more. EC2 scaling is in `compute/ec2` | Older |
 
 ### Storage
 
-- [AWS Elastic Disaster Recovery](https://ap-south-1.console.aws.amazon.com/drs/home?region=ap-south-1)
+| Module | Service | What it does | Standard |
+| --- | --- | --- | --- |
+| [`storage/s3`](storage/s3) | S3 | A bucket: encrypted, private, with versions and lifecycle rules | Older |
+| [`storage/s3files`](storage/s3files) | S3 Files | A bucket as a file system | Older |
+| [`storage/s3tables`](storage/s3tables) | S3 Tables | A bucket for Apache Iceberg tables | Older |
+| [`storage/s3tables-table`](storage/s3tables-table) | S3 Tables | One table in it | Older |
+| [`storage/s3tables-replication`](storage/s3tables-replication) | S3 Tables | Copies tables to other accounts or Regions | Older |
+| [`storage/s3vectors`](storage/s3vectors) | S3 Vectors | Vectors for AI search | Older |
+| [`storage/efs`](storage/efs) | EFS | A shared file system | Older |
+| [`storage/backup`](storage/backup) | AWS Backup | A vault, backup plans and restore tests | Older |
+| [`storage/amplify`](storage/amplify) | Amplify Hosting | Hosting of a web app. Only for Amplify Gen 2: Gen 1 ends on 2027-05-01 | Older |
+
+### Databases
+
+| Module | Service | What it does | Standard |
+| --- | --- | --- | --- |
+| [`database/rds/postgres`](database/rds/postgres) | RDS | One PostgreSQL instance | Older |
+| [`database/rds/aurora`](database/rds/aurora) | Aurora | A PostgreSQL or MySQL cluster, serverless by default | Older |
+| [`database/rds/proxy`](database/rds/proxy) | RDS Proxy | Connection pool for PostgreSQL, for example with Lambda | Older |
+| [`database/dsql`](database/dsql) | Aurora DSQL | Serverless SQL, also in two Regions | Older |
+| [`database/dynamodb`](database/dynamodb) | DynamoDB | One key-value table | Older |
+| [`database/elasticache/serverless`](database/elasticache/serverless) | ElastiCache | A cache without nodes: Valkey or Memcached | Older |
+| [`database/elasticache/valkey`](database/elasticache/valkey) | ElastiCache | A Valkey cache with nodes that you choose | Older |
+| [`database/memorydb`](database/memorydb) | MemoryDB | Valkey as a durable database, not only a cache | Older |
+| [`database/memorydb-multi-region`](database/memorydb-multi-region) | MemoryDB | Links MemoryDB clusters of two Regions | Older |
+| [`database/documentdb`](database/documentdb) | DocumentDB | Documents, for MongoDB clients | Older |
+| [`database/neptune`](database/neptune) | Neptune | A graph database | Older |
+| [`database/keyspaces`](database/keyspaces) | Keyspaces | Tables for Apache Cassandra clients | Older |
+
+### Networking and content delivery
+
+| Module | Service | What it does | Standard |
+| --- | --- | --- | --- |
+| [`network/vpc`](network/vpc) | VPC | A network with subnets, NAT, network ACLs and flow logs | Older |
+| [`network/vpc-endpoint`](network/vpc-endpoint) | PrivateLink | Private access to AWS services without the internet | Older |
+| [`network/vpc-peering`](network/vpc-peering) | VPC | Connects two VPCs | Older |
+| [`network/transit-gateway`](network/transit-gateway) | Transit Gateway | Connects many VPCs and VPNs | Older |
+| [`network/vpn`](network/vpn) | Site-to-Site VPN | Connects your office or data centre | Older |
+| [`network/client-vpn`](network/client-vpn) | Client VPN | VPN for people | Older |
+| [`network/alb`](network/alb) | Load balancer | For HTTP and HTTPS | Older |
+| [`network/nlb`](network/nlb) | Load balancer | For TCP and UDP | Older |
+| [`network/gwlb`](network/gwlb) | Load balancer | Sends traffic through firewall appliances | Older |
+| [`network/cloudfront`](network/cloudfront) | CloudFront | A content delivery network | Older |
+| [`network/global-accelerator`](network/global-accelerator) | Global Accelerator | Two fixed IP addresses, and the nearest healthy Region | Older |
+| [`network/waf`](network/waf) | WAF | Rules that block bad web requests | Older |
+| [`network/network-firewall`](network/network-firewall) | Network Firewall | A firewall for a whole VPC | Older |
+| [`network/route53/zone`](network/route53/zone) | Route 53 | A public or private DNS zone | Older |
+| [`network/route53/resolver`](network/route53/resolver) | Route 53 | DNS between a VPC and your data centre | Older |
+| [`network/traffic-mirror`](network/traffic-mirror) | VPC | Copies network packets to an analysis tool | Older |
+
+### Messages and APIs
+
+| Module | Service | What it does | Standard |
+| --- | --- | --- | --- |
+| [`integration/sqs`](integration/sqs) | SQS | A queue | Older |
+| [`integration/dlq`](integration/dlq) | SQS | A queue for messages that failed | Older |
+| [`integration/sns`](integration/sns) | SNS | A topic that sends to queues and functions. Also the topic for alarms | Older |
+| [`integration/eventbridge`](integration/eventbridge) | EventBridge | An event bus, rules, targets and schedules | Older |
+| [`integration/step-functions`](integration/step-functions) | Step Functions | A workflow of several steps | Older |
+| [`integration/api-gateway`](integration/api-gateway) | API Gateway | HTTP and WebSocket APIs. Not REST APIs | Older |
+| [`integration/appsync`](integration/appsync) | AppSync | A GraphQL API | Older |
+
+### Data and analytics
+
+| Module | Service | What it does | Standard |
+| --- | --- | --- | --- |
+| [`analytics/kinesis`](analytics/kinesis) | Kinesis | A data stream that several apps can read | Older |
+| [`analytics/firehose`](analytics/firehose) | Data Firehose | Delivers data to S3, Redshift, OpenSearch, Splunk or an HTTPS address | Older |
+| [`analytics/glue`](analytics/glue) | Glue | Data Catalog, crawlers and Spark jobs | Older |
+| [`analytics/athena`](analytics/athena) | Athena | SQL on files in S3 | Older |
+| [`analytics/lake-formation`](analytics/lake-formation) | Lake Formation | Who may read which table of a data lake | Older |
+| [`analytics/redshift`](analytics/redshift) | Redshift Serverless | A data warehouse. Not with nodes that you choose | Older |
+| [`analytics/opensearch/domain`](analytics/opensearch/domain) | OpenSearch Service | Search and log analysis, with nodes that you choose | Older |
+| [`analytics/opensearch/serverless`](analytics/opensearch/serverless) | OpenSearch Serverless | The same without nodes, also for vectors | Older |
+| [`analytics/sagemaker-unified-studio`](analytics/sagemaker-unified-studio) | SageMaker Unified Studio | The domain of the data and AI studio | Older |
+
+### AI and machine learning
+
+| Module | Service | What it does | Standard |
+| --- | --- | --- | --- |
+| [`ml/bedrock`](ml/bedrock) | Bedrock | Guardrail, knowledge base, cost per app and logs of model calls | Older |
+| [`ml/bedrock-agentcore`](ml/bedrock-agentcore) | Bedrock AgentCore | An AI agent that AWS runs, with tools and memory | Older |
+| [`ml/sagemaker-ai`](ml/sagemaker-ai) | SageMaker AI | A studio domain, and an endpoint for your own model | Older |
+
+### Management
+
+| Module | Service | What it does | Standard |
+| --- | --- | --- | --- |
+| [`management/ssm`](management/ssm) | Systems Manager | Parameters and documents. Nothing else of Systems Manager | Older |
+| [`management/appconfig`](management/appconfig) | AppConfig | Feature flags and settings that change without a deployment | Older |
+| [`management/config`](management/config) | AWS Config | Records settings of resources and checks them with rules | Older |
+| [`management/resource-explorer`](management/resource-explorer) | Resource Explorer | Search for resources in all Regions | Older |
+| [`management/resilience-hub`](management/resilience-hub) | Resilience Hub | Goals for recovery time and data loss | Older |
+| [`management/license-manager`](management/license-manager) | License Manager | Counts the use of licences | Older |
+
+## 3. Supported, but no module yet
+
+We would build these when a project needs them.
+
+| Service | What it is | Until then |
+| --- | --- | --- |
+| Route 53 Global Resolver | DNS for clients anywhere, with filters | `network/route53/resolver` for DNS of a VPC |
+| Amazon Managed Grafana | Grafana dashboards | `observability/cloudwatch/dashboard` |
+| Amazon Managed Service for Prometheus | Prometheus metrics | CloudWatch metrics |
+| Amazon MSK | Apache Kafka | `analytics/kinesis` or `integration/eventbridge` |
+| Managed Service for Apache Flink | Calculations on streams | `analytics/kinesis` with `compute/lambda`, or `analytics/glue` |
+| Amazon EMR | Spark, Hadoop, Trino and Hive | `analytics/glue`, `analytics/athena` or `analytics/redshift` |
+| Amazon Timestream for InfluxDB | Time series. The other kind, LiveAnalytics, is closed to new customers | - |
+| Amazon MQ | RabbitMQ and ActiveMQ | `integration/sqs`, `integration/sns` or `integration/eventbridge` |
+| Managed Workflows for Apache Airflow | Airflow | `integration/step-functions` |
+
+Parts of a service that the modules do not cover:
+
+| Service | Covered | Not covered |
+| --- | --- | --- |
+| RDS | PostgreSQL, and Aurora with PostgreSQL or MySQL | Other engines, such as MySQL without Aurora, Oracle and SQL Server |
+| API Gateway | HTTP and WebSocket APIs | REST APIs |
+| ECS, Batch | Fargate | EC2 |
+| EKS | Control plane and managed node groups | Add-ons, Fargate profiles, Pod Identity associations |
+| ElastiCache | Valkey, and Memcached without nodes | Redis OSS, and Memcached with nodes |
+| Redshift | Serverless | Clusters with nodes |
+| Systems Manager | Parameters and documents | Everything else, such as Patch Manager |
+
+## 4. Left out on purpose
+
+AWS still offers these, but we decided against a module.
 
 ### Security, Identity, & Compliance
 
-- [Security Hub CSPM](https://ap-south-1.console.aws.amazon.com/securityhub/home?region=ap-south-1) *(paid for each check and overlaps with AWS Config rules; Security Hub stays in Section 1)*
-- [Shield](https://ap-south-1.console.aws.amazon.com/wafv2-pro/home?region=ap-south-1) *(Standard is free and always on; Advanced is a paid subscription. WAF stays in Section 1)*
+| Service | Why | Use instead |
+| --- | --- | --- |
+| Security Hub CSPM | Paid for each check, and overlaps with AWS Config rules | `management/config`, `security/security-hub` |
+| Shield | Standard is free and always on. Advanced is a paid subscription | `network/waf` |
+| Network Security Manager | Central WAF rules, paid for each account and protected resource | `network/waf` |
 
-### Migration & Transfer
+### Other services
 
-- [Database Migration Service](https://ap-south-1.console.aws.amazon.com/dms/v2/home?region=ap-south-1)
-- [AWS Transfer Family](https://ap-south-1.console.aws.amazon.com/transfer/home?region=ap-south-1)
-- [DataSync](https://ap-south-1.console.aws.amazon.com/datasync/home?region=ap-south-1)
+| Service | Why | Use instead |
+| --- | --- | --- |
+| CloudWatch Omni | A separate web app on top of CloudWatch, with its own alerts and dashboards | The CloudWatch modules |
+| Database Migration Service, DataSync, Transfer Family | For migrations. No project needs them | - |
+| Elastic Disaster Recovery | For servers outside AWS or in another Region. No project needs it | `storage/backup` |
+| Application Recovery Controller | For failover of very critical apps. No project needs it | `network/route53/zone` |
+| Device Farm, Location Service | Niche. No project needs them | - |
+| Personalize, Polly, Rekognition, Textract, Transcribe | Ready-made AI services that an app calls directly | `security/iam/role` for the permission, or `ml/bedrock` |
+| AWS Agent Registry, Amazon Nova Act | Niche AI services. No project needs them | `ml/bedrock-agentcore` |
+| Amazon Quick (QuickSight), AWS Context | Niche. No project needs them | - |
 
-### Networking & Content Delivery
+Already shut down or closed, so never use them: **CloudWatch Evidently** (use `management/appconfig`), **App Mesh**,
+**App Runner** (use `compute/ecs`), **Systems Manager Incident Manager** and **Timestream for LiveAnalytics**. Checked against the
+AWS lists on 2026-12-23.
 
-- [Application Recovery Controller](https://console.aws.amazon.com/route53recovery/home?region=ap-south-1)
+## 5. Areas that we do not consider
 
-### Machine Learning
+These whole areas are out of scope, because **no project uses these niche services**. The services are examples, not a full
+list. If a project needs one, decide first and then move it to section 3.
 
-- [Amazon Personalize](https://ap-south-1.console.aws.amazon.com/personalize/home?region=ap-south-1)
-- [Amazon Polly](https://ap-south-1.console.aws.amazon.com/polly/home?region=ap-south-1)
-- [Amazon Rekognition](https://ap-south-1.console.aws.amazon.com/rekognition/home?region=ap-south-1)
-- [Amazon Textract](https://ap-south-1.console.aws.amazon.com/textract/home?region=ap-south-1)
-- [Amazon Transcribe](https://ap-south-1.console.aws.amazon.com/transcribe/home?region=ap-south-1)
-- [AWS Agent Registry](https://console.aws.amazon.com/agent-registry/home?region=ap-south-1)
-- [Amazon Nova Act](https://console.aws.amazon.com/nova-act/home?region=ap-south-1)
+| Area | For example |
+| --- | --- |
+| Media Services | Elemental MediaConvert, MediaLive, MediaPackage, Interactive Video Service |
+| Business Applications | Amazon Connect, Chime SDK |
+| Internet of Things (IoT) | IoT Core, IoT Greengrass, IoT SiteWise |
+| Quantum Technologies | Amazon Braket |
+| Game Development | GameLift Servers |
+| End User Computing | WorkSpaces |
+| Blockchain | Managed Blockchain, which AWS is ending |
+| Developer Tools | CodeBuild, CodePipeline, CodeDeploy, CodeArtifact. AppConfig is the exception: it has a module |
+| Satellite | Ground Station |
+| Customer Enablement | AWS Support |
+| Cloud Financial Management | Budgets, Cost Explorer |
 
-### Analytics
+## Keep this page up to date
 
-- [QuickSight](https://quicksight.aws.amazon.com/)
-- [AWS Context](https://console.aws.amazon.com/context/home?region=ap-south-1)
+- **New, renamed or removed module:** change section 2, and section 1 if it is the best answer for a task.
+- **Reworked module:** change "Older" to "New".
+- **Decision for or against a service:** move it to section 3, 4 or 5, with the reason.
