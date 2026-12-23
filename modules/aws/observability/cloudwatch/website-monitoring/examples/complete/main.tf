@@ -47,26 +47,13 @@ module "alerts" {
 }
 
 module "results" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/s3?ref=<version>"
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/s3/standard?ref=<version>"
 
   application = "orders"
   environment = "prod"
   name        = "canary-results"
   kms_key_arn = module.kms.arn
-
-  lifecycle_configuration = {
-    rules = {
-      delete-old-results = {
-        expiration                    = { days = 90 }
-        noncurrent_version_expiration = { noncurrent_days = 7 }
-      }
-    }
-  }
-
-  logging = {
-    create = true
-    s3     = { target_bucket = "orders-prod-access-logs" }
-  }
+  retention   = { delete_after_days = 90, delete_old_versions_after_days = 7 }
 }
 
 resource "aws_iam_policy" "read_test_user" {

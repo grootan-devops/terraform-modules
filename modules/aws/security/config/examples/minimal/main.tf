@@ -1,0 +1,30 @@
+terraform {
+  required_version = ">= 1.17.0"
+
+  required_providers {
+    aws = {
+      source  = "hashicorp/aws"
+      version = ">= 6.75.0"
+    }
+  }
+}
+
+provider "aws" {
+  region = "us-east-1"
+}
+
+# The key comes from security/kms and the bucket from storage/s3/standard, both created at the root
+# of the stack. Placeholder ARNs are shown here.
+module "config" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/config?ref=<version>"
+
+  application          = "shop"
+  environment          = "dev"
+  name                 = "baseline"
+  kms_key_arn          = "arn:aws:kms:us-east-1:111122223333:key/1234abcd-12ab-34cd-86ef-1234567890ab"
+  delivery_bucket_name = "shop-dev-config-logs"
+}
+
+output "recorder_name" {
+  value = module.config.recorder_name
+}

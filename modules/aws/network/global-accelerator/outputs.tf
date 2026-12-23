@@ -35,7 +35,7 @@ output "ip_addresses" {
 }
 
 output "flow_logs_bucket_policy_statements" {
-  description = "Statements that the flow log bucket needs. Pass them to policy_statements of storage/s3. Empty while flow_logs is null."
+  description = "Statements that the flow log bucket needs. Pass them to policy_statements of storage/s3/standard. Empty while flow_logs is null."
   type = map(object({
     actions           = list(string)
     resource_suffixes = list(string)

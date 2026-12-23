@@ -49,12 +49,12 @@ run "setup_bucket" {
   state_key = "bucket"
 
   module {
-    source = "../../../storage/s3"
+    source = "../../../storage/s3/standard"
   }
 
   variables {
-    kms_key_arn = run.setup_kms.arn
-    bucket      = { force_destroy = true }
+    kms_key_arn   = run.setup_kms.arn
+    force_destroy = true
   }
 }
 

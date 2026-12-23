@@ -50,23 +50,15 @@ module "kms_logs" {
 
 #trivy:ignore:AWS-0089
 module "flow_log_bucket" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/s3?ref=<version>"
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/s3/standard?ref=<version>"
 
   application = "shop"
   environment = "prod"
   name        = "edge-logs"
   kms_key_arn = module.kms_logs.arn
 
-  policy_statements = module.global_accelerator.flow_logs_bucket_policy_statements
-
-  lifecycle_configuration = {
-    rules = {
-      expire = {
-        expiration                    = { days = 3 }
-        noncurrent_version_expiration = { noncurrent_days = 1 }
-      }
-    }
-  }
+  log_delivery = ["global_accelerator"]
+  retention    = { delete_after_days = 3, delete_old_versions_after_days = 1 }
 }
 
 module "kms_alarms" {
@@ -263,7 +255,7 @@ module "global_accelerator" {
   }
 
   flow_logs = {
-    s3_bucket = module.flow_log_bucket.name
+    s3_bucket = module.flow_log_bucket.ready.name
     s3_prefix = "edge"
   }
 

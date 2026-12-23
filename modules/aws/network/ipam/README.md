@@ -134,7 +134,7 @@ AWS shows this combination of `--cidr-block` and `--ipv4-ipam-pool-id` in its
 [tutorial](https://docs.aws.amazon.com/vpc/latest/ipam/tutorials-create-vpc-ipam.html), and the provider accepts both arguments together.
 
 **A VPC without `ipam` is not stopped.** IPAM sees it a little later and shows the overlap. To force everybody to use a pool, add this policy to
-`security/organization`:
+the `organization` module:
 
 ```hcl
 policies = {
@@ -155,14 +155,14 @@ policies = {
 
 | Step | Account | Do |
 | --- | --- | --- |
-| 1 | Management | Add `"ipam.amazonaws.com"` to `trusted_services` of `security/organization`. That module owns the whole list and would switch it off again |
+| 1 | Management | Add `"ipam.amazonaws.com"` to `trusted_services` of the `organization` module. That module owns the whole list and would switch it off again |
 | 2 | Management | This module with `enabled = false` and `delegated_admin_account_id` |
 | 3 | Management | `security/ram` with `enable_organization_sharing = true` |
 | 4 | Network | This module with `tier = "advanced"` and the pools |
 | 5 | Network | `security/ram` with `pool_arns`, in the home Region of the IPAM, also for pools of other Regions |
 | 6 | Workload | `network/vpc` with `ipam = { pool_id }` |
 
-- **Do not use `delegated_administrators` of `security/organization` for IPAM.** It does not create the role that IPAM needs in the accounts, and IPAM would
+- **Do not use `delegated_administrators` of the `organization` module for IPAM.** It does not create the role that IPAM needs in the accounts, and IPAM would
   see nothing. Step 2 creates it.
 - The network account cannot be the management account.
 - Best keep each account in its own stack. The example has them in one file, so it needs `depends_on` for the order. When a module that `depends_on` names

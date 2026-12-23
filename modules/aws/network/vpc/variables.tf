@@ -638,7 +638,7 @@ variable "encryption_control" {
 }
 
 variable "block_public_access_exclusion" {
-  description = "Lets this VPC use the internet in an account that blocks public access to VPCs, off by default. mode: allow-bidirectional, or allow-egress for outbound only. tiers limits it to the subnets of these tiers; empty means the whole VPC. Create it before the block is switched on in compute/ec2-account-settings."
+  description = "Lets this VPC use the internet in an account that blocks public access to VPCs, off by default. mode: allow-bidirectional, or allow-egress for outbound only. tiers limits it to the subnets of these tiers; empty means the whole VPC. Create it before the block is switched on in account-settings/ec2."
   type = object({
     mode  = string
     tiers = optional(set(string), [])

@@ -290,7 +290,7 @@ variable "permission_sets" {
 }
 
 variable "accounts" {
-  description = "Labels for account IDs, so that account_access is readable. Pass account_ids of security/organization."
+  description = "Labels for account IDs, so that account_access is readable. Pass account_ids of the organization module."
   type        = map(string)
   default     = {}
   nullable    = false

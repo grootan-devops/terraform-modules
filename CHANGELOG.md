@@ -18,7 +18,9 @@ changed, and AWS builds many resources again.** Read the README of a module befo
 - **Breaking:** `network/vpc` is new from scratch. Every subnet range is written by hand, tiers have free names, NAT always has fixed
   IP addresses, network ACLs allow everything until you write rules, and flow logs are kept for 3 days.
 - **Breaking:** `security/kms` has new inputs and outputs, and creates replica keys in other Regions itself.
-- **Breaking:** `storage/amplify` only hosts static websites. Your CI/CD uploads the files.
+- **Breaking:** `storage/amplify` is now `hosting/amplify`, and only hosts static websites. Your CI/CD uploads the files.
+- **Breaking:** `storage/s3` is now `storage/s3/standard`, new from scratch. A bucket gets a name that only your account can use, keeps old versions for 30 days and
+  is private. **Moving to this version creates new, empty buckets.** Copy your files first, or stay on the old version.
 - Logs are off by default and kept for 3 days. Only VPC flow logs are on, and logs that AWS always writes.
 - Alarms and alerts are optional and off by default.
 
@@ -27,13 +29,16 @@ changed, and AWS builds many resources again.** Read the README of a module befo
 - Network: `security-group`, `ipam`, `vpc-endpoint`, `vpc-endpoint-service`, `vpc-lattice`, `vpc-peering`, `transit-gateway/hub`,
   `transit-gateway/vpc-attachment`, `vpn`, `client-vpn`, `global-accelerator`, `traffic-mirror`, `route53/dns-firewall`, `route53/resolver`,
   `route53/zone`, `nlb`, `gwlb` and `network-firewall`.
-- Security: `iam/role`, `iam/user`, `iam/group`, `iam/account`, `iam/identity-center`, `iam/identity-provider`, `organization`, `ram`,
-  `security-hub`, `inspector`, `detective`, `verified-permissions`, `verified-access`, `guardduty`, `macie`, `cloudtrail`, `security-lake` and `acm`.
-- CloudWatch: `log-group`, `alarm`, `dashboard`, `export`, `account-settings`, `cross-account-observability`, `website-monitoring` and
+- Security: `iam/role`, `iam/user`, `iam/group`, `iam/identity-center`, `iam/identity-provider`, `ram`, `config`, `ssm`,
+  `security-hub`, `inspector`, `detective`, `verified-permissions`, `guardduty`, `macie`, `cloudtrail`, `security-lake` and `acm`.
+- CloudWatch: `log-group`, `alarm`, `dashboard`, `export`, `cross-account-observability`, `website-monitoring` and
   `network-monitoring`.
-- Management: `resilience-hub` with failure tests, `license-manager`, `resource-explorer`, `resource-group`, `config`, `appconfig`, `ssm` and
-  `auto-scaling`.
-- Compute: `ec2`, `ec2-account-settings` and `ecr`.
+- Organization: `organization`.
+- Account settings: `account-settings/iam`, `account-settings/s3`, `account-settings/ec2` and `account-settings/cloudwatch`.
+- Resilience: `observability/resilience-hub` with failure tests.
+- Management: `license-manager`, `resource-explorer`, `resource-group` and `appconfig`.
+- Compute: `auto-scaling`, `ec2` and `ecr`.
+- Storage: `s3/table` and `s3/vector`.
 - Modules for analytics, databases, integration, storage and AI. See the module index.
 
 ### Removed

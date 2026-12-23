@@ -109,7 +109,7 @@ Changes from the spec: the spec lists singular `task_role_arn`, `execution_role_
 
 ## Deferred (spec sections not in this version)
 
-- **Scaling and the `scaled` service mode** (spec D5, autoscaling through `management/auto-scaling`,
+- **Scaling and the `scaled` service mode** (spec D5, autoscaling through `compute/auto-scaling`,
   O7, O13). Every service is fixed.
 - **Blue/green, linear and canary deployments**, lifecycle hooks, and the `sigint` rollback option.
   The deployment is rolling with the circuit breaker.

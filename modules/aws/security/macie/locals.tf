@@ -17,7 +17,7 @@ locals {
 
   macie_principal = [{ type = "Service", identifiers = ["macie.amazonaws.com"] }]
 
-  # Statements in the storage/s3 policy_statements shape.
+  # Statements in the storage/s3/standard policy_statements shape.
   bucket_policy_statements = {
     MacieBucketLocation = {
       actions           = ["s3:GetBucketLocation"]

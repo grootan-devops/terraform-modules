@@ -12,6 +12,12 @@ All AWS modules are organized into functional domain categories under `modules/a
 
 | Domain | Module Directory | Primary AWS Resources Managed | Compliance Baseline |
 | --- | --- | --- | :---: |
+| **Account settings** | [`modules/aws/account-settings/iam`](../modules/aws/account-settings/iam) | `aws_iam_account_alias`, `aws_iam_account_password_policy`, `aws_iam_outbound_web_identity_federation` | CIS IAM Password Policy |
+| | [`modules/aws/account-settings/s3`](../modules/aws/account-settings/s3) | `aws_s3_account_public_access_block`, `aws_s3control_storage_lens_configuration`, `aws_glue_catalog` | Account Baseline |
+| | [`modules/aws/account-settings/ec2`](../modules/aws/account-settings/ec2) | `aws_vpc_block_public_access_options`, `aws_ebs_encryption_by_default`, `aws_ec2_instance_metadata_defaults`, `aws_ec2_image_block_public_access` | Account Baseline |
+| | [`modules/aws/account-settings/cloudwatch`](../modules/aws/account-settings/cloudwatch) | `aws_cloudwatch_log_account_policy`, `aws_observabilityadmin_telemetry_enrichment`, `aws_observabilityadmin_s3_table_integration` | Account-wide Telemetry |
+| **AI** | [`modules/aws/ai/bedrock`](../modules/aws/ai/bedrock) | `aws_bedrock_guardrail`, `aws_bedrockagent_knowledge_base`, `aws_bedrock_inference_profile` | KMS-encrypted Guardrails |
+| | [`modules/aws/ai/bedrock-agentcore`](../modules/aws/ai/bedrock-agentcore) | `aws_bedrockagentcore_harness`, `aws_bedrockagentcore_gateway`, `aws_bedrockagentcore_gateway_target` | Least-privilege Agents |
 | **Analytics** | [`modules/aws/analytics/opensearch/domain`](../modules/aws/analytics/opensearch/domain) | `aws_opensearch_domain`, `aws_opensearch_domain_saml_options`, `aws_security_group` | Encryption at Rest and In Transit |
 | | [`modules/aws/analytics/opensearch/serverless`](../modules/aws/analytics/opensearch/serverless) | `aws_opensearchserverless_collection`, `aws_opensearchserverless_collection_group`, `aws_opensearchserverless_security_policy`, `aws_opensearchserverless_access_policy` | KMS-encrypted Collections |
 | **Compute** | [`modules/aws/compute/batch`](../modules/aws/compute/batch) | `aws_batch_compute_environment`, `aws_batch_job_queue`, `aws_batch_job_definition` | SOC2 Type II |
@@ -20,18 +26,16 @@ All AWS modules are organized into functional domain categories under `modules/a
 | | [`modules/aws/compute/eks/cluster`](../modules/aws/compute/eks/cluster) | Standalone Control Plane, Secrets Envelope Encryption, OIDC Provider | CIS EKS Control Plane |
 | | `compute/eks/node_group` (planned, not built) | Managed Node Group, IMDSv2 Launch Template, KMS EBS Encryption | CIS EKS Worker Nodes |
 | | [`modules/aws/compute/lambda`](../modules/aws/compute/lambda) | `aws_lambda_function`, `aws_lambda_alias`, `aws_cloudwatch_log_group` | CIS Serverless 1.1 |
-| | [`modules/aws/compute/ec2-account-settings`](../modules/aws/compute/ec2-account-settings) | `aws_vpc_block_public_access_options`, `aws_ebs_encryption_by_default`, `aws_ec2_instance_metadata_defaults`, `aws_ec2_image_block_public_access` | Account Baseline |
 | **Database** | [`modules/aws/database/dynamodb`](../modules/aws/database/dynamodb) | `aws_dynamodb_table`, `aws_dynamodb_contributor_insights` | CIS DynamoDB 1.1 |
 | | [`modules/aws/database/elasticache/serverless`](../modules/aws/database/elasticache/serverless) | `aws_elasticache_serverless_cache`, `aws_elasticache_user`, `aws_security_group` | Valkey and Memcached, KMS-encrypted |
 | | [`modules/aws/database/elasticache/valkey`](../modules/aws/database/elasticache/valkey) | `aws_elasticache_replication_group`, `aws_elasticache_parameter_group` | PCI-DSS In-Transit |
 | | [`modules/aws/database/rds/postgres`](../modules/aws/database/rds/postgres) | `aws_db_instance`, `aws_db_parameter_group`, `aws_db_subnet_group` | CIS RDS 2.3.1 - 2.3.3 |
 | | [`modules/aws/database/rds/proxy`](../modules/aws/database/rds/proxy) | `aws_db_proxy`, `aws_db_proxy_default_target_group`, `aws_iam_role` | Connection Resilience |
+| **Hosting** | [`modules/aws/hosting/amplify`](../modules/aws/hosting/amplify) | `aws_amplify_app`, `aws_amplify_branch`, `aws_amplify_domain_association` | Static Web Hosting |
 | **Integration** | [`modules/aws/integration/api-gateway`](../modules/aws/integration/api-gateway) | `aws_apigatewayv2_api`, `aws_apigatewayv2_stage`, `aws_cloudwatch_log_group` (HTTP and WebSocket only; REST is out) | API Security Top 10 |
 | | [`modules/aws/integration/eventbridge`](../modules/aws/integration/eventbridge) | `aws_cloudwatch_event_bus`, `aws_cloudwatch_event_rule`, `aws_cloudwatch_event_target` | Enterprise Event Mesh |
 | | [`modules/aws/integration/sqs`](../modules/aws/integration/sqs) | `aws_sqs_queue`, `aws_sqs_queue_redrive_policy`, `aws_sqs_queue_policy` | Resilient Messaging |
 | | [`modules/aws/integration/step-functions`](../modules/aws/integration/step-functions) | `aws_sfn_state_machine`, `aws_cloudwatch_log_group`, `aws_iam_role` | Orchestration Security |
-| **Machine Learning** | [`modules/aws/ml/bedrock`](../modules/aws/ml/bedrock) | `aws_bedrock_guardrail`, `aws_bedrockagent_knowledge_base`, `aws_bedrock_inference_profile` | KMS-encrypted Guardrails |
-| | [`modules/aws/ml/bedrock-agentcore`](../modules/aws/ml/bedrock-agentcore) | `aws_bedrockagentcore_harness`, `aws_bedrockagentcore_gateway`, `aws_bedrockagentcore_gateway_target` | Least-privilege Agents |
 | **Network** | [`modules/aws/network/alb`](../modules/aws/network/alb) | `aws_lb`, `aws_lb_listener`, `aws_lb_target_group` | AWS Well-Architected |
 | | [`modules/aws/network/cloudfront`](../modules/aws/network/cloudfront) | `aws_cloudfront_distribution`, `aws_cloudfront_origin_access_control` | CIS CloudFront 1.1 |
 | | [`modules/aws/network/gwlb`](../modules/aws/network/gwlb) | `aws_lb`, `aws_lb_listener`, `aws_lb_target_group`, `aws_vpc_endpoint_service` | AWS Well-Architected |
@@ -52,20 +56,19 @@ All AWS modules are organized into functional domain categories under `modules/a
 | | [`modules/aws/network/vpn`](../modules/aws/network/vpn) | `aws_cloudformation_stack` (with `AWS::EC2::VPNConnection`), `aws_customer_gateway`, `aws_vpn_gateway`, `aws_vpn_concentrator` | Keys Only by Secret ARN |
 | | [`modules/aws/network/waf`](../modules/aws/network/waf) | `aws_wafv2_web_acl`, `aws_wafv2_ip_set`, `aws_wafv2_logging_configuration` | OWASP Top 10 |
 | **Management** | [`modules/aws/management/license-manager`](../modules/aws/management/license-manager) | `aws_licensemanager_license_configuration`, `aws_licensemanager_grant` | License Usage |
-| | [`modules/aws/management/resilience-hub`](../modules/aws/management/resilience-hub) | `aws_resiliencehubv2_policy`, `aws_resiliencehubv2_system`, `aws_resiliencehubv2_service`, `aws_fis_experiment_template` | Failure Assessments, Failure Tests |
 | | [`modules/aws/management/resource-explorer`](../modules/aws/management/resource-explorer) | `aws_resourceexplorer2_index`, `aws_resourceexplorer2_view` | Resource Search |
 | | [`modules/aws/management/resource-group`](../modules/aws/management/resource-group) | `aws_resourcegroups_group`, `aws_resourcegroups_resource` | Named Resource Lists |
 | **Observability** | [`modules/aws/observability/cloudwatch/alarm`](../modules/aws/observability/cloudwatch/alarm) | `aws_cloudwatch_metric_alarm`, `aws_cloudwatch_composite_alarm`, `aws_cloudwatch_alarm_mute_rule` | Alarm Coverage |
 | | [`modules/aws/observability/cloudwatch/log-group`](../modules/aws/observability/cloudwatch/log-group) | `aws_cloudwatch_log_group`, `aws_cloudwatch_log_resource_policy`, `aws_cloudwatch_log_data_protection_policy` | KMS-encrypted Logs |
-| | [`modules/aws/observability/cloudwatch/account-settings`](../modules/aws/observability/cloudwatch/account-settings) | `aws_cloudwatch_log_account_policy`, `aws_observabilityadmin_telemetry_enrichment`, `aws_observabilityadmin_s3_table_integration` | Account-wide Telemetry |
 | | [`modules/aws/observability/cloudwatch/cross-account-observability`](../modules/aws/observability/cloudwatch/cross-account-observability) | `aws_oam_sink`, `aws_oam_sink_policy`, `aws_oam_link` | Many Accounts in One View |
 | | [`modules/aws/observability/cloudwatch/dashboard`](../modules/aws/observability/cloudwatch/dashboard) | `aws_cloudwatch_dashboard`, `aws_cloudwatch_contributor_insight_rule` | Dashboards and Top-N Rules |
 | | [`modules/aws/observability/cloudwatch/export`](../modules/aws/observability/cloudwatch/export) | `aws_cloudwatch_log_delivery`, `aws_cloudwatch_metric_stream` | Logs and Metrics to S3 or Firehose |
 | | [`modules/aws/observability/cloudwatch/network-monitoring`](../modules/aws/observability/cloudwatch/network-monitoring) | `aws_internetmonitor_monitor`, `aws_networkmonitor_probe`, `aws_networkflowmonitor_monitor` | Network Quality |
 | | [`modules/aws/observability/cloudwatch/website-monitoring`](../modules/aws/observability/cloudwatch/website-monitoring) | `aws_synthetics_canary`, `aws_synthetics_group`, `aws_rum_app_monitor` | Website Checks and Real Users |
+| | [`modules/aws/observability/resilience-hub`](../modules/aws/observability/resilience-hub) | `aws_resiliencehubv2_policy`, `aws_resiliencehubv2_system`, `aws_resiliencehubv2_service`, `aws_fis_experiment_template` | Failure Assessments, Failure Tests |
+| **Organization** | [`modules/aws/organization`](../modules/aws/organization) | `aws_organizations_organization`, `aws_organizations_organizational_unit`, `aws_organizations_account`, `aws_organizations_policy` | Multi-account Governance |
 | **Security** | [`modules/aws/security/cognito`](../modules/aws/security/cognito) | `aws_cognito_user_pool`, `aws_cognito_user_pool_risk_configuration` | NIST SP 800-63B |
 | | [`modules/aws/security/detective`](../modules/aws/security/detective) | `aws_detective_graph`, `aws_detective_member`, `aws_detective_organization_configuration` | Investigation |
-| | [`modules/aws/security/iam/account`](../modules/aws/security/iam/account) | `aws_iam_account_alias`, `aws_iam_account_password_policy`, `aws_iam_outbound_web_identity_federation` | CIS IAM Password Policy |
 | | [`modules/aws/security/iam/group`](../modules/aws/security/iam/group) | `aws_iam_group`, `aws_iam_group_policy`, `aws_iam_group_policy_attachment` | Least-privilege IAM |
 | | [`modules/aws/security/iam/identity-center`](../modules/aws/security/iam/identity-center) | `aws_ssoadmin_permission_set`, `aws_ssoadmin_account_assignment`, `aws_identitystore_user`, `aws_identitystore_group` | Workforce Access |
 | | [`modules/aws/security/iam/identity-provider`](../modules/aws/security/iam/identity-provider) | `aws_iam_openid_connect_provider`, `aws_iam_saml_provider` | Federated Access |
@@ -73,14 +76,14 @@ All AWS modules are organized into functional domain categories under `modules/a
 | | [`modules/aws/security/iam/user`](../modules/aws/security/iam/user) | `aws_iam_user`, `aws_iam_user_group_membership`, `aws_iam_user_policy` | Least-privilege IAM |
 | | [`modules/aws/security/inspector`](../modules/aws/security/inspector) | `aws_inspector2_enabler`, `aws_inspector2_member_association`, `aws_inspector2_filter` | Vulnerability Management |
 | | [`modules/aws/security/kms`](../modules/aws/security/kms) | `aws_kms_key`, `aws_kms_alias`, `aws_kms_key_policy`, `aws_kms_grant`, `aws_kms_replica_key` | CIS KMS 2.8, 2.9 |
-| | [`modules/aws/security/organization`](../modules/aws/security/organization) | `aws_organizations_organization`, `aws_organizations_organizational_unit`, `aws_organizations_account`, `aws_organizations_policy` | Multi-account Governance |
 | | [`modules/aws/security/ram`](../modules/aws/security/ram) | `aws_ram_resource_share`, `aws_ram_resource_share_associations_exclusive`, `aws_ram_permission` | Multi-account Sharing |
 | | [`modules/aws/security/secrets-manager`](../modules/aws/security/secrets-manager) | `aws_secretsmanager_secret`, `aws_secretsmanager_secret_rotation` | CIS Secrets 1.1 |
 | | [`modules/aws/security/security-hub`](../modules/aws/security/security-hub) | `aws_cloudcontrolapi_resource` (`AWS::SecurityHub::HubV2`), `aws_securityhub_aggregator_v2`, `aws_securityhub_automation_rule_v2` | Central Findings |
 | | [`modules/aws/security/verified-permissions`](../modules/aws/security/verified-permissions) | `aws_verifiedpermissions_policy_store`, `aws_verifiedpermissions_policy`, `aws_verifiedpermissions_identity_source` | Application Authorization |
-| **Storage** | [`modules/aws/storage/amplify`](../modules/aws/storage/amplify) | `aws_amplify_app`, `aws_amplify_branch`, `aws_amplify_domain_association` | Static Web Hosting |
-| | [`modules/aws/storage/efs`](../modules/aws/storage/efs) | `aws_efs_file_system`, `aws_efs_mount_target`, `aws_efs_file_system_policy` | CIS EFS 1.1 |
-| | [`modules/aws/storage/s3`](../modules/aws/storage/s3) | `aws_s3_bucket`, `aws_s3_bucket_public_access_block`, `aws_s3_bucket_policy` | CIS S3 2.1.1 - 2.1.5 |
+| **Storage** | [`modules/aws/storage/efs`](../modules/aws/storage/efs) | `aws_efs_file_system`, `aws_efs_mount_target`, `aws_efs_file_system_policy` | CIS EFS 1.1 |
+| | [`modules/aws/storage/s3/standard`](../modules/aws/storage/s3/standard) | `aws_s3_bucket`, `aws_s3_bucket_policy`, `aws_s3_bucket_lifecycle_configuration`, `aws_s3_bucket_replication_configuration`, `aws_s3_access_point` | CIS S3 2.1 |
+| | [`modules/aws/storage/s3/table`](../modules/aws/storage/s3/table) | `aws_s3tables_table_bucket`, `aws_s3tables_namespace`, `aws_s3tables_table`, `aws_s3tables_table_bucket_replication` | Encrypted Tables |
+| | [`modules/aws/storage/s3/vector`](../modules/aws/storage/s3/vector) | `aws_s3vectors_vector_bucket`, `aws_s3vectors_index` | Encrypted Vectors |
 
 Wave 0 catalogue notes:
 
@@ -116,7 +119,7 @@ it off, no key created by a service module, the inline key check) are written on
    - EKS control plane API server endpoints require explicit private access configuration.
 4. **Fail-Safe Immutability**:
    - RDS databases enforce `deletion_protection = true`.
-   - S3 buckets enforce object versioning (`enable_versioning = true`).
+   - S3 buckets keep old versions of files for 30 days by default.
    - VPC flow logs are on by default, kept for 3 days in a KMS-encrypted CloudWatch log group.
 
 ---
@@ -195,14 +198,13 @@ module "vpc" {
 
 # 3. Encrypted Object Storage (Storage)
 module "app_storage" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/s3?ref=<version>"
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/s3/standard?ref=<version>"
 
   application = "core"
   environment = "prod"
   name        = "app-data"
 
-  kms_key_arn       = module.kms.arn
-  enable_versioning = true
+  kms_key_arn = module.kms.arn
 }
 
 # 4. Managed Relational Database (Database)
@@ -300,7 +302,7 @@ infra-live/
 │   ├── kms.tf                        # Calls modules/aws/security/kms
 │   ├── rds.tf                        # Calls modules/aws/database/rds/postgres
 │   ├── route53.tf                    # Safe direct resources (DNS records)
-│   ├── s3.tf                         # Calls modules/aws/storage/s3
+│   ├── s3.tf                         # Calls modules/aws/storage/s3/standard
 │   ├── vpc.tf                        # Calls modules/aws/network/vpc
 │   ├── variables.tf                  # Parameterized environment variables
 │   └── outputs.tf                    # Stack outputs

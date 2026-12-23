@@ -74,7 +74,7 @@ output "consumer_policy_json" {
 }
 
 output "reader_autoscaling_target" {
-  description = "Scalable target for Aurora reader Auto Scaling (service_namespace, scalable_dimension, resource_id), for management/auto-scaling. Null with db.serverless, which Aurora Auto Scaling does not support."
+  description = "Scalable target for Aurora reader Auto Scaling (service_namespace, scalable_dimension, resource_id), for compute/auto-scaling. Null with db.serverless, which Aurora Auto Scaling does not support."
   value = local.is_serverless ? null : {
     service_namespace  = "rds"
     scalable_dimension = "rds:cluster:ReadReplicaCount"

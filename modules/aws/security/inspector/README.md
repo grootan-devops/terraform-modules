@@ -43,7 +43,7 @@ when its last scan type goes off.
 | To name the security account for the organization | In the management account: `delegated_admin_account_id`, with `scan_types = []` |
 | To scan accounts that exist already | In the security account: `members` |
 | To scan accounts that join later | In the security account: `new_account_scan_types` |
-| To force scanning, so that no account can turn it off | An `INSPECTOR_POLICY` in `security/organization`, see [below](#force-scanning-with-an-organization-policy) |
+| To force scanning, so that no account can turn it off | An `INSPECTOR_POLICY` in the `organization` module, see [below](#force-scanning-with-an-organization-policy) |
 | A saved view of findings | `filters` |
 | To hide findings that you accept | `filters` with `suppress = true` and a `reason` |
 
@@ -236,7 +236,7 @@ module "inspector" {
 #### Force scanning with an organization policy
 
 This replaces `members` and `new_account_scan_types`. New accounts get it by themselves, and nobody can turn it off.
-Add it to your `security/organization` call, and keep `delegated_admin_account_id` in this module:
+Add it to your `organization` module call, and keep `delegated_admin_account_id` in this module:
 
 ```hcl
 trusted_services = ["inspector2.amazonaws.com"]

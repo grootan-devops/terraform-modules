@@ -15,7 +15,7 @@
   <line x1="470" y1="135" x2="540" y2="135" stroke="#38bdf8" stroke-width="2"/>
   <rect x="540" y="60" width="160" height="150" rx="8" fill="#1e293b" stroke="#475569"/>
   <text x="554" y="86" font-size="12" font-weight="600" fill="#f1f5f9">Log bucket</text>
-  <text x="554" y="106" font-size="11" fill="#94a3b8">storage/s3 (caller)</text>
+  <text x="554" y="106" font-size="11" fill="#94a3b8">storage/s3/standard (caller)</text>
   <text x="554" y="124" font-size="11" fill="#94a3b8">policy from</text>
   <text x="554" y="142" font-size="11" fill="#94a3b8">bucket_policy_statements</text>
   <text x="20" y="240" font-size="11" fill="#94a3b8">KMS key: security/kms (caller). No alarms: CloudTrail publishes no CloudWatch metric.</text>

@@ -68,7 +68,7 @@ AWS then takes the paid one. The Cloud Control resource of the same provider can
 | You need | Use |
 | --- | --- |
 | Security Hub in this account | Nothing more: that is the default |
-| Security Hub in every account of the organization | A `SECURITYHUB_POLICY` in `security/organization`, see [below](#turn-it-on-in-every-account) |
+| Security Hub in every account of the organization | A `SECURITYHUB_POLICY` in the `organization` module, see [below](#turn-it-on-in-every-account) |
 | Findings of all Regions in one place | `aggregation = { mode = "ALL_REGIONS" }` |
 | To hide findings (suppress them) | `automation_rules` with `update = { status_id = 3 }` |
 | To change the severity or status of findings as they arrive | `automation_rules` |
@@ -327,7 +327,7 @@ module "security_hub" {
 
 #### Turn it on in every account
 
-Add this to your `security/organization` call. New accounts get it by themselves:
+Add this to your `organization` module call. New accounts get it by themselves:
 
 ```hcl
 trusted_services = ["securityhub.amazonaws.com"]

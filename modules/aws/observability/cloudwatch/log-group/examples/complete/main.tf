@@ -73,25 +73,15 @@ module "alerts" {
 }
 
 module "archive_bucket" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/s3?ref=<version>"
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/s3/standard?ref=<version>"
 
   application = "orders"
   environment = "prod"
   name        = "log-archive"
   kms_key_arn = module.kms.arn
 
-  lifecycle_configuration = {
-    rules = {
-      keep-one-year = {
-        transitions = [{ days = 90, storage_class = "GLACIER_IR" }]
-        expiration  = { days = 365 }
-      }
-    }
-  }
-
-  logging = {
-    create = true
-    s3     = { target_bucket = "orders-prod-access-logs" }
+  lifecycle_rules = {
+    keep-one-year = { move_after_days = { GLACIER_IR = 90 }, delete_after_days = 365 }
   }
 }
 

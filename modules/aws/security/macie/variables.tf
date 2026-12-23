@@ -60,7 +60,7 @@ variable "kms_key_arn" {
 }
 
 variable "findings_bucket_arn" {
-  description = "ARN of the S3 bucket that receives classification findings, from storage/s3. Required. The module derives the bucket name from it. Apply this module's bucket_policy_statements to the bucket."
+  description = "ARN of the S3 bucket that receives classification findings, from storage/s3/standard. Required. The module derives the bucket name from it. Apply this module's bucket_policy_statements to the bucket."
   type        = string
   nullable    = false
 

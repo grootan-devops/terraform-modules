@@ -133,7 +133,7 @@ The Terraform provider has no resource for these settings (checked with 6.75.0 o
 | Limits on the networks that may reach Identity Center | `aws sso-admin update-instance` | Optional |
 | Instance name and tags | Console, `aws sso-admin update-instance` or `tag-resource` | Optional |
 
-`security/organization` covers these:
+The `organization` module covers these:
 
 | Setting | Input there |
 | --- | --- |

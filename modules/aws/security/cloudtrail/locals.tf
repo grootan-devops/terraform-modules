@@ -27,7 +27,7 @@ locals {
 
   cloudtrail_principal = [{ type = "Service", identifiers = ["cloudtrail.amazonaws.com"] }]
 
-  # Statements in the storage/s3 policy_statements shape. The caller passes them to that module.
+  # Statements in the storage/s3/standard policy_statements shape. The caller passes them to that module.
   bucket_policy_statements = {
     CloudTrailAclCheck = {
       actions           = ["s3:GetBucketAcl"]

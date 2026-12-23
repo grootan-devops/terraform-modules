@@ -43,7 +43,7 @@ role; layer versions; account-wide or Region-wide Lambda settings (account concu
 CloudWatch log resource policy; `aws_lambda_resource_policy` (it replaces every
 `aws_lambda_permission` statement); `aws_lambda_invocation`; Lambda MicroVMs, Web Functions and
 network connectors (separate products); Application Auto Scaling resources. Provisioned-concurrency
-autoscaling is deferred until plan row 1.10 (`management/auto-scaling`) exists and will arrive as an
+autoscaling is deferred until plan row 1.10 (`compute/auto-scaling`) exists and will arrive as an
 additive change; today `provisioned_concurrency` takes a fixed `executions` only.
 
 The function depends on the log group (it is created after the group and destroyed before it) and

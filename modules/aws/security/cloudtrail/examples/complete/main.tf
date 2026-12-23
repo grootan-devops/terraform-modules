@@ -13,7 +13,7 @@ provider "aws" {
   region = "us-east-1"
 }
 
-# Log bucket wired to the trail through storage/s3. The bucket policy statements come from
+# Log bucket wired to the trail through storage/s3/standard. The bucket policy statements come from
 # this module, so the bucket accepts CloudTrail delivery without a hand-written policy.
 module "audit_trail" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/cloudtrail?ref=<version>"
@@ -37,7 +37,7 @@ module "audit_trail" {
 }
 
 module "log_bucket" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/s3?ref=<version>"
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/s3/standard?ref=<version>"
 
   application = "shop"
   environment = "prod"

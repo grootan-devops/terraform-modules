@@ -144,7 +144,7 @@ module "ec2" {
 }
 
 output "autoscaling_group_name" {
-  description = "Auto Scaling group name, for management/auto-scaling policies."
+  description = "Auto Scaling group name, for compute/auto-scaling policies."
   value       = module.ec2.autoscaling_group_name
 }
 

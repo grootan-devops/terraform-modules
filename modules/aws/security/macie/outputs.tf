@@ -19,6 +19,6 @@ output "kms_key_arn" {
 }
 
 output "bucket_policy_statements" {
-  description = "Bucket policy statements (MacieBucketLocation and MaciePutFindings) in the storage/s3 policy_statements shape. Pass them to storage/s3 so the bucket accepts the findings export."
+  description = "Bucket policy statements (MacieBucketLocation and MaciePutFindings) in the storage/s3/standard policy_statements shape. Pass them to storage/s3/standard so the bucket accepts the findings export."
   value       = local.bucket_policy_statements
 }

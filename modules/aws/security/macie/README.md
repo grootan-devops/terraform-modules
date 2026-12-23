@@ -3,7 +3,7 @@
 Enables Amazon Macie in the Region for the account, exports classification findings to a caller-owned S3
 bucket encrypted with the caller's customer managed KMS key, and creates any number of classification jobs
 (one-time or scheduled) on named buckets. The module writes no bucket policy: it outputs the statements the
-findings bucket needs, and `storage/s3` applies them.
+findings bucket needs, and `storage/s3/standard` applies them.
 
 Validated against Terraform 1.17.3 and `hashicorp/aws` v6.75.0 (spec:
 `docs/superpowers/specs/aws/security-macie.md`).
@@ -18,7 +18,7 @@ Validated against Terraform 1.17.3 and `hashicorp/aws` v6.75.0 (spec:
 | `aws_macie2_classification_export_configuration.this` | Owned | Always created. Export to `findings_bucket_arn` under `findings_key_prefix`, encrypted with `kms_key_arn`. |
 | `aws_macie2_classification_job.this` (for each `classification_jobs` entry) | Owned | Named `<application>-<environment>-<name>-<key>`. Created after the account. |
 | `data.aws_kms_key.this`, `data.aws_caller_identity.current` | Read | The inline key check (standard 03 section 3.3) and the account ID. |
-| Findings bucket | Referenced | Created with `storage/s3`. This module sees only its ARN and derives the name from it. |
+| Findings bucket | Referenced | Created with `storage/s3/standard`. This module sees only its ARN and derives the name from it. |
 | KMS key and key policy | Referenced | Created with `security/kms`. The module creates no key, alias or grant. |
 
 Deferred: organization admin and member accounts, findings filters and suppression rules, custom data
@@ -33,7 +33,7 @@ identifiers, and sensitive data discovery reports.
   scanned bucket is encrypted with a customer managed key, that key's policy must also let the Macie role decrypt.
   The module does not change scanned buckets or their keys.
 - **Bucket policy.** Two statements, `MacieBucketLocation` and `MaciePutFindings`, both conditioned on
-  `aws:SourceAccount`. They are written by `storage/s3` through `policy_statements`. Apply them before the export
+  `aws:SourceAccount`. They are written by `storage/s3/standard` through `policy_statements`. Apply them before the export
   configuration is created.
 - **Cost.** Classification jobs are billed per object and per byte scanned. Sampling (`sampling_percentage`)
   reduces the cost. A ONE_TIME job runs as soon as it is created, so review the bucket list before the first apply.
@@ -75,12 +75,12 @@ module "macie" {
 
 ### Complete Production Example
 
-[examples/complete/main.tf](examples/complete/main.tf). It wires the findings bucket through `storage/s3`, hourly
+[examples/complete/main.tf](examples/complete/main.tf). It wires the findings bucket through `storage/s3/standard`, hourly
 publishing, one monthly scheduled job and one sampled one-time job.
 
 ```hcl
 module "findings_bucket" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/s3?ref=<version>"
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/s3/standard?ref=<version>"
   # ...
   policy_statements = module.macie.bucket_policy_statements
 }
@@ -94,7 +94,7 @@ module "findings_bucket" {
 | `environment` | `dev`, `staging` or `prod`. A label only. | `string` | **Required** | Yes |
 | `name` | Name part of the job names. | `string` | **Required** | Yes |
 | `kms_key_arn` | ARN or key ID of the customer managed KMS key for the export. Aliases are rejected. | `string` | **Required** | Yes |
-| `findings_bucket_arn` | ARN of the findings bucket created with `storage/s3`. No object path. | `string` | **Required** | Yes |
+| `findings_bucket_arn` | ARN of the findings bucket created with `storage/s3/standard`. No object path. | `string` | **Required** | Yes |
 | `findings_key_prefix` | Key prefix for the export. No leading or trailing slash. | `string` | `"macie-findings"` | No |
 | `finding_publishing_frequency` | `FIFTEEN_MINUTES`, `ONE_HOUR` or `SIX_HOURS`. | `string` | `"FIFTEEN_MINUTES"` | No |
 | `classification_jobs` | Jobs keyed by name: `job_type` (`ONE_TIME` or `SCHEDULED`), `account_id`, `bucket_names`, `sampling_percentage` (1 to 100), `description`, `schedule` (`frequency` DAILY, WEEKLY or MONTHLY; `weekly_day`; `monthly_day`). `schedule` is required for SCHEDULED and forbidden for ONE_TIME. | `map(object({ job_type = string, account_id = string, bucket_names = list(string), sampling_percentage = number, description = optional(string), schedule = optional(object({ frequency = string, weekly_day = string, monthly_day = number })) }))` | `{}` | No |
@@ -108,4 +108,4 @@ module "findings_bucket" {
 | `export_bucket_name` | Bucket the findings export writes to. | No |
 | `job_ids` | Map of job key to job ID. | No |
 | `kms_key_arn` | KMS key ARN, read back from the key. | No |
-| `bucket_policy_statements` | Bucket policy statements in the `storage/s3` `policy_statements` shape. | No |
+| `bucket_policy_statements` | Bucket policy statements in the `storage/s3/standard` `policy_statements` shape. | No |

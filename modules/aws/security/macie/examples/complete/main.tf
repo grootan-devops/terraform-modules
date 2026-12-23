@@ -13,7 +13,7 @@ provider "aws" {
   region = "us-east-1"
 }
 
-# Findings bucket wired through storage/s3. Its policy statements come from this module.
+# Findings bucket wired through storage/s3/standard. Its policy statements come from this module.
 module "macie" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/macie?ref=<version>"
 
@@ -51,7 +51,7 @@ module "macie" {
 }
 
 module "findings_bucket" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/s3?ref=<version>"
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/s3/standard?ref=<version>"
 
   application = "shop"
   environment = "prod"

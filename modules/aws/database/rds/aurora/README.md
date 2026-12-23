@@ -476,7 +476,7 @@ test at least each quarter and record the time it takes.
 | Associated roles | Each role trusts `rds.amazonaws.com`; `feature_name` per feature (aurora-postgresql: `s3Import`, `s3Export`, `Lambda`, ...; aurora-mysql uses cluster parameters and no feature name) |
 
 **Reader Auto Scaling (later, additive).** The module creates no Application Auto Scaling resource.
-`reader_autoscaling_target` carries the scalable target. When `management/auto-scaling` ships, an
+`reader_autoscaling_target` carries the scalable target. When `compute/auto-scaling` ships, an
 optional `reader_autoscaling` input (`create = false` by default, `min_capacity`, `max_capacity`,
 `predefined_metric` `RDSReaderAverageCPUUtilization` or `RDSReaderAverageDatabaseConnections`,
 `target_value`, cooldowns) and an output `reader_autoscaling_policy_arns` will be added in a minor

@@ -12,6 +12,7 @@ A module never creates a resource from another family for convenience: a compute
 creates no database and no load balancer.
 
 Nesting stays at most two levels deep below `modules/aws/<category>/`.
+The one module without a category is `modules/aws/organization`, because it covers all accounts.
 
 ### When to split or remove a module
 

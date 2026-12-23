@@ -473,13 +473,13 @@ Defaults: on-demand (`PAY_PER_REQUEST`) with no maximum. `capacity.mode = "provi
 fixed `read_units` and `write_units` for the table, and every GSI states its own units (a GSI does
 not inherit the table's). Terraform owns these numbers.
 
-**Autoscaling is not in this release.** `management/auto-scaling` does not exist yet, so the module
+**Autoscaling is not in this release.** `compute/auto-scaling` does not exist yet, so the module
 has no `autoscaling` input. Do not attach Application Auto Scaling to this table outside the
 module: the next apply resets the capacity (the provider recommends `ignore_changes` on
 `read_capacity` and `write_capacity` once a scaling policy exists, and a module cannot make
 `lifecycle` conditional). Use on-demand mode if load varies.
 
-The contract stays additive. When `management/auto-scaling` is validated, a later minor release
+The contract stays additive. When `compute/auto-scaling` is validated, a later minor release
 adds, without changing existing callers:
 
 1. A variable `autoscaling` (default `null`) with `table_read` and `table_write`

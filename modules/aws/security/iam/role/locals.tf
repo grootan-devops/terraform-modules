@@ -16,9 +16,14 @@ locals {
   ec2_trusted      = length(setintersection(var.trusted_services, ["ec2.amazonaws.com", "ec2.amazonaws.com.cn"])) > 0
   trusted_services = setunion(var.trusted_services, var.create_instance_profile && !local.ec2_trusted ? [local.ec2_service] : [])
 
-  pod_identity_service   = "pods.eks.amazonaws.com"
+  pod_identity_service = "pods.eks.amazonaws.com"
+  service_actions = {
+    (local.pod_identity_service)  = ["sts:AssumeRole", "sts:TagSession"]
+    "lakeformation.amazonaws.com" = ["sts:AssumeRole", "sts:SetSourceIdentity", "sts:SetContext"]
+  }
+
   conditioned_services   = sort([for service in local.trusted_services : service if contains(keys(var.trust_conditions), service)])
-  unconditioned_services = sort([for service in local.trusted_services : service if !contains(keys(var.trust_conditions), service) && service != local.pod_identity_service])
+  unconditioned_services = sort([for service in local.trusted_services : service if !contains(keys(var.trust_conditions), service) && !contains(keys(local.service_actions), service)])
 
   service_trust_statements = concat(
     [
@@ -32,14 +37,14 @@ locals {
       for service in local.trusted_services : {
         Effect    = "Allow"
         Principal = { Service = [service] }
-        Action    = ["sts:AssumeRole", "sts:TagSession"]
-      } if service == local.pod_identity_service && !contains(keys(var.trust_conditions), service)
+        Action    = local.service_actions[service]
+      } if contains(keys(local.service_actions), service) && !contains(keys(var.trust_conditions), service)
     ],
     [
       for service in local.conditioned_services : {
         Effect    = "Allow"
         Principal = { Service = [service] }
-        Action    = service == local.pod_identity_service ? ["sts:AssumeRole", "sts:TagSession"] : ["sts:AssumeRole"]
+        Action    = lookup(local.service_actions, service, ["sts:AssumeRole"])
         Condition = {
           for operator, entry in {
             StringEquals = { "aws:SourceAccount" = var.trust_conditions[service].source_accounts }

@@ -44,27 +44,44 @@ module "logs_key" {
 | A serverless API | `integration/api-gateway`, `compute/lambda`, `database/dynamodb` |
 | A container app | `network/vpc`, `network/alb`, `compute/ecr`, `compute/ecs` |
 | Kubernetes | `network/vpc`, `compute/eks/cluster`, `compute/eks/node_group` |
-| A website with files in S3 | `storage/s3`, `network/cloudfront`, `network/waf`, `security/acm`, `network/route53/zone` |
+| A website with files in S3 | `storage/s3/standard`, `network/cloudfront`, `network/waf`, `security/acm`, `network/route53/zone` |
 | Work in the background | `integration/sqs`, `integration/dlq`, `compute/lambda` |
 | Something on a schedule | `integration/eventbridge` |
 | A relational database | `database/rds/aurora`, or `database/rds/postgres` for one small instance |
 | A cache | `database/elasticache/serverless` |
 | Logs and alarms | `observability/cloudwatch/log-group`, `observability/cloudwatch/alarm`, `integration/sns` |
 | Logs and metrics of all accounts in one place | `observability/cloudwatch/cross-account-observability` |
-| To test if an app survives a failure | `management/resilience-hub` |
+| To test if an app survives a failure | `observability/resilience-hub` |
 | To find resources in all Regions | `management/resource-explorer` |
 | Many VPCs, accounts or offices connected | `network/ipam`, `network/transit-gateway/hub`, `network/transit-gateway/vpc-attachment`, `network/vpn`, `security/ram` |
 | AWS services without the internet | `gateway_endpoints` of `network/vpc` for S3 and DynamoDB (free), `network/vpc-endpoint` for the others |
-| Many AWS accounts | `security/organization`, `security/iam/identity-center`, `security/ram` |
-| Basic security for an account | `security/cloudtrail`, `security/guardduty`, `security/inspector`, `security/security-hub` |
-| A data lake | `storage/s3`, `analytics/glue`, `analytics/lake-formation`, `analytics/athena` |
-| AI answers from your own documents | `ml/bedrock`, `analytics/opensearch/serverless` |
+| Many AWS accounts | `organization`, `security/iam/identity-center`, `security/ram` |
+| Basic security for an account | `account-settings/s3`, `account-settings/ec2`, `security/cloudtrail`, `security/guardduty`, `security/inspector`, `security/security-hub` |
+| A data lake | `storage/s3/standard`, `analytics/glue`, `analytics/lake-formation`, `analytics/athena` |
+| AI answers from your own documents | `ai/bedrock`, `analytics/opensearch/serverless` |
 
 ## 2. All modules
 
-100 modules. **New** means that the module follows the current standard, with a full example and the same README layout. **Older**
+102 modules. **New** means that the module follows the current standard, with a full example and the same README layout. **Older**
 modules wait for their rework: their inputs may still change, and the tests of some fail. Run `make verify MODULE=<path>` before you
 use one for the first time.
+
+### Organization
+
+| Module | Service | What it does | Standard |
+| --- | --- | --- | --- |
+| [`organization`](organization) | Organizations | OUs, accounts, organization policies (SCP and more), trusted services | New |
+
+### Account settings
+
+Settings that exist once for a whole account, or once for each Region of it.
+
+| Module | Service | What it does | Call it | Standard |
+| --- | --- | --- | --- | --- |
+| [`account-settings/iam`](account-settings/iam) | IAM | Settings of one account: alias, password policy, STS tokens | Once per account: IAM is global | New |
+| [`account-settings/s3`](account-settings/s3) | S3 | Once per account: no public buckets, dashboards of the usage, and S3 Tables for Athena | Once per account. The S3 Tables catalog and the alerts are per Region | New |
+| [`account-settings/ec2`](account-settings/ec2) | EC2, EBS, VPC | Settings for a whole account and Region: disk encryption, no public snapshots and images, IMDSv2, no public access to VPCs | Once per account and Region | New |
+| [`account-settings/cloudwatch`](account-settings/cloudwatch) | CloudWatch | Log and metric settings for a whole account | Once per account and Region | New |
 
 ### Security and access
 
@@ -76,15 +93,14 @@ use one for the first time.
 | [`security/iam/identity-provider`](security/iam/identity-provider) | IAM | Trust for GitHub, GitLab, EKS, Okta or Entra ID, for roles without AWS keys | New |
 | [`security/iam/user`](security/iam/user) | IAM | A user with keys. Only for a tool that cannot use a role | New |
 | [`security/iam/group`](security/iam/group) | IAM | A group of IAM users with shared policies | New |
-| [`security/iam/account`](security/iam/account) | IAM | Settings of one account: alias, password policy, STS tokens | New |
-| [`security/organization`](security/organization) | Organizations | OUs, accounts, organization policies (SCP and more), trusted services | New |
 | [`security/ram`](security/ram) | Resource Access Manager | Shares subnets, transit gateways and more with other accounts | New |
 | [`security/cognito`](security/cognito) | Cognito | Sign-in for the users of your app: user pool, app clients, identity pools | Older |
 | [`security/verified-permissions`](security/verified-permissions) | Verified Permissions | Rules in your own app: may Jane view order 1? | New |
-| [`security/verified-access`](security/verified-access) | Verified Access | Access to internal apps by identity and device, without a VPN | Older |
 | [`security/secrets-manager`](security/secrets-manager) | Secrets Manager | One secret, with policy and rotation | Older |
+| [`security/ssm`](security/ssm) | Systems Manager | Parameters and documents. Nothing else of Systems Manager | Older |
 | [`security/acm`](security/acm) | Certificate Manager | A public TLS certificate, checked through DNS | Older |
 | [`security/cloudtrail`](security/cloudtrail) | CloudTrail | A trail that records who did what in the account | Older |
+| [`security/config`](security/config) | AWS Config | Records settings of resources and checks them with rules | Older |
 | [`security/security-hub`](security/security-hub) | Security Hub | All security findings in one place, with messages to SNS | New |
 | [`security/guardduty`](security/guardduty) | GuardDuty | Finds threats, such as a stolen key in use | Older |
 | [`security/inspector`](security/inspector) | Inspector | Finds known vulnerabilities in EC2, container images and Lambda | New |
@@ -92,7 +108,7 @@ use one for the first time.
 | [`security/detective`](security/detective) | Detective | Shows what happened after a finding | New |
 | [`security/security-lake`](security/security-lake) | Security Lake | Security logs in one data lake, for other tools | Older |
 
-### Monitoring
+### Monitoring and resilience
 
 | Module | Service | What it does | Standard |
 | --- | --- | --- | --- |
@@ -102,8 +118,8 @@ use one for the first time.
 | [`observability/cloudwatch/website-monitoring`](observability/cloudwatch/website-monitoring) | CloudWatch | Checks your site on a schedule (canaries), and measures real visitors (RUM) | New |
 | [`observability/cloudwatch/network-monitoring`](observability/cloudwatch/network-monitoring) | CloudWatch | Shows if the internet, the line to your data centre or AWS is the problem | New |
 | [`observability/cloudwatch/export`](observability/cloudwatch/export) | CloudWatch | Sends logs of AWS services, and metrics, to S3, Firehose or a log group | New |
-| [`observability/cloudwatch/account-settings`](observability/cloudwatch/account-settings) | CloudWatch | Log and metric settings for a whole account | New |
 | [`observability/cloudwatch/cross-account-observability`](observability/cloudwatch/cross-account-observability) | CloudWatch | Logs and metrics of many accounts in one monitoring account | New |
+| [`observability/resilience-hub`](observability/resilience-hub) | Resilience Hub, Fault Injection Service | Checks with AI if an app survives failures, and sets up tests that break a zone, a Region, a dependency or single resources on purpose. Costs money for each service | New |
 
 ### Compute and containers
 
@@ -115,23 +131,24 @@ use one for the first time.
 | [`compute/eks/node_group`](compute/eks/node_group) | EKS | Worker nodes for that cluster | Older |
 | [`compute/ecr`](compute/ecr) | ECR | A private container registry | Older |
 | [`compute/ec2`](compute/ec2) | EC2 | Virtual machines as an Auto Scaling group, also for a single one | Older |
-| [`compute/ec2-account-settings`](compute/ec2-account-settings) | EC2, EBS, VPC | Settings for a whole account and Region: disk encryption, no public snapshots and images, IMDSv2, no public access to VPCs | New |
 | [`compute/batch`](compute/batch) | Batch | Batch jobs on Fargate. Not on EC2 | Older |
-| [`management/auto-scaling`](management/auto-scaling) | Application Auto Scaling | Scaling for ECS, DynamoDB, Lambda, Aurora and more. EC2 scaling is in `compute/ec2` | Older |
+| [`compute/auto-scaling`](compute/auto-scaling) | Application Auto Scaling | Scaling for ECS, DynamoDB, Lambda, Aurora and more. EC2 scaling is in `compute/ec2` | Older |
 
 ### Storage
 
 | Module | Service | What it does | Standard |
 | --- | --- | --- | --- |
-| [`storage/s3`](storage/s3) | S3 | A bucket: encrypted, private, with versions and lifecycle rules | Older |
-| [`storage/s3files`](storage/s3files) | S3 Files | A bucket as a file system | Older |
-| [`storage/s3tables`](storage/s3tables) | S3 Tables | A bucket for Apache Iceberg tables | Older |
-| [`storage/s3tables-table`](storage/s3tables-table) | S3 Tables | One table in it | Older |
-| [`storage/s3tables-replication`](storage/s3tables-replication) | S3 Tables | Copies tables to other accounts or Regions | Older |
-| [`storage/s3vectors`](storage/s3vectors) | S3 Vectors | Vectors for AI search | Older |
+| [`storage/s3/standard`](storage/s3/standard) | S3 | A private, encrypted bucket that cleans up after itself. Options: log bucket, public files, copies to other Regions or accounts, access points, messages | New |
+| [`storage/s3/table`](storage/s3/table) | S3 Tables | Tables for Athena, Spark and Redshift (Apache Iceberg), with copies to other Regions | New |
+| [`storage/s3/vector`](storage/s3/vector) | S3 Vectors | Vectors for AI search, also for Bedrock | New |
 | [`storage/efs`](storage/efs) | EFS | A shared file system | Older |
 | [`storage/backup`](storage/backup) | AWS Backup | A vault, backup plans and restore tests | Older |
-| [`storage/amplify`](storage/amplify) | Amplify Hosting | Hosts a static website or single-page app, with domains, redirects and headers. Your CI/CD uploads the files. Not the new Amplify (Gen 3) | New |
+
+### Hosting
+
+| Module | Service | What it does | Standard |
+| --- | --- | --- | --- |
+| [`hosting/amplify`](hosting/amplify) | Amplify Hosting | Hosts a static website or single-page app, with domains, redirects and headers. Your CI/CD uploads the files. Not the new Amplify (Gen 3) | New |
 
 ### Databases
 
@@ -201,26 +218,21 @@ use one for the first time.
 | [`analytics/redshift`](analytics/redshift) | Redshift Serverless | A data warehouse. Not with nodes that you choose | Older |
 | [`analytics/opensearch/domain`](analytics/opensearch/domain) | OpenSearch Service | Search and log analysis, with nodes that you choose | Older |
 | [`analytics/opensearch/serverless`](analytics/opensearch/serverless) | OpenSearch Serverless | The same without nodes, also for vectors | Older |
-| [`analytics/sagemaker-unified-studio`](analytics/sagemaker-unified-studio) | SageMaker Unified Studio | The domain of the data and AI studio | Older |
 
-### AI and machine learning
+### AI
 
 | Module | Service | What it does | Standard |
 | --- | --- | --- | --- |
-| [`ml/bedrock`](ml/bedrock) | Bedrock | Guardrail, knowledge base, cost per app and logs of model calls | Older |
-| [`ml/bedrock-agentcore`](ml/bedrock-agentcore) | Bedrock AgentCore | An AI agent that AWS runs, with tools and memory | Older |
-| [`ml/sagemaker-ai`](ml/sagemaker-ai) | SageMaker AI | A studio domain, and an endpoint for your own model | Older |
+| [`ai/bedrock`](ai/bedrock) | Bedrock | Guardrail, knowledge base, cost per app and logs of model calls | Older |
+| [`ai/bedrock-agentcore`](ai/bedrock-agentcore) | Bedrock AgentCore | An AI agent that AWS runs, with tools and memory | Older |
 
 ### Management
 
 | Module | Service | What it does | Standard |
 | --- | --- | --- | --- |
-| [`management/ssm`](management/ssm) | Systems Manager | Parameters and documents. Nothing else of Systems Manager | Older |
 | [`management/appconfig`](management/appconfig) | AppConfig | Feature flags and settings that change without a deployment | Older |
-| [`management/config`](management/config) | AWS Config | Records settings of resources and checks them with rules | Older |
 | [`management/resource-explorer`](management/resource-explorer) | Resource Explorer | **Finds** resources by name, type or tag, in all Regions or accounts | New |
 | [`management/resource-group`](management/resource-group) | Resource Groups | A **named list** of resources, by tags, for Systems Manager and others. Not like in Azure | New |
-| [`management/resilience-hub`](management/resilience-hub) | Resilience Hub, Fault Injection Service | Checks with AI if an app survives failures, and sets up tests that break a zone, a Region, a dependency or single resources on purpose. Costs money for each service | New |
 | [`management/license-manager`](management/license-manager) | License Manager | Counts the licenses that you own, and shares licenses of AWS Marketplace | New |
 
 ## 3. Supported, but no module yet
@@ -233,6 +245,10 @@ We would build these when a project needs them.
 | Cloud WAN | A network over many Regions with one policy | `network/transit-gateway/hub` with peering |
 | Route 53 Profiles | One set of DNS settings for many VPCs. Costs money per hour | `security/ram` to share DNS rules |
 | VPC Route Server | Routes from your own network appliances with BGP. Costs money per hour | Routes in `network/vpc` and `network/transit-gateway/hub` |
+| S3 Files | A bucket as a file system | `storage/efs` |
+| S3 Express One Zone (directory buckets) | A very fast bucket in one zone | `storage/s3/standard` |
+| S3 Access Grants | Access to files by person or group of IAM Identity Center | `access_points` of `storage/s3/standard` |
+| S3 Multi-Region Access Points | One address for buckets in several Regions | `replication` of `storage/s3/standard` |
 | Route 53 Global Resolver | DNS for clients anywhere, with filters | `network/route53/resolver` for DNS of a VPC |
 | Amazon Managed Grafana | Grafana dashboards | `observability/cloudwatch/dashboard` |
 | Amazon Managed Service for Prometheus | Prometheus metrics | CloudWatch metrics |
@@ -242,6 +258,8 @@ We would build these when a project needs them.
 | Amazon Timestream for InfluxDB | Time series. The other kind, LiveAnalytics, is closed to new customers | - |
 | Amazon MQ | RabbitMQ and ActiveMQ | `integration/sqs`, `integration/sns` or `integration/eventbridge` |
 | Managed Workflows for Apache Airflow | Airflow | `integration/step-functions` |
+| SageMaker AI | Train and run your own models | `ai/bedrock` for ready-made models |
+| SageMaker Unified Studio | One web app for data and AI teams | `analytics/athena`, `analytics/glue` and `ai/bedrock` |
 
 Parts of a service that the modules do not cover:
 
@@ -265,9 +283,10 @@ AWS still offers these, but we decided against a module.
 
 | Service | Why | Use instead |
 | --- | --- | --- |
-| Security Hub CSPM | Paid for each check, and overlaps with AWS Config rules | `management/config`, `security/security-hub` |
+| Security Hub CSPM | Paid for each check, and overlaps with AWS Config rules | `security/config`, `security/security-hub` |
 | Shield | Standard is free and always on. Advanced is a paid subscription | `network/waf` |
 | Network Security Manager | Central WAF rules, paid for each account and protected resource | `network/waf` |
+| Verified Access | Access to single web apps without a VPN, paid for each app and hour. No project needs it | `network/client-vpn` |
 
 ### Other services
 
@@ -278,12 +297,12 @@ AWS still offers these, but we decided against a module.
 | Elastic Disaster Recovery | For servers outside AWS or in another Region. No project needs it | `storage/backup` |
 | Application Recovery Controller | For failover of very critical apps. No project needs it | `network/route53/zone` |
 | Device Farm, Location Service | Niche. No project needs them | - |
-| Personalize, Polly, Rekognition, Textract, Transcribe | Ready-made AI services that an app calls directly | `security/iam/role` for the permission, or `ml/bedrock` |
-| AWS Agent Registry, Amazon Nova Act | Niche AI services. No project needs them | `ml/bedrock-agentcore` |
+| Personalize, Polly, Rekognition, Textract, Transcribe | Ready-made AI services that an app calls directly | `security/iam/role` for the permission, or `ai/bedrock` |
+| AWS Agent Registry, Amazon Nova Act | Niche AI services. No project needs them | `ai/bedrock-agentcore` |
 | Amazon Quick (QuickSight), AWS Context | Niche. No project needs them | - |
 
 Already shut down or closed, so never use them: **CloudWatch Evidently** (use `management/appconfig`), **App Mesh**,
-**App Runner** (use `compute/ecs`), **Systems Manager Incident Manager** and **Timestream for LiveAnalytics**. Checked against the
+**App Runner** (use `compute/ecs`), **S3 Object Lambda**, **S3 Select** and **Glacier vaults** (use `lifecycle_rules` of `storage/s3/standard`), **Systems Manager Incident Manager** and **Timestream for LiveAnalytics**. Checked against the
 AWS lists on 2026-12-23.
 
 ## 5. Areas that we do not consider

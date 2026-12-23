@@ -19,13 +19,19 @@ terraform-modules/
 │   └── assets/                         # Architecture diagram template
 └── modules/
     ├── aws/                            # AWS infrastructure modules
-    │   ├── compute/                    # batch, ecs, eks, lambda
-    │   ├── database/                   # dynamodb, elasticache/valkey, elasticache/serverless, rds/postgres, rds/proxy
-    │   ├── integration/                # api-gateway, eventbridge, sqs, step-functions
-    │   ├── network/                    # alb, cloudfront, transit-gateway, vpc, vpn, waf
-    │   ├── observability/              # cloudwatch/alarm, cloudwatch/log-group, cloudwatch/dashboard
-    │   ├── security/                   # cognito, detective, iam (account, group, identity-center, identity-provider, role, user), inspector, kms, organization, ram, secrets-manager, security-hub, verified-permissions
-    │   └── storage/                    # amplify, efs, s3
+    │   ├── account-settings/           # cloudwatch, ec2, iam, s3
+    │   ├── ai/                         # bedrock, bedrock-agentcore
+    │   ├── analytics/                  # athena, firehose, glue, kinesis, lake-formation, opensearch, redshift
+    │   ├── compute/                    # auto-scaling, batch, ec2, ecr, ecs, eks, lambda
+    │   ├── database/                   # documentdb, dsql, dynamodb, elasticache, keyspaces, memorydb, neptune, rds
+    │   ├── hosting/                    # amplify
+    │   ├── integration/                # api-gateway, appsync, dlq, eventbridge, sns, sqs, step-functions
+    │   ├── management/                 # appconfig, license-manager, resource-explorer, resource-group
+    │   ├── network/                    # vpc, load balancers, cloudfront, route53, transit-gateway, vpn, waf and more
+    │   ├── observability/              # cloudwatch, resilience-hub
+    │   ├── organization/               # the AWS organization. A module itself, not a group
+    │   ├── security/                   # iam, kms, secrets-manager, ssm, cloudtrail, config, guardduty and more
+    │   └── storage/                    # backup, efs, s3 (standard, table, vector)
     └── oneuptime/                      # OneUptime monitors, on-call, status pages, workflows
         ├── <area>/                     # internal areas: alerts, incidents, monitors, oncall, status-pages, workflows
         └── workflows-templates/        # the teams-notification template

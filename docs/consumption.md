@@ -11,7 +11,7 @@ Reference modules using semantic version tags in Git (recommended for remote rep
 ```hcl
 # Remote Git reference (Semantic Tagging)
 module "s3" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/s3?ref=<version>"
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/s3/standard?ref=<version>"
 
   application = "core"
   environment = "prod"

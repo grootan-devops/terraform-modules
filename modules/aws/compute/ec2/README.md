@@ -9,7 +9,7 @@ load balancer target groups as traffic sources, and rolls every launch template 
 instance refresh that can roll back. The module also owns the instance profile, the instance role
 (through `security/iam/role`), a default-deny instance security group, EBS backup through
 `storage/backup`, and optional CloudWatch alarms. Scaling policies are not here: the group name and
-ARN are outputs for `management/auto-scaling`.
+ARN are outputs for `compute/auto-scaling`.
 
 ### Architecture & Managed Resources
 
@@ -242,7 +242,7 @@ with `security/kms` and statements KP1 and KP2.
 | `id` | Auto Scaling group ID (equals the name). The group is the primary resource. | No |
 | `arn` | Auto Scaling group ARN. | No |
 | `name` | Auto Scaling group name `<application>-<environment>-<name>`. | No |
-| `autoscaling_group_name` | Same as `name`; the contract for `management/auto-scaling`. | No |
+| `autoscaling_group_name` | Same as `name`; the contract for `compute/auto-scaling`. | No |
 | `autoscaling_group_arn` | Same as `arn`. | No |
 | `launch_template_id` | Launch template ID. | No |
 | `launch_template_arn` | Launch template ARN. | No |
@@ -337,7 +337,7 @@ Periods, evaluation counts and the CPU threshold are module decisions.
 | `security/iam/role` | Child | The instance role; policies only through `instance_profile`. The deployer needs `iam:PassRole` for the profile. |
 | `storage/backup` | Child | Vault, plan and selection. |
 | `observability/cloudwatch/alarm` | Child | The four alarms; the SNS topic owner (`integration/sns`) writes the topic policy and key statement for CloudWatch. |
-| `management/auto-scaling` | Consumer | `autoscaling_group_name` for `aws_autoscaling_policy` and `aws_autoscaling_schedule` (not built yet). Because `desired_capacity` defaults to `null`, policies own capacity without drift. |
+| `compute/auto-scaling` | Consumer | `autoscaling_group_name` for `aws_autoscaling_policy` and `aws_autoscaling_schedule` (not built yet). Because `desired_capacity` defaults to `null`, policies own capacity without drift. |
 | SSM Session Manager | Access | Outbound HTTPS from the instances to the SSM endpoints (egress rule plus endpoints or NAT). |
 
 Deployer permissions (not verified against the Service Authorization Reference):
@@ -411,7 +411,7 @@ only on the interface, one interface, `traffic_source` only, `launch_template` o
   scale in and refresh.
 - **Warm pools** stop instances without waiting for user data to finish, and stopped instances still
   pay for EBS.
-- **Scaling.** No scaling policy here. Until `management/auto-scaling` exists, the group runs at
+- **Scaling.** No scaling policy here. Until `compute/auto-scaling` exists, the group runs at
   `desired_capacity` (or `min_size`).
 - Failure modes: a disabled or deleted key stops launches and attachments (the plan check catches it
   on the next plan; EventBridge EBS events report it at run time); a missing service-linked role or

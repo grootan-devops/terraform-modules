@@ -3,7 +3,7 @@
 Enables one Amazon GuardDuty detector in the Region, manages a set of detector features (with
 runtime agent options where they apply), and exports findings to a caller-owned S3 bucket encrypted with the
 caller's customer managed KMS key. The module writes no bucket policy: it outputs the statements the
-findings bucket needs, and `storage/s3` applies them.
+findings bucket needs, and `storage/s3/standard` applies them.
 
 Validated against Terraform 1.17.3 and `hashicorp/aws` v6.75.0 (spec:
 `docs/superpowers/specs/aws/security-guardduty.md`).
@@ -18,7 +18,7 @@ Validated against Terraform 1.17.3 and `hashicorp/aws` v6.75.0 (spec:
 | `aws_guardduty_detector_feature.this` (for each `features` entry) | Owned | Status per feature, plus `additional_configuration` where the feature supports it. |
 | `aws_guardduty_publishing_destination.this` | Owned | S3 destination `findings_bucket_arn`, encrypted with `kms_key_arn`. |
 | `data.aws_kms_key.this`, `data.aws_caller_identity.current`, `data.aws_partition.current`, `data.aws_region.current` | Read | The inline key check (standard 03 section 3.3) and the detector ARN parts. |
-| Findings bucket | Referenced | Created with `storage/s3`. This module sees only its ARN. |
+| Findings bucket | Referenced | Created with `storage/s3/standard`. This module sees only its ARN. |
 | KMS key and key policy | Referenced | Created with `security/kms`. The module creates no key, alias or grant. |
 
 Deferred: organization admin and member accounts, threat intel and IP sets, filters and trusted entities,
@@ -30,7 +30,7 @@ EventBridge routing of findings, and runtime agent deployment on the AWS side.
   GuardDuty service principal `kms:GenerateDataKey` and `kms:Encrypt` on the key, conditioned on
   `aws:SourceArn` set to the detector ARN. The caller writes this statement when it creates the key.
 - **Bucket policy.** Two statements, `GuardDutyBucketLocation` and `GuardDutyPutFindings`, both
-  conditioned on `aws:SourceAccount` and `aws:SourceArn` (the detector ARN). They are written by `storage/s3`
+  conditioned on `aws:SourceAccount` and `aws:SourceArn` (the detector ARN). They are written by `storage/s3/standard`
   through `policy_statements`. Apply them before the destination is created.
 - **Ordering.** The detector is created first, then the bucket policy (which names the detector), then the
   destination. The module's bucket statements do not depend on the destination, so there is no cycle.
@@ -77,12 +77,12 @@ module "guardduty" {
 
 ### Complete Production Example
 
-[examples/complete/main.tf](examples/complete/main.tf). It wires the findings bucket through `storage/s3`,
+[examples/complete/main.tf](examples/complete/main.tf). It wires the findings bucket through `storage/s3/standard`,
 hourly publishing, and runtime monitoring with agent options.
 
 ```hcl
 module "findings_bucket" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/s3?ref=<version>"
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/s3/standard?ref=<version>"
   # ...
   policy_statements = module.guardduty.bucket_policy_statements
 }
@@ -96,7 +96,7 @@ module "findings_bucket" {
 | `environment` | `dev`, `staging` or `prod`. A label only. | `string` | **Required** | Yes |
 | `name` | Name part of the rendered name. | `string` | **Required** | Yes |
 | `kms_key_arn` | ARN or key ID of the customer managed KMS key for the findings export. Aliases are rejected. | `string` | **Required** | Yes |
-| `findings_bucket_arn` | ARN of the findings bucket created with `storage/s3`. | `string` | **Required** | Yes |
+| `findings_bucket_arn` | ARN of the findings bucket created with `storage/s3/standard`. | `string` | **Required** | Yes |
 | `finding_publishing_frequency` | `FIFTEEN_MINUTES`, `ONE_HOUR` or `SIX_HOURS`. | `string` | `"FIFTEEN_MINUTES"` | No |
 | `features` | Features keyed by name: `status` (`ENABLED` or `DISABLED`) and `additional_configuration` (map of option to status). | `map(object({ status = string, additional_configuration = map(string) }))` | Five features ENABLED: `S3_DATA_EVENTS`, `EKS_AUDIT_LOGS`, `EBS_MALWARE_PROTECTION`, `RDS_LOGIN_EVENTS`, `LAMBDA_NETWORK_LOGS` | No |
 | `tags` | Caller tags, at most 46. The four mandatory tags win on collision. | `map(string)` | `{}` | No |
@@ -110,4 +110,4 @@ module "findings_bucket" {
 | `features` | Map of feature name to status. | No |
 | `publishing_destination_id` | ID of the findings export destination. | No |
 | `kms_key_arn` | KMS key ARN, read back from the key. | No |
-| `bucket_policy_statements` | Bucket policy statements in the `storage/s3` `policy_statements` shape. | No |
+| `bucket_policy_statements` | Bucket policy statements in the `storage/s3/standard` `policy_statements` shape. | No |

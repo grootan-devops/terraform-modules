@@ -71,7 +71,7 @@ variable "environments" {
 }
 
 variable "profiles" {
-  description = "Configuration profiles keyed by name (letters, digits, hyphens, underscores, dots; at most 63 characters). Each value: description, type (AWS.AppConfig.FeatureFlags or AWS.Freeform), exactly one source: hosted (content, content_type, optional version_label) or ssm_parameter_name (an SSM parameter from management/ssm), retrieval_role_arn (required for an SSM source; the caller creates it and it trusts appconfig.amazonaws.com), and optional validators (JSON_SCHEMA or LAMBDA)."
+  description = "Configuration profiles keyed by name (letters, digits, hyphens, underscores, dots; at most 63 characters). Each value: description, type (AWS.AppConfig.FeatureFlags or AWS.Freeform), exactly one source: hosted (content, content_type, optional version_label) or ssm_parameter_name (an SSM parameter from security/ssm), retrieval_role_arn (required for an SSM source; the caller creates it and it trusts appconfig.amazonaws.com), and optional validators (JSON_SCHEMA or LAMBDA)."
   type = map(object({
     description = optional(string)
     type        = optional(string, "AWS.Freeform")

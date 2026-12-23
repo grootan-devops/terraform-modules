@@ -218,7 +218,7 @@ The fields of each destination:
 - The destinations work together, and each one is charged. Turn the log group off with `cloudwatch = { enabled = false }`; then
   `kms_key_arn` is not needed.
 - **S3:** the bucket must allow `delivery.logs.amazonaws.com` to call `s3:PutObject` and `s3:GetBucketAcl`, with your account
-  in `aws:SourceAccount`. Put both into `policy_statements` of `storage/s3` **before** the first apply. If your user may
+  in `aws:SourceAccount`. Put both into `policy_statements` of `storage/s3/standard` **before** the first apply. If your user may
   change the bucket policy, AWS otherwise **overwrites** it. A bucket with a KMS key must allow the same service in the key.
 - **Firehose in another account:** its role must have a name that starts with `AWSLogDeliveryFirehoseCrossAccountRole`, may
   call `iam:CreateServiceLinkedRole` and `firehose:TagDeliveryStream`, and must trust the role of this module, named
@@ -706,7 +706,7 @@ Prices: [VPC](https://aws.amazon.com/vpc/pricing/), [CloudWatch](https://aws.ama
 for each direction of a network ACL, 50 exclusions from blocked public access.
 [All quotas](https://docs.aws.amazon.com/vpc/latest/userguide/amazon-vpc-limits.html).
 
-**Blocked public access.** Create the exclusion before `compute/ec2-account-settings` turns on the block. Otherwise the VPC
+**Blocked public access.** Create the exclusion before `account-settings/ec2` turns on the block. Otherwise the VPC
 has no internet for that time.
 
 ### Sandbox test

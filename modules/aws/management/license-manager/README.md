@@ -72,7 +72,7 @@ For `licenses`:
 | Copy it to other Regions | Not supported by AWS |
 
 With an organization, turn on trusted access first: `license-manager.amazonaws.com` in `trusted_services` of
-`security/organization`. When License Manager is linked with the organization, member accounts accept grants by themselves.
+the `organization` module. When License Manager is linked with the organization, member accounts accept grants by themselves.
 
 #### Argument coverage
 

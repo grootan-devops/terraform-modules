@@ -15,7 +15,7 @@ variable "kms_key_arn" {
 }
 
 variable "bucket_arn" {
-  description = "ARN of the destination S3 bucket (for example the arn output of storage/s3)."
+  description = "ARN of the destination S3 bucket (for example the arn output of storage/s3/standard)."
   type        = string
 }
 

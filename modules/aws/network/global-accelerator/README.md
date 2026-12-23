@@ -85,9 +85,9 @@ Off by default. `flow_logs = { s3_bucket = <name> }` turns them on. The module c
 
 | Need | How with the modules of this repository |
 | --- | --- |
-| A bucket policy that lets `delivery.logs.amazonaws.com` write, limited to your account | `policy_statements = module.<this>.flow_logs_bucket_policy_statements` of `storage/s3` |
+| A bucket policy that lets `delivery.logs.amazonaws.com` write, limited to your account | `policy_statements = module.<this>.flow_logs_bucket_policy_statements` of `storage/s3/standard` |
 | With a customer managed key: `kms:GenerateDataKey` for `delivery.logs.amazonaws.com` | `service_principals` of `security/kms`, as in the complete example |
-| A lifecycle rule, or the files stay for ever | `lifecycle_configuration` of `storage/s3`. The example keeps 3 days |
+| A lifecycle rule, or the files stay for ever | `lifecycle_configuration` of `storage/s3/standard`. The example keeps 3 days |
 
 - The role that applies Terraform needs `logs:CreateLogDelivery`, `logs:DeleteLogDelivery`, `s3:GetBucketPolicy` and
   `s3:PutBucketPolicy`. With the last two, AWS may add its own statements to the bucket policy, and the next apply of the
@@ -301,23 +301,15 @@ module "kms_logs" {
 
 #trivy:ignore:AWS-0089
 module "flow_log_bucket" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/s3?ref=<version>"
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/s3/standard?ref=<version>"
 
   application = "shop"
   environment = "prod"
   name        = "edge-logs"
   kms_key_arn = module.kms_logs.arn
 
-  policy_statements = module.global_accelerator.flow_logs_bucket_policy_statements
-
-  lifecycle_configuration = {
-    rules = {
-      expire = {
-        expiration                    = { days = 3 }
-        noncurrent_version_expiration = { noncurrent_days = 1 }
-      }
-    }
-  }
+  log_delivery = ["global_accelerator"]
+  retention    = { delete_after_days = 3, delete_old_versions_after_days = 1 }
 }
 
 module "kms_alarms" {
@@ -514,7 +506,7 @@ module "global_accelerator" {
   }
 
   flow_logs = {
-    s3_bucket = module.flow_log_bucket.name
+    s3_bucket = module.flow_log_bucket.ready.name
     s3_prefix = "edge"
   }
 
@@ -562,7 +554,7 @@ output "ip_addresses" {
 | `dual_stack_dns_name` | DNS name for IPv4 and IPv6. Empty for `IPV4`. | No |
 | `hosted_zone_id` | Hosted zone ID for the alias record. | No |
 | `ip_addresses` | The fixed addresses. For allow lists. | No |
-| `flow_logs_bucket_policy_statements` | For `policy_statements` of `storage/s3`. Empty without `flow_logs`. | No |
+| `flow_logs_bucket_policy_statements` | For `policy_statements` of `storage/s3/standard`. Empty without `flow_logs`. | No |
 | `alarm_arns` | Alarm key to ARN. For a composite alarm in `us-west-2`. | No |
 
 ## Lifecycle and Recreation

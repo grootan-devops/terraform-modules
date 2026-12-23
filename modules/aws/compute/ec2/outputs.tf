@@ -14,7 +14,7 @@ output "name" {
 }
 
 output "autoscaling_group_name" {
-  description = "Auto Scaling group name (same value as name). Contract for management/auto-scaling policies and schedules."
+  description = "Auto Scaling group name (same value as name). Contract for compute/auto-scaling policies and schedules."
   value       = aws_autoscaling_group.this.name
 }
 

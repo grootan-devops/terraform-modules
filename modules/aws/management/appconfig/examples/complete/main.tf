@@ -13,10 +13,10 @@ provider "aws" {
   region = "us-east-1"
 }
 
-# Configuration lives in SSM Parameter Store (management/ssm). The AppConfig profile
+# Configuration lives in SSM Parameter Store (security/ssm). The AppConfig profile
 # reads it through a retrieval role the caller creates. Placeholder ARNs are shown.
 module "ssm" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/management/ssm?ref=<version>"
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/ssm?ref=<version>"
 
   application = "shop"
   environment = "prod"

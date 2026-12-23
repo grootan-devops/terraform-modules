@@ -53,12 +53,13 @@ module "kms" {
 }
 
 module "measurements" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/s3?ref=<version>"
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/s3/standard?ref=<version>"
 
   application = "orders"
   environment = "prod"
   name        = "measurements"
   kms_key_arn = module.kms.arn
+  retention   = { delete_after_days = 90, delete_old_versions_after_days = 7 }
 
   policy_statements = {
     LogDeliveryAclCheck = {
@@ -68,27 +69,14 @@ module "measurements" {
       conditions        = [{ test = "StringEquals", variable = "aws:SourceAccount", values = ["111122223333"] }]
     }
     LogDeliveryWrite = {
-      actions    = ["s3:PutObject"]
-      principals = [{ type = "Service", identifiers = ["delivery.logs.amazonaws.com"] }]
+      actions           = ["s3:PutObject"]
+      resource_suffixes = ["/*"]
+      principals        = [{ type = "Service", identifiers = ["delivery.logs.amazonaws.com"] }]
       conditions = [
         { test = "StringEquals", variable = "aws:SourceAccount", values = ["111122223333"] },
         { test = "StringEquals", variable = "s3:x-amz-acl", values = ["bucket-owner-full-control"] },
       ]
     }
-  }
-
-  lifecycle_configuration = {
-    rules = {
-      expire = {
-        expiration                    = { days = 90 }
-        noncurrent_version_expiration = { noncurrent_days = 7 }
-      }
-    }
-  }
-
-  logging = {
-    create = true
-    s3     = { target_bucket = "orders-prod-access-logs" }
   }
 }
 
@@ -133,7 +121,7 @@ module "network" {
       traffic_percentage      = 100
       max_city_networks       = 500
       health_event_thresholds = { availability = 98, performance = 95 }
-      s3_delivery             = { bucket_name = module.measurements.name, prefix = "web", enabled = true }
+      s3_delivery             = { bucket_name = module.measurements.ready.name, prefix = "web", enabled = true }
     }
     desktops = {
       resource_arns = ["arn:aws:workspaces:us-east-1:111122223333:directory/d-0123456789"]

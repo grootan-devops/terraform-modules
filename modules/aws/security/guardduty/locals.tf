@@ -18,7 +18,7 @@ locals {
 
   guardduty_principal = [{ type = "Service", identifiers = ["guardduty.amazonaws.com"] }]
 
-  # Statements in the storage/s3 policy_statements shape, scoped to this detector.
+  # Statements in the storage/s3/standard policy_statements shape, scoped to this detector.
   bucket_policy_statements = {
     GuardDutyBucketLocation = {
       actions           = ["s3:GetBucketLocation"]

@@ -333,7 +333,7 @@ The caller owns a bucket that:
 
 - is in the same Region as the load balancer (it may be in another account);
 - uses **SSE-S3** (Amazon S3 managed keys) as default encryption. ALB logs do not support SSE-KMS.
-  The module does not check this (see the bucket checks below). A `storage/s3` bucket (KMS only)
+  The module does not check this (see the bucket checks below). A `storage/s3/standard` bucket (KMS only)
   cannot be the log target. The SSE-S3 log bucket is pending owner decision on spec O2 (SSE-S3 log
   bucket): it conflicts with the KMS rule of standard 03 section 3.3 and no owner answer is
   recorded. The owner should also weigh O2 option b, CloudWatch Logs vended-log delivery, which

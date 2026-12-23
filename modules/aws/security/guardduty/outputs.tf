@@ -24,6 +24,6 @@ output "kms_key_arn" {
 }
 
 output "bucket_policy_statements" {
-  description = "Bucket policy statements (GuardDutyBucketLocation and GuardDutyPutFindings) in the storage/s3 policy_statements shape, scoped to this detector. Pass them to storage/s3 before the destination is created."
+  description = "Bucket policy statements (GuardDutyBucketLocation and GuardDutyPutFindings) in the storage/s3/standard policy_statements shape, scoped to this detector. Pass them to storage/s3/standard before the destination is created."
   value       = local.bucket_policy_statements
 }

@@ -65,7 +65,7 @@ variable "kms_key_arn" {
 }
 
 variable "s3_bucket_name" {
-  description = "Name of the S3 bucket that receives the log files. Create it with storage/s3 and pass its bucket_policy_statements from this module into that module's policy_statements. Required."
+  description = "Name of the S3 bucket that receives the log files. Create it with storage/s3/standard and pass its bucket_policy_statements from this module into that module's policy_statements. Required."
   type        = string
   nullable    = false
 

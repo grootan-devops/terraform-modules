@@ -110,7 +110,7 @@ locals {
     }
     cpu_high = {
       present             = true
-      description         = "Average CPU of Auto Scaling group ${local.rendered_name} is above the threshold for 15 minutes. Check the workload and the scaling policies (management/auto-scaling); scale out or use larger instance types. Burstable types may be out of CPU credits."
+      description         = "Average CPU of Auto Scaling group ${local.rendered_name} is above the threshold for 15 minutes. Check the workload and the scaling policies (compute/auto-scaling); scale out or use larger instance types. Burstable types may be out of CPU credits."
       namespace           = "AWS/EC2"
       metric_name         = "CPUUtilization"
       statistic           = "Average"

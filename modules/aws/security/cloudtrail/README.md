@@ -3,7 +3,7 @@
 Creates one Amazon CloudTrail trail, named `<application>-<environment>-<name>`, that records
 management events from every Region into a log bucket, encrypted with the caller's customer managed KMS
 key. Optional S3 object and Lambda data events are added through the event selector. The module
-writes no bucket policy: it outputs the statements the log bucket needs, and `storage/s3` applies them.
+writes no bucket policy: it outputs the statements the log bucket needs, and `storage/s3/standard` applies them.
 
 Validated against Terraform 1.17.3 and `hashicorp/aws` v6.75.0 (spec:
 `docs/superpowers/specs/aws/security-cloudtrail.md`).
@@ -17,7 +17,7 @@ Validated against Terraform 1.17.3 and `hashicorp/aws` v6.75.0 (spec:
 | `aws_cloudtrail.this` | Owned | Always created. Multi-Region, log file validation on, one event selector. |
 | `data.aws_kms_key.this` | Read | Inline key check (standard 03 section 3.3). |
 | `data.aws_caller_identity`, `data.aws_partition`, `data.aws_region` | Read | Build the trail ARN for the bucket statements. |
-| Log bucket | Referenced | Created with `storage/s3`. This module sees only its name. |
+| Log bucket | Referenced | Created with `storage/s3/standard`. This module sees only its name. |
 | KMS key and key policy | Referenced | Created with `security/kms`. The module creates no key, alias or grant. |
 
 No CloudWatch Logs delivery, no metric-filter alarms and no SNS topic. These are deferred: they need a log
@@ -35,7 +35,7 @@ Deferred: organization trails (need the management account), insight and advance
 - **Integrity.** `enable_log_file_validation` defaults to `true`.
 - **Bucket policy.** Two statements, `CloudTrailAclCheck` (`s3:GetBucketAcl`) and `CloudTrailWrite`
   (`s3:PutObject` under `AWSLogs/<account>/`, `bucket-owner-full-control`), both conditioned on
-  `aws:SourceArn`. The bucket policy is written by `storage/s3` through `policy_statements`.
+  `aws:SourceArn`. The bucket policy is written by `storage/s3/standard` through `policy_statements`.
 - **Coverage.** Multi-Region by default, global service events on by default.
 - **Data events.** Off by default. They are billed per event; enable them only for buckets and functions that
   need object-level audit.
@@ -75,12 +75,12 @@ module "audit_trail" {
 
 ### Complete Production Example
 
-[examples/complete/main.tf](examples/complete/main.tf). It wires the bucket through `storage/s3` and
+[examples/complete/main.tf](examples/complete/main.tf). It wires the bucket through `storage/s3/standard` and
 adds S3 and Lambda data events.
 
 ```hcl
 module "log_bucket" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/s3?ref=<version>"
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/s3/standard?ref=<version>"
   # ...
   policy_statements = module.audit_trail.bucket_policy_statements
 }
@@ -97,7 +97,7 @@ would create a cycle, because the bucket policy depends on the trail module's ou
 | `environment` | `dev`, `staging` or `prod`. A label only. | `string` | **Required** | Yes |
 | `name` | Trail name part. The rendered name must be 3 to 128 characters. | `string` | **Required** | Yes |
 | `kms_key_arn` | ARN or key ID of the customer managed KMS key for the log files. Aliases are rejected. | `string` | **Required** | Yes |
-| `s3_bucket_name` | Name of the log bucket created with `storage/s3`. | `string` | **Required** | Yes |
+| `s3_bucket_name` | Name of the log bucket created with `storage/s3/standard`. | `string` | **Required** | Yes |
 | `s3_key_prefix` | Optional prefix inside the bucket. No leading or trailing slash. | `string` | `null` | No |
 | `multi_region` | Record events from every Region. | `bool` | `true` | No |
 | `include_global_service_events` | Record global service events such as IAM and STS. | `bool` | `true` | No |
@@ -114,4 +114,4 @@ would create a cycle, because the bucket policy depends on the trail module's ou
 | `name` | Trail name. | No |
 | `home_region` | Home Region of the trail. | No |
 | `kms_key_arn` | KMS key ARN, read back from the key. | No |
-| `bucket_policy_statements` | Bucket policy statements in the `storage/s3` `policy_statements` shape. | No |
+| `bucket_policy_statements` | Bucket policy statements in the `storage/s3/standard` `policy_statements` shape. | No |

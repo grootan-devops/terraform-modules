@@ -75,17 +75,13 @@ module "kms" {
 }
 
 module "bucket" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/s3?ref=<version>"
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/s3/standard?ref=<version>"
 
   application = "shop"
   environment = "prod"
   name        = "export"
   kms_key_arn = module.kms.arn
-
-  logging = {
-    create = true
-    s3     = { target_bucket = "shop-prod-access-logs-0a1b2c3d" }
-  }
+  retention   = { delete_after_days = 365 }
 
   policy_statements = {
     AllowLogDelivery = {
@@ -97,14 +93,6 @@ module "bucket" {
         { test = "StringEquals", variable = "aws:SourceAccount", values = ["111122223333"] },
         { test = "ArnLike", variable = "aws:SourceArn", values = ["arn:aws:logs:us-east-1:111122223333:delivery-source:*"] },
       ]
-    }
-  }
-
-  lifecycle_configuration = {
-    rules = {
-      delete-old-data = {
-        expiration = { days = 365 }
-      }
     }
   }
 }

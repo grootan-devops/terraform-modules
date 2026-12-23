@@ -50,7 +50,7 @@ A view is named `<application>-<environment>-<name>-<label>`.
 
 **All accounts of the organization** need four things:
 
-1. `resource-explorer-2.amazonaws.com` in `trusted_services` of `security/organization`.
+1. `resource-explorer-2.amazonaws.com` in `trusted_services` of the `organization` module.
 2. An index in every account, with the `AGGREGATOR` in **the same Region** everywhere: one call of this module for each account.
 3. A view with `scope`, in the management account or the delegated administrator.
 4. That view shared with `security/ram`, as in the [complete example](#complete-production-example).

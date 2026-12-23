@@ -3,7 +3,7 @@
 Creates one AWS AppConfig application with its environments, configuration profiles, custom
 deployment strategies and deployments. A profile reads its content either from a hosted version
 Terraform manages or from an SSM Parameter Store parameter, so this module depends on
-`management/ssm` for SSM-backed configuration. Feature flags and freeform configuration are both
+`security/ssm` for SSM-backed configuration. Feature flags and freeform configuration are both
 supported.
 
 Validated against Terraform 1.17.3 and `hashicorp/aws` v6.75.0.
@@ -11,7 +11,7 @@ Validated against Terraform 1.17.3 and `hashicorp/aws` v6.75.0.
 ### Architecture & Managed Resources
 
 ```text
-management/ssm (parameter_names) ---> profiles[*].ssm_parameter_name
+security/ssm (parameter_names) ---> profiles[*].ssm_parameter_name
                                            |
 hosted content -----------------> profiles[*].hosted
                                            v
@@ -35,7 +35,7 @@ hosted content -----------------> profiles[*].hosted
 | `aws_appconfig_deployment_strategy.this` | Owned | Custom strategies only. |
 | `aws_appconfig_deployment.this` | Owned | One per key of `deployments`. |
 | `data.aws_kms_key.this`, `data.aws_caller_identity.current` | Read | The inline key check (standard 03 section 3.3). |
-| SSM parameters | Referenced | Created by `management/ssm`. |
+| SSM parameters | Referenced | Created by `security/ssm`. |
 | Retrieval role | Referenced | Created by the caller. Trusts `appconfig.amazonaws.com`; allows `ssm:GetParameter` on the parameter and `kms:Decrypt` on the key. |
 | Alarms and alarm role | Referenced | Created by `observability/cloudwatch/alarm`. |
 
@@ -70,7 +70,7 @@ See [examples/minimal/main.tf](examples/minimal/main.tf).
 #### Complete Production Example
 
 See [examples/complete/main.tf](examples/complete/main.tf). It reads an SSM parameter created by
-`management/ssm`.
+`security/ssm`.
 
 ### Inputs Specification
 

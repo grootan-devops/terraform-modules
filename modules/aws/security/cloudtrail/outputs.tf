@@ -19,6 +19,6 @@ output "kms_key_arn" {
 }
 
 output "bucket_policy_statements" {
-  description = "Bucket policy statements (AWSCloudTrailAclCheck and AWSCloudTrailWrite) in the storage/s3 policy_statements shape. Pass them to storage/s3 so the bucket accepts log delivery."
+  description = "Bucket policy statements (AWSCloudTrailAclCheck and AWSCloudTrailWrite) in the storage/s3/standard policy_statements shape. Pass them to storage/s3/standard so the bucket accepts log delivery."
   value       = local.bucket_policy_statements
 }

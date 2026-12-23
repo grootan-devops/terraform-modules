@@ -65,7 +65,7 @@ variable "kms_key_arn" {
 }
 
 variable "findings_bucket_arn" {
-  description = "ARN of the S3 bucket that receives findings exports, from storage/s3. Required. The bucket policy statements from this module must be applied to it. The destination takes the bucket ARN only, so no prefix applies."
+  description = "ARN of the S3 bucket that receives findings exports, from storage/s3/standard. Required. The bucket policy statements from this module must be applied to it. The destination takes the bucket ARN only, so no prefix applies."
   type        = string
   nullable    = false
 

@@ -13,7 +13,7 @@ provider "aws" {
   region = "us-east-1"
 }
 
-# The key comes from security/kms and the bucket from storage/s3, both created at the root
+# The key comes from security/kms and the bucket from storage/s3/standard, both created at the root
 # of the stack. Placeholder ARNs are shown here.
 module "audit_trail" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/cloudtrail?ref=<version>"

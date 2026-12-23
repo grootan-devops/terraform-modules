@@ -78,12 +78,12 @@ run "setup_bucket" {
   state_key = "bucket"
 
   module {
-    source = "../../storage/s3"
+    source = "../../storage/s3/standard"
   }
 
   variables {
     kms_key_arn       = run.setup_kms.arn
-    bucket            = { force_destroy = true }
+    force_destroy     = true
     policy_statements = run.statements.flow_logs_bucket_policy_statements
   }
 }

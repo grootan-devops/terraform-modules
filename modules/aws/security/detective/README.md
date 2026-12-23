@@ -183,7 +183,7 @@ module "detective" {
 ```
 
 `depends_on` is needed here: AWS accepts organization members only after the administrator is named. Add
-`detective.amazonaws.com` to `trusted_services` of `security/organization`.
+`detective.amazonaws.com` to `trusted_services` of the `organization` module.
 
 ## Inputs Specification
 

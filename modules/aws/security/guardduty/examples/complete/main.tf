@@ -13,7 +13,7 @@ provider "aws" {
   region = "us-east-1"
 }
 
-# Findings bucket wired through storage/s3. Its policy statements come from this module.
+# Findings bucket wired through storage/s3/standard. Its policy statements come from this module.
 module "guardduty" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/guardduty?ref=<version>"
 
@@ -45,7 +45,7 @@ module "guardduty" {
 }
 
 module "findings_bucket" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/s3?ref=<version>"
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/s3/standard?ref=<version>"
 
   application = "shop"
   environment = "prod"
