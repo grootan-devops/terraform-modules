@@ -13,6 +13,39 @@ provider "aws" {
   region = "us-east-1"
 }
 
+module "kms" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
+
+  application = "security"
+  environment = "prod"
+  name        = "alerts"
+
+  service_principals = {
+    events = {
+      service            = "events.amazonaws.com"
+      actions            = ["kms:Decrypt", "kms:GenerateDataKey"]
+      encryption_context = { "aws:sns:topicArn" = "arn:aws:sns:us-east-1:111122223333:security-prod-findings" }
+    }
+  }
+}
+
+module "alerts" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
+
+  application = "security"
+  environment = "prod"
+  name        = "findings"
+  kms_key_arn = module.kms.arn
+
+  policy_statements = {
+    EventBridge = {
+      actions            = ["SNS:Publish"]
+      service_principals = ["events.amazonaws.com"]
+      conditions         = [{ test = "StringEquals", variable = "aws:SourceAccount", values = ["111122223333"] }]
+    }
+  }
+}
+
 module "security_hub" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/security-hub?ref=<version>"
 
@@ -21,14 +54,15 @@ module "security_hub" {
   name        = "hub"
   tags        = { Team = "security" }
 
-  plan             = "essentials"
-  network_scanning = true
-  aggregation      = { mode = "SPECIFIED_REGIONS", regions = ["eu-west-1"] }
+  enabled     = true
+  plan        = "free"
+  aggregation = { mode = "SPECIFIED_REGIONS", regions = ["eu-west-1"] }
 
   automation_rules = {
     guardduty-low = {
       description = "Hides low GuardDuty findings."
       order       = 1
+      enabled     = true
       update      = { status_id = 3, comment = "Low findings are accepted." }
       criteria_json = jsonencode({
         CompositeOperator = "AND"
@@ -42,13 +76,28 @@ module "security_hub" {
       })
     }
   }
+
+  alerts = {
+    critical = {
+      sns_topic_arn = module.alerts.arn
+    }
+
+    payments = {
+      sns_topic_arn = module.alerts.arn
+      severities    = ["High", "Critical"]
+      account_ids   = ["444455556666"]
+      products      = ["GuardDuty"]
+      enabled       = true
+    }
+  }
 }
 
-resource "aws_cloudwatch_event_rule" "findings" {
-  name = "security-hub-findings"
+output "arn" {
+  description = "ARN of Security Hub."
+  value       = module.security_hub.arn
+}
 
-  event_pattern = jsonencode({
-    source        = ["aws.securityhub"]
-    "detail-type" = ["Findings Imported V2"]
-  })
+output "alert_rule_arns" {
+  description = "ARN of the EventBridge rule of each alert."
+  value       = module.security_hub.alert_rule_arns
 }

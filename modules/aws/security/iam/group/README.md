@@ -1,6 +1,7 @@
 # AWS IAM Group Module
 
-Creates one IAM group with its inline policies and attached policies. Users join it through the `groups` input of `security/iam/user`.
+Creates one IAM group with its inline policies and attached policies. Users join it through the `groups` input of
+`security/iam/user`.
 
 With only `application`, `environment` and `name` set, you get a group with no permissions.
 
@@ -104,8 +105,9 @@ A policy that someone adds by hand, for example in the console, stays, and `terr
 | terraform | `>= 1.17.0` |
 | aws (`hashicorp/aws`) | `>= 6.75.0` |
 
-Tested with Terraform 1.17.3 and provider 6.75.0. On 2026-12-23 none of the resources or arguments was
-deprecated in the provider, and IAM was on none of the AWS maintenance, sunset or shutdown lists.
+Tested with Terraform 1.17.3 and provider 6.75.0, without AWS: the sandbox test has not run yet. On 2026-12-23 none of
+the resources or arguments was deprecated in the provider, and IAM was on none of the AWS maintenance, sunset or
+shutdown lists.
 
 ## Usage Examples
 
@@ -221,7 +223,8 @@ An account can have 300 groups, up to 500 on request
 ### Sandbox test
 
 `tests/sandbox` creates a real group with two policies. It costs nothing and leaves nothing behind. It works in
-any Region, in the standard partition only. How to run it: [module standard, file 07](../../../../../docs/module-standard/07-verification-and-rollout.md#run-the-sandbox-test).
+any Region, in the standard partition only. How to run it: [module standard, file
+07](../../../../../docs/module-standard/07-verification-and-rollout.md#run-the-sandbox-test).
 
 ## AWS References
 

@@ -54,7 +54,8 @@ flowchart LR
 The role is named `<application>-<environment>-<name>`. Above 64 characters it is cut to 58 and ends in
 `-` and a 5-character hash; the `Name` tag keeps the full name.
 
-Not covered: service-linked roles, users, groups, and the OIDC and SAML providers themselves, which
+Not covered: service-linked roles, guest roles of a Cognito identity pool, users, groups, and the OIDC and SAML
+providers themselves, which
 `security/iam/identity-provider` creates.
 
 #### Choosing inputs
@@ -179,9 +180,9 @@ Never put secrets in policies, tags or `external_id`: they are plain text in sta
 | terraform | `>= 1.17.0` |
 | aws (`hashicorp/aws`) | `>= 6.75.0` |
 
-Tested with Terraform 1.17.3 and provider 6.75.0. On 2026-12-22 none of the five resources was deprecated
-in the provider, the module used none of their deprecated arguments, and IAM was on none of the AWS
-maintenance, sunset or shutdown lists.
+Tested with Terraform 1.17.3 and provider 6.75.0, without AWS: the sandbox test has not run yet. On 2026-12-22 none of
+the five resources was deprecated in the provider, the module used none of their deprecated arguments, and IAM was on
+none of the AWS maintenance, sunset or shutdown lists.
 
 ## Usage Examples
 

@@ -21,7 +21,9 @@ flowchart LR
   hub --> agg
   agg --> rule
   inspector[security/inspector] -->|findings| hub
-  hub -->|findings| eventbridge[EventBridge]
+  alertsin[alerts] --> alert["aws_cloudwatch_event_rule.alert[label]"]
+  hub -->|findings| alert
+  alert -->|"aws_cloudwatch_event_target.alert[label]"| topic[Your SNS topic]
 ```
 
 | Resource | Created | Controlled by |
@@ -30,6 +32,7 @@ flowchart LR
 | `aws_securityhub_feature_v2.network_scanning[0]` | When asked | `network_scanning` |
 | `aws_securityhub_aggregator_v2.this[0]` | When asked | `aggregation` |
 | `aws_securityhub_automation_rule_v2.this["<label>"]` | One per entry | `automation_rules` |
+| `aws_cloudwatch_event_rule.alert["<label>"]` and `aws_cloudwatch_event_target.alert["<label>"]` | One per entry | `alerts` |
 
 A rule is named `<application>-<environment>-<name>-<label>`.
 
@@ -64,11 +67,11 @@ AWS then takes the paid one. The Cloud Control resource of the same provider can
 | --- | --- |
 | Security Hub in this account | Nothing more: that is the default |
 | Security Hub in every account of the organization | A `SECURITYHUB_POLICY` in `security/organization`, see [below](#turn-it-on-in-every-account) |
-| Findings of all Regions in one place | `aggregation = {}` |
+| Findings of all Regions in one place | `aggregation = { mode = "ALL_REGIONS" }` |
 | To hide findings (suppress them) | `automation_rules` with `update = { status_id = 3 }` |
 | To change the severity or status of findings as they arrive | `automation_rules` |
 | Exposure findings, attack paths or network scanning | `plan = "essentials"`, which is paid |
-| Findings by email, in a chat or in a Lambda function | An EventBridge rule, see [below](#send-findings-somewhere) |
+| Findings by email or in a chat | `alerts`, see [below](#get-a-message) |
 
 Rules need `aggregation`, also when you use only one Region, because AWS accepts them only in the aggregation Region.
 
@@ -96,13 +99,21 @@ Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that s
 | | `description`, `rule_order`, `rule_status` | `automation_rules[*].description`, `.order`, `.enabled` |
 | | `criteria` | `automation_rules[*].criteria_json` |
 | | `action` | `automation_rules[*].update` |
+| `aws_cloudwatch_event_rule` | `name`, `description`, `tags` | Built from the name, the label and `tags` |
+| | `event_pattern` | `alerts[*].severities`, `.account_ids`, `.products` |
+| | `state` | `alerts[*].enabled` |
+| | `event_bus_name` | Not an input: AWS sends these events only to `default` |
+| | `name_prefix`, `schedule_expression`, `role_arn`, `force_destroy` | Not an input: not needed for a message |
+| `aws_cloudwatch_event_target` | `arn` | `alerts[*].sns_topic_arn` |
+| | `input_transformer` | Not an input: a short message with severity, title, account and Region |
+| | All others | Not an input: not used by an SNS topic |
 | All | `region`, `timeouts` | Not an input: the provider's Region and the defaults |
 
 #### Not covered
 
 | Resource | Why |
 | --- | --- |
-| Security Hub CSPM: `aws_securityhub_account`, standards, controls, insights, custom actions, products, members, organization and central configuration | Excluded from this repository, see [excluded active services](../../README.md#security-identity--compliance-1). For checks of settings use AWS Config rules |
+| Security Hub CSPM: `aws_securityhub_account`, standards, controls, insights, custom actions, products, members, organization and central configuration | Excluded from this repository, see [excluded active services](../../README.md#security-identity--compliance). For checks of settings use AWS Config rules |
 | `aws_securityhub_organization_admin_account` | It names the administrator of CSPM, and **AWS then turns CSPM on in that account** |
 | `aws_securityhub_account_v2` | Cannot choose the plan, and AWS then takes the paid one ([source](https://docs.aws.amazon.com/securityhub/1.0/APIReference/API_EnableSecurityHubV2.html)) |
 | `aws_securityhub_connector_v2`, for Jira Cloud, ServiceNow and Microsoft Azure, and rules that open tickets | Not needed today |
@@ -137,8 +148,8 @@ The Terraform provider has no resource or argument for these settings (checked w
 | Deletion protection | Security Hub has no such switch. See [Lifecycle](#lifecycle-and-recreation). |
 | Backup | Not supported. Applying again creates the settings; old findings do not come back. |
 | High availability | Security Hub is Regional and managed by AWS. |
-| Logging | The module creates no log group. CloudTrail records the calls. |
-| Alarms | None. Security Hub publishes no CloudWatch metric. [Use EventBridge](#send-findings-somewhere). |
+| Logging | The module creates no log group. CloudTrail records the calls. To keep every finding in CloudWatch Logs, see [Get a message](#get-a-message). |
+| Alarms | Security Hub publishes no CloudWatch metric. Use `alerts`, off by default. See [Get a message](#get-a-message). |
 
 ## Requirements & Providers
 
@@ -147,8 +158,9 @@ The Terraform provider has no resource or argument for these settings (checked w
 | terraform | `>= 1.17.0` |
 | aws (`hashicorp/aws`) | `>= 6.75.0` |
 
-Tested with provider 6.75.0. On 2026-12-23 none of the resources or arguments was deprecated in the provider, and Security Hub
-was on none of the AWS maintenance, sunset or shutdown lists.
+Tested with Terraform 1.17.3 and provider 6.75.0, without AWS: the sandbox test has not run yet. On 2026-12-23 none of
+the resources or arguments was deprecated in the provider, and Security Hub was on none of the AWS maintenance, sunset
+or shutdown lists.
 
 ## Usage Examples
 
@@ -166,11 +178,45 @@ module "security_hub" {
 
 ### Complete Production Example
 
-This uses the paid plan for network scanning: remove `plan` and `network_scanning` to stay on the free one.
+On the free plan: findings of two Regions in one place, a rule that hides noise, and messages to an SNS topic with its key.
+All IDs are placeholders.
 
 ```hcl
 provider "aws" {
   region = "us-east-1"
+}
+
+module "kms" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
+
+  application = "security"
+  environment = "prod"
+  name        = "alerts"
+
+  service_principals = {
+    events = {
+      service            = "events.amazonaws.com"
+      actions            = ["kms:Decrypt", "kms:GenerateDataKey"]
+      encryption_context = { "aws:sns:topicArn" = "arn:aws:sns:us-east-1:111122223333:security-prod-findings" }
+    }
+  }
+}
+
+module "alerts" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
+
+  application = "security"
+  environment = "prod"
+  name        = "findings"
+  kms_key_arn = module.kms.arn
+
+  policy_statements = {
+    EventBridge = {
+      actions            = ["SNS:Publish"]
+      service_principals = ["events.amazonaws.com"]
+      conditions         = [{ test = "StringEquals", variable = "aws:SourceAccount", values = ["111122223333"] }]
+    }
+  }
 }
 
 module "security_hub" {
@@ -181,14 +227,15 @@ module "security_hub" {
   name        = "hub"
   tags        = { Team = "security" }
 
-  plan             = "essentials"
-  network_scanning = true
-  aggregation      = { mode = "SPECIFIED_REGIONS", regions = ["eu-west-1"] }
+  enabled     = true
+  plan        = "free"
+  aggregation = { mode = "SPECIFIED_REGIONS", regions = ["eu-west-1"] }
 
   automation_rules = {
     guardduty-low = {
       description = "Hides low GuardDuty findings."
       order       = 1
+      enabled     = true
       update      = { status_id = 3, comment = "Low findings are accepted." }
       criteria_json = jsonencode({
         CompositeOperator = "AND"
@@ -202,15 +249,54 @@ module "security_hub" {
       })
     }
   }
+
+  alerts = {
+    critical = {
+      sns_topic_arn = module.alerts.arn
+    }
+
+    payments = {
+      sns_topic_arn = module.alerts.arn
+      severities    = ["High", "Critical"]
+      account_ids   = ["444455556666"]
+      products      = ["GuardDuty"]
+      enabled       = true
+    }
+  }
 }
 
-resource "aws_cloudwatch_event_rule" "findings" {
-  name = "security-hub-findings"
+output "arn" {
+  description = "ARN of Security Hub."
+  value       = module.security_hub.arn
+}
 
-  event_pattern = jsonencode({
-    source        = ["aws.securityhub"]
-    "detail-type" = ["Findings Imported V2"]
-  })
+output "alert_rule_arns" {
+  description = "ARN of the EventBridge rule of each alert."
+  value       = module.security_hub.alert_rule_arns
+}
+```
+
+- **Nobody gets the messages yet:** add `subscriptions` to the topic.
+- `network_scanning` is not in it, because it needs the paid plan.
+
+#### With the paid plan
+
+**AWS bills this one for each resource**, after 30 days for free. The code is in `examples/essentials`:
+
+```hcl
+provider "aws" {
+  region = "us-east-1"
+}
+
+module "security_hub" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/security-hub?ref=<version>"
+
+  application = "security"
+  environment = "prod"
+  name        = "hub"
+
+  plan             = "essentials"
+  network_scanning = true
 }
 ```
 
@@ -242,10 +328,31 @@ policies = {
 `securityhub_essentials`, which it bills for each resource. If your accounts use Essentials already, write
 `securityhub_essentials`, because the policy above would turn it off.
 
-#### Send findings somewhere
+#### Get a message
 
-Security Hub sends every finding to EventBridge. The rule in the example above catches them; add a target such as an SNS
-topic, a queue or a Lambda function.
+Each entry of `alerts` is an EventBridge rule that sends findings to an SNS topic. It is off until you add one.
+
+| You want | Set in an entry of `alerts` |
+| --- | --- |
+| Critical findings | Only `sns_topic_arn` |
+| Other severities | `severities`: `Unknown`, `Informational`, `Low`, `Medium`, `High`, `Critical`, `Fatal` or `Other` |
+| Only some accounts | `account_ids` |
+| Only some services, such as GuardDuty | `products` |
+| A pause | `enabled = false` |
+| No messages at all | Remove `alerts` |
+
+- **You can get a message again.** Security Hub sends an event each time an open finding changes. To stop it, set the finding
+  to another status than New, or hide it with `automation_rules`. Hidden findings send nothing.
+- Add `alerts` only in the aggregation Region. It gets the findings of all Regions, so a second one would tell you twice.
+- The alerts work with `enabled = false` too, when an organization policy turned Security Hub on.
+- The topic must be in the same Region, and not FIFO. Its policy and its key must allow `events.amazonaws.com`. **In the key
+  use only `aws:sns:topicArn` as the condition:** AWS does not support `aws:SourceAccount` and `aws:SourceArn` there, and no
+  message would arrive. The example has both.
+- To send **every** finding to a log group, use `observability/cloudwatch/export` with `log_type =
+  "SECURITY_FINDING_LOGS"` and a
+  `resource_arn` that ends in `hubv2/*`. AWS charges for these logs.
+- For a queue or a Lambda function, use `integration/eventbridge` with `source = aws.securityhub` and
+  `detail-type = Findings Imported V2` on the `default` bus.
 
 ## Inputs Specification
 
@@ -258,14 +365,16 @@ topic, a queue or a Lambda function.
 | `enabled` | Turns Security Hub on in this account and Region. | `bool` | `true` | No |
 | `plan` | `free`, or `essentials`, which is paid. See [Plans](#plans). | `string` | `"free"` | No |
 | `network_scanning` | Checks what the internet can reach. Needs `essentials`. `null` leaves it alone. | `bool` | `null` | No |
-| `aggregation` | `{ mode = "ALL_REGIONS", regions = [] }`. Other modes: `SPECIFIED_REGIONS`, `ALL_REGIONS_EXCEPT_SPECIFIED`. | `object({...})` | `null` | No |
+| `aggregation` | `{ mode, regions = [] }`. `mode` is `ALL_REGIONS`, or `SPECIFIED_REGIONS` or `ALL_REGIONS_EXCEPT_SPECIFIED` with `regions`. | `object({...})` | `null` | No |
 | `automation_rules` | Label to `{ description, order, enabled = true, criteria_json, update }`. `order` is 1 to 1000, lowest first. `update` is `{ severity_id, status_id, comment }`, at least one. | `map(object({...}))` | `{}` | No |
+| `alerts` | Label to `{ sns_topic_arn, severities = ["Critical"], account_ids = [], products = [], enabled = true }`. See [Get a message](#get-a-message). | `map(object({...}))` | `{}` | No |
 
 ## Outputs Specification
 
 | Name | Description | Sensitive |
 | --- | --- | --- |
 | `arn` | ARN of Security Hub, or null when `enabled` is false. | No |
+| `alert_rule_arns` | Label of each alert to the ARN of its rule. | No |
 
 There is no `id` output: Security Hub has only an ARN.
 
@@ -286,18 +395,20 @@ There is no `id` output: Security Hub has only an ARN.
 | `ConflictException` about the plan | An organization policy sets another plan | Use `enabled = false`, or change the policy |
 | Access denied for `cloudformation:` | Cloud Control needs more permissions | Allow the role that runs Terraform `cloudformation:CreateResource`, `GetResource`, `UpdateResource`, `DeleteResource`, `GetResourceRequestStatus` and `DescribeType` |
 | An error for `network_scanning` | An organization policy controls it | Leave the input out |
+| No message arrives | The topic or its key does not allow EventBridge, or nobody subscribed | See [Get a message](#get-a-message), and the metric `FailedInvocations` of the rule |
 
 ### Sandbox test
 
-`tests/sandbox` turns on Security Hub, then adds aggregation and a rule. How to run it:
+`tests/sandbox` turns on Security Hub, then adds aggregation, a rule and an alert. How to run it:
 [module standard, file 07](../../../../docs/module-standard/07-verification-and-rollout.md#run-the-sandbox-test).
 
 - **Use an account where Security Hub is off.** The test turns it off at the end.
-- It costs nothing, because it uses the free plan.
+- It costs almost nothing, because it uses the free plan. Its KMS key stays in "Pending deletion" for 7 days.
 - It does not test the paid plan or an organization.
 
 ## AWS References
 
 - Security Hub: https://docs.aws.amazon.com/securityhub/latest/userguide/securityhub-v2-enable.html
-- Security Hub policies: https://docs.aws.amazon.com/organizations/latest/userguide/orgs_manage_policies_security_hub_syntax.html
+- Security Hub policies:
+  https://docs.aws.amazon.com/organizations/latest/userguide/orgs_manage_policies_security_hub_syntax.html
 - Filters for `criteria_json`: https://docs.aws.amazon.com/securityhub/1.0/APIReference/API_OcsfFindingFilters.html

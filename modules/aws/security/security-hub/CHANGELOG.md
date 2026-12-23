@@ -19,5 +19,8 @@ Changes since the first version of this module, which was never released:
 - `connectors` is removed: Jira Cloud, ServiceNow and Microsoft Azure. With it go `kms_key_arn` and rules that open
   tickets.
 - `automation_rules` is flatter. Rule names now start with `<application>-<environment>-<name>`.
-- The only output is `arn`.
+- The outputs are `arn` and `alert_rule_arns`.
 - Needs Terraform `>= 1.17.0`.
+- `aggregation.mode` is required, because `aggregation = {}` turned on every Region without saying so.
+- New: `alerts` sends findings to an SNS topic.
+- `examples/complete` uses the free plan. The paid plan has its own example, `examples/essentials`.

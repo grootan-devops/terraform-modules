@@ -611,3 +611,40 @@ variable "replicas" {
     )]]))}."
   }
 }
+
+variable "alarms" {
+  description = "Alarm on the number of requests to this key, off by default. It needs create = true and thresholds = { requests = <number in 5 minutes> }, because only you know what is normal."
+  type = object({
+    create        = optional(bool, false)
+    sns_topic_arn = optional(string, null)
+    disabled      = optional(set(string), [])
+    thresholds    = optional(map(number), {})
+  })
+  default  = {}
+  nullable = false
+
+  validation {
+    condition     = var.alarms.sns_topic_arn == null || can(regex("^arn:aws[a-z-]*:sns:[a-z0-9-]+:[0-9]{12}:[A-Za-z0-9_-]{1,256}(\\.fifo)?$", var.alarms.sns_topic_arn))
+    error_message = "alarms.sns_topic_arn must be null or an SNS topic ARN. Got \"${coalesce(var.alarms.sns_topic_arn, "null")}\"."
+  }
+
+  validation {
+    condition     = alltrue([for key in var.alarms.disabled : contains(["requests"], key)])
+    error_message = "alarms.disabled has unknown keys: ${join(", ", [for key in var.alarms.disabled : key if !contains(["requests"], key)])}. Allowed: requests."
+  }
+
+  validation {
+    condition     = alltrue([for key in keys(var.alarms.thresholds) : contains(["requests"], key)])
+    error_message = "alarms.thresholds has unknown keys: ${join(", ", [for key in keys(var.alarms.thresholds) : key if !contains(["requests"], key)])}. Allowed: requests."
+  }
+
+  validation {
+    condition     = alltrue([for value in values(var.alarms.thresholds) : try(value > 0, false)])
+    error_message = "alarms.thresholds must be above 0. Invalid keys: ${join(", ", [for key, value in var.alarms.thresholds : key if !try(value > 0, false)])}."
+  }
+
+  validation {
+    condition     = !var.alarms.create || contains(keys(var.alarms.thresholds), "requests") || contains(var.alarms.disabled, "requests")
+    error_message = "alarms.create needs thresholds = { requests = <number in 5 minutes> }: this alarm has no default."
+  }
+}

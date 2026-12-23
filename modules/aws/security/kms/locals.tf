@@ -259,4 +259,29 @@ locals {
       )
     })
   }
+
+  possible_alarms = {
+    requests = {
+      problem    = "The key is used more than expected in 5 minutes, and AWS charges for requests. Look in CloudTrail for the caller, and turn on S3 Bucket Keys or data key caching."
+      query      = "SELECT SUM(SuccessfulRequest) FROM \"AWS/KMS\" WHERE KeyArn = '${aws_kms_key.this.arn}'"
+      operator   = "GreaterThanOrEqualToThreshold"
+      threshold  = null
+      period     = 300
+      periods    = 3
+      datapoints = 3
+      missing    = "notBreaching"
+    }
+  }
+
+  alarms = {
+    for key, alarm in local.possible_alarms : key => {
+      description         = "${alarm.problem} Threshold: ${lookup(var.alarms.thresholds, key, alarm.threshold)}."
+      comparison_operator = alarm.operator
+      threshold           = lookup(var.alarms.thresholds, key, alarm.threshold)
+      evaluation_periods  = alarm.periods
+      datapoints_to_alarm = alarm.datapoints
+      treat_missing_data  = alarm.missing
+      metric_queries      = { q1 = { expression = alarm.query, period = alarm.period, return_data = true } }
+    } if var.alarms.create && !contains(var.alarms.disabled, key) && (alarm.threshold != null || contains(keys(var.alarms.thresholds), key))
+  }
 }

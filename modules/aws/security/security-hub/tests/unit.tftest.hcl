@@ -5,6 +5,10 @@ variables {
 }
 
 mock_provider "aws" {
+  mock_resource "aws_cloudwatch_event_rule" {
+    defaults = { arn = "arn:aws:events:us-east-1:111122223333:rule/mocked" }
+  }
+
   mock_resource "aws_cloudcontrolapi_resource" {
     defaults = { properties = "{\"HubV2Arn\":\"arn:aws:securityhub:us-east-1:111122223333:hubv2/1\"}" }
   }
@@ -331,7 +335,7 @@ run "aggregation_all" {
   command = plan
 
   variables {
-    aggregation = {}
+    aggregation = { mode = "ALL_REGIONS" }
   }
 
   assert {
@@ -390,7 +394,7 @@ run "aggregation_all_with_regions" {
   command = plan
 
   variables {
-    aggregation = { regions = ["eu-west-1"] }
+    aggregation = { mode = "ALL_REGIONS", regions = ["eu-west-1"] }
   }
 
   expect_failures = [var.aggregation]
@@ -430,7 +434,7 @@ run "automation_rules" {
   command = plan
 
   variables {
-    aggregation = {}
+    aggregation = { mode = "ALL_REGIONS" }
     automation_rules = {
       quiet = { description = "Hide", order = 1, criteria_json = "{\"a\":1}", update = { severity_id = 1, status_id = 3, comment = "ok" } }
       later = { description = "Later", order = 1000, enabled = false, criteria_json = "{}", update = { severity_id = 99 } }
@@ -457,7 +461,7 @@ run "automation_rules_null_entry" {
   command = plan
 
   variables {
-    aggregation      = {}
+    aggregation      = { mode = "ALL_REGIONS" }
     automation_rules = { r = null }
   }
 
@@ -468,7 +472,7 @@ run "automation_rules_bad_key" {
   command = plan
 
   variables {
-    aggregation      = {}
+    aggregation      = { mode = "ALL_REGIONS" }
     automation_rules = { R = { description = "d", order = 1, criteria_json = "{}", update = { comment = "x" } } }
   }
 
@@ -479,7 +483,7 @@ run "automation_rules_empty_description" {
   command = plan
 
   variables {
-    aggregation      = {}
+    aggregation      = { mode = "ALL_REGIONS" }
     automation_rules = { r = { description = " ", order = 1, criteria_json = "{}", update = { comment = "x" } } }
   }
 
@@ -490,7 +494,7 @@ run "automation_rules_order_zero" {
   command = plan
 
   variables {
-    aggregation      = {}
+    aggregation      = { mode = "ALL_REGIONS" }
     automation_rules = { r = { description = "d", order = 0, criteria_json = "{}", update = { comment = "x" } } }
   }
 
@@ -501,7 +505,7 @@ run "automation_rules_order_too_high" {
   command = plan
 
   variables {
-    aggregation      = {}
+    aggregation      = { mode = "ALL_REGIONS" }
     automation_rules = { r = { description = "d", order = 1001, criteria_json = "{}", update = { comment = "x" } } }
   }
 
@@ -512,7 +516,7 @@ run "automation_rules_null_order" {
   command = plan
 
   variables {
-    aggregation      = {}
+    aggregation      = { mode = "ALL_REGIONS" }
     automation_rules = { r = { description = "d", order = null, criteria_json = "{}", update = { comment = "x" } } }
   }
 
@@ -523,7 +527,7 @@ run "automation_rules_not_json" {
   command = plan
 
   variables {
-    aggregation      = {}
+    aggregation      = { mode = "ALL_REGIONS" }
     automation_rules = { r = { description = "d", order = 1, criteria_json = "x", update = { comment = "x" } } }
   }
 
@@ -534,7 +538,7 @@ run "automation_rules_json_list" {
   command = plan
 
   variables {
-    aggregation      = {}
+    aggregation      = { mode = "ALL_REGIONS" }
     automation_rules = { r = { description = "d", order = 1, criteria_json = "[]", update = { comment = "x" } } }
   }
 
@@ -545,7 +549,7 @@ run "automation_rules_null_update" {
   command = plan
 
   variables {
-    aggregation      = {}
+    aggregation      = { mode = "ALL_REGIONS" }
     automation_rules = { r = { description = "d", order = 1, criteria_json = "{}", update = null } }
   }
 
@@ -556,7 +560,7 @@ run "automation_rules_empty_update" {
   command = plan
 
   variables {
-    aggregation      = {}
+    aggregation      = { mode = "ALL_REGIONS" }
     automation_rules = { r = { description = "d", order = 1, criteria_json = "{}", update = {} } }
   }
 
@@ -567,7 +571,7 @@ run "automation_rules_bad_severity" {
   command = plan
 
   variables {
-    aggregation      = {}
+    aggregation      = { mode = "ALL_REGIONS" }
     automation_rules = { r = { description = "d", order = 1, criteria_json = "{}", update = { severity_id = 7 } } }
   }
 
@@ -578,7 +582,7 @@ run "automation_rules_bad_status" {
   command = plan
 
   variables {
-    aggregation      = {}
+    aggregation      = { mode = "ALL_REGIONS" }
     automation_rules = { r = { description = "d", order = 1, criteria_json = "{}", update = { status_id = 7 } } }
   }
 
@@ -602,7 +606,7 @@ run "all_on" {
   variables {
     plan             = "essentials"
     network_scanning = true
-    aggregation      = {}
+    aggregation      = { mode = "ALL_REGIONS" }
     automation_rules = { r = { description = "d", order = 1, criteria_json = "{}", update = { comment = "x" } } }
   }
 
@@ -644,7 +648,7 @@ run "null_fields" {
   command = plan
 
   variables {
-    aggregation      = { mode = null, regions = null }
+    aggregation      = { mode = "ALL_REGIONS", regions = null }
     automation_rules = { r = { description = "d", order = 1, enabled = null, criteria_json = "{}", update = { severity_id = null, status_id = null, comment = "x" } } }
   }
 
@@ -652,4 +656,221 @@ run "null_fields" {
     condition     = aws_securityhub_aggregator_v2.this[0].region_linking_mode == "ALL_REGIONS" && aws_securityhub_automation_rule_v2.this["r"].rule_status == "ENABLED"
     error_message = "Null fields must behave like not set."
   }
+}
+
+run "alerts_off" {
+  command = plan
+
+  variables {
+    name = "hub"
+  }
+
+  assert {
+    condition     = length(aws_cloudwatch_event_rule.alert) + length(aws_cloudwatch_event_target.alert) == 0 && length(output.alert_rule_arns) == 0
+    error_message = "No message by default."
+  }
+}
+
+run "alert_defaults" {
+  command = apply
+
+  variables {
+    tags   = { Team = "sec" }
+    alerts = { critical = { sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:alerts" } }
+  }
+
+  assert {
+    condition     = aws_cloudwatch_event_rule.alert["critical"].name == "shop-dev-hub-critical" && aws_cloudwatch_event_rule.alert["critical"].event_bus_name == "default" && aws_cloudwatch_event_rule.alert["critical"].state == "ENABLED" && aws_cloudwatch_event_rule.alert["critical"].tags["Team"] == "sec" && aws_cloudwatch_event_rule.alert["critical"].tags["Name"] == "shop-dev-hub-critical" && aws_cloudwatch_event_rule.alert["critical"].tags["ManagedBy"] == "Terraform"
+    error_message = "The rule must be on, on the default bus, with its tags."
+  }
+
+  assert {
+    condition     = jsondecode(aws_cloudwatch_event_rule.alert["critical"].event_pattern) == { source = ["aws.securityhub"], "detail-type" = ["Findings Imported V2"], detail = { findings = { severity = ["Critical"], status = ["New"] } } }
+    error_message = "Only new critical findings must match."
+  }
+
+  assert {
+    condition     = aws_cloudwatch_event_target.alert["critical"].arn == "arn:aws:sns:us-east-1:111122223333:alerts" && aws_cloudwatch_event_target.alert["critical"].rule == aws_cloudwatch_event_rule.alert["critical"].name && aws_cloudwatch_event_target.alert["critical"].event_bus_name == "default"
+    error_message = "The rule must send to the topic."
+  }
+
+  assert {
+    condition     = alltrue([for name in keys(aws_cloudwatch_event_target.alert["critical"].input_transformer[0].input_paths) : strcontains(aws_cloudwatch_event_target.alert["critical"].input_transformer[0].input_template, "<${name}>")]) && can(jsondecode(aws_cloudwatch_event_target.alert["critical"].input_transformer[0].input_template))
+    error_message = "The message must use every field and be a JSON string."
+  }
+
+  assert {
+    condition     = output.alert_rule_arns["critical"] == "arn:aws:events:us-east-1:111122223333:rule/mocked"
+    error_message = "The ARN must be given out."
+  }
+}
+
+run "alert_filters" {
+  command = plan
+
+  variables {
+    alerts = { critical = { sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:alerts", severities = ["High", "Critical"], account_ids = ["444455556666", "111122223333"], products = ["GuardDuty"], enabled = false } }
+  }
+
+  assert {
+    condition     = jsonencode(jsondecode(aws_cloudwatch_event_rule.alert["critical"].event_pattern).detail.findings) == jsonencode({ severity = ["Critical", "High"], status = ["New"], cloud = { account = { uid = ["111122223333", "444455556666"] } }, metadata = { product = { name = ["GuardDuty"] } } })
+    error_message = "Every filter must be used."
+  }
+
+  assert {
+    condition     = aws_cloudwatch_event_rule.alert["critical"].state == "DISABLED"
+    error_message = "The rule must be paused."
+  }
+}
+
+run "alert_without_hub" {
+  command = plan
+
+  variables {
+    enabled = false
+    alerts  = { critical = { sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:alerts" } }
+  }
+
+  assert {
+    condition     = length(aws_cloudwatch_event_rule.alert) == 1
+    error_message = "An alert must work where a policy turned on Security Hub."
+  }
+}
+
+run "alert_bad_topic" {
+  command = plan
+
+  variables {
+    alerts = { a = { sns_topic_arn = "x" } }
+  }
+
+  expect_failures = [var.alerts]
+}
+
+run "alert_fifo_topic" {
+  command = plan
+
+  variables {
+    alerts = { a = { sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:alerts.fifo" } }
+  }
+
+  expect_failures = [var.alerts]
+}
+
+run "alert_null_topic" {
+  command = plan
+
+  variables {
+    alerts = { a = { sns_topic_arn = null } }
+  }
+
+  expect_failures = [var.alerts]
+}
+
+run "alert_bad_key" {
+  command = plan
+
+  variables {
+    alerts = { A = { sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:alerts" } }
+  }
+
+  expect_failures = [var.alerts]
+}
+
+run "alert_null_entry" {
+  command = plan
+
+  variables {
+    alerts = { a = null }
+  }
+
+  expect_failures = [var.alerts]
+}
+
+run "alert_long_name" {
+  command = plan
+
+  variables {
+    name   = join("", [for n in range(54) : "n"])
+    alerts = { a = { sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:alerts" } }
+  }
+
+  expect_failures = [var.alerts]
+}
+
+run "alert_name_at_limit" {
+  command = plan
+
+  variables {
+    name   = join("", [for n in range(53) : "n"])
+    alerts = { a = { sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:alerts" } }
+  }
+
+  assert {
+    condition     = length(aws_cloudwatch_event_rule.alert["a"].name) == 64
+    error_message = "The longest name must work."
+  }
+}
+
+run "alert_severity_case" {
+  command = plan
+
+  variables {
+    alerts = { critical = { sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:alerts", severities = ["CRITICAL"] } }
+  }
+
+  expect_failures = [var.alerts]
+}
+
+run "alert_no_severity" {
+  command = plan
+
+  variables {
+    alerts = { critical = { sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:alerts", severities = [] } }
+  }
+
+  expect_failures = [var.alerts]
+}
+
+run "alert_null_fields" {
+  command = plan
+
+  variables {
+    alerts = { critical = { sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:alerts", severities = null, account_ids = null, products = null, enabled = null } }
+  }
+
+  assert {
+    condition     = jsonencode(jsondecode(aws_cloudwatch_event_rule.alert["critical"].event_pattern).detail.findings) == jsonencode({ severity = ["Critical"], status = ["New"] }) && aws_cloudwatch_event_rule.alert["critical"].state == "ENABLED"
+    error_message = "null must behave as not set."
+  }
+}
+
+run "alert_bad_account" {
+  command = plan
+
+  variables {
+    alerts = { critical = { sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:alerts", account_ids = ["123"] } }
+  }
+
+  expect_failures = [var.alerts]
+}
+
+run "alert_empty_product" {
+  command = plan
+
+  variables {
+    alerts = { critical = { sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:alerts", products = [" "] } }
+  }
+
+  expect_failures = [var.alerts]
+}
+
+run "aggregation_null_mode" {
+  command = plan
+
+  variables {
+    aggregation = { mode = null, regions = [] }
+  }
+
+  expect_failures = [var.aggregation]
 }

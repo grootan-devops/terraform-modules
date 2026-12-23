@@ -13,74 +13,120 @@ provider "aws" {
   region = "us-east-1"
 }
 
-# Schema, static policies, a policy template and a template-linked policy.
-# Verified Permissions has no customer managed key option; the store uses an AWS owned key.
+module "kms" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
+
+  application = "shop"
+  environment = "prod"
+  name        = "authz"
+
+  key_policy_statements = {
+    policy-store = {
+      principals = { Service = ["verifiedpermissions.amazonaws.com"] }
+      actions = [
+        "kms:Decrypt", "kms:DescribeKey", "kms:Encrypt", "kms:GenerateDataKeyWithoutPlaintext",
+        "kms:ReEncryptFrom", "kms:ReEncryptTo",
+      ]
+      conditions = [
+        { test = "StringEquals", variable = "aws:SourceAccount", values = ["111122223333"] },
+        { test = "ArnLike", variable = "aws:SourceArn", values = ["arn:aws:verifiedpermissions::111122223333:policy-store/*"] },
+      ]
+    }
+  }
+}
+
 module "authz" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/verified-permissions?ref=<version>"
 
   application = "shop"
   environment = "prod"
   name        = "authz"
+  tags        = { Team = "shop" }
 
-  policy_store = {
-    description         = "Authorization for the shop API"
-    validation_mode     = "STRICT"
-    deletion_protection = true
-  }
+  description         = "Who may do what in the shop."
+  validate_policies   = true
+  deletion_protection = true
+  encryption          = "customer_key"
+  kms_key_arn         = module.kms.arn
 
-  schema = {
-    cedar_json = jsonencode({
-      Shop = {
-        entityTypes = {
-          User = { shape = { type = "Record", attributes = {} } }
-          Order = {
-            shape = {
-              type = "Record"
-              attributes = {
-                owner = { type = "Entity", name = "User" }
-              }
-            }
-          }
-        }
-        actions = {
-          view = {
-            appliesTo = {
-              principalTypes = ["User"]
-              resourceTypes  = ["Order"]
-            }
+  schema_json = jsonencode({
+    Shop = {
+      entityTypes = {
+        User  = { memberOfTypes = ["Group"] }
+        Group = {}
+        Order = {
+          shape = {
+            type       = "Record"
+            attributes = { owner = { type = "Entity", name = "User" } }
           }
         }
       }
-    })
-  }
+      actions = {
+        ViewOrder = {
+          appliesTo = { principalTypes = ["User"], resourceTypes = ["Order"] }
+        }
+      }
+    }
+  })
 
   policies = {
-    admins_view_all = {
-      statement   = "permit(principal in Shop::Group::\"admins\", action == Shop::Action::\"view\", resource);"
-      description = "Admins can view any order"
+    own-orders = {
+      description = "Customers see their own orders."
+      statement   = "permit(principal is Shop::User, action == Shop::Action::\"ViewOrder\", resource is Shop::Order) when { resource.owner == principal };"
+    }
+
+    support = {
+      description = "Support sees every order."
+      statement   = "permit(principal in Shop::Group::\"support\", action == Shop::Action::\"ViewOrder\", resource is Shop::Order);"
     }
   }
 
   policy_templates = {
-    owner_view = {
-      statement   = "permit(principal == ?principal, action == Shop::Action::\"view\", resource == ?resource);"
-      description = "A principal can view a resource it is linked to"
+    shared-order = {
+      description = "One user may see one order of somebody else."
+      statement   = "permit(principal == ?principal, action == Shop::Action::\"ViewOrder\", resource == ?resource);"
+
+      grants = {
+        jane-order-1 = {
+          principal = { type = "Shop::User", id = "jane" }
+          resource  = { type = "Shop::Order", id = "1" }
+        }
+      }
     }
   }
 
-  template_linked_policies = {
-    alice_owner_view = {
-      policy_template_key = "owner_view"
-      principal           = { entity_type = "Shop::User", entity_id = "alice" }
-      resource            = { entity_type = "Shop::Order", entity_id = "order-1" }
-    }
-  }
+  identity_source = {
+    user_type = "Shop::User"
 
-  tags = {
-    Team = "payments"
+    cognito = {
+      user_pool_arn = "arn:aws:cognito-idp:us-east-1:111122223333:userpool/us-east-1_EXAMPLE"
+      client_ids    = ["1example23456789"]
+      group_type    = "Shop::Group"
+    }
   }
 }
 
-output "policy_store_arn" {
-  value = module.authz.policy_store_arn
+module "app_role" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
+
+  application      = "shop"
+  environment      = "prod"
+  name             = "api"
+  trusted_services = ["lambda.amazonaws.com"]
+
+  inline_policies = {
+    ask = {
+      statements = {
+        Ask = {
+          actions   = ["verifiedpermissions:IsAuthorizedWithToken"]
+          resources = [module.authz.arn]
+        }
+
+        ReadKey = {
+          actions   = ["kms:Decrypt"]
+          resources = [module.kms.arn]
+        }
+      }
+    }
+  }
 }

@@ -1,4 +1,8 @@
 mock_provider "aws" {
+  mock_resource "aws_cloudwatch_metric_alarm" {
+    defaults = { arn = "arn:aws:cloudwatch:us-east-1:111122223333:alarm:mocked" }
+  }
+
   mock_data "aws_caller_identity" {
     defaults = {
       account_id = "111122223333"
@@ -2662,4 +2666,124 @@ run "replicas_tags_too_many_fails" {
   }
 
   expect_failures = [var.replicas]
+}
+
+run "alarms_off" {
+  command = plan
+
+  variables {
+    name = "data"
+  }
+
+  assert {
+    condition     = length(local.alarms) == 0 && length(output.alarm_arns) == 0
+    error_message = "Alarms must be off by default."
+  }
+}
+
+run "alarms_requests" {
+  command = apply
+
+  variables {
+    alarms = { create = true, sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:alerts", thresholds = { requests = 5000 } }
+  }
+
+  assert {
+    condition     = join(",", keys(output.alarm_arns)) == "requests" && local.alarms["requests"].threshold == 5000 && local.alarms["requests"].comparison_operator == "GreaterThanOrEqualToThreshold" && local.alarms["requests"].treat_missing_data == "notBreaching"
+    error_message = "The alarm must exist with the threshold."
+  }
+
+  assert {
+    condition     = local.alarms["requests"].metric_queries.q1.expression == "SELECT SUM(SuccessfulRequest) FROM \"AWS/KMS\" WHERE KeyArn = '${output.arn}'"
+    error_message = "The alarm must watch only this key."
+  }
+}
+
+run "alarms_first_plan" {
+  command = plan
+
+  variables {
+    alarms = { create = true, thresholds = { requests = 5000 } }
+  }
+
+  assert {
+    condition     = keys(local.alarms) == ["requests"]
+    error_message = "The first plan must work before the key exists."
+  }
+}
+
+run "alarms_disabled" {
+  command = plan
+
+  variables {
+    alarms = { create = true, disabled = ["requests"], thresholds = { requests = 5000 } }
+  }
+
+  assert {
+    condition     = length(local.alarms) == 0
+    error_message = "disabled must win."
+  }
+}
+
+run "alarms_without_threshold" {
+  command = plan
+
+  variables {
+    alarms = { create = true }
+  }
+
+  expect_failures = [var.alarms]
+}
+
+run "alarms_bad_topic" {
+  command = plan
+
+  variables {
+    alarms = { sns_topic_arn = "x" }
+  }
+
+  expect_failures = [var.alarms]
+}
+
+run "alarms_unknown_disabled" {
+  command = plan
+
+  variables {
+    alarms = { disabled = ["x"] }
+  }
+
+  expect_failures = [var.alarms]
+}
+
+run "alarms_unknown_threshold" {
+  command = plan
+
+  variables {
+    alarms = { thresholds = { x = 1 } }
+  }
+
+  expect_failures = [var.alarms]
+}
+
+run "alarms_zero_threshold" {
+  command = plan
+
+  variables {
+    alarms = { thresholds = { requests = 0 } }
+  }
+
+  expect_failures = [var.alarms]
+}
+
+run "alarms_threshold_without_create" {
+  command = plan
+
+  variables {
+    alarms = { thresholds = { requests = 5000 } }
+  }
+
+  assert {
+    condition     = length(local.alarms) == 0
+    error_message = "A threshold alone must not turn the alarm on."
+  }
 }

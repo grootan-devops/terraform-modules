@@ -13,9 +13,34 @@ run "security_hub" {
   }
 }
 
+run "setup_kms" {
+  state_key = "kms"
+
+  module {
+    source = "../kms"
+  }
+
+  variables {
+    deletion_window_in_days = 7
+  }
+}
+
+run "setup_topic" {
+  state_key = "topic"
+
+  module {
+    source = "../../integration/sns"
+  }
+
+  variables {
+    kms_key_arn = run.setup_kms.arn
+  }
+}
+
 run "aggregation_and_rule" {
   variables {
-    aggregation = {}
+    aggregation = { mode = "ALL_REGIONS" }
+    alerts      = { critical = { sns_topic_arn = run.setup_topic.arn } }
 
     automation_rules = {
       hide = {
@@ -31,5 +56,10 @@ run "aggregation_and_rule" {
   assert {
     condition     = output.arn == run.security_hub.arn
     error_message = "Security Hub must stay the same when more is added."
+  }
+
+  assert {
+    condition     = can(regex(":rule/securityhub-sbx-dev-hub-critical$", output.alert_rule_arns["critical"]))
+    error_message = "EventBridge must accept the rule and its target."
   }
 }

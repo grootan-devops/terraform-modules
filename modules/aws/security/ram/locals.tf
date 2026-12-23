@@ -8,29 +8,40 @@ locals {
     ManagedBy   = "Terraform"
   }
 
-  share_names = { for key in keys(var.shares) : key => "${local.rendered_name}-${key}" }
+  permissions = merge(flatten([
+    for share in values(var.shares) : [
+      for key in share.permissions : { "${key}/${coalesce(share.region, "default")}" = { key = key, region = share.region } } if contains(keys(var.permissions), key)
+    ]
+  ])...)
 
-  # Module tags, then the share's own tags, then the governance tags with the share's Name.
-  share_tags = {
-    for key, share in var.shares :
-    key => merge(var.tags, share.tags, local.governance_tags, { Name = local.share_names[key] })
+  permission_policies = {
+    for key, permission in var.permissions : key => jsonencode(merge(
+      { Effect = "Allow", Action = sort(permission.actions) },
+      length(permission.conditions) > 0 ? {
+        Condition = {
+          for test in distinct(permission.conditions[*].test) : test => {
+            for condition in permission.conditions : condition.variable => condition.values if condition.test == test
+          }
+        }
+      } : {},
+    ))
   }
 
-  # Keyed by "<share key>/<resource ARN>" and "<share key>/<principal>". The ARNs and principals
-  # must be known at plan time because they form the for_each keys.
-  resource_associations = {
-    for pair in flatten([
-      for key, share in var.shares : [
-        for arn in share.resource_arns : { share_key = key, resource_arn = arn }
-      ]
-    ]) : "${pair.share_key}/${pair.resource_arn}" => pair
+  permission_names = {
+    for key in keys(var.permissions) : key => "${substr("${local.rendered_name}-${key}", 0, 30)}-${substr(md5("${local.rendered_name}-${key}${local.permission_policies[key]}"), 0, 5)}"
   }
 
-  principal_associations = {
-    for pair in flatten([
-      for key, share in var.shares : [
-        for principal in share.principals : { share_key = key, principal = principal }
-      ]
-    ]) : "${pair.share_key}/${pair.principal}" => pair
+  permission_arns = {
+    for share_key, share in var.shares : share_key => [
+      for key in share.permissions :
+      contains(keys(var.permissions), key) ? aws_ram_permission.this["${key}/${coalesce(share.region, "default")}"].arn :
+      startswith(key, "arn:") ? key : "arn:${data.aws_partition.current.partition}:ram::aws:permission/${key}"
+    ]
+  }
+
+  resource_types = {
+    for share_key, share in var.shares : share_key => distinct([
+      for arn in share.resource_arns : "${split(":", arn)[2]}:${split("/", split(":", arn)[5])[0]}"
+    ])
   }
 }

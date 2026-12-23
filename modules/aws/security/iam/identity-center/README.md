@@ -53,7 +53,8 @@ flowchart LR
 | `aws_ssoadmin_instance_access_control_attributes.this[0]` | When asked | `access_control_attributes` |
 | `aws_ssoadmin_region.this["<Region>"]` | One per Region | `additional_regions` |
 
-Not covered: the settings under [What this module cannot set](#what-this-module-cannot-set). The two `_exclusive` resources are left out:
+Not covered: the settings under [What this module cannot set](#what-this-module-cannot-set). The two `_exclusive`
+resources are left out:
 the module does not remove what someone adds by hand.
 
 #### Choosing inputs
@@ -188,7 +189,7 @@ The main arguments of the 16 resources in `hashicorp/aws` v6.75.0, and the input
 | Deletion protection | None. Read the plan: a removed `account_access` entry takes the access away at once. |
 | Backup | Not supported. Applying again recreates everything, but new users must set a new password. |
 | High availability | `additional_regions` copies the instance to other Regions. |
-| Logging | The module creates no log group. CloudTrail records every change and sign-in. |
+| Logging | The module creates no log group. CloudTrail records every change and sign-in. Sync errors with Active Directory can go to CloudWatch Logs, which this module does not set up: turn it on in the console. |
 | Alarms | None. Identity Center publishes no metrics for this. |
 
 ## Requirements & Providers
@@ -201,9 +202,9 @@ The main arguments of the 16 resources in `hashicorp/aws` v6.75.0, and the input
 The provider must use the Region of Identity Center, in the management account or the delegated administrator account.
 A delegated administrator cannot change access to the management account.
 
-Tested with Terraform 1.17.3 and provider 6.75.0. On 2026-12-23 none of the resources was deprecated in the provider,
-the module used none of their deprecated arguments, and IAM Identity Center was on none of the AWS maintenance, sunset
-or shutdown lists.
+Tested with Terraform 1.17.3 and provider 6.75.0, without AWS: the sandbox test has not run yet. On 2026-12-23 none of
+the resources was deprecated in the provider, the module used none of their deprecated arguments, and IAM Identity
+Center was on none of the AWS maintenance, sunset or shutdown lists.
 
 ## Usage Examples
 

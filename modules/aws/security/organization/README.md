@@ -145,7 +145,8 @@ organization](#start-with-an-existing-organization):
 | VPC Reachability Analyzer | `reachabilityanalyzer.networkinsights.amazonaws.com` |
 
 Other services: see the page of the service in
-[Services that work with Organizations](https://docs.aws.amazon.com/organizations/latest/userguide/orgs_integrate_services_list.html).
+[Services that work with
+Organizations](https://docs.aws.amazon.com/organizations/latest/userguide/orgs_integrate_services_list.html).
 AWS recommends turning most of these on in the service's own console or module first, because that also creates what the
 service needs. Then list it here, so that Terraform keeps it on.
 
@@ -235,9 +236,9 @@ With `create_organization = true`, the module owns two lists completely:
 | terraform | `>= 1.17.0` |
 | aws (`hashicorp/aws`) | `>= 6.75.0` |
 
-The provider must use the management account. Tested with Terraform 1.17.3 and provider 6.75.0. On 2026-12-23 none of
-the resources or arguments was deprecated in the provider, and AWS Organizations was on none of the AWS maintenance,
-sunset or shutdown lists.
+The provider must use the management account. Tested with Terraform 1.17.3 and provider 6.75.0, without AWS: the sandbox
+test has not run yet. On 2026-12-23 none of the resources or arguments was deprecated in the provider, and AWS
+Organizations was on none of the AWS maintenance, sunset or shutdown lists.
 
 ## Usage Examples
 
@@ -462,7 +463,7 @@ Policy types: `SERVICE_CONTROL_POLICY`, `RESOURCE_CONTROL_POLICY`, `TAG_POLICY`,
 
 | Name | Description | Sensitive |
 | --- | --- | --- |
-| `id` | Organization ID. Used by `organization_id` in `trusted_principals` of `security/iam/role`. | No |
+| `id` | Organization ID. Used by `organization_id` in `trusted_principals` of `security/iam/role`, and by `sink.allowed_sources` of `observability/cloudwatch/cross-account-observability`. | No |
 | `arn` | Organization ARN. Used by `security/ram` to share with every account. | No |
 | `account_ids` | Label to account ID. Used by `security/iam/identity-center`. | No |
 | `organizational_unit_ids` | Path to OU ID. For StackSets and policies in other stacks. | No |
@@ -526,7 +527,8 @@ An organization has up to 2,000 OUs, five levels deep.
 - **Security Hub CSPM policies are not possible yet.** AWS has the type `SECURITYHUB_CSPM_POLICY`, but provider 6.75.0
   refuses it, in `policies` and in the policy types of the organization (checked on 2026-12-23). If you use this type
   already, do not manage the organization here: Terraform cannot keep it on, and would switch it off. Set
-  `create_organization = false` until the provider supports it: [issue 51236](https://github.com/hashicorp/terraform-provider-aws/issues/51236).
+  `create_organization = false` until the provider supports it: [issue
+  51236](https://github.com/hashicorp/terraform-provider-aws/issues/51236).
 - **Multi-party approval** has no resource in the provider.
 
 ## AWS References
@@ -535,5 +537,6 @@ An organization has up to 2,000 OUs, five levels deep.
 - SCP syntax: https://docs.aws.amazon.com/organizations/latest/userguide/orgs_manage_policies_scps_syntax.html
 - RCP syntax: https://docs.aws.amazon.com/organizations/latest/userguide/orgs_manage_policies_rcps_syntax.html
 - All policy types: https://docs.aws.amazon.com/organizations/latest/userguide/orgs_manage_policies.html
-- Services that work with Organizations: https://docs.aws.amazon.com/organizations/latest/userguide/orgs_integrate_services_list.html
+- Services that work with Organizations:
+  https://docs.aws.amazon.com/organizations/latest/userguide/orgs_integrate_services_list.html
 - Central root access: https://docs.aws.amazon.com/IAM/latest/UserGuide/id_root-enable-root-access.html

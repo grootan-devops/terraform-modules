@@ -95,7 +95,7 @@ The Terraform provider has no resource or argument for these settings (checked w
 | Backup | Not supported. A new graph starts empty. |
 | High availability | Detective is Regional and managed by AWS. |
 | Logging | The module creates no log group. CloudTrail records the calls. |
-| Alarms | None. Detective publishes no CloudWatch metric. It is for looking into findings; alerts come from GuardDuty or Security Hub. |
+| Alarms | None. Detective publishes no CloudWatch metric. It is for looking into findings; for a message use `alerts` of `security/security-hub`. |
 
 ## Requirements & Providers
 
@@ -104,8 +104,9 @@ The Terraform provider has no resource or argument for these settings (checked w
 | terraform | `>= 1.17.0` |
 | aws (`hashicorp/aws`) | `>= 6.75.0` |
 
-Tested with provider 6.75.0. On 2026-12-23 none of the resources or arguments was deprecated in the provider, and Amazon Detective
-was on none of the AWS maintenance, sunset or shutdown lists.
+Tested with Terraform 1.17.3 and provider 6.75.0, without AWS: the sandbox test has not run yet. On 2026-12-23 none of
+the resources or arguments was deprecated in the provider, and Amazon Detective was on none of the AWS maintenance,
+sunset or shutdown lists.
 
 ## Usage Examples
 
@@ -220,7 +221,8 @@ There is no `id` output: the graph has no other ID.
 
 ### Sandbox test
 
-`tests/sandbox` creates a real graph. How to run it: [module standard, file 07](../../../../docs/module-standard/07-verification-and-rollout.md#run-the-sandbox-test).
+`tests/sandbox` creates a real graph. How to run it: [module standard, file
+07](../../../../docs/module-standard/07-verification-and-rollout.md#run-the-sandbox-test).
 
 - **Use an account where Detective is off.** AWS returns an existing graph instead of a new one, and the test deletes it
   at the end.

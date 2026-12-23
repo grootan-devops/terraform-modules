@@ -28,6 +28,7 @@ Breaking changes:
 
 Added:
 
+- `alarms`: an alarm on the number of requests, off by default. It needs a threshold.
 - `aws_kms_key_policy.this` now owns the key policy, instead of the key's inline `policy`. An existing
   key gets one new resource and is not replaced. `id` and `arn` wait for the policy and the replicas.
 - `grants`: `aws_kms_grant` from a map whose keys are the grant names.

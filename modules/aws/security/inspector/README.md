@@ -125,7 +125,7 @@ The Terraform provider has no resource or argument for these settings (checked w
 | Backup | Not supported. Applying again turns scanning on, and the next scan finds the open problems again. |
 | High availability | Inspector is Regional and managed by AWS. |
 | Logging | The module creates no log group. CloudTrail records the calls. |
-| Alarms | None. Inspector publishes no CloudWatch metric. Send findings to people through `security/security-hub` or EventBridge. |
+| Alarms | None. Inspector publishes no CloudWatch metric. To get a message, use `alerts` of `security/security-hub`, which also gets the findings of Inspector. |
 
 ## Requirements & Providers
 
@@ -134,8 +134,9 @@ The Terraform provider has no resource or argument for these settings (checked w
 | terraform | `>= 1.17.0` |
 | aws (`hashicorp/aws`) | `>= 6.75.0` |
 
-Tested with provider 6.75.0. On 2026-12-23 none of the resources or arguments was deprecated in the provider, and Amazon Inspector
-was on none of the AWS maintenance, sunset or shutdown lists.
+Tested with Terraform 1.17.3 and provider 6.75.0, without AWS: the sandbox test has not run yet. On 2026-12-23 none of
+the resources or arguments was deprecated in the provider, and Amazon Inspector was on none of the AWS maintenance,
+sunset or shutdown lists.
 
 ## Usage Examples
 

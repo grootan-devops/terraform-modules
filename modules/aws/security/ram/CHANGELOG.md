@@ -1,26 +1,24 @@
-# Changelog
+# Changelog: `security/ram`
 
-All notable changes to `modules/aws/security/ram` are recorded here. The format follows
-[Keep a Changelog](https://keepachangelog.com/en/1.1.0/); releases are tagged
-`aws/security/ram/vX.Y.Z` (standard 05).
+Releases are tagged `aws/security/ram/v<semver>`.
 
-## [Unreleased]
+## Unreleased
 
-- Breaking: needs Terraform `>= 1.17.0`.
+New module. Shares resources with other accounts.
 
-### Added
+Changes since the first version in this repository, which was never released:
 
-- New module. Creates RAM resource shares (`aws_ram_resource_share`) keyed by `shares`, named
-  `<application>-<environment>-<name>-<key>` (at most 128 characters, checked at plan), with
-  non-exclusive resource and principal associations keyed `<share key>/<ARN or principal>`.
-- Optional account-wide RAM sharing with AWS Organizations (`organization.enable_sharing`, default
-  `false`, management account only) and invitation acceptance (`invitations`, default `{}`).
-- `allow_external_principals` and `retain_sharing_on_account_leave_organization` default to
-  `false`. Principals are limited to account IDs, the organization ARN and OU ARNs; IAM ARNs are
-  rejected as resources and as principals.
-- Outputs `name`, `share_arns`, `share_ids`, `organization_sharing_enabled` and
-  `invitation_resource_share_arns`. No `id` or `arn` output (recorded deviation from standard 04).
-- Requires `hashicorp/aws >= 6.75.0` and Terraform `>= 1.9.0`.
-- Recreation: renaming a `shares` key replaces that share and its associations. Changing
-  `application`, `environment` or `name` changes every share name (check the plan for update in
-  place or replacement).
+- `principals` is now `share_with`, `allow_external_principals` is now `allow_outside_organization`,
+  `retain_sharing_on_account_leave_organization` is now `keep_access_after_leaving`, and `permission_arns` is now
+  `permissions`, which also takes names. `shares[*].tags` is removed.
+- **A share now holds exactly what the code says.** Accounts and resources that somebody added by hand are removed. This
+  also allows ARNs of resources that are created in the same apply.
+- `organization.enable_sharing` is now `enable_organization_sharing`, and `invitations` is now `accept_shares`, a map of
+  label to ARN.
+- New: your own `permissions`, `region` for each share, `service_source_accounts`, and checks at plan for types that RAM
+  cannot share.
+- `examples/complete` has a share for every type, from the management account to the account that uses it.
+- New: `alerts` tells an SNS topic when a share fails.
+- The outputs are `share_arns` and `alert_rule_arns`.
+- The associations have a new resource type. Moving a running share stops the access for a moment.
+- Needs Terraform `>= 1.17.0`.

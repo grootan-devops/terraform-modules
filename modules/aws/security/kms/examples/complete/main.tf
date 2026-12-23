@@ -65,6 +65,12 @@ module "kms" {
       source_accounts = [data.aws_caller_identity.current.account_id]
       source_arns     = ["arn:aws:sns:us-east-1:${data.aws_caller_identity.current.account_id}:orders-events"]
     }
+
+    alarms = {
+      service         = "cloudwatch.amazonaws.com"
+      actions         = ["kms:GenerateDataKey", "kms:Decrypt"]
+      source_accounts = [data.aws_caller_identity.current.account_id]
+    }
   }
 
   key_policy_statements = {
@@ -120,6 +126,23 @@ module "kms" {
       }
     }
   }
+
+  alarms = {
+    create        = true
+    sns_topic_arn = module.alerts.arn
+    disabled      = []
+    thresholds    = { requests = 100000 }
+  }
+}
+
+module "alerts" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
+
+  application = "orders"
+  environment = "prod"
+  name        = "key-alerts"
+  kms_key_arn = module.kms.arn
+  publishers  = { alarms = "arn:aws:cloudwatch:us-east-1:${data.aws_caller_identity.current.account_id}:alarm:*" }
 }
 
 output "id" {
@@ -130,6 +153,11 @@ output "id" {
 output "arn" {
   description = "Key ARN. Pass it to kms_key_arn of other modules."
   value       = module.kms.arn
+}
+
+output "alarm_arns" {
+  description = "ARN of the alarm on requests."
+  value       = module.kms.alarm_arns
 }
 
 output "alias" {

@@ -48,6 +48,13 @@ run "policy_and_grant" {
         constraints       = { encryption_context_equals = { Department = "Finance" } }
       }
     }
+
+    alarms = { create = true, thresholds = { requests = 100000 } }
+  }
+
+  assert {
+    condition     = length(output.alarm_arns) == 1
+    error_message = "AWS must accept the query of the alarm."
   }
 
   assert {

@@ -10,26 +10,20 @@ terraform {
 }
 
 provider "aws" {
-  region = "eu-west-1"
+  region = "us-east-1"
 }
 
-# Shares one subnet with one account in the same organization. In a real stack pass the subnet
-# ARN from the network/vpc module's outputs; it must be known at plan time.
 module "ram" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/ram?ref=<version>"
 
-  application = "network"
-  environment = "dev"
-  name        = "shared"
+  application = "platform"
+  environment = "prod"
+  name        = "shares"
 
   shares = {
-    subnets = {
-      resource_arns = ["arn:aws:ec2:eu-west-1:111111111111:subnet/subnet-0123456789abcdef0"]
-      principals    = ["222222222222"]
+    network = {
+      resource_arns = ["arn:aws:ec2:us-east-1:111122223333:transit-gateway/tgw-0123456789abcdef0"]
+      share_with    = ["444455556666", "777788889999"]
     }
   }
-}
-
-output "share_arns" {
-  value = module.ram.share_arns
 }

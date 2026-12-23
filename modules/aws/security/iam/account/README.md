@@ -112,8 +112,9 @@ outside AWS must trust `outbound_federation_issuer_url`.
 | terraform | `>= 1.17.0` |
 | aws (`hashicorp/aws`) | `>= 6.75.0` |
 
-Tested with Terraform 1.17.3 and provider 6.75.0. On 2026-12-23 none of the resources or arguments was
-deprecated in the provider, and IAM was on none of the AWS maintenance, sunset or shutdown lists.
+Tested with Terraform 1.17.3 and provider 6.75.0, without AWS: the sandbox test has not run yet. On 2026-12-23 none of
+the resources or arguments was deprecated in the provider, and IAM was on none of the AWS maintenance, sunset or
+shutdown lists.
 
 ## Usage Examples
 
@@ -216,7 +217,8 @@ passwords that are already older.
 
 ### Sandbox test
 
-`tests/sandbox` changes the account you are logged in to. How to run it: [module standard, file 07](../../../../../docs/module-standard/07-verification-and-rollout.md#run-the-sandbox-test).
+`tests/sandbox` changes the account you are logged in to. How to run it: [module standard, file
+07](../../../../../docs/module-standard/07-verification-and-rollout.md#run-the-sandbox-test).
 
 - **It overwrites the account's password policy, and deletes it at the end.** Use an account where nobody
   relies on that policy or on outbound federation.

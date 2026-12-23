@@ -17,3 +17,9 @@ output "alias" {
   type        = string
   value       = aws_kms_alias.this.name
 }
+
+output "alarm_arns" {
+  description = "Alarm key to alarm ARN. Empty when alarms.create is false."
+  type        = map(string)
+  value       = module.alarms.alarm_arns
+}

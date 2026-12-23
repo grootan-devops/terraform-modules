@@ -55,6 +55,7 @@ flowchart LR
   policy -.->|same statements| rkey
   ralias -->|target_key_id| rkey
 
+  key -->|requests| alarmsmod[module.alarms]
   key --> id
   key --> arn
   alias --> aliasout
@@ -69,6 +70,7 @@ flowchart LR
 | `aws_kms_grant.this["<grant name>"]` | One per `grants` entry | `grants` |
 | `aws_kms_replica_key.this["<label>"]` | One per `replicas` entry | `replicas` |
 | `aws_kms_alias.replica["<label>"]` | One per `replicas` entry | Same alias name as the primary |
+| `module.alarms`: `aws_cloudwatch_metric_alarm` | When asked | `alarms` |
 
 The module also reads the caller's account, partition and, with replicas, Region.
 
@@ -97,6 +99,7 @@ Follow these rules when you write a call to this module, by hand or with an AI a
 | Use the key in another Region | `multi_region = true` and `replicas` |
 | Sign data, or Route 53 DNSSEC | `key_usage = "SIGN_VERIFY"` and a matching `key_spec` |
 | Stop all use of the key for now | `enabled = false` |
+| A message when the key is used too much | `alarms`, see [Alarms](#alarms) |
 
 1. Set `application`, `environment` and `name`. Add another input only when the table calls for it.
 2. Pass `module.<label>.arn` to other modules, never the alias.
@@ -106,8 +109,11 @@ Follow these rules when you write a call to this module, by hand or with an AI a
    Terraform reports a cycle. Use `grants`, because the outputs do not wait for grants.
 5. Decide `multi_region`, `key_usage`, `key_spec`, `custom_key_store_id` and `xks_key_id` up front.
    Changing any of them replaces the key, and data encrypted with the old key is lost once it is deleted.
-6. Leave `bypass_policy_lockout_safety_check` at `false`.
-7. Replicas need no second provider. Add `providers = { aws = aws.<alias> }` only to create the primary
+6. For EventBridge messages to an encrypted SNS topic, use only
+   `encryption_context = { "aws:sns:topicArn" = "<topic ARN>" }` in `service_principals`. AWS does not support
+   `source_accounts` and `source_arns` there, and no message would arrive.
+7. Leave `bypass_policy_lockout_safety_check` at `false`.
+8. Replicas need no second provider. Add `providers = { aws = aws.<alias> }` only to create the primary
    key in another Region than your default provider, as a Route 53 DNSSEC key needs outside `us-east-1`.
 
 #### Accounts and Regions
@@ -253,7 +259,7 @@ refuses a policy that would stop the caller from changing it again.
 | Backup | Not supported by KMS. See [Restore](#restore) below. |
 | High availability | KMS is Regional and spans Availability Zones by design. `replicas` covers the loss of a Region. |
 | Logging | The module creates no log group. CloudTrail records KMS API calls. |
-| Alarms | None. KMS has no metric for the health of a normal key; its metrics cover imported key material and custom key stores. |
+| Alarms | One, off by default: too many requests. See [Alarms](#alarms). KMS has no metric for the health of a normal key. |
 
 Never put secrets in `description`, tags or encryption context: they appear in plain text in state and
 CloudTrail.
@@ -267,8 +273,9 @@ CloudTrail.
 
 One default `aws` provider is enough, including for replicas.
 
-Tested with Terraform 1.17.3 and provider 6.75.0. On 2026-12-22 none of the resources or arguments was
-deprecated in the provider, and AWS KMS was on none of the AWS maintenance, sunset or shutdown lists.
+Tested with Terraform 1.17.3 and provider 6.75.0, without AWS: the sandbox test has not run yet. On 2026-12-22 none of
+the resources or arguments was deprecated in the provider, and AWS KMS was on none of the AWS maintenance, sunset or
+shutdown lists.
 
 ## Usage Examples
 
@@ -286,7 +293,9 @@ module "kms" {
 
 ### Complete Production Example
 
-All five resources. The organization ID is a placeholder.
+Every input except `custom_key_store_id` and `xks_key_id`, which do not work with `multi_region`. It has an alarm with
+its topic. The topic is encrypted with the same key. The organization ID is a
+placeholder.
 
 ```hcl
 provider "aws" {
@@ -345,6 +354,12 @@ module "kms" {
       source_accounts = [data.aws_caller_identity.current.account_id]
       source_arns     = ["arn:aws:sns:us-east-1:${data.aws_caller_identity.current.account_id}:orders-events"]
     }
+
+    alarms = {
+      service         = "cloudwatch.amazonaws.com"
+      actions         = ["kms:GenerateDataKey", "kms:Decrypt"]
+      source_accounts = [data.aws_caller_identity.current.account_id]
+    }
   }
 
   key_policy_statements = {
@@ -400,6 +415,23 @@ module "kms" {
       }
     }
   }
+
+  alarms = {
+    create        = true
+    sns_topic_arn = module.alerts.arn
+    disabled      = []
+    thresholds    = { requests = 100000 }
+  }
+}
+
+module "alerts" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
+
+  application = "orders"
+  environment = "prod"
+  name        = "key-alerts"
+  kms_key_arn = module.kms.arn
+  publishers  = { alarms = "arn:aws:cloudwatch:us-east-1:${data.aws_caller_identity.current.account_id}:alarm:*" }
 }
 ```
 
@@ -481,6 +513,7 @@ module "dnssec_key" {
 | `key_policy_statements` | Label to `{ effect = "Allow", principals, actions, conditions = [], include_replicas = true }`. `principals` is `{ AWS = [...], Service = [...] }`; a condition is `{ test, variable, values }`. | `map(object({...}))` | `{}` | No |
 | `grants` | Grant name to `{ grantee_principal, operations, constraints = null, retiring_principal = null, retire_on_delete = false, grant_creation_tokens = null, replica = null }`. `constraints` is `{ encryption_context_equals }` or `{ encryption_context_subset }`. | `map(object({...}))` | `{}` | No |
 | `replicas` | Label to `{ region, description = null, enabled = true, deletion_window_in_days = 30, bypass_policy_lockout_safety_check = false, tags = {}, service_principals = null }`. Null `service_principals` reuses the primary's. | `map(object({...}))` | `{}` | No |
+| `alarms` | `{ create = false, sns_topic_arn = null, disabled = [], thresholds = {} }`. See [Alarms](#alarms). | `object({...})` | `{}` | No |
 
 ## Outputs Specification
 
@@ -489,6 +522,7 @@ module "dnssec_key" {
 | `id` | Key ID. | No |
 | `arn` | Key ARN. Used by the `kms_key_arn` input of other modules. | No |
 | `alias` | Alias name, including `alias/`. For application code that names the key in SDK calls, for example through an environment variable. | No |
+| `alarm_arns` | Alarm key to ARN. Empty when alarms are off. | No |
 
 `id` and `arn` are ready only after the key policy and the replicas are applied.
 
@@ -519,6 +553,28 @@ To undo a deletion inside the window:
 
 After the window nobody can recover the key or the data it encrypted, AWS included.
 
+### Alarms
+
+| Key | Goes off when | Default threshold |
+| --- | --- | --- |
+| `requests` | The key gets this many requests in 5 minutes, three times in a row | **None: you must give one** |
+
+```hcl
+alarms = {
+  create        = true
+  sns_topic_arn = module.alerts.arn
+  thresholds    = { requests = 100000 }
+}
+```
+
+- It finds a loop or a missing S3 Bucket Key before the bill does. Look at the metric `SuccessfulRequest` for a week, then
+  choose.
+- Turn it off with `create = false` or `disabled = ["requests"]`.
+- The topic and its KMS key must allow `cloudwatch.amazonaws.com`, as in the [complete
+  example](#complete-production-example).
+- `ReEncrypt` and requests to replicas are not counted.
+- **Nobody is told when a key is scheduled for deletion.** Only CloudTrail knows it, so that alarm belongs with your trail.
+
 ### What can fail
 
 | You see | Cause | Do |
@@ -531,8 +587,8 @@ After the window nobody can recover the key or the data it encrypted, AWS includ
 
 ### Cost and quotas
 
-- Each key costs $1 a month, and **each replica is a key of its own**. The first two rotations add $1 a
-  month each. Requests are charged on top ([pricing](https://aws.amazon.com/kms/pricing/)).
+- AWS charges for each key every month, and **each replica is a key of its own**. The first two rotations cost
+  extra, and so do requests ([pricing](https://aws.amazon.com/kms/pricing/)).
 - Default quotas: 100,000 keys per Region, 50 aliases and 50,000 grants per key. All can be raised
   ([quotas](https://docs.aws.amazon.com/kms/latest/developerguide/resource-limits.html)).
 

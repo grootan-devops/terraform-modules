@@ -89,9 +89,9 @@ variable "network_scanning" {
 }
 
 variable "aggregation" {
-  description = "Collects findings of other Regions in this Region. mode is ALL_REGIONS, ALL_REGIONS_EXCEPT_SPECIFIED or SPECIFIED_REGIONS; regions is the list for the last two. Needed for automation_rules. null turns it off."
+  description = "Collects findings of other Regions in this Region. mode is required: ALL_REGIONS, ALL_REGIONS_EXCEPT_SPECIFIED or SPECIFIED_REGIONS; regions is the list for the last two. Needed for automation_rules. null turns it off."
   type = object({
-    mode    = optional(string, "ALL_REGIONS")
+    mode    = string
     regions = optional(set(string), [])
   })
   default = null
@@ -161,5 +161,43 @@ variable "automation_rules" {
   validation {
     condition     = length(var.automation_rules) == 0 || var.aggregation != null
     error_message = "automation_rules need aggregation: AWS accepts them only in the aggregation Region."
+  }
+}
+
+variable "alerts" {
+  description = "Messages about findings, by label. Each sends the findings that match all its filters to an SNS topic: severities, and account_ids and products if set. enabled = false pauses it. The topic must allow events.amazonaws.com."
+  type = map(object({
+    sns_topic_arn = string
+    severities    = optional(set(string), ["Critical"])
+    account_ids   = optional(set(string), [])
+    products      = optional(set(string), [])
+    enabled       = optional(bool, true)
+  }))
+  default  = {}
+  nullable = false
+
+  validation {
+    condition     = alltrue([for key in keys(var.alerts) : can(regex("^[a-z][a-z0-9_-]*$", key)) && length("${var.application}-${var.environment}-${var.name}-${key}") <= 64])
+    error_message = "alerts keys must start with a lowercase letter and have only lowercase letters, digits, _ and -, and <application>-<environment>-<name>-<key> must be at most 64 characters. Invalid keys: ${join(", ", [for key in keys(var.alerts) : key if !(can(regex("^[a-z][a-z0-9_-]*$", key)) && length("${var.application}-${var.environment}-${var.name}-${key}") <= 64)])}."
+  }
+
+  validation {
+    condition     = alltrue([for alert in values(var.alerts) : try(can(regex("^arn:aws[a-z-]*:sns:[a-z0-9-]+:[0-9]{12}:[A-Za-z0-9_-]{1,256}$", alert.sns_topic_arn)), false)])
+    error_message = "alerts sns_topic_arn must be the ARN of a standard SNS topic. EventBridge cannot send to a FIFO topic. Invalid keys: ${join(", ", [for key, alert in var.alerts : key if !try(can(regex("^arn:aws[a-z-]*:sns:[a-z0-9-]+:[0-9]{12}:[A-Za-z0-9_-]{1,256}$", alert.sns_topic_arn)), false)])}."
+  }
+
+  validation {
+    condition     = alltrue([for alert in values(var.alerts) : alert == null || try(length(alert.severities) > 0 && length(setsubtract(alert.severities, ["Unknown", "Informational", "Low", "Medium", "High", "Critical", "Fatal", "Other"])) == 0, false)])
+    error_message = "alerts severities needs at least one of Unknown, Informational, Low, Medium, High, Critical, Fatal and Other, written like this. Invalid keys: ${join(", ", [for key, alert in var.alerts : key if !(alert == null || try(length(alert.severities) > 0 && length(setsubtract(alert.severities, ["Unknown", "Informational", "Low", "Medium", "High", "Critical", "Fatal", "Other"])) == 0, false))])}."
+  }
+
+  validation {
+    condition     = alltrue([for alert in values(var.alerts) : alert == null || try(alltrue([for id in alert.account_ids : can(regex("^[0-9]{12}$", id))]), false)])
+    error_message = "alerts account_ids must be account IDs of 12 digits. Invalid keys: ${join(", ", [for key, alert in var.alerts : key if !(alert == null || try(alltrue([for id in alert.account_ids : can(regex("^[0-9]{12}$", id))]), false))])}."
+  }
+
+  validation {
+    condition     = alltrue([for alert in values(var.alerts) : alert == null || try(alltrue([for product in alert.products : length(trimspace(product)) > 0]), false)])
+    error_message = "alerts products must not have empty names. Invalid keys: ${join(", ", [for key, alert in var.alerts : key if !(alert == null || try(alltrue([for product in alert.products : length(trimspace(product)) > 0]), false))])}."
   }
 }

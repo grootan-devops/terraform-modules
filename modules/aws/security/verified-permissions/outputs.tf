@@ -1,24 +1,17 @@
-output "policy_store_id" {
-  description = "The ID of the policy store. Use it in application authorization calls."
-  value       = aws_verifiedpermissions_policy_store.this.id
+output "id" {
+  description = "ID of the policy store. The app sends it with every question."
+  type        = string
+  value       = local.store_id
 }
 
-output "policy_store_arn" {
-  description = "The ARN of the policy store."
-  value       = aws_verifiedpermissions_policy_store.this.arn
+output "arn" {
+  description = "ARN of the policy store. Use it in the policy of the role that the app runs with."
+  type        = string
+  value       = "arn:${data.aws_partition.current.partition}:verifiedpermissions::${data.aws_caller_identity.current.account_id}:policy-store/${local.store_id}"
 }
 
 output "policy_template_ids" {
-  description = "Map of policy template key to policy template ID."
-  value       = { for k, v in aws_verifiedpermissions_policy_template.this : k => v.policy_template_id }
-}
-
-output "static_policy_ids" {
-  description = "Map of static policy key to policy ID."
-  value       = { for k, v in aws_verifiedpermissions_policy.static : k => v.policy_id }
-}
-
-output "template_linked_policy_ids" {
-  description = "Map of template-linked policy key to policy ID."
-  value       = { for k, v in aws_verifiedpermissions_policy.template_linked : k => v.policy_id }
+  description = "ID of each policy_templates entry, by key. An app that adds grants while it runs needs it."
+  type        = map(string)
+  value       = { for key, template in aws_verifiedpermissions_policy_template.this : key => template.policy_template_id }
 }
