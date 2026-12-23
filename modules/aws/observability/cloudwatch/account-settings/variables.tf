@@ -233,8 +233,10 @@ variable "pipelines" {
       name = string
       type = string
     }), null)
-    processors = optional(string, "[]")
-    body       = optional(string, null)
+    processors               = optional(string, "[]")
+    body                     = optional(string, null)
+    managed_policy_arns      = optional(list(string), [])
+    permissions_boundary_arn = optional(string, null)
   }))
   default  = {}
   nullable = false
@@ -268,6 +270,16 @@ variable "pipelines" {
     condition     = length(distinct([for pipeline in values(var.pipelines) : pipeline.data_source if try(pipeline.data_source != null, false)])) == length([for pipeline in values(var.pipelines) : pipeline if try(pipeline.data_source != null, false)])
     error_message = "AWS allows one pipeline for each data source. Two entries of pipelines have the same data_source."
   }
+
+  validation {
+    condition     = alltrue([for key, pipeline in var.pipelines : pipeline == null || try(alltrue([for arn in pipeline.managed_policy_arns : can(regex("^arn:aws[a-z-]*:iam::(aws|[0-9]{12}):policy/.+$", arn))]) && length(distinct(pipeline.managed_policy_arns)) == length(pipeline.managed_policy_arns) && (pipeline.permissions_boundary_arn == null || can(regex("^arn:aws[a-z-]*:iam::(aws|[0-9]{12}):policy/.+$", pipeline.permissions_boundary_arn))), false)])
+    error_message = "pipelines managed_policy_arns and permissions_boundary_arn must be ARNs of IAM policies, each only once. Invalid keys: ${join(", ", [for key, pipeline in var.pipelines : key if !(pipeline == null || try(alltrue([for arn in pipeline.managed_policy_arns : can(regex("^arn:aws[a-z-]*:iam::(aws|[0-9]{12}):policy/.+$", arn))]) && length(distinct(pipeline.managed_policy_arns)) == length(pipeline.managed_policy_arns) && (pipeline.permissions_boundary_arn == null || can(regex("^arn:aws[a-z-]*:iam::(aws|[0-9]{12}):policy/.+$", pipeline.permissions_boundary_arn))), false))])}."
+  }
+
+  validation {
+    condition     = alltrue([for key, pipeline in var.pipelines : pipeline == null || try(pipeline.data_source != null || length(pipeline.managed_policy_arns) == 0 && pipeline.permissions_boundary_arn == null, false)])
+    error_message = "pipelines managed_policy_arns and permissions_boundary_arn are for the role of the module, so they need data_source. Invalid keys: ${join(", ", [for key, pipeline in var.pipelines : key if !(pipeline == null || try(pipeline.data_source != null || length(pipeline.managed_policy_arns) == 0 && pipeline.permissions_boundary_arn == null, false))])}."
+  }
 }
 
 variable "s3_tables" {
@@ -278,6 +290,8 @@ variable "s3_tables" {
       name = string
       type = string
     })), [{ name = "*", type = "*" }])
+    managed_policy_arns      = optional(list(string), [])
+    permissions_boundary_arn = optional(string, null)
   })
   default  = {}
   nullable = false
@@ -290,6 +304,11 @@ variable "s3_tables" {
   validation {
     condition     = length(var.s3_tables.sources) <= 1 || !contains([for source in var.s3_tables.sources : try("${source.name}/${source.type}", "")], "*/*")
     error_message = "s3_tables.sources with * and * already covers all logs. Remove the other entries."
+  }
+
+  validation {
+    condition     = try(alltrue([for arn in var.s3_tables.managed_policy_arns : can(regex("^arn:aws[a-z-]*:iam::(aws|[0-9]{12}):policy/.+$", arn))]) && length(distinct(var.s3_tables.managed_policy_arns)) == length(var.s3_tables.managed_policy_arns) && (var.s3_tables.permissions_boundary_arn == null || can(regex("^arn:aws[a-z-]*:iam::(aws|[0-9]{12}):policy/.+$", var.s3_tables.permissions_boundary_arn))), false)
+    error_message = "s3_tables managed_policy_arns and permissions_boundary_arn must be ARNs of IAM policies, each only once. Got ${jsonencode([var.s3_tables.managed_policy_arns, var.s3_tables.permissions_boundary_arn])}."
   }
 }
 

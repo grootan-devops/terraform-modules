@@ -8,7 +8,7 @@ resource "aws_cloudwatch_log_metric_filter" "this" {
 
   metric_transformation {
     name          = each.value.metric_name
-    namespace     = each.value.metric_namespace
+    namespace     = coalesce(each.value.metric_namespace, local.rendered_name)
     value         = each.value.metric_value
     default_value = each.value.default_value
     dimensions    = length(each.value.dimensions) > 0 ? each.value.dimensions : null

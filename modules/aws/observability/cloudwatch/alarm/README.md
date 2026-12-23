@@ -125,6 +125,11 @@ The Terraform provider has no resource for these settings (checked with 6.75.0 o
 | High availability | CloudWatch is Regional and managed by AWS. |
 | Logging | The module creates no log group. CloudTrail records the calls. |
 | Alarms | This is the module that makes them. |
+| Encryption in transit | All calls to AWS use HTTPS. |
+| IAM | Creates no role. |
+| Public access | Not public. |
+| Secrets | None. |
+| Cost | You pay for each alarm. Nothing grows. |
 
 ## Requirements & Providers
 

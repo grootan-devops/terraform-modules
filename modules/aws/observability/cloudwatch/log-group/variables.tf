@@ -203,11 +203,11 @@ variable "log_streams" {
 }
 
 variable "metric_filters" {
-  description = "Metric filters keyed by a stable key; each is named <application>-<environment>-<name>-<key>. Needs log_group_class STANDARD. At most 100. Feed metric_namespace and metric_name to the alarm module."
+  description = "Metric filters keyed by a stable key; each is named <application>-<environment>-<name>-<key>. Needs log_group_class STANDARD. At most 100. metric_namespace is <application>-<environment>-<name> by default, so that two log groups never add up in one metric. Feed metric_namespace and metric_name to the alarm module."
   type = map(object({
     pattern                   = string
     metric_name               = string
-    metric_namespace          = string
+    metric_namespace          = optional(string, null)
     metric_value              = string
     default_value             = optional(number, null)
     dimensions                = optional(map(string), {})
@@ -233,8 +233,8 @@ variable "metric_filters" {
   }
 
   validation {
-    condition     = alltrue([for filter in values(var.metric_filters) : can(regex("^[^:*$]{1,255}$", filter.metric_name)) && can(regex("^[^:*$]{1,255}$", filter.metric_namespace))])
-    error_message = "metric_filters[*].metric_name and metric_namespace must be 1 to 255 characters without \":\", \"*\" or \"$\". Invalid: ${join(", ", [for key, filter in var.metric_filters : key if !(can(regex("^[^:*$]{1,255}$", filter.metric_name)) && can(regex("^[^:*$]{1,255}$", filter.metric_namespace)))])}."
+    condition     = alltrue([for filter in values(var.metric_filters) : can(regex("^[^:*$]{1,255}$", filter.metric_name)) && (filter.metric_namespace == null || can(regex("^[^:*$]{1,255}$", filter.metric_namespace)))])
+    error_message = "metric_filters[*].metric_name and metric_namespace must be 1 to 255 characters without \":\", \"*\" or \"$\". Invalid: ${join(", ", [for key, filter in var.metric_filters : key if !(can(regex("^[^:*$]{1,255}$", filter.metric_name)) && (filter.metric_namespace == null || can(regex("^[^:*$]{1,255}$", filter.metric_namespace))))])}."
   }
 
   validation {
@@ -588,7 +588,7 @@ variable "saved_queries" {
 }
 
 variable "alarms" {
-  description = "Alarms for this log group, off by default: set create = true. disabled skips single alarms and thresholds changes them. Both use the alarm keys <subscription>_delivery_errors, <subscription>_delivery_throttling, transformation_errors, anomalies, <metric filter>_count, incoming_bytes and incoming_events. The last three exist only with a threshold."
+  description = "Alarms for this log group, off by default: set create = true. disabled skips single alarms and thresholds changes them. Both use the alarm keys <subscription>_delivery_errors, <subscription>_delivery_throttling, transformation_errors, anomalies, <metric filter>_count, <subscription>_forwarded_bytes, emf_parsing_errors, emf_validation_errors, incoming_bytes and incoming_events. The last six exist only with a threshold."
   type = object({
     create        = optional(bool, false)
     sns_topic_arn = optional(string, null)

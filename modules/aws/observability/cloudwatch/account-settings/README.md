@@ -125,6 +125,8 @@ AWS has these settings, but provider 6.75.0 does not.
 ### Security & Compliance Guardrails
 
 - **Nothing is on by default.** Settings for a whole account are easy to turn on and hard to notice.
+- **You can extend or limit each role**: `managed_policy_arns` attaches more policies, `permissions_boundary_arn` sets the upper limit. Both
+  are fields of a pipeline with `data_source` and of `s3_tables`.
 - **Each role is made for one use.** Only CloudWatch Logs can assume it, only for this account, and a pipeline role can only
   change logs of its own data source.
 - **The key is checked before anything is created:** enabled, yours, symmetric, and in the same account and Region.
@@ -151,6 +153,11 @@ statements, for `key_policy_statements` of `security/kms`:
 | High availability | All settings are Regional and managed by AWS. |
 | Logging | Changes are in CloudTrail. |
 | Alarms | Off by default: `alarms = { create = true }`. See [Alarms](#alarms). |
+| Encryption in transit | All calls to AWS use HTTPS. |
+| IAM | One role for each use. Add rights with `managed_policy_arns`, limit it with `permissions_boundary_arn`. |
+| Public access | Not public. |
+| Secrets | None. |
+| Cost | `log_storage_tier` makes old logs cheaper. |
 
 ## Requirements & Providers
 
@@ -409,6 +416,9 @@ module "account_settings" {
       processors = jsonencode([
         { ocsf = { version = "1.5", mapping_version = "1.5.0", schema = { vpc_flow = null } } },
       ])
+
+      managed_policy_arns      = ["arn:aws:iam::111122223333:policy/platform-prod-logs-extra"]
+      permissions_boundary_arn = "arn:aws:iam::111122223333:policy/platform-prod-boundary"
     }
 
     payment-metrics = {
@@ -437,6 +447,9 @@ module "account_settings" {
   s3_tables = {
     create  = true
     sources = [{ name = "amazon_vpc", type = "flow" }]
+
+    managed_policy_arns      = ["arn:aws:iam::111122223333:policy/platform-prod-logs-extra"]
+    permissions_boundary_arn = "arn:aws:iam::111122223333:policy/platform-prod-boundary"
   }
 
   alarms = {
@@ -480,8 +493,8 @@ output "log_archive_bucket" {
 | `telemetry_enrichment` | Adds the tags of your resources to metrics and logs. | `bool` | `false` | No |
 | `otel_enrichment` | `{ create = false, include = {}, exclude = {} }`. Both map a namespace to metric names, `[]` for all. **Costs money.** | `object({...})` | `{}` | No |
 | `resource_metrics` | Label to `{ resource_arn, metrics = [] }`. ElastiCache replication groups only. **Costs money.** | `map(object({...}))` | `{}` | No |
-| `pipelines` | Name to `{ data_source = { name, type }, processors = "[]" }`, or `{ body }` for your own configuration. At most 20 steps. | `map(object({...}))` | `{}` | No |
-| `s3_tables` | `{ create = false, sources = [{ name = "*", type = "*" }] }`. The default sends all logs. | `object({...})` | `{}` | No |
+| `pipelines` | Name to `{ data_source = { name, type }, processors = "[]", managed_policy_arns = [], permissions_boundary_arn = null }`, or `{ body }` for your own configuration. At most 20 steps. | `map(object({...}))` | `{}` | No |
+| `s3_tables` | `{ create = false, sources = [{ name = "*", type = "*" }], managed_policy_arns = [], permissions_boundary_arn = null }`. The default sends all logs. | `object({...})` | `{}` | No |
 | `alarms` | `{ create = false, sns_topic_arn = null, disabled = [], thresholds = {} }`. See [Alarms](#alarms). | `object({...})` | `{}` | No |
 
 ## Outputs Specification

@@ -2131,3 +2131,46 @@ run "alarm_canary_above_100" {
 
   expect_failures = [var.alarms]
 }
+
+run "alarm_canary_duration" {
+  command = plan
+
+  variables {
+    alarms = { create = true, thresholds = { home_duration = 20000 } }
+  }
+
+  assert {
+    condition     = local.alarms["home_duration"].metric_name == "Duration" && local.alarms["home_duration"].namespace == "CloudWatchSynthetics" && local.alarms["home_duration"].dimensions.CanaryName == "orders-dev-shop-home" && local.alarms["home_duration"].statistic == "Average" && local.alarms["home_duration"].threshold == 20000 && local.alarms["home_duration"].comparison_operator == "GreaterThanOrEqualToThreshold" && local.alarms["home_duration"].treat_missing_data == "notBreaching"
+    error_message = "A slow canary must alarm."
+  }
+}
+
+run "alarm_canary_duration_disabled" {
+  command = plan
+
+  variables {
+    alarms = { create = true, disabled = ["home_duration"], thresholds = { home_duration = 20000 } }
+  }
+
+  assert {
+    condition     = jsonencode(keys(local.alarms)) == jsonencode(["home_failing"])
+    error_message = "disabled must win, also over a threshold."
+  }
+}
+
+run "monitor_alarm_page_speed" {
+  command = plan
+
+  variables {
+    canaries        = {}
+    kms_key_arn     = null
+    artifact_bucket = null
+    app_monitors    = { web = { domains = ["shop.example.com"] }, errors-only = { domains = ["docs.example.com"], telemetries = ["errors"] } }
+    alarms          = { create = true, thresholds = { web_page_speed = 2500, errors-only_page_speed = 2500 } }
+  }
+
+  assert {
+    condition     = local.alarms["web_page_speed"].metric_name == "WebVitalsLargestContentfulPaint" && local.alarms["web_page_speed"].namespace == "AWS/RUM" && local.alarms["web_page_speed"].extended_statistic == "p75" && local.alarms["web_page_speed"].threshold == 2500 && local.alarms["web_page_speed"].period == 900 && !contains(keys(local.alarms), "errors-only_page_speed")
+    error_message = "Only a monitor that records speed may have this alarm."
+  }
+}

@@ -262,6 +262,9 @@ module "log_group" {
       incoming_bytes          = 5000000000
       incoming_events         = 1
       archive_delivery_errors = 100
+      archive_forwarded_bytes = 1000000000
+      emf_parsing_errors      = 1
+      emf_validation_errors   = 1
     }
   }
 }

@@ -210,6 +210,9 @@ module "account_settings" {
       processors = jsonencode([
         { ocsf = { version = "1.5", mapping_version = "1.5.0", schema = { vpc_flow = null } } },
       ])
+
+      managed_policy_arns      = ["arn:aws:iam::111122223333:policy/platform-prod-logs-extra"]
+      permissions_boundary_arn = "arn:aws:iam::111122223333:policy/platform-prod-boundary"
     }
 
     payment-metrics = {
@@ -238,6 +241,9 @@ module "account_settings" {
   s3_tables = {
     create  = true
     sources = [{ name = "amazon_vpc", type = "flow" }]
+
+    managed_policy_arns      = ["arn:aws:iam::111122223333:policy/platform-prod-logs-extra"]
+    permissions_boundary_arn = "arn:aws:iam::111122223333:policy/platform-prod-boundary"
   }
 
   alarms = {

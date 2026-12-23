@@ -8,6 +8,7 @@ module "role" {
   tags                     = var.tags
   description              = "Lets the CloudWatch metric stream ${local.stream_names[each.key]} write to its Firehose stream."
   trusted_services         = ["streams.metrics.cloudwatch.amazonaws.com"]
+  managed_policy_arns      = each.value.managed_policy_arns
   permissions_boundary_arn = each.value.permissions_boundary_arn
 
   inline_policies = {

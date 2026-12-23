@@ -234,6 +234,7 @@ module "export" {
     tool = {
       firehose_arn             = module.firehose["tool-metrics"].arn
       firehose_kms_key_arn     = module.kms.arn
+      managed_policy_arns      = ["arn:aws:iam::111122223333:policy/shop-prod-metrics-extra"]
       permissions_boundary_arn = "arn:aws:iam::111122223333:policy/shop-prod-boundary"
       output_format            = "opentelemetry1.0"
 

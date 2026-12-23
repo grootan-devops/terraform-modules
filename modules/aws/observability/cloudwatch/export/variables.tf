@@ -180,6 +180,7 @@ variable "metric_streams" {
       statistics   = set(string)
     })), [])
     include_linked_accounts  = optional(bool, false)
+    managed_policy_arns      = optional(list(string), [])
     permissions_boundary_arn = optional(string, null)
   }))
   default  = {}
@@ -255,6 +256,10 @@ variable "metric_streams" {
     error_message = "metric_streams permissions_boundary_arn must be the ARN of an IAM policy. Invalid keys: ${join(", ", [for key, stream in var.metric_streams : key if stream != null && !try(stream.permissions_boundary_arn == null || can(regex("^arn:aws[a-z-]*:iam::(aws|[0-9]{12}):policy/.+$", stream.permissions_boundary_arn)), false)])}."
   }
 
+  validation {
+    condition     = alltrue([for key, stream in var.metric_streams : stream == null || try(alltrue([for arn in stream.managed_policy_arns : can(regex("^arn:aws[a-z-]*:iam::(aws|[0-9]{12}):policy/.+$", arn))]) && length(distinct(stream.managed_policy_arns)) == length(stream.managed_policy_arns), false)])
+    error_message = "metric_streams managed_policy_arns must be ARNs of IAM policies, each only once. Invalid keys: ${join(", ", [for key, stream in var.metric_streams : key if !(stream == null || try(alltrue([for arn in stream.managed_policy_arns : can(regex("^arn:aws[a-z-]*:iam::(aws|[0-9]{12}):policy/.+$", arn))]) && length(distinct(stream.managed_policy_arns)) == length(stream.managed_policy_arns), false))])}."
+  }
 }
 
 variable "alarms" {

@@ -28,3 +28,4 @@ To move a call of `rum`:
 - The keys in `alarms` are now `<app monitor>_js_errors` and `<app monitor>_http_5xx`.
 - The outputs are now maps by key: `app_monitor_ids`, `app_monitor_names`, `app_monitor_arns`, `guest_policies` and
   `log_group_names`.
+- New alarms: `<canary>_duration` and `<app monitor>_page_speed`, only with a threshold.

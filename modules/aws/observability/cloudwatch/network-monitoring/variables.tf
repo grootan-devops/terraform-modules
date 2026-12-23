@@ -267,7 +267,7 @@ variable "flow_scope" {
 }
 
 variable "alarms" {
-  description = "Alarms for all three parts, off by default: set create = true. disabled skips single alarms and thresholds changes them. Both use the alarm keys <monitor>_availability, _performance, _packet_loss, _round_trip, _aws_line, _aws_network, _timeouts and _retransmissions. _round_trip, _timeouts and _retransmissions exist only with a threshold."
+  description = "Alarms for all three parts, off by default: set create = true. disabled skips single alarms and thresholds changes them. Both use the alarm keys <monitor>_availability, _performance, _traffic_monitored, _bytes_in, _bytes_out, _packet_loss, _round_trip, _aws_line, _aws_network, _timeouts and _retransmissions. _traffic_monitored, _bytes_in, _bytes_out, _round_trip, _timeouts and _retransmissions exist only with a threshold."
   type = object({
     create        = optional(bool, false)
     sns_topic_arn = optional(string, null)
@@ -298,7 +298,7 @@ variable "alarms" {
   }
 
   validation {
-    condition     = alltrue([for key, value in var.alarms.thresholds : value <= 100 if can(regex("_(availability|performance|packet_loss)$", key))])
-    error_message = "alarms.thresholds for _availability, _performance and _packet_loss are percentages, so at most 100. Invalid keys: ${join(", ", [for key, value in var.alarms.thresholds : key if can(regex("_(availability|performance|packet_loss)$", key)) && !try(value <= 100, false)])}."
+    condition     = alltrue([for key, value in var.alarms.thresholds : value <= 100 if can(regex("_(availability|performance|traffic_monitored|packet_loss)$", key))])
+    error_message = "alarms.thresholds for _availability, _performance, _traffic_monitored and _packet_loss are percentages, so at most 100. Invalid keys: ${join(", ", [for key, value in var.alarms.thresholds : key if can(regex("_(availability|performance|traffic_monitored|packet_loss)$", key)) && !try(value <= 100, false)])}."
   }
 }

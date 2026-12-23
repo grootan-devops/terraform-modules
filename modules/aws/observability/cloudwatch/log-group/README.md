@@ -151,6 +151,11 @@ People and roles that read encrypted logs need `kms:Decrypt` on the key too.
 | High availability | CloudWatch Logs is Regional and managed by AWS. |
 | Logging | This is the module for logs. Retention is always set: 7 days by default. |
 | Alarms | Off by default: `alarms = { create = true }`. See [Alarms](#alarms). |
+| Encryption in transit | All calls to AWS use HTTPS. |
+| IAM | `producers` allow AWS services to write, only to this log group. |
+| Public access | Not public. |
+| Secrets | `data_protection` can hide secrets in logs. |
+| Cost | 7 days by default. |
 
 ## Requirements & Providers
 
@@ -448,6 +453,9 @@ module "log_group" {
       incoming_bytes          = 5000000000
       incoming_events         = 1
       archive_delivery_errors = 100
+      archive_forwarded_bytes = 1000000000
+      emf_parsing_errors      = 1
+      emf_validation_errors   = 1
     }
   }
 }
@@ -506,7 +514,7 @@ module "debug_logs" {
 | `protection` | `{ deletion_protection_enabled = false, skip_destroy = false }`. | `object({...})` | `{}` | No |
 | `producers` | Label to `{ service, source_accounts = [], source_arns = [] }`. | `map(object({...}))` | `{}` | No |
 | `log_streams` | Names of streams to create in advance. | `set(string)` | `[]` | No |
-| `metric_filters` | Label to `{ pattern, metric_name, metric_namespace, metric_value, default_value = null, dimensions = {}, unit = "None", apply_on_transformed_logs = false }`. | `map(object({...}))` | `{}` | No |
+| `metric_filters` | Label to `{ pattern, metric_name, metric_value, metric_namespace = "<application>-<environment>-<name>", default_value = null, dimensions = {}, unit = "None", apply_on_transformed_logs = false }`. | `map(object({...}))` | `{}` | No |
 | `subscription_filters` | Label to `{ destination_arn, filter_pattern = "", role_arn = null, distribution = null, emit_system_fields = null, apply_on_transformed_logs = false }`. At most 5. | `map(object({...}))` | `{}` | No |
 | `data_protection` | `{ create = false, description, data_identifiers = [], audit_destinations = {}, custom_data_identifiers = {} }`. | `object({...})` | `{}` | No |
 | `index_policy` | `{ create = false, fields = {} }`. A field is `{ type = "FIELD_INDEX" }` or `FACET`. | `object({...})` | `{}` | No |
@@ -556,12 +564,15 @@ module "debug_logs" {
 | `transformation_errors` | `transformer` could not read this many lines, in 5 minutes | 1 |
 | `anomalies` | `anomaly_detector` found this many of high priority, in 5 minutes | 1 |
 | `<metric filter>_count` | The metric of the filter adds up to this, in 5 minutes | None: only with a threshold |
+| `<subscription>_forwarded_bytes` | This many compressed bytes go to the destination in one hour | None: only with a threshold |
+| `emf_parsing_errors` | This many log lines look like metrics, but CloudWatch cannot read them, in 5 minutes. Start with `1` if your app writes metrics into its logs | None: only with a threshold |
+| `emf_validation_errors` | This many metrics in log lines have a wrong name, unit or dimension, in 5 minutes | None: only with a threshold |
 | `incoming_bytes` | This many bytes arrive in one hour. Finds a debug setting before the bill does | None: only with a threshold |
 | `incoming_events` | **Fewer** lines than this arrive in one hour. Finds an app that stopped | None: only with a threshold |
 
 - A log group with only the required inputs has no alarm until you give a threshold.
-- `<metric filter>_count` works for filters without `dimensions`. It reads the metric by its name, so give each log group its
-  own `metric_name` or `metric_namespace`. For an average or p99 use `observability/cloudwatch/alarm`.
+- `<metric filter>_count` works for filters without `dimensions`. It reads the metric by its name. Leave `metric_namespace` out and each log
+  group has its own metric; two log groups with the same namespace and `metric_name` are counted together. For an average or p99 use `observability/cloudwatch/alarm`.
 
 ### What can fail
 

@@ -125,6 +125,11 @@ Every argument of the three resources in `hashicorp/aws` v6.75.0, and the input 
 | High availability | Managed by AWS in the Region. |
 | Logging | The module creates no log group. CloudTrail records the calls. |
 | Alarms | None. OAM publishes no metric. Alarms on metrics of other accounts are in the [complete example](#complete-production-example). |
+| Encryption in transit | All calls to AWS use HTTPS. |
+| IAM | The sink policy names who may connect. |
+| Public access | Only the accounts or organization that you name. |
+| Secrets | None. |
+| Cost | Free for metrics and logs. The first copy of traces is free. |
 
 ## Requirements & Providers
 

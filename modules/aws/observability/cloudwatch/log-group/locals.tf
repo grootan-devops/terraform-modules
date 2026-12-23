@@ -65,9 +65,21 @@ locals {
       }
     },
     {
+      for key in keys(var.subscription_filters) : "${key}_forwarded_bytes" => {
+        problem    = "Subscription ${key} of ${var.log_group_name} sends more in an hour than expected, and the destination costs money. Make the filter pattern narrower."
+        query      = "SELECT SUM(ForwardedBytes) FROM \"AWS/Logs\" WHERE LogGroupName = '${var.log_group_name}' AND FilterName = '${local.rendered_name}-${key}'"
+        operator   = "GreaterThanOrEqualToThreshold"
+        threshold  = null
+        period     = 3600
+        periods    = 1
+        datapoints = 1
+        missing    = "notBreaching"
+      }
+    },
+    {
       for key, filter in var.metric_filters : "${key}_count" => {
         problem    = "Metric filter ${key} of ${var.log_group_name} counted too much in 5 minutes. Search the log group with the pattern of the filter."
-        query      = "SELECT SUM(\"${filter.metric_name}\") FROM \"${filter.metric_namespace}\""
+        query      = "SELECT SUM(\"${filter.metric_name}\") FROM \"${coalesce(filter.metric_namespace, local.rendered_name)}\""
         operator   = "GreaterThanOrEqualToThreshold"
         threshold  = null
         period     = 300
@@ -107,6 +119,26 @@ locals {
         operator   = "GreaterThanOrEqualToThreshold"
         threshold  = null
         period     = 3600
+        periods    = 1
+        datapoints = 1
+        missing    = "notBreaching"
+      }
+      emf_parsing_errors = {
+        problem    = "${var.log_group_name} gets metrics inside log lines that CloudWatch cannot read, so these metrics are missing. Compare a line with the embedded metric format."
+        query      = "SELECT SUM(EMFParsingErrors) FROM SCHEMA(\"AWS/Logs\", LogGroupName) WHERE LogGroupName = '${var.log_group_name}'"
+        operator   = "GreaterThanOrEqualToThreshold"
+        threshold  = null
+        period     = 300
+        periods    = 1
+        datapoints = 1
+        missing    = "notBreaching"
+      }
+      emf_validation_errors = {
+        problem    = "${var.log_group_name} gets metrics inside log lines with wrong names, units or too many dimensions, so these metrics are missing. Compare a line with the embedded metric format."
+        query      = "SELECT SUM(EMFValidationErrors) FROM SCHEMA(\"AWS/Logs\", LogGroupName) WHERE LogGroupName = '${var.log_group_name}'"
+        operator   = "GreaterThanOrEqualToThreshold"
+        threshold  = null
+        period     = 300
         periods    = 1
         datapoints = 1
         missing    = "notBreaching"

@@ -1164,11 +1164,11 @@ run "alarms_with_thresholds" {
     probe_monitors    = { dc-ipv6 = { probes = { ping = { source_subnet_arn = "arn:aws:ec2:eu-west-1:111122223333:subnet/subnet-0a1", destination = "192.0.2.10" } } } }
     flow_monitors     = { apps = { local = ["eu-west-1"] } }
 
-    alarms = { create = true, thresholds = { dc-ipv6_round_trip = 11, apps_timeouts = 12, apps_retransmissions = 13 } }
+    alarms = { create = true, thresholds = { dc-ipv6_round_trip = 11, apps_timeouts = 12, apps_retransmissions = 13, web_traffic_monitored = 80, web_bytes_in = 14, web_bytes_out = 15 } }
   }
 
   assert {
-    condition     = length(local.alarms) == 8
+    condition     = length(local.alarms) == 11
     error_message = "A threshold must turn on an alarm that needs one."
   }
 
@@ -1196,7 +1196,7 @@ run "alarms_all_disabled" {
     probe_monitors    = { dc-ipv6 = { probes = { ping = { source_subnet_arn = "arn:aws:ec2:eu-west-1:111122223333:subnet/subnet-0a1", destination = "192.0.2.10" } } } }
     flow_monitors     = { apps = { local = ["eu-west-1"] } }
 
-    alarms = { create = true, disabled = ["apps_aws_network", "apps_retransmissions", "apps_timeouts", "dc-ipv6_aws_line", "dc-ipv6_packet_loss", "dc-ipv6_round_trip", "web_availability", "web_performance"], thresholds = { web_availability = 7 } }
+    alarms = { create = true, disabled = ["apps_aws_network", "apps_retransmissions", "apps_timeouts", "dc-ipv6_aws_line", "dc-ipv6_packet_loss", "dc-ipv6_round_trip", "web_availability", "web_bytes_in", "web_bytes_out", "web_performance", "web_traffic_monitored"], thresholds = { web_availability = 7 } }
   }
 
   assert {
@@ -1371,4 +1371,29 @@ run "alarms_round_trip_above_100" {
     condition     = local.alarms["dc-ipv6_round_trip"].threshold == 101
     error_message = "The round trip is not a percentage."
   }
+}
+
+run "alarms_internet_traffic" {
+  command = plan
+
+  variables {
+    internet_monitors = { web = { resource_arns = ["arn:aws:ec2:eu-west-1:111122223333:vpc/vpc-0a1"] } }
+    alarms            = { create = true, thresholds = { web_traffic_monitored = 80, web_bytes_in = 14, web_bytes_out = 15 } }
+  }
+
+  assert {
+    condition     = strcontains(local.alarms["web_traffic_monitored"].metric_queries.q1.expression, "MIN(TrafficMonitoredPercent)") && local.alarms["web_traffic_monitored"].comparison_operator == "LessThanThreshold" && local.alarms["web_traffic_monitored"].evaluation_periods == 3 && strcontains(local.alarms["web_bytes_in"].metric_queries.q1.expression, "SUM(BytesIn)") && strcontains(local.alarms["web_bytes_out"].metric_queries.q1.expression, "SUM(BytesOut)") && alltrue([for key in ["web_traffic_monitored", "web_bytes_in", "web_bytes_out"] : local.alarms[key].metric_queries.q1.period == 3600 && endswith(local.alarms[key].metric_queries.q1.expression, "-web'")])
+    error_message = "Each alarm must read its metric of this monitor, each hour."
+  }
+}
+
+run "alarms_traffic_above_100" {
+  command = plan
+
+  variables {
+    internet_monitors = { web = { resource_arns = ["arn:aws:ec2:eu-west-1:111122223333:vpc/vpc-0a1"] } }
+    alarms            = { thresholds = { web_traffic_monitored = 101 } }
+  }
+
+  expect_failures = [var.alarms]
 }

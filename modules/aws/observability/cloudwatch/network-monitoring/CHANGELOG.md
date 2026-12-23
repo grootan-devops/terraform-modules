@@ -22,3 +22,4 @@ It replaces three modules of this repository, which were never released:
 Needs Terraform `>= 1.17.0`.
 
 - New: `alarms`, off by default, for all three parts.
+- New alarms: `<internet monitor>_traffic_monitored`, `_bytes_in` and `_bytes_out`, only with a threshold.

@@ -183,6 +183,11 @@ The Terraform provider has no resource or argument for these settings (checked w
 | High availability | Managed by AWS in the Region. For probes use subnets in two or more Availability Zones. |
 | Logging | Internet Monitor writes to `/aws/internet-monitor/<name>/...`. The others write only metrics. The module creates no log group. |
 | Alarms | Off by default: `alarms = { create = true }`. See [Alarms](#alarms). |
+| Encryption in transit | All calls to AWS use HTTPS. |
+| IAM | Creates no role. |
+| Public access | Not public. |
+| Secrets | None. |
+| Cost | **Set a retention on the log groups that AWS creates for internet monitors.** They grow for ever otherwise. |
 
 ## Requirements & Providers
 
@@ -431,6 +436,9 @@ module "network" {
       datacenter_packet_loss = 2
       datacenter_round_trip  = 20000
       storage_timeouts       = 100
+      web_bytes_out          = 500000000000
+      web_bytes_in           = 100000000000
+      web_traffic_monitored  = 80
     }
   }
 }
@@ -549,6 +557,9 @@ Import: internet, probe and flow monitors by name, a probe by `<monitor name>,<p
 | --- | --- | --- |
 | `<internet monitor>_availability` | Fewer users than this reach you, in percent | `health_event_thresholds.availability` of the monitor |
 | `<internet monitor>_performance` | Fewer users than this have a fast connection, in percent | `health_event_thresholds.performance` of the monitor |
+| `<internet monitor>_traffic_monitored` | The monitor sees less than this share of your traffic for 3 hours, in percent | None: only with a threshold |
+| `<internet monitor>_bytes_in` | Users send this many bytes in one hour | None: only with a threshold |
+| `<internet monitor>_bytes_out` | Users load this many bytes in one hour. Finds a bot before the bill does | None: only with a threshold |
 | `<probe monitor>_packet_loss` | One of its probes loses this much, in percent, or sends no data | 5 |
 | `<probe monitor>_aws_line` | AWS has a problem on the line | 1. The metric is 0 or 100 |
 | `<probe monitor>_round_trip` | One of its probes needs this long, in **microseconds** | None: only with a threshold |
@@ -556,8 +567,8 @@ Import: internet, probe and flow monitors by name, a probe by `<monitor name>,<p
 | `<flow monitor>_timeouts` | This many timeouts in 5 minutes | None: only with a threshold |
 | `<flow monitor>_retransmissions` | This many packets sent again in 5 minutes | None: only with a threshold |
 
-- Three alarms have no default, because only you know what is normal for your line and your traffic.
-- Internet and flow alarms look back 25 minutes, as AWS asks. Probe alarms need three bad minutes of five, and
+- Six alarms have no default, because only you know what is normal for your line and your traffic.
+- Availability, performance and flow alarms look back 25 minutes, as AWS asks. Probe alarms need three bad minutes of five, and
   `_round_trip` five of five.
 - AWS documents no dimensions for probe metrics. The module uses `Monitor`, the name that Grafana uses. If it were wrong,
   `_packet_loss` would go off, because it also reports missing data.

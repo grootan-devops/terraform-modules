@@ -60,6 +60,42 @@ locals {
       }
     },
     {
+      for key in keys(var.internet_monitors) : "${key}_traffic_monitored" => {
+        problem    = "Internet monitor ${key} watches too little of your traffic, so it can miss problems. Raise max_city_networks or traffic_percentage."
+        query      = "SELECT MIN(TrafficMonitoredPercent) FROM SCHEMA(\"AWS/InternetMonitor\", MeasurementSource, MonitorName) WHERE MonitorName = '${local.rendered_name}-${key}'"
+        operator   = "LessThanThreshold"
+        threshold  = null
+        period     = 3600
+        periods    = 3
+        datapoints = 3
+        missing    = "notBreaching"
+      }
+    },
+    {
+      for key in keys(var.internet_monitors) : "${key}_bytes_in" => {
+        problem    = "Users of internet monitor ${key} send more in an hour than expected. Look for an attack or a large upload."
+        query      = "SELECT SUM(BytesIn) FROM SCHEMA(\"AWS/InternetMonitor\", MeasurementSource, MonitorName) WHERE MonitorName = '${local.rendered_name}-${key}'"
+        operator   = "GreaterThanOrEqualToThreshold"
+        threshold  = null
+        period     = 3600
+        periods    = 1
+        datapoints = 1
+        missing    = "notBreaching"
+      }
+    },
+    {
+      for key in keys(var.internet_monitors) : "${key}_bytes_out" => {
+        problem    = "Users of internet monitor ${key} load more in an hour than expected, and AWS charges for this traffic. Look for a bot or a large file."
+        query      = "SELECT SUM(BytesOut) FROM SCHEMA(\"AWS/InternetMonitor\", MeasurementSource, MonitorName) WHERE MonitorName = '${local.rendered_name}-${key}'"
+        operator   = "GreaterThanOrEqualToThreshold"
+        threshold  = null
+        period     = 3600
+        periods    = 1
+        datapoints = 1
+        missing    = "notBreaching"
+      }
+    },
+    {
       for key in keys(var.probe_monitors) : "${key}_packet_loss" => {
         problem    = "Packets get lost on at least one probe of ${key}, or the probes send no data. Check Direct Connect or the VPN, and the firewalls."
         query      = "SELECT MAX(PacketLoss) FROM \"AWS/NetworkMonitor\" WHERE Monitor = '${local.rendered_name}-${key}'"

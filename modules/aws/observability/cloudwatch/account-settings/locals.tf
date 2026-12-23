@@ -15,7 +15,9 @@ locals {
   roles = merge(
     {
       for key, pipeline in var.pipelines : "pipeline-${key}" => {
-        source_arn = "${local.log_groups_arn}:*"
+        source_arn               = "${local.log_groups_arn}:*"
+        managed_policy_arns      = pipeline.managed_policy_arns
+        permissions_boundary_arn = pipeline.permissions_boundary_arn
         statements = {
           Process = {
             actions   = ["logs:ProcessWithPipeline"]
@@ -31,7 +33,9 @@ locals {
     },
     {
       for key in var.s3_tables.create ? ["s3-tables"] : [] : key => {
-        source_arn = "${local.log_groups_arn}:*"
+        source_arn               = "${local.log_groups_arn}:*"
+        managed_policy_arns      = var.s3_tables.managed_policy_arns
+        permissions_boundary_arn = var.s3_tables.permissions_boundary_arn
         statements = {
           WriteTables = {
             actions   = ["logs:IntegrateWithS3Table"]

@@ -206,7 +206,7 @@ module "website_monitoring" {
     create        = true
     sns_topic_arn = module.alerts.arn
     disabled      = ["docs_js_errors"]
-    thresholds    = { checkout_failing = 100, shop_js_errors = 50 }
+    thresholds    = { checkout_failing = 100, checkout_duration = 20000, shop_js_errors = 50, shop_page_speed = 2500 }
   }
 }
 

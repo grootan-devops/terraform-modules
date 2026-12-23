@@ -1407,3 +1407,116 @@ run "alarms_without_policy" {
 
   expect_failures = [var.alarms]
 }
+
+run "roles_extended" {
+  command = plan
+
+  variables {
+    encryption = "aws_key"
+    pipelines  = { vpc-flow = { data_source = { name = "amazon_vpc", type = "flow" }, managed_policy_arns = ["arn:aws:iam::111122223333:policy/extra"], permissions_boundary_arn = "arn:aws:iam::111122223333:policy/limit" } }
+    s3_tables  = { create = true, managed_policy_arns = ["arn:aws:iam::111122223333:policy/limit"], permissions_boundary_arn = "arn:aws:iam::111122223333:policy/extra" }
+  }
+
+  assert {
+    condition     = { for key, role in local.roles : key => concat(role.managed_policy_arns, [role.permissions_boundary_arn]) } == { pipeline-vpc-flow = ["arn:aws:iam::111122223333:policy/extra", "arn:aws:iam::111122223333:policy/limit"], s3-tables = ["arn:aws:iam::111122223333:policy/limit", "arn:aws:iam::111122223333:policy/extra"] }
+    error_message = "Each role must get its own policies and limit."
+  }
+}
+
+run "roles_not_extended" {
+  command = plan
+
+  variables {
+    encryption = "aws_key"
+    pipelines  = { vpc-flow = { data_source = { name = "amazon_vpc", type = "flow" } } }
+    s3_tables  = { create = true }
+  }
+
+  assert {
+    condition     = alltrue([for role in values(local.roles) : length(role.managed_policy_arns) == 0 && role.permissions_boundary_arn == null])
+    error_message = "Nothing may be added by default."
+  }
+}
+
+run "rejects_pipeline_policy" {
+  command = plan
+
+  variables {
+    pipelines = { vpc-flow = { data_source = { name = "amazon_vpc", type = "flow" }, managed_policy_arns = ["extra"] } }
+  }
+
+  expect_failures = [var.pipelines]
+}
+
+run "rejects_pipeline_policy_twice" {
+  command = plan
+
+  variables {
+    pipelines = { vpc-flow = { data_source = { name = "amazon_vpc", type = "flow" }, managed_policy_arns = ["arn:aws:iam::111122223333:policy/extra", "arn:aws:iam::111122223333:policy/extra"] } }
+  }
+
+  expect_failures = [var.pipelines]
+}
+
+run "rejects_pipeline_boundary" {
+  command = plan
+
+  variables {
+    pipelines = { vpc-flow = { data_source = { name = "amazon_vpc", type = "flow" }, permissions_boundary_arn = "limit" } }
+  }
+
+  expect_failures = [var.pipelines]
+}
+
+run "rejects_pipeline_policy_with_body" {
+  command = plan
+
+  variables {
+    pipelines = { own-body = { body = "pipeline: {}", managed_policy_arns = ["arn:aws:iam::111122223333:policy/extra"] } }
+  }
+
+  expect_failures = [var.pipelines]
+}
+
+run "rejects_pipeline_boundary_with_body" {
+  command = plan
+
+  variables {
+    pipelines = { own-body = { body = "pipeline: {}", permissions_boundary_arn = "arn:aws:iam::111122223333:policy/limit" } }
+  }
+
+  expect_failures = [var.pipelines]
+}
+
+run "rejects_s3_tables_policy" {
+  command = plan
+
+  variables {
+    encryption = "aws_key"
+    s3_tables  = { create = true, managed_policy_arns = ["extra"] }
+  }
+
+  expect_failures = [var.s3_tables]
+}
+
+run "rejects_s3_tables_policy_twice" {
+  command = plan
+
+  variables {
+    encryption = "aws_key"
+    s3_tables  = { create = true, managed_policy_arns = ["arn:aws:iam::111122223333:policy/extra", "arn:aws:iam::111122223333:policy/extra"] }
+  }
+
+  expect_failures = [var.s3_tables]
+}
+
+run "rejects_s3_tables_boundary" {
+  command = plan
+
+  variables {
+    encryption = "aws_key"
+    s3_tables  = { create = true, permissions_boundary_arn = "limit" }
+  }
+
+  expect_failures = [var.s3_tables]
+}

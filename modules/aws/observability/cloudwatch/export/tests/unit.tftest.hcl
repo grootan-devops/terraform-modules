@@ -1808,3 +1808,36 @@ run "stream_key_uppercase" {
 
   expect_failures = [var.metric_streams]
 }
+
+run "stream_role_extended" {
+  command = plan
+
+  variables {
+    metric_streams = { main = { firehose_arn = "arn:aws:firehose:us-east-1:111122223333:deliverystream/orders-dev-metrics", all_metrics = true, managed_policy_arns = ["arn:aws:iam::111122223333:policy/extra"], permissions_boundary_arn = "arn:aws:iam::111122223333:policy/limit" } }
+  }
+
+  assert {
+    condition     = length(module.role) == 1
+    error_message = "The role must take more policies and a limit."
+  }
+}
+
+run "stream_policy_name" {
+  command = plan
+
+  variables {
+    metric_streams = { main = { firehose_arn = "arn:aws:firehose:us-east-1:111122223333:deliverystream/orders-dev-metrics", all_metrics = true, managed_policy_arns = ["extra"] } }
+  }
+
+  expect_failures = [var.metric_streams]
+}
+
+run "stream_policy_twice" {
+  command = plan
+
+  variables {
+    metric_streams = { main = { firehose_arn = "arn:aws:firehose:us-east-1:111122223333:deliverystream/orders-dev-metrics", all_metrics = true, managed_policy_arns = ["arn:aws:iam::111122223333:policy/extra", "arn:aws:iam::111122223333:policy/extra"] } }
+  }
+
+  expect_failures = [var.metric_streams]
+}

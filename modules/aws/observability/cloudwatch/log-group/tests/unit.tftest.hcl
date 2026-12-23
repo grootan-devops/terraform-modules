@@ -2836,11 +2836,11 @@ run "alarms_with_thresholds" {
       routes = { pattern = "{ $.route = * }", metric_name = "Routes", metric_namespace = "Orders/Api", metric_value = "1", dimensions = { Route = "$.route" } }
     }
 
-    alarms = { create = true, thresholds = { errors_count = 11, incoming_bytes = 12, incoming_events = 13 } }
+    alarms = { create = true, thresholds = { errors_count = 11, incoming_bytes = 12, incoming_events = 13, archive_forwarded_bytes = 14, emf_parsing_errors = 15, emf_validation_errors = 16 } }
   }
 
   assert {
-    condition     = length(local.alarms) == 7
+    condition     = length(local.alarms) == 10
     error_message = "A threshold must turn on an alarm that needs one."
   }
 
@@ -2872,7 +2872,7 @@ run "alarms_all_disabled" {
       routes = { pattern = "{ $.route = * }", metric_name = "Routes", metric_namespace = "Orders/Api", metric_value = "1", dimensions = { Route = "$.route" } }
     }
 
-    alarms = { create = true, disabled = ["anomalies", "archive_delivery_errors", "archive_delivery_throttling", "errors_count", "incoming_bytes", "incoming_events", "transformation_errors"], thresholds = { archive_delivery_errors = 7 } }
+    alarms = { create = true, disabled = ["anomalies", "archive_delivery_errors", "archive_delivery_throttling", "archive_forwarded_bytes", "emf_parsing_errors", "emf_validation_errors", "errors_count", "incoming_bytes", "incoming_events", "transformation_errors"], thresholds = { archive_delivery_errors = 7 } }
   }
 
   assert {
@@ -3069,5 +3069,38 @@ run "alarms_plain_log_group" {
   assert {
     condition     = length(local.alarms) == 0
     error_message = "A plain log group has no alarm without a threshold."
+  }
+}
+
+run "alarms_formats_and_volume" {
+  command = plan
+
+  variables {
+    subscription_filters = { archive = { destination_arn = "arn:aws:lambda:us-east-1:111122223333:function:logs" } }
+    alarms               = { create = true, thresholds = { archive_forwarded_bytes = 14, emf_parsing_errors = 1, emf_validation_errors = 1 } }
+  }
+
+  assert {
+    condition     = strcontains(local.alarms["archive_forwarded_bytes"].metric_queries.q1.expression, "SUM(ForwardedBytes) FROM \"AWS/Logs\"") && strcontains(local.alarms["archive_forwarded_bytes"].metric_queries.q1.expression, "-archive'") && local.alarms["archive_forwarded_bytes"].metric_queries.q1.period == 3600
+    error_message = "Only this subscription may be counted, each hour."
+  }
+
+  assert {
+    condition     = strcontains(local.alarms["emf_parsing_errors"].metric_queries.q1.expression, "SUM(EMFParsingErrors)") && strcontains(local.alarms["emf_validation_errors"].metric_queries.q1.expression, "SUM(EMFValidationErrors)") && strcontains(local.alarms["emf_parsing_errors"].metric_queries.q1.expression, "LogGroupName = '${var.log_group_name}'")
+    error_message = "Only this log group may be counted."
+  }
+}
+
+run "metric_filter_own_namespace" {
+  command = plan
+
+  variables {
+    metric_filters = { errors = { pattern = "ERROR", metric_name = "Errors", metric_value = "1" } }
+    alarms         = { create = true, thresholds = { errors_count = 1 } }
+  }
+
+  assert {
+    condition     = aws_cloudwatch_log_metric_filter.this["errors"].metric_transformation[0].namespace == local.rendered_name && strcontains(local.alarms["errors_count"].metric_queries.q1.expression, "FROM \"${local.rendered_name}\"")
+    error_message = "Each log group must have its own metric by default."
   }
 }

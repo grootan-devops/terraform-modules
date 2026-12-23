@@ -80,6 +80,7 @@ Metrics. **Each metric stream needs exactly one of the first three**, because AW
 | `output_format` | `json`, `opentelemetry1.0` or `opentelemetry0.7` | `"json"` |
 | `additional_statistics` | List of `{ namespace, metric_names, statistics }`, at most 100 entries, each with up to 100 metrics and 20 statistics | `[]` |
 | `include_linked_accounts` | Also sends metrics of linked accounts. Only in a monitoring account | `false` |
+| `managed_policy_arns` | ARNs of more policies for the role | `[]` |
 | `permissions_boundary_arn` | Policy that limits the role | `null` |
 
 #### Accounts and Regions
@@ -177,6 +178,11 @@ Terraform.
 | High availability | Managed by AWS in the Region. |
 | Logging | This is the module for logs. CloudTrail records the calls, and Firehose logs its own errors. |
 | Alarms | `<stream>_publish_errors`, off by default. AWS has no such metric for log deliveries here. See [Alarms](#alarms). |
+| Encryption in transit | All calls to AWS use HTTPS. |
+| IAM | One role for each metric stream. Add rights with `managed_policy_arns`, limit it with `permissions_boundary_arn`. |
+| Public access | Not public. |
+| Secrets | None. |
+| Cost | You pay for each GB and each metric. The destination decides how long data stays. |
 
 ## Requirements & Providers
 
@@ -468,6 +474,7 @@ module "export" {
     tool = {
       firehose_arn             = module.firehose["tool-metrics"].arn
       firehose_kms_key_arn     = module.kms.arn
+      managed_policy_arns      = ["arn:aws:iam::111122223333:policy/shop-prod-metrics-extra"]
       permissions_boundary_arn = "arn:aws:iam::111122223333:policy/shop-prod-boundary"
       output_format            = "opentelemetry1.0"
 

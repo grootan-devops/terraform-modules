@@ -145,6 +145,11 @@ The Terraform provider has no argument for these settings (checked with 6.75.0 o
 | High availability | A dashboard belongs to the account and opens in every Region. Rules are Regional and managed by AWS. |
 | Logging | The module creates no log group. CloudTrail records the calls. |
 | Alarms | None of its own: use `observability/cloudwatch/alarm`. The complete example has an alarm on a rule, and shows alarms on a dashboard. |
+| Encryption in transit | All calls to AWS use HTTPS. |
+| IAM | Creates no role. |
+| Public access | Not public. |
+| Secrets | None. |
+| Cost | You pay for each dashboard and rule. Nothing grows. |
 
 ## Requirements & Providers
 

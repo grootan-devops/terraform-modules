@@ -13,3 +13,4 @@ It replaces `observability/cloudwatch/observability`, which was never released:
 - New: `log_policies`, `log_storage_tier`, `telemetry_enrichment`, `otel_enrichment`, `resource_metrics`, `pipelines`
   and `s3_tables`.
 - New: `alarms`, off by default, for pipelines, subscriptions and transformers.
+- `pipelines` and `s3_tables` take `managed_policy_arns` and `permissions_boundary_arn` for the roles of the module.

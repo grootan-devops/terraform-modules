@@ -113,6 +113,36 @@ locals {
     } if var.alarms.create && canary.enabled && !contains(var.alarms.disabled, "${key}_failing")
   }
 
+  slow_canary_alarms = {
+    for key, canary in var.canaries : "${key}_duration" => {
+      description         = "Canary ${local.canary_names[key]} is slow: its runs take ${lookup(var.alarms.thresholds, "${key}_duration", 0)} milliseconds or more. Open the canary in CloudWatch Synthetics and look which step takes long."
+      namespace           = "CloudWatchSynthetics"
+      metric_name         = "Duration"
+      dimensions          = { CanaryName = aws_synthetics_canary.this[key].name }
+      statistic           = "Average"
+      period              = startswith(canary.schedule, "cron") ? 3600 : max(300, local.seconds_between_runs[key])
+      evaluation_periods  = local.seconds_between_runs[key] == 0 ? 1 : 2
+      comparison_operator = "GreaterThanOrEqualToThreshold"
+      threshold           = var.alarms.thresholds["${key}_duration"]
+      treat_missing_data  = "notBreaching"
+    } if var.alarms.create && canary.enabled && !contains(var.alarms.disabled, "${key}_duration") && contains(keys(var.alarms.thresholds), "${key}_duration")
+  }
+
+  slow_page_alarms = {
+    for key, monitor in var.app_monitors : "${key}_page_speed" => {
+      description         = "Site ${aws_rum_app_monitor.this[key].name} is slow: for one of four visits the main content needs ${lookup(var.alarms.thresholds, "${key}_page_speed", 0)} milliseconds or more to appear. Look at the Performance tab of the app monitor."
+      namespace           = "AWS/RUM"
+      metric_name         = "WebVitalsLargestContentfulPaint"
+      dimensions          = { application_name = aws_rum_app_monitor.this[key].name }
+      extended_statistic  = "p75"
+      period              = 900
+      evaluation_periods  = 2
+      comparison_operator = "GreaterThanOrEqualToThreshold"
+      threshold           = var.alarms.thresholds["${key}_page_speed"]
+      treat_missing_data  = "notBreaching"
+    } if var.alarms.create && !contains(var.alarms.disabled, "${key}_page_speed") && contains(keys(var.alarms.thresholds), "${key}_page_speed") && contains(monitor.telemetries, "performance")
+  }
+
   visitor_problems = {
     js_errors = {
       telemetry   = "errors"
@@ -143,8 +173,8 @@ locals {
     }
   ]...)
 
-  alarms = merge(local.canary_alarms, local.visitor_alarms)
+  alarms = merge(local.canary_alarms, local.slow_canary_alarms, local.visitor_alarms, local.slow_page_alarms)
 
-  canary_alarm_keys  = [for key in keys(var.canaries) : "${key}_failing"]
-  visitor_alarm_keys = flatten([for key in keys(var.app_monitors) : ["${key}_js_errors", "${key}_http_5xx"]])
+  canary_alarm_keys  = flatten([for key in keys(var.canaries) : ["${key}_failing", "${key}_duration"]])
+  visitor_alarm_keys = flatten([for key in keys(var.app_monitors) : ["${key}_js_errors", "${key}_http_5xx", "${key}_page_speed"]])
 }

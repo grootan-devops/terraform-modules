@@ -189,6 +189,9 @@ module "network" {
       datacenter_packet_loss = 2
       datacenter_round_trip  = 20000
       storage_timeouts       = 100
+      web_bytes_out          = 500000000000
+      web_bytes_in           = 100000000000
+      web_traffic_monitored  = 80
     }
   }
 }

@@ -371,7 +371,7 @@ variable "app_monitors" {
 }
 
 variable "alarms" {
-  description = "Alarms for both parts, off by default: set create = true. disabled and thresholds use the alarm keys <canary>_failing (lowest good success rate in percent, 90 by default), and <app monitor>_js_errors and <app monitor>_http_5xx (count in 5 minutes in the recorded visits, 10 by default)."
+  description = "Alarms for both parts, off by default: set create = true. disabled and thresholds use the alarm keys <canary>_failing (lowest good success rate in percent, 90 by default), and <app monitor>_js_errors and <app monitor>_http_5xx (count in 5 minutes in the recorded visits, 10 by default). <canary>_duration and <app monitor>_page_speed, both in milliseconds, exist only with a threshold."
   type = object({
     create        = optional(bool, false)
     sns_topic_arn = optional(string, null)

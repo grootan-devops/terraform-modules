@@ -44,7 +44,7 @@ flowchart LR
 | `artifact_bucket` | Required | Not used |
 | `encryption`, `kms_key_arn` | `kms_key_arn` is required, unless `encryption = "aws_key"` | Not used: AWS encrypts the data with its own key |
 | `create_canary_group`, `canary_group_names`, `canary_policy_arns`, `permissions_boundary_arn` | Optional, for every canary | Not used |
-| `alarms` | One alarm for each canary | Two alarms for each app monitor |
+| `alarms` | Up to two alarms for each canary | Up to three alarms for each app monitor |
 
 #### Fields of a canary
 
@@ -206,6 +206,11 @@ App monitors:
 | High availability | Managed by AWS in one Region. With `vpc`, use subnets in two zones. |
 | Logging | Each run of a canary writes a log to the bucket and to CloudWatch Logs. `copy_to_logs` for app monitors is off by default. AWS creates its log group and keeps it for 30 days; you can change the days there. |
 | Alarms | Off by default: `alarms = { create = true }`. See [Alarms](#alarms). |
+| Encryption in transit | Canaries can test HTTPS addresses. All calls to AWS use HTTPS. |
+| IAM | One role for all canaries. Add rights with `canary_policy_arns`, limit it with `permissions_boundary_arn`. |
+| Public access | Only visitors of your `domains` may send data, through your identity pool. |
+| Secrets | Not in `environment_variables`. A canary reads them from Secrets Manager with `canary_policy_arns`. |
+| Cost | **Set a lifecycle rule on the bucket, and a retention on the log groups that AWS creates.** Both grow for ever otherwise. |
 
 ## Requirements & Providers
 
@@ -453,7 +458,7 @@ module "website_monitoring" {
     create        = true
     sns_topic_arn = module.alerts.arn
     disabled      = ["docs_js_errors"]
-    thresholds    = { checkout_failing = 100, shop_js_errors = 50 }
+    thresholds    = { checkout_failing = 100, checkout_duration = 20000, shop_js_errors = 50, shop_page_speed = 2500 }
   }
 }
 
@@ -524,12 +529,14 @@ output "app_monitor_ids" {
 | Key | Goes off when | Default threshold |
 | --- | --- | --- |
 | `<canary>_failing` | The success rate is below the threshold for two periods in a row, or for one period with `cron()` | 90 (percent) |
+| `<canary>_duration` | The runs take this many **milliseconds** or more | None: only with a threshold |
+| `<app monitor>_page_speed` | For one of four visits the main content (LCP) needs this many **milliseconds** or more, for 30 minutes. Google calls 2500 good | None: only with a threshold |
 | `<app monitor>_js_errors` | That many JavaScript errors in 5 minutes | 10 |
 | `<app monitor>_http_5xx` | That many failed requests (5xx) in 5 minutes | 10 |
 
 A canary on a `rate()` without an end also alarms when it stops sending data. Alarms of app monitors count only the
-recorded visits: with a sample rate of 0.1, 10 errors stand for about 100. An app monitor without `errors` or `http` in
-`telemetries` has no alarm for it.
+recorded visits: with a sample rate of 0.1, 10 errors stand for about 100. An app monitor without `errors`, `http` or
+`performance` in `telemetries` has no alarm for it.
 
 ### What can fail
 
