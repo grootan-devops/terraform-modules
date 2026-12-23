@@ -228,6 +228,11 @@ With `create_organization = true`, the module owns two lists completely:
 | High availability | Organizations is global. |
 | Logging | The module creates no log group. CloudTrail records every change, in the management account. |
 | Alarms | None. Organizations publishes no metrics. |
+| Encryption in transit | All calls to AWS use HTTPS. |
+| IAM | `policies` with your own statements. |
+| Public access | Not public. |
+| Secrets | None. |
+| Cost | Free. |
 
 ## Requirements & Providers
 

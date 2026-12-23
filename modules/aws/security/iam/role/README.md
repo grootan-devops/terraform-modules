@@ -170,6 +170,11 @@ A policy that someone adds by hand, for example in the console, stays, and `terr
 | High availability | IAM is global. |
 | Logging | The module creates no log group. CloudTrail records IAM and STS calls. |
 | Alarms | None. A role has no metric. |
+| Encryption in transit | All calls to AWS use HTTPS. |
+| IAM | `inline_policies`, `managed_policies`, `managed_policy_arns` and a boundary. |
+| Public access | Trusts nobody that you do not name. |
+| Secrets | None. |
+| Cost | Free. |
 
 Never put secrets in policies, tags or `external_id`: they are plain text in state and CloudTrail.
 

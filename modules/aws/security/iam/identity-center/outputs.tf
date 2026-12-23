@@ -33,3 +33,9 @@ output "trusted_token_issuer_arns" {
   type        = map(string)
   value       = { for key, issuer in aws_ssoadmin_trusted_token_issuer.this : key => issuer.arn }
 }
+
+output "log_group_name" {
+  description = "Log group of the module. Null while sync_error_logs.create is false."
+  type        = string
+  value       = one(module.log_group[*].name)
+}

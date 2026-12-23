@@ -17,7 +17,6 @@ flowchart LR
 
   subgraph signin[How the user signs in]
     loginin[login_profile]
-    servicein[service_credentials]
     sshin[ssh_public_keys]
     certin[signing_certificates]
   end
@@ -25,16 +24,13 @@ flowchart LR
   user[aws_iam_user.this]
   inline["aws_iam_user_policy.this[name]"]
   attached["aws_iam_user_policy_attachment.this[number]"]
-  service["aws_iam_service_specific_credential.this[label]"]
 
   groupsin --> membership["aws_iam_user_group_membership.this[0]"] --> user
   inlinein --> inline --> user
   arnsin --> attached --> user
   loginin --> login["aws_iam_user_login_profile.this[0]"] --> user
-  servicein --> service --> user
   sshin --> ssh["aws_iam_user_ssh_key.this[label]"] --> user
   certin --> cert["aws_iam_signing_certificate.this[label]"] --> user
-  service -->|service_credentials| secrets[security/secrets-manager]
 ```
 
 | Resource | Created | Controlled by |
@@ -44,15 +40,15 @@ flowchart LR
 | `aws_iam_user_policy.this["<name>"]` | One per `inline_policies` entry | `inline_policies` |
 | `aws_iam_user_policy_attachment.this[<number>]` | One per `managed_policy_arns` entry | `managed_policy_arns` |
 | `aws_iam_user_login_profile.this[0]` | When asked | `login_profile` |
-| `aws_iam_service_specific_credential.this["<label>"]` | One per `service_credentials` entry | `service_credentials` |
 | `aws_iam_user_ssh_key.this["<label>"]` | One per `ssh_public_keys` entry | `ssh_public_keys` |
 | `aws_iam_signing_certificate.this["<label>"]` | One per `signing_certificates` entry | `signing_certificates` |
 
 The user is named `<application>-<environment>-<name>`. Above 64 characters it is cut to 58 and ends in `-` and a
 5-character hash; the `Name` tag keeps the full name.
 
-Not covered: access keys (`aws_iam_access_key`), which would put a permanent AWS key in the state, MFA devices,
-and creating a standalone policy, which `managed_policies` in `security/iam/role` does.
+Not covered: access keys (`aws_iam_access_key`) and service credentials such as Bedrock API keys
+(`aws_iam_service_specific_credential`). AWS makes these secrets itself, and Terraform would keep them in its state as plain text. Create
+them in the console or with the AWS CLI, and store them with `security/secrets-manager`. Also not covered: MFA devices, and creating a standalone policy, which `managed_policies` in `security/iam/role` does.
 
 #### Choosing inputs
 
@@ -60,15 +56,11 @@ and creating a standalone policy, which `managed_policies` in `security/iam/role
 | --- | --- |
 | Permissions shared by several users | `groups`, with `security/iam/group` |
 | Permissions for this user only | `inline_policies` or `managed_policy_arns` |
-| An API key for Bedrock, Claude Platform on AWS, CloudWatch or CloudWatch Logs | `service_credentials` with `expires_in_days` |
-| A user name and password for Amazon Keyspaces or CodeCommit over HTTPS | `service_credentials` |
+| An API key for Bedrock, or a password for CodeCommit or Keyspaces | Not here: `aws iam create-service-specific-credential`, then `security/secrets-manager` |
 | CodeCommit over SSH | `ssh_public_keys` |
 | Console sign-in for a user that cannot use `identity-center` | `login_profile` |
 | To replace a credential without downtime | Add a second entry, move the tool to it, then remove the first |
 | To block a credential now | `active = false` on its entry |
-
-An API key works only if the user also has permissions. For Bedrock, attach
-`arn:aws:iam::aws:policy/AmazonBedrockLimitedAccess` in `managed_policy_arns`.
 
 #### Accounts and Regions
 
@@ -83,7 +75,7 @@ For people who need many accounts, use `security/iam/identity-center` instead.
 
 #### Argument coverage
 
-Every argument of the eight resources in `hashicorp/aws` v6.75.0, and the input that sets it.
+Every argument of the seven resources in `hashicorp/aws` v6.75.0, and the input that sets it.
 
 | Resource | Argument | Input |
 | --- | --- | --- |
@@ -96,9 +88,6 @@ Every argument of the eight resources in `hashicorp/aws` v6.75.0, and the input 
 | | `name_prefix` | Not an input: names follow the module standard, file 12 |
 | `aws_iam_user_policy_attachment` | `policy_arn` | `managed_policy_arns` |
 | `aws_iam_user_login_profile` | `pgp_key`, `password_length`, `password_reset_required` | Same name in `login_profile` |
-| `aws_iam_service_specific_credential` | `service_name` | `service_credentials[*].service_name` |
-| | `credential_age_days` | `service_credentials[*].expires_in_days` |
-| | `status` | `service_credentials[*].active` |
 | `aws_iam_user_ssh_key` | `public_key`, `status` | `ssh_public_keys[*].public_key`, `.active` |
 | | `encoding` | Set from the format of the key |
 | `aws_iam_signing_certificate` | `certificate_body`, `status` | `signing_certificates[*].certificate_body`, `.active` |
@@ -112,15 +101,12 @@ Every argument of the eight resources in `hashicorp/aws` v6.75.0, and the input 
 | Credential | In the state |
 | --- | --- |
 | Console password | Encrypted. `pgp_key` is required, and only the holder of the private key can read it. |
-| **Service credentials and API keys** | **Plain text.** AWS offers no encrypted form. Anyone who can read the state can use them. |
 | SSH keys and signing certificates | Public part only. The module refuses a private key. |
 
-If you use `service_credentials`, limit who can read the state, encrypt it, and copy the secret to
-`security/secrets-manager` for the tool that needs it.
+**No secret is in the state in plain text.**
 
 #### Checks at plan
 
-- An API key must have an expiry, because AWS otherwise creates one that never ends. Use the shortest that works.
 - A console password has at least 14 characters.
 - In `statements`, an `Allow` takes exact action names; only a `Deny` may use wildcards. **`json` and
   `managed_policy_arns` are not checked for wildcards**, so review those yourself.
@@ -147,6 +133,11 @@ A policy that someone adds by hand, for example in the console, stays, and `terr
 | High availability | IAM is global. |
 | Logging | The module creates no log group. CloudTrail records IAM calls. |
 | Alarms | None. IAM publishes no metric for this. |
+| Encryption in transit | All calls to AWS use HTTPS. |
+| IAM | `inline_policies`, `managed_policy_arns`, `groups` and a boundary. |
+| Public access | Not public. |
+| Secrets | The console password is encrypted in the state. Access keys and API keys are left out. |
+| Cost | Free. |
 
 ## Requirements & Providers
 
@@ -232,18 +223,6 @@ module "user" {
     password_reset_required = true
   }
 
-  service_credentials = {
-    bedrock = {
-      service_name    = "bedrock.amazonaws.com"
-      expires_in_days = 30
-    }
-
-    git = {
-      service_name = "codecommit.amazonaws.com"
-      active       = true
-    }
-  }
-
   ssh_public_keys = {
     build-server = {
       public_key = var.ssh_public_key
@@ -271,15 +250,6 @@ To read the console password, its owner runs:
 terraform output -raw encrypted_password | base64 --decode | gpg --decrypt
 ```
 
-#### Store an API key in Secrets Manager
-
-```hcl
-resource "aws_secretsmanager_secret_version" "bedrock" {
-  secret_id     = module.secret.id
-  secret_string = module.user.service_credentials["bedrock"].secret
-}
-```
-
 ## Inputs Specification
 
 | Name | Description | Type | Default | Required |
@@ -295,7 +265,6 @@ resource "aws_secretsmanager_secret_version" "bedrock" {
 | `inline_policies` | Policy name to `{ json }` or `{ statements }`. `statements` is Sid to `{ effect = "Allow", actions, resources, conditions = [] }`; a condition is `{ test, variable, values }`. | `map(object({...}))` | `{}` | No |
 | `managed_policy_arns` | ARNs of existing policies to attach, at most 20, also one created in the same apply. | `list(string)` | `[]` | No |
 | `login_profile` | `{ pgp_key, password_length = 20, password_reset_required = true }`. `pgp_key` is `keybase:<username>` or a base64 public key. | `object({...})` | `null` | No |
-| `service_credentials` | Label to `{ service_name, active = true, expires_in_days = null }`. Two per service. | `map(object({...}))` | `{}` | No |
 | `ssh_public_keys` | Label to `{ public_key, active = true }`. RSA, at most five. | `map(object({...}))` | `{}` | No |
 | `signing_certificates` | Label to `{ certificate_body, active = true }`. PEM, at most two. | `map(object({...}))` | `{}` | No |
 
@@ -306,7 +275,6 @@ resource "aws_secretsmanager_secret_version" "bedrock" {
 | `id` | User ID, which is the user name. | No |
 | `arn` | User ARN. Used by `trusted_principals` of `security/iam/role`. | No |
 | `encrypted_password` | Console password, encrypted with `pgp_key`. For its owner. | No |
-| `service_credentials` | Label to `{ username, secret }`. For `security/secrets-manager`. | Yes |
 | `ssh_key_ids` | Label to key ID. It is the SSH user name for CodeCommit. | No |
 
 ## Lifecycle and Recreation
@@ -316,14 +284,12 @@ resource "aws_secretsmanager_secret_version" "bedrock" {
 | `application`, `environment`, `name` | Renames the user in place, and **replaces its policies and every credential** |
 | `path` | In place. The ARN changes. |
 | Any field of `login_profile` | Creates a new password |
-| `service_name` or `expires_in_days` | Replaces the credential. The old one stops working. |
 | `active` | In place |
 | `public_key`, `certificate_body`, or any map key | Replaces that object |
 
 - Removing an entry from the middle of `managed_policy_arns` detaches the policies after it and attaches them
   again in the same apply, so access stops for a moment. Add new ones at the end.
-- An API key that has expired is not renewed. Add a new entry, then remove the old one.
-- An imported login profile or credential has no password in the state: AWS shows it only once.
+- An imported login profile has no password in the state: AWS shows it only once.
 
 ### What can fail
 
@@ -350,10 +316,10 @@ resource "aws_secretsmanager_secret_version" "bedrock" {
 
 ### Sandbox test
 
-`tests/sandbox` creates a real user, a group and two service credentials that are switched off. How to run it:
+`tests/sandbox` creates a real user and a group. How to run it:
 [module standard, file 07](../../../../../docs/module-standard/07-verification-and-rollout.md#run-the-sandbox-test).
 
-- It costs nothing and leaves nothing behind. While it runs, the secrets are in the memory of Terraform only.
+- It costs nothing and leaves nothing behind.
 - It works in any Region, in the standard partition only.
 - It does not test the console password, SSH keys or certificates: they need a real key from you.
 

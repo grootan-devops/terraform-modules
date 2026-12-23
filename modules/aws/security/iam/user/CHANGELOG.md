@@ -8,7 +8,7 @@ New module. One IAM user for a tool that cannot use a role:
 
 - Groups, inline policies and attached policies.
 - A console password that is always encrypted with a PGP key.
-- Service passwords and API keys. An API key must have an expiry.
 - SSH public keys and signing certificates.
 
-Access keys are left out on purpose.
+Access keys, API keys and service passwords are left out on purpose: they would be in the Terraform state as plain text. The input and output
+`service_credentials`, which were never released, are removed.

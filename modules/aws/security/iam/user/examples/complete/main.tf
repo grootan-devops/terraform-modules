@@ -62,18 +62,6 @@ module "user" {
     password_reset_required = true
   }
 
-  service_credentials = {
-    bedrock = {
-      service_name    = "bedrock.amazonaws.com"
-      expires_in_days = 30
-    }
-
-    git = {
-      service_name = "codecommit.amazonaws.com"
-      active       = true
-    }
-  }
-
   ssh_public_keys = {
     build-server = {
       public_key = var.ssh_public_key

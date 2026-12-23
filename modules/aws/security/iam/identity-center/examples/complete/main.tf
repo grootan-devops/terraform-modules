@@ -13,6 +13,27 @@ provider "aws" {
   region = "us-east-1"
 }
 
+module "logs_key" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
+
+  application = "platform"
+  environment = "prod"
+  name        = "sso-logs"
+
+  key_policy_statements = {
+    logs = {
+      principals = { Service = ["logs.us-east-1.amazonaws.com"] }
+      actions = [
+        "kms:Encrypt", "kms:Decrypt", "kms:ReEncryptFrom", "kms:ReEncryptTo", "kms:GenerateDataKey",
+        "kms:GenerateDataKeyWithoutPlaintext", "kms:DescribeKey",
+      ]
+      conditions = [
+        { test = "ArnLike", variable = "kms:EncryptionContext:aws:logs:arn", values = ["arn:aws:logs:us-east-1:111122223333:log-group:/aws/vendedlogs/identity-center/platform-prod-sso"] },
+      ]
+    }
+  }
+}
+
 module "identity_center" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/identity-center?ref=<version>"
 
@@ -143,4 +164,13 @@ module "identity_center" {
   }
 
   additional_regions = ["eu-west-1"]
+
+  sync_error_logs = {
+    create            = true
+    sync_profile_arn  = "arn:aws:identity-sync:us-east-1:111122223333:profile/example-com"
+    retention_in_days = 30
+  }
+
+  encryption  = "customer_key"
+  kms_key_arn = module.logs_key.arn
 }

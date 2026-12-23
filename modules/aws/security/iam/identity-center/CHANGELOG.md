@@ -21,3 +21,4 @@ Added:
 
 - `users` and `groups`, with memberships and every profile field that the provider supports.
 - `applications`, `trusted_token_issuers`, `access_control_attributes` and `additional_regions`.
+- `sync_error_logs` copies errors of Active Directory to a log group, off by default, with `encryption` and `kms_key_arn`.

@@ -46,7 +46,7 @@ run "defaults" {
   }
 
   assert {
-    condition     = length(aws_iam_user_policy.this) + length(aws_iam_user_policy_attachment.this) + length(aws_iam_user_group_membership.this) + length(aws_iam_user_login_profile.this) + length(aws_iam_service_specific_credential.this) + length(aws_iam_user_ssh_key.this) + length(aws_iam_signing_certificate.this) == 0
+    condition     = length(aws_iam_user_policy.this) + length(aws_iam_user_policy_attachment.this) + length(aws_iam_user_group_membership.this) + length(aws_iam_user_login_profile.this) + length(aws_iam_user_ssh_key.this) + length(aws_iam_signing_certificate.this) == 0
     error_message = "Exactly the expected optional resources must exist."
   }
 }
@@ -803,210 +803,6 @@ run "login_profile_fraction" {
   expect_failures = [var.login_profile]
 }
 
-run "service_credentials" {
-  command = plan
-
-  variables {
-    service_credentials = {
-      bedrock = { service_name = "bedrock.amazonaws.com", expires_in_days = 30 }
-      git     = { service_name = "codecommit.amazonaws.com" }
-      git-old = { service_name = "codecommit.amazonaws.com", active = false }
-    }
-  }
-
-  assert {
-    condition     = aws_iam_service_specific_credential.this["bedrock"].credential_age_days == 30 && aws_iam_service_specific_credential.this["bedrock"].service_name == "bedrock.amazonaws.com" && aws_iam_service_specific_credential.this["bedrock"].user_name == "shop-dev-worker" && aws_iam_service_specific_credential.this["bedrock"].status == "Active"
-    error_message = "An API key must be active and expire."
-  }
-
-  assert {
-    condition     = aws_iam_service_specific_credential.this["git"].credential_age_days == null && aws_iam_service_specific_credential.this["git-old"].status == "Inactive"
-    error_message = "A password must have no expiry, and active = false must switch it off."
-  }
-}
-
-run "api_key_aws_external_anthropic" {
-  command = plan
-
-  variables {
-    service_credentials = { x = { service_name = "aws-external-anthropic.amazonaws.com", expires_in_days = 36600 } }
-  }
-
-  assert {
-    condition     = aws_iam_service_specific_credential.this["x"].credential_age_days == 36600
-    error_message = "36600 days must be accepted."
-  }
-}
-
-run "service_credentials_no_expiry_aws_external_anthropic" {
-  command = plan
-
-  variables {
-    service_credentials = { x = { service_name = "aws-external-anthropic.amazonaws.com" } }
-  }
-
-  expect_failures = [var.service_credentials]
-}
-
-run "api_key_bedrock" {
-  command = plan
-
-  variables {
-    service_credentials = { x = { service_name = "bedrock.amazonaws.com", expires_in_days = 36600 } }
-  }
-
-  assert {
-    condition     = aws_iam_service_specific_credential.this["x"].credential_age_days == 36600
-    error_message = "36600 days must be accepted."
-  }
-}
-
-run "service_credentials_no_expiry_bedrock" {
-  command = plan
-
-  variables {
-    service_credentials = { x = { service_name = "bedrock.amazonaws.com" } }
-  }
-
-  expect_failures = [var.service_credentials]
-}
-
-run "api_key_cloudwatch" {
-  command = plan
-
-  variables {
-    service_credentials = { x = { service_name = "cloudwatch.amazonaws.com", expires_in_days = 36600 } }
-  }
-
-  assert {
-    condition     = aws_iam_service_specific_credential.this["x"].credential_age_days == 36600
-    error_message = "36600 days must be accepted."
-  }
-}
-
-run "service_credentials_no_expiry_cloudwatch" {
-  command = plan
-
-  variables {
-    service_credentials = { x = { service_name = "cloudwatch.amazonaws.com" } }
-  }
-
-  expect_failures = [var.service_credentials]
-}
-
-run "api_key_logs" {
-  command = plan
-
-  variables {
-    service_credentials = { x = { service_name = "logs.amazonaws.com", expires_in_days = 36600 } }
-  }
-
-  assert {
-    condition     = aws_iam_service_specific_credential.this["x"].credential_age_days == 36600
-    error_message = "36600 days must be accepted."
-  }
-}
-
-run "service_credentials_no_expiry_logs" {
-  command = plan
-
-  variables {
-    service_credentials = { x = { service_name = "logs.amazonaws.com" } }
-  }
-
-  expect_failures = [var.service_credentials]
-}
-
-run "service_credentials_null_entry" {
-  command = plan
-
-  variables {
-    service_credentials = { x = null }
-  }
-
-  expect_failures = [var.service_credentials]
-}
-
-run "service_credentials_bad_key" {
-  command = plan
-
-  variables {
-    service_credentials = { Bad = { service_name = "codecommit.amazonaws.com" } }
-  }
-
-  expect_failures = [var.service_credentials]
-}
-
-run "service_credentials_null_service" {
-  command = plan
-
-  variables {
-    service_credentials = { x = { service_name = null } }
-  }
-
-  expect_failures = [var.service_credentials]
-}
-
-run "service_credentials_unknown_service" {
-  command = plan
-
-  variables {
-    service_credentials = { x = { service_name = "s3.amazonaws.com" } }
-  }
-
-  expect_failures = [var.service_credentials]
-}
-
-run "service_credentials_zero_days" {
-  command = plan
-
-  variables {
-    service_credentials = { x = { service_name = "bedrock.amazonaws.com", expires_in_days = 0 } }
-  }
-
-  expect_failures = [var.service_credentials]
-}
-
-run "service_credentials_fraction_days" {
-  command = plan
-
-  variables {
-    service_credentials = { x = { service_name = "bedrock.amazonaws.com", expires_in_days = 1.5 } }
-  }
-
-  expect_failures = [var.service_credentials]
-}
-
-run "service_credentials_too_many_days" {
-  command = plan
-
-  variables {
-    service_credentials = { x = { service_name = "bedrock.amazonaws.com", expires_in_days = 36601 } }
-  }
-
-  expect_failures = [var.service_credentials]
-}
-
-run "service_credentials_password_expiry" {
-  command = plan
-
-  variables {
-    service_credentials = { x = { service_name = "cassandra.amazonaws.com", expires_in_days = 30 } }
-  }
-
-  expect_failures = [var.service_credentials]
-}
-
-run "service_credentials_three_per_service" {
-  command = plan
-
-  variables {
-    service_credentials = { for i in range(3) : "c${i}" => { service_name = "codecommit.amazonaws.com" } }
-  }
-
-  expect_failures = [var.service_credentials]
-}
-
 run "ssh_public_keys" {
   command = plan
 
@@ -1196,7 +992,6 @@ run "all_on" {
     managed_policy_arns  = ["arn:aws:iam::aws:policy/ReadOnlyAccess"]
     groups               = ["developers"]
     login_profile        = { pgp_key = "keybase:jane" }
-    service_credentials  = { git = { service_name = "codecommit.amazonaws.com" } }
     ssh_public_keys      = { laptop = { public_key = "ssh-rsa ${replace(format("%372s", ""), " ", "A")} jane@example.com" } }
     signing_certificates = { current = { certificate_body = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
   }
@@ -1207,17 +1002,7 @@ run "all_on" {
   }
 
   assert {
-    condition     = output.service_credentials["git"].username == aws_iam_service_specific_credential.this["git"].service_user_name && output.service_credentials["git"].secret == aws_iam_service_specific_credential.this["git"].service_password
-    error_message = "A password credential must give its user name and password."
-  }
-
-  assert {
-    condition     = issensitive(output.service_credentials)
-    error_message = "The secrets must be hidden in the output."
-  }
-
-  assert {
-    condition     = length(aws_iam_user_policy.this) + length(aws_iam_user_policy_attachment.this) + length(aws_iam_user_group_membership.this) + length(aws_iam_user_login_profile.this) + length(aws_iam_service_specific_credential.this) + length(aws_iam_user_ssh_key.this) + length(aws_iam_signing_certificate.this) == 7
+    condition     = length(aws_iam_user_policy.this) + length(aws_iam_user_policy_attachment.this) + length(aws_iam_user_group_membership.this) + length(aws_iam_user_login_profile.this) + length(aws_iam_user_ssh_key.this) + length(aws_iam_signing_certificate.this) == 6
     error_message = "Exactly the expected optional resources must exist."
   }
 }
@@ -1230,36 +1015,13 @@ run "all_off" {
   }
 
   assert {
-    condition     = length(aws_iam_user_policy.this) + length(aws_iam_user_policy_attachment.this) + length(aws_iam_user_group_membership.this) + length(aws_iam_user_login_profile.this) + length(aws_iam_service_specific_credential.this) + length(aws_iam_user_ssh_key.this) + length(aws_iam_signing_certificate.this) == 0
+    condition     = length(aws_iam_user_policy.this) + length(aws_iam_user_policy_attachment.this) + length(aws_iam_user_group_membership.this) + length(aws_iam_user_login_profile.this) + length(aws_iam_user_ssh_key.this) + length(aws_iam_signing_certificate.this) == 0
     error_message = "Exactly the expected optional resources must exist."
   }
 
   assert {
-    condition     = output.encrypted_password == null && length(output.ssh_key_ids) == 0 && length(output.service_credentials) == 0
+    condition     = output.encrypted_password == null && length(output.ssh_key_ids) == 0
     error_message = "The outputs of switched off features must be empty."
-  }
-}
-
-run "api_key_output" {
-  command = apply
-
-  override_resource {
-    target = aws_iam_service_specific_credential.this
-    values = {
-      service_user_name         = ""
-      service_password          = ""
-      service_credential_alias  = "shop-dev-worker-at-1"
-      service_credential_secret = "example-secret"
-    }
-  }
-
-  variables {
-    service_credentials = { bedrock = { service_name = "bedrock.amazonaws.com", expires_in_days = 30 } }
-  }
-
-  assert {
-    condition     = nonsensitive(output.service_credentials)["bedrock"].username == "shop-dev-worker-at-1" && nonsensitive(output.service_credentials)["bedrock"].secret == "example-secret"
-    error_message = "An API key must give its alias and secret."
   }
 }
 
@@ -1275,13 +1037,12 @@ run "null_inputs" {
     permissions_boundary_arn = null
     groups                   = null
     login_profile            = null
-    service_credentials      = null
     ssh_public_keys          = null
     signing_certificates     = null
   }
 
   assert {
-    condition     = length(aws_iam_user_policy.this) + length(aws_iam_user_policy_attachment.this) + length(aws_iam_user_group_membership.this) + length(aws_iam_user_login_profile.this) + length(aws_iam_service_specific_credential.this) + length(aws_iam_user_ssh_key.this) + length(aws_iam_signing_certificate.this) == 0
+    condition     = length(aws_iam_user_policy.this) + length(aws_iam_user_policy_attachment.this) + length(aws_iam_user_group_membership.this) + length(aws_iam_user_login_profile.this) + length(aws_iam_user_ssh_key.this) + length(aws_iam_signing_certificate.this) == 0
     error_message = "Exactly the expected optional resources must exist."
   }
 
@@ -1296,13 +1057,12 @@ run "null_object_fields" {
 
   variables {
     login_profile        = { pgp_key = "keybase:jane", password_length = null, password_reset_required = null }
-    service_credentials  = { git = { service_name = "codecommit.amazonaws.com", active = null, expires_in_days = null } }
     ssh_public_keys      = { laptop = { public_key = "-----BEGIN PUBLIC KEY-----\nMIIB\n-----END PUBLIC KEY-----\n", active = null } }
     signing_certificates = { current = { certificate_body = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n", active = null } }
   }
 
   assert {
-    condition     = aws_iam_user_login_profile.this[0].password_length == 20 && aws_iam_user_login_profile.this[0].password_reset_required && aws_iam_service_specific_credential.this["git"].status == "Active" && aws_iam_user_ssh_key.this["laptop"].status == "Active" && aws_iam_signing_certificate.this["current"].status == "Active"
+    condition     = aws_iam_user_login_profile.this[0].password_length == 20 && aws_iam_user_login_profile.this[0].password_reset_required && aws_iam_user_ssh_key.this["laptop"].status == "Active" && aws_iam_signing_certificate.this["current"].status == "Active"
     error_message = "A null field must take its default."
   }
 }

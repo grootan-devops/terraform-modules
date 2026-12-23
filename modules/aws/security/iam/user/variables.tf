@@ -227,42 +227,6 @@ variable "login_profile" {
   }
 }
 
-variable "service_credentials" {
-  description = "User name and password, or API key, for one AWS service. Per label: service_name, active, and expires_in_days, which API keys need and passwords do not support. The secret is in the state in plain text. A user takes two per service."
-  type = map(object({
-    service_name    = string
-    active          = optional(bool, true)
-    expires_in_days = optional(number, null)
-  }))
-  default  = {}
-  nullable = false
-
-  validation {
-    condition     = alltrue([for credential in values(var.service_credentials) : credential != null])
-    error_message = "service_credentials entries must not be null; remove the key instead. Null keys: ${join(", ", [for key, credential in var.service_credentials : key if credential == null])}."
-  }
-
-  validation {
-    condition     = alltrue([for key in keys(var.service_credentials) : can(regex("^[a-z][a-z0-9_-]{0,63}$", key))])
-    error_message = "service_credentials keys must start with a lowercase letter and have only lowercase letters, digits, _ and -, at most 64. Invalid keys: ${join(", ", [for key in keys(var.service_credentials) : key if !can(regex("^[a-z][a-z0-9_-]{0,63}$", key))])}."
-  }
-
-  validation {
-    condition     = alltrue([for key, credential in var.service_credentials : credential == null || try(contains(concat(["aws-external-anthropic.amazonaws.com", "bedrock.amazonaws.com", "cloudwatch.amazonaws.com", "logs.amazonaws.com"], ["cassandra.amazonaws.com", "codecommit.amazonaws.com"]), credential.service_name), false)])
-    error_message = "service_credentials[*].service_name must be aws-external-anthropic, bedrock, cloudwatch, logs, cassandra or codecommit, followed by .amazonaws.com. Invalid keys: ${join(", ", [for key, credential in var.service_credentials : key if !(credential == null || try(contains(concat(["aws-external-anthropic.amazonaws.com", "bedrock.amazonaws.com", "cloudwatch.amazonaws.com", "logs.amazonaws.com"], ["cassandra.amazonaws.com", "codecommit.amazonaws.com"]), credential.service_name), false))])}."
-  }
-
-  validation {
-    condition     = alltrue([for key, credential in var.service_credentials : credential == null || try(contains(["aws-external-anthropic.amazonaws.com", "bedrock.amazonaws.com", "cloudwatch.amazonaws.com", "logs.amazonaws.com"], credential.service_name) ? floor(credential.expires_in_days) == credential.expires_in_days && credential.expires_in_days >= 1 && credential.expires_in_days <= 36600 : credential.expires_in_days == null, false)])
-    error_message = "service_credentials[*].expires_in_days must be 1 to 36600 whole days for an API key, so that no key lives forever by accident, and unset for cassandra and codecommit, which do not support it. Invalid keys: ${join(", ", [for key, credential in var.service_credentials : key if !(credential == null || try(contains(["aws-external-anthropic.amazonaws.com", "bedrock.amazonaws.com", "cloudwatch.amazonaws.com", "logs.amazonaws.com"], credential.service_name) ? floor(credential.expires_in_days) == credential.expires_in_days && credential.expires_in_days >= 1 && credential.expires_in_days <= 36600 : credential.expires_in_days == null, false))])}."
-  }
-
-  validation {
-    condition     = alltrue([for service in distinct([for credential in values(var.service_credentials) : try(credential.service_name, "null")]) : length([for credential in values(var.service_credentials) : credential if try(credential.service_name, "null") == service]) <= 2])
-    error_message = "service_credentials allows two entries per service (an IAM quota). Too many for: ${join(", ", [for service in distinct([for credential in values(var.service_credentials) : coalesce(try(credential.service_name, null), "null")]) : service if length([for credential in values(var.service_credentials) : credential if try(credential.service_name, "null") == service]) > 2])}."
-  }
-}
-
 variable "ssh_public_keys" {
   description = "SSH public keys for AWS CodeCommit. Per label: public_key in ssh-rsa or PEM format, at least 2048 bits, and active. At most five."
   type = map(object({

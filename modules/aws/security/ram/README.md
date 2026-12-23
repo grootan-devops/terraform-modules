@@ -193,6 +193,11 @@ The Terraform provider has no resource or argument for these settings (checked w
 | High availability | RAM is Regional and managed by AWS. |
 | Logging | The module creates no log group. CloudTrail records the calls. |
 | Alarms | RAM publishes no CloudWatch metric. Use `alerts`, off by default. See [below](#know-when-a-share-changes). |
+| Encryption in transit | All calls to AWS use HTTPS. |
+| IAM | `permissions` limit what the others may do. |
+| Public access | Only inside the organization, unless `allow_outside_organization = true`. |
+| Secrets | None. |
+| Cost | Free. |
 
 ## Requirements & Providers
 

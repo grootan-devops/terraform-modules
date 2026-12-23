@@ -448,3 +448,57 @@ variable "additional_regions" {
     error_message = "additional_regions allow at most 5 Region names such as eu-west-1. Got: ${join(", ", [for region in var.additional_regions : coalesce(region, "null")])}."
   }
 }
+
+variable "sync_error_logs" {
+  description = "Copies the errors of the synchronization with Active Directory to a CloudWatch log group. Off by default, and of no use without Active Directory. sync_profile_arn is the ARN of the sync profile, which Terraform cannot look up; see the README. AWS charges for each GB."
+  type = object({
+    create            = optional(bool, false)
+    sync_profile_arn  = optional(string, null)
+    retention_in_days = optional(number, 7)
+  })
+  default  = {}
+  nullable = false
+
+  validation {
+    condition     = contains([1, 3, 5, 7, 14, 30, 60, 90, 120, 150, 180, 365, 400, 545, 731, 1096, 1827, 2192, 2557, 2922, 3288, 3653], var.sync_error_logs.retention_in_days)
+    error_message = "sync_error_logs.retention_in_days must be a number of days that CloudWatch Logs allows, such as 7, 30, 90 or 365. Got ${var.sync_error_logs.retention_in_days}."
+  }
+
+  validation {
+    condition     = !var.sync_error_logs.create || try(can(regex("^arn:aws[a-z-]*:identity-sync:[a-z0-9-]+:[0-9]{12}:profile/.+$", var.sync_error_logs.sync_profile_arn)), false)
+    error_message = "sync_error_logs needs sync_profile_arn: arn:aws:identity-sync:<Region>:<account>:profile/<name>."
+  }
+
+  validation {
+    condition     = !var.sync_error_logs.create || can(regex("^[A-Za-z0-9_-]{1,48}$", "${var.application}-${var.environment}-${var.name}"))
+    error_message = "With sync_error_logs the name <application>-<environment>-<name> takes only letters, digits, _ and -, at most 48. Got \"${var.application}-${var.environment}-${var.name}\"."
+  }
+}
+
+variable "encryption" {
+  description = "Encryption of the log group of sync_error_logs: customer_key uses kms_key_arn, aws_key uses a key that AWS owns."
+  type        = string
+  default     = "customer_key"
+  nullable    = false
+
+  validation {
+    condition     = contains(["customer_key", "aws_key"], var.encryption)
+    error_message = "encryption must be customer_key or aws_key. Got \"${var.encryption}\"."
+  }
+}
+
+variable "kms_key_arn" {
+  description = "ARN of your key for the log group. Needed only when sync_error_logs.create is true and encryption is customer_key. Its policy must allow CloudWatch Logs. Create it with security/kms."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.kms_key_arn == null || can(regex("^arn:aws[a-z-]*:kms:[a-z0-9-]+:[0-9]{12}:key/([0-9a-f-]{36}|mrk-[0-9a-f]{32})$", var.kms_key_arn))
+    error_message = "kms_key_arn must be a KMS key ARN. Key IDs and aliases are not accepted. Got \"${coalesce(var.kms_key_arn, "null")}\"."
+  }
+
+  validation {
+    condition     = (var.sync_error_logs.create && var.encryption == "customer_key") == (var.kms_key_arn != null)
+    error_message = "kms_key_arn is needed exactly when sync_error_logs.create is true and encryption is customer_key."
+  }
+}

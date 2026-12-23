@@ -87,6 +87,11 @@ The Terraform provider has no argument for these settings (checked with 6.75.0 o
 | High availability | IAM is global. |
 | Logging | The module creates no log group. CloudTrail records IAM calls. |
 | Alarms | None. IAM publishes no metric for this. |
+| Encryption in transit | All calls to AWS use HTTPS. |
+| IAM | Creates no role. `security/iam/role` trusts the provider. |
+| Public access | Not public. |
+| Secrets | None. |
+| Cost | Free. |
 
 ## Requirements & Providers
 

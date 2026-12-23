@@ -104,6 +104,11 @@ outside AWS must trust `outbound_federation_issuer_url`.
 | High availability | IAM is global. |
 | Logging | The module creates no log group. CloudTrail records IAM calls. |
 | Alarms | None. IAM publishes no metric for this. |
+| Encryption in transit | All calls to AWS use HTTPS. |
+| IAM | Creates no role. |
+| Public access | Not public. |
+| Secrets | None. |
+| Cost | Free. |
 
 ## Requirements & Providers
 

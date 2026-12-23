@@ -127,6 +127,11 @@ has the statement, for `key_policy_statements` of `security/kms`.
 | High availability | Verified Permissions is Regional and managed by AWS. |
 | Logging | The module creates no log group. CloudTrail can record each question as a data event, when you turn that on. |
 | Alarms | None. Verified Permissions publishes no CloudWatch metric. Count errors and denied requests in the app. |
+| Encryption in transit | All calls to AWS use HTTPS. |
+| IAM | Creates no role. |
+| Public access | Not public. |
+| Secrets | None. |
+| Cost | You pay for each question of the app. Nothing grows. |
 
 ## Requirements & Providers
 

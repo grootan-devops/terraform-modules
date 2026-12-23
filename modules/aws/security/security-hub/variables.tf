@@ -201,3 +201,51 @@ variable "alerts" {
     error_message = "alerts products must not have empty names. Invalid keys: ${join(", ", [for key, alert in var.alerts : key if !(alert == null || try(alltrue([for product in alert.products : length(trimspace(product)) > 0]), false))])}."
   }
 }
+
+variable "finding_logs" {
+  description = "Copies every finding, in every status and severity, to a CloudWatch log group. Off by default, because AWS charges for each GB. Turn it on in the aggregation Region only."
+  type = object({
+    create            = optional(bool, false)
+    retention_in_days = optional(number, 7)
+  })
+  default  = {}
+  nullable = false
+
+  validation {
+    condition     = contains([1, 3, 5, 7, 14, 30, 60, 90, 120, 150, 180, 365, 400, 545, 731, 1096, 1827, 2192, 2557, 2922, 3288, 3653], var.finding_logs.retention_in_days)
+    error_message = "finding_logs.retention_in_days must be a number of days that CloudWatch Logs allows, such as 7, 30, 90 or 365. Got ${var.finding_logs.retention_in_days}."
+  }
+
+  validation {
+    condition     = !var.finding_logs.create || can(regex("^[A-Za-z0-9_-]{1,51}$", "${var.application}-${var.environment}-${var.name}"))
+    error_message = "With finding_logs the name <application>-<environment>-<name> must be at most 51 characters, without a dot. Got \"${var.application}-${var.environment}-${var.name}\"."
+  }
+}
+
+variable "encryption" {
+  description = "Encryption of the log group of finding_logs: customer_key uses kms_key_arn, aws_key uses a key that AWS owns."
+  type        = string
+  default     = "customer_key"
+  nullable    = false
+
+  validation {
+    condition     = contains(["customer_key", "aws_key"], var.encryption)
+    error_message = "encryption must be customer_key or aws_key. Got \"${var.encryption}\"."
+  }
+}
+
+variable "kms_key_arn" {
+  description = "ARN of your key for the log group. Needed only when finding_logs.create is true and encryption is customer_key. Its policy must allow CloudWatch Logs. Create it with security/kms."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.kms_key_arn == null || can(regex("^arn:aws[a-z-]*:kms:[a-z0-9-]+:[0-9]{12}:key/([0-9a-f-]{36}|mrk-[0-9a-f]{32})$", var.kms_key_arn))
+    error_message = "kms_key_arn must be a KMS key ARN. Key IDs and aliases are not accepted. Got \"${coalesce(var.kms_key_arn, "null")}\"."
+  }
+
+  validation {
+    condition     = (var.finding_logs.create && var.encryption == "customer_key") == (var.kms_key_arn != null)
+    error_message = "kms_key_arn is needed exactly when finding_logs.create is true and encryption is customer_key."
+  }
+}

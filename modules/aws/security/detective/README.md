@@ -96,6 +96,11 @@ The Terraform provider has no resource or argument for these settings (checked w
 | High availability | Detective is Regional and managed by AWS. |
 | Logging | The module creates no log group. CloudTrail records the calls. |
 | Alarms | None. Detective publishes no CloudWatch metric. It is for looking into findings; for a message use `alerts` of `security/security-hub`. |
+| Encryption in transit | All calls to AWS use HTTPS. |
+| IAM | Creates no role. |
+| Public access | Not public. |
+| Secrets | None. |
+| Cost | You pay for each GB of data. AWS keeps it for up to a year. |
 
 ## Requirements & Providers
 

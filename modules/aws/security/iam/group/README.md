@@ -97,6 +97,11 @@ A policy that someone adds by hand, for example in the console, stays, and `terr
 | High availability | IAM is global. |
 | Logging | The module creates no log group. CloudTrail records IAM calls. |
 | Alarms | None. IAM publishes no metric for this. |
+| Encryption in transit | All calls to AWS use HTTPS. |
+| IAM | `inline_policies` and `managed_policy_arns`. |
+| Public access | Not public. |
+| Secrets | None. |
+| Cost | Free. |
 
 ## Requirements & Providers
 

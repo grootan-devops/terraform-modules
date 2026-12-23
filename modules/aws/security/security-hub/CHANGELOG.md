@@ -24,3 +24,4 @@ Changes since the first version of this module, which was never released:
 - `aggregation.mode` is required, because `aggregation = {}` turned on every Region without saying so.
 - New: `alerts` sends findings to an SNS topic.
 - `examples/complete` uses the free plan. The paid plan has its own example, `examples/essentials`.
+- New: `finding_logs` copies every finding to a log group, off by default, with `encryption` and `kms_key_arn`.

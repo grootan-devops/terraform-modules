@@ -126,6 +126,11 @@ The Terraform provider has no resource or argument for these settings (checked w
 | High availability | Inspector is Regional and managed by AWS. |
 | Logging | The module creates no log group. CloudTrail records the calls. |
 | Alarms | None. Inspector publishes no CloudWatch metric. To get a message, use `alerts` of `security/security-hub`, which also gets the findings of Inspector. |
+| Encryption in transit | All calls to AWS use HTTPS. |
+| IAM | Creates no role. |
+| Public access | Not public. |
+| Secrets | None. |
+| Cost | You pay for each scan. |
 
 ## Requirements & Providers
 

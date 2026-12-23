@@ -32,6 +32,7 @@ flowchart LR
   access --> accounts[AWS accounts]
   group --> app["aws_ssoadmin_application.this[label]"]
   issuer["aws_ssoadmin_trusted_token_issuer.this[label]"] -.-> app
+  ad[Active Directory sync] -->|errors| export["module.log_export[0]"] --> logs["module.log_group[0]"]
 ```
 
 | Resource | Created | Controlled by |
@@ -52,6 +53,7 @@ flowchart LR
 | `aws_ssoadmin_trusted_token_issuer.this["<label>"]` | One per entry | `trusted_token_issuers` |
 | `aws_ssoadmin_instance_access_control_attributes.this[0]` | When asked | `access_control_attributes` |
 | `aws_ssoadmin_region.this["<Region>"]` | One per Region | `additional_regions` |
+| `module.log_group[0]` (`observability/cloudwatch/log-group`) and `module.log_export[0]` (`observability/cloudwatch/export`) | When asked | `sync_error_logs` |
 
 Not covered: the settings under [What this module cannot set](#what-this-module-cannot-set). The two `_exclusive`
 resources are left out:
@@ -68,6 +70,7 @@ the module does not remove what someone adds by hand.
 | A permission set that exists already | Its name in `account_access` |
 | Your own application with Identity Center sign-in | `applications` |
 | Applications that get tokens from another provider | `trusted_token_issuers` |
+| To see why Active Directory users are missing | `sync_error_logs`. Find the profile with `aws logs describe-delivery-sources` after you added a log delivery once in the console |
 | Rules by department or team, such as `aws:PrincipalTag/Department` | `access_control_attributes`. Terraform cannot set a department on a user; it comes from your provider or the console. |
 | People to land on one page after sign-in | `permission_sets[*].relay_state`, a console URL |
 | Identity Center to survive the loss of a Region | `additional_regions` |
@@ -185,12 +188,17 @@ The main arguments of the 16 resources in `hashicorp/aws` v6.75.0, and the input
 
 | Feature | Behaviour |
 | --- | --- |
-| Encryption | Set on the instance in the console, not here. The provider has no resource for it, so there is no KMS input. |
+| Encryption | Of the instance: set in the console, the provider has no resource for it. `kms_key_arn` is only for the log group of `sync_error_logs`. |
 | Deletion protection | None. Read the plan: a removed `account_access` entry takes the access away at once. |
 | Backup | Not supported. Applying again recreates everything, but new users must set a new password. |
 | High availability | `additional_regions` copies the instance to other Regions. |
-| Logging | The module creates no log group. CloudTrail records every change and sign-in. Sync errors with Active Directory can go to CloudWatch Logs, which this module does not set up: turn it on in the console. |
+| Logging | `sync_error_logs` for Active Directory, off by default, for 7 days. CloudTrail records every change and sign-in. |
 | Alarms | None. Identity Center publishes no metrics for this. |
+| Encryption in transit | All calls to AWS use HTTPS. |
+| IAM | `permission_sets` with your own statements, policies and boundary. |
+| Public access | Not public. |
+| Secrets | None. Users set their own password. |
+| Cost | Free, except the log group of `sync_error_logs`, which keeps 7 days. |
 
 ## Requirements & Providers
 
@@ -241,6 +249,27 @@ Every input. Names, addresses and account IDs are placeholders. The own policies
 ```hcl
 provider "aws" {
   region = "us-east-1"
+}
+
+module "logs_key" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
+
+  application = "platform"
+  environment = "prod"
+  name        = "sso-logs"
+
+  key_policy_statements = {
+    logs = {
+      principals = { Service = ["logs.us-east-1.amazonaws.com"] }
+      actions = [
+        "kms:Encrypt", "kms:Decrypt", "kms:ReEncryptFrom", "kms:ReEncryptTo", "kms:GenerateDataKey",
+        "kms:GenerateDataKeyWithoutPlaintext", "kms:DescribeKey",
+      ]
+      conditions = [
+        { test = "ArnLike", variable = "kms:EncryptionContext:aws:logs:arn", values = ["arn:aws:logs:us-east-1:111122223333:log-group:/aws/vendedlogs/identity-center/platform-prod-sso"] },
+      ]
+    }
+  }
 }
 
 module "identity_center" {
@@ -373,6 +402,15 @@ module "identity_center" {
   }
 
   additional_regions = ["eu-west-1"]
+
+  sync_error_logs = {
+    create            = true
+    sync_profile_arn  = "arn:aws:identity-sync:us-east-1:111122223333:profile/example-com"
+    retention_in_days = 30
+  }
+
+  encryption  = "customer_key"
+  kms_key_arn = module.logs_key.arn
 }
 ```
 
@@ -414,6 +452,9 @@ module "identity_center" {
 | `trusted_token_issuers` | Label to `{ issuer_url, claim = "email", identity_store_attribute = "emails.value" }`. At most 10. | `map(object({...}))` | `{}` | No |
 | `access_control_attributes` | Session tag to user attribute, for example `Department` to `enterprise.department`. | `map(string)` | `{}` | No |
 | `additional_regions` | More Regions for the instance. At most 5. | `set(string)` | `[]` | No |
+| `sync_error_logs` | `{ create = false, sync_profile_arn = null, retention_in_days = 7 }`. **Costs money** for each GB. | `object({...})` | `{}` | No |
+| `encryption` | Key of the log group: `customer_key` or `aws_key`. | `string` | `"customer_key"` | No |
+| `kms_key_arn` | Your key. Needed exactly when `sync_error_logs.create` is true and `encryption` is `customer_key`. | `string` | `null` | No |
 
 ## Outputs Specification
 
@@ -425,6 +466,7 @@ module "identity_center" {
 | `permission_set_arns` | Permission set name to ARN, also for sets that were looked up. | No |
 | `application_arns` | Label to ARN. For `access_scopes` of another application. | No |
 | `trusted_token_issuer_arns` | Label to ARN. For the grant of an application. | No |
+| `log_group_name` | Log group with the sync errors, or null. | No |
 
 There is no `id` or `arn` output, because the module has no single main resource.
 
@@ -476,7 +518,7 @@ password. Without it, an administrator resets the password for each new user.
 
 - It needs an organization with Identity Center, and the Identity Center directory as the identity source.
 - It gives nobody access to an account.
-- It does not test account access, Regions or attributes, because those change the real instance.
+- It does not test account access, Regions or attributes, because those change the real instance, and no `sync_error_logs`, which need Active Directory.
 
 ## AWS References
 

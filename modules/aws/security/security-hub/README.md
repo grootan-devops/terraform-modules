@@ -24,6 +24,7 @@ flowchart LR
   alertsin[alerts] --> alert["aws_cloudwatch_event_rule.alert[label]"]
   hub -->|findings| alert
   alert -->|"aws_cloudwatch_event_target.alert[label]"| topic[Your SNS topic]
+  hub -->|every finding| export["module.log_export[0]"] --> logs["module.log_group[0]"]
 ```
 
 | Resource | Created | Controlled by |
@@ -33,6 +34,7 @@ flowchart LR
 | `aws_securityhub_aggregator_v2.this[0]` | When asked | `aggregation` |
 | `aws_securityhub_automation_rule_v2.this["<label>"]` | One per entry | `automation_rules` |
 | `aws_cloudwatch_event_rule.alert["<label>"]` and `aws_cloudwatch_event_target.alert["<label>"]` | One per entry | `alerts` |
+| `module.log_group[0]` (`observability/cloudwatch/log-group`) and `module.log_export[0]` (`observability/cloudwatch/export`) | When asked | `finding_logs` |
 
 A rule is named `<application>-<environment>-<name>-<label>`.
 
@@ -72,6 +74,7 @@ AWS then takes the paid one. The Cloud Control resource of the same provider can
 | To change the severity or status of findings as they arrive | `automation_rules` |
 | Exposure findings, attack paths or network scanning | `plan = "essentials"`, which is paid |
 | Findings by email or in a chat | `alerts`, see [below](#get-a-message) |
+| Every finding kept and searchable | `finding_logs = { create = true }`. AWS charges for each GB |
 
 Rules need `aggregation`, also when you use only one Region, because AWS accepts them only in the aggregation Region.
 
@@ -144,12 +147,17 @@ The Terraform provider has no resource or argument for these settings (checked w
 
 | Feature | Behaviour |
 | --- | --- |
-| Encryption | AWS encrypts findings with its own key. No resource here takes a KMS key, so there is no KMS input. |
+| Encryption | AWS encrypts findings with its own key. The log group of `finding_logs` uses your key by default. |
 | Deletion protection | Security Hub has no such switch. See [Lifecycle](#lifecycle-and-recreation). |
 | Backup | Not supported. Applying again creates the settings; old findings do not come back. |
 | High availability | Security Hub is Regional and managed by AWS. |
-| Logging | The module creates no log group. CloudTrail records the calls. To keep every finding in CloudWatch Logs, see [Get a message](#get-a-message). |
+| Logging | `finding_logs`, off by default, for 7 days. CloudTrail records the calls. |
 | Alarms | Security Hub publishes no CloudWatch metric. Use `alerts`, off by default. See [Get a message](#get-a-message). |
+| Encryption in transit | All calls to AWS use HTTPS. |
+| IAM | Creates no role. |
+| Public access | Not public. |
+| Secrets | None. |
+| Cost | The free plan by default. `finding_logs` keep 7 days. |
 
 ## Requirements & Providers
 
@@ -192,6 +200,19 @@ module "kms" {
   application = "security"
   environment = "prod"
   name        = "alerts"
+
+  key_policy_statements = {
+    logs = {
+      principals = { Service = ["logs.us-east-1.amazonaws.com"] }
+      actions = [
+        "kms:Encrypt", "kms:Decrypt", "kms:ReEncryptFrom", "kms:ReEncryptTo", "kms:GenerateDataKey",
+        "kms:GenerateDataKeyWithoutPlaintext", "kms:DescribeKey",
+      ]
+      conditions = [
+        { test = "ArnLike", variable = "kms:EncryptionContext:aws:logs:arn", values = ["arn:aws:logs:us-east-1:111122223333:log-group:/aws/vendedlogs/security-hub/security-prod-hub"] },
+      ]
+    }
+  }
 
   service_principals = {
     events = {
@@ -263,6 +284,10 @@ module "security_hub" {
       enabled       = true
     }
   }
+
+  finding_logs = { create = true, retention_in_days = 30 }
+  encryption   = "customer_key"
+  kms_key_arn  = module.kms.arn
 }
 
 output "arn" {
@@ -348,9 +373,8 @@ Each entry of `alerts` is an EventBridge rule that sends findings to an SNS topi
 - The topic must be in the same Region, and not FIFO. Its policy and its key must allow `events.amazonaws.com`. **In the key
   use only `aws:sns:topicArn` as the condition:** AWS does not support `aws:SourceAccount` and `aws:SourceArn` there, and no
   message would arrive. The example has both.
-- To send **every** finding to a log group, use `observability/cloudwatch/export` with `log_type =
-  "SECURITY_FINDING_LOGS"` and a
-  `resource_arn` that ends in `hubv2/*`. AWS charges for these logs.
+- To keep **every** finding, use `finding_logs`. To send them to S3 or Firehose instead, use `observability/cloudwatch/export` with
+  `log_type = "SECURITY_FINDING_LOGS"` and a `resource_arn` that ends in `hubv2/*`.
 - For a queue or a Lambda function, use `integration/eventbridge` with `source = aws.securityhub` and
   `detail-type = Findings Imported V2` on the `default` bus.
 
@@ -367,6 +391,9 @@ Each entry of `alerts` is an EventBridge rule that sends findings to an SNS topi
 | `network_scanning` | Checks what the internet can reach. Needs `essentials`. `null` leaves it alone. | `bool` | `null` | No |
 | `aggregation` | `{ mode, regions = [] }`. `mode` is `ALL_REGIONS`, or `SPECIFIED_REGIONS` or `ALL_REGIONS_EXCEPT_SPECIFIED` with `regions`. | `object({...})` | `null` | No |
 | `automation_rules` | Label to `{ description, order, enabled = true, criteria_json, update }`. `order` is 1 to 1000, lowest first. `update` is `{ severity_id, status_id, comment }`, at least one. | `map(object({...}))` | `{}` | No |
+| `finding_logs` | `{ create = false, retention_in_days = 7 }`. **Costs money** for each GB. | `object({...})` | `{}` | No |
+| `encryption` | Key of the log group: `customer_key` or `aws_key`. | `string` | `"customer_key"` | No |
+| `kms_key_arn` | Your key. Needed exactly when `finding_logs.create` is true and `encryption` is `customer_key`. | `string` | `null` | No |
 | `alerts` | Label to `{ sns_topic_arn, severities = ["Critical"], account_ids = [], products = [], enabled = true }`. See [Get a message](#get-a-message). | `map(object({...}))` | `{}` | No |
 
 ## Outputs Specification
@@ -375,6 +402,7 @@ Each entry of `alerts` is an EventBridge rule that sends findings to an SNS topi
 | --- | --- | --- |
 | `arn` | ARN of Security Hub, or null when `enabled` is false. | No |
 | `alert_rule_arns` | Label of each alert to the ARN of its rule. | No |
+| `log_group_name` | Log group with the findings, or null. | No |
 
 There is no `id` output: Security Hub has only an ARN.
 

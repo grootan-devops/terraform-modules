@@ -5,6 +5,38 @@ variables {
 }
 
 mock_provider "aws" {
+  mock_data "aws_partition" {
+    defaults = { partition = "aws" }
+  }
+
+  mock_data "aws_caller_identity" {
+    defaults = { account_id = "111122223333" }
+  }
+
+  mock_data "aws_region" {
+    defaults = { region = "us-east-1" }
+  }
+
+  mock_data "aws_kms_key" {
+    defaults = {
+      arn            = "arn:aws:kms:us-east-1:111122223333:key/1234abcd-12ab-34cd-86ef-1234567890ab"
+      key_state      = "Enabled"
+      enabled        = true
+      key_manager    = "CUSTOMER"
+      key_spec       = "SYMMETRIC_DEFAULT"
+      key_usage      = "ENCRYPT_DECRYPT"
+      aws_account_id = "111122223333"
+    }
+  }
+
+  mock_resource "aws_cloudwatch_log_group" {
+    defaults = { arn = "arn:aws:logs:us-east-1:111122223333:log-group:mocked" }
+  }
+
+  mock_resource "aws_cloudwatch_log_delivery_destination" {
+    defaults = { arn = "arn:aws:logs:us-east-1:111122223333:delivery-destination:mocked" }
+  }
+
   mock_resource "aws_cloudwatch_event_rule" {
     defaults = { arn = "arn:aws:events:us-east-1:111122223333:rule/mocked" }
   }
@@ -873,4 +905,129 @@ run "aggregation_null_mode" {
   }
 
   expect_failures = [var.aggregation]
+}
+
+run "logs_on" {
+  command = apply
+
+  variables {
+    kms_key_arn  = "arn:aws:kms:us-east-1:111122223333:key/1234abcd-12ab-34cd-86ef-1234567890ab"
+    finding_logs = { create = true, retention_in_days = 30 }
+  }
+
+  assert {
+    condition     = output.log_group_name == module.log_group[0].name && module.log_group[0].kms_key_arn == "arn:aws:kms:us-east-1:111122223333:key/1234abcd-12ab-34cd-86ef-1234567890ab" && keys(module.log_export[0].log_delivery_ids) == tolist(["findings"])
+    error_message = "The logs must go to a log group with your key."
+  }
+}
+
+run "logs_with_aws_key" {
+  command = plan
+
+  variables {
+    encryption   = "aws_key"
+    finding_logs = { create = true }
+  }
+
+  assert {
+    condition     = length(module.log_group) == 1 && length(module.log_export) == 1
+    error_message = "The key of AWS must work without kms_key_arn."
+  }
+}
+
+run "logs_off" {
+  command = plan
+
+  assert {
+    condition     = length(module.log_group) + length(module.log_export) == 0 && output.log_group_name == null
+    error_message = "Logs must be off by default."
+  }
+}
+
+run "logs_without_key" {
+  command = plan
+
+  variables {
+    finding_logs = { create = true }
+  }
+
+  expect_failures = [var.kms_key_arn]
+}
+
+run "logs_key_not_used" {
+  command = plan
+
+  variables {
+    kms_key_arn = "arn:aws:kms:us-east-1:111122223333:key/1234abcd-12ab-34cd-86ef-1234567890ab"
+  }
+
+  expect_failures = [var.kms_key_arn]
+}
+
+run "logs_key_with_aws_key" {
+  command = plan
+
+  variables {
+    encryption   = "aws_key"
+    kms_key_arn  = "arn:aws:kms:us-east-1:111122223333:key/1234abcd-12ab-34cd-86ef-1234567890ab"
+    finding_logs = { create = true }
+  }
+
+  expect_failures = [var.kms_key_arn]
+}
+
+run "logs_key_alias" {
+  command = plan
+
+  variables {
+    kms_key_arn  = "alias/logs"
+    finding_logs = { create = true }
+  }
+
+  expect_failures = [var.kms_key_arn]
+}
+
+run "logs_encryption" {
+  command = plan
+
+  variables {
+    encryption = "off"
+  }
+
+  expect_failures = [var.encryption]
+}
+
+run "logs_retention" {
+  command = plan
+
+  variables {
+    encryption   = "aws_key"
+    finding_logs = { create = true, retention_in_days = 8 }
+  }
+
+  expect_failures = [var.finding_logs]
+}
+
+run "logs_long_name" {
+  command = plan
+
+  variables {
+    encryption   = "aws_key"
+    name         = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    finding_logs = { create = true }
+  }
+
+  expect_failures = [var.finding_logs]
+}
+
+run "logs_name_with_dot" {
+  command = plan
+
+  variables {
+    encryption   = "aws_key"
+    name         = "a.b"
+    finding_logs = { create = true }
+  }
+
+  expect_failures = [var.finding_logs]
 }

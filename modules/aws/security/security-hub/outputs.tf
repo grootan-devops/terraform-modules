@@ -9,3 +9,9 @@ output "alert_rule_arns" {
   type        = map(string)
   value       = { for key, rule in aws_cloudwatch_event_rule.alert : key => rule.arn }
 }
+
+output "log_group_name" {
+  description = "Log group of the module. Null while finding_logs.create is false."
+  type        = string
+  value       = one(module.log_group[*].name)
+}

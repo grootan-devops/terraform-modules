@@ -37,20 +37,10 @@ run "group_policies_and_credentials" {
         }
       }
     }
-
-    service_credentials = {
-      git     = { service_name = "codecommit.amazonaws.com", active = false }
-      bedrock = { service_name = "bedrock.amazonaws.com", expires_in_days = 1, active = false }
-    }
   }
 
   assert {
     condition     = output.arn == run.defaults.arn && aws_iam_user_group_membership.this[0].groups == toset([run.setup_group.id])
     error_message = "The same user must be in the group."
-  }
-
-  assert {
-    condition     = alltrue([for credential in nonsensitive(output.service_credentials) : credential.username != null && credential.secret != null])
-    error_message = "IAM must return a user name and a secret for both kinds of credential."
   }
 }

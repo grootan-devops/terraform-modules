@@ -5,6 +5,38 @@ variables {
 }
 
 mock_provider "aws" {
+  mock_data "aws_partition" {
+    defaults = { partition = "aws" }
+  }
+
+  mock_data "aws_caller_identity" {
+    defaults = { account_id = "111122223333" }
+  }
+
+  mock_data "aws_region" {
+    defaults = { region = "us-east-1" }
+  }
+
+  mock_data "aws_kms_key" {
+    defaults = {
+      arn            = "arn:aws:kms:us-east-1:111122223333:key/1234abcd-12ab-34cd-86ef-1234567890ab"
+      key_state      = "Enabled"
+      enabled        = true
+      key_manager    = "CUSTOMER"
+      key_spec       = "SYMMETRIC_DEFAULT"
+      key_usage      = "ENCRYPT_DECRYPT"
+      aws_account_id = "111122223333"
+    }
+  }
+
+  mock_resource "aws_cloudwatch_log_group" {
+    defaults = { arn = "arn:aws:logs:us-east-1:111122223333:log-group:mocked" }
+  }
+
+  mock_resource "aws_cloudwatch_log_delivery_destination" {
+    defaults = { arn = "arn:aws:logs:us-east-1:111122223333:delivery-destination:mocked" }
+  }
+
   override_data {
     target = data.aws_partition.current
     values = {
@@ -1676,4 +1708,139 @@ run "users_empty_profile_url" {
   }
 
   expect_failures = [var.users]
+}
+
+run "logs_on" {
+  command = apply
+
+  variables {
+    kms_key_arn     = "arn:aws:kms:us-east-1:111122223333:key/1234abcd-12ab-34cd-86ef-1234567890ab"
+    sync_error_logs = { create = true, retention_in_days = 30, sync_profile_arn = "arn:aws:identity-sync:us-east-1:111122223333:profile/main" }
+  }
+
+  assert {
+    condition     = output.log_group_name == module.log_group[0].name && module.log_group[0].kms_key_arn == "arn:aws:kms:us-east-1:111122223333:key/1234abcd-12ab-34cd-86ef-1234567890ab" && keys(module.log_export[0].log_delivery_ids) == tolist(["sync-errors"])
+    error_message = "The logs must go to a log group with your key."
+  }
+}
+
+run "logs_with_aws_key" {
+  command = plan
+
+  variables {
+    encryption      = "aws_key"
+    sync_error_logs = { create = true, sync_profile_arn = "arn:aws:identity-sync:us-east-1:111122223333:profile/main" }
+  }
+
+  assert {
+    condition     = length(module.log_group) == 1 && length(module.log_export) == 1
+    error_message = "The key of AWS must work without kms_key_arn."
+  }
+}
+
+run "logs_off" {
+  command = plan
+
+  assert {
+    condition     = length(module.log_group) + length(module.log_export) == 0 && output.log_group_name == null
+    error_message = "Logs must be off by default."
+  }
+}
+
+run "logs_without_key" {
+  command = plan
+
+  variables {
+    sync_error_logs = { create = true, sync_profile_arn = "arn:aws:identity-sync:us-east-1:111122223333:profile/main" }
+  }
+
+  expect_failures = [var.kms_key_arn]
+}
+
+run "logs_key_not_used" {
+  command = plan
+
+  variables {
+    kms_key_arn = "arn:aws:kms:us-east-1:111122223333:key/1234abcd-12ab-34cd-86ef-1234567890ab"
+  }
+
+  expect_failures = [var.kms_key_arn]
+}
+
+run "logs_key_with_aws_key" {
+  command = plan
+
+  variables {
+    encryption      = "aws_key"
+    kms_key_arn     = "arn:aws:kms:us-east-1:111122223333:key/1234abcd-12ab-34cd-86ef-1234567890ab"
+    sync_error_logs = { create = true, sync_profile_arn = "arn:aws:identity-sync:us-east-1:111122223333:profile/main" }
+  }
+
+  expect_failures = [var.kms_key_arn]
+}
+
+run "logs_key_alias" {
+  command = plan
+
+  variables {
+    kms_key_arn     = "alias/logs"
+    sync_error_logs = { create = true, sync_profile_arn = "arn:aws:identity-sync:us-east-1:111122223333:profile/main" }
+  }
+
+  expect_failures = [var.kms_key_arn]
+}
+
+run "logs_encryption" {
+  command = plan
+
+  variables {
+    encryption = "off"
+  }
+
+  expect_failures = [var.encryption]
+}
+
+run "logs_retention" {
+  command = plan
+
+  variables {
+    encryption      = "aws_key"
+    sync_error_logs = { create = true, retention_in_days = 8, sync_profile_arn = "arn:aws:identity-sync:us-east-1:111122223333:profile/main" }
+  }
+
+  expect_failures = [var.sync_error_logs]
+}
+
+run "logs_no_profile" {
+  command = plan
+
+  variables {
+    encryption      = "aws_key"
+    sync_error_logs = { create = true }
+  }
+
+  expect_failures = [var.sync_error_logs]
+}
+
+run "logs_wrong_profile" {
+  command = plan
+
+  variables {
+    encryption      = "aws_key"
+    sync_error_logs = { create = true, sync_profile_arn = "main" }
+  }
+
+  expect_failures = [var.sync_error_logs]
+}
+
+run "logs_long_name" {
+  command = plan
+
+  variables {
+    encryption      = "aws_key"
+    name            = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    sync_error_logs = { create = true, sync_profile_arn = "arn:aws:identity-sync:us-east-1:111122223333:profile/main" }
+  }
+
+  expect_failures = [var.sync_error_logs]
 }

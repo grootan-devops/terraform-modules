@@ -260,6 +260,11 @@ refuses a policy that would stop the caller from changing it again.
 | High availability | KMS is Regional and spans Availability Zones by design. `replicas` covers the loss of a Region. |
 | Logging | The module creates no log group. CloudTrail records KMS API calls. |
 | Alarms | One, off by default: too many requests. See [Alarms](#alarms). KMS has no metric for the health of a normal key. |
+| Encryption in transit | All calls to AWS use HTTPS. |
+| IAM | `key_policy_statements` and grants add who may use the key. |
+| Public access | Only your account by default. Others need their own entry. |
+| Secrets | None. |
+| Cost | Each key and each copy costs money every month. Nothing grows. |
 
 Never put secrets in `description`, tags or encryption context: they appear in plain text in state and
 CloudTrail.
