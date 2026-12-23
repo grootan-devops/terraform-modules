@@ -7,28 +7,38 @@ this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+All AWS modules are written again to the [module standard](docs/module-standard/README.md). **Almost every input and output has
+changed, and AWS builds many resources again.** Read the README of a module before you move to this version. The
+[module index](modules/aws/README.md) lists all modules, and the column "Standard" says which ones are finished.
+
 ### Changed
 
-- **Breaking:** `modules/aws/security/kms` is rewritten to the AWS module standard.
-  - Requires `hashicorp/aws >= 6.75.0` and Terraform `>= 1.9.0`. Every caller passes both `aws` and `aws.replica` (`aws.replica = aws` when there is no replica).
-  - Inputs: `policy_json` and `is_enabled` are removed; `customer_master_key_spec` is now `key_spec`; `enable_key_rotation` and `rotation_period_in_days` are now `rotation`; `replica_key` is now `replica`, and its Region comes from the `aws.replica` provider (no `region` input). New typed inputs: `administrator_arns`, `key_user_arns`, `decrypt_only_arns`, `grant_user_arns` and `service_principals`.
-  - Outputs: `key_arn` is now `arn`, `key_id` is now `id`, `replica_key_arn` is now `replica_arn`. New outputs: `name`, `alias_arn`, `replica_id` and `replica_alias_arn`.
-  - The alias is now `alias/<application>-<environment>-<name>` (was `alias/<name>-key`), so the alias is replaced. The key is replaced only when `key_usage`, `key_spec` or `multi_region` changes. Consumers reference the key `arn` output, not the alias.
-  - `service_principals` actions must be exact `kms:` names. Wildcards (`kms:*`, `kms:Create*`, `kms:GenerateDataKey*`) and administrator or root-only actions are rejected.
-  - The key policy is inline on the key (no `aws_kms_key_policy`) and always includes the account-root `kms:*` statement.
-- `.gitignore` keeps ignoring `.terraform.lock.hcl` but no longer ignores lock files under any `examples/` directory (`!**/examples/**/.terraform.lock.hcl`), so module examples commit their lock files.
+- **Breaking:** all AWS modules need Terraform `>= 1.17.0` and the provider `hashicorp/aws >= 6.75.0`.
+- **Breaking:** encryption is on by default with a KMS key of yours. `encryption = "aws_key"` uses the key of AWS.
+- **Breaking:** `network/vpc` is new from scratch. Every subnet range is written by hand, tiers have free names, NAT always has fixed
+  IP addresses, network ACLs allow everything until you write rules, and flow logs are kept for 3 days.
+- **Breaking:** `security/kms` has new inputs and outputs, and creates replica keys in other Regions itself.
+- **Breaking:** `storage/amplify` only hosts static websites. Your CI/CD uploads the files.
+- Logs are off by default and kept for 3 days. Only VPC flow logs are on, and logs that AWS always writes.
+- Alarms and alerts are optional and off by default.
 
 ### Added
 
-- Wave 0 of the AWS module rebuild: the `security/kms` rewrite and the four shared modules (alarm, composite alarm, log group, IAM role) that service modules will use. Nothing else in `modules/aws` changes yet, so only the KMS rewrite affects existing callers (see Breaking above).
-- `modules/aws/observability/cloudwatch/alarm`: new module. Creates one CloudWatch metric alarm per `alarms` key (simple metric, metric math or Metrics Insights, anomaly detection, PromQL, wall-clock window, warm-up) and one alarm mute rule per `mute_rules` key, named `<application>-<environment>-<name>-<key>`. Alarm and OK actions default to `sns_topic_arn`, with per-alarm overrides. Outputs `alarm_arns`, `alarm_names`, `mute_rule_arns` and `mute_rule_names`. Requires `hashicorp/aws >= 6.75.0` and Terraform `>= 1.9.0`. Renaming an alarm or mute rule key recreates that resource.
-- `modules/aws/observability/cloudwatch/log-group`: new module (Wave 0), so nothing breaks for existing callers. Creates one CloudWatch Logs log group named by `log_group_name`, encrypted with the required `kms_key_arn` (ARN only; inline key check adds a Region and partition postcondition), with `retention_in_days` (default 7, `0` never expires) and `log_group_class` (default `STANDARD`, create-time only through `ignore_changes`; change it with `terraform apply -replace`). Optional children, all off by default: `producers` resource policy, `data_protection`, `index_policy`, `anomaly_detector`, `metric_filters`, `subscription_filters` and `log_streams`, with child names `<application>-<environment>-<name>-<key>`. The rendered name is limited to 256 characters (248 with the anomaly detector), `application` and `name` to the tag value character set, metric filter dimension names and values to 255 characters, and subscription destinations to the caller's account (Kinesis, Firehose, Lambda) or the log group's Region (Logs destinations), all checked at plan. Outputs `id`, `arn`, `name`, `kms_key_arn`, `log_stream_arns`, `metric_filter_names`, `subscription_filter_names` and `anomaly_detector_arn`. Requires `hashicorp/aws >= 6.75.0` and Terraform `>= 1.9.0`. Changing `log_group_name` replaces the log group and deletes its events; renaming a child key or changing the key on the anomaly detector recreates that child.
-- `modules/aws/security/iam/role`: new module (Wave 0), so nothing breaks for existing callers. Creates one IAM role that AWS services assume, named `<application>-<environment>-<name>` (above 64 characters: the first 58, `-`, and a 5-character MD5 hash; the `Name` tag keeps the full name). Inputs: `application`, `environment`, `name`, `tags`, `trusted_services` (AWS service principals only), `trust_conditions` (opt-in `aws:SourceAccount` and `aws:SourceArn` per principal), `inline_policies` (passed through unchanged, no wildcard check), `managed_policy_arns`, `permissions_boundary_arn`, `max_session_duration` (default 3600), `path` (default `/`) and `description`. The module owns the role's inline policies and managed attachments exclusively: any policy not in the inputs is removed on apply, and a policy attached out-of-band after the last apply makes destroy fail with `DeleteConflict` until the next apply. `force_detach_policies` is fixed `false`. Outputs `arn`, `name`, `id` and `unique_id`. Requires `hashicorp/aws >= 6.75.0` and Terraform `>= 1.9.0`. `application`, `environment`, `name` and `path` are ForceNew: changing one recreates the role (new `unique_id`); renaming an `inline_policies` or `managed_policy_arns` key recreates that policy or attachment. Renaming a managed_policy_arns key while keeping its ARN can leave the policy detached; remove the entry and apply, then add it under the new key, or run a second apply and confirm an empty plan.
-- Key check for caller-supplied keys: each service module checks its `kms_key_arn` inline (`data "aws_kms_key"` postconditions: enabled, customer managed, allowed spec, usage, caller's account; standard 3.3). No shared child module.
+- Network: `security-group`, `ipam`, `vpc-endpoint`, `vpc-endpoint-service`, `vpc-lattice`, `vpc-peering`, `transit-gateway/hub`,
+  `transit-gateway/vpc-attachment`, `vpn`, `client-vpn`, `global-accelerator`, `traffic-mirror`, `route53/dns-firewall`, `route53/resolver`,
+  `route53/zone`, `nlb`, `gwlb` and `network-firewall`.
+- Security: `iam/role`, `iam/user`, `iam/group`, `iam/account`, `iam/identity-center`, `iam/identity-provider`, `organization`, `ram`,
+  `security-hub`, `inspector`, `detective`, `verified-permissions`, `verified-access`, `guardduty`, `macie`, `cloudtrail`, `security-lake` and `acm`.
+- CloudWatch: `log-group`, `alarm`, `dashboard`, `export`, `account-settings`, `cross-account-observability`, `website-monitoring` and
+  `network-monitoring`.
+- Management: `resilience-hub` with failure tests, `license-manager`, `resource-explorer`, `resource-group`, `config`, `appconfig`, `ssm` and
+  `auto-scaling`.
+- Compute: `ec2`, `ec2-account-settings` and `ecr`.
+- Modules for analytics, databases, integration, storage and AI. See the module index.
 
 ### Removed
 
-- `modules/aws/security/kms/main.tf` and `aliases.tf`. The key and alias are in `kms.tf`, and the key policy is built in `locals.tf`.
+- Changelogs of single modules. This file is the only one.
 
 ## [3.1.0] - 2026-12-08
 

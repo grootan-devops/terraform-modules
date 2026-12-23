@@ -53,6 +53,8 @@ module "logs_key" {
 | Logs and metrics of all accounts in one place | `observability/cloudwatch/cross-account-observability` |
 | To test if an app survives a failure | `management/resilience-hub` |
 | To find resources in all Regions | `management/resource-explorer` |
+| Many VPCs, accounts or offices connected | `network/ipam`, `network/transit-gateway/hub`, `network/transit-gateway/vpc-attachment`, `network/vpn`, `security/ram` |
+| AWS services without the internet | `gateway_endpoints` of `network/vpc` for S3 and DynamoDB (free), `network/vpc-endpoint` for the others |
 | Many AWS accounts | `security/organization`, `security/iam/identity-center`, `security/ram` |
 | Basic security for an account | `security/cloudtrail`, `security/guardduty`, `security/inspector`, `security/security-hub` |
 | A data lake | `storage/s3`, `analytics/glue`, `analytics/lake-formation`, `analytics/athena` |
@@ -113,6 +115,7 @@ use one for the first time.
 | [`compute/eks/node_group`](compute/eks/node_group) | EKS | Worker nodes for that cluster | Older |
 | [`compute/ecr`](compute/ecr) | ECR | A private container registry | Older |
 | [`compute/ec2`](compute/ec2) | EC2 | Virtual machines as an Auto Scaling group, also for a single one | Older |
+| [`compute/ec2-account-settings`](compute/ec2-account-settings) | EC2, EBS, VPC | Settings for a whole account and Region: disk encryption, no public snapshots and images, IMDSv2, no public access to VPCs | New |
 | [`compute/batch`](compute/batch) | Batch | Batch jobs on Fargate. Not on EC2 | Older |
 | [`management/auto-scaling`](management/auto-scaling) | Application Auto Scaling | Scaling for ECS, DynamoDB, Lambda, Aurora and more. EC2 scaling is in `compute/ec2` | Older |
 
@@ -128,7 +131,7 @@ use one for the first time.
 | [`storage/s3vectors`](storage/s3vectors) | S3 Vectors | Vectors for AI search | Older |
 | [`storage/efs`](storage/efs) | EFS | A shared file system | Older |
 | [`storage/backup`](storage/backup) | AWS Backup | A vault, backup plans and restore tests | Older |
-| [`storage/amplify`](storage/amplify) | Amplify Hosting | Hosts a static website or single-page app, with domains, redirects and headers. Your CI/CD uploads the files. Not the new Amplify Gen 3, which Terraform does not support yet | New |
+| [`storage/amplify`](storage/amplify) | Amplify Hosting | Hosts a static website or single-page app, with domains, redirects and headers. Your CI/CD uploads the files. Not the new Amplify (Gen 3) | New |
 
 ### Databases
 
@@ -151,22 +154,28 @@ use one for the first time.
 
 | Module | Service | What it does | Standard |
 | --- | --- | --- | --- |
-| [`network/vpc`](network/vpc) | VPC | A network with subnets, NAT, network ACLs and flow logs | Older |
-| [`network/vpc-endpoint`](network/vpc-endpoint) | PrivateLink | Private access to AWS services without the internet | Older |
-| [`network/vpc-peering`](network/vpc-peering) | VPC | Connects two VPCs | Older |
-| [`network/transit-gateway`](network/transit-gateway) | Transit Gateway | Connects many VPCs and VPNs | Older |
-| [`network/vpn`](network/vpn) | Site-to-Site VPN | Connects your office or data centre | Older |
-| [`network/client-vpn`](network/client-vpn) | Client VPN | VPN for people | Older |
+| [`network/vpc`](network/vpc) | VPC | A network: subnets with free names, NAT with fixed IP addresses, network ACLs, flow logs | New |
+| [`network/security-group`](network/security-group) | VPC | One firewall group with its rules, for one or more VPCs | New |
+| [`network/ipam`](network/ipam) | IP Address Manager | One address plan for all accounts and Regions, so that networks do not overlap. Private IPv4 needs the paid plan | New |
+| [`network/vpc-endpoint`](network/vpc-endpoint) | PrivateLink | Private access to AWS services and to services of partners, without the internet | New |
+| [`network/vpc-endpoint-service`](network/vpc-endpoint-service) | PrivateLink | Offers your own service privately to other VPCs and accounts | New |
+| [`network/vpc-lattice`](network/vpc-lattice) | VPC Lattice | Apps and private databases that others can call with IAM permissions, across VPCs and accounts, without connecting the networks | New |
+| [`network/vpc-peering`](network/vpc-peering) | VPC | Connects two VPCs directly | New |
+| [`network/transit-gateway/hub`](network/transit-gateway/hub) | Transit Gateway | Connects many VPCs, offices and Regions. Can send all traffic through one firewall | New |
+| [`network/transit-gateway/vpc-attachment`](network/transit-gateway/vpc-attachment) | Transit Gateway | Connects one VPC to that hub, also from another account | New |
+| [`network/vpn`](network/vpn) | Site-to-Site VPN | Connects offices and data centres to a VPC, a transit gateway or Cloud WAN | New |
+| [`network/client-vpn`](network/client-vpn) | Client VPN | VPN for people, with your company login or certificates | New |
 | [`network/alb`](network/alb) | Load balancer | For HTTP and HTTPS | Older |
 | [`network/nlb`](network/nlb) | Load balancer | For TCP and UDP | Older |
 | [`network/gwlb`](network/gwlb) | Load balancer | Sends traffic through firewall appliances | Older |
 | [`network/cloudfront`](network/cloudfront) | CloudFront | A content delivery network | Older |
-| [`network/global-accelerator`](network/global-accelerator) | Global Accelerator | Two fixed IP addresses, and the nearest healthy Region | Older |
+| [`network/global-accelerator`](network/global-accelerator) | Global Accelerator | Fixed IP addresses for an app, and the nearest healthy Region | New |
 | [`network/waf`](network/waf) | WAF | Rules that block bad web requests | Older |
 | [`network/network-firewall`](network/network-firewall) | Network Firewall | A firewall for a whole VPC | Older |
 | [`network/route53/zone`](network/route53/zone) | Route 53 | A public or private DNS zone | Older |
 | [`network/route53/resolver`](network/route53/resolver) | Route 53 | DNS between a VPC and your data centre | Older |
-| [`network/traffic-mirror`](network/traffic-mirror) | VPC | Copies network packets to an analysis tool | Older |
+| [`network/route53/dns-firewall`](network/route53/dns-firewall) | Route 53 | Blocks or reports DNS requests for bad domains, for many VPCs | New |
+| [`network/traffic-mirror`](network/traffic-mirror) | VPC | Copies network packets to an analysis tool | New |
 
 ### Messages and APIs
 
@@ -220,6 +229,10 @@ We would build these when a project needs them.
 
 | Service | What it is | Until then |
 | --- | --- | --- |
+| Direct Connect | A private line to your data centre | `network/vpn` |
+| Cloud WAN | A network over many Regions with one policy | `network/transit-gateway/hub` with peering |
+| Route 53 Profiles | One set of DNS settings for many VPCs. Costs money per hour | `security/ram` to share DNS rules |
+| VPC Route Server | Routes from your own network appliances with BGP. Costs money per hour | Routes in `network/vpc` and `network/transit-gateway/hub` |
 | Route 53 Global Resolver | DNS for clients anywhere, with filters | `network/route53/resolver` for DNS of a VPC |
 | Amazon Managed Grafana | Grafana dashboards | `observability/cloudwatch/dashboard` |
 | Amazon Managed Service for Prometheus | Prometheus metrics | CloudWatch metrics |
@@ -241,6 +254,8 @@ Parts of a service that the modules do not cover:
 | ElastiCache | Valkey, and Memcached without nodes | Redis OSS, and Memcached with nodes |
 | Redshift | Serverless | Clusters with nodes |
 | Systems Manager | Parameters and documents | Everything else, such as Patch Manager |
+| Transit Gateway | VPCs, VPN, peering, metering | Multicast, Connect (GRE), policy tables |
+| Global Accelerator | Standard accelerators | Custom routing: it blocks all traffic until allowed, and Terraform cannot allow it. A load balancer in another account needs one plain resource there |
 
 ## 4. Left out on purpose
 

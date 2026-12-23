@@ -22,7 +22,7 @@ terraform-modules/
     │   ├── compute/                    # batch, ecs, eks, lambda
     │   ├── database/                   # dynamodb, elasticache/valkey, elasticache/serverless, rds/postgres, rds/proxy
     │   ├── integration/                # api-gateway, eventbridge, sqs, step-functions
-    │   ├── network/                    # alb, cloudfront, vpc, waf
+    │   ├── network/                    # alb, cloudfront, transit-gateway, vpc, vpn, waf
     │   ├── observability/              # cloudwatch/alarm, cloudwatch/log-group, cloudwatch/dashboard
     │   ├── security/                   # cognito, detective, iam (account, group, identity-center, identity-provider, role, user), inspector, kms, organization, ram, secrets-manager, security-hub, verified-permissions
     │   └── storage/                    # amplify, efs, s3

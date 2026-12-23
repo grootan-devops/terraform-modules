@@ -13,6 +13,31 @@ locals {
 - A sub-resource adds a suffix, such as `-dlq` or `-public-${each.key}`.
 - Never hardcode a name, or put a project, company or customer in one.
 
+### Roles, alarms, alerts, dashboards
+
+All start with the base name. Roles, alarms and alerts also have the `<service>`, which is the folder name of the module, so that two
+modules with the same base name never use the same name:
+
+| Resource | Name | Example |
+| --- | --- | --- |
+| IAM role | `<application>-<environment>-<name>-<service>-<purpose>-<region>` | `shop-prod-main-vpc-flow-logs-eu-central-1` |
+| Policy in a role (inline) | What it allows, without the base name | `write-logs` |
+| Policy of its own (`iam/role`) | `<application>-<environment>-<name>-<key>` | `shop-prod-orders-read-bucket` |
+| Alarm | `<application>-<environment>-<name>-<service>-<alarm key>` | `shop-prod-main-vpc-address_usage` |
+| Alert (EventBridge rule) | `<application>-<environment>-<name>-<service>-<label>` | `platform-prod-offices-vpn-replaced` |
+| Dashboard | `<application>-<environment>-<name>-<label>` | `shop-prod-orders-overview` |
+
+- The Region is in the name of a role because IAM is the same for all Regions. `security/iam/role` shortens a name above 64 characters.
+- `transit-gateway/hub` uses `transit-gateway`. `security/iam/role` and `observability/cloudwatch/alarm` take the name as the caller gives it.
+
+### Log groups
+
+`/aws/<service>/<application>-<environment>-<name>/<log>`, such as `/aws/vpc/shop-prod-main/flow-logs`.
+
+- The last part is always there, also when the module has only one log, so that a second one can follow.
+- Use `/aws/vendedlogs/<service>/...` when AWS delivers the log itself through a resource policy. AWS then needs no long policy.
+- Where AWS fixes the name, such as `/aws/lambda/<function>`, use that name.
+
 ### Length limits and deterministic truncation
 
 AWS limits differ, and changing a name usually replaces the resource. Where the limit is short, shorten

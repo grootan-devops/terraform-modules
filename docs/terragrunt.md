@@ -88,15 +88,13 @@ module "kms" {
 module "vpc" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/vpc?ref=<version>"
 
-  application                 = var.application
-  environment                 = var.environment
-  name                        = "network"
-  cidr_block                  = var.vpc_cidr
-  aws_availability_zone_names = var.availability_zones
-  public_subnet_cidrs         = var.public_subnet_cidrs
-  private_subnet_cidrs        = var.private_subnet_cidrs
-  intra_subnet_cidrs          = var.intra_subnet_cidrs
-  kms_key_arn                 = module.kms.arn
+  application = var.application
+  environment = var.environment
+  name        = "network"
+  cidr_block  = var.vpc_cidr
+  subnets     = var.subnets
+  nat         = { mode = "regional" }
+  kms_key_arn = module.kms.arn
 }
 
 # resources/rds.tf
@@ -110,8 +108,8 @@ module "rds" {
   instance_class = var.db_instance_class
   multi_az       = var.db_multi_az
 
-  vpc_id     = module.vpc.vpc_id
-  subnet_ids = module.vpc.intra_subnet_ids
+  vpc_id     = module.vpc.id
+  subnet_ids = module.vpc.subnet_ids["database"]
   kms_key_id = module.kms.arn
 
   credential = {
@@ -143,11 +141,13 @@ inputs = {
   application = "company"
   environment = "dev"
 
-  vpc_cidr             = "10.10.0.0/16"
-  availability_zones   = ["us-east-2a", "us-east-2b"]
-  public_subnet_cidrs  = ["10.10.1.0/24", "10.10.2.0/24"]
-  private_subnet_cidrs = ["10.10.10.0/24", "10.10.20.0/24"]
-  intra_subnet_cidrs   = ["10.10.100.0/24", "10.10.200.0/24"]
+  vpc_cidr = "10.10.0.0/16"
+
+  subnets = {
+    public   = { type = "public", cidr_blocks = { us-east-2a = "10.10.1.0/24", us-east-2b = "10.10.2.0/24" } }
+    app      = { type = "private", cidr_blocks = { us-east-2a = "10.10.10.0/24", us-east-2b = "10.10.20.0/24" } }
+    database = { type = "isolated", cidr_blocks = { us-east-2a = "10.10.100.0/24", us-east-2b = "10.10.200.0/24" } }
+  }
 
   db_instance_class        = "db.t4g.medium"
   db_multi_az              = false
@@ -172,11 +172,13 @@ inputs = {
   application = "company"
   environment = "prod"
 
-  vpc_cidr             = "10.0.0.0/16"
-  availability_zones   = ["us-east-2a", "us-east-2b", "us-east-2c"]
-  public_subnet_cidrs  = ["10.0.1.0/24", "10.0.2.0/24", "10.0.3.0/24"]
-  private_subnet_cidrs = ["10.0.10.0/24", "10.0.20.0/24", "10.0.30.0/24"]
-  intra_subnet_cidrs   = ["10.0.100.0/24", "10.0.200.0/24", "10.0.300.0/24"]
+  vpc_cidr = "10.0.0.0/16"
+
+  subnets = {
+    public   = { type = "public", cidr_blocks = { us-east-2a = "10.0.1.0/24", us-east-2b = "10.0.2.0/24", us-east-2c = "10.0.3.0/24" } }
+    app      = { type = "private", cidr_blocks = { us-east-2a = "10.0.10.0/24", us-east-2b = "10.0.20.0/24", us-east-2c = "10.0.30.0/24" } }
+    database = { type = "isolated", cidr_blocks = { us-east-2a = "10.0.100.0/24", us-east-2b = "10.0.200.0/24", us-east-2c = "10.0.210.0/24" } }
+  }
 
   db_instance_class        = "db.r7g.xlarge"
   db_multi_az              = true

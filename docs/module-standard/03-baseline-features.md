@@ -7,12 +7,12 @@ That is not a gap, and a review does not flag it.
 | Feature | Rule where the service supports it | Section |
 | --- | --- | --- |
 | Encryption in transit, private by default | **Mandatory** | [08](08-design-considerations.md) section 8.3 |
-| Least-privilege IAM | **Mandatory** when the module writes a role or policy | 3.4 |
+| Least-privilege IAM | **Created by default** with only the permissions needed, and the caller can add more | 3.4 |
 | Names and tags | **Mandatory** | 3.6 |
 | Log retention and encryption | **Mandatory** when the module creates a log group | 3.7 |
 | Encryption at rest | **On by default** with the caller's key; the caller can choose the AWS key or turn it off | 3.3 |
 | Native backup or recovery | **On by default**, caller can change it | 3.2 |
-| Deletion protection | **On by default** for resources that hold data | 3.8 |
+| Deletion protection | **On by default**, caller can turn it off. Not for log groups | 3.8 |
 | Alarms | Offered, off by default | 3.1 |
 | AWS Backup | Offered where there is no native recovery, off by default | 3.2 |
 | High availability | Offered, default stated in the README | 3.5 |
@@ -24,21 +24,25 @@ Check every new or reworked module against all eleven points, in the code and no
 
 | Point | What must be there, if the service supports it | Rule |
 | --- | --- | --- |
-| Deletion protection | On by default for data, with an input to turn it off | 3.8 |
-| Backup and recovery | Native recovery on by default, or a `backup` input that is off by default | 3.2 |
+| Deletion protection | On by default, with an input to turn it off. Not for log groups | 3.8 |
+| Backup and recovery | Native recovery on by default, or a `backup` input with the ID of an existing plan, off by default | 3.2 |
 | KMS encryption | The caller's key by default, the AWS key as a choice | 3.3 |
 | Encryption in transit | Always on, newest TLS policy | [08](08-design-considerations.md) section 8.3 |
 | Logs | Retention and the module's key, also for log groups that AWS would create | 3.7 |
-| Alarms and alerts | Off by default, with thresholds; `alerts` for events without a metric | 3.1 |
+| Alarms and alerts | Off by default, one switch for all and one for each, with thresholds; `alerts` for events without a metric | 3.1 |
 | IAM | Only the permissions needed, and the caller can add policies and a boundary | 3.4 |
 | Public access | Off, unless the caller asks for it with its own input | [08](08-design-considerations.md) section 8.3 |
 | High availability | More than one zone; a copy in another Region is a choice | 3.5 |
-| Secrets | Never in the Terraform state | [08](08-design-considerations.md) section 8.3 |
+| Secrets | Only the ARN of a secret of the caller. Never in the Terraform state, never created | [08](08-design-considerations.md) section 8.3 |
 | Cost | Retention or a lifecycle rule for data that grows | [08](08-design-considerations.md) section 8.10 |
 
 - Close a point with the modules of this repository (`kms`, `log-group`, `export`, `alarm`, `iam/role`, `sns`), never with a second way.
 - A gap gets an item in [`TODO.md`](../../TODO.md). Remove the item when it is built.
 - "Not supported" needs a check in the AWS docs or the provider schema, not a guess.
+
+**Only references.** A module never creates a KMS key, a secret or a backup plan, and never lets AWS create a secret in the
+account. It takes the ARN or ID as an input: `kms_key_arn` with `encryption`, the ARN of a secret with an optional version, and
+`backup`. Only `security/kms`, `security/secrets-manager` and `storage/backup` create these.
 
 ### 3.1 Alarms
 
@@ -79,8 +83,9 @@ variable "alarms" {
 
 - **Native recovery is on by default**: point-in-time recovery, automated backups, snapshots or
   versioning, with a retention input.
-- **No native recovery, but AWS Backup supports the resource**: offer a `backup` input, off by default,
-  that calls `storage/backup`. The module creates no vault or plan of its own.
+- **No native recovery, but AWS Backup supports the resource**: offer a `backup` input, off by default. It takes the ID of an
+  existing plan and the ARN of its role: `backup = { plan_id, role_arn }`. The module only adds its own resource to that plan.
+  It never creates a vault, a plan or a role, and never calls `storage/backup`. The caller does that once.
 - **Neither**: exempt. The README names the retention control that exists, if any (for SQS, message
   retention).
 - Copies to another Region are never on by default.
@@ -179,6 +184,7 @@ How `security/kms` itself builds key policies, grants and rotation is in
 
 ### 3.4 Identity and access
 
+- The permissions that the module needs are one inline policy on the role. Policies of the caller are attached with `managed_policy_arns`.
 - Roles and policies are built from the module's inputs. No `*` in actions or resources unless the AWS
   API requires it, and the README names each case.
 - **The caller can extend every role that a module creates**, also when the role is small:
@@ -201,9 +207,19 @@ See [12-naming-and-tagging.md](12-naming-and-tagging.md).
 
 ### 3.7 Logging
 
-A log group the module creates always has a retention period (`logging.retention_in_days`, default in
-the README) and is encrypted as `encryption` says (section 3.3). When logging is on by default is in
+A log group the module creates always has a retention period (`logging.retention_in_days`, 3 days by default) and is
+encrypted as `encryption` says (section 3.3). Logging is off by default; the exception is in
 [08](08-design-considerations.md) section 8.3.
+
+**One switch for all, and one for each.** The same shape in every module:
+
+| | All off (default) | All on | A single one off |
+| --- | --- | --- | --- |
+| `alarms` | `{}` | `create = true` | `disabled = ["<alarm key>"]` |
+| `alerts` | `{}` | One entry for each message | `enabled = false` in the entry, or leave the event out of `events` |
+| `<log>_logs` | `{}` | `create = true` | `types`, when the module has more than one log |
+
+Off means that nothing is created, so it costs nothing.
 
 Logs use the `encryption` and `kms_key_arn` of the module, never a second key input. Turning them off never changes the main resource.
 
@@ -213,6 +229,9 @@ retention and the key by hand, and `TODO.md` has an item.
 
 ### 3.8 Deletion protection
 
-Where AWS offers it on a resource that holds data (database, table, cluster, user directory), it is on
-by default and the caller can turn it off. A final snapshot on destroy is also on by default where the
-service supports one. Log groups are not covered.
+Where AWS offers it, it is **on by default** and the caller can turn it off with one input. A final snapshot on destroy is also on
+by default where the service supports one.
+
+- Log groups are the exception: off, because they keep only 3 days.
+- Where AWS does not offer it, there is no input and no workaround. The README says so in the baseline table.
+- **Ask at the end.** When a module is finished, list its deletion protection to the owner of the repository, and ask if the defaults are right.

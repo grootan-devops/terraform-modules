@@ -29,19 +29,20 @@ Work through these before writing code. Service names here are only examples.
 - Encryption at rest and IAM: file 03 sections 3.3 and 3.4.
 - Encryption in transit is always on. Refuse plain-text connections, and set the newest TLS policy that
   the service offers as the default.
-- Nothing is public by default. Public access is a separate, clearly named input.
+- **Nothing is public by default.** Public access is a separate, clearly named input, only where the service supports it. No other
+  forced logic: the caller may turn it on. When a module is finished, list its public settings to the owner of the repository and ask.
   This is for services that can be private or public, such as S3. A service that is public by nature, such as Amplify Hosting, gets no
   extra switch: the README says that it is public.
 - Security groups open no ports by default. Never default to `0.0.0.0/0` or `::/0`.
 - A resource policy that lets an AWS service in always limits it by source account or source ARN.
-- Turn on access or audit logging by default when the module can do so without a destination from the
-  caller. Otherwise offer it as an input.
+- All logs are off by default and keep 3 days by default. The one exception: VPC flow logs are on by default.
+  Logs that AWS always writes cannot be off.
 
 **Secrets**
 
 - Never put a secret in a plain variable, a `default`, a tag, `user_data`, an environment variable or
   state.
-- Best: let AWS create and store it, and take or return only the secret's ARN.
+- Take only the ARN of a secret that the caller owns, and an optional version. Do not let AWS create one in the account.
 - If a value must pass through, use an `ephemeral` input with the `_wo` argument, plus a `_wo_version`
   number that the caller raises to rotate it.
 - Never read a secret with a normal `data` source, because that saves it in state. Use an `ephemeral`

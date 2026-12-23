@@ -21,7 +21,7 @@ Nesting stays at most two levels deep below `modules/aws/<category>/`.
   the same stack. Add it as an optional input that is off by default.
 - **Split** when part of a module has its own lifecycle, its own owner, or is used without the rest.
 - **Remove** a module in the same change in which another one covers it. Do not keep both. Record the
-  replacement in the `CHANGELOG.md` of the module that stays.
+  replacement in the root `CHANGELOG.md`.
 
 Example: `security/kms-multi-region` created a replica of a KMS key. `security/kms` now creates replicas
 through its `replicas` input, so the separate module was removed.

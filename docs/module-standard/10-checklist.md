@@ -42,4 +42,6 @@ Each item names the file that owns the rule. The checklist states no rule of its
 - [ ] "Plans", if the service has more than one: file 11
 - [ ] Settings that the provider cannot control are listed, with the version and date of the check: file 11
 - [ ] The list was checked again after a provider upgrade: file 06
-- [ ] `CHANGELOG.md`: file 05
+- [ ] Only references: the module creates no KMS key, secret or backup plan, and takes their ARN or ID: file 03 section 3.1
+- [ ] At the end, ask the owner of the repository about the defaults of deletion protection and public access: file 03 section 3.8
+- [ ] The root `CHANGELOG.md`, and none in the module: file 05

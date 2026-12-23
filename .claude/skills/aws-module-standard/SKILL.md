@@ -54,7 +54,7 @@ Always read `docs/module-standard/README.md` (who owns which rule) and `10-check
    key, role and topic. List what cannot be combined in the README. Apply it in a scratch copy with mock providers.
 7. **README.** Follow file 11. Use short sentences and plain words. The complete example is the same code as
    `examples/complete`.
-8. **Shared files.** Update the module `CHANGELOG.md`, `docs/AWS.md`, `docs/repository-layout.md` and `TODO.md` where
+8. **Shared files.** Update the root `CHANGELOG.md` (a module has none), `docs/AWS.md`, `docs/repository-layout.md` and `TODO.md` where
    the change affects them. Search the repository for the old name after you rename or remove something.
 9. **Gate.** Run it for the module you changed, not for all modules:
 

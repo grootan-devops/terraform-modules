@@ -4,17 +4,26 @@ Only open work. What is built is in the README of each module, in the table "Bas
 
 ## Needs a sandbox run first
 
-- [ ] `website-monitoring` and `network-monitoring`: AWS creates the log groups `/aws/lambda/cwsyn-<canary>-<id>`, the copy of real-user data,
-  and `/aws/internet-monitor/<name>/...`, without our key and end date. Find out the exact names, then see if Terraform can create them first
+- [ ] Run the sandbox test of every module marked "New" once in a test account, before the first release. None has run in AWS yet
+- [ ] `website-monitoring`: AWS creates the log group of a canary with a random name, without our key and end date. Set 3 days by hand after
+  the first apply, see its README
+- [ ] `network-monitoring`: confirm that Internet Monitor uses the log groups that the module creates first
 - [ ] `network-monitoring`: AWS does not document the dimensions of the probe metrics. Confirm `Monitor`
 - [ ] `resilience-hub`: confirm the parameters of `aws:memorydb:multi-region-cluster-pause-replication` (AWS writes `region` in one place and not
   in the other), then add it to `REGION_DISCONNECT`. Also try `aws:dsql:cluster-connection-failure`
+- [ ] `network/vpc`: look if the alarms of a regional NAT gateway get data. They use the zone name, AWS does not say if it wants the zone ID
+- [ ] `network/ipam`: look once at `PercentAvailable` and `SubnetIPUsage`: the default thresholds are 20 (percent) and 0.8 (share)
+- [ ] `network/vpc-lattice`: look if the alarms get data. They use the ID of the service and target group, not the name
+- [ ] `network/vpn`: check that `tunnel1` of the secret is Tunnel 1 in AWS, and that a new key for one tunnel leaves the other alone. Try Cloud
+  WAN and the concentrator, which CloudFormation allows but describes only in its schema
 
 ## Wait for the Terraform provider
 
 Check again after an upgrade. Not possible in 6.75.0:
 
 - [ ] `resilience-hub`: reports in S3. Without them old assessments are lost when a service is replaced
+- [ ] `network/client-vpn`: certificate revocation lists, and accepting an endpoint on a transit gateway of another account
+- [ ] `compute/ec2-account-settings`: force IMDSv2 for all instances, not only as the default
 
 ## To decide
 

@@ -13,7 +13,7 @@ Examples of outputs that pass this test:
 
 | Output | Passed to |
 | --- | --- |
-| `subnet_ids`, `vpc_id` from `network/vpc` | Databases, load balancers, compute |
+| `subnet_ids`, `id` from `network/vpc` | Databases, load balancers, compute |
 | `role_arn` from a module that creates a role | The key policy or resource policy that must allow the role |
 | `consumer_policy_json` from `integration/sqs` | `security/iam/role` |
 | `endpoint` from a database | The environment variables of a Lambda function or container |

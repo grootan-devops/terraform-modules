@@ -20,6 +20,7 @@ All AWS modules are organized into functional domain categories under `modules/a
 | | [`modules/aws/compute/eks/cluster`](../modules/aws/compute/eks/cluster) | Standalone Control Plane, Secrets Envelope Encryption, OIDC Provider | CIS EKS Control Plane |
 | | `compute/eks/node_group` (planned, not built) | Managed Node Group, IMDSv2 Launch Template, KMS EBS Encryption | CIS EKS Worker Nodes |
 | | [`modules/aws/compute/lambda`](../modules/aws/compute/lambda) | `aws_lambda_function`, `aws_lambda_alias`, `aws_cloudwatch_log_group` | CIS Serverless 1.1 |
+| | [`modules/aws/compute/ec2-account-settings`](../modules/aws/compute/ec2-account-settings) | `aws_vpc_block_public_access_options`, `aws_ebs_encryption_by_default`, `aws_ec2_instance_metadata_defaults`, `aws_ec2_image_block_public_access` | Account Baseline |
 | **Database** | [`modules/aws/database/dynamodb`](../modules/aws/database/dynamodb) | `aws_dynamodb_table`, `aws_dynamodb_contributor_insights` | CIS DynamoDB 1.1 |
 | | [`modules/aws/database/elasticache/serverless`](../modules/aws/database/elasticache/serverless) | `aws_elasticache_serverless_cache`, `aws_elasticache_user`, `aws_security_group` | Valkey and Memcached, KMS-encrypted |
 | | [`modules/aws/database/elasticache/valkey`](../modules/aws/database/elasticache/valkey) | `aws_elasticache_replication_group`, `aws_elasticache_parameter_group` | PCI-DSS In-Transit |
@@ -35,7 +36,20 @@ All AWS modules are organized into functional domain categories under `modules/a
 | | [`modules/aws/network/cloudfront`](../modules/aws/network/cloudfront) | `aws_cloudfront_distribution`, `aws_cloudfront_origin_access_control` | CIS CloudFront 1.1 |
 | | [`modules/aws/network/gwlb`](../modules/aws/network/gwlb) | `aws_lb`, `aws_lb_listener`, `aws_lb_target_group`, `aws_vpc_endpoint_service` | AWS Well-Architected |
 | | [`modules/aws/network/nlb`](../modules/aws/network/nlb) | `aws_lb`, `aws_lb_listener`, `aws_lb_listener_rule`, `aws_security_group` | AWS Well-Architected |
-| | [`modules/aws/network/vpc`](../modules/aws/network/vpc) | `aws_vpc`, `aws_subnet`, `aws_flow_log`, `aws_vpc_endpoint` | CIS VPC 3.1 - 3.9 |
+| | [`modules/aws/network/client-vpn`](../modules/aws/network/client-vpn) | `aws_ec2_client_vpn_endpoint`, `aws_ec2_client_vpn_authorization_rule`, `aws_ec2_client_vpn_route` | VPN for People |
+| | [`modules/aws/network/global-accelerator`](../modules/aws/network/global-accelerator) | `aws_globalaccelerator_accelerator`, `aws_globalaccelerator_listener`, `aws_globalaccelerator_endpoint_group` | Fixed Addresses, Many Regions |
+| | [`modules/aws/network/ipam`](../modules/aws/network/ipam) | `aws_vpc_ipam`, `aws_vpc_ipam_pool`, `aws_vpc_ipam_pool_cidr`, `aws_vpc_ipam_pool_cidr_allocation` | Address Plan |
+| | [`modules/aws/network/route53/dns-firewall`](../modules/aws/network/route53/dns-firewall) | `aws_route53_resolver_firewall_rule_group`, `aws_route53_resolver_firewall_rule`, `aws_route53_resolver_firewall_rule_group_association` | Blocks Bad Domains |
+| | [`modules/aws/network/security-group`](../modules/aws/network/security-group) | `aws_security_group`, `aws_vpc_security_group_ingress_rule`, `aws_vpc_security_group_egress_rule` | No Rule by Default |
+| | [`modules/aws/network/traffic-mirror`](../modules/aws/network/traffic-mirror) | `aws_ec2_traffic_mirror_target`, `aws_ec2_traffic_mirror_filter`, `aws_ec2_traffic_mirror_session` | Packet Analysis |
+| | [`modules/aws/network/transit-gateway/hub`](../modules/aws/network/transit-gateway/hub) | `aws_ec2_transit_gateway`, `aws_ec2_transit_gateway_route_table`, `aws_ec2_transit_gateway_vpc_attachment_accepter`, `aws_ec2_transit_gateway_peering_attachment` | Network Hub |
+| | [`modules/aws/network/transit-gateway/vpc-attachment`](../modules/aws/network/transit-gateway/vpc-attachment) | `aws_ec2_transit_gateway_vpc_attachment`, `aws_route` | Network Hub |
+| | [`modules/aws/network/vpc`](../modules/aws/network/vpc) | `aws_vpc`, `aws_subnet`, `aws_nat_gateway`, `aws_network_acl`, `aws_flow_log` | Private Subnets, Flow Logs |
+| | [`modules/aws/network/vpc-endpoint`](../modules/aws/network/vpc-endpoint) | `aws_vpc_endpoint`, `aws_ec2_instance_connect_endpoint` | Private Access |
+| | [`modules/aws/network/vpc-endpoint-service`](../modules/aws/network/vpc-endpoint-service) | `aws_vpc_endpoint_service`, `aws_vpc_endpoint_service_allowed_principal` | Private Access |
+| | [`modules/aws/network/vpc-lattice`](../modules/aws/network/vpc-lattice) | `aws_vpclattice_service_network`, `aws_vpclattice_service`, `aws_vpclattice_resource_gateway`, `aws_vpclattice_auth_policy` | IAM Between Services |
+| | [`modules/aws/network/vpc-peering`](../modules/aws/network/vpc-peering) | `aws_vpc_peering_connection`, `aws_vpc_peering_connection_accepter`, `aws_route` | Two Networks |
+| | [`modules/aws/network/vpn`](../modules/aws/network/vpn) | `aws_cloudformation_stack` (with `AWS::EC2::VPNConnection`), `aws_customer_gateway`, `aws_vpn_gateway`, `aws_vpn_concentrator` | Keys Only by Secret ARN |
 | | [`modules/aws/network/waf`](../modules/aws/network/waf) | `aws_wafv2_web_acl`, `aws_wafv2_ip_set`, `aws_wafv2_logging_configuration` | OWASP Top 10 |
 | **Management** | [`modules/aws/management/license-manager`](../modules/aws/management/license-manager) | `aws_licensemanager_license_configuration`, `aws_licensemanager_grant` | License Usage |
 | | [`modules/aws/management/resilience-hub`](../modules/aws/management/resilience-hub) | `aws_resiliencehubv2_policy`, `aws_resiliencehubv2_system`, `aws_resiliencehubv2_service`, `aws_fis_experiment_template` | Failure Assessments, Failure Tests |
@@ -103,7 +117,7 @@ it off, no key created by a service module, the inline key check) are written on
 4. **Fail-Safe Immutability**:
    - RDS databases enforce `deletion_protection = true`.
    - S3 buckets enforce object versioning (`enable_versioning = true`).
-   - VPC Flow Logs are enabled by default with 90-day retention to a KMS-encrypted CloudWatch log group.
+   - VPC flow logs are on by default, kept for 3 days in a KMS-encrypted CloudWatch log group.
 
 ---
 
@@ -168,19 +182,14 @@ module "vpc" {
   environment = "prod"
   name        = "network"
 
-  cidr_block                  = "10.0.0.0/16"
-  aws_availability_zone_names = ["us-west-2a", "us-west-2b", "us-west-2c"]
-  public_subnet_cidrs         = ["10.0.1.0/24", "10.0.2.0/24", "10.0.3.0/24"]
-  private_subnet_cidrs        = ["10.0.10.0/24", "10.0.20.0/24", "10.0.30.0/24"]
-  intra_subnet_cidrs          = ["10.0.100.0/24", "10.0.200.0/24", "10.0.300.0/24"]
-
+  cidr_block  = "10.0.0.0/16"
   kms_key_arn = module.kms.arn
+  nat         = { mode = "regional" }
 
-  cloudwatch_logs = {
-    enabled           = true
-    exports           = ["vpc_flow"]
-    retention_in_days = { vpc_flow = 90 }
-    kms_key_arn       = module.kms.arn
+  subnets = {
+    public   = { type = "public", cidr_blocks = { us-west-2a = "10.0.1.0/24", us-west-2b = "10.0.2.0/24", us-west-2c = "10.0.3.0/24" } }
+    app      = { type = "private", cidr_blocks = { us-west-2a = "10.0.10.0/24", us-west-2b = "10.0.20.0/24", us-west-2c = "10.0.30.0/24" } }
+    database = { type = "isolated", cidr_blocks = { us-west-2a = "10.0.100.0/24", us-west-2b = "10.0.200.0/24", us-west-2c = "10.0.210.0/24" } }
   }
 }
 
@@ -208,8 +217,8 @@ module "db" {
   instance_class = "db.r7g.large"
   multi_az       = true
 
-  vpc_id     = module.vpc.vpc_id
-  subnet_ids = module.vpc.intra_subnet_ids
+  vpc_id     = module.vpc.id
+  subnet_ids = module.vpc.subnet_ids["database"]
   kms_key_id = module.kms.arn
 
   credential = {
@@ -241,13 +250,13 @@ module "ecs" {
   name        = "cluster"
 
   kms_key_arn = module.kms.arn
-  vpc_id      = module.vpc.vpc_id
+  vpc_id      = module.vpc.id
 
   services = {
     backend-api = {
       cpu               = 1024
       memory            = 2048
-      subnet_ids        = module.vpc.private_subnet_ids
+      subnet_ids        = module.vpc.subnet_ids["app"]
       assign_public_ip  = false
       container_port    = 8080
       image             = "123456789012.dkr.ecr.us-west-2.amazonaws.com/api:v1.2.0"
@@ -382,21 +391,16 @@ module "kms" {
 module "vpc" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/vpc?ref=<version>"
 
-  application                 = var.application
-  environment                 = var.environment
-  name                        = "network"
-  cidr_block                  = var.vpc_cidr
-  aws_availability_zone_names = var.availability_zones
-  public_subnet_cidrs         = var.public_subnet_cidrs
-  private_subnet_cidrs        = var.private_subnet_cidrs
-  intra_subnet_cidrs          = var.intra_subnet_cidrs
-  kms_key_arn                 = module.kms.arn
+  application = var.application
+  environment = var.environment
+  name        = "network"
+  cidr_block  = var.vpc_cidr
+  subnets     = var.subnets
+  nat         = { mode = "regional" }
+  kms_key_arn = module.kms.arn
 
-  cloudwatch_logs = {
-    enabled           = true
-    exports           = ["vpc_flow"]
-    retention_in_days = { vpc_flow = var.log_retention_days }
-    kms_key_arn       = module.kms.arn
+  flow_logs = {
+    cloudwatch = { retention_in_days = var.log_retention_days }
   }
 }
 ```
@@ -414,8 +418,8 @@ module "rds" {
   instance_class = var.db_instance_class
   multi_az       = var.db_multi_az
 
-  vpc_id     = module.vpc.vpc_id
-  subnet_ids = module.vpc.intra_subnet_ids
+  vpc_id     = module.vpc.id
+  subnet_ids = module.vpc.subnet_ids["database"]
   kms_key_id = module.kms.arn
 
   credential = {
@@ -460,11 +464,13 @@ inputs = {
   application = "company"
   environment = "dev"
 
-  vpc_cidr             = "10.10.0.0/16"
-  availability_zones   = ["us-east-2a", "us-east-2b"]
-  public_subnet_cidrs  = ["10.10.1.0/24", "10.10.2.0/24"]
-  private_subnet_cidrs = ["10.10.10.0/24", "10.10.20.0/24"]
-  intra_subnet_cidrs   = ["10.10.100.0/24", "10.10.200.0/24"]
+  vpc_cidr = "10.10.0.0/16"
+
+  subnets = {
+    public   = { type = "public", cidr_blocks = { us-east-2a = "10.10.1.0/24", us-east-2b = "10.10.2.0/24" } }
+    app      = { type = "private", cidr_blocks = { us-east-2a = "10.10.10.0/24", us-east-2b = "10.10.20.0/24" } }
+    database = { type = "isolated", cidr_blocks = { us-east-2a = "10.10.100.0/24", us-east-2b = "10.10.200.0/24" } }
+  }
 
   db_instance_class         = "db.t4g.medium"
   db_multi_az               = false
@@ -495,11 +501,13 @@ inputs = {
   application = "company"
   environment = "prod"
 
-  vpc_cidr             = "10.0.0.0/16"
-  availability_zones   = ["us-east-2a", "us-east-2b", "us-east-2c"]
-  public_subnet_cidrs  = ["10.0.1.0/24", "10.0.2.0/24", "10.0.3.0/24"]
-  private_subnet_cidrs = ["10.0.10.0/24", "10.0.20.0/24", "10.0.30.0/24"]
-  intra_subnet_cidrs   = ["10.0.100.0/24", "10.0.200.0/24", "10.0.300.0/24"]
+  vpc_cidr = "10.0.0.0/16"
+
+  subnets = {
+    public   = { type = "public", cidr_blocks = { us-east-2a = "10.0.1.0/24", us-east-2b = "10.0.2.0/24", us-east-2c = "10.0.3.0/24" } }
+    app      = { type = "private", cidr_blocks = { us-east-2a = "10.0.10.0/24", us-east-2b = "10.0.20.0/24", us-east-2c = "10.0.30.0/24" } }
+    database = { type = "isolated", cidr_blocks = { us-east-2a = "10.0.100.0/24", us-east-2b = "10.0.200.0/24", us-east-2c = "10.0.210.0/24" } }
+  }
 
   db_instance_class         = "db.r7g.xlarge"
   db_multi_az               = true
