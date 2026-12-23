@@ -7,7 +7,7 @@ sections, in this order. `tests/verify_modules.py` checks the headings from `###
 | --- | --- |
 | `# <Provider> <Resource> Module` | What it creates and what you get with only the required inputs. No marketing, no project names. |
 | `### Architecture & Managed Resources` | A diagram, then a table of each resource and the input that controls it |
-| `### Security & Compliance Guardrails` | The secure defaults, and one line for each baseline feature the service does not support (file 03) |
+| `### Security & Compliance Guardrails` | The secure defaults, and `#### Baseline features` with one line for each of the eleven points, also when the service does not support it (file 03 section 3.0) |
 | `## Requirements & Providers` | Versions from `versions.tf` |
 | `## Usage Examples` | Heading for the two below |
 | `### Minimal Working Example` | Required inputs only |

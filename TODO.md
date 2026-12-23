@@ -1,52 +1,22 @@
 # TODO
 
-## `security/cloudtrail`: later
+Only open work. What is built is in the README of each module, in the table "Baseline features".
 
-- [ ] Rework `security/cloudtrail`. These modules cannot send logs to CloudWatch Logs, so CloudTrail is their only record: `kms`,
-  `iam/*` without `identity-center`, `organization`, `ram`, `inspector`, `detective`, `verified-permissions`, `alarm`
-  and `dashboard`.
-  - Send the trail to `observability/cloudwatch/log-group`, with 7 days and the KMS key of the caller.
-  - Alarms on it: a KMS key is scheduled for deletion, root login, IAM changes, somebody turns the trail off.
-  - Data events of `verified-permissions`, off by default because they cost money.
+## Needs a sandbox run first
 
-## Alarms and logs of the reworked modules: tighten later
+- [ ] `website-monitoring` and `network-monitoring`: AWS creates the log groups `/aws/lambda/cwsyn-<canary>-<id>`, the copy of real-user data,
+  and `/aws/internet-monitor/<name>/...`, without our key and end date. Find out the exact names, then see if Terraform can create them first
+- [ ] `network-monitoring`: AWS does not document the dimensions of the probe metrics. Confirm `Monitor`
+- [ ] `resilience-hub`: confirm the parameters of `aws:memorydb:multi-region-cluster-pause-replication` (AWS writes `region` in one place and not
+  in the other), then add it to `REGION_DISCONNECT`. Also try `aws:dsql:cluster-connection-failure`
 
-Do this when you work on the module. Rules for every item:
+## Wait for the Terraform provider
 
-- **Only the module's own resources.** An alarm, metric query, log delivery, role or policy names the resource that the module
-  creates. No `*`, and nothing of the whole account, unless the setting itself is for the account.
-- **Same KMS key.** Log groups that the module creates use the module's `kms_key_arn` and `encryption`. With
-  `encryption = "aws_key"` they use the AWS key too. No second key input.
-- **Use `observability/cloudwatch/log-group` and `observability/cloudwatch/alarm`** with the same name and tags. Logs are kept for
-  7 days by default.
-- **Easy to turn off:** all alarms, one alarm, or the logs. Turning them off never changes the main resource.
-- The key and topic policies in the examples allow only what is needed, for this account and this resource.
+Check again after an upgrade. Not possible in 6.75.0:
 
-### Alarms that exist: check them against the rules
+- [ ] `resilience-hub`: reports in S3. Without them old assessments are lost when a service is replaced
 
-- [ ] `security/kms`: too many requests. The caller must give the limit
-- [ ] `log-group`: failed or slow delivery, transformer errors, anomalies, metric filters, too many or too few logs
-  - `<metric filter>_count` reads the metric by name only, so another log group with the same metric name is counted too
-- [ ] `network-monitoring`: availability, performance, packet loss, round trip, AWS network problems, timeouts, retransmissions
-  - AWS does not document the dimensions of the probe metrics. Confirm `Monitor` in the sandbox
-- [ ] `account-settings`: errors and warnings of pipelines, account subscriptions, transformers. These are for the whole account
-- [ ] `export`: metrics that do not reach Firehose
-- [ ] `website-monitoring`: canary fails, JavaScript errors, 5xx errors
-- [ ] `security/security-hub` and `security/ram`: `alerts` to SNS, because they have no metrics
+## To decide
 
-### Alarms to add, off by default
-
-- [ ] `log-group`: badly formatted metrics inside logs (`EMFParsingErrors`, `EMFValidationErrors`), and `ForwardedBytes`
-- [ ] `network-monitoring`: share of traffic monitored (`TrafficMonitoredPercent`), bytes in and out
-- [ ] `website-monitoring`: page speed of real visitors, and canary duration
-- Bytes, page speed and duration have no good default, so they exist only with a threshold.
-
-### Logs to add or tighten
-
-- [ ] `security/security-hub`: every finding (`SECURITY_FINDING_LOGS`), off by default. Today only through `export`. Security Hub has
-  no key input, so the new log group needs one. AWS charges for these logs
-- [ ] `security/iam/identity-center`: sync errors with Active Directory (`ERROR_LOGS`). Test it with `export` first. No use without
-  Active Directory
-- [ ] `website-monitoring`: canary runs, and real-user data with `copy_to_logs`. AWS creates the log groups, without our 7 days
-  and the key. Check if Terraform can manage them
-- [ ] `network-monitoring`: Internet Monitor measurements. AWS creates the log groups too. Same check
+- [ ] `amplify`: stay on Amplify Hosting, or move to the new Amplify (Gen 3)? It is possible with Cloud Control, as in `security-hub`, but a static
+  site cannot set security headers there

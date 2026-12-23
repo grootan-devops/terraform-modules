@@ -17,6 +17,9 @@ Work through these before writing code. Service names here are only examples.
 - Build the least-privilege policy from those inputs. The caller does not write it by hand.
 - Use a map with stable keys for anything that can repeat. The key must be known at plan, so never use
   an ARN or ID as the key.
+- **Never let `count` or `for_each` depend on whether an ARN or ID is null.** An ARN of something that is created in the same run is
+  unknown at plan, and the plan fails. Take an object such as `role = { arn = ... }`: the object is known, even if the ARN is not.
+  Test it once in the complete example, with a key and a role from the same run.
 - Outputs: file 04.
 
 ### 8.3 Security
@@ -27,6 +30,8 @@ Work through these before writing code. Service names here are only examples.
 - Encryption in transit is always on. Refuse plain-text connections, and set the newest TLS policy that
   the service offers as the default.
 - Nothing is public by default. Public access is a separate, clearly named input.
+  This is for services that can be private or public, such as S3. A service that is public by nature, such as Amplify Hosting, gets no
+  extra switch: the README says that it is public.
 - Security groups open no ports by default. Never default to `0.0.0.0/0` or `::/0`.
 - A resource policy that lets an AWS service in always limits it by source account or source ARN.
 - Turn on access or audit logging by default when the module can do so without a destination from the
@@ -42,6 +47,8 @@ Work through these before writing code. Service names here are only examples.
 - Never read a secret with a normal `data` source, because that saves it in state. Use an `ephemeral`
   resource.
 - If the provider can only store the secret in state, leave the feature out.
+- **A module never creates a secret in Secrets Manager.** Where it needs one, it takes the ARN as an input, from the output of
+  `security/secrets-manager`, and gives its role the right to read only this ARN.
 
 ### 8.4 High availability
 

@@ -25,6 +25,12 @@ Each item names the file that owns the rule. The checklist states no rule of its
 - [ ] The free plan is the default and is sent to AWS, and inputs that need a paid plan fail without it: file 08 section 8.10
 - [ ] Inputs for use from another account and copies to another Region, where AWS supports them: file 08 section 8.12
 
+**The eleven points**
+
+- [ ] Each point is checked in the code, and the table "Baseline features" in the README has a line for it: file 03 section 3.0
+- [ ] The caller can set a boundary and attach more policies on every role of the module: file 03 section 3.4
+- [ ] Log groups that AWS would create are handled: file 03 section 3.7
+
 **Finish**
 
 - [ ] The unit test covers every case in the table: file 07

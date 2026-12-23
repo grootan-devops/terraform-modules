@@ -22,10 +22,11 @@ owner. The standard wins over the plan, the agent prompts and every other doc.
 | Required `application`, `environment`, `name` inputs | [02](02-consumer-contract.md) section 2 |
 | Environment is a label: allowed values, no default, precondition or flag (`is_prod`) depends on it | [02](02-consumer-contract.md) section 2 and Defaults |
 | What is mandatory, on by default or offered; services that do not support a feature | [03](03-baseline-features.md) section 3 |
+| The eleven points to check in every module | [03](03-baseline-features.md) section 3.0 |
 | Alarms object, keys, thresholds | [03](03-baseline-features.md) section 3.1 |
 | Backup and recovery, exemptions | [03](03-baseline-features.md) section 3.2 |
 | KMS: encryption on by default with the caller's key, `encryption` to choose the AWS key or off, no key created by a service module, inline key check, caller key policy statements | [03](03-baseline-features.md) section 3.3 |
-| IAM least privilege, no `*`, `permissions_boundary_arn`, no guardrails | [03](03-baseline-features.md) section 3.4 |
+| IAM least privilege, no `*`, `permissions_boundary_arn` and more policies on every role, no guardrails | [03](03-baseline-features.md) section 3.4 |
 | High availability default | [03](03-baseline-features.md) section 3.5 |
 | Log retention and encryption | [03](03-baseline-features.md) section 3.7 |
 | Deletion protection and final snapshots | [03](03-baseline-features.md) section 3.8 |

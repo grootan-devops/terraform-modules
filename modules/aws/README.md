@@ -51,6 +51,8 @@ module "logs_key" {
 | A cache | `database/elasticache/serverless` |
 | Logs and alarms | `observability/cloudwatch/log-group`, `observability/cloudwatch/alarm`, `integration/sns` |
 | Logs and metrics of all accounts in one place | `observability/cloudwatch/cross-account-observability` |
+| To test if an app survives a failure | `management/resilience-hub` |
+| To find resources in all Regions | `management/resource-explorer` |
 | Many AWS accounts | `security/organization`, `security/iam/identity-center`, `security/ram` |
 | Basic security for an account | `security/cloudtrail`, `security/guardduty`, `security/inspector`, `security/security-hub` |
 | A data lake | `storage/s3`, `analytics/glue`, `analytics/lake-formation`, `analytics/athena` |
@@ -58,7 +60,7 @@ module "logs_key" {
 
 ## 2. All modules
 
-99 modules. **New** means that the module follows the current standard, with a full example and the same README layout. **Older**
+100 modules. **New** means that the module follows the current standard, with a full example and the same README layout. **Older**
 modules wait for their rework: their inputs may still change, and the tests of some fail. Run `make verify MODULE=<path>` before you
 use one for the first time.
 
@@ -126,7 +128,7 @@ use one for the first time.
 | [`storage/s3vectors`](storage/s3vectors) | S3 Vectors | Vectors for AI search | Older |
 | [`storage/efs`](storage/efs) | EFS | A shared file system | Older |
 | [`storage/backup`](storage/backup) | AWS Backup | A vault, backup plans and restore tests | Older |
-| [`storage/amplify`](storage/amplify) | Amplify Hosting | Hosting of a web app. Only for Amplify Gen 2: Gen 1 ends on 2027-05-01 | Older |
+| [`storage/amplify`](storage/amplify) | Amplify Hosting | Hosts a static website or single-page app, with domains, redirects and headers. Your CI/CD uploads the files. Not the new Amplify Gen 3, which Terraform does not support yet | New |
 
 ### Databases
 
@@ -207,9 +209,10 @@ use one for the first time.
 | [`management/ssm`](management/ssm) | Systems Manager | Parameters and documents. Nothing else of Systems Manager | Older |
 | [`management/appconfig`](management/appconfig) | AppConfig | Feature flags and settings that change without a deployment | Older |
 | [`management/config`](management/config) | AWS Config | Records settings of resources and checks them with rules | Older |
-| [`management/resource-explorer`](management/resource-explorer) | Resource Explorer | Search for resources in all Regions | Older |
-| [`management/resilience-hub`](management/resilience-hub) | Resilience Hub | Goals for recovery time and data loss | Older |
-| [`management/license-manager`](management/license-manager) | License Manager | Counts the use of licences | Older |
+| [`management/resource-explorer`](management/resource-explorer) | Resource Explorer | **Finds** resources by name, type or tag, in all Regions or accounts | New |
+| [`management/resource-group`](management/resource-group) | Resource Groups | A **named list** of resources, by tags, for Systems Manager and others. Not like in Azure | New |
+| [`management/resilience-hub`](management/resilience-hub) | Resilience Hub, Fault Injection Service | Checks with AI if an app survives failures, and sets up tests that break a zone, a Region, a dependency or single resources on purpose. Costs money for each service | New |
+| [`management/license-manager`](management/license-manager) | License Manager | Counts the licenses that you own, and shares licenses of AWS Marketplace | New |
 
 ## 3. Supported, but no module yet
 

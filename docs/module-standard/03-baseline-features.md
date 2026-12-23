@@ -17,6 +17,29 @@ That is not a gap, and a review does not flag it.
 | AWS Backup | Offered where there is no native recovery, off by default | 3.2 |
 | High availability | Offered, default stated in the README | 3.5 |
 
+### 3.0 The eleven points of every module
+
+Check every new or reworked module against all eleven points, in the code and not only in the README. The result is the table
+"Baseline features" in the README of the module, with one line for each point.
+
+| Point | What must be there, if the service supports it | Rule |
+| --- | --- | --- |
+| Deletion protection | On by default for data, with an input to turn it off | 3.8 |
+| Backup and recovery | Native recovery on by default, or a `backup` input that is off by default | 3.2 |
+| KMS encryption | The caller's key by default, the AWS key as a choice | 3.3 |
+| Encryption in transit | Always on, newest TLS policy | [08](08-design-considerations.md) section 8.3 |
+| Logs | Retention and the module's key, also for log groups that AWS would create | 3.7 |
+| Alarms and alerts | Off by default, with thresholds; `alerts` for events without a metric | 3.1 |
+| IAM | Only the permissions needed, and the caller can add policies and a boundary | 3.4 |
+| Public access | Off, unless the caller asks for it with its own input | [08](08-design-considerations.md) section 8.3 |
+| High availability | More than one zone; a copy in another Region is a choice | 3.5 |
+| Secrets | Never in the Terraform state | [08](08-design-considerations.md) section 8.3 |
+| Cost | Retention or a lifecycle rule for data that grows | [08](08-design-considerations.md) section 8.10 |
+
+- Close a point with the modules of this repository (`kms`, `log-group`, `export`, `alarm`, `iam/role`, `sns`), never with a second way.
+- A gap gets an item in [`TODO.md`](../../TODO.md). Remove the item when it is built.
+- "Not supported" needs a check in the AWS docs or the provider schema, not a guess.
+
 ### 3.1 Alarms
 
 Offered where the service publishes a metric worth acting on. Off by default.
@@ -46,6 +69,9 @@ variable "alarms" {
 - If AWS does not document every dimension, use a Metrics Insights query with the dimensions that are known.
 - **No metric, but events:** if the service only sends events to EventBridge, such as Security Hub, offer `alerts` instead: a map
   that is empty by default, with `sns_topic_arn`, filters and `enabled` for each entry. The rule is on the `default` bus.
+- **Metrics and events:** if the service has both, offer both. An event such as a failed build has no metric that shows it.
+- **Only the module's own resources.** An alarm, alert, log delivery or policy names what the module creates, never the whole account,
+  unless the setting itself is for the account.
 - **EventBridge and an encrypted topic:** the key policy takes only `kms:EncryptionContext:aws:sns:topicArn` as the condition. AWS
   does not support `aws:SourceAccount` and `aws:SourceArn` there, and messages would not arrive.
 
@@ -155,7 +181,13 @@ How `security/kms` itself builds key policies, grants and rotation is in
 
 - Roles and policies are built from the module's inputs. No `*` in actions or resources unless the AWS
   API requires it, and the README names each case.
-- A module that creates a role accepts `permissions_boundary_arn` (optional, default `null`).
+- **The caller can extend every role that a module creates**, also when the role is small:
+  - `permissions_boundary_arn`, optional, default `null`
+  - `managed_policy_arns`, a list of more policies to attach, default `[]`
+
+  Pass both to `security/iam/role`. If the module creates several kinds of roles, put the role into the name, such as
+  `canary_policy_arns`, or put both fields into the map entry that creates the role.
+- Where the service takes a role ARN, the caller can also bring an own role, and the module then creates none.
 - Modules create no SCP, RCP or account-wide deny.
 
 ### 3.5 High availability
@@ -172,6 +204,12 @@ See [12-naming-and-tagging.md](12-naming-and-tagging.md).
 A log group the module creates always has a retention period (`logging.retention_in_days`, default in
 the README) and is encrypted as `encryption` says (section 3.3). When logging is on by default is in
 [08](08-design-considerations.md) section 8.3.
+
+Logs use the `encryption` and `kms_key_arn` of the module, never a second key input. Turning them off never changes the main resource.
+
+**Log groups that AWS creates**, such as `/aws/lambda/<name>`, have no key and mostly no end date. If the name is known at plan,
+the module creates the log group first, with `observability/cloudwatch/log-group`. If it is not known, the README says how to set the
+retention and the key by hand, and `TODO.md` has an item.
 
 ### 3.8 Deletion protection
 
