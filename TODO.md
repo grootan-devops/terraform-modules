@@ -65,10 +65,24 @@ Only open work. What is built is in the README of each module, in the table "Bas
 - [ ] `account-settings/ssm`: a second plan that shows no change, and a session with key and log
 - [ ] `account-settings/sns`: send one SMS, look for its log entry, and turn the sender and the logs on and off
 - [ ] `network/route53/zone`: look if Route 53 accepts the policy on the log group itself, if a second plan with `exclusive_records` and a long TXT value is
-  empty, and try a VPC of another account, a traffic policy and a routing control
+  empty, and try a VPC of another account and a routing control
 - [ ] `network/route53/resolver`: look if AWS adds the log policy for `/aws/vendedlogs/` by itself, and try a shared rule and log in another account
 - [ ] `network/arc`: run a plan once, with its rights for each kind of step. Look how fast the health checks appear, how zone events name a resource (then filter them), if
   `threshold` 0 is right for `AND` and `OR` rules, and try a cluster for one hour
+- [ ] `storage/backup`: look if a copy of a backup alarm gets data (which vault is in `BackupVaultName`), if the tag selection finds a new resource, and if AWS deletes an
+  old backup while `stop_manual_deletion` is on. Try the air-gapped vault and a copy to another account
+- [ ] `account-settings/resilience`: stop the failure tests and allow them again
+- [ ] `account-settings/backup`: a second plan that shows no change, also in a Region that lacks a service
+- [ ] `security/config`: turn on all services once in a test account. Look which rules AWS refuses without a value, and if the apply of several hundred rules is too fast for AWS
+- [ ] `security/cloudtrail`: an organization trail, network events, and if `root_used` arrives in us-east-1
+- [ ] `security/guardduty`: the extras that AWS turns on by itself, a scan of a file with a test virus, and `ai_protection` in a Region that has it
+- [ ] `security/macie`: a job with `sample_percent = 1`, and if automated discovery is on after the first apply
+- [ ] `storage/efs`: a copy in another Region, its alarm `replica_late`, and a mount without TLS, which must fail
+- [ ] `network/cloudfront`: each kind of origin, a function URL, `multi_tenant` with a certificate of AWS, `rollout`, and a second plan that shows no change
+- [ ] `network/load-balancer`: one of each `type`, a target group first and its load balancer later, and mutual TLS
+- [ ] `network/waf`: change a managed rule set twice and look if the web ACL shows no change, and try the paid sets for one hour
+- [ ] `compute/ecr` and `account-settings/ecr`: an image through the cache, a copy in another account, and the alerts
+- [ ] `security/acm`: a certificate by email, and the alerts
 
 ## Wait for the Terraform provider
 
@@ -103,6 +117,13 @@ Check again after an upgrade. Not possible in 6.75.0:
 - [ ] `network/route53/zone`: health checks of private addresses, routing by zone (AZ affinity) and record set protection
 - [ ] `network/route53/resolver`: `DELEGATE` rules, the server name of a DoH target, DNS64
 - [ ] `network/arc`: the step for Systems Manager Run Command
+- [ ] `security/acm`: ACME endpoints
+- [ ] `security/guardduty`: entity lists with domain names, in place of the old IP lists
+- [ ] `security/macie`: automated discovery, and lists of allowed texts
+- [ ] `storage/efs`: more than one copy
+- [ ] `network/waf`: payments by bots, hiding data in samples, and the answer check of the login sets are in the provider, but not in the module yet
+- [ ] `compute/ecr`: signing of images. `account-settings/ecr`: copies of images that exist already, and of deletions
+- [ ] `storage/backup`: the index for search in backups. `account-settings/backup`: incremental backups of DynamoDB
 - [ ] `integration/ses`: email templates, the pricing plan, address lists, and storing sent mail in the archive
 - [ ] `integration/api-gateway/rest`: portals, and routing rules for private domains
 - [ ] `management/appconfig`: deletion protection of the account

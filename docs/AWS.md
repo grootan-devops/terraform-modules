@@ -16,15 +16,19 @@ All AWS modules are organized into functional domain categories under `modules/a
 | | [`modules/aws/account-settings/s3`](../modules/aws/account-settings/s3) | `aws_s3_account_public_access_block`, `aws_s3control_storage_lens_configuration`, `aws_glue_catalog` | Account Baseline |
 | | [`modules/aws/account-settings/ec2`](../modules/aws/account-settings/ec2) | `aws_vpc_block_public_access_options`, `aws_ebs_encryption_by_default`, `aws_ec2_instance_metadata_defaults`, `aws_ec2_image_block_public_access` | Account Baseline |
 | | [`modules/aws/account-settings/cloudwatch`](../modules/aws/account-settings/cloudwatch) | `aws_cloudwatch_log_account_policy`, `aws_observabilityadmin_telemetry_enrichment`, `aws_observabilityadmin_s3_table_integration` | Account-wide Telemetry |
+| | [`modules/aws/account-settings/resilience`](../modules/aws/account-settings/resilience) | `aws_arczonalshift_autoshift_observer_notification_status`, `aws_fis_safety_lever_state` | Zone Problems, Stop for Failure Tests |
 | | [`modules/aws/account-settings/ssm`](../modules/aws/account-settings/ssm) | `aws_ssm_service_setting`, `aws_ssm_document` | Account Baseline |
 | | [`modules/aws/account-settings/ses`](../modules/aws/account-settings/ses) | `aws_sesv2_account_suppression_attributes`, `aws_sesv2_account_vdm_attributes` | Sender Reputation |
 | | [`modules/aws/account-settings/sns`](../modules/aws/account-settings/sns) | `aws_sns_sms_preferences` | SMS Spending Limit |
+| | [`modules/aws/account-settings/backup`](../modules/aws/account-settings/backup) | `aws_backup_region_settings`, `aws_backup_global_settings` | Backups for Every Service |
+| | [`modules/aws/account-settings/ecr`](../modules/aws/account-settings/ecr) | `aws_ecr_registry_scanning_configuration`, `aws_ecr_replication_configuration`, `aws_ecr_registry_policy`, `aws_ecr_account_setting` | Scan Every Image |
 | | [`modules/aws/account-settings/api-gateway`](../modules/aws/account-settings/api-gateway) | `aws_api_gateway_account` | API Logging |
 | **AI** | [`modules/aws/ai/bedrock`](../modules/aws/ai/bedrock) | `aws_bedrock_guardrail`, `aws_bedrockagent_knowledge_base`, `aws_bedrock_inference_profile` | KMS-encrypted Guardrails |
 | | [`modules/aws/ai/bedrock-agentcore`](../modules/aws/ai/bedrock-agentcore) | `aws_bedrockagentcore_harness`, `aws_bedrockagentcore_gateway`, `aws_bedrockagentcore_gateway_target` | Least-privilege Agents |
 | **Analytics** | [`modules/aws/analytics/opensearch/domain`](../modules/aws/analytics/opensearch/domain) | `aws_opensearch_domain`, `aws_opensearch_domain_saml_options`, `aws_security_group` | Encryption at Rest and In Transit |
 | | [`modules/aws/analytics/opensearch/serverless`](../modules/aws/analytics/opensearch/serverless) | `aws_opensearchserverless_collection`, `aws_opensearchserverless_collection_group`, `aws_opensearchserverless_security_policy`, `aws_opensearchserverless_access_policy` | KMS-encrypted Collections |
 | **Compute** | [`modules/aws/compute/batch`](../modules/aws/compute/batch) | `aws_batch_compute_environment`, `aws_batch_job_queue`, `aws_batch_job_definition` | SOC2 Type II |
+| | [`modules/aws/compute/ecr`](../modules/aws/compute/ecr) | `aws_ecr_repository`, `aws_ecr_lifecycle_policy`, `aws_ecrpublic_repository`, `aws_ecr_pull_through_cache_rule` | Fixed Tags, KMS-encrypted |
 | | [`modules/aws/compute/ecs`](../modules/aws/compute/ecs) | `aws_ecs_cluster`, `aws_ecs_task_definition`, `aws_ecs_service` | AWS Container Security |
 | | [`modules/aws/compute/eks/cluster`](../modules/aws/compute/eks/cluster) | `aws_eks_cluster`, `aws_eks_access_entry`, `aws_eks_identity_provider_config` | CIS EKS Benchmark v1.4 |
 | | [`modules/aws/compute/eks/cluster`](../modules/aws/compute/eks/cluster) | Standalone Control Plane, Secrets Envelope Encryption, OIDC Provider | CIS EKS Control Plane |
@@ -55,10 +59,8 @@ All AWS modules are organized into functional domain categories under `modules/a
 | | [`modules/aws/integration/sns`](../modules/aws/integration/sns) | `aws_sns_topic`, `aws_sns_topic_policy`, `aws_sns_topic_subscription` | Encrypted Messages |
 | | [`modules/aws/integration/sqs`](../modules/aws/integration/sqs) | `aws_sqs_queue`, `aws_sqs_queue_policy`, `aws_sqs_queue_redrive_policy`, `aws_sqs_queue_redrive_allow_policy` | Resilient Messaging |
 | | [`modules/aws/integration/step-functions`](../modules/aws/integration/step-functions) | `aws_sfn_state_machine`, `aws_sfn_alias`, `aws_sfn_activity` | Orchestration Security |
-| **Network** | [`modules/aws/network/alb`](../modules/aws/network/alb) | `aws_lb`, `aws_lb_listener`, `aws_lb_target_group` | AWS Well-Architected |
-| | [`modules/aws/network/cloudfront`](../modules/aws/network/cloudfront) | `aws_cloudfront_distribution`, `aws_cloudfront_origin_access_control` | CIS CloudFront 1.1 |
-| | [`modules/aws/network/gwlb`](../modules/aws/network/gwlb) | `aws_lb`, `aws_lb_listener`, `aws_lb_target_group`, `aws_vpc_endpoint_service` | AWS Well-Architected |
-| | [`modules/aws/network/nlb`](../modules/aws/network/nlb) | `aws_lb`, `aws_lb_listener`, `aws_lb_listener_rule`, `aws_security_group` | AWS Well-Architected |
+| **Network** | [`modules/aws/network/load-balancer`](../modules/aws/network/load-balancer) | `aws_lb`, `aws_lb_listener`, `aws_lb_listener_rule`, `aws_lb_target_group`, `aws_lb_trust_store` | HTTPS First, Private by Default |
+| | [`modules/aws/network/cloudfront`](../modules/aws/network/cloudfront) | `aws_cloudfront_distribution`, `aws_cloudfront_multitenant_distribution`, `aws_cloudfront_origin_access_control`, `aws_cloudfront_vpc_origin` | HTTPS Only, Security Headers |
 | | [`modules/aws/network/client-vpn`](../modules/aws/network/client-vpn) | `aws_ec2_client_vpn_endpoint`, `aws_ec2_client_vpn_authorization_rule`, `aws_ec2_client_vpn_route` | VPN for People |
 | | [`modules/aws/network/global-accelerator`](../modules/aws/network/global-accelerator) | `aws_globalaccelerator_accelerator`, `aws_globalaccelerator_listener`, `aws_globalaccelerator_endpoint_group` | Fixed Addresses, Many Regions |
 | | [`modules/aws/network/ipam`](../modules/aws/network/ipam) | `aws_vpc_ipam`, `aws_vpc_ipam_pool`, `aws_vpc_ipam_pool_cidr`, `aws_vpc_ipam_pool_cidr_allocation` | Address Plan |
@@ -76,7 +78,7 @@ All AWS modules are organized into functional domain categories under `modules/a
 | | [`modules/aws/network/vpc-lattice`](../modules/aws/network/vpc-lattice) | `aws_vpclattice_service_network`, `aws_vpclattice_service`, `aws_vpclattice_resource_gateway`, `aws_vpclattice_auth_policy` | IAM Between Services |
 | | [`modules/aws/network/vpc-peering`](../modules/aws/network/vpc-peering) | `aws_vpc_peering_connection`, `aws_vpc_peering_connection_accepter`, `aws_route` | Two Networks |
 | | [`modules/aws/network/vpn`](../modules/aws/network/vpn) | `aws_cloudformation_stack` (with `AWS::EC2::VPNConnection`), `aws_customer_gateway`, `aws_vpn_gateway`, `aws_vpn_concentrator` | Keys Only by Secret ARN |
-| | [`modules/aws/network/waf`](../modules/aws/network/waf) | `aws_wafv2_web_acl`, `aws_wafv2_ip_set`, `aws_wafv2_logging_configuration` | OWASP Top 10 |
+| | [`modules/aws/network/waf`](../modules/aws/network/waf) | `aws_wafv2_web_acl`, `aws_wafv2_web_acl_rule`, `aws_wafv2_rule_group`, `aws_wafv2_ip_set` | OWASP Top 10 |
 | **Management** | [`modules/aws/management/appconfig`](../modules/aws/management/appconfig) | `aws_appconfig_application`, `aws_appconfig_configuration_profile`, `aws_appconfig_deployment`, `aws_appconfig_environment` | Safe Changes with Rollback |
 | | [`modules/aws/management/license-manager`](../modules/aws/management/license-manager) | `aws_licensemanager_license_configuration`, `aws_licensemanager_grant` | License Usage |
 | | [`modules/aws/management/resource-explorer`](../modules/aws/management/resource-explorer) | `aws_resourceexplorer2_index`, `aws_resourceexplorer2_view` | Resource Search |
@@ -100,14 +102,19 @@ All AWS modules are organized into functional domain categories under `modules/a
 | | [`modules/aws/security/inspector`](../modules/aws/security/inspector) | `aws_inspector2_enabler`, `aws_inspector2_member_association`, `aws_inspector2_filter` | Vulnerability Management |
 | | [`modules/aws/security/kms`](../modules/aws/security/kms) | `aws_kms_key`, `aws_kms_alias`, `aws_kms_key_policy`, `aws_kms_grant`, `aws_kms_replica_key` | CIS KMS 2.8, 2.9 |
 | | [`modules/aws/security/ram`](../modules/aws/security/ram) | `aws_ram_resource_share`, `aws_ram_resource_share_associations_exclusive`, `aws_ram_permission` | Multi-account Sharing |
+| | [`modules/aws/security/acm`](../modules/aws/security/acm) | `aws_acm_certificate`, `aws_acm_certificate_validation`, `aws_route53_record` | TLS Certificates |
+| | [`modules/aws/security/cloudtrail`](../modules/aws/security/cloudtrail) | `aws_cloudtrail` | Every Region, Files That Prove Changes |
+| | [`modules/aws/security/config`](../modules/aws/security/config) | `aws_config_configuration_recorder`, `aws_config_config_rule`, `aws_config_remediation_configuration`, `aws_config_configuration_aggregator` | All Rules of a Service |
+| | [`modules/aws/security/guardduty`](../modules/aws/security/guardduty) | `aws_guardduty_detector`, `aws_guardduty_detector_feature`, `aws_guardduty_malware_protection_plan` | Threat Detection |
+| | [`modules/aws/security/macie`](../modules/aws/security/macie) | `aws_macie2_account`, `aws_macie2_classification_job` | Personal Data |
 | | [`modules/aws/security/secrets-manager`](../modules/aws/security/secrets-manager) | `aws_secretsmanager_secret`, `aws_secretsmanager_secret_policy`, `aws_secretsmanager_secret_rotation` | CIS Secrets 1.1 |
 | | [`modules/aws/security/security-hub`](../modules/aws/security/security-hub) | `aws_cloudcontrolapi_resource` (`AWS::SecurityHub::HubV2`), `aws_securityhub_aggregator_v2`, `aws_securityhub_automation_rule_v2` | Central Findings |
 | | [`modules/aws/security/security-lake`](../modules/aws/security/security-lake) | `aws_securitylake_data_lake`, `aws_securitylake_aws_log_source`, `aws_securitylake_custom_log_source`, `aws_securitylake_subscriber` | Central Security Logs |
 | | [`modules/aws/security/ssm/parameter-store`](../modules/aws/security/ssm/parameter-store) | `aws_ssm_parameter` | CIS Secrets 1.1 |
-| | [`modules/aws/security/ssm/patching`](../modules/aws/security/ssm/patching) | `aws_ssm_association`, `aws_ssm_patch_baseline`, `aws_ssm_default_patch_baseline` | Patch Baseline |
+| | [`modules/aws/security/ssm/patching`](../modules/aws/security/ssm/patching) | `aws_ssm_association`, `aws_ssm_patch_baseline` | Patch Baseline |
 | | [`modules/aws/security/ssm/node-management`](../modules/aws/security/ssm/node-management) | `aws_ssm_document`, `aws_ssm_association`, `aws_ssm_maintenance_window`, `aws_ssm_resource_data_sync` | Commands Without SSH |
 | | [`modules/aws/security/verified-permissions`](../modules/aws/security/verified-permissions) | `aws_verifiedpermissions_policy_store`, `aws_verifiedpermissions_policy`, `aws_verifiedpermissions_identity_source` | Application Authorization |
-| **Storage** | [`modules/aws/storage/efs`](../modules/aws/storage/efs) | `aws_efs_file_system`, `aws_efs_mount_target`, `aws_efs_file_system_policy` | CIS EFS 1.1 |
+| **Storage** | [`modules/aws/storage/efs`](../modules/aws/storage/efs) | `aws_efs_file_system`, `aws_efs_mount_target`, `aws_efs_access_point`, `aws_efs_replication_configuration` | CIS EFS 1.1 |
 | | [`modules/aws/storage/s3/standard`](../modules/aws/storage/s3/standard) | `aws_s3_bucket`, `aws_s3_bucket_policy`, `aws_s3_bucket_lifecycle_configuration`, `aws_s3_bucket_replication_configuration`, `aws_s3_access_point` | CIS S3 2.1 |
 | | [`modules/aws/storage/s3/table`](../modules/aws/storage/s3/table) | `aws_s3tables_table_bucket`, `aws_s3tables_namespace`, `aws_s3tables_table`, `aws_s3tables_table_bucket_replication` | Encrypted Tables |
 | | [`modules/aws/storage/s3/vector`](../modules/aws/storage/s3/vector) | `aws_s3vectors_vector_bucket`, `aws_s3vectors_index` | Encrypted Vectors |
@@ -311,7 +318,7 @@ To achieve maximum simplicity, maintainability, and zero code duplication across
 infra-live/
 ├── root.hcl                          # Root Terragrunt configuration (remote state & provider generator)
 ├── resources/                        # Single canonical Terraform composition layer
-│   ├── alb.tf                        # Calls modules/aws/network/alb
+│   ├── load_balancer.tf              # Calls modules/aws/network/load-balancer
 │   ├── cognito.tf                    # Calls modules/aws/security/cognito
 │   ├── ecs.tf                        # Calls modules/aws/compute/ecs
 │   ├── iam.tf                        # Safe direct resources (roles, policies)

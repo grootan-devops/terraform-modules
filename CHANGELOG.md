@@ -39,6 +39,11 @@ changed, and AWS builds many resources again.** Read the README of a module befo
 - **Breaking:** `database/rds/proxy` is new from scratch, also for MySQL, MariaDB, SQL Server and Aurora. Login with IAM is on by default. The proxy itself stays.
 - **Breaking:** `database/elasticache/valkey` is now `database/elasticache/cluster`, with Redis OSS and Memcached, users, auto scaling and copies in other Regions.
   Apps must log in now. A running cache can stay, see its README.
+- **Breaking:** `network/alb` is now `network/load-balancer`, new from scratch. One module makes every kind: `type` is `application`, `network` or `gateway`. It is private and
+  protected against deletion by default. **AWS makes a new load balancer with a new DNS name.** Build the new one first, then change DNS.
+- **Breaking:** `network/cloudfront` is new from scratch: private origins, functions, own policies, many customers in one setup, and a test copy. The inputs have new names. Without `logs` nothing is written.
+- **Breaking:** `storage/efs` is new from scratch. Give it your security groups. Access without TLS is refused, and root of a client counts as nobody until you allow it.
+- **Breaking:** `network/waf` is new from scratch. Three free rule sets of AWS block by default. `association_arns` is a map, and your own rules are in one rule group. The web ACL is made again.
 - **Breaking:** the database modules create no security group any more. Give them yours in `security_group_ids`.
 - Logs are off by default and kept for 3 days. Only VPC flow logs are on, and logs that AWS always writes.
 - Alarms and alerts are optional and off by default.
@@ -49,19 +54,19 @@ changed, and AWS builds many resources again.** Read the README of a module befo
   its tables for Apache Cassandra clients, `rds/aurora`, `dsql`, `elasticache/serverless`, `memorydb`, `neptune` and `documentdb`.
 - Network: `security-group`, `ipam`, `vpc-endpoint`, `vpc-endpoint-service`, `vpc-lattice`, `vpc-peering`, `transit-gateway/hub`,
   `transit-gateway/vpc-attachment`, `vpn`, `client-vpn`, `global-accelerator`, `traffic-mirror`, `route53/dns-firewall`, `route53/resolver`,
-  `route53/zone`, `nlb`, `gwlb`, `network-firewall` and `arc`. `route53/zone` holds records, each with a description that says why it exists, health checks, every
+  `route53/zone` and `arc`. `route53/zone` holds records, each with a description that says why it exists, health checks, every
   kind of routing and VPCs of other accounts. `arc` moves traffic out of a broken zone or Region.
 - Security: `iam/role`, `iam/user`, `iam/group`, `iam/identity-center`, `iam/identity-provider`, `ram`, `config`, `ssm/parameter-store`, `ssm/patching`, `ssm/node-management`,
-  `security-hub`, `inspector`, `detective`, `verified-permissions`, `guardduty`, `macie`, `cloudtrail`, `security-lake` and `acm`.
+  `security-hub`, `inspector`, `detective`, `verified-permissions`, `guardduty`, `macie`, `cloudtrail`, `security-lake` and `acm`. `config` knows 555 rules of AWS: name a service and all its rules are on, except those that you leave out.
 - CloudWatch: `log-group`, `alarm`, `dashboard`, `export`, `cross-account-observability`, `website-monitoring` and
   `network-monitoring`.
 - Organization: `organization`.
-- Account settings, in `account-settings`: `iam`, `s3`, `ec2`, `cloudwatch`, `ssm`, `ses`, `sns` and `api-gateway`.
+- Account settings, in `account-settings`: `iam`, `s3`, `ec2`, `cloudwatch`, `ssm`, `ses`, `sns`, `api-gateway`, `ecr`, `backup` and `resilience`. The default patch baseline is in `account-settings/ssm`.
 - Messages and APIs: `integration/sns`, `integration/appsync/graphql` and `events`, `integration/ses/sending` and `receiving`.
 - Resilience: `observability/resilience-hub` with failure tests.
 - Management: `license-manager`, `resource-explorer`, `resource-group` and `appconfig`.
-- Compute: `auto-scaling`, `ec2` and `ecr`.
-- Storage: `s3/table` and `s3/vector`.
+- Compute: `auto-scaling`, `ec2`, and `ecr` for many private and public repositories with defaults that each one can override.
+- Storage: `s3/table`, `s3/vector` and `backup`: a vault, and plans that back up every day at 03:00 UTC and keep backups for 35 days until you say otherwise.
 - Modules for analytics, databases, integration, storage and AI. See the module index.
 
 ### Removed
