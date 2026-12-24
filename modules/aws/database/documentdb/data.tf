@@ -1,6 +1,12 @@
 data "aws_caller_identity" "current" {}
 
+data "aws_partition" "current" {}
+
+data "aws_region" "current" {}
+
 data "aws_kms_key" "this" {
+  count = var.encryption == "customer_key" ? 1 : 0
+
   key_id = var.kms_key_arn
 
   lifecycle {
@@ -13,7 +19,7 @@ data "aws_kms_key" "this" {
       error_message = "kms_key_arn ${var.kms_key_arn} must name a customer managed key."
     }
     postcondition {
-      condition     = contains(["SYMMETRIC_DEFAULT"], self.key_spec)
+      condition     = self.key_spec == "SYMMETRIC_DEFAULT"
       error_message = "kms_key_arn ${var.kms_key_arn} must name a key with spec SYMMETRIC_DEFAULT."
     }
     postcondition {
@@ -24,50 +30,29 @@ data "aws_kms_key" "this" {
       condition     = self.aws_account_id == data.aws_caller_identity.current.account_id
       error_message = "kms_key_arn ${var.kms_key_arn} must name a key in the caller's account."
     }
+    postcondition {
+      condition     = try(split(":", self.arn)[3] == data.aws_region.current.region, false)
+      error_message = "kms_key_arn ${var.kms_key_arn} must name a key in ${data.aws_region.current.region}, the Region of the cluster."
+    }
   }
 }
 
-# Keyed by list position so subnet IDs that are unknown until apply still plan.
 data "aws_subnet" "this" {
-  for_each = { for index, id in var.network.subnet_ids : tostring(index) => id }
+  count = length(var.subnet_ids)
 
-  id = each.value
-
-  lifecycle {
-    postcondition {
-      condition     = self.vpc_id == var.network.vpc_id
-      error_message = "network.subnet_ids[${each.key}] ${each.value} is in VPC ${self.vpc_id}. Allowed: subnets of network.vpc_id ${var.network.vpc_id}."
-    }
-  }
+  id = var.subnet_ids[count.index]
 }
 
-data "aws_docdb_engine_version" "this" {
-  engine  = "docdb"
-  version = var.engine_version
+ephemeral "aws_secretsmanager_secret_version" "master" {
+  count = var.master_user == null ? 0 : 1
+
+  secret_id  = var.master_user.secret_arn
+  version_id = var.master_user.secret_version_id
 
   lifecycle {
     postcondition {
-      condition     = length(setsubtract(var.logging.exports, self.exportable_log_types)) == 0
-      error_message = "logging.exports ${jsonencode(var.logging.exports)} has types that DocumentDB ${var.engine_version} cannot export. Exportable: ${jsonencode(self.exportable_log_types)}."
-    }
-  }
-}
-
-data "aws_docdb_orderable_db_instance" "this" {
-  engine         = "docdb"
-  engine_version = data.aws_docdb_engine_version.this.version
-  instance_class = var.instance_class
-  vpc            = true
-
-  # The lookup itself fails when no offering matches. This check adds the subnets: the class must be
-  # offered in enough of their Availability Zones to place the instances (two, or fewer when there are
-  # fewer instances or subnet AZs; the subnet group checks the AZ count itself).
-  lifecycle {
-    postcondition {
-      condition = length(setintersection(toset(self.availability_zones), [for subnet in values(data.aws_subnet.this) : subnet.availability_zone])) >= min(
-        2, var.ha.instance_count, length(distinct([for subnet in values(data.aws_subnet.this) : subnet.availability_zone]))
-      )
-      error_message = "instance_class ${var.instance_class} with DocumentDB ${var.engine_version} is offered in ${jsonencode(self.availability_zones)}, which covers too few of the subnet Availability Zones ${jsonencode(distinct([for subnet in values(data.aws_subnet.this) : subnet.availability_zone]))} for ${var.ha.instance_count} instances. Allowed: a class offered in at least two of them (one with a single instance); see aws docdb describe-orderable-db-instance-options --engine docdb --engine-version ${var.engine_version}."
+      condition     = can(regex("^[!#-.0-?A-~]{8,100}$", try(jsondecode(self.secret_string).password, self.secret_string)))
+      error_message = "The secret ${var.master_user.secret_arn} must hold JSON with the key password, or only the password. AWS takes 8 to 100 printable characters, without spaces, /, \" and @."
     }
   }
 }

@@ -40,6 +40,7 @@ All AWS modules are organized into functional domain categories under `modules/a
 | | [`modules/aws/database/elasticache/serverless`](../modules/aws/database/elasticache/serverless) | `aws_elasticache_serverless_cache`, `aws_elasticache_user`, `aws_elasticache_user_group` | Always encrypted, IAM login |
 | | [`modules/aws/database/elasticache/cluster`](../modules/aws/database/elasticache/cluster) | `aws_elasticache_replication_group`, `aws_elasticache_cluster`, `aws_elasticache_global_replication_group` | Encrypted, IAM login |
 | | [`modules/aws/database/memorydb`](../modules/aws/database/memorydb) | `aws_memorydb_cluster`, `aws_memorydb_multi_region_cluster`, `aws_memorydb_user`, `aws_memorydb_acl` | TLS always, KMS-encrypted, IAM login |
+| | [`modules/aws/database/documentdb`](../modules/aws/database/documentdb) | `aws_docdb_cluster`, `aws_docdb_cluster_instance`, `aws_docdb_cluster_snapshot`, `aws_docdb_global_cluster` | KMS-encrypted, TLS forced, deletion protection |
 | | [`modules/aws/database/neptune`](../modules/aws/database/neptune) | `aws_neptune_cluster`, `aws_neptune_cluster_instance`, `aws_neptune_cluster_endpoint`, `aws_neptune_global_cluster` | KMS-encrypted, IAM login, deletion protection |
 | | [`modules/aws/database/rds/instance`](../modules/aws/database/rds/instance) | `aws_db_instance`, `aws_db_parameter_group`, `aws_db_option_group`, `aws_rds_tenant_database`, `aws_rds_integration` | CIS RDS 2.3.1 - 2.3.3 |
 | | [`modules/aws/database/rds/aurora`](../modules/aws/database/rds/aurora) | `aws_rds_cluster`, `aws_rds_cluster_instance`, `aws_rds_cluster_endpoint`, `aws_rds_global_cluster` | KMS-encrypted, TLS forced, deletion protection |
@@ -147,7 +148,7 @@ it off, no key created by a service module, the inline key check) are written on
    - ElastiCache clusters are isolated in private database subnets with in-transit TLS encryption.
    - EKS control plane API server endpoints require explicit private access configuration.
 4. **Fail-Safe Immutability**:
-   - RDS, Aurora, DSQL and Neptune databases have deletion protection on by default.
+   - RDS, Aurora, DSQL, DocumentDB and Neptune databases have deletion protection on by default.
    - S3 buckets keep old versions of files for 30 days by default.
    - VPC flow logs are on by default, kept for 3 days in a KMS-encrypted CloudWatch log group.
 

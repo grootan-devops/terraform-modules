@@ -10,108 +10,187 @@ terraform {
 }
 
 provider "aws" {
-  region = "us-east-1"
+  region = "eu-west-1"
 }
 
-variable "kms_key_arn" {
-  description = "ARN of a customer managed symmetric key in us-east-1 with the key policy statements from the module README (KP1 for the deploy role, KP2 for /aws/docdb/orders-prod-catalog/audit and /profiler)."
-  type        = string
+provider "aws" {
+  alias  = "spare"
+  region = "eu-central-1"
 }
 
-variable "vpc_id" {
-  description = "VPC of the private subnets and the application security group."
-  type        = string
+module "vpc" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/vpc?ref=<version>"
+
+  application = "shop"
+  environment = "prod"
+  name        = "documents"
+  cidr_block  = "10.0.0.0/16"
+  encryption  = "aws_key"
+
+  subnets = {
+    data = {
+      type        = "isolated"
+      cidr_blocks = { "eu-west-1a" = "10.0.0.0/24", "eu-west-1b" = "10.0.1.0/24", "eu-west-1c" = "10.0.2.0/24" }
+    }
+  }
 }
 
-variable "private_subnet_ids" {
-  description = "Private subnet IDs in three AZs of the VPC."
-  type        = list(string)
+module "vpc_spare" {
+  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/vpc?ref=<version>"
+  providers = { aws = aws.spare }
+
+  application = "shop"
+  environment = "prod"
+  name        = "documents-spare"
+  cidr_block  = "10.1.0.0/16"
+  encryption  = "aws_key"
+
+  subnets = {
+    data = {
+      type        = "isolated"
+      cidr_blocks = { "eu-central-1a" = "10.1.0.0/24", "eu-central-1b" = "10.1.1.0/24", "eu-central-1c" = "10.1.2.0/24" }
+    }
+  }
 }
 
-variable "application_security_group_id" {
-  description = "Security group of the application tasks that connect to the cluster."
-  type        = string
+module "security_group" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/security-group?ref=<version>"
+
+  application = "shop"
+  environment = "prod"
+  name        = "documents"
+  vpc_id      = module.vpc.id
+
+  ingress = {
+    apps = { cidr_ipv4 = "10.0.0.0/16", from_port = 27017, to_port = 27017, description = "MongoDB from the VPC" }
+  }
 }
 
-variable "alarm_topic_arn" {
-  description = "SNS topic that receives alarm notifications."
-  type        = string
+module "security_group_spare" {
+  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/security-group?ref=<version>"
+  providers = { aws = aws.spare }
+
+  application = "shop"
+  environment = "prod"
+  name        = "documents"
+  vpc_id      = module.vpc_spare.id
+
+  ingress = {
+    apps = { cidr_ipv4 = "10.1.0.0/16", from_port = 27017, to_port = 27017, description = "MongoDB from the VPC" }
+  }
 }
 
-variable "master_password" {
-  description = "Master user password. Ephemeral: never stored in plan or state. Keep it in Secrets Manager and pass it with TF_VAR_master_password."
-  type        = string
-  ephemeral   = true
-  sensitive   = true
+module "kms" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
+
+  application = "shop"
+  environment = "prod"
+  name        = "documents"
+  service_principals = {
+    alarms = {
+      service         = "cloudwatch.amazonaws.com"
+      actions         = ["kms:GenerateDataKey", "kms:Decrypt"]
+      source_accounts = ["111122223333"]
+    }
+
+    events = {
+      service            = "events.rds.amazonaws.com"
+      actions            = ["kms:GenerateDataKey", "kms:Decrypt"]
+      encryption_context = { "aws:sns:topicArn" = "arn:aws:sns:eu-west-1:111122223333:shop-prod-documents-alerts" }
+    }
+  }
+
+  key_policy_statements = {
+    logs = {
+      principals = { Service = ["logs.eu-west-1.amazonaws.com"] }
+      actions    = ["kms:Encrypt", "kms:Decrypt", "kms:ReEncryptFrom", "kms:ReEncryptTo", "kms:GenerateDataKey", "kms:GenerateDataKeyWithoutPlaintext", "kms:DescribeKey"]
+      conditions = [{ test = "ArnLike", variable = "kms:EncryptionContext:aws:logs:arn", values = ["arn:aws:logs:eu-west-1:111122223333:log-group:/aws/docdb/shop-prod-documents/*"] }]
+    }
+  }
 }
 
-variable "master_password_version" {
-  description = "Bump to send a new master_password."
-  type        = number
-  default     = 1
+module "kms_spare" {
+  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
+  providers = { aws = aws.spare }
+
+  application = "shop"
+  environment = "prod"
+  name        = "documents-spare"
+
 }
 
-module "documentdb" {
+module "secret" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/secrets-manager?ref=<version>"
+
+  application = "shop"
+  environment = "prod"
+  name        = "documents"
+  kms_key_arn = module.kms.arn
+}
+
+module "alerts" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
+
+  application = "shop"
+  environment = "prod"
+  name        = "documents-alerts"
+  kms_key_arn = module.kms.arn
+
+  policy_statements = {
+    AlarmsAndEvents = {
+      actions            = ["SNS:Publish"]
+      service_principals = ["cloudwatch.amazonaws.com", "events.rds.amazonaws.com"]
+      conditions         = [{ test = "StringEquals", variable = "aws:SourceAccount", values = ["111122223333"] }]
+    }
+  }
+}
+
+module "documents" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/documentdb?ref=<version>"
 
-  application = "orders"
-  environment = "prod"
-  name        = "catalog"
-  tags        = { DataClassification = "confidential" }
-  kms_key_arn = var.kms_key_arn
+  application        = "shop"
+  environment        = "prod"
+  name               = "documents"
+  engine_version     = "8.0.3"
+  instance_class     = "db.r8g.large"
+  subnet_ids         = module.vpc.subnet_ids["data"]
+  security_group_ids = [module.security_group.id]
+  kms_key_arn        = module.kms.arn
+  master_user        = { name = "root1", secret_arn = module.secret.arn }
 
-  engine_version          = "8.0.0"
-  instance_class          = "db.r6g.xlarge"
-  master_username         = "docdbadmin"
-  master_password         = var.master_password
-  master_password_version = var.master_password_version
-
-  network = {
-    vpc_id                     = var.vpc_id
-    subnet_ids                 = var.private_subnet_ids
-    ingress_security_group_ids = [var.application_security_group_id]
-    port                       = 27017
+  instances = {
+    a       = { promotion_tier = 0 }
+    b       = { promotion_tier = 1 }
+    reports = { instance_class = "db.r8g.xlarge", promotion_tier = 15 }
   }
 
-  ha          = { instance_count = 3 }
-  backup      = { retention_days = 35, preferred_window = "03:00-04:00" }
-  deletion    = { protection = true, final_snapshot = true }
-  maintenance = { preferred_window = "sun:05:00-sun:06:00", apply_immediately = false }
-  tls         = "tls1.3+"
+  io_optimized          = true
+  backup_retention_days = 14
+  backup_window         = "01:00-02:00"
+  maintenance_window    = "sun:03:00-sun:04:00"
+  performance_insights  = true
+  snapshots             = ["before-launch"]
+  parameters            = { change_stream_log_retention_duration = "86400" }
 
-  logging = {
-    exports           = ["audit", "profiler"]
-    audit_events      = "ddl,dml_write"
-    retention_in_days = 731
-  }
-
-  parameters = {
-    profiler_threshold_ms = "200"
-  }
-
-  alarms = {
-    create        = true
-    sns_topic_arn = var.alarm_topic_arn
-    thresholds    = { cpu_utilization = 70 }
-  }
+  global = { create = true }
+  logs   = { create = true, audit_events = ["ddl", "dml_write"], slow_ms = 200 }
+  alarms = { create = true, sns_topic_arn = module.alerts.arn, thresholds = { connections = 2500 } }
+  alerts = { team = { sns_topic_arn = module.alerts.arn } }
 }
 
-output "endpoint" {
-  description = "Cluster (writer) endpoint."
-  value       = module.documentdb.endpoint
-}
+module "documents_spare" {
+  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/documentdb?ref=<version>"
+  providers = { aws = aws.spare }
 
-output "reader_endpoint" {
-  description = "Reader endpoint."
-  value       = module.documentdb.reader_endpoint
-}
+  application        = "shop"
+  environment        = "prod"
+  name               = "documents"
+  engine_version     = "8.0.3"
+  instance_class     = "db.r8g.large"
+  subnet_ids         = module.vpc_spare.subnet_ids["data"]
+  security_group_ids = [module.security_group_spare.id]
+  kms_key_arn        = module.kms_spare.arn
+  instances          = { a = {} }
 
-output "arn" {
-  description = "Cluster ARN, for storage/backup selection."
-  value       = module.documentdb.arn
-}
-
-output "alarm_arns" {
-  description = "Alarm ARNs by key."
-  value       = module.documentdb.alarm_arns
+  global = { id = module.documents.global_id }
 }

@@ -1,5 +1,7 @@
 locals {
   rendered_name = "${var.application}-${var.environment}-${var.name}"
+  cluster_name  = coalesce(var.cluster_name, local.rendered_name)
+  password      = one(ephemeral.aws_secretsmanager_secret_version.master[*].secret_string)
 
   governance_tags = {
     Application = var.application
@@ -10,164 +12,78 @@ locals {
 
   tags = merge(var.tags, local.governance_tags)
 
-  # DocumentDB identifiers: 1 to 63 lowercase letters, digits and single hyphens, no trailing hyphen.
-  # Longer names keep a readable prefix (trailing hyphens dropped) and a 5-character hash. Instance
-  # identifiers are <instance_base>-<n> with a base of at most 57 characters, so at most 60.
-  name_hash          = substr(md5(local.rendered_name), 0, 5)
-  cluster_identifier = length(local.rendered_name) > 63 ? "${replace(substr(local.rendered_name, 0, 57), "/-+$/", "")}-${local.name_hash}" : local.rendered_name
-  instance_base      = length(local.rendered_name) > 57 ? "${replace(substr(local.rendered_name, 0, 51), "/-+$/", "")}-${local.name_hash}" : local.rendered_name
+  family = "docdb${join(".", slice(split(".", var.engine_version), 0, 2))}"
 
-  instances = { for number in range(1, var.ha.instance_count + 1) : tostring(number) => "${local.instance_base}-${number}" }
+  max_tib = tonumber(split(".", var.engine_version)[0]) >= 8 ? 256 : 128
 
-  # docdb5.0 or docdb8.0; the name carries the family so a new family gets a new group.
-  parameter_group_family = "docdb${split(".", var.engine_version)[0]}.0"
-  parameter_group_name   = "${local.cluster_identifier}-${replace(local.parameter_group_family, ".", "-")}"
+  instance_class_pattern = "^db\\.(serverless|t3\\.medium|t4g\\.medium|(r5|r6g|r6gd|r8g)\\.([0-9]*x)?large)$"
 
-  # Module parameters win over var.parameters (the reserved keys are also rejected there).
-  parameters = merge(var.parameters, {
-    tls        = var.tls
-    audit_logs = var.logging.audit_events
-    profiler   = contains(var.logging.exports, "profiler") ? "enabled" : "disabled"
+  instance_classes = { for label, instance in var.instances : label => coalesce(instance.instance_class, var.instance_class) }
+  zones            = distinct(data.aws_subnet.this[*].availability_zone)
+  instance_zones   = { for index, label in keys(var.instances) : label => local.zones[index % length(local.zones)] }
+
+  uses_serverless = contains(concat([var.instance_class], values(local.instance_classes)), "db.serverless")
+  uses_burstable  = anytrue([for class in values(local.instance_classes) : startswith(class, "db.t")])
+  serverless      = var.serverless != null ? [var.serverless] : local.uses_serverless ? [{ min_capacity = 0.5, max_capacity = 16 }] : []
+
+  log_types = var.logs.create ? var.logs.types : toset([])
+
+  static_parameters = ["tls"]
+
+  cluster_parameters = merge(var.parameters, {
+    tls                   = { "1.2" = "tls1.2+", "1.3" = "tls1.3+", fips = "fips-140-3" }[var.minimum_tls]
+    audit_logs            = contains(local.log_types, "audit") ? join(",", sort(var.logs.audit_events)) : "none"
+    profiler              = contains(local.log_types, "profiler") ? "enabled" : "disabled"
+    profiler_threshold_ms = tostring(var.logs.slow_ms)
   })
 
-  log_group_names = { for type in var.logging.exports : type => "/aws/docdb/${local.cluster_identifier}/${type}" }
+  weekdays            = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+  maintenance_start   = try(index(local.weekdays, substr(var.maintenance_window, 0, 3)) * 1440 + tonumber(substr(var.maintenance_window, 4, 2)) * 60 + tonumber(substr(var.maintenance_window, 7, 2)), 0)
+  maintenance_end     = try(index(local.weekdays, substr(var.maintenance_window, 10, 3)) * 1440 + tonumber(substr(var.maintenance_window, 14, 2)) * 60 + tonumber(substr(var.maintenance_window, 17, 2)), 0)
+  maintenance_minutes = (local.maintenance_end - local.maintenance_start + 10080) % 10080
 
-  alarm_thresholds = merge({
-    cpu_utilization          = 80
-    freeable_memory          = 268435456
-    connections_used_percent = 80
-    free_local_storage       = 5368709120
-    low_mem_throttled        = 0
-    replica_lag              = 1000
-    # 80 percent of the cluster volume limit: 128 TiB on engine 5.0, 256 TiB on engine 8.0 (limits page).
-    volume_bytes_used = startswith(var.engine_version, "8.") ? 225179981368524 : 112589990684262
-  }, var.alarms.thresholds)
-
-  # Instance alarms: one per instance, keyed <alarm key>_<instance number>.
-  instance_alarms = merge([
-    for number, identifier in local.instances : {
-      for key, alarm in {
-        cpu_utilization = {
-          description         = "CPU of DocumentDB instance ${identifier} is at or above ${local.alarm_thresholds.cpu_utilization} percent for 15 minutes. Find slow operations in the profiler log, add indexes or move reads to the reader endpoint, then raise instance_class."
-          namespace           = "AWS/DocDB"
-          metric_name         = "CPUUtilization"
-          statistic           = "Average"
-          comparison_operator = "GreaterThanOrEqualToThreshold"
-          threshold           = local.alarm_thresholds.cpu_utilization
-          dimensions          = { DBInstanceIdentifier = identifier }
-          period              = 300
-          evaluation_periods  = 3
-          treat_missing_data  = "notBreaching"
-        }
-        freeable_memory = {
-          description         = "Freeable memory of DocumentDB instance ${identifier} is at or below ${local.alarm_thresholds.freeable_memory} bytes for 15 minutes. Check connection and cursor counts and large in-memory sorts; raise instance_class if the working set no longer fits."
-          namespace           = "AWS/DocDB"
-          metric_name         = "FreeableMemory"
-          statistic           = "Minimum"
-          comparison_operator = "LessThanOrEqualToThreshold"
-          threshold           = local.alarm_thresholds.freeable_memory
-          dimensions          = { DBInstanceIdentifier = identifier }
-          period              = 300
-          evaluation_periods  = 3
-          treat_missing_data  = "notBreaching"
-        }
-        connections_used_percent = {
-          description         = "DocumentDB instance ${identifier} uses at or above ${local.alarm_thresholds.connections_used_percent} percent of its connection limit for 15 minutes. Check client connection pools for leaks or oversized pools; raise instance_class for a higher limit."
-          comparison_operator = "GreaterThanOrEqualToThreshold"
-          threshold           = local.alarm_thresholds.connections_used_percent
-          evaluation_periods  = 3
-          treat_missing_data  = "notBreaching"
-          metric_queries = {
-            connections = {
-              namespace   = "AWS/DocDB"
-              metric_name = "DatabaseConnections"
-              stat        = "Maximum"
-              period      = 300
-              dimensions  = { DBInstanceIdentifier = identifier }
-            }
-            limit = {
-              namespace   = "AWS/DocDB"
-              metric_name = "DatabaseConnectionsLimit"
-              stat        = "Maximum"
-              period      = 300
-              dimensions  = { DBInstanceIdentifier = identifier }
-            }
-            used_percent = {
-              expression  = "100 * connections / limit"
-              label       = "Connections used (percent of limit)"
-              return_data = true
-            }
-          }
-        }
-        free_local_storage = {
-          description         = "Free local storage of DocumentDB instance ${identifier} is at or below ${local.alarm_thresholds.free_local_storage} bytes for 15 minutes. Local storage holds temporary files of sorts and index builds; reduce large sorts or raise instance_class."
-          namespace           = "AWS/DocDB"
-          metric_name         = "FreeLocalStorage"
-          statistic           = "Minimum"
-          comparison_operator = "LessThanOrEqualToThreshold"
-          threshold           = local.alarm_thresholds.free_local_storage
-          dimensions          = { DBInstanceIdentifier = identifier }
-          period              = 300
-          evaluation_periods  = 3
-          treat_missing_data  = "notBreaching"
-        }
-        low_mem_throttled = {
-          description         = "DocumentDB instance ${identifier} throttled operations for low memory (more than ${local.alarm_thresholds.low_mem_throttled} in 5 minutes). Clients see errors or slow requests; reduce concurrent load or raise instance_class."
-          namespace           = "AWS/DocDB"
-          metric_name         = "LowMemNumOperationsThrottled"
-          statistic           = "Sum"
-          comparison_operator = "GreaterThanThreshold"
-          threshold           = local.alarm_thresholds.low_mem_throttled
-          dimensions          = { DBInstanceIdentifier = identifier }
-          period              = 300
-          evaluation_periods  = 1
-          treat_missing_data  = "notBreaching"
-        }
-      } : "${key}_${number}" => alarm if !contains(var.alarms.disabled, key)
-    }
-  ]...)
-
-  cluster_alarms = {
-    for key, alarm in {
-      replica_lag = {
-        applies             = var.ha.instance_count > 1
-        description         = "Replica lag of DocumentDB cluster ${local.cluster_identifier} is at or above ${local.alarm_thresholds.replica_lag} ms for 15 minutes. Check write load on the primary and replica CPU; lagging replicas serve stale reads. Give replicas the primary's instance_class."
-        namespace           = "AWS/DocDB"
-        metric_name         = "DBClusterReplicaLagMaximum"
-        statistic           = "Maximum"
-        comparison_operator = "GreaterThanOrEqualToThreshold"
-        threshold           = local.alarm_thresholds.replica_lag
-        dimensions          = { DBClusterIdentifier = local.cluster_identifier }
-        period              = 300
-        evaluation_periods  = 3
-        treat_missing_data  = "notBreaching"
-      }
-      volume_bytes_used = {
-        applies             = true
-        description         = "Storage used by DocumentDB cluster ${local.cluster_identifier} is at or above ${local.alarm_thresholds.volume_bytes_used} bytes (default 80 percent of the volume limit: 128 TiB on 5.0, 256 TiB on 8.0). Archive or drop unused collections and indexes; the volume cannot grow past its limit."
-        namespace           = "AWS/DocDB"
-        metric_name         = "VolumeBytesUsed"
-        statistic           = "Maximum"
-        comparison_operator = "GreaterThanOrEqualToThreshold"
-        threshold           = local.alarm_thresholds.volume_bytes_used
-        dimensions          = { DBClusterIdentifier = local.cluster_identifier }
-        period              = 3600
-        evaluation_periods  = 1
-        treat_missing_data  = "notBreaching"
-      }
-      } : key => {
-      description         = alarm.description
-      namespace           = alarm.namespace
-      metric_name         = alarm.metric_name
-      statistic           = alarm.statistic
-      comparison_operator = alarm.comparison_operator
-      threshold           = alarm.threshold
-      dimensions          = alarm.dimensions
-      period              = alarm.period
-      evaluation_periods  = alarm.evaluation_periods
-      treat_missing_data  = alarm.treat_missing_data
-    } if alarm.applies && !contains(var.alarms.disabled, key)
+  alert_events = {
+    db-cluster  = ["creation", "deletion", "failover", "maintenance", "notification"]
+    db-instance = ["availability", "configuration change", "creation", "deletion", "failure", "notification", "recovery", "security patching"]
   }
 
-  alarms = merge(local.instance_alarms, local.cluster_alarms)
+  alerts = merge(flatten([
+    for label, alert in var.alerts : [
+      for source_type, events in local.alert_events : {
+        "${label}-${source_type == "db-cluster" ? "cluster" : "instances"}" = merge(alert, { source_type = source_type, events = setintersection(alert.events, events) })
+      } if length(setintersection(alert.events, events)) > 0 && (source_type == "db-cluster" || length(var.instances) > 0)
+    ]
+  ])...)
+
+  metric_alarms = {
+    cache_hit_ratio   = { metric = "BufferCacheHitRatio", statistic = "Average", below = true, default = null, text = "percent of the reads come from memory. Take a larger instance, or db.r6gd with a fast local disk." }
+    capacity          = { metric = "DCUUtilization", statistic = "Maximum", default = local.uses_serverless ? 90 : null, text = "percent of the largest serverless capacity is in use. Raise serverless.max_capacity, or look for slow queries." }
+    connections       = { metric = "DatabaseConnections", statistic = "Maximum", default = null, text = "connections on one instance. Close them in the app, share them between requests, or take a larger instance." }
+    cpu               = { metric = "CPUUtilization", statistic = "Maximum", default = 80, missing = "missing", text = "percent CPU on the busiest instance. Look for queries without an index, send reads to the reader endpoint, or take a larger instance." }
+    free_memory       = { metric = "FreeableMemory", statistic = "Minimum", below = true, default = null, missing = "missing", text = "bytes of memory are free on one instance. Look for large queries, or take a larger instance." }
+    low_memory        = { metric = "LowMemNumOperationsThrottled", statistic = "Maximum", default = 0, text = "operations were slowed down, because an instance has too little memory. Take a larger instance, or raise serverless.min_capacity." }
+    replica_lag       = { metric = "DBClusterReplicaLagMaximum", statistic = "Maximum", default = 1000, text = "milliseconds that a reader is behind the writer. Its answers are old. Use the same instance class for all instances, and look for long queries on the readers." }
+    stored_bytes      = { metric = "VolumeBytesUsed", statistic = "Maximum", default = local.max_tib * 0.8 * pow(1024, 4), missing = "missing", text = "bytes are stored. AWS allows ${local.max_tib} TiB for a cluster of this version. Delete data that nobody needs, or split it over more clusters." }
+    surplus_credits   = { metric = "CPUSurplusCreditsCharged", statistic = "Maximum", default = local.uses_burstable ? 0 : null, text = "extra CPU credits cost money. db.t3 and db.t4g are too small for this traffic." }
+    timed_out_cursors = { metric = "DatabaseCursorsTimedOut", statistic = "Sum", default = null, text = "cursors ended because nobody read them on. Close cursors in the app, or read smaller pages." }
+  }
+
+  thresholds = merge({ for key, alarm in local.metric_alarms : key => alarm.default if alarm.default != null }, var.alarms.thresholds)
+  alarm_keys = var.alarms.create ? setsubtract(keys(local.thresholds), var.alarms.disabled) : toset([])
+
+  alarms = {
+    for key, alarm in local.metric_alarms : key => {
+      description         = "DocumentDB cluster ${local.cluster_name}: ${lookup(alarm, "below", false) ? "less" : "more"} than ${local.thresholds[key]} ${alarm.text}"
+      comparison_operator = lookup(alarm, "below", false) ? "LessThanThreshold" : "GreaterThanThreshold"
+      threshold           = local.thresholds[key]
+      namespace           = "AWS/DocDB"
+      metric_name         = alarm.metric
+      dimensions          = { DBClusterIdentifier = local.cluster_name }
+      statistic           = alarm.statistic
+      period              = 300
+      evaluation_periods  = 3
+      datapoints_to_alarm = 3
+      treat_missing_data  = lookup(alarm, "missing", "notBreaching")
+    } if contains(local.alarm_keys, key)
+  }
 }

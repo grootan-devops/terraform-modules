@@ -1,368 +1,504 @@
 variable "application" {
-  description = "Application label: first part of the rendered name <application>-<environment>-<name> and the Application tag. Lowercase letters and digits with single hyphens, first a letter, no trailing hyphen (the DocumentDB identifier rules). Not sg (a security group name cannot start with sg-)."
+  description = "First part of the name <application>-<environment>-<name>. Lowercase letters, digits and -. Cannot change for a running cluster."
   type        = string
   nullable    = false
 
   validation {
-    condition     = can(regex("^[a-z][a-z0-9]*(-[a-z0-9]+)*$", var.application))
-    error_message = "application is \"${var.application}\". Allowed: ^[a-z][a-z0-9]*(-[a-z0-9]+)*$ (lowercase letters and digits, single hyphens, first a letter, no trailing hyphen)."
-  }
-
-  validation {
-    condition     = var.application != "sg" && !startswith(var.application, "sg-")
-    error_message = "application is ${jsonencode(var.application)}. Allowed: any value that is not sg and does not start with sg- (the rendered name would start with sg-, which AWS rejects for security groups)."
+    condition     = can(regex("^[a-z0-9][a-z0-9-]*$", var.application))
+    error_message = "application must start with a lowercase letter or digit and have only lowercase letters, digits and -. Got \"${var.application}\"."
   }
 }
 
 variable "environment" {
-  description = "Environment label: dev, staging or prod. A label only; no default or setting depends on it."
+  description = "Environment label: dev, staging or prod. No default depends on it. Cannot change for a running cluster."
   type        = string
   nullable    = false
 
   validation {
     condition     = contains(["dev", "staging", "prod"], var.environment)
-    error_message = "environment is \"${var.environment}\". Allowed values: dev, staging, prod."
+    error_message = "environment must be one of dev, staging or prod. Got \"${var.environment}\"."
   }
 }
 
 variable "name" {
-  description = "Component name: last part of the rendered name <application>-<environment>-<name>. Same character rules as application. The rendered name is at most 227 characters (alarm names append up to 28). Cluster identifiers above 63 characters and instance identifier bases above 57 are truncated with a hash (README, Naming)."
+  description = "Last part of the name <application>-<environment>-<name>. Lowercase letters, digits and -. Cannot change for a running cluster."
   type        = string
   nullable    = false
 
   validation {
-    condition     = can(regex("^[a-z][a-z0-9]*(-[a-z0-9]+)*$", var.name))
-    error_message = "name is \"${var.name}\". Allowed: ^[a-z][a-z0-9]*(-[a-z0-9]+)*$ (lowercase letters and digits, single hyphens, first a letter, no trailing hyphen)."
+    condition     = can(regex("^[a-z0-9-]*[a-z0-9]$", var.name))
+    error_message = "name must end with a lowercase letter or digit and have only lowercase letters, digits and -. Got \"${var.name}\"."
   }
 
   validation {
-    condition     = length("${var.application}-${var.environment}-${var.name}") <= 227
-    error_message = "The rendered name <application>-<environment>-<name> is ${length("${var.application}-${var.environment}-${var.name}")} characters. Allowed: at most 227 (alarm names <rendered>-<key>_<n> append up to 28 characters to a limit of 255)."
+    condition     = length("${var.application}-${var.environment}-${var.name}") <= 100
+    error_message = "The name <application>-<environment>-<name> must be at most 100 characters. Got ${length("${var.application}-${var.environment}-${var.name}")}."
+  }
+}
+
+variable "cluster_name" {
+  description = "Own name of the cluster, for when <application>-<environment>-<name> is too long. AWS allows 63 characters, and the label of each instance is added to it. It is part of the host names. Cannot change for a running cluster."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = can(regex("^[a-z][a-z0-9]*(-[a-z0-9]+)*$", coalesce(var.cluster_name, local.rendered_name)))
+    error_message = "The cluster name \"${coalesce(var.cluster_name, local.rendered_name)}\" must start with a lowercase letter and have only lowercase letters, digits and single -, not at the end. Change application and name, or set cluster_name."
+  }
+
+  validation {
+    condition     = alltrue([for suffix in concat([""], [for label in keys(var.instances) : "-${label}"]) : length("${coalesce(var.cluster_name, local.rendered_name)}${suffix}") <= 63])
+    error_message = "AWS allows 63 characters for the name of a cluster or instance. The cluster name \"${coalesce(var.cluster_name, local.rendered_name)}\" has ${length(coalesce(var.cluster_name, local.rendered_name))}, and each label in instances is added to it. Set cluster_name to a shorter name, or use shorter labels."
   }
 }
 
 variable "tags" {
-  description = "Additional tags for every taggable resource. At most 46 entries; keys 1 to 128 and values 0 to 256 characters of letters, digits, spaces and _ . : / = + @ -; no aws: prefix; keys unique ignoring case and not a case variant of Application, Environment, Name or ManagedBy. Governance tags are merged last and win."
+  description = "Additional tags of all resources. At most 46. The governance tags Application, Environment, Name and ManagedBy always win."
   type        = map(string)
   default     = {}
   nullable    = false
 
   validation {
-    condition     = length(setunion(keys(var.tags), ["Application", "Environment", "Name", "ManagedBy"])) <= 46
-    error_message = "tags has ${length(setunion(keys(var.tags), ["Application", "Environment", "Name", "ManagedBy"]))} distinct keys with the 4 governance tags. Allowed: at most 46 (AWS allows 50 tags per resource; leave room for the stack's default_tags)."
-  }
-
-  validation {
-    condition = alltrue([
-      for key, value in var.tags :
-      can(regex("^[\\p{L}\\p{Z}\\p{N}_.:/=+@-]{1,128}$", key)) && can(regex("^[\\p{L}\\p{Z}\\p{N}_.:/=+@-]{0,256}$", value))
-    ])
-    error_message = "tags entries ${jsonencode([for key, value in var.tags : key if !(can(regex("^[\\p{L}\\p{Z}\\p{N}_.:/=+@-]{1,128}$", key)) && can(regex("^[\\p{L}\\p{Z}\\p{N}_.:/=+@-]{0,256}$", value)))])} are invalid. Allowed: keys of 1 to 128 and values of 0 to 256 characters of letters, digits, spaces and _ . : / = + @ -."
+    condition     = length(var.tags) <= 46
+    error_message = "tags allows at most 46 entries, because AWS allows 50 and the module adds 4. Got ${length(var.tags)}."
   }
 
   validation {
     condition     = alltrue([for key in keys(var.tags) : !startswith(lower(key), "aws:")])
-    error_message = "tags keys ${jsonencode([for key in keys(var.tags) : key if startswith(lower(key), "aws:")])} use the reserved aws: prefix. Allowed: keys that do not start with aws: in any casing."
-  }
-
-  validation {
-    condition     = length(distinct([for key in keys(var.tags) : lower(key)])) == length(var.tags)
-    error_message = "tags keys ${jsonencode(keys(var.tags))} repeat a key ignoring case. Allowed: keys unique ignoring case."
-  }
-
-  validation {
-    condition     = alltrue([for key in keys(var.tags) : !contains(["application", "environment", "name", "managedby"], lower(key)) || contains(["Application", "Environment", "Name", "ManagedBy"], key)])
-    error_message = "tags keys ${jsonencode([for key in keys(var.tags) : key if contains(["application", "environment", "name", "managedby"], lower(key)) && !contains(["Application", "Environment", "Name", "ManagedBy"], key)])} differ only by case from a governance tag. Allowed: Application, Environment, Name and ManagedBy spelled exactly (they are overwritten) or other keys."
-  }
-}
-
-variable "kms_key_arn" {
-  description = "ARN of the customer managed, symmetric KMS key (SYMMETRIC_DEFAULT, ENCRYPT_DECRYPT) that encrypts the cluster storage, instances, automated backups, snapshots and the audit and profiler log groups. Required. The key ARN only: the provider validates kms_key_id as an ARN, so key IDs and aliases are rejected. The key must be in the caller's account and the stack's Region. Create the key with security/kms at the root of your stack and pass its arn. Changing the key replaces the cluster."
-  type        = string
-  nullable    = false
-
-  validation {
-    condition     = can(regex("^arn:aws[a-z-]*:kms:[a-z0-9-]+:[0-9]{12}:key/(mrk-[0-9a-f]{32}|[0-9a-f-]{36})$", var.kms_key_arn))
-    error_message = "kms_key_arn is \"${var.kms_key_arn}\". Allowed: a KMS key ARN arn:<partition>:kms:<region>:<account>:key/<36-character key ID or mrk-<32 hex>>. Key IDs, aliases and AWS managed keys are not accepted."
+    error_message = "tags must not use keys that start with aws:. Got ${join(", ", keys(var.tags))}."
   }
 }
 
 variable "engine_version" {
-  description = "Fully qualified DocumentDB engine version, 5.0.x or 8.0.x (for example 5.0.0 or 8.0.0). A short form such as 5.0 is rejected because AWS reads back the full version and the plan would never settle. A change is an outage; a major version change is not supported in place (allow_major_version_upgrade is fixed false)."
+  description = "Version of DocumentDB with all three parts: 8.0.3 is the newest line, and 5.0.0 the one that AWS supports the longest (LTS). 5.0.0 or newer. A higher version starts the upgrade, with an outage. AWS installs patches by itself, and never a new version."
   type        = string
   nullable    = false
 
   validation {
-    condition     = can(regex("^(5|8)\\.0\\.[0-9]+$", var.engine_version))
-    error_message = "engine_version is \"${var.engine_version}\". Allowed: ^(5|8)\\.0\\.[0-9]+$, a fully qualified 5.0 or 8.0 version such as 5.0.0 or 8.0.0 (3.6 and 4.0 are not supported by this module)."
+    condition     = can(regex("^[0-9]{1,3}([.][0-9]{1,3}){2}$", var.engine_version))
+    error_message = "engine_version must have three numbers, such as 8.0.3. Got \"${var.engine_version}\"."
   }
+
+  validation {
+    condition     = try(tonumber(split(".", var.engine_version)[0]) >= 5, true)
+    error_message = "engine_version must be 5.0.0 or newer. AWS ended the support of 3.6, and 4.0 has no serverless, vector search and I/O-Optimized storage. Got \"${var.engine_version}\"."
+  }
+}
+
+variable "updates" {
+  description = "immediately: change the cluster and its instances at once, for example a new instance_class, with a short outage; false (default) waits for the maintenance window. allow_major: allows the step to a new major version, such as from 5.0 to 8.0, which AWS refuses without it. There is no way back, and it does not work in a global database."
+  type = object({
+    immediately = optional(bool, false)
+    allow_major = optional(bool, false)
+  })
+  default  = {}
+  nullable = false
 }
 
 variable "instance_class" {
-  description = "Instance class of every instance in the cluster, for example db.r6g.large (default), db.r7g.large or db.t4g.medium. db.serverless and the NVMe-backed db.r6gd classes are not supported. Checked against the orderable classes for engine_version at plan."
+  description = "Size of the instances: db.serverless, or a fixed size such as db.r8g.large. db.t3.medium and db.t4g.medium are for tests. r6gd has a fast local disk, for data that does not fit into memory. You pay for each instance and hour, also without traffic."
   type        = string
-  default     = "db.r6g.large"
   nullable    = false
 
   validation {
-    condition     = can(regex("^db\\.[a-z0-9]+\\.[a-z0-9]+$", var.instance_class)) && var.instance_class != "db.serverless" && !startswith(var.instance_class, "db.r6gd.")
-    error_message = "instance_class is \"${var.instance_class}\". Allowed: ^db\\.[a-z0-9]+\\.[a-z0-9]+$ (for example db.r6g.large), not db.serverless and not a db.r6gd (NVMe-backed) class."
+    condition     = can(regex(local.instance_class_pattern, var.instance_class))
+    error_message = "instance_class must be db.serverless, db.t3.medium, db.t4g.medium, or a size of r5, r6g, r6gd or r8g, such as db.r8g.large. Got \"${var.instance_class}\"."
   }
 }
 
-variable "master_username" {
-  description = "Master user name: 1 to 63 letters and digits, first a letter. Required unless restore is set (a restored cluster keeps the snapshot's user; a non-null value that differs from it replaces the cluster). Changing it replaces the cluster."
-  type        = string
-  default     = null
-
-  validation {
-    condition     = var.master_username == null ? true : can(regex("^[A-Za-z][A-Za-z0-9]{0,62}$", var.master_username))
-    error_message = "master_username is ${jsonencode(var.master_username)}. Allowed: 1 to 63 letters and digits, first a letter (^[A-Za-z][A-Za-z0-9]{0,62}$). Reserved words are rejected by AWS at apply."
-  }
-
-  validation {
-    condition     = var.restore != null || var.master_username != null
-    error_message = "master_username is null and restore is null. Allowed: a master_username when the cluster is created new; null only with restore set."
-  }
-}
-
-variable "master_password" {
-  description = "Master user password, ephemeral and sensitive: sent through the write-only master_password_wo argument and never stored in plan or state. 8 to 100 printable ASCII characters without / \" @ or space. Required when restore is null; must be null when restore is set (README, Restore). Bump master_password_version to rotate."
-  type        = string
-  default     = null
-  ephemeral   = true
-  sensitive   = true
-
-  validation {
-    condition     = var.master_password == null ? true : length(var.master_password) >= 8 && length(var.master_password) <= 100 && can(regex("^[!-~]+$", var.master_password)) && !can(regex("[/\"@]", var.master_password))
-    error_message = "master_password is invalid (value not shown). Allowed: 8 to 100 printable ASCII characters without / \" @ or space."
-  }
-
-  validation {
-    condition     = var.restore == null ? var.master_password != null : var.master_password == null
-    error_message = "master_password is ${var.restore == null ? "null with restore = null" : "set with restore set"} (value not shown). Allowed: a master_password when the cluster is created new; null with restore (the restored cluster keeps the snapshot's password; to change it later set restore = null and pass master_password)."
-  }
-}
-
-variable "master_password_version" {
-  description = "Version of master_password, a whole number of at least 1 (default 1). Bump it to send a new master_password; Terraform cannot see a change in the write-only value itself."
-  type        = number
-  default     = 1
-  nullable    = false
-
-  validation {
-    condition     = var.master_password_version >= 1 && floor(var.master_password_version) == var.master_password_version
-    error_message = "master_password_version is ${var.master_password_version}. Allowed: a whole number of at least 1."
-  }
-}
-
-variable "network" {
-  description = "Caller-owned network. vpc_id is the VPC of the module security group. subnet_ids lists at least two private subnets of that VPC in at least two Availability Zones. ingress_security_group_ids lists the client security groups allowed to reach the cluster on TCP port; nothing else is allowed in and no egress rule is created. port is 1150 to 65535 (default 27017); changing it replaces the cluster."
-  type = object({
-    vpc_id                     = string
-    subnet_ids                 = list(string)
-    ingress_security_group_ids = optional(list(string), [])
-    port                       = optional(number, 27017)
-  })
+variable "instances" {
+  description = "Instances of the cluster by your own label, 1 to 16. By default two, in two zones: one writes, the other reads and takes over when the first one fails. AWS decides which one writes. instance_class: another size than the others. promotion_tier: 0 to 15, the lowest takes over first; 1 is the default. {} only with global.id: a copy of the data without any instance."
+  type = map(object({
+    instance_class = optional(string, null)
+    promotion_tier = optional(number, 1)
+  }))
+  default  = { a = {}, b = {} }
   nullable = false
 
   validation {
-    condition     = can(regex("^vpc-[0-9a-f]{8,17}$", var.network.vpc_id))
-    error_message = "network.vpc_id is \"${var.network.vpc_id}\". Allowed: ^vpc-[0-9a-f]{8,17}$."
+    condition     = length(var.instances) <= 16 && (length(var.instances) >= 1 || var.global.id != null)
+    error_message = "instances needs 1 to 16 entries. Only a cluster that joins with global.id can have none. Got ${length(var.instances)}."
   }
 
   validation {
-    condition     = length(var.network.subnet_ids) >= 2
-    error_message = "network.subnet_ids has ${length(var.network.subnet_ids)} entries. Allowed: at least 2 subnets (a DocumentDB subnet group needs subnets in at least two Availability Zones)."
+    condition     = alltrue([for label, instance in var.instances : instance != null && can(regex("^[a-z0-9]+(-[a-z0-9]+)*$", label))])
+    error_message = "instances must not be null, and labels have only lowercase letters, digits and single -, not at the start or end. Got ${join(", ", keys(var.instances))}."
   }
 
   validation {
-    condition     = alltrue([for id in var.network.subnet_ids : can(regex("^subnet-[0-9a-f]{8,17}$", id))])
-    error_message = "network.subnet_ids entries ${jsonencode([for id in var.network.subnet_ids : id if !can(regex("^subnet-[0-9a-f]{8,17}$", id))])} are invalid. Allowed: ^subnet-[0-9a-f]{8,17}$."
+    condition     = alltrue([for instance in values(var.instances) : try(instance.instance_class, null) == null || can(regex(local.instance_class_pattern, instance.instance_class))])
+    error_message = "instances[*].instance_class must be a size as in instance_class, such as db.serverless or db.r8g.large. Got ${jsonencode({ for label, instance in var.instances : label => try(instance.instance_class, null) })}."
   }
 
   validation {
-    condition     = length(distinct(var.network.subnet_ids)) == length(var.network.subnet_ids)
-    error_message = "network.subnet_ids lists a subnet twice: ${jsonencode(var.network.subnet_ids)}. Allowed: each subnet once."
+    condition     = alltrue([for instance in values(var.instances) : try(contains(range(16), instance.promotion_tier), false)])
+    error_message = "instances[*].promotion_tier must be a whole number from 0 to 15. Got ${jsonencode({ for label, instance in var.instances : label => try(instance.promotion_tier, null) })}."
   }
 
   validation {
-    condition     = alltrue([for id in var.network.ingress_security_group_ids : can(regex("^sg-[0-9a-f]{8,17}$", id))])
-    error_message = "network.ingress_security_group_ids entries ${jsonencode([for id in var.network.ingress_security_group_ids : id if !can(regex("^sg-[0-9a-f]{8,17}$", id))])} are invalid. Allowed: ^sg-[0-9a-f]{8,17}$."
-  }
-
-  validation {
-    condition     = length(distinct(var.network.ingress_security_group_ids)) == length(var.network.ingress_security_group_ids)
-    error_message = "network.ingress_security_group_ids lists a group twice: ${jsonencode(var.network.ingress_security_group_ids)}. Allowed: each group once."
-  }
-
-  validation {
-    condition     = var.network.port >= 1150 && var.network.port <= 65535 && floor(var.network.port) == var.network.port
-    error_message = "network.port is ${var.network.port}. Allowed: a whole number from 1150 to 65535 (the provider rejects ports below 1150)."
+    condition     = !(var.global.create || var.global.id != null) || !anytrue([for instance in values(var.instances) : startswith(coalesce(try(instance.instance_class, null), var.instance_class), "db.t")])
+    error_message = "A global database does not work with db.t3 and db.t4g instances. Got instance_class ${var.instance_class} and ${jsonencode({ for label, instance in var.instances : label => try(instance.instance_class, null) })}."
   }
 }
 
-variable "ha" {
-  description = "High availability. instance_count is 1 to 16 instances (default 3: one primary and two replicas that DocumentDB spreads over the subnet group's Availability Zones and fails over to). 1 has no failover target."
+variable "serverless" {
+  description = "Smallest and largest size of each serverless instance, in capacity units (DCU) of 2 GiB of memory: min_capacity 0.5 to 256, max_capacity 1 to 256, in steps of 0.5. 0.5 and 16 when an instance is db.serverless and you set nothing. You pay at least min_capacity for each instance, all the time. NEVER take it out again, also not after a change to fixed sizes: AWS would replace the cluster. A change needs a restart of each instance."
   type = object({
-    instance_count = optional(number, 3)
-  })
-  default  = {}
-  nullable = false
-
-  validation {
-    condition     = var.ha.instance_count >= 1 && var.ha.instance_count <= 16 && floor(var.ha.instance_count) == var.ha.instance_count
-    error_message = "ha.instance_count is ${var.ha.instance_count}. Allowed: a whole number from 1 to 16 (one primary and up to 15 replicas)."
-  }
-}
-
-variable "backup" {
-  description = "Native DocumentDB automated backups (continuous, point-in-time recovery). retention_days 1 to 35 (default 7). preferred_window hh:mm-hh:mm UTC, at least 30 minutes and not overlapping maintenance.preferred_window (null lets AWS pick)."
-  type = object({
-    retention_days   = optional(number, 7)
-    preferred_window = optional(string)
-  })
-  default  = {}
-  nullable = false
-
-  validation {
-    condition     = var.backup.retention_days >= 1 && var.backup.retention_days <= 35 && floor(var.backup.retention_days) == var.backup.retention_days
-    error_message = "backup.retention_days is ${var.backup.retention_days}. Allowed: a whole number from 1 to 35."
-  }
-
-  validation {
-    condition     = var.backup.preferred_window == null ? true : can(regex("^([01][0-9]|2[0-3]):[0-5][0-9]-([01][0-9]|2[0-3]):[0-5][0-9]$", var.backup.preferred_window))
-    error_message = "backup.preferred_window is ${jsonencode(var.backup.preferred_window)}. Allowed: null or hh:mm-hh:mm in UTC, for example 03:00-04:00."
-  }
-
-  validation {
-    condition = var.backup.preferred_window == null ? true : try(
-      (
-        1440 + tonumber(substr(var.backup.preferred_window, 6, 2)) * 60 + tonumber(substr(var.backup.preferred_window, 9, 2)) -
-        tonumber(substr(var.backup.preferred_window, 0, 2)) * 60 - tonumber(substr(var.backup.preferred_window, 3, 2))
-      ) % 1440 >= 30,
-      true
-    )
-    error_message = "backup.preferred_window is ${jsonencode(var.backup.preferred_window)}. Allowed: a window of at least 30 minutes."
-  }
-}
-
-variable "deletion" {
-  description = "Deletion safeguards, both on by default. protection = true makes terraform destroy fail until an apply sets it false. final_snapshot = true takes the snapshot <cluster_identifier>-final on delete; a second destroy of a cluster with the same name fails while that snapshot exists (README)."
-  type = object({
-    protection     = optional(bool, true)
-    final_snapshot = optional(bool, true)
-  })
-  default  = {}
-  nullable = false
-}
-
-variable "maintenance" {
-  description = "Maintenance. preferred_window ddd:hh:mm-ddd:hh:mm UTC with lowercase days, at least 30 minutes (null lets AWS pick). apply_immediately applies cluster and instance changes now instead of in the next window (default false)."
-  type = object({
-    preferred_window  = optional(string)
-    apply_immediately = optional(bool, false)
-  })
-  default  = {}
-  nullable = false
-
-  validation {
-    condition     = var.maintenance.preferred_window == null ? true : can(regex("^(mon|tue|wed|thu|fri|sat|sun):([01][0-9]|2[0-3]):[0-5][0-9]-(mon|tue|wed|thu|fri|sat|sun):([01][0-9]|2[0-3]):[0-5][0-9]$", var.maintenance.preferred_window))
-    error_message = "maintenance.preferred_window is ${jsonencode(var.maintenance.preferred_window)}. Allowed: null or ddd:hh:mm-ddd:hh:mm in UTC with lowercase days, for example sun:04:00-sun:05:00."
-  }
-
-  validation {
-    condition = var.maintenance.preferred_window == null ? true : try(
-      (
-        10080 + index(["mon", "tue", "wed", "thu", "fri", "sat", "sun"], substr(var.maintenance.preferred_window, 10, 3)) * 1440 +
-        tonumber(substr(var.maintenance.preferred_window, 14, 2)) * 60 + tonumber(substr(var.maintenance.preferred_window, 17, 2)) -
-        index(["mon", "tue", "wed", "thu", "fri", "sat", "sun"], substr(var.maintenance.preferred_window, 0, 3)) * 1440 -
-        tonumber(substr(var.maintenance.preferred_window, 4, 2)) * 60 - tonumber(substr(var.maintenance.preferred_window, 7, 2))
-      ) % 10080 >= 30,
-      true
-    )
-    error_message = "maintenance.preferred_window is ${jsonencode(var.maintenance.preferred_window)}. Allowed: a window of at least 30 minutes."
-  }
-}
-
-variable "restore" {
-  description = "Restore from a cluster snapshot instead of creating an empty cluster. snapshot_identifier is a snapshot name in this account and Region or a shared snapshot ARN. The snapshot keeps its master user and password (master_password must be null). null (default) creates a new cluster. Removing restore later does not replace the cluster."
-  type = object({
-    snapshot_identifier = string
+    min_capacity = optional(number, 0.5)
+    max_capacity = optional(number, 16)
   })
   default = null
 
   validation {
-    condition     = var.restore == null ? true : can(regex("^((rds:)?[A-Za-z][A-Za-z0-9-]{0,254}|arn:aws[a-z-]*:rds:[a-z0-9-]+:[0-9]{12}:cluster-snapshot:(rds:)?[A-Za-z][A-Za-z0-9-]{0,254})$", var.restore.snapshot_identifier))
-    error_message = "restore.snapshot_identifier is ${jsonencode(var.restore == null ? null : var.restore.snapshot_identifier)}. Allowed: a cluster snapshot name (letters, digits and hyphens, first a letter, optional rds: prefix) or a cluster snapshot ARN arn:<partition>:rds:<region>:<account>:cluster-snapshot:<name>."
+    condition     = var.serverless == null ? true : var.serverless.min_capacity >= 0.5 && var.serverless.max_capacity >= 1 && var.serverless.max_capacity <= 256 && var.serverless.min_capacity <= var.serverless.max_capacity && floor(var.serverless.min_capacity * 2) == var.serverless.min_capacity * 2 && floor(var.serverless.max_capacity * 2) == var.serverless.max_capacity * 2
+    error_message = "serverless.min_capacity must be 0.5 to 256, max_capacity 1 to 256, both in steps of 0.5, and min_capacity not above max_capacity. Got ${jsonencode(var.serverless)}."
   }
 }
 
-variable "tls" {
-  description = "Minimum TLS for client connections, set as the tls cluster parameter: tls1.2+ (default), tls1.3+ or enabled (TLS 1.0 and later on 5.0; TLS 1.2 and later on 8.0). disabled is not accepted."
-  type        = string
-  default     = "tls1.2+"
+variable "master_user" {
+  description = "Main user. name: cannot change later. secret_arn: your secret, as JSON with the key password, or only the password (8 to 100 characters). secret_version_id: one version, else the newest. password_version: raise it to send a new password. The password is never in the state. Required, except with restore or global.id."
+  type = object({
+    name              = string
+    secret_arn        = string
+    secret_version_id = optional(string, null)
+    password_version  = optional(number, 1)
+  })
+  default = null
+
+  validation {
+    condition     = var.master_user != null || var.restore != null || var.global.id != null
+    error_message = "master_user is required for a new cluster. Only a restored cluster keeps its user and password."
+  }
+
+  validation {
+    condition     = var.master_user == null || var.restore == null && var.global.id == null
+    error_message = "master_user must be left out with restore and global.id: the cluster has the users of the snapshot or of the first cluster."
+  }
+
+  validation {
+    condition     = var.master_user == null ? true : can(regex("^[A-Za-z][A-Za-z0-9]{0,62}$", var.master_user.name)) && !contains(["admin", "serviceadmin"], lower(var.master_user.name))
+    error_message = "master_user.name must start with a letter and have at most 63 letters and digits. admin and serviceadmin are reserved. Got \"${try(var.master_user.name, "null")}\"."
+  }
+
+  validation {
+    condition     = var.master_user == null ? true : can(regex("^arn:aws[a-z-]*:secretsmanager:[a-z0-9-]+:[0-9]{12}:secret:[A-Za-z0-9/_+=.@-]+$", var.master_user.secret_arn))
+    error_message = "master_user.secret_arn must be the ARN of a secret in Secrets Manager. Got \"${try(var.master_user.secret_arn, "null")}\"."
+  }
+
+  validation {
+    condition     = var.master_user == null ? true : var.master_user.password_version >= 1 && floor(var.master_user.password_version) == var.master_user.password_version
+    error_message = "master_user.password_version must be a whole number from 1. Got ${try(var.master_user.password_version, 0)}."
+  }
+}
+
+variable "subnet_ids" {
+  description = "Private subnets, all in one VPC and in at least two zones, better three. The instances spread over their zones in the order of the list. Subnets of another VPC need a new cluster."
+  type        = list(string)
   nullable    = false
 
   validation {
-    condition     = contains(["enabled", "tls1.2+", "tls1.3+"], var.tls)
-    error_message = "tls is \"${var.tls}\". Allowed values: enabled, tls1.2+, tls1.3+ (disabled is not accepted)."
+    condition     = alltrue([for subnet in var.subnet_ids : can(regex("^subnet-[0-9a-f]{8,17}$", subnet))])
+    error_message = "subnet_ids must be subnet IDs. Got ${jsonencode(var.subnet_ids)}."
+  }
+
+  validation {
+    condition     = length(var.subnet_ids) >= 2 && length(var.subnet_ids) <= 20 && length(distinct(var.subnet_ids)) == length(var.subnet_ids)
+    error_message = "subnet_ids needs 2 to 20 different subnets. Got ${length(var.subnet_ids)}: ${jsonencode(var.subnet_ids)}."
   }
 }
 
-variable "logging" {
-  description = "CloudWatch Logs exports. exports is a subset of audit and profiler (default [\"audit\"]); each exported type gets a module log group /aws/docdb/<cluster_identifier>/<type>, encrypted with kms_key_arn and created before the cluster. audit_events sets the audit_logs parameter: a comma-separated list of ddl, dml_read and dml_write, or all, or none (default ddl); audit must be exported exactly when audit_events is not none. profiler in exports sets the profiler parameter to enabled. retention_in_days is one of the log-group module values (default 365)."
-  type = object({
-    exports           = optional(set(string), ["audit"])
-    audit_events      = optional(string, "ddl")
-    retention_in_days = optional(number, 365)
-  })
-  default  = {}
-  nullable = false
+variable "security_group_ids" {
+  description = "Your security groups for the cluster, at most 5. They must allow the port from the apps, TCP 27017 by default. The module opens nothing itself."
+  type        = list(string)
+  nullable    = false
 
   validation {
-    condition     = length(setsubtract(var.logging.exports, ["audit", "profiler"])) == 0
-    error_message = "logging.exports has ${jsonencode(setsubtract(var.logging.exports, ["audit", "profiler"]))}. Allowed: a subset of audit, profiler."
+    condition     = length(var.security_group_ids) >= 1 && length(var.security_group_ids) <= 5 && alltrue([for group in var.security_group_ids : can(regex("^sg-[0-9a-f]{8,17}$", group))])
+    error_message = "security_group_ids needs 1 to 5 security group IDs. Without one, AWS takes the default group of the VPC. Got ${jsonencode(var.security_group_ids)}."
   }
 
   validation {
-    condition = contains(["all", "none"], var.logging.audit_events) || (
-      length(split(",", var.logging.audit_events)) == length(distinct(split(",", var.logging.audit_events))) &&
-      alltrue([for event in split(",", var.logging.audit_events) : contains(["ddl", "dml_read", "dml_write"], event)])
-    )
-    error_message = "logging.audit_events is \"${var.logging.audit_events}\". Allowed: all, none, or a comma-separated list without spaces or repeats of ddl, dml_read, dml_write (for example ddl,dml_write)."
+    condition     = length(distinct(var.security_group_ids)) == length(var.security_group_ids)
+    error_message = "security_group_ids must not name a group twice. Got ${jsonencode(var.security_group_ids)}."
+  }
+}
+
+variable "port" {
+  description = "TCP port of the cluster, 1150 to 65535. Cannot change for a running cluster."
+  type        = number
+  default     = 27017
+  nullable    = false
+
+  validation {
+    condition     = var.port >= 1150 && var.port <= 65535 && floor(var.port) == var.port
+    error_message = "port must be a whole number from 1150 to 65535. Got ${var.port}."
+  }
+}
+
+variable "ip_type" {
+  description = "Addresses of the cluster: ipv4 (default) or dualstack, for which all subnets need IPv6 too. It is never public."
+  type        = string
+  default     = "ipv4"
+  nullable    = false
+
+  validation {
+    condition     = contains(["ipv4", "dualstack"], var.ip_type)
+    error_message = "ip_type must be ipv4 or dualstack. Got \"${var.ip_type}\"."
+  }
+}
+
+variable "minimum_tls" {
+  description = "Oldest encryption that a client may use: 1.2 (default), 1.3, or fips for the rules of the US government, which only a few Regions have. TLS cannot be off. A change needs a restart of every instance, by hand."
+  type        = string
+  default     = "1.2"
+  nullable    = false
+
+  validation {
+    condition     = contains(["1.2", "1.3", "fips"], var.minimum_tls)
+    error_message = "minimum_tls must be 1.2, 1.3 or fips. Got \"${var.minimum_tls}\"."
+  }
+}
+
+variable "ca_certificate" {
+  description = "Certificate authority of the instances. Null (default) takes the one that AWS chooses: rds-ca-rsa2048-g1, rds-ca-rsa4096-g1 or rds-ca-ecc384-g1."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.ca_certificate == null ? true : contains(["rds-ca-rsa2048-g1", "rds-ca-rsa4096-g1", "rds-ca-ecc384-g1"], var.ca_certificate)
+    error_message = "ca_certificate must be rds-ca-rsa2048-g1, rds-ca-rsa4096-g1 or rds-ca-ecc384-g1."
+  }
+}
+
+variable "encryption" {
+  description = "Encryption at rest of the cluster, its backups and its log groups: customer_key uses kms_key_arn, aws_key uses the AWS key aws/rds. Cannot be off, and cannot change for a running cluster."
+  type        = string
+  default     = "customer_key"
+  nullable    = false
+
+  validation {
+    condition     = contains(["customer_key", "aws_key"], var.encryption)
+    error_message = "encryption must be customer_key or aws_key. Got \"${var.encryption}\"."
+  }
+}
+
+variable "kms_key_arn" {
+  description = "ARN of your symmetric KMS key, in the same account and Region. Needed with customer_key, not allowed with aws_key. Create it with security/kms. Cannot change for a running cluster."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.kms_key_arn == null || can(regex("^arn:aws[a-z-]*:kms:[a-z0-9-]+:[0-9]{12}:key/(mrk-[0-9a-f]{32}|[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12})$", var.kms_key_arn))
+    error_message = "kms_key_arn must be a KMS key ARN. Key IDs and aliases are not accepted. Got \"${coalesce(var.kms_key_arn, "null")}\"."
   }
 
   validation {
-    condition     = contains(var.logging.exports, "audit") == (var.logging.audit_events != "none")
-    error_message = "logging.exports is ${jsonencode(var.logging.exports)} with audit_events = \"${var.logging.audit_events}\". Allowed: audit in exports with audit_events other than none, or audit not in exports with audit_events = none."
+    condition     = (var.encryption == "customer_key") == (var.kms_key_arn != null)
+    error_message = "kms_key_arn is needed exactly when encryption is customer_key. Got encryption \"${var.encryption}\" and kms_key_arn \"${coalesce(var.kms_key_arn, "null")}\"."
   }
+}
 
-  validation {
-    condition     = contains([0, 1, 3, 5, 7, 14, 30, 60, 90, 120, 150, 180, 365, 400, 545, 731, 1096, 1827, 2192, 2557, 2922, 3288, 3653], var.logging.retention_in_days)
-    error_message = "logging.retention_in_days is ${var.logging.retention_in_days}. Allowed: 0 (never expire), 1, 3, 5, 7, 14, 30, 60, 90, 120, 150, 180, 365, 400, 545, 731, 1096, 1827, 2192, 2557, 2922, 3288, 3653."
-  }
+variable "io_optimized" {
+  description = "I/O-Optimized storage: no charge for reads and writes, but a higher price for instances and storage. Worth it when they are more than a quarter of the bill. Off by default. AWS allows a change to it once in 30 days."
+  type        = bool
+  default     = false
+  nullable    = false
 }
 
 variable "parameters" {
-  description = "Extra cluster parameter group parameters: name to value, applied at the next reboot (pending-reboot). tls, audit_logs and profiler are set by the module (tls and logging inputs) and rejected here."
+  description = "More parameters of DocumentDB by name: change_stream_log_retention_duration (seconds, 3600 to 604800), default_collection_compression, planner_version, profiler_sampling_rate (0 to 1) and ttl_monitor. Those for TLS and logs have their own inputs. They count at once."
   type        = map(string)
   default     = {}
   nullable    = false
 
   validation {
-    condition     = length(setintersection([for key in keys(var.parameters) : lower(key)], ["tls", "audit_logs", "profiler"])) == 0
-    error_message = "parameters keys ${jsonencode([for key in keys(var.parameters) : key if contains(["tls", "audit_logs", "profiler"], lower(key))])} are set by the module. Allowed: any parameter except tls (use tls), audit_logs (use logging.audit_events) and profiler (use logging.exports)."
+    condition     = length(setsubtract(keys(var.parameters), ["change_stream_log_retention_duration", "default_collection_compression", "planner_version", "profiler_sampling_rate", "ttl_monitor"])) == 0
+    error_message = "parameters takes change_stream_log_retention_duration, default_collection_compression, planner_version, profiler_sampling_rate and ttl_monitor. For tls use minimum_tls, and for audit_logs, profiler and profiler_threshold_ms use logs. Got ${join(", ", keys(var.parameters))}."
   }
 
   validation {
-    condition     = alltrue([for key, value in var.parameters : can(regex("^[A-Za-z][A-Za-z0-9_.-]{0,254}$", key)) && value != null])
-    error_message = "parameters entries ${jsonencode([for key, value in var.parameters : key if !(can(regex("^[A-Za-z][A-Za-z0-9_.-]{0,254}$", key)) && value != null)])} are invalid. Allowed: names matching ^[A-Za-z][A-Za-z0-9_.-]{0,254}$ with a non-null value."
+    condition     = try(tonumber(var.parameters["change_stream_log_retention_duration"]) >= 3600 && tonumber(var.parameters["change_stream_log_retention_duration"]) <= 604800, !contains(keys(var.parameters), "change_stream_log_retention_duration")) && try(tonumber(var.parameters["profiler_sampling_rate"]) >= 0 && tonumber(var.parameters["profiler_sampling_rate"]) <= 1, !contains(keys(var.parameters), "profiler_sampling_rate"))
+    error_message = "parameters: change_stream_log_retention_duration must be from 3600 to 604800 seconds, and profiler_sampling_rate from 0 to 1. Got ${jsonencode(var.parameters)}."
   }
 }
 
+variable "backup_retention_days" {
+  description = "Days that AWS keeps the automatic backups, 1 to 35. They cannot be off. You can go back to any time in these days, into a new cluster."
+  type        = number
+  default     = 7
+  nullable    = false
+
+  validation {
+    condition     = contains(range(1, 36), var.backup_retention_days)
+    error_message = "backup_retention_days must be a whole number from 1 to 35. Got ${var.backup_retention_days}."
+  }
+}
+
+variable "backup_window" {
+  description = "Daily time for the backup in UTC, at least 30 minutes, such as 01:00-02:00. By default AWS picks it. Removing it later keeps the last window."
+  type        = string
+  default     = null
+
+  validation {
+    condition = var.backup_window == null ? true : can(regex("^([01][0-9]|2[0-3]):[0-5][0-9]-([01][0-9]|2[0-3]):[0-5][0-9]$", var.backup_window)) && try((
+      tonumber(substr(var.backup_window, 6, 2)) * 60 + tonumber(substr(var.backup_window, 9, 2))
+      -tonumber(substr(var.backup_window, 0, 2)) * 60 - tonumber(substr(var.backup_window, 3, 2))
+      + 1440
+    ) % 1440 >= 30, false)
+    error_message = "backup_window must look like 01:00-02:00, in UTC, and be at least 30 minutes long. Got \"${coalesce(var.backup_window, "null")}\"."
+  }
+
+  validation {
+    condition = var.backup_window == null || var.maintenance_window == null ? true : try(alltrue([
+      for backup in [{
+        start = tonumber(substr(var.backup_window, 0, 2)) * 60 + tonumber(substr(var.backup_window, 3, 2))
+        end   = tonumber(substr(var.backup_window, 6, 2)) * 60 + tonumber(substr(var.backup_window, 9, 2))
+      }] :
+      (local.maintenance_start - backup.start + 10080) % 1440 >= (backup.end - backup.start + 1440) % 1440
+      && (local.maintenance_start - backup.start + 10080) % 1440 + local.maintenance_minutes <= 1440
+    ]), true)
+    error_message = "backup_window and maintenance_window must not overlap. Got \"${coalesce(var.backup_window, "null")}\" and \"${coalesce(var.maintenance_window, "null")}\"."
+  }
+}
+
+variable "maintenance_window" {
+  description = "Weekly time for updates in UTC, 30 minutes to 24 hours, such as sun:03:00-sun:04:00. By default AWS picks it. Removing it later keeps the last window."
+  type        = string
+  default     = null
+
+  validation {
+    condition = var.maintenance_window == null ? true : can(regex("^(mon|tue|wed|thu|fri|sat|sun):([01][0-9]|2[0-3]):[0-5][0-9]-(mon|tue|wed|thu|fri|sat|sun):([01][0-9]|2[0-3]):[0-5][0-9]$", var.maintenance_window)) && try(alltrue([
+      for minutes in [(
+        index(local.weekdays, substr(var.maintenance_window, 10, 3)) * 1440
+        -index(local.weekdays, substr(var.maintenance_window, 0, 3)) * 1440
+        + tonumber(substr(var.maintenance_window, 14, 2)) * 60 + tonumber(substr(var.maintenance_window, 17, 2))
+        -tonumber(substr(var.maintenance_window, 4, 2)) * 60 - tonumber(substr(var.maintenance_window, 7, 2))
+        + 10080
+      ) % 10080] : minutes >= 30 && minutes <= 1440
+    ]), false)
+    error_message = "maintenance_window must look like sun:03:00-sun:04:00, in lowercase and in UTC, and be 30 minutes to 24 hours long. Got \"${coalesce(var.maintenance_window, "null")}\"."
+  }
+}
+
+variable "deletion_protection" {
+  description = "AWS refuses to delete the cluster and its data, on by default. It does not protect single instances. To delete the cluster, set it to false and apply first: a refused delete still removes the instances, and takes a cluster out of its global database for good."
+  type        = bool
+  default     = true
+  nullable    = false
+}
+
+variable "final_snapshot" {
+  description = "Makes the snapshot <cluster name>-final when the cluster is deleted, on by default. It stays and costs money. To change it, apply before the delete."
+  type        = bool
+  default     = true
+  nullable    = false
+}
+
+variable "snapshots" {
+  description = "Snapshots by hand, by your own label, such as before-upgrade: the module makes <cluster name>-<label> once, and keeps it until you take the label out. They have no end and cost money. AWS allows 100 for each account and Region."
+  type        = set(string)
+  default     = []
+  nullable    = false
+
+  validation {
+    condition     = alltrue([for label in var.snapshots : can(regex("^[a-z0-9]+(-[a-z0-9]+)*$", label)) && label != "final"])
+    error_message = "snapshots labels must have only lowercase letters, digits and single -, not at the start or end, and final is for final_snapshot. Got ${join(", ", var.snapshots)}."
+  }
+}
+
+variable "restore" {
+  description = "Makes the new cluster from old data: snapshot_id, the name or ARN of a snapshot, or source_cluster, the name of a running cluster in this account and Region, at a time such as 2026-12-31T10:00:00Z, or at the newest one without it. clone = true copies in minutes and shares the storage until something changes. Only for a new cluster: later changes are ignored. Not with global.id."
+  type = object({
+    snapshot_id    = optional(string, null)
+    source_cluster = optional(string, null)
+    time           = optional(string, null)
+    clone          = optional(bool, false)
+  })
+  default = null
+
+  validation {
+    condition     = var.restore == null ? true : (var.restore.snapshot_id == null) != (var.restore.source_cluster == null)
+    error_message = "restore needs exactly one of snapshot_id and source_cluster."
+  }
+
+  validation {
+    condition     = var.restore == null ? true : (var.restore.time == null ? true : var.restore.source_cluster != null && !var.restore.clone && can(formatdate("YYYY", var.restore.time))) && (!var.restore.clone || var.restore.source_cluster != null)
+    error_message = "restore.time must look like 2026-12-31T10:00:00Z. time and clone need source_cluster, and a clone is always from now, without a time."
+  }
+
+  validation {
+    condition     = var.restore == null ? true : var.restore.snapshot_id == null || can(regex("^(arn:aws[a-z-]*:rds:[a-z0-9-]+:[0-9]{12}:cluster-snapshot:)?(rds:)?[A-Za-z][A-Za-z0-9-]{0,254}$", var.restore.snapshot_id))
+    error_message = "restore.snapshot_id must be the name or ARN of a snapshot of a DocumentDB cluster."
+  }
+
+  validation {
+    condition     = var.restore == null || var.global.id == null
+    error_message = "restore does not work with global.id: a joined cluster gets its data from the primary cluster."
+  }
+}
+
+variable "global" {
+  description = "Global cluster, off by default: the same data in up to 11 Regions, one of them writes. create = true makes one from this cluster. id joins the one of another call in another Region, only for a new cluster. Not with db.t3 and db.t4g. All Regions need the same engine_version."
+  type = object({
+    create = optional(bool, false)
+    id     = optional(string, null)
+  })
+  default  = {}
+  nullable = false
+
+  validation {
+    condition     = !(var.global.create && var.global.id != null)
+    error_message = "global takes create = true for the first Region, or id for the others, not both."
+  }
+
+  validation {
+    condition     = var.global.id == null || can(regex("^[A-Za-z][0-9A-Za-z-]{0,254}$", var.global.id))
+    error_message = "global.id must be the ID of a global database, the output global_id of the first call. Got \"${coalesce(var.global.id, "null")}\"."
+  }
+}
+
+variable "logs" {
+  description = "Logs in CloudWatch, off by default and PAID by size. types: audit (who did what) and profiler (slow queries), default both. audit_events: ddl (changes of users, collections and indexes, default), dml_read and dml_write (every query) or all. slow_ms: a query is slow after 100 milliseconds (50 or more). retention_days: 3 by default, 0 never ends."
+  type = object({
+    create         = optional(bool, false)
+    types          = optional(set(string), ["audit", "profiler"])
+    audit_events   = optional(set(string), ["ddl"])
+    slow_ms        = optional(number, 100)
+    retention_days = optional(number, 3)
+  })
+  default  = {}
+  nullable = false
+
+  validation {
+    condition     = length(var.logs.types) > 0 && length(setsubtract(var.logs.types, ["audit", "profiler"])) == 0
+    error_message = "logs.types takes audit and profiler, at least one. Got ${join(", ", var.logs.types)}."
+  }
+
+  validation {
+    condition     = length(var.logs.audit_events) > 0 && length(setsubtract(var.logs.audit_events, ["ddl", "dml_read", "dml_write", "all"])) == 0 && (!contains(var.logs.audit_events, "all") || length(var.logs.audit_events) == 1)
+    error_message = "logs.audit_events takes ddl, dml_read and dml_write, or only all. Got ${join(", ", var.logs.audit_events)}."
+  }
+
+  validation {
+    condition     = var.logs.slow_ms >= 50 && var.logs.slow_ms <= 2147483646 && floor(var.logs.slow_ms) == var.logs.slow_ms
+    error_message = "logs.slow_ms must be a whole number of 50 or more. Got ${var.logs.slow_ms}."
+  }
+
+  validation {
+    condition     = contains([0, 1, 3, 5, 7, 14, 30, 60, 90, 120, 150, 180, 365, 400, 545, 731, 1096, 1827, 2192, 2557, 2922, 3288, 3653], var.logs.retention_days)
+    error_message = "logs.retention_days must be 0 (never ends) or a number of days that CloudWatch Logs allows, such as 3, 30 or 365. Got ${var.logs.retention_days}."
+  }
+}
+
+variable "performance_insights" {
+  description = "Shows which queries make the load, for the last 7 days. Off by default. Encrypted with the key of the cluster. A serverless cluster needs more than the smallest min_capacity for it."
+  type        = bool
+  default     = false
+  nullable    = false
+}
+
 variable "alarms" {
-  description = "CloudWatch alarms, off by default. Set create = true to create them. disabled skips single alarm keys. thresholds overrides a default threshold by key. Keys: cpu_utilization, freeable_memory, connections_used_percent, free_local_storage, low_mem_throttled (one alarm per instance), replica_lag (cluster, only with ha.instance_count > 1), volume_bytes_used (cluster). Unknown keys fail."
+  description = "CloudWatch alarms, off by default. disabled skips single keys, thresholds changes them. cache_hit_ratio, connections, free_memory and timed_out_cursors exist only with an entry in thresholds, because only you know what is normal. The README lists all keys."
   type = object({
     create        = optional(bool, false)
     sns_topic_arn = optional(string, null)
@@ -373,17 +509,48 @@ variable "alarms" {
   nullable = false
 
   validation {
-    condition     = var.alarms.sns_topic_arn == null ? true : can(regex("^arn:aws[a-z-]*:sns:[a-z0-9-]+:[0-9]{12}:[A-Za-z0-9_-]{1,256}(\\.fifo)?$", var.alarms.sns_topic_arn))
-    error_message = "alarms.sns_topic_arn is \"${coalesce(var.alarms.sns_topic_arn, "null")}\". Allowed: null or an SNS topic ARN arn:<partition>:sns:<region>:<account>:<topic>."
+    condition     = var.alarms.sns_topic_arn == null || can(regex("^arn:aws[a-z-]*:sns:[a-z0-9-]+:[0-9]{12}:[A-Za-z0-9_-]{1,256}(\\.fifo)?$", var.alarms.sns_topic_arn))
+    error_message = "alarms.sns_topic_arn must be null or an SNS topic ARN. Got \"${coalesce(var.alarms.sns_topic_arn, "null")}\"."
   }
 
   validation {
-    condition     = length(setsubtract(setunion(keys(var.alarms.thresholds), var.alarms.disabled), ["cpu_utilization", "freeable_memory", "connections_used_percent", "free_local_storage", "low_mem_throttled", "replica_lag", "volume_bytes_used"])) == 0
-    error_message = "alarms keys ${jsonencode(setsubtract(setunion(keys(var.alarms.thresholds), var.alarms.disabled), ["cpu_utilization", "freeable_memory", "connections_used_percent", "free_local_storage", "low_mem_throttled", "replica_lag", "volume_bytes_used"]))} in thresholds or disabled are unknown. Allowed: cpu_utilization, freeable_memory, connections_used_percent, free_local_storage, low_mem_throttled, replica_lag, volume_bytes_used."
+    condition     = length(setsubtract(setunion(var.alarms.disabled, keys(var.alarms.thresholds)), ["cache_hit_ratio", "capacity", "connections", "cpu", "free_memory", "low_memory", "replica_lag", "stored_bytes", "surplus_credits", "timed_out_cursors"])) == 0
+    error_message = "alarms.disabled and thresholds take cache_hit_ratio, capacity, connections, cpu, free_memory, low_memory, replica_lag, stored_bytes, surplus_credits and timed_out_cursors. Got ${join(", ", setunion(var.alarms.disabled, keys(var.alarms.thresholds)))}."
   }
 
   validation {
-    condition     = alltrue([for value in values(var.alarms.thresholds) : value >= 0])
-    error_message = "alarms.thresholds ${jsonencode({ for key, value in var.alarms.thresholds : key => value if value < 0 })} are negative. Allowed: numbers >= 0."
+    condition     = alltrue([for key, threshold in var.alarms.thresholds : try(threshold >= 0 && (threshold <= 100 || !contains(["cache_hit_ratio", "capacity", "cpu"], key)), false)])
+    error_message = "alarms.thresholds must be 0 or more, and at most 100 for cache_hit_ratio, capacity and cpu, which are percent. Got ${jsonencode(var.alarms.thresholds)}."
+  }
+
+  validation {
+    condition     = (!contains(keys(var.alarms.thresholds), "capacity") || local.uses_serverless) && (!contains(keys(var.alarms.thresholds), "surplus_credits") || local.uses_burstable)
+    error_message = "alarms.thresholds.capacity works only with db.serverless, and surplus_credits only with db.t3 or db.t4g. Got ${jsonencode(local.instance_classes)}."
+  }
+}
+
+variable "alerts" {
+  description = "Messages about the cluster and its instances to an SNS topic, by your own label, off by default. events: categories of AWS, by default availability, failover, failure, maintenance and notification. The README lists all. enabled = false pauses it. The topic and its key must allow events.rds.amazonaws.com."
+  type = map(object({
+    sns_topic_arn = string
+    events        = optional(set(string), ["availability", "failover", "failure", "maintenance", "notification"])
+    enabled       = optional(bool, true)
+  }))
+  default  = {}
+  nullable = false
+
+  validation {
+    condition     = alltrue([for label, alert in var.alerts : alert != null && can(regex("^[a-z0-9]+(-[a-z0-9]+)*$", label)) && length(label) <= 100])
+    error_message = "alerts must not be null, and labels have at most 100 lowercase letters, digits and single -, not at the start or end. Got ${join(", ", keys(var.alerts))}."
+  }
+
+  validation {
+    condition     = alltrue([for alert in values(var.alerts) : try(can(regex("^arn:aws[a-z-]*:sns:[a-z0-9-]+:[0-9]{12}:[A-Za-z0-9_-]{1,256}$", alert.sns_topic_arn)), false)])
+    error_message = "alerts[*].sns_topic_arn must be the ARN of a standard SNS topic. DocumentDB cannot send to a FIFO topic."
+  }
+
+  validation {
+    condition     = alltrue([for alert in values(var.alerts) : try(length(alert.events) > 0 && length(setsubtract(alert.events, flatten(values(local.alert_events)))) == 0, false)])
+    error_message = "alerts[*].events takes ${join(", ", sort(distinct(flatten(values(local.alert_events)))))}, at least one. Got ${jsonencode({ for label, alert in var.alerts : label => try(alert.events, null) })}."
   }
 }

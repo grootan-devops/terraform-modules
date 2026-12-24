@@ -57,6 +57,7 @@ Only open work. What is built is in the README of each module, in the table "Bas
   snapshot and with two Regions
 - [ ] `database/neptune`: a joined Region with `aws_key`, the parameter group of readers made by auto scaling, and an empty plan after a planned failover. Also make a
   graph with the commands of the README, and try its endpoint, policies and alarms
+- [ ] `database/documentdb`: a second plan that shows no change, a joined Region with `aws_key` and its destroy, a new `password_version`, a clone, IAM login in 8.0, and if `capacity` and `low_memory` get data
 - [ ] `integration/ses/sending`: look if the DKIM records come back in the first apply
 - [ ] `integration/ses/receiving`: store a mail in the archive with your own key and find it again, change the key, and try a relay without login
 - [ ] `management/appconfig`: look if a rollback works after the old version was deleted, and if the message of a rollback arrives
@@ -114,6 +115,7 @@ Check again after an upgrade. Not possible in 6.75.0:
 - [ ] `database/memorydb`: a new `node_type` over several Regions (pull request 48832), deleting two Regions in one run (issue 41623), and write-only passwords
 - [ ] `database/neptune`: `aws_neptunegraph_graph` has no `compute_configuration` (issue 51456). When it has, make the graph in `analytics_graphs` when `id` is left out
 - [ ] `database/neptune`: restore to a point in time, and the running version next to the wanted one
+- [ ] `database/documentdb`: stop the plan when `serverless` is removed, because AWS then replaces the cluster. Today only the README and the input warn
 - [ ] `network/route53/zone`: health checks of private addresses, routing by zone (AZ affinity) and record set protection
 - [ ] `network/route53/resolver`: `DELEGATE` rules, the server name of a DoH target, DNS64
 - [ ] `network/arc`: the step for Systems Manager Run Command

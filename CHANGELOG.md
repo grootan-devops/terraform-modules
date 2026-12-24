@@ -44,6 +44,7 @@ changed, and AWS builds many resources again.** Read the README of a module befo
 - **Breaking:** `network/cloudfront` is new from scratch: private origins, functions, own policies, many customers in one setup, and a test copy. The inputs have new names. Without `logs` nothing is written.
 - **Breaking:** `storage/efs` is new from scratch. Give it your security groups. Access without TLS is refused, and root of a client counts as nobody until you allow it.
 - **Breaking:** `network/waf` is new from scratch. Three free rule sets of AWS block by default. `association_arns` is a map, and your own rules are in one rule group. The web ACL is made again.
+- **Breaking:** `database/documentdb` is new from scratch: serverless, copies in other Regions, restore, clones and alerts. The password comes from a secret of yours. The default is two instances, not three.
 - **Breaking:** the database modules create no security group any more. Give them yours in `security_group_ids`.
 - Logs are off by default and kept for 3 days. Only VPC flow logs are on, and logs that AWS always writes.
 - Alarms and alerts are optional and off by default.
@@ -51,7 +52,7 @@ changed, and AWS builds many resources again.** Read the README of a module befo
 ### Added
 
 - Database: `dax`, a cache in front of DynamoDB tables, with its role, encryption, alarms and policies for the apps, `keyspaces`, a keyspace with
-  its tables for Apache Cassandra clients, `rds/aurora`, `dsql`, `elasticache/serverless`, `memorydb`, `neptune` and `documentdb`.
+  its tables for Apache Cassandra clients, `rds/aurora`, `dsql`, `elasticache/serverless`, `memorydb` and `neptune`.
 - Network: `security-group`, `ipam`, `vpc-endpoint`, `vpc-endpoint-service`, `vpc-lattice`, `vpc-peering`, `transit-gateway/hub`,
   `transit-gateway/vpc-attachment`, `vpn`, `client-vpn`, `global-accelerator`, `traffic-mirror`, `route53/dns-firewall`, `route53/resolver`,
   `route53/zone` and `arc`. `route53/zone` holds records, each with a description that says why it exists, health checks, every

@@ -80,6 +80,7 @@ These have a fixed price, also without traffic, and one can serve many. Look for
 | `database/rds/instance`, `database/rds/aurora` | Several databases of small apps | Much load, or another version or restore |
 | `database/elasticache/cluster`, `database/memorydb` | Many apps, each with its own user and keys | Much memory or load, or Memcached |
 | `database/neptune` | Several apps on the same graph | Another graph |
+| `database/documentdb` | Several databases of small apps, each with its own user | Much load, or another version or restore |
 | `network/vpc` with `nat` | Many VPCs, through `network/transit-gateway/hub` | Much traffic: the transit gateway also charges each GB |
 | `network/vpc-endpoint` | Many VPCs, see "Central endpoints" in its README | The VPCs are not connected |
 | `network/transit-gateway/hub`, `network/client-vpn`, `network/vpn`, `network/vpc-lattice` | Many VPCs and accounts | Networks that must never meet |
@@ -209,7 +210,7 @@ Settings that exist once for a whole account, or once for each Region of it.
 | [`database/elasticache/serverless`](database/elasticache/serverless) | ElastiCache | A cache that grows by itself, without nodes: Valkey, Redis OSS or Memcached | New |
 | [`database/elasticache/cluster`](database/elasticache/cluster) | ElastiCache | A cache with nodes that you choose: Valkey, Redis OSS or Memcached, also over several Regions | New |
 | [`database/memorydb`](database/memorydb) | MemoryDB | A durable database in memory with Valkey or Redis OSS, in one Region or several. You pay for each node, also without traffic | New |
-| [`database/documentdb`](database/documentdb) | DocumentDB | Documents, for MongoDB clients | Older |
+| [`database/documentdb`](database/documentdb) | DocumentDB | Documents for MongoDB clients, serverless or with fixed instances, with restore, clones and copies in other Regions. You pay for each instance, also without traffic | New |
 | [`database/neptune`](database/neptune) | Neptune | A graph database, serverless or with fixed instances, with IAM login, auto scaling and copies in other Regions. Also private access, policies and alarms for graphs of Neptune Analytics | New |
 | [`database/keyspaces`](database/keyspaces) | Keyspaces | A keyspace with its tables for Apache Cassandra clients, with scaling and copies in other Regions | New |
 
@@ -293,6 +294,7 @@ We would build these when a project needs them.
 | --- | --- | --- |
 | Direct Connect | A private line to your data centre | `network/vpn` |
 | Network Firewall | A firewall for all traffic of a VPC. Costs money per hour | `network/security-group`, `network/route53/dns-firewall`, and an example in `network/transit-gateway/hub` |
+| DocumentDB elastic clusters | DocumentDB with shards, for very many writes | `database/documentdb`, or `database/dynamodb` for very many writes |
 | Cloud WAN | A network over many Regions with one policy | `network/transit-gateway/hub` with peering |
 | Route 53 Profiles | One set of DNS settings for many VPCs. Costs money per hour | `security/ram` to share DNS rules |
 | VPC Route Server | Routes from your own network appliances with BGP. Costs money per hour | Routes in `network/vpc` and `network/transit-gateway/hub` |
