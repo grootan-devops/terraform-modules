@@ -1,2122 +1,2521 @@
+variables {
+  application        = "shop"
+  environment        = "prod"
+  name               = "orders"
+  engine_version     = "7.3"
+  node_type          = "db.r7g.large"
+  subnet_ids         = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"]
+  security_group_ids = ["sg-0a1b2c3d4e5f60001"]
+  kms_key_arn        = "arn:aws:kms:us-east-1:111122223333:key/11111111-1111-4111-8111-111111111111"
+  users              = { app = { access_string = "on ~orders:* -@all +@read +@write +@connection -@dangerous +cluster|slots +cluster|shards +info" } }
+}
+
 mock_provider "aws" {
   mock_data "aws_caller_identity" {
-    defaults = {
-      account_id = "111122223333"
-    }
-  }
-
-  mock_data "aws_partition" {
-    defaults = {
-      partition = "aws"
-    }
+    defaults = { account_id = "111122223333" }
   }
 
   mock_data "aws_region" {
-    defaults = {
-      region = "us-east-1"
-    }
+    defaults = { region = "us-east-1" }
   }
 
   mock_data "aws_kms_key" {
-    defaults = {
-      arn            = "arn:aws:kms:us-east-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
-      aws_account_id = "111122223333"
-      enabled        = true
-      key_state      = "Enabled"
-      key_manager    = "CUSTOMER"
-      key_spec       = "SYMMETRIC_DEFAULT"
-      key_usage      = "ENCRYPT_DECRYPT"
-    }
-  }
-
-  mock_data "aws_subnet" {
-    defaults = {
-      vpc_id            = "vpc-0123456789abcdef0"
-      availability_zone = "us-east-1a"
-    }
-  }
-
-  mock_data "aws_memorydb_acl" {
-    defaults = {
-      user_names = ["shared-reader"]
-    }
-  }
-
-  mock_data "aws_memorydb_snapshot" {
-    defaults = {
-      cluster_configuration = [
-        {
-          description              = "seed"
-          engine                   = "valkey"
-          engine_version           = "7.3"
-          maintenance_window       = "sun:05:00-sun:06:00"
-          name                     = "app-dev-seed"
-          node_type                = "db.t4g.small"
-          num_shards               = 1
-          parameter_group_name     = "default.memorydb-valkey7"
-          port                     = 6379
-          snapshot_retention_limit = 7
-          snapshot_window          = "03:00-04:00"
-          subnet_group_name        = "app-dev-seed"
-          topic_arn                = ""
-          vpc_id                   = "vpc-0123456789abcdef0"
-        }
-      ]
-    }
+    defaults = { key_state = "Enabled", enabled = true, key_manager = "CUSTOMER", key_spec = "SYMMETRIC_DEFAULT", key_usage = "ENCRYPT_DECRYPT", aws_account_id = "111122223333" }
   }
 
   mock_resource "aws_memorydb_cluster" {
     defaults = {
-      arn = "arn:aws:memorydb:us-east-1:111122223333:cluster/app-dev-cache"
-      cluster_endpoint = [
-        {
-          address = "clustercfg.app-dev-cache.abcdef.memorydb.us-east-1.amazonaws.com"
-          port    = 6379
-        }
-      ]
+      id               = "shop-prod-orders"
+      arn              = "arn:aws:memorydb:us-east-1:111122223333:cluster/shop-prod-orders"
+      engine_version   = "7.3"
+      cluster_endpoint = [{ address = "clustercfg.shop-prod-orders.abc123.memorydb.us-east-1.amazonaws.com", port = 6379 }]
     }
   }
 
   mock_resource "aws_memorydb_user" {
-    defaults = {
-      arn = "arn:aws:memorydb:us-east-1:111122223333:user/app-dev-cache-app"
-    }
+    defaults = { arn = "arn:aws:memorydb:us-east-1:111122223333:user/mocked" }
   }
 
-  mock_resource "aws_security_group" {
-    defaults = {
-      id = "sg-0fedcba9876543210"
-    }
+  mock_resource "aws_memorydb_multi_region_cluster" {
+    defaults = { multi_region_cluster_name = "ldgnf-shop-prod-orders" }
   }
 
   mock_resource "aws_cloudwatch_metric_alarm" {
+    defaults = { arn = "arn:aws:cloudwatch:us-east-1:111122223333:alarm:mocked" }
+  }
+}
+
+mock_provider "aws" {
+  alias = "frankfurt"
+
+  mock_data "aws_caller_identity" {
+    defaults = { account_id = "111122223333" }
+  }
+
+  mock_data "aws_region" {
+    defaults = { region = "eu-central-1" }
+  }
+
+  mock_data "aws_kms_key" {
+    defaults = { key_state = "Enabled", enabled = true, key_manager = "CUSTOMER", key_spec = "SYMMETRIC_DEFAULT", key_usage = "ENCRYPT_DECRYPT", aws_account_id = "111122223333" }
+  }
+
+  mock_resource "aws_memorydb_cluster" {
     defaults = {
-      arn = "arn:aws:cloudwatch:us-east-1:111122223333:alarm:app-dev-cache"
+      id               = "shop-prod-orders"
+      arn              = "arn:aws:memorydb:eu-central-1:111122223333:cluster/shop-prod-orders"
+      engine_version   = "7.3"
+      cluster_endpoint = [{ address = "clustercfg.shop-prod-orders.abc123.memorydb.eu-central-1.amazonaws.com", port = 6379 }]
     }
   }
-}
 
-# The second subnet sits in another AZ, so the Multi-AZ default passes.
-override_data {
-  target = data.aws_subnet.this["1"]
-  values = {
-    vpc_id            = "vpc-0123456789abcdef0"
-    availability_zone = "us-east-1b"
+  mock_resource "aws_memorydb_user" {
+    defaults = { arn = "arn:aws:memorydb:eu-central-1:111122223333:user/mocked" }
+  }
+
+  mock_resource "aws_memorydb_multi_region_cluster" {
+    defaults = { multi_region_cluster_name = "ldgnf-shop-prod-orders" }
+  }
+
+  mock_resource "aws_cloudwatch_metric_alarm" {
+    defaults = { arn = "arn:aws:cloudwatch:eu-central-1:111122223333:alarm:mocked" }
   }
 }
 
-variables {
-  application = "app"
-  environment = "dev"
-  name        = "cache"
-  kms_key_arn = "arn:aws:kms:us-east-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
-  network = {
-    vpc_id                     = "vpc-0123456789abcdef0"
-    subnet_ids                 = ["subnet-0123456789abcdef0", "subnet-0123456789abcdef1"]
-    ingress_security_group_ids = { app = "sg-0aaaaaaaaaaaaaaaa" }
+mock_provider "aws" {
+  alias = "china"
+
+  mock_data "aws_caller_identity" {
+    defaults = { account_id = "111122223333" }
   }
-  access = {
-    users = {
-      app = {}
+
+  mock_data "aws_region" {
+    defaults = { region = "cn-north-1" }
+  }
+
+  mock_data "aws_kms_key" {
+    defaults = { key_state = "Enabled", enabled = true, key_manager = "CUSTOMER", key_spec = "SYMMETRIC_DEFAULT", key_usage = "ENCRYPT_DECRYPT", aws_account_id = "111122223333" }
+  }
+
+  mock_resource "aws_memorydb_cluster" {
+    defaults = {
+      id               = "shop-prod-orders"
+      arn              = "arn:aws-cn:memorydb:cn-north-1:111122223333:cluster/shop-prod-orders"
+      engine_version   = "7.3"
+      cluster_endpoint = [{ address = "clustercfg.shop-prod-orders.abc123.memorydb.cn-north-1.amazonaws.com", port = 6379 }]
     }
   }
+
+  mock_resource "aws_memorydb_user" {
+    defaults = { arn = "arn:aws-cn:memorydb:cn-north-1:111122223333:user/mocked" }
+  }
+
+  mock_resource "aws_memorydb_multi_region_cluster" {
+    defaults = { multi_region_cluster_name = "ldgnf-shop-prod-orders" }
+  }
+
+  mock_resource "aws_cloudwatch_metric_alarm" {
+    defaults = { arn = "arn:aws-cn:cloudwatch:cn-north-1:111122223333:alarm:mocked" }
+  }
 }
 
-# ---------------------------------------------------------------------------------------------------
-# Positive runs
-# ---------------------------------------------------------------------------------------------------
+mock_provider "aws" {
+  alias = "disabled_key"
+
+  mock_data "aws_caller_identity" {
+    defaults = { account_id = "111122223333" }
+  }
+
+  mock_data "aws_region" {
+    defaults = { region = "us-east-1" }
+  }
+
+  mock_data "aws_kms_key" {
+    defaults = { key_state = "Disabled", enabled = false, key_manager = "CUSTOMER", key_spec = "SYMMETRIC_DEFAULT", key_usage = "ENCRYPT_DECRYPT", aws_account_id = "111122223333" }
+  }
+
+  mock_resource "aws_memorydb_cluster" {
+    defaults = {
+      id               = "shop-prod-orders"
+      arn              = "arn:aws:memorydb:us-east-1:111122223333:cluster/shop-prod-orders"
+      engine_version   = "7.3"
+      cluster_endpoint = [{ address = "clustercfg.shop-prod-orders.abc123.memorydb.us-east-1.amazonaws.com", port = 6379 }]
+    }
+  }
+
+  mock_resource "aws_memorydb_user" {
+    defaults = { arn = "arn:aws:memorydb:us-east-1:111122223333:user/mocked" }
+  }
+
+  mock_resource "aws_memorydb_multi_region_cluster" {
+    defaults = { multi_region_cluster_name = "ldgnf-shop-prod-orders" }
+  }
+
+  mock_resource "aws_cloudwatch_metric_alarm" {
+    defaults = { arn = "arn:aws:cloudwatch:us-east-1:111122223333:alarm:mocked" }
+  }
+}
+
+mock_provider "aws" {
+  alias = "aws_managed_key"
+
+  mock_data "aws_caller_identity" {
+    defaults = { account_id = "111122223333" }
+  }
+
+  mock_data "aws_region" {
+    defaults = { region = "us-east-1" }
+  }
+
+  mock_data "aws_kms_key" {
+    defaults = { key_state = "Enabled", enabled = true, key_manager = "AWS", key_spec = "SYMMETRIC_DEFAULT", key_usage = "ENCRYPT_DECRYPT", aws_account_id = "111122223333" }
+  }
+
+  mock_resource "aws_memorydb_cluster" {
+    defaults = {
+      id               = "shop-prod-orders"
+      arn              = "arn:aws:memorydb:us-east-1:111122223333:cluster/shop-prod-orders"
+      engine_version   = "7.3"
+      cluster_endpoint = [{ address = "clustercfg.shop-prod-orders.abc123.memorydb.us-east-1.amazonaws.com", port = 6379 }]
+    }
+  }
+
+  mock_resource "aws_memorydb_user" {
+    defaults = { arn = "arn:aws:memorydb:us-east-1:111122223333:user/mocked" }
+  }
+
+  mock_resource "aws_memorydb_multi_region_cluster" {
+    defaults = { multi_region_cluster_name = "ldgnf-shop-prod-orders" }
+  }
+
+  mock_resource "aws_cloudwatch_metric_alarm" {
+    defaults = { arn = "arn:aws:cloudwatch:us-east-1:111122223333:alarm:mocked" }
+  }
+}
+
+mock_provider "aws" {
+  alias = "wrong_spec"
+
+  mock_data "aws_caller_identity" {
+    defaults = { account_id = "111122223333" }
+  }
+
+  mock_data "aws_region" {
+    defaults = { region = "us-east-1" }
+  }
+
+  mock_data "aws_kms_key" {
+    defaults = { key_state = "Enabled", enabled = true, key_manager = "CUSTOMER", key_spec = "RSA_2048", key_usage = "ENCRYPT_DECRYPT", aws_account_id = "111122223333" }
+  }
+
+  mock_resource "aws_memorydb_cluster" {
+    defaults = {
+      id               = "shop-prod-orders"
+      arn              = "arn:aws:memorydb:us-east-1:111122223333:cluster/shop-prod-orders"
+      engine_version   = "7.3"
+      cluster_endpoint = [{ address = "clustercfg.shop-prod-orders.abc123.memorydb.us-east-1.amazonaws.com", port = 6379 }]
+    }
+  }
+
+  mock_resource "aws_memorydb_user" {
+    defaults = { arn = "arn:aws:memorydb:us-east-1:111122223333:user/mocked" }
+  }
+
+  mock_resource "aws_memorydb_multi_region_cluster" {
+    defaults = { multi_region_cluster_name = "ldgnf-shop-prod-orders" }
+  }
+
+  mock_resource "aws_cloudwatch_metric_alarm" {
+    defaults = { arn = "arn:aws:cloudwatch:us-east-1:111122223333:alarm:mocked" }
+  }
+}
+
+mock_provider "aws" {
+  alias = "wrong_usage"
+
+  mock_data "aws_caller_identity" {
+    defaults = { account_id = "111122223333" }
+  }
+
+  mock_data "aws_region" {
+    defaults = { region = "us-east-1" }
+  }
+
+  mock_data "aws_kms_key" {
+    defaults = { key_state = "Enabled", enabled = true, key_manager = "CUSTOMER", key_spec = "SYMMETRIC_DEFAULT", key_usage = "SIGN_VERIFY", aws_account_id = "111122223333" }
+  }
+
+  mock_resource "aws_memorydb_cluster" {
+    defaults = {
+      id               = "shop-prod-orders"
+      arn              = "arn:aws:memorydb:us-east-1:111122223333:cluster/shop-prod-orders"
+      engine_version   = "7.3"
+      cluster_endpoint = [{ address = "clustercfg.shop-prod-orders.abc123.memorydb.us-east-1.amazonaws.com", port = 6379 }]
+    }
+  }
+
+  mock_resource "aws_memorydb_user" {
+    defaults = { arn = "arn:aws:memorydb:us-east-1:111122223333:user/mocked" }
+  }
+
+  mock_resource "aws_memorydb_multi_region_cluster" {
+    defaults = { multi_region_cluster_name = "ldgnf-shop-prod-orders" }
+  }
+
+  mock_resource "aws_cloudwatch_metric_alarm" {
+    defaults = { arn = "arn:aws:cloudwatch:us-east-1:111122223333:alarm:mocked" }
+  }
+}
+
+mock_provider "aws" {
+  alias = "foreign_key"
+
+  mock_data "aws_caller_identity" {
+    defaults = { account_id = "111122223333" }
+  }
+
+  mock_data "aws_region" {
+    defaults = { region = "us-east-1" }
+  }
+
+  mock_data "aws_kms_key" {
+    defaults = { key_state = "Enabled", enabled = true, key_manager = "CUSTOMER", key_spec = "SYMMETRIC_DEFAULT", key_usage = "ENCRYPT_DECRYPT", aws_account_id = "444455556666" }
+  }
+
+  mock_resource "aws_memorydb_cluster" {
+    defaults = {
+      id               = "shop-prod-orders"
+      arn              = "arn:aws:memorydb:us-east-1:111122223333:cluster/shop-prod-orders"
+      engine_version   = "7.3"
+      cluster_endpoint = [{ address = "clustercfg.shop-prod-orders.abc123.memorydb.us-east-1.amazonaws.com", port = 6379 }]
+    }
+  }
+
+  mock_resource "aws_memorydb_user" {
+    defaults = { arn = "arn:aws:memorydb:us-east-1:111122223333:user/mocked" }
+  }
+
+  mock_resource "aws_memorydb_multi_region_cluster" {
+    defaults = { multi_region_cluster_name = "ldgnf-shop-prod-orders" }
+  }
+
+  mock_resource "aws_cloudwatch_metric_alarm" {
+    defaults = { arn = "arn:aws:cloudwatch:us-east-1:111122223333:alarm:mocked" }
+  }
+}
 
 run "defaults" {
-  command = plan
+  command   = apply
+  state_key = "main"
 
   assert {
-    condition     = aws_memorydb_cluster.this.name == "app-dev-cache" && output.name == "app-dev-cache" && length(aws_memorydb_cluster.this.name) <= 40
-    error_message = "The cluster name must be the rendered name app-dev-cache, at most 40 characters."
+    condition     = aws_memorydb_cluster.this[0].name == "shop-prod-orders" && aws_memorydb_cluster.this[0].engine == "valkey" && aws_memorydb_cluster.this[0].engine_version == "7.3" && aws_memorydb_cluster.this[0].node_type == "db.r7g.large" && aws_memorydb_cluster.this[0].num_shards == 1 && aws_memorydb_cluster.this[0].num_replicas_per_shard == 1
+    error_message = "One Valkey shard with a replica, your version and your size."
   }
 
   assert {
-    condition     = aws_memorydb_cluster.this.engine == "valkey" && aws_memorydb_cluster.this.engine_version == "7.3" && aws_memorydb_cluster.this.node_type == "db.t4g.small"
-    error_message = "Defaults must be engine valkey, version 7.3 and node type db.t4g.small."
+    condition     = aws_memorydb_cluster.this[0].tls_enabled && aws_memorydb_cluster.this[0].kms_key_arn == "arn:aws:kms:us-east-1:111122223333:key/11111111-1111-4111-8111-111111111111" && !aws_memorydb_cluster.this[0].auto_minor_version_upgrade && !aws_memorydb_cluster.this[0].data_tiering
+    error_message = "TLS and your key must be on, and AWS must not change the version."
   }
 
   assert {
-    condition     = aws_memorydb_cluster.this.tls_enabled == true && aws_memorydb_cluster.this.kms_key_arn == "arn:aws:kms:us-east-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
-    error_message = "TLS must be on and the cluster encrypted with the checked key ARN from the data source."
+    condition     = aws_memorydb_cluster.this[0].snapshot_retention_limit == 7 && aws_memorydb_cluster.this[0].final_snapshot_name == "shop-prod-orders-final-${substr(terraform_data.created.id, 0, 8)}" && aws_memorydb_cluster.this[0].snapshot_name == null && aws_memorydb_cluster.this[0].snapshot_arns == null
+    error_message = "Seven daily snapshots and a last one, and no restore."
   }
 
   assert {
-    condition     = aws_memorydb_cluster.this.data_tiering == false && aws_memorydb_cluster.this.port == 6379 && aws_memorydb_cluster.this.network_type == "ipv4"
-    error_message = "Data tiering must be off for t4g; port 6379 and IPv4 are fixed."
+    condition     = aws_memorydb_cluster.this[0].acl_name == "shop-prod-orders" && aws_memorydb_acl.this.user_names == toset(["shop-prod-orders-app"]) && aws_memorydb_user.this["app"].authentication_mode[0].type == "iam" && aws_memorydb_user.this["app"].access_string == "on ~orders:* -@all +@read +@write +@connection -@dangerous +cluster|slots +cluster|shards +info"
+    error_message = "Only the user with IAM login may log in."
   }
 
   assert {
-    condition     = aws_memorydb_cluster.this.num_shards == 1 && aws_memorydb_cluster.this.num_replicas_per_shard == 1
-    error_message = "One shard with one replica by default (Multi-AZ)."
+    condition     = aws_memorydb_cluster.this[0].subnet_group_name == "shop-prod-orders" && length(aws_memorydb_subnet_group.this.subnet_ids) == 2 && aws_memorydb_cluster.this[0].security_group_ids == toset(["sg-0a1b2c3d4e5f60001"]) && aws_memorydb_cluster.this[0].network_type == "ipv4" && aws_memorydb_cluster.this[0].ip_discovery == "ipv4"
+    error_message = "Your subnets and your group, with IPv4."
   }
 
   assert {
-    condition     = aws_memorydb_cluster.this.description == "Managed by Terraform: app-dev-cache"
-    error_message = "The description is fixed."
+    condition     = length(aws_memorydb_parameter_group.this) == 0 && aws_memorydb_cluster.this[0].parameter_group_name == "default.memorydb-valkey7" && aws_memorydb_cluster.this[0].sns_topic_arn == null && aws_memorydb_cluster.this[0].multi_region_cluster_name == null && length(aws_memorydb_cluster.member) == 0 && length(aws_memorydb_multi_region_cluster.this) == 0
+    error_message = "No own parameters, no messages and no other Region."
   }
 
   assert {
-    condition     = aws_memorydb_parameter_group.this.family == "memorydb_valkey7" && aws_memorydb_parameter_group.this.name == "app-dev-cache-memorydb-valkey7" && aws_memorydb_cluster.this.parameter_group_name == "app-dev-cache-memorydb-valkey7"
-    error_message = "The module-owned parameter group must use family memorydb_valkey7 and embed it in its name."
+    condition     = aws_memorydb_cluster.this[0].tags == tomap({ Application = "shop", Environment = "prod", Name = "shop-prod-orders", ManagedBy = "Terraform" }) && aws_memorydb_cluster.this[0].description == "MemoryDB cluster shop-prod-orders"
+    error_message = "The cluster must have the governance tags and a description."
   }
 
   assert {
-    condition     = aws_memorydb_subnet_group.this.name == "app-dev-cache" && aws_memorydb_cluster.this.subnet_group_name == "app-dev-cache"
-    error_message = "The module-owned subnet group must be attached."
+    condition     = output.id == "shop-prod-orders" && output.arn == "arn:aws:memorydb:us-east-1:111122223333:cluster/shop-prod-orders" && output.endpoint == "clustercfg.shop-prod-orders.abc123.memorydb.us-east-1.amazonaws.com" && output.port == 6379 && output.user_names == tomap({ app = "shop-prod-orders-app" }) && output.global_id == null && length(output.alarm_arns) == 0
+    error_message = "The outputs must name the cluster, its address and its user."
   }
 
   assert {
-    condition     = aws_memorydb_cluster.this.snapshot_retention_limit == 7 && aws_memorydb_cluster.this.final_snapshot_name == "app-dev-cache-final" && aws_memorydb_cluster.this.snapshot_name == null
-    error_message = "Backups must default to 7 days and a final snapshot app-dev-cache-final, with no restore."
+    condition = jsondecode(output.connect_policy_json["app"]) == {
+      Version = "2012-10-17"
+      Statement = [{
+        Sid      = "ConnectToMemoryDB"
+        Effect   = "Allow"
+        Action   = "memorydb:Connect"
+        Resource = ["arn:aws:memorydb:us-east-1:111122223333:cluster/shop-prod-orders", "arn:aws:memorydb:us-east-1:111122223333:user/mocked"]
+      }]
+    }
+    error_message = "The policy must log in to this cluster as this user only."
   }
 
   assert {
-    condition     = aws_memorydb_cluster.this.auto_minor_version_upgrade == true
-    error_message = "Maintenance default: auto minor upgrades on."
-  }
-
-  assert {
-    condition     = aws_memorydb_cluster.this.sns_topic_arn == null && aws_memorydb_cluster.this.multi_region_cluster_name == null
-    error_message = "No notification topic and no multi-Region membership by default."
-  }
-
-  assert {
-    condition     = length(aws_memorydb_acl.this) == 1 && aws_memorydb_acl.this[0].name == "app-dev-cache-acl" && aws_memorydb_cluster.this.acl_name == "app-dev-cache-acl"
-    error_message = "One module ACL named <rendered>-acl must be created and attached."
-  }
-
-  assert {
-    condition     = aws_memorydb_acl.this[0].user_names == toset(["app-dev-cache-app"]) && length(data.aws_memorydb_acl.existing) == 0
-    error_message = "The ACL must hold the module user only; no existing ACL is read."
-  }
-
-  assert {
-    condition     = aws_memorydb_user.this["app"].user_name == "app-dev-cache-app" && aws_memorydb_user.this["app"].authentication_mode[0].type == "iam" && aws_memorydb_user.this["app"].authentication_mode[0].passwords == null
-    error_message = "The module user must use IAM authentication without passwords."
-  }
-
-  assert {
-    condition     = aws_memorydb_user.this["app"].access_string == "on ~* -@all +@read"
-    error_message = "The default access string must be read-only."
-  }
-
-  assert {
-    condition     = length(local.alarms) == 0 && length(output.alarm_arns) == 0
-    error_message = "Alarms must be off by default."
-  }
-
-  assert {
-    condition     = aws_memorydb_cluster.this.tags["Application"] == "app" && aws_memorydb_cluster.this.tags["Environment"] == "dev" && aws_memorydb_cluster.this.tags["Name"] == "app-dev-cache" && aws_memorydb_cluster.this.tags["ManagedBy"] == "Terraform"
-    error_message = "The four mandatory tags must be set."
-  }
-
-  assert {
-    condition     = output.kms_key_arn == "arn:aws:kms:us-east-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
-    error_message = "kms_key_arn output must echo the checked key ARN."
+    condition     = length(aws_cloudwatch_event_rule.alert) == 0 && length(aws_cloudwatch_event_target.alert) == 0
+    error_message = "No alerts by default."
   }
 }
 
-# B4 environment label: prod changes only the labels (names and the Environment tag).
-run "environment_prod" {
-  command = plan
+run "nulls" {
+  command   = apply
+  state_key = "nulls"
 
   variables {
-    environment = "prod"
+    cluster_name           = null
+    tags                   = null
+    description            = null
+    engine                 = null
+    shards                 = null
+    replicas               = null
+    network_type           = null
+    existing_users         = null
+    open_access            = null
+    parameters             = null
+    encryption             = null
+    backup_retention_days  = null
+    backup_window          = null
+    final_snapshot         = null
+    restore                = null
+    maintenance_window     = null
+    global                 = null
+    notification_topic_arn = null
+    alarms                 = null
+    alerts                 = null
   }
 
   assert {
-    condition     = aws_memorydb_cluster.this.name == "app-prod-cache" && aws_memorydb_cluster.this.tags["Environment"] == "prod" && output.name == "app-prod-cache"
-    error_message = "prod must change the rendered name and the Environment tag."
-  }
-
-  assert {
-    condition = alltrue([
-      aws_memorydb_cluster.this.engine == "valkey",
-      aws_memorydb_cluster.this.engine_version == "7.3",
-      aws_memorydb_cluster.this.node_type == "db.t4g.small",
-      aws_memorydb_cluster.this.tls_enabled == true,
-      aws_memorydb_cluster.this.data_tiering == false,
-      aws_memorydb_cluster.this.port == 6379,
-      aws_memorydb_cluster.this.num_shards == 1,
-      aws_memorydb_cluster.this.num_replicas_per_shard == 1,
-      aws_memorydb_cluster.this.snapshot_retention_limit == 7,
-      aws_memorydb_cluster.this.final_snapshot_name == "app-prod-cache-final",
-      aws_memorydb_cluster.this.auto_minor_version_upgrade == true,
-      aws_memorydb_cluster.this.sns_topic_arn == null,
-      aws_memorydb_parameter_group.this.family == "memorydb_valkey7",
-      aws_memorydb_user.this["app"].access_string == "on ~* -@all +@read",
-      aws_memorydb_user.this["app"].authentication_mode[0].type == "iam",
-      length(aws_vpc_security_group_ingress_rule.sg) == 1,
-      length(local.alarms) == 0,
-    ])
-    error_message = "prod must use the same settings as the defaults run."
-  }
-
-  assert {
-    condition     = output.kms_key_arn == run.defaults.kms_key_arn && output.alarm_arns == run.defaults.alarm_arns
-    error_message = "prod outputs must match the defaults run apart from labels."
+    condition     = aws_memorydb_cluster.this[0].name == "shop-prod-orders" && aws_memorydb_cluster.this[0].engine == "valkey" && aws_memorydb_cluster.this[0].num_shards == 1 && aws_memorydb_cluster.this[0].num_replicas_per_shard == 1 && aws_memorydb_cluster.this[0].snapshot_retention_limit == 7 && aws_memorydb_cluster.this[0].final_snapshot_name != null && aws_memorydb_cluster.this[0].acl_name == "shop-prod-orders" && aws_memorydb_cluster.this[0].ip_discovery == "ipv4" && length(output.alarm_arns) == 0
+    error_message = "null must be the same as not set."
   }
 }
 
-run "outputs" {
-  command = apply
-
-  assert {
-    condition     = output.endpoint == "clustercfg.app-dev-cache.abcdef.memorydb.us-east-1.amazonaws.com" && output.endpoint == aws_memorydb_cluster.this.cluster_endpoint[0].address
-    error_message = "endpoint must be the cluster configuration endpoint address."
-  }
-
-  assert {
-    condition     = output.port == 6379 && output.kms_key_arn != null && output.id == aws_memorydb_cluster.this.id && output.arn == "arn:aws:memorydb:us-east-1:111122223333:cluster/app-dev-cache"
-    error_message = "port must be 6379, kms_key_arn never null, id and arn from the cluster."
-  }
-
-  assert {
-    condition     = output.security_group_id == "sg-0fedcba9876543210" && output.subnet_group_name == "app-dev-cache" && output.parameter_group_name == "app-dev-cache-memorydb-valkey7" && output.acl_name == "app-dev-cache-acl"
-    error_message = "Security group, subnet group, parameter group and ACL outputs are wrong."
-  }
-
-  assert {
-    condition     = keys(output.user_arns) == ["app"] && output.connect_policy_json != null && output.alarm_arns == {}
-    error_message = "user_arns must hold the module user, connect_policy_json must be set and alarm_arns empty."
-  }
-}
-
-run "tags_merge" {
-  command = plan
+run "null_fields" {
+  command   = apply
+  state_key = "null-fields"
 
   variables {
-    tags = { Name = "caller-name", ManagedBy = "someone", team = "core" }
+    users   = { app = { access_string = "on ~* +@all" } }
+    restore = { snapshot_name = "old-orders", s3_arns = null }
+    alarms  = { create = null, sns_topic_arn = null, disabled = null, thresholds = null }
+    alerts  = { team = { sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:shop-prod-alerts", events = null, enabled = null } }
   }
 
   assert {
-    condition     = aws_memorydb_cluster.this.tags["Name"] == "app-dev-cache" && aws_memorydb_cluster.this.tags["ManagedBy"] == "Terraform" && aws_memorydb_cluster.this.tags["team"] == "core"
-    error_message = "Caller tags merge first; mandatory tags win."
-  }
-
-  assert {
-    condition     = aws_security_group.this.tags["Name"] == "app-dev-cache-sg" && aws_security_group.this.tags["team"] == "core" && aws_memorydb_acl.this[0].tags["Name"] == "app-dev-cache-acl" && aws_memorydb_user.this["app"].tags["Name"] == "app-dev-cache-app"
-    error_message = "Sub-resources override only Name."
-  }
-
-  assert {
-    condition = alltrue([
-      aws_memorydb_subnet_group.this.tags["team"] == "core",
-      aws_memorydb_parameter_group.this.tags["team"] == "core",
-      aws_memorydb_user.this["app"].tags["team"] == "core",
-      aws_memorydb_acl.this[0].tags["team"] == "core",
-      aws_vpc_security_group_ingress_rule.sg["app"].tags["team"] == "core",
-      aws_vpc_security_group_ingress_rule.self.tags["team"] == "core",
-      aws_vpc_security_group_egress_rule.self.tags["team"] == "core",
-    ])
-    error_message = "Caller tags must reach every taggable resource."
+    condition     = aws_memorydb_cluster.this[0].snapshot_name == "old-orders" && aws_memorydb_cluster.this[0].snapshot_arns == null && output.user_names["app"] == "shop-prod-orders-app" && length(output.alarm_arns) == 0 && aws_cloudwatch_event_rule.alert["team"].state == "ENABLED" && length(jsondecode(aws_cloudwatch_event_rule.alert["team"].event_pattern).detail["$or"]) == 3
+    error_message = "null fields must use the defaults."
   }
 }
 
-run "long_name" {
-  command = plan
+run "everything_on" {
+  command   = apply
+  state_key = "main"
 
   variables {
-    application = "orders"
-    environment = "staging"
-    name        = "session-store-for-checkout-service"
-    access = {
-      users = { reporting-reader = {} }
+    cluster_name           = "shop-prod-orders"
+    description            = "Orders"
+    tags                   = { Team = "orders", Name = "wrong" }
+    node_type              = "db.r6g.xlarge"
+    shards                 = 3
+    replicas               = 2
+    subnet_ids             = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002", "subnet-0a1b2c3d4e5f60003"]
+    security_group_ids     = ["sg-0a1b2c3d4e5f60001", "sg-0a1b2c3d4e5f60002"]
+    backup_retention_days  = 35
+    backup_window          = "23:30-00:30"
+    maintenance_window     = "sun:23:30-mon:00:30"
+    parameters             = { maxmemory-policy = "allkeys-lru", timeout = "300" }
+    existing_users         = ["old-batch"]
+    notification_topic_arn = "arn:aws:sns:us-east-1:111122223333:memorydb-messages"
+    users = {
+      app    = { access_string = "on ~orders:* -@all +@read +@write +@connection -@dangerous +cluster|slots +cluster|shards +info" }
+      report = { access_string = "off ~* +@read" }
+    }
+    alarms = { create = true, sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:shop-prod-alerts", thresholds = { connections = 500, evictions = 10, engine_cpu = 70, cpu = 60 } }
+    alerts = {
+      team = { sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:shop-prod-alerts" }
+      all  = { sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:shop-prod-alerts", events = ["access_changed", "changed", "deleted"], enabled = false }
     }
   }
 
   assert {
-    condition     = length(aws_memorydb_cluster.this.name) == 40 && !endswith(aws_memorydb_cluster.this.name, "-") && !strcontains(aws_memorydb_cluster.this.name, "--")
-    error_message = "Long names must truncate to exactly 40 characters without a trailing or double hyphen."
+    condition     = aws_memorydb_cluster.this[0].arn == run.defaults.arn && aws_memorydb_cluster.this[0].node_type == "db.r6g.xlarge" && aws_memorydb_cluster.this[0].num_shards == 3 && aws_memorydb_cluster.this[0].num_replicas_per_shard == 2 && aws_memorydb_cluster.this[0].snapshot_retention_limit == 35 && aws_memorydb_cluster.this[0].snapshot_window == "23:30-00:30" && aws_memorydb_cluster.this[0].maintenance_window == "sun:23:30-mon:00:30" && aws_memorydb_cluster.this[0].description == "Orders"
+    error_message = "Size, shards, replicas and windows must change in place."
   }
 
   assert {
-    condition     = aws_memorydb_cluster.this.name == "orders-staging-session-store-for-c-${substr(md5("orders-staging-session-store-for-checkout-service"), 0, 5)}"
-    error_message = "Truncation keeps a 34-character prefix plus - and a 5-character MD5 of the full name."
+    condition     = aws_memorydb_cluster.this[0].parameter_group_name == "shop-prod-orders-valkey7" && aws_memorydb_parameter_group.this[0].family == "memorydb_valkey7" && { for parameter in aws_memorydb_parameter_group.this[0].parameter : parameter.name => parameter.value } == { maxmemory-policy = "allkeys-lru", timeout = "300" }
+    error_message = "The cluster must use its own parameters."
   }
 
   assert {
-    condition     = length(aws_memorydb_acl.this[0].name) <= 40 && aws_memorydb_acl.this[0].name != aws_memorydb_cluster.this.name && !strcontains(aws_memorydb_acl.this[0].name, "--")
-    error_message = "The ACL name must be at most 40 characters and differ from the cluster name."
+    condition     = aws_memorydb_acl.this.user_names == toset(["shop-prod-orders-app", "shop-prod-orders-report", "old-batch"]) && toset(keys(output.connect_policy_json)) == toset(["app", "report"]) && aws_memorydb_cluster.this[0].sns_topic_arn == "arn:aws:sns:us-east-1:111122223333:memorydb-messages"
+    error_message = "All users must be in the access list, and the topic must reach the cluster."
   }
 
   assert {
-    condition     = length(aws_memorydb_user.this["reporting-reader"].user_name) <= 40 && !strcontains(aws_memorydb_user.this["reporting-reader"].user_name, "--") && !endswith(aws_memorydb_user.this["reporting-reader"].user_name, "-")
-    error_message = "User names must be at most 40 characters, with no double or trailing hyphen."
+    condition     = aws_memorydb_cluster.this[0].tags["Team"] == "orders" && aws_memorydb_cluster.this[0].tags["Name"] == "shop-prod-orders" && length(aws_memorydb_cluster.this[0].security_group_ids) == 2 && length(aws_memorydb_subnet_group.this.subnet_ids) == 3
+    error_message = "Governance tags must win, and all subnets and groups must arrive."
   }
 
   assert {
-    condition     = aws_memorydb_cluster.this.tags["Name"] == "orders-staging-session-store-for-checkout-service" && aws_memorydb_cluster.this.final_snapshot_name == "${aws_memorydb_cluster.this.name}-final"
-    error_message = "The Name tag keeps the full rendered name; the final snapshot follows the truncated name."
+    condition     = toset(keys(output.alarm_arns)) == toset(["connections", "cpu", "denied_commands", "denied_keys", "engine_cpu", "evictions", "free_memory", "login_failures", "memory", "replica_lag", "write_throughput"])
+    error_message = "Every alarm must exist, except the one for other Regions."
   }
-}
 
-run "iam_users" {
-  command = apply
+  assert {
+    condition = { for key, alarm in local.alarms : key => [alarm.metric_queries.worst_node.expression, alarm.comparison_operator, alarm.threshold, alarm.evaluation_periods, alarm.treat_missing_data] } == {
+      connections      = ["SELECT MAX(CurrConnections) FROM \"AWS/MemoryDB\" WHERE ClusterName = 'shop-prod-orders'", "GreaterThanThreshold", 500, 3, "notBreaching"]
+      cpu              = ["SELECT MAX(CPUUtilization) FROM \"AWS/MemoryDB\" WHERE ClusterName = 'shop-prod-orders'", "GreaterThanThreshold", 60, 3, "missing"]
+      denied_commands  = ["SELECT MAX(CommandAuthorizationFailures) FROM \"AWS/MemoryDB\" WHERE ClusterName = 'shop-prod-orders'", "GreaterThanThreshold", 0, 1, "notBreaching"]
+      denied_keys      = ["SELECT MAX(KeyAuthorizationFailures) FROM \"AWS/MemoryDB\" WHERE ClusterName = 'shop-prod-orders'", "GreaterThanThreshold", 0, 1, "notBreaching"]
+      engine_cpu       = ["SELECT MAX(EngineCPUUtilization) FROM \"AWS/MemoryDB\" WHERE ClusterName = 'shop-prod-orders'", "GreaterThanThreshold", 70, 3, "missing"]
+      evictions        = ["SELECT MAX(Evictions) FROM \"AWS/MemoryDB\" WHERE ClusterName = 'shop-prod-orders'", "GreaterThanThreshold", 10, 3, "notBreaching"]
+      free_memory      = ["SELECT MIN(FreeableMemory) FROM \"AWS/MemoryDB\" WHERE ClusterName = 'shop-prod-orders'", "LessThanThreshold", 100000000, 3, "notBreaching"]
+      login_failures   = ["SELECT MAX(AuthenticationFailures) FROM \"AWS/MemoryDB\" WHERE ClusterName = 'shop-prod-orders'", "GreaterThanThreshold", 0, 1, "notBreaching"]
+      memory           = ["SELECT MAX(DatabaseCapacityUsagePercentage) FROM \"AWS/MemoryDB\" WHERE ClusterName = 'shop-prod-orders'", "GreaterThanThreshold", 80, 3, "missing"]
+      replica_lag      = ["SELECT MAX(ReplicationLag) FROM \"AWS/MemoryDB\" WHERE ClusterName = 'shop-prod-orders'", "GreaterThanThreshold", 30, 3, "notBreaching"]
+      write_throughput = ["SELECT MAX(MaxReplicationThroughput) FROM \"AWS/MemoryDB\" WHERE ClusterName = 'shop-prod-orders'", "GreaterThanThreshold", 100000000, 3, "notBreaching"]
+    }
+    error_message = "Each alarm must watch the worst node of this cluster with the right numbers."
+  }
 
-  variables {
-    access = {
-      users = {
-        reader = {}
-        writer = { access_string = "on ~app:* +@all -@dangerous" }
+  assert {
+    condition = jsondecode(aws_cloudwatch_event_rule.alert["team"].event_pattern) == {
+      source        = ["aws.memorydb"]
+      "detail-type" = ["AWS API Call via CloudTrail"]
+      detail = {
+        eventSource = ["memorydb.amazonaws.com"]
+        errorCode   = [{ exists = false }]
+        "$or" = [
+          { eventName = ["DeleteACL", "UpdateACL"], requestParameters = { aCLName = ["shop-prod-orders"] } },
+          { eventName = ["DeleteUser", "UpdateUser"], requestParameters = { userName = ["old-batch", "shop-prod-orders-app", "shop-prod-orders-report"] } },
+          { eventName = ["DeleteCluster"], requestParameters = { clusterName = ["shop-prod-orders"] } },
+        ]
       }
     }
-  }
-
-  override_resource {
-    target = aws_memorydb_user.this["reader"]
-    values = {
-      arn = "arn:aws:memorydb:us-east-1:111122223333:user/app-dev-cache-reader"
-    }
-  }
-
-  override_resource {
-    target = aws_memorydb_user.this["writer"]
-    values = {
-      arn = "arn:aws:memorydb:us-east-1:111122223333:user/app-dev-cache-writer"
-    }
+    error_message = "An alert must name only this cluster, its access list and its users."
   }
 
   assert {
-    condition     = alltrue([for user in values(aws_memorydb_user.this) : user.authentication_mode[0].type == "iam"])
-    error_message = "Every module user must use IAM authentication."
-  }
-
-  assert {
-    condition     = jsondecode(output.connect_policy_json).Statement[0].Action == ["memorydb:Connect"] && !strcontains(output.connect_policy_json, "*")
-    error_message = "connect_policy_json must grant only memorydb:Connect with no wildcard."
-  }
-
-  assert {
-    condition = jsondecode(output.connect_policy_json).Statement[0].Resource == [
-      "arn:aws:memorydb:us-east-1:111122223333:cluster/app-dev-cache",
-      "arn:aws:memorydb:us-east-1:111122223333:user/app-dev-cache-reader",
-      "arn:aws:memorydb:us-east-1:111122223333:user/app-dev-cache-writer",
-    ]
-    error_message = "connect_policy_json must name the cluster and each module user ARN."
-  }
-
-  assert {
-    condition     = aws_memorydb_acl.this[0].user_names == toset(["app-dev-cache-reader", "app-dev-cache-writer"]) && length(output.user_arns) == 2
-    error_message = "Both users must join the module ACL."
+    condition     = aws_cloudwatch_event_rule.alert["all"].state == "DISABLED" && aws_cloudwatch_event_rule.alert["team"].name == "shop-prod-orders-memorydb-team" && aws_cloudwatch_event_target.alert["team"].arn == "arn:aws:sns:us-east-1:111122223333:shop-prod-alerts" && jsondecode(aws_cloudwatch_event_rule.alert["all"].event_pattern).detail["$or"][2] == { eventName = ["UpdateCluster"], requestParameters = { clusterName = ["shop-prod-orders"] } }
+    error_message = "enabled = false must pause a rule, and changed must watch UpdateCluster."
   }
 }
 
-run "existing_acl" {
-  command = plan
+run "everything_off" {
+  command   = apply
+  state_key = "main"
+
+  assert {
+    condition     = aws_memorydb_cluster.this[0].arn == run.defaults.arn && aws_memorydb_cluster.this[0].parameter_group_name == "default.memorydb-valkey7" && length(aws_memorydb_parameter_group.this) == 0 && aws_memorydb_cluster.this[0].sns_topic_arn == null && length(output.alarm_arns) == 0 && length(aws_cloudwatch_event_rule.alert) == 0 && aws_memorydb_cluster.this[0].num_shards == 1 && aws_memorydb_acl.this.user_names == toset(["shop-prod-orders-app"])
+    error_message = "Everything extra must go, and the cluster must stay."
+  }
+}
+
+run "refused_new_name" {
+  command   = plan
+  state_key = "main"
 
   variables {
-    access = { acl_name = "shared-readers" }
+    name = "basket"
   }
 
-  override_data {
-    target = data.aws_memorydb_acl.existing[0]
-    values = {
-      name       = "shared-readers"
-      user_names = ["shared-reader"]
-    }
-  }
-
-  assert {
-    condition     = length(aws_memorydb_user.this) == 0 && length(aws_memorydb_acl.this) == 0
-    error_message = "No ACL or user may be created with access.acl_name."
-  }
-
-  assert {
-    condition     = aws_memorydb_cluster.this.acl_name == "shared-readers" && output.acl_name == "shared-readers"
-    error_message = "The supplied ACL must be attached."
-  }
-
-  assert {
-    condition     = output.user_arns == {} && output.connect_policy_json == null
-    error_message = "User outputs must be empty with access.acl_name."
-  }
+  expect_failures = [aws_memorydb_cluster.this]
 }
 
-# The user_name_* runs pin local.user_names for three inputs; the matching v8_existing_user_matches_*
-# runs pin the inline copy in the access validation to the same names. Together they cover the hash
-# for names over 40 characters, the > 40 boundary (exactly 40 is kept) and the trailing-hyphen strip
-# at the 34-character cut. Other edits to the copy are not caught.
-run "user_name_truncated" {
-  command = plan
+run "refused_new_cluster_name" {
+  command   = plan
+  state_key = "main"
 
   variables {
-    access = {
-      users = { reporting-service-long-name = {} }
-    }
+    cluster_name = "shop-prod-basket"
   }
 
-  assert {
-    condition     = aws_memorydb_user.this["reporting-service-long-name"].user_name == "app-dev-cache-reporting-service-lo-42e8a"
-    error_message = "A 41-character user name must hash-truncate to app-dev-cache-reporting-service-lo-42e8a."
-  }
+  expect_failures = [aws_memorydb_cluster.this]
 }
 
-run "user_name_exactly_40" {
-  command = plan
+run "refused_other_key" {
+  command   = plan
+  state_key = "main"
 
   variables {
-    access = {
-      users = { abcdefghijklmnopqrstuvwxyz = {} }
-    }
+    kms_key_arn = "arn:aws:kms:us-east-1:111122223333:key/mrk-11111111111141118111111111111111"
   }
 
-  assert {
-    condition     = aws_memorydb_user.this["abcdefghijklmnopqrstuvwxyz"].user_name == "app-dev-cache-abcdefghijklmnopqrstuvwxyz"
-    error_message = "A 40-character user name must be kept as is, not hash-truncated."
-  }
+  expect_failures = [aws_memorydb_cluster.this]
 }
 
-run "user_name_cut_ends_in_hyphen" {
-  command = plan
+run "refused_aws_key" {
+  command   = plan
+  state_key = "main"
 
   variables {
-    access = {
-      users = { abcdefghijklmnopqrs-tuvwxyz = {} }
-    }
+    encryption  = "aws_key"
+    kms_key_arn = null
   }
 
-  assert {
-    condition     = aws_memorydb_user.this["abcdefghijklmnopqrs-tuvwxyz"].user_name == "app-dev-cache-abcdefghijklmnopqrs-690e8"
-    error_message = "A 34-character cut ending in a hyphen must drop the hyphen before the hash: app-dev-cache-abcdefghijklmnopqrs-690e8."
-  }
+  expect_failures = [aws_memorydb_cluster.this]
 }
 
-run "existing_users" {
-  command = plan
+run "refused_data_tiering" {
+  command   = plan
+  state_key = "main"
 
   variables {
-    access = {
-      users               = { app = {} }
-      existing_user_names = ["legacy-password-user"]
-    }
+    node_type = "db.r6gd.xlarge"
   }
 
-  assert {
-    condition     = aws_memorydb_acl.this[0].user_names == toset(["app-dev-cache-app", "legacy-password-user"])
-    error_message = "The module ACL must hold the module user and the existing user names."
-  }
-
-  assert {
-    condition     = length(aws_memorydb_user.this) == 1
-    error_message = "Existing users are referenced, not created."
-  }
+  expect_failures = [aws_memorydb_cluster.this]
 }
 
-run "existing_users_only" {
-  command = plan
+run "refused_network_type" {
+  command   = plan
+  state_key = "main"
 
   variables {
-    access = {
-      existing_user_names = ["legacy-password-user"]
-    }
+    network_type = "dual_stack"
   }
 
-  assert {
-    condition     = aws_memorydb_acl.this[0].user_names == toset(["legacy-password-user"]) && length(aws_memorydb_user.this) == 0
-    error_message = "An ACL of existing users only must be created without module users."
-  }
-
-  assert {
-    condition     = output.connect_policy_json == null && output.user_arns == {}
-    error_message = "connect_policy_json must be null without module users."
-  }
+  expect_failures = [aws_memorydb_cluster.this]
 }
 
-run "tiering" {
-  command = plan
+run "refused_global" {
+  command   = plan
+  state_key = "main"
 
   variables {
-    cluster = { node_type = "db.r6gd.xlarge" }
+    global    = { create = true }
+    node_type = "db.r7g.xlarge"
   }
 
-  assert {
-    condition     = aws_memorydb_cluster.this.data_tiering == true && aws_memorydb_cluster.this.node_type == "db.r6gd.xlarge"
-    error_message = "r6gd nodes must turn on data tiering."
-  }
+  expect_failures = [terraform_data.created]
 }
 
-run "multi_region_member" {
-  command = plan
+run "refused_join" {
+  command   = plan
+  state_key = "main"
 
   variables {
-    cluster      = { node_type = "db.r7g.xlarge", engine_version = "7.3" }
-    multi_region = { cluster_name = "virxk-orders-global" }
+    global    = { id = "ldgnf-shop-prod-orders" }
+    node_type = "db.r7g.xlarge"
   }
 
-  assert {
-    condition     = aws_memorydb_cluster.this.multi_region_cluster_name == "virxk-orders-global" && aws_memorydb_cluster.this.data_tiering == false
-    error_message = "multi_region.cluster_name must be passed to the cluster."
-  }
+  expect_failures = [terraform_data.created]
 }
 
-run "engine_7_2" {
-  command = plan
+run "refused_search" {
+  command   = plan
+  state_key = "main"
 
   variables {
-    cluster = { engine_version = "7.2" }
+    parameters = { search-enabled = "yes" }
   }
 
-  assert {
-    condition     = aws_memorydb_cluster.this.engine_version == "7.2" && aws_memorydb_parameter_group.this.family == "memorydb_valkey7"
-    error_message = "Valkey 7.2 must use family memorydb_valkey7."
-  }
+  expect_failures = [terraform_data.created]
 }
 
-run "restore" {
-  command = plan
+run "refused_other_region" {
+  command   = plan
+  state_key = "main"
+
+  providers = {
+    aws = aws.frankfurt
+  }
 
   variables {
-    backup = { restore_snapshot_name = "app-dev-seed", final_snapshot = false }
+    kms_key_arn = "arn:aws:kms:eu-central-1:111122223333:key/11111111-1111-4111-8111-111111111111"
   }
 
-  assert {
-    condition     = aws_memorydb_cluster.this.snapshot_name == "app-dev-seed" && length(data.aws_memorydb_snapshot.restore) == 1
-    error_message = "restore_snapshot_name must be read and passed as snapshot_name."
-  }
+  expect_failures = [terraform_data.created]
+}
+
+run "nothing_is_lost_after_refused_changes" {
+  command   = plan
+  state_key = "main"
 
   assert {
-    condition     = aws_memorydb_cluster.this.final_snapshot_name == null
-    error_message = "final_snapshot = false must leave final_snapshot_name unset."
+    condition     = aws_memorydb_cluster.this[0].arn == run.defaults.arn && aws_memorydb_cluster.this[0].id == run.defaults.id
+    error_message = "The next good plan must keep the cluster."
   }
 }
 
-run "restore_tiered" {
-  command = plan
+run "restore_later_is_ignored" {
+  command   = apply
+  state_key = "main"
 
   variables {
-    cluster = { node_type = "db.r6gd.2xlarge" }
-    backup  = { restore_snapshot_name = "app-dev-tiered-seed" }
-  }
-
-  override_data {
-    target = data.aws_memorydb_snapshot.restore[0]
-    values = {
-      cluster_configuration = [
-        {
-          description              = "tiered seed"
-          engine                   = "valkey"
-          engine_version           = "7.3"
-          maintenance_window       = "sun:05:00-sun:06:00"
-          name                     = "app-dev-tiered"
-          node_type                = "db.r6gd.xlarge"
-          num_shards               = 1
-          parameter_group_name     = "default.memorydb-valkey7"
-          port                     = 6379
-          snapshot_retention_limit = 7
-          snapshot_window          = "03:00-04:00"
-          subnet_group_name        = "app-dev-tiered"
-          topic_arn                = ""
-          vpc_id                   = "vpc-0123456789abcdef0"
-        }
-      ]
-    }
+    restore = { snapshot_name = "old-orders" }
   }
 
   assert {
-    condition     = aws_memorydb_cluster.this.snapshot_name == "app-dev-tiered-seed" && aws_memorydb_cluster.this.data_tiering == true
-    error_message = "A tiered snapshot must restore into a tiered cluster."
+    condition     = aws_memorydb_cluster.this[0].arn == run.defaults.arn && aws_memorydb_cluster.this[0].snapshot_name == null
+    error_message = "A later restore must not make a new cluster."
   }
 }
 
-run "backup_custom" {
-  command = plan
+run "users_change" {
+  command   = apply
+  state_key = "main"
 
   variables {
-    backup = { retention_days = 14, window = "03:00-04:00", final_snapshot_name = "app-dev-cache-last" }
+    users = { web = { access_string = "on ~* +@read" } }
   }
 
   assert {
-    condition     = aws_memorydb_cluster.this.snapshot_retention_limit == 14 && aws_memorydb_cluster.this.snapshot_window == "03:00-04:00" && aws_memorydb_cluster.this.final_snapshot_name == "app-dev-cache-last"
-    error_message = "Retention, window and final snapshot name must follow backup."
+    condition     = aws_memorydb_acl.this.user_names == toset(["shop-prod-orders-web"]) && keys(aws_memorydb_user.this) == ["web"]
+    error_message = "A user can go and another one can come."
   }
 }
 
-run "security_group" {
-  command = plan
+run "open_access" {
+  command   = apply
+  state_key = "main"
 
   variables {
-    network = {
-      vpc_id                        = "vpc-0123456789abcdef0"
-      subnet_ids                    = ["subnet-0123456789abcdef0", "subnet-0123456789abcdef1"]
-      ingress_security_group_ids    = { api = "sg-0aaaaaaaaaaaaaaaa", worker = "sg-0bbbbbbbbbbbbbbbb" }
-      ingress_cidr_ipv4             = { office = "10.20.0.0/16" }
-      additional_security_group_ids = ["sg-0cccccccccccccccc"]
-    }
+    users       = {}
+    open_access = true
+    alerts      = { team = { sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:shop-prod-alerts" } }
   }
 
   assert {
-    condition     = length(aws_vpc_security_group_ingress_rule.sg) == 2 && aws_vpc_security_group_ingress_rule.sg["worker"].referenced_security_group_id == "sg-0bbbbbbbbbbbbbbbb"
-    error_message = "One standalone ingress rule per client security group."
+    condition     = aws_memorydb_cluster.this[0].acl_name == "open-access" && length(aws_memorydb_user.this) == 0 && length(aws_memorydb_acl.this.user_names) == 0 && aws_memorydb_cluster.this[0].tls_enabled && length(output.connect_policy_json) == 0 && aws_memorydb_cluster.this[0].arn == run.defaults.arn
+    error_message = "Only open_access may use the open list of AWS, and TLS stays."
   }
 
   assert {
-    condition     = length(aws_vpc_security_group_ingress_rule.cidr) == 1 && aws_vpc_security_group_ingress_rule.cidr["office"].cidr_ipv4 == "10.20.0.0/16"
-    error_message = "One standalone ingress rule per CIDR."
-  }
-
-  assert {
-    condition = alltrue([
-      for rule in concat(values(aws_vpc_security_group_ingress_rule.sg), values(aws_vpc_security_group_ingress_rule.cidr), [aws_vpc_security_group_ingress_rule.self, aws_vpc_security_group_egress_rule.self]) :
-      rule.ip_protocol == "tcp" && rule.from_port == 6379 && rule.to_port == 6379
-    ])
-    error_message = "Every rule must be TCP 6379 only."
-  }
-
-  assert {
-    condition     = aws_vpc_security_group_ingress_rule.self.referenced_security_group_id == aws_security_group.this.id && aws_vpc_security_group_egress_rule.self.referenced_security_group_id == aws_security_group.this.id
-    error_message = "Self rules must reference the module security group."
-  }
-
-  assert {
-    condition     = length(aws_security_group.this.ingress) == 0 && length(aws_security_group.this.egress) == 0
-    error_message = "The security group must have no inline rules."
-  }
-
-  assert {
-    condition     = aws_memorydb_cluster.this.security_group_ids == toset(["sg-0fedcba9876543210", "sg-0cccccccccccccccc"])
-    error_message = "The cluster must use the module security group plus the additional groups."
+    condition     = length(jsondecode(aws_cloudwatch_event_rule.alert["team"].event_pattern).detail["$or"]) == 2
+    error_message = "Without users an alert has no pattern for users."
   }
 }
 
-run "no_ingress_is_allowed" {
-  command = plan
+run "open_access_off" {
+  command   = apply
+  state_key = "main"
+
+  assert {
+    condition     = aws_memorydb_cluster.this[0].acl_name == "shop-prod-orders" && length(aws_memorydb_user.this) == 1
+    error_message = "Going back must close the access again."
+  }
+}
+
+run "redis" {
+  command   = apply
+  state_key = "redis"
 
   variables {
-    network = {
-      vpc_id     = "vpc-0123456789abcdef0"
-      subnet_ids = ["subnet-0123456789abcdef0", "subnet-0123456789abcdef1"]
-    }
+    engine         = "redis"
+    engine_version = "7.0"
+    parameters     = { timeout = "300" }
   }
 
   assert {
-    condition     = length(aws_vpc_security_group_ingress_rule.sg) == 0 && length(aws_vpc_security_group_ingress_rule.cidr) == 0
-    error_message = "With both ingress maps empty only the self rules exist."
+    condition     = aws_memorydb_cluster.this[0].engine == "redis" && aws_memorydb_cluster.this[0].engine_version == "7.0" && aws_memorydb_cluster.this[0].parameter_group_name == "shop-prod-orders-redis7" && aws_memorydb_parameter_group.this[0].family == "memorydb_redis7"
+    error_message = "Redis OSS must have its own parameters."
   }
 }
 
-run "notification_topic" {
-  command = plan
+run "redis_to_valkey" {
+  command   = apply
+  state_key = "redis"
 
   variables {
-    notification_topic_arn = "arn:aws:sns:us-east-1:111122223333:memorydb-events"
+    engine_version = "7.2"
+    parameters     = { timeout = "300" }
   }
 
   assert {
-    condition     = aws_memorydb_cluster.this.sns_topic_arn == "arn:aws:sns:us-east-1:111122223333:memorydb-events"
-    error_message = "notification_topic_arn must be passed through."
+    condition     = aws_memorydb_cluster.this[0].arn == run.redis.arn && aws_memorydb_cluster.this[0].engine == "valkey" && aws_memorydb_cluster.this[0].engine_version == "7.2" && aws_memorydb_cluster.this[0].parameter_group_name == "shop-prod-orders-valkey7" && aws_memorydb_parameter_group.this[0].family == "memorydb_valkey7"
+    error_message = "The engine must change in place, with new parameters."
   }
 }
 
-run "custom_parameters" {
-  command = plan
+run "redis_default_parameters" {
+  command   = apply
+  state_key = "redis-default-parameters"
 
   variables {
-    parameters = { "maxmemory-policy" = "allkeys-lru", "activedefrag" = "yes" }
+    engine         = "redis"
+    engine_version = "7.1"
   }
 
   assert {
-    condition     = length(aws_memorydb_parameter_group.this.parameter) == 2 && contains([for parameter in aws_memorydb_parameter_group.this.parameter : "${parameter.name}=${parameter.value}"], "maxmemory-policy=allkeys-lru")
-    error_message = "Custom parameters must be set on the module parameter group."
+    condition     = aws_memorydb_cluster.this[0].parameter_group_name == "default.memorydb-redis7"
+    error_message = "Redis OSS must use its default parameters."
   }
 }
 
-run "single_node_without_ha" {
-  command = plan
+run "vector_search" {
+  command   = apply
+  state_key = "search"
 
   variables {
-    ha       = { multi_az = false }
-    topology = { replicas_per_shard = 0 }
-    network = {
-      vpc_id     = "vpc-0123456789abcdef0"
-      subnet_ids = ["subnet-0123456789abcdef0"]
-    }
+    parameters = { search-enabled = "yes" }
   }
 
   assert {
-    condition     = aws_memorydb_cluster.this.num_replicas_per_shard == 0
-    error_message = "ha.multi_az = false allows zero replicas and one subnet."
+    condition     = aws_memorydb_parameter_group.this[0].parameter == toset([{ name = "search-enabled", value = "yes" }]) && terraform_data.created.output.search
+    error_message = "Vector search must reach a new cluster."
   }
 }
 
-run "maintenance" {
-  command = plan
+run "refused_search_off" {
+  command   = plan
+  state_key = "search"
 
   variables {
-    maintenance = { window = "sat:23:30-sun:00:30", auto_minor_version_upgrade = false }
+    parameters = {}
   }
 
-  assert {
-    condition     = aws_memorydb_cluster.this.maintenance_window == "sat:23:30-sun:00:30" && aws_memorydb_cluster.this.auto_minor_version_upgrade == false
-    error_message = "Maintenance settings must be passed through."
-  }
+  expect_failures = [terraform_data.created]
 }
 
-run "topology_sharded" {
-  command = plan
+run "data_tiering" {
+  command   = apply
+  state_key = "tiering"
 
   variables {
-    cluster  = { node_type = "db.r7g.large" }
-    topology = { shards = 3, replicas_per_shard = 2 }
+    node_type  = "db.r6gd.8xlarge"
+    parameters = { maxmemory-policy = "volatile-lru" }
   }
 
   assert {
-    condition     = aws_memorydb_cluster.this.num_shards == 3 && aws_memorydb_cluster.this.num_replicas_per_shard == 2
-    error_message = "Shards and replicas must follow topology."
-  }
-
-  assert {
-    condition     = length(local.node_suffixes) == 9 && contains(local.node_suffixes, "0003-003")
-    error_message = "Node suffixes must cover 3 shards of 3 nodes."
+    condition     = aws_memorydb_cluster.this[0].data_tiering
+    error_message = "db.r6gd nodes must have data tiering."
   }
 }
 
-run "kms_outputs" {
-  command = plan
-
-  assert {
-    condition     = output.kms_key_arn == var.kms_key_arn && output.kms_key_arn != null && aws_memorydb_cluster.this.kms_key_arn == output.kms_key_arn
-    error_message = "kms_key_arn output must equal the input key, never null, and be the cluster key."
-  }
-}
-
-run "alarms_on" {
-  command = plan
+run "refused_tiering_off" {
+  command   = plan
+  state_key = "tiering"
 
   variables {
-    alarms = { create = true, sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:ops-alerts" }
+    node_type = "db.r6g.xlarge"
+  }
+
+  expect_failures = [aws_memorydb_cluster.this]
+}
+
+run "aws_key" {
+  command   = apply
+  state_key = "aws-key"
+
+  variables {
+    encryption  = "aws_key"
+    kms_key_arn = null
   }
 
   assert {
-    condition     = length(local.alarms) == 20 && length(output.alarm_arns) == 20
-    error_message = "Ten kinds with a default threshold times two nodes must give 20 alarms."
-  }
-
-  assert {
-    condition = alltrue([
-      for kind in ["evictions", "curr_connections"] : length([for key in keys(local.alarms) : key if startswith(key, "${kind}_")]) == 0
-    ])
-    error_message = "evictions and curr_connections need a threshold before they exist."
-  }
-
-  assert {
-    condition     = local.alarms["cpu_utilization_0001_001"].dimensions == { ClusterName = "app-dev-cache", NodeId = "app-dev-cache-0001-001" } && local.alarms["cpu_utilization_0001_002"].dimensions.NodeId == "app-dev-cache-0001-002"
-    error_message = "Alarm dimensions must name the cluster and each node."
-  }
-
-  assert {
-    condition = alltrue([
-      local.alarms["cpu_utilization_0001_001"].threshold == 90,
-      local.alarms["freeable_memory_0001_001"].threshold == 104857600,
-      local.alarms["freeable_memory_0001_001"].comparison_operator == "LessThanThreshold",
-      local.alarms["primary_link_health_0001_001"].comparison_operator == "LessThanThreshold",
-      local.alarms["primary_link_health_0001_001"].statistic == "Minimum",
-      local.alarms["max_replication_throughput_0001_002"].threshold == 104857600,
-      local.alarms["replication_lag_0001_002"].threshold == 30,
-    ])
-    error_message = "Default thresholds, statistics and operators are wrong."
-  }
-
-  assert {
-    condition     = alltrue([for alarm in values(local.alarms) : alarm.namespace == "AWS/MemoryDB" && alarm.treat_missing_data == "notBreaching" && alarm.period == 60 && alarm.evaluation_periods == 5 && alarm.datapoints_to_alarm == 5])
-    error_message = "Every alarm uses AWS/MemoryDB, notBreaching and 5 of 5 one-minute periods."
+    condition     = aws_memorydb_cluster.this[0].kms_key_arn == null && length(data.aws_kms_key.this) == 0
+    error_message = "aws_key must use the key of the service."
   }
 }
 
-run "alarms_thresholds_and_disabled" {
-  command = plan
+run "refused_own_key_later" {
+  command   = plan
+  state_key = "aws-key"
+
+  expect_failures = [aws_memorydb_cluster.this]
+}
+
+run "smallest" {
+  command   = apply
+  state_key = "smallest"
 
   variables {
-    alarms = {
-      create        = true
-      sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:ops-alerts"
-      disabled      = ["cpu_utilization", "replication_lag_0001_002"]
-      thresholds    = { evictions = 100, curr_connections = 5000, engine_cpu_utilization = 75, engine_cpu_utilization_0001_002 = 60 }
-    }
+    node_type             = "db.t4g.small"
+    replicas              = 0
+    subnet_ids            = ["subnet-0a1b2c3d"]
+    backup_retention_days = 0
+    final_snapshot        = false
+    backup_window         = "01:00-02:00"
+    alarms                = { create = true, disabled = ["memory", "engine_cpu"], thresholds = { memory = 50 } }
   }
 
   assert {
-    condition     = local.alarms["evictions_0001_001"].threshold == 100 && local.alarms["curr_connections_0001_002"].threshold == 5000
-    error_message = "A threshold must turn evictions and curr_connections on."
+    condition     = aws_memorydb_cluster.this[0].num_replicas_per_shard == 0 && aws_memorydb_cluster.this[0].snapshot_retention_limit == 0 && aws_memorydb_cluster.this[0].final_snapshot_name == null
+    error_message = "One node without snapshots must work."
   }
 
   assert {
-    condition     = length([for key in keys(local.alarms) : key if startswith(key, "cpu_utilization_")]) == 0 && !contains(keys(local.alarms), "replication_lag_0001_002") && contains(keys(local.alarms), "replication_lag_0001_001")
-    error_message = "A disabled kind skips every node; a disabled key skips that node only."
-  }
-
-  assert {
-    condition     = local.alarms["engine_cpu_utilization_0001_001"].threshold == 75 && local.alarms["engine_cpu_utilization_0001_002"].threshold == 60
-    error_message = "A key threshold must win over its kind threshold."
-  }
-
-  assert {
-    condition     = length(local.alarms) == 21
-    error_message = "20 defaults minus 2 cpu minus 1 replication_lag plus 2 evictions plus 2 curr_connections must give 21."
+    condition     = toset(keys(output.alarm_arns)) == toset(["cpu", "denied_commands", "denied_keys", "free_memory", "login_failures", "write_throughput"]) && local.alarms.cpu.threshold == 45
+    error_message = "disabled must win over thresholds, a small node has a CPU alarm, and there is no lag without replicas."
   }
 }
 
-run "alarms_without_replicas" {
-  command = plan
+run "largest" {
+  command   = apply
+  state_key = "largest"
 
   variables {
-    ha       = { multi_az = false }
-    topology = { replicas_per_shard = 0 }
-    alarms   = { create = true, sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:ops-alerts" }
+    node_type  = "db.r6g.16xlarge"
+    shards     = 100
+    replicas   = 4
+    subnet_ids = [for number in range(10, 30) : "subnet-0a1b2c3d4e5f600${number}"]
+    alarms     = { create = true }
   }
 
   assert {
-    condition     = length(local.alarms) == 9 && length([for key in keys(local.alarms) : key if startswith(key, "replication_lag_")]) == 0
-    error_message = "Without replicas there is no replication_lag alarm: 9 kinds on one node."
+    condition     = aws_memorydb_cluster.this[0].num_shards == 100 && aws_memorydb_cluster.this[0].num_replicas_per_shard == 4 && length(aws_memorydb_subnet_group.this.subnet_ids) == 20 && !contains(keys(output.alarm_arns), "cpu")
+    error_message = "500 nodes and 20 subnets are the most, and large nodes have no CPU alarm by default."
   }
 }
 
-# AWS emits MultiRegionClusterReplicationLag per shard and Region pair, so no per-node alarm exists.
-run "alarms_multi_region" {
-  command = plan
+run "five_replicas" {
+  command   = apply
+  state_key = "five-replicas"
 
   variables {
-    cluster      = { node_type = "db.r7g.xlarge" }
-    multi_region = { cluster_name = "virxk-orders-global" }
-    alarms       = { create = true, sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:ops-alerts" }
+    replicas = 5
   }
 
   assert {
-    condition     = length(local.alarms) == 20 && length([for alarm in values(local.alarms) : alarm if alarm.metric_name == "MultiRegionClusterReplicationLag"]) == 0
-    error_message = "A multi-Region member gets the same 20 per-node alarms and no MultiRegionClusterReplicationLag alarm."
+    condition     = aws_memorydb_cluster.this[0].num_replicas_per_shard == 5
+    error_message = "Five replicas must work."
   }
 }
 
-# A kind threshold on a kind that does not apply (no replicas) stays valid and creates nothing.
-run "alarms_kind_threshold_unavailable_kind" {
-  command = plan
+run "names" {
+  command   = apply
+  state_key = "names"
 
   variables {
-    ha       = { multi_az = false }
-    topology = { replicas_per_shard = 0 }
-    alarms   = { create = true, sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:ops-alerts", thresholds = { replication_lag = 5 }, disabled = ["replication_lag_0001_001"] }
+    name           = "orders-and-customers-of-all-shops-in-europe"
+    cluster_name   = "a234567890123456789012345678901234567890"
+    kms_key_arn    = "arn:aws:kms:us-east-1:111122223333:key/mrk-11111111111141118111111111111111"
+    users          = {}
+    existing_users = ["b234567890123456789012345678901234567890"]
   }
 
   assert {
-    condition     = length(local.alarms) == 9 && length([for key in keys(local.alarms) : key if startswith(key, "replication_lag_")]) == 0
-    error_message = "A replication_lag kind threshold and key in disabled stay valid without replicas and create no alarm."
+    condition     = aws_memorydb_cluster.this[0].name == "a234567890123456789012345678901234567890" && aws_memorydb_acl.this.name == aws_memorydb_cluster.this[0].name && aws_memorydb_subnet_group.this.name == aws_memorydb_cluster.this[0].name && aws_memorydb_cluster.this[0].tags["Name"] == aws_memorydb_cluster.this[0].name
+    error_message = "Names with 40 characters must reach all resources."
   }
 }
 
-run "alarms_without_topic_warns" {
-  command = plan
+run "longest_user_name" {
+  command   = apply
+  state_key = "longest-user-name"
 
   variables {
-    alarms = { create = true }
+    cluster_name = "a23456789012345678901234567890123456"
   }
 
-  expect_failures = [check.alarm_actions]
+  assert {
+    condition     = output.user_names["app"] == "a23456789012345678901234567890123456-app"
+    error_message = "A login name with 40 characters must work."
+  }
 }
 
-# ---------------------------------------------------------------------------------------------------
-# Negative runs: identity and tags (V1 to V3)
-# ---------------------------------------------------------------------------------------------------
-
-run "v1_environment_not_allowed" {
-  command = plan
+run "ipv6" {
+  command   = apply
+  state_key = "ipv6"
 
   variables {
-    environment = "qa"
+    network_type = "ipv6"
+  }
+
+  assert {
+    condition     = aws_memorydb_cluster.this[0].network_type == "ipv6" && aws_memorydb_cluster.this[0].ip_discovery == "ipv6"
+    error_message = "IPv6 subnets need IPv6 discovery."
+  }
+}
+
+run "dual_stack" {
+  command   = apply
+  state_key = "dual-stack"
+
+  variables {
+    network_type = "dual_stack"
+  }
+
+  assert {
+    condition     = aws_memorydb_cluster.this[0].network_type == "dual_stack" && aws_memorydb_cluster.this[0].ip_discovery == "ipv4"
+    error_message = "dual_stack must tell the clients the IPv4 addresses."
+  }
+}
+
+run "restore_from_s3" {
+  command   = apply
+  state_key = "s3"
+
+  variables {
+    restore = { s3_arns = ["arn:aws:s3:::shop-backups/2026/orders-0001.rdb", "arn:aws:s3:::shop-backups/2026/orders-0002.rdb"] }
+  }
+
+  assert {
+    condition     = aws_memorydb_cluster.this[0].snapshot_arns == tolist(["arn:aws:s3:::shop-backups/2026/orders-0001.rdb", "arn:aws:s3:::shop-backups/2026/orders-0002.rdb"]) && aws_memorydb_cluster.this[0].snapshot_name == null
+    error_message = "The files must reach the new cluster."
+  }
+}
+
+run "restore_removed" {
+  command   = apply
+  state_key = "s3"
+
+  assert {
+    condition     = aws_memorydb_cluster.this[0].arn == run.restore_from_s3.arn && length(aws_memorydb_cluster.this[0].snapshot_arns) == 2
+    error_message = "Removing restore later must not change the cluster."
+  }
+}
+
+run "only_existing_users" {
+  command   = apply
+  state_key = "only-existing-users"
+
+  variables {
+    users          = {}
+    existing_users = ["old-batch"]
+  }
+
+  assert {
+    condition     = aws_memorydb_acl.this.user_names == toset(["old-batch"]) && length(aws_memorydb_user.this) == 0 && length(output.connect_policy_json) == 0
+    error_message = "Users made by hand must be enough."
+  }
+}
+
+run "china" {
+  command   = apply
+  state_key = "china"
+
+  providers = {
+    aws = aws.china
+  }
+
+  variables {
+    kms_key_arn = "arn:aws-cn:kms:cn-north-1:111122223333:key/11111111-1111-4111-8111-111111111111"
+  }
+
+  assert {
+    condition     = output.arn == "arn:aws-cn:memorydb:cn-north-1:111122223333:cluster/shop-prod-orders" && jsondecode(output.connect_policy_json["app"]).Statement[0].Resource[0] == output.arn
+    error_message = "The module must work in the China partition."
+  }
+}
+
+run "first_region" {
+  command   = apply
+  state_key = "first"
+
+  variables {
+    node_type              = "db.r7g.xlarge"
+    global                 = { create = true }
+    shards                 = 2
+    alarms                 = { create = true }
+    restore                = { snapshot_name = "old-orders" }
+    notification_topic_arn = "arn:aws:sns:us-east-1:111122223333:shop-prod-alerts"
+  }
+
+  assert {
+    condition     = aws_memorydb_multi_region_cluster.this[0].multi_region_cluster_name_suffix == "shop-prod-orders" && aws_memorydb_multi_region_cluster.this[0].engine == "valkey" && aws_memorydb_multi_region_cluster.this[0].engine_version == "7.3" && aws_memorydb_multi_region_cluster.this[0].node_type == "db.r7g.xlarge" && aws_memorydb_multi_region_cluster.this[0].num_shards == 2 && aws_memorydb_multi_region_cluster.this[0].tls_enabled && aws_memorydb_multi_region_cluster.this[0].tags["Application"] == "shop"
+    error_message = "The first call must make the multi-Region cluster with its settings."
+  }
+
+  assert {
+    condition     = length(aws_memorydb_cluster.this) == 0 && aws_memorydb_cluster.member[0].multi_region_cluster_name == "ldgnf-shop-prod-orders" && aws_memorydb_cluster.member[0].name == "shop-prod-orders" && aws_memorydb_cluster.member[0].num_shards == 2 && aws_memorydb_cluster.member[0].node_type == "db.r7g.xlarge" && aws_memorydb_cluster.member[0].engine_version == "7.3" && aws_memorydb_cluster.member[0].tls_enabled && aws_memorydb_cluster.member[0].kms_key_arn == "arn:aws:kms:us-east-1:111122223333:key/11111111-1111-4111-8111-111111111111" && aws_memorydb_cluster.member[0].acl_name == "shop-prod-orders" && aws_memorydb_cluster.member[0].snapshot_retention_limit == 7 && aws_memorydb_cluster.member[0].final_snapshot_name != null && aws_memorydb_cluster.member[0].snapshot_name == "old-orders" && aws_memorydb_cluster.member[0].sns_topic_arn == "arn:aws:sns:us-east-1:111122223333:shop-prod-alerts" && !aws_memorydb_cluster.member[0].auto_minor_version_upgrade
+    error_message = "The first Region must join with its own key, users and snapshots."
+  }
+
+  assert {
+    condition     = output.global_id == "ldgnf-shop-prod-orders" && output.arn == "arn:aws:memorydb:us-east-1:111122223333:cluster/shop-prod-orders" && output.port == 6379 && contains(keys(output.alarm_arns), "global_lag") && local.alarms.global_lag.threshold == 60000 && local.alarms.global_lag.metric_queries.worst_node.expression == "SELECT MAX(MultiRegionClusterReplicationLag) FROM \"AWS/MemoryDB\" WHERE ClusterName = 'shop-prod-orders'"
+    error_message = "The outputs must have the ID for the next Region, and the lag has an alarm."
+  }
+}
+
+run "first_region_changes" {
+  command   = apply
+  state_key = "first"
+
+  variables {
+    node_type             = "db.r7g.xlarge"
+    global                = { create = true }
+    shards                = 3
+    replicas              = 2
+    engine_version        = "7.4"
+    backup_retention_days = 1
+  }
+
+  assert {
+    condition     = aws_memorydb_multi_region_cluster.this[0].num_shards == 3 && aws_memorydb_multi_region_cluster.this[0].engine_version == "7.4" && aws_memorydb_cluster.member[0].num_shards == 2 && aws_memorydb_cluster.member[0].engine_version == "7.3" && aws_memorydb_cluster.member[0].num_replicas_per_shard == 2 && aws_memorydb_cluster.member[0].snapshot_retention_limit == 1 && aws_memorydb_cluster.member[0].arn == run.first_region.arn
+    error_message = "Shards and version must change only through the multi-Region cluster, replicas and snapshots in the Region."
+  }
+}
+
+run "refused_global_node_type" {
+  command   = plan
+  state_key = "first"
+
+  variables {
+    node_type = "db.r7g.2xlarge"
+    global    = { create = true }
+    shards    = 3
+  }
+
+  expect_failures = [aws_memorydb_multi_region_cluster.this]
+}
+
+run "refused_global_removed" {
+  command   = plan
+  state_key = "first"
+
+  variables {
+    node_type = "db.r7g.xlarge"
+  }
+
+  expect_failures = [terraform_data.created]
+}
+
+run "refused_first_becomes_joined" {
+  command   = plan
+  state_key = "first"
+
+  variables {
+    node_type = "db.r7g.xlarge"
+    global    = { id = "ldgnf-shop-prod-orders" }
+  }
+
+  expect_failures = [terraform_data.created]
+}
+
+run "refused_global_name" {
+  command   = plan
+  state_key = "first"
+
+  variables {
+    node_type    = "db.r7g.xlarge"
+    cluster_name = "shop-prod-basket"
+    global       = { create = true }
+    shards       = 3
+  }
+
+  expect_failures = [aws_memorydb_multi_region_cluster.this]
+}
+
+run "first_region_after_refused_changes" {
+  command   = plan
+  state_key = "first"
+
+  variables {
+    node_type      = "db.r7g.xlarge"
+    global         = { create = true }
+    shards         = 3
+    engine_version = "7.4"
+  }
+
+  assert {
+    condition     = aws_memorydb_cluster.member[0].arn == run.first_region.arn && aws_memorydb_multi_region_cluster.this[0].num_shards == 3
+    error_message = "The next good plan must keep both clusters."
+  }
+}
+
+run "second_region" {
+  command   = apply
+  state_key = "second"
+
+  providers = {
+    aws = aws.frankfurt
+  }
+
+  variables {
+    node_type   = "db.r7g.xlarge"
+    kms_key_arn = "arn:aws:kms:eu-central-1:111122223333:key/11111111-1111-4111-8111-111111111111"
+    global      = { id = "ldgnf-shop-prod-orders" }
+    shards      = 2
+    replicas    = 0
+  }
+
+  assert {
+    condition     = length(aws_memorydb_multi_region_cluster.this) == 0 && aws_memorydb_cluster.member[0].multi_region_cluster_name == "ldgnf-shop-prod-orders" && aws_memorydb_cluster.member[0].num_shards == 2 && aws_memorydb_cluster.member[0].num_replicas_per_shard == 0 && aws_memorydb_cluster.member[0].kms_key_arn == "arn:aws:kms:eu-central-1:111122223333:key/11111111-1111-4111-8111-111111111111" && output.global_id == "ldgnf-shop-prod-orders" && output.arn == "arn:aws:memorydb:eu-central-1:111122223333:cluster/shop-prod-orders"
+    error_message = "A second Region must only join, with its own key and replicas."
+  }
+}
+
+run "second_region_other_shards" {
+  command   = plan
+  state_key = "second"
+
+  providers = {
+    aws = aws.frankfurt
+  }
+
+  variables {
+    node_type   = "db.r7g.xlarge"
+    kms_key_arn = "arn:aws:kms:eu-central-1:111122223333:key/11111111-1111-4111-8111-111111111111"
+    global      = { id = "ldgnf-shop-prod-orders" }
+    shards      = 3
+  }
+
+  expect_failures = [check.joined_shards]
+}
+
+run "refused_second_region_other_id" {
+  command   = plan
+  state_key = "second"
+
+  providers = {
+    aws = aws.frankfurt
+  }
+
+  variables {
+    node_type   = "db.r7g.xlarge"
+    kms_key_arn = "arn:aws:kms:eu-central-1:111122223333:key/11111111-1111-4111-8111-111111111111"
+    global      = { id = "ldgnf-shop-prod-basket" }
+    shards      = 2
+  }
+
+  expect_failures = [aws_memorydb_cluster.member]
+}
+
+run "refused_second_region_other_size" {
+  command   = plan
+  state_key = "second"
+
+  providers = {
+    aws = aws.frankfurt
+  }
+
+  variables {
+    node_type   = "db.r7g.2xlarge"
+    kms_key_arn = "arn:aws:kms:eu-central-1:111122223333:key/11111111-1111-4111-8111-111111111111"
+    global      = { id = "ldgnf-shop-prod-orders" }
+    shards      = 2
+  }
+
+  expect_failures = [aws_memorydb_cluster.member]
+}
+
+run "refused_second_region_other_name" {
+  command   = plan
+  state_key = "second"
+
+  providers = {
+    aws = aws.frankfurt
+  }
+
+  variables {
+    cluster_name = "shop-prod-basket"
+    node_type    = "db.r7g.xlarge"
+    kms_key_arn  = "arn:aws:kms:eu-central-1:111122223333:key/11111111-1111-4111-8111-111111111111"
+    global       = { id = "ldgnf-shop-prod-orders" }
+    shards       = 2
+  }
+
+  expect_failures = [aws_memorydb_cluster.member]
+}
+
+run "refused_second_region_other_key" {
+  command   = plan
+  state_key = "second"
+
+  providers = {
+    aws = aws.frankfurt
+  }
+
+  variables {
+    node_type   = "db.r7g.xlarge"
+    kms_key_arn = "arn:aws:kms:eu-central-1:111122223333:key/mrk-11111111111141118111111111111111"
+    global      = { id = "ldgnf-shop-prod-orders" }
+    shards      = 2
+  }
+
+  expect_failures = [aws_memorydb_cluster.member]
+}
+
+run "refused_second_region_other_network" {
+  command   = plan
+  state_key = "second"
+
+  providers = {
+    aws = aws.frankfurt
+  }
+
+  variables {
+    node_type    = "db.r7g.xlarge"
+    kms_key_arn  = "arn:aws:kms:eu-central-1:111122223333:key/11111111-1111-4111-8111-111111111111"
+    global       = { id = "ldgnf-shop-prod-orders" }
+    shards       = 2
+    network_type = "ipv6"
+  }
+
+  expect_failures = [aws_memorydb_cluster.member]
+}
+
+run "second_region_stays" {
+  command   = apply
+  state_key = "second"
+
+  providers = {
+    aws = aws.frankfurt
+  }
+
+  variables {
+    node_type   = "db.r7g.xlarge"
+    kms_key_arn = "arn:aws:kms:eu-central-1:111122223333:key/11111111-1111-4111-8111-111111111111"
+    global      = { id = "ldgnf-shop-prod-orders" }
+    shards      = 2
+  }
+
+  assert {
+    condition     = aws_memorydb_cluster.member[0].arn == run.second_region.arn && aws_memorydb_cluster.member[0].num_replicas_per_shard == 1
+    error_message = "A joined Region can change its replicas."
+  }
+}
+
+run "first_apply_failed" {
+  command   = apply
+  state_key = "failed"
+
+  plan_options {
+    target = [terraform_data.created, aws_memorydb_subnet_group.this, aws_memorydb_acl.this]
+  }
+
+  assert {
+    condition     = aws_memorydb_acl.this.name == "shop-prod-orders" && aws_memorydb_subnet_group.this.name == "shop-prod-orders"
+    error_message = "This state has everything but the cluster."
+  }
+}
+
+run "global_after_a_failed_first_apply" {
+  command   = plan
+  state_key = "failed"
+
+  variables {
+    node_type = "db.r7g.xlarge"
+    global    = { create = true }
+  }
+
+  expect_failures = [terraform_data.created]
+}
+
+run "global_after_a_failed_first_apply_with_replace" {
+  command   = apply
+  state_key = "failed"
+
+  plan_options {
+    replace = [terraform_data.created]
+  }
+
+  variables {
+    node_type = "db.r7g.xlarge"
+    global    = { create = true }
+  }
+
+  assert {
+    condition     = terraform_data.created.output.kind == "first" && length(aws_memorydb_cluster.member) == 1
+    error_message = "With -replace a corrected global must work."
+  }
+}
+
+run "first_apply_failed_again" {
+  command   = apply
+  state_key = "failed-name"
+
+  plan_options {
+    target = [terraform_data.created, aws_memorydb_subnet_group.this, aws_memorydb_acl.this]
+  }
+
+  assert {
+    condition     = aws_memorydb_acl.this.name == "shop-prod-orders"
+    error_message = "This state has everything but the cluster."
+  }
+}
+
+run "other_name_after_a_failed_first_apply" {
+  command   = apply
+  state_key = "failed-name"
+
+  variables {
+    cluster_name = "shop-prod-basket"
+  }
+
+  assert {
+    condition     = aws_memorydb_cluster.this[0].name == "shop-prod-basket" && aws_memorydb_acl.this.name == "shop-prod-basket" && aws_memorydb_acl.this.user_names == toset(["shop-prod-basket-app"]) && aws_memorydb_subnet_group.this.name == "shop-prod-basket"
+    error_message = "While there is no cluster, a name must be free to change, with all that has the same name."
+  }
+}
+
+run "wrong_application" {
+  command   = plan
+  state_key = "wrong-application"
+
+  variables {
+    application = "Shop"
+  }
+
+  expect_failures = [var.application]
+}
+
+run "wrong_application_first_character" {
+  command   = plan
+  state_key = "wrong-application-first-character"
+
+  variables {
+    application = "1shop"
+  }
+
+  expect_failures = [var.application]
+}
+
+run "wrong_environment" {
+  command   = plan
+  state_key = "wrong-environment"
+
+  variables {
+    environment = "test"
   }
 
   expect_failures = [var.environment]
 }
 
-run "v2_application_uppercase" {
-  command = plan
+run "wrong_name" {
+  command   = plan
+  state_key = "wrong-name"
 
   variables {
-    application = "Orders"
-  }
-
-  expect_failures = [var.application]
-}
-
-run "v2_application_starts_with_digit" {
-  command = plan
-
-  variables {
-    application = "1orders"
-  }
-
-  expect_failures = [var.application]
-}
-
-run "v2_name_double_hyphen" {
-  command = plan
-
-  variables {
-    name = "session--store"
+    name = "orders-"
   }
 
   expect_failures = [var.name]
 }
 
-run "v2_name_trailing_hyphen" {
-  command = plan
+run "wrong_name_too_long" {
+  command   = plan
+  state_key = "wrong-name-too-long"
 
   variables {
-    name = "session-"
+    name         = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    cluster_name = "orders"
   }
 
   expect_failures = [var.name]
 }
 
-run "v2_rendered_name_too_long" {
-  command = plan
+run "wrong_cluster_name_too_long" {
+  command   = plan
+  state_key = "wrong-cluster-name-too-long"
 
   variables {
-    name = join("-", [for index in range(40) : "abcd"])
+    cluster_name   = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    users          = {}
+    existing_users = ["old-batch"]
   }
 
-  expect_failures = [var.name]
+  expect_failures = [var.cluster_name]
 }
 
-run "v3_too_many_tags" {
-  command = plan
+run "wrong_default_name_too_long" {
+  command   = plan
+  state_key = "wrong-default-name-too-long"
 
   variables {
-    tags = { for index in range(47) : "key${index}" => "value" }
+    name           = "orders-and-customers-of-all-shops"
+    users          = {}
+    existing_users = ["old-batch"]
+  }
+
+  expect_failures = [var.cluster_name]
+}
+
+run "wrong_cluster_name_double_hyphen" {
+  command   = plan
+  state_key = "wrong-cluster-name-double-hyphen"
+
+  variables {
+    cluster_name   = "shop--orders"
+    users          = {}
+    existing_users = ["old-batch"]
+  }
+
+  expect_failures = [var.cluster_name]
+}
+
+run "wrong_tags_too_many" {
+  command   = plan
+  state_key = "wrong-tags-too-many"
+
+  variables {
+    tags = { for number in range(47) : "key${number}" => "value" }
   }
 
   expect_failures = [var.tags]
 }
 
-run "v3_reserved_tag_prefix" {
-  command = plan
+run "wrong_tags_reserved" {
+  command   = plan
+  state_key = "wrong-tags-reserved"
 
   variables {
-    tags = { "aws:owner" = "x" }
+    tags = { "AWS:team" = "orders" }
   }
 
   expect_failures = [var.tags]
 }
 
-# ---------------------------------------------------------------------------------------------------
-# Negative runs: KMS (V4, X12)
-# ---------------------------------------------------------------------------------------------------
-
-run "v4_kms_alias_rejected" {
-  command = plan
+run "wrong_description_empty" {
+  command   = plan
+  state_key = "wrong-description-empty"
 
   variables {
-    kms_key_arn = "arn:aws:kms:us-east-1:111122223333:alias/memorydb"
+    description = ""
   }
 
-  expect_failures = [var.kms_key_arn]
+  expect_failures = [var.description]
 }
 
-run "v4_kms_aws_managed_alias_rejected" {
-  command = plan
+run "wrong_description_too_long" {
+  command   = plan
+  state_key = "wrong-description-too-long"
 
   variables {
-    kms_key_arn = "alias/aws/memorydb"
+    description = join("", [for number in range(256) : "a"])
   }
 
-  expect_failures = [var.kms_key_arn]
+  expect_failures = [var.description]
 }
 
-# The provider's kms_key_arn argument accepts only an ARN.
-run "v4_kms_key_id_rejected" {
-  command = plan
+run "wrong_engine" {
+  command   = plan
+  state_key = "wrong-engine"
 
   variables {
-    kms_key_arn = "0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
+    engine = "memcached"
   }
 
-  expect_failures = [var.kms_key_arn]
+  expect_failures = [var.engine]
 }
 
-# kms_key_arn = null is rejected by nullable = false before any validation runs ("required
-# variable may not be set to null"). Terraform reports that as a hard error, not a checkable
-# failure, so expect_failures cannot catch it and a null run would abort this file. The empty
-# string is the checkable form of a missing key.
-run "kms_key_empty" {
-  command = plan
+run "wrong_valkey_version" {
+  command   = plan
+  state_key = "wrong-valkey-version"
 
   variables {
-    kms_key_arn = ""
+    engine_version = "7.1"
   }
 
-  expect_failures = [var.kms_key_arn]
+  expect_failures = [var.engine_version]
 }
 
-run "x12_kms_disabled" {
-  command = plan
-
-  override_data {
-    target = data.aws_kms_key.this
-    values = {
-      arn            = "arn:aws:kms:us-east-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
-      aws_account_id = "111122223333"
-      enabled        = false
-      key_state      = "Disabled"
-      key_manager    = "CUSTOMER"
-      key_spec       = "SYMMETRIC_DEFAULT"
-      key_usage      = "ENCRYPT_DECRYPT"
-    }
-  }
-
-  expect_failures = [data.aws_kms_key.this]
-}
-
-run "x12_kms_aws_managed" {
-  command = plan
-
-  override_data {
-    target = data.aws_kms_key.this
-    values = {
-      arn            = "arn:aws:kms:us-east-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
-      aws_account_id = "111122223333"
-      enabled        = true
-      key_state      = "Enabled"
-      key_manager    = "AWS"
-      key_spec       = "SYMMETRIC_DEFAULT"
-      key_usage      = "ENCRYPT_DECRYPT"
-    }
-  }
-
-  expect_failures = [data.aws_kms_key.this]
-}
-
-run "x12_kms_rsa" {
-  command = plan
-
-  override_data {
-    target = data.aws_kms_key.this
-    values = {
-      arn            = "arn:aws:kms:us-east-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
-      aws_account_id = "111122223333"
-      enabled        = true
-      key_state      = "Enabled"
-      key_manager    = "CUSTOMER"
-      key_spec       = "RSA_2048"
-      key_usage      = "ENCRYPT_DECRYPT"
-    }
-  }
-
-  expect_failures = [data.aws_kms_key.this]
-}
-
-run "x12_kms_wrong_usage" {
-  command = plan
-
-  override_data {
-    target = data.aws_kms_key.this
-    values = {
-      arn            = "arn:aws:kms:us-east-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
-      aws_account_id = "111122223333"
-      enabled        = true
-      key_state      = "Enabled"
-      key_manager    = "CUSTOMER"
-      key_spec       = "SYMMETRIC_DEFAULT"
-      key_usage      = "GENERATE_VERIFY_MAC"
-    }
-  }
-
-  expect_failures = [data.aws_kms_key.this]
-}
-
-run "x12_kms_other_account" {
-  command = plan
+run "wrong_valkey_patch_version" {
+  command   = plan
+  state_key = "wrong-valkey-patch-version"
 
   variables {
-    kms_key_arn = "arn:aws:kms:us-east-1:000000000000:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
+    engine_version = "7.2.6"
   }
 
-  override_data {
-    target = data.aws_kms_key.this
-    values = {
-      arn            = "arn:aws:kms:us-east-1:000000000000:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
-      aws_account_id = "000000000000"
-      enabled        = true
-      key_state      = "Enabled"
-      key_manager    = "CUSTOMER"
-      key_spec       = "SYMMETRIC_DEFAULT"
-      key_usage      = "ENCRYPT_DECRYPT"
-    }
-  }
-
-  expect_failures = [data.aws_kms_key.this]
+  expect_failures = [var.engine_version]
 }
 
-run "x12_kms_other_region" {
-  command = plan
+run "wrong_redis_version" {
+  command   = plan
+  state_key = "wrong-redis-version"
 
   variables {
-    kms_key_arn = "arn:aws:kms:eu-west-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
+    engine         = "redis"
+    engine_version = "6.2"
   }
 
-  override_data {
-    target = data.aws_kms_key.this
-    values = {
-      arn            = "arn:aws:kms:eu-west-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
-      aws_account_id = "111122223333"
-      enabled        = true
-      key_state      = "Enabled"
-      key_manager    = "CUSTOMER"
-      key_spec       = "SYMMETRIC_DEFAULT"
-      key_usage      = "ENCRYPT_DECRYPT"
-    }
-  }
-
-  expect_failures = [data.aws_kms_key.this]
+  expect_failures = [var.engine_version]
 }
 
-run "x12_kms_other_partition" {
-  command = plan
+run "wrong_node_type" {
+  command   = plan
+  state_key = "wrong-node-type"
 
   variables {
-    kms_key_arn = "arn:aws-us-gov:kms:us-east-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
+    node_type = "db.r5.large"
   }
 
-  override_data {
-    target = data.aws_kms_key.this
-    values = {
-      arn            = "arn:aws-us-gov:kms:us-east-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
-      aws_account_id = "111122223333"
-      enabled        = true
-      key_state      = "Enabled"
-      key_manager    = "CUSTOMER"
-      key_spec       = "SYMMETRIC_DEFAULT"
-      key_usage      = "ENCRYPT_DECRYPT"
-    }
-  }
-
-  expect_failures = [data.aws_kms_key.this]
+  expect_failures = [var.node_type]
 }
 
-# ---------------------------------------------------------------------------------------------------
-# Negative runs: node type, engine, topology, HA (V5 to V7, X2, X3, X4)
-# ---------------------------------------------------------------------------------------------------
-
-run "v5_node_type_unsupported_family" {
-  command = plan
+run "wrong_node_type_tiering_size" {
+  command   = plan
+  state_key = "wrong-node-type-tiering-size"
 
   variables {
-    cluster = { node_type = "db.r5.large" }
+    node_type = "db.r6gd.large"
   }
 
-  expect_failures = [var.cluster]
+  expect_failures = [var.node_type]
 }
 
-run "v5_node_type_unsupported_size" {
-  command = plan
+run "wrong_shards_zero" {
+  command   = plan
+  state_key = "wrong-shards-zero"
 
   variables {
-    cluster = { node_type = "db.t4g.large" }
+    shards = 0
   }
 
-  expect_failures = [var.cluster]
+  expect_failures = [var.shards]
 }
 
-run "v5_node_type_r6gd_large" {
-  command = plan
+run "wrong_shards_fraction" {
+  command   = plan
+  state_key = "wrong-shards-fraction"
 
   variables {
-    cluster = { node_type = "db.r6gd.large" }
+    shards = 1.5
   }
 
-  expect_failures = [var.cluster]
+  expect_failures = [var.shards]
 }
 
-run "v5_node_type_malformed" {
-  command = plan
+run "wrong_too_many_nodes" {
+  command   = plan
+  state_key = "wrong-too-many-nodes"
 
   variables {
-    cluster = { node_type = "cache.r7g.large" }
+    shards = 251
   }
 
-  expect_failures = [var.cluster]
+  expect_failures = [var.shards]
 }
 
-run "v6_engine_version_redis" {
-  command = plan
+run "wrong_replicas_too_many" {
+  command   = plan
+  state_key = "wrong-replicas-too-many"
 
   variables {
-    cluster = { engine_version = "6.2" }
+    replicas = 6
   }
 
-  expect_failures = [var.cluster]
+  expect_failures = [var.replicas]
 }
 
-run "v6_engine_version_patch" {
-  command = plan
+run "wrong_replicas_negative" {
+  command   = plan
+  state_key = "wrong-replicas-negative"
 
   variables {
-    cluster = { engine_version = "7.2.6" }
+    replicas = -1
   }
 
-  expect_failures = [var.cluster]
+  expect_failures = [var.replicas]
 }
 
-run "v7_too_many_replicas" {
-  command = plan
+run "wrong_replicas_fraction" {
+  command   = plan
+  state_key = "wrong-replicas-fraction"
 
   variables {
-    topology = { replicas_per_shard = 6 }
+    replicas = 0.5
   }
 
-  expect_failures = [var.topology]
+  expect_failures = [var.replicas]
 }
 
-run "v7_zero_shards" {
-  command = plan
+run "wrong_subnet_id" {
+  command   = plan
+  state_key = "wrong-subnet-id"
 
   variables {
-    topology = { shards = 0 }
+    subnet_ids = ["subnet-1", "subnet-0a1b2c3d4e5f60002"]
   }
 
-  expect_failures = [var.topology]
+  expect_failures = [var.subnet_ids]
 }
 
-run "v7_fractional_shards" {
-  command = plan
+run "wrong_subnets_missing" {
+  command   = plan
+  state_key = "wrong-subnets-missing"
 
   variables {
-    topology = { shards = 1.5 }
+    subnet_ids = []
+    replicas   = 0
   }
 
-  expect_failures = [var.topology]
+  expect_failures = [var.subnet_ids]
 }
 
-run "x2_multi_az_without_replicas" {
-  command = plan
+run "wrong_subnets_twice" {
+  command   = plan
+  state_key = "wrong-subnets-twice"
 
   variables {
-    topology = { replicas_per_shard = 0 }
+    subnet_ids = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60001"]
   }
 
-  expect_failures = [var.ha]
+  expect_failures = [var.subnet_ids]
 }
 
-run "x3_multi_az_one_subnet" {
-  command = plan
+run "wrong_subnets_too_many" {
+  command   = plan
+  state_key = "wrong-subnets-too-many"
 
   variables {
-    network = {
-      vpc_id     = "vpc-0123456789abcdef0"
-      subnet_ids = ["subnet-0123456789abcdef0"]
-    }
+    subnet_ids = [for number in range(10, 31) : "subnet-0a1b2c3d4e5f600${number}"]
   }
 
-  expect_failures = [var.network]
+  expect_failures = [var.subnet_ids]
 }
 
-run "x3_multi_az_subnets_in_one_az" {
-  command = plan
-
-  override_data {
-    target = data.aws_subnet.this["1"]
-    values = {
-      vpc_id            = "vpc-0123456789abcdef0"
-      availability_zone = "us-east-1a"
-    }
-  }
-
-  expect_failures = [aws_memorydb_cluster.this]
-}
-
-run "x4_subnet_in_other_vpc" {
-  command = plan
-
-  override_data {
-    target = data.aws_subnet.this["1"]
-    values = {
-      vpc_id            = "vpc-0fffffffffffffff0"
-      availability_zone = "us-east-1b"
-    }
-  }
-
-  expect_failures = [aws_memorydb_cluster.this]
-}
-
-# ---------------------------------------------------------------------------------------------------
-# Negative runs: access (V8 to V10, X1, X5, X6)
-# ---------------------------------------------------------------------------------------------------
-
-run "x1_both_modes" {
-  command = plan
+run "wrong_one_subnet_with_replica" {
+  command   = plan
+  state_key = "wrong-one-subnet-with-replica"
 
   variables {
-    access = {
-      acl_name = "shared-readers"
-      users    = { app = {} }
-    }
+    subnet_ids = ["subnet-0a1b2c3d4e5f60001"]
   }
 
-  expect_failures = [var.access]
+  expect_failures = [var.subnet_ids]
 }
 
-run "x1_acl_and_existing_users" {
-  command = plan
+run "wrong_security_groups_missing" {
+  command   = plan
+  state_key = "wrong-security-groups-missing"
 
   variables {
-    access = {
-      acl_name            = "shared-readers"
-      existing_user_names = ["legacy-user"]
-    }
+    security_group_ids = []
   }
 
-  expect_failures = [var.access]
+  expect_failures = [var.security_group_ids]
 }
 
-run "x1_neither_mode" {
-  command = plan
+run "wrong_security_group" {
+  command   = plan
+  state_key = "wrong-security-group"
 
   variables {
-    access = {}
+    security_group_ids = ["default"]
   }
 
-  expect_failures = [var.access]
+  expect_failures = [var.security_group_ids]
 }
 
-run "v8_user_key_default" {
-  command = plan
+run "wrong_security_groups_twice" {
+  command   = plan
+  state_key = "wrong-security-groups-twice"
 
   variables {
-    access = {
-      users = { default = {} }
-    }
+    security_group_ids = ["sg-0a1b2c3d4e5f60001", "sg-0a1b2c3d4e5f60001"]
   }
 
-  expect_failures = [var.access]
+  expect_failures = [var.security_group_ids]
 }
 
-run "v8_user_key_uppercase" {
-  command = plan
+run "wrong_network_type" {
+  command   = plan
+  state_key = "wrong-network-type"
 
   variables {
-    access = {
-      users = { Reader = {} }
-    }
+    network_type = "dualstack"
   }
 
-  expect_failures = [var.access]
+  expect_failures = [var.network_type]
 }
 
-run "v8_user_key_too_long" {
-  command = plan
+run "wrong_no_users" {
+  command   = plan
+  state_key = "wrong-no-users"
 
   variables {
-    access = {
-      users = { (join("", [for index in range(41) : "a"])) = {} }
-    }
+    users = {}
   }
 
-  expect_failures = [var.access]
+  expect_failures = [var.users]
 }
 
-run "v8_existing_user_default" {
-  command = plan
+run "wrong_users_with_open_access" {
+  command   = plan
+  state_key = "wrong-users-with-open-access"
 
   variables {
-    access = {
-      existing_user_names = ["default"]
-    }
+    open_access = true
   }
 
-  expect_failures = [var.access]
+  expect_failures = [var.users]
 }
 
-run "v8_existing_user_name_over_40" {
-  command = plan
+run "wrong_existing_users_with_open_access" {
+  command   = plan
+  state_key = "wrong-existing-users-with-open-access"
 
   variables {
-    access = {
-      existing_user_names = [join("", [for index in range(41) : "a"])]
-    }
+    users          = {}
+    existing_users = ["old-batch"]
+    open_access    = true
   }
 
-  expect_failures = [var.access]
+  expect_failures = [var.users]
 }
 
-run "v8_existing_user_name_pattern" {
-  command = plan
+run "wrong_users_too_many" {
+  command   = plan
+  state_key = "wrong-users-too-many"
 
   variables {
-    access = {
-      existing_user_names = ["Legacy_User"]
-    }
+    existing_users = [for number in range(100) : "user${number}"]
   }
 
-  expect_failures = [var.access]
+  expect_failures = [var.users]
 }
 
-# app-dev-cache-legacy is the name the module gives the access.users key legacy.
-run "v8_existing_user_matches_module_user" {
-  command = plan
+run "wrong_user_label" {
+  command   = plan
+  state_key = "wrong-user-label"
 
   variables {
-    access = {
-      users               = { legacy = {} }
-      existing_user_names = ["app-dev-cache-legacy"]
-    }
+    users = { App = { access_string = "on ~* +@all" } }
   }
 
-  expect_failures = [var.access]
+  expect_failures = [var.users]
 }
 
-# app-dev-cache-reporting-service-long-name is 41 characters; the module renders it hash-truncated.
-run "v8_existing_user_matches_truncated_module_user" {
-  command = plan
+run "wrong_user_name_too_long" {
+  command   = plan
+  state_key = "wrong-user-name-too-long"
 
   variables {
-    access = {
-      users               = { reporting-service-long-name = {} }
-      existing_user_names = ["app-dev-cache-reporting-service-lo-42e8a"]
-    }
+    users = { application-of-the-whole-shop = { access_string = "on ~* +@all" } }
   }
 
-  expect_failures = [var.access]
+  expect_failures = [var.users]
 }
 
-# app-dev-cache-abcdefghijklmnopqrstuvwxyz is exactly 40 characters; the module keeps it as is.
-run "v8_existing_user_matches_40_character_module_user" {
-  command = plan
+run "wrong_user_null" {
+  command   = plan
+  state_key = "wrong-user-null"
 
   variables {
-    access = {
-      users               = { abcdefghijklmnopqrstuvwxyz = {} }
-      existing_user_names = ["app-dev-cache-abcdefghijklmnopqrstuvwxyz"]
-    }
+    users = { app = null }
   }
 
-  expect_failures = [var.access]
+  expect_failures = [var.users]
 }
 
-# The 34-character cut of app-dev-cache-abcdefghijklmnopqrs-tuvwxyz ends in a hyphen, which the module
-# drops before the hash.
-run "v8_existing_user_matches_hyphen_cut_module_user" {
-  command = plan
+run "wrong_access_string_without_on" {
+  command   = plan
+  state_key = "wrong-access-string-without-on"
 
   variables {
-    access = {
-      users               = { abcdefghijklmnopqrs-tuvwxyz = {} }
-      existing_user_names = ["app-dev-cache-abcdefghijklmnopqrs-690e8"]
-    }
+    users = { app = { access_string = "~* +@all" } }
   }
 
-  expect_failures = [var.access]
+  expect_failures = [var.users]
 }
 
-run "v8_too_many_users" {
-  command = plan
+run "wrong_access_string_null" {
+  command   = plan
+  state_key = "wrong-access-string-null"
 
   variables {
-    access = {
-      users               = { for index in range(60) : "user${index}" => {} }
-      existing_user_names = [for index in range(41) : "legacy${index}"]
-    }
+    users = { app = { access_string = null } }
   }
 
-  expect_failures = [var.access]
+  expect_failures = [var.users]
 }
 
-run "v9_access_string_off" {
-  command = plan
+run "wrong_access_string_with_password" {
+  command   = plan
+  state_key = "wrong-access-string-with-password"
 
   variables {
-    access = {
-      users = { app = { access_string = "off ~* +@all" } }
-    }
+    users = { app = { access_string = "on >example ~* +@all" } }
   }
 
-  expect_failures = [var.access]
+  expect_failures = [var.users]
 }
 
-run "v9_access_string_without_on" {
-  command = plan
+run "wrong_access_string_nopass" {
+  command   = plan
+  state_key = "wrong-access-string-nopass"
 
   variables {
-    access = {
-      users = { app = { access_string = "~* -@all +@read" } }
-    }
+    users = { app = { access_string = "on nopass ~* +@all" } }
   }
 
-  expect_failures = [var.access]
+  expect_failures = [var.users]
 }
 
-run "v9_access_string_reset" {
-  command = plan
+run "wrong_access_string_reset" {
+  command   = plan
+  state_key = "wrong-access-string-reset"
 
   variables {
-    access = {
-      users = { app = { access_string = "on reset ~* +@read" } }
-    }
+    users = { app = { access_string = "on ~* reset" } }
   }
 
-  expect_failures = [var.access]
+  expect_failures = [var.users]
 }
 
-run "v9_access_string_empty" {
-  command = plan
+run "wrong_access_string_spaces" {
+  command   = plan
+  state_key = "wrong-access-string-spaces"
 
   variables {
-    access = {
-      users = { app = { access_string = "" } }
-    }
+    users = { app = { access_string = "on  ~* +@all" } }
   }
 
-  expect_failures = [var.access]
+  expect_failures = [var.users]
 }
 
-run "v10_acl_open_access" {
-  command = plan
+run "wrong_user_twice" {
+  command   = plan
+  state_key = "wrong-user-twice"
 
   variables {
-    access = { acl_name = "open-access" }
+    existing_users = ["shop-prod-orders-app"]
   }
 
-  expect_failures = [var.access]
+  expect_failures = [var.users]
 }
 
-run "v10_acl_name_pattern" {
-  command = plan
+run "wrong_existing_user" {
+  command   = plan
+  state_key = "wrong-existing-user"
 
   variables {
-    access = { acl_name = "Shared_ACL" }
+    existing_users = ["Old"]
   }
 
-  expect_failures = [var.access]
+  expect_failures = [var.existing_users]
 }
 
-run "v10_acl_name_too_long" {
-  command = plan
+run "wrong_existing_user_default" {
+  command   = plan
+  state_key = "wrong-existing-user-default"
 
   variables {
-    access = { acl_name = join("", [for index in range(41) : "a"]) }
+    existing_users = ["default"]
   }
 
-  expect_failures = [var.access]
+  expect_failures = [var.existing_users]
 }
 
-run "x5_existing_acl_holds_default_user" {
-  command = plan
+run "wrong_parameter_name" {
+  command   = plan
+  state_key = "wrong-parameter-name"
 
   variables {
-    access = { acl_name = "legacy-open" }
-  }
-
-  override_data {
-    target = data.aws_memorydb_acl.existing[0]
-    values = {
-      name       = "legacy-open"
-      user_names = ["default"]
-    }
-  }
-
-  expect_failures = [data.aws_memorydb_acl.existing]
-}
-
-# ---------------------------------------------------------------------------------------------------
-# Negative runs: parameters, backup, maintenance (V11, V12, X9, X10)
-# ---------------------------------------------------------------------------------------------------
-
-run "parameters_empty_value" {
-  command = plan
-
-  variables {
-    parameters = { "maxmemory-policy" = " " }
+    parameters = { Timeout = "300" }
   }
 
   expect_failures = [var.parameters]
 }
 
-run "v11_retention_zero" {
-  command = plan
+run "wrong_parameter_empty" {
+  command   = plan
+  state_key = "wrong-parameter-empty"
 
   variables {
-    backup = { retention_days = 0 }
+    parameters = { notify-keyspace-events = "" }
   }
 
-  expect_failures = [var.backup]
+  expect_failures = [var.parameters]
 }
 
-run "v11_retention_too_long" {
-  command = plan
+run "wrong_parameter_null" {
+  command   = plan
+  state_key = "wrong-parameter-null"
 
   variables {
-    backup = { retention_days = 36 }
+    parameters = { timeout = null }
   }
 
-  expect_failures = [var.backup]
+  expect_failures = [var.parameters]
 }
 
-run "v11_window_malformed" {
-  command = plan
+run "wrong_parameters_with_global" {
+  command   = plan
+  state_key = "wrong-parameters-with-global"
 
   variables {
-    backup = { window = "3:00-4:00" }
+    parameters = { timeout = "300" }
+    global     = { create = true }
+    node_type  = "db.r7g.xlarge"
   }
 
-  expect_failures = [var.backup]
+  expect_failures = [var.parameters]
 }
 
-run "v11_window_too_short" {
-  command = plan
+run "wrong_search_value" {
+  command   = plan
+  state_key = "wrong-search-value"
 
   variables {
-    backup = { window = "03:00-03:30" }
+    parameters = { search-enabled = "on" }
   }
 
-  expect_failures = [var.backup]
+  expect_failures = [var.parameters]
 }
 
-run "v11_final_equals_restore" {
-  command = plan
+run "wrong_search_with_shards" {
+  command   = plan
+  state_key = "wrong-search-with-shards"
 
   variables {
-    backup = { final_snapshot_name = "app-dev-seed", restore_snapshot_name = "app-dev-seed" }
+    parameters = { search-enabled = "yes" }
+    shards     = 2
   }
 
-  expect_failures = [var.backup]
+  expect_failures = [var.parameters]
 }
 
-run "v11_snapshot_name_invalid" {
-  command = plan
+run "wrong_search_with_tiering" {
+  command   = plan
+  state_key = "wrong-search-with-tiering"
 
   variables {
-    backup = { final_snapshot_name = "Final_Snapshot" }
+    parameters = { search-enabled = "yes" }
+    node_type  = "db.r6gd.xlarge"
   }
 
-  expect_failures = [var.backup]
+  expect_failures = [var.parameters]
 }
 
-run "v11_final_name_without_final_snapshot" {
-  command = plan
+run "wrong_search_with_old_version" {
+  command   = plan
+  state_key = "wrong-search-with-old-version"
 
   variables {
-    backup = { final_snapshot = false, final_snapshot_name = "app-dev-cache-last" }
+    parameters     = { search-enabled = "yes" }
+    engine         = "redis"
+    engine_version = "7.0"
   }
 
-  expect_failures = [var.backup]
+  expect_failures = [var.parameters]
 }
 
-run "x9_restore_tiering_mismatch" {
-  command = plan
+run "wrong_policy_with_tiering" {
+  command   = plan
+  state_key = "wrong-policy-with-tiering"
 
   variables {
-    backup = { restore_snapshot_name = "app-dev-tiered-seed" }
+    parameters = { maxmemory-policy = "allkeys-lfu" }
+    node_type  = "db.r6gd.xlarge"
   }
 
-  override_data {
-    target = data.aws_memorydb_snapshot.restore[0]
-    values = {
-      cluster_configuration = [
-        {
-          description              = "tiered seed"
-          engine                   = "valkey"
-          engine_version           = "7.3"
-          maintenance_window       = "sun:05:00-sun:06:00"
-          name                     = "app-dev-tiered"
-          node_type                = "db.r6gd.xlarge"
-          num_shards               = 1
-          parameter_group_name     = "default.memorydb-valkey7"
-          port                     = 6379
-          snapshot_retention_limit = 7
-          snapshot_window          = "03:00-04:00"
-          subnet_group_name        = "app-dev-tiered"
-          topic_arn                = ""
-          vpc_id                   = "vpc-0123456789abcdef0"
-        }
-      ]
-    }
-  }
-
-  expect_failures = [data.aws_memorydb_snapshot.restore]
+  expect_failures = [var.parameters]
 }
 
-run "x10_restore_snapshot_missing" {
-  command = plan
+run "wrong_encryption" {
+  command   = plan
+  state_key = "wrong-encryption"
 
   variables {
-    backup = { restore_snapshot_name = "app-dev-missing" }
+    encryption  = "off"
+    kms_key_arn = null
   }
 
-  override_data {
-    target = data.aws_memorydb_snapshot.restore[0]
-    values = {
-      cluster_configuration = []
-    }
-  }
-
-  expect_failures = [data.aws_memorydb_snapshot.restore]
+  expect_failures = [var.encryption]
 }
 
-run "v12_maintenance_window_malformed" {
-  command = plan
+run "wrong_key_alias" {
+  command   = plan
+  state_key = "wrong-key-alias"
 
   variables {
-    maintenance = { window = "Sun:05:00-Sun:06:00" }
+    kms_key_arn = "arn:aws:kms:us-east-1:111122223333:alias/orders"
   }
 
-  expect_failures = [var.maintenance]
+  expect_failures = [var.kms_key_arn]
 }
 
-run "v12_maintenance_window_too_short" {
-  command = plan
+run "wrong_key_id" {
+  command   = plan
+  state_key = "wrong-key-id"
 
   variables {
-    maintenance = { window = "sun:05:00-sun:05:30" }
+    kms_key_arn = "11111111-1111-4111-8111-111111111111"
   }
 
-  expect_failures = [var.maintenance]
+  expect_failures = [var.kms_key_arn]
 }
 
-# ---------------------------------------------------------------------------------------------------
-# Negative runs: notification topic (V13, X11)
-# ---------------------------------------------------------------------------------------------------
-
-run "v13_notification_not_sns" {
-  command = plan
+run "wrong_key_missing" {
+  command   = plan
+  state_key = "wrong-key-missing"
 
   variables {
-    notification_topic_arn = "arn:aws:sqs:us-east-1:111122223333:memorydb-events"
+    kms_key_arn = null
+  }
+
+  expect_failures = [var.kms_key_arn]
+}
+
+run "wrong_key_with_aws_key" {
+  command   = plan
+  state_key = "wrong-key-with-aws-key"
+
+  variables {
+    encryption = "aws_key"
+  }
+
+  expect_failures = [var.kms_key_arn]
+}
+
+run "wrong_key_region" {
+  command   = plan
+  state_key = "wrong-key-region"
+
+  variables {
+    kms_key_arn = "arn:aws:kms:eu-central-1:111122223333:key/11111111-1111-4111-8111-111111111111"
+  }
+
+  expect_failures = [data.aws_kms_key.this]
+}
+
+run "disabled_key" {
+  command   = plan
+  state_key = "disabled-key"
+
+  providers = {
+    aws = aws.disabled_key
+  }
+
+  expect_failures = [data.aws_kms_key.this]
+}
+
+run "aws_managed_key" {
+  command   = plan
+  state_key = "aws-managed-key"
+
+  providers = {
+    aws = aws.aws_managed_key
+  }
+
+  expect_failures = [data.aws_kms_key.this]
+}
+
+run "wrong_spec" {
+  command   = plan
+  state_key = "wrong-spec"
+
+  providers = {
+    aws = aws.wrong_spec
+  }
+
+  expect_failures = [data.aws_kms_key.this]
+}
+
+run "wrong_usage" {
+  command   = plan
+  state_key = "wrong-usage"
+
+  providers = {
+    aws = aws.wrong_usage
+  }
+
+  expect_failures = [data.aws_kms_key.this]
+}
+
+run "foreign_key" {
+  command   = plan
+  state_key = "foreign-key"
+
+  providers = {
+    aws = aws.foreign_key
+  }
+
+  expect_failures = [data.aws_kms_key.this]
+}
+
+run "wrong_retention_too_long" {
+  command   = plan
+  state_key = "wrong-retention-too-long"
+
+  variables {
+    backup_retention_days = 36
+  }
+
+  expect_failures = [var.backup_retention_days]
+}
+
+run "wrong_retention_negative" {
+  command   = plan
+  state_key = "wrong-retention-negative"
+
+  variables {
+    backup_retention_days = -1
+  }
+
+  expect_failures = [var.backup_retention_days]
+}
+
+run "wrong_retention_fraction" {
+  command   = plan
+  state_key = "wrong-retention-fraction"
+
+  variables {
+    backup_retention_days = 1.5
+  }
+
+  expect_failures = [var.backup_retention_days]
+}
+
+run "wrong_backup_window" {
+  command   = plan
+  state_key = "wrong-backup-window"
+
+  variables {
+    backup_window = "1:00-2:00"
+  }
+
+  expect_failures = [var.backup_window]
+}
+
+run "wrong_backup_window_too_short" {
+  command   = plan
+  state_key = "wrong-backup-window-too-short"
+
+  variables {
+    backup_window = "23:30-00:29"
+  }
+
+  expect_failures = [var.backup_window]
+}
+
+run "wrong_restore_empty" {
+  command   = plan
+  state_key = "wrong-restore-empty"
+
+  variables {
+    restore = {}
+  }
+
+  expect_failures = [var.restore]
+}
+
+run "wrong_restore_both" {
+  command   = plan
+  state_key = "wrong-restore-both"
+
+  variables {
+    restore = { snapshot_name = "old", s3_arns = ["arn:aws:s3:::shop-backups/orders.rdb"] }
+  }
+
+  expect_failures = [var.restore]
+}
+
+run "wrong_restore_snapshot_arn" {
+  command   = plan
+  state_key = "wrong-restore-snapshot-arn"
+
+  variables {
+    restore = { snapshot_name = "arn:aws:memorydb:us-east-1:111122223333:snapshot/old" }
+  }
+
+  expect_failures = [var.restore]
+}
+
+run "wrong_restore_files_empty" {
+  command   = plan
+  state_key = "wrong-restore-files-empty"
+
+  variables {
+    restore = { s3_arns = [] }
+  }
+
+  expect_failures = [var.restore]
+}
+
+run "wrong_restore_file_with_comma" {
+  command   = plan
+  state_key = "wrong-restore-file-with-comma"
+
+  variables {
+    restore = { s3_arns = ["arn:aws:s3:::shop-backups/a,b.rdb"] }
+  }
+
+  expect_failures = [var.restore]
+}
+
+run "wrong_restore_in_second_region" {
+  command   = plan
+  state_key = "wrong-restore-in-second-region"
+
+  variables {
+    restore   = { snapshot_name = "old" }
+    global    = { id = "ldgnf-shop-prod-orders" }
+    node_type = "db.r7g.xlarge"
+  }
+
+  expect_failures = [var.restore]
+}
+
+run "wrong_maintenance_window" {
+  command   = plan
+  state_key = "wrong-maintenance-window"
+
+  variables {
+    maintenance_window = "sunday"
+  }
+
+  expect_failures = [var.maintenance_window]
+}
+
+run "wrong_maintenance_window_too_short" {
+  command   = plan
+  state_key = "wrong-maintenance-window-too-short"
+
+  variables {
+    maintenance_window = "sun:03:00-sun:03:59"
+  }
+
+  expect_failures = [var.maintenance_window]
+}
+
+run "wrong_global_empty" {
+  command   = plan
+  state_key = "wrong-global-empty"
+
+  variables {
+    node_type = "db.r7g.xlarge"
+    global    = {}
+  }
+
+  expect_failures = [var.global]
+}
+
+run "wrong_global_both" {
+  command   = plan
+  state_key = "wrong-global-both"
+
+  variables {
+    node_type = "db.r7g.xlarge"
+    global    = { create = true, id = "ldgnf-shop-prod-orders" }
+  }
+
+  expect_failures = [var.global]
+}
+
+run "wrong_global_id" {
+  command   = plan
+  state_key = "wrong-global-id"
+
+  variables {
+    node_type = "db.r7g.xlarge"
+    global    = { id = "shop" }
+  }
+
+  expect_failures = [var.global]
+}
+
+run "wrong_global_small_node" {
+  command   = plan
+  state_key = "wrong-global-small-node"
+
+  variables {
+    global = { create = true }
+  }
+
+  expect_failures = [var.global]
+}
+
+run "wrong_global_old_node" {
+  command   = plan
+  state_key = "wrong-global-old-node"
+
+  variables {
+    global    = { create = true }
+    node_type = "db.r6g.xlarge"
+  }
+
+  expect_failures = [var.global]
+}
+
+run "wrong_global_old_version" {
+  command   = plan
+  state_key = "wrong-global-old-version"
+
+  variables {
+    node_type      = "db.r7g.xlarge"
+    global         = { create = true }
+    engine_version = "7.2"
+  }
+
+  expect_failures = [var.global]
+}
+
+run "wrong_global_redis" {
+  command   = plan
+  state_key = "wrong-global-redis"
+
+  variables {
+    node_type      = "db.r7g.xlarge"
+    global         = { create = true }
+    engine         = "redis"
+    engine_version = "7.1"
+  }
+
+  expect_failures = [var.global]
+}
+
+run "wrong_notification_topic" {
+  command   = plan
+  state_key = "wrong-notification-topic"
+
+  variables {
+    notification_topic_arn = "arn:aws:sns:us-east-1:111122223333:messages.fifo"
   }
 
   expect_failures = [var.notification_topic_arn]
 }
 
-run "v13_notification_fifo" {
-  command = plan
+run "wrong_notification_topic_region" {
+  command   = plan
+  state_key = "wrong-notification-topic-region"
 
   variables {
-    notification_topic_arn = "arn:aws:sns:us-east-1:111122223333:memorydb-events.fifo"
-  }
-
-  expect_failures = [var.notification_topic_arn]
-}
-
-run "x11_notification_other_account" {
-  command = plan
-
-  variables {
-    notification_topic_arn = "arn:aws:sns:us-east-1:000000000000:memorydb-events"
+    notification_topic_arn = "arn:aws:sns:eu-central-1:111122223333:messages"
   }
 
   expect_failures = [aws_memorydb_cluster.this]
 }
 
-run "x11_notification_other_region" {
-  command = plan
+run "wrong_notification_topic_account" {
+  command   = plan
+  state_key = "wrong-notification-topic-account"
 
   variables {
-    notification_topic_arn = "arn:aws:sns:eu-west-1:111122223333:memorydb-events"
+    notification_topic_arn = "arn:aws:sns:us-east-1:444455556666:messages"
   }
 
   expect_failures = [aws_memorydb_cluster.this]
 }
 
-# ---------------------------------------------------------------------------------------------------
-# Negative runs: network (V14)
-# ---------------------------------------------------------------------------------------------------
-
-run "v14_cidr_open_to_world" {
-  command = plan
+run "wrong_notification_topic_account_global" {
+  command   = plan
+  state_key = "wrong-notification-topic-account-global"
 
   variables {
-    network = {
-      vpc_id            = "vpc-0123456789abcdef0"
-      subnet_ids        = ["subnet-0123456789abcdef0", "subnet-0123456789abcdef1"]
-      ingress_cidr_ipv4 = { anywhere = "0.0.0.0/0" }
-    }
+    node_type              = "db.r7g.xlarge"
+    global                 = { create = true }
+    shards                 = 2
+    notification_topic_arn = "arn:aws:sns:us-east-1:444455556666:messages"
   }
 
-  expect_failures = [var.network]
+  expect_failures = [aws_memorydb_cluster.member]
 }
 
-run "v14_cidr_any_slash_zero" {
-  command = plan
+run "wrong_alarm_topic" {
+  command   = plan
+  state_key = "wrong-alarm-topic"
 
   variables {
-    network = {
-      vpc_id            = "vpc-0123456789abcdef0"
-      subnet_ids        = ["subnet-0123456789abcdef0", "subnet-0123456789abcdef1"]
-      ingress_cidr_ipv4 = { wide = "10.0.0.0/0" }
-    }
-  }
-
-  expect_failures = [var.network]
-}
-
-run "v14_cidr_ipv6_rejected" {
-  command = plan
-
-  variables {
-    network = {
-      vpc_id            = "vpc-0123456789abcdef0"
-      subnet_ids        = ["subnet-0123456789abcdef0", "subnet-0123456789abcdef1"]
-      ingress_cidr_ipv4 = { v6 = "2001:db8::/32" }
-    }
-  }
-
-  expect_failures = [var.network]
-}
-
-run "v14_bad_security_group_id" {
-  command = plan
-
-  variables {
-    network = {
-      vpc_id                     = "vpc-0123456789abcdef0"
-      subnet_ids                 = ["subnet-0123456789abcdef0", "subnet-0123456789abcdef1"]
-      ingress_security_group_ids = { app = "app-clients" }
-    }
-  }
-
-  expect_failures = [var.network]
-}
-
-run "v14_bad_additional_security_group_id" {
-  command = plan
-
-  variables {
-    network = {
-      vpc_id                        = "vpc-0123456789abcdef0"
-      subnet_ids                    = ["subnet-0123456789abcdef0", "subnet-0123456789abcdef1"]
-      additional_security_group_ids = ["sg-xyz"]
-    }
-  }
-
-  expect_failures = [var.network]
-}
-
-run "v14_bad_vpc_id" {
-  command = plan
-
-  variables {
-    network = {
-      vpc_id     = "vpc-12"
-      subnet_ids = ["subnet-0123456789abcdef0", "subnet-0123456789abcdef1"]
-    }
-  }
-
-  expect_failures = [var.network]
-}
-
-run "v14_empty_subnet_ids" {
-  command = plan
-
-  variables {
-    ha = { multi_az = false }
-    network = {
-      vpc_id     = "vpc-0123456789abcdef0"
-      subnet_ids = []
-    }
-  }
-
-  expect_failures = [var.network]
-}
-
-run "v14_bad_subnet_id" {
-  command = plan
-
-  variables {
-    network = {
-      vpc_id     = "vpc-0123456789abcdef0"
-      subnet_ids = ["subnet-0123456789abcdef0", "sn-1"]
-    }
-  }
-
-  expect_failures = [var.network]
-}
-
-run "v14_ingress_sg_bad_key" {
-  command = plan
-
-  variables {
-    network = {
-      vpc_id                     = "vpc-0123456789abcdef0"
-      subnet_ids                 = ["subnet-0123456789abcdef0", "subnet-0123456789abcdef1"]
-      ingress_security_group_ids = { "Api Clients" = "sg-0aaaaaaaaaaaaaaaa" }
-    }
-  }
-
-  expect_failures = [var.network]
-}
-
-run "v14_ingress_cidr_bad_key" {
-  command = plan
-
-  variables {
-    network = {
-      vpc_id            = "vpc-0123456789abcdef0"
-      subnet_ids        = ["subnet-0123456789abcdef0", "subnet-0123456789abcdef1"]
-      ingress_cidr_ipv4 = { "-office" = "10.0.0.0/16" }
-    }
-  }
-
-  expect_failures = [var.network]
-}
-
-run "v14_duplicate_subnets" {
-  command = plan
-
-  variables {
-    network = {
-      vpc_id     = "vpc-0123456789abcdef0"
-      subnet_ids = ["subnet-0123456789abcdef0", "subnet-0123456789abcdef0"]
-    }
-  }
-
-  expect_failures = [var.network]
-}
-
-# ---------------------------------------------------------------------------------------------------
-# Negative runs: alarms (V15)
-# ---------------------------------------------------------------------------------------------------
-
-run "v15_alarm_unknown_threshold_kind" {
-  command = plan
-
-  variables {
-    alarms = { create = true, thresholds = { cpu = 80 } }
+    alarms = { sns_topic_arn = "alerts" }
   }
 
   expect_failures = [var.alarms]
 }
 
-run "v15_alarm_unknown_disabled_kind" {
-  command = plan
+run "wrong_alarm_key" {
+  command   = plan
+  state_key = "wrong-alarm-key"
 
   variables {
-    alarms = { create = true, disabled = ["memory"] }
+    alarms = { disabled = ["swap"] }
   }
 
   expect_failures = [var.alarms]
 }
 
-# The default topology has nodes 0001-001 and 0001-002 only.
-run "v15_alarm_disabled_key_unknown_node" {
-  command = plan
+run "wrong_alarm_threshold" {
+  command   = plan
+  state_key = "wrong-alarm-threshold"
 
   variables {
-    alarms = { create = true, disabled = ["cpu_utilization_0001_003"] }
+    alarms = { thresholds = { memory = 101 } }
   }
 
   expect_failures = [var.alarms]
 }
 
-run "v15_alarm_threshold_key_unknown_node" {
-  command = plan
+run "wrong_alarm_threshold_negative" {
+  command   = plan
+  state_key = "wrong-alarm-threshold-negative"
 
   variables {
-    alarms = { create = true, thresholds = { cpu_utilization_0002_001 = 80 } }
+    alarms = { thresholds = { connections = -1 } }
   }
 
   expect_failures = [var.alarms]
 }
 
-# Without replicas replication_lag creates no alarm, so a key threshold for it would do nothing.
-run "v15_alarm_threshold_key_unavailable_kind" {
-  command = plan
+run "wrong_alarm_lag_without_global" {
+  command   = plan
+  state_key = "wrong-alarm-lag-without-global"
 
   variables {
-    ha       = { multi_az = false }
-    topology = { replicas_per_shard = 0 }
-    alarms   = { create = true, thresholds = { replication_lag_0001_001 = 5 } }
+    alarms = { thresholds = { global_lag = 1000 } }
   }
 
   expect_failures = [var.alarms]
 }
 
-# The multi-Region replication lag kind is not offered (per shard and Region pair, not per node).
-run "v15_alarm_multi_region_kind_rejected" {
-  command = plan
+run "wrong_alarm_lag_without_replicas" {
+  command   = plan
+  state_key = "wrong-alarm-lag-without-replicas"
 
   variables {
-    cluster      = { node_type = "db.r7g.xlarge" }
-    multi_region = { cluster_name = "virxk-orders-global" }
-    alarms       = { create = true, thresholds = { multi_region_replication_lag = 60000 } }
+    alarms   = { thresholds = { replica_lag = 5 } }
+    replicas = 0
   }
 
   expect_failures = [var.alarms]
 }
 
-run "v15_alarm_bad_topic" {
-  command = plan
+run "wrong_alert_label" {
+  command   = plan
+  state_key = "wrong-alert-label"
 
   variables {
-    alarms = { create = true, sns_topic_arn = "ops-alerts" }
+    alerts = { Team = { sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:shop-prod-alerts" } }
   }
 
-  expect_failures = [var.alarms]
+  expect_failures = [var.alerts]
 }
 
-run "v15_alarm_negative_threshold" {
-  command = plan
+run "wrong_alert_null" {
+  command   = plan
+  state_key = "wrong-alert-null"
 
   variables {
-    alarms = { create = true, thresholds = { evictions = -1 } }
+    alerts = { team = null }
   }
 
-  expect_failures = [var.alarms]
+  expect_failures = [var.alerts]
 }
 
-# ---------------------------------------------------------------------------------------------------
-# Negative runs: multi-Region (V16, X7)
-# ---------------------------------------------------------------------------------------------------
-
-run "v16_multi_region_name_invalid" {
-  command = plan
+run "wrong_alert_topic" {
+  command   = plan
+  state_key = "wrong-alert-topic"
 
   variables {
-    cluster      = { node_type = "db.r7g.xlarge" }
-    multi_region = { cluster_name = "Orders_Global" }
+    alerts = { team = { sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:shop-prod-alerts.fifo" } }
   }
 
-  expect_failures = [var.multi_region]
+  expect_failures = [var.alerts]
 }
 
-run "x7_multi_region_t4g" {
-  command = plan
+run "wrong_alert_event" {
+  command   = plan
+  state_key = "wrong-alert-event"
 
   variables {
-    multi_region = { cluster_name = "virxk-orders-global" }
+    alerts = { team = { sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:shop-prod-alerts", events = ["failover"] } }
   }
 
-  expect_failures = [var.multi_region]
+  expect_failures = [var.alerts]
 }
 
-run "x7_multi_region_r7g_large" {
-  command = plan
+run "wrong_alert_events_empty" {
+  command   = plan
+  state_key = "wrong-alert-events-empty"
 
   variables {
-    cluster      = { node_type = "db.r7g.large" }
-    multi_region = { cluster_name = "virxk-orders-global" }
+    alerts = { team = { sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:shop-prod-alerts", events = [] } }
   }
 
-  expect_failures = [var.multi_region]
-}
-
-run "x7_multi_region_engine_7_2" {
-  command = plan
-
-  variables {
-    cluster      = { node_type = "db.r7g.xlarge", engine_version = "7.2" }
-    multi_region = { cluster_name = "virxk-orders-global" }
-  }
-
-  expect_failures = [var.multi_region]
-}
-
-run "x7_multi_region_data_tiering" {
-  command = plan
-
-  variables {
-    cluster      = { node_type = "db.r6gd.xlarge" }
-    multi_region = { cluster_name = "virxk-orders-global" }
-  }
-
-  expect_failures = [var.multi_region]
+  expect_failures = [var.alerts]
 }

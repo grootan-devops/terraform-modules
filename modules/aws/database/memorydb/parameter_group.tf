@@ -1,8 +1,10 @@
 resource "aws_memorydb_parameter_group" "this" {
-  # name and family are ForceNew; the family in the name lets a new group exist before the old one goes.
-  name        = "${local.id}-${replace(local.family, "_", "-")}"
-  family      = local.family
-  description = "Parameters of MemoryDB cluster ${local.id}"
+  count = length(var.parameters) > 0 ? 1 : 0
+
+  name        = "${local.cluster_name}-${var.engine}7"
+  description = "Parameters of the MemoryDB cluster ${local.cluster_name}"
+  family      = "memorydb_${var.engine}7"
+  tags        = merge(local.tags, { Name = "${local.cluster_name}-${var.engine}7" })
 
   dynamic "parameter" {
     for_each = var.parameters
@@ -12,8 +14,6 @@ resource "aws_memorydb_parameter_group" "this" {
       value = parameter.value
     }
   }
-
-  tags = local.tags
 
   lifecycle {
     create_before_destroy = true

@@ -1,64 +1,48 @@
 output "id" {
-  description = "Cluster name (the provider ID equals the name)."
-  value       = aws_memorydb_cluster.this.id
+  description = "Name of the cluster, which is its ID in AWS."
+  type        = string
+  value       = local.cluster.id
 }
 
 output "arn" {
-  description = "Cluster ARN."
-  value       = aws_memorydb_cluster.this.arn
-}
-
-output "name" {
-  description = "Cluster name as rendered by the module: <application>-<environment>-<name>, hash-truncated to 40 characters when longer."
-  value       = local.id
-}
-
-output "kms_key_arn" {
-  description = "ARN of the caller's KMS key, read back by the inline key check. Never null."
-  value       = data.aws_kms_key.this.arn
+  description = "ARN of the cluster."
+  type        = string
+  value       = local.cluster.arn
 }
 
 output "endpoint" {
-  description = "Cluster configuration endpoint address (TLS required). Clients discover shards and replicas through it. Unknown until apply."
-  value       = aws_memorydb_cluster.this.cluster_endpoint[0].address
+  description = "Address of the cluster, for a client in cluster mode with TLS. There is one for reads and writes. Pass it to the environment variables of the app, for example in compute/lambda or compute/ecs."
+  type        = string
+  value       = local.cluster.cluster_endpoint[0].address
 }
 
 output "port" {
-  description = "Port clients connect to (6379)."
-  value       = aws_memorydb_cluster.this.port
-}
-
-output "security_group_id" {
-  description = "ID of the module-owned security group. Client security groups need egress on TCP 6379 to it."
-  value       = aws_security_group.this.id
-}
-
-output "subnet_group_name" {
-  description = "Name of the module-owned subnet group."
-  value       = aws_memorydb_subnet_group.this.name
-}
-
-output "parameter_group_name" {
-  description = "Name of the module-owned parameter group."
-  value       = aws_memorydb_parameter_group.this.name
-}
-
-output "acl_name" {
-  description = "Name of the ACL attached to the cluster: the module-created ACL, or access.acl_name."
-  value       = local.acl_name
-}
-
-output "user_arns" {
-  description = "Map of access.users key to MemoryDB user ARN. Empty when the module creates no user."
-  value       = { for key, user in aws_memorydb_user.this : key => user.arn }
+  description = "Port of the cluster, 6379. Pass it to the rule of the cluster in network/security-group."
+  type        = number
+  value       = local.cluster.cluster_endpoint[0].port
 }
 
 output "connect_policy_json" {
-  description = "IAM policy document granting memorydb:Connect on this cluster and each module-created IAM user. Attach it to the client roles. Null when the module creates no user."
-  value       = local.connect_policy_json
+  description = "IAM policy that may log in to this cluster as one user, by the label in users. For inline_policies of security/iam/role."
+  type        = map(string)
+  value       = local.connect_policies
+}
+
+output "user_names" {
+  description = "Label in users to the name for the login. Pass it to the environment variables of the app."
+  type        = map(string)
+  value       = { for label, user in aws_memorydb_user.this : label => user.user_name }
+}
+
+output "global_id" {
+  description = "Name of the multi-Region cluster in AWS, with the letters that AWS puts in front. Pass it to global.id of this module in another Region. Null without global."
+  type        = string
+  value       = local.global_id
+  depends_on  = [aws_memorydb_cluster.member]
 }
 
 output "alarm_arns" {
-  description = "Map of alarm key (<kind>_<shard>_<node>) to alarm ARN. Empty when alarms.create is false."
-  value       = module.alarm.alarm_arns
+  description = "Alarm key to alarm ARN, for a composite alarm. Empty when alarms are off."
+  type        = map(string)
+  value       = module.alarms.alarm_arns
 }

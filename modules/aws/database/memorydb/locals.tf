@@ -1,20 +1,20 @@
 locals {
   rendered_name = "${var.application}-${var.environment}-${var.name}"
+  cluster_name  = coalesce(var.cluster_name, local.rendered_name)
+  description   = coalesce(var.description, "MemoryDB cluster ${local.cluster_name}")
+  kind          = var.global == null ? "single" : var.global.create ? "first" : "joined"
+  global_id     = local.kind == "first" ? aws_memorydb_multi_region_cluster.this[0].multi_region_cluster_name : try(var.global.id, null)
+  cluster       = one(concat(aws_memorydb_cluster.this, aws_memorydb_cluster.member))
 
-  # MemoryDB cluster, ACL and user names: 1 to 40 characters, lowercase, no "--", no trailing hyphen.
-  # Longer names keep a 34-character prefix (trailing hyphens stripped), then "-" and a 5-character
-  # MD5 of the full name.
-  id = length(local.rendered_name) > 40 ? "${replace(substr(local.rendered_name, 0, 34), "/-+$/", "")}-${substr(md5(local.rendered_name), 0, 5)}" : local.rendered_name
+  ip_discovery         = var.network_type == "ipv6" ? "ipv6" : "ipv4"
+  data_tiering         = startswith(var.node_type, "db.r6gd.")
+  search               = lookup(var.parameters, "search-enabled", "no") == "yes"
+  small_node           = can(regex("^db\\.(t4g\\.|r[67]g\\.large$)", var.node_type))
+  parameter_group_name = length(var.parameters) > 0 ? aws_memorydb_parameter_group.this[0].name : "default.memorydb-${var.engine}7"
+  final_snapshot_name  = var.final_snapshot ? "${local.cluster_name}-final-${substr(terraform_data.created.id, 0, 8)}" : null
 
-  module_acl_name = length("${local.rendered_name}-acl") > 40 ? "${replace(substr("${local.rendered_name}-acl", 0, 34), "/-+$/", "")}-${substr(md5("${local.rendered_name}-acl"), 0, 5)}" : "${local.rendered_name}-acl"
-
-  user_names = {
-    for key in keys(var.access.users) : key => (
-      length("${local.rendered_name}-${key}") > 40
-      ? "${replace(substr("${local.rendered_name}-${key}", 0, 34), "/-+$/", "")}-${substr(md5("${local.rendered_name}-${key}"), 0, 5)}"
-      : "${local.rendered_name}-${key}"
-    )
-  }
+  acl_name   = var.open_access ? "open-access" : aws_memorydb_acl.this.name
+  user_names = { for label in keys(var.users) : label => "${local.cluster_name}-${label}" }
 
   governance_tags = {
     Application = var.application
@@ -25,180 +25,125 @@ locals {
 
   tags = merge(var.tags, local.governance_tags)
 
-  port   = 6379
-  family = "memorydb_valkey7"
-
-  # AWS: data tiering must be set when using r6gd nodes, and only those nodes support it.
-  data_tiering = startswith(var.cluster.node_type, "db.r6gd.")
-
-  # AWS supported node types page (MemoryDB), sizes per family.
-  node_type_sizes = {
-    r7g  = ["large", "xlarge", "2xlarge", "4xlarge", "8xlarge", "12xlarge", "16xlarge"]
-    r6g  = ["large", "xlarge", "2xlarge", "4xlarge", "8xlarge", "12xlarge", "16xlarge"]
-    r6gd = ["xlarge", "2xlarge", "4xlarge", "8xlarge"]
-    t4g  = ["small", "medium"]
+  connect_policies = {
+    for label, user in aws_memorydb_user.this : label => jsonencode({
+      Version = "2012-10-17"
+      Statement = [{
+        Sid      = "ConnectToMemoryDB"
+        Effect   = "Allow"
+        Action   = "memorydb:Connect"
+        Resource = [local.cluster.arn, user.arn]
+      }]
+    })
   }
 
-  # The existing ACL comes through its data source so its open-access check runs first.
-  acl_name = var.access.acl_name != null ? one(data.aws_memorydb_acl.existing[*].name) : one(aws_memorydb_acl.this[*].name)
+  alert_patterns = {
+    deleted = [{ eventName = ["DeleteCluster"], requestParameters = { clusterName = [local.cluster_name] } }]
+    changed = [{ eventName = ["UpdateCluster"], requestParameters = { clusterName = [local.cluster_name] } }]
+    access_changed = concat(
+      [{ eventName = ["DeleteACL", "UpdateACL"], requestParameters = { aCLName = [local.cluster_name] } }],
+      [for names in [sort(setunion(values(local.user_names), var.existing_users))] : { eventName = ["DeleteUser", "UpdateUser"], requestParameters = { userName = names } } if length(names) > 0],
+    )
+  }
+}
 
-  connect_policy_json = length(var.access.users) == 0 ? null : jsonencode({
-    Version = "2012-10-17"
-    Statement = [
-      {
-        Sid      = "MemoryDBConnect"
-        Effect   = "Allow"
-        Action   = ["memorydb:Connect"]
-        Resource = concat([aws_memorydb_cluster.this.arn], [for key in sort(keys(aws_memorydb_user.this)) : aws_memorydb_user.this[key].arn])
-      }
-    ]
-  })
-
-  # Node names follow the configured topology: <cluster>-SSSS-NNN. Nodes added outside Terraform are
-  # not alarmed until the next apply.
-  node_suffixes = flatten([
-    for shard in range(1, var.topology.shards + 1) : [
-      for node in range(1, var.topology.replicas_per_shard + 2) : format("%04d-%03d", shard, node)
-    ]
-  ])
-
-  # available = false keeps a kind valid in thresholds and disabled but creates no alarm; its keys are
-  # valid in disabled only.
-  alarm_kinds = {
-    cpu_utilization = {
-      metric_name         = "CPUUtilization"
-      statistic           = "Average"
-      comparison_operator = "GreaterThanOrEqualToThreshold"
-      threshold           = 90
-      available           = true
-      description         = "Host CPU is high. On nodes with 2 vCPUs (t4g) set the threshold to 90 divided by the core count. Check EngineCPUUtilization for expensive commands, then scale up or add shards."
+locals {
+  metric_alarms = {
+    connections = {
+      metric  = "CurrConnections"
+      default = null
+      text    = "clients are connected to one node. Look for an app that opens a new connection for each request."
     }
-    engine_cpu_utilization = {
-      metric_name         = "EngineCPUUtilization"
-      statistic           = "Average"
-      comparison_operator = "GreaterThanOrEqualToThreshold"
-      threshold           = 90
-      available           = true
-      description         = "The Valkey engine thread is saturated. Look for expensive commands and hot keys, then scale up or add shards."
+    cpu = {
+      metric  = "CPUUtilization"
+      default = local.small_node ? 45 : null
+      missing = "missing"
+      text    = "percent CPU on the busiest node. Add replicas for reads, add shards for writes, or use a larger node_type."
     }
-    database_memory_usage = {
-      metric_name         = "DatabaseMemoryUsagePercentage"
-      statistic           = "Average"
-      comparison_operator = "GreaterThanOrEqualToThreshold"
-      threshold           = 80
-      available           = true
-      description         = "Memory use is high and evictions or out-of-memory errors are near. Review TTLs and maxmemory-policy, or scale up or add shards."
+    denied_commands = {
+      metric  = "CommandAuthorizationFailures"
+      default = 0
+      periods = 1
+      text    = "commands in a minute were refused, because the access_string of the user does not allow them. Look at ACL LOG in the cluster."
     }
-    freeable_memory = {
-      metric_name         = "FreeableMemory"
-      statistic           = "Average"
-      comparison_operator = "LessThanThreshold"
-      threshold           = 104857600
-      available           = true
-      description         = "Host free memory is below the threshold (bytes). Check memory use and snapshot activity, or scale up."
+    denied_keys = {
+      metric  = "KeyAuthorizationFailures"
+      default = 0
+      periods = 1
+      text    = "requests in a minute were refused, because the access_string of the user does not allow the key. Look at ACL LOG in the cluster."
+    }
+    engine_cpu = {
+      metric  = "EngineCPUUtilization"
+      default = 90
+      missing = "missing"
+      text    = "percent of the engine core is in use on the busiest node. Look for slow commands and hot keys, then add shards."
     }
     evictions = {
-      metric_name         = "Evictions"
-      statistic           = "Sum"
-      comparison_operator = "GreaterThanOrEqualToThreshold"
-      threshold           = null
-      available           = true
-      description         = "Keys are being evicted because memory is full. Review TTLs and maxmemory-policy, or scale up or add shards."
+      metric  = "Evictions"
+      default = null
+      text    = "keys in a minute were removed on one node, because the memory is full. Add shards or use a larger node_type."
     }
-    curr_connections = {
-      metric_name         = "CurrConnections"
-      statistic           = "Average"
-      comparison_operator = "GreaterThanOrEqualToThreshold"
-      threshold           = null
-      available           = true
-      description         = "Client connections are high. Check clients for connection leaks and use connection pooling."
+    global_lag = {
+      metric  = "MultiRegionClusterReplicationLag"
+      default = var.global == null ? null : 60000
+      text    = "milliseconds pass until a write of another Region arrives here. If the Region has a problem, send your users to a healthy one."
     }
-    replication_lag = {
-      metric_name         = "ReplicationLag"
-      statistic           = "Average"
-      comparison_operator = "GreaterThanOrEqualToThreshold"
-      threshold           = 30
-      available           = var.topology.replicas_per_shard >= 1
-      description         = "A replica lags its primary (seconds); reads from it may be stale. Check write load and network on the primary."
+    login_failures = {
+      metric  = "AuthenticationFailures"
+      default = 0
+      periods = 1
+      text    = "logins in a minute failed. Look at the users, at the IAM rights of the apps, and for somebody who tries passwords."
     }
-    max_replication_throughput = {
-      metric_name         = "MaxReplicationThroughput"
-      statistic           = "Maximum"
-      comparison_operator = "GreaterThanOrEqualToThreshold"
-      threshold           = 104857600
-      available           = true
-      description         = "Write bursts exceed 100 MB per second, where MemoryDB throttles write throughput and write latency rises. Spread writes or add shards."
+    memory = {
+      metric  = "DatabaseCapacityUsagePercentage"
+      default = 80
+      missing = "missing"
+      text    = "percent of the space for data is in use on the fullest node. At 100 percent AWS refuses writes. Add shards or use a larger node_type."
     }
-    primary_link_health = {
-      metric_name         = "PrimaryLinkHealthStatus"
-      statistic           = "Minimum"
-      comparison_operator = "LessThanThreshold"
-      threshold           = 1
-      available           = true
-      description         = "The primary node is not in sync with the engine (PrimaryLinkHealthStatus 0). Watch for a failover and check the cluster events; contact AWS Support if it persists."
+    replica_lag = {
+      metric  = "ReplicationLag"
+      default = var.replicas > 0 ? 30 : null
+      text    = "seconds is a replica behind its primary, so it answers with old data. Look at the number of writes."
     }
-    authentication_failures = {
-      metric_name         = "AuthenticationFailures"
-      statistic           = "Sum"
-      comparison_operator = "GreaterThanOrEqualToThreshold"
-      threshold           = 1
-      available           = true
-      description         = "Failed AUTH attempts. Check client IAM tokens and users, and look for unauthorized access attempts."
+    write_throughput = {
+      metric  = "MaxReplicationThroughput"
+      default = 100000000
+      text    = "bytes for each second are written at the peak in one shard. Above 100 MB for each second AWS slows down writes. Add shards."
     }
-    key_authorization_failures = {
-      metric_name         = "KeyAuthorizationFailures"
-      statistic           = "Sum"
-      comparison_operator = "GreaterThanOrEqualToThreshold"
-      threshold           = 1
-      available           = true
-      description         = "Users accessed keys their access string does not allow. Check the user's access string and the client."
-    }
-    command_authorization_failures = {
-      metric_name         = "CommandAuthorizationFailures"
-      statistic           = "Sum"
-      comparison_operator = "GreaterThanOrEqualToThreshold"
-      threshold           = 1
-      available           = true
-      description         = "Users ran commands their access string does not allow. Check the user's access string and the client."
-    }
-    # No multi-Region replication lag kind: AWS emits MultiRegionClusterReplicationLag per shard and
-    # source/destination Region pair, not per node, and documents no dimension names for it.
   }
 
-  # Every alarm key the configured topology can produce (<kind>_<shard>_<node>). alarms.disabled is
-  # validated against these keys and the kinds.
-  alarm_key_nodes = {
-    for pair in setproduct(keys(local.alarm_kinds), local.node_suffixes) :
-    "${pair[0]}_${replace(pair[1], "-", "_")}" => { kind = pair[0], node = pair[1] }
+  low_alarms = {
+    free_memory = {
+      metric  = "FreeableMemory"
+      default = 100000000
+      text    = "bytes of memory are free on one node. Use a larger node_type or add shards."
+    }
   }
 
-  # Alarm keys whose kind applies to the configured topology. Key entries in alarms.thresholds are
-  # validated against these, so a key threshold never silently does nothing. A kind threshold whose
-  # kind does not apply (replication_lag with no replicas) is accepted and does nothing.
-  alarm_keys_available = [for key, alarm in local.alarm_key_nodes : key if local.alarm_kinds[alarm.kind].available]
+  thresholds = merge(
+    { for key, alarm in merge(local.metric_alarms, local.low_alarms) : key => alarm.default if alarm.default != null },
+    var.alarms.thresholds,
+  )
 
-  # A threshold set for the key wins over one set for its kind, which wins over the default.
-  alarm_thresholds = {
-    for key, alarm in local.alarm_key_nodes :
-    key => lookup(var.alarms.thresholds, key, lookup(var.alarms.thresholds, alarm.kind, local.alarm_kinds[alarm.kind].threshold))
-  }
+  alarm_keys = var.alarms.create ? setsubtract(keys(local.thresholds), var.alarms.disabled) : toset([])
 
-  # O10: AWS shows the dimensions in one example only (ClusterName=mycluster,NodeId=0002 on
-  # cloudwatchmetrics.html) and does not document the node value form. The module uses the node name;
-  # the sandbox run and a CloudWatch console check confirm both before release.
-  alarms = !var.alarms.create ? {} : {
-    for key, alarm in local.alarm_key_nodes : key => {
-      description         = "${local.alarm_kinds[alarm.kind].description} Node ${local.id}-${alarm.node}."
-      namespace           = "AWS/MemoryDB"
-      metric_name         = local.alarm_kinds[alarm.kind].metric_name
-      dimensions          = { ClusterName = local.id, NodeId = "${local.id}-${alarm.node}" }
-      statistic           = local.alarm_kinds[alarm.kind].statistic
-      comparison_operator = local.alarm_kinds[alarm.kind].comparison_operator
-      threshold           = local.alarm_thresholds[key]
-      period              = 60
-      evaluation_periods  = 5
-      datapoints_to_alarm = 5
-      treat_missing_data  = "notBreaching"
-    } if local.alarm_kinds[alarm.kind].available && local.alarm_thresholds[key] != null && !contains(var.alarms.disabled, alarm.kind) && !contains(var.alarms.disabled, key)
+  alarms = {
+    for key, alarm in merge(local.metric_alarms, local.low_alarms) : key => {
+      description         = "MemoryDB cluster ${local.cluster_name}: ${contains(keys(local.low_alarms), key) ? "less" : "more"} than ${local.thresholds[key]} ${alarm.text}"
+      comparison_operator = contains(keys(local.low_alarms), key) ? "LessThanThreshold" : "GreaterThanThreshold"
+      threshold           = local.thresholds[key]
+      evaluation_periods  = lookup(alarm, "periods", 3)
+      datapoints_to_alarm = lookup(alarm, "periods", 3)
+      treat_missing_data  = lookup(alarm, "missing", "notBreaching")
+
+      metric_queries = {
+        worst_node = {
+          expression  = "SELECT ${contains(keys(local.low_alarms), key) ? "MIN" : "MAX"}(${alarm.metric}) FROM \"AWS/MemoryDB\" WHERE ClusterName = '${local.cluster_name}'"
+          label       = alarm.metric
+          period      = 300
+          return_data = true
+        }
+      }
+    } if contains(local.alarm_keys, key)
   }
 }

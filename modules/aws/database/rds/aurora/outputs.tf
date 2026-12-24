@@ -1,128 +1,103 @@
 output "id" {
-  description = "Cluster identifier (the rendered name, truncated with a hash above 63 characters)."
-  value       = aws_rds_cluster.this.cluster_identifier
+  description = "Name of the cluster, which is its ID in AWS. Pass it to database/rds/proxy."
+  type        = string
+  value       = aws_rds_cluster.this.id
+  depends_on  = [aws_rds_cluster_instance.this, aws_rds_shard_group.this]
 }
 
 output "arn" {
-  description = "Cluster ARN."
+  description = "ARN of the cluster. Pass it to a policy for the Data API, or to storage/backup."
+  type        = string
   value       = aws_rds_cluster.this.arn
 }
 
-output "name" {
-  description = "Rendered name <application>-<environment>-<name>."
-  value       = local.rendered_name
-}
-
-output "kms_key_arn" {
-  description = "ARN of the caller's KMS key, read back from the cluster."
-  value       = aws_rds_cluster.this.kms_key_id
-}
-
-output "endpoint" {
-  description = "Writer (cluster) endpoint. It always points to the current primary instance."
-  value       = aws_rds_cluster.this.endpoint
-}
-
-output "reader_endpoint" {
-  description = "Reader endpoint, load-balanced over the readers. With no readers it connects to the writer and allows writes."
-  value       = aws_rds_cluster.this.reader_endpoint
-}
-
-output "port" {
-  description = "Port the cluster listens on."
-  value       = aws_rds_cluster.this.port
-}
-
-output "cluster_resource_id" {
-  description = "Cluster resource ID (cluster-...), used in rds-db:connect resources and KMS encryption contexts."
+output "resource_id" {
+  description = "ID that never changes, cluster-..., for IAM policies with rds-db:connect."
+  type        = string
   value       = aws_rds_cluster.this.cluster_resource_id
 }
 
-output "master_user_secret_arn" {
-  description = "ARN of the Secrets Manager secret RDS manages for the master user. Null when master_user.manage_password = false."
-  value       = var.master_user.manage_password ? one(aws_rds_cluster.this.master_user_secret[*].secret_arn) : null
+output "endpoint" {
+  description = "Address of the writer. It follows a failover in the Region. Pass it to the environment variables of the app, for example in compute/lambda or compute/ecs."
+  type        = string
+  value       = aws_rds_cluster.this.endpoint
+  depends_on  = [aws_rds_cluster_instance.this, aws_rds_shard_group.this]
 }
 
-output "role_arn" {
-  description = "Enhanced Monitoring role ARN. Null when monitoring.enhanced.enabled = false."
-  value       = local.monitoring_role_arn
+output "reader_endpoint" {
+  description = "Address for reads, spread over all readers. With only one instance it reaches the writer. Null with limitless: use endpoint for everything. Pass it to the app."
+  type        = string
+  value       = var.limitless == null ? aws_rds_cluster.this.reader_endpoint : null
+  depends_on  = [aws_rds_cluster_instance.this, aws_rds_shard_group.this]
 }
 
-output "instance_ids" {
-  description = "Map of instance key (i1 writer, i2..iN readers) to instance identifier. Module-created instances only; instances added by Auto Scaling are not listed."
-  value       = { for key, instance in aws_rds_cluster_instance.this : key => instance.identifier }
+output "custom_endpoints" {
+  description = "Label in endpoints to its address. Pass one to the app."
+  type        = map(string)
+  value       = { for label, endpoint in aws_rds_cluster_endpoint.this : label => endpoint.endpoint }
 }
 
-output "db_subnet_group_name" {
-  description = "DB subnet group name."
-  value       = aws_db_subnet_group.this.name
+output "port" {
+  description = "Port of the database. Pass it to the rule of the database in network/security-group."
+  type        = number
+  value       = aws_rds_cluster.this.port
 }
 
-output "parameter_group_name" {
-  description = "Cluster parameter group name (<cluster_identifier>-<family>)."
-  value       = aws_rds_cluster_parameter_group.this.name
+output "connect_policy_json" {
+  description = "IAM policy to log in as one of iam_users, for inline_policies of security/iam/role. Null without iam_users."
+  type        = string
+  value       = length(var.iam_users) == 0 ? null : jsonencode(local.connect_policy)
 }
 
-output "log_group_arns" {
-  description = "Map of exported log type to log group ARN. Empty when nothing is exported."
-  value       = { for type, log_group in module.log_group : type => log_group.arn }
-}
-
-output "consumer_policy_json" {
-  description = "Identity policy JSON for consumer roles: read the managed master user secret (with kms:Decrypt through Secrets Manager) and rds-db:connect for each access.iam_db_users entry. The module never attaches it. Null when there is nothing to grant."
-  value       = local.consumer_policy_json
-}
-
-output "reader_autoscaling_target" {
-  description = "Scalable target for Aurora reader Auto Scaling (service_namespace, scalable_dimension, resource_id), for compute/auto-scaling. Null with db.serverless, which Aurora Auto Scaling does not support."
-  value = local.is_serverless ? null : {
-    service_namespace  = "rds"
-    scalable_dimension = "rds:cluster:ReadReplicaCount"
-    resource_id        = "cluster:${aws_rds_cluster.this.cluster_identifier}"
+output "proxy" {
+  description = "The proxy, null when it is off. endpoint and endpoints go to the app, port to network/security-group, user_connect_policy_json[user] to inline_policies of security/iam/role. These policies are for the proxy; connect_policy_json of this module is for the cluster itself."
+  type = object({
+    id                       = string
+    arn                      = string
+    resource_id              = string
+    endpoint                 = string
+    endpoints                = map(string)
+    port                     = number
+    role_arn                 = string
+    connect_policy_json      = string
+    user_connect_policy_json = map(string)
+    alarm_arns               = map(string)
+  })
+  value = var.proxy == null ? null : {
+    id                       = module.proxy[0].id
+    arn                      = module.proxy[0].arn
+    resource_id              = module.proxy[0].resource_id
+    endpoint                 = module.proxy[0].endpoint
+    endpoints                = module.proxy[0].endpoints
+    port                     = module.proxy[0].port
+    role_arn                 = module.proxy[0].role_arn
+    connect_policy_json      = module.proxy[0].connect_policy_json
+    user_connect_policy_json = module.proxy[0].user_connect_policy_json
+    alarm_arns               = module.proxy[0].alarm_arns
   }
-
-  # Auto Scaling needs at least one available instance in the cluster.
-  depends_on = [aws_rds_cluster_instance.this]
 }
 
-output "alarm_arns" {
-  description = "Map of alarm key to alarm ARN. Empty when alarms are off."
-  value       = var.alarms.create ? module.alarms[0].alarm_arns : {}
-}
-
-output "global_cluster_id" {
-  description = "Global cluster identifier: <rendered_name>-global with global.cluster = create, global.identifier with existing, null with none."
-  value       = local.global_cluster_id
-}
-
-output "global_cluster_arn" {
-  description = "Global cluster ARN. Null with global.cluster = none."
-  value       = var.global.cluster == "create" ? one(aws_rds_global_cluster.this[*].arn) : one(data.aws_rds_global_cluster.this[*].arn)
+output "global_id" {
+  description = "Name of the global database, for global.id in the call of the next Region. Null without global."
+  type        = string
+  value       = local.joins ? var.global.id : one(aws_rds_global_cluster.this[*].id)
+  depends_on  = [aws_rds_cluster_instance.this, aws_rds_shard_group.this]
 }
 
 output "global_endpoint" {
-  description = "Global writer endpoint; it follows the primary cluster across switchovers and failovers. Null with global.cluster = none."
-  value       = var.global.cluster == "create" ? one(aws_rds_global_cluster.this[*].endpoint) : one(data.aws_rds_global_cluster.this[*].endpoint)
+  description = "Address of the writer in whatever Region it is. Only in the call with global.create, and null or empty until the plan after the first apply."
+  type        = string
+  value       = one(aws_rds_global_cluster.this[*].endpoint)
 }
 
-output "regional_endpoints" {
-  description = "Map of Region to { cluster_id, cluster_arn, endpoint, reader_endpoint } for the primary cluster (the provider's Region) and every global secondary. The roles can change after a switchover or failover; the endpoints of each Region stay. Never null; one entry without secondaries."
-  value = merge(
-    {
-      (data.aws_region.current.region) = {
-        cluster_id      = aws_rds_cluster.this.cluster_identifier
-        cluster_arn     = aws_rds_cluster.this.arn
-        endpoint        = aws_rds_cluster.this.endpoint
-        reader_endpoint = aws_rds_cluster.this.reader_endpoint
-      }
-    },
-    {
-      for region, cluster in aws_rds_cluster.secondary : region => {
-        cluster_id      = cluster.cluster_identifier
-        cluster_arn     = cluster.arn
-        endpoint        = cluster.endpoint
-        reader_endpoint = cluster.reader_endpoint
-      }
-    },
-  )
+output "activity_stream_name" {
+  description = "Kinesis stream with the database activity, for integration/eventbridge/pipe or a function. Null when it is off."
+  type        = string
+  value       = one(aws_rds_cluster_activity_stream.this[*].kinesis_stream_name)
+}
+
+output "alarm_arns" {
+  description = "Alarm key to alarm ARN, for a composite alarm. Empty when alarms are off."
+  type        = map(string)
+  value       = module.alarms.alarm_arns
 }

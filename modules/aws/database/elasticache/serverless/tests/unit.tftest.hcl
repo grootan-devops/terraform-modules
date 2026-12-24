@@ -1,663 +1,1832 @@
+variables {
+  application        = "shop"
+  environment        = "prod"
+  name               = "orders"
+  engine_version     = "9"
+  subnet_ids         = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002", "subnet-0a1b2c3d4e5f60003"]
+  security_group_ids = ["sg-0a1b2c3d4e5f60001"]
+  kms_key_arn        = "arn:aws:kms:us-east-1:111122223333:key/11111111-1111-4111-8111-111111111111"
+  users              = { app = { access_string = "on ~* +@all" } }
+}
+
 mock_provider "aws" {
   mock_data "aws_caller_identity" {
-    defaults = {
-      account_id = "111122223333"
-    }
+    defaults = { account_id = "111122223333" }
   }
 
   mock_data "aws_partition" {
-    defaults = {
-      partition = "aws"
-    }
+    defaults = { partition = "aws", dns_suffix = "amazonaws.com" }
   }
 
   mock_data "aws_region" {
-    defaults = {
-      region = "us-east-1"
-    }
+    defaults = { region = "us-east-1" }
   }
 
   mock_data "aws_kms_key" {
     defaults = {
-      arn            = "arn:aws:kms:us-east-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
-      aws_account_id = "111122223333"
-      enabled        = true
       key_state      = "Enabled"
+      enabled        = true
       key_manager    = "CUSTOMER"
       key_spec       = "SYMMETRIC_DEFAULT"
       key_usage      = "ENCRYPT_DECRYPT"
+      aws_account_id = "111122223333"
+      arn            = "arn:aws:kms:us-east-1:111122223333:key/11111111-1111-4111-8111-111111111111"
     }
   }
 
-  mock_data "aws_subnet" {
-    defaults = {
-      vpc_id            = "vpc-0123456789abcdef0"
-      availability_zone = "us-east-1a"
-    }
+  mock_ephemeral "aws_secretsmanager_secret_version" {
+    defaults = { secret_string = "{\"password\":\"abcdefgh12345678\"}" }
+  }
+
+  mock_resource "aws_elasticache_user" {
+    defaults = { arn = "arn:aws:elasticache:us-east-1:111122223333:user:mocked" }
+  }
+
+  mock_resource "aws_cloudwatch_metric_alarm" {
+    defaults = { arn = "arn:aws:cloudwatch:us-east-1:111122223333:alarm:mocked" }
   }
 
   mock_resource "aws_elasticache_serverless_cache" {
     defaults = {
-      arn             = "arn:aws:elasticache:us-east-1:111122223333:serverlesscache:app-dev-cache"
-      endpoint        = [{ address = "app-dev-cache.serverless.use1.cache.amazonaws.com", port = 6379 }]
-      reader_endpoint = [{ address = "app-dev-cache.serverless.use1.cache.amazonaws.com", port = 6380 }]
+      id              = "shop-prod-orders"
+      arn             = "arn:aws:elasticache:us-east-1:111122223333:serverlesscache:shop-prod-orders"
+      endpoint        = [{ address = "shop-prod-orders-x2e9hv.serverless.use1.cache.amazonaws.com", port = 6379 }]
+      reader_endpoint = [{ address = "shop-prod-orders-x2e9hv.serverless.use1.cache.amazonaws.com", port = 6380 }]
     }
+  }
+}
+
+mock_provider "aws" {
+  alias = "china"
+
+  mock_data "aws_caller_identity" {
+    defaults = { account_id = "111122223333" }
+  }
+
+  mock_data "aws_partition" {
+    defaults = { partition = "aws-cn", dns_suffix = "amazonaws.com.cn" }
+  }
+
+  mock_data "aws_region" {
+    defaults = { region = "cn-north-1" }
+  }
+
+  mock_data "aws_kms_key" {
+    defaults = {
+      key_state      = "Enabled"
+      enabled        = true
+      key_manager    = "CUSTOMER"
+      key_spec       = "SYMMETRIC_DEFAULT"
+      key_usage      = "ENCRYPT_DECRYPT"
+      aws_account_id = "111122223333"
+      arn            = "arn:aws-cn:kms:cn-north-1:111122223333:key/11111111-1111-4111-8111-111111111111"
+    }
+  }
+
+  mock_ephemeral "aws_secretsmanager_secret_version" {
+    defaults = { secret_string = "{\"password\":\"abcdefgh12345678\"}" }
   }
 
   mock_resource "aws_elasticache_user" {
-    defaults = {
-      arn = "arn:aws:elasticache:us-east-1:111122223333:user:app-dev-cache-app"
-    }
-  }
-
-  mock_resource "aws_security_group" {
-    defaults = {
-      id = "sg-0fedcba9876543210"
-    }
+    defaults = { arn = "arn:aws-cn:elasticache:cn-north-1:111122223333:user:mocked" }
   }
 
   mock_resource "aws_cloudwatch_metric_alarm" {
+    defaults = { arn = "arn:aws-cn:cloudwatch:cn-north-1:111122223333:alarm:mocked" }
+  }
+
+  mock_resource "aws_elasticache_serverless_cache" {
     defaults = {
-      arn = "arn:aws:cloudwatch:us-east-1:111122223333:alarm:app-dev-cache"
+      id              = "shop-prod-orders"
+      arn             = "arn:aws-cn:elasticache:cn-north-1:111122223333:serverlesscache:shop-prod-orders"
+      endpoint        = [{ address = "shop-prod-orders-x2e9hv.serverless.use1.cache.amazonaws.com", port = 6379 }]
+      reader_endpoint = [{ address = "shop-prod-orders-x2e9hv.serverless.use1.cache.amazonaws.com", port = 6380 }]
     }
   }
 }
 
-# The second subnet sits in another AZ.
-override_data {
-  target = data.aws_subnet.this["1"]
-  values = {
-    vpc_id            = "vpc-0123456789abcdef0"
-    availability_zone = "us-east-1b"
+mock_provider "aws" {
+  alias = "no_password"
+
+  mock_data "aws_caller_identity" {
+    defaults = { account_id = "111122223333" }
+  }
+
+  mock_data "aws_partition" {
+    defaults = { partition = "aws", dns_suffix = "amazonaws.com" }
+  }
+
+  mock_data "aws_region" {
+    defaults = { region = "us-east-1" }
+  }
+
+  mock_data "aws_kms_key" {
+    defaults = {
+      key_state      = "Enabled"
+      enabled        = true
+      key_manager    = "CUSTOMER"
+      key_spec       = "SYMMETRIC_DEFAULT"
+      key_usage      = "ENCRYPT_DECRYPT"
+      aws_account_id = "111122223333"
+      arn            = "arn:aws:kms:us-east-1:111122223333:key/11111111-1111-4111-8111-111111111111"
+    }
+  }
+
+  mock_ephemeral "aws_secretsmanager_secret_version" {
+    defaults = { secret_string = "{\"user\":\"reports\"}" }
+  }
+
+  mock_resource "aws_elasticache_user" {
+    defaults = { arn = "arn:aws:elasticache:us-east-1:111122223333:user:mocked" }
+  }
+
+  mock_resource "aws_cloudwatch_metric_alarm" {
+    defaults = { arn = "arn:aws:cloudwatch:us-east-1:111122223333:alarm:mocked" }
   }
 }
 
-variables {
-  application = "app"
-  environment = "dev"
-  name        = "cache"
-  kms_key_arn = "arn:aws:kms:us-east-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
-  network = {
-    vpc_id                     = "vpc-0123456789abcdef0"
-    subnet_ids                 = ["subnet-0123456789abcdef0", "subnet-0123456789abcdef1"]
-    ingress_security_group_ids = { app = "sg-0aaaaaaaaaaaaaaaa" }
+mock_provider "aws" {
+  alias = "plain_password"
+
+  mock_data "aws_caller_identity" {
+    defaults = { account_id = "111122223333" }
   }
-  access = {
-    users = {
-      app = {}
+
+  mock_data "aws_partition" {
+    defaults = { partition = "aws", dns_suffix = "amazonaws.com" }
+  }
+
+  mock_data "aws_region" {
+    defaults = { region = "us-east-1" }
+  }
+
+  mock_data "aws_kms_key" {
+    defaults = {
+      key_state      = "Enabled"
+      enabled        = true
+      key_manager    = "CUSTOMER"
+      key_spec       = "SYMMETRIC_DEFAULT"
+      key_usage      = "ENCRYPT_DECRYPT"
+      aws_account_id = "111122223333"
+      arn            = "arn:aws:kms:us-east-1:111122223333:key/11111111-1111-4111-8111-111111111111"
+    }
+  }
+
+  mock_ephemeral "aws_secretsmanager_secret_version" {
+    defaults = { secret_string = "abcdefgh12345678" }
+  }
+
+  mock_resource "aws_elasticache_user" {
+    defaults = { arn = "arn:aws:elasticache:us-east-1:111122223333:user:mocked" }
+  }
+
+  mock_resource "aws_cloudwatch_metric_alarm" {
+    defaults = { arn = "arn:aws:cloudwatch:us-east-1:111122223333:alarm:mocked" }
+  }
+
+  mock_resource "aws_elasticache_serverless_cache" {
+    defaults = {
+      id              = "shop-prod-orders"
+      arn             = "arn:aws:elasticache:us-east-1:111122223333:serverlesscache:shop-prod-orders"
+      endpoint        = [{ address = "shop-prod-orders-x2e9hv.serverless.use1.cache.amazonaws.com", port = 6379 }]
+      reader_endpoint = [{ address = "shop-prod-orders-x2e9hv.serverless.use1.cache.amazonaws.com", port = 6380 }]
     }
   }
 }
 
-run "valkey_defaults" {
-  command = plan
+mock_provider "aws" {
+  alias = "disabled_key"
 
-  assert {
-    condition     = aws_elasticache_serverless_cache.this.name == "app-dev-cache" && aws_elasticache_serverless_cache.this.engine == "valkey" && aws_elasticache_serverless_cache.this.major_engine_version == "8"
-    error_message = "The default must be a Valkey 8 cache named app-dev-cache."
+  mock_data "aws_caller_identity" {
+    defaults = { account_id = "111122223333" }
   }
 
-  assert {
-    condition     = aws_elasticache_serverless_cache.this.kms_key_id == var.kms_key_arn && aws_elasticache_serverless_cache.this.connection_type == "vpc"
-    error_message = "The cache must use the caller key and stay inside the VPC."
+  mock_data "aws_partition" {
+    defaults = { partition = "aws", dns_suffix = "amazonaws.com" }
   }
 
-  assert {
-    condition     = aws_elasticache_serverless_cache.this.snapshot_retention_limit == 7 && aws_elasticache_serverless_cache.this.snapshot_arns_to_restore == null
-    error_message = "Daily snapshots must be kept 7 days and nothing restored by default."
+  mock_data "aws_region" {
+    defaults = { region = "us-east-1" }
   }
 
-  assert {
-    condition     = length(aws_elasticache_serverless_cache.this.cache_usage_limits) == 0
-    error_message = "No usage limit may be set by default."
+  mock_data "aws_kms_key" {
+    defaults = {
+      key_state      = "Disabled"
+      enabled        = false
+      key_manager    = "CUSTOMER"
+      key_spec       = "SYMMETRIC_DEFAULT"
+      key_usage      = "ENCRYPT_DECRYPT"
+      aws_account_id = "111122223333"
+      arn            = "arn:aws:kms:us-east-1:111122223333:key/11111111-1111-4111-8111-111111111111"
+    }
   }
 
-  assert {
-    condition     = toset(keys(aws_vpc_security_group_ingress_rule.this)) == toset(["sg-app-primary", "sg-app-reader"]) && aws_vpc_security_group_ingress_rule.this["sg-app-primary"].from_port == 6379 && aws_vpc_security_group_ingress_rule.this["sg-app-reader"].from_port == 6380
-    error_message = "Both Valkey ports must be open to the listed group and nothing else."
+  mock_ephemeral "aws_secretsmanager_secret_version" {
+    defaults = { secret_string = "{\"password\":\"abcdefgh12345678\"}" }
   }
 
-  assert {
-    condition     = aws_elasticache_user.this["app"].authentication_mode[0].type == "iam" && aws_elasticache_user.this["app"].access_string == "on ~* -@all +@read"
-    error_message = "Users must be IAM-authenticated and read-only by default."
+  mock_resource "aws_elasticache_user" {
+    defaults = { arn = "arn:aws:elasticache:us-east-1:111122223333:user:mocked" }
   }
 
-  assert {
-    condition     = aws_elasticache_user.this["app"].user_id == aws_elasticache_user.this["app"].user_name
-    error_message = "IAM authentication needs user_name equal to user_id."
-  }
-
-  assert {
-    condition     = length(output.alarm_arns) == 0
-    error_message = "Alarms must be off by default."
+  mock_resource "aws_cloudwatch_metric_alarm" {
+    defaults = { arn = "arn:aws:cloudwatch:us-east-1:111122223333:alarm:mocked" }
   }
 }
 
-run "outputs" {
-  command = apply
+mock_provider "aws" {
+  alias = "aws_managed_key"
+
+  mock_data "aws_caller_identity" {
+    defaults = { account_id = "111122223333" }
+  }
+
+  mock_data "aws_partition" {
+    defaults = { partition = "aws", dns_suffix = "amazonaws.com" }
+  }
+
+  mock_data "aws_region" {
+    defaults = { region = "us-east-1" }
+  }
+
+  mock_data "aws_kms_key" {
+    defaults = {
+      key_state      = "Enabled"
+      enabled        = true
+      key_manager    = "AWS"
+      key_spec       = "SYMMETRIC_DEFAULT"
+      key_usage      = "ENCRYPT_DECRYPT"
+      aws_account_id = "111122223333"
+      arn            = "arn:aws:kms:us-east-1:111122223333:key/11111111-1111-4111-8111-111111111111"
+    }
+  }
+
+  mock_ephemeral "aws_secretsmanager_secret_version" {
+    defaults = { secret_string = "{\"password\":\"abcdefgh12345678\"}" }
+  }
+
+  mock_resource "aws_elasticache_user" {
+    defaults = { arn = "arn:aws:elasticache:us-east-1:111122223333:user:mocked" }
+  }
+
+  mock_resource "aws_cloudwatch_metric_alarm" {
+    defaults = { arn = "arn:aws:cloudwatch:us-east-1:111122223333:alarm:mocked" }
+  }
+}
+
+mock_provider "aws" {
+  alias = "rsa_key"
+
+  mock_data "aws_caller_identity" {
+    defaults = { account_id = "111122223333" }
+  }
+
+  mock_data "aws_partition" {
+    defaults = { partition = "aws", dns_suffix = "amazonaws.com" }
+  }
+
+  mock_data "aws_region" {
+    defaults = { region = "us-east-1" }
+  }
+
+  mock_data "aws_kms_key" {
+    defaults = {
+      key_state      = "Enabled"
+      enabled        = true
+      key_manager    = "CUSTOMER"
+      key_spec       = "RSA_2048"
+      key_usage      = "ENCRYPT_DECRYPT"
+      aws_account_id = "111122223333"
+      arn            = "arn:aws:kms:us-east-1:111122223333:key/11111111-1111-4111-8111-111111111111"
+    }
+  }
+
+  mock_ephemeral "aws_secretsmanager_secret_version" {
+    defaults = { secret_string = "{\"password\":\"abcdefgh12345678\"}" }
+  }
+
+  mock_resource "aws_elasticache_user" {
+    defaults = { arn = "arn:aws:elasticache:us-east-1:111122223333:user:mocked" }
+  }
+
+  mock_resource "aws_cloudwatch_metric_alarm" {
+    defaults = { arn = "arn:aws:cloudwatch:us-east-1:111122223333:alarm:mocked" }
+  }
+}
+
+mock_provider "aws" {
+  alias = "other_region_key"
+
+  mock_data "aws_caller_identity" {
+    defaults = { account_id = "111122223333" }
+  }
+
+  mock_data "aws_partition" {
+    defaults = { partition = "aws", dns_suffix = "amazonaws.com" }
+  }
+
+  mock_data "aws_region" {
+    defaults = { region = "us-east-1" }
+  }
+
+  mock_data "aws_kms_key" {
+    defaults = {
+      key_state      = "Enabled"
+      enabled        = true
+      key_manager    = "CUSTOMER"
+      key_spec       = "SYMMETRIC_DEFAULT"
+      key_usage      = "ENCRYPT_DECRYPT"
+      aws_account_id = "111122223333"
+      arn            = "arn:aws:kms:eu-west-1:111122223333:key/11111111-1111-4111-8111-111111111111"
+    }
+  }
+
+  mock_ephemeral "aws_secretsmanager_secret_version" {
+    defaults = { secret_string = "{\"password\":\"abcdefgh12345678\"}" }
+  }
+
+  mock_resource "aws_elasticache_user" {
+    defaults = { arn = "arn:aws:elasticache:us-east-1:111122223333:user:mocked" }
+  }
+
+  mock_resource "aws_cloudwatch_metric_alarm" {
+    defaults = { arn = "arn:aws:cloudwatch:us-east-1:111122223333:alarm:mocked" }
+  }
+}
+
+mock_provider "aws" {
+  alias = "other_account_key"
+
+  mock_data "aws_caller_identity" {
+    defaults = { account_id = "111122223333" }
+  }
+
+  mock_data "aws_partition" {
+    defaults = { partition = "aws", dns_suffix = "amazonaws.com" }
+  }
+
+  mock_data "aws_region" {
+    defaults = { region = "us-east-1" }
+  }
+
+  mock_data "aws_kms_key" {
+    defaults = {
+      key_state      = "Enabled"
+      enabled        = true
+      key_manager    = "CUSTOMER"
+      key_spec       = "SYMMETRIC_DEFAULT"
+      key_usage      = "ENCRYPT_DECRYPT"
+      aws_account_id = "444455556666"
+      arn            = "arn:aws:kms:us-east-1:111122223333:key/11111111-1111-4111-8111-111111111111"
+    }
+  }
+
+  mock_ephemeral "aws_secretsmanager_secret_version" {
+    defaults = { secret_string = "{\"password\":\"abcdefgh12345678\"}" }
+  }
+
+  mock_resource "aws_elasticache_user" {
+    defaults = { arn = "arn:aws:elasticache:us-east-1:111122223333:user:mocked" }
+  }
+
+  mock_resource "aws_cloudwatch_metric_alarm" {
+    defaults = { arn = "arn:aws:cloudwatch:us-east-1:111122223333:alarm:mocked" }
+  }
+}
+
+run "defaults" {
+  command   = apply
+  state_key = "defaults"
 
   assert {
-    condition     = jsondecode(output.connect_policy_json).Statement[0].Action[0] == "elasticache:Connect" && length(jsondecode(output.connect_policy_json).Statement[0].Resource) == 2
-    error_message = "The client policy must name the cache and the user only."
+    condition     = aws_elasticache_serverless_cache.this.name == "shop-prod-orders" && aws_elasticache_serverless_cache.this.engine == "valkey" && aws_elasticache_serverless_cache.this.major_engine_version == "9" && aws_elasticache_serverless_cache.this.description == "Cache shop-prod-orders"
+    error_message = "The cache must run Valkey 9 with the full name."
   }
 
   assert {
-    condition     = output.port == 6379 && output.reader_port == 6380 && output.endpoint == "app-dev-cache.serverless.use1.cache.amazonaws.com"
-    error_message = "Endpoint outputs must match the engine."
+    condition     = aws_elasticache_serverless_cache.this.connection_type == "vpc" && aws_elasticache_serverless_cache.this.network_type == "ipv4" && length(aws_elasticache_serverless_cache.this.subnet_ids) == 3 && aws_elasticache_serverless_cache.this.security_group_ids == toset(["sg-0a1b2c3d4e5f60001"])
+    error_message = "The cache must be private, in all subnets and with the group of the caller."
+  }
+
+  assert {
+    condition     = aws_elasticache_serverless_cache.this.kms_key_id == "arn:aws:kms:us-east-1:111122223333:key/11111111-1111-4111-8111-111111111111"
+    error_message = "The cache must use the key of the caller."
+  }
+
+  assert {
+    condition     = aws_elasticache_serverless_cache.this.snapshot_retention_limit == 1 && length(aws_elasticache_serverless_cache.this.cache_usage_limits) == 0 && aws_elasticache_serverless_cache.this.snapshot_arns_to_restore == null
+    error_message = "One day of backups, no limits and no restore by default."
+  }
+
+  assert {
+    condition     = aws_elasticache_serverless_cache.this.tags == tomap({ Application = "shop", Environment = "prod", Name = "shop-prod-orders", ManagedBy = "Terraform" })
+    error_message = "The cache must have the governance tags."
+  }
+
+  assert {
+    condition     = aws_elasticache_user.this["app"].user_id == "shop-prod-orders-app" && aws_elasticache_user.this["app"].user_name == "shop-prod-orders-app" && aws_elasticache_user.this["app"].engine == "valkey" && aws_elasticache_user.this["app"].access_string == "on ~* +@all" && aws_elasticache_user.this["app"].authentication_mode[0].type == "iam" && aws_elasticache_user.this["app"].passwords_wo_version == null
+    error_message = "A user logs in with IAM, and its name is its ID."
+  }
+
+  assert {
+    condition     = aws_elasticache_user_group.this[0].user_group_id == "shop-prod-orders" && aws_elasticache_user_group.this[0].engine == "valkey" && aws_elasticache_user_group.this[0].user_ids == toset(["shop-prod-orders-app"]) && length(aws_elasticache_user.default) == 0 && aws_elasticache_serverless_cache.this.user_group_id == "shop-prod-orders"
+    error_message = "Only the users of the caller may be in the group, and the cache must use it."
+  }
+
+  assert {
+    condition     = output.id == "shop-prod-orders" && output.arn == "arn:aws:elasticache:us-east-1:111122223333:serverlesscache:shop-prod-orders" && output.endpoint == "shop-prod-orders-x2e9hv.serverless.use1.cache.amazonaws.com" && output.reader_endpoint == output.endpoint && output.port == 6379 && output.reader_port == 6380
+    error_message = "The outputs must name the cache, its address and both ports."
+  }
+
+  assert {
+    condition     = output.user_names == tomap({ app = "shop-prod-orders-app" }) && length(output.alarm_arns) == 0 && length(aws_cloudwatch_event_rule.alert) == 0
+    error_message = "The user name is an output, and there is no alarm and no alert."
+  }
+
+  assert {
+    condition = jsondecode(output.connect_policy_json["app"]) == {
+      Version = "2012-10-17"
+      Statement = [{
+        Sid      = "ConnectToCache"
+        Effect   = "Allow"
+        Action   = ["elasticache:Connect"]
+        Resource = ["arn:aws:elasticache:us-east-1:111122223333:serverlesscache:shop-prod-orders", "arn:aws:elasticache:us-east-1:111122223333:user:mocked"]
+      }]
+    }
+    error_message = "The policy must log in at this cache and as this user only."
+  }
+}
+
+run "nulls" {
+  command   = apply
+  state_key = "nulls"
+
+  variables {
+    cluster_name          = null
+    tags                  = null
+    description           = null
+    engine                = null
+    encryption            = null
+    public_access         = null
+    network_type          = null
+    user_group_id         = null
+    usage_limits          = null
+    backup_retention_days = null
+    backup_window         = null
+    restore               = null
+    alarms                = null
+    alerts                = null
+  }
+
+  assert {
+    condition     = aws_elasticache_serverless_cache.this.name == "shop-prod-orders" && aws_elasticache_serverless_cache.this.engine == "valkey" && aws_elasticache_serverless_cache.this.connection_type == "vpc" && aws_elasticache_serverless_cache.this.snapshot_retention_limit == 1 && length(output.alarm_arns) == 0 && length(aws_cloudwatch_event_rule.alert) == 0
+    error_message = "null must be the same as not set."
+  }
+}
+
+run "null_fields" {
+  command   = apply
+  state_key = "null_fields"
+
+  variables {
+    users        = { app = { access_string = "on ~* +@all", password = null }, reports = { access_string = "on ~* -@all +@read", password = { secret_arn = "arn:aws:secretsmanager:us-east-1:111122223333:secret:shop-prod-reports-AbCdEf", secret_version_id = null, password_version = null } } }
+    usage_limits = { storage_gb = { min = null, max = 10 }, ecpu_per_second = null }
+    alarms       = { create = null, sns_topic_arn = null, disabled = null, thresholds = null }
+    alerts       = { ops = { sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:shop-prod-alerts", events = null, enabled = null } }
+  }
+
+  assert {
+    condition     = aws_elasticache_user.this["reports"].passwords_wo_version == 1 && aws_elasticache_serverless_cache.this.cache_usage_limits[0].data_storage[0].maximum == 10 && length(aws_elasticache_serverless_cache.this.cache_usage_limits[0].ecpu_per_second) == 0 && aws_cloudwatch_event_rule.alert["ops"].state == "ENABLED" && length(output.alarm_arns) == 0
+    error_message = "null fields must use the defaults."
+  }
+}
+
+run "names" {
+  command   = apply
+  state_key = "names"
+
+  variables {
+    name          = "orders-of-all-shops-in-every-country"
+    cluster_name  = "a234567890123456789012345678901234567890"
+    description   = "Cache of the orders app"
+    tags          = { Team = "orders", Name = "wrong" }
+    users         = {}
+    user_group_id = "company-readers"
+  }
+
+  assert {
+    condition     = aws_elasticache_serverless_cache.this.name == "a234567890123456789012345678901234567890" && aws_elasticache_serverless_cache.this.description == "Cache of the orders app" && aws_elasticache_serverless_cache.this.tags["Team"] == "orders" && aws_elasticache_serverless_cache.this.tags["Name"] == "shop-prod-orders-of-all-shops-in-every-country"
+    error_message = "cluster_name with 40 characters must be the name, and the tag keeps the full name."
+  }
+
+  assert {
+    condition     = aws_elasticache_serverless_cache.this.user_group_id == "company-readers" && length(aws_elasticache_user.this) == 0 && length(aws_elasticache_user_group.this) == 0 && length(output.user_names) == 0 && length(output.connect_policy_json) == 0
+    error_message = "With a group of the caller the module makes no user and no group."
+  }
+}
+
+run "redis" {
+  command   = apply
+  state_key = "redis"
+
+  variables {
+    engine         = "redis"
+    engine_version = "7"
+    cluster_name   = "a2345678901234567890123456789012"
+  }
+
+  assert {
+    condition     = aws_elasticache_serverless_cache.this.engine == "redis" && aws_elasticache_serverless_cache.this.major_engine_version == "7" && aws_elasticache_user_group.this[0].engine == "redis" && aws_elasticache_user.this["app"].engine == "redis"
+    error_message = "Redis OSS needs a user group for Redis OSS."
+  }
+
+  assert {
+    condition     = aws_elasticache_user.default[0].user_name == "default" && aws_elasticache_user.default[0].user_id == "a2345678901234567890123456789012-default" && aws_elasticache_user.default[0].access_string == "off ~keys* -@all +get" && aws_elasticache_user.default[0].no_password_required && aws_elasticache_user_group.this[0].user_ids == toset(["a2345678901234567890123456789012-app", "a2345678901234567890123456789012-default"])
+    error_message = "The group must have a default user that is off."
   }
 }
 
 run "memcached" {
-  command = plan
+  command   = apply
+  state_key = "memcached"
 
   variables {
-    engine = "memcached"
-    access = null
+    engine         = "memcached"
+    engine_version = "1.6"
+    users          = {}
+    alarms         = { create = true, thresholds = { hit_rate = 50 } }
   }
 
   assert {
-    condition     = aws_elasticache_serverless_cache.this.engine == "memcached" && aws_elasticache_serverless_cache.this.major_engine_version == "1.6" && aws_elasticache_serverless_cache.this.user_group_id == null
-    error_message = "Memcached must be 1.6 without a user group."
+    condition     = aws_elasticache_serverless_cache.this.engine == "memcached" && aws_elasticache_serverless_cache.this.major_engine_version == "1.6" && aws_elasticache_serverless_cache.this.user_group_id == null && aws_elasticache_serverless_cache.this.kms_key_id == "arn:aws:kms:us-east-1:111122223333:key/11111111-1111-4111-8111-111111111111" && length(aws_elasticache_user_group.this) == 0
+    error_message = "Memcached has no users, and is encrypted with the key."
   }
 
   assert {
-    condition     = length(aws_elasticache_user.this) == 0 && length(aws_elasticache_user_group.this) == 0 && output.connect_policy_json == null
-    error_message = "Memcached must create no users."
+    condition     = aws_elasticache_serverless_cache.this.snapshot_retention_limit == 1 && output.port == 11211 && output.reader_port == 11212
+    error_message = "Memcached has other ports, and a backup each day too."
   }
 
   assert {
-    condition     = aws_vpc_security_group_ingress_rule.this["sg-app-primary"].from_port == 11211 && aws_vpc_security_group_ingress_rule.this["sg-app-reader"].from_port == 11212 && output.port == 11211 && output.reader_port == 11212
-    error_message = "Both Memcached ports must be open."
-  }
-
-  assert {
-    condition     = aws_elasticache_serverless_cache.this.kms_key_id == var.kms_key_arn
-    error_message = "Memcached must use the caller key."
+    condition     = toset(keys(output.alarm_arns)) == toset(["hit_rate", "throttled"]) && local.alarms["hit_rate"].metric_queries["hits"].metric_name == "GetHits" && local.alarms["hit_rate"].metric_queries["misses"].metric_name == "GetMisses"
+    error_message = "Memcached has no alarms about users, and other names for hits."
   }
 }
 
-run "existing_user_group" {
-  command = plan
+run "memcached_backup" {
+  command   = apply
+  state_key = "memcached_backup"
 
   variables {
-    access = { user_group_id = "shared-users" }
+    engine                = "memcached"
+    engine_version        = "1.6"
+    users                 = {}
+    backup_retention_days = 35
+    backup_window         = "23:59"
   }
 
   assert {
-    condition     = aws_elasticache_serverless_cache.this.user_group_id == "shared-users" && length(aws_elasticache_user.this) == 0 && length(aws_elasticache_user_group.this) == 0 && output.connect_policy_json == null
-    error_message = "The existing group must be attached and no user created."
+    condition     = aws_elasticache_serverless_cache.this.snapshot_retention_limit == 35 && aws_elasticache_serverless_cache.this.daily_snapshot_time == "23:59"
+    error_message = "Memcached backups are possible."
   }
 }
 
-run "usage_limits" {
-  command = plan
+run "password_user" {
+  command   = apply
+  state_key = "password_user"
 
   variables {
-    usage_limits = {
-      data_storage_gb = { maximum = 10 }
-      ecpu_per_second = { minimum = 2000, maximum = 5000 }
+    users = {
+      reports = {
+        access_string = "on ~reports:* -@all +@read +@connection"
+        password      = { secret_arn = "arn:aws:secretsmanager:us-east-1:111122223333:secret:shop-prod-reports-AbCdEf", secret_version_id = "11111111-1111-4111-8111-111111111111", password_version = 3 }
+      }
+      app = { access_string = "on ~* +@all" }
     }
   }
 
   assert {
-    condition     = aws_elasticache_serverless_cache.this.cache_usage_limits[0].data_storage[0].maximum == 10 && aws_elasticache_serverless_cache.this.cache_usage_limits[0].data_storage[0].unit == "GB" && aws_elasticache_serverless_cache.this.cache_usage_limits[0].ecpu_per_second[0].minimum == 2000
-    error_message = "Limits must reach the cache."
-  }
-}
-
-run "single_usage_limit" {
-  command = plan
-
-  variables {
-    usage_limits = { data_storage_gb = { maximum = 10 } }
+    condition     = aws_elasticache_user.this["reports"].passwords_wo_version == 3 && aws_elasticache_user.this["reports"].engine == "valkey" && aws_elasticache_user.this["app"].passwords_wo_version == null && keys(local.password_users) == ["reports"]
+    error_message = "Only this user has a password, sent as version 3."
   }
 
   assert {
-    condition     = length(aws_elasticache_serverless_cache.this.cache_usage_limits[0].data_storage) == 1 && length(aws_elasticache_serverless_cache.this.cache_usage_limits[0].ecpu_per_second) == 0
-    error_message = "An unset limit must be left out."
+    condition     = toset(keys(output.connect_policy_json)) == toset(["app"]) && toset(keys(output.user_names)) == toset(["app", "reports"])
+    error_message = "A user with a password needs no IAM policy."
   }
 }
 
-run "cidr_ingress_and_extra_groups" {
-  command = apply
+run "password_without_json" {
+  command   = apply
+  state_key = "password_without_json"
+  providers = {
+    aws = aws.plain_password
+  }
 
   variables {
-    network = {
-      vpc_id                        = "vpc-0123456789abcdef0"
-      subnet_ids                    = ["subnet-0123456789abcdef0", "subnet-0123456789abcdef1"]
-      ingress_cidr_ipv4             = { batch = "10.0.0.0/24" }
-      additional_security_group_ids = ["sg-0bbbbbbbbbbbbbbbb"]
+    users = {
+      reports = {
+        access_string = "on ~reports:* -@all +@read +@connection"
+        password      = { secret_arn = "arn:aws:secretsmanager:us-east-1:111122223333:secret:shop-prod-reports-AbCdEf", secret_version_id = "11111111-1111-4111-8111-111111111111", password_version = 3 }
+      }
+      app = { access_string = "on ~* +@all" }
     }
   }
 
   assert {
-    condition     = aws_vpc_security_group_ingress_rule.this["cidr-batch-primary"].cidr_ipv4 == "10.0.0.0/24" && aws_vpc_security_group_ingress_rule.this["cidr-batch-reader"].from_port == 6380 && length(aws_vpc_security_group_ingress_rule.this) == 2
-    error_message = "CIDR rules must cover both ports."
-  }
-
-  assert {
-    condition     = length(aws_elasticache_serverless_cache.this.security_group_ids) == 2
-    error_message = "Additional groups must be attached."
+    condition     = aws_elasticache_user.this["reports"].passwords_wo_version == 3
+    error_message = "A secret with only the password works too."
   }
 }
 
-run "long_name_is_truncated" {
+run "password_missing_in_secret" {
   command = plan
+  providers = {
+    aws = aws.no_password
+  }
 
   variables {
-    name = "a-very-long-component-name-for-the-cache"
-  }
-
-  assert {
-    condition     = length(aws_elasticache_serverless_cache.this.name) <= 40 && startswith(aws_elasticache_serverless_cache.this.name, "app-dev-a-very-long-component-name") && !strcontains(aws_elasticache_serverless_cache.this.name, "--")
-    error_message = "Long names must be hash-truncated to 40 characters."
-  }
-
-  assert {
-    condition     = aws_elasticache_serverless_cache.this.tags["Name"] == "app-dev-a-very-long-component-name-for-the-cache"
-    error_message = "The Name tag must keep the full name."
-  }
-}
-
-run "mandatory_tags_win" {
-  command = plan
-
-  variables {
-    tags = { ManagedBy = "x", Team = "x" }
-  }
-
-  assert {
-    condition     = aws_elasticache_serverless_cache.this.tags["ManagedBy"] == "Terraform" && aws_elasticache_serverless_cache.this.tags["Team"] == "x"
-    error_message = "Mandatory tags must win and caller tags be kept."
-  }
-}
-
-run "alarms_without_limits" {
-  command = plan
-
-  variables {
-    alarms = { create = true, sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:alerts" }
-  }
-
-  assert {
-    condition     = toset(keys(local.alarms)) == toset(["throttled_cmds"])
-    error_message = "Without limits or thresholds only throttled_cmds may be created."
-  }
-
-  assert {
-    condition     = local.alarms["throttled_cmds"].dimensions == { clusterId = "app-dev-cache" }
-    error_message = "Serverless metrics use the clusterId dimension."
-  }
-}
-
-run "alarms_from_limits" {
-  command = plan
-
-  variables {
-    usage_limits = {
-      data_storage_gb = { maximum = 10 }
-      ecpu_per_second = { maximum = 1000 }
+    users = {
+      reports = {
+        access_string = "on ~reports:* -@all +@read +@connection"
+        password      = { secret_arn = "arn:aws:secretsmanager:us-east-1:111122223333:secret:shop-prod-reports-AbCdEf", secret_version_id = "11111111-1111-4111-8111-111111111111", password_version = 3 }
+      }
+      app = { access_string = "on ~* +@all" }
     }
+  }
+
+  expect_failures = [ephemeral.aws_secretsmanager_secret_version.user]
+}
+
+run "public" {
+  command   = apply
+  state_key = "public"
+
+  variables {
+    public_access      = true
+    subnet_ids         = []
+    security_group_ids = []
+    network_type       = "dual_stack"
+  }
+
+  assert {
+    condition     = aws_elasticache_serverless_cache.this.connection_type == "public" && aws_elasticache_serverless_cache.this.network_type == "dual_stack" && aws_elasticache_serverless_cache.this.user_group_id == "shop-prod-orders"
+    error_message = "A public cache has an address on the internet and still needs the login."
+  }
+}
+
+run "aws_key" {
+  command   = apply
+  state_key = "aws_key"
+
+  variables {
+    encryption  = "aws_key"
+    kms_key_arn = null
+    subnet_ids  = ["subnet-0a1b2c3d", "subnet-0a1b2c3e"]
+  }
+
+  assert {
+    condition     = aws_elasticache_serverless_cache.this.kms_key_id == null && length(data.aws_kms_key.this) == 0 && length(aws_elasticache_serverless_cache.this.subnet_ids) == 2
+    error_message = "With the key of AWS no key is sent or checked."
+  }
+}
+
+run "oldest_valkey" {
+  command   = apply
+  state_key = "oldest_valkey"
+
+  variables {
+    engine_version = "7"
+  }
+
+  assert {
+    condition     = aws_elasticache_serverless_cache.this.major_engine_version == "7"
+    error_message = "Valkey 7 works."
+  }
+}
+
+run "newer_valkey" {
+  command   = apply
+  state_key = "newer_valkey"
+
+  variables {
+    engine_version     = "10"
+    public_access      = true
+    subnet_ids         = []
+    security_group_ids = []
+  }
+
+  assert {
+    condition     = aws_elasticache_serverless_cache.this.major_engine_version == "10"
+    error_message = "A later major version works, also for a public cache."
+  }
+}
+
+run "lowest_limits" {
+  command   = apply
+  state_key = "lowest_limits"
+
+  variables {
+    usage_limits          = { storage_gb = { min = 1, max = 1 }, ecpu_per_second = { min = 1000, max = 1000 } }
+    backup_retention_days = 0
+  }
+
+  assert {
+    condition     = aws_elasticache_serverless_cache.this.cache_usage_limits[0].data_storage[0].minimum == 1 && aws_elasticache_serverless_cache.this.cache_usage_limits[0].data_storage[0].maximum == 1 && aws_elasticache_serverless_cache.this.cache_usage_limits[0].data_storage[0].unit == "GB" && aws_elasticache_serverless_cache.this.cache_usage_limits[0].ecpu_per_second[0].minimum == 1000 && aws_elasticache_serverless_cache.this.cache_usage_limits[0].ecpu_per_second[0].maximum == 1000 && aws_elasticache_serverless_cache.this.snapshot_retention_limit == 0
+    error_message = "The lowest limits work, and 0 turns the backups off."
+  }
+}
+
+run "highest_limits" {
+  command   = apply
+  state_key = "highest_limits"
+
+  variables {
+    usage_limits = { storage_gb = { max = 5000 }, ecpu_per_second = { min = 15000000 } }
+  }
+
+  assert {
+    condition     = aws_elasticache_serverless_cache.this.cache_usage_limits[0].data_storage[0].maximum == 5000 && aws_elasticache_serverless_cache.this.cache_usage_limits[0].ecpu_per_second[0].minimum == 15000000
+    error_message = "The highest limits work."
+  }
+}
+
+run "restore" {
+  command   = apply
+  state_key = "restore"
+
+  variables {
+    restore = { snapshot_arns = ["arn:aws:elasticache:us-east-1:111122223333:serverlesscachesnapshot:shop-prod-orders-old", "arn:aws:elasticache:us-east-1:111122223333:snapshot:automatic.shop-2026-12-01-03-00", "arn:aws:s3:::shop-backups/orders.rdb"] }
+  }
+
+  assert {
+    condition     = length(aws_elasticache_serverless_cache.this.snapshot_arns_to_restore) == 3
+    error_message = "The new cache must be filled from the backups."
+  }
+}
+
+run "options_on" {
+  command   = apply
+  state_key = "options"
+
+  variables {
+    tags                  = { Team = "orders" }
+    usage_limits          = { storage_gb = { max = 100 }, ecpu_per_second = { max = 10000 } }
+    backup_retention_days = 7
+    backup_window         = "03:00"
+
     alarms = {
       create        = true
-      sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:alerts"
-      disabled      = ["throttled_cmds"]
-      thresholds    = { evictions = 100 }
+      sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:shop-prod-alerts"
+      disabled      = ["iam_throttled"]
+      thresholds    = { connections = 500, evictions = 0, hit_rate = 60, read_latency = 1000, write_latency = 2000, throttled = 5 }
+    }
+
+    alerts = {
+      ops     = { sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:shop-prod-alerts" }
+      changes = { sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:shop-prod-alerts", events = ["changed"], enabled = false }
     }
   }
 
   assert {
-    condition     = toset(keys(local.alarms)) == toset(["bytes_used", "ecpu", "evictions"])
-    error_message = "Limits and thresholds must turn on alarms, and disabled must skip."
+    condition     = toset(keys(output.alarm_arns)) == toset(["login_failures", "denied_commands", "connections", "ecpu", "evictions", "hit_rate", "denied_keys", "read_latency", "storage", "throttled", "write_latency"])
+    error_message = "All alarms must exist, except the disabled one."
   }
 
   assert {
-    condition     = local.alarms["bytes_used"].threshold == 8589934592 && local.alarms["ecpu"].threshold == 48000
-    error_message = "Default thresholds must be 80 percent of the limits."
+    condition = {
+      for key, alarm in local.alarms : key => [alarm.metric_name, alarm.statistic, alarm.threshold] if key != "hit_rate"
+      } == {
+      login_failures  = ["AuthenticationFailures", "Sum", 0]
+      denied_commands = ["CommandAuthorizationFailures", "Sum", 0]
+      connections     = ["CurrConnections", "Maximum", 500]
+      ecpu            = ["ElastiCacheProcessingUnits", "Sum", 450000]
+      evictions       = ["Evictions", "Sum", 0]
+      denied_keys     = ["KeyAuthorizationFailures", "Sum", 0]
+      read_latency    = ["SuccessfulReadRequestLatency", "Average", 1000]
+      storage         = ["BytesUsedForCache", "Maximum", 75000000000]
+      throttled       = ["ThrottledCmds", "Sum", 5]
+      write_latency   = ["SuccessfulWriteRequestLatency", "Average", 2000]
+    }
+    error_message = "Each alarm needs its metric, and storage and ecpu 75 percent of the limit."
+  }
+
+  assert {
+    condition     = alltrue([for key, alarm in local.alarms : alarm.dimensions == { clusterId = "shop-prod-orders" } && alarm.namespace == "AWS/ElastiCache" && alarm.period == 60 && alarm.datapoints_to_alarm == 3 && alarm.evaluation_periods == 5 && alarm.comparison_operator == "GreaterThanThreshold" if key != "hit_rate"])
+    error_message = "The alarms must watch this cache."
+  }
+
+  assert {
+    condition     = local.alarms["hit_rate"].comparison_operator == "LessThanThreshold" && local.alarms["hit_rate"].threshold == 60 && local.alarms["hit_rate"].metric_queries["hits"].metric_name == "CacheHits" && local.alarms["hit_rate"].metric_queries["hit_rate"].expression == "100 * hits / (hits + misses)"
+    error_message = "The hit rate must be counted from hits and misses."
+  }
+
+  assert {
+    condition     = aws_cloudwatch_event_rule.alert["ops"].name == "shop-prod-orders-elasticache-serverless-ops" && aws_cloudwatch_event_rule.alert["ops"].state == "ENABLED" && aws_cloudwatch_event_rule.alert["changes"].state == "DISABLED" && aws_cloudwatch_event_target.alert["ops"].arn == "arn:aws:sns:us-east-1:111122223333:shop-prod-alerts" && aws_cloudwatch_event_target.alert["ops"].rule == "shop-prod-orders-elasticache-serverless-ops"
+    error_message = "Each alert needs its rule and target."
+  }
+
+  assert {
+    condition = jsondecode(aws_cloudwatch_event_rule.alert["ops"].event_pattern) == {
+      source    = ["aws.elasticache"]
+      resources = ["arn:aws:elasticache:us-east-1:111122223333:serverlesscache:shop-prod-orders"]
+      "detail-type" = [
+        { "equals-ignore-case" = "Cache deleted" },
+        { "equals-ignore-case" = "Cache creation failed" },
+        { "equals-ignore-case" = "Cache update failed" },
+        { "equals-ignore-case" = "Cache updated failed" },
+        { "equals-ignore-case" = "Cache limit approaching" },
+        { "equals-ignore-case" = "Snapshot creation failed" },
+      ]
+    }
+    error_message = "The default events of this cache only."
+  }
+
+  assert {
+    condition     = jsondecode(aws_cloudwatch_event_rule.alert["changes"].event_pattern)["detail-type"] == [{ "equals-ignore-case" = "Cache created" }, { "equals-ignore-case" = "Cache updated" }, { "equals-ignore-case" = "Snapshot created" }]
+    error_message = "changed must match what was made or changed."
   }
 }
 
-run "alarms_without_topic_warn" {
-  command = plan
+run "options_off" {
+  command   = apply
+  state_key = "options"
+
+  assert {
+    condition     = length(output.alarm_arns) == 0 && length(aws_cloudwatch_event_rule.alert) == 0 && length(aws_cloudwatch_event_target.alert) == 0 && length(aws_elasticache_serverless_cache.this.cache_usage_limits) == 0 && aws_elasticache_serverless_cache.this.name == "shop-prod-orders"
+    error_message = "Without the options only the cache stays."
+  }
+}
+
+run "alarms_by_default" {
+  command   = apply
+  state_key = "alarms_by_default"
 
   variables {
     alarms = { create = true }
   }
 
-  expect_failures = [check.alarm_actions]
+  assert {
+    condition     = toset(keys(output.alarm_arns)) == toset(["login_failures", "denied_commands", "iam_throttled", "denied_keys", "throttled"])
+    error_message = "Without limits and thresholds only these alarms exist."
+  }
 }
 
-run "restore_from_snapshot" {
-  command = plan
+run "keep_first" {
+  command   = apply
+  state_key = "keep"
+
+  assert {
+    condition     = terraform_data.created.output == { memcached = false, region = "us-east-1" }
+    error_message = "The module must remember the engine and the Region."
+  }
+}
+
+run "keep_refuses_kms_key" {
+  command   = plan
+  state_key = "keep"
 
   variables {
-    backup = {
-      daily_time            = "03:00"
-      restore_snapshot_arns = ["arn:aws:elasticache:us-east-1:111122223333:serverlesscachesnapshot:seed"]
-    }
+    kms_key_arn = "arn:aws:kms:us-east-1:111122223333:key/22222222-2222-4222-8222-222222222222"
+  }
+
+  expect_failures = [aws_elasticache_serverless_cache.this]
+}
+
+run "keep_refuses_name" {
+  command   = plan
+  state_key = "keep"
+
+  variables {
+    name = "invoices"
+  }
+
+  expect_failures = [aws_elasticache_serverless_cache.this]
+}
+
+run "keep_refuses_subnets" {
+  command   = plan
+  state_key = "keep"
+
+  variables {
+    subnet_ids = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"]
+  }
+
+  expect_failures = [aws_elasticache_serverless_cache.this]
+}
+
+run "keep_refuses_network" {
+  command   = plan
+  state_key = "keep"
+
+  variables {
+    network_type = "dual_stack"
+  }
+
+  expect_failures = [aws_elasticache_serverless_cache.this]
+}
+
+run "keep_refuses_public" {
+  command   = plan
+  state_key = "keep"
+
+  variables {
+    public_access      = true
+    subnet_ids         = []
+    security_group_ids = []
+  }
+
+  expect_failures = [aws_elasticache_serverless_cache.this]
+}
+
+run "keep_refuses_engine" {
+  command   = plan
+  state_key = "keep"
+
+  variables {
+    engine         = "memcached"
+    engine_version = "1.6"
+    users          = {}
+  }
+
+  expect_failures = [terraform_data.created]
+}
+
+run "keep_region_first" {
+  command   = apply
+  state_key = "keep-region"
+
+  variables {
+    encryption  = "aws_key"
+    kms_key_arn = null
   }
 
   assert {
-    condition     = aws_elasticache_serverless_cache.this.snapshot_arns_to_restore[0] == "arn:aws:elasticache:us-east-1:111122223333:serverlesscachesnapshot:seed" && aws_elasticache_serverless_cache.this.daily_snapshot_time == "03:00"
-    error_message = "Restore and window must reach the cache."
+    condition     = terraform_data.created.output.region == "us-east-1"
+    error_message = "Start in one Region."
   }
 }
 
-run "rejects_application" {
+run "keep_refuses_region" {
+  command   = plan
+  state_key = "keep-region"
+  providers = {
+    aws = aws.china
+  }
+
+  variables {
+    encryption  = "aws_key"
+    kms_key_arn = null
+  }
+
+  expect_failures = [terraform_data.created]
+}
+
+run "keep_refuses_aws_key" {
+  command   = plan
+  state_key = "keep"
+
+  variables {
+    encryption  = "aws_key"
+    kms_key_arn = null
+  }
+
+  expect_failures = [aws_elasticache_serverless_cache.this]
+}
+
+run "keep_afterwards" {
+  command   = apply
+  state_key = "keep"
+
+  variables {
+    subnet_ids         = ["subnet-0a1b2c3d4e5f60003", "subnet-0a1b2c3d4e5f60002", "subnet-0a1b2c3d4e5f60001"]
+    security_group_ids = ["sg-0a1b2c3d4e5f60002"]
+  }
+
+  assert {
+    condition     = aws_elasticache_serverless_cache.this.security_group_ids == toset(["sg-0a1b2c3d4e5f60002"])
+    error_message = "A refused change must change nothing, and the order of the subnets does not count."
+  }
+}
+
+run "upgrade_redis" {
+  command   = apply
+  state_key = "upgrade"
+
+  variables {
+    engine         = "redis"
+    engine_version = "7"
+  }
+
+  assert {
+    condition     = aws_elasticache_serverless_cache.this.engine == "redis" && length(aws_elasticache_user.default) == 1
+    error_message = "Start with Redis OSS."
+  }
+}
+
+run "upgrade_to_valkey" {
+  command   = apply
+  state_key = "upgrade"
+
+  variables {
+    engine_version = "8"
+  }
+
+  assert {
+    condition     = aws_elasticache_serverless_cache.this.engine == "valkey" && aws_elasticache_serverless_cache.this.major_engine_version == "8" && aws_elasticache_user_group.this[0].engine == "valkey" && length(aws_elasticache_user.default) == 0 && aws_elasticache_user.this["app"].engine == "redis"
+    error_message = "The users stay as they are, and the group changes and loses the default user."
+  }
+}
+
+run "china" {
+  command   = apply
+  state_key = "china"
+  providers = {
+    aws = aws.china
+  }
+
+  variables {
+    kms_key_arn = "arn:aws-cn:kms:cn-north-1:111122223333:key/11111111-1111-4111-8111-111111111111"
+    alerts      = { ops = { sns_topic_arn = "arn:aws-cn:sns:cn-north-1:111122223333:shop-prod-alerts" } }
+  }
+
+  assert {
+    condition     = jsondecode(aws_cloudwatch_event_rule.alert["ops"].event_pattern).resources == ["arn:aws-cn:elasticache:cn-north-1:111122223333:serverlesscache:shop-prod-orders"]
+    error_message = "The ARN must use the partition and Region of the provider."
+  }
+}
+
+run "wrong_disabled_key" {
+  command = plan
+  providers = {
+    aws = aws.disabled_key
+  }
+
+  expect_failures = [data.aws_kms_key.this]
+}
+
+run "wrong_aws_managed_key" {
+  command = plan
+  providers = {
+    aws = aws.aws_managed_key
+  }
+
+  expect_failures = [data.aws_kms_key.this]
+}
+
+run "wrong_rsa_key" {
+  command = plan
+  providers = {
+    aws = aws.rsa_key
+  }
+
+  expect_failures = [data.aws_kms_key.this]
+}
+
+run "wrong_other_region_key" {
+  command = plan
+  providers = {
+    aws = aws.other_region_key
+  }
+
+  expect_failures = [data.aws_kms_key.this]
+}
+
+run "wrong_other_account_key" {
+  command = plan
+  providers = {
+    aws = aws.other_account_key
+  }
+
+  expect_failures = [data.aws_kms_key.this]
+}
+
+run "wrong_secret_region" {
   command = plan
 
   variables {
-    application = "App"
+    users = { reports = { access_string = "on ~* -@all +@read", password = { secret_arn = "arn:aws:secretsmanager:eu-west-1:111122223333:secret:shop-prod-reports-AbCdEf" } } }
+  }
+
+  expect_failures = [aws_elasticache_serverless_cache.this]
+}
+
+run "wrong_application_letters" {
+  command = plan
+
+  variables {
+    application = "Shop"
   }
 
   expect_failures = [var.application]
 }
 
-run "rejects_environment" {
+run "wrong_environment" {
   command = plan
 
   variables {
-    environment = "qa"
+    environment = "test"
   }
 
   expect_failures = [var.environment]
 }
 
-run "rejects_name" {
+run "wrong_name_letters" {
   command = plan
 
   variables {
-    name = "-cache"
+    name = "orders-"
   }
 
   expect_failures = [var.name]
 }
 
-run "rejects_reserved_tag" {
+run "wrong_name_long" {
   command = plan
 
   variables {
-    tags = { "aws:x" = "y" }
+    name         = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    cluster_name = "shop-prod-orders"
+  }
+
+  expect_failures = [var.name]
+}
+
+run "wrong_cluster_name_long" {
+  command = plan
+
+  variables {
+    name = "orders-of-all-shops-in-every-country"
+  }
+
+  expect_failures = [var.cluster_name]
+}
+
+run "wrong_cluster_name_letters" {
+  command = plan
+
+  variables {
+    cluster_name = "shop--orders"
+  }
+
+  expect_failures = [var.cluster_name]
+}
+
+run "wrong_cluster_name_digit" {
+  command = plan
+
+  variables {
+    application = "1shop"
+  }
+
+  expect_failures = [var.cluster_name]
+}
+
+run "wrong_tags_many" {
+  command = plan
+
+  variables {
+    tags = { for number in range(47) : "tag${number}" => "x" }
   }
 
   expect_failures = [var.tags]
 }
 
-run "rejects_alias_kms_key" {
+run "wrong_tags_aws" {
   command = plan
 
   variables {
-    kms_key_arn = "alias/cache"
+    tags = { "aws:team" = "x" }
   }
 
-  expect_failures = [var.kms_key_arn]
+  expect_failures = [var.tags]
 }
 
-run "rejects_kms_key_id" {
+run "wrong_description_empty" {
   command = plan
 
   variables {
-    kms_key_arn = "0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
+    description = ""
   }
 
-  expect_failures = [var.kms_key_arn]
+  expect_failures = [var.description]
 }
 
-run "rejects_redis_engine" {
+run "wrong_description_long" {
   command = plan
 
   variables {
-    engine = "redis"
+    description = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  }
+
+  expect_failures = [var.description]
+}
+
+run "wrong_engine" {
+  command = plan
+
+  variables {
+    engine = "mysql"
   }
 
   expect_failures = [var.engine]
 }
 
-run "rejects_engine_version_mismatch" {
+run "wrong_version_valkey_minor" {
   command = plan
 
   variables {
-    major_engine_version = "1.6"
+    engine_version = "9.1"
   }
 
-  expect_failures = [var.major_engine_version]
+  expect_failures = [var.engine_version]
 }
 
-run "rejects_memcached_with_access" {
+run "wrong_version_valkey_old" {
   command = plan
 
   variables {
-    engine = "memcached"
+    engine_version = "6"
   }
 
-  expect_failures = [var.access]
+  expect_failures = [var.engine_version]
 }
 
-run "rejects_valkey_without_access" {
+run "wrong_version_redis" {
   command = plan
 
   variables {
-    access = null
+    engine         = "redis"
+    engine_version = "6"
   }
 
-  expect_failures = [var.access]
+  expect_failures = [var.engine_version]
 }
 
-run "rejects_empty_access" {
+run "wrong_version_memcached" {
   command = plan
 
   variables {
-    access = {}
+    engine         = "memcached"
+    engine_version = "1.5"
+    users          = {}
   }
 
-  expect_failures = [var.access]
+  expect_failures = [var.engine_version]
 }
 
-run "rejects_users_and_group" {
+run "wrong_encryption" {
   command = plan
 
   variables {
-    access = {
-      user_group_id = "shared-users"
-      users         = { app = {} }
-    }
+    encryption = "off"
   }
 
-  expect_failures = [var.access]
+  expect_failures = [var.encryption]
 }
 
-run "rejects_user_key" {
+run "wrong_key_alias" {
   command = plan
 
   variables {
-    access = { users = { "App_1" = {} } }
+    kms_key_arn = "arn:aws:kms:us-east-1:111122223333:alias/orders"
   }
 
-  expect_failures = [var.access]
+  expect_failures = [var.kms_key_arn]
 }
 
-run "rejects_off_access_string" {
+run "wrong_key_id" {
   command = plan
 
   variables {
-    access = { users = { app = { access_string = "off ~* +@all" } } }
+    kms_key_arn = "11111111-1111-4111-8111-111111111111"
   }
 
-  expect_failures = [var.access]
+  expect_failures = [var.kms_key_arn]
 }
 
-run "rejects_user_group_id" {
+run "wrong_key_missing" {
   command = plan
 
   variables {
-    access = { user_group_id = "bad--id" }
+    kms_key_arn = null
   }
 
-  expect_failures = [var.access]
+  expect_failures = [var.kms_key_arn]
 }
 
-run "rejects_one_subnet" {
+run "wrong_key_with_aws_key" {
   command = plan
 
   variables {
-    network = {
-      vpc_id     = "vpc-0123456789abcdef0"
-      subnet_ids = ["subnet-0123456789abcdef0"]
-    }
+    encryption = "aws_key"
   }
 
-  expect_failures = [var.network]
+  expect_failures = [var.kms_key_arn]
 }
 
-run "rejects_duplicate_subnets" {
+run "wrong_public_old_version" {
   command = plan
 
   variables {
-    network = {
-      vpc_id     = "vpc-0123456789abcdef0"
-      subnet_ids = ["subnet-0123456789abcdef0", "subnet-0123456789abcdef0"]
-    }
+    public_access      = true
+    engine_version     = "8"
+    subnet_ids         = []
+    security_group_ids = []
   }
 
-  expect_failures = [var.network]
+  expect_failures = [var.public_access]
 }
 
-run "rejects_vpc_id" {
+run "wrong_public_redis" {
   command = plan
 
   variables {
-    network = {
-      vpc_id     = "vpc-x"
-      subnet_ids = ["subnet-0123456789abcdef0", "subnet-0123456789abcdef1"]
-    }
+    public_access      = true
+    engine             = "redis"
+    engine_version     = "7"
+    subnet_ids         = []
+    security_group_ids = []
   }
 
-  expect_failures = [var.network]
+  expect_failures = [var.public_access]
 }
 
-run "rejects_open_cidr" {
+run "wrong_public_password" {
   command = plan
 
   variables {
-    network = {
-      vpc_id            = "vpc-0123456789abcdef0"
-      subnet_ids        = ["subnet-0123456789abcdef0", "subnet-0123456789abcdef1"]
-      ingress_cidr_ipv4 = { world = "0.0.0.0/0" }
-    }
+    public_access      = true
+    subnet_ids         = []
+    security_group_ids = []
+    users              = { app = { access_string = "on ~* +@all", password = { secret_arn = "arn:aws:secretsmanager:us-east-1:111122223333:secret:shop-prod-reports-AbCdEf" } } }
   }
 
-  expect_failures = [var.network]
+  expect_failures = [var.public_access]
 }
 
-run "rejects_ingress_group_id" {
+run "wrong_public_subnets" {
   command = plan
 
   variables {
-    network = {
-      vpc_id                     = "vpc-0123456789abcdef0"
-      subnet_ids                 = ["subnet-0123456789abcdef0", "subnet-0123456789abcdef1"]
-      ingress_security_group_ids = { app = "nope" }
-    }
+    public_access      = true
+    security_group_ids = []
   }
 
-  expect_failures = [var.network]
+  expect_failures = [var.subnet_ids]
 }
 
-run "rejects_additional_group_id" {
+run "wrong_public_groups" {
   command = plan
 
   variables {
-    network = {
-      vpc_id                        = "vpc-0123456789abcdef0"
-      subnet_ids                    = ["subnet-0123456789abcdef0", "subnet-0123456789abcdef1"]
-      additional_security_group_ids = ["nope"]
-    }
+    public_access = true
+    subnet_ids    = []
   }
 
-  expect_failures = [var.network]
+  expect_failures = [var.security_group_ids]
 }
 
-run "rejects_storage_limit" {
+run "wrong_subnet" {
   command = plan
 
   variables {
-    usage_limits = { data_storage_gb = { maximum = 5001 } }
+    subnet_ids = ["subnet-1", "subnet-2"]
+  }
+
+  expect_failures = [var.subnet_ids]
+}
+
+run "wrong_subnet_one" {
+  command = plan
+
+  variables {
+    subnet_ids = ["subnet-0a1b2c3d"]
+  }
+
+  expect_failures = [var.subnet_ids]
+}
+
+run "wrong_subnet_four" {
+  command = plan
+
+  variables {
+    subnet_ids = ["subnet-0a1b2c31", "subnet-0a1b2c32", "subnet-0a1b2c33", "subnet-0a1b2c34"]
+  }
+
+  expect_failures = [var.subnet_ids]
+}
+
+run "wrong_subnet_twice" {
+  command = plan
+
+  variables {
+    subnet_ids = ["subnet-0a1b2c3d", "subnet-0a1b2c3d"]
+  }
+
+  expect_failures = [var.subnet_ids]
+}
+
+run "wrong_group" {
+  command = plan
+
+  variables {
+    security_group_ids = ["default"]
+  }
+
+  expect_failures = [var.security_group_ids]
+}
+
+run "wrong_group_missing" {
+  command = plan
+
+  variables {
+    security_group_ids = []
+  }
+
+  expect_failures = [var.security_group_ids]
+}
+
+run "wrong_group_twice" {
+  command = plan
+
+  variables {
+    security_group_ids = ["sg-0a1b2c3d", "sg-0a1b2c3d"]
+  }
+
+  expect_failures = [var.security_group_ids]
+}
+
+run "wrong_network_type" {
+  command = plan
+
+  variables {
+    network_type = "ipv5"
+  }
+
+  expect_failures = [var.network_type]
+}
+
+run "wrong_users_missing" {
+  command = plan
+
+  variables {
+    users = {}
+  }
+
+  expect_failures = [var.users]
+}
+
+run "wrong_users_and_group" {
+  command = plan
+
+  variables {
+    user_group_id = "company-readers"
+  }
+
+  expect_failures = [var.users]
+}
+
+run "wrong_users_memcached" {
+  command = plan
+
+  variables {
+    engine         = "memcached"
+    engine_version = "1.6"
+  }
+
+  expect_failures = [var.users]
+}
+
+run "wrong_group_memcached" {
+  command = plan
+
+  variables {
+    engine         = "memcached"
+    engine_version = "1.6"
+    users          = {}
+    user_group_id  = "company-readers"
+  }
+
+  expect_failures = [var.users]
+}
+
+run "wrong_users_many" {
+  command = plan
+
+  variables {
+    users = { for number in range(100) : "u${number}" => { access_string = "on ~* +@all" } }
+  }
+
+  expect_failures = [var.users]
+}
+
+run "wrong_user_label" {
+  command = plan
+
+  variables {
+    users = { App = { access_string = "on ~* +@all" } }
+  }
+
+  expect_failures = [var.users]
+}
+
+run "wrong_user_default" {
+  command = plan
+
+  variables {
+    users = { default = { access_string = "on ~* +@all" } }
+  }
+
+  expect_failures = [var.users]
+}
+
+run "wrong_user_long" {
+  command = plan
+
+  variables {
+    users = { a-label-with-26-characters = { access_string = "on ~* +@all" } }
+  }
+
+  expect_failures = [var.users]
+}
+
+run "wrong_user_redis_name_long" {
+  command = plan
+
+  variables {
+    engine         = "redis"
+    engine_version = "7"
+    cluster_name   = "a23456789012345678901234567890123"
+  }
+
+  expect_failures = [var.users]
+}
+
+run "wrong_user_not_on" {
+  command = plan
+
+  variables {
+    users = { app = { access_string = "~* +@all" } }
+  }
+
+  expect_failures = [var.users]
+}
+
+run "wrong_user_without_all" {
+  command = plan
+
+  variables {
+    users = { app = { access_string = "on ~* +@read" } }
+  }
+
+  expect_failures = [var.users]
+}
+
+run "wrong_user_null_string" {
+  command = plan
+
+  variables {
+    users = { app = { access_string = null } }
+  }
+
+  expect_failures = [var.users]
+}
+
+run "wrong_user_nopass" {
+  command = plan
+
+  variables {
+    users = { app = { access_string = "on ~* +@all nopass" } }
+  }
+
+  expect_failures = [var.users]
+}
+
+run "wrong_user_plain_password" {
+  command = plan
+
+  variables {
+    users = { app = { access_string = "on ~* +@all >secret" } }
+  }
+
+  expect_failures = [var.users]
+}
+
+run "wrong_user_secret" {
+  command = plan
+
+  variables {
+    users = { app = { access_string = "on ~* +@all", password = { secret_arn = "shop-prod-reports" } } }
+  }
+
+  expect_failures = [var.users]
+}
+
+run "wrong_user_secret_null" {
+  command = plan
+
+  variables {
+    users = { app = { access_string = "on ~* +@all", password = { secret_arn = null } } }
+  }
+
+  expect_failures = [var.users]
+}
+
+run "wrong_user_password_version" {
+  command = plan
+
+  variables {
+    users = { app = { access_string = "on ~* +@all", password = { secret_arn = "arn:aws:secretsmanager:us-east-1:111122223333:secret:shop-prod-reports-AbCdEf", password_version = 0 } } }
+  }
+
+  expect_failures = [var.users]
+}
+
+run "wrong_user_group" {
+  command = plan
+
+  variables {
+    users         = {}
+    user_group_id = "company readers"
+  }
+
+  expect_failures = [var.user_group_id]
+}
+
+run "wrong_user_group_long" {
+  command = plan
+
+  variables {
+    users         = {}
+    user_group_id = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  }
+
+  expect_failures = [var.user_group_id]
+}
+
+run "wrong_limits_empty" {
+  command = plan
+
+  variables {
+    usage_limits = {}
   }
 
   expect_failures = [var.usage_limits]
 }
 
-run "rejects_ecpu_limit" {
+run "wrong_limits_empty_storage" {
   command = plan
 
   variables {
-    usage_limits = { ecpu_per_second = { maximum = 999 } }
+    usage_limits = { storage_gb = {} }
   }
 
   expect_failures = [var.usage_limits]
 }
 
-run "rejects_minimum_above_maximum" {
+run "wrong_storage_low" {
   command = plan
 
   variables {
-    usage_limits = { ecpu_per_second = { minimum = 5000, maximum = 2000 } }
+    usage_limits = { storage_gb = { max = 0 } }
   }
 
   expect_failures = [var.usage_limits]
 }
 
-run "rejects_no_backups" {
+run "wrong_storage_high" {
   command = plan
 
   variables {
-    backup = { retention_days = 0 }
+    usage_limits = { storage_gb = { max = 5001 } }
   }
 
-  expect_failures = [var.backup]
+  expect_failures = [var.usage_limits]
 }
 
-run "rejects_backup_time" {
+run "wrong_storage_decimal" {
   command = plan
 
   variables {
-    backup = { daily_time = "24:00" }
+    usage_limits = { storage_gb = { max = 1.5 } }
   }
 
-  expect_failures = [var.backup]
+  expect_failures = [var.usage_limits]
 }
 
-run "rejects_restore_arn" {
+run "wrong_ecpu_low" {
   command = plan
 
   variables {
-    backup = { restore_snapshot_arns = ["seed"] }
+    usage_limits = { ecpu_per_second = { min = 999 } }
   }
 
-  expect_failures = [var.backup]
+  expect_failures = [var.usage_limits]
 }
 
-run "rejects_unknown_alarm" {
+run "wrong_ecpu_high" {
   command = plan
 
   variables {
-    alarms = { thresholds = { cpu = 1 } }
+    usage_limits = { ecpu_per_second = { max = 15000001 } }
   }
 
-  expect_failures = [var.alarms]
+  expect_failures = [var.usage_limits]
 }
 
-run "rejects_negative_threshold" {
+run "wrong_limits_min_over_max" {
   command = plan
 
   variables {
-    alarms = { thresholds = { evictions = -1 } }
+    usage_limits = { storage_gb = { min = 10, max = 5 } }
   }
 
-  expect_failures = [var.alarms]
+  expect_failures = [var.usage_limits]
 }
 
-run "rejects_alarm_topic" {
+run "wrong_retention_high" {
+  command = plan
+
+  variables {
+    backup_retention_days = 36
+  }
+
+  expect_failures = [var.backup_retention_days]
+}
+
+run "wrong_retention_low" {
+  command = plan
+
+  variables {
+    backup_retention_days = -1
+  }
+
+  expect_failures = [var.backup_retention_days]
+}
+
+run "wrong_retention_decimal" {
+  command = plan
+
+  variables {
+    backup_retention_days = 1.5
+  }
+
+  expect_failures = [var.backup_retention_days]
+}
+
+run "wrong_backup_window" {
+  command = plan
+
+  variables {
+    backup_window = "03:00-04:00"
+  }
+
+  expect_failures = [var.backup_window]
+}
+
+run "wrong_backup_window_without_backup" {
+  command = plan
+
+  variables {
+    backup_window         = "03:00"
+    backup_retention_days = 0
+  }
+
+  expect_failures = [var.backup_window]
+}
+
+run "wrong_restore_empty" {
+  command = plan
+
+  variables {
+    restore = { snapshot_arns = [] }
+  }
+
+  expect_failures = [var.restore]
+}
+
+run "wrong_restore_name" {
+  command = plan
+
+  variables {
+    restore = { snapshot_arns = ["shop-prod-orders-old"] }
+  }
+
+  expect_failures = [var.restore]
+}
+
+run "wrong_restore_null" {
+  command = plan
+
+  variables {
+    restore = { snapshot_arns = null }
+  }
+
+  expect_failures = [var.restore]
+}
+
+run "wrong_alarm_topic" {
   command = plan
 
   variables {
@@ -667,144 +1836,125 @@ run "rejects_alarm_topic" {
   expect_failures = [var.alarms]
 }
 
-run "rejects_subnet_in_other_vpc" {
+run "wrong_alarm_key" {
   command = plan
 
-  override_data {
-    target = data.aws_subnet.this["1"]
-    values = {
-      vpc_id            = "vpc-0fffffffffffffff0"
-      availability_zone = "us-east-1b"
-    }
+  variables {
+    alarms = { thresholds = { disk = 1 } }
   }
 
-  expect_failures = [aws_elasticache_serverless_cache.this]
+  expect_failures = [var.alarms]
 }
 
-run "rejects_subnets_in_one_zone" {
+run "wrong_alarm_disabled_key" {
   command = plan
 
-  override_data {
-    target = data.aws_subnet.this["1"]
-    values = {
-      vpc_id            = "vpc-0123456789abcdef0"
-      availability_zone = "us-east-1a"
-    }
+  variables {
+    alarms = { disabled = ["disk"] }
   }
 
-  expect_failures = [aws_elasticache_serverless_cache.this]
+  expect_failures = [var.alarms]
 }
 
-run "rejects_disabled_key" {
+run "wrong_alarm_memcached_key" {
   command = plan
 
-  override_data {
-    target = data.aws_kms_key.this
-    values = {
-      arn            = "arn:aws:kms:us-east-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
-      aws_account_id = "111122223333"
-      enabled        = false
-      key_state      = "Disabled"
-      key_manager    = "CUSTOMER"
-      key_spec       = "SYMMETRIC_DEFAULT"
-      key_usage      = "ENCRYPT_DECRYPT"
-    }
+  variables {
+    engine         = "memcached"
+    engine_version = "1.6"
+    users          = {}
+    alarms         = { disabled = ["denied_keys"] }
   }
 
-  expect_failures = [data.aws_kms_key.this]
+  expect_failures = [var.alarms]
 }
 
-run "rejects_aws_managed_key" {
+run "wrong_alarm_negative" {
   command = plan
 
-  override_data {
-    target = data.aws_kms_key.this
-    values = {
-      arn            = "arn:aws:kms:us-east-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
-      aws_account_id = "111122223333"
-      enabled        = true
-      key_state      = "Enabled"
-      key_manager    = "AWS"
-      key_spec       = "SYMMETRIC_DEFAULT"
-      key_usage      = "ENCRYPT_DECRYPT"
-    }
+  variables {
+    alarms = { thresholds = { evictions = -1 } }
   }
 
-  expect_failures = [data.aws_kms_key.this]
+  expect_failures = [var.alarms]
 }
 
-run "rejects_asymmetric_key" {
+run "wrong_alarm_percent" {
   command = plan
 
-  override_data {
-    target = data.aws_kms_key.this
-    values = {
-      arn            = "arn:aws:kms:us-east-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
-      aws_account_id = "111122223333"
-      enabled        = true
-      key_state      = "Enabled"
-      key_manager    = "CUSTOMER"
-      key_spec       = "RSA_2048"
-      key_usage      = "ENCRYPT_DECRYPT"
-    }
+  variables {
+    alarms = { thresholds = { hit_rate = 101 } }
   }
 
-  expect_failures = [data.aws_kms_key.this]
+  expect_failures = [var.alarms]
 }
 
-run "rejects_signing_key" {
+run "wrong_alarm_null" {
   command = plan
 
-  override_data {
-    target = data.aws_kms_key.this
-    values = {
-      arn            = "arn:aws:kms:us-east-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
-      aws_account_id = "111122223333"
-      enabled        = true
-      key_state      = "Enabled"
-      key_manager    = "CUSTOMER"
-      key_spec       = "SYMMETRIC_DEFAULT"
-      key_usage      = "SIGN_VERIFY"
-    }
+  variables {
+    alarms = { thresholds = { evictions = null } }
   }
 
-  expect_failures = [data.aws_kms_key.this]
+  expect_failures = [var.alarms]
 }
 
-run "rejects_foreign_key" {
+run "wrong_alert_label" {
   command = plan
 
-  override_data {
-    target = data.aws_kms_key.this
-    values = {
-      arn            = "arn:aws:kms:us-east-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
-      aws_account_id = "444455556666"
-      enabled        = true
-      key_state      = "Enabled"
-      key_manager    = "CUSTOMER"
-      key_spec       = "SYMMETRIC_DEFAULT"
-      key_usage      = "ENCRYPT_DECRYPT"
-    }
+  variables {
+    alerts = { Ops = { sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:shop-prod-alerts" } }
   }
 
-  expect_failures = [data.aws_kms_key.this]
+  expect_failures = [var.alerts]
 }
 
-run "rejects_key_in_other_region" {
+run "wrong_alert_long" {
   command = plan
 
-  override_data {
-    target = data.aws_kms_key.this
-    values = {
-      arn            = "arn:aws:kms:eu-west-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
-      aws_account_id = "111122223333"
-      enabled        = true
-      key_state      = "Enabled"
-      key_manager    = "CUSTOMER"
-      key_spec       = "SYMMETRIC_DEFAULT"
-      key_usage      = "ENCRYPT_DECRYPT"
-    }
+  variables {
+    alerts = { "a-label-that-makes-the-name-too-long" = { sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:shop-prod-alerts" } }
   }
 
-  expect_failures = [data.aws_kms_key.this]
+  expect_failures = [var.alerts]
+}
+
+run "wrong_alert_null" {
+  command = plan
+
+  variables {
+    alerts = { ops = null }
+  }
+
+  expect_failures = [var.alerts]
+}
+
+run "wrong_alert_fifo" {
+  command = plan
+
+  variables {
+    alerts = { ops = { sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:shop-prod-alerts.fifo" } }
+  }
+
+  expect_failures = [var.alerts]
+}
+
+run "wrong_alert_event" {
+  command = plan
+
+  variables {
+    alerts = { ops = { sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:shop-prod-alerts", events = ["failover"] } }
+  }
+
+  expect_failures = [var.alerts]
+}
+
+run "wrong_alert_no_event" {
+  command = plan
+
+  variables {
+    alerts = { ops = { sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:shop-prod-alerts", events = [] } }
+  }
+
+  expect_failures = [var.alerts]
 }

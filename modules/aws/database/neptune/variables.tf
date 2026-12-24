@@ -1,361 +1,499 @@
 variable "application" {
-  description = "Application label: first part of the rendered name <application>-<environment>-<name> and the Application tag. Lowercase letters and digits with single hyphens, first a letter, no trailing hyphen (the Neptune identifier rules)."
+  description = "First part of the name <application>-<environment>-<name>. Lowercase letters, digits and -. Cannot change for a running cluster."
   type        = string
   nullable    = false
 
   validation {
-    condition     = can(regex("^[a-z][a-z0-9]*(-[a-z0-9]+)*$", var.application))
-    error_message = "application is \"${var.application}\". Allowed: ^[a-z][a-z0-9]*(-[a-z0-9]+)*$ (lowercase letters and digits, single hyphens, first a letter, no trailing hyphen)."
+    condition     = can(regex("^[a-z0-9][a-z0-9-]*$", var.application))
+    error_message = "application must start with a lowercase letter or digit and have only lowercase letters, digits and -. Got \"${var.application}\"."
   }
 }
 
 variable "environment" {
-  description = "Environment label: dev, staging or prod. A label only; no default or setting depends on it."
+  description = "Environment label: dev, staging or prod. No default depends on it. Cannot change for a running cluster."
   type        = string
   nullable    = false
 
   validation {
     condition     = contains(["dev", "staging", "prod"], var.environment)
-    error_message = "environment is \"${var.environment}\". Allowed values: dev, staging, prod."
+    error_message = "environment must be one of dev, staging or prod. Got \"${var.environment}\"."
   }
 }
 
 variable "name" {
-  description = "Component name: last part of the rendered name <application>-<environment>-<name>. Same character rules as application. The rendered name is at most 236 characters (alarm names append up to 19 characters to a limit of 255). Cluster and instance identifiers longer than 63 characters are truncated with a hash (README)."
+  description = "Last part of the name <application>-<environment>-<name>. Lowercase letters, digits and -. Cannot change for a running cluster."
   type        = string
   nullable    = false
 
   validation {
-    condition     = can(regex("^[a-z][a-z0-9]*(-[a-z0-9]+)*$", var.name))
-    error_message = "name is \"${var.name}\". Allowed: ^[a-z][a-z0-9]*(-[a-z0-9]+)*$ (lowercase letters and digits, single hyphens, first a letter, no trailing hyphen)."
+    condition     = can(regex("^[a-z0-9-]*[a-z0-9]$", var.name))
+    error_message = "name must end with a lowercase letter or digit and have only lowercase letters, digits and -. Got \"${var.name}\"."
   }
 
   validation {
-    condition     = length("${var.application}-${var.environment}-${var.name}") <= 236
-    error_message = "The rendered name <application>-<environment>-<name> is ${length("${var.application}-${var.environment}-${var.name}")} characters. Allowed: at most 236 (alarm names append up to 19 characters to a limit of 255)."
+    condition     = length("${var.application}-${var.environment}-${var.name}") <= 100
+    error_message = "The name <application>-<environment>-<name> must be at most 100 characters. Got ${length("${var.application}-${var.environment}-${var.name}")}."
+  }
+}
+
+variable "cluster_name" {
+  description = "Own name of the cluster, for when <application>-<environment>-<name> is too long. AWS allows 63 characters, and the label of each instance and endpoint is added to it. It is part of the host names. Cannot change for a running cluster."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = can(regex("^[a-z][a-z0-9]*(-[a-z0-9]+)*$", coalesce(var.cluster_name, local.rendered_name)))
+    error_message = "The cluster name \"${coalesce(var.cluster_name, local.rendered_name)}\" must start with a lowercase letter and have only lowercase letters, digits and single -, not at the end. Change application and name, or set cluster_name."
+  }
+
+  validation {
+    condition     = alltrue([for suffix in concat([""], [for label in concat(keys(var.instances), keys(var.endpoints)) : "-${label}"]) : length("${coalesce(var.cluster_name, local.rendered_name)}${suffix}") <= 63])
+    error_message = "AWS allows 63 characters for the name of a cluster, instance or endpoint. The cluster name \"${coalesce(var.cluster_name, local.rendered_name)}\" has ${length(coalesce(var.cluster_name, local.rendered_name))}, and each label in instances and endpoints is added to it. Set cluster_name to a shorter name, or use shorter labels."
   }
 }
 
 variable "tags" {
-  description = "Additional tags for every taggable resource. At most 46 entries; keys 1 to 128 and values 0 to 256 characters of letters, digits, spaces and _ . : / = + @ -; no aws: prefix; keys unique ignoring case and not a case variant of Application, Environment, Name or ManagedBy. Governance tags are merged last and win."
+  description = "Additional tags of all resources. At most 46. The governance tags Application, Environment, Name and ManagedBy always win."
   type        = map(string)
   default     = {}
   nullable    = false
 
   validation {
-    condition     = length(setunion(keys(var.tags), ["Application", "Environment", "Name", "ManagedBy"])) <= 46
-    error_message = "tags has ${length(setunion(keys(var.tags), ["Application", "Environment", "Name", "ManagedBy"]))} distinct keys with the 4 governance tags. Allowed: at most 46 (AWS allows 50 tags per resource; leave room for the stack's default_tags)."
-  }
-
-  validation {
-    condition = alltrue([
-      for key, value in var.tags :
-      can(regex("^[\\p{L}\\p{Z}\\p{N}_.:/=+@-]{1,128}$", key)) && can(regex("^[\\p{L}\\p{Z}\\p{N}_.:/=+@-]{0,256}$", value))
-    ])
-    error_message = "tags entries ${jsonencode([for key, value in var.tags : key if !(can(regex("^[\\p{L}\\p{Z}\\p{N}_.:/=+@-]{1,128}$", key)) && can(regex("^[\\p{L}\\p{Z}\\p{N}_.:/=+@-]{0,256}$", value)))])} are invalid. Allowed: keys of 1 to 128 and values of 0 to 256 characters of letters, digits, spaces and _ . : / = + @ -."
+    condition     = length(var.tags) <= 46
+    error_message = "tags allows at most 46 entries, because AWS allows 50 and the module adds 4. Got ${length(var.tags)}."
   }
 
   validation {
     condition     = alltrue([for key in keys(var.tags) : !startswith(lower(key), "aws:")])
-    error_message = "tags keys ${jsonencode([for key in keys(var.tags) : key if startswith(lower(key), "aws:")])} use the reserved aws: prefix. Allowed: keys that do not start with aws: in any casing."
-  }
-
-  validation {
-    condition     = length(distinct([for key in keys(var.tags) : lower(key)])) == length(var.tags)
-    error_message = "tags keys ${jsonencode(keys(var.tags))} repeat a key ignoring case. Allowed: keys unique ignoring case."
-  }
-
-  validation {
-    condition     = alltrue([for key in keys(var.tags) : !contains(["application", "environment", "name", "managedby"], lower(key)) || contains(["Application", "Environment", "Name", "ManagedBy"], key)])
-    error_message = "tags keys ${jsonencode([for key in keys(var.tags) : key if contains(["application", "environment", "name", "managedby"], lower(key)) && !contains(["Application", "Environment", "Name", "ManagedBy"], key)])} differ only by case from a governance tag. Allowed: Application, Environment, Name and ManagedBy spelled exactly (they are overwritten) or other keys."
+    error_message = "tags must not use keys that start with aws:. Got ${join(", ", keys(var.tags))}."
   }
 }
 
-variable "kms_key_arn" {
-  description = "ARN of the customer managed, symmetric KMS key (SYMMETRIC_DEFAULT, ENCRYPT_DECRYPT) that encrypts the cluster storage, automated backups, snapshots and every exported log group. Required. The key ARN only: key IDs and aliases are rejected. The key must be enabled and in the caller's account; a multi-Region (mrk-) key is used as a single-Region key. Create the key with security/kms at the root of your stack and pass its arn. Changing the key replaces the cluster."
+variable "engine_version" {
+  description = "Version of Neptune with all four parts, such as 1.5.0.1. 1.4.8.1 or newer: AWS ends all older ones by 2027-10-27. A higher version starts the upgrade with the apply, with an outage of up to some minutes. AWS installs patches by itself: raise this value to the running version then, see the README."
   type        = string
   nullable    = false
 
   validation {
-    condition     = can(regex("^arn:aws[a-z-]*:kms:[a-z0-9-]+:[0-9]{12}:key/(mrk-[0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$", var.kms_key_arn))
-    error_message = "kms_key_arn is \"${var.kms_key_arn}\". Allowed: a KMS key ARN arn:<partition>:kms:<region>:<account>:key/<key ID or mrk-<32 hex>>. Key IDs, aliases and AWS managed keys are not accepted."
+    condition     = can(regex("^[0-9]{1,3}(\\.[0-9]{1,3}){3}$", var.engine_version))
+    error_message = "engine_version must have four numbers, such as 1.5.0.1. Got \"${var.engine_version}\"."
+  }
+
+  validation {
+    condition     = try(tonumber(join("", [for part in split(".", var.engine_version) : format("%03d", tonumber(part))])) >= 1004008001, true)
+    error_message = "engine_version must be 1.4.8.1 or newer. AWS ends all older versions by 2027-10-27. Got \"${var.engine_version}\"."
   }
 }
 
-variable "network" {
-  description = "Caller-owned network. subnets maps a stable label (^[a-z][a-z0-9-]*$) to a subnet ID; at least two subnets, all in one VPC and in at least two Availability Zones. security_group_ids lists one or more caller-owned security groups in the same VPC. The module creates no subnet or security group."
+variable "updates" {
+  description = "immediately: change the instances at once, for example a new instance_class, with a short outage of each one; false waits for the maintenance window. Changes of the cluster itself always start at once. auto_minor: AWS installs new minor versions, such as from 1.4.8 to 1.4.9, in the maintenance window, and you raise engine_version after each one; not in a global database. Patches come in any case. allow_major: allows a step to a new major version, such as from 1.4 to 1.5, which AWS refuses without it. All off by default."
   type = object({
-    subnets            = map(string)
-    security_group_ids = list(string)
-  })
-  nullable = false
-
-  validation {
-    condition     = length(var.network.subnets) >= 2
-    error_message = "network.subnets has ${length(var.network.subnets)} entries. Allowed: at least 2 subnets (a Neptune subnet group needs subnets in at least two Availability Zones)."
-  }
-
-  validation {
-    condition     = alltrue([for label in keys(var.network.subnets) : can(regex("^[a-z][a-z0-9-]*$", label))])
-    error_message = "network.subnets labels ${jsonencode([for label in keys(var.network.subnets) : label if !can(regex("^[a-z][a-z0-9-]*$", label))])} are invalid. Allowed: ^[a-z][a-z0-9-]*$."
-  }
-
-  validation {
-    condition     = alltrue([for id in values(var.network.subnets) : can(regex("^subnet-[0-9a-f]{8,17}$", id))])
-    error_message = "network.subnets IDs ${jsonencode([for id in values(var.network.subnets) : id if !can(regex("^subnet-[0-9a-f]{8,17}$", id))])} are invalid. Allowed: ^subnet-[0-9a-f]{8,17}$."
-  }
-
-  validation {
-    condition     = length(distinct(values(var.network.subnets))) == length(var.network.subnets)
-    error_message = "network.subnets lists the same subnet ID under two labels: ${jsonencode(values(var.network.subnets))}. Allowed: each subnet once."
-  }
-
-  validation {
-    condition     = length(var.network.security_group_ids) >= 1
-    error_message = "network.security_group_ids is empty. Allowed: at least one caller-owned security group ID (an empty list would attach the VPC default group)."
-  }
-
-  validation {
-    condition     = alltrue([for id in var.network.security_group_ids : can(regex("^sg-[0-9a-f]{8,17}$", id))])
-    error_message = "network.security_group_ids entries ${jsonencode([for id in var.network.security_group_ids : id if !can(regex("^sg-[0-9a-f]{8,17}$", id))])} are invalid. Allowed: ^sg-[0-9a-f]{8,17}$."
-  }
-
-  validation {
-    condition     = length(distinct(var.network.security_group_ids)) == length(var.network.security_group_ids)
-    error_message = "network.security_group_ids lists a group twice: ${jsonencode(var.network.security_group_ids)}. Allowed: each group once."
-  }
-}
-
-variable "database" {
-  description = "Engine settings. engine_version is required: a full Neptune engine version such as 1.4.5.0 (^1\\.[0-9]+\\.[0-9]+\\.[0-9]+$). port is the listener port (default 8182; a whole number from 1150 to 65535). Changing port replaces the cluster."
-  type = object({
-    engine_version = string
-    port           = optional(number, 8182)
-  })
-  nullable = false
-
-  validation {
-    condition     = var.database.engine_version == null ? false : can(regex("^1\\.[0-9]+\\.[0-9]+\\.[0-9]+$", var.database.engine_version))
-    error_message = "database.engine_version is ${jsonencode(var.database.engine_version)}. Allowed: a full Neptune engine version matching ^1\\.[0-9]+\\.[0-9]+\\.[0-9]+$, for example 1.4.5.0."
-  }
-
-  validation {
-    condition     = var.database.port == null ? false : var.database.port >= 1150 && var.database.port <= 65535 && floor(var.database.port) == var.database.port
-    error_message = "database.port is ${var.database.port == null ? "null" : var.database.port}. Allowed: a whole number from 1150 to 65535 (default 8182)."
-  }
-}
-
-variable "capacity" {
-  description = "Instance capacity. instance_class is db.serverless (Neptune Serverless, default; needs engine_version 1.2.0.1 or later) or a provisioned class such as db.r6g.large; every module instance uses it. serverless sets the scaling range in NCUs (min_capacity 1 to 128, default 1; max_capacity 2.5 to 128, default 16; min_capacity <= max_capacity) and is allowed only with db.serverless. null (default) uses 1 to 16 with db.serverless."
-  type = object({
-    instance_class = optional(string, "db.serverless")
-    serverless = optional(object({
-      min_capacity = optional(number, 1)
-      max_capacity = optional(number, 16)
-    }))
-  })
-  default  = {}
-  nullable = false
-
-  validation {
-    condition     = can(regex("^db\\.(serverless|[a-z][a-z0-9]*\\.[0-9a-z]+)$", var.capacity.instance_class))
-    error_message = "capacity.instance_class is ${jsonencode(var.capacity.instance_class)}. Allowed: db.serverless or a provisioned Neptune class matching ^db\\.[a-z][a-z0-9]*\\.[0-9a-z]+$ (for example db.r6g.large, db.r7i.xlarge, db.t4g.medium)."
-  }
-
-  validation {
-    condition     = var.capacity.serverless == null || var.capacity.instance_class == "db.serverless"
-    error_message = "capacity.serverless is ${jsonencode(var.capacity.serverless)} with capacity.instance_class = ${jsonencode(var.capacity.instance_class)}. Allowed: serverless only with instance_class = \"db.serverless\"; leave it null with a provisioned class."
-  }
-
-  validation {
-    condition = var.capacity.instance_class != "db.serverless" || try(
-      tonumber(split(".", var.database.engine_version)[0]) * 1000000000 + tonumber(split(".", var.database.engine_version)[1]) * 1000000 + tonumber(split(".", var.database.engine_version)[2]) * 1000 + tonumber(split(".", var.database.engine_version)[3]) >= 1002000001,
-      true
-    )
-    error_message = "capacity.instance_class is db.serverless with database.engine_version = ${jsonencode(var.database.engine_version)}. Allowed: db.serverless only with engine_version 1.2.0.1 or later; use a provisioned class on older engines."
-  }
-
-  validation {
-    condition     = var.capacity.serverless == null ? true : var.capacity.serverless.min_capacity != null && var.capacity.serverless.min_capacity >= 1 && var.capacity.serverless.min_capacity <= 128
-    error_message = "capacity.serverless.min_capacity is ${jsonencode(try(var.capacity.serverless.min_capacity, null))}. Allowed: a number from 1.0 to 128 NCUs."
-  }
-
-  validation {
-    condition     = var.capacity.serverless == null ? true : var.capacity.serverless.max_capacity != null && var.capacity.serverless.max_capacity >= 2.5 && var.capacity.serverless.max_capacity <= 128
-    error_message = "capacity.serverless.max_capacity is ${jsonencode(try(var.capacity.serverless.max_capacity, null))}. Allowed: a number from 2.5 to 128 NCUs."
-  }
-
-  validation {
-    condition     = var.capacity.serverless == null ? true : try(var.capacity.serverless.min_capacity <= var.capacity.serverless.max_capacity, true)
-    error_message = "capacity.serverless has min_capacity = ${jsonencode(try(var.capacity.serverless.min_capacity, null))} and max_capacity = ${jsonencode(try(var.capacity.serverless.max_capacity, null))}. Allowed: min_capacity <= max_capacity."
-  }
-}
-
-variable "ha" {
-  description = "High availability. multi_az = true (default) needs reader_count >= 1; multi_az = false needs reader_count = 0 (a single writer). reader_count is 0 to 15 readers (i2..iN), placed round-robin over the sorted subnet Availability Zones after the writer i1. reader_promotion_tier (0 to 15) is the failover priority of the readers; the writer has tier 0."
-  type = object({
-    multi_az              = optional(bool, true)
-    reader_count          = optional(number, 1)
-    reader_promotion_tier = optional(number, 1)
-  })
-  default  = {}
-  nullable = false
-
-  validation {
-    condition     = var.ha.reader_count >= 0 && var.ha.reader_count <= 15 && floor(var.ha.reader_count) == var.ha.reader_count
-    error_message = "ha.reader_count is ${var.ha.reader_count}. Allowed: a whole number from 0 to 15 (Neptune allows 15 read replicas per cluster)."
-  }
-
-  validation {
-    condition     = var.ha.reader_promotion_tier >= 0 && var.ha.reader_promotion_tier <= 15 && floor(var.ha.reader_promotion_tier) == var.ha.reader_promotion_tier
-    error_message = "ha.reader_promotion_tier is ${var.ha.reader_promotion_tier}. Allowed: a whole number from 0 to 15."
-  }
-
-  validation {
-    condition     = var.ha.multi_az ? var.ha.reader_count >= 1 : var.ha.reader_count == 0
-    error_message = "ha.multi_az is ${var.ha.multi_az} with ha.reader_count = ${var.ha.reader_count}. Allowed: multi_az = true with reader_count >= 1 (a reader in another AZ to fail over to); multi_az = false with reader_count = 0."
-  }
-}
-
-variable "backup" {
-  description = "Native Neptune automated backups (continuous, point-in-time recovery). retention_days 1 to 35 (default 7). preferred_window hh:mm-hh:mm UTC, at least 30 minutes (null lets AWS pick). copy_tags_to_snapshot copies cluster tags to snapshots. skip_final_snapshot = false (default) takes the final snapshot <cluster_identifier>-final on delete. Automated backups are deleted with the cluster."
-  type = object({
-    retention_days        = optional(number, 7)
-    preferred_window      = optional(string)
-    copy_tags_to_snapshot = optional(bool, true)
-    skip_final_snapshot   = optional(bool, false)
-  })
-  default  = {}
-  nullable = false
-
-  validation {
-    condition     = var.backup.retention_days >= 1 && var.backup.retention_days <= 35 && floor(var.backup.retention_days) == var.backup.retention_days
-    error_message = "backup.retention_days is ${var.backup.retention_days}. Allowed: a whole number from 1 to 35."
-  }
-
-  validation {
-    condition     = var.backup.preferred_window == null ? true : can(regex("^([01][0-9]|2[0-3]):[0-5][0-9]-([01][0-9]|2[0-3]):[0-5][0-9]$", var.backup.preferred_window))
-    error_message = "backup.preferred_window is ${jsonencode(var.backup.preferred_window)}. Allowed: null or hh:mm-hh:mm in UTC, for example 03:00-04:00."
-  }
-
-  validation {
-    condition = var.backup.preferred_window == null ? true : try(
-      (
-        1440 + tonumber(substr(var.backup.preferred_window, 6, 2)) * 60 + tonumber(substr(var.backup.preferred_window, 9, 2)) -
-        tonumber(substr(var.backup.preferred_window, 0, 2)) * 60 - tonumber(substr(var.backup.preferred_window, 3, 2))
-      ) % 1440 >= 30,
-      true
-    )
-    error_message = "backup.preferred_window is ${jsonencode(var.backup.preferred_window)}. Allowed: a window of at least 30 minutes."
-  }
-}
-
-variable "protection" {
-  description = "Deletion protection, on by default: terraform destroy fails with an AWS error until a prior apply sets deletion_protection = false."
-  type = object({
-    deletion_protection = optional(bool, true)
+    immediately = optional(bool, false)
+    auto_minor  = optional(bool, false)
+    allow_major = optional(bool, false)
   })
   default  = {}
   nullable = false
 }
 
-variable "maintenance" {
-  description = "Maintenance. preferred_window ddd:hh:mm-ddd:hh:mm UTC with lowercase days, at least 30 minutes (null lets AWS pick); set on the cluster and every instance. auto_minor_version_upgrade (instances) applies minor versions in the window. allow_major_version_upgrade must be true for a major engine_version change. apply_immediately applies changes now instead of in the next window."
-  type = object({
-    preferred_window            = optional(string)
-    auto_minor_version_upgrade  = optional(bool, true)
-    allow_major_version_upgrade = optional(bool, false)
-    apply_immediately           = optional(bool, false)
-  })
-  default  = {}
-  nullable = false
+variable "instance_class" {
+  description = "Size of the instances: db.serverless, or a fixed size such as db.r8g.large. db.t3.medium and db.t4g.medium are for tests. You pay for each instance and hour, also without traffic. Serverless is not in every Region."
+  type        = string
+  nullable    = false
 
   validation {
-    condition     = var.maintenance.preferred_window == null ? true : can(regex("^(mon|tue|wed|thu|fri|sat|sun):([01][0-9]|2[0-3]):[0-5][0-9]-(mon|tue|wed|thu|fri|sat|sun):([01][0-9]|2[0-3]):[0-5][0-9]$", var.maintenance.preferred_window))
-    error_message = "maintenance.preferred_window is ${jsonencode(var.maintenance.preferred_window)}. Allowed: null or ddd:hh:mm-ddd:hh:mm in UTC with lowercase days, for example sun:04:00-sun:05:00."
-  }
-
-  validation {
-    condition = var.maintenance.preferred_window == null ? true : try(
-      (
-        10080 + index(["mon", "tue", "wed", "thu", "fri", "sat", "sun"], substr(var.maintenance.preferred_window, 10, 3)) * 1440 +
-        tonumber(substr(var.maintenance.preferred_window, 14, 2)) * 60 + tonumber(substr(var.maintenance.preferred_window, 17, 2)) -
-        index(["mon", "tue", "wed", "thu", "fri", "sat", "sun"], substr(var.maintenance.preferred_window, 0, 3)) * 1440 -
-        tonumber(substr(var.maintenance.preferred_window, 4, 2)) * 60 - tonumber(substr(var.maintenance.preferred_window, 7, 2))
-      ) % 10080 >= 30,
-      true
-    )
-    error_message = "maintenance.preferred_window is ${jsonencode(var.maintenance.preferred_window)}. Allowed: a window of at least 30 minutes."
+    condition     = can(regex(local.instance_class_pattern, var.instance_class))
+    error_message = "instance_class must be db.serverless, db.t3.medium, db.t4g.medium, or a size of r5, r5d, r6g, r6gd, r6i, r7g, r7i, r8g, x2g, x2gd, x2iedn or x2iezn, such as db.r8g.large. Got \"${var.instance_class}\"."
   }
 }
 
-variable "access" {
-  description = "Client access. iam_database_authentication turns on IAM database authentication (default true; the Neptune default is off). With it on, consumer_policy_json carries read and write identity policies for the cluster. Changing it restarts the engine. TLS 1.2 is always enforced by Neptune; there is no TLS input."
+variable "instances" {
+  description = "Instances of the cluster by your own label, 1 to 16. By default two, in two zones: one writes, the other reads and takes over when the first one fails. AWS decides which one writes. instance_class: another size than the others. promotion_tier: 0 to 15, the lowest takes over first; serverless readers in 0 and 1 (default) keep the size of the writer. {} only with global.id: a copy of the data without any instance."
+  type = map(object({
+    instance_class = optional(string, null)
+    promotion_tier = optional(number, 1)
+  }))
+  default  = { a = {}, b = {} }
+  nullable = false
+
+  validation {
+    condition     = length(var.instances) <= 16 && (length(var.instances) >= 1 || var.global.id != null)
+    error_message = "instances needs 1 to 16 entries. Only a cluster that joins with global.id can have none. Got ${length(var.instances)}."
+  }
+
+  validation {
+    condition     = alltrue([for label, instance in var.instances : instance != null && can(regex("^[a-z0-9]+(-[a-z0-9]+)*$", label))])
+    error_message = "instances must not be null, and labels have only lowercase letters, digits and single -, not at the start or end. Got ${join(", ", keys(var.instances))}."
+  }
+
+  validation {
+    condition     = alltrue([for instance in values(var.instances) : try(instance.instance_class, null) == null || can(regex(local.instance_class_pattern, instance.instance_class))])
+    error_message = "instances[*].instance_class must be a size as in instance_class, such as db.serverless or db.r8g.large. Got ${jsonencode({ for label, instance in var.instances : label => try(instance.instance_class, null) })}."
+  }
+
+  validation {
+    condition     = alltrue([for instance in values(var.instances) : try(contains(range(16), instance.promotion_tier), false)])
+    error_message = "instances[*].promotion_tier must be a whole number from 0 to 15. Got ${jsonencode({ for label, instance in var.instances : label => try(instance.promotion_tier, null) })}."
+  }
+
+  validation {
+    condition     = !(var.global.create || var.global.id != null) || !anytrue([for instance in values(var.instances) : startswith(coalesce(try(instance.instance_class, null), var.instance_class), "db.t")])
+    error_message = "A global database does not work with db.t3 and db.t4g instances. Got instance_class ${var.instance_class} and ${jsonencode({ for label, instance in var.instances : label => try(instance.instance_class, null) })}."
+  }
+}
+
+variable "serverless" {
+  description = "Smallest and largest size of each serverless instance, in capacity units (NCU) of 2 GiB of memory: min_capacity 1 to 128, max_capacity 2.5 to 128. 1 and 16 when an instance is db.serverless and you set nothing. You pay at least min_capacity for each instance, all the time. When you change back to fixed sizes, leave it here."
   type = object({
-    iam_database_authentication = optional(bool, true)
+    min_capacity = optional(number, 1)
+    max_capacity = optional(number, 16)
   })
+  default = null
+
+  validation {
+    condition     = var.serverless == null ? true : var.serverless.min_capacity >= 1 && var.serverless.max_capacity >= 2.5 && var.serverless.max_capacity <= 128 && var.serverless.min_capacity <= var.serverless.max_capacity
+    error_message = "serverless.min_capacity must be at least 1, max_capacity 2.5 to 128, and min_capacity not above max_capacity. Got ${jsonencode(var.serverless)}."
+  }
+}
+
+variable "reader_auto_scaling" {
+  description = "AWS adds and removes readers by their CPU, off by default. max_readers counts all readers, also those in instances, which always stay. cpu_percent: the target for the average of all readers. Needs two instances. Not with global.id. New readers are not in Terraform: delete them before you delete the cluster, see the README."
+  type = object({
+    max_readers = number
+    cpu_percent = optional(number, 60)
+  })
+  default = null
+
+  validation {
+    condition     = var.reader_auto_scaling == null ? true : try(contains(range(1, 16), var.reader_auto_scaling.max_readers), false)
+    error_message = "reader_auto_scaling.max_readers must be a whole number from 1 to 15. Got ${jsonencode(var.reader_auto_scaling)}."
+  }
+
+  validation {
+    condition     = var.reader_auto_scaling == null ? true : var.reader_auto_scaling.cpu_percent >= 10 && var.reader_auto_scaling.cpu_percent <= 90
+    error_message = "reader_auto_scaling.cpu_percent must be 10 to 90. Got ${jsonencode(var.reader_auto_scaling)}."
+  }
+
+  validation {
+    condition     = var.reader_auto_scaling == null ? true : length(var.instances) >= 2 && try(var.reader_auto_scaling.max_readers >= length(var.instances) - 1, true)
+    error_message = "reader_auto_scaling needs at least two instances, and max_readers must not be below the readers in instances. Got ${length(var.instances)} instances and ${jsonencode(var.reader_auto_scaling)}."
+  }
+
+  validation {
+    condition     = var.reader_auto_scaling == null || var.global.id == null
+    error_message = "reader_auto_scaling does not work with global.id: AWS has no auto scaling for the joined Regions of a global database. Add entries to instances instead."
+  }
+}
+
+variable "endpoints" {
+  description = "More host names by your own label, at most 5, each for a part of the instances. type: reader (default) or any. instances: only these labels of instances. excluded_instances: all but these, also new ones and those of auto scaling. A change of the label or type makes a new one."
+  type = map(object({
+    type               = optional(string, "reader")
+    instances          = optional(set(string), null)
+    excluded_instances = optional(set(string), null)
+  }))
   default  = {}
   nullable = false
+
+  validation {
+    condition     = length(var.endpoints) <= 5 && alltrue([for label, endpoint in var.endpoints : endpoint != null && can(regex("^[a-z0-9]+(-[a-z0-9]+)*$", label))])
+    error_message = "endpoints allows 5 entries, not null, with labels of lowercase letters, digits and single -, not at the start or end. Got ${join(", ", keys(var.endpoints))}."
+  }
+
+  validation {
+    condition     = alltrue([for endpoint in values(var.endpoints) : try(contains(["reader", "any"], endpoint.type), false)])
+    error_message = "endpoints[*].type must be reader or any. Got ${jsonencode({ for label, endpoint in var.endpoints : label => try(endpoint.type, null) })}."
+  }
+
+  validation {
+    condition     = alltrue([for endpoint in values(var.endpoints) : try((endpoint.instances == null) != (endpoint.excluded_instances == null), false)])
+    error_message = "endpoints[*] needs either instances or excluded_instances. Without them it is the same as the output reader_endpoint."
+  }
+
+  validation {
+    condition     = alltrue([for endpoint in values(var.endpoints) : try(length(setunion(coalesce(endpoint.instances, []), coalesce(endpoint.excluded_instances, []))) > 0 && length(setsubtract(setunion(coalesce(endpoint.instances, []), coalesce(endpoint.excluded_instances, [])), keys(var.instances))) == 0, true)])
+    error_message = "endpoints[*].instances and excluded_instances need at least one label, and only labels of instances: ${join(", ", keys(var.instances))}. Got ${jsonencode({ for label, endpoint in var.endpoints : label => [try(endpoint.instances, null), try(endpoint.excluded_instances, null)] })}."
+  }
+}
+
+variable "subnet_ids" {
+  description = "Private subnets, all in one VPC and in at least two zones, better three. The instances spread over their zones in the order of the list. Subnets of another VPC need a new cluster."
+  type        = list(string)
+  nullable    = false
+
+  validation {
+    condition     = alltrue([for subnet in var.subnet_ids : can(regex("^subnet-[0-9a-f]{8,17}$", subnet))])
+    error_message = "subnet_ids must be subnet IDs. Got ${jsonencode(var.subnet_ids)}."
+  }
+
+  validation {
+    condition     = length(var.subnet_ids) >= 2 && length(var.subnet_ids) <= 20 && length(distinct(var.subnet_ids)) == length(var.subnet_ids)
+    error_message = "subnet_ids needs 2 to 20 different subnets. Got ${length(var.subnet_ids)}: ${jsonencode(var.subnet_ids)}."
+  }
+}
+
+variable "security_group_ids" {
+  description = "Your security groups for the cluster. They must allow the port from the apps, TCP 8182 by default, and TCP 443 for the private endpoints of analytics_graphs. The module opens nothing itself."
+  type        = list(string)
+  nullable    = false
+
+  validation {
+    condition     = length(var.security_group_ids) >= 1 && alltrue([for group in var.security_group_ids : can(regex("^sg-[0-9a-f]{8,17}$", group))])
+    error_message = "security_group_ids needs at least one security group ID. Without one, AWS takes the default group of the VPC. Got ${jsonencode(var.security_group_ids)}."
+  }
+
+  validation {
+    condition     = length(distinct(var.security_group_ids)) == length(var.security_group_ids)
+    error_message = "security_group_ids must not name a group twice. Got ${jsonencode(var.security_group_ids)}."
+  }
+}
+
+variable "port" {
+  description = "TCP port of the cluster, 1150 to 65535. Cannot change for a running cluster."
+  type        = number
+  default     = 8182
+  nullable    = false
+
+  validation {
+    condition     = var.port >= 1150 && var.port <= 65535 && floor(var.port) == var.port
+    error_message = "port must be a whole number from 1150 to 65535. Got ${var.port}."
+  }
+}
+
+variable "public_access" {
+  description = "Gives every instance a public address, off by default. Needs iam_login and subnets with a route to an internet gateway. Your security group still decides who can connect: never open it to 0.0.0.0/0. A change makes all instances new, with an outage."
+  type        = bool
+  default     = false
+  nullable    = false
+
+  validation {
+    condition     = !var.public_access || var.iam_login
+    error_message = "public_access needs iam_login = true: AWS requires it, and without it everybody who reaches the port could read and delete the graph."
+  }
+}
+
+variable "encryption" {
+  description = "Encryption at rest of the cluster, its backups and its log groups: customer_key uses kms_key_arn, aws_key uses the AWS key aws/rds. Cannot be off, and cannot change for a running cluster."
+  type        = string
+  default     = "customer_key"
+  nullable    = false
+
+  validation {
+    condition     = contains(["customer_key", "aws_key"], var.encryption)
+    error_message = "encryption must be customer_key or aws_key. Got \"${var.encryption}\"."
+  }
+}
+
+variable "kms_key_arn" {
+  description = "ARN of your symmetric KMS key, in the same account and Region. Needed with customer_key, not allowed with aws_key. Create it with security/kms. Cannot change for a running cluster."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.kms_key_arn == null || can(regex("^arn:aws[a-z-]*:kms:[a-z0-9-]+:[0-9]{12}:key/(mrk-[0-9a-f]{32}|[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12})$", var.kms_key_arn))
+    error_message = "kms_key_arn must be a KMS key ARN. Key IDs and aliases are not accepted. Got \"${coalesce(var.kms_key_arn, "null")}\"."
+  }
+
+  validation {
+    condition     = (var.encryption == "customer_key") == (var.kms_key_arn != null)
+    error_message = "kms_key_arn is needed exactly when encryption is customer_key. Got encryption \"${var.encryption}\" and kms_key_arn \"${coalesce(var.kms_key_arn, "null")}\"."
+  }
+}
+
+variable "iam_login" {
+  description = "Every query needs an IAM identity with a right on this cluster, on by default. Neptune has no users and passwords: with false, everybody who reaches the port can do everything. A change restarts the cluster."
+  type        = bool
+  default     = true
+  nullable    = false
 }
 
 variable "associated_roles" {
-  description = "Caller-owned IAM roles to associate with the cluster, for example the S3 bulk loader role: stable key (^[a-z][a-z0-9_]{0,63}$) to IAM role ARN. Each role trusts rds.amazonaws.com. The module creates no role."
+  description = "Your IAM roles that the cluster may take on, by your own label, at most 5: for loads from S3, exports and Neptune ML. They must trust rds.amazonaws.com."
   type        = map(string)
   default     = {}
   nullable    = false
 
   validation {
-    condition     = alltrue([for key, arn in var.associated_roles : can(regex("^[a-z][a-z0-9_]{0,63}$", key)) && can(regex("^arn:aws[a-z-]*:iam::[0-9]{12}:role/([!-~]+/)?[A-Za-z0-9+=,.@_-]{1,64}$", arn))])
-    error_message = "associated_roles entries ${jsonencode([for key, arn in var.associated_roles : key if !(can(regex("^[a-z][a-z0-9_]{0,63}$", key)) && can(regex("^arn:aws[a-z-]*:iam::[0-9]{12}:role/([!-~]+/)?[A-Za-z0-9+=,.@_-]{1,64}$", arn)))])} are invalid. Allowed: keys matching ^[a-z][a-z0-9_]{0,63}$ and values an IAM role ARN arn:<partition>:iam::<account>:role/<path><name>."
+    condition     = length(var.associated_roles) <= 5 && alltrue([for arn in values(var.associated_roles) : can(regex("^arn:aws[a-z-]*:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]+$", arn))])
+    error_message = "associated_roles allows 5 ARNs of IAM roles. Got ${jsonencode(var.associated_roles)}."
   }
 
   validation {
     condition     = length(distinct(values(var.associated_roles))) == length(var.associated_roles)
-    error_message = "associated_roles lists the same role ARN under two keys: ${jsonencode(values(var.associated_roles))}. Allowed: each role once."
+    error_message = "associated_roles must not name a role twice. Got ${jsonencode(var.associated_roles)}."
   }
 }
 
-variable "logging" {
-  description = "CloudWatch Logs exports. exports is a subset of audit and slowquery (default [\"audit\"]; [] exports nothing). slowquery also sets neptune_enable_slow_query_log = info. One module log group per type (/aws/neptune/<cluster_identifier>/<type>), encrypted with kms_key_arn, created before the cluster. retention_in_days from the log-group module's list (default 90)."
-  type = object({
-    exports           = optional(set(string), ["audit"])
-    retention_in_days = optional(number, 90)
-  })
-  default  = {}
-  nullable = false
-
-  validation {
-    condition     = var.logging.exports != null && length(setsubtract(var.logging.exports, ["audit", "slowquery"])) == 0
-    error_message = "logging.exports is ${jsonencode(var.logging.exports)}. Allowed: a subset of audit, slowquery."
-  }
-
-  validation {
-    condition     = contains([0, 1, 3, 5, 7, 14, 30, 60, 90, 120, 150, 180, 365, 400, 545, 731, 1096, 1827, 2192, 2557, 2922, 3288, 3653], var.logging.retention_in_days)
-    error_message = "logging.retention_in_days is ${var.logging.retention_in_days}. Allowed: 0 (never expire), 1, 3, 5, 7, 14, 30, 60, 90, 120, 150, 180, 365, 400, 545, 731, 1096, 1827, 2192, 2557, 2922, 3288, 3653."
-  }
+variable "io_optimized" {
+  description = "I/O-Optimized storage: no charge for reads and writes, but a higher price for instances and storage. Off by default. AWS allows one change in 30 days."
+  type        = bool
+  default     = false
+  nullable    = false
 }
 
 variable "parameters" {
-  description = "Extra cluster parameters: name to value. Allowed names: neptune_query_timeout (milliseconds, 10 to 2147483647; static, applied at the next reboot) and neptune_slow_query_log_threshold (milliseconds; dynamic). neptune_enable_audit_log and neptune_enable_slow_query_log are set by the module."
+  description = "Parameters of Neptune by name, such as { neptune_query_timeout = \"60000\", neptune_streams = \"1\" }. The module puts each one into the right group. All but neptune_slow_query_log_threshold need a restart of every instance, by hand. Not those for logs: use logs."
   type        = map(string)
   default     = {}
   nullable    = false
 
   validation {
-    condition     = length(setsubtract(keys(var.parameters), ["neptune_query_timeout", "neptune_slow_query_log_threshold"])) == 0
-    error_message = "parameters keys ${jsonencode(setsubtract(keys(var.parameters), ["neptune_query_timeout", "neptune_slow_query_log_threshold"]))} are not allowed. Allowed: neptune_query_timeout, neptune_slow_query_log_threshold."
+    condition     = length(setsubtract(keys(var.parameters), local.parameter_names)) == 0
+    error_message = "parameters takes ${join(", ", sort(local.parameter_names))}. The module sets the ones for logs itself, see logs. Got ${join(", ", keys(var.parameters))}."
   }
 
   validation {
-    condition = alltrue([
-      for key, value in var.parameters : try(can(regex("^[0-9]{1,10}$", value)) && tonumber(value) >= (key == "neptune_query_timeout" ? 10 : 1) && tonumber(value) <= 2147483647, false)
-    ])
-    error_message = "parameters values ${jsonencode(var.parameters)} are invalid. Allowed: whole numbers of milliseconds; neptune_query_timeout 10 to 2147483647, neptune_slow_query_log_threshold 1 to 2147483647."
+    condition     = alltrue([for name, value in var.parameters : try(length(value) > 0, false)])
+    error_message = "parameters must have a value each. To go back to the default of AWS, leave the parameter out."
+  }
+
+  validation {
+    condition     = alltrue([for name, range in local.parameter_ranges : try(tonumber(var.parameters[name]) >= range[0] && tonumber(var.parameters[name]) <= range[1] && floor(tonumber(var.parameters[name])) == tonumber(var.parameters[name]), !contains(keys(var.parameters), name))])
+    error_message = "parameters are out of range. Allowed whole numbers: ${join(", ", [for name, range in local.parameter_ranges : "${name} ${range[0]} to ${range[1]}"])}. Got ${jsonencode(var.parameters)}."
+  }
+
+  validation {
+    condition     = contains(["enabled", "viaQueryHint"], coalesce(lookup(var.parameters, "neptune_dfe_query_engine", null), "enabled"))
+    error_message = "parameters.neptune_dfe_query_engine must be enabled or viaQueryHint. Got \"${coalesce(lookup(var.parameters, "neptune_dfe_query_engine", null), "null")}\"."
+  }
+
+  validation {
+    condition     = !can(regex("(?i)streams *=", lookup(var.parameters, "neptune_lab_mode", "")))
+    error_message = "parameters.neptune_lab_mode must not have Streams, which AWS has deprecated there. Use neptune_streams = \"1\"."
+  }
+}
+
+variable "backup_retention_days" {
+  description = "Days that AWS keeps the automatic backups, 1 to 35. They cannot be off. You can go back to any time in these days, into a new cluster."
+  type        = number
+  default     = 7
+  nullable    = false
+
+  validation {
+    condition     = contains(range(1, 36), var.backup_retention_days)
+    error_message = "backup_retention_days must be a whole number from 1 to 35. Got ${var.backup_retention_days}."
+  }
+}
+
+variable "backup_window" {
+  description = "Daily time for the backup in UTC, at least 30 minutes, such as 01:00-02:00. By default AWS picks it. Removing it later keeps the last window."
+  type        = string
+  default     = null
+
+  validation {
+    condition = var.backup_window == null ? true : can(regex("^([01][0-9]|2[0-3]):[0-5][0-9]-([01][0-9]|2[0-3]):[0-5][0-9]$", var.backup_window)) && try((
+      tonumber(substr(var.backup_window, 6, 2)) * 60 + tonumber(substr(var.backup_window, 9, 2))
+      -tonumber(substr(var.backup_window, 0, 2)) * 60 - tonumber(substr(var.backup_window, 3, 2))
+      + 1440
+    ) % 1440 >= 30, false)
+    error_message = "backup_window must look like 01:00-02:00, in UTC, and be at least 30 minutes long. Got \"${coalesce(var.backup_window, "null")}\"."
+  }
+
+  validation {
+    condition = var.backup_window == null || var.maintenance_window == null ? true : try(alltrue([
+      for backup in [{
+        start = tonumber(substr(var.backup_window, 0, 2)) * 60 + tonumber(substr(var.backup_window, 3, 2))
+        end   = tonumber(substr(var.backup_window, 6, 2)) * 60 + tonumber(substr(var.backup_window, 9, 2))
+      }] :
+      (local.maintenance_start - backup.start + 10080) % 1440 >= (backup.end - backup.start + 1440) % 1440
+      && (local.maintenance_start - backup.start + 10080) % 1440 + local.maintenance_minutes <= 1440
+    ]), true)
+    error_message = "backup_window and maintenance_window must not overlap. Got \"${coalesce(var.backup_window, "null")}\" and \"${coalesce(var.maintenance_window, "null")}\"."
+  }
+}
+
+variable "maintenance_window" {
+  description = "Weekly time for updates in UTC, 30 minutes to 24 hours, such as sun:03:00-sun:04:00. By default AWS picks it. Removing it later keeps the last window."
+  type        = string
+  default     = null
+
+  validation {
+    condition = var.maintenance_window == null ? true : can(regex("^(mon|tue|wed|thu|fri|sat|sun):([01][0-9]|2[0-3]):[0-5][0-9]-(mon|tue|wed|thu|fri|sat|sun):([01][0-9]|2[0-3]):[0-5][0-9]$", var.maintenance_window)) && try(alltrue([
+      for minutes in [(
+        index(local.weekdays, substr(var.maintenance_window, 10, 3)) * 1440
+        -index(local.weekdays, substr(var.maintenance_window, 0, 3)) * 1440
+        + tonumber(substr(var.maintenance_window, 14, 2)) * 60 + tonumber(substr(var.maintenance_window, 17, 2))
+        -tonumber(substr(var.maintenance_window, 4, 2)) * 60 - tonumber(substr(var.maintenance_window, 7, 2))
+        + 10080
+      ) % 10080] : minutes >= 30 && minutes <= 1440
+    ]), false)
+    error_message = "maintenance_window must look like sun:03:00-sun:04:00, in lowercase and in UTC, and be 30 minutes to 24 hours long. Got \"${coalesce(var.maintenance_window, "null")}\"."
+  }
+}
+
+variable "deletion_protection" {
+  description = "AWS refuses to delete the cluster and its data, on by default. It does not protect single instances. To delete the cluster, set it to false and apply first: a refused delete still removes the instances, and takes a cluster out of its global database for good."
+  type        = bool
+  default     = true
+  nullable    = false
+}
+
+variable "final_snapshot" {
+  description = "Makes the snapshot <cluster name>-final when the cluster is deleted, on by default. It stays and costs money. To change it, apply before the delete."
+  type        = bool
+  default     = true
+  nullable    = false
+}
+
+variable "restore" {
+  description = "Makes the new cluster from a snapshot: { snapshot_id }, its name or ARN. Only for a new cluster: later changes are ignored. Not with global.id."
+  type        = object({ snapshot_id = string })
+  default     = null
+
+  validation {
+    condition     = var.restore == null ? true : can(regex("^(arn:aws[a-z-]*:rds:[a-z0-9-]+:[0-9]{12}:cluster-snapshot:)?(rds:)?[A-Za-z][A-Za-z0-9-]{0,254}$", var.restore.snapshot_id))
+    error_message = "restore.snapshot_id must be the name or ARN of a snapshot of a Neptune cluster. Got \"${try(coalesce(var.restore.snapshot_id, "null"), "null")}\"."
+  }
+
+  validation {
+    condition     = var.restore == null || var.global.id == null
+    error_message = "restore does not work with global.id: a joined cluster gets its data from the primary cluster."
+  }
+}
+
+variable "global" {
+  description = "Global database, off by default: the same graph in up to 6 Regions, one of them writes. create = true makes one from this cluster. id joins the one of another call in another Region, only for a new cluster. Not with db.t3 and db.t4g."
+  type = object({
+    create = optional(bool, false)
+    id     = optional(string, null)
+  })
+  default  = {}
+  nullable = false
+
+  validation {
+    condition     = !(var.global.create && var.global.id != null)
+    error_message = "global takes create = true for the first Region, or id for the others, not both."
+  }
+
+  validation {
+    condition     = var.global.id == null || can(regex("^[A-Za-z][0-9A-Za-z-]{0,254}$", var.global.id))
+    error_message = "global.id must be the ID of a global database, the output global_id of the first call. Got \"${coalesce(var.global.id, "null")}\"."
+  }
+}
+
+variable "logs" {
+  description = "Logs in CloudWatch, off by default. types: audit (every query and who sent it) and slowquery (queries over 5 seconds, see neptune_slow_query_log_threshold), default both. retention_days: 3 by default, 0 never ends. On a running cluster, audit starts after a restart of every instance."
+  type = object({
+    create         = optional(bool, false)
+    types          = optional(set(string), ["audit", "slowquery"])
+    retention_days = optional(number, 3)
+  })
+  default  = {}
+  nullable = false
+
+  validation {
+    condition     = length(var.logs.types) > 0 && length(setsubtract(var.logs.types, ["audit", "slowquery"])) == 0
+    error_message = "logs.types takes audit and slowquery, at least one. Got ${join(", ", var.logs.types)}."
+  }
+
+  validation {
+    condition     = contains([0, 1, 3, 5, 7, 14, 30, 60, 90, 120, 150, 180, 365, 400, 545, 731, 1096, 1827, 2192, 2557, 2922, 3288, 3653], var.logs.retention_days)
+    error_message = "logs.retention_days must be 0 (never ends), 1, 3, 5, 7, 14, 30, 60, 90, 120, 150, 180, 365, 400, 545, 731, 1096, 1827, 2192, 2557, 2922, 3288 or 3653. Got ${var.logs.retention_days}."
   }
 }
 
 variable "alarms" {
-  description = "CloudWatch alarms, off by default. Set create = true to create them. disabled skips single alarm keys. thresholds overrides a default threshold by key. Keys: cpu_utilization, freeable_memory, volume_bytes_left, replica_lag (reader_count >= 1), ncu_utilization (db.serverless), main_request_queue; a key that does not apply to the cluster is rejected in thresholds and disabled."
+  description = "CloudWatch alarms, off by default. disabled skips single keys, thresholds changes them. cache_hit_ratio, client_errors, free_memory and global_lag exist only with an entry in thresholds, because only you know what is normal. A graph in analytics_graphs has the keys <label>_storage, <label>_queued_requests and so on. The README lists all keys."
   type = object({
     create        = optional(bool, false)
     sns_topic_arn = optional(string, null)
@@ -366,25 +504,139 @@ variable "alarms" {
   nullable = false
 
   validation {
-    condition     = var.alarms.sns_topic_arn == null ? true : can(regex("^arn:aws[a-z-]*:sns:[a-z0-9-]+:[0-9]{12}:[A-Za-z0-9_-]{1,256}(\\.fifo)?$", var.alarms.sns_topic_arn))
-    error_message = "alarms.sns_topic_arn is \"${coalesce(var.alarms.sns_topic_arn, "null")}\". Allowed: null or an SNS topic ARN arn:<partition>:sns:<region>:<account>:<topic>."
+    condition     = var.alarms.sns_topic_arn == null || can(regex("^arn:aws[a-z-]*:sns:[a-z0-9-]+:[0-9]{12}:[A-Za-z0-9_-]{1,256}(\\.fifo)?$", var.alarms.sns_topic_arn))
+    error_message = "alarms.sns_topic_arn must be null or an SNS topic ARN. Got \"${coalesce(var.alarms.sns_topic_arn, "null")}\"."
   }
 
   validation {
-    condition     = length(setsubtract(setunion(keys(var.alarms.thresholds), var.alarms.disabled), ["cpu_utilization", "freeable_memory", "volume_bytes_left", "replica_lag", "ncu_utilization", "main_request_queue"])) == 0
-    error_message = "alarms keys ${jsonencode(setsubtract(setunion(keys(var.alarms.thresholds), var.alarms.disabled), ["cpu_utilization", "freeable_memory", "volume_bytes_left", "replica_lag", "ncu_utilization", "main_request_queue"]))} in thresholds or disabled are unknown. Allowed: cpu_utilization, freeable_memory, volume_bytes_left, replica_lag, ncu_utilization, main_request_queue."
+    condition     = length(setsubtract(setunion(var.alarms.disabled, keys(var.alarms.thresholds)), concat(["cache_hit_ratio", "capacity", "client_errors", "cpu", "free_memory", "global_lag", "queued_requests", "replica_lag", "server_errors", "storage_left", "surplus_credits"], flatten([for label in keys(var.analytics_graphs) : [for key in ["client_errors", "cpu", "queued_requests", "server_errors", "storage", "throttled_requests"] : "${label}_${key}"]])))) == 0
+    error_message = "alarms.disabled and thresholds take cache_hit_ratio, capacity, client_errors, cpu, free_memory, global_lag, queued_requests, replica_lag, server_errors, storage_left and surplus_credits, and for each graph in analytics_graphs <label>_client_errors, <label>_cpu, <label>_queued_requests, <label>_server_errors, <label>_storage and <label>_throttled_requests. Got ${join(", ", setunion(var.alarms.disabled, keys(var.alarms.thresholds)))}."
   }
 
   validation {
-    condition     = alltrue([for value in values(var.alarms.thresholds) : value >= 0])
-    error_message = "alarms.thresholds ${jsonencode({ for key, value in var.alarms.thresholds : key => value if value < 0 })} are negative. Allowed: numbers >= 0."
+    condition     = alltrue([for key, threshold in var.alarms.thresholds : try(threshold >= 0 && (threshold <= 100 || !(contains(["cache_hit_ratio", "capacity", "cpu"], key) || endswith(key, "_cpu") || endswith(key, "_storage"))), false)])
+    error_message = "alarms.thresholds must be 0 or more, and at most 100 for cache_hit_ratio, capacity, cpu, <label>_cpu and <label>_storage, which are percent. Got ${jsonencode(var.alarms.thresholds)}."
   }
 
   validation {
-    condition = length(setintersection(setunion(keys(var.alarms.thresholds), var.alarms.disabled), concat(
-      var.capacity.instance_class == "db.serverless" ? [] : ["ncu_utilization"],
-      var.ha.reader_count >= 1 ? [] : ["replica_lag"],
-    ))) == 0
-    error_message = "alarms keys ${jsonencode(setintersection(setunion(keys(var.alarms.thresholds), var.alarms.disabled), concat(var.capacity.instance_class == "db.serverless" ? [] : ["ncu_utilization"], var.ha.reader_count >= 1 ? [] : ["replica_lag"])))} in thresholds or disabled do not apply to this cluster (instance_class ${var.capacity.instance_class}, reader_count ${var.ha.reader_count}). Allowed: ncu_utilization only with db.serverless, replica_lag only with reader_count >= 1."
+    condition     = (!contains(keys(var.alarms.thresholds), "capacity") || local.uses_serverless) && (!contains(keys(var.alarms.thresholds), "surplus_credits") || local.uses_burstable)
+    error_message = "alarms.thresholds.capacity works only with db.serverless, and surplus_credits only with db.t3 or db.t4g. Got ${jsonencode(local.instance_classes)}."
+  }
+}
+
+variable "alerts" {
+  description = "Messages about the cluster and its instances to an SNS topic, by your own label, off by default. events: categories of AWS, by default availability, failover, failure, maintenance and notification. The README lists all. enabled = false pauses it. The topic and its key must allow events.rds.amazonaws.com."
+  type = map(object({
+    sns_topic_arn = string
+    events        = optional(set(string), ["availability", "failover", "failure", "maintenance", "notification"])
+    enabled       = optional(bool, true)
+  }))
+  default  = {}
+  nullable = false
+
+  validation {
+    condition     = alltrue([for label, alert in var.alerts : alert != null && can(regex("^[a-z0-9]+(-[a-z0-9]+)*$", label)) && length(label) <= 100])
+    error_message = "alerts must not be null, and labels have at most 100 lowercase letters, digits and single -, not at the start or end. Got ${join(", ", keys(var.alerts))}."
+  }
+
+  validation {
+    condition     = alltrue([for alert in values(var.alerts) : try(can(regex("^arn:aws[a-z-]*:sns:[a-z0-9-]+:[0-9]{12}:[A-Za-z0-9_-]{1,256}$", alert.sns_topic_arn)), false)])
+    error_message = "alerts[*].sns_topic_arn must be the ARN of a standard SNS topic. Neptune cannot send to a FIFO topic."
+  }
+
+  validation {
+    condition     = alltrue([for alert in values(var.alerts) : try(length(alert.events) > 0 && length(setsubtract(alert.events, flatten(values(local.alert_events)))) == 0, false)])
+    error_message = "alerts[*].events takes ${join(", ", sort(distinct(flatten(values(local.alert_events)))))}, at least one. Got ${jsonencode({ for label, alert in var.alerts : label => try(alert.events, null) })}."
+  }
+}
+
+variable "analytics_graphs" {
+  description = "Graphs of Neptune Analytics that you made with the AWS CLI, by your own label, none by default. The module adds the private endpoint, IAM policies and alarms; the README has the commands to make one. id: the ID of the graph, such as g-0123456789, in the same account and Region. type: provisioned (default) or session, which stops by itself: its policies may also start it. private_endpoint: access from the VPC, on by default; false for a public graph. It has the subnets and security groups of the cluster, or its own subnet_ids and security_group_ids."
+  type = map(object({
+    id                 = string
+    type               = optional(string, "provisioned")
+    private_endpoint   = optional(bool, true)
+    subnet_ids         = optional(list(string), null)
+    security_group_ids = optional(list(string), null)
+  }))
+  default  = {}
+  nullable = false
+
+  validation {
+    condition     = alltrue([for label, graph in var.analytics_graphs : graph != null && can(regex("^[a-z][a-z0-9]*(-[a-z0-9]+)*$", label))])
+    error_message = "analytics_graphs must not be null, and labels start with a lowercase letter and have only lowercase letters, digits and single -, not at the end. Got ${join(", ", keys(var.analytics_graphs))}."
+  }
+
+  validation {
+    condition     = alltrue([for graph in values(var.analytics_graphs) : try(can(regex("^g-[a-z0-9]{10}$", graph.id)), false)])
+    error_message = "analytics_graphs[*].id must be the ID of a graph, such as g-0123456789, not its name or ARN. Got ${jsonencode({ for label, graph in var.analytics_graphs : label => try(graph.id, null) })}."
+  }
+
+  validation {
+    condition     = length(distinct([for graph in values(var.analytics_graphs) : try(graph.id, null)])) == length(var.analytics_graphs)
+    error_message = "analytics_graphs must not name a graph twice. Got ${jsonencode({ for label, graph in var.analytics_graphs : label => try(graph.id, null) })}."
+  }
+
+  validation {
+    condition     = alltrue([for graph in values(var.analytics_graphs) : try(contains(["provisioned", "session"], graph.type), false)])
+    error_message = "analytics_graphs[*].type must be provisioned or session. Got ${jsonencode({ for label, graph in var.analytics_graphs : label => try(graph.type, null) })}."
+  }
+
+  validation {
+    condition     = alltrue([for graph in values(var.analytics_graphs) : try(graph.private_endpoint || (graph.subnet_ids == null && graph.security_group_ids == null), true)])
+    error_message = "analytics_graphs[*].subnet_ids and security_group_ids belong to the private endpoint. Leave them out with private_endpoint = false."
+  }
+
+  validation {
+    condition = alltrue([
+      for graph in values(var.analytics_graphs) : try(!graph.private_endpoint, true) ? true : alltrue([
+        length(coalesce(graph.subnet_ids, var.subnet_ids)) >= 1, length(coalesce(graph.subnet_ids, var.subnet_ids)) <= 6,
+        alltrue([for subnet in coalesce(graph.subnet_ids, []) : can(regex("^subnet-[0-9a-f]{8,17}$", subnet))]),
+        length(distinct(coalesce(graph.subnet_ids, []))) == length(coalesce(graph.subnet_ids, [])),
+      ])
+    ])
+    error_message = "The private endpoint of a graph takes 1 to 6 different subnet IDs. Got ${jsonencode({ for label, graph in var.analytics_graphs : label => try(graph.subnet_ids, null) })}, and null means subnet_ids of the cluster: ${jsonencode(var.subnet_ids)}. Set analytics_graphs[*].subnet_ids."
+  }
+
+  validation {
+    condition = alltrue([
+      for graph in values(var.analytics_graphs) : try(!graph.private_endpoint, true) ? true : alltrue([
+        length(coalesce(graph.security_group_ids, var.security_group_ids)) >= 1, length(coalesce(graph.security_group_ids, var.security_group_ids)) <= 10,
+        alltrue([for group in coalesce(graph.security_group_ids, []) : can(regex("^sg-[0-9a-f]{8,17}$", group))]),
+        length(distinct(coalesce(graph.security_group_ids, []))) == length(coalesce(graph.security_group_ids, [])),
+      ])
+    ])
+    error_message = "The private endpoint of a graph takes 1 to 10 different security group IDs. Got ${jsonencode({ for label, graph in var.analytics_graphs : label => try(graph.security_group_ids, null) })}, and null means security_group_ids of the cluster."
+  }
+}
+
+variable "analytics_import" {
+  description = "Role that lets Neptune Analytics read files for an import, off by default. bucket_arn: your existing bucket in this Region. kms_key_arn: its KMS key, if it has one. Not enough for an import straight from a Neptune cluster, see the README. Terraform starts no import."
+  type = object({
+    bucket_arn               = string
+    kms_key_arn              = optional(string, null)
+    managed_policy_arns      = optional(list(string), [])
+    permissions_boundary_arn = optional(string, null)
+  })
+  default = null
+
+  validation {
+    condition     = var.analytics_import == null ? true : can(regex("^arn:aws[a-z-]*:s3:::[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$", var.analytics_import.bucket_arn))
+    error_message = "analytics_import.bucket_arn must be the ARN of a bucket, without a path. Got \"${try(coalesce(var.analytics_import.bucket_arn, "null"), "null")}\"."
+  }
+
+  validation {
+    condition     = try(var.analytics_import.kms_key_arn, null) == null ? true : can(regex("^arn:aws[a-z-]*:kms:[a-z0-9-]+:[0-9]{12}:key/(mrk-[0-9a-f]{32}|[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12})$", var.analytics_import.kms_key_arn))
+    error_message = "analytics_import.kms_key_arn must be a KMS key ARN. Got \"${try(coalesce(var.analytics_import.kms_key_arn, "null"), "null")}\"."
+  }
+
+  validation {
+    condition     = var.analytics_import == null ? true : alltrue([for arn in var.analytics_import.managed_policy_arns : can(regex("^arn:aws[a-z-]*:iam::(aws|[0-9]{12}):policy/.+$", arn))])
+    error_message = "analytics_import.managed_policy_arns must be ARNs of IAM policies. Got ${jsonencode(try(var.analytics_import.managed_policy_arns, []))}."
+  }
+
+  validation {
+    condition     = try(var.analytics_import.permissions_boundary_arn, null) == null ? true : can(regex("^arn:aws[a-z-]*:iam::(aws|[0-9]{12}):policy/.+$", var.analytics_import.permissions_boundary_arn))
+    error_message = "analytics_import.permissions_boundary_arn must be the ARN of an IAM policy. Got \"${try(coalesce(var.analytics_import.permissions_boundary_arn, "null"), "null")}\"."
   }
 }

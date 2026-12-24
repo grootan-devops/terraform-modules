@@ -13,31 +13,19 @@ provider "aws" {
   region = "us-east-1"
 }
 
-# Two-node Valkey 7.3 MemoryDB cluster (one shard, primary plus replica, Multi-AZ), encrypted with an
-# existing key, TLS on, one read-only IAM user, 7-day snapshots, alarms off.
-module "memorydb" {
+module "orders_db" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/memorydb?ref=<version>"
 
-  application = "orders"
-  environment = "dev"
-  name        = "store"
-  kms_key_arn = "arn:aws:kms:us-east-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
+  application        = "shop"
+  environment        = "dev"
+  name               = "orders"
+  engine_version     = "7.3"
+  node_type          = "db.t4g.small"
+  kms_key_arn        = "arn:aws:kms:us-east-1:111122223333:key/11111111-1111-4111-8111-111111111111"
+  subnet_ids         = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"]
+  security_group_ids = ["sg-0a1b2c3d4e5f60001"]
 
-  network = {
-    vpc_id                     = "vpc-0123456789abcdef0"
-    subnet_ids                 = ["subnet-0123456789abcdef0", "subnet-0123456789abcdef1"]
-    ingress_security_group_ids = { api = "sg-0123456789abcdef0" }
+  users = {
+    app = { access_string = "on ~orders:* -@all +@read +@write +@connection -@dangerous +cluster|slots +cluster|shards +info" }
   }
-
-  access = {
-    users = { api = {} }
-  }
-}
-
-output "endpoint" {
-  value = module.memorydb.endpoint
-}
-
-output "connect_policy_json" {
-  value = module.memorydb.connect_policy_json
 }

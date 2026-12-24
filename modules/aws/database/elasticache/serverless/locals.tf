@@ -1,19 +1,11 @@
 locals {
-  rendered_name = "${var.application}-${var.environment}-${var.name}"
-
-  # Serverless cache and user IDs: at most 40 characters, no trailing hyphen. Longer names keep a
-  # 34-character prefix (trailing hyphens stripped), then "-" and a 5-character MD5 of the full name.
-  id = length(local.rendered_name) > 40 ? "${replace(substr(local.rendered_name, 0, 34), "/-+$/", "")}-${substr(md5(local.rendered_name), 0, 5)}" : local.rendered_name
-
-  users = try(var.access.users, {})
-
-  user_ids = {
-    for key in keys(local.users) : key => (
-      length("${local.rendered_name}-${key}") > 40
-      ? "${replace(substr("${local.rendered_name}-${key}", 0, 34), "/-+$/", "")}-${substr(md5("${local.rendered_name}-${key}"), 0, 5)}"
-      : "${local.rendered_name}-${key}"
-    )
-  }
+  rendered_name     = "${var.application}-${var.environment}-${var.name}"
+  cluster_name      = coalesce(var.cluster_name, local.rendered_name)
+  cache_arn         = "arn:${data.aws_partition.current.partition}:elasticache:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:serverlesscache:${local.cluster_name}"
+  has_users         = var.engine != "memcached"
+  create_user_group = length(var.users) > 0
+  password_users    = { for label, user in var.users : label => user.password if user.password != null }
+  ports             = local.has_users ? { primary = 6379, reader = 6380 } : { primary = 11211, reader = 11212 }
 
   governance_tags = {
     Application = var.application
@@ -24,95 +16,174 @@ locals {
 
   tags = merge(var.tags, local.governance_tags)
 
-  major_engine_version = coalesce(var.major_engine_version, var.engine == "memcached" ? "1.6" : "8")
-
-  # AWS requires both ports to be open to clients; the second one serves reads from the nearest AZ.
-  ports = var.engine == "memcached" ? { primary = 11211, reader = 11212 } : { primary = 6379, reader = 6380 }
-
-  # Keys come from the caller's map labels, so they are known at plan.
-  ingress = merge(
-    { for pair in setproduct(keys(var.network.ingress_security_group_ids), keys(local.ports)) : "sg-${pair[0]}-${pair[1]}" => { label = pair[0], port = local.ports[pair[1]], security_group_id = var.network.ingress_security_group_ids[pair[0]], cidr_ipv4 = null } },
-    { for pair in setproduct(keys(var.network.ingress_cidr_ipv4), keys(local.ports)) : "cidr-${pair[0]}-${pair[1]}" => { label = pair[0], port = local.ports[pair[1]], security_group_id = null, cidr_ipv4 = var.network.ingress_cidr_ipv4[pair[0]] } },
-  )
-
-  data_storage_limited = var.usage_limits.data_storage_gb.minimum != null || var.usage_limits.data_storage_gb.maximum != null
-  ecpu_limited         = var.usage_limits.ecpu_per_second.minimum != null || var.usage_limits.ecpu_per_second.maximum != null
-
-  user_group_id = length(local.users) > 0 ? one(aws_elasticache_user_group.this[*].user_group_id) : try(var.access.user_group_id, null)
-
-  connect_policy_json = length(local.users) == 0 ? null : jsonencode({
-    Version = "2012-10-17"
-    Statement = [
-      {
-        Sid      = "ElastiCacheConnect"
+  connect_policy_json = {
+    for label, user in var.users : label => jsonencode({
+      Version = "2012-10-17"
+      Statement = [{
+        Sid      = "ConnectToCache"
         Effect   = "Allow"
         Action   = ["elasticache:Connect"]
-        Resource = concat([aws_elasticache_serverless_cache.this.arn], [for key in sort(keys(local.users)) : aws_elasticache_user.this[key].arn])
-      }
-    ]
-  })
+        Resource = [aws_elasticache_serverless_cache.this.arn, aws_elasticache_user.this[label].arn]
+      }]
+    }) if user.password == null
+  }
 
-  # A null threshold means the alarm exists only when the caller sets alarms.thresholds for it.
-  alarm_catalogue = {
-    throttled_cmds = {
-      metric_name = "ThrottledCmds"
-      statistic   = "Sum"
-      threshold   = 1
-      description = "ElastiCache throttled requests: load grew faster than the cache can scale, or reached usage_limits.ecpu_per_second.maximum. Raise the maximum, or set a minimum before a known peak."
-    }
-    bytes_used = {
-      metric_name = "BytesUsedForCache"
-      statistic   = "Maximum"
-      threshold   = var.usage_limits.data_storage_gb.maximum == null ? null : floor(var.usage_limits.data_storage_gb.maximum * 1073741824 * 0.8)
-      description = "Stored data (bytes) nears usage_limits.data_storage_gb.maximum, where ElastiCache starts evicting keys. Review TTLs or raise the maximum."
+  alert_events = {
+    changed         = ["Cache created", "Cache updated", "Snapshot created"]
+    deleted         = ["Cache deleted"]
+    failed          = ["Cache creation failed", "Cache update failed", "Cache updated failed"]
+    limit_near      = ["Cache limit approaching"]
+    snapshot_failed = ["Snapshot creation failed"]
+  }
+
+  max_storage_gb = try(var.usage_limits.storage_gb.max, null)
+  max_ecpu       = try(var.usage_limits.ecpu_per_second.max, null)
+
+  common_alarms = {
+    connections = {
+      metric    = "CurrConnections"
+      statistic = "Maximum"
+      default   = null
+      text      = "clients are connected. Look for an app that opens a new connection for each request."
     }
     ecpu = {
-      metric_name = "ElastiCacheProcessingUnits"
-      statistic   = "Sum"
-      threshold   = var.usage_limits.ecpu_per_second.maximum == null ? null : floor(var.usage_limits.ecpu_per_second.maximum * 60 * 0.8)
-      description = "ECPUs per minute near usage_limits.ecpu_per_second.maximum, where ElastiCache starts throttling. Look for expensive commands and large values, or raise the maximum."
+      metric    = "ElastiCacheProcessingUnits"
+      statistic = "Sum"
+      default   = local.max_ecpu == null ? null : local.max_ecpu * 0.75
+      factor    = 60
+      text      = "ECPU per second are in use. At usage_limits.ecpu_per_second.max AWS slows the cache down. Look for expensive commands, or raise the limit."
     }
     evictions = {
-      metric_name = "Evictions"
-      statistic   = "Sum"
-      threshold   = null
-      description = "Keys are being evicted because the cache is at its storage limit. Review TTLs or raise usage_limits.data_storage_gb.maximum."
-    }
-    curr_connections = {
-      metric_name = "CurrConnections"
-      statistic   = "Maximum"
-      threshold   = null
-      description = "Client connections are high. Check for connection leaks and use connection pooling in clients."
+      metric    = "Evictions"
+      statistic = "Sum"
+      default   = null
+      text      = "items in a minute were pushed out, because the cache is full. Make the TTL shorter, or raise usage_limits.storage_gb.max."
     }
     read_latency = {
-      metric_name = "SuccessfulReadRequestLatency"
-      statistic   = "Average"
-      threshold   = null
-      description = "Read latency (microseconds) is high. Check for large values, expensive commands and throttling."
+      metric    = "SuccessfulReadRequestLatency"
+      statistic = "Average"
+      default   = null
+      text      = "microseconds for a read. Look for large values and expensive commands."
+    }
+    storage = {
+      metric    = "BytesUsedForCache"
+      statistic = "Maximum"
+      default   = local.max_storage_gb == null ? null : local.max_storage_gb * 0.75
+      factor    = 1000000000
+      text      = "GB are stored. At usage_limits.storage_gb.max AWS removes items or refuses writes. Make the TTL shorter, or raise the limit."
+    }
+    throttled = {
+      metric    = "ThrottledCmds"
+      statistic = "Sum"
+      default   = 0
+      text      = "requests in a minute were slowed down: the traffic grew faster than the cache, or reached the limit. Set usage_limits.ecpu_per_second.min before a known peak."
     }
     write_latency = {
-      metric_name = "SuccessfulWriteRequestLatency"
-      statistic   = "Average"
-      threshold   = null
-      description = "Write latency (microseconds) is high. Check for large values, expensive commands and throttling."
+      metric    = "SuccessfulWriteRequestLatency"
+      statistic = "Average"
+      default   = null
+      text      = "microseconds for a write. Look for large values and expensive commands."
     }
   }
 
-  alarm_thresholds = { for key, alarm in local.alarm_catalogue : key => lookup(var.alarms.thresholds, key, alarm.threshold) }
-
-  alarms = {
-    for key, alarm in local.alarm_catalogue : key => {
-      description         = "${alarm.description} Cache ${local.id}."
-      namespace           = "AWS/ElastiCache"
-      metric_name         = alarm.metric_name
-      dimensions          = { clusterId = local.id }
-      statistic           = alarm.statistic
-      comparison_operator = "GreaterThanOrEqualToThreshold"
-      threshold           = local.alarm_thresholds[key]
-      period              = 60
-      evaluation_periods  = 5
-      datapoints_to_alarm = 3
-      treat_missing_data  = "notBreaching"
-    } if var.alarms.create && local.alarm_thresholds[key] != null && !contains(var.alarms.disabled, key)
+  user_alarms = {
+    login_failures = {
+      metric    = "AuthenticationFailures"
+      statistic = "Sum"
+      default   = 0
+      text      = "logins in a minute failed. Look at the token or password of the apps, and for somebody who tries passwords."
+    }
+    denied_commands = {
+      metric    = "CommandAuthorizationFailures"
+      statistic = "Sum"
+      default   = 0
+      text      = "commands in a minute were refused, because the access_string of the user does not allow them."
+    }
+    iam_throttled = {
+      metric    = "IamAuthenticationThrottling"
+      statistic = "Sum"
+      default   = 0
+      text      = "IAM logins in a minute were slowed down. Let the apps keep their connections open."
+    }
+    denied_keys = {
+      metric    = "KeyAuthorizationFailures"
+      statistic = "Sum"
+      default   = 0
+      text      = "requests in a minute were for keys that the access_string of the user does not allow."
+    }
   }
+
+  metric_alarms = merge(local.common_alarms, { for key, alarm in local.user_alarms : key => alarm if local.has_users })
+  thresholds = merge(
+    { for key, alarm in local.metric_alarms : key => alarm.default if alarm.default != null },
+    var.alarms.thresholds,
+  )
+  alarm_keys = var.alarms.create ? setsubtract(keys(local.thresholds), var.alarms.disabled) : toset([])
+
+  alarms = merge(
+    {
+      for key, alarm in local.metric_alarms : key => {
+        description         = "Cache ${local.cluster_name}: more than ${local.thresholds[key]} ${alarm.text}"
+        comparison_operator = "GreaterThanThreshold"
+        threshold           = local.thresholds[key] * lookup(alarm, "factor", 1)
+        namespace           = "AWS/ElastiCache"
+        metric_name         = alarm.metric
+        dimensions          = { clusterId = local.cluster_name }
+        statistic           = alarm.statistic
+        period              = 60
+        evaluation_periods  = 5
+        datapoints_to_alarm = 3
+        treat_missing_data  = "notBreaching"
+        metric_queries      = {}
+      } if contains(local.alarm_keys, key)
+    },
+    {
+      for key in ["hit_rate"] : key => {
+        description         = "Cache ${local.cluster_name}: less than ${local.thresholds[key]} percent of the reads find their key. Make the TTL longer, or check if these reads fit a cache."
+        comparison_operator = "LessThanThreshold"
+        threshold           = local.thresholds[key]
+        namespace           = null
+        metric_name         = null
+        dimensions          = {}
+        statistic           = null
+        period              = null
+        evaluation_periods  = 3
+        datapoints_to_alarm = 3
+        treat_missing_data  = "notBreaching"
+
+        metric_queries = {
+          hit_rate = {
+            expression  = "100 * hits / (hits + misses)"
+            label       = "Reads that find their key, percent"
+            return_data = true
+            metric_name = null
+            namespace   = null
+            dimensions  = {}
+            period      = null
+            stat        = null
+          }
+          hits = {
+            expression  = null
+            label       = null
+            return_data = false
+            metric_name = local.has_users ? "CacheHits" : "GetHits"
+            namespace   = "AWS/ElastiCache"
+            dimensions  = { clusterId = local.cluster_name }
+            period      = 300
+            stat        = "Sum"
+          }
+          misses = {
+            expression  = null
+            label       = null
+            return_data = false
+            metric_name = local.has_users ? "CacheMisses" : "GetMisses"
+            namespace   = "AWS/ElastiCache"
+            dimensions  = { clusterId = local.cluster_name }
+            period      = 300
+            stat        = "Sum"
+          }
+        }
+      } if contains(local.alarm_keys, key)
+    },
+  )
 }

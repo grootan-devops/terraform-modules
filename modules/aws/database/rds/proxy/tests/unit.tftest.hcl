@@ -1,1050 +1,1059 @@
-# Unit tests with a mock provider only: no AWS calls, no credentials. Account 111122223333.
-# Late checks (data source pre- and postconditions, proxy and endpoint preconditions) are driven
-# by override_data with fixed values per run.
+variables {
+  application        = "shop"
+  environment        = "prod"
+  name               = "orders"
+  engine             = "postgres"
+  target             = { type = "instance", id = "shop-prod-orders", resource_id = "db-ABCDEFGHIJKLMNOPQRSTUVWXYZ" }
+  iam_users          = ["orders_app"]
+  subnet_ids         = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"]
+  security_group_ids = ["sg-0a1b2c3d4e5f60001"]
+  kms_key_arn        = "arn:aws:kms:us-east-1:111122223333:key/11111111-1111-4111-8111-111111111111"
+}
 
 mock_provider "aws" {
-  mock_resource "aws_db_proxy" {
-    defaults = {
-      id       = "orders-dev-core"
-      arn      = "arn:aws:rds:us-east-1:111122223333:db-proxy:prx-0123456789abcdef0"
-      endpoint = "orders-dev-core.proxy-c0abcdefghij.us-east-1.rds.amazonaws.com"
-    }
-  }
-
-  mock_resource "aws_db_proxy_default_target_group" {
-    defaults = {
-      name = "default"
-    }
-  }
-
-  mock_resource "aws_db_proxy_endpoint" {
-    defaults = {
-      endpoint = "orders-dev-core-reader.endpoint.proxy-c0abcdefghij.us-east-1.rds.amazonaws.com"
-    }
-  }
-
-  mock_resource "aws_iam_role" {
-    defaults = {
-      arn = "arn:aws:iam::111122223333:role/orders-dev-core-proxy"
-    }
-  }
-
-  mock_resource "aws_cloudwatch_metric_alarm" {
-    defaults = {
-      arn = "arn:aws:cloudwatch:us-east-1:111122223333:alarm:orders-dev-core-alarm"
-    }
-  }
-
   mock_data "aws_caller_identity" {
-    defaults = {
-      account_id = "111122223333"
-      arn        = "arn:aws:iam::111122223333:role/terraform"
-      user_id    = "AROAEXAMPLEID:terraform"
-    }
+    defaults = { account_id = "111122223333" }
   }
 
   mock_data "aws_partition" {
-    defaults = {
-      partition          = "aws"
-      dns_suffix         = "amazonaws.com"
-      reverse_dns_prefix = "com.amazonaws"
-    }
+    defaults = { partition = "aws", dns_suffix = "amazonaws.com" }
   }
 
   mock_data "aws_region" {
-    defaults = {
-      region      = "us-east-1"
-      name        = "us-east-1"
-      description = "US East (N. Virginia)"
-      endpoint    = "ec2.us-east-1.amazonaws.com"
-    }
-  }
-
-  mock_data "aws_subnet" {
-    defaults = {
-      vpc_id               = "vpc-0a1b2c3d4e5f60001"
-      availability_zone_id = "use1-az1"
-    }
-  }
-
-  mock_data "aws_vpc" {
-    defaults = {
-      id               = "vpc-0a1b2c3d4e5f60001"
-      instance_tenancy = "default"
-    }
-  }
-
-  mock_data "aws_security_group" {
-    defaults = {
-      vpc_id = "vpc-0a1b2c3d4e5f60001"
-      name   = "orders-dev-proxy"
-    }
-  }
-
-  mock_data "aws_secretsmanager_secret" {
-    defaults = {
-      kms_key_id = "arn:aws:kms:us-east-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
-    }
+    defaults = { region = "us-east-1" }
   }
 
   mock_data "aws_kms_key" {
     defaults = {
-      arn            = "arn:aws:kms:us-east-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
-      key_state      = "Enabled"
+      arn            = "arn:aws:kms:us-east-1:111122223333:key/11111111-1111-4111-8111-111111111111"
+      aws_account_id = "111122223333"
       enabled        = true
       key_manager    = "CUSTOMER"
       key_spec       = "SYMMETRIC_DEFAULT"
+      key_state      = "Enabled"
       key_usage      = "ENCRYPT_DECRYPT"
-      aws_account_id = "111122223333"
     }
   }
 
-  mock_data "aws_db_instance" {
+  mock_resource "aws_iam_role" {
+    defaults = { arn = "arn:aws:iam::111122223333:role/mocked" }
+  }
+
+  mock_resource "aws_db_proxy" {
     defaults = {
-      engine                = "postgres"
-      replicate_source_db   = ""
-      db_cluster_identifier = ""
-      db_subnet_group       = "orders-dev-db"
+      arn      = "arn:aws:rds:us-east-1:111122223333:db-proxy:prx-0123456789abcdef0"
+      endpoint = "shop-prod-orders.proxy-abcdefghijkl.us-east-1.rds.amazonaws.com"
     }
   }
 
-  mock_data "aws_rds_cluster" {
-    defaults = {
-      engine               = "aurora-postgresql"
-      engine_mode          = "provisioned"
-      db_subnet_group_name = "orders-dev-db"
-    }
+  mock_resource "aws_db_proxy_default_target_group" {
+    defaults = { name = "default" }
   }
 
-  mock_data "aws_db_subnet_group" {
-    defaults = {
-      name   = "orders-dev-db"
-      vpc_id = "vpc-0a1b2c3d4e5f60001"
-    }
+  mock_resource "aws_db_proxy_endpoint" {
+    defaults = { endpoint = "mocked.endpoint.proxy-abcdefghijkl.us-east-1.rds.amazonaws.com" }
+  }
+
+  mock_resource "aws_cloudwatch_log_group" {
+    defaults = { arn = "arn:aws:logs:us-east-1:111122223333:log-group:/aws/rds/proxy/shop-prod-orders" }
+  }
+
+  mock_resource "aws_cloudwatch_metric_alarm" {
+    defaults = { arn = "arn:aws:cloudwatch:us-east-1:111122223333:alarm:mocked" }
   }
 }
 
-# The second subnet sits in another AZ; runs that test V19 and V20 override it.
-override_data {
-  target = data.aws_subnet.this["az2"]
-  values = {
-    vpc_id               = "vpc-0a1b2c3d4e5f60001"
-    availability_zone_id = "use1-az2"
+mock_provider "aws" {
+  alias = "china"
+
+  mock_data "aws_caller_identity" {
+    defaults = { account_id = "111122223333" }
+  }
+
+  mock_data "aws_partition" {
+    defaults = { partition = "aws-cn", dns_suffix = "amazonaws.com.cn" }
+  }
+
+  mock_data "aws_region" {
+    defaults = { region = "cn-north-1" }
+  }
+
+  mock_resource "aws_iam_role" {
+    defaults = { arn = "arn:aws-cn:iam::111122223333:role/mocked" }
+  }
+
+  mock_resource "aws_db_proxy" {
+    defaults = { arn = "arn:aws-cn:rds:cn-north-1:111122223333:db-proxy:prx-0123456789abcdef0" }
+  }
+
+  mock_resource "aws_db_proxy_default_target_group" {
+    defaults = { name = "default" }
   }
 }
-
-variables {
-  application = "orders"
-  environment = "dev"
-  name        = "core"
-
-  network = {
-    subnets = {
-      az1 = "subnet-0a1b2c3d4e5f60001"
-      az2 = "subnet-0a1b2c3d4e5f60002"
-    }
-    security_group_ids = ["sg-0a1b2c3d4e5f60001"]
-  }
-
-  secret_arns = {
-    app = "arn:aws:secretsmanager:us-east-1:111122223333:secret:orders-dev-app-AbCdEf"
-  }
-
-  target = {
-    type = "instance"
-    arn  = "arn:aws:rds:us-east-1:111122223333:db:orders-db"
-  }
-}
-
-# ---------------------------------------------------------------------------------------------
-# Positive runs
-# ---------------------------------------------------------------------------------------------
 
 run "defaults" {
   command = apply
 
   assert {
-    condition     = aws_db_proxy.this.engine_family == "POSTGRESQL" && aws_db_proxy.this.require_tls == true && aws_db_proxy.this.default_auth_scheme == "NONE"
-    error_message = "The proxy is POSTGRESQL, requires TLS and uses Secrets Manager authentication (default_auth_scheme NONE)."
+    condition     = aws_db_proxy.this.name == "shop-prod-orders" && aws_db_proxy.this.engine_family == "POSTGRESQL" && aws_db_proxy.this.require_tls && !aws_db_proxy.this.debug_logging && aws_db_proxy.this.idle_client_timeout == 1800
+    error_message = "The proxy must have the base name, need TLS and never log SQL text."
   }
 
   assert {
-    condition     = aws_db_proxy.this.idle_client_timeout == 1800 && aws_db_proxy.this.debug_logging == null
-    error_message = "idle_client_timeout defaults to 1800 and debug_logging is not set."
+    condition     = aws_db_proxy.this.default_auth_scheme == "IAM_AUTH" && length(aws_db_proxy.this.auth) == 0
+    error_message = "With iam_users the proxy must use IAM on both sides and no secret."
   }
 
   assert {
-    condition = [for a in aws_db_proxy.this.auth : {
-      auth_scheme               = a.auth_scheme
-      secret_arn                = a.secret_arn
-      iam_auth                  = a.iam_auth
-      client_password_auth_type = a.client_password_auth_type
-      description               = a.description
-      }] == [{
-      auth_scheme               = "SECRETS"
-      secret_arn                = "arn:aws:secretsmanager:us-east-1:111122223333:secret:orders-dev-app-AbCdEf"
-      iam_auth                  = "REQUIRED"
-      client_password_auth_type = "POSTGRES_SCRAM_SHA_256"
-      description               = "app"
-    }]
-    error_message = "One auth block per secret: SECRETS, iam_auth REQUIRED, POSTGRES_SCRAM_SHA_256, labelled by the secret_arns key."
+    condition     = aws_db_proxy.this.vpc_subnet_ids == toset(["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"]) && aws_db_proxy.this.vpc_security_group_ids == toset(["sg-0a1b2c3d4e5f60001"]) && aws_db_proxy.this.endpoint_network_type == "IPV4" && aws_db_proxy.this.target_connection_network_type == "IPV4"
+    error_message = "The proxy must be in your subnets and groups, with IPv4."
   }
 
   assert {
-    condition     = aws_db_proxy.this.tags == tomap({ Application = "orders", Environment = "dev", Name = "orders-dev-core", ManagedBy = "Terraform" })
-    error_message = "The proxy carries exactly the four governance tags."
+    condition     = aws_db_proxy.this.tags == tomap({ Application = "shop", Environment = "prod", Name = "shop-prod-orders", ManagedBy = "Terraform" })
+    error_message = "The proxy must have the governance tags."
   }
 
   assert {
-    condition     = aws_db_proxy.this.name == "orders-dev-core" && output.name == "orders-dev-core"
-    error_message = "The proxy name is <application>-<environment>-<name>."
+    condition     = aws_db_proxy_default_target_group.this.db_proxy_name == "shop-prod-orders" && aws_db_proxy_default_target_group.this.connection_pool_config[0].max_connections_percent == 100 && aws_db_proxy_default_target_group.this.connection_pool_config[0].max_idle_connections_percent == 50 && aws_db_proxy_default_target_group.this.connection_pool_config[0].connection_borrow_timeout == 120
+    error_message = "The pool must have the defaults of AWS."
   }
 
   assert {
-    condition     = output.id == "prx-0123456789abcdef0"
-    error_message = "id is the prx- resource ID from the proxy ARN."
+    condition     = aws_db_proxy_default_target_group.this.connection_pool_config[0].init_query == null && aws_db_proxy_default_target_group.this.connection_pool_config[0].session_pinning_filters == null
+    error_message = "No SQL and no filter by default."
   }
 
   assert {
-    condition     = output.arn == "arn:aws:rds:us-east-1:111122223333:db-proxy:prx-0123456789abcdef0" && output.endpoint == "orders-dev-core.proxy-c0abcdefghij.us-east-1.rds.amazonaws.com"
-    error_message = "arn and endpoint come from the proxy."
+    condition     = aws_db_proxy_target.this.db_instance_identifier == "shop-prod-orders" && aws_db_proxy_target.this.db_cluster_identifier == null && aws_db_proxy_target.this.db_proxy_name == "shop-prod-orders"
+    error_message = "The instance must be the target."
   }
 
   assert {
-    condition     = output.role_arn == "arn:aws:iam::111122223333:role/orders-dev-core-proxy" && aws_db_proxy.this.role_arn == output.role_arn
-    error_message = "The proxy uses the role created through security/iam/role."
+    condition     = module.role[0].name == "shop-prod-orders-rds-proxy-login-us-east-1" && aws_db_proxy.this.role_arn == "arn:aws:iam::111122223333:role/mocked" && output.role_arn == "arn:aws:iam::111122223333:role/mocked"
+    error_message = "The proxy must use the role of the module."
   }
 
   assert {
-    condition     = output.alarm_arns == {} && output.endpoints == {}
-    error_message = "No alarms and no additional endpoints by default."
+    condition = jsonencode(local.role_statements) == jsonencode([{
+      Sid      = "LogInWithIam"
+      Effect   = "Allow"
+      Action   = ["rds-db:connect"]
+      Resource = ["arn:aws:rds-db:us-east-1:111122223333:dbuser:db-ABCDEFGHIJKLMNOPQRSTUVWXYZ/orders_app"]
+    }])
+    error_message = "The role may only log in as this user to this database."
   }
 
   assert {
-    condition     = toset(aws_db_proxy.this.vpc_subnet_ids) == toset(["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"]) && toset(aws_db_proxy.this.vpc_security_group_ids) == toset(["sg-0a1b2c3d4e5f60001"])
-    error_message = "The proxy uses the caller's subnets and security groups."
+    condition     = module.log_group.name == "/aws/rds/proxy/shop-prod-orders"
+    error_message = "The log group must exist with the name that the proxy uses."
+  }
+
+  assert {
+    condition     = length(aws_db_proxy_endpoint.this) == 0 && length(aws_cloudwatch_event_rule.alert) == 0 && length(output.alarm_arns) == 0 && length(output.endpoints) == 0
+    error_message = "No endpoints, alarms or alerts by default."
+  }
+
+  assert {
+    condition     = output.id == "shop-prod-orders" && output.arn == "arn:aws:rds:us-east-1:111122223333:db-proxy:prx-0123456789abcdef0" && output.resource_id == "prx-0123456789abcdef0" && output.port == 5432 && output.endpoint == "shop-prod-orders.proxy-abcdefghijkl.us-east-1.rds.amazonaws.com"
+    error_message = "The outputs must name the proxy."
+  }
+
+  assert {
+    condition = jsondecode(output.connect_policy_json) == {
+      Version = "2012-10-17"
+      Statement = [{
+        Sid      = "LogInToProxy"
+        Effect   = "Allow"
+        Action   = ["rds-db:connect"]
+        Resource = ["arn:aws:rds-db:us-east-1:111122223333:dbuser:prx-0123456789abcdef0/orders_app"]
+      }]
+    } && output.user_connect_policy_json == tomap({ orders_app = output.connect_policy_json })
+    error_message = "The policy must name the proxy, not the database, and this user only."
   }
 }
 
-# OQ19: Terraform 1.16.0 cannot reference child-module resources from a root test, so the policy
-# is asserted on local.role_policy_json, the value iam.tf passes as the role's only inline policy
-# (secrets). The trust policy (rds.amazonaws.com, no conditions) is rendered by security/iam/role
-# from trusted_services and is covered by that module's tests and the sandbox run.
-run "role_policy_least_privilege" {
+run "nulls" {
   command = apply
 
   variables {
-    secret_arns = {
-      app      = "arn:aws:secretsmanager:us-east-1:111122223333:secret:orders-dev-app-AbCdEf"
-      readonly = "arn:aws:secretsmanager:us-east-1:111122223333:secret:orders-dev-readonly-GhIjKl"
-      admin    = "arn:aws:secretsmanager:us-east-1:111122223333:secret:orders-dev-admin-MnOpQr"
-    }
-  }
-
-  override_data {
-    target = data.aws_kms_key.secret["admin"]
-    values = {
-      arn            = "arn:aws:kms:us-east-1:111122223333:key/1e5c4d8f-9a2b-4c3d-8e4f-6a7b8c9d0e1f"
-      key_state      = "Enabled"
-      enabled        = true
-      key_manager    = "CUSTOMER"
-      key_spec       = "SYMMETRIC_DEFAULT"
-      key_usage      = "ENCRYPT_DECRYPT"
-      aws_account_id = "111122223333"
-    }
+    proxy_name                  = null
+    tags                        = null
+    secrets                     = null
+    role                        = null
+    managed_policy_arns         = null
+    permissions_boundary_arn    = null
+    network_type                = null
+    endpoints                   = null
+    pool                        = null
+    idle_client_timeout_seconds = null
+    logs                        = null
+    encryption                  = null
+    alarms                      = null
+    alerts                      = null
   }
 
   assert {
-    condition = jsondecode(local.role_policy_json).Statement == [
-      {
-        Sid    = "ReadProxySecrets"
-        Effect = "Allow"
-        Action = "secretsmanager:GetSecretValue"
-        Resource = [
-          "arn:aws:secretsmanager:us-east-1:111122223333:secret:orders-dev-admin-MnOpQr",
-          "arn:aws:secretsmanager:us-east-1:111122223333:secret:orders-dev-app-AbCdEf",
-          "arn:aws:secretsmanager:us-east-1:111122223333:secret:orders-dev-readonly-GhIjKl",
-        ]
-      },
-      {
-        Sid    = "DecryptProxySecrets"
-        Effect = "Allow"
-        Action = "kms:Decrypt"
-        Resource = [
-          "arn:aws:kms:us-east-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e",
-          "arn:aws:kms:us-east-1:111122223333:key/1e5c4d8f-9a2b-4c3d-8e4f-6a7b8c9d0e1f",
-        ]
-        Condition = {
-          StringEquals = {
-            "kms:ViaService" = "secretsmanager.us-east-1.amazonaws.com"
-          }
-        }
-      },
-    ]
-    error_message = "The policy allows GetSecretValue on exactly the secret ARNs and kms:Decrypt on exactly the distinct secret keys through Secrets Manager in us-east-1."
-  }
-
-  assert {
-    condition     = !strcontains(local.role_policy_json, "*") && !strcontains(local.role_policy_json, "DescribeSecret")
-    error_message = "The policy has no * and no DescribeSecret."
-  }
-
-  assert {
-    condition     = module.role.name == "orders-dev-core-proxy"
-    error_message = "The role is <rendered>-proxy."
+    condition     = aws_db_proxy.this.name == "shop-prod-orders" && aws_db_proxy.this.idle_client_timeout == 1800 && length(module.role) == 1 && module.log_group.name == "/aws/rds/proxy/shop-prod-orders" && length(output.alarm_arns) == 0
+    error_message = "null must be the same as not set."
   }
 }
 
-run "tags_governance" {
+run "null_fields" {
   command = apply
 
   variables {
-    target = { type = "cluster", arn = "arn:aws:rds:us-east-1:111122223333:cluster:orders-aurora" }
-    tags = {
-      Name        = "caller-name"
-      Application = "caller-app"
-      Environment = "caller-env"
-      ManagedBy   = "caller"
-      CostCentre  = "cc-42"
-    }
-    endpoints = {
-      reader = {}
-    }
+    engine       = "aurora-postgresql"
+    target       = { type = "cluster", id = "shop-prod-orders", resource_id = null }
+    iam_users    = []
+    secrets      = { orders_app = { arn = "arn:aws:secretsmanager:us-east-1:111122223333:secret:shop-prod-orders-AbCdEf", kms_key_arn = null, iam_login = null } }
+    network_type = { endpoint = null, database = null }
+    endpoints    = { reader = { role = null, subnet_ids = null, security_group_ids = null } }
+    pool         = { max_connections_percent = null, max_idle_connections_percent = null, borrow_timeout_seconds = null, init_query = null, ignore_set_statements = null }
+    logs         = { retention_days = null }
+    alarms       = { create = null, sns_topic_arn = null, disabled = null, thresholds = null }
+    alerts       = { team = { sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:shop-prod-alerts", events = null, enabled = null } }
   }
 
   assert {
-    condition     = aws_db_proxy.this.tags == tomap({ Application = "orders", Environment = "dev", Name = "orders-dev-core", ManagedBy = "Terraform", CostCentre = "cc-42" })
-    error_message = "Governance tags win over caller tags; extra caller tags are kept."
+    condition     = one(aws_db_proxy.this.auth).iam_auth == "REQUIRED" && aws_db_proxy_endpoint.this["reader"].target_role == "READ_ONLY" && aws_cloudwatch_event_rule.alert["team"].state == "ENABLED" && module.log_group.name == "/aws/rds/proxy/shop-prod-orders"
+    error_message = "null fields must use the defaults."
   }
 
   assert {
-    condition     = aws_db_proxy_endpoint.this["reader"].tags == tomap({ Application = "orders", Environment = "dev", Name = "orders-dev-core-reader", ManagedBy = "Terraform", CostCentre = "cc-42" })
-    error_message = "An endpoint overrides only Name, with <rendered>-<key>."
-  }
-}
-
-run "tags_46_pass" {
-  command = plan
-
-  variables {
-    tags = { for index in range(46) : "key${index}" => "value" }
-  }
-
-  assert {
-    condition     = length(aws_db_proxy.this.tags) == 50
-    error_message = "46 caller tags plus the 4 governance tags are accepted."
-  }
-}
-
-run "target_instance" {
-  command = plan
-
-  assert {
-    condition     = aws_db_proxy_target.this.db_instance_identifier == "orders-db" && aws_db_proxy_target.this.db_cluster_identifier == null
-    error_message = "A db: ARN registers the instance identifier and no cluster identifier."
-  }
-
-  assert {
-    condition     = length(data.aws_db_instance.target) == 1 && length(data.aws_rds_cluster.target) == 0
-    error_message = "An instance target reads the instance, not a cluster."
-  }
-}
-
-run "target_cluster" {
-  command = plan
-
-  variables {
-    target = { type = "cluster", arn = "arn:aws:rds:us-east-1:111122223333:cluster:orders-aurora" }
-  }
-
-  assert {
-    condition     = aws_db_proxy_target.this.db_cluster_identifier == "orders-aurora" && aws_db_proxy_target.this.db_instance_identifier == null
-    error_message = "A cluster: ARN registers the cluster identifier and no instance identifier."
-  }
-
-  assert {
-    condition     = length(data.aws_rds_cluster.target) == 1 && length(data.aws_db_instance.target) == 0
-    error_message = "A cluster target reads the cluster, not an instance."
+    condition     = aws_db_proxy_target.this.db_cluster_identifier == "shop-prod-orders" && aws_db_proxy_target.this.db_instance_identifier == null
+    error_message = "The cluster must be the target."
   }
 }
 
 run "secrets" {
-  command = plan
-
-  variables {
-    secret_arns = {
-      app      = "arn:aws:secretsmanager:us-east-1:111122223333:secret:orders-dev-app-AbCdEf"
-      readonly = "arn:aws:secretsmanager:us-east-1:111122223333:secret:orders-dev-readonly-GhIjKl"
-      admin    = "arn:aws:secretsmanager:us-east-1:111122223333:secret:orders-dev-admin-MnOpQr"
-    }
-  }
-
-  override_data {
-    target = data.aws_kms_key.secret["admin"]
-    values = {
-      arn            = "arn:aws:kms:us-east-1:111122223333:key/1e5c4d8f-9a2b-4c3d-8e4f-6a7b8c9d0e1f"
-      key_state      = "Enabled"
-      enabled        = true
-      key_manager    = "CUSTOMER"
-      key_spec       = "SYMMETRIC_DEFAULT"
-      key_usage      = "ENCRYPT_DECRYPT"
-      aws_account_id = "111122223333"
-    }
-  }
-
-  assert {
-    condition     = length(aws_db_proxy.this.auth) == 3 && toset([for a in aws_db_proxy.this.auth : a.description]) == toset(["app", "readonly", "admin"])
-    error_message = "One auth block per secret."
-  }
-
-  assert {
-    condition     = local.secret_key_arns == tolist(["arn:aws:kms:us-east-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e", "arn:aws:kms:us-east-1:111122223333:key/1e5c4d8f-9a2b-4c3d-8e4f-6a7b8c9d0e1f"])
-    error_message = "Two secrets share one key: the policy lists each key once."
-  }
-}
-
-run "connection_pool_defaults" {
-  command = plan
-
-  assert {
-    condition = (
-      aws_db_proxy_default_target_group.this.connection_pool_config[0].max_connections_percent == 100 &&
-      aws_db_proxy_default_target_group.this.connection_pool_config[0].max_idle_connections_percent == 50 &&
-      aws_db_proxy_default_target_group.this.connection_pool_config[0].connection_borrow_timeout == 120 &&
-      aws_db_proxy_default_target_group.this.connection_pool_config[0].init_query == null
-    )
-    error_message = "Defaults send max 100, idle 50, borrow 120 and no init query."
-  }
-
-  assert {
-    condition     = length(coalesce(aws_db_proxy_default_target_group.this.connection_pool_config[0].session_pinning_filters, [])) == 0
-    error_message = "No session pinning filters (PostgreSQL does not support them)."
-  }
-}
-
-run "connection_pool_half_of_max" {
-  command = plan
-
-  variables {
-    connection = {
-      idle_client_timeout     = 600
-      max_connections_percent = 30
-      init_query              = "SET statement_timeout = 30000"
-    }
-  }
-
-  assert {
-    condition     = aws_db_proxy_default_target_group.this.connection_pool_config[0].max_connections_percent == 30 && aws_db_proxy_default_target_group.this.connection_pool_config[0].max_idle_connections_percent == 15
-    error_message = "max_connections_percent 30 with idle null sends idle 15 (half, not the provider default 50)."
-  }
-
-  assert {
-    condition     = aws_db_proxy_default_target_group.this.connection_pool_config[0].init_query == "SET statement_timeout = 30000" && aws_db_proxy.this.idle_client_timeout == 600
-    error_message = "init_query and idle_client_timeout reach the resources."
-  }
-}
-
-run "endpoints" {
   command = apply
 
   variables {
-    target = { type = "cluster", arn = "arn:aws:rds:us-east-1:111122223333:cluster:orders-aurora" }
+    engine    = "mysql"
+    target    = { type = "instance", id = "shop-prod-orders" }
+    iam_users = []
+    secrets = {
+      orders_app = { arn = "arn:aws:secretsmanager:us-east-1:111122223333:secret:shop-prod-orders-app-AbCdEf", kms_key_arn = "arn:aws:kms:us-east-1:111122223333:key/11111111-1111-4111-8111-111111111111" }
+      batch      = { arn = "arn:aws:secretsmanager:us-east-1:111122223333:secret:shop-prod-orders-batch-AbCdEf", kms_key_arn = "arn:aws:kms:us-east-1:111122223333:key/11111111-1111-4111-8111-111111111111", iam_login = false }
+    }
+  }
+
+  assert {
+    condition     = aws_db_proxy.this.engine_family == "MYSQL" && aws_db_proxy.this.default_auth_scheme == "NONE" && output.port == 3306 && length(aws_db_proxy.this.auth) == 2
+    error_message = "Without iam_users the proxy logs in with the secrets."
+  }
+
+  assert {
+    condition     = one([for login in aws_db_proxy.this.auth : login if login.description == "Database user batch"]).client_password_auth_type == "MYSQL_CACHING_SHA2_PASSWORD" && one([for login in aws_db_proxy.this.auth : login if login.description == "Database user batch"]).iam_auth == "DISABLED"
+    error_message = "A password user must use the strongest kind of password login."
+  }
+
+  assert {
+    condition     = one([for login in aws_db_proxy.this.auth : login if login.description == "Database user orders_app"]).iam_auth == "REQUIRED" && one([for login in aws_db_proxy.this.auth : login if login.description == "Database user orders_app"]).auth_scheme == "SECRETS" && one([for login in aws_db_proxy.this.auth : login if login.description == "Database user orders_app"]).secret_arn == "arn:aws:secretsmanager:us-east-1:111122223333:secret:shop-prod-orders-app-AbCdEf"
+    error_message = "IAM login to the proxy must be on by default for a user with a secret."
+  }
+
+  assert {
+    condition = jsonencode(local.role_statements) == jsonencode([
+      {
+        Sid      = "ReadSecrets"
+        Effect   = "Allow"
+        Action   = ["secretsmanager:GetSecretValue"]
+        Resource = ["arn:aws:secretsmanager:us-east-1:111122223333:secret:shop-prod-orders-batch-AbCdEf", "arn:aws:secretsmanager:us-east-1:111122223333:secret:shop-prod-orders-app-AbCdEf"]
+      },
+      {
+        Sid       = "DecryptSecrets"
+        Effect    = "Allow"
+        Action    = ["kms:Decrypt"]
+        Resource  = ["arn:aws:kms:us-east-1:111122223333:key/11111111-1111-4111-8111-111111111111"]
+        Condition = { StringEquals = { "kms:ViaService" = "secretsmanager.us-east-1.amazonaws.com" } }
+      },
+    ])
+    error_message = "The role may read only these secrets, and use their key only through Secrets Manager."
+  }
+
+  assert {
+    condition     = join(",", keys(output.user_connect_policy_json)) == join(",", ["orders_app"]) && one(jsondecode(output.connect_policy_json).Statement[0].Resource) == "arn:aws:rds-db:us-east-1:111122223333:dbuser:prx-0123456789abcdef0/orders_app"
+    error_message = "Only the user with IAM login belongs in the policy for apps."
+  }
+}
+
+run "password_only" {
+  command = apply
+
+  variables {
+    target    = { type = "instance", id = "shop-prod-orders" }
+    iam_users = []
+    secrets   = { batch = { arn = "arn:aws:secretsmanager:us-east-1:111122223333:secret:shop-prod-orders-batch-AbCdEf", iam_login = false } }
+  }
+
+  assert {
+    condition     = one(aws_db_proxy.this.auth).client_password_auth_type == "POSTGRES_SCRAM_SHA_256" && length(local.role_statements) == 1 && output.connect_policy_json == null && length(output.user_connect_policy_json) == 0
+    error_message = "PostgreSQL uses SCRAM, a secret with the key of AWS needs no right on a key, and there is no IAM policy."
+  }
+}
+
+run "both_ways" {
+  command   = apply
+  state_key = "options"
+
+  variables {
+    engine    = "aurora-postgresql"
+    target    = { type = "cluster", id = "shop-prod-orders", resource_id = "cluster-ABCDEFGHIJKLMNOPQRSTUVWXYZ" }
+    iam_users = ["orders_app", "reports"]
+    secrets   = { batch = { arn = "arn:aws:secretsmanager:us-east-1:111122223333:secret:shop-prod-orders-batch-AbCdEf" } }
+
+    managed_policy_arns      = ["arn:aws:iam::111122223333:policy/company-baseline"]
+    permissions_boundary_arn = "arn:aws:iam::111122223333:policy/company-boundary"
+
     endpoints = {
-      reader = {}
-      writer = { target_role = "READ_WRITE" }
+      reader  = {}
+      writer  = { role = "read_write" }
+      reports = { subnet_ids = ["subnet-0b1b2c3d4e5f60001", "subnet-0b1b2c3d4e5f60002"], security_group_ids = ["sg-0b1b2c3d4e5f60001"] }
+    }
+
+    alarms = {
+      create        = true
+      sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:shop-prod-alerts"
+      thresholds    = { availability = 95, borrow_latency = 500, client_connections = 2000, connect_failures = 1, connections = 80, login_failures = 5, pinned = 40 }
+    }
+
+    alerts = {
+      team   = { sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:shop-prod-alerts" }
+      audit  = { sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:shop-prod-audit", events = ["changed"] }
+      paused = { sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:shop-prod-audit", enabled = false }
     }
   }
 
   assert {
-    condition     = aws_db_proxy_endpoint.this["reader"].target_role == "READ_ONLY" && aws_db_proxy_endpoint.this["writer"].target_role == "READ_WRITE"
-    error_message = "target_role defaults to READ_ONLY and READ_WRITE is passed through."
+    condition     = aws_db_proxy.this.default_auth_scheme == "IAM_AUTH" && length(aws_db_proxy.this.auth) == 1 && [for statement in local.role_statements : statement.Sid] == ["ReadSecrets", "LogInWithIam"]
+    error_message = "Users with IAM and users with a secret must work together."
   }
 
   assert {
-    condition     = aws_db_proxy_endpoint.this["reader"].db_proxy_endpoint_name == "orders-dev-core-reader" && aws_db_proxy_endpoint.this["writer"].db_proxy_endpoint_name == "orders-dev-core-writer"
-    error_message = "Endpoints are named <rendered>-<key>."
+    condition     = local.role_statements[1].Resource == ["arn:aws:rds-db:us-east-1:111122223333:dbuser:cluster-ABCDEFGHIJKLMNOPQRSTUVWXYZ/orders_app", "arn:aws:rds-db:us-east-1:111122223333:dbuser:cluster-ABCDEFGHIJKLMNOPQRSTUVWXYZ/reports"] && join(",", keys(output.user_connect_policy_json)) == join(",", ["batch", "orders_app", "reports"])
+    error_message = "The role must name each IAM user of the cluster."
   }
 
   assert {
-    condition     = alltrue([for e in aws_db_proxy_endpoint.this : toset(e.vpc_security_group_ids) == toset(["sg-0a1b2c3d4e5f60001"]) && toset(e.vpc_subnet_ids) == toset(["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"])])
-    error_message = "Endpoints use network.security_group_ids and the proxy subnets."
+    condition     = { for label, endpoint in aws_db_proxy_endpoint.this : label => [endpoint.db_proxy_endpoint_name, endpoint.target_role] } == { reader = ["shop-prod-orders-reader", "READ_ONLY"], writer = ["shop-prod-orders-writer", "READ_WRITE"], reports = ["shop-prod-orders-reports", "READ_ONLY"] }
+    error_message = "Each endpoint must have its name and role, read only by default."
   }
 
   assert {
-    condition     = keys(output.endpoints) == ["reader", "writer"] && output.endpoints["reader"] == "orders-dev-core-reader.endpoint.proxy-c0abcdefghij.us-east-1.rds.amazonaws.com"
-    error_message = "The endpoints output is keyed by the endpoints key."
+    condition     = aws_db_proxy_endpoint.this["reader"].vpc_subnet_ids == aws_db_proxy.this.vpc_subnet_ids && aws_db_proxy_endpoint.this["reader"].vpc_security_group_ids == aws_db_proxy.this.vpc_security_group_ids && aws_db_proxy_endpoint.this["reports"].vpc_subnet_ids == toset(["subnet-0b1b2c3d4e5f60001", "subnet-0b1b2c3d4e5f60002"]) && aws_db_proxy_endpoint.this["reports"].vpc_security_group_ids == toset(["sg-0b1b2c3d4e5f60001"]) && aws_db_proxy_endpoint.this["reports"].tags["Name"] == "shop-prod-orders-reports"
+    error_message = "An endpoint must use its own network, or that of the proxy."
+  }
+
+  assert {
+    condition     = join(",", keys(output.endpoints)) == join(",", ["reader", "reports", "writer"]) && output.endpoints["reader"] == "mocked.endpoint.proxy-abcdefghijkl.us-east-1.rds.amazonaws.com"
+    error_message = "Each endpoint must have an output."
+  }
+
+  assert {
+    condition = {
+      for key, alarm in local.alarms : key => [alarm.metric_name, alarm.statistic, alarm.comparison_operator, alarm.threshold, alarm.period, alarm.evaluation_periods] if alarm.metric_name != null
+      } == {
+      borrow_latency     = ["DatabaseConnectionsBorrowLatency", "Average", "GreaterThanThreshold", 500000, 60, 5]
+      client_connections = ["ClientConnections", "Sum", "GreaterThanThreshold", 2000, 60, 5]
+      connect_failures   = ["DatabaseConnectionsSetupFailed", "Sum", "GreaterThanThreshold", 1, 300, 2]
+      login_failures     = ["ClientConnectionsSetupFailedAuth", "Sum", "GreaterThanThreshold", 5, 300, 2]
+    }
+    error_message = "Each alarm must use its metric, and milliseconds must become microseconds."
+  }
+
+  assert {
+    condition     = { for key, alarm in local.alarms : key => [alarm.threshold, alarm.metric_queries["ratio"].expression, alarm.metric_queries["used"].metric_name, alarm.metric_queries["allowed"].metric_name] if contains(["connections", "pinned"], key) } == { connections = [80, "100 * used / allowed", "DatabaseConnections", "MaxDatabaseConnectionsAllowed"], pinned = [40, "100 * used / allowed", "DatabaseConnectionsCurrentlySessionPinned", "MaxDatabaseConnectionsAllowed"] }
+    error_message = "Two alarms must compare with the allowed connections."
+  }
+
+  assert {
+    condition     = local.alarms["availability"].comparison_operator == "LessThanThreshold" && local.alarms["availability"].threshold == 95 && local.alarms["availability"].metric_queries["availability"].period == 60 && local.alarms["availability"].metric_queries["availability"].expression == "SELECT AVG(AvailabilityPercentage) FROM SCHEMA(\"AWS/RDS\", ProxyName, TargetGroup, TargetRole) WHERE ProxyName = 'shop-prod-orders' AND TargetRole != 'READ_ONLY'" && jsonencode(local.alarms["borrow_latency"].dimensions) == jsonencode({ ProxyName = "shop-prod-orders" }) && toset(keys(output.alarm_arns)) == toset(["availability", "borrow_latency", "client_connections", "connect_failures", "connections", "login_failures", "pinned"])
+    error_message = "Every alarm must name this proxy."
+  }
+
+  assert {
+    condition = jsondecode(aws_cloudwatch_event_rule.alert["team"].event_pattern) == {
+      source        = ["aws.rds"]
+      "detail-type" = ["RDS DB Proxy Event"]
+      detail = {
+        EventID = ["RDS-EVENT-0205", "RDS-EVENT-0208", "RDS-EVENT-0214", "RDS-EVENT-0215", "RDS-EVENT-0243", "RDS-EVENT-0275"]
+        "$or" = [
+          { SourceArn = ["arn:aws:rds:us-east-1:111122223333:db-proxy:prx-0123456789abcdef0", "arn:aws:rds:us-east-1:111122223333:db-proxy:shop-prod-orders"] },
+          { SourceIdentifier = ["shop-prod-orders", "shop-prod-orders-reader", "shop-prod-orders-reports", "shop-prod-orders-writer"] },
+        ]
+      }
+    }
+    error_message = "The rule must match only events of this proxy and its endpoints."
+  }
+
+  assert {
+    condition     = jsondecode(aws_cloudwatch_event_rule.alert["audit"].event_pattern).detail.EventID == ["RDS-EVENT-0204", "RDS-EVENT-0207", "RDS-EVENT-0213"] && aws_cloudwatch_event_rule.alert["paused"].state == "DISABLED" && aws_cloudwatch_event_rule.alert["team"].name == "shop-prod-orders-rds-proxy-team" && aws_cloudwatch_event_rule.alert["team"].event_bus_name == "default"
+    error_message = "Each alert must have its events and state."
+  }
+
+  assert {
+    condition     = aws_cloudwatch_event_target.alert["audit"].arn == "arn:aws:sns:us-east-1:111122223333:shop-prod-audit" && aws_cloudwatch_event_target.alert["audit"].rule == "shop-prod-orders-rds-proxy-audit"
+    error_message = "Each alert must go to its topic."
   }
 }
 
-run "alarms_on" {
+run "options_off" {
+  command   = apply
+  state_key = "options"
+
+  variables {
+    engine = "aurora-postgresql"
+    target = { type = "cluster", id = "shop-prod-orders", resource_id = "cluster-ABCDEFGHIJKLMNOPQRSTUVWXYZ" }
+  }
+
+  assert {
+    condition     = aws_db_proxy.this.arn == run.both_ways.arn && length(aws_db_proxy_endpoint.this) == 0 && length(output.alarm_arns) == 0 && length(aws_cloudwatch_event_rule.alert) == 0 && length(aws_cloudwatch_event_target.alert) == 0 && length(aws_db_proxy.this.auth) == 0
+    error_message = "Turning the options off must keep the proxy and remove the rest."
+  }
+}
+
+run "other_database" {
+  command   = apply
+  state_key = "options"
+
+  variables {
+    target = { type = "instance", id = "shop-prod-new", resource_id = "db-NEWABCDEFGHIJKLMNOPQRSTUV" }
+  }
+
+  assert {
+    condition     = aws_db_proxy.this.arn == run.both_ways.arn && aws_db_proxy_target.this.db_instance_identifier == "shop-prod-new"
+    error_message = "Another database must keep the proxy and its address."
+  }
+}
+
+run "aurora_mysql" {
   command = apply
 
   variables {
-    alarms = {
-      create        = true
-      sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:orders-dev-alerts"
-      thresholds    = { availability = 95 }
-      disabled      = ["client_connections_setup_failed_auth"]
+    engine = "aurora-mysql"
+    target = { type = "cluster", id = "shop-prod-orders", resource_id = "cluster-ABCDEFGHIJKLMNOPQRSTUVWXYZ" }
+    pool   = { ignore_set_statements = true }
+  }
+
+  assert {
+    condition     = aws_db_proxy.this.engine_family == "MYSQL" && output.port == 3306
+    error_message = "Aurora MySQL must use the MySQL protocol."
+  }
+}
+
+run "mariadb" {
+  command   = apply
+  state_key = "mariadb"
+
+  variables {
+    engine    = "mariadb"
+    iam_users = ["app"]
+    secrets   = { batch = { arn = "arn:aws:secretsmanager:us-east-1:111122223333:secret:shop-prod-orders-batch-AbCdEf", iam_login = false } }
+    pool      = { ignore_set_statements = true }
+  }
+
+  assert {
+    condition     = aws_db_proxy.this.engine_family == "MYSQL" && output.port == 3306 && aws_db_proxy.this.default_auth_scheme == "IAM_AUTH" && one(aws_db_proxy.this.auth).client_password_auth_type == "MYSQL_NATIVE_PASSWORD" && aws_db_proxy_default_target_group.this.connection_pool_config[0].max_connections_percent == 100
+    error_message = "MariaDB must use the MySQL protocol, and the only password login that AWS has for it."
+  }
+}
+
+run "sqlserver" {
+  command   = apply
+  state_key = "sqlserver"
+
+  variables {
+    engine    = "sqlserver"
+    target    = { type = "instance", id = "shop-prod-orders" }
+    iam_users = []
+    secrets = {
+      app   = { arn = "arn:aws:secretsmanager:us-east-1:111122223333:secret:shop-prod-orders-app-AbCdEf" }
+      batch = { arn = "arn:aws:secretsmanager:us-east-1:111122223333:secret:shop-prod-orders-batch-AbCdEf", iam_login = false }
     }
   }
 
   assert {
-    condition     = keys(output.alarm_arns) == ["availability", "connection_pool_saturation", "database_connections_setup_failed"]
-    error_message = "disabled skips client_connections_setup_failed_auth; the other three alarms exist."
+    condition     = aws_db_proxy.this.engine_family == "SQLSERVER" && output.port == 1433 && aws_db_proxy.this.default_auth_scheme == "NONE" && aws_db_proxy.this.require_tls
+    error_message = "SQL Server must use its own protocol and port, and secrets to log in."
   }
 
   assert {
-    condition     = local.alarms_enabled["availability"].threshold == 95 && local.alarms_enabled["database_connections_setup_failed"].threshold == 0 && local.alarms_enabled["connection_pool_saturation"].threshold == 90
-    error_message = "A thresholds entry overrides one default; the others keep theirs."
+    condition     = { for login in aws_db_proxy.this.auth : login.description => login.iam_auth } == { "Database user app" = "REQUIRED", "Database user batch" = "DISABLED" } && one([for login in aws_db_proxy.this.auth : login if login.iam_auth == "DISABLED"]).client_password_auth_type == "SQL_SERVER_AUTHENTICATION"
+    error_message = "Apps must log in to the proxy with IAM, or with the login of SQL Server."
   }
 
   assert {
-    condition = (
-      local.alarms_enabled["availability"].namespace == "AWS/RDS" &&
-      local.alarms_enabled["availability"].metric_name == "AvailabilityPercentage" &&
-      local.alarms_enabled["availability"].dimensions == { ProxyName = "orders-dev-core", TargetGroup = "default", TargetRole = "READ_WRITE" } &&
-      local.alarms_enabled["availability"].treat_missing_data == "notBreaching"
-    )
-    error_message = "availability watches AWS/RDS AvailabilityPercentage for the default READ_WRITE target and treats missing data as not breaching."
-  }
-
-  assert {
-    condition = (
-      local.alarms_enabled["connection_pool_saturation"].metric_queries["connections"].metric_name == "DatabaseConnections" &&
-      local.alarms_enabled["connection_pool_saturation"].metric_queries["allowed"].metric_name == "MaxDatabaseConnectionsAllowed" &&
-      local.alarms_enabled["connection_pool_saturation"].metric_queries["saturation"].expression == "100 * connections / allowed" &&
-      local.alarms_enabled["connection_pool_saturation"].treat_missing_data == "notBreaching"
-    )
-    error_message = "connection_pool_saturation is 100 * DatabaseConnections / MaxDatabaseConnectionsAllowed."
-  }
-
-  assert {
-    condition     = module.alarms.alarm_names["availability"] == "orders-dev-core-availability"
-    error_message = "Alarm names are <rendered>-<key>."
+    condition     = aws_db_proxy_default_target_group.this.connection_pool_config[0].max_connections_percent == 10 && aws_db_proxy_default_target_group.this.connection_pool_config[0].max_idle_connections_percent == 5
+    error_message = "SQL Server must have the smaller pool of AWS."
   }
 }
 
-run "alarms_all_keys" {
+run "sqlserver_edition" {
+  command   = apply
+  state_key = "sqlserver"
+
+  variables {
+    engine    = "sqlserver-se"
+    target    = { type = "instance", id = "shop-prod-orders" }
+    iam_users = []
+    secrets   = { app = { arn = "arn:aws:secretsmanager:us-east-1:111122223333:secret:shop-prod-orders-app-AbCdEf" } }
+    pool      = { max_connections_percent = 40, init_query = "SET LOCK_TIMEOUT 5000" }
+  }
+
+  assert {
+    condition     = output.arn == run.sqlserver.arn && aws_db_proxy.this.engine_family == "SQLSERVER" && aws_db_proxy_default_target_group.this.connection_pool_config[0].max_connections_percent == 40 && aws_db_proxy_default_target_group.this.connection_pool_config[0].init_query == "SET LOCK_TIMEOUT 5000"
+    error_message = "The word of the database module must work, with an own pool."
+  }
+}
+
+run "disabled_alarms" {
+  command = apply
+
+  variables {
+    alarms = { create = true, disabled = ["login_failures", "pinned"], thresholds = { pinned = 10 } }
+  }
+
+  assert {
+    condition     = toset(keys(output.alarm_arns)) == toset(["availability", "connect_failures", "connections"])
+    error_message = "disabled must win, and alarms without a default need a threshold."
+  }
+}
+
+run "names" {
+  command = apply
+
+  variables {
+    name       = "orders-and-customers-and-everything-else-that-has-a-very-long-name"
+    proxy_name = "a23456789012345678901234567890123456789012345678901234567890123"
+    tags       = { Team = "orders", Name = "wrong" }
+  }
+
+  assert {
+    condition     = aws_db_proxy.this.name == "a23456789012345678901234567890123456789012345678901234567890123" && module.log_group.name == "/aws/rds/proxy/a23456789012345678901234567890123456789012345678901234567890123"
+    error_message = "proxy_name with 63 characters must reach the proxy and its log group."
+  }
+
+  assert {
+    condition     = aws_db_proxy.this.tags["Team"] == "orders" && aws_db_proxy.this.tags["Name"] == "shop-prod-orders-and-customers-and-everything-else-that-has-a-very-long-name"
+    error_message = "The governance tags must win."
+  }
+}
+
+run "own_role" {
+  command = apply
+
+  variables {
+    role   = { arn = "arn:aws:iam::111122223333:role/orders-proxy" }
+    target = { type = "instance", id = "shop-prod-orders" }
+  }
+
+  assert {
+    condition     = length(module.role) == 0 && aws_db_proxy.this.role_arn == "arn:aws:iam::111122223333:role/orders-proxy"
+    error_message = "An own role must replace the role of the module, and needs no resource_id."
+  }
+}
+
+run "aws_key" {
+  command = apply
+
+  variables {
+    encryption  = "aws_key"
+    kms_key_arn = null
+    logs        = { retention_days = 3653 }
+  }
+
+  assert {
+    condition     = module.log_group.kms_key_arn == null
+    error_message = "The log group must work with the key of AWS."
+  }
+}
+
+run "lowest_values" {
+  command = apply
+
+  variables {
+    engine                      = "mysql"
+    pool                        = { max_connections_percent = 1, borrow_timeout_seconds = 0, init_query = "SET time_zone = '+00:00'", ignore_set_statements = true }
+    idle_client_timeout_seconds = 60
+    network_type                = { endpoint = "dual" }
+    logs                        = { retention_days = 1 }
+  }
+
+  assert {
+    condition     = aws_db_proxy_default_target_group.this.connection_pool_config[0].max_idle_connections_percent == 0 && aws_db_proxy_default_target_group.this.connection_pool_config[0].connection_borrow_timeout == 0 && aws_db_proxy_default_target_group.this.connection_pool_config[0].init_query == "SET time_zone = '+00:00'" && aws_db_proxy_default_target_group.this.connection_pool_config[0].session_pinning_filters == toset(["EXCLUDE_VARIABLE_SETS"])
+    error_message = "The lowest pool values must reach AWS."
+  }
+
+  assert {
+    condition     = aws_db_proxy.this.idle_client_timeout == 60 && aws_db_proxy.this.endpoint_network_type == "DUAL" && aws_db_proxy.this.target_connection_network_type == "IPV4"
+    error_message = "60 seconds and dual must work."
+  }
+}
+
+run "pool_on" {
+  command   = apply
+  state_key = "pool"
+
+  variables {
+    engine = "mysql"
+    pool   = { init_query = "SET time_zone = '+00:00'", ignore_set_statements = true }
+  }
+
+  assert {
+    condition     = aws_db_proxy_default_target_group.this.connection_pool_config[0].init_query == "SET time_zone = '+00:00'"
+    error_message = "The SQL must reach the pool."
+  }
+}
+
+run "pool_neutral" {
+  command   = apply
+  state_key = "pool"
+
+  variables {
+    engine = "mysql"
+    pool   = { init_query = "SELECT 1" }
+  }
+
+  assert {
+    condition     = aws_db_proxy_default_target_group.this.connection_pool_config[0].init_query == "SELECT 1" && aws_db_proxy_default_target_group.this.connection_pool_config[0].session_pinning_filters == null
+    error_message = "A neutral query must replace the old one."
+  }
+}
+
+run "highest_values" {
+  command = apply
+
+  variables {
+    pool                        = { max_connections_percent = 100, max_idle_connections_percent = 100, borrow_timeout_seconds = 300 }
+    idle_client_timeout_seconds = 28800
+    network_type                = { endpoint = "ipv6", database = "ipv6" }
+  }
+
+  assert {
+    condition     = aws_db_proxy_default_target_group.this.connection_pool_config[0].max_idle_connections_percent == 100 && aws_db_proxy_default_target_group.this.connection_pool_config[0].connection_borrow_timeout == 300 && aws_db_proxy.this.idle_client_timeout == 28800 && aws_db_proxy.this.endpoint_network_type == "IPV6" && aws_db_proxy.this.target_connection_network_type == "IPV6"
+    error_message = "The highest values must reach AWS."
+  }
+}
+
+run "china" {
+  command = apply
+
+  providers = { aws = aws.china }
+
+  variables {
+    secrets     = { batch = { arn = "arn:aws-cn:secretsmanager:cn-north-1:111122223333:secret:shop-prod-orders-batch-AbCdEf", kms_key_arn = "arn:aws-cn:kms:cn-north-1:111122223333:key/11111111-1111-4111-8111-111111111111" } }
+    encryption  = "aws_key"
+    kms_key_arn = null
+  }
+
+  assert {
+    condition     = local.role_statements[1].Condition.StringEquals["kms:ViaService"] == "secretsmanager.cn-north-1.amazonaws.com.cn" && local.role_statements[2].Resource == ["arn:aws-cn:rds-db:cn-north-1:111122223333:dbuser:db-ABCDEFGHIJKLMNOPQRSTUVWXYZ/orders_app"]
+    error_message = "The policies must use the partition of the provider."
+  }
+}
+
+run "bad_application" {
   command = plan
 
   variables {
-    alarms = {
-      create        = true
-      sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:orders-dev-alerts"
-    }
+    application = "Shop"
   }
 
-  assert {
-    condition     = keys(local.alarms_enabled) == ["availability", "client_connections_setup_failed_auth", "connection_pool_saturation", "database_connections_setup_failed"]
-    error_message = "alarms.create = true creates the four documented keys."
-  }
+  expect_failures = [var.application]
 }
 
-run "alarms_off" {
-  command = plan
-
-  assert {
-    condition     = length(module.alarms.alarm_names) == 0 && local.alarms_enabled == {}
-    error_message = "alarms.create = false (default) creates no alarm."
-  }
-}
-
-run "iam_auth_disabled" {
+run "bad_environment" {
   command = plan
 
   variables {
-    auth = {
-      iam_auth                  = "DISABLED"
-      client_password_auth_type = "POSTGRES_MD5"
-    }
-  }
-
-  assert {
-    condition     = alltrue([for a in aws_db_proxy.this.auth : a.iam_auth == "DISABLED" && a.client_password_auth_type == "POSTGRES_MD5"])
-    error_message = "auth.iam_auth and auth.client_password_auth_type reach every auth block."
-  }
-}
-
-# ---------------------------------------------------------------------------------------------
-# Negative runs: each expects exactly one failing object. Plan-time rules (V1 to V13) fail on the
-# variable; late checks (V14 to V27) fail on the data source or resource that carries them.
-# ---------------------------------------------------------------------------------------------
-
-# V1
-run "v1_environment_qa" {
-  command = plan
-
-  variables {
-    environment = "qa"
+    environment = "test"
   }
 
   expect_failures = [var.environment]
 }
 
-# V2
-run "v2_application_uppercase" {
+run "bad_name" {
   command = plan
 
   variables {
-    application = "Orders"
-  }
-
-  expect_failures = [var.application]
-}
-
-# V2
-run "v2_application_leading_digit" {
-  command = plan
-
-  variables {
-    application = "1orders"
-  }
-
-  expect_failures = [var.application]
-}
-
-# V2
-run "v2_application_double_hyphen" {
-  command = plan
-
-  variables {
-    application = "or--ders"
-  }
-
-  expect_failures = [var.application]
-}
-
-# V2
-run "v2_application_trailing_hyphen" {
-  command = plan
-
-  variables {
-    application = "orders-"
-  }
-
-  expect_failures = [var.application]
-}
-
-# V2
-run "v2_name_underscore" {
-  command = plan
-
-  variables {
-    name = "co_re"
+    name = "orders-"
   }
 
   expect_failures = [var.name]
 }
 
-# V3: orders-dev- plus 53 characters is 64
-run "v3_rendered_name_64" {
+run "bad_name_too_long" {
   command = plan
 
   variables {
-    name = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    name       = "a2345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890"
+    proxy_name = "orders"
   }
 
   expect_failures = [var.name]
 }
 
-# V4
-run "v4_tags_47" {
+run "bad_proxy_name_too_long" {
   command = plan
 
   variables {
-    tags = { for index in range(47) : "key${index}" => "value" }
+    name = "a234567890123456789012345678901234567890123456789012345678901234"
+  }
+
+  expect_failures = [var.proxy_name]
+}
+
+run "bad_proxy_name_format" {
+  command = plan
+
+  variables {
+    proxy_name = "orders--proxy"
+  }
+
+  expect_failures = [var.proxy_name]
+}
+
+run "bad_tags_count" {
+  command = plan
+
+  variables {
+    tags = { for number in range(47) : "key${number}" => "value" }
   }
 
   expect_failures = [var.tags]
 }
 
-# V5
-run "v5_one_subnet" {
+run "bad_tags_reserved" {
   command = plan
 
   variables {
-    network = {
-      subnets            = { az1 = "subnet-0a1b2c3d4e5f60001" }
-      security_group_ids = ["sg-0a1b2c3d4e5f60001"]
-    }
+    tags = { "AWS:team" = "orders" }
   }
 
-  expect_failures = [var.network]
+  expect_failures = [var.tags]
 }
 
-# V5
-run "v5_bad_subnet_id" {
+run "bad_engine" {
   command = plan
 
   variables {
-    network = {
-      subnets            = { az1 = "subnet-0a1b2c3d4e5f60001", az2 = "subnet-XYZ" }
-      security_group_ids = ["sg-0a1b2c3d4e5f60001"]
-    }
+    engine = "oracle-ee"
   }
 
-  expect_failures = [var.network]
+  expect_failures = [var.engine]
 }
 
-# V5
-run "v5_bad_subnet_label" {
+run "bad_target_type" {
   command = plan
 
   variables {
-    network = {
-      subnets            = { az1 = "subnet-0a1b2c3d4e5f60001", AZ2 = "subnet-0a1b2c3d4e5f60002" }
-      security_group_ids = ["sg-0a1b2c3d4e5f60001"]
-    }
-  }
-
-  expect_failures = [var.network]
-}
-
-# V6
-run "v6_no_security_group" {
-  command = plan
-
-  variables {
-    network = {
-      subnets            = { az1 = "subnet-0a1b2c3d4e5f60001", az2 = "subnet-0a1b2c3d4e5f60002" }
-      security_group_ids = []
-    }
-  }
-
-  expect_failures = [var.network]
-}
-
-# V6
-run "v6_bad_security_group_id" {
-  command = plan
-
-  variables {
-    network = {
-      subnets            = { az1 = "subnet-0a1b2c3d4e5f60001", az2 = "subnet-0a1b2c3d4e5f60002" }
-      security_group_ids = ["sg-12"]
-    }
-  }
-
-  expect_failures = [var.network]
-}
-
-# V6
-run "v6_duplicate_security_group" {
-  command = plan
-
-  variables {
-    network = {
-      subnets            = { az1 = "subnet-0a1b2c3d4e5f60001", az2 = "subnet-0a1b2c3d4e5f60002" }
-      security_group_ids = ["sg-0a1b2c3d4e5f60001", "sg-0a1b2c3d4e5f60001"]
-    }
-  }
-
-  expect_failures = [var.network]
-}
-
-# V7
-run "v7_secrets_empty" {
-  command = plan
-
-  variables {
-    secret_arns = {}
-  }
-
-  expect_failures = [var.secret_arns]
-}
-
-# V7
-run "v7_secrets_201" {
-  command = plan
-
-  variables {
-    secret_arns = { for index in range(201) : "s${index}" => "arn:aws:secretsmanager:us-east-1:111122223333:secret:orders-${index}-AbCdEf" }
-  }
-
-  expect_failures = [var.secret_arns]
-}
-
-# V7
-run "v7_secret_sns_arn" {
-  command = plan
-
-  variables {
-    secret_arns = { app = "arn:aws:sns:us-east-1:111122223333:orders-dev-app" }
-  }
-
-  expect_failures = [var.secret_arns]
-}
-
-# V7
-run "v7_secret_role_arn" {
-  command = plan
-
-  variables {
-    secret_arns = { app = "arn:aws:iam::111122223333:role/orders-dev-app" }
-  }
-
-  expect_failures = [var.secret_arns]
-}
-
-# V7
-run "v7_secret_duplicate" {
-  command = plan
-
-  variables {
-    secret_arns = { app = "arn:aws:secretsmanager:us-east-1:111122223333:secret:orders-dev-app-AbCdEf", other = "arn:aws:secretsmanager:us-east-1:111122223333:secret:orders-dev-app-AbCdEf" }
-  }
-
-  expect_failures = [var.secret_arns]
-}
-
-# V7
-run "v7_secret_bad_label" {
-  command = plan
-
-  variables {
-    secret_arns = { App = "arn:aws:secretsmanager:us-east-1:111122223333:secret:orders-dev-app-AbCdEf" }
-  }
-
-  expect_failures = [var.secret_arns]
-}
-
-# V8: a bare identifier, not an ARN
-run "v8_target_alias" {
-  command = plan
-
-  variables {
-    target = { type = "instance", arn = "orders-db" }
+    target = { type = "db", id = "shop-prod-orders", resource_id = "db-ABC" }
   }
 
   expect_failures = [var.target]
 }
 
-# V8
-run "v8_target_proxy_arn" {
+run "bad_target_arn" {
   command = plan
 
   variables {
-    target = { type = "instance", arn = "arn:aws:rds:us-east-1:111122223333:db-proxy:prx-0123456789abcdef0" }
+    target = { type = "instance", id = "arn:aws:rds:us-east-1:111122223333:db:shop-prod-orders", resource_id = "db-ABC" }
   }
 
   expect_failures = [var.target]
 }
 
-# V8
-run "v8_target_snapshot_arn" {
+run "bad_target_resource_id_of_other_type" {
   command = plan
 
   variables {
-    target = { type = "instance", arn = "arn:aws:rds:us-east-1:111122223333:snapshot:orders-db-snap" }
+    engine = "aurora-postgresql"
+    target = { type = "cluster", id = "shop-prod-orders", resource_id = "db-ABC" }
   }
 
   expect_failures = [var.target]
 }
 
-# V8
-run "v8_target_uppercase" {
+run "bad_target_without_resource_id" {
   command = plan
 
   variables {
-    target = { type = "instance", arn = "arn:aws:rds:us-east-1:111122223333:db:Orders-DB" }
+    target = { type = "instance", id = "shop-prod-orders" }
   }
 
   expect_failures = [var.target]
 }
 
-# V8
-run "v8_target_sqs_arn" {
+run "bad_target_with_needless_resource_id" {
   command = plan
 
   variables {
-    target = { type = "instance", arn = "arn:aws:sqs:us-east-1:111122223333:orders-db" }
+    iam_users = []
+    secrets   = { batch = { arn = "arn:aws:secretsmanager:us-east-1:111122223333:secret:batch-AbCdEf" } }
   }
 
   expect_failures = [var.target]
 }
 
-# V8: target.type is instance or cluster
-run "v8_target_type_invalid" {
+run "bad_iam_user_star" {
   command = plan
 
   variables {
-    target = { type = "db", arn = "arn:aws:rds:us-east-1:111122223333:db:orders-db" }
+    iam_users = ["*"]
   }
 
-  expect_failures = [var.target]
+  expect_failures = [var.iam_users]
 }
 
-# V8: the ARN's resource type must match target.type (checked before the read)
-run "v8_target_type_instance_with_cluster_arn" {
+run "bad_iam_user_of_aws" {
   command = plan
 
   variables {
-    target = { type = "instance", arn = "arn:aws:rds:us-east-1:111122223333:cluster:orders-aurora" }
+    iam_users = ["rdsproxyadmin"]
   }
 
-  expect_failures = [data.aws_db_instance.target]
+  expect_failures = [var.iam_users]
 }
 
-# V8: the ARN's resource type must match target.type (checked before the read)
-run "v8_target_type_cluster_with_instance_arn" {
+run "bad_user_twice" {
   command = plan
 
   variables {
-    target = { type = "cluster", arn = "arn:aws:rds:us-east-1:111122223333:db:orders-db" }
+    secrets = { orders_app = { arn = "arn:aws:secretsmanager:us-east-1:111122223333:secret:batch-AbCdEf" } }
   }
 
-  expect_failures = [data.aws_rds_cluster.target]
+  expect_failures = [var.secrets]
 }
 
-# V9
-run "v9_iam_auth_enabled" {
+run "bad_no_user" {
   command = plan
 
   variables {
-    auth = { iam_auth = "ENABLED" }
+    iam_users = []
+    target    = { type = "instance", id = "shop-prod-orders" }
   }
 
-  expect_failures = [var.auth]
+  expect_failures = [var.secrets]
 }
 
-# V9
-run "v9_mysql_password_auth" {
+run "bad_too_many_secrets" {
   command = plan
 
   variables {
-    auth = { client_password_auth_type = "MYSQL_NATIVE_PASSWORD" }
+    secrets = { for number in range(201) : "user${number}" => { arn = "arn:aws:secretsmanager:us-east-1:111122223333:secret:user${number}-AbCdEf" } }
   }
 
-  expect_failures = [var.auth]
+  expect_failures = [var.secrets]
 }
 
-# V10
-run "v10_idle_client_timeout_0" {
+run "bad_secret_user" {
   command = plan
 
   variables {
-    connection = { idle_client_timeout = 0 }
+    secrets = { "batch user" = { arn = "arn:aws:secretsmanager:us-east-1:111122223333:secret:batch-AbCdEf" } }
   }
 
-  expect_failures = [var.connection]
+  expect_failures = [var.secrets]
 }
 
-# V10
-run "v10_max_connections_0" {
+run "bad_secret_name_only" {
   command = plan
 
   variables {
-    connection = { max_connections_percent = 0 }
+    secrets = { batch = { arn = "batch" } }
   }
 
-  expect_failures = [var.connection]
+  expect_failures = [var.secrets]
 }
 
-# V10
-run "v10_max_connections_101" {
+run "bad_secret_key_alias" {
   command = plan
 
   variables {
-    connection = { max_connections_percent = 101 }
+    secrets = { batch = { arn = "arn:aws:secretsmanager:us-east-1:111122223333:secret:batch-AbCdEf", kms_key_arn = "alias/orders" } }
   }
 
-  expect_failures = [var.connection]
+  expect_failures = [var.secrets]
 }
 
-# V10
-run "v10_borrow_timeout_301" {
+run "bad_secret_twice" {
   command = plan
 
   variables {
-    connection = { connection_borrow_timeout = 301 }
+    secrets = { batch = { arn = "arn:aws:secretsmanager:us-east-1:111122223333:secret:batch-AbCdEf" }, other = { arn = "arn:aws:secretsmanager:us-east-1:111122223333:secret:batch-AbCdEf" } }
   }
 
-  expect_failures = [var.connection]
+  expect_failures = [var.secrets]
 }
 
-# V10
-run "v10_idle_above_max" {
+run "bad_secret_in_other_region" {
   command = plan
 
   variables {
-    connection = { max_idle_connections_percent = 101 }
+    secrets = { batch = { arn = "arn:aws:secretsmanager:eu-west-1:111122223333:secret:batch-AbCdEf" } }
   }
 
-  expect_failures = [var.connection]
+  expect_failures = [aws_db_proxy.this]
 }
 
-# V10: cross-field
-run "v10_idle_above_lowered_max" {
+run "bad_secret_in_other_partition" {
   command = plan
 
   variables {
-    connection = { max_connections_percent = 30, max_idle_connections_percent = 40 }
+    secrets = { batch = { arn = "arn:aws-cn:secretsmanager:us-east-1:111122223333:secret:batch-AbCdEf" } }
   }
 
-  expect_failures = [var.connection]
+  expect_failures = [aws_db_proxy.this]
 }
 
-# V10
-run "v10_init_query_empty" {
+run "bad_role" {
   command = plan
 
   variables {
-    connection = { init_query = "" }
+    target = { type = "instance", id = "shop-prod-orders" }
+    role   = { arn = "orders-proxy" }
   }
 
-  expect_failures = [var.connection]
+  expect_failures = [var.role]
 }
 
-# V11
-run "v11_endpoints_21" {
+run "bad_role_with_policies" {
   command = plan
 
   variables {
-    target    = { type = "cluster", arn = "arn:aws:rds:us-east-1:111122223333:cluster:orders-aurora" }
-    endpoints = { for index in range(21) : "e${index}" => {} }
+    target              = { type = "instance", id = "shop-prod-orders" }
+    role                = { arn = "arn:aws:iam::111122223333:role/orders-proxy" }
+    managed_policy_arns = ["arn:aws:iam::111122223333:policy/company-baseline"]
   }
 
-  expect_failures = [var.endpoints]
+  expect_failures = [var.role]
 }
 
-# V11
-run "v11_endpoint_bad_key" {
+run "bad_role_with_boundary" {
   command = plan
 
   variables {
-    target    = { type = "cluster", arn = "arn:aws:rds:us-east-1:111122223333:cluster:orders-aurora" }
-    endpoints = { Reader_1 = {} }
+    target                   = { type = "instance", id = "shop-prod-orders" }
+    role                     = { arn = "arn:aws:iam::111122223333:role/orders-proxy" }
+    permissions_boundary_arn = "arn:aws:iam::111122223333:policy/company-boundary"
   }
 
-  expect_failures = [var.endpoints]
+  expect_failures = [var.role]
 }
 
-# V11
-run "v11_endpoint_bad_role" {
+run "bad_managed_policy_arns" {
   command = plan
 
   variables {
-    target    = { type = "cluster", arn = "arn:aws:rds:us-east-1:111122223333:cluster:orders-aurora" }
-    endpoints = { reader = { target_role = "ANY" } }
+    managed_policy_arns = ["company-baseline"]
   }
 
-  expect_failures = [var.endpoints]
+  expect_failures = [var.managed_policy_arns]
 }
 
-# V11: orders-dev-core- plus 48 characters is 64
-run "v11_endpoint_name_too_long" {
+run "bad_permissions_boundary_arn" {
   command = plan
 
   variables {
-    target    = { type = "cluster", arn = "arn:aws:rds:us-east-1:111122223333:cluster:orders-aurora" }
-    endpoints = { aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa = {} }
+    permissions_boundary_arn = "company-boundary"
   }
 
-  expect_failures = [var.endpoints]
+  expect_failures = [var.permissions_boundary_arn]
 }
 
-# V11: cross-variable
-run "v11_endpoint_instance_target" {
+run "bad_one_subnet" {
+  command = plan
+
+  variables {
+    subnet_ids = ["subnet-0a1b2c3d4e5f60001"]
+  }
+
+  expect_failures = [var.subnet_ids]
+}
+
+run "bad_subnet_twice" {
+  command = plan
+
+  variables {
+    subnet_ids = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60001"]
+  }
+
+  expect_failures = [var.subnet_ids]
+}
+
+run "bad_subnet_format" {
+  command = plan
+
+  variables {
+    subnet_ids = ["subnet-0a1b2c3d4e5f60001", "private"]
+  }
+
+  expect_failures = [var.subnet_ids]
+}
+
+run "bad_no_security_group" {
+  command = plan
+
+  variables {
+    security_group_ids = []
+  }
+
+  expect_failures = [var.security_group_ids]
+}
+
+run "bad_security_group_format" {
+  command = plan
+
+  variables {
+    security_group_ids = ["default"]
+  }
+
+  expect_failures = [var.security_group_ids]
+}
+
+run "bad_too_many_security_groups" {
+  command = plan
+
+  variables {
+    security_group_ids = [for number in range(6) : "sg-0a1b2c3d4e5f6000${number}"]
+  }
+
+  expect_failures = [var.security_group_ids]
+}
+
+run "bad_network_type" {
+  command = plan
+
+  variables {
+    network_type = { endpoint = "dualstack" }
+  }
+
+  expect_failures = [var.network_type]
+}
+
+run "bad_network_type_database" {
+  command = plan
+
+  variables {
+    network_type = { database = "dual" }
+  }
+
+  expect_failures = [var.network_type]
+}
+
+run "bad_network_type_ipv6_only_for_apps" {
+  command = plan
+
+  variables {
+    network_type = { endpoint = "ipv6" }
+  }
+
+  expect_failures = [var.network_type]
+}
+
+run "bad_endpoint_for_instance" {
   command = plan
 
   variables {
@@ -1054,19 +1063,232 @@ run "v11_endpoint_instance_target" {
   expect_failures = [var.endpoints]
 }
 
-# V12
-run "v12_unknown_threshold_key" {
+run "bad_endpoint_label" {
   command = plan
 
   variables {
-    alarms = { thresholds = { cpu = 80 } }
+    engine    = "aurora-postgresql"
+    target    = { type = "cluster", id = "shop-prod-orders", resource_id = "cluster-ABC" }
+    endpoints = { Reader = {} }
+  }
+
+  expect_failures = [var.endpoints]
+}
+
+run "bad_endpoint_name_too_long" {
+  command = plan
+
+  variables {
+    engine    = "aurora-postgresql"
+    target    = { type = "cluster", id = "shop-prod-orders", resource_id = "cluster-ABC" }
+    endpoints = { a23456789012345678901234567890123456789012345678 = {} }
+  }
+
+  expect_failures = [var.endpoints]
+}
+
+run "bad_too_many_endpoints" {
+  command = plan
+
+  variables {
+    engine    = "aurora-postgresql"
+    target    = { type = "cluster", id = "shop-prod-orders", resource_id = "cluster-ABC" }
+    endpoints = { for number in range(21) : "reader${number}" => {} }
+  }
+
+  expect_failures = [var.endpoints]
+}
+
+run "bad_endpoint_role" {
+  command = plan
+
+  variables {
+    engine    = "aurora-postgresql"
+    target    = { type = "cluster", id = "shop-prod-orders", resource_id = "cluster-ABC" }
+    endpoints = { reader = { role = "reader" } }
+  }
+
+  expect_failures = [var.endpoints]
+}
+
+run "bad_endpoint_without_group" {
+  command = plan
+
+  variables {
+    engine    = "aurora-postgresql"
+    target    = { type = "cluster", id = "shop-prod-orders", resource_id = "cluster-ABC" }
+    endpoints = { reader = { subnet_ids = ["subnet-0b1b2c3d4e5f60001", "subnet-0b1b2c3d4e5f60002"] } }
+  }
+
+  expect_failures = [var.endpoints]
+}
+
+run "bad_endpoint_one_subnet" {
+  command = plan
+
+  variables {
+    engine    = "aurora-postgresql"
+    target    = { type = "cluster", id = "shop-prod-orders", resource_id = "cluster-ABC" }
+    endpoints = { reader = { subnet_ids = ["subnet-0b1b2c3d4e5f60001"], security_group_ids = ["sg-0b1b2c3d4e5f60001"] } }
+  }
+
+  expect_failures = [var.endpoints]
+}
+
+run "bad_endpoint_group_format" {
+  command = plan
+
+  variables {
+    engine    = "aurora-postgresql"
+    target    = { type = "cluster", id = "shop-prod-orders", resource_id = "cluster-ABC" }
+    endpoints = { reader = { subnet_ids = ["subnet-0b1b2c3d4e5f60001", "subnet-0b1b2c3d4e5f60002"], security_group_ids = ["default"] } }
+  }
+
+  expect_failures = [var.endpoints]
+}
+
+run "bad_pool_connections_zero" {
+  command = plan
+
+  variables {
+    pool = { max_connections_percent = 0 }
+  }
+
+  expect_failures = [var.pool]
+}
+
+run "bad_pool_idle_above_connections" {
+  command = plan
+
+  variables {
+    pool = { max_connections_percent = 50, max_idle_connections_percent = 51 }
+  }
+
+  expect_failures = [var.pool]
+}
+
+run "bad_pool_borrow_timeout" {
+  command = plan
+
+  variables {
+    pool = { borrow_timeout_seconds = 301 }
+  }
+
+  expect_failures = [var.pool]
+}
+
+run "bad_pool_empty_query" {
+  command = plan
+
+  variables {
+    pool = { init_query = " " }
+  }
+
+  expect_failures = [var.pool]
+}
+
+run "bad_pool_filter_for_postgres" {
+  command = plan
+
+  variables {
+    pool = { ignore_set_statements = true }
+  }
+
+  expect_failures = [var.pool]
+}
+
+run "bad_idle_too_short" {
+  command = plan
+
+  variables {
+    idle_client_timeout_seconds = 59
+  }
+
+  expect_failures = [var.idle_client_timeout_seconds]
+}
+
+run "bad_idle_too_long" {
+  command = plan
+
+  variables {
+    idle_client_timeout_seconds = 28801
+  }
+
+  expect_failures = [var.idle_client_timeout_seconds]
+}
+
+run "bad_log_retention" {
+  command = plan
+
+  variables {
+    logs = { retention_days = 2 }
+  }
+
+  expect_failures = [var.logs]
+}
+
+run "bad_encryption" {
+  command = plan
+
+  variables {
+    encryption  = "off"
+    kms_key_arn = null
+  }
+
+  expect_failures = [var.encryption]
+}
+
+run "bad_kms_key_id" {
+  command = plan
+
+  variables {
+    kms_key_arn = "11111111-1111-4111-8111-111111111111"
+  }
+
+  expect_failures = [var.kms_key_arn]
+}
+
+run "bad_kms_key_missing" {
+  command = plan
+
+  variables {
+    kms_key_arn = null
+  }
+
+  expect_failures = [var.kms_key_arn]
+}
+
+run "bad_kms_key_with_aws_key" {
+  command = plan
+
+  variables {
+    encryption = "aws_key"
+  }
+
+  expect_failures = [var.kms_key_arn]
+}
+
+run "bad_resource_id_with_own_role" {
+  command = plan
+
+  variables {
+    role = { arn = "arn:aws:iam::111122223333:role/orders-proxy" }
+  }
+
+  expect_failures = [var.target]
+}
+
+run "bad_alarm_topic" {
+  command = plan
+
+  variables {
+    alarms = { sns_topic_arn = "alerts" }
   }
 
   expect_failures = [var.alarms]
 }
 
-# V12
-run "v12_unknown_disabled_key" {
+run "bad_alarm_key" {
   command = plan
 
   variables {
@@ -1076,443 +1298,153 @@ run "v12_unknown_disabled_key" {
   expect_failures = [var.alarms]
 }
 
-# V12
-run "v12_availability_101" {
+run "bad_alarm_percent" {
   command = plan
 
   variables {
-    alarms = { thresholds = { availability = 101 } }
+    alarms = { thresholds = { connections = 101 } }
   }
 
   expect_failures = [var.alarms]
 }
 
-# V12
-run "v12_bad_topic_arn" {
+run "bad_alert_label" {
   command = plan
 
   variables {
-    alarms = { create = true, sns_topic_arn = "arn:aws:sqs:us-east-1:111122223333:alerts" }
+    alerts = { Team = { sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:alerts" } }
   }
 
-  expect_failures = [var.alarms]
+  expect_failures = [var.alerts]
 }
 
-# V13
-run "v13_bad_permissions_boundary" {
+run "bad_alert_name_too_long" {
   command = plan
 
   variables {
-    permissions_boundary_arn = "arn:aws:iam::111122223333:role/boundary"
+    alerts = { a23456789012345678901234567890123456789012345 = { sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:alerts" } }
   }
 
-  expect_failures = [var.permissions_boundary_arn]
+  expect_failures = [var.alerts]
 }
 
-# V14: the module message, before the read
-run "v14_secret_other_account" {
+run "bad_alert_fifo_topic" {
   command = plan
 
   variables {
-    secret_arns = { app = "arn:aws:secretsmanager:us-east-1:000000000000:secret:orders-dev-app-AbCdEf" }
+    alerts = { team = { sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:alerts.fifo" } }
   }
 
-  expect_failures = [data.aws_secretsmanager_secret.this]
+  expect_failures = [var.alerts]
 }
 
-# V15
-run "v15_secret_other_partition" {
+run "bad_alert_event" {
   command = plan
 
   variables {
-    secret_arns = { app = "arn:aws-us-gov:secretsmanager:us-east-1:111122223333:secret:orders-dev-app-AbCdEf" }
+    alerts = { team = { sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:alerts", events = ["created"] } }
   }
 
-  expect_failures = [data.aws_secretsmanager_secret.this]
+  expect_failures = [var.alerts]
 }
 
-# V16
-run "v16_secret_other_region" {
+run "bad_alert_no_event" {
   command = plan
 
   variables {
-    secret_arns = { app = "arn:aws:secretsmanager:us-west-2:111122223333:secret:orders-dev-app-AbCdEf" }
+    alerts = { team = { sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:alerts", events = [] } }
   }
 
-  expect_failures = [data.aws_secretsmanager_secret.this]
+  expect_failures = [var.alerts]
 }
 
-# V17: no kms_key_id means aws/secretsmanager
-run "v17_secret_aws_managed_key" {
-  command = plan
-
-  override_data {
-    target = data.aws_secretsmanager_secret.this
-    values = {
-      kms_key_id = ""
-    }
-  }
-
-  expect_failures = [data.aws_secretsmanager_secret.this]
-}
-
-# V18
-run "v18_key_disabled" {
-  command = plan
-
-  override_data {
-    target = data.aws_kms_key.secret
-    values = {
-      arn            = "arn:aws:kms:us-east-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
-      key_state      = "Disabled"
-      enabled        = false
-      key_manager    = "CUSTOMER"
-      key_spec       = "SYMMETRIC_DEFAULT"
-      key_usage      = "ENCRYPT_DECRYPT"
-      aws_account_id = "111122223333"
-    }
-  }
-
-  expect_failures = [data.aws_kms_key.secret]
-}
-
-# V18
-run "v18_key_aws_managed" {
-  command = plan
-
-  override_data {
-    target = data.aws_kms_key.secret
-    values = {
-      arn            = "arn:aws:kms:us-east-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
-      key_state      = "Enabled"
-      enabled        = true
-      key_manager    = "AWS"
-      key_spec       = "SYMMETRIC_DEFAULT"
-      key_usage      = "ENCRYPT_DECRYPT"
-      aws_account_id = "111122223333"
-    }
-  }
-
-  expect_failures = [data.aws_kms_key.secret]
-}
-
-# V18
-run "v18_key_rsa" {
-  command = plan
-
-  override_data {
-    target = data.aws_kms_key.secret
-    values = {
-      arn            = "arn:aws:kms:us-east-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
-      key_state      = "Enabled"
-      enabled        = true
-      key_manager    = "CUSTOMER"
-      key_spec       = "RSA_2048"
-      key_usage      = "ENCRYPT_DECRYPT"
-      aws_account_id = "111122223333"
-    }
-  }
-
-  expect_failures = [data.aws_kms_key.secret]
-}
-
-# V18
-run "v18_key_sign_verify" {
-  command = plan
-
-  override_data {
-    target = data.aws_kms_key.secret
-    values = {
-      arn            = "arn:aws:kms:us-east-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
-      key_state      = "Enabled"
-      enabled        = true
-      key_manager    = "CUSTOMER"
-      key_spec       = "SYMMETRIC_DEFAULT"
-      key_usage      = "SIGN_VERIFY"
-      aws_account_id = "111122223333"
-    }
-  }
-
-  expect_failures = [data.aws_kms_key.secret]
-}
-
-# V18
-run "v18_key_other_account" {
-  command = plan
-
-  override_data {
-    target = data.aws_kms_key.secret
-    values = {
-      arn            = "arn:aws:kms:us-east-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
-      key_state      = "Enabled"
-      enabled        = true
-      key_manager    = "CUSTOMER"
-      key_spec       = "SYMMETRIC_DEFAULT"
-      key_usage      = "ENCRYPT_DECRYPT"
-      aws_account_id = "000000000000"
-    }
-  }
-
-  expect_failures = [data.aws_kms_key.secret]
-}
-
-# V19
-run "v19_subnets_two_vpcs" {
-  command = plan
-
-  override_data {
-    target = data.aws_subnet.this["az2"]
-    values = {
-      vpc_id               = "vpc-0f9e8d7c6b5a40001"
-      availability_zone_id = "use1-az2"
-    }
-  }
-
-  expect_failures = [aws_db_proxy.this]
-}
-
-# V20
-run "v20_subnets_one_az" {
-  command = plan
-
-  override_data {
-    target = data.aws_subnet.this["az2"]
-    values = {
-      vpc_id               = "vpc-0a1b2c3d4e5f60001"
-      availability_zone_id = "use1-az1"
-    }
-  }
-
-  expect_failures = [aws_db_proxy.this]
-}
-
-# V20
-run "v20_subnet_unsupported_az" {
-  command = plan
-
-  override_data {
-    target = data.aws_subnet.this["az2"]
-    values = {
-      vpc_id               = "vpc-0a1b2c3d4e5f60001"
-      availability_zone_id = "use1-az3"
-    }
-  }
-
-  expect_failures = [aws_db_proxy.this]
-}
-
-# V21
-run "v21_dedicated_tenancy" {
-  command = plan
-
-  override_data {
-    target = data.aws_vpc.this
-    values = {
-      id               = "vpc-0a1b2c3d4e5f60001"
-      instance_tenancy = "dedicated"
-    }
-  }
-
-  expect_failures = [aws_db_proxy.this]
-}
-
-# V22
-run "v22_group_other_vpc" {
-  command = plan
-
-  override_data {
-    target = data.aws_security_group.this
-    values = {
-      vpc_id = "vpc-0f9e8d7c6b5a40001"
-      name   = "orders-dev-proxy"
-    }
-  }
-
-  expect_failures = [aws_db_proxy.this]
-}
-
-# V22
-run "v22_group_default" {
-  command = plan
-
-  override_data {
-    target = data.aws_security_group.this
-    values = {
-      vpc_id = "vpc-0a1b2c3d4e5f60001"
-      name   = "default"
-    }
-  }
-
-  expect_failures = [aws_db_proxy.this]
-}
-
-# V23
-run "v23_target_other_account" {
+run "bad_target_type_for_aurora" {
   command = plan
 
   variables {
-    target = { type = "instance", arn = "arn:aws:rds:us-east-1:000000000000:db:orders-db" }
+    engine = "aurora-postgresql"
   }
 
-  expect_failures = [data.aws_db_instance.target]
+  expect_failures = [var.target]
 }
 
-# V23
-run "v23_target_other_region" {
+run "bad_target_type_for_rds" {
   command = plan
 
   variables {
-    target = { type = "cluster", arn = "arn:aws:rds:us-west-2:111122223333:cluster:orders-aurora" }
+    target = { type = "cluster", id = "shop-prod-orders", resource_id = "cluster-ABC" }
   }
 
-  expect_failures = [data.aws_rds_cluster.target]
+  expect_failures = [var.target]
 }
 
-# V23
-run "v23_target_other_partition" {
+run "bad_db2" {
   command = plan
 
   variables {
-    target = { type = "instance", arn = "arn:aws-cn:rds:us-east-1:111122223333:db:orders-db" }
+    engine = "db2-se"
   }
 
-  expect_failures = [data.aws_db_instance.target]
+  expect_failures = [var.engine]
 }
 
-# V24: pass the cluster ARN
-run "v24_instance_aurora_member" {
-  command = plan
-
-  override_data {
-    target = data.aws_db_instance.target
-    values = {
-      engine                = "aurora-postgresql"
-      replicate_source_db   = ""
-      db_cluster_identifier = "orders-aurora"
-      db_subnet_group       = "orders-dev-db"
-    }
-  }
-
-  expect_failures = [data.aws_db_instance.target]
-}
-
-# V24
-run "v24_instance_replica" {
-  command = plan
-
-  override_data {
-    target = data.aws_db_instance.target
-    values = {
-      engine                = "postgres"
-      replicate_source_db   = "orders-db-primary"
-      db_cluster_identifier = ""
-      db_subnet_group       = "orders-dev-db"
-    }
-  }
-
-  expect_failures = [data.aws_db_instance.target]
-}
-
-# V24 (module addition): a postgres instance that belongs to a Multi-AZ DB cluster
-run "v24_instance_multi_az_cluster_member" {
-  command = plan
-
-  override_data {
-    target = data.aws_db_instance.target
-    values = {
-      engine                = "postgres"
-      replicate_source_db   = ""
-      db_cluster_identifier = "orders-maz"
-      db_subnet_group       = "orders-dev-db"
-    }
-  }
-
-  expect_failures = [data.aws_db_instance.target]
-}
-
-# V25
-run "v25_cluster_aurora_mysql" {
+run "bad_rds_custom" {
   command = plan
 
   variables {
-    target = { type = "cluster", arn = "arn:aws:rds:us-east-1:111122223333:cluster:orders-aurora" }
+    engine = "custom-sqlserver-se"
   }
 
-  override_data {
-    target = data.aws_rds_cluster.target
-    values = {
-      engine               = "aurora-mysql"
-      engine_mode          = "provisioned"
-      db_subnet_group_name = "orders-dev-db"
-    }
-  }
-
-  expect_failures = [data.aws_rds_cluster.target]
+  expect_failures = [var.engine]
 }
 
-# V25
-run "v25_cluster_serverless_v1" {
+run "bad_iam_users_for_sqlserver" {
   command = plan
 
   variables {
-    target = { type = "cluster", arn = "arn:aws:rds:us-east-1:111122223333:cluster:orders-aurora" }
+    engine = "sqlserver"
   }
 
-  override_data {
-    target = data.aws_rds_cluster.target
-    values = {
-      engine               = "aurora-postgresql"
-      engine_mode          = "serverless"
-      db_subnet_group_name = "orders-dev-db"
-    }
-  }
-
-  expect_failures = [data.aws_rds_cluster.target]
+  expect_failures = [var.iam_users]
 }
 
-# V26
-run "v26_database_other_vpc" {
-  command = plan
-
-  override_data {
-    target = data.aws_db_subnet_group.target
-    values = {
-      name   = "orders-dev-db"
-      vpc_id = "vpc-0f9e8d7c6b5a40001"
-    }
-  }
-
-  expect_failures = [aws_db_proxy.this]
-}
-
-# V27: a postgres (Multi-AZ DB) cluster takes no extra endpoints
-run "v27_endpoints_multi_az_cluster" {
+run "bad_cluster_for_sqlserver" {
   command = plan
 
   variables {
-    target    = { type = "cluster", arn = "arn:aws:rds:us-east-1:111122223333:cluster:orders-aurora" }
-    endpoints = { reader = {} }
+    engine    = "sqlserver"
+    target    = { type = "cluster", id = "shop-prod-orders" }
+    iam_users = []
+    secrets   = { app = { arn = "arn:aws:secretsmanager:us-east-1:111122223333:secret:app-AbCdEf" } }
   }
 
-  override_data {
-    target = data.aws_rds_cluster.target
-    values = {
-      engine               = "postgres"
-      engine_mode          = "provisioned"
-      db_subnet_group_name = "orders-dev-db"
-    }
-  }
-
-  expect_failures = [aws_db_proxy_endpoint.this]
+  expect_failures = [var.target]
 }
 
-# check: warning only
-run "check_alarms_without_topic" {
+run "bad_pool_filter_for_sqlserver" {
   command = plan
 
   variables {
-    alarms = { create = true }
+    engine    = "sqlserver"
+    target    = { type = "instance", id = "shop-prod-orders" }
+    iam_users = []
+    secrets   = { app = { arn = "arn:aws:secretsmanager:us-east-1:111122223333:secret:app-AbCdEf" } }
+    pool      = { ignore_set_statements = true }
   }
 
-  expect_failures = [check.alarm_topic]
+  expect_failures = [var.pool]
+}
+
+run "bad_pool_idle_for_sqlserver" {
+  command = plan
+
+  variables {
+    engine    = "sqlserver"
+    target    = { type = "instance", id = "shop-prod-orders" }
+    iam_users = []
+    secrets   = { app = { arn = "arn:aws:secretsmanager:us-east-1:111122223333:secret:app-AbCdEf" } }
+    pool      = { max_idle_connections_percent = 11 }
+  }
+
+  expect_failures = [var.pool]
 }

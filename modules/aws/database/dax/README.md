@@ -30,6 +30,7 @@ flowchart LR
 | `aws_dax_subnet_group.this` | Always | `subnet_ids` |
 | `aws_dax_parameter_group.this` | Always | `item_ttl_seconds`, `query_ttl_seconds` |
 | `module.role[0]` ([`security/iam/role`](../../security/iam/role/README.md)) | Unless you set `role` | `tables`, `managed_policy_arns`, `permissions_boundary_arn` |
+| `terraform_data.region` | Always. It remembers the Region for the name of the role, so that `depends_on` on the module never makes a new role. Nothing in AWS | - |
 | `module.alarms` ([`observability/cloudwatch/alarm`](../../observability/cloudwatch/alarm/README.md)) | With `alarms.create` | `alarms` |
 
 - The cluster waits for the whole role (`depends_on`), so that it can use the tables as soon as it runs.
@@ -159,7 +160,7 @@ and the cache is empty after it. No data is lost: the data is in DynamoDB.
 
 Change the size without an outage like this:
 
-1. Add a second call of the module with another `name` or `cluster_name`, and the larger `node_type`.
+1. Add a second call of the module with another `name`, and the larger `node_type`.
 2. Give its `endpoint` to a few apps first, then to all. The new cache fills with the traffic, so DynamoDB gets more reads at the start.
 3. Remove the old call.
 

@@ -1,98 +1,177 @@
-# Sandbox integration test. Creates a real Aurora DSQL cluster that costs money (storage, DPUs) while
-# it exists. Run only in a disposable sandbox account, never in CI by default:
-#
-#   terraform test -test-directory=tests/sandbox \
-#     -var 'sandbox_region=<region>' \
-#     -var 'sandbox_account_id=<12-digit account>' \
-#     -var 'sandbox_kms_key_arn=<key ARN>' \
-#     -var 'sandbox_vpc_id=<vpc id>' \
-#     -var 'sandbox_alarm_topic_arn=<SNS topic ARN>'
-#
-# A plain `terraform test` reads only tests/*.tftest.hcl and never runs this file.
-#
-# Before the run: create the key with security/kms in sandbox_region with KP1 (dsql.amazonaws.com,
-# aws:SourceArn arn:aws:dsql:<region>:<account>:cluster/*) and KP2 (the applying role as key user).
-#
-# Facts to record from this run:
-#   KP     run "create_cluster" succeeds with KP1 and KP2 only, and encryption_status reaches
-#          ENABLED (aws dsql get-cluster --identifier <id>). If AWS needs the encryption-context
-#          condition kms:EncryptionContext:aws:dsql:ClusterId, record it in the README.
-#   Policy aws dsql get-cluster-policy --identifier <id> returns the deny with Resource "*". A psql
-#          connection from outside a VPC is refused; through an interface endpoint in sandbox_vpc_id
-#          it succeeds once run "vpc_allow_list" is applied.
-#   Drift  After "create_cluster", terraform plan of the same configuration shows no changes.
-#   Delete While deletion protection is on, terraform destroy fails; the last run sets force_destroy
-#          so the test teardown can delete the cluster.
-#   MR     Multi-Region peering is not exercised here (two concurrent stacks in two Regions are
-#          needed); run "multi_region_plan" only plans it.
+provider "aws" {
+  region = "us-east-1"
+}
 
 provider "aws" {
-  region = var.sandbox_region
+  alias  = "second"
+  region = "us-east-2"
 }
 
 variables {
-  application = "dsqlsbx"
-  environment = "dev"
-  name        = "itest"
-  kms_key_arn = var.sandbox_kms_key_arn
+  application         = "dsql-sbx"
+  environment         = "dev"
+  name                = "it"
+  deletion_protection = false
 }
 
-run "create_cluster" {
-  assert {
-    condition     = startswith(output.arn, "arn:aws:dsql:${var.sandbox_region}:${var.sandbox_account_id}:cluster/") && length(output.id) == 26
-    error_message = "The cluster ARN is in the sandbox account and Region and the identifier has 26 characters (the peer ARN pattern relies on it)."
+run "setup_account" {
+  state_key = "account"
+
+  module {
+    source = "../../security/iam/role"
   }
 
-  assert {
-    condition     = output.kms_key_arn == var.sandbox_kms_key_arn && aws_dsql_cluster.this.kms_encryption_key == var.sandbox_kms_key_arn
-    error_message = "The cluster is encrypted with the caller's key."
-  }
-
-  assert {
-    condition     = aws_dsql_cluster.this.deletion_protection_enabled && output.vpc_endpoint_service_name != ""
-    error_message = "Deletion protection is on and AWS returned a VPC endpoint service name."
-  }
-
-  assert {
-    condition     = aws_dsql_cluster_policy.this["this"].policy_version != ""
-    error_message = "AWS accepted the default-deny cluster policy (Block Public Access passed)."
-  }
-}
-
-run "vpc_allow_list" {
   variables {
-    access = { allowed_vpc_ids = [var.sandbox_vpc_id] }
-    alarms = { create = true, sns_topic_arn = var.sandbox_alarm_topic_arn }
-  }
-
-  assert {
-    condition     = aws_dsql_cluster_policy.this["this"].policy_version != "" && length(output.alarm_arns) == 4
-    error_message = "The VPC allow-list policy is accepted and the four alarms exist."
+    name             = "account"
+    trusted_services = ["lambda.amazonaws.com"]
   }
 }
 
-run "multi_region_plan" {
+run "setup_kms" {
+  state_key = "kms"
+
+  module {
+    source = "../../security/kms"
+  }
+
+  variables {
+    deletion_window_in_days = 7
+    service_principals = {
+      dsql = {
+        service     = "dsql.amazonaws.com"
+        actions     = ["kms:Decrypt", "kms:DescribeKey", "kms:Encrypt", "kms:GenerateDataKey", "kms:ReEncryptFrom", "kms:ReEncryptTo"]
+        source_arns = ["arn:aws:dsql:us-east-1:${split(":", run.setup_account.arn)[4]}:cluster/*"]
+      }
+    }
+  }
+}
+
+run "setup_kinesis" {
+  state_key = "kinesis"
+
+  module {
+    source = "../../analytics/kinesis"
+  }
+
+  variables {
+    kms_key_arn = run.setup_kms.arn
+  }
+}
+
+run "customer_key" {
+  variables {
+    kms_key_arn = run.setup_kms.arn
+  }
+
+  assert {
+    condition     = can(regex("^arn:aws:dsql:us-east-1:[0-9]{12}:cluster/[a-z0-9]{26}$", output.arn)) && one(aws_dsql_cluster.this.encryption_details).encryption_type == "CUSTOMER_MANAGED_KMS_KEY"
+    error_message = "AWS must encrypt the cluster with your key and accept the policy that keeps the internet out. Got ${output.arn}."
+  }
+
+  assert {
+    condition     = can(regex("^[a-z0-9]{26}\\.dsql-[a-z0-9]+\\.us-east-1\\.on\\.aws$", output.private_endpoint))
+    error_message = "The private host name must have the form of the AWS docs. Got ${output.private_endpoint}."
+  }
+}
+
+run "no_change" {
   command = plan
 
   variables {
-    multi_region = { witness_region = var.sandbox_region == "us-west-2" ? "us-east-1" : "us-west-2" }
+    kms_key_arn = run.setup_kms.arn
   }
 
   assert {
-    condition     = length(aws_dsql_cluster_peering.this) == 0
-    error_message = "A multi-Region cluster without peers plans no peering (the witness change replaces the cluster; not applied)."
+    condition     = output.arn == run.customer_key.arn && output.private_endpoint == run.customer_key.private_endpoint
+    error_message = "A second plan must not change the cluster."
   }
 }
 
-# Last run: force_destroy so the test teardown can delete the protected cluster.
-run "allow_teardown" {
+run "options_on" {
   variables {
-    access  = { allowed_vpc_ids = [var.sandbox_vpc_id] }
-    cluster = { deletion_protection_enabled = true, force_destroy = true }
+    kms_key_arn = run.setup_kms.arn
+    vpc_ids     = ["vpc-0123456789abcdef0"]
+    streams     = { changes = { kinesis_stream_arn = run.setup_kinesis.arn, kms_key_arn = run.setup_kms.arn } }
+    alarms      = { create = true, thresholds = { conflicts = 5, dpu = 1000 } }
+
+    policy_statements = {
+      OnlyOneAdmin = {
+        effect     = "Deny"
+        actions    = ["dsql:DbConnectAdmin"]
+        principals = ["*"]
+        conditions = [{ test = "StringNotEquals", variable = "aws:PrincipalArn", values = [run.setup_account.arn] }]
+      }
+    }
   }
 
   assert {
-    condition     = aws_dsql_cluster.this.force_destroy
-    error_message = "force_destroy is set before teardown."
+    condition     = output.arn == run.customer_key.arn && aws_dsql_stream.this["changes"].status == "ACTIVE" && length(output.alarm_arns) == 7
+    error_message = "AWS must accept the policy, the role, the stream and every alarm."
+  }
+}
+
+run "back_to_the_key_of_aws" {
+  variables {
+    encryption = "aws_key"
+  }
+
+  assert {
+    condition     = output.arn == run.customer_key.arn && one(aws_dsql_cluster.this.encryption_details).encryption_type == "AWS_OWNED_KMS_KEY" && length(output.stream_arns) == 0
+    error_message = "AWS must change the key in place and remove the stream."
+  }
+}
+
+run "two_regions" {
+  state_key = "two-regions"
+
+  module {
+    source = "./tests/sandbox/two-regions"
+  }
+
+  variables {
+    witness_region      = "us-west-2"
+    deletion_protection = true
+  }
+
+  assert {
+    condition     = strcontains(output.arns[0], ":us-east-1:") && strcontains(output.arns[1], ":us-east-2:")
+    error_message = "AWS must connect both clusters in one run."
+  }
+}
+
+run "two_regions_no_change" {
+  command   = plan
+  state_key = "two-regions"
+
+  module {
+    source = "./tests/sandbox/two-regions"
+  }
+
+  variables {
+    witness_region      = "us-west-2"
+    deletion_protection = true
+  }
+
+  assert {
+    condition     = output.arns == run.two_regions.arns
+    error_message = "A second plan must not change the clusters."
+  }
+}
+
+run "two_regions_may_be_deleted" {
+  state_key = "two-regions"
+
+  module {
+    source = "./tests/sandbox/two-regions"
+  }
+
+  variables {
+    witness_region      = "us-west-2"
+    deletion_protection = false
+  }
+
+  assert {
+    condition     = output.arns == run.two_regions.arns
+    error_message = "Terraform must be able to turn off its protection of two connected clusters, and then delete them."
   }
 }

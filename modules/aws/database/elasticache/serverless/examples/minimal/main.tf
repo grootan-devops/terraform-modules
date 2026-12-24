@@ -13,31 +13,18 @@ provider "aws" {
   region = "us-east-1"
 }
 
-# Serverless Valkey 8 cache in two Availability Zones, encrypted with an existing key, one read-only IAM
-# user, 7-day snapshots, no usage limits, alarms off.
-module "cache" {
+module "orders_cache" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/elasticache/serverless?ref=<version>"
 
-  application = "orders"
-  environment = "dev"
-  name        = "session"
-  kms_key_arn = "arn:aws:kms:us-east-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
+  application        = "shop"
+  environment        = "dev"
+  name               = "orders"
+  engine_version     = "9"
+  subnet_ids         = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"]
+  security_group_ids = ["sg-0a1b2c3d4e5f60001"]
+  kms_key_arn        = "arn:aws:kms:us-east-1:111122223333:key/11111111-1111-4111-8111-111111111111"
 
-  network = {
-    vpc_id                     = "vpc-0123456789abcdef0"
-    subnet_ids                 = ["subnet-0123456789abcdef0", "subnet-0123456789abcdef1"]
-    ingress_security_group_ids = { api = "sg-0123456789abcdef0" }
+  users = {
+    app = { access_string = "on ~* +@all" }
   }
-
-  access = {
-    users = { api = {} }
-  }
-}
-
-output "endpoint" {
-  value = module.cache.endpoint
-}
-
-output "connect_policy_json" {
-  value = module.cache.connect_policy_json
 }

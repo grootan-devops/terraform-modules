@@ -1,372 +1,760 @@
-# AWS Aurora DSQL Cluster Module
+# AWS Aurora DSQL Module
 
-Creates one Amazon Aurora DSQL cluster encrypted with the caller's customer managed KMS key, with
-deletion protection on by default and a cluster resource policy that, by default, denies
-connections that do not come through a VPC. Backup is off by default and native point-in-time
-recovery is not available, so a default cluster has no recovery point; `backup.create = true`
-backs it up daily with AWS Backup through `storage/backup`. Optional parts: a multi-Region cluster
-(two peered clusters plus a witness Region, off by default), a VPC allow list in the resource
-policy, and CloudWatch alarms.
-Clients authenticate with IAM only; the module outputs the cluster ARN for their `dsql:DbConnect`
-policies, the cluster endpoint, and the VPC endpoint service name for their interface endpoint.
+Creates one Aurora DSQL cluster: a serverless SQL database for apps that speak PostgreSQL. It has no instances, no password and no
+maintenance window. Two calls of the module make one database in two Regions, and both Regions can write.
+
+With only the required inputs you get a cluster in one Region over three zones, encrypted with your key, protected against deletion, and
+closed for the internet. Backups, streams, alarms and alerts are off.
+
+> **A new cluster has no backup.** The provider cannot turn on point-in-time recovery yet. Turn it on once after the first apply, with one command:
+> see [Backup and restore](#backup-and-restore). Or use `backup`.
+
+You pay for work (DPU) and for storage, not for time. An idle cluster costs only its storage. See
+[prices](https://aws.amazon.com/rds/aurora/dsql/pricing/).
 
 ### Architecture & Managed Resources
 
-This table stands in for the architecture diagram from the standard 11 template.
+```mermaid
+flowchart LR
+  app[App in the VPC] -->|"private_endpoint, port 5432, IAM"| vpce["network/vpc-endpoint"] --> cluster[aws_dsql_cluster.this]
+  approle[security/iam/role of the app] -->|"connect_policy_json"| cluster
+  key["security/kms"] -->|kms_key_arn| cluster
+  policy["aws_dsql_cluster_policy.this[0]"] -->|"public_access, vpc_ids"| cluster
+  cluster --> peering["aws_dsql_cluster_peering.this[0]"] <-->|peer| other["Second call, in the other Region"]
+  cluster --> stream["aws_dsql_stream.this[label]"] -->|"module.role[0]"| kinesis[Kinesis stream]
+  plan[AWS Backup plan] -->|backup| cluster
+  cluster --> alarms[module.alarms]
+  cluster -->|CloudTrail| rule["aws_cloudwatch_event_rule.alert[label]"] --> topic[SNS topic]
+```
 
-| Resource | File | Created when |
+| Resource | Created | Controlled by |
 | --- | --- | --- |
-| `aws_dsql_cluster.this` (`kms_encryption_key` = the caller's key ARN, deletion protection, optional `multi_region_properties.witness_region`) | `dsql.tf` | Always |
-| `aws_dsql_cluster_peering.this["this"]` | `peering.tf` | `multi_region` is set and `peer_cluster_arns` has one entry |
-| `aws_dsql_cluster_policy.this["this"]` (deny `dsql:DbConnect` and `dsql:DbConnectAdmin` outside a VPC, or outside `allowed_vpc_ids`) | `policy.tf` | `access.public_endpoint_allowed = false` (default) |
-| `module.alarms` (`observability/cloudwatch/alarm`), `check.alarm_notifications` | `alarms.tf` | The module call is always present; it creates alarms only when `alarms.create = true` |
-| `module.backup[0]` (`storage/backup`): vault `<application>-<environment>-<name>` encrypted with `kms_key_arn` (or the existing `backup.vault_arn`), plan with rule `daily`, selection `dsql` naming the cluster ARN, backup role `<application>-<environment>-<name>-backup` | `backup.tf` | `backup.create = true` (off by default) |
-| `data.aws_caller_identity.current`, `data.aws_region.current`, `data.aws_kms_key.this` | `data.tf` | Always (inline key check, Region preconditions) |
+| `aws_dsql_cluster.this` | Always | `encryption`, `kms_key_arn`, `deletion_protection`, `witness_region` |
+| `terraform_data.created` | Always. It remembers the first `witness_region`, so that the plan stops when it changes. Nothing in AWS | `witness_region` |
+| `aws_dsql_cluster_policy.this[0]` | By default | `public_access`, `vpc_ids`, `policy_statements` |
+| `aws_dsql_cluster_peering.this[0]` | With `peer` | `peer`, `witness_region` |
+| `aws_dsql_stream.this["<label>"]` | One for each entry | `streams` |
+| `module.role[0]` ([`security/iam/role`](../../security/iam/role/README.md)) | With `streams`, unless you set `role` | `streams`, `managed_policy_arns`, `permissions_boundary_arn` |
+| `terraform_data.region` | Always. It remembers the Region for the name of the role, so that `depends_on` on the module never makes a new role. Nothing in AWS | - |
+| `aws_backup_selection.this[0]` | With `backup` | `backup` |
+| `module.alarms` ([`observability/cloudwatch/alarm`](../../observability/cloudwatch/alarm/README.md)) | With `alarms.create` | `alarms` |
+| `aws_cloudwatch_event_rule.alert["<label>"]`, `aws_cloudwatch_event_target.alert["<label>"]` | One for each entry | `alerts` |
 
-There is no top-level `create`. The cluster is always created. The resource policy is on unless
-the caller opts in to public access; backup, peering and alarms have their own switches.
+- The policy and the streams wait until both Regions are connected (`depends_on`), because AWS finishes the cluster only then. The streams also wait for the
+  whole role.
+- With the first cluster of an account, AWS also makes the role `AWSServiceRoleForAuroraDsql`. Whoever runs Terraform needs
+  `iam:CreateServiceLinkedRole` for that.
+- **The cluster has no name in AWS**, only an ID that AWS chooses. The name is the tag `Name`.
 
-**Owned and referenced resources.** Owned: everything above. Referenced (inputs, never created):
-the KMS key (`kms_key_arn`), the peer cluster in the other Region (`peer_cluster_arns`), the VPCs
-in `allowed_vpc_ids`, the alarm SNS topic. Not created: a KMS key, key policy, alias or grant; a
-VPC or interface VPC endpoint (the module outputs `vpc_endpoint_service_name`); a CDC stream
-(`aws_dsql_stream`); IAM roles or policies for clients; the Aurora DSQL service-linked role (AWS
-creates it); a log group (Aurora DSQL writes no log group; API activity is in CloudTrail);
-point-in-time recovery settings (not exposed by provider 6.75.0); AWS Backup Region settings,
-notifications, restore testing and backup alarms (the `storage/backup` child supports them; this
-module does not pass them).
+#### Is DSQL right for you
 
-**Account-wide and Region-wide settings are not managed**: Aurora DSQL cluster quotas (Service
-Quotas), the service-linked role `AWSServiceRoleForAuroraDsql`, and AWS Backup Region settings.
+| Good | Not good |
+| --- | --- |
+| Many short transactions, traffic that comes and goes, no wish to look after servers | Long transactions: 5 minutes, 3,000 changed rows and 10 MiB are the limit |
+| Two Regions that both write, with the same data in both | Apps that need PostgreSQL extensions, or everything that PostgreSQL can do. AWS supports a [part of it](https://docs.aws.amazon.com/aurora-dsql/latest/userguide/working-with-postgresql-compatibility.html) |
+| Apps that try again when a transaction fails with SQLSTATE `40001` | Apps that cannot: DSQL has no row locks that wait, the later transaction fails |
 
-**High availability.** A single-Region cluster is active-active across three Availability Zones
-with no AZ setting; there is no `ha` object. The multi-Region control is `multi_region` (two
-peered Regions plus a witness Region), off by default because peering needs two coordinated
-stacks (see Multi-Region peering procedure).
+#### Connect an app
+
+1. **Network.** Make a VPC endpoint with [`network/vpc-endpoint`](../../network/vpc-endpoint/README.md): `service_name` is the output `vpc_endpoint_service_name`, with private
+   DNS. Its security group lets the app in on port 5432. Each cluster has its own service name.
+2. **Role of the app.** Give it `connect_policy_json`. It can connect as every database user **except** `admin`.
+3. **User in the database.** Connect once as `admin`, with a role that has `admin_connect_policy_json`, and run:
+
+```sql
+CREATE ROLE orders_app WITH LOGIN;
+AWS IAM GRANT orders_app TO 'arn:aws:iam::111122223333:role/shop-prod-orders-app';
+GRANT USAGE ON SCHEMA shop TO orders_app;
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA shop TO orders_app;
+```
+
+4. **App.** Host `private_endpoint`, port 5432, database `postgres`, TLS with `sslmode=verify-full`. The password is a token that the
+   [connectors of AWS](https://docs.aws.amazon.com/aurora-dsql/latest/userguide/SECTION_connectors.html) make from the role. A connection ends after 60 minutes.
+
+- **Two policies for a reason:** `admin` may do everything in the database. Give `admin_connect_policy_json` only to the role that makes tables and users.
+- The policy decides who may connect. **What a user may read is decided in the database**, with `GRANT`.
+- Apps outside the VPC but in a connected network need their own DNS record, see
+  [PrivateLink for DSQL](https://docs.aws.amazon.com/aurora-dsql/latest/userguide/privatelink-managing-clusters.html).
+
+#### Who can reach the cluster
+
+AWS makes every cluster with an address on the internet. That cannot be changed. The policy of the cluster decides from where a connection is allowed:
+
+| You want | Inputs | Policy |
+| --- | --- | --- |
+| Only from a VPC (default) | None | Denies connections without `aws:SourceVpc` |
+| Only from these VPCs | `vpc_ids` | Denies connections from every other place |
+| Also from the internet | `public_access = true` | No rule for the network. IAM is still needed |
+
+- **IAM is always needed**, also with `public_access = true`. There is no password and no anonymous access.
+- By default nobody can connect from a laptop, and probably not with the query editor in the console either. For that use a VPC with a VPN, or `public_access`.
+- The rule covers only connections. Terraform and the console still manage the cluster from everywhere.
+- Two more things protect the cluster: AWS refuses a policy that lets everybody in (Block Public Access, always on), and AWS refuses a policy that would lock you out.
+  The module never turns off the second check.
+- The policy comes some seconds after the cluster, with two Regions some minutes. Until then only IAM protects it, and it is empty.
+- The root user of the account is never limited by this policy.
+- `policy_statements` adds your own rules, for example that only one role may be `admin`, as in the complete example.
+
+#### Two Regions
+
+One database, with an address in each Region. A transaction is finished when both Regions have it, so no data is lost when one Region fails.
+
+```hcl
+module "orders" {
+  source         = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/dsql?ref=<version>"
+  application    = "shop"
+  environment    = "prod"
+  name           = "orders"
+  kms_key_arn    = module.kms.arn
+  witness_region = "us-west-2"
+  peer           = { arn = module.orders_ohio.arn }
+}
+
+module "orders_ohio" {
+  source         = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/dsql?ref=<version>"
+  providers      = { aws = aws.ohio }
+  application    = "shop"
+  environment    = "prod"
+  name           = "orders"
+  kms_key_arn    = module.kms_ohio.arn
+  witness_region = "us-west-2"
+  peer           = { arn = module.orders.arn }
+}
+```
+
+- **Both calls belong into the same apply.** Each one waits until AWS has both, up to 30 minutes. With two separate states you would have to run both at the
+  same time.
+- The three Regions must be different. The witness keeps only a part of the log, for the case that one Region fails. Nobody can connect there.
+- Each Region has its own key, policy, VPC endpoint, backup, alarms and streams. Set these inputs in both calls. One stream in one Region already has the changes
+  of both.
+- **Failover:** there is nothing to switch. When a Region fails, send the apps to the other address. Terraform has nothing to do and undoes nothing.
+- Not every Region can do it: see the [list of AWS](https://docs.aws.amazon.com/aurora-dsql/latest/userguide/what-is-aurora-dsql.html#region-availability).
+
+> **Decide at the start.** AWS cannot turn a cluster in one Region into one in two Regions, or back.
+>
+> | Change later | What happens |
+> | --- | --- |
+> | `witness_region` set, changed or removed | The plan stops. AWS would need a new, empty cluster |
+> | `peer.arn` changed | The apply fails with "not supported". Nothing changes in AWS. Put the old ARN back |
+> | `peer` removed | Nothing in AWS, the clusters stay connected. To put it back, set it again and import it: `terraform import 'module.orders.aws_dsql_cluster_peering.this[0]' <id>` |
+> | `encryption` or `kms_key_arn` changed | The apply fails, nothing changes. Use the AWS CLI, see below |
+> | One of the two calls removed | The delete waits for the other cluster and fails after 30 minutes. Remove both together |
+>
+> To move data, make a new cluster with another module call, copy the data, and then remove the old one.
+
+**Another key with two Regions.** AWS refuses the way in which the provider asks for it ([issue](https://github.com/hashicorp/terraform-provider-aws/issues/51257)). Do it by hand
+in each Region, and then write the same `kms_key_arn` in the call. The plan is then empty:
+
+```bash
+aws dsql update-cluster --region us-east-1 --identifier <output id> --kms-encryption-key <ARN of the new key>
+```
+
+For `encryption = "aws_key"` the value is `AWS_OWNED_KMS_KEY`. Wait until the status of the encryption is `ENABLED` before you turn off the old key.
+
+#### Backup and restore
+
+| | Point-in-time recovery | `backup` (AWS Backup) |
+| --- | --- | --- |
+| Goes back to | Every moment of the last 1 to 35 days | The time of a backup |
+| After the cluster was deleted | Yes, until the days are over | Yes |
+| Other accounts and Regions | No | Yes, with the plan |
+| Default | **Off** | Off |
+| Turn it on | AWS CLI, see below | `backup` |
+
+Point-in-time recovery, for each cluster once:
+
+```bash
+aws dsql update-cluster --region us-east-1 --identifier <output id> --recovery-period-in-days 7
+```
+
+- Terraform does not know this setting: it neither shows it nor changes it, also when it changes other settings. It costs money for the storage and for each restore.
+- With it, a deleted cluster stays restorable. It also still costs money and counts for the quota until the days are over.
+- **`backup`** adds the cluster to a plan of yours. Turn on Aurora DSQL once in the settings of AWS Backup in the Region ("Service opt-in").
+- **AWS Backup fails for an idle cluster:** it must be active. Let something connect shortly before the backup, or use point-in-time recovery.
+- For two Regions, AWS Backup needs a copy of the backup in both Regions to restore.
+
+**Restore:** it always makes a new cluster with another ID and address, by `aws dsql create-cluster --source ...` or in AWS Backup. Then:
+
+1. Import it into a new call of the module: `terraform import module.orders_restored.aws_dsql_cluster.this <new id>`. For a cluster in two Regions
+   do it for both, and for `aws_dsql_cluster_peering.this[0]` too.
+   Two Regions: first give both new clusters the right key and protection with `aws dsql update-cluster --deletion-protection-enabled --kms-encryption-key <ARN>`, because
+   Terraform cannot change them.
+2. Apply. This sets the key, the policy, deletion protection, streams and alarms again.
+3. Turn on point-in-time recovery for it, make a new VPC endpoint, and give the apps the new `private_endpoint`. Give the roles of the apps the new policy.
+
+#### Streams
+
+A stream sends every change of every table to a Kinesis stream of yours, as JSON.
+
+- **A change can come twice and in the wrong order.** The app that reads must handle both: sort by `source.ts_ns`, and give each table a primary key.
+- The module makes one role for all streams. It may write only to the named Kinesis streams, and use the key of a stream only for that stream. The role can be used only by the
+  streams of this cluster.
+- Raise `max_record_size_in_kib` of the Kinesis stream to 10240, or one large row stops the stream.
+- **A broken stream keeps changes for a week.** Then it is lost, and only a new one helps. Turn on the alarm `<label>_impaired`.
+- `kms_key_arn` in `streams` is the key of the Kinesis stream, not the key of the cluster.
+
+#### Audit log
+
+DSQL can write every SQL statement to an S3 bucket, and only there. It has no log group, so the module has no `logs` input. Two steps, the first is in the complete example:
+
+1. Send `AUDIT_LOGS` of the output `arn` to your bucket with [`observability/cloudwatch/export`](../../observability/cloudwatch/export/README.md). The policy of the bucket must let `delivery.logs.amazonaws.com`
+   write. With a KMS key of yours, the key policy needs the two statements `dsql-audit` and `audit-delivery` of the example.
+2. Choose what is written, as `admin`: `SELECT sys.set_audit_config('admin', 'dsql_audit.log', 'ddl,role,write');`
+
+The records can have values from the SQL statements in them. Delete the setting in the database before you remove the export.
+
+#### Accounts and Regions
+
+| Need | How |
+| --- | --- |
+| Create it in another account | One call for each account: `providers = { aws = aws.<alias> }` |
+| Use it from another account | A role in this account with `connect_policy_json` that the other account may assume. AWS does not yet let another account in with the policy of the cluster, so the plan refuses it. The app must also reach a VPC endpoint here, or `public_access` must be on |
+| Create it in another Region | One call for each Region: `providers = { aws = aws.<alias> }`. Not every Region has DSQL |
+| Copy it to other Regions | `witness_region` and `peer`, see [Two Regions](#two-regions). Backups go to other Regions with your AWS Backup plan |
+
+If both clusters of two Regions may be in different accounts is not confirmed. All examples of AWS use one account.
+
+#### Lifecycle and recreation
+
+| Change | What happens |
+| --- | --- |
+| `witness_region` | Never. The plan stops, see [Two Regions](#two-regions) |
+| `encryption`, `kms_key_arn` | In place, without downtime. Keep the old key until the change is done. With two Regions only by hand, see [Two Regions](#two-regions) |
+| `deletion_protection`, `public_access`, `vpc_ids`, `policy_statements`, `backup`, `tags` | In place. AWS needs up to a minute for the policy |
+| `application`, `environment`, `name` | The cluster stays. The role, the streams, the alarms and the alerts are made again |
+| `role`, `streams[*].kinesis_stream_arn` | **New stream.** The changes between the two are not sent |
+
+**To delete a cluster:** set `deletion_protection = false`, apply, and only then destroy. For two Regions in both calls.
+
+- In AWS the protection is **always** on. `deletion_protection = false` only lets Terraform turn it off, in the moment when it deletes the cluster. Somebody in the console or
+  with the AWS CLI must still turn it off first.
+- The reason: AWS refuses every change of the protection by the provider when the cluster is in two Regions.
+
+> **After a refused `terraform destroy`, run `terraform apply` at once.** Terraform removes the policy, the streams and the alarms before AWS refuses to delete the protected
+> cluster. The data is safe, but until that apply the cluster has no rule against the internet, only IAM.
+
+#### Argument coverage
+
+Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that sets it.
+
+| Resource | Argument | Input |
+| --- | --- | --- |
+| `aws_dsql_cluster` | `kms_encryption_key` | `kms_key_arn`, or `AWS_OWNED_KMS_KEY` with `encryption = "aws_key"` |
+| | `deletion_protection_enabled` | Always true |
+| | `force_destroy` | `deletion_protection = false` |
+| | `multi_region_properties.witness_region` | `witness_region` |
+| | `multi_region_properties.clusters` | Not used: `aws_dsql_cluster_peering` does it, so that both clusters can be made in one run |
+| | `tags` | `tags` plus the governance tags |
+| `aws_dsql_cluster_peering` | `identifier`, `clusters`, `witness_region` | `peer`, `witness_region` |
+| `aws_dsql_cluster_policy` | `policy` | `public_access`, `vpc_ids`, `policy_statements` |
+| | `bypass_policy_lockout_safety_check` | Always false |
+| `aws_dsql_stream` | `target_definition` | `streams`, `role` |
+| | `format`, `ordering` | Always `JSON` and `UNORDERED`, AWS has only these |
+| `aws_backup_selection` | `plan_id`, `iam_role_arn`, `resources` | `backup`, and this cluster |
+| All | `region`, `timeouts` | Not inputs: the Region of the provider, and its waiting times |
+
+#### Not covered
+
+| Left out | Reason |
+| --- | --- |
+| The VPC endpoint | `network/vpc-endpoint` makes it, also for several clusters |
+| The Kinesis stream, the KMS key, the backup plan | They belong to other modules. This one takes the ARN or ID |
+| Users and rights in the database | SQL, see [Connect an app](#connect-an-app) |
+
+#### What this module cannot set
+
+The Terraform provider has no argument for these settings (checked with 6.75.0 on 2026-12-24).
+
+| Setting | How to set it | Recommendation |
+| --- | --- | --- |
+| Point-in-time recovery | `aws dsql update-cluster --identifier <id> --recovery-period-in-days 7` | **Turn it on**, 7 days or more. Without it and without `backup`, deleted data is gone |
+| Three Regions without a witness | `aws dsql create-cluster --multi-region-properties multiRegionEnabled=true` | Use two Regions and a witness |
+| Restore from a point in time | `aws dsql create-cluster --source ...`, then import | See [Backup and restore](#backup-and-restore) |
+| Advanced monitoring, such as statistics for each statement (metric groups) | The console, or `aws dsql update-cluster --metric-groups` | Off: it costs money |
+| Preview versions and clusters that delete themselves | The console | Never for real data |
+
+#### What Terraform does not show
+
+- Point-in-time recovery, metric groups and the rights in the database.
+- If a stream works: `aws dsql get-stream --cluster-identifier <id> --stream-identifier <stream id>`.
+- If a cluster sleeps: its status is then `IDLE` or `INACTIVE`. The first connection wakes it and is slower.
+
+#### What can fail
+
+| What | How you notice it | What to do |
+| --- | --- | --- |
+| The app gets "access denied" | Error when connecting | Is the app in a VPC with an endpoint, and in `vpc_ids`? Does the role have `connect_policy_json`? Is it linked with `AWS IAM GRANT`? |
+| The app cannot reach the host | Timeout, or no DNS name | Use `private_endpoint` and not `endpoint`, private DNS in the VPC endpoint, and port 5432 in its security group |
+| A transaction fails with `40001` | Error in the app, alarm `conflicts` | The app must try again. That is normal for DSQL |
+| `unexpected state 'IDLE'` when a setting is changed | The apply fails, although AWS probably made the change | The provider waits for `ACTIVE`, and a sleeping cluster stays asleep. Connect once, and apply again |
+| The key cannot be used | Nobody can connect. Status `KMS_KEY_INACCESSIBLE` | Repair the key or its policy. The cluster comes back within 15 minutes |
+| The key policy does not allow DSQL | The first apply fails | See [Encryption](#encryption) |
+| The other Region is not ready | The apply waits 30 minutes at `aws_dsql_cluster_peering` | Both calls in one apply, the same `witness_region`, and Regions that support it |
+| "not in a valid state to create a peering", and `ACTIVE` | The apply fails | The clusters are already connected, for example after a timeout. Import the peering, see [Two Regions](#two-regions) |
+| "Cluster isn't in the PENDING_SETUP state" | The apply fails after a change of the key with two Regions | Change the key by hand, see [Two Regions](#two-regions) |
+| A cluster waits for its peer (`PENDING_SETUP`) | Changes of the key fail | Set `peer` first |
+| A stream is impaired | Alarm `<label>_impaired` | Read the reason with `aws dsql get-stream`, and repair it within a week |
+
+#### Quotas
+
+| Quota | Value | Can be raised |
+| --- | --- | --- |
+| Clusters in one Region, for each account and Region | 20 | Yes |
+| Clusters in several Regions, for each account and Region | 5 | Yes |
+| Storage of a cluster | 10 TiB | Yes, to 256 TiB |
+| Open connections | 10,000 | Yes |
+| New connections in a second | 100, for a short time 1,000 | No |
+| Streams of a cluster | 5 | No |
+| Databases in a cluster | 1, named `postgres`. Use schemas | No |
+| Changed rows and data in a transaction | 3,000 rows, 10 MiB, 5 minutes | No |
+| Policy of the cluster | 20,480 characters. The plan or apply stops above it | No |
+
+See [quotas](https://docs.aws.amazon.com/aurora-dsql/latest/userguide/CHAP_quotas.html).
 
 ### Security & Compliance Guardrails
 
-- **Encryption at rest is mandatory.** `kms_encryption_key` is always the ARN of the caller's key
-  as read back by the inline key check in `data.tf`. The module never sets `"AWS_OWNED_KMS_KEY"`
-  and creates no key. The key check fails the plan when the key is disabled, AWS managed, not
-  `SYMMETRIC_DEFAULT`, not `ENCRYPT_DECRYPT`, or in another account. Aurora DSQL supports
-  symmetric keys only. Multi-Region (`mrk-`) keys are accepted.
-- **No public connections by default.** The cluster policy denies `dsql:DbConnect` and
-  `dsql:DbConnectAdmin` when `aws:SourceVpc` is absent (default) or not in `allowed_vpc_ids`.
-  `Resource` is `"*"`: in a cluster policy `*` means the cluster that holds the policy, and a
-  restore fails if the policy names a specific cluster ARN. The deny covers only the connect
-  actions, so cluster management and the policy itself stay manageable by the account. Public
-  access is an explicit opt-in (`access.public_endpoint_allowed = true`, which attaches no policy).
-  This is a security default (standard 08 section 8.3), not a guardrail: no SCP, RCP or IAM
-  deny-ban is created.
-- **Authentication.** IAM is the only connection control: a client needs an identity policy that
-  allows `dsql:DbConnect` (or `dsql:DbConnectAdmin` for the `admin` role) on `arn`, and generates
-  a short-lived token. There are no passwords and no secrets in state.
-- **Encryption in transit.** Aurora DSQL encrypts all client traffic with TLS and requires TLS 1.2
-  or later; there is no TLS setting to manage.
-- **Deletion protection** is on by default. `cluster.force_destroy = true` lets `terraform
-  destroy` turn it off first; leave it `false` outside disposable stacks.
-- **Same-account only.** Aurora DSQL resource policies cannot grant other accounts.
-- **IAM.** The only role is the AWS Backup service role that `storage/backup` creates through
-  `security/iam/role` when `backup.create = true` (trust `backup.amazonaws.com`, the AWS managed
-  `AWSBackupServiceRolePolicyForBackup`, and an inline policy on `kms_key_arn`; see the
-  `storage/backup` README). `permissions_boundary_arn` sets its permissions boundary. No guardrails
-  (SCP, RCP or deny statements) are added.
-- **Environment is a label.** No default depends on `environment`.
+- **Closed for the internet by default**, by the policy of the cluster. `public_access = true` is a visible choice.
+- **No passwords and no secrets.** Every connection needs IAM and a token that ends after 15 minutes, unless the app asks for more.
+- **Admin is separate** from the normal users, in the outputs and in IAM.
+- **Deletion protection is on by default**, and in AWS always.
+- In the policy of the cluster the resource is `*`. There it means only this cluster, and AWS wants it so: a restore refuses a policy with an ARN.
+- The scanner `trivy` has no skipped finding.
 
-AWS references: [Data encryption](https://docs.aws.amazon.com/aurora-dsql/latest/userguide/data-encryption.html),
-[Security best practices](https://docs.aws.amazon.com/aurora-dsql/latest/userguide/best-practices-security.html),
-[Resource-based policies](https://docs.aws.amazon.com/aurora-dsql/latest/userguide/resource-based-policies.html),
-[Resource-based policy examples](https://docs.aws.amazon.com/aurora-dsql/latest/userguide/rbp-examples.html),
-[Block public access](https://docs.aws.amazon.com/aurora-dsql/latest/userguide/rbp-block-public-access.html),
-[Authentication and authorization](https://docs.aws.amazon.com/aurora-dsql/latest/userguide/authentication-authorization.html).
+#### Encryption
+
+- **At rest** always, with your key by default or with `encryption = "aws_key"`. You can change between them without downtime. Backups have the key of the backup vault.
+- **In transit** always TLS. AWS has no other way to connect.
+- The key policy must allow DSQL, as in the complete example:
+
+| Principal | Actions | Condition |
+| --- | --- | --- |
+| `dsql.amazonaws.com` | `kms:Encrypt`, `kms:Decrypt`, `kms:ReEncryptFrom`, `kms:ReEncryptTo`, `kms:GenerateDataKey`, `kms:DescribeKey` | `aws:SourceArn` like `arn:aws:dsql:<Region>:<account>:cluster/*` |
+| `dsql.amazonaws.com`, only for the audit log | `kms:GenerateDataKey` | `kms:EncryptionContext:SourceArn` like `arn:aws:logs:<Region>:<account>:*` |
+| `delivery.logs.amazonaws.com`, only for the audit log | `kms:Decrypt`, `kms:GenerateDataKey` | The same |
+
+- **Write `cluster/*` and not the output `arn` of this module.** The ID of the cluster is not known before, and the key would wait for the cluster while the cluster waits
+  for the key.
+- Each Region needs a key in this Region. It can be a replica of a multi-Region key.
+
+#### Baseline features
+
+| Feature | Behaviour |
+| --- | --- |
+| Deletion protection | On by default. In AWS always on: `false` only lets Terraform delete |
+| Backup and recovery | Point-in-time recovery only by AWS CLI, because the provider cannot set it. `backup` for AWS Backup, off by default |
+| KMS encryption | Your key by default, or the key of AWS |
+| Encryption in transit | Always TLS |
+| Logs | The audit log goes only to S3, with `observability/cloudwatch/export`. CloudTrail records changes, and connections as data events |
+| Alarms and alerts | `alarms` and `alerts`, off by default |
+| IAM | Outputs with one right each. One role for streams with only the named streams and keys, `managed_policy_arns`, `permissions_boundary_arn` or an own `role` |
+| Public access | Off by default |
+| High availability | Three zones always. Two Regions with `witness_region` and `peer` |
+| Secrets | None |
+| Cost | No price for time. DPU for work, storage for data. A cluster in two Regions also pays for the second copy and its writes |
+
+#### Alarms
+
+Off by default. `create = true` turns on every alarm with a default.
+
+| Key | Metric | Fires when | Default |
+| --- | --- | --- | --- |
+| `connections` | `ClusterConnectionCount` | More open connections for 15 minutes | 8000, of 10,000 |
+| `query_timeouts` | `QueryTimeouts` | More queries reached the time limit in 5 minutes | 0 |
+| `storage` | `ClusterStorageSize` | More GiB are stored | 8192, of 10 TiB |
+| `<label>_impaired` | `IsImpaired` | The stream cannot write to Kinesis, or it sends no data any more, because it is lost. Can fire for some minutes after a new stream was made | 0 |
+| `<label>_lag` | `BehindSourceLag` | The stream is more seconds behind, for 5 minutes | 60 |
+| `conflicts` | `OccConflicts` of `TotalTransactions` | More than this percent of the transactions failed, for 15 minutes | Only with a threshold |
+| `dpu` | `TotalDPU` | More DPU in one hour. Use it to watch the cost: [how to calculate it](https://docs.aws.amazon.com/aurora-dsql/latest/userguide/cloudwatch-monitoring.html) | Only with a threshold |
+
+- The thresholds are our choice. AWS gives a number only for the lag, as an example. If you raise a quota, raise the threshold too.
+- **Check once that `connections` shows data.** AWS describes this metric with the dimensions `ClusterId` and `DSQLVersion`, and says that all metrics also exist
+  with only `ClusterId`.
+
+#### Alerts
+
+Events of CloudTrail on the `default` bus of EventBridge. **They need a CloudTrail trail in this Region.**
+
+| Event | API call | Means |
+| --- | --- | --- |
+| `deleted` | `DeleteCluster` | Somebody deletes the cluster |
+| `policy_changed` | `PutClusterPolicy`, `DeleteClusterPolicy` | The rule for the internet may be gone |
+| `stream_deleted` | `DeleteStream` | Changes are no longer sent |
+| `changed` | `UpdateCluster` | The key, deletion protection or recovery was changed. Not in the default, because an apply can send it |
+
+- Calls that AWS refused send no message.
+- **Test an alert once**, for example by changing the policy. The names `identifier` and `clusterIdentifier` are those of the API, which CloudTrail normally uses, but AWS shows no
+  example of such an event.
+- **Not confirmed:** `policy_changed`. AWS says that it logs all calls that manage a cluster, but does not name these two in its list.
+- The topic and its key must allow `events.amazonaws.com`, as in the complete example.
+
+#### Sandbox test
+
+- Needs `us-east-1`, `us-east-2` and `us-west-2`. It takes about 30 minutes. It creates empty clusters, a Kinesis stream and a key, and costs little.
+- It checks that AWS accepts the key policy, the policy of the cluster, a stream with its role, every alarm and a change of the key, and that two Regions work in one run with an
+  empty second plan, and that Terraform can delete them after `deletion_protection = false`.
+- If the test stops before that step, delete both clusters by hand: first turn off their protection.
+- **It does not connect to the database**, and it does not test `backup` and the events, because these need a plan, a trail and time.
+- The key stays in "Pending deletion" for 7 days. The role `AWSServiceRoleForAuroraDsql` stays in the account and costs nothing.
+
+#### AWS references
+
+- [What DSQL is](https://docs.aws.amazon.com/aurora-dsql/latest/userguide/what-is-aurora-dsql.html), [users and IAM](https://docs.aws.amazon.com/aurora-dsql/latest/userguide/using-database-and-iam-roles.html), [encryption](https://docs.aws.amazon.com/aurora-dsql/latest/userguide/data-encryption.html), [states of a cluster](https://docs.aws.amazon.com/aurora-dsql/latest/userguide/cluster-lifecycle.html)
+- [Policy of the cluster](https://docs.aws.amazon.com/aurora-dsql/latest/userguide/resource-based-policies.html), [examples](https://docs.aws.amazon.com/aurora-dsql/latest/userguide/rbp-examples.html), [Block Public Access](https://docs.aws.amazon.com/aurora-dsql/latest/userguide/rbp-block-public-access.html), [PrivateLink](https://docs.aws.amazon.com/aurora-dsql/latest/userguide/privatelink-managing-clusters.html)
+- [Several Regions](https://docs.aws.amazon.com/aurora-dsql/latest/userguide/multi-region-topologies.html), [point-in-time recovery](https://docs.aws.amazon.com/aurora-dsql/latest/userguide/point-in-time-recovery.html), [AWS Backup](https://docs.aws.amazon.com/aurora-dsql/latest/userguide/aws-backup.html)
+- [Streams](https://docs.aws.amazon.com/aurora-dsql/latest/userguide/cdc-streams.html), [role for streams](https://docs.aws.amazon.com/aurora-dsql/latest/userguide/cdc-iam.html), [audit log](https://docs.aws.amazon.com/aurora-dsql/latest/userguide/audit-logging.html), [metrics](https://docs.aws.amazon.com/aurora-dsql/latest/userguide/cloudwatch-monitoring.html)
 
 ## Requirements & Providers
 
 | Name | Version |
 | --- | --- |
-| Terraform | `>= 1.17.0` |
-| `hashicorp/aws` | `>= 6.75.0` |
+| terraform | `>= 1.17.0` |
+| aws (`hashicorp/aws`) | `>= 6.75.0` |
 
-Validated against `hashicorp/aws` **6.75.0** with Terraform 1.17.3 (mock-provider unit tests
-only; the sandbox test is written, not run). The module declares no `provider` block and
-no `region` input; the calling stack's provider sets the Region. Child modules (same repository and
-release): `observability/cloudwatch/alarm` (`source = "../../observability/cloudwatch/alarm"`) and
-`storage/backup` (`source = "../../storage/backup"`, at `modules/aws/storage/backup`), which in
-turn calls `security/iam/role` and `observability/cloudwatch/alarm`. A copy of this module must keep
-those folders at the same relative paths.
+Tested with Terraform 1.17.3 and provider 6.75.0, without AWS: the sandbox test has not run yet. On 2026-12-24 Aurora DSQL was in none of the AWS
+lists of retired services, and none of the arguments in use was deprecated in the provider.
 
 ## Usage Examples
 
 ### Minimal Working Example
 
 ```hcl
-module "dsql" {
+module "orders_database" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/dsql?ref=<version>"
 
-  application = "payments"
+  application = "shop"
   environment = "dev"
-  name        = "ledger"
-  kms_key_arn = module.kms.arn
+  name        = "orders"
+  kms_key_arn = "arn:aws:kms:us-east-1:111122223333:key/11111111-1111-4111-8111-111111111111"
 }
 ```
 
-Full file: `examples/minimal/main.tf`.
-
 ### Complete Production Example
 
-```hcl
-module "dsql" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/dsql?ref=<version>"
+1. `orders_database` and `orders_database_ohio` are one database in two Regions, with the witness in Oregon. The first call uses every input except `role`.
+2. The app reaches it through `vpc_endpoint`, and only from this VPC. In Ohio every VPC with an endpoint may connect; the network there is not part of the example.
+3. Only `migrations_role` may connect as `admin`. The policy of the cluster denies it to everybody else.
+4. `audit_logs` sends the audit log of the first Region to a bucket.
+5. `test_database` is the small one: one Region, the key of AWS, open for the internet with IAM, may be deleted by Terraform, and a stream with a role that you made yourself.
 
-  application = "payments"
+Before you apply it, the Kinesis streams and the key of the first one, the bucket `shop-prod-audit-logs` with its policy, the backup plan with its role, the policies
+`company-baseline` and `company-boundary` and the role `products-changes` must exist. After it, turn on point-in-time recovery for both clusters. All IDs are
+placeholders.
+
+These cannot be combined: `vpc_ids` with `public_access`, `kms_key_arn` with `encryption = "aws_key"`, `role` with `managed_policy_arns` or `permissions_boundary_arn`,
+and `streams` with `witness_region` without `peer`.
+
+```hcl
+terraform {
+  required_version = ">= 1.17.0"
+
+  required_providers {
+    aws = {
+      source  = "hashicorp/aws"
+      version = ">= 6.75.0"
+    }
+  }
+}
+
+provider "aws" {
+  region = local.region
+}
+
+provider "aws" {
+  alias  = "ohio"
+  region = "us-east-2"
+}
+
+locals {
+  account_id = "111122223333"
+  region     = "us-east-1"
+  topic_arn  = "arn:aws:sns:${local.region}:${local.account_id}:shop-prod-database-alerts"
+
+  key_actions = ["kms:Decrypt", "kms:DescribeKey", "kms:Encrypt", "kms:GenerateDataKey", "kms:ReEncryptFrom", "kms:ReEncryptTo"]
+}
+
+module "vpc" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/vpc?ref=<version>"
+
+  application = "shop"
   environment = "prod"
-  name        = "ledger"
+  name        = "main"
+  cidr_block  = "10.20.0.0/16"
+  encryption  = "aws_key"
+  subnets     = { app = { type = "isolated", cidr_blocks = { us-east-1a = "10.20.16.0/20", us-east-1b = "10.20.32.0/20" } } }
+}
+
+module "app_security_group" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/security-group?ref=<version>"
+
+  application = "shop"
+  environment = "prod"
+  name        = "orders-app"
+  description = "Functions of the orders app"
+  vpc_id      = module.vpc.id
+  egress      = { database = { security_group_id = module.database_security_group.id, from_port = 5432 } }
+}
+
+module "database_security_group" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/security-group?ref=<version>"
+
+  application = "shop"
+  environment = "prod"
+  name        = "orders-database"
+  description = "VPC endpoint of the orders database"
+  vpc_id      = module.vpc.id
+  ingress     = { app = { security_group_id = module.app_security_group.id, from_port = 5432 } }
+}
+
+module "vpc_endpoint" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/vpc-endpoint?ref=<version>"
+
+  application = "shop"
+  environment = "prod"
+  name        = "orders-database"
+  vpc_id      = module.vpc.id
+  subnet_ids  = module.vpc.subnet_ids["app"]
+
+  endpoints = {
+    orders = {
+      service_name       = module.orders_database.vpc_endpoint_service_name
+      security_group_ids = { database = module.database_security_group.id }
+      private_dns        = { enabled = true }
+    }
+  }
+}
+
+module "kms" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
+
+  application = "shop"
+  environment = "prod"
+  name        = "orders-database"
+
+  service_principals = {
+    dsql = {
+      service     = "dsql.amazonaws.com"
+      actions     = local.key_actions
+      source_arns = ["arn:aws:dsql:${local.region}:${local.account_id}:cluster/*"]
+    }
+
+    cloudwatch = {
+      service            = "cloudwatch.amazonaws.com"
+      actions            = ["kms:Decrypt", "kms:GenerateDataKey"]
+      encryption_context = { "aws:sns:topicArn" = local.topic_arn }
+    }
+
+    events = {
+      service            = "events.amazonaws.com"
+      actions            = ["kms:Decrypt", "kms:GenerateDataKey"]
+      encryption_context = { "aws:sns:topicArn" = local.topic_arn }
+    }
+  }
+  key_policy_statements = {
+    dsql-audit = {
+      principals = { Service = ["dsql.amazonaws.com"] }
+      actions    = ["kms:GenerateDataKey"]
+      conditions = [{ test = "ArnLike", variable = "kms:EncryptionContext:SourceArn", values = ["arn:aws:logs:${local.region}:${local.account_id}:*"] }]
+    }
+
+    audit-delivery = {
+      principals = { Service = ["delivery.logs.amazonaws.com"] }
+      actions    = ["kms:Decrypt", "kms:GenerateDataKey"]
+      conditions = [{ test = "ArnLike", variable = "kms:EncryptionContext:SourceArn", values = ["arn:aws:logs:${local.region}:${local.account_id}:*"] }]
+    }
+  }
+}
+
+module "kms_ohio" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
+
+  providers = { aws = aws.ohio }
+
+  application = "shop"
+  environment = "prod"
+  name        = "orders-database"
+
+  service_principals = {
+    dsql = {
+      service     = "dsql.amazonaws.com"
+      actions     = local.key_actions
+      source_arns = ["arn:aws:dsql:us-east-2:${local.account_id}:cluster/*"]
+    }
+  }
+}
+
+module "alerts" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
+
+  application = "shop"
+  environment = "prod"
+  name        = "database-alerts"
   kms_key_arn = module.kms.arn
 
-  tags = { DataClass = "confidential" }
+  policy_statements = {
+    AlarmsAndEvents = {
+      actions            = ["SNS:Publish"]
+      service_principals = ["cloudwatch.amazonaws.com", "events.amazonaws.com"]
+      conditions         = [{ test = "StringEquals", variable = "aws:SourceAccount", values = [local.account_id] }]
+    }
+  }
+}
 
-  cluster = {
-    deletion_protection_enabled = true
-    force_destroy               = false
+module "orders_database" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/dsql?ref=<version>"
+
+  application         = "shop"
+  environment         = "prod"
+  name                = "orders"
+  tags                = { Team = "orders" }
+  encryption          = "customer_key"
+  kms_key_arn         = module.kms.arn
+  deletion_protection = true
+  witness_region      = "us-west-2"
+  peer                = { arn = module.orders_database_ohio.arn }
+  public_access       = false
+  vpc_ids             = [module.vpc.id]
+
+  policy_statements = {
+    OnlyMigrationsAsAdmin = {
+      effect     = "Deny"
+      actions    = ["dsql:DbConnectAdmin"]
+      principals = ["*"]
+      conditions = [{ test = "StringNotEquals", variable = "aws:PrincipalArn", values = ["arn:aws:iam::${local.account_id}:role/shop-prod-orders-migrations"] }]
+    }
   }
 
-  multi_region = {
-    witness_region    = "us-west-2"
-    peer_cluster_arns = ["arn:aws:dsql:us-east-2:111122223333:cluster/abcde1f234ghijklmnop5qr6st"]
+  streams = {
+    search = {
+      kinesis_stream_arn = "arn:aws:kinesis:${local.region}:${local.account_id}:stream/shop-prod-order-changes"
+      kms_key_arn        = "arn:aws:kms:${local.region}:${local.account_id}:key/22222222-2222-4222-8222-222222222222"
+    }
   }
 
-  access = {
-    allowed_vpc_ids = ["vpc-0a1b2c3d4e5f60718"]
-  }
+  managed_policy_arns      = ["arn:aws:iam::${local.account_id}:policy/company-baseline"]
+  permissions_boundary_arn = "arn:aws:iam::${local.account_id}:policy/company-boundary"
 
   backup = {
-    create            = true
-    retention_days    = 35
-    copy_to_vault_arn = "arn:aws:backup:us-east-2:111122223333:backup-vault:payments-prod-ledger"
+    plan_id  = "33333333-3333-4333-8333-333333333333"
+    role_arn = "arn:aws:iam::${local.account_id}:role/aws-backup"
   }
 
   alarms = {
     create        = true
-    sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:ops-alerts"
-    thresholds    = { total_dpu = 5000 }
+    sns_topic_arn = module.alerts.arn
+    disabled      = ["storage"]
+    thresholds    = { conflicts = 5, dpu = 13699, search_lag = 120 }
+  }
+
+  alerts = {
+    team = {
+      sns_topic_arn = module.alerts.arn
+      events        = ["deleted", "policy_changed", "stream_deleted"]
+      enabled       = true
+    }
   }
 }
-```
 
-Full file, with the `security/kms` key and its policy statements: `examples/complete/main.tf`.
+module "orders_database_ohio" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/dsql?ref=<version>"
+
+  providers = { aws = aws.ohio }
+
+  application    = "shop"
+  environment    = "prod"
+  name           = "orders"
+  kms_key_arn    = module.kms_ohio.arn
+  witness_region = "us-west-2"
+  peer           = { arn = module.orders_database.arn }
+}
+
+module "audit_logs" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/observability/cloudwatch/export?ref=<version>"
+
+  application      = "shop"
+  environment      = "prod"
+  name             = "orders-audit"
+  log_sources      = { database = { resource_arn = module.orders_database.arn, log_type = "AUDIT_LOGS" } }
+  log_destinations = { bucket = { arn = "arn:aws:s3:::shop-prod-audit-logs", output_format = "json" } }
+  log_deliveries   = { audit = { source = "database", destination = "bucket" } }
+}
+
+module "orders_app_role" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
+
+  application         = "shop"
+  environment         = "prod"
+  name                = "orders-app"
+  trusted_services    = ["lambda.amazonaws.com"]
+  managed_policy_arns = ["arn:aws:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole"]
+  inline_policies     = { connect = { json = module.orders_database.connect_policy_json } }
+}
+
+module "migrations_role" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
+
+  application         = "shop"
+  environment         = "prod"
+  name                = "orders-migrations"
+  trusted_services    = ["lambda.amazonaws.com"]
+  managed_policy_arns = ["arn:aws:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole"]
+  inline_policies     = { connect-as-admin = { json = module.orders_database.admin_connect_policy_json } }
+}
+
+module "test_database" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/dsql?ref=<version>"
+
+  application         = "shop"
+  environment         = "dev"
+  name                = "products"
+  encryption          = "aws_key"
+  deletion_protection = false
+  public_access       = true
+  streams             = { changes = { kinesis_stream_arn = "arn:aws:kinesis:${local.region}:${local.account_id}:stream/shop-dev-product-changes" } }
+  role                = { arn = "arn:aws:iam::${local.account_id}:role/products-changes" }
+}
+
+output "orders_host" {
+  description = "Host name for the orders app in the VPC."
+  value       = module.orders_database.private_endpoint
+}
+```
 
 ## Inputs Specification
 
 | Name | Description | Type | Default | Required |
-| --- | --- | --- | --- | --- |
-| `application` | Application label; first part of the rendered name and the `Application` tag. Tag value characters (`A-Z a-z 0-9`, space, `_ . : / = + @ -`). | `string` | **Required** | Yes |
-| `environment` | `dev`, `staging` or `prod`. A label only. | `string` | **Required** | Yes |
-| `name` | Last part of the rendered name `<application>-<environment>-<name>` (the cluster `Name` tag). Tag value characters; rendered name at most 256 characters. | `string` | **Required** | Yes |
-| `kms_key_arn` | Customer managed symmetric key ARN or key ID in the caller's account. The cluster receives the key ARN read back by the key check; the backup vault is encrypted with it too. | `string` | **Required** | Yes |
-| `permissions_boundary_arn` | IAM policy ARN (20 to 2,048 characters) set as the permissions boundary of the AWS Backup service role. `null` sets none. | `string` | `null` | No |
-| `tags` | Additional tags. At most 46 distinct keys counting the 4 governance tags; no `aws:` prefix. Governance tags win. | `map(string)` | `{}` | No |
-| `cluster` | `deletion_protection_enabled` (default `true`), `force_destroy` (default `false`). | `object({...})` | `{}` | No |
-| `multi_region` | `witness_region` (Region pattern, not the current Region; ForceNew), `peer_cluster_arns` (0 or 1 cluster ARN in a third Region, default `[]`). Null is single-Region. | `object({...})` | `null` | No |
-| `access` | `public_endpoint_allowed` (default `false`; `true` attaches no policy), `allowed_vpc_ids` (default `[]`; `vpc-` IDs; not combinable with `public_endpoint_allowed = true`). | `object({...})` | `{}` | No |
-| `backup` | `create` (default `false`), `vault` (`"create"` default or `"existing"`), `vault_arn` (only with `"existing"`), `retention_days` (default `35`, whole days >= 1), `schedule` (default `cron(0 5 ? * * *)`, a `cron(...)` expression), `copy_to_vault_arn` (default `null`). With `create = true`, `application` and `name` must be `[A-Za-z0-9_-]` only. See section Backup and recovery. | `object({...})` | `{}` | No |
-| `alarms` | `create` (default `false`), `sns_topic_arn`, `disabled`, `thresholds`. Keys in section Alarms. | `object({...})` | `{}` | No |
+| --- | --- | --- | --- | :---: |
+| `application` | First part of the name. Lowercase letters, digits and `-`. | `string` | `**Required**` | Yes |
+| `environment` | `dev`, `staging` or `prod`. A label only. | `string` | `**Required**` | Yes |
+| `name` | Last part of the name. | `string` | `**Required**` | Yes |
+| `kms_key_arn` | Your KMS key. Needed with the default `encryption`. | `string` | `null` | No |
+| `encryption` | `customer_key` or `aws_key`. | `string` | `"customer_key"` | No |
+| `deletion_protection` | `true`: Terraform cannot delete the cluster. `false`: it may. In AWS the protection is always on. | `bool` | `true` | No |
+| `public_access` | `true` allows connections from the internet, with IAM. | `bool` | `false` | No |
+| `vpc_ids` | Only connections from these VPCs. Empty: from every VPC with an endpoint. | `set(string)` | `[]` | No |
+| `policy_statements` | Own rules: label to `{ effect, actions, principals, conditions }`. | `map(object({...}))` | `{}` | No |
+| `witness_region` | Third Region for a cluster in two Regions. **Can never change later: the plan stops.** | `string` | `null` | No |
+| `peer` | The cluster in the other Region, as `{ arn }`. | `object({ arn = string })` | `null` | No |
+| `streams` | Changes to Kinesis: label to `{ kinesis_stream_arn, kms_key_arn }`. At most 5. | `map(object({...}))` | `{}` | No |
+| `role` | Your own role for `streams`, as `{ arn }`. | `object({ arn = string })` | `null` | No |
+| `managed_policy_arns` | More policies for the role of the module. | `list(string)` | `[]` | No |
+| `permissions_boundary_arn` | Boundary for the role of the module. | `string` | `null` | No |
+| `backup` | An existing AWS Backup plan: `{ plan_id, role_arn }`. | `object({...})` | `null` | No |
+| `alarms` | `{ create, sns_topic_arn, disabled, thresholds }`, see [Alarms](#alarms). | `object({...})` | `{}` | No |
+| `alerts` | Label to `{ sns_topic_arn, events, enabled }`, see [Alerts](#alerts). | `map(object({...}))` | `{}` | No |
+| `tags` | Additional tags, at most 46. | `map(string)` | `{}` | No |
 
 ## Outputs Specification
 
 | Name | Description | Sensitive |
-| --- | --- | --- |
-| `id` | Cluster identifier (26 characters). | No |
-| `arn` | Cluster ARN, for consumer IAM policies. | No |
-| `name` | Rendered name `<application>-<environment>-<name>` (the `Name` tag; DSQL clusters have no name argument). | No |
-| `kms_key_arn` | The caller's key ARN read back by the key check. Never null. | No |
-| `endpoint` | Cluster endpoint `<id>.dsql.<region>.on.aws`, built from the cluster identifier and the provider's Region (the provider exports no endpoint attribute). | No |
-| `backup_plan_arn` | ARN of the AWS Backup plan; `null` when `backup.create = false`. | No |
-| `backup_vault_arn` | ARN of the backup vault (created or existing); `null` when `backup.create = false`. | No |
-| `vpc_endpoint_service_name` | Service name for the interface VPC endpoint clients use. | No |
-| `encryption_status` | `encryption_details[0].encryption_status` (for example `ENABLED`, `KMS_KEY_INACCESSIBLE`). | No |
-| `peer_cluster_arns` | `multi_region.peer_cluster_arns`; null when `multi_region` is null. | No |
-| `alarm_arns` | Map of alarm key to alarm ARN; empty when alarms are off. | No |
-
-Provider 6.75.0 exports no endpoint attribute, so `endpoint` is built in `locals.tf` from the
-cluster identifier and `data.aws_region.current`, in the form AWS documents. With the default
-resource policy, connections must still arrive through an interface VPC endpoint.
-
-## Caller key policy statements
-
-The module creates no key policy. The caller puts these statements in the key policy when it
-creates the key with `security/kms` (standard 03 section 3.3). Replace the Region and account.
-
-| ID | Principal | Actions | Conditions |
-| --- | --- | --- | --- |
-| KP1 | Service `dsql.amazonaws.com` | `kms:Encrypt`, `kms:Decrypt`, `kms:ReEncryptFrom`, `kms:ReEncryptTo`, `kms:GenerateDataKey` | `aws:SourceArn` like `arn:aws:dsql:<region>:<account>:cluster/*`; `kms:EncryptionContext:aws:dsql:ClusterId` like `*` |
-| KP1 | Service `dsql.amazonaws.com` | `kms:DescribeKey` | `aws:SourceArn` like `arn:aws:dsql:<region>:<account>:cluster/*` (DescribeKey carries no encryption context, so it sits in its own statement) |
-| KP2 | The role that applies this module | The same six actions (`key_user_arns` in `security/kms`) | None beyond the key policy; Aurora DSQL uses the key on behalf of this role at create and key change |
-| KP3 | Backup vault (`backup.create`): as listed in the `storage/backup` README, the account root (`kms:*`, always written by `security/kms`) so the backup role's inline key policy takes effect | `kms:CreateGrant` for the principals that run backups | `kms:GrantIsForAWSResource = true`, `kms:ViaService = backup.*.amazonaws.com`, `kms:EncryptionContextKeys = aws:backup:backup-vault`. Do not name the backup role in the key policy (it is created after the key; standard 05) |
-
-The `cluster/*` wildcard is used because the cluster identifier is not known before the cluster
-exists. Through `security/kms`, KP1 is one `service_principals` entry with `source_arns`
-(rendered `ArnLike aws:SourceArn`), as in `examples/complete`.
-`security/kms` writes encryption-context conditions with `StringEquals`, so the `ClusterId` `*`
-condition cannot be expressed there; the `aws:SourceArn` scope is the control in that case.
-
-**Multi-Region**: each Region's cluster uses its own key in its own Region, and each key needs
-its own KP1 and KP2. **If the key becomes unusable** (disabled, scheduled for deletion, or its
-policy loses KP1), clients cannot connect and `encryption_status` becomes `KMS_KEY_INACCESSIBLE`;
-restore key access and the cluster recovers. The module cannot read the key policy (no provider
-data source returns it), so a missing statement shows up only at apply or later.
-
-## Integration
-
-- **Consumers** (application roles): the caller writes an identity policy with
-  `dsql:DbConnect` on `module.dsql.arn` (or `dsql:DbConnectAdmin` for the `admin` database role)
-  and attaches it to the role, for example through `security/iam/role`. The module does not write
-  or attach consumer policies.
-- **Network**: with the default policy, clients connect through an interface VPC endpoint created
-  from `vpc_endpoint_service_name` in the client's VPC. With `allowed_vpc_ids`, only those VPCs
-  can connect. The module does not create the endpoint.
-- **Policy changes** are eventually consistent and take effect within about one minute.
-
-## Multi-Region peering procedure
-
-A multi-Region cluster is two clusters in two Regions plus a witness Region, each cluster managed
-by its own stack (its own provider and key). Peering (`aws_dsql_cluster_peering`) is accepted only
-while a cluster is `PENDING_SETUP`.
-
-1. In both stacks set `multi_region = { witness_region = "<witness>" }` with the same witness and
-   no peers. Apply both. Each cluster is created in `PENDING_SETUP`.
-2. Within 30 minutes, set `peer_cluster_arns = [<the other cluster's arn>]` in both stacks and
-   apply both concurrently. Peer ARNs must be known at plan (pass the literal ARN or read it from
-   the other stack's state), because they select whether the peering resource exists.
-3. Both clusters become `ACTIVE`. The witness Region must differ from both cluster Regions; the
-   module checks the witness and the peer Region against the current Region at plan.
-
-Risks: a peering that times out (30 minutes) cannot be retried; delete and recreate the clusters.
-Changing the peer list or the witness later replaces the peering or the cluster. An unpeered
-multi-Region cluster counts against the multi-Region quota (5 per Region) until it is deleted.
-Cross-account peering is not checked. Three-Region peer sets are not supported by this module.
-
-## Alarms
-
-Off by default. `alarms.create = true` creates every key except those in `alarms.disabled`.
-Namespace `AWS/AuroraDSQL`, dimension `ClusterId = id`, `treat_missing_data = notBreaching`, one
-evaluation period with one datapoint. Thresholds are owner defaults, not AWS values.
-
-| Key | Metric | Statistic / period | Default threshold | Action when it fires |
-| --- | --- | --- | --- | --- |
-| `occ_conflicts` | `OccConflicts` | Sum, 300 s | > 100 | Check client retries on SQLSTATE 40001, shorten transactions, spread hot keys |
-| `query_timeouts` | `QueryTimeouts` | Sum, 300 s | >= 1 | Find slow statements (300 s transaction limit), add indexes, split transactions |
-| `total_dpu` | `TotalDPU` | Sum, 3600 s | > 13699 | Cost alarm; check ReadDPU, WriteDPU, ComputeDPU for the workload that grew |
-| `connection_count` | `ClusterConnectionCount` | Maximum, 300 s | > 8000 | Near the 10,000-connection quota; check leaks, pool connections, request an increase |
-
-Renaming a key is a breaking change (the alarm is recreated). A `check` warns when alarms are on
-without `sns_topic_arn`. Source: [Monitoring with CloudWatch](https://docs.aws.amazon.com/aurora-dsql/latest/userguide/cloudwatch-monitoring.html).
-
-## Backup and recovery
-
-**A default cluster has no backup.** Native point-in-time recovery is off by default and cannot be
-turned on in provider 6.75.0 (`aws_dsql_cluster` has no PITR argument), and `backup.create`
-defaults to `false`. So a cluster created with the defaults has no recovery point of any kind; it
-can be restored only from AWS Backup, and only if `backup.create = true` was set before the data
-was lost. Set `backup.create = true` for any cluster whose data must survive deletion or
-corruption.
-
-AWS Backup supports Aurora DSQL, so the module backs the cluster up through the child module
-`storage/backup` (`source = "../../storage/backup"`; standard 03 section 3.2) when
-`backup.create = true`. With `create = false` (the default) the module creates no backup resources
-and `backup_plan_arn` and `backup_vault_arn` are `null`.
-
-- **Vault.** `backup.vault = "create"` (default) creates the vault `<application>-<environment>-<name>`
-  encrypted with `kms_key_arn`; `"existing"` uses `backup.vault_arn` (same account and Region,
-  already encrypted with `kms_key_arn`; `storage/backup` checks both at plan). AWS Backup fully
-  manages Aurora DSQL, so recovery points are encrypted with the vault key, independent of the
-  cluster key.
-- **Plan and selection.** One rule `daily` at `backup.schedule` (default `cron(0 5 ? * * *)` UTC)
-  keeps recovery points `backup.retention_days` (default 35). The one selection `dsql` names this
-  cluster by ARN; AWS assigns the identifier, so the ARN is known once the cluster exists. Because
-  the resource is named explicitly, the AWS Backup service opt-in setting does not apply (it is
-  required only for Aurora, Neptune and DocumentDB).
-- **Backup role.** `storage/backup` creates `<application>-<environment>-<name>-backup` with
-  `AWSBackupServiceRolePolicyForBackup` and an inline policy on `kms_key_arn`;
-  `permissions_boundary_arn` sets its boundary.
-- **Names.** The vault and plan names allow only `[A-Za-z0-9_-]`, so with `backup.create = true`
-  `application` and `name` are checked against that set at plan (the cluster itself accepts any tag
-  value character). Above 50 characters `storage/backup` truncates the names with a hash.
-- **Cross-Region copy.** `backup.copy_to_vault_arn` copies each recovery point to another vault,
-  off by default. A multi-Region restore needs an identical copy of the recovery point in each peer
-  Region, so for a multi-Region cluster point it at a vault in the peer Region (each Region's stack
-  backs up its own cluster). AWS Backup cannot restore three-Region clusters.
-- **Restore procedure** (only with `backup.create = true` and at least one recovery point). A
-  restore from an AWS Backup recovery point always creates a new cluster with a new identifier
-  and ARN. In AWS Backup, pick the recovery point and
-  set the cluster encryption key to this key (otherwise the restore uses the default AWS key) and
-  deletion protection on. Import the new cluster into a stack that uses this module, or create it with this
-  module and point clients at the new ARN, endpoint and endpoint service. The cluster policy uses
-  `Resource = "*"`, so it is valid on the restored cluster. Schedule a restore test manually: AWS
-  Backup restore testing does not support Aurora DSQL.
-- **Default.** Backup is off (`backup.create = false`); that suits disposable clusters only.
-  Production clusters must set `backup.create = true`.
-- Backup job alarms and notifications belong to `storage/backup`; this module does not pass them.
-  A vault with recovery points cannot be destroyed until they are deleted.
-
-Other recovery controls: deletion protection (default on), `force_destroy` (default off), and, for
-multi-Region clusters, the second Region. Sources:
-[Backup and restore for Aurora DSQL](https://docs.aws.amazon.com/aurora-dsql/latest/userguide/backup-aurora-dsql.html),
-[Using AWS Backup with Aurora DSQL](https://docs.aws.amazon.com/aurora-dsql/latest/userguide/aws-backup.html),
-[Aurora DSQL restore](https://docs.aws.amazon.com/aws-backup/latest/devguide/restore-auroradsql.html),
-[Feature availability by resource](https://docs.aws.amazon.com/aws-backup/latest/devguide/backup-feature-availability.html),
-[Service opt-in](https://docs.aws.amazon.com/aws-backup/latest/devguide/getting-started.html).
-
-## Validation placement and spec deviations
-
-Plan-time checks (standard 08 section 8.9), each with a negative test in `tests/unit.tftest.hcl`:
-`application` and `name` characters, rendered name at most 256, `environment`, `tags` at most 46
-distinct keys with the governance tags and no `aws:` key prefix,
-`kms_key_arn` form (no alias), the five key postconditions, `permissions_boundary_arn` form,
-`backup` (vault mode and `vault_arn` pairing, whole `retention_days` >= 1, `cron(...)` schedule,
-vault and copy ARN form, `application` and `name` in `[A-Za-z0-9_-]` when `backup.create = true`), `witness_region` pattern, peer ARN
-pattern (`cluster/` plus a 26-character `a-z0-9` identifier), at most one peer, `allowed_vpc_ids`
-pattern, `public_endpoint_allowed` with `allowed_vpc_ids`, unknown alarm keys, `sns_topic_arn`
-pattern; preconditions on the cluster (witness not the current Region) and on the peering (peer
-Region not the current Region and not the witness Region).
-
-Deviations from the discovery spec:
-
-- The witness-versus-current-Region precondition sits on `aws_dsql_cluster.this` (`dsql.tf`), not
-  in `peering.tf`, so it also catches a multi-Region cluster created without peers (the peering
-  resource does not exist then).
-- The policy JSON is built with `jsonencode` in `locals.tf` instead of `aws_iam_policy_document`
-  in `data.tf`, so the unit tests can assert the statement (a mocked data source returns no real
-  JSON). Standard 08 section 8.8 allows policy JSON in locals.
-- KP1 lists `kms:DescribeKey` in its own statement without the encryption-context condition, as
-  in the AWS example; DescribeKey carries no encryption context.
-- Backup is off by default (`backup.create = false`). Standard 03 section 3.2 asks for an AWS
-  Backup plan and vault when AWS Backup supports the resource type, which it does for Aurora DSQL.
-  The default follows the module owner's decision (off), under a standard 03 section 3.2 waiver.
-  A default cluster therefore has no recovery point; production clusters must set
-  `backup.create = true` (see Backup and recovery).
-
-## Known caveats and recreation risks
-
-- Changing `multi_region.witness_region`, or moving between single-Region and multi-Region,
-  replaces the cluster. The data is lost unless `backup.create = true` left a recovery point to
-  restore from. Deletion protection blocks the destroy, so the apply fails safely until protection
-  is lifted.
-- Changing `peer_cluster_arns` after peering replaces the peering resource, which AWS rejects
-  outside `PENDING_SETUP`.
-- With the default policy, clients outside a VPC cannot connect; create the interface endpoint
-  first.
-- Changing `application`, `environment` or `name` only retags the cluster (it has no name), but
-  with `backup.create = true` it replaces the backup vault, plan, selection and role (they are
-  named after it). A vault that
-  holds recovery points cannot be destroyed, so that apply fails until they are deleted or
-  `backup.vault = "existing"` keeps the old vault.
-- With `backup.create = true` and `backup.vault = "create"`, changing `kms_key_arn` replaces the
-  backup vault (a vault's key cannot change).
-
-## Quotas and limits
-
-From [Cluster quotas and database limits](https://docs.aws.amazon.com/aurora-dsql/latest/userguide/CHAP_quotas.html):
-20 single-Region and 5 multi-Region clusters per account per Region; 10,000 connections per
-cluster, 100 new connections per second (burst 1,000); 300-second maximum transaction time;
-3,000 rows and 10 MiB modified per transaction. Quotas are not checked at plan time.
+| --- | --- | :---: |
+| `id` | ID of the cluster, which AWS chooses. | No |
+| `arn` | ARN of the cluster. For `peer` of the other call, and for `log_sources` of `observability/cloudwatch/export`. | No |
+| `private_endpoint` | Host name for apps in a VPC with an endpoint. For the environment variables of `compute/lambda` or `compute/ecs`. | No |
+| `endpoint` | Public host name, for `public_access = true`. | No |
+| `port` | 5432. For the rules in `network/security-group`. | No |
+| `vpc_endpoint_service_name` | For `service_name` in `network/vpc-endpoint`. | No |
+| `connect_policy_json` | IAM policy to connect as a normal user. For `inline_policies` of `security/iam/role`. | No |
+| `admin_connect_policy_json` | IAM policy to connect as `admin`. For `inline_policies` of `security/iam/role`. | No |
+| `role_arn` | Role that writes to Kinesis. For the policy of the Kinesis stream. `null` without streams. | No |
+| `stream_arns` | Label to ARN of each stream. | No |
+| `alarm_arns` | Alarm key to ARN, for a composite alarm. | No |

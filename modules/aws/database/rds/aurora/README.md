@@ -1,602 +1,1192 @@
 # AWS Aurora Module
 
-Creates one encrypted Amazon Aurora cluster (`aurora-postgresql` by default, or `aurora-mysql` 8.x)
-with a writer and `ha.reader_count` readers, Serverless v2 (`db.serverless`) by default or a
-provisioned instance class. It builds the DB subnet group from caller-owned subnets, a cluster
-parameter group that enforces TLS, one KMS-encrypted log group per exported log type, an Enhanced
-Monitoring role, and optional alarms and role associations. The master password is managed by RDS
-in Secrets Manager (default) or passed write-only. Optionally it makes the cluster the primary of an
-Aurora global database (created by the module or an existing one) and adds read-only secondary
-clusters in up to 10 other Regions. It is the relational database other modules and applications
-reach through `endpoint`, `reader_endpoint`, `global_endpoint`, `regional_endpoints`,
-`master_user_secret_arn` and `consumer_policy_json`.
+Creates one Aurora cluster in one Region, with PostgreSQL or MySQL. All instances share one storage that keeps the data in three zones and grows
+by itself. A second call in another Region makes a global database.
+
+With only the required inputs you get two private serverless instances, a writer and a reader. They grow with the load up to 4 ACU (about 8 GiB of
+memory each) and pause after 5 minutes without a connection. The data is encrypted with your key, TLS is forced, backups go back 7 days, IAM login
+works, and nobody can delete the cluster by accident.
+
+> **The first connection after a pause waits about 15 seconds, and 30 seconds or more after a day.** Give the app a longer connection timeout and let
+> it try again. For a database that must always answer at once, set `serverless = { min_capacity = 0.5 }` or more, or use a fixed `instance_class`.
 
 ### Architecture & Managed Resources
 
-![database/rds/aurora architecture: caller inputs, owned resources per Region, outputs](docs/architecture.svg)
+```mermaid
+flowchart LR
+  app[App] -->|"endpoint, reader_endpoint, TLS"| cluster[aws_rds_cluster.this]
+  app -->|"proxy.endpoint, TLS"| proxy["module.proxy[0]"] --> cluster
+  secret["Your secret"] -->|"master_user.secret_arn, write-only"| cluster
+  key["security/kms"] -->|kms_key_arn| cluster
+  subnets["network/vpc"] -->|subnet_ids| group[aws_db_subnet_group.this] --> cluster
+  sg["network/security-group"] -->|security_group_ids| cluster
+  parameters[aws_rds_cluster_parameter_group.this] --> cluster
+  cluster --> instances["aws_rds_cluster_instance.this, one for each entry of instances"]
+  instances --> endpoints[aws_rds_cluster_endpoint.this]
+  scaling[aws_appautoscaling_policy.readers] -->|more readers| cluster
+  global["aws_rds_global_cluster.this[0]"] --> cluster
+  global -->|global_id| second["Second call in another Region"]
+  cluster --> stream[aws_rds_cluster_activity_stream.this] --> kinesis[Kinesis]
+  cluster --> etl[aws_rds_integration.this] --> redshift[Redshift]
+  cluster --> logs[observability/cloudwatch/log-group]
+  cluster --> alarms[observability/cloudwatch/alarm]
+  rules[aws_cloudwatch_event_rule.alert] --> topic[SNS topic]
+```
 
-| Resource | File | Created when |
+| Resource | Created | Controlled by |
 | --- | --- | --- |
-| `aws_rds_cluster.this` (`engine_mode = "provisioned"`, encrypted with `kms_key_arn`, Serverless v2 scaling when `db.serverless`) | `aurora.tf` | Always |
-| `aws_rds_cluster_instance.this["i1".."iN"]` (`i1` writer, tier 0; readers round-robin over the sorted subnet AZs at create; `availability_zone` in `ignore_changes`) | `aurora.tf` | Always; `1 + ha.reader_count` instances |
-| `aws_db_subnet_group.this` | `subnet_group.tf` | Always |
-| `aws_rds_cluster_parameter_group.this` (TLS parameters plus `parameters`, `create_before_destroy`) | `parameter_group.tf` | Always |
-| `aws_rds_cluster_role_association.this[<key>]` | `role_association.tf` | One per `associated_roles` entry |
-| `module.monitoring_role[0]` (`security/iam/role`, trusts `monitoring.rds.amazonaws.com`, `AmazonRDSEnhancedMonitoringRole`) | `iam.tf` | `monitoring.enhanced.enabled = true` (default) |
-| `module.log_group[<type>]` (`observability/cloudwatch/log-group`, `/aws/rds/cluster/<cluster_identifier>/<type>`) | `log_group.tf` | One per exported log type; created before the cluster exports to it |
-| `module.alarms[0]` (`observability/cloudwatch/alarm`) | `alarms.tf` | `alarms.create = true` |
-| `data.aws_caller_identity.current`, `data.aws_partition.current`, `data.aws_region.current`, `data.aws_kms_key.this` | `data.tf` | Always (inline key check, ARNs) |
-| `data.aws_rds_engine_version.this` | `data.tf` | Always (version prefix, parameter group family, exportable log types, global support) |
-| `data.aws_subnet.this[<label>]`, `data.aws_security_group.this[<index>]` | `data.tf` | Always (late network checks) |
-| `aws_rds_global_cluster.this[0]` (`<rendered_name>-global`, `source_db_cluster_identifier` = the primary, `force_destroy = true`, deletion protection from `protection`) | `global_cluster.tf` | `global.cluster = "create"` |
-| `data.aws_rds_global_cluster.this[0]` (engine, version, encryption and per-Region member checks), `check.global_primary` (warning) | `data.tf` | `global.cluster = "existing"` |
-| `aws_rds_cluster.secondary[<region>]` (read-only, joins the global cluster, `source_region` = the primary's Region, encrypted with the secondary's `kms_key_arn`) | `secondary.tf` | One per `global.secondaries` entry |
-| `aws_rds_cluster_instance.secondary["<region>/i1".."iN"]` | `secondary.tf` | `instance_count` per secondary (0 = headless) |
-| `aws_db_subnet_group.secondary[<region>]`, `aws_rds_cluster_parameter_group.secondary[<region>]` (same family, TLS parameters and `parameters` as the primary) | `secondary.tf` | One per secondary |
-| `aws_cloudwatch_log_group.secondary["<region>/<type>"]` (secondary key, `logging.retention_in_days`, `STANDARD`) | `secondary.tf` | One per secondary and exported log type |
-| `data.aws_caller_identity.secondary[0]`, `data.aws_kms_key.secondary[<region>]`, `data.aws_rds_engine_version.secondary[<region>]`, `data.aws_subnet.secondary[...]`, `data.aws_security_group.secondary[...]` (through `aws.secondary`) | `data.tf` | With secondaries (same account, inline key check, version and network checks per Region) |
+| `aws_rds_cluster.this` | Always | Most inputs |
+| `aws_rds_cluster_instance.this[<label>]` | Always, except with `limitless` | `instances`, `instance_class`, `public_access` |
+| `aws_db_subnet_group.this`, `aws_rds_cluster_parameter_group.this` | Always | `subnet_ids`, `parameters` |
+| `terraform_data.created` | Always | Remembers the version and the kind of key at the start. Not in AWS |
+| `aws_rds_shard_group.this[0]` | With `limitless` | `limitless`, `public_access` |
+| `aws_rds_cluster_endpoint.this[<label>]` | With `endpoints` | `endpoints` |
+| `aws_appautoscaling_target.readers[0]`, `aws_appautoscaling_policy.readers[0]` | With `reader_auto_scaling` | `reader_auto_scaling` |
+| `aws_rds_global_cluster.this[0]` | With `global.create` | `global` |
+| `aws_rds_cluster_role_association.this[<feature>]` | With `associated_roles` | `associated_roles` |
+| `aws_rds_cluster_activity_stream.this[0]` | With `activity_stream` | `activity_stream` |
+| `aws_rds_integration.this[<label>]` | With `integrations` | `integrations` |
+| `module.role[0]` ([`security/iam/role`](../../../security/iam/role/README.md)) | With `enhanced_monitoring`, unless you set `role` | `managed_policy_arns`, `permissions_boundary_arn` |
+| `module.proxy[0]` ([`database/rds/proxy`](../proxy/README.md)) | With `proxy` | `proxy` |
+| `module.log_group[<type>]` ([`observability/cloudwatch/log-group`](../../../observability/cloudwatch/log-group/README.md)) | With `logs.create` | `logs` |
+| `module.alarms` ([`observability/cloudwatch/alarm`](../../../observability/cloudwatch/alarm/README.md)) | With `alarms.create` | `alarms` |
+| `aws_cloudwatch_event_rule.alert[<label>]` and its target | With `alerts` | `alerts` |
 
-There is no top-level `create`. The cluster, its instances, the subnet group and the parameter group
-are always created. Optional parts have their own switch (`monitoring.enhanced.enabled`,
-`alarms.create`, `global.cluster`) or are empty collections (`associated_roles`,
-`logging.exports = []`, `global.secondaries`).
+#### Choosing inputs
 
-**Owned and referenced resources.** Owned: everything above. Referenced (inputs, never created): the
-KMS key, the subnets and security groups (`network`), the alarm SNS topic, the permissions boundary,
-the associated IAM roles, an existing global cluster (`global.cluster = "existing"`), and the
-secondary Regions' keys, subnets and security groups. The module creates no KMS key, no security
-group, no Secrets Manager secret of its own, no SNS topic, no AWS Backup plan or vault, no RDS Proxy
-and no Application Auto Scaling resource.
-
-**Not managed (account-wide or Region-wide).** `aws_rds_certificate` (the Region default CA), the
-`RDSOSMetrics` log group (account and Region level, 30-day default retention), the RDS and
-Application Auto Scaling service-linked roles, AWS Backup opt-in and default Region encryption
-settings. Cross-account resources are out of scope: every secondary is in the primary's account.
-
-**Out of scope.** Multi-AZ DB clusters (`mysql`/`postgres` engines), Serverless v1, Limitless, parallel
-query, backtrack, Kerberos, restore and import paths (`snapshot_identifier`,
-`restore_to_point_in_time`, `s3_import`), custom endpoints, event subscriptions, zero-ETL, the Data
-API, database activity streams, a separate instance parameter group, and mixed Serverless v2 and
-provisioned instances (all instances share `capacity.instance_class`). For global databases: write
-forwarding, the RPO setting (`rds.global_db_rpo`; set it through `parameters` if needed), headless
-promotion, cross-account members, alarms and role associations in secondary Regions, and Aurora
-Auto Scaling on secondaries (AWS does not support it).
-
-**Design decisions and sources.**
-
-| Decision | Source |
+| You need | Use |
 | --- | --- |
-| Serverless v2 is the default class; Serverless v1 is not offered | [Aurora Serverless v2](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/aurora-serverless-v2.how-it-works.html) |
-| Writer `i1` and readers in different AZs; `multi_az = true` needs a reader | [Aurora high availability](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/Concepts.AuroraHighAvailability.html) |
-| Instance AZ set at create, then in `ignore_changes`, so a new subnet never replaces an instance | Provider `aws_rds_cluster_instance` docs (`availability_zone` forces replacement) |
-| Log groups created before the cluster, with CMK and retention | [Publishing Aurora logs to CloudWatch Logs](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/AuroraMySQL.Integrating.CloudWatch.html) |
-| Managed master password in Secrets Manager with `kms_key_arn` | [Password management with Secrets Manager](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/rds-secrets-manager.html) |
-| Monitoring and Performance Insights set on the cluster | [Enhanced Monitoring](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/USER_Monitoring.OS.Enabling.html), [Performance Insights](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/USER_PerfInsights.html) |
-| `database_insights_mode` is always set (`standard` unless `advanced` is asked for) | Provider `aws_rds_cluster` docs; the console defaults to Advanced, which costs more |
-| One Region key for storage, backups, snapshots, PI and logs | [Encrypting Aurora resources](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/Overview.Encryption.html) |
-| Backups are native (continuous, PITR) | [Backing up and restoring Aurora](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/Aurora.Managing.Backups.html) |
-| Global databases: up to 10 secondary Regions, one cluster per Region, Secrets Manager managed passwords not supported, no Aurora Auto Scaling on secondaries, auto minor upgrades have no effect on members | [Aurora global databases](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/aurora-global-database.html) |
-| Memory-optimized classes; cluster names unique across Regions (secondaries append the Region); primary readers at most 15 minus the number of secondaries; secondaries up to 16 instances | [Configuration requirements](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/aurora-global-database.configuration.requirements.html) |
-| Same engine and engine version in every Region; `source_region` = the primary's Region for an encrypted secondary | [Adding an AWS Region](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/aurora-global-database-attaching.html) |
-| Engine and version support per Region (checked by the engine lookup in each Region) | [Supported Regions and engines](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/Concepts.Aurora_Fea_Regions_DB-eng.Feature.GlobalDatabase.html) |
-| Switchover needs the same major and minor version (patch level depends on the engine); failover to a headless MySQL secondary needs an instance first | [Switchover and failover](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/aurora-global-database-disaster-recovery.html) |
-| Global upgrades run on the global cluster (`modify-global-cluster`); individual minor upgrades go secondaries first | [Upgrading a global database](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/aurora-global-database-upgrade.html) |
-| Global cluster from the existing primary (`source_db_cluster_identifier`, `force_destroy`), `ignore_changes` on `global_cluster_identifier`, `replication_source_identifier` and secondary `engine_version` | Provider `aws_rds_global_cluster` and `aws_rds_cluster` docs (6.75.0) |
-| One `aws.secondary` provider for every secondary Region, each resource with its own `region` argument | Provider 6.x resource-level `region` argument; Terraform cannot pick a provider per `for_each` instance |
-| Security best practices | [Security in Aurora](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/UsingWithRDS.html) |
+| A database for tests, or one that is often idle | The defaults, with `instances = { a = {} }` for one instance |
+| A small database that always answers at once | `serverless = { min_capacity = 0.5 }` |
+| Steady load | A fixed `instance_class`, such as `db.r8g.large` |
+| More reads, and the load changes | Serverless readers, or `reader_auto_scaling` with fixed instances |
+| Reports that must not slow down the app | One instance with `promotion_tier = 15`, and an entry in `endpoints` for it |
+| A copy of production for a test | `restore = { source_cluster_id = "...", clone = true }` |
+| To undo a mistake | `restore` into a second cluster, to the second before it |
+| A copy in another Region | `global`, see [Several Regions](#several-regions) |
+| Many reads and writes to storage | `io_optimized`: AWS says it pays off when I/O is 25 percent or more of the bill |
+| More writes than the largest instance can take, or more than 256 TiB | `limitless`, see [Limitless](#limitless) |
+| Many short connections, such as from Lambda | `proxy = {}` and `iam_users`, see [Proxy](#proxy). The cluster then never pauses |
+
+#### One for many, or one each?
+
+You pay for the instances and the storage, not for each database in the cluster. Small apps can share one.
+
+| Situation | Better |
+| --- | --- |
+| Several small apps, tests, internal tools | One cluster. Make a database and a user for each app with SQL |
+| Apps that are idle at different times | One each, serverless with `min_capacity = 0`: a shared cluster pauses only when nobody uses it |
+| An app with much load, or its own version, restore or Region | One each. An upgrade and a restore are always for the whole cluster |
+| Data that other teams must never reach | One each, with its own key and security group |
+
+`iam_users` are users of the whole cluster. What each may do in which database, you set with SQL.
+
+#### Before the first apply
+
+**The password must be in the secret first.** Make the secret with `security/secrets-manager` (`terraform apply -target=module.database_password`),
+store the value by hand, then apply the rest. The secret holds `{"password": "..."}`, or only the password: 8 to 41 characters, without spaces,
+`/`, `"` and `@`. The user guide of AWS allows more characters for PostgreSQL, but the API reference does not, so the module takes the smaller limit.
+The same counts for the 16 characters of `master_user.name`.
+
+**Terraform reads the secret in every plan and apply**, but sends the password only when the cluster is made or `password_version` goes up. Every role
+that runs plan or apply needs `secretsmanager:GetSecretValue`, and `kms:Decrypt` for the key of the secret. If the secret is empty or has a
+password that AWS does not take, every plan stops, also for other changes.
+
+- The password goes to AWS through a write-only argument. **It is not in the state, not in the plan and not in an output.**
+- For a new password: store it in the secret, then raise `master_user.password_version`. It changes at once.
+
+**The security group** must allow the output `port` from the app. The module opens nothing.
+
+#### Instances
+
+- **AWS decides who is the writer**: at the start the first one that is ready, later the one with the lowest `promotion_tier` when the writer
+  fails. Terraform does not care which one it is, so a failover changes nothing in the plan. To choose: `aws rds failover-db-cluster
+  --db-cluster-identifier <name> --target-db-instance-identifier <instance>`.
+- **Zones:** AWS picks "an appropriate zone" for each instance. If you must be sure, name them with `availability_zone`. With one instance, a
+  failure means a wait of some minutes until AWS has made a new one. The data is safe in both cases.
+- Renaming a label makes a new instance and deletes the old one. Add the new one first, in an apply of its own.
+- `db.t3` and `db.t4g` are for tests. A global database, the Data API and the activity stream do not work with them.
+
+#### Serverless
+
+- One ACU is about 2 GiB of memory with the CPU for it. You pay for what each instance uses, not for `max_capacity`.
+- **PostgreSQL has at most 2,000 connections with a `min_capacity` of 0 or 0.5.** AWS advises at least 2 ACU when you use Database Insights.
+- After a change of `max_capacity`, some parameters such as `max_connections` need a restart.
+- A mix works: fixed and `db.serverless` instances in one cluster.
+
+- **Versions:** the pause needs at least PostgreSQL 15.7, 16.3, 17.4 or 18.3, or MySQL 3.08.0. For an older one set `min_capacity = 0.5`, the plan tells
+  you. More than 128 ACU needs at least 15.5, 16.1 or 3.06.0, and the plan does not check that.
+
+**These things prevent the pause**, and AWS gives no error:
+
+| What | Which instances stay awake |
+| --- | --- |
+| An open connection, also from a connection pool | The instance |
+| A proxy, from this module or another one | All |
+| A global database | In the primary the writer, and readers with `promotion_tier` 0 or 1. In the other Regions all |
+| `integrations`, logical replication or binlog | The writer, and readers with `promotion_tier` 0 or 1 |
+| A reader that is awake | The writer |
+
+A reader with `promotion_tier` 0 or 1, like the default 1, pauses and grows together with the writer. From 2 on, it does so by itself. Jobs of
+`pg_cron` or the MySQL event scheduler do **not** wake up a paused instance: they are skipped.
+
+#### Reader auto scaling
+
+- AWS adds readers with names like `application-autoscaling-...`. **Terraform does not know them.** The next plan is empty, and AWS removes only
+  readers that it made itself. They get the tags of the writer, but `alerts` do not name them.
+- A new reader has the class of the writer. So give the writer and its replacements the same class.
+- **Before `terraform destroy`:** set `reader_auto_scaling = null` and apply, then delete the readers `application-autoscaling-...` of this cluster
+  by hand: `aws rds delete-db-instance --db-instance-identifier <name>`. The provider does not delete them, and AWS refuses to delete a cluster
+  that still has one. Look for them too when you only turn the scaling off.
+- `max_readers` counts all readers. The ones in `instances` always stay: add an entry there for a larger minimum.
+
+#### Several Regions
+
+A global database copies everything to other Regions, usually in less than a second. One call of this module is one cluster in one Region:
+
+```hcl
+module "orders_virginia" {
+  # ...
+  cluster_name = "shop-prod-orders-virginia"
+  global       = { create = true }
+}
+
+module "orders_ireland" {
+  # ...
+  providers    = { aws = aws.ireland }
+  cluster_name = "shop-prod-orders-ireland"
+  global       = { id = module.orders_virginia.global_id, primary_region = "us-east-1" }
+}
+```
+
+- The global database is `<cluster name>-global`. Both calls can be in the same run. The cluster names must differ, also over Regions.
+- The second call has no `master_user` and no `database_name`: it gets all data and users from the first. It needs its own key, network, parameters,
+  roles, logs and alarms. Keep `engine_version` and `parameters` the same in all calls.
+- Up to 10 more Regions, and only one cluster in each.
+- **A running cluster can become global**: add `global = { create = true }`. The module sees that the cluster is there and makes it the primary.
+- **Writes** go only to the primary. The output `global_endpoint` always points to it. With `write_forwarding = true` a reader in another Region
+  passes simple writes on.
+
+**When a Region fails, or you want to move:**
+
+1. Planned: `aws rds switchover-global-cluster --global-cluster-identifier <global id> --target-db-cluster-identifier <ARN>`. No data is lost.
+   In an emergency: `aws rds failover-global-cluster ... --allow-data-loss`.
+2. **The next plan does not undo it.** The module ignores which cluster is the primary.
+3. Keep `engine_version`. While the first cluster is not the primary, change nothing in it that only a writer can do, such as `password_version`, `integrations` or
+   `reader_auto_scaling`. Zero-ETL stops after a failover and must be made again. Auto scaling does not work there.
+4. `primary_region` can stay as it is: it only counts when the cluster is made.
+
+If somebody detaches a cluster, it stays alone, and every plan warns you. AWS cannot add a running cluster again: make a new second one.
+
+**Delete it** in this order: set `deletion_protection = false` in all calls and apply. Then remove the calls of the other Regions, then the first
+one. In one `terraform destroy` Terraform does the same by itself. Switch back to the first cluster before, because AWS deletes the primary last.
+
+**To keep the clusters and only end the global database:** first apply `deletion_protection = false` in all calls. Then, in one more apply, remove
+`global` from all calls, and give the other Regions a `master_user` with the user name of the first cluster. This sets their password again. If AWS
+refuses that while a cluster is still leaving, apply once more. Then turn the protection on again.
+
+#### Upgrades
+
+| Upgrade | What to do |
+| --- | --- |
+| Minor version, one Region | AWS does it in the maintenance window (`updates.auto_minor`). Or raise `engine_version`: it also waits for the window, or runs at once with `updates.immediately` |
+| Minor version, global | AWS never does it by itself. Raise `engine_version` in all calls. The global database upgrades all clusters, at once |
+| Major version | `updates = { allow_major = true, immediately = true }` and the new `engine_version`, in all calls. **There is no way back.** Try it on a clone first |
+
+- When AWS already has a newer minor version than `engine_version`, the plan stays empty. In a global database the plan stops and tells you the version.
+- Before a major version, stop the activity stream and look at replication slots and at the parameters: the module makes a new parameter group for
+  the new version. In a global database AWS puts the default parameters in place first, and Terraform changes them back at the end of the apply. Restart
+  the instances after it.
+- Blue/green deployments are the way with the shortest outage. See [What this module cannot set](#what-this-module-cannot-set).
+
+#### Parameters
+
+One parameter group for the whole cluster. These change **without a restart**, when the group is already in use:
+
+- PostgreSQL: `idle_in_transaction_session_timeout`, `lock_timeout`, `log_autovacuum_min_duration`, `log_connections`, `log_disconnections`,
+  `log_lock_waits`, `log_min_duration_statement`, `log_statement`, `log_temp_files`, `random_page_cost`, `ssl_min_protocol_version`,
+  `statement_timeout`, `timezone`, `work_mem`
+- MySQL: `general_log`, `innodb_lock_wait_timeout`, `innodb_print_all_deadlocks`, `interactive_timeout`, `long_query_time`, `max_allowed_packet`,
+  `server_audit_events`, `server_audit_excl_users`, `server_audit_incl_users`, `server_audit_logging`, `slow_query_log`, `wait_timeout`
+
+`ssl_min_protocol_version` and `tls_version` take only TLS 1.2 and 1.3.
+
+**All others wait for a restart of each instance**, also if AWS could change them at once: `aws rds reboot-db-instance --db-instance-identifier
+<instance>`. A new cluster starts with all of them. The module always sets `rds.force_ssl` or `require_secure_transport`, and you cannot turn them off.
+
+#### Log in with IAM
+
+1. Name the users in `iam_users`, and give the output `connect_policy_json` to the role of the app.
+2. Make the user in the database. PostgreSQL: `CREATE USER orders_app; GRANT rds_iam TO orders_app;`. MySQL: `CREATE USER orders_app IDENTIFIED WITH
+   AWSAuthenticationPlugin AS 'RDS';`.
+3. The app asks for a token (`aws rds generate-db-auth-token`) and uses it as the password, with TLS. It is good for 15 minutes.
+
+An administrator of the account can log in as any such user. IAM login needs 300 to 1000 MiB of memory.
+
+#### Proxy
+
+`proxy = {}` puts an RDS Proxy in front of the cluster: a pool of open connections that many clients share. It logs in to the database with IAM as the
+users in `iam_users`, so there is no password. Give the app the output `proxy.endpoint`, and its role `proxy.user_connect_policy_json["<user>"]`.
+
+| It helps with | It does not help with |
+| --- | --- |
+| Many short connections, such as from Lambda | A few apps that keep their own connections open |
+| More clients than the database can take | Sessions with `SET`, temporary tables or locks: they hold a connection for themselves |
+| Shorter errors when the writer fails | A database that shall pause to save money |
+
+- **It costs money every hour, also without traffic**: for each vCPU of the instances, or for each ACU of serverless ones with a minimum of eight. Each
+  entry in `proxy.endpoints` costs extra.
+- **Serverless instances never pause behind a proxy**, because it keeps connections open. With `min_capacity = 0`, also the default, every plan
+  warns. Set `serverless = { min_capacity = 0.5 }` or more, and the warning ends.
+- **Security groups:** the proxy uses those of the database, if you set none, and takes at most 5. Then this group needs a rule in and a rule out for itself, on the port of
+  the database, and a rule in from the app on `proxy.port`. An own group for the proxy is clearer, see the complete example.
+- `proxy.port` is always 5432 or 3306, also when the database has another `port`.
+- **Passwords:** `proxy.secrets` for users that have one. `proxy.role`, `managed_policy_arns` and `permissions_boundary_arn` are only for the role of
+  the proxy, not for the one of Enhanced Monitoring.
+- **Endpoints:** `proxy.endpoint` goes to the writer. For reads add `endpoints = { reader = {} }`: it needs a second instance. A proxy uses all readers: the
+  parts in the input `endpoints` of the cluster do not work through it.
+- **Global database:** use one proxy in each Region. In a Region that is not the primary the main address refuses every query, so an address for reads is
+  required there. After a failover send the writes to the proxy of the new primary. With `write_forwarding`, lower `pool.max_connections_percent`
+  by the value of `aurora_fwd_writer_max_connections_pct`.
+- **New subnets mean a new proxy**, with an outage of some minutes. To change only those of the database, first set `proxy.subnet_ids` to the old ones.
+- **Restore:** a restored cluster needs its own proxy, its address is new, and the call needs another `name`: see [Restore](#restore). The users come with
+  the data.
+- **Order:** the proxy is made after the instances, and deleted before them. Turning it off or on does not touch the cluster.
+- The proxy has the name of the cluster, or `proxy.name`. A new name also gives a new address.
+- The log group `/aws/rds/proxy/<name>` uses the key of this module, so the key policy must allow it.
+
+AWS takes these versions, and the plan stops for older ones: PostgreSQL 15.2, 16.1, 17.4, 18.3, MySQL 3.01.0 and all of 8.4. Some Regions have no
+proxy, or not in every zone.
+
+All fields are explained in [`database/rds/proxy`](../proxy/README.md). **Use that module by itself** for a second proxy, for a database made elsewhere, for
+IPv6, or when another team owns the proxy.
+
+#### Limitless
+
+Aurora PostgreSQL Limitless Database is one database whose tables are spread over many instances (shards). Other instances (routers) take the SQL and
+send it to the right shards. AWS makes, grows and replaces all of them. For the app it is one address.
+
+```hcl
+engine_version = "16.11-limitless"
+limitless      = { min_capacity = 16, max_capacity = 400, standby_copies = 1 }
+```
+
+| Use it when | Do not use it when |
+| --- | --- |
+| One writer, also the largest, is not enough | A larger `instance_class`, more readers or `io_optimized` solve it |
+| Nearly every query names one customer, order or other key | Queries join everything with everything |
+| You can choose this key for each large table now | The app needs something from the list below |
+
+- **It is limitless from the start, or never.** AWS cannot change a cluster in either direction, and the plan stops. Move the data with SQL (`COPY`).
+- **The minimum always runs and costs money**: at least 16 ACU, about 32 GiB of memory, with no pause. Each standby copy adds the full compute again.
+  I/O-Optimized storage, 31 days of insights, Enhanced Monitoring and the logs cost extra too.
+- **You split the tables with SQL.** A new table is a standard table on a single shard. Say how a table is split before you create it:
+
+```sql
+SET rds_aurora.limitless_create_table_mode = 'sharded';
+SET rds_aurora.limitless_create_table_shard_key = '{"customer_id"}';
+CREATE TABLE orders (customer_id bigint, order_id bigint, PRIMARY KEY (customer_id, order_id));
+```
+
+- **Connect** to the output `endpoint` and the database `postgres_limitless`. `reader_endpoint` is null: a router serves reads and writes.
+- **Capacity** is for all instances together. `max_capacity` at the start also decides how many routers and shards there are: up to 400 gives 2 and 2. Later
+  changes of the capacity work in place, but this number stays; more shards and routers come with SQL. Restart the group after a change of
+  `max_capacity` when you need more connections: `aws rds reboot-db-shard-group`.
+- `standby_copies` can change in place. 2 needs subnets in three zones. With 0, nothing takes over at once when an instance fails.
+- `public_access` cannot change later: the plan stops.
+- **The module turns on what AWS needs**: `io_optimized`, `insights` with 31 days, `enhanced_monitoring` with 60 seconds, and the PostgreSQL log with your key and
+  3 days. You can choose more, but not turn them off. There are two log groups, one for the cluster and one for the shards.
+- **Only minor upgrades**, with `engine_version`.
+- **Alarms:** `capacity`, `cpu`, `memory` and `transaction_ids`, and `reader_lag` with standby copies. `connections` exists too, but AWS does not name its
+  dimensions, so the module refuses it. For the others there is no metric.
+- **Alerts:** also take `maintenance`: AWS sends there that a split of a shard waits for you, or has failed.
+- **Not confirmed:** AWS offers IAM login, but no page says if the policy needs the ID of the cluster, as in `connect_policy_json`, or of the shard group
+  (`shardgroup-...`). For `database_name`, AWS documents only `postgres_limitless`.
+- **Deleting:** the instances go first, then the cluster with its final snapshot. On a protected cluster the instances are deleted before AWS refuses: the
+  data is safe, but the database is offline until the next apply.
+- The role that runs Terraform needs `rds:CreateDBShardGroup`, `ModifyDBShardGroup`, `DeleteDBShardGroup` and `DescribeDBShardGroups`.
+- Up to 5 in a Region. Not in `ap-east-2` (Taipei), and not in the zone `use1-az3`.
+
+Refused at plan with `limitless`, because AWS does not support it: aurora-mysql, `proxy`, `instances`, `instance_class`, `serverless`, `reader_auto_scaling`, `endpoints`,
+`global`, `data_api`, `activity_stream`, `integrations`, roles for Lambda and machine learning, and major upgrades. AWS also has no AWS Backup, blue/green
+deployment, `pg_dump` or clone for it.
+
+**Restore:** AWS can do it, the provider cannot: it does not send the insights that AWS asks for. So `restore` is refused too. Restore the cluster with
+`aws rds restore-db-cluster-from-snapshot` or `restore-db-cluster-to-point-in-time`, with the name, subnet group and key that this module uses, then import it
+as `aws_rds_cluster.this`. The next apply adds the shard group. Without a shard group nobody can reach the data.
+
+The versions 16.4, 16.6 and 16.8 are at the end of their support: take 16.11 or later. See [examples/limitless](examples/limitless/main.tf).
+
+#### Data API
+
+`data_api = true` lets a role run SQL with `aws rds-data execute-statement`, without a connection. The role needs this, and a user and password in a
+secret:
+
+| Action | On |
+| --- | --- |
+| `rds-data:ExecuteStatement`, `BatchExecuteStatement`, `BeginTransaction`, `CommitTransaction`, `RollbackTransaction` | The output `arn` |
+| `secretsmanager:GetSecretValue`, and `kms:Decrypt` for its key | The secret |
+
+It always asks the writer, also for reads. An answer has at most 1 MiB.
+
+#### Roles for other services
+
+- **PostgreSQL:** the key in `associated_roles` is the feature: `s3Import`, `s3Export`, `Lambda`, `Comprehend`, `SageMaker` or `Bedrock`.
+- **MySQL:** the key is a label of yours. Also set the parameter for the service, such as `aws_default_s3_role` or `aws_default_lambda_role`, to the
+  same ARN. See [the MySQL example](#mysql).
+- The role must trust `rds.amazonaws.com`. AWS allows 5 roles for each cluster, and here each one for one feature.
+- The database also needs a network path to the service, such as an endpoint from `network/vpc-endpoint`.
+
+#### Zero-ETL
+
+- The target must be ready first: Redshift with `enable_case_sensitive_identifier`, and this cluster (output `arn`) as an authorized source.
+- The module sets the replication parameters. **In a running cluster, restart the writer first:** apply the parameters (set them in `parameters`),
+  restart, then move to `integrations`. In a new cluster nothing is needed.
+- AWS makes only one integration at a time. Add them one by one, or run `terraform apply -parallelism=1`.
+- PostgreSQL needs `data_filter`, and a primary key on every table. Without a filter, MySQL sends all tables.
+- Versions: at least PostgreSQL 16.4, 17.4 or 18.3, or MySQL 3.05.2. MySQL 8.4 does not work.
+- An integration cannot be repaired: change the target, and Terraform makes a new one. It copies everything again.
+
+#### Activity stream
+
+- Every login and statement goes to a Kinesis stream that AWS makes and encrypts with your key: output `activity_stream_name`. The reader needs
+  `kms:Decrypt` on the key.
+- **Starting and stopping restarts the cluster at once.** A change between `async` and `sync` does both.
+- `sync` waits until each event is stored. `async` is faster, and can lose events when something fails.
+- In a global database, turn it on in each call. Not available in China and GovCloud.
+
+#### Restore
+
+1. Add a second call with another `name`, and `restore` with a snapshot, or with the old cluster and a `time`. Another `cluster_name` alone is not
+   enough: roles, alarms and alerts are called `<application>-<environment>-<name>`. A second role with the same name fails, and the second call
+   would take the alarms and alerts of the first one.
+2. **Apply twice.** The provider cannot send all settings while it restores. The second apply turns on `insights` and `data_api`.
+3. Point the app to the new endpoint, then remove the old call.
+
+- `restore` counts only when the cluster is made. Later changes do nothing, and you can remove it: then `master_user` must be set.
+- A copy of a cluster starts with the version of the old one. A higher `engine_version` then upgrades it in the second apply.
+- Without `master_user`, the old user and password stay. With it, `name` must be the old name, and the password is new.
+- The copy gets the key of this call. With `encryption = "aws_key"` the snapshot must be encrypted already.
+- A clone works in the same Region. It costs storage only for what changes. For a cluster of another account, that account shares it with
+  `security/ram`.
+- A cluster from a point in time or clone is in Extended Support. The plan warns you, with the command to turn it off.
+
+#### Accounts and Regions
+
+| Need | How |
+| --- | --- |
+| Create it in another account | One call for each account: `providers = { aws = aws.<alias> }` |
+| Use it from another account | Connect the networks, with `network/vpc-peering` or `network/transit-gateway/hub`, and allow the port. For IAM login, make a role in this account with `connect_policy_json` that the other account may assume |
+| Create it in another Region | One call for each Region: `providers = { aws = aws.<alias> }` |
+| Copy it to other Regions | `global`, with a second call. See [Several Regions](#several-regions) |
+
+A global database works only inside one account. A snapshot can be shared with another account by hand, and restored there with `restore`.
+
+#### Lifecycle and recreation
+
+**The module never replaces a running cluster.** The provider would do it for these changes, and would delete the instances before AWS refuses to
+delete the cluster. So the plan stops with a message, and nothing changes:
+
+| Change | Instead |
+| --- | --- |
+| `application`, `environment`, `name`, `cluster_name` | Set `cluster_name` to the old name |
+| `engine`, or `limitless` on or off | A second cluster, and move the data |
+| `public_access` with `limitless` | Keep the old value |
+| `encryption`, `kms_key_arn` | Restore a snapshot into a second cluster with the new key |
+| `database_name`, `master_user.name` | Make databases and users with SQL |
+| Another major version, without `updates.allow_major` | See [Upgrades](#upgrades) |
+
+If the new key is made in the same run, the plan cannot see it, and the apply stops at the cluster. Log groups and insights may already use the new
+key: set the old one again and apply. The activity stream keeps its key and does not restart.
+
+These work in a running cluster:
+
+| Change | What happens |
+| --- | --- |
+| `instance_class` | The instance restarts, in the maintenance window or at once with `updates.immediately`. Every plan shows the change until then |
+| `port`, `activity_stream` | **All instances restart at once** |
+| `engine_version` | Short outage, see [Upgrades](#upgrades) |
+| `instances[*].availability_zone`, or a new label | A new instance; the data stays. **Never all in one apply** |
+| `integrations[*].target_arn` | A new integration that copies everything again |
+| `parameters` | See [Parameters](#parameters) |
+| `subnet_ids` | In place, only in the same VPC. AWS probably refuses to remove the subnet of an instance. **With `proxy` and no `proxy.subnet_ids`: also a new proxy**, and apps cannot connect through it for some minutes |
+| `io_optimized` | In place, on at most once in 30 days. With `r6gd`, `r6id` or `r8gd` it restarts the instances |
+| `insights` | In place. Go from `advanced` to `standard` first and then to `off`: no page says if AWS takes both in one step |
+| `limitless` (capacity and copies), `serverless`, backups, windows, alarms, `tags` | In place |
+| `logs` off, or a type less | The cluster stops sending first, then the log group and its data are deleted. The code has `create_before_destroy` on the cluster for this order: else AWS could make the group again, without your key and without an end date |
+
+**Deleting:** `deletion_protection` protects the cluster and its data, **but not the instances**. `terraform destroy` on a protected cluster first
+deletes all instances, and then stops. The data is safe, but the database is offline until you apply again. **A member of a global database is also detached
+before AWS refuses.** It cannot join again: you need a new second cluster. So set `deletion_protection = false` and apply before you remove a call.
+
+The final snapshot is
+`<cluster name>-final-<8 characters>`. The characters are new for each cluster, so a second delete works too. Automatic backups are deleted
+with the cluster.
+
+#### Argument coverage
+
+Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that sets it.
+
+| Resource | Argument | Input |
+| --- | --- | --- |
+| `aws_rds_cluster` | `cluster_identifier` | `application`, `environment`, `name`, or `cluster_name` |
+| | `engine`, `engine_version`, `database_name`, `port`, `tags`, `deletion_protection` | Same name |
+| | `master_username`, `master_password_wo`, `master_password_wo_version` | `master_user` |
+| | `db_subnet_group_name`, `db_cluster_parameter_group_name`, `vpc_security_group_ids` | The groups of the module, `security_group_ids` |
+| | `storage_encrypted`, `kms_key_id`, `storage_type`, `network_type` | Always on, `kms_key_arn`, `io_optimized`, always IPv4 |
+| | `cluster_scalability_type`, `engine_mode` | `limitless` |
+| | `serverlessv2_scaling_configuration` | `serverless` |
+| | `iam_database_authentication_enabled`, `enable_http_endpoint` | `iam_login`, `data_api` |
+| | `global_cluster_identifier`, `source_region`, `enable_global_write_forwarding` | `global` |
+| | `snapshot_identifier`, `restore_to_point_in_time` | `restore` |
+| | `backup_retention_period`, `preferred_backup_window` | `backup_retention_days`, `backup_window` |
+| | `skip_final_snapshot`, `final_snapshot_identifier`, `copy_tags_to_snapshot` | `final_snapshot`; tags are always copied |
+| | `preferred_maintenance_window`, `auto_minor_version_upgrade`, `allow_major_version_upgrade`, `apply_immediately` | `maintenance_window`, `updates` |
+| | `database_insights_mode`, `performance_insights_*` | `insights` |
+| | `enabled_cloudwatch_logs_exports` | `logs` |
+| | `engine_lifecycle_support` | Always without Extended Support |
+| | All others | See [Not covered](#not-covered) |
+| `aws_rds_cluster_instance` | `identifier`, `instance_class`, `promotion_tier`, `availability_zone` | `instances`, `instance_class` |
+| | `publicly_accessible` | `public_access` |
+| | `monitoring_interval`, `monitoring_role_arn` | `enhanced_monitoring`, `role` |
+| | Windows, updates, tags | As the cluster |
+| `aws_rds_cluster_endpoint` | `custom_endpoint_type`, `static_members`, `excluded_members` | `endpoints` |
+| `aws_rds_cluster_parameter_group` | `parameter`, `family` | `parameters`, `engine_version` |
+| `aws_db_subnet_group` | `subnet_ids` | Same name |
+| `aws_rds_global_cluster` | `global_cluster_identifier`, `engine_version`, `deletion_protection` | Always `<cluster name>-global`, `engine_version`, `deletion_protection` |
+| | `source_db_cluster_identifier`, `force_destroy` | Set by the module: a cluster that is there, and the opposite of `deletion_protection` |
+| `aws_rds_shard_group` | `min_acu`, `max_acu`, `compute_redundancy`, `publicly_accessible` | `limitless`, `public_access` |
+| | `db_shard_group_identifier` | The name of the cluster |
+| `aws_rds_cluster_role_association` | `feature_name`, `role_arn` | `associated_roles` |
+| `aws_rds_cluster_activity_stream` | `mode`, `kms_key_id` | `activity_stream`, `kms_key_arn` |
+| `aws_rds_integration` | `target_arn`, `data_filter`, `kms_key_id` | `integrations`, `kms_key_arn` |
+| | `additional_encryption_context` | Always `aurora-cluster = <cluster name>` with your key |
+| All | `region`, `timeouts` | Not inputs: the Region of the provider, and its waiting times |
+
+#### Not covered
+
+| Left out | Reason |
+| --- | --- |
+| `manage_master_user_password`, `master_password` | AWS would make a secret of its own, or the password would be in the state |
+| Multi-AZ DB cluster (`db_cluster_instance_class`, `allocated_storage`, `iops`) | That is RDS, not Aurora |
+| Aurora Serverless v1 (`engine_mode = "serverless"`, `scaling_configuration`) | Retired |
+| `domain`, `domain_iam_role_name` (login with Active Directory) | Niche. Use IAM login |
+| `s3_import`, `replication_source_identifier` | Only to move an old MySQL database once. A global database replaces the replica |
+| `availability_zones` of the storage | AWS picks three. A list of fewer makes the provider replace the cluster |
+| `db_parameter_group_name`, `db_instance_parameter_group_name` | The parameter group of the cluster has all parameters for the instances too |
+| `enable_local_write_forwarding` | Niche: it does not reach AWS with a restore, and the provider never reads it back. Let the app write to `endpoint` |
+| `backtrack_window` | Only MySQL, only when the cluster is made, not with a global database. Restore to a second does the same in a new cluster |
+| `network_type` = `DUAL` (IPv6) | Niche. Apps in the VPC reach IPv4 |
+| `ca_cert_identifier` | The default certificate of AWS is right. Another one restarts each new instance |
+| `monitoring_interval`, `monitoring_role_arn` of the cluster, except with `limitless` | AWS lets either the cluster or its instances manage this. The provider has 0 as the default for each instance, so with only the cluster every plan would show a change |
+| Scaling by connections, own cooldowns | Only you could know a good number of connections. The defaults of AWS wait 300 seconds |
+| A second cluster of a global database without instances ("headless") | It saves money, but it needs an instance before it can take over |
+| `delete_automated_backups` | Always deleted with the cluster. The final snapshot stays |
+| `iam_roles`, `cluster_members` | The module uses separate resources |
+| Manual snapshots, copies of them, exports to S3 | Not part of a running database. `storage/backup` makes extra backups |
+| Zero-ETL to S3 Tables | Still a preview |
+
+#### What this module cannot set
+
+The Terraform provider has no argument for these settings (checked with 6.75.0 on 2026-12-24).
+
+| Setting | How to set it | Recommendation |
+| --- | --- | --- |
+| Blue/green deployment for Aurora | `aws rds create-blue-green-deployment`. The new cluster takes the old name, but Terraform then has the old instances in its state: import the new ones | Only when a short outage is too long |
+| Extended Support off, after a restore to a point in time | `aws rds modify-db-cluster --db-cluster-identifier <name> --engine-lifecycle-support open-source-rds-extended-support-disabled` | Do it. The plan warns until it is done. One AWS page says that Extended Support is for the life of a cluster, another that this command ends it: not confirmed |
+| More than 256 ACU | The provider allows 256, AWS up to 384 with some versions: `aws rds modify-db-cluster --serverless-v2-scaling-configuration` | A fixed class |
+| Restore of a Limitless Database | See [Limitless](#limitless) | |
+| Another VPC | AWS can move a cluster: `aws rds modify-db-cluster --db-subnet-group-name`. The provider would make a new cluster instead | Restore into a second cluster there |
+| Delete the readers of auto scaling together with the cluster (`DeleteDBInstances`) | `aws rds delete-db-instance` for each one | See [Reader auto scaling](#reader-auto-scaling) |
+| Restart, failover, switchover | `aws rds reboot-db-instance`, `failover-db-cluster`, `switchover-global-cluster` | |
+
+#### What Terraform does not show
+
+- Readers of auto scaling, and which instance is the writer.
+- `global.write_forwarding`: the provider does not read it back. If somebody changes it by hand, the plan stays empty.
+- A higher `engine_version` that waits for the maintenance window: `aws rds describe-db-clusters --query "DBClusters[].PendingModifiedValues"`.
+- Users, databases and grants inside the database.
+
+#### What can fail
+
+| What | How you notice it | What to do |
+| --- | --- | --- |
+| The secret is empty or has no `password` | Every plan and apply stops at `ephemeral.aws_secretsmanager_secret_version.master` | Store the value, then apply again |
+| A first apply with `restore` or `global` stops half-way | The next plan wants to replace the cluster | `terraform untaint 'module.<name>.aws_rds_cluster.this'`, then fix the input and apply |
+| Making the shard group of `limitless` fails or takes longer than 45 minutes | The next apply wants to make it again. It may already run and cost money | `terraform import 'module.<name>.aws_rds_shard_group.this[0]' <cluster name>`, then apply |
+| The app cannot connect | Timeout | Allow the port in both security groups. After a pause, wait longer |
+| `no pg_hba.conf entry ... no encryption`, or MySQL error 3159 | The app connects without TLS | Turn on TLS in the app, with the [certificates of RDS](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/UsingWithRDS.SSL.html) |
+| The writer fails | Alert `failover`. Often less than 30 seconds of errors | Let the app connect again. With one instance it takes minutes |
+| The cluster cannot use its key | Alert `failure`; the cluster stops | Turn the key on again and look at its policy. Without the key the data is lost |
+| Too many connections | Errors in the app, alarm `connections` | `proxy`, or a larger `max_capacity` |
+| The version does not support a feature | The apply fails | Choose a newer `engine_version` |
+| Not enough capacity in a zone | The apply fails | Another `instance_class`, or serverless |
+| First use of auto scaling or RDS in the account | An error about a service-linked role | `iam:CreateServiceLinkedRole` for the role that runs Terraform |
+
+#### Quotas
+
+| Quota | Value | Can be raised |
+| --- | --- | --- |
+| Clusters in a Region | 40 | Yes |
+| Instances in a Region, with RDS, Neptune and DocumentDB | 40, in Mumbai 20 | Yes |
+| Readers in a cluster | 15. With `global`, one less for each other Region | No |
+| Custom endpoints in a cluster | 5 | Yes |
+| Roles in a cluster | 5 | Yes |
+| Cluster parameter groups in a Region | 50. Each call needs one, and two during a major upgrade | Yes |
+| Integrations in a Region | 100 | No |
+| Proxies in an account | 20 | Yes |
+| Limitless Databases in a Region | 5 | Yes |
+| Clones of one cluster | 15, then AWS makes a full copy | No |
+| Storage of a cluster | 256 TiB, less for older versions | No |
+
+See [Aurora quotas](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/CHAP_Limits.html).
 
 ### Security & Compliance Guardrails
 
-- **Encryption at rest is mandatory.** `storage_encrypted = true`; `kms_key_id`,
-  `master_user_secret_kms_key_id` and `performance_insights_kms_key_id` are all `kms_key_arn`; each
-  log group is encrypted with it too. There is no AWS owned or AWS managed key path.
-- **Inline key check** (`data.tf`): the key must be enabled, customer managed, `SYMMETRIC_DEFAULT`,
-  `ENCRYPT_DECRYPT`, in the caller's account, and in the caller's partition and Region. Each global
-  secondary's `kms_key_arn` gets the same six checks in its own Region (through `aws.secondary`),
-  and its ARN must name that Region and the account and partition of `kms_key_arn` at validation. Allowed
-  `key_spec`: `SYMMETRIC_DEFAULT` only (AWS-integrated services use symmetric keys; the Aurora pages
-  do not say so explicitly). `kms_key_arn` takes the key ARN only, because the provider requires an
-  ARN for `kms_key_id` and `performance_insights_kms_key_id`; a multi-Region (`mrk-`) key is accepted
-  and used as a single-Region key.
-- **Encryption in transit is enforced.** aurora-postgresql: `rds.force_ssl = 1`. aurora-mysql:
-  `require_secure_transport = ON` and `tls_version` from `access.tls_min_version` (`TLSv1.2` gives
-  `TLSv1.2,TLSv1.3`; `TLSv1.3` gives `TLSv1.3`). These parameters cannot be overridden through
-  `parameters`. On aurora-postgresql only `TLSv1.2` is accepted until `ssl_min_protocol_version` is
-  confirmed in the sandbox.
-- **No public exposure.** Instances are created with `publicly_accessible = false`; there is no input
-  to change it. The module takes caller-owned security groups and rejects the VPC default group.
-- **Secrets.** No plain `master_password`. `master_password_wo` is an ephemeral, sensitive input sent
-  as a write-only argument and never stored in plan or state; rotate it by bumping
-  `master_user.password_wo_version`. With the default managed password only the secret ARN leaves the
-  module. The module never reads a secret value.
-- **IAM.** The Enhanced Monitoring role trusts `monitoring.rds.amazonaws.com` with
-  `aws:SourceAccount` and gets the AWS managed `AmazonRDSEnhancedMonitoringRole`, whose log actions
-  are on `arn:aws:logs:*:*:log-group:RDS*` (an AWS-written wildcard; the module writes none).
-  `aws:SourceArn` is not set: the source ARN for cluster-level Enhanced Monitoring is not documented.
-  `permissions_boundary_arn` is passed to the role. `consumer_policy_json` grants only the managed
-  secret, `kms:Decrypt` through `secretsmanager.<region>.<dns_suffix>`, and `rds-db:connect` on
-  named database users; it contains no `*`. The module never attaches it.
-- **Deletion protection** is on by default and the final snapshot is taken by default. The created
-  global cluster and every secondary follow `protection.deletion_protection`; a secondary may turn
-  it on alone but never off while the primary has it on (a secondary can become the writer).
-- **Global database key loss.** AWS skips the recoverable state for global members: a disabled or
-  deleted key puts the cluster straight into terminal `inaccessible-encryption-credentials`.
-- **No guardrails.** No SCP, RCP or deny statement is written.
-- **Environment is a label.** No default changes with `environment`.
+- **TLS is always forced** and encryption at rest cannot be off.
+- **Private by default.** `public_access = true` gives public addresses, and then only the security groups stand between the internet and the login.
+- **No password in Terraform.** The module reads your secret in each run and never stores it.
+- **Roles:** the one for Enhanced Monitoring has no rights on your data. The one of the proxy may only log in as the named users and read the
+  named secrets. The first uses the AWS policy
+  `AmazonRDSEnhancedMonitoringRole`, and trusts `monitoring.rds.amazonaws.com` only for this account.
+- `connect_policy_json` names each user and this cluster, without `*`.
+- The code skips two rules of the scanner `trivy`: `AWS-0133` (insights of an instance), because `insights` belongs to the whole cluster, and
+  `AWS-0343` (deletion protection), because it is on by default and `deletion_protection` is your choice.
+
+#### Key policy
+
+The key must let IAM policies of the account decide, as `security/kms` does. The role that runs Terraform then lets RDS use the key
+(`kms:CreateGrant`, `kms:DescribeKey`). More is needed for:
+
+| With | Principal | Actions | Condition |
+| --- | --- | --- | --- |
+| `logs`, `proxy` | `logs.<Region>.amazonaws.com` | `kms:Encrypt`, `Decrypt`, `ReEncrypt*`, `GenerateDataKey*`, `DescribeKey` | `kms:EncryptionContext:aws:logs:arn` like `...:log-group:/aws/rds/cluster/<cluster name>/*`, and `...:/aws/rds/proxy/<proxy name>` |
+| `integrations` | `redshift.amazonaws.com` | `kms:CreateGrant` | `kms:EncryptionContext:aurora-cluster` is `<cluster name>` |
+| `alarms`, `alerts` with an encrypted topic | `cloudwatch.amazonaws.com`, `events.amazonaws.com` | `kms:GenerateDataKey`, `kms:Decrypt` | `kms:EncryptionContext:aws:sns:topicArn` is the topic |
+
+`security/kms` adds `kms:GrantIsForAWSResource` to the statement for Redshift. The AWS example does not have it: not confirmed that it works.
+
+#### Baseline features
+
+| Feature | Behaviour |
+| --- | --- |
+| Deletion protection | On, for the cluster and the global database. AWS does not protect the instances |
+| Backup and recovery | Every second of the last 7 days, and a final snapshot. `storage/backup` can add more with the output `arn` |
+| KMS encryption | Your key by default, for data, backups, insights, logs, the activity stream and zero-ETL. `aws_key` is the other choice, `off` does not exist |
+| Encryption in transit | TLS is always forced, 1.2 or later |
+| Logs | `logs`, off by default, 3 days, with the key of the module. MySQL gets the parameters that write the audit, general and slowquery log. For `audit`, set `server_audit_events` in `parameters` for more than `CONNECT,QUERY_DCL` |
+| Alarms and alerts | `alarms` and `alerts`, both off by default |
+| IAM | IAM login on. Roles only with Enhanced Monitoring and with `proxy`: `managed_policy_arns`, `permissions_boundary_arn` or your own `role` |
+| Public access | Off. `public_access` turns it on, `data_api` opens an AWS address that needs IAM |
+| High availability | Two instances, data in three zones. `global` for another Region |
+| Secrets | Only the ARN of your secret, read without a trace in the state |
+| Cost | Serverless instances pause. Storage, backups above the size of the data, and all options cost money. A paused cluster still pays for storage |
+
+`enhanced_monitoring` writes to the log group `RDSOSMetrics`, which AWS makes for the whole account and Region. It is not encrypted with your key,
+and this module does not set how long it keeps data: set it once by hand with `aws logs put-retention-policy`. No AWS page says if readers of auto
+scaling send this data too.
+
+#### Alarms
+
+Off by default. `create = true` turns on every alarm with a default that fits the cluster. Each one looks at the busiest or worst instance, and fires
+after 15 minutes.
+
+| Key | Metric | Fires when | Default |
+| --- | --- | --- | --- |
+| `cpu` | `CPUUtilization` | Above, in percent | 80 |
+| `memory` | `FreeableMemory` | Below, in bytes | 268435456 (256 MiB) |
+| `capacity` | `ACUUtilization`, or `DBShardGroupACUUtilization` | Above, in percent of `max_capacity`. Only with `db.serverless` or `limitless` | 90 |
+| `reader_lag` | `AuroraReplicaLagMaximum` | Above, in milliseconds. With two or more instances | 1000 |
+| `global_lag` | `AuroraGlobalDBRPOLag` | Above, in milliseconds. Only with `global`, and it has data only in a cluster that is not the primary | 5000 |
+| `transaction_ids` | `MaximumUsedTransactionIDs` | Above. Only aurora-postgresql | 1000000000 |
+| `volume_space` | `AuroraVolumeBytesLeftTotal` | Below, in bytes. Only aurora-mysql | 1099511627776 (1 TiB) |
+| `connections` | `DatabaseConnections` | Above, on one instance | Only with a threshold |
+| `deadlocks` | `Deadlocks` | Above, in one second | Only with a threshold |
+| `local_storage` | `FreeLocalStorage` | Below, in bytes. For fixed instances | Only with a threshold |
+
+The thresholds are our choice, AWS gives no numbers for them.
+
+#### Alerts
+
+Rules on the default event bus, for the cluster and the instances in `instances`. AWS sends these events "on a best effort basis".
+
+| Event | Tells you about |
+| --- | --- |
+| `availability` | An instance stopped or restarted |
+| `failover` | A new writer, or a switch to another Region |
+| `failure` | Something that AWS could not do, such as use the key |
+| `low_storage` | Local storage or the volume is nearly full |
+| `deletion` | The cluster or an instance is gone |
+| `maintenance` | Upgrades and patches, also those that are waiting |
+| `recovery` | AWS repairs an instance |
+| `configuration_change` | A new password, class or parameter group, or the activity stream |
+
+#### Sandbox test
+
+- Runs in `us-east-1` and `eu-west-1`. It makes four clusters, which cost money while the test runs. That can take two hours.
+- It creates networks, keys, a secret with a test password, and removes everything. The keys stay for 7 days, as waiting for deletion.
+- It checks the defaults and an empty second plan, all options in a running cluster, a global database from a running cluster and its second Region,
+  MySQL with its logs, and a clone.
+- It puts a proxy in front of the running cluster and removes it again.
+- **Limitless is a test of its own**, because it runs 16 ACU or more all the time: `terraform init -test-directory=tests/sandbox/limitless`, then
+  `terraform test -test-directory=tests/sandbox/limitless`. It runs in
+  `us-east-2`, makes the smallest one, looks for an empty second plan, and grows it.
+- It does not check a login, a failover between Regions, the activity stream, zero-ETL, auto scaling and major upgrades.
+- The service-linked roles of RDS and the log group `RDSOSMetrics` stay in the account.
+
+#### AWS references
+
+- [Serverless limits](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/aurora-serverless-v2.setting-capacity.html), [the pause](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/aurora-serverless-v2-auto-pause.html), [reader auto scaling](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/Aurora.Integrating.AutoScaling.html), [custom endpoints](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/Aurora.Endpoints.Custom.html)
+- [Global database](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/aurora-global-database.html), [switchover and failover](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/aurora-global-database-disaster-recovery.html), [upgrades](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/aurora-global-database-upgrade.html)
+- [Changes and their downtime](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/Aurora.Modifying.html), [deleting](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/USER_DeleteCluster.html), [Extended Support](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/extended-support.html)
+- [Activity streams](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/DBActivityStreams.html), [zero-ETL](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/zero-etl.html), [Data API](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/data-api.html), [Limitless](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/limitless.html), [IAM login](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/UsingWithRDS.IAMDBAuth.html)
+- Versions with their end dates: [PostgreSQL](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraPostgreSQLReleaseNotes/aurorapostgresql-release-calendar.html), [MySQL](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraMySQLReleaseNotes/AuroraMySQL.release-calendars.html), [metrics](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/Aurora.AuroraMonitoring.Metrics.html), [events](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/USER_Events.Messages.html)
 
 ## Requirements & Providers
 
 | Name | Version |
 | --- | --- |
-| terraform | `>= 1.17.0` (write-only `master_password_wo` with an ephemeral input) |
-| hashicorp/aws | `>= 6.75.0`, configuration aliases: `aws.secondary` |
+| terraform | `>= 1.17.0` |
+| aws (`hashicorp/aws`) | `>= 6.75.0` |
 
-Validated with Terraform 1.17.3 and `hashicorp/aws` 6.75.0 (mock providers only; no sandbox run yet).
-No provider block and no top-level `region` input: the calling stack owns the provider and the
-primary's Region.
-
-#### Provider passing (`aws.secondary`)
-
-The module declares `configuration_aliases = [aws.secondary]`, so every caller passes both
-providers. `aws.secondary` manages all `global.secondaries` resources; each of them sets its own
-`region` argument from `global.secondaries[*].region`, so one configuration serves every secondary
-Region and its own Region does not matter. It must work in the primary's account (checked at plan).
-Without secondaries nothing uses it; map the default provider:
-
-```hcl
-providers = {
-  aws           = aws
-  aws.secondary = aws
-}
-```
-
-Map a separate alias only when the secondaries need other credentials (for example another role
-in the same account). A caller that omits `aws.secondary` fails at `terraform init` with "Missing
-required provider configuration". Standalone `terraform validate` inside this module directory
-fails with "Provider configuration not present" because no configuration exists for the alias (the
-same as every module that declares configuration aliases, for example `security/kms`); validate
-through `examples/`, which pass both providers.
-
-| Child module | Used for |
-| --- | --- |
-| `security/iam/role` | Enhanced Monitoring role |
-| `observability/cloudwatch/log-group` | One log group per exported type |
-| `observability/cloudwatch/alarm` | Alarms |
+Tested with Terraform 1.17.3 and provider 6.75.0, without AWS: the sandbox test has not run yet. On 2026-12-24 the features in use had no end date.
+`engine_version` has no default, because the parameter group depends on it. The module refuses versions that are in Extended Support, or will be
+within a year: PostgreSQL 14 and older, MySQL 5.7. `17.7` and `8.0.mysql_aurora.3.10.0` have long-term support.
 
 ## Usage Examples
 
 ### Minimal Working Example
 
 ```hcl
-module "aurora" {
+module "orders_database" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/rds/aurora?ref=<version>"
 
-  providers = { aws = aws, aws.secondary = aws }
-
-  application = "orders"
-  environment = "dev"
-  name        = "ledger"
-  kms_key_arn = module.kms.arn
-
-  network = {
-    subnets            = { a = "subnet-0aaaaaaaaaaaaaaa1", b = "subnet-0bbbbbbbbbbbbbbb2" }
-    security_group_ids = [aws_security_group.database.id]
-  }
-
-  database = { engine_version = "16.4" }
+  application        = "shop"
+  environment        = "dev"
+  name               = "orders"
+  engine             = "aurora-postgresql"
+  engine_version     = "17.7"
+  subnet_ids         = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"]
+  security_group_ids = ["sg-0a1b2c3d4e5f60001"]
+  kms_key_arn        = "arn:aws:kms:us-east-1:111122223333:key/11111111-1111-4111-8111-111111111111"
+  master_user        = { name = "root1", secret_arn = "arn:aws:secretsmanager:us-east-1:111122223333:secret:shop-dev-orders-AbCdEf" }
 }
 ```
 
-The minimal example takes six inputs, one more than the standard's three to five: `engine_version`
-is required so AWS never picks a version for you (no upgrade churn, a known parameter group
-family). The `providers` map is not an input; it is required by `configuration_aliases`. See
-`examples/minimal`.
+#### MySQL
+
+A cluster with an audit log and files from S3:
+
+```hcl
+module "catalog_database" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/rds/aurora?ref=<version>"
+
+  application        = "shop"
+  environment        = "prod"
+  name               = "catalog"
+  engine             = "aurora-mysql"
+  engine_version     = "8.0.mysql_aurora.3.10.0"
+  subnet_ids         = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"]
+  security_group_ids = ["sg-0a1b2c3d4e5f60001"]
+  kms_key_arn        = "arn:aws:kms:us-east-1:111122223333:key/11111111-1111-4111-8111-111111111111"
+  database_name      = "catalog"
+  master_user        = { name = "root1", secret_arn = "arn:aws:secretsmanager:us-east-1:111122223333:secret:shop-prod-catalog-AbCdEf" }
+  associated_roles   = { files = "arn:aws:iam::111122223333:role/shop-prod-catalog-files" }
+
+  parameters = { aws_default_s3_role = "arn:aws:iam::111122223333:role/shop-prod-catalog-files" }
+
+  logs = {
+    create = true
+    types  = ["audit", "error"]
+  }
+}
+```
+
+#### Limitless Database
+
+```hcl
+module "ledger_database" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/rds/aurora?ref=<version>"
+
+  application        = "shop"
+  environment        = "prod"
+  name               = "ledger"
+  engine             = "aurora-postgresql"
+  engine_version     = "16.11-limitless"
+  subnet_ids         = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002", "subnet-0a1b2c3d4e5f60003"]
+  security_group_ids = ["sg-0a1b2c3d4e5f60001"]
+  kms_key_arn        = "arn:aws:kms:us-east-1:111122223333:key/11111111-1111-4111-8111-111111111111"
+  master_user        = { name = "root1", secret_arn = "arn:aws:secretsmanager:us-east-1:111122223333:secret:shop-prod-ledger-AbCdEf" }
+  iam_users          = ["ledger_app"]
+  limitless          = { min_capacity = 16, max_capacity = 400, standby_copies = 1 }
+}
+```
 
 ### Complete Production Example
 
+1. `orders_database` in Virginia uses every feature of PostgreSQL with fixed instances, and has a proxy with its own security group. `orders_database_ireland` joins it as the second Region.
+2. `orders_database_test` is a serverless clone for tests, with one instance that pauses.
+3. `orders_app_role` may log in as `orders_app`, to the cluster and to the proxy.
+
+Store the value of `database_password` before the clusters are made: see [Before the first apply](#before-the-first-apply). The policies
+`company-baseline` and `company-boundary`, the bucket `shop-prod-imports`, the secret of the user `reports` and the Redshift namespace must exist. All IDs are placeholders.
+
+These cannot be combined: `global` with `restore`; `serverless` with `reader_auto_scaling` or `activity_stream`;
+`encryption = "aws_key"` with `activity_stream`.
+
 ```hcl
-module "aurora" {
+terraform {
+  required_version = ">= 1.17.0"
+
+  required_providers {
+    aws = {
+      source  = "hashicorp/aws"
+      version = ">= 6.75.0"
+    }
+  }
+}
+
+provider "aws" {
+  region = local.region
+}
+
+provider "aws" {
+  alias  = "ireland"
+  region = "eu-west-1"
+}
+
+locals {
+  account_id = "111122223333"
+  region     = "us-east-1"
+  topic_arn  = "arn:aws:sns:${local.region}:${local.account_id}:shop-prod-database-alerts"
+
+  log_actions = [
+    "kms:Encrypt", "kms:Decrypt", "kms:ReEncryptFrom", "kms:ReEncryptTo", "kms:GenerateDataKey",
+    "kms:GenerateDataKeyWithoutPlaintext", "kms:DescribeKey",
+  ]
+}
+
+module "vpc" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/vpc?ref=<version>"
+
+  application = "shop"
+  environment = "prod"
+  name        = "main"
+  cidr_block  = "10.20.0.0/16"
+  encryption  = "aws_key"
+
+  subnets = {
+    app      = { type = "isolated", cidr_blocks = { us-east-1a = "10.20.16.0/20", us-east-1b = "10.20.32.0/20", us-east-1c = "10.20.48.0/20" } }
+    database = { type = "isolated", cidr_blocks = { us-east-1a = "10.20.64.0/24", us-east-1b = "10.20.65.0/24", us-east-1c = "10.20.66.0/24" } }
+  }
+}
+
+module "vpc_ireland" {
+  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/vpc?ref=<version>"
+  providers = { aws = aws.ireland }
+
+  application = "shop"
+  environment = "prod"
+  name        = "main"
+  cidr_block  = "10.30.0.0/16"
+  encryption  = "aws_key"
+
+  subnets = {
+    database = { type = "isolated", cidr_blocks = { eu-west-1a = "10.30.64.0/24", eu-west-1b = "10.30.65.0/24" } }
+  }
+}
+
+module "app_security_group" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/security-group?ref=<version>"
+
+  application = "shop"
+  environment = "prod"
+  name        = "orders-app"
+  description = "Functions of the orders app"
+  vpc_id      = module.vpc.id
+
+  egress = {
+    database = { security_group_id = module.database_security_group.id, from_port = 5432 }
+    proxy    = { security_group_id = module.proxy_security_group.id, from_port = 5432 }
+  }
+}
+
+module "proxy_security_group" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/security-group?ref=<version>"
+
+  application = "shop"
+  environment = "prod"
+  name        = "orders-proxy"
+  description = "RDS Proxy of the orders database"
+  vpc_id      = module.vpc.id
+
+  ingress = {
+    app = { security_group_id = module.app_security_group.id, from_port = 5432 }
+  }
+
+  egress = {
+    database = { security_group_id = module.database_security_group.id, from_port = 5432 }
+  }
+}
+
+module "database_security_group" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/security-group?ref=<version>"
+
+  application = "shop"
+  environment = "prod"
+  name        = "orders-database"
+  description = "Database of the orders app"
+  vpc_id      = module.vpc.id
+
+  ingress = {
+    app   = { security_group_id = module.app_security_group.id, from_port = 5432 }
+    proxy = { security_group_id = module.proxy_security_group.id, from_port = 5432 }
+  }
+}
+
+module "database_security_group_ireland" {
+  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/security-group?ref=<version>"
+  providers = { aws = aws.ireland }
+
+  application = "shop"
+  environment = "prod"
+  name        = "orders-database"
+  description = "Database of the orders app"
+  vpc_id      = module.vpc_ireland.id
+
+  ingress = {
+    vpc = { cidr_ipv4 = "10.30.0.0/16", from_port = 5432 }
+  }
+}
+
+module "kms" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
+
+  application = "shop"
+  environment = "prod"
+  name        = "orders"
+
+  key_policy_statements = {
+    logs = {
+      principals = { Service = ["logs.${local.region}.amazonaws.com"] }
+      actions    = local.log_actions
+      conditions = [{ test = "ArnLike", variable = "kms:EncryptionContext:aws:logs:arn", values = ["arn:aws:logs:${local.region}:${local.account_id}:log-group:/aws/rds/*/shop-*"] }]
+    }
+  }
+
+  service_principals = {
+    redshift = {
+      service            = "redshift.amazonaws.com"
+      actions            = ["kms:CreateGrant"]
+      encryption_context = { aurora-cluster = "shop-prod-orders-virginia" }
+    }
+
+    cloudwatch = {
+      service            = "cloudwatch.amazonaws.com"
+      actions            = ["kms:GenerateDataKey", "kms:Decrypt"]
+      encryption_context = { "aws:sns:topicArn" = local.topic_arn }
+    }
+
+    events = {
+      service            = "events.amazonaws.com"
+      actions            = ["kms:GenerateDataKey", "kms:Decrypt"]
+      encryption_context = { "aws:sns:topicArn" = local.topic_arn }
+    }
+  }
+}
+
+module "kms_ireland" {
+  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
+  providers = { aws = aws.ireland }
+
+  application = "shop"
+  environment = "prod"
+  name        = "orders"
+
+  key_policy_statements = {
+    logs = {
+      principals = { Service = ["logs.eu-west-1.amazonaws.com"] }
+      actions    = local.log_actions
+      conditions = [{ test = "ArnLike", variable = "kms:EncryptionContext:aws:logs:arn", values = ["arn:aws:logs:eu-west-1:${local.account_id}:log-group:/aws/rds/cluster/shop-*"] }]
+    }
+  }
+}
+
+module "alerts" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
+
+  application = "shop"
+  environment = "prod"
+  name        = "database-alerts"
+  kms_key_arn = module.kms.arn
+
+  policy_statements = {
+    AlarmsAndEvents = {
+      actions            = ["SNS:Publish"]
+      service_principals = ["cloudwatch.amazonaws.com", "events.amazonaws.com"]
+      conditions         = [{ test = "StringEquals", variable = "aws:SourceAccount", values = [local.account_id] }]
+    }
+  }
+}
+
+module "database_password" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/secrets-manager?ref=<version>"
+
+  application = "shop"
+  environment = "prod"
+  name        = "orders-database"
+  description = "Main user of the orders database. Store the value by hand before the database is made."
+  kms_key_arn = module.kms.arn
+}
+
+module "import_role" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
+
+  application      = "shop"
+  environment      = "prod"
+  name             = "orders-database-import"
+  description      = "Lets the orders database read import files."
+  trusted_services = ["rds.amazonaws.com"]
+  trust_conditions = { "rds.amazonaws.com" = { source_accounts = [local.account_id] } }
+
+  inline_policies = {
+    read-files = {
+      statements = {
+        ListBucket = { actions = ["s3:ListBucket"], resources = ["arn:aws:s3:::shop-prod-imports"] }
+        ReadFiles  = { actions = ["s3:GetObject"], resources = ["arn:aws:s3:::shop-prod-imports/*"] }
+      }
+    }
+  }
+}
+
+module "orders_database" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/rds/aurora?ref=<version>"
 
-  providers = { aws = aws, aws.secondary = aws }
+  application        = "shop"
+  environment        = "prod"
+  name               = "orders"
+  cluster_name       = "shop-prod-orders-virginia"
+  tags               = { Team = "orders" }
+  engine             = "aurora-postgresql"
+  engine_version     = "17.7"
+  database_name      = "orders"
+  subnet_ids         = module.vpc.subnet_ids["database"]
+  security_group_ids = [module.database_security_group.id]
+  port               = 5432
+  public_access      = false
+  encryption         = "customer_key"
+  kms_key_arn        = module.kms.arn
+  master_user        = { name = "root1", secret_arn = module.database_password.arn, password_version = 1 }
+  iam_login          = true
+  iam_users          = ["orders_app"]
+  data_api           = true
+  instance_class     = "db.r8g.large"
 
-  application = "orders"
-  environment = "prod"
-  name        = "ledger"
-  kms_key_arn = module.kms.arn
-  tags        = { CostCentre = "cc-1234" }
-
-  network = {
-    subnets            = { a = "subnet-0aaaaaaaaaaaaaaa1", b = "subnet-0bbbbbbbbbbbbbbb2", c = "subnet-0ccccccccccccccc3" }
-    security_group_ids = [aws_security_group.database.id]
+  instances = {
+    one     = { promotion_tier = 0, availability_zone = "us-east-1a" }
+    two     = { promotion_tier = 0, availability_zone = "us-east-1b" }
+    reports = { promotion_tier = 15, availability_zone = "us-east-1c", instance_class = "db.r8g.xlarge" }
   }
 
-  database    = { engine = "aurora-postgresql", engine_version = "16.4", database_name = "ledger" }
-  master_user = { username = "ledgeradmin" }
-  capacity    = { instance_class = "db.serverless", serverless = { min_acu = 2, max_acu = 64 }, storage_type = "aurora-iopt1" }
-  ha          = { multi_az = true, reader_count = 2 }
-  backup      = { retention_days = 35, preferred_window = "02:00-03:00" }
-  maintenance = { preferred_window = "sun:04:00-sun:05:00" }
-  monitoring  = { enhanced = { interval_seconds = 30 }, insights = { retention_days = 31 } }
-  logging     = { exports = ["instance", "postgresql", "iam-db-auth-error"], retention_in_days = 365 }
-  access      = { iam_db_users = ["ledger_app"] }
+  reader_auto_scaling = { max_readers = 5, cpu_percent = 60 }
+
+  endpoints = {
+    app     = { type = "reader", excluded_instances = ["reports"] }
+    reports = { type = "any", instances = ["reports"] }
+  }
+
+  global                = { create = true, write_forwarding = true }
+  io_optimized          = true
+  backup_retention_days = 14
+  backup_window         = "02:00-03:00"
+  maintenance_window    = "sun:03:30-sun:04:30"
+  deletion_protection   = true
+  final_snapshot        = true
+  updates               = { auto_minor = true, allow_major = false, immediately = false }
 
   parameters = {
-    "log_min_duration_statement" = { value = "1000", apply_method = "immediate" }
+    log_min_duration_statement = "1000"
+    shared_preload_libraries   = "pg_stat_statements,pg_cron"
   }
 
-  associated_roles = {
-    s3_import = { role_arn = "arn:aws:iam::111122223333:role/orders-prod-ledger-s3-import", feature_name = "s3Import" }
+  associated_roles = { s3Import = module.import_role.arn }
+  activity_stream  = "async"
+
+  proxy = {
+    name                        = "shop-prod-orders"
+    iam_users                   = ["orders_app"]
+    secrets                     = { reports = { arn = "arn:aws:secretsmanager:${local.region}:${local.account_id}:secret:shop-prod-reports-AbCdEf", iam_login = false } }
+    subnet_ids                  = module.vpc.subnet_ids["database"]
+    security_group_ids          = [module.proxy_security_group.id]
+    managed_policy_arns         = ["arn:aws:iam::${local.account_id}:policy/company-baseline"]
+    permissions_boundary_arn    = "arn:aws:iam::${local.account_id}:policy/company-boundary"
+    endpoints                   = { reader = { role = "read_only" } }
+    pool                        = { max_connections_percent = 80, max_idle_connections_percent = 40, borrow_timeout_seconds = 30 }
+    idle_client_timeout_seconds = 900
+    logs                        = { retention_days = 14 }
+    alarms                      = { create = true, sns_topic_arn = module.alerts.arn, thresholds = { pinned = 20 } }
+    alerts                      = { problems = { sns_topic_arn = module.alerts.arn } }
   }
 
-  permissions_boundary_arn = "arn:aws:iam::111122223333:policy/platform-boundary"
+  integrations = {
+    sales = {
+      target_arn  = "arn:aws:redshift-serverless:${local.region}:${local.account_id}:namespace/11111111-1111-4111-8111-111111111111"
+      data_filter = "include: orders.public.*"
+    }
+  }
+
+  insights = "advanced"
+
+  enhanced_monitoring      = { interval_seconds = 30 }
+  managed_policy_arns      = ["arn:aws:iam::${local.account_id}:policy/company-baseline"]
+  permissions_boundary_arn = "arn:aws:iam::${local.account_id}:policy/company-boundary"
+
+  logs = {
+    create         = true
+    types          = ["iam-db-auth-error", "postgresql"]
+    retention_days = 14
+  }
 
   alarms = {
     create        = true
     sns_topic_arn = module.alerts.arn
-    thresholds    = { cpu_utilization = 75 }
+    disabled      = ["memory"]
+    thresholds    = { connections = 800, cpu = 70 }
+  }
+
+  alerts = {
+    problems = { sns_topic_arn = module.alerts.arn }
+    changes  = { sns_topic_arn = module.alerts.arn, events = ["configuration_change", "maintenance"], enabled = false }
   }
 }
-```
 
-Write-only password instead of the managed secret (required for a global database):
+module "orders_database_ireland" {
+  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/rds/aurora?ref=<version>"
+  providers = { aws = aws.ireland }
 
-```hcl
-module "aurora" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/rds/aurora?ref=<version>"
-
-  # ...
-  master_user        = { manage_password = false, password_wo_version = 1 }
-  master_password_wo = ephemeral.random_password.master.result
-}
-```
-
-See `examples/complete` for the full runnable file.
-
-### Global Database Example
-
-The module creates the global cluster `orders-prod-ledger-global` from the primary in the stack's
-Region and a secondary `orders-prod-ledger-us-west-2` with two instances. Use
-`cluster = "existing"` with `identifier` to join a global cluster created elsewhere (at create only).
-
-```hcl
-provider "aws" {
-  alias  = "secondary"
-  region = "us-east-1" # not used: every secondary resource sets its own region
-}
-
-module "aurora" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/rds/aurora?ref=<version>"
-
-  providers = { aws = aws, aws.secondary = aws.secondary }
-
-  application        = "orders"
+  application        = "shop"
   environment        = "prod"
-  name               = "ledger"
-  kms_key_arn        = module.kms.arn
-  network            = { subnets = var.private_subnet_ids, security_group_ids = [aws_security_group.database.id] }
-  database           = { engine_version = "16.4" }
-  master_user        = { manage_password = false, password_wo_version = 1 }
-  master_password_wo = var.master_password
-  capacity           = { instance_class = "db.r6g.large" }
+  name               = "orders"
+  cluster_name       = "shop-prod-orders-ireland"
+  engine             = "aurora-postgresql"
+  engine_version     = "17.7"
+  instance_class     = "db.r8g.large"
+  subnet_ids         = module.vpc_ireland.subnet_ids["database"]
+  security_group_ids = [module.database_security_group_ireland.id]
+  kms_key_arn        = module.kms_ireland.arn
+  global             = { id = module.orders_database.global_id, primary_region = local.region, write_forwarding = true }
+}
 
-  global = {
-    cluster = "create"
-    secondaries = [{
-      region         = "us-west-2"
-      kms_key_arn    = module.kms_us_west_2.arn
-      network        = { subnets = var.us_west_2_subnet_ids, security_group_ids = [var.us_west_2_database_sg_id] }
-      instance_count = 2
-    }]
+module "orders_database_test" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/rds/aurora?ref=<version>"
+
+  application         = "shop"
+  environment         = "dev"
+  name                = "orders"
+  engine              = "aurora-postgresql"
+  engine_version      = "17.7"
+  instances           = { one = {} }
+  serverless          = { min_capacity = 0, max_capacity = 2, pause_after_seconds = 600 }
+  subnet_ids          = module.vpc.subnet_ids["database"]
+  security_group_ids  = [module.database_security_group.id]
+  kms_key_arn         = module.kms.arn
+  restore             = { source_cluster_id = module.orders_database.id, clone = true }
+  deletion_protection = false
+  final_snapshot      = false
+}
+
+module "orders_app_role" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
+
+  application         = "shop"
+  environment         = "prod"
+  name                = "orders-app"
+  trusted_services    = ["lambda.amazonaws.com"]
+  managed_policy_arns = ["arn:aws:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole"]
+
+  inline_policies = {
+    log-in-to-cluster = { json = module.orders_database.connect_policy_json }
+    log-in-to-proxy   = { json = module.orders_database.proxy.user_connect_policy_json["orders_app"] }
+  }
+}
+
+output "orders_database_endpoints" {
+  description = "Give them to the orders app: writer in any Region, writer and readers in this Region, the reports, and the proxy for functions."
+  value = {
+    global  = module.orders_database.global_endpoint
+    writer  = module.orders_database.endpoint
+    readers = module.orders_database.custom_endpoints["app"]
+    reports = module.orders_database.custom_endpoints["reports"]
+    proxy   = module.orders_database.proxy.endpoint
   }
 }
 ```
-
-See `examples/global` for the runnable file.
 
 ## Inputs Specification
 
 | Name | Description | Type | Default | Required |
-| --- | --- | --- | --- | --- |
-| `application` | Application label; first part of the rendered name. `^[a-z][a-z0-9]*(-[a-z0-9]+)*$` | `string` | **Required** | Yes |
-| `environment` | `dev`, `staging` or `prod`; a label only | `string` | **Required** | Yes |
-| `name` | Component name; same pattern; rendered name at most 237 characters | `string` | **Required** | Yes |
-| `kms_key_arn` | Customer managed symmetric key ARN for everything the module encrypts; ARN only | `string` | **Required** | Yes |
-| `network` | `subnets` (label to subnet ID, 2 to 20, one VPC, at least two AZs) and `security_group_ids` (1 to 5 caller-owned, not the VPC default) | `object({...})` | **Required** | Yes |
-| `database` | `engine` (`aurora-postgresql` or `aurora-mysql`; standard RDS engines rejected), `engine_version` (required; full version or prefix; aurora-mysql must start `8.`), `database_name`, `port` (1150 to 65535) | `object({...})` | **Required** | Yes |
-| `tags` | Caller tags; at most 46 tags together with the 4 governance tags; governance tags win | `map(string)` | `{}` | No |
-| `master_password_wo` | Write-only master password (ephemeral, sensitive); 8 to 41 printable characters without `/ ' " @` or space; only with `master_user.manage_password = false` | `string` | `null` | No |
-| `permissions_boundary_arn` | Permissions boundary for the Enhanced Monitoring role | `string` | `null` | No |
-| `master_user` | `username` (`dbadmin`), `manage_password` (`true`), `password_wo_version` (`null`; a whole number >= 1 when `manage_password = false`) | `object({...})` | `{}` | No |
-| `capacity` | `instance_class` (`db.serverless`), `serverless` (`min_acu = 0.5`, `max_acu = 16`, `seconds_until_auto_pause = null`), `storage_type` (`aurora`) | `object({...})` | `{}` | No |
-| `ha` | `multi_az` (`true`), `reader_count` (`1`, 0 to 14), `reader_promotion_tier` (`1`, 0 to 15) | `object({...})` | `{}` | No |
-| `backup` | `retention_days` (`7`, 1 to 35), `preferred_window` (`null`), `copy_tags_to_snapshot` (`true`), `skip_final_snapshot` (`false`), `retain_automated_backups` (`true`) | `object({...})` | `{}` | No |
-| `protection` | `deletion_protection` (`true`) | `object({...})` | `{}` | No |
-| `maintenance` | `preferred_window` (`null`), `auto_minor_version_upgrade` (`true`), `allow_major_version_upgrade` (`false`), `apply_immediately` (`false`) | `object({...})` | `{}` | No |
-| `monitoring` | `enhanced` (`enabled = true`, `interval_seconds = 60`), `insights` (`enabled = true`, `mode = "standard"`, `retention_days = 7`) | `object({...})` | `{}` | No |
-| `logging` | `exports` (`null` = engine default; `[]` = none), `retention_in_days` (`90`) | `object({...})` | `{}` | No |
-| `access` | `iam_auth_enabled` (`true`), `iam_db_users` (`[]`), `tls_min_version` (`TLSv1.2`) | `object({...})` | `{}` | No |
-| `parameters` | Extra cluster parameters: name to `{ value, apply_method = "pending-reboot" }`; TLS parameters are reserved | `map(object({...}))` | `{}` | No |
-| `associated_roles` | Caller-owned roles in this account: key to `{ role_arn, feature_name }`; at most 5 | `map(object({...}))` | `{}` | No |
-| `alarms` | `create` (`false`), `sns_topic_arn` (`null`), `disabled` (`[]`), `thresholds` (`{}`) | `object({...})` | `{}` | No |
-| `global` | `cluster` (`none`, `create` or `existing`), `identifier` (`null`; required with `existing`), `secondaries` (`[]`; at most 10 of `{ region, kms_key_arn, network = { subnets, security_group_ids }, instance_count = 1, deletion_protection = null }`) | `object({...})` | `{}` | No |
-
-Plan-time checks, beyond the patterns above: engine-specific `database_name` patterns and log types;
-`password_wo_version` and `master_password_wo` only with `manage_password = false` (the password part
-is a precondition on the cluster because the input is ephemeral); a global database (G1 to G21 in
-`variables.tf` and `data.tf`) needs `manage_password = false`, a non-`db.t*` class, an engine
-version that supports global databases in every Region, `identifier` only with `existing`,
-secondaries only with a global cluster, at most 10 secondaries in distinct valid Regions other than
-the primary's, a key ARN per secondary in its Region and the account and partition of
-`kms_key_arn`, a valid network and `instance_count` (0 to 16) per secondary, no secondary with
-deletion protection off while the primary has it on, and `ha.reader_count <= 15 - <secondaries>`;
-an existing global cluster must have the same engine, the same engine version and encryption, and
-no other member in a Region the module adds a cluster to; `aws.secondary` must be in the primary's
-account;
-`serverless` only with `db.serverless`; ACUs in steps of 0.5 with `min_acu <= max_acu`, `max_acu` 1 to
-256; auto-pause (300 to 86400 seconds) only with `min_acu = 0`; windows of at least 30 minutes;
-Performance Insights retention 7, 31 x months (1 to 23) or 731, and `advanced` mode only with 465 days;
-log retention from the log-group module's list; IAM users only with IAM auth; alarm keys that do not
-apply to the cluster are rejected. Late checks (data sources, at plan once IDs are known): subnets in
-one VPC and at least two AZs, no VPC default security group and groups in the subnets' VPC (for the
-primary and each secondary), an engine version match with a parameter group family, exportable log
-types, associated roles in the caller's account. Not checked at plan: overlap of the backup and maintenance windows, engine reserved words,
-the minimum engine version for Serverless v2 and auto-pause, and quotas (AWS rejects them at apply).
+| --- | --- | --- | --- | :---: |
+| `application` | First part of the name `<application>-<environment>-<name>`. Lowercase letters, digits and -. Cannot change for a running cluster. | `string` | **Required** | Yes |
+| `environment` | Environment label: dev, staging or prod. No default depends on it. Cannot change for a running cluster. | `string` | **Required** | Yes |
+| `name` | Last part of the name `<application>-<environment>-<name>`. Lowercase letters, digits and -. Cannot change for a running cluster. | `string` | **Required** | Yes |
+| `cluster_name` | Own name of the cluster, for when `<application>-<environment>-<name>` is too long, or to keep the name of an older cluster. Each cluster of a global database needs another name, also in another Region. It is part of the endpoint. Cannot change for a running cluster. | `string` | `null` | No |
+| `tags` | Additional tags for everything that takes tags. At most 46. The governance tags Application, Environment, Name and ManagedBy always win. | `map(string)` | `{}` | No |
+| `engine` | aurora-postgresql or aurora-mysql. Cannot change for a running cluster. | `string` | **Required** | Yes |
+| `engine_version` | Full version, such as 17.7 for aurora-postgresql, 8.4.mysql_aurora.8.4.7 or 8.0.mysql_aurora.3.10.0 for aurora-mysql, or 16.11-limitless together with limitless. A higher one upgrades in place, with a short outage. In a global database the call with global.create upgrades all clusters; give every call the same version. If AWS already runs a newer minor version, nothing happens. | `string` | **Required** | Yes |
+| `instance_class` | Size of the instances: db.serverless grows and shrinks with the load, or a fixed class such as db.r8g.large. db.t3 and db.t4g are for tests. A change restarts the instance. | `string` | `"db.serverless"` | No |
+| `instances` | The instances, by a label of yours: 1 to 16, two by default (a and b). AWS makes one the writer and the others readers, and changes that when the writer fails. instance_class: for this one only. promotion_tier: 0 to 15, the lowest becomes the writer first; serverless readers in 0 and 1 have the size of the writer. availability_zone: AWS picks one if not set; a change makes a new instance. | `map(object({...}))` | `null` | No |
+| `serverless` | Limits for every db.serverless instance, in ACU (about 2 GiB of memory each), in steps of 0.5. min_capacity 0 pauses an instance without connections after pause_after_seconds (300 to 86400, 300 by default); the next connection waits about 15 seconds. 0.5 or more never pauses. Older versions cannot pause, and the plan says so. | `object({...})` | `null` | No |
+| `limitless` | Aurora PostgreSQL Limitless Database: one database whose tables are spread over many instances that AWS manages. Off by default. min_capacity (16) to max_capacity (16 to 6144) in ACU for all of them together; the minimum always runs and costs money. standby_copies: 0, 1 or 2 more copies in other zones, each costs the full compute again. Only for a new cluster, forever. The module then turns on io_optimized, insights with 31 days, enhanced_monitoring and the PostgreSQL log, because AWS needs them. | `object({...})` | `null` | No |
+| `reader_auto_scaling` | AWS adds and removes readers, off by default. max_readers counts all readers, also those in instances, which always stay. cpu_percent: the CPU to keep, as the average of all readers. New readers have the class of the writer. Not with db.serverless. | `object({` | `null` | No |
+| `endpoints` | Extra addresses for a part of the instances, by a label of yours. type: reader (default) or any, which can also reach the writer. instances: only these labels of instances. excluded_instances: all but these, also readers that come later. Without both: all. | `map(object({...}))` | `{}` | No |
+| `subnet_ids` | Your private subnets, in at least two zones of one VPC. The module cannot move a running cluster to another VPC. | `list(string)` | **Required** | Yes |
+| `security_group_ids` | Your security groups for the database. They must allow the output port from the apps. The module opens nothing itself. | `list(string)` | **Required** | Yes |
+| `port` | Port of the database, 1150 to 65535. By default 5432 for PostgreSQL and 3306 for MySQL. A change restarts all instances at once. | `number` | `null` | No |
+| `public_access` | true gives the instances public addresses. The database is then on the internet: only your security groups and the logins protect it. Needs public subnets. Off by default. | `bool` | `false` | No |
+| `proxy` | RDS Proxy in front of the cluster, off by default: it costs money also without traffic, and keeps serverless instances awake. proxy = {} takes iam_users, subnets, security groups, key and tags of the database. name: own name, else that of the cluster. iam_users and secrets: who may log in. endpoints: more addresses; role read_only (default) is for reads. role, managed_policy_arns and permissions_boundary_arn are for the role of the proxy only. The README of database/rds/proxy explains each field. | `object({...})` | `null` | No |
+| `encryption` | Encryption at rest: customer_key uses kms_key_arn, aws_key uses the AWS key for RDS. It cannot be off. Cannot change for a running cluster. | `string` | `"customer_key"` | No |
+| `kms_key_arn` | ARN or ID of your KMS key, in the Region of the cluster. Required while encryption is customer_key. Used for the data, backups, insights, logs, the activity stream and zero-ETL. Cannot change for a running cluster. | `string` | `null` | No |
+| `database_name` | First database, made with the cluster. None by default; PostgreSQL always has postgres. Cannot change for a running cluster. | `string` | `null` | No |
+| `master_user` | Main user. name: cannot change later. secret_arn: your secret, as JSON with the key password, or only the password (8 to 41 characters). secret_version_id: one version, else the newest. password_version: raise it to send a new password. The password is never in the state. Required, except with restore or for a cluster that joins a global database. | `object({...})` | `null` | No |
+| `iam_login` | Lets database users log in with IAM and a short token, not a password. On by default, without cost. Each user must also be allowed inside the database, see the README. | `bool` | `true` | No |
+| `iam_users` | Names of database users for the output connect_policy_json. The module does not make them in the database. | `set(string)` | `[]` | No |
+| `data_api` | RDS Data API: SQL over HTTPS with IAM, without a connection in the VPC. The address belongs to AWS and is reachable from the internet with the right IAM policy. Off by default. Not with db.t classes. | `bool` | `false` | No |
+| `parameters` | Settings of the database engine for the whole cluster: name to value. Some change at once, most need a restart of the instances, see the README. The module sets the ones that force TLS, and those that integrations need. | `map(string)` | `{}` | No |
+| `associated_roles` | Roles that the database uses for other services: feature to role ARN. aurora-postgresql: s3Import, s3Export, Lambda, Comprehend, SageMaker or Bedrock. aurora-mysql: a label of yours; also name the role in parameters, such as aws_default_s3_role. Each role once. | `map(string)` | `{}` | No |
+| `integrations` | Zero-ETL: AWS copies the data all the time to Amazon Redshift or a SageMaker lakehouse, by a label of yours. target_arn: the Redshift namespace or Glue catalog, in the same Region. data_filter: such as include: orders.public.*; required for aurora-postgresql, all tables by default for aurora-mysql. Changes parameters that need a restart in a running cluster. | `map(object({...}))` | `{}` | No |
+| `activity_stream` | Sends all database activity to a Kinesis stream that AWS makes, for audits: null (off, the default), async, or sync (aurora-postgresql only: safer and slower). Kinesis costs money. Needs customer_key and db.r or db.x2g instances, no serverless. Every change of it restarts the cluster at once. | `object({...})` | `null` | No |
+| `global` | Global database over several Regions, off by default. First call: create = true; the global database is `<cluster-name>`-global. Second call, in another Region: id from the output global_id of the first call, and primary_region. write_forwarding: a cluster that is not the primary passes writes on. A failover changes the roles, and the next plan keeps them. | `object({...})` | `null` | No |
+| `restore` | Fills a new cluster with old data. snapshot_id: name or ARN of a snapshot. Or source_cluster_id: name of a cluster, or ARN if it is shared by another account; with time in UTC (else the newest), or clone = true for a fast copy that shares the storage. Only for a new cluster: later changes do nothing. | `object({...})` | `null` | No |
+| `backup_retention_days` | Days to go back to any second, 1 to 35. Backups cannot be off. | `number` | `7` | No |
+| `backup_window` | Daily time for the backup in UTC, at least 30 minutes, such as 02:00-03:00. Not in the maintenance window. By default AWS picks one. | `string` | `null` | No |
+| `maintenance_window` | Weekly time for updates in UTC, at least 30 minutes, such as sun:03:00-sun:04:00. By default AWS picks one. | `string` | `null` | No |
+| `updates` | auto_minor: AWS installs new minor versions in the maintenance window; not in a global database. allow_major: must be true to raise the major version; needs immediately, and there is no way back. immediately: do not wait for the maintenance window. | `object({...})` | `{}` | No |
+| `deletion_protection` | AWS refuses to delete the cluster and the global database. On by default. The instances are not protected, see the README. | `bool` | `true` | No |
+| `final_snapshot` | Makes a last snapshot when the cluster is deleted. On by default. It stays in the account and costs money until you delete it. | `bool` | `true` | No |
+| `io_optimized` | Aurora I/O-Optimized: no charge for reads and writes, but a higher price for instances and storage. Off by default. AWS lets you turn it on once in 30 days. Always on with limitless. | `bool` | `null` | No |
+| `insights` | Database Insights: standard keeps 7 days of load data without a charge, advanced keeps 15 months and costs money, off turns it off. aurora-mysql on db.t3 needs off. With limitless, standard keeps 31 days, which costs money. | `string` | `"standard"` | No |
+| `enhanced_monitoring` | Values of the operating system of each instance in CloudWatch Logs. interval_seconds: 0 (off, the default), 1, 5, 10, 15, 30 or 60, and 60 by default with limitless. It costs the price of the logs. They go to the group RDSOSMetrics, which all databases of the account share. | `object({...})` | `{}` | No |
+| `role` | Your own role for enhanced_monitoring, as { arn }. It must trust monitoring.rds.amazonaws.com. By default the module makes one with the AWS policy for it. | `object({ arn })` | `null` | No |
+| `managed_policy_arns` | More policies for the role of the module, as ARNs. | `list(string)` | `[]` | No |
+| `permissions_boundary_arn` | ARN of a policy that limits what the role of the module can do. | `string` | `null` | No |
+| `logs` | Database logs in CloudWatch, off by default, and always on with limitless. types: postgresql, instance and iam-db-auth-error for aurora-postgresql (default postgresql); audit, error, general, slowquery, instance and iam-db-auth-error for aurora-mysql (default error). The module turns on the audit, general and slowquery log in the engine too. retention_days: 0 never ends. | `object({...})` | `{}` | No |
+| `alarms` | CloudWatch alarms, off by default. disabled skips single keys, thresholds changes them. connections, deadlocks and local_storage exist only with an entry in thresholds, because only you know what is normal. The README lists all keys. | `object({...})` | `{}` | No |
+| `alerts` | Messages about the cluster and its instances to an SNS topic, by your own label, off by default. events: availability, deletion, failover, failure, low_storage (these five by default), configuration_change, maintenance and recovery. enabled = false pauses it. The topic and its key must allow events.amazonaws.com. | `map(object({...}))` | `{}` | No |
 
 ## Outputs Specification
 
 | Name | Description | Sensitive |
-| --- | --- | --- |
-| `id` | Cluster identifier | No |
-| `arn` | Cluster ARN | No |
-| `name` | Rendered name `<application>-<environment>-<name>` | No |
-| `kms_key_arn` | The caller's key ARN, read back from the cluster | No |
-| `endpoint` | Writer (cluster) endpoint; always the current primary | No |
-| `reader_endpoint` | Reader endpoint; with no readers it reaches the writer and allows writes | No |
-| `port` | Port | No |
-| `cluster_resource_id` | `DbClusterResourceId` for `rds-db:connect` policies | No |
-| `master_user_secret_arn` | Managed secret ARN; `null` with `manage_password = false` | No |
-| `role_arn` | Enhanced Monitoring role ARN; `null` when Enhanced Monitoring is off | No |
-| `instance_ids` | Instance key to identifier (module-created instances only); never null | No |
-| `db_subnet_group_name` | DB subnet group name | No |
-| `parameter_group_name` | Cluster parameter group name | No |
-| `log_group_arns` | Exported log type to log group ARN; empty when nothing is exported | No |
-| `consumer_policy_json` | Identity policy for consumer roles (secret read, `kms:Decrypt` via Secrets Manager, `rds-db:connect`); `null` when nothing to grant | No |
-| `reader_autoscaling_target` | `{ service_namespace = "rds", scalable_dimension = "rds:cluster:ReadReplicaCount", resource_id = "cluster:<id>" }`; `null` with `db.serverless` | No |
-| `alarm_arns` | Alarm key to ARN; empty when alarms are off | No |
-| `global_cluster_id` | Global cluster identifier (`<rendered_name>-global` or `global.identifier`); `null` without a global database | No |
-| `global_cluster_arn` | Global cluster ARN; `null` without a global database | No |
-| `global_endpoint` | Global writer endpoint, which follows the primary across switchovers and failovers; `null` without a global database | No |
-| `regional_endpoints` | Region to `{ cluster_id, cluster_arn, endpoint, reader_endpoint }` for the primary and every secondary; never null | No |
-
-## Naming
-
-| Object | Name |
-| --- | --- |
-| Cluster identifier | `<application>-<environment>-<name>`; above 63 characters, the first 57 (trailing hyphens dropped) plus `-` and a 5-character MD5 of the full name |
-| Instance identifier | `<rendered_name>-<key>` (`i1`..`iN`); above 63 characters, a prefix plus `-<hash>-<key>` (63 in total) |
-| Subnet group | The cluster identifier |
-| Cluster parameter group | `<cluster_identifier>-<family>`, the family with `.` turned into `-` (for example `-aurora-mysql8-0`) |
-| Final snapshot | `<cluster_identifier>-final` |
-| Log groups | `/aws/rds/cluster/<cluster_identifier>/<type>` (fixed by AWS) |
-| Enhanced Monitoring role | `<rendered_name>-monitoring` (truncated by `security/iam/role` above 64) |
-| Alarms | `<rendered_name>-<key>` |
-| Global cluster (`create`) | `<rendered_name>-global` |
-| Secondary cluster, subnet group, final snapshot | `<rendered_name>-<region>` (AWS requires cluster names unique across Regions); above 63 characters a prefix plus `-<hash>-<region>`; final snapshot `<secondary>-final` |
-| Secondary instance | `<rendered_name>-<region>-<key>`; above 63 characters a prefix plus `-<hash>-<region>-<key>` |
-| Secondary parameter group, log groups | `<secondary>-<family>`; `/aws/rds/cluster/<secondary>/<type>` |
-
-Tags: the four governance tags on every taggable resource; instances, the global cluster and the
-secondary resources override only `Name`. At most 46 tags reach a resource (caller tags plus the
-governance tags), leaving 4 for the stack's `default_tags`.
-
-## Alarms
-
-All alarms are off until `alarms.create = true`; `disabled` skips keys and `thresholds` overrides
-defaults. Namespace `AWS/RDS`, period 300 seconds, 3 evaluation periods, `treat_missing_data =
-notBreaching`. Thresholds are design choices (AWS publishes none).
-
-| Key | Metric | Statistic | Dimensions | Created when | Default threshold |
-| --- | --- | --- | --- | --- | --- |
-| `cpu_utilization` | `CPUUtilization` | Average | `DBClusterIdentifier`, `Role=WRITER` | Always | `>= 80` percent |
-| `freeable_memory` | `FreeableMemory` | Minimum | `DBClusterIdentifier`, `Role=WRITER` | Always | `<= 268435456` bytes |
-| `replica_lag` | `AuroraReplicaLagMaximum` | Maximum | `DBClusterIdentifier` | `ha.reader_count >= 1` | `>= 1000` ms |
-| `acu_utilization` | `ACUUtilization` | Maximum | `DBClusterIdentifier`, `Role=WRITER` | `db.serverless` | `>= 90` percent |
-| `volume_bytes_left` | `AuroraVolumeBytesLeftTotal` | Minimum | `DBClusterIdentifier` | `aurora-mysql` | `<= 107374182400` bytes |
-
-Alarms watch the primary Region only. Secondary clusters and global replication
-(`AuroraGlobalDBReplicationLag`, `AuroraGlobalDBRPOLag`) are not alarmed: those metrics publish in
-the secondary Regions and `observability/cloudwatch/alarm` has no Region input; create those alarms
-in a stack per Region. A key that does not apply to the cluster is rejected in `thresholds` and
-`disabled`. Not alarmed:
-`DatabaseConnections` (class dependent), `FreeLocalStorage` (per instance; autoscaled instances are
-unknown to the module), `Deadlocks`, RDS events (no event subscription). The `Role` dimension per
-metric is confirmed by the sandbox `list-metrics` step. The alarm topic policy must allow
-`cloudwatch.amazonaws.com` to publish (see `integration/sns`).
-
-## Caller key policy statements
-
-The module never edits a key policy. Add these to the key you pass as `kms_key_arn` (account
-`111122223333` as the example):
-
-| # | Principal | Actions | Conditions |
-| --- | --- | --- | --- |
-| KP1 | The Terraform deploy role (`security/kms` `key_user_arns`, or an identity policy with root delegation) | `kms:CreateGrant`, `kms:DescribeKey`, `kms:Decrypt`, `kms:GenerateDataKey` | Optional `kms:ViaService = rds.<region>.amazonaws.com`. Aurora creates a grant at create time with the caller's identity; no RDS service principal statement is documented |
-| KP2 | `logs.<region>.amazonaws.com` (`security/kms` `service_principals`), one statement per exported type | `kms:Encrypt`, `kms:Decrypt`, `kms:ReEncryptFrom`, `kms:ReEncryptTo`, `kms:GenerateDataKey`, `kms:GenerateDataKeyWithoutPlaintext`, `kms:DescribeKey` | `kms:EncryptionContext:aws:logs:arn` = `arn:<partition>:logs:<region>:111122223333:log-group:/aws/rds/cluster/<cluster_identifier>/<type>` |
-| KP3 | Consumer roles that read the managed secret | `kms:Decrypt` | `kms:ViaService = secretsmanager.<region>.amazonaws.com` (already in `consumer_policy_json`; the key policy needs root delegation or the role) |
-| KP4 | Operators who view Performance Insights | `kms:Decrypt`, `kms:GenerateDataKey` | `kms:ViaService = rds.<region>.amazonaws.com` |
-
-Each global secondary's `kms_key_arn` needs KP1, KP2 (with `logs.<secondary region>.amazonaws.com`
-and the log group ARNs `/aws/rds/cluster/<rendered_name>-<region>/<type>` in that Region) and KP4,
-in its own Region. The Region of a secondary key is fixed: it must be in the secondary's Region
-(a multi-Region replica key qualifies).
-
-If alarms notify an SNS topic encrypted with the same key, add `cloudwatch.amazonaws.com` with
-`kms:Decrypt` and `kms:GenerateDataKey` scoped by `aws:SourceAccount`. The Enhanced Monitoring role
-needs no key access. Whether the RDS service-linked role needs a key statement for managed-secret
-rotation is not documented (`AmazonRDSServiceRolePolicy` has no `kms:` actions); the sandbox step
-confirms it.
-
-Key rules: the key cannot change after create (changing `kms_key_arn` replaces the cluster; rotate
-key material instead); the managed secret's key cannot change once RDS manages the secret; a disabled
-or deleted key puts the cluster in `inaccessible-encryption-credentials-recoverable` for 7 days and
-then terminal. Use key deletion protection in `security/kms`; no alarm here can detect it.
-
-## Backup and recovery
-
-Native Aurora automated backups: continuous, point-in-time recovery to any second within
-`backup.retention_days` (default 7, 1 to 35; backups cannot be turned off). On delete the module
-takes the final snapshot `<cluster_identifier>-final` and keeps automated backups
-(`retain_automated_backups = true` sets `delete_automated_backups = false`; retained backups count
-against the Region quota of 40 and are charged). Backups and snapshots use the cluster key. No AWS
-Backup plan or vault is created and no `backup_plan_arn` is exported; cross-Region copies and longer
-retention come later from `storage/backup` selecting this cluster by `arn`.
-
-Global secondaries hold a full copy of the data in another Region (the cross-Region recovery path)
-and use the same backup settings with their own key; each takes its own final snapshot
-`<rendered_name>-<region>-final`. Recovery from a Regional outage is a managed failover
-(`aws rds failover-global-cluster --allow-data-loss`); a planned move is a switchover
-(`aws rds switchover-global-cluster`). Rehearse both.
-
-Restore procedure: restore to a point in time (`aws rds restore-db-cluster-to-point-in-time`) or from
-the final snapshot (`aws rds restore-db-cluster-from-snapshot`) into a new cluster identifier with the
-same key, subnet group and security groups; create instances in it; point the application at the new
-endpoint, or import it into a stack that calls this module with a new `name`. Schedule a restore
-test at least each quarter and record the time it takes.
-
-## Integration
-
-| Consumer or producer | What to use |
-| --- | --- |
-| Applications reading the master secret | Attach `consumer_policy_json` to the application role; read `master_user_secret_arn` |
-| Applications using IAM database authentication | List the database users in `access.iam_db_users`; create them in the database (`GRANT rds_iam` on PostgreSQL, `AWSAuthenticationPlugin` on MySQL); attach `consumer_policy_json` |
-| `network/vpc` | Pass private subnet IDs as `network.subnets`; create the database security group in the stack |
-| `integration/sns` | Pass its `arn` as `alarms.sns_topic_arn`; add the alarm ARNs as `publishers` |
-| RDS Proxy (`database/rds/proxy`) | Use `master_user_secret_arn` and `id` |
-| Associated roles | Each role trusts `rds.amazonaws.com`; `feature_name` per feature (aurora-postgresql: `s3Import`, `s3Export`, `Lambda`, ...; aurora-mysql uses cluster parameters and no feature name) |
-
-**Reader Auto Scaling (later, additive).** The module creates no Application Auto Scaling resource.
-`reader_autoscaling_target` carries the scalable target. When `compute/auto-scaling` ships, an
-optional `reader_autoscaling` input (`create = false` by default, `min_capacity`, `max_capacity`,
-`predefined_metric` `RDSReaderAverageCPUUtilization` or `RDSReaderAverageDatabaseConnections`,
-`target_value`, cooldowns) and an output `reader_autoscaling_policy_arns` will be added in a minor
-release with no change to existing inputs. Constraints: `min_capacity >= ha.reader_count`; autoscaled
-replicas get the writer's class and promotion tier 15 and are not in Terraform state; one policy per
-metric; not for global secondaries; not for Serverless v2.
-
-## Known caveats and recreation risks
-
-- **Replaces the cluster (ForceNew):** `kms_key_arn`, `master_user.username`, `database.database_name`,
-  `database.engine`, and `name`, `application` or `environment` (they form the identifier and the
-  subnet group name). Subnet ID changes update the subnet group in place. Deletion protection blocks
-  a replacement until it is turned off in a prior apply.
-- **Instance placement is fixed at create.** Each instance gets the AZ at index `n mod <AZ count>` of
-  the sorted AZs of `network.subnets` (`i1` writer at index 0) when it is created. Adding a subnet in a
-  new AZ changes that list for every index, the writer included (a new AZ that sorts first moves
-  `i1`), and `availability_zone` is ForceNew. The module therefore lists `availability_zone` in
-  `ignore_changes`: subnet changes never move or replace an existing instance; only instances
-  created later use the new list. To rebalance, replace one instance at a time
-  (`terraform apply -replace='module.<name>.aws_rds_cluster_instance.this["i2"]'`). Do not remove the
-  last subnet of an AZ that still holds an instance (AWS is expected to reject the subnet group
-  change; not yet confirmed in the sandbox). This `ignore_changes` is a
-  deviation from the spec (R1 does not list it); see `CHANGELOG.md`.
-- **Serverless to provisioned:** changing `capacity.instance_class` away from `db.serverless` leaves the
-  Serverless v2 scaling block in AWS; plan it as a replacement.
-- **Engine versions:** a version prefix is resolved by the lookup; the provider ignores a configured
-  version older than the running one (auto minor upgrades do not cause a diff). A major upgrade needs
-  `maintenance.allow_major_version_upgrade = true`; the parameter group is replaced
-  create-before-destroy because its family and name change. Give a full version (`16.4`) if your
-  Region does not accept a prefix at create.
-- **Parameter group replacement plus a reader removal and an export removal cycles.** An apply that
-  does all three together (a change that replaces the parameter group, that is a major version
-  upgrade, which changes the family, or a `database.engine` switch; plus `ha.reader_count` down; plus
-  a type removed from `logging.exports`) fails with `Error: Cycle: aws_rds_cluster.this,
-  module.log_group["<type>"]...(destroy), aws_rds_cluster_instance.this["iN"] (destroy)`. The plan
-  succeeds; only the apply fails, before any change is made. In a mock-provider probe any two of
-  the three apply without a cycle; only all three cycle. The advice here is deliberately
-  conservative: apply the upgrade or switch alone first, then the reader or export removal in a
-  later apply, because the graph has not been checked against live AWS. A cluster replacement that
-  keeps the parameter group (for example `master_user.username`) applies with the same shrink
-  without a cycle.
-- **Global: joining an existing global cluster** (`existing`) works at create only;
-  `global_cluster_identifier` is in `ignore_changes`, so setting it on an existing cluster does
-  nothing. Use `create` to turn an existing cluster into a global primary without replacement (the
-  global cluster is built from it). If the global cluster already has a writer, AWS adds this
-  cluster as a secondary; `check "global_primary"` warns at plan but cannot block it.
-- **Global: switchover and failover** change which cluster writes; Terraform state keeps the
-  module's names. `replication_source_identifier` is ignored on the primary and on secondaries so
-  a plan after a switchover never promotes a cluster out of the global database. Switchovers need
-  the same major and minor version in every Region (patch level per engine); a headless secondary
-  (`instance_count = 0`) needs an instance before a switchover, and on aurora-mysql before a
-  failover. Use `global_endpoint` for writes so clients follow the writer.
-- **Global: engine upgrades** run on the global cluster (`aws rds modify-global-cluster
-  --engine-version ... [--allow-major-version-upgrade]` in the primary's Region), not through this
-  module: the secondaries ignore `engine_version`, and Terraform would update the primary before the
-  secondaries, the opposite of the AWS order. After the upgrade, set `database.engine_version` to
-  the new version so the plan is clean. Auto minor upgrades have no effect on members.
-- **Global: destroy order.** Terraform removes secondaries first, then the global cluster
-  (`force_destroy` removes the primary from it), then the primary. Deletion protection on any of
-  them blocks it until a prior apply turns it off. Removing a secondary from `global.secondaries`
-  deletes that cluster (after a final snapshot unless `skip_final_snapshot`).
-- **Global: changing `global.cluster`** from `create` to `none` destroys the global cluster
-  (detaching the primary), and fails while secondaries remain. Moving between `create` and
-  `existing` is not supported in place.
-- **Final snapshot names** are fixed: recreating a cluster with the same name fails while the old
-  `<cluster_identifier>-final` snapshot exists. Delete it or change `name`.
-- **`terraform destroy`** fails while deletion protection is on, and may fail while Auto Scaling
-  readers exist; scale in and remove the policy first.
-- **Parameters** default to `pending-reboot`: reboot the instances to apply them. Turning TLS
-  enforcement on for an existing PostgreSQL 16 or older cluster cuts non-TLS clients.
-- **Enhanced Monitoring role** (IAM eventual consistency): the provider retries "IAM role ARN value is
-  invalid" for about two minutes on create; if it still fails, apply again. Do not name the role in
-  the key policy in the same apply.
-- **Write-only password:** Terraform cannot detect drift; bump `password_wo_version` to set a new one.
-
-## Standard deviations
-
-| Standard | Deviation and reason |
-| --- | --- |
-| 06 Region and providers ("nothing else is region-aware") | `global.secondaries[*].region` is a Region input. Terraform cannot choose a provider configuration per `for_each` instance, so one `aws.secondary` alias (declared in `configuration_aliases`) serves every secondary and each resource sets the provider 6.x `region` argument. There is still no top-level `region` variable and no provider block. |
-| 06 / 07 standalone `terraform validate` | Fails in the module directory with "Provider configuration not present" because of the alias, as for `security/kms`. The examples and the unit tests (which configure `aws.secondary`) validate and pass. |
-| 01 / 08.1 child modules | Secondary log groups are `aws_cloudwatch_log_group` resources in this module: `observability/cloudwatch/log-group` has no Region input. Same name pattern, key, retention and class as the primary's. |
-| 03.1 alarms | No alarms in secondary Regions (see Alarms). |
-| 07 minimal example | Six inputs, see Usage Examples. |
-
-## Quotas and limits
-
-[Aurora quotas](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/CHAP_Limits.html): 40 DB
-clusters per Region, 50 cluster parameter groups, 5 IAM roles per cluster (adjustable), 15 Aurora
-Replicas per cluster (not adjustable), 40 retained automated backups per Region, 20 subnets per DB
-subnet group. Global databases: 10 secondary Regions, 15 minus the number of secondaries readers
-in the primary (checked at plan), 16 instances per secondary. Quotas are not checked at plan.
-
-## Deployer permissions
-
-Derived from the provider calls (not yet checked against the Service Authorization Reference):
-`rds:CreateDBCluster`, `rds:ModifyDBCluster`, `rds:DeleteDBCluster`, `rds:DescribeDBClusters`,
-`rds:CreateDBInstance`, `rds:ModifyDBInstance`, `rds:DeleteDBInstance`, `rds:DescribeDBInstances`,
-`rds:CreateDBSubnetGroup`, `rds:ModifyDBSubnetGroup`, `rds:DeleteDBSubnetGroup`,
-`rds:DescribeDBSubnetGroups`, `rds:CreateDBClusterParameterGroup`,
-`rds:ModifyDBClusterParameterGroup`, `rds:DeleteDBClusterParameterGroup`,
-`rds:DescribeDBClusterParameterGroups`, `rds:DescribeDBClusterParameters`, `rds:AddRoleToDBCluster`,
-`rds:RemoveRoleFromDBCluster`, `rds:DescribeDBEngineVersions`, `rds:DescribeGlobalClusters`,
-`rds:AddTagsToResource`, `rds:RemoveTagsFromResource`, `rds:ListTagsForResource`; for a global
-database `rds:CreateGlobalCluster`, `rds:ModifyGlobalCluster`, `rds:DeleteGlobalCluster`,
-`rds:RemoveFromGlobalCluster` and the cluster, instance, subnet group and parameter group actions
-above in every secondary Region, plus `logs:CreateLogGroup`, `logs:DeleteLogGroup`,
-`logs:PutRetentionPolicy`, `logs:AssociateKmsKey`, `logs:DescribeLogGroups`, `logs:TagResource`,
-`logs:ListTagsForResource` and `sts:GetCallerIdentity`;
-`ec2:DescribeSubnets`, `ec2:DescribeSecurityGroups`; `kms:DescribeKey`, `kms:CreateGrant`,
-`kms:Decrypt`, `kms:GenerateDataKey`; `secretsmanager:CreateSecret`, `secretsmanager:TagResource`,
-`secretsmanager:RotateSecret` (managed password); `iam:PassRole` on the monitoring role and on each
-associated role; plus what `security/iam/role`, `observability/cloudwatch/log-group` and
-`observability/cloudwatch/alarm` list.
-
-## Cost
-
-Serverless v2 bills per ACU-hour from `min_acu` (0 only with auto-pause); I/O-Optimized storage
-(`aurora-iopt1`) costs more per GB but has no I/O charge. Each reader is a full instance. Database
-Insights Advanced, Performance Insights beyond 7 days, Enhanced Monitoring (CloudWatch Logs
-ingestion), exported logs, retained automated backups and snapshots beyond the retention window are
-charged. Each global secondary bills its instances, storage, logs and backups in its Region, plus
-replicated write I/O and cross-Region data transfer; a headless secondary bills storage only.
+| --- | --- | :---: |
+| `id` | Name of the cluster, which is its ID in AWS. Pass it to database/rds/proxy. | No |
+| `arn` | ARN of the cluster. Pass it to a policy for the Data API, or to storage/backup. | No |
+| `resource_id` | ID that never changes, cluster-..., for IAM policies with rds-db:connect. | No |
+| `endpoint` | Address of the writer. It follows a failover in the Region. Pass it to the environment variables of the app, for example in compute/lambda or compute/ecs. | No |
+| `reader_endpoint` | Address for reads, spread over all readers. With only one instance it reaches the writer. Null with limitless: use endpoint for everything. Pass it to the app. | No |
+| `custom_endpoints` | Label in endpoints to its address. Pass one to the app. | No |
+| `port` | Port of the database. Pass it to the rule of the database in network/security-group. | No |
+| `connect_policy_json` | IAM policy to log in as one of iam_users, for inline_policies of security/iam/role. Null without iam_users. | No |
+| `proxy` | The proxy, null when it is off. endpoint and endpoints go to the app, port to network/security-group, user_connect_policy_json[user] to inline_policies of security/iam/role. These policies are for the proxy; connect_policy_json of this module is for the cluster itself. | No |
+| `global_id` | Name of the global database, for global.id in the call of the next Region. Null without global. | No |
+| `global_endpoint` | Address of the writer in whatever Region it is. Only in the call with global.create, and null or empty until the plan after the first apply. | No |
+| `activity_stream_name` | Kinesis stream with the database activity, for integration/eventbridge/pipe or a function. Null when it is off. | No |
+| `alarm_arns` | Alarm key to alarm ARN, for a composite alarm. Empty when alarms are off. | No |

@@ -10,113 +10,249 @@ terraform {
 }
 
 provider "aws" {
-  region = "us-east-1"
+  region = local.region
 }
 
-data "aws_caller_identity" "current" {}
-
-data "aws_partition" "current" {}
+provider "aws" {
+  alias  = "oregon"
+  region = "us-west-2"
+}
 
 locals {
-  account_id = data.aws_caller_identity.current.account_id
-  partition  = data.aws_partition.current.partition
-}
-
-# One key for the cluster and its snapshots. MemoryDB documents no service principal statement; the
-# role that runs Terraform is a key user (README statement KP1). AWS creates one grant per cluster.
-module "kms" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-
-  application = "orders"
-  environment = "prod"
-  name        = "memorydb"
-
-  key_user_arns = {
-    terraform = "arn:${local.partition}:iam::${local.account_id}:role/terraform"
-  }
+  account_id = "111122223333"
+  region     = "us-east-1"
+  topic_arn  = "arn:aws:sns:${local.region}:${local.account_id}:shop-prod-db-alerts"
+  app_access = "-@all +@read +@write +@connection -@dangerous +cluster|slots +cluster|shards +info"
+  sessions   = { engine_version = "7.3", node_type = "db.r7g.xlarge", shards = 1 }
 }
 
 module "vpc" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/vpc?ref=<version>"
 
-  application = "orders"
+  application = "shop"
   environment = "prod"
-  name        = "core"
-  kms_key_arn = module.kms.arn
-  cidr_block  = "10.10.0.0/16"
+  name        = "main"
+  cidr_block  = "10.20.0.0/16"
+  encryption  = "aws_key"
 
   subnets = {
-    public  = { cidrs = ["10.10.0.0/24", "10.10.1.0/24", "10.10.2.0/24"] }
-    private = { cidrs = ["10.10.16.0/20", "10.10.32.0/20", "10.10.48.0/20"] }
+    app = { type = "isolated", cidr_blocks = { us-east-1a = "10.20.16.0/20", us-east-1b = "10.20.32.0/20", us-east-1c = "10.20.48.0/20" } }
+    db  = { type = "isolated", cidr_blocks = { us-east-1a = "10.20.64.0/24", us-east-1b = "10.20.65.0/24", us-east-1c = "10.20.66.0/24" } }
   }
 }
 
-# Encrypted topic for alarm notifications. It is not used for notification_topic_arn: MemoryDB must not
-# publish cluster events to an encrypted topic (route events through EventBridge instead).
+module "app_security_group" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/security-group?ref=<version>"
+
+  application = "shop"
+  environment = "prod"
+  name        = "orders-app"
+  description = "Functions of the orders app"
+  vpc_id      = module.vpc.id
+
+  egress = {
+    db = { security_group_id = module.db_security_group.id, from_port = 6379 }
+  }
+}
+
+module "db_security_group" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/security-group?ref=<version>"
+
+  application = "shop"
+  environment = "prod"
+  name        = "orders-db"
+  description = "MemoryDB clusters of the orders app"
+  vpc_id      = module.vpc.id
+
+  ingress = {
+    app = { security_group_id = module.app_security_group.id, from_port = 6379 }
+  }
+}
+
+module "kms" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
+
+  application = "shop"
+  environment = "prod"
+  name        = "orders-db"
+
+  service_principals = {
+    cloudwatch = {
+      service            = "cloudwatch.amazonaws.com"
+      actions            = ["kms:Decrypt", "kms:GenerateDataKey"]
+      encryption_context = { "aws:sns:topicArn" = local.topic_arn }
+    }
+
+    events = {
+      service            = "events.amazonaws.com"
+      actions            = ["kms:Decrypt", "kms:GenerateDataKey"]
+      encryption_context = { "aws:sns:topicArn" = local.topic_arn }
+    }
+  }
+}
+
+module "kms_oregon" {
+  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
+  providers = { aws = aws.oregon }
+
+  application = "shop"
+  environment = "prod"
+  name        = "orders-db"
+}
+
 module "alerts" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
 
-  application = "orders"
+  application = "shop"
   environment = "prod"
-  name        = "memorydb-alerts"
+  name        = "db-alerts"
   kms_key_arn = module.kms.arn
+
+  policy_statements = {
+    AlarmsAndEvents = {
+      actions            = ["SNS:Publish"]
+      service_principals = ["cloudwatch.amazonaws.com", "events.amazonaws.com"]
+      conditions         = [{ test = "StringEquals", variable = "aws:SourceAccount", values = [local.account_id] }]
+    }
+  }
 }
 
-module "memorydb" {
+module "orders_db" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/memorydb?ref=<version>"
 
-  application = "orders"
-  environment = "prod"
-  name        = "store"
-  tags        = { cost-centre = "orders" }
-  kms_key_arn = module.kms.arn
+  application            = "shop"
+  environment            = "prod"
+  name                   = "orders-and-customers-of-all-shops"
+  cluster_name           = "shop-prod-orders"
+  description            = "Orders and customers"
+  tags                   = { Team = "orders" }
+  engine                 = "valkey"
+  engine_version         = "7.3"
+  node_type              = "db.r7g.large"
+  shards                 = 2
+  replicas               = 2
+  subnet_ids             = module.vpc.subnet_ids["db"]
+  security_group_ids     = [module.db_security_group.id]
+  network_type           = "ipv4"
+  parameters             = { maxmemory-policy = "volatile-lru", timeout = "300" }
+  encryption             = "customer_key"
+  kms_key_arn            = module.kms.arn
+  backup_retention_days  = 14
+  backup_window          = "01:00-02:00"
+  final_snapshot         = true
+  maintenance_window     = "sun:03:00-sun:04:00"
+  notification_topic_arn = "arn:aws:sns:${local.region}:${local.account_id}:memorydb-messages"
+  restore                = { s3_arns = ["arn:aws:s3:::shop-old-redis/orders.rdb"] }
 
-  network = {
-    vpc_id                     = module.vpc.id
-    subnet_ids                 = module.vpc.subnet_ids["private"]
-    ingress_security_group_ids = { api = "sg-0123456789abcdef0", worker = "sg-0fedcba9876543210" }
+  users = {
+    app     = { access_string = "on ~orders:* ~customers:* ${local.app_access}" }
+    reports = { access_string = "on ~orders:* -@all +@read +@connection -@dangerous +cluster|slots +cluster|shards +info" }
   }
 
-  cluster    = { node_type = "db.r7g.large", engine_version = "7.3" }
-  topology   = { shards = 2, replicas_per_shard = 2 }
-  ha         = { multi_az = true }
-  parameters = { "maxmemory-policy" = "volatile-lru" }
-
-  access = {
-    users = {
-      api    = { access_string = "on ~orders:* -@all +@read +@write -@dangerous" }
-      worker = { access_string = "on ~orders:* -@all +@read" }
-    }
-    # A password user created in another stack, which keeps its own secret and state.
-    existing_user_names = ["orders-prod-legacy"]
-  }
-
-  backup = {
-    retention_days = 14
-    window         = "02:00-03:00"
-    final_snapshot = true
-  }
-
-  maintenance = {
-    window                     = "sun:04:00-sun:05:00"
-    auto_minor_version_upgrade = true
-  }
+  existing_users = ["shop-prod-old-batch"]
 
   alarms = {
     create        = true
     sns_topic_arn = module.alerts.arn
-    thresholds    = { evictions = 1, curr_connections = 5000, database_memory_usage = 75 }
+    disabled      = ["denied_keys"]
+    thresholds    = { connections = 5000, evictions = 100, engine_cpu = 80 }
+  }
+
+  alerts = {
+    team = { sns_topic_arn = module.alerts.arn, events = ["access_changed", "changed", "deleted"], enabled = true }
   }
 }
 
-output "endpoint" {
-  value = module.memorydb.endpoint
+module "orders_app_role" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
+
+  application         = "shop"
+  environment         = "prod"
+  name                = "orders-app"
+  trusted_services    = ["lambda.amazonaws.com"]
+  managed_policy_arns = ["arn:aws:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole"]
+
+  inline_policies = {
+    connect-to-db = { json = module.orders_db.connect_policy_json["app"] }
+  }
 }
 
-output "connect_policy_json" {
-  value = module.memorydb.connect_policy_json
+module "partner_role" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
+
+  application = "shop"
+  environment = "prod"
+  name        = "partner-reads-orders"
+
+  trusted_principals = {
+    reports = { arns = ["arn:aws:iam::444455556666:role/reports"] }
+  }
+
+  inline_policies = {
+    connect-to-db = { json = module.orders_db.connect_policy_json["reports"] }
+  }
 }
 
-output "alarm_arns" {
-  value = module.memorydb.alarm_arns
+module "sessions_virginia" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/memorydb?ref=<version>"
+
+  application        = "shop"
+  environment        = "prod"
+  name               = "sessions"
+  engine_version     = local.sessions.engine_version
+  node_type          = local.sessions.node_type
+  shards             = local.sessions.shards
+  subnet_ids         = module.vpc.subnet_ids["db"]
+  security_group_ids = [module.db_security_group.id]
+  kms_key_arn        = module.kms.arn
+  global             = { create = true }
+  users              = { app = { access_string = "on ~* ${local.app_access}" } }
+
+  alarms = {
+    create        = true
+    sns_topic_arn = module.alerts.arn
+    thresholds    = { global_lag = 30000 }
+  }
+}
+
+module "sessions_oregon" {
+  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/memorydb?ref=<version>"
+  providers = { aws = aws.oregon }
+
+  application        = "shop"
+  environment        = "prod"
+  name               = "sessions"
+  engine_version     = local.sessions.engine_version
+  node_type          = local.sessions.node_type
+  shards             = local.sessions.shards
+  replicas           = 2
+  subnet_ids         = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002", "subnet-0a1b2c3d4e5f60003"]
+  security_group_ids = ["sg-0a1b2c3d4e5f60001"]
+  kms_key_arn        = module.kms_oregon.arn
+  global             = { id = module.sessions_virginia.global_id }
+  users              = { app = { access_string = "on ~* ${local.app_access}" } }
+}
+
+module "search_test" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/memorydb?ref=<version>"
+
+  application           = "shop"
+  environment           = "dev"
+  name                  = "search"
+  engine                = "redis"
+  engine_version        = "7.1"
+  node_type             = "db.t4g.medium"
+  replicas              = 0
+  subnet_ids            = module.vpc.subnet_ids["db"]
+  security_group_ids    = [module.db_security_group.id]
+  encryption            = "aws_key"
+  open_access           = true
+  parameters            = { search-enabled = "yes" }
+  backup_retention_days = 0
+  final_snapshot        = false
+}
+
+output "orders_db" {
+  description = "Give it to the orders app."
+  value       = { host = module.orders_db.endpoint, port = module.orders_db.port, user = module.orders_db.user_names["app"] }
 }

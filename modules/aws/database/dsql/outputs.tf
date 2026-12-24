@@ -1,54 +1,67 @@
 output "id" {
-  description = "Cluster identifier (26 characters, assigned by AWS). The ClusterId alarm dimension and the identifier other DSQL resources take."
+  description = "ID of the cluster, 26 characters, which AWS chooses."
+  type        = string
   value       = aws_dsql_cluster.this.identifier
 }
 
 output "arn" {
-  description = "Cluster ARN. Scope consumer IAM policies (dsql:DbConnect or dsql:DbConnectAdmin) to it."
+  description = "ARN of the cluster. Pass it to peer of the call for the other Region, or to observability/cloudwatch/export for audit logs. It is known before both clusters are connected."
+  type        = string
   value       = aws_dsql_cluster.this.arn
 }
 
-output "name" {
-  description = "Rendered name <application>-<environment>-<name>, the cluster's Name tag value. Aurora DSQL clusters have no name argument."
-  value       = local.rendered_name
-}
-
-output "kms_key_arn" {
-  description = "The caller's KMS key ARN, read back by the inline key check. Never null."
-  value       = data.aws_kms_key.this.arn
-}
-
 output "endpoint" {
-  description = "Cluster endpoint <id>.dsql.<region>.on.aws, built from the cluster identifier and the provider's Region because the provider exports no endpoint attribute. With the default resource policy, connections must arrive through an interface VPC endpoint (vpc_endpoint_service_name)."
-  value       = local.endpoint
+  description = "Public host name, for apps outside of a VPC, with public_access = true. Pass it to the environment variables of the app."
+  type        = string
+  value       = "${aws_dsql_cluster.this.identifier}.dsql.${data.aws_region.current.region}.on.aws"
+  depends_on  = [aws_dsql_cluster_peering.this, aws_dsql_cluster_policy.this]
 }
 
-output "backup_plan_arn" {
-  description = "ARN of the AWS Backup plan that backs up the cluster. null when backup.create = false."
-  value       = one(module.backup[*].backup_plan_arn)
+output "private_endpoint" {
+  description = "Host name for apps in a VPC that has a VPC endpoint with private DNS for this cluster. Pass it to the environment variables of the app."
+  type        = string
+  value       = "${aws_dsql_cluster.this.identifier}.${element(split(".", aws_dsql_cluster.this.vpc_endpoint_service_name), length(split(".", aws_dsql_cluster.this.vpc_endpoint_service_name)) - 1)}.${data.aws_region.current.region}.on.aws"
+  depends_on  = [aws_dsql_cluster_peering.this, aws_dsql_cluster_policy.this]
 }
 
-output "backup_vault_arn" {
-  description = "ARN of the backup vault (created or existing). null when backup.create = false."
-  value       = one(module.backup[*].vault_arn)
+output "port" {
+  description = "Port of the cluster, always 5432. Pass it to the rules in network/security-group."
+  type        = number
+  value       = 5432
 }
 
 output "vpc_endpoint_service_name" {
-  description = "VPC endpoint service name of the cluster. Create an interface VPC endpoint with it; with the default resource policy clients must connect through a VPC."
+  description = "Name of the service for the VPC endpoint of this cluster. Pass it to service_name in network/vpc-endpoint."
+  type        = string
   value       = aws_dsql_cluster.this.vpc_endpoint_service_name
 }
 
-output "encryption_status" {
-  description = "Encryption status reported by AWS (for example ENABLED, or KMS_KEY_INACCESSIBLE when the key is disabled or its policy denies Aurora DSQL). Null until AWS reports it."
-  value       = try(aws_dsql_cluster.this.encryption_details[0].encryption_status, null)
+output "connect_policy_json" {
+  description = "IAM policy to connect as a normal database user, never as admin. For inline_policies of security/iam/role."
+  type        = string
+  value       = local.connect_policy_json["user"]
 }
 
-output "peer_cluster_arns" {
-  description = "Peer cluster ARNs given in multi_region.peer_cluster_arns. Null when multi_region is off; an empty set for a multi-Region cluster without peers yet."
-  value       = var.multi_region == null ? null : var.multi_region.peer_cluster_arns
+output "admin_connect_policy_json" {
+  description = "IAM policy to connect as admin, who may do everything in the database. Only for the role that makes tables and users. For inline_policies of security/iam/role."
+  type        = string
+  value       = local.connect_policy_json["admin"]
+}
+
+output "role_arn" {
+  description = "Role that writes the changes to Kinesis. Pass it to the policy of the Kinesis stream or of its key, when that policy names each writer. Null without streams."
+  type        = string
+  value       = length(var.streams) > 0 ? local.role_arn : null
+}
+
+output "stream_arns" {
+  description = "Label to ARN of each entry in streams."
+  type        = map(string)
+  value       = { for label, stream in aws_dsql_stream.this : label => stream.arn }
 }
 
 output "alarm_arns" {
-  description = "Map of alarm key to alarm ARN. Empty when alarms are off."
+  description = "Alarm key to alarm ARN, for a composite alarm. Empty when alarms are off."
+  type        = map(string)
   value       = module.alarms.alarm_arns
 }

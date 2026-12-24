@@ -1,908 +1,1185 @@
-# A missing or null kms_key_arn is a hard Terraform error (required, nullable = false) raised before
-# any validation runs, so expect_failures cannot catch it and no run tests it.
+variables {
+  application = "shop"
+  environment = "prod"
+  name        = "orders"
+  kms_key_arn = "arn:aws:kms:us-east-1:111122223333:key/11111111-1111-4111-8111-111111111111"
+}
 
 mock_provider "aws" {
-  mock_resource "aws_dsql_cluster" {
-    defaults = {
-      identifier                = "w4abucpbwuxx6keexyl76lfy12"
-      arn                       = "arn:aws:dsql:us-east-1:111122223333:cluster/w4abucpbwuxx6keexyl76lfy12"
-      vpc_endpoint_service_name = "com.amazonaws.us-east-1.dsql-fnh4"
-      encryption_details = [{
-        encryption_status = "ENABLED"
-        encryption_type   = "CUSTOMER_MANAGED_KMS_KEY"
-      }]
-    }
-  }
-
-  mock_resource "aws_dsql_cluster_policy" {
-    defaults = {
-      policy_version = "1"
-    }
-  }
-
-  mock_resource "aws_cloudwatch_metric_alarm" {
-    defaults = {
-      arn = "arn:aws:cloudwatch:us-east-1:111122223333:alarm:core-prod-ledger-mock"
-    }
-  }
-
-  # Data sources read inside the storage/backup child (the runs that set backup.create = true). The root
-  # data sources are set by the override_data blocks below.
   mock_data "aws_caller_identity" {
-    defaults = {
-      account_id = "111122223333"
-      arn        = "arn:aws:iam::111122223333:role/terraform"
-      user_id    = "AROAEXAMPLEID:terraform"
-    }
+    defaults = { account_id = "111122223333" }
   }
 
   mock_data "aws_partition" {
-    defaults = {
-      partition  = "aws"
-      dns_suffix = "amazonaws.com"
-    }
+    defaults = { partition = "aws", dns_suffix = "amazonaws.com" }
   }
 
   mock_data "aws_region" {
-    defaults = {
-      region = "us-east-1"
-      name   = "us-east-1"
-    }
+    defaults = { region = "us-east-1" }
   }
 
   mock_data "aws_kms_key" {
     defaults = {
-      arn            = "arn:aws:kms:us-east-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
-      key_state      = "Enabled"
+      arn            = "arn:aws:kms:us-east-1:111122223333:key/11111111-1111-4111-8111-111111111111"
+      aws_account_id = "111122223333"
       enabled        = true
       key_manager    = "CUSTOMER"
       key_spec       = "SYMMETRIC_DEFAULT"
+      key_state      = "Enabled"
       key_usage      = "ENCRYPT_DECRYPT"
-      aws_account_id = "111122223333"
-    }
-  }
-
-  # Existing vault read by storage/backup when backup.vault = "existing".
-  mock_data "aws_backup_vault" {
-    defaults = {
-      name        = "shared-dsql"
-      arn         = "arn:aws:backup:us-east-1:111122223333:backup-vault:shared-dsql"
-      kms_key_arn = "arn:aws:kms:us-east-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
     }
   }
 
   mock_resource "aws_iam_role" {
+    defaults = { arn = "arn:aws:iam::111122223333:role/mocked" }
+  }
+
+  mock_resource "aws_dsql_cluster" {
     defaults = {
-      arn = "arn:aws:iam::111122223333:role/core-prod-ledger-backup"
+      identifier                = "abcde1f234ghijklmnop5qr6st"
+      arn                       = "arn:aws:dsql:us-east-1:111122223333:cluster/abcde1f234ghijklmnop5qr6st"
+      vpc_endpoint_service_name = "com.amazonaws.us-east-1.dsql-fnh4"
     }
   }
 
-  mock_resource "aws_backup_vault" {
+  mock_resource "aws_dsql_stream" {
     defaults = {
-      arn = "arn:aws:backup:us-east-1:111122223333:backup-vault:core-prod-ledger"
+      stream_identifier = "zyxwv1u234tsrqponmlk5ji6hg"
+      arn               = "arn:aws:dsql:us-east-1:111122223333:cluster/abcde1f234ghijklmnop5qr6st/stream/zyxwv1u234tsrqponmlk5ji6hg"
     }
   }
 
-  mock_resource "aws_backup_plan" {
+  mock_resource "aws_cloudwatch_metric_alarm" {
+    defaults = { arn = "arn:aws:cloudwatch:us-east-1:111122223333:alarm:mocked" }
+  }
+}
+
+mock_provider "aws" {
+  alias = "other_partition"
+
+  mock_data "aws_caller_identity" {
+    defaults = { account_id = "111122223333" }
+  }
+
+  mock_data "aws_partition" {
+    defaults = { partition = "aws-cn", dns_suffix = "amazonaws.com.cn" }
+  }
+
+  mock_data "aws_region" {
+    defaults = { region = "cn-north-1" }
+  }
+
+  mock_resource "aws_iam_role" {
+    defaults = { arn = "arn:aws-cn:iam::111122223333:role/mocked" }
+  }
+
+  mock_resource "aws_dsql_cluster" {
     defaults = {
-      arn = "arn:aws:backup:us-east-1:111122223333:backup-plan:0a1b2c3d-4e5f-6a7b-8c9d-0e1f2a3b4c5d"
+      identifier                = "abcde1f234ghijklmnop5qr6st"
+      arn                       = "arn:aws-cn:dsql:cn-north-1:111122223333:cluster/abcde1f234ghijklmnop5qr6st"
+      vpc_endpoint_service_name = "com.amazonaws.cn-north-1.dsql-fnh4"
     }
   }
 }
-
-override_data {
-  target = data.aws_caller_identity.current
-  values = {
-    account_id = "111122223333"
-    arn        = "arn:aws:iam::111122223333:role/terraform"
-    user_id    = "AROAEXAMPLEID:terraform"
-  }
-}
-
-override_data {
-  target = data.aws_region.current
-  values = {
-    region      = "us-east-1"
-    name        = "us-east-1"
-    description = "US East (N. Virginia)"
-    endpoint    = "ec2.us-east-1.amazonaws.com"
-  }
-}
-
-override_data {
-  target = data.aws_kms_key.this
-  values = {
-    arn            = "arn:aws:kms:us-east-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
-    key_state      = "Enabled"
-    enabled        = true
-    key_manager    = "CUSTOMER"
-    key_spec       = "SYMMETRIC_DEFAULT"
-    key_usage      = "ENCRYPT_DECRYPT"
-    aws_account_id = "111122223333"
-  }
-}
-
-variables {
-  application = "core"
-  environment = "prod"
-  name        = "ledger"
-  kms_key_arn = "arn:aws:kms:us-east-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
-}
-
-# ---------------------------------------------------------------------------------------------
-# Positive runs
-# ---------------------------------------------------------------------------------------------
 
 run "defaults" {
   command = apply
 
   assert {
-    condition     = aws_dsql_cluster.this.deletion_protection_enabled == true && aws_dsql_cluster.this.force_destroy == false
-    error_message = "Deletion protection is on and force_destroy is off by default."
+    condition     = aws_dsql_cluster.this.deletion_protection_enabled && !aws_dsql_cluster.this.force_destroy && aws_dsql_cluster.this.kms_encryption_key == "arn:aws:kms:us-east-1:111122223333:key/11111111-1111-4111-8111-111111111111" && length(aws_dsql_cluster.this.multi_region_properties) == 0
+    error_message = "One Region, deletion protection and your key by default."
   }
 
   assert {
-    condition     = aws_dsql_cluster.this.kms_encryption_key == "arn:aws:kms:us-east-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e" && output.kms_key_arn == aws_dsql_cluster.this.kms_encryption_key
-    error_message = "The cluster is encrypted with the caller's key ARN (never AWS_OWNED_KMS_KEY) and kms_key_arn echoes it."
+    condition     = aws_dsql_cluster.this.tags == tomap({ Application = "shop", Environment = "prod", Name = "shop-prod-orders", ManagedBy = "Terraform" })
+    error_message = "The cluster must have the governance tags."
   }
 
   assert {
-    condition     = length(aws_dsql_cluster.this.multi_region_properties) == 0 && length(aws_dsql_cluster_peering.this) == 0 && output.peer_cluster_arns == null
-    error_message = "Single-Region by default: no multi_region_properties, no peering, peer_cluster_arns null."
+    condition     = aws_dsql_cluster_policy.this[0].identifier == "abcde1f234ghijklmnop5qr6st" && !aws_dsql_cluster_policy.this[0].bypass_policy_lockout_safety_check
+    error_message = "The cluster must have a policy, and AWS must check that nobody is locked out."
   }
 
   assert {
-    condition     = aws_dsql_cluster.this.tags["Name"] == "core-prod-ledger" && aws_dsql_cluster.this.tags["ManagedBy"] == "Terraform" && aws_dsql_cluster.this.tags["Application"] == "core" && aws_dsql_cluster.this.tags["Environment"] == "prod"
-    error_message = "The four governance tags are set and Name is <application>-<environment>-<name>."
-  }
-
-  assert {
-    condition     = length(aws_dsql_cluster_policy.this) == 1 && aws_dsql_cluster_policy.this["this"].identifier == "w4abucpbwuxx6keexyl76lfy12"
-    error_message = "The default-deny resource policy is attached to the cluster."
-  }
-
-  assert {
-    condition = jsondecode(aws_dsql_cluster_policy.this["this"].policy) == {
+    condition = jsondecode(aws_dsql_cluster_policy.this[0].policy) == {
       Version = "2012-10-17"
       Statement = [{
-        Sid       = "DenyConnectOutsideVpc"
+        Sid       = "DenyConnectionsFromOutside"
         Effect    = "Deny"
         Principal = { AWS = "*" }
         Action    = ["dsql:DbConnect", "dsql:DbConnectAdmin"]
         Resource  = "*"
-        Condition = { Null = { "aws:SourceVpc" = "true" } }
+        Condition = { Null = { "aws:SourceVpc" = ["true"] } }
       }]
     }
-    error_message = "The default policy denies DbConnect and DbConnectAdmin when aws:SourceVpc is null, with Resource \"*\"."
+    error_message = "By default nobody may connect from the internet."
   }
 
   assert {
-    condition     = output.id == "w4abucpbwuxx6keexyl76lfy12" && output.arn == "arn:aws:dsql:us-east-1:111122223333:cluster/w4abucpbwuxx6keexyl76lfy12" && output.name == "core-prod-ledger"
-    error_message = "id is the cluster identifier, arn the cluster ARN, name the rendered name."
+    condition     = length(aws_dsql_cluster_peering.this) == 0 && length(aws_dsql_stream.this) == 0 && length(module.role) == 0 && length(aws_backup_selection.this) == 0 && length(aws_cloudwatch_event_rule.alert) == 0 && length(output.alarm_arns) == 0 && output.role_arn == null && length(output.stream_arns) == 0
+    error_message = "Everything else must be off."
   }
 
   assert {
-    condition     = output.vpc_endpoint_service_name == "com.amazonaws.us-east-1.dsql-fnh4" && output.encryption_status == "ENABLED"
-    error_message = "vpc_endpoint_service_name and encryption_status come from the cluster."
+    condition     = output.id == "abcde1f234ghijklmnop5qr6st" && output.arn == "arn:aws:dsql:us-east-1:111122223333:cluster/abcde1f234ghijklmnop5qr6st" && output.port == 5432 && output.vpc_endpoint_service_name == "com.amazonaws.us-east-1.dsql-fnh4"
+    error_message = "The outputs must name the cluster."
   }
 
   assert {
-    condition     = output.alarm_arns == {} && length(local.alarms) == 0 && length(module.alarms.alarm_names) == 0
-    error_message = "Alarms are off by default: the alarm module gets no alarms and alarm_arns is empty."
+    condition     = output.endpoint == "abcde1f234ghijklmnop5qr6st.dsql.us-east-1.on.aws" && output.private_endpoint == "abcde1f234ghijklmnop5qr6st.dsql-fnh4.us-east-1.on.aws"
+    error_message = "Both host names must have the form of the AWS docs."
+  }
+
+  assert {
+    condition = jsondecode(output.connect_policy_json) == {
+      Version   = "2012-10-17"
+      Statement = [{ Sid = "Connect", Effect = "Allow", Action = ["dsql:DbConnect"], Resource = "arn:aws:dsql:us-east-1:111122223333:cluster/abcde1f234ghijklmnop5qr6st" }]
+    }
+    error_message = "The policy for apps must not allow admin."
+  }
+
+  assert {
+    condition = jsondecode(output.admin_connect_policy_json) == {
+      Version   = "2012-10-17"
+      Statement = [{ Sid = "ConnectAsAdmin", Effect = "Allow", Action = ["dsql:DbConnectAdmin"], Resource = "arn:aws:dsql:us-east-1:111122223333:cluster/abcde1f234ghijklmnop5qr6st" }]
+    }
+    error_message = "The policy for admin must be separate."
   }
 }
 
-run "key_id_input" {
+run "nulls" {
   command = apply
 
   variables {
-    kms_key_arn = "0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
+    tags                     = null
+    encryption               = null
+    deletion_protection      = null
+    witness_region           = null
+    peer                     = null
+    public_access            = null
+    vpc_ids                  = null
+    policy_statements        = null
+    streams                  = null
+    role                     = null
+    managed_policy_arns      = null
+    permissions_boundary_arn = null
+    backup                   = null
+    alarms                   = null
+    alerts                   = null
   }
 
   assert {
-    condition     = aws_dsql_cluster.this.kms_encryption_key == "arn:aws:kms:us-east-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e" && output.kms_key_arn == aws_dsql_cluster.this.kms_encryption_key
-    error_message = "A key ID input reaches the cluster as the key ARN read back by the inline key check."
+    condition     = aws_dsql_cluster.this.deletion_protection_enabled && length(aws_dsql_cluster_policy.this) == 1 && length(module.role) == 0 && length(output.alarm_arns) == 0
+    error_message = "null must be the same as not set."
   }
 }
 
-run "kms_key_empty" {
-  command = plan
-
-  variables {
-    kms_key_arn = ""
-  }
-
-  expect_failures = [var.kms_key_arn]
-}
-
-run "alarms_on" {
+run "null_fields" {
   command = apply
 
   variables {
+    streams           = { search = { kinesis_stream_arn = "arn:aws:kinesis:us-east-1:111122223333:stream/changes", kms_key_arn = null } }
+    policy_statements = { DenyAdmin = { effect = "Deny", actions = ["dsql:DbConnectAdmin"], principals = ["arn:aws:iam::111122223333:role/app"], conditions = null } }
+    alarms            = { create = null, sns_topic_arn = null, disabled = null, thresholds = null }
+    alerts            = { team = { sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:shop-prod-alerts", events = null, enabled = null } }
+  }
+
+  assert {
+    condition     = [for statement in local.role_statements : statement.Sid] == ["WriteToKinesis"] && length(jsondecode(aws_dsql_cluster_policy.this[0].policy).Statement) == 2 && aws_cloudwatch_event_rule.alert["team"].state == "ENABLED" && length(output.alarm_arns) == 0
+    error_message = "null fields must use the defaults."
+  }
+}
+
+run "aws_key" {
+  command   = apply
+  state_key = "key"
+
+  variables {
+    encryption          = "aws_key"
+    kms_key_arn         = null
+    deletion_protection = false
+  }
+
+  assert {
+    condition     = aws_dsql_cluster.this.kms_encryption_key == "AWS_OWNED_KMS_KEY" && aws_dsql_cluster.this.deletion_protection_enabled && aws_dsql_cluster.this.force_destroy && length(data.aws_kms_key.this) == 0
+    error_message = "aws_key must use the key that AWS owns, and false must let Terraform delete a cluster that stays protected in AWS."
+  }
+}
+
+run "back_to_customer_key" {
+  command   = apply
+  state_key = "key"
+
+  assert {
+    condition     = aws_dsql_cluster.this.kms_encryption_key == "arn:aws:kms:us-east-1:111122223333:key/11111111-1111-4111-8111-111111111111" && output.id == run.aws_key.id && !aws_dsql_cluster.this.force_destroy
+    error_message = "The key and the protection must change in place."
+  }
+}
+
+run "vpcs_and_own_statements" {
+  command   = apply
+  state_key = "policy"
+
+  variables {
+    vpc_ids = ["vpc-0b1b2c3d4e5f60001", "vpc-0a1b2c3d4e5f60001"]
+    policy_statements = {
+      AppMayConnect = {
+        effect     = "Allow"
+        actions    = ["dsql:DbConnect"]
+        principals = ["arn:aws:iam::111122223333:role/app"]
+      }
+      OnlyMigrationsAsAdmin = {
+        effect     = "Deny"
+        actions    = ["dsql:DbConnectAdmin"]
+        principals = ["*"]
+        conditions = [
+          { test = "StringNotEquals", variable = "aws:PrincipalArn", values = ["arn:aws:iam::111122223333:role/migrations"] },
+          { test = "StringNotEquals", variable = "aws:PrincipalAccount", values = ["444455556666"] },
+          { test = "Bool", variable = "aws:PrincipalIsAWSService", values = ["false"] },
+        ]
+      }
+    }
+  }
+
+  assert {
+    condition = jsondecode(aws_dsql_cluster_policy.this[0].policy).Statement == [
+      {
+        Sid       = "DenyConnectionsFromOutside"
+        Effect    = "Deny"
+        Principal = { AWS = "*" }
+        Action    = ["dsql:DbConnect", "dsql:DbConnectAdmin"]
+        Resource  = "*"
+        Condition = { StringNotEquals = { "aws:SourceVpc" = ["vpc-0a1b2c3d4e5f60001", "vpc-0b1b2c3d4e5f60001"] } }
+      },
+      {
+        Sid       = "AppMayConnect"
+        Effect    = "Allow"
+        Principal = { AWS = ["arn:aws:iam::111122223333:role/app"] }
+        Action    = ["dsql:DbConnect"]
+        Resource  = "*"
+      },
+      {
+        Sid       = "OnlyMigrationsAsAdmin"
+        Effect    = "Deny"
+        Principal = { AWS = ["*"] }
+        Action    = ["dsql:DbConnectAdmin"]
+        Resource  = "*"
+        Condition = {
+          StringNotEquals = { "aws:PrincipalArn" = ["arn:aws:iam::111122223333:role/migrations"], "aws:PrincipalAccount" = ["444455556666"] }
+          Bool            = { "aws:PrincipalIsAWSService" = ["false"] }
+        }
+      },
+    ]
+    error_message = "Only the named VPCs, and your own statements after it."
+  }
+}
+
+run "public" {
+  command   = apply
+  state_key = "policy"
+
+  variables {
+    public_access = true
+  }
+
+  assert {
+    condition     = length(aws_dsql_cluster_policy.this) == 0 && output.id == run.vpcs_and_own_statements.id
+    error_message = "public_access must remove the policy and keep the cluster."
+  }
+}
+
+run "public_with_own_statement" {
+  command = apply
+
+  variables {
+    public_access     = true
+    policy_statements = { NoAdmin = { effect = "Deny", actions = ["dsql:DbConnect*"], principals = ["arn:aws:iam::444455556666:user/old"] } }
+  }
+
+  assert {
+    condition     = one(jsondecode(aws_dsql_cluster_policy.this[0].policy).Statement).Sid == "NoAdmin"
+    error_message = "Own statements must work without the network rule."
+  }
+}
+
+run "two_regions" {
+  command   = apply
+  state_key = "two_regions"
+
+  variables {
+    witness_region = "us-west-2"
+    peer           = { arn = "arn:aws:dsql:us-east-2:111122223333:cluster/fghij1f234ghijklmnop5qr6st" }
+    streams        = { search = { kinesis_stream_arn = "arn:aws:kinesis:us-east-1:111122223333:stream/changes" } }
+  }
+
+  assert {
+    condition     = aws_dsql_cluster.this.multi_region_properties[0].witness_region == "us-west-2" && aws_dsql_cluster_peering.this[0].identifier == "abcde1f234ghijklmnop5qr6st" && aws_dsql_cluster_peering.this[0].witness_region == "us-west-2" && aws_dsql_cluster_peering.this[0].clusters == toset(["arn:aws:dsql:us-east-2:111122223333:cluster/fghij1f234ghijklmnop5qr6st"])
+    error_message = "The cluster must be connected with the other Region."
+  }
+}
+
+run "waiting_for_peer" {
+  command   = apply
+  state_key = "waiting_for_peer"
+
+  variables {
+    witness_region = "us-west-2"
+  }
+
+  assert {
+    condition     = aws_dsql_cluster.this.multi_region_properties[0].witness_region == "us-west-2" && length(aws_dsql_cluster_peering.this) == 0
+    error_message = "A cluster may wait for the other Region."
+  }
+}
+
+run "options_on" {
+  command   = apply
+  state_key = "options"
+
+  variables {
+    tags = { Team = "orders", Name = "wrong" }
+
+    streams = {
+      search      = { kinesis_stream_arn = "arn:aws:kinesis:us-east-1:111122223333:stream/search", kms_key_arn = "arn:aws:kms:us-east-1:111122223333:key/22222222-2222-4222-8222-222222222222" }
+      data-lake-1 = { kinesis_stream_arn = "arn:aws:kinesis:us-east-1:111122223333:stream/lake" }
+    }
+
+    managed_policy_arns      = ["arn:aws:iam::111122223333:policy/company-baseline"]
+    permissions_boundary_arn = "arn:aws:iam::111122223333:policy/company-boundary"
+    backup                   = { plan_id = "33333333-3333-4333-8333-333333333333", role_arn = "arn:aws:iam::111122223333:role/aws-backup" }
+
     alarms = {
       create        = true
-      sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:ops-alerts"
-      disabled      = ["total_dpu"]
-      thresholds    = { occ_conflicts = 250 }
+      sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:shop-prod-alerts"
+      disabled      = ["data-lake-1_lag"]
+      thresholds    = { conflicts = 5, connections = 500, dpu = 1000, query_timeouts = 2, storage = 100, search_lag = 30 }
+    }
+
+    alerts = {
+      team   = { sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:shop-prod-alerts" }
+      audit  = { sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:shop-prod-audit", events = ["changed"] }
+      paused = { sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:shop-prod-audit", enabled = false }
     }
   }
 
   assert {
-    condition     = toset(keys(output.alarm_arns)) == toset(["occ_conflicts", "query_timeouts", "connection_count"])
-    error_message = "alarm_arns holds every key except the disabled total_dpu."
+    condition     = aws_dsql_stream.this["search"].cluster_identifier == "abcde1f234ghijklmnop5qr6st" && aws_dsql_stream.this["search"].format == "JSON" && aws_dsql_stream.this["search"].ordering == "UNORDERED" && aws_dsql_stream.this["search"].target_definition[0].kinesis[0].stream_arn == "arn:aws:kinesis:us-east-1:111122223333:stream/search" && aws_dsql_stream.this["search"].target_definition[0].kinesis[0].role_arn == "arn:aws:iam::111122223333:role/mocked" && aws_dsql_stream.this["search"].tags["Name"] == "shop-prod-orders-search"
+    error_message = "The stream must write to Kinesis with the role of the module."
   }
 
   assert {
-    condition     = local.alarms["occ_conflicts"].threshold == 250 && local.alarms["query_timeouts"].threshold == 1 && local.alarms["connection_count"].threshold == 8000
-    error_message = "thresholds overrides occ_conflicts; the other keys keep their defaults."
+    condition     = module.role[0].name == "shop-prod-orders-dsql-streams-us-east-1" && output.role_arn == "arn:aws:iam::111122223333:role/mocked" && join(",", keys(output.stream_arns)) == "data-lake-1,search"
+    error_message = "One role must serve all streams."
   }
 
   assert {
-    condition = alltrue([
-      for alarm in values(local.alarms) : alarm.namespace == "AWS/AuroraDSQL" && alarm.dimensions == { ClusterId = "w4abucpbwuxx6keexyl76lfy12" } && alarm.treat_missing_data == "notBreaching"
+    condition = jsonencode(local.role_statements) == jsonencode([
+      {
+        Sid      = "WriteToKinesis"
+        Effect   = "Allow"
+        Action   = ["kinesis:PutRecord", "kinesis:PutRecords"]
+        Resource = ["arn:aws:kinesis:us-east-1:111122223333:stream/lake", "arn:aws:kinesis:us-east-1:111122223333:stream/search"]
+      },
+      {
+        Sid       = "EncryptStream2"
+        Effect    = "Allow"
+        Action    = ["kms:GenerateDataKey"]
+        Resource  = ["arn:aws:kms:us-east-1:111122223333:key/22222222-2222-4222-8222-222222222222"]
+        Condition = { StringEquals = { "kms:EncryptionContext:aws:kinesis:arn" = "arn:aws:kinesis:us-east-1:111122223333:stream/search", "kms:ViaService" = "kinesis.us-east-1.amazonaws.com" } }
+      },
     ])
-    error_message = "Every alarm uses namespace AWS/AuroraDSQL, the ClusterId dimension and treat_missing_data = notBreaching."
+    error_message = "The role may write to these streams, and use the key of a stream only for it."
   }
 
   assert {
-    condition     = local.alarms["connection_count"].metric_name == "ClusterConnectionCount" && local.alarms["connection_count"].statistic == "Maximum" && local.alarms["occ_conflicts"].metric_name == "OccConflicts" && local.alarms["occ_conflicts"].statistic == "Sum" && local.alarms["occ_conflicts"].period == 300
-    error_message = "Metric names, statistics and periods follow the spec table."
+    condition     = aws_backup_selection.this[0].name == "shop-prod-orders-dsql" && aws_backup_selection.this[0].plan_id == "33333333-3333-4333-8333-333333333333" && aws_backup_selection.this[0].iam_role_arn == "arn:aws:iam::111122223333:role/aws-backup" && one(aws_backup_selection.this[0].resources) == "arn:aws:dsql:us-east-1:111122223333:cluster/abcde1f234ghijklmnop5qr6st"
+    error_message = "Only this cluster must join your backup plan."
   }
 
   assert {
-    condition     = local.alarm_defaults["total_dpu"].period == 3600 && local.alarm_defaults["total_dpu"].threshold == 13699 && local.alarm_defaults["query_timeouts"].comparison_operator == "GreaterThanOrEqualToThreshold"
-    error_message = "total_dpu is an hourly Sum above 13699; query_timeouts fires at 1 or more."
-  }
-}
-
-run "multi_region_one_peer" {
-  command = apply
-
-  variables {
-    multi_region = {
-      witness_region    = "us-west-2"
-      peer_cluster_arns = ["arn:aws:dsql:us-east-2:111122223333:cluster/abcde1f234ghijklmnop5qr6st"]
+    condition = {
+      for key, alarm in local.alarms : key => [alarm.metric_name, alarm.statistic, alarm.threshold, alarm.period, alarm.evaluation_periods] if key != "conflicts"
+      } == {
+      connections          = ["ClusterConnectionCount", "Maximum", 500, 300, 3]
+      dpu                  = ["TotalDPU", "Sum", 1000, 3600, 1]
+      query_timeouts       = ["QueryTimeouts", "Sum", 2, 300, 1]
+      storage              = ["ClusterStorageSize", "Maximum", 107374182400, 3600, 1]
+      search_impaired      = ["IsImpaired", "Maximum", 0, 60, 1]
+      search_lag           = ["BehindSourceLag", "Average", 30000, 60, 5]
+      data-lake-1_impaired = ["IsImpaired", "Maximum", 0, 60, 1]
     }
+    error_message = "Each alarm must use its metric, with GiB as bytes and seconds as milliseconds."
   }
 
   assert {
-    condition     = aws_dsql_cluster.this.multi_region_properties[0].witness_region == "us-west-2"
-    error_message = "The cluster is multi-Region with the given witness Region."
+    condition     = local.alarms["conflicts"].threshold == 5 && local.alarms["conflicts"].metric_queries["percent"].expression == "100 * part / total" && local.alarms["conflicts"].metric_queries["part"].metric_name == "OccConflicts" && local.alarms["conflicts"].metric_queries["total"].metric_name == "TotalTransactions" && local.alarms["conflicts"].metric_queries["total"].dimensions["ClusterId"] == "abcde1f234ghijklmnop5qr6st"
+    error_message = "Conflicts must be a percent of all transactions."
   }
 
   assert {
-    condition     = length(aws_dsql_cluster_peering.this) == 1 && aws_dsql_cluster_peering.this["this"].identifier == "w4abucpbwuxx6keexyl76lfy12" && aws_dsql_cluster_peering.this["this"].witness_region == "us-west-2"
-    error_message = "One peering resource keyed this, on the cluster, with the witness Region."
+    condition     = jsonencode(local.alarms["dpu"].dimensions) == jsonencode({ ClusterId = "abcde1f234ghijklmnop5qr6st" }) && jsonencode(local.alarms["search_lag"].dimensions) == jsonencode({ ClusterId = "abcde1f234ghijklmnop5qr6st", StreamId = "zyxwv1u234tsrqponmlk5ji6hg" }) && length(output.alarm_arns) == 8
+    error_message = "Every alarm must name this cluster or stream."
   }
 
   assert {
-    condition     = aws_dsql_cluster_peering.this["this"].clusters == toset(["arn:aws:dsql:us-east-2:111122223333:cluster/abcde1f234ghijklmnop5qr6st"]) && output.peer_cluster_arns == toset(["arn:aws:dsql:us-east-2:111122223333:cluster/abcde1f234ghijklmnop5qr6st"])
-    error_message = "The peering names the peer cluster and peer_cluster_arns echoes it."
-  }
-}
-
-run "multi_region_no_peers" {
-  command = apply
-
-  variables {
-    multi_region = {
-      witness_region = "us-west-2"
+    condition = jsondecode(aws_cloudwatch_event_rule.alert["team"].event_pattern) == {
+      source        = ["aws.dsql"]
+      "detail-type" = ["AWS API Call via CloudTrail"]
+      detail = {
+        eventSource = ["dsql.amazonaws.com"]
+        eventName   = ["DeleteCluster", "DeleteClusterPolicy", "DeleteStream", "PutClusterPolicy"]
+        errorCode   = [{ exists = false }]
+        "$or" = [
+          { requestParameters = { identifier = ["abcde1f234ghijklmnop5qr6st"] } },
+          { requestParameters = { clusterIdentifier = ["abcde1f234ghijklmnop5qr6st"] } },
+          { resources = { ARN = ["arn:aws:dsql:us-east-1:111122223333:cluster/abcde1f234ghijklmnop5qr6st"] } },
+        ]
+      }
     }
+    error_message = "The rule must match only events of this cluster."
   }
 
   assert {
-    condition     = aws_dsql_cluster.this.multi_region_properties[0].witness_region == "us-west-2" && length(aws_dsql_cluster_peering.this) == 0 && output.peer_cluster_arns != null && length(output.peer_cluster_arns) == 0
-    error_message = "A multi-Region cluster without peers has the witness set, no peering, and an empty peer_cluster_arns."
+    condition     = jsondecode(aws_cloudwatch_event_rule.alert["audit"].event_pattern).detail.eventName == ["UpdateCluster"] && aws_cloudwatch_event_rule.alert["paused"].state == "DISABLED" && aws_cloudwatch_event_rule.alert["team"].name == "shop-prod-orders-dsql-team" && aws_cloudwatch_event_rule.alert["team"].event_bus_name == "default" && aws_cloudwatch_event_target.alert["audit"].arn == "arn:aws:sns:us-east-1:111122223333:shop-prod-audit" && aws_cloudwatch_event_target.alert["audit"].rule == "shop-prod-orders-dsql-audit"
+    error_message = "Each alert must have its events, state and topic."
+  }
+
+  assert {
+    condition     = aws_dsql_cluster.this.tags["Team"] == "orders" && aws_dsql_cluster.this.tags["Name"] == "shop-prod-orders"
+    error_message = "The governance tags must win."
   }
 }
 
-run "vpc_allow_list" {
-  command = apply
-
-  variables {
-    access = {
-      allowed_vpc_ids = ["vpc-0a1b2c3d4e5f60718", "vpc-12345678"]
-    }
-  }
-
-  assert {
-    condition = jsondecode(aws_dsql_cluster_policy.this["this"].policy).Statement[0].Condition == {
-      StringNotEquals = { "aws:SourceVpc" = ["vpc-0a1b2c3d4e5f60718", "vpc-12345678"] }
-    }
-    error_message = "With allowed_vpc_ids the deny uses StringNotEquals on aws:SourceVpc with the sorted VPC list."
-  }
-
-  assert {
-    condition     = jsondecode(aws_dsql_cluster_policy.this["this"].policy).Statement[0].Resource == "*"
-    error_message = "The policy resource is \"*\" (restore safe)."
-  }
-}
-
-run "public_endpoint_allowed" {
-  command = apply
-
-  variables {
-    access = {
-      public_endpoint_allowed = true
-    }
-  }
-
-  assert {
-    condition     = length(aws_dsql_cluster_policy.this) == 0
-    error_message = "public_endpoint_allowed = true attaches no resource policy."
-  }
-}
-
-run "caller_tags_cannot_override_governance" {
-  command = plan
-
-  variables {
-    tags = { Name = "other", ManagedBy = "manual", CostCentre = "42" }
-  }
-
-  assert {
-    condition     = aws_dsql_cluster.this.tags["Name"] == "core-prod-ledger" && aws_dsql_cluster.this.tags["ManagedBy"] == "Terraform" && aws_dsql_cluster.this.tags["CostCentre"] == "42"
-    error_message = "Caller tags merge first; governance tags win."
-  }
-}
-
-# Endpoint (standard 04): <identifier>.dsql.<region>.on.aws from the cluster identifier and the
-# provider's Region. Both parts are overridden so the run proves each one is used. Its own state
-# (state_key, Terraform 1.11 or later), so the cluster is created with the overridden identifier
-# instead of being read from the state of the earlier apply runs.
-run "endpoint_from_identifier_and_region" {
+run "options_off" {
   command   = apply
-  state_key = "endpoint"
-
-  override_resource {
-    target = aws_dsql_cluster.this
-    values = {
-      identifier = "abcdefghijklmnopqrstuvwxyz"
-      arn        = "arn:aws:dsql:eu-west-1:111122223333:cluster/abcdefghijklmnopqrstuvwxyz"
-    }
-  }
-
-  override_data {
-    target = data.aws_region.current
-    values = {
-      region = "eu-west-1"
-      name   = "eu-west-1"
-    }
-  }
+  state_key = "options"
 
   assert {
-    condition     = output.endpoint == "abcdefghijklmnopqrstuvwxyz.dsql.eu-west-1.on.aws"
-    error_message = "endpoint must be <cluster identifier>.dsql.<provider Region>.on.aws."
+    condition     = output.id == run.options_on.id && length(aws_dsql_stream.this) == 0 && length(module.role) == 0 && length(aws_backup_selection.this) == 0 && length(output.alarm_arns) == 0 && length(aws_cloudwatch_event_rule.alert) == 0 && length(aws_cloudwatch_event_target.alert) == 0
+    error_message = "Turning the options off must keep the cluster and remove the rest."
   }
 }
 
-# Backup (standard 03 section 3.2): storage/backup child, vault encrypted with kms_key_arn, the
-# cluster selected by ARN.
-run "backup_off_by_default" {
-  command = plan
+run "default_alarms" {
+  command   = apply
+  state_key = "default_alarms"
+
+  variables {
+    streams = { search = { kinesis_stream_arn = "arn:aws:kinesis:us-east-1:111122223333:stream/changes" } }
+    alarms  = { create = true, disabled = ["dpu"], thresholds = { dpu = 10 } }
+  }
 
   assert {
-    condition     = length(module.backup) == 0 && output.backup_plan_arn == null && output.backup_vault_arn == null
-    error_message = "Backup is off by default: no storage/backup call, null backup outputs."
+    condition     = toset(keys(output.alarm_arns)) == toset(["connections", "query_timeouts", "search_impaired", "search_lag", "storage"]) && local.alarms["storage"].threshold == 8796093022208 && local.alarms["search_impaired"].treat_missing_data == "breaching" && local.alarms["search_lag"].treat_missing_data == "notBreaching"
+    error_message = "disabled must win, alarms without a default need a threshold, and a lost stream sends no data."
   }
 }
 
-run "backup_default" {
+run "own_role" {
   command = apply
 
   variables {
-    backup = { create = true }
+    streams = { search = { kinesis_stream_arn = "arn:aws:kinesis:us-east-1:111122223333:stream/changes" } }
+    role    = { arn = "arn:aws:iam::111122223333:role/service-role/changes" }
   }
 
   assert {
-    condition     = length(module.backup) == 1 && local.backup_vault.create && local.backup_vault.arn == null
-    error_message = "Backup with create = true creates the vault."
-  }
-
-  assert {
-    condition     = local.backup_rules.daily.schedule == "cron(0 5 ? * * *)" && local.backup_rules.daily.lifecycle.delete_after == 35 && length(local.backup_rules.daily.copy_actions) == 0
-    error_message = "One daily rule at 05:00 UTC keeps recovery points 35 days with no copy."
-  }
-
-  assert {
-    condition     = keys(local.backup_selections) == ["dsql"] && local.backup_selections.dsql.resources == ["arn:aws:dsql:us-east-1:111122223333:cluster/w4abucpbwuxx6keexyl76lfy12"]
-    error_message = "The one selection names this cluster by ARN."
-  }
-
-  assert {
-    condition     = module.backup[0].kms_key_arn == "arn:aws:kms:us-east-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
-    error_message = "The backup vault is encrypted with kms_key_arn."
-  }
-
-  assert {
-    condition     = output.backup_plan_arn == "arn:aws:backup:us-east-1:111122223333:backup-plan:0a1b2c3d-4e5f-6a7b-8c9d-0e1f2a3b4c5d" && output.backup_vault_arn == "arn:aws:backup:us-east-1:111122223333:backup-vault:core-prod-ledger"
-    error_message = "backup_plan_arn and backup_vault_arn come from the storage/backup child."
+    condition     = length(module.role) == 0 && aws_dsql_stream.this["search"].target_definition[0].kinesis[0].role_arn == "arn:aws:iam::111122223333:role/service-role/changes" && output.role_arn == "arn:aws:iam::111122223333:role/service-role/changes"
+    error_message = "An own role must replace the role of the module."
   }
 }
 
-run "backup_existing_vault_and_copy" {
-  command = plan
+run "witness_region_later" {
+  command   = plan
+  state_key = "default_alarms"
 
   variables {
-    backup = {
-      create            = true
-      vault             = "existing"
-      vault_arn         = "arn:aws:backup:us-east-1:111122223333:backup-vault:shared-dsql"
-      retention_days    = 14
-      schedule          = "cron(0 2 ? * * *)"
-      copy_to_vault_arn = "arn:aws:backup:us-east-2:111122223333:backup-vault:dr-dsql"
-    }
-  }
-
-  assert {
-    condition     = local.backup_vault == { create = false, arn = "arn:aws:backup:us-east-1:111122223333:backup-vault:shared-dsql" }
-    error_message = "vault = existing passes the vault ARN and creates no vault."
-  }
-
-  assert {
-    condition     = local.backup_rules.daily.copy_actions == { copy = { destination_vault_arn = "arn:aws:backup:us-east-2:111122223333:backup-vault:dr-dsql", lifecycle = { delete_after = 14 } } } && local.backup_rules.daily.lifecycle.delete_after == 14 && local.backup_rules.daily.schedule == "cron(0 2 ? * * *)"
-    error_message = "Retention, schedule and the copy action follow the backup input."
-  }
-
-  assert {
-    condition     = output.backup_vault_arn == "arn:aws:backup:us-east-1:111122223333:backup-vault:shared-dsql"
-    error_message = "backup_vault_arn is the existing vault."
-  }
-}
-
-# Tag value characters outside [A-Za-z0-9_-] are fine for the cluster when backup is off.
-run "backup_off_allows_tag_value_name" {
-  command = plan
-
-  variables {
-    name   = "ledger.main"
-    backup = { create = false }
-  }
-
-  assert {
-    condition     = aws_dsql_cluster.this.tags["Name"] == "core-prod-ledger.main"
-    error_message = "With backup off, name may use any tag value character."
-  }
-}
-
-run "backup_with_permissions_boundary" {
-  command = plan
-
-  variables {
-    permissions_boundary_arn = "arn:aws:iam::111122223333:policy/boundaries/workload"
-    backup                   = { create = true }
-  }
-
-  assert {
-    condition     = length(module.backup) == 1
-    error_message = "A valid permissions boundary is accepted and passed to storage/backup."
-  }
-}
-
-# ---------------------------------------------------------------------------------------------
-# Negative runs: each fails on one rule
-# ---------------------------------------------------------------------------------------------
-
-run "bad_environment" {
-  command = plan
-
-  variables {
-    environment = "production"
-  }
-
-  expect_failures = [var.environment]
-}
-
-run "bad_application" {
-  command = plan
-
-  # backup off, so only the application rule fails (the backup name rule is tested on its own).
-  variables {
-    application = "core#1"
-    backup      = { create = false }
-  }
-
-  expect_failures = [var.application]
-}
-
-run "bad_name_characters" {
-  command = plan
-
-  variables {
-    name   = "ledger!"
-    backup = { create = false }
-  }
-
-  expect_failures = [var.name]
-}
-
-run "rendered_name_too_long" {
-  command = plan
-
-  variables {
-    name = join("", [for i in range(250) : "l"])
-  }
-
-  expect_failures = [var.name]
-}
-
-run "too_many_tags" {
-  command = plan
-
-  variables {
-    tags = { for i in range(47) : "k${i}" => "v" }
-  }
-
-  expect_failures = [var.tags]
-}
-
-run "tags_aws_prefix" {
-  command = plan
-
-  variables {
-    tags = { "AWS:CostCentre" = "42" }
-  }
-
-  expect_failures = [var.tags]
-}
-
-run "key_alias_rejected" {
-  command = plan
-
-  variables {
-    kms_key_arn = "arn:aws:kms:us-east-1:111122223333:alias/ledger"
-  }
-
-  expect_failures = [var.kms_key_arn]
-}
-
-run "key_disabled" {
-  command = plan
-
-  override_data {
-    target = data.aws_kms_key.this
-    values = {
-      arn            = "arn:aws:kms:us-east-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
-      key_state      = "Disabled"
-      enabled        = false
-      key_manager    = "CUSTOMER"
-      key_spec       = "SYMMETRIC_DEFAULT"
-      key_usage      = "ENCRYPT_DECRYPT"
-      aws_account_id = "111122223333"
-    }
-  }
-
-  expect_failures = [data.aws_kms_key.this]
-}
-
-run "key_aws_managed" {
-  command = plan
-
-  override_data {
-    target = data.aws_kms_key.this
-    values = {
-      arn            = "arn:aws:kms:us-east-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
-      key_state      = "Enabled"
-      enabled        = true
-      key_manager    = "AWS"
-      key_spec       = "SYMMETRIC_DEFAULT"
-      key_usage      = "ENCRYPT_DECRYPT"
-      aws_account_id = "111122223333"
-    }
-  }
-
-  expect_failures = [data.aws_kms_key.this]
-}
-
-run "key_asymmetric" {
-  command = plan
-
-  override_data {
-    target = data.aws_kms_key.this
-    values = {
-      arn            = "arn:aws:kms:us-east-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
-      key_state      = "Enabled"
-      enabled        = true
-      key_manager    = "CUSTOMER"
-      key_spec       = "RSA_2048"
-      key_usage      = "ENCRYPT_DECRYPT"
-      aws_account_id = "111122223333"
-    }
-  }
-
-  expect_failures = [data.aws_kms_key.this]
-}
-
-run "key_wrong_usage" {
-  command = plan
-
-  override_data {
-    target = data.aws_kms_key.this
-    values = {
-      arn            = "arn:aws:kms:us-east-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
-      key_state      = "Enabled"
-      enabled        = true
-      key_manager    = "CUSTOMER"
-      key_spec       = "SYMMETRIC_DEFAULT"
-      key_usage      = "GENERATE_VERIFY_MAC"
-      aws_account_id = "111122223333"
-    }
-  }
-
-  expect_failures = [data.aws_kms_key.this]
-}
-
-run "key_other_account" {
-  command = plan
-
-  override_data {
-    target = data.aws_kms_key.this
-    values = {
-      arn            = "arn:aws:kms:us-east-1:000000000000:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
-      key_state      = "Enabled"
-      enabled        = true
-      key_manager    = "CUSTOMER"
-      key_spec       = "SYMMETRIC_DEFAULT"
-      key_usage      = "ENCRYPT_DECRYPT"
-      aws_account_id = "000000000000"
-    }
-  }
-
-  expect_failures = [data.aws_kms_key.this]
-}
-
-run "two_peers_rejected" {
-  command = plan
-
-  variables {
-    multi_region = {
-      witness_region = "us-west-2"
-      peer_cluster_arns = [
-        "arn:aws:dsql:us-east-2:111122223333:cluster/abcde1f234ghijklmnop5qr6st",
-        "arn:aws:dsql:eu-west-1:111122223333:cluster/w4abucpbwuxx6keexyl76lfy12",
-      ]
-    }
-  }
-
-  expect_failures = [var.multi_region]
-}
-
-run "peer_arn_malformed" {
-  command = plan
-
-  variables {
-    multi_region = {
-      witness_region    = "us-west-2"
-      peer_cluster_arns = ["arn:aws:dsql:us-east-2:111122223333:cluster/short-id"]
-    }
-  }
-
-  expect_failures = [var.multi_region]
-}
-
-run "witness_region_bad_pattern" {
-  command = plan
-
-  variables {
-    multi_region = {
-      witness_region = "US West 2"
-    }
-  }
-
-  expect_failures = [var.multi_region]
-}
-
-run "witness_equals_current_region" {
-  command = plan
-
-  variables {
-    multi_region = {
-      witness_region = "us-east-1"
-    }
+    witness_region = "us-west-2"
   }
 
   expect_failures = [aws_dsql_cluster.this]
 }
 
-run "peer_in_current_region" {
-  command = plan
+run "witness_region_changed" {
+  command   = plan
+  state_key = "waiting_for_peer"
 
   variables {
-    multi_region = {
-      witness_region    = "us-west-2"
-      peer_cluster_arns = ["arn:aws:dsql:us-east-1:111122223333:cluster/abcde1f234ghijklmnop5qr6st"]
-    }
+    witness_region = "ca-central-1"
+  }
+
+  expect_failures = [aws_dsql_cluster.this]
+}
+
+run "witness_region_removed" {
+  command   = plan
+  state_key = "waiting_for_peer"
+
+  expect_failures = [aws_dsql_cluster.this]
+}
+
+run "nobody_is_admin" {
+  command = apply
+
+  variables {
+    policy_statements = { NobodyIsAdmin = { effect = "Deny", actions = ["dsql:DbConnectAdmin"], principals = ["*"] } }
+  }
+
+  assert {
+    condition     = jsondecode(aws_dsql_cluster_policy.this[0].policy).Statement[1].Sid == "NobodyIsAdmin" && !can(jsondecode(aws_dsql_cluster_policy.this[0].policy).Statement[1].Condition)
+    error_message = "A Deny of one action for everybody must work without a condition."
+  }
+}
+
+run "longest_name" {
+  command = apply
+
+  variables {
+    name   = "a2345678901234567890123456789012345678901234567890123456789012345678901234567890123456789"
+    backup = { plan_id = "33333333-3333-4333-8333-333333333333", role_arn = "arn:aws:iam::111122223333:role/aws-backup" }
+  }
+
+  assert {
+    condition     = length(aws_backup_selection.this[0].name) == 50 && endswith(aws_backup_selection.this[0].name, "-dsql") && length(aws_dsql_cluster.this.tags["Name"]) == 99
+    error_message = "The name for AWS Backup must be cut to 50 characters, with a hash."
+  }
+}
+
+run "other_partition" {
+  command   = apply
+  state_key = "other_partition"
+
+  providers = { aws = aws.other_partition }
+
+  variables {
+    encryption  = "aws_key"
+    kms_key_arn = null
+    streams     = { search = { kinesis_stream_arn = "arn:aws-cn:kinesis:cn-north-1:111122223333:stream/changes", kms_key_arn = "arn:aws-cn:kms:cn-north-1:111122223333:key/22222222-2222-4222-8222-222222222222" } }
+  }
+
+  assert {
+    condition     = local.role_statements[1].Condition.StringEquals["kms:ViaService"] == "kinesis.cn-north-1.amazonaws.com.cn"
+    error_message = "The policies must use the partition of the provider."
+  }
+}
+
+run "bad_application" {
+  command   = plan
+  state_key = "bad"
+
+  variables {
+    application = "Shop"
+  }
+
+  expect_failures = [var.application]
+}
+
+run "bad_environment" {
+  command   = plan
+  state_key = "bad"
+
+  variables {
+    environment = "test"
+  }
+
+  expect_failures = [var.environment]
+}
+
+run "bad_name" {
+  command   = plan
+  state_key = "bad"
+
+  variables {
+    name = "orders-"
+  }
+
+  expect_failures = [var.name]
+}
+
+run "bad_name_too_long" {
+  command   = plan
+  state_key = "bad"
+
+  variables {
+    name = "a23456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123"
+  }
+
+  expect_failures = [var.name]
+}
+
+run "bad_tags_count" {
+  command   = plan
+  state_key = "bad"
+
+  variables {
+    tags = { for number in range(47) : "key${number}" => "value" }
+  }
+
+  expect_failures = [var.tags]
+}
+
+run "bad_tags_reserved" {
+  command   = plan
+  state_key = "bad"
+
+  variables {
+    tags = { "AWS:team" = "orders" }
+  }
+
+  expect_failures = [var.tags]
+}
+
+run "bad_encryption" {
+  command   = plan
+  state_key = "bad"
+
+  variables {
+    encryption  = "off"
+    kms_key_arn = null
+  }
+
+  expect_failures = [var.encryption]
+}
+
+run "bad_kms_key_id" {
+  command   = plan
+  state_key = "bad"
+
+  variables {
+    kms_key_arn = "11111111-1111-4111-8111-111111111111"
+  }
+
+  expect_failures = [var.kms_key_arn]
+}
+
+run "bad_kms_key_missing" {
+  command   = plan
+  state_key = "bad"
+
+  variables {
+    kms_key_arn = null
+  }
+
+  expect_failures = [var.kms_key_arn]
+}
+
+run "bad_kms_key_with_aws_key" {
+  command   = plan
+  state_key = "bad"
+
+  variables {
+    encryption = "aws_key"
+  }
+
+  expect_failures = [var.kms_key_arn]
+}
+
+run "bad_kms_key_of_other_region" {
+  command   = plan
+  state_key = "bad"
+
+  variables {
+    kms_key_arn = "arn:aws:kms:us-east-2:111122223333:key/11111111-1111-4111-8111-111111111111"
+  }
+
+  expect_failures = [data.aws_kms_key.this]
+}
+
+run "bad_witness_region" {
+  command   = plan
+  state_key = "bad"
+
+  variables {
+    witness_region = "Oregon"
+  }
+
+  expect_failures = [var.witness_region]
+}
+
+run "bad_witness_is_own_region" {
+  command   = plan
+  state_key = "bad"
+
+  variables {
+    witness_region = "us-east-1"
+  }
+
+  expect_failures = [aws_dsql_cluster.this]
+}
+
+run "bad_peer_format" {
+  command   = plan
+  state_key = "bad"
+
+  variables {
+    witness_region = "us-west-2"
+    peer           = { arn = "abcde1f234ghijklmnop5qr6st" }
+  }
+
+  expect_failures = [var.peer]
+}
+
+run "bad_peer_without_witness" {
+  command   = plan
+  state_key = "bad"
+
+  variables {
+    peer = { arn = "arn:aws:dsql:us-east-2:111122223333:cluster/fghij1f234ghijklmnop5qr6st" }
+  }
+
+  expect_failures = [var.peer]
+}
+
+run "bad_peer_in_witness_region" {
+  command   = plan
+  state_key = "bad"
+
+  variables {
+    witness_region = "us-west-2"
+    peer           = { arn = "arn:aws:dsql:us-west-2:111122223333:cluster/fghij1f234ghijklmnop5qr6st" }
+  }
+
+  expect_failures = [var.peer]
+}
+
+run "bad_peer_in_own_region" {
+  command   = plan
+  state_key = "bad"
+
+  variables {
+    witness_region = "us-west-2"
+    peer           = { arn = "arn:aws:dsql:us-east-1:111122223333:cluster/fghij1f234ghijklmnop5qr6st" }
   }
 
   expect_failures = [aws_dsql_cluster_peering.this]
 }
 
-run "peer_in_witness_region" {
-  command = plan
+run "bad_vpc_id" {
+  command   = plan
+  state_key = "bad"
 
   variables {
-    multi_region = {
-      witness_region    = "us-west-2"
-      peer_cluster_arns = ["arn:aws:dsql:us-west-2:111122223333:cluster/abcde1f234ghijklmnop5qr6st"]
-    }
+    vpc_ids = ["main"]
   }
 
-  expect_failures = [aws_dsql_cluster_peering.this]
+  expect_failures = [var.vpc_ids]
 }
 
-run "vpc_id_malformed" {
-  command = plan
+run "bad_vpc_ids_with_public_access" {
+  command   = plan
+  state_key = "bad"
 
   variables {
-    access = {
-      allowed_vpc_ids = ["vpc-XYZ"]
-    }
+    vpc_ids       = ["vpc-0a1b2c3d4e5f60001"]
+    public_access = true
   }
 
-  expect_failures = [var.access]
+  expect_failures = [var.vpc_ids]
 }
 
-run "public_endpoint_with_allow_list" {
-  command = plan
+run "bad_statement_label" {
+  command   = plan
+  state_key = "bad"
 
   variables {
-    access = {
-      public_endpoint_allowed = true
-      allowed_vpc_ids         = ["vpc-0a1b2c3d4e5f60718"]
-    }
+    policy_statements = { DenyConnectionsFromOutside = { effect = "Deny", actions = ["dsql:DbConnect"], principals = ["arn:aws:iam::111122223333:role/app"] } }
   }
 
-  expect_failures = [var.access]
+  expect_failures = [var.policy_statements]
 }
 
-run "unknown_alarm_key" {
-  command = plan
+run "bad_statement_effect" {
+  command   = plan
+  state_key = "bad"
 
   variables {
-    alarms = {
-      thresholds = { commit_latency = 10 }
-    }
+    policy_statements = { App = { effect = "allow", actions = ["dsql:DbConnect"], principals = ["arn:aws:iam::111122223333:role/app"] } }
   }
 
-  expect_failures = [var.alarms]
+  expect_failures = [var.policy_statements]
 }
 
-run "alarm_topic_malformed" {
-  command = plan
+run "bad_statement_action" {
+  command   = plan
+  state_key = "bad"
 
   variables {
-    alarms = {
-      create        = true
-      sns_topic_arn = "ops-alerts"
-    }
+    policy_statements = { App = { effect = "Allow", actions = ["dsql:*"], principals = ["arn:aws:iam::111122223333:role/app"] } }
   }
 
-  expect_failures = [var.alarms]
+  expect_failures = [var.policy_statements]
 }
 
-run "alarms_without_topic_warn" {
-  command = plan
+run "bad_statement_principal" {
+  command   = plan
+  state_key = "bad"
 
   variables {
-    alarms = {
-      create = true
-    }
+    policy_statements = { App = { effect = "Allow", actions = ["dsql:DbConnect"], principals = ["lambda.amazonaws.com"] } }
   }
 
-  expect_failures = [check.alarm_notifications]
+  expect_failures = [var.policy_statements]
 }
 
-run "backup_rejects_existing_without_arn" {
-  command = plan
+run "bad_statement_condition_twice" {
+  command   = plan
+  state_key = "bad"
 
   variables {
-    backup = { vault = "existing" }
+    policy_statements = { App = { effect = "Deny", actions = ["dsql:DbConnect"], principals = ["*"], conditions = [{ test = "StringEquals", variable = "aws:SourceVpc", values = ["vpc-1"] }, { test = "StringEquals", variable = "AWS:SourceVpc", values = ["vpc-2"] }] } }
   }
 
-  expect_failures = [var.backup]
+  expect_failures = [var.policy_statements]
 }
 
-run "backup_rejects_create_with_arn" {
-  command = plan
+run "bad_statement_allow_everybody" {
+  command   = plan
+  state_key = "bad"
 
   variables {
-    backup = { vault_arn = "arn:aws:backup:us-east-1:111122223333:backup-vault:shared-dsql" }
+    policy_statements = { App = { effect = "Allow", actions = ["dsql:DbConnect"], principals = ["*"], conditions = [{ test = "Bool", variable = "aws:SecureTransport", values = ["true"] }] } }
   }
 
-  expect_failures = [var.backup]
+  expect_failures = [var.policy_statements]
 }
 
-run "backup_rejects_unknown_vault_mode" {
-  command = plan
+run "bad_statement_deny_everybody" {
+  command   = plan
+  state_key = "bad"
 
   variables {
-    backup = { vault = "shared", vault_arn = "arn:aws:backup:us-east-1:111122223333:backup-vault:shared-dsql" }
+    policy_statements = { App = { effect = "Deny", actions = ["dsql:*"], principals = ["*"] } }
   }
 
-  expect_failures = [var.backup]
+  expect_failures = [var.policy_statements]
 }
 
-run "backup_rejects_rate_schedule" {
-  command = plan
+run "bad_statement_other_account" {
+  command   = plan
+  state_key = "bad"
 
   variables {
-    backup = { schedule = "rate(1 day)" }
+    policy_statements = { App = { effect = "Allow", actions = ["dsql:DbConnect"], principals = ["arn:aws:iam::444455556666:role/app"] } }
   }
 
-  expect_failures = [var.backup]
+  expect_failures = [aws_dsql_cluster_policy.this]
 }
 
-run "backup_rejects_zero_retention" {
-  command = plan
+run "bad_policy_too_long" {
+  command   = plan
+  state_key = "bad"
 
   variables {
-    backup = { retention_days = 0 }
+    policy_statements = { for number in range(100) : "Statement${number}" => { effect = "Deny", actions = ["dsql:DbConnect"], principals = ["arn:aws:iam::111122223333:role/a-long-name-of-a-role-that-may-not-connect-to-this-database-${number}", "arn:aws:iam::111122223333:role/another-long-name-of-a-role-that-may-not-connect-${number}"] } }
   }
 
-  expect_failures = [var.backup]
+  expect_failures = [aws_dsql_cluster_policy.this]
 }
 
-run "backup_rejects_fractional_retention" {
-  command = plan
+run "bad_stream_label" {
+  command   = plan
+  state_key = "bad"
 
   variables {
-    backup = { retention_days = 1.5 }
+    streams = { Search = { kinesis_stream_arn = "arn:aws:kinesis:us-east-1:111122223333:stream/changes" } }
   }
 
-  expect_failures = [var.backup]
+  expect_failures = [var.streams]
 }
 
-run "backup_rejects_bad_copy_vault_arn" {
-  command = plan
+run "bad_too_many_streams" {
+  command   = plan
+  state_key = "bad"
 
   variables {
-    backup = { copy_to_vault_arn = "arn:aws:s3:::dr-bucket" }
+    streams = { for number in range(6) : "stream${number}" => { kinesis_stream_arn = "arn:aws:kinesis:us-east-1:111122223333:stream/changes" } }
   }
 
-  expect_failures = [var.backup]
+  expect_failures = [var.streams]
 }
 
-run "backup_rejects_bad_existing_vault_arn" {
-  command = plan
+run "bad_stream_arn" {
+  command   = plan
+  state_key = "bad"
 
   variables {
-    backup = { vault = "existing", vault_arn = "arn:aws:backup:us-east-1:111122223333:backup-plan:shared-dsql" }
+    streams = { search = { kinesis_stream_arn = "changes" } }
   }
 
-  expect_failures = [var.backup]
+  expect_failures = [var.streams]
 }
 
-# The vault and plan are named <application>-<environment>-<name>; AWS Backup names accept only
-# [A-Za-z0-9_-]. A tag-value character such as . is rejected while backup is on. Each value passes
-# the application and name tag-value rules, so only the backup name rule fails.
-run "backup_rejects_name_outside_backup_charset" {
-  command = plan
+run "bad_stream_key" {
+  command   = plan
+  state_key = "bad"
 
   variables {
-    name   = "ledger.main"
-    backup = { create = true }
+    streams = { search = { kinesis_stream_arn = "arn:aws:kinesis:us-east-1:111122223333:stream/changes", kms_key_arn = "alias/aws/kinesis" } }
   }
 
-  expect_failures = [var.backup]
+  expect_failures = [var.streams]
 }
 
-run "backup_rejects_application_outside_backup_charset" {
-  command = plan
+run "bad_stream_without_peer" {
+  command   = plan
+  state_key = "bad"
 
   variables {
-    application = "core app"
-    backup      = { create = true }
+    witness_region = "us-west-2"
+    streams        = { search = { kinesis_stream_arn = "arn:aws:kinesis:us-east-1:111122223333:stream/changes" } }
   }
 
-  expect_failures = [var.backup]
+  expect_failures = [var.streams]
+}
+
+run "bad_stream_in_other_region" {
+  command   = plan
+  state_key = "bad"
+
+  variables {
+    streams = { search = { kinesis_stream_arn = "arn:aws:kinesis:us-east-2:111122223333:stream/changes" } }
+  }
+
+  expect_failures = [aws_dsql_stream.this]
+}
+
+run "bad_stream_in_other_account" {
+  command   = plan
+  state_key = "bad"
+
+  variables {
+    streams = { search = { kinesis_stream_arn = "arn:aws:kinesis:us-east-1:444455556666:stream/changes" } }
+  }
+
+  expect_failures = [aws_dsql_stream.this]
+}
+
+run "bad_role" {
+  command   = plan
+  state_key = "bad"
+
+  variables {
+    streams = { search = { kinesis_stream_arn = "arn:aws:kinesis:us-east-1:111122223333:stream/changes" } }
+    role    = { arn = "changes" }
+  }
+
+  expect_failures = [var.role]
+}
+
+run "bad_role_with_policies" {
+  command   = plan
+  state_key = "bad"
+
+  variables {
+    streams             = { search = { kinesis_stream_arn = "arn:aws:kinesis:us-east-1:111122223333:stream/changes" } }
+    role                = { arn = "arn:aws:iam::111122223333:role/changes" }
+    managed_policy_arns = ["arn:aws:iam::111122223333:policy/company-baseline"]
+  }
+
+  expect_failures = [var.role]
+}
+
+run "bad_role_without_streams" {
+  command   = plan
+  state_key = "bad"
+
+  variables {
+    role = { arn = "arn:aws:iam::111122223333:role/changes" }
+  }
+
+  expect_failures = [var.role]
+}
+
+run "bad_boundary_without_streams" {
+  command   = plan
+  state_key = "bad"
+
+  variables {
+    permissions_boundary_arn = "arn:aws:iam::111122223333:policy/company-boundary"
+  }
+
+  expect_failures = [var.role]
+}
+
+run "bad_managed_policy_arns" {
+  command   = plan
+  state_key = "bad"
+
+  variables {
+    streams             = { search = { kinesis_stream_arn = "arn:aws:kinesis:us-east-1:111122223333:stream/changes" } }
+    managed_policy_arns = ["company-baseline"]
+  }
+
+  expect_failures = [var.managed_policy_arns]
 }
 
 run "bad_permissions_boundary_arn" {
-  command = plan
+  command   = plan
+  state_key = "bad"
 
   variables {
-    permissions_boundary_arn = "arn:aws:iam::111122223333:role/boundary"
+    streams                  = { search = { kinesis_stream_arn = "arn:aws:kinesis:us-east-1:111122223333:stream/changes" } }
+    permissions_boundary_arn = "company-boundary"
   }
 
   expect_failures = [var.permissions_boundary_arn]
+}
+
+run "bad_backup_plan" {
+  command   = plan
+  state_key = "bad"
+
+  variables {
+    backup = { plan_id = "", role_arn = "arn:aws:iam::111122223333:role/aws-backup" }
+  }
+
+  expect_failures = [var.backup]
+}
+
+run "bad_backup_role" {
+  command   = plan
+  state_key = "bad"
+
+  variables {
+    backup = { plan_id = "33333333-3333-4333-8333-333333333333", role_arn = "aws-backup" }
+  }
+
+  expect_failures = [var.backup]
+}
+
+run "bad_alarm_topic" {
+  command   = plan
+  state_key = "bad"
+
+  variables {
+    alarms = { sns_topic_arn = "alerts" }
+  }
+
+  expect_failures = [var.alarms]
+}
+
+run "bad_alarm_key" {
+  command   = plan
+  state_key = "bad"
+
+  variables {
+    alarms = { disabled = ["search_lag"] }
+  }
+
+  expect_failures = [var.alarms]
+}
+
+run "bad_alarm_percent" {
+  command   = plan
+  state_key = "bad"
+
+  variables {
+    alarms = { thresholds = { conflicts = 101 } }
+  }
+
+  expect_failures = [var.alarms]
+}
+
+run "bad_alert_label" {
+  command   = plan
+  state_key = "bad"
+
+  variables {
+    alerts = { Team = { sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:alerts" } }
+  }
+
+  expect_failures = [var.alerts]
+}
+
+run "bad_alert_name_too_long" {
+  command   = plan
+  state_key = "bad"
+
+  variables {
+    alerts = { a23456789012345678901234567890123456789012345 = { sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:alerts" } }
+  }
+
+  expect_failures = [var.alerts]
+}
+
+run "bad_alert_fifo_topic" {
+  command   = plan
+  state_key = "bad"
+
+  variables {
+    alerts = { team = { sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:alerts.fifo" } }
+  }
+
+  expect_failures = [var.alerts]
+}
+
+run "bad_alert_event" {
+  command   = plan
+  state_key = "bad"
+
+  variables {
+    alerts = { team = { sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:alerts", events = ["created"] } }
+  }
+
+  expect_failures = [var.alerts]
+}
+
+run "bad_key_key_state" {
+  command   = plan
+  state_key = "bad"
+
+  override_data {
+    target = data.aws_kms_key.this[0]
+    values = { enabled = true, key_state = "Disabled", key_manager = "CUSTOMER", key_spec = "SYMMETRIC_DEFAULT", key_usage = "ENCRYPT_DECRYPT", aws_account_id = "111122223333" }
+  }
+
+  expect_failures = [data.aws_kms_key.this]
+}
+
+run "bad_key_key_manager" {
+  command   = plan
+  state_key = "bad"
+
+  override_data {
+    target = data.aws_kms_key.this[0]
+    values = { enabled = true, key_state = "Enabled", key_manager = "AWS", key_spec = "SYMMETRIC_DEFAULT", key_usage = "ENCRYPT_DECRYPT", aws_account_id = "111122223333" }
+  }
+
+  expect_failures = [data.aws_kms_key.this]
+}
+
+run "bad_key_key_spec" {
+  command   = plan
+  state_key = "bad"
+
+  override_data {
+    target = data.aws_kms_key.this[0]
+    values = { enabled = true, key_state = "Enabled", key_manager = "CUSTOMER", key_spec = "RSA_2048", key_usage = "ENCRYPT_DECRYPT", aws_account_id = "111122223333" }
+  }
+
+  expect_failures = [data.aws_kms_key.this]
+}
+
+run "bad_key_key_usage" {
+  command   = plan
+  state_key = "bad"
+
+  override_data {
+    target = data.aws_kms_key.this[0]
+    values = { enabled = true, key_state = "Enabled", key_manager = "CUSTOMER", key_spec = "SYMMETRIC_DEFAULT", key_usage = "SIGN_VERIFY", aws_account_id = "111122223333" }
+  }
+
+  expect_failures = [data.aws_kms_key.this]
+}
+
+run "bad_key_aws_account_id" {
+  command   = plan
+  state_key = "bad"
+
+  override_data {
+    target = data.aws_kms_key.this[0]
+    values = { enabled = true, key_state = "Enabled", key_manager = "CUSTOMER", key_spec = "SYMMETRIC_DEFAULT", key_usage = "ENCRYPT_DECRYPT", aws_account_id = "444455556666" }
+  }
+
+  expect_failures = [data.aws_kms_key.this]
 }
