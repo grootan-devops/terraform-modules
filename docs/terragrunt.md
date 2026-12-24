@@ -98,30 +98,32 @@ module "vpc" {
 }
 
 # resources/rds.tf
+module "db_security_group" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/security-group?ref=<version>"
+
+  application = var.application
+  environment = var.environment
+  name        = "db"
+  description = "Database of the app"
+  vpc_id      = module.vpc.id
+}
+
 module "rds" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/rds/postgres?ref=<version>"
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/rds/instance?ref=<version>"
 
-  application    = var.application
-  environment    = var.environment
-  name           = "db"
-  engine_version = "16.3"
-  instance_class = var.db_instance_class
-  multi_az       = var.db_multi_az
+  application = var.application
+  environment = var.environment
+  name        = "db"
 
-  vpc_id     = module.vpc.id
-  subnet_ids = module.vpc.subnet_ids["database"]
-  kms_key_id = module.kms.arn
-
-  credential = {
-    username = var.db_username
-    password = var.db_password
-  }
-
-  storage = {
-    allocated_storage     = var.db_allocated_storage
-    max_allocated_storage = var.db_max_allocated_storage
-    storage_type          = "gp3"
-  }
+  engine             = "postgres"
+  engine_version     = "17"
+  instance_class     = var.db_instance_class
+  multi_az           = var.db_multi_az
+  subnet_ids         = module.vpc.subnet_ids["database"]
+  security_group_ids = [module.db_security_group.id]
+  kms_key_arn        = module.kms.arn
+  master_user        = { name = "dbadmin", secret_arn = var.db_secret_arn }
+  storage            = { size_gb = var.db_size_gb, max_size_gb = var.db_max_size_gb }
 }
 ```
 
@@ -149,12 +151,11 @@ inputs = {
     database = { type = "isolated", cidr_blocks = { us-east-2a = "10.10.100.0/24", us-east-2b = "10.10.200.0/24" } }
   }
 
-  db_instance_class        = "db.t4g.medium"
-  db_multi_az              = false
-  db_allocated_storage     = 20
-  db_max_allocated_storage = 100
-  db_username              = "dbadmin"
-  db_password              = get_env("DEV_DB_PASSWORD")
+  db_instance_class = "db.t4g.medium"
+  db_multi_az       = false
+  db_size_gb        = 20
+  db_max_size_gb    = 100
+  db_secret_arn     = "arn:aws:secretsmanager:us-east-2:111122223333:secret:company-dev-db-AbCdEf"
 }
 ```
 
@@ -180,12 +181,11 @@ inputs = {
     database = { type = "isolated", cidr_blocks = { us-east-2a = "10.0.100.0/24", us-east-2b = "10.0.200.0/24", us-east-2c = "10.0.210.0/24" } }
   }
 
-  db_instance_class        = "db.r7g.xlarge"
-  db_multi_az              = true
-  db_allocated_storage     = 100
-  db_max_allocated_storage = 1000
-  db_username              = "dbadmin"
-  db_password              = get_env("PROD_DB_PASSWORD")
+  db_instance_class = "db.r7g.xlarge"
+  db_multi_az       = true
+  db_size_gb        = 100
+  db_max_size_gb    = 1000
+  db_secret_arn     = "arn:aws:secretsmanager:us-east-2:111122223333:secret:company-prod-db-AbCdEf"
 }
 ```
 

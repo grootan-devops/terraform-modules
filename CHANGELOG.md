@@ -34,13 +34,19 @@ changed, and AWS builds many resources again.** Read the README of a module befo
 - **Breaking:** `integration/step-functions` is new from scratch. `lambda_function_arns` is now `access.functions`, and logs have a new log group.
 - **Breaking:** `database/dynamodb` is new from scratch. A table keeps its data when its name and keys stay the same, but nearly all inputs have new names.
   New: auto scaling, strong consistency over Regions, access for other accounts, import from S3, restore, alarms and alerts. See "Move from 3.1.0" in its README.
+- **Breaking:** `database/rds/postgres` is now `database/rds/instance`, new from scratch, for every engine of RDS. The password comes from a secret of yours and is no
+  longer in the state. See "Move from 3.1.0" in its README for how a running database stays.
+- **Breaking:** `database/rds/proxy` is new from scratch, also for MySQL, MariaDB, SQL Server and Aurora. Login with IAM is on by default. The proxy itself stays.
+- **Breaking:** `database/elasticache/valkey` is now `database/elasticache/cluster`, with Redis OSS and Memcached, users, auto scaling and copies in other Regions.
+  Apps must log in now. A running cache can stay, see its README.
+- **Breaking:** the database modules create no security group any more. Give them yours in `security_group_ids`.
 - Logs are off by default and kept for 3 days. Only VPC flow logs are on, and logs that AWS always writes.
 - Alarms and alerts are optional and off by default.
 
 ### Added
 
-- Database: `dax`, a cache in front of DynamoDB tables, with its role, encryption, alarms and policies for the apps, and `keyspaces`, a keyspace with
-  its tables for Apache Cassandra clients.
+- Database: `dax`, a cache in front of DynamoDB tables, with its role, encryption, alarms and policies for the apps, `keyspaces`, a keyspace with
+  its tables for Apache Cassandra clients, `rds/aurora`, `dsql`, `elasticache/serverless`, `memorydb`, `neptune` and `documentdb`.
 - Network: `security-group`, `ipam`, `vpc-endpoint`, `vpc-endpoint-service`, `vpc-lattice`, `vpc-peering`, `transit-gateway/hub`,
   `transit-gateway/vpc-attachment`, `vpn`, `client-vpn`, `global-accelerator`, `traffic-mirror`, `route53/dns-firewall`, `route53/resolver`,
   `route53/zone`, `nlb`, `gwlb` and `network-firewall`.
@@ -60,6 +66,7 @@ changed, and AWS builds many resources again.** Read the README of a module befo
 ### Removed
 
 - Changelogs of single modules. This file is the only one.
+- Diagram images in the modules, and their template in `docs/assets`.
 
 ## [3.1.0] - 2026-12-08
 

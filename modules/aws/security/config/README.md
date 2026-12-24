@@ -10,8 +10,6 @@ Validated against Terraform 1.17.3 and `hashicorp/aws` v6.75.0 (spec:
 
 ### Architecture & Managed Resources
 
-![AWS Config architecture](docs/architecture.svg)
-
 | Resource | Owned or referenced | Notes |
 | --- | --- | --- |
 | `aws_config_configuration_recorder.this` | Owned | Always created. Named `<application>-<environment>-<name>`. |

@@ -15,8 +15,7 @@ terraform-modules/
 │   ├── provider-schema.md              # Deriving inputs and outputs from the schema
 │   ├── repository-layout.md            # This layout
 │   ├── terragrunt.md                   # The Terragrunt live-repository layout
-│   ├── testing.md                      # make verify, the gate, test levels and test shapes
-│   └── assets/                         # Architecture diagram template
+│   └── testing.md                      # make verify, the gate, test levels and test shapes
 └── modules/
     ├── aws/                            # AWS infrastructure modules
     │   ├── account-settings/           # api-gateway, cloudwatch, ec2, iam, s3, ses, sns, ssm

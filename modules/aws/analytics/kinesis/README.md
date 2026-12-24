@@ -19,9 +19,7 @@ capacity by default; provisioned capacity with a fixed shard count on request.
 | Producer, reader and consumer IAM roles | Referenced (role ARN maps) | Never created or modified. Create them with `security/iam/role` |
 | SNS topic for alarms | Referenced (`alarms.sns_topic_arn`) | Never created |
 
-![analytics/kinesis architecture: caller inputs, owned resources, outputs](docs/architecture.svg)
-
-The diagram follows `docs/assets/architecture-template.svg` (standard 11). Data flow in text form:
+Data flow in text form:
 
 ```text
 producers (IAM roles) --PutRecord(s)--> [ stream: KMS (caller key), 24 h, on-demand | provisioned ]

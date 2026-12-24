@@ -6,9 +6,7 @@ Validated against `hashicorp/aws` 6.75.0. Unit tests run on Terraform 1.16.0.
 
 ### Architecture & Managed Resources
 
-![analytics/opensearch/domain architecture: caller inputs, owned resources, outputs](docs/architecture.svg)
-
-The diagram follows `docs/assets/architecture-template.svg` (standard 11). The table lists every resource and when it is created; the flow is described below it.
+The table lists every resource and when it is created; the flow is described below it.
 
 | Resource | Owned or referenced | Created when |
 | --- | --- | --- |

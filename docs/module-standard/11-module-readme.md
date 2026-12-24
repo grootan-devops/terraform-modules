@@ -102,7 +102,7 @@ is an example. File 06 says when to check the list again.
 
 Use a Mermaid flowchart in the README: GitHub renders it and an AI assistant can read it. Show inputs,
 resources, outputs and the modules that use them, and label each arrow with the argument that makes the
-connection. An existing SVG diagram may stay.
+connection. No image files: they get old and nobody notices.
 
 ### Tables
 

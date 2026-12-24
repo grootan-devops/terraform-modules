@@ -6,8 +6,6 @@ network security policy that controls where it can be reached from (private by d
 access policy that grants reader, writer and admin roles their permissions, and optional CloudWatch
 alarms. It outputs the identity-side policy JSON every principal also needs.
 
-![Architecture](docs/architecture.svg)
-
 ### Architecture & Managed Resources
 
 | Resource | Owned or referenced | Notes |

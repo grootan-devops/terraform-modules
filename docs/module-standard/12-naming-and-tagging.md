@@ -49,7 +49,9 @@ validate the length of the full name at plan.
 | `aws_lb`, `aws_lb_target_group` | 1–32 | `^[a-zA-Z0-9-]+$`, no leading or trailing hyphen | Truncate to 27 characters, then `-`, then a 4-character MD5 of the full name |
 | `aws_s3_bucket` | 3–63 | lowercase, digits, hyphen, period | Global namespace. Use `bucket_name_override`, or append a deterministic account or region hash |
 | `aws_iam_role` | 1–64 | `^[a-zA-Z0-9+=,.@_-]+$` | Truncate the name to 58 characters, then `-`, then a 5-character MD5 of the full name (64 characters in total) |
-| `aws_db_instance` | 1–63 | lowercase, digits, hyphen | Truncate to 57 characters plus a 5-character hash |
+| `aws_db_instance` | 1–63 | starts with a letter; lowercase, digits, single hyphens, none at the end | No truncation: the name is in the address. The plan fails above 63, and the caller sets `instance_name` |
+| `aws_rds_cluster`, `aws_neptune_cluster` | 1–63 | starts with a letter; lowercase, digits, single hyphens, none at the end | No truncation. The plan fails above 63, and the caller sets `cluster_name` |
+| `aws_elasticache_replication_group`, `aws_elasticache_serverless_cache`, `aws_memorydb_cluster` | 1–40 | starts with a letter; lowercase, digits, single hyphens, none at the end | No truncation. The plan fails above 40, and the caller sets `cluster_name` |
 | `aws_dax_cluster` | 1–20 | starts with a letter; lowercase, digits, single hyphens, none at the end | No truncation: the name is in the address and in public certificate logs. The plan fails above 20, and the caller sets `cluster_name` |
 | `aws_keyspaces_keyspace` | 1–48 | letters, digits and `_`, not `_` first | `<application>_<environment>_<name>`, with each `-` as `_`. No truncation: a longer name fails at plan, and the caller sets `keyspace_name` |
 | `aws_kms_alias` | 1–256 including `alias/` | `^alias/[a-zA-Z0-9/_-]+$`; must not begin with `alias/aws/` | No truncation; validate the rendered alias at plan time. A rename replaces the alias (`name` is ForceNew), not the key, so consumers reference the key ARN |

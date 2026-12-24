@@ -107,6 +107,20 @@ Which kind of check to use: file 13 section 13.3.
   default or named in the README.
 - Give data that grows, such as logs, versions and backups, a retention period or lifecycle rule.
 
+#### One for many, or one each
+
+Ask this for each paid resource, before you decide where it goes:
+
+| The resource | Where it goes | Example |
+| --- | --- | --- |
+| Is the same AWS resource with another setting | An input | `limitless` in `database/rds/aurora` |
+| Always serves exactly one thing | Its own module, turned on by an input there | `proxy` in `database/rds/aurora` calls `database/rds/proxy` |
+| Can serve many things | Its own module, which takes a map of them. No input elsewhere, or each call would pay for one | `tables` in `database/dax` |
+| Is another service that only sounds similar | Its own module | `database/dsql` and `database/rds/aurora` |
+
+If one can serve many and has a fixed price, the README has a part "One for many, or one each?", and the module index lists it under
+"What to create only once". It says what the sharing apps have in common: load, rights, restore and upgrades.
+
 #### Free and paid plans
 
 Some services come in plans, tiers or editions, such as the free and the Essentials plan of Security Hub.

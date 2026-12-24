@@ -40,6 +40,7 @@ Each item names the file that owns the rule. The checklist states no rule of its
 - [ ] README: file 11
 - [ ] The README has "Accounts and Regions", with all four rows: file 11
 - [ ] "Plans", if the service has more than one: file 11
+- [ ] "One for many, or one each?", if one can serve many and has a fixed price, also in "What to create only once" of the module index: file 08 section 8.10
 - [ ] Settings that the provider cannot control are listed, with the version and date of the check: file 11
 - [ ] The list was checked again after a provider upgrade: file 06
 - [ ] Only references: the module creates no KMS key, secret or backup plan, and takes their ARN or ID: file 03 section 3.1

@@ -8,8 +8,6 @@ endpoint ID per AZ so the stack can route each AZ's traffic through its own endp
 
 ### Architecture & Managed Resources
 
-![Architecture](architecture.svg)
-
 **Scope.** One resource family: `aws_networkfirewall_*` for a firewall attached to a VPC. Primary
 resource: `aws_networkfirewall_firewall`.
 

@@ -10,9 +10,7 @@ AI, AgentCore) take `repository_url` and attach `pull_policy_json` themselves.
 
 ### Architecture & Managed Resources
 
-![compute/ecr architecture: caller inputs, owned resources, outputs](docs/architecture.svg)
-
-The diagram follows `docs/assets/architecture-template.svg` (standard 11). The table lists every
+The table lists every
 resource and when it is created.
 
 | Resource | File | Created when |

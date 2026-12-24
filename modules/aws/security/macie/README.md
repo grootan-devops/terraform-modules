@@ -10,8 +10,6 @@ Validated against Terraform 1.17.3 and `hashicorp/aws` v6.75.0 (spec:
 
 ### Architecture & Managed Resources
 
-![Macie architecture](docs/architecture.svg)
-
 | Resource | Owned or referenced | Notes |
 | --- | --- | --- |
 | `aws_macie2_account.this` | Owned | Always created, status `ENABLED`, with `finding_publishing_frequency`. |

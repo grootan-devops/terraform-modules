@@ -44,6 +44,19 @@ Only open work. What is built is in the README of each module, in the table "Bas
 - [ ] `database/keyspaces`: look if AWS returns the types `set` and `tuple` as they were sent, then allow `tuple`. Also the fields of the alerts, the CLI commands in
   the messages (new column, capacity mode), and a reader without `kms:Decrypt`
 - [ ] `database/dax`: read a table through the cluster with a client, look if `cpu` leaves "Insufficient data", and if two subnet groups can share a subnet
+- [ ] `database/rds/instance`: look if a second plan is empty, at the second apply after a restore, and turn the audit log on and off. By hand:
+  `replica_of` and its promotion, blue/green, a feed to Redshift with your own key, and the move from 3.1.0
+- [ ] `database/rds/instance`: try MariaDB, Oracle, SQL Server and Db2 once by hand, Oracle first. SQL Server also as Developer Edition with an own engine version
+- [ ] `database/rds/aurora`: log in with IAM, a switchover and an empty plan after it, a major upgrade, turning reader scaling off, and a feed to a real Redshift. Limitless has its
+  own sandbox test: look at the login with IAM and at the alarms
+- [ ] `database/rds/proxy`: look if `availability` gets data and which value `TargetRole` has, then use it for `connections` and `pinned`, which now add writer and
+  readers. Look if the CLI can empty the pinning filter
+- [ ] `database/dsql`: look if alerts arrive, above all `policy_changed`, if the alarm `connections` gets data, and change a setting while the cluster is idle
+- [ ] `database/elasticache/cluster` and `serverless`: look if a second plan is empty with users, and try the move from 3.1.0
+- [ ] `database/memorydb`: log in with IAM, look if `memory` and `global_lag` get data, if an alert for a changed access list arrives, and how a destroy ends with a final
+  snapshot and with two Regions
+- [ ] `database/neptune`: a joined Region with `aws_key`, the parameter group of readers made by auto scaling, and an empty plan after a planned failover. Also make a
+  graph with the commands of the README, and try its endpoint, policies and alarms
 - [ ] `integration/ses/sending`: look if the DKIM records come back in the first apply
 - [ ] `integration/ses/receiving`: store a mail in the archive with your own key and find it again, change the key, and try a relay without login
 - [ ] `management/appconfig`: look if a rollback works after the old version was deleted, and if the message of a rollback arrives
@@ -73,6 +86,15 @@ Check again after an upgrade. Not possible in 6.75.0:
 - [ ] `database/dynamodb`: vector indexes, copies in another account, removing the last global index, protection and tags already at an import or restore, auto scaling of indexes without a change at each plan, and CSV headers in the right order
 - [ ] `database/keyspaces`: CDC streams, warm throughput, user-defined types, `frozen` types, adding a Region or column without the CLI, capacity for copied tables
 - [ ] `database/dax`: the network type (IPv4, IPv6)
+- [ ] `database/rds/instance`: a key for a restore, extended support after the creation, a safe blue/green update, a custom engine version for
+  normal SQL Server, stopping and starting a database, and the parameter group of a Db2 replica in the same Region
+- [ ] `database/rds/aurora`: extended support after a restore to a time, blue/green, and a restore of a Limitless cluster
+- [ ] `database/rds/proxy`: the IP version of an additional endpoint, and removing `init_query` and the pinning filter (issue 49875)
+- [ ] `database/dsql`: point-in-time recovery, which is off until then, and changing the key of a cluster in two Regions (issue 51257)
+- [ ] `database/elasticache`: a last backup of a serverless cache, durability and the size of Memcached nodes in place
+- [ ] `database/memorydb`: a new `node_type` over several Regions (pull request 48832), deleting two Regions in one run (issue 41623), and write-only passwords
+- [ ] `database/neptune`: `aws_neptunegraph_graph` has no `compute_configuration` (issue 51456). When it has, make the graph in `analytics_graphs` when `id` is left out
+- [ ] `database/neptune`: restore to a point in time, and the running version next to the wanted one
 - [ ] `integration/ses`: email templates, the pricing plan, address lists, and storing sent mail in the archive
 - [ ] `integration/api-gateway/rest`: portals, and routing rules for private domains
 - [ ] `management/appconfig`: deletion protection of the account

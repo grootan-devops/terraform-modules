@@ -9,9 +9,7 @@ section 3.2 for services that have no native point-in-time recovery or versionin
 
 ### Architecture & Managed Resources
 
-![storage/backup architecture: caller inputs, owned resources, outputs](docs/architecture.svg)
-
-The diagram follows `docs/assets/architecture-template.svg` (standard 11). Resource tree in text
+Resource tree in text
 form:
 
 ```text
@@ -438,12 +436,6 @@ to the standard 04 baseline.
   keys. Renaming a rule key replaces the rule; renaming a selection key, or changing any of its
   arguments, replaces the selection (AWS selections are immutable). Changing `application`,
   `environment` or `name` replaces the vault and the plan.
-- **Consumers.** `database/dsql` calls this module as a child (`source = "../../storage/backup"`)
-  and relies on `application`, `environment`, `name`, `tags`, `kms_key_arn`,
-  `permissions_boundary_arn`, `vault` (`create`, `arn`), `plan.rules` (`schedule`,
-  `lifecycle.delete_after`, `copy_actions`), `selections` (`resources`) and the outputs
-  `kms_key_arn`, `vault_arn` and `backup_plan_arn`. Changing any of them is a breaking change for
-  that module.
 - **One owner per vault.** Only the instance that creates a vault manages its lock and
   notifications. An instance with `vault.create = false` adds a plan and selections to the vault
   and nothing else.

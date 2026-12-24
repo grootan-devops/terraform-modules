@@ -8,10 +8,6 @@ owned by its own module; this module receives its ID.
 
 ### Architecture & Managed Resources
 
-![compute/auto-scaling architecture: caller inputs, owned resources, outputs](docs/architecture.svg)
-
-The diagram follows `docs/assets/architecture-template.svg` (standard 11).
-
 | Resource | Owned | Created when | Name |
 | --- | --- | --- | --- |
 | `aws_appautoscaling_target` | Yes | Always (one per instance) | No name; tagged `Name = <application>-<environment>-<name>` |

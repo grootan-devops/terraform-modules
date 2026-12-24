@@ -53,7 +53,7 @@ module "logs_key" {
 | Feature flags | `management/appconfig` |
 | Settings of an app | `security/ssm/parameter-store`. For passwords and rotation: `security/secrets-manager` |
 | Servers with the newest patches | `security/ssm/patching` |
-| A relational database | `database/rds/aurora`, or `database/rds/postgres` for one small instance |
+| A relational database | `database/rds/aurora` for PostgreSQL or MySQL, or `database/rds/instance` for one server, also with MariaDB, Oracle, SQL Server or Db2 |
 | A cache | `database/elasticache/serverless` |
 | Logs and alarms | `observability/cloudwatch/log-group`, `observability/cloudwatch/alarm`, `integration/sns` |
 | Logs and metrics of all accounts in one place | `observability/cloudwatch/cross-account-observability` |
@@ -66,9 +66,31 @@ module "logs_key" {
 | A data lake | `storage/s3/standard`, `analytics/glue`, `analytics/lake-formation`, `analytics/athena` |
 | AI answers from your own documents | `ai/bedrock`, `analytics/opensearch/serverless` |
 
+### What to create only once
+
+These have a fixed price, also without traffic, and one can serve many. Look for an existing one before you add another.
+
+| Module | One can serve | One each, when |
+| --- | --- | --- |
+| `database/dax` | Many DynamoDB tables | Apps must not reach the tables of each other |
+| `database/rds/instance`, `database/rds/aurora` | Several databases of small apps | Much load, or another version or restore |
+| `database/elasticache/cluster`, `database/memorydb` | Many apps, each with its own user and keys | Much memory or load, or Memcached |
+| `database/neptune` | Several apps on the same graph | Another graph |
+| `network/vpc` with `nat` | Many VPCs, through `network/transit-gateway/hub` | Much traffic: the transit gateway also charges each GB |
+| `network/vpc-endpoint` | Many VPCs, see "Central endpoints" in its README | The VPCs are not connected |
+| `network/transit-gateway/hub`, `network/client-vpn`, `network/vpn`, `network/vpc-lattice` | Many VPCs and accounts | Networks that must never meet |
+| `network/global-accelerator` | Several apps on different ports | An app needs its own addresses |
+| `integration/ses/receiving` | Many addresses and domains | More than 40 rules |
+| `security/kms` | Everything of one app and environment | Sensitive data, or another account |
+| `security/secrets-manager` | Several values in one secret, as JSON | Not everybody who reads one value may read the others |
+
+Not shareable: `database/rds/proxy` (one for each database, turn it on there with `proxy`), the caches of `integration/api-gateway/rest` and
+`integration/appsync/graphql`, `network/transit-gateway/vpc-attachment`, and the paid parts of `network/traffic-mirror` and
+`observability/resilience-hub`. The other modules marked "New" are free or mostly cost by use. The ones marked "Older" were not checked for this yet.
+
 ## 2. All modules
 
-115 modules. **New** means that the module follows the current standard, with a full example and the same README layout. **Older**
+114 modules. **New** means that the module follows the current standard, with a full example and the same README layout. **Older**
 modules wait for their rework: their inputs may still change, and the tests of some fail. Run `make verify MODULE=<path>` before you
 use one for the first time.
 
@@ -166,18 +188,17 @@ Settings that exist once for a whole account, or once for each Region of it.
 
 | Module | Service | What it does | Standard |
 | --- | --- | --- | --- |
-| [`database/rds/postgres`](database/rds/postgres) | RDS | One PostgreSQL instance | Older |
-| [`database/rds/aurora`](database/rds/aurora) | Aurora | A PostgreSQL or MySQL cluster, serverless by default | Older |
-| [`database/rds/proxy`](database/rds/proxy) | RDS Proxy | Connection pool for PostgreSQL, for example with Lambda | Older |
-| [`database/dsql`](database/dsql) | Aurora DSQL | Serverless SQL, also in two Regions | Older |
+| [`database/rds/instance`](database/rds/instance) | RDS | One PostgreSQL, MySQL, MariaDB, Oracle, SQL Server or Db2 database, with replicas, copies in another Region, IAM login or Active Directory, and Redshift feeds | New |
+| [`database/rds/aurora`](database/rds/aurora) | Aurora | A PostgreSQL or MySQL cluster that grows and shrinks with the load, or with fixed instances. Also over several Regions, with a proxy, restore, clones, and Limitless for very many writes | New |
+| [`database/rds/proxy`](database/rds/proxy) | RDS Proxy | Shares a few database connections between many apps, for Aurora and RDS (not Oracle and Db2), login with IAM or a secret. You pay for it also without traffic | New |
+| [`database/dsql`](database/dsql) | Aurora DSQL | Serverless SQL database for PostgreSQL apps, in one Region or in two that both write, closed for the internet by default | New |
 | [`database/dynamodb`](database/dynamodb) | DynamoDB | One key-value table with indexes, copies in other Regions, streams, access for other accounts, and filling from S3 or a backup | New |
 | [`database/dax`](database/dax) | DynamoDB Accelerator | A cache in front of DynamoDB tables, for very fast reads. You pay for each node, also without traffic | New |
-| [`database/elasticache/serverless`](database/elasticache/serverless) | ElastiCache | A cache without nodes: Valkey or Memcached | Older |
-| [`database/elasticache/valkey`](database/elasticache/valkey) | ElastiCache | A Valkey cache with nodes that you choose | Older |
-| [`database/memorydb`](database/memorydb) | MemoryDB | Valkey as a durable database, not only a cache | Older |
-| [`database/memorydb-multi-region`](database/memorydb-multi-region) | MemoryDB | Links MemoryDB clusters of two Regions | Older |
+| [`database/elasticache/serverless`](database/elasticache/serverless) | ElastiCache | A cache that grows by itself, without nodes: Valkey, Redis OSS or Memcached | New |
+| [`database/elasticache/cluster`](database/elasticache/cluster) | ElastiCache | A cache with nodes that you choose: Valkey, Redis OSS or Memcached, also over several Regions | New |
+| [`database/memorydb`](database/memorydb) | MemoryDB | A durable database in memory with Valkey or Redis OSS, in one Region or several. You pay for each node, also without traffic | New |
 | [`database/documentdb`](database/documentdb) | DocumentDB | Documents, for MongoDB clients | Older |
-| [`database/neptune`](database/neptune) | Neptune | A graph database | Older |
+| [`database/neptune`](database/neptune) | Neptune | A graph database, serverless or with fixed instances, with IAM login, auto scaling and copies in other Regions. Also private access, policies and alarms for graphs of Neptune Analytics | New |
 | [`database/keyspaces`](database/keyspaces) | Keyspaces | A keyspace with its tables for Apache Cassandra clients, with scaling and copies in other Regions | New |
 
 ### Networking and content delivery
@@ -284,10 +305,11 @@ Parts of a service that the modules do not cover:
 
 | Service | Covered | Not covered |
 | --- | --- | --- |
-| RDS | PostgreSQL, and Aurora with PostgreSQL or MySQL | Other engines, such as MySQL without Aurora, Oracle and SQL Server |
+| RDS | Every engine as one server, PostgreSQL and MySQL also with Aurora | RDS Custom (for Oracle it ends on 2027-03-31), Multi-AZ DB clusters with three nodes |
 | ECS, Batch | Fargate | EC2 |
 | EKS | Control plane and managed node groups | Add-ons, Fargate profiles, Pod Identity associations |
-| ElastiCache | Valkey, and Memcached without nodes | Redis OSS, and Memcached with nodes |
+| ElastiCache | Valkey, Redis OSS and Memcached, with and without nodes | Reserved nodes, Outposts |
+| Neptune | Neptune Database, and what a graph of Neptune Analytics needs around it | Making the graph itself: you do it with one AWS CLI command, because the provider has only the deprecated size setting |
 | Redshift | Serverless | Clusters with nodes |
 | Systems Manager | Parameters, patching, documents, State Manager, maintenance windows, sessions, inventory | OpsCenter, Automation runs, hybrid activations (their code would be in the state) |
 | Transit Gateway | VPCs, VPN, peering, metering | Multicast, Connect (GRE), policy tables |

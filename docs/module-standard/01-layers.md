@@ -21,6 +21,7 @@ The one module without a category is `modules/aws/organization`, because it cove
 - **Extend** the existing module when the new resource cannot work without its main resource and lives in
   the same stack. Add it as an optional input that is off by default.
 - **Split** when part of a module has its own lifecycle, its own owner, or is used without the rest.
+- **One for many:** a paid resource that can serve many things stays its own module. See file 08 section 8.10.
 - **Remove** a module in the same change in which another one covers it. Do not keep both. Record the
   replacement in the root `CHANGELOG.md`.
 

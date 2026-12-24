@@ -33,10 +33,14 @@ All AWS modules are organized into functional domain categories under `modules/a
 | **Database** | [`modules/aws/database/dynamodb`](../modules/aws/database/dynamodb) | `aws_dynamodb_table`, `aws_dynamodb_resource_policy`, `aws_appautoscaling_policy`, `aws_dynamodb_kinesis_streaming_destination` | CIS DynamoDB 1.1 |
 | | [`modules/aws/database/dax`](../modules/aws/database/dax) | `aws_dax_cluster`, `aws_dax_subnet_group`, `aws_dax_parameter_group` | Encrypted at rest and in transit, least privilege |
 | | [`modules/aws/database/keyspaces`](../modules/aws/database/keyspaces) | `aws_keyspaces_keyspace`, `aws_keyspaces_table`, `aws_appautoscaling_policy` | KMS-encrypted, point-in-time recovery |
-| | [`modules/aws/database/elasticache/serverless`](../modules/aws/database/elasticache/serverless) | `aws_elasticache_serverless_cache`, `aws_elasticache_user`, `aws_security_group` | Valkey and Memcached, KMS-encrypted |
-| | [`modules/aws/database/elasticache/valkey`](../modules/aws/database/elasticache/valkey) | `aws_elasticache_replication_group`, `aws_elasticache_parameter_group` | PCI-DSS In-Transit |
-| | [`modules/aws/database/rds/postgres`](../modules/aws/database/rds/postgres) | `aws_db_instance`, `aws_db_parameter_group`, `aws_db_subnet_group` | CIS RDS 2.3.1 - 2.3.3 |
-| | [`modules/aws/database/rds/proxy`](../modules/aws/database/rds/proxy) | `aws_db_proxy`, `aws_db_proxy_default_target_group`, `aws_iam_role` | Connection Resilience |
+| | [`modules/aws/database/elasticache/serverless`](../modules/aws/database/elasticache/serverless) | `aws_elasticache_serverless_cache`, `aws_elasticache_user`, `aws_elasticache_user_group` | Always encrypted, IAM login |
+| | [`modules/aws/database/elasticache/cluster`](../modules/aws/database/elasticache/cluster) | `aws_elasticache_replication_group`, `aws_elasticache_cluster`, `aws_elasticache_global_replication_group` | Encrypted, IAM login |
+| | [`modules/aws/database/memorydb`](../modules/aws/database/memorydb) | `aws_memorydb_cluster`, `aws_memorydb_multi_region_cluster`, `aws_memorydb_user`, `aws_memorydb_acl` | TLS always, KMS-encrypted, IAM login |
+| | [`modules/aws/database/neptune`](../modules/aws/database/neptune) | `aws_neptune_cluster`, `aws_neptune_cluster_instance`, `aws_neptune_cluster_endpoint`, `aws_neptune_global_cluster` | KMS-encrypted, IAM login, deletion protection |
+| | [`modules/aws/database/rds/instance`](../modules/aws/database/rds/instance) | `aws_db_instance`, `aws_db_parameter_group`, `aws_db_option_group`, `aws_rds_tenant_database`, `aws_rds_integration` | CIS RDS 2.3.1 - 2.3.3 |
+| | [`modules/aws/database/rds/aurora`](../modules/aws/database/rds/aurora) | `aws_rds_cluster`, `aws_rds_cluster_instance`, `aws_rds_cluster_endpoint`, `aws_rds_global_cluster` | KMS-encrypted, TLS forced, deletion protection |
+| | [`modules/aws/database/dsql`](../modules/aws/database/dsql) | `aws_dsql_cluster`, `aws_dsql_cluster_peering`, `aws_dsql_cluster_policy`, `aws_dsql_stream` | Private by Default |
+| | [`modules/aws/database/rds/proxy`](../modules/aws/database/rds/proxy) | `aws_db_proxy`, `aws_db_proxy_default_target_group`, `aws_db_proxy_target`, `aws_db_proxy_endpoint` | Connection Resilience |
 | **Hosting** | [`modules/aws/hosting/amplify`](../modules/aws/hosting/amplify) | `aws_amplify_app`, `aws_amplify_branch`, `aws_amplify_domain_association` | Static Web Hosting |
 | **Integration** | [`modules/aws/integration/api-gateway/http`](../modules/aws/integration/api-gateway/http) | `aws_apigatewayv2_api`, `aws_apigatewayv2_route`, `aws_apigatewayv2_integration`, `aws_apigatewayv2_authorizer`, `aws_apigatewayv2_stage` | API Security Top 10 |
 | | [`modules/aws/integration/api-gateway/rest`](../modules/aws/integration/api-gateway/rest) | `aws_api_gateway_rest_api`, `aws_api_gateway_stage`, `aws_api_gateway_domain_name`, `aws_api_gateway_usage_plan` | API Security Top 10 |
@@ -129,11 +133,11 @@ it off, no key created by a service module, the inline key check) are written on
    - CloudFront distributions enforce `minimum_protocol_version = "TLSv1.2_2021"`.
    - EFS file systems enforce in-transit TLS transport policies.
 3. **Private-by-Default Networking**:
-   - RDS instances hardcode `publicly_accessible = false` and enforce `rds.force_ssl = 1` in custom parameter groups.
+   - RDS and Aurora databases are private by default and always force TLS.
    - ElastiCache clusters are isolated in private database subnets with in-transit TLS encryption.
    - EKS control plane API server endpoints require explicit private access configuration.
 4. **Fail-Safe Immutability**:
-   - RDS databases enforce `deletion_protection = true`.
+   - RDS, Aurora, DSQL and Neptune databases have deletion protection on by default.
    - S3 buckets keep old versions of files for 30 days by default.
    - VPC flow logs are on by default, kept for 3 days in a KMS-encrypted CloudWatch log group.
 
@@ -223,39 +227,33 @@ module "app_storage" {
 }
 
 # 4. Managed Relational Database (Database)
+module "db_security_group" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/security-group?ref=<version>"
+
+  application = "core"
+  environment = "prod"
+  name        = "db"
+  description = "Database of the app"
+  vpc_id      = module.vpc.id
+}
+
 module "db" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/rds/postgres?ref=<version>"
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/rds/instance?ref=<version>"
 
   application = "core"
   environment = "prod"
   name        = "app-db"
 
-  engine_version = "16.3"
-  instance_class = "db.r7g.large"
-  multi_az       = true
-
-  vpc_id     = module.vpc.id
-  subnet_ids = module.vpc.subnet_ids["database"]
-  kms_key_id = module.kms.arn
-
-  credential = {
-    username = "dbadmin"
-    password = var.db_master_password
-  }
-
-  storage = {
-    allocated_storage     = 100
-    max_allocated_storage = 500
-    storage_type          = "gp3"
-    iops                  = 3000
-    storage_throughput    = 125
-  }
-
-  cloudwatch_logs = {
-    exports           = ["postgresql", "upgrade"]
-    retention_in_days = { postgresql = 90, upgrade = 90 }
-    kms_key_arn       = module.kms.arn
-  }
+  engine             = "postgres"
+  engine_version     = "17"
+  instance_class     = "db.r7g.large"
+  multi_az           = true
+  subnet_ids         = module.vpc.subnet_ids["database"]
+  security_group_ids = [module.db_security_group.id]
+  kms_key_arn        = module.kms.arn
+  master_user        = { name = "dbadmin", secret_arn = var.db_secret_arn }
+  storage            = { size_gb = 100, max_size_gb = 500 }
+  logs               = { create = true }
 }
 
 # 5. Containerized Compute Workload (Compute)
@@ -315,7 +313,7 @@ infra-live/
 │   ├── ecs.tf                        # Calls modules/aws/compute/ecs
 │   ├── iam.tf                        # Safe direct resources (roles, policies)
 │   ├── kms.tf                        # Calls modules/aws/security/kms
-│   ├── rds.tf                        # Calls modules/aws/database/rds/postgres
+│   ├── rds.tf                        # Calls modules/aws/database/rds/instance
 │   ├── route53.tf                    # Safe direct resources (DNS records)
 │   ├── s3.tf                         # Calls modules/aws/storage/s3/standard
 │   ├── vpc.tf                        # Calls modules/aws/network/vpc
@@ -425,39 +423,37 @@ module "vpc" {
 #### `resources/rds.tf`
 
 ```hcl
+module "db_security_group" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/security-group?ref=<version>"
+
+  application = var.application
+  environment = var.environment
+  name        = "db"
+  description = "Database of the app"
+  vpc_id      = module.vpc.id
+}
+
 module "rds" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/rds/postgres?ref=<version>"
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/rds/instance?ref=<version>"
 
-  application    = var.application
-  environment    = var.environment
-  name           = "db"
-  engine_version = "16.3"
-  instance_class = var.db_instance_class
-  multi_az       = var.db_multi_az
+  application = var.application
+  environment = var.environment
+  name        = "db"
 
-  vpc_id     = module.vpc.id
-  subnet_ids = module.vpc.subnet_ids["database"]
-  kms_key_id = module.kms.arn
+  engine                = "postgres"
+  engine_version        = "17"
+  instance_class        = var.db_instance_class
+  multi_az              = var.db_multi_az
+  subnet_ids            = module.vpc.subnet_ids["database"]
+  security_group_ids    = [module.db_security_group.id]
+  kms_key_arn           = module.kms.arn
+  master_user           = { name = "dbadmin", secret_arn = var.db_secret_arn }
+  storage               = { size_gb = var.db_size_gb, max_size_gb = var.db_max_size_gb }
+  backup_retention_days = var.db_backup_retention_days
 
-  credential = {
-    username = var.db_username
-    password = var.db_password
-  }
-
-  storage = {
-    allocated_storage     = var.db_allocated_storage
-    max_allocated_storage = var.db_max_allocated_storage
-    storage_type          = "gp3"
-    iops                  = var.db_iops
-    storage_throughput    = var.db_throughput
-  }
-
-  backup_retention_period = var.db_backup_retention_period
-
-  cloudwatch_logs = {
-    exports           = ["postgresql", "upgrade"]
-    retention_in_days = { postgresql = var.log_retention_days, upgrade = var.log_retention_days }
-    kms_key_arn       = module.kms.arn
+  logs = {
+    create         = true
+    retention_days = var.log_retention_days
   }
 }
 ```
@@ -489,15 +485,12 @@ inputs = {
     database = { type = "isolated", cidr_blocks = { us-east-2a = "10.10.100.0/24", us-east-2b = "10.10.200.0/24" } }
   }
 
-  db_instance_class         = "db.t4g.medium"
-  db_multi_az               = false
-  db_allocated_storage      = 20
-  db_max_allocated_storage  = 100
-  db_iops                   = 3000
-  db_throughput             = 125
-  db_username               = "dbadmin"
-  db_password               = get_env("DEV_DB_PASSWORD")
-  db_backup_retention_period = 7
+  db_instance_class        = "db.t4g.medium"
+  db_multi_az              = false
+  db_size_gb               = 20
+  db_max_size_gb           = 100
+  db_secret_arn            = "arn:aws:secretsmanager:us-east-2:111122223333:secret:company-dev-db-AbCdEf"
+  db_backup_retention_days = 7
 
   log_retention_days = 7
 }
@@ -526,15 +519,12 @@ inputs = {
     database = { type = "isolated", cidr_blocks = { us-east-2a = "10.0.100.0/24", us-east-2b = "10.0.200.0/24", us-east-2c = "10.0.210.0/24" } }
   }
 
-  db_instance_class         = "db.r7g.xlarge"
-  db_multi_az               = true
-  db_allocated_storage      = 100
-  db_max_allocated_storage  = 1000
-  db_iops                   = 6000
-  db_throughput             = 250
-  db_username               = "dbadmin"
-  db_password               = get_env("PROD_DB_PASSWORD")
-  db_backup_retention_period = 35
+  db_instance_class        = "db.r7g.xlarge"
+  db_multi_az              = true
+  db_size_gb               = 100
+  db_max_size_gb           = 1000
+  db_secret_arn            = "arn:aws:secretsmanager:us-east-2:111122223333:secret:company-prod-db-AbCdEf"
+  db_backup_retention_days = 35
 
   log_retention_days = 90
 }

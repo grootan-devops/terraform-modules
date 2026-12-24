@@ -116,6 +116,19 @@ Follow these rules when you write a call to this module, by hand or with an AI a
 8. Replicas need no second provider. Add `providers = { aws = aws.<alias> }` only to create the primary
    key in another Region than your default provider, as a Route 53 DNSSEC key needs outside `us-east-1`.
 
+#### One for many, or one each?
+
+Each key costs money every month, and one key can encrypt many things. Too many keys cost money, and one key for everything is a risk.
+
+| Situation | Better |
+| --- | --- |
+| All resources of one app in one environment: database, bucket, queue, logs | One key |
+| `dev`, `staging` and `prod` | One each |
+| Sensitive data, such as customer or payment data | Its own key, so that only a few roles can read it |
+| Data that you share with another account | Its own key: the other account gets rights on everything that this key encrypts |
+
+Whoever may decrypt with a key can read everything it encrypts, if they also have access to the resource. If a key is turned off or deleted, all of it stops.
+
 #### Accounts and Regions
 
 | Need | How |

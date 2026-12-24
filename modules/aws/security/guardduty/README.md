@@ -10,8 +10,6 @@ Validated against Terraform 1.17.3 and `hashicorp/aws` v6.75.0 (spec:
 
 ### Architecture & Managed Resources
 
-![GuardDuty architecture](docs/architecture.svg)
-
 | Resource | Owned or referenced | Notes |
 | --- | --- | --- |
 | `aws_guardduty_detector.this` | Owned | Always created, enabled, with `finding_publishing_frequency`. |

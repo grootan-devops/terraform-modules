@@ -9,9 +9,7 @@ services that the caller builds on its `arn`.
 
 ### Architecture & Managed Resources
 
-![network/nlb architecture: caller inputs, owned resources, outputs](docs/architecture.svg)
-
-The diagram follows `docs/assets/architecture-template.svg` (standard 11). Traffic path: clients
+Traffic path: clients
 reach the load balancer (one node per subnet, internal by default) through its security group; a
 listener forwards to one to five target groups (or a source-IP rule does, on dualstack), and the
 targets (instances, IPs or an Application Load Balancer, not managed) answer. Access logs go to

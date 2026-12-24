@@ -99,3 +99,13 @@ one for something you can check earlier.
 | `create_before_destroy` | When a replacement would cause an outage and two copies can exist at once, so the name must not be fixed. |
 | `replace_triggered_by` | Only when AWS needs a replacement that the provider does not plan by itself. |
 | `prevent_destroy` | Never in a module: a caller cannot turn it off. Use deletion protection (file 03 section 3.8). |
+
+**Exception for databases, caches and tables.** A changed input must never replace them, because the data would be gone:
+
+- `ignore_changes` on each argument that would force a replacement, also the name and the key, together with a `postcondition` that stops the
+  plan when the input differs from what is running. Without the `postcondition` the input would be ignored without a word, so it is not allowed.
+- `create_before_destroy` with a fixed name, so that a replacement that cannot be stopped at plan fails with "already exists" and the old one stays.
+- A name never comes straight from a data source, also not the Region in the name of a role. With `depends_on` on the module, the data source is
+  read later, the name is unknown at plan, and AWS makes the role and everything that uses it again. Keep the Region in a `terraform_data`
+  resource with `ignore_changes = [input]`, and use its `output`. `database/dax` shows it.
+- Never look up the module's own resource with a data source. With `depends_on` on the module or a name of the same run, every plan would fail.

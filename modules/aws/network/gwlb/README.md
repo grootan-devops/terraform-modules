@@ -11,9 +11,7 @@ at that version).
 
 ### Architecture & Managed Resources
 
-![network/gwlb architecture: caller inputs, owned resources, outputs](docs/architecture.svg)
-
-The diagram follows `docs/assets/architecture-template.svg` (standard 11). Traffic path: a
+Traffic path: a
 consumer VPC routes to its own Gateway Load Balancer endpoint (not managed), which connects to the
 endpoint service this module creates; the GWLB (one ENI per subnet) forwards through its single
 listener to a GENEVE target group, and the appliances (not managed) return the packets. The table
