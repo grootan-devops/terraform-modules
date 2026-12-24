@@ -96,12 +96,10 @@ module "zone" {
 module "recovery" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/arc?ref=<version>"
 
-  application             = "shop"
-  environment             = "prod"
-  name                    = "recovery"
-  tags                    = { Team = "platform" }
-  autoshift_notifications = true
-
+  application = "shop"
+  environment = "prod"
+  name        = "recovery"
+  tags        = { Team = "platform" }
   zonal_autoshift = {
     web = {
       resource_arn        = "arn:aws:elasticloadbalancing:eu-west-1:111122223333:loadbalancer/app/shop-prod-web/0123456789abcdef"

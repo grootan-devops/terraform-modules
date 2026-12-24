@@ -1,546 +1,428 @@
 variable "application" {
-  description = "Application label. First part of the rendered name <application>-<environment>-<name> and the Application tag. Letters, digits, _ and - only."
+  description = "First part of every name <application>-<environment>-<name>. Letters, digits, _ and -. A change makes a new vault. AWS keeps the old one while it has backups."
   type        = string
   nullable    = false
 
   validation {
     condition     = can(regex("^[A-Za-z0-9_-]+$", var.application))
-    error_message = "application is \"${var.application}\". Allowed: a non-empty string of letters, digits, _ and - (^[A-Za-z0-9_-]+$)."
+    error_message = "application must be non-empty and have only letters, digits, _ and -. Got \"${var.application}\"."
   }
 }
 
 variable "environment" {
-  description = "Environment label: dev, staging or prod. A label only; no default or setting depends on it."
+  description = "Environment label: dev, staging or prod. No default depends on it."
   type        = string
   nullable    = false
 
   validation {
     condition     = contains(["dev", "staging", "prod"], var.environment)
-    error_message = "environment is \"${var.environment}\". Allowed values: dev, staging, prod."
+    error_message = "environment must be dev, staging or prod. Got \"${var.environment}\"."
   }
 }
 
 variable "name" {
-  description = "Component name. Last part of the rendered name <application>-<environment>-<name>, which names the vault and the plan (above 50 characters: the first 44, -, and a 5-character MD5 hash). Letters, digits, _ and - only."
+  description = "Last part of every name <application>-<environment>-<name>. Letters, digits, _ and -."
   type        = string
   nullable    = false
 
   validation {
     condition     = can(regex("^[A-Za-z0-9_-]+$", var.name))
-    error_message = "name is \"${var.name}\". Allowed: a non-empty string of letters, digits, _ and - (^[A-Za-z0-9_-]+$)."
+    error_message = "name must be non-empty and have only letters, digits, _ and -. Got \"${var.name}\"."
+  }
+
+  validation {
+    condition     = length("${var.application}-${var.environment}-${var.name}") <= 200
+    error_message = "<application>-<environment>-<name> must be at most 200 characters. Got ${length("${var.application}-${var.environment}-${var.name}")}."
   }
 }
 
 variable "tags" {
-  description = "Caller tags merged under the governance tags (Application, Environment, Name, ManagedBy), which win. At most 46; keys must not start with aws:."
+  description = "Additional tags. At most 46. The governance tags Application, Environment, Name and ManagedBy always win."
   type        = map(string)
   default     = {}
   nullable    = false
 
   validation {
     condition     = length(var.tags) <= 46
-    error_message = "tags has ${length(var.tags)} entries. Allowed: at most 46 (AWS allows 50 per resource and the module adds 4)."
+    error_message = "tags allows at most 46 entries (AWS takes 50 and the module adds 4). Got ${length(var.tags)}."
   }
 
   validation {
-    condition     = alltrue([for key in keys(var.tags) : !startswith(lower(key), "aws:")])
-    error_message = "tags keys ${jsonencode([for key in keys(var.tags) : key if startswith(lower(key), "aws:")])} use the reserved aws: prefix. Allowed: keys that do not start with aws: in any casing."
+    condition     = length([for key, value in var.tags : key if startswith(lower(key), "aws:") || length(key) > 128 || try(length(value) > 256, true)]) == 0
+    error_message = "tags keys must be 1 to 128 characters and must not start with aws:, and values at most 256 characters. Invalid keys: ${join(", ", [for key, value in var.tags : key if startswith(lower(key), "aws:") || length(key) > 128 || try(length(value) > 256, true)])}."
+  }
+}
+
+variable "encryption" {
+  description = "Encryption of the vault: customer_key uses kms_key_arn, aws_key uses the key of AWS. A change makes a new vault. With existing_vault, the key of that vault, so that the role may use it."
+  type        = string
+  default     = "customer_key"
+  nullable    = false
+
+  validation {
+    condition     = contains(["customer_key", "aws_key"], var.encryption)
+    error_message = "encryption must be customer_key or aws_key. Got \"${var.encryption}\"."
   }
 }
 
 variable "kms_key_arn" {
-  description = "ARN (or key ID, where the service accepts only that form) of the customer managed KMS key that encrypts every resource this module creates. Required. Create the key with security/kms at the root of your stack and pass its arn. The vault receives the key ARN read back from KMS; an existing vault must already use this key."
-  type        = string
-  nullable    = false
-
-  validation {
-    condition     = can(regex("^arn:aws[a-z-]*:kms:[a-z0-9-]+:[0-9]{12}:key/(mrk-)?[0-9a-f-]+$", var.kms_key_arn)) || can(regex("^[0-9a-f-]{36}$|^mrk-[0-9a-f]{32}$", var.kms_key_arn))
-    error_message = "kms_key_arn must be a KMS key ARN or key ID. Aliases and AWS managed keys are not accepted."
-  }
-}
-
-variable "permissions_boundary_arn" {
-  description = "Optional IAM policy ARN set as the permissions boundary of the backup service role this module creates. Passed to security/iam/role. null sets none."
+  description = "ARN of your KMS key for the vault. Needed with encryption customer_key. Create it with security/kms."
   type        = string
   default     = null
 
   validation {
-    condition     = var.permissions_boundary_arn == null ? true : can(regex("^arn:aws[a-z-]*:iam::(aws|[0-9]{12}):policy/.+$", var.permissions_boundary_arn))
-    error_message = "permissions_boundary_arn is \"${coalesce(var.permissions_boundary_arn, "null")}\". Allowed: null or an IAM policy ARN (arn:<partition>:iam::<aws or account>:policy/<path><name>)."
+    condition     = var.kms_key_arn == null ? true : can(regex("^arn:aws[a-z-]*:kms:[a-z0-9-]+:[0-9]{12}:key/(mrk-[0-9a-f]{32}|[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12})$", var.kms_key_arn))
+    error_message = "kms_key_arn must be the ARN of a KMS key, not an alias. Got \"${coalesce(var.kms_key_arn, "null")}\"."
+  }
+
+  validation {
+    condition     = !(true) || (var.encryption == "customer_key") == (var.kms_key_arn != null)
+    error_message = "kms_key_arn is needed with encryption customer_key, and must be left out with aws_key."
   }
 }
 
-variable "vault" {
-  description = "Backup vault. create = true (default) creates a vault named <application>-<environment>-<name>, encrypted with kms_key_arn. create = false uses the existing vault at arn (same account and Region, already encrypted with kms_key_arn) and creates none. force_destroy deletes all recovery points when the vault is destroyed; default false."
-  type = object({
-    create        = optional(bool, true)
-    arn           = optional(string)
-    force_destroy = optional(bool, false)
-  })
-  default  = {}
-  nullable = false
+variable "existing_vault" {
+  description = "A vault that exists already, as { arn }, in the same account and Region. The module then makes no vault, and vault settings do not work here."
+  type        = object({ arn = string })
+  default     = null
 
   validation {
-    condition     = var.vault.create ? var.vault.arn == null : var.vault.arn != null
-    error_message = "vault.create is ${var.vault.create} and vault.arn is ${jsonencode(var.vault.arn)}. Allowed: create = true with arn = null, or create = false with the ARN of an existing vault."
+    condition     = var.existing_vault == null ? true : can(regex("^arn:aws[a-z-]*:backup:[a-z0-9-]+:[0-9]{12}:backup-vault:[A-Za-z0-9_-]{2,50}$", var.existing_vault.arn))
+    error_message = "existing_vault.arn must be the ARN of a backup vault. Got \"${try(coalesce(var.existing_vault.arn, "null"), "null")}\"."
   }
 
   validation {
-    condition     = var.vault.arn == null ? true : can(regex("^arn:aws[a-z-]*:backup:[a-z0-9-]+:[0-9]{12}:backup-vault:[A-Za-z0-9_-]{2,50}$", var.vault.arn))
-    error_message = "vault.arn is ${jsonencode(var.vault.arn)}. Allowed: null or a Backup vault ARN matching ^arn:aws[a-z-]*:backup:<region>:<12-digit account>:backup-vault:<2 to 50 of A-Z a-z 0-9 _ ->$."
-  }
-
-  validation {
-    condition     = var.vault.create || !var.vault.force_destroy
-    error_message = "vault.force_destroy is true with vault.create = false. Allowed: force_destroy only on a vault this module creates."
+    condition     = var.existing_vault == null || var.lock == null && length(var.accept_copies_from) == 0 && !var.force_delete
+    error_message = "With existing_vault, leave out lock, accept_copies_from and force_delete. They belong to the call that makes the vault."
   }
 }
 
-variable "vault_lock" {
-  description = "Vault Lock on the vault this module creates (vault.create = true). Off by default. mode governance (default) needs no grace period and can be removed by an authorized principal; mode compliance needs grace_period_days (3 to 36500) and acknowledge_immutability = true, and becomes immutable when the grace period ends. min_retention_days and max_retention_days are 1 to 36500."
-  type = object({
-    create                   = optional(bool, false)
-    mode                     = optional(string, "governance")
-    grace_period_days        = optional(number)
-    min_retention_days       = optional(number)
-    max_retention_days       = optional(number)
-    acknowledge_immutability = optional(bool, false)
-  })
-  default  = {}
-  nullable = false
-
-  validation {
-    condition     = !var.vault_lock.create || var.vault.create
-    error_message = "vault_lock.create is true with vault.create = false. Allowed: a lock only on a vault this module creates; this module never locks an existing vault."
-  }
-
-  validation {
-    condition     = contains(["governance", "compliance"], var.vault_lock.mode)
-    error_message = "vault_lock.mode is \"${var.vault_lock.mode}\". Allowed values: governance, compliance."
-  }
-
-  validation {
-    condition     = var.vault_lock.mode != "governance" || var.vault_lock.grace_period_days == null
-    error_message = "vault_lock.grace_period_days is ${jsonencode(var.vault_lock.grace_period_days)} with mode governance. Allowed: null in governance mode (a grace period makes the lock a compliance lock)."
-  }
-
-  validation {
-    condition = var.vault_lock.mode != "compliance" || (
-      var.vault_lock.acknowledge_immutability &&
-      try(var.vault_lock.grace_period_days >= 3 && var.vault_lock.grace_period_days <= 36500 && floor(var.vault_lock.grace_period_days) == var.vault_lock.grace_period_days, false)
-    )
-    error_message = "vault_lock mode compliance has grace_period_days = ${jsonencode(var.vault_lock.grace_period_days)} and acknowledge_immutability = ${var.vault_lock.acknowledge_immutability}. Allowed: a whole number of grace days from 3 to 36500 and acknowledge_immutability = true (after the grace period nobody, including AWS, can remove the lock or delete the vault before its recovery points expire)."
-  }
-
-  validation {
-    condition = alltrue([
-      for days in [var.vault_lock.min_retention_days, var.vault_lock.max_retention_days] :
-      days == null ? true : days >= 1 && days <= 36500 && floor(days) == days
-    ])
-    error_message = "vault_lock min_retention_days is ${jsonencode(var.vault_lock.min_retention_days)} and max_retention_days is ${jsonencode(var.vault_lock.max_retention_days)}. Allowed: null or a whole number of days from 1 to 36500."
-  }
-
-  validation {
-    condition     = var.vault_lock.min_retention_days == null || var.vault_lock.max_retention_days == null ? true : var.vault_lock.min_retention_days <= var.vault_lock.max_retention_days
-    error_message = "vault_lock.min_retention_days (${jsonencode(var.vault_lock.min_retention_days)}) is greater than max_retention_days (${jsonencode(var.vault_lock.max_retention_days)}). Allowed: min_retention_days <= max_retention_days."
-  }
-}
-
-variable "notifications" {
-  description = "Vault notifications to a caller-owned standard SNS topic in the same account and Region, on the vault this module creates (vault.create = true). Off by default. The topic policy must let backup.amazonaws.com publish (integration/sns publisher type backup); apply it first. events defaults to the job outcome and failure events."
-  type = object({
-    create    = optional(bool, false)
-    topic_arn = optional(string)
-    events = optional(set(string), [
-      "BACKUP_JOB_COMPLETED",
-      "COPY_JOB_FAILED",
-      "RESTORE_JOB_COMPLETED",
-      "S3_BACKUP_OBJECT_FAILED",
-      "S3_RESTORE_OBJECT_FAILED",
-      "CONTINUOUS_BACKUP_INTERRUPTED",
-    ])
-  })
-  default  = {}
-  nullable = false
-
-  validation {
-    condition     = !var.notifications.create || var.vault.create
-    error_message = "notifications.create is true with vault.create = false. Allowed: notifications only on a vault this module creates; the owner of an existing vault owns its notifications."
-  }
-
-  validation {
-    condition     = !var.notifications.create || can(regex("^arn:aws[a-z-]*:sns:[a-z0-9-]+:[0-9]{12}:[A-Za-z0-9_-]{1,256}$", var.notifications.topic_arn))
-    error_message = "notifications.topic_arn is ${jsonencode(var.notifications.topic_arn)}. Allowed when notifications.create = true: a standard SNS topic ARN (arn:<partition>:sns:<region>:<account>:<topic>); FIFO topics (.fifo) are not supported by AWS Backup."
-  }
-
-  validation {
-    condition     = var.notifications.create || var.notifications.topic_arn == null
-    error_message = "notifications.topic_arn is set with notifications.create = false. Allowed: topic_arn only when create = true."
-  }
-
-  validation {
-    condition = length(var.notifications.events) > 0 && alltrue([
-      for event in var.notifications.events : contains([
-        "BACKUP_JOB_STARTED", "BACKUP_JOB_COMPLETED",
-        "COPY_JOB_STARTED", "COPY_JOB_SUCCESSFUL", "COPY_JOB_FAILED",
-        "RESTORE_JOB_STARTED", "RESTORE_JOB_COMPLETED",
-        "RECOVERY_POINT_MODIFIED",
-        "S3_BACKUP_OBJECT_FAILED", "S3_RESTORE_OBJECT_FAILED",
-        "CONTINUOUS_BACKUP_INTERRUPTED",
-        "RECOVERY_POINT_INDEX_COMPLETED", "RECOVERY_POINT_INDEX_DELETED", "RECOVERY_POINT_INDEXING_FAILED",
-      ], event)
-    ])
-    error_message = "notifications.events is ${jsonencode(var.notifications.events)}. Allowed: a non-empty set of BACKUP_JOB_STARTED, BACKUP_JOB_COMPLETED, COPY_JOB_STARTED, COPY_JOB_SUCCESSFUL, COPY_JOB_FAILED, RESTORE_JOB_STARTED, RESTORE_JOB_COMPLETED, RECOVERY_POINT_MODIFIED, S3_BACKUP_OBJECT_FAILED, S3_RESTORE_OBJECT_FAILED, CONTINUOUS_BACKUP_INTERRUPTED, RECOVERY_POINT_INDEX_COMPLETED, RECOVERY_POINT_INDEX_DELETED, RECOVERY_POINT_INDEXING_FAILED. Deprecated events (BACKUP_JOB_SUCCESSFUL, BACKUP_JOB_FAILED, BACKUP_JOB_EXPIRED, RESTORE_JOB_SUCCESSFUL, RESTORE_JOB_FAILED, BACKUP_PLAN_CREATED, BACKUP_PLAN_MODIFIED) send nothing."
-  }
-}
-
-variable "plan" {
-  description = "Backup plan. create = true (default) creates one plan named <application>-<environment>-<name> targeting the vault. rules is keyed by rule name (^[a-z][a-z0-9_]{0,31}$, the key is the rule name; do not rename); the default is one rule daily at cron(0 5 ? * * *) UTC that keeps recovery points 35 days. Every rule sets lifecycle.delete_after. copy_actions is keyed by a stable copy key (^[a-z][a-z0-9_]{0,46}$) with a destination vault ARN in this account and a lifecycle. recovery_point_tags apply to every rule; the governance tags are added last."
-  type = object({
-    create = optional(bool, true)
-    rules = optional(map(object({
-      schedule                 = optional(string, "cron(0 5 ? * * *)")
-      schedule_timezone        = optional(string, "Etc/UTC")
-      start_window             = optional(number, 480)
-      completion_window        = optional(number, 10080)
-      enable_continuous_backup = optional(bool, false)
-      lifecycle = optional(object({
-        delete_after       = optional(number)
-        cold_storage_after = optional(number)
-        opt_in_to_archive  = optional(bool)
-      }), {})
-      recovery_point_tags = optional(map(string), {})
-      copy_actions = optional(map(object({
-        destination_vault_arn = string
-        lifecycle = optional(object({
-          delete_after       = optional(number)
-          cold_storage_after = optional(number)
-          opt_in_to_archive  = optional(bool)
-        }), {})
-      })), {})
-    })), { daily = { lifecycle = { delete_after = 35 } } })
-    recovery_point_tags = optional(map(string), {})
-  })
-  default  = {}
-  nullable = false
-
-  validation {
-    condition     = !var.plan.create || (length(var.plan.rules) >= 1 && length(var.plan.rules) <= 10)
-    error_message = "plan.rules has ${length(var.plan.rules)} rules. Allowed: 1 to 10 rules per plan."
-  }
-
-  validation {
-    condition     = alltrue([for key in keys(var.plan.rules) : can(regex("^[a-z][a-z0-9_]{0,31}$", key))])
-    error_message = "plan.rules keys ${jsonencode([for key in keys(var.plan.rules) : key if !can(regex("^[a-z][a-z0-9_]{0,31}$", key))])} are invalid. Allowed: ^[a-z][a-z0-9_]{0,31}$ (the key is the rule name)."
-  }
-
-  validation {
-    condition     = alltrue([for rule in values(var.plan.rules) : can(regex("^cron\\(.+\\)$", rule.schedule))])
-    error_message = "plan.rules with an invalid schedule: ${jsonencode({ for key, rule in var.plan.rules : key => rule.schedule if !can(regex("^cron\\(.+\\)$", rule.schedule)) })}. Allowed: a cron(...) expression, for example cron(0 5 ? * * *)."
-  }
-
-  validation {
-    condition = alltrue([
-      for rule in values(var.plan.rules) :
-      rule.start_window >= 60 && floor(rule.start_window) == rule.start_window && rule.completion_window >= 1 && floor(rule.completion_window) == rule.completion_window
-    ])
-    error_message = "plan.rules with an invalid window: ${jsonencode({ for key, rule in var.plan.rules : key => { start_window = rule.start_window, completion_window = rule.completion_window } if !(rule.start_window >= 60 && floor(rule.start_window) == rule.start_window && rule.completion_window >= 1 && floor(rule.completion_window) == rule.completion_window) })}. Allowed: start_window a whole number of minutes >= 60, completion_window a whole number of minutes >= 1."
-  }
-
-  validation {
-    condition = alltrue([
-      for rule in values(var.plan.rules) :
-      try(rule.lifecycle.delete_after >= 1 && floor(rule.lifecycle.delete_after) == rule.lifecycle.delete_after, false)
-    ])
-    error_message = "plan.rules without a valid lifecycle.delete_after: ${jsonencode([for key, rule in var.plan.rules : key if !try(rule.lifecycle.delete_after >= 1 && floor(rule.lifecycle.delete_after) == rule.lifecycle.delete_after, false)])}. Allowed: every rule sets lifecycle.delete_after to a whole number of days >= 1."
-  }
-
-  validation {
-    condition = alltrue([
-      for rule in values(var.plan.rules) :
-      rule.lifecycle.cold_storage_after == null ? true : try(rule.lifecycle.cold_storage_after >= 1 && floor(rule.lifecycle.cold_storage_after) == rule.lifecycle.cold_storage_after && rule.lifecycle.delete_after >= rule.lifecycle.cold_storage_after + 90, false)
-    ])
-    error_message = "plan.rules with cold storage and a short retention: ${jsonencode({ for key, rule in var.plan.rules : key => rule.lifecycle if rule.lifecycle.cold_storage_after == null ? false : !try(rule.lifecycle.cold_storage_after >= 1 && floor(rule.lifecycle.cold_storage_after) == rule.lifecycle.cold_storage_after && rule.lifecycle.delete_after >= rule.lifecycle.cold_storage_after + 90, false) })}. Allowed: cold_storage_after a whole number of days >= 1 and delete_after >= cold_storage_after + 90 (cold storage has a 90-day minimum)."
-  }
-
-  validation {
-    condition = alltrue(flatten([
-      for rule in values(var.plan.rules) : [
-        for copy in values(rule.copy_actions) :
-        try(copy.lifecycle.delete_after >= 1 && floor(copy.lifecycle.delete_after) == copy.lifecycle.delete_after, false) && (copy.lifecycle.cold_storage_after == null ? true : try(copy.lifecycle.cold_storage_after >= 1 && floor(copy.lifecycle.cold_storage_after) == copy.lifecycle.cold_storage_after && copy.lifecycle.delete_after >= copy.lifecycle.cold_storage_after + 90, false))
-      ]
-    ]))
-    error_message = "plan.rules copy_actions with an invalid lifecycle: ${jsonencode(flatten([for key, rule in var.plan.rules : [for copy_key, copy in rule.copy_actions : "${key}.${copy_key}" if !(try(copy.lifecycle.delete_after >= 1 && floor(copy.lifecycle.delete_after) == copy.lifecycle.delete_after, false) && (copy.lifecycle.cold_storage_after == null ? true : try(copy.lifecycle.cold_storage_after >= 1 && floor(copy.lifecycle.cold_storage_after) == copy.lifecycle.cold_storage_after && copy.lifecycle.delete_after >= copy.lifecycle.cold_storage_after + 90, false)))]]))}. Allowed: each copy sets lifecycle.delete_after (whole days >= 1); with cold_storage_after, delete_after >= cold_storage_after + 90."
-  }
-
-  validation {
-    condition = alltrue([
-      for rule in values(var.plan.rules) :
-      !rule.enable_continuous_backup || (rule.lifecycle.cold_storage_after == null && try(rule.lifecycle.delete_after <= 35, false))
-    ])
-    error_message = "plan.rules with continuous backup and an unsupported lifecycle: ${jsonencode({ for key, rule in var.plan.rules : key => rule.lifecycle if rule.enable_continuous_backup && !(rule.lifecycle.cold_storage_after == null && try(rule.lifecycle.delete_after <= 35, false)) })}. Allowed: with enable_continuous_backup, delete_after at most 35 days and no cold_storage_after."
-  }
-
-  validation {
-    condition = !var.vault_lock.create || alltrue([
-      for rule in values(var.plan.rules) :
-      try((var.vault_lock.min_retention_days == null || rule.lifecycle.delete_after >= var.vault_lock.min_retention_days) && (var.vault_lock.max_retention_days == null || rule.lifecycle.delete_after <= var.vault_lock.max_retention_days), false)
-    ])
-    error_message = "plan.rules retention outside the vault lock (min ${jsonencode(var.vault_lock.min_retention_days)}, max ${jsonencode(var.vault_lock.max_retention_days)}): ${jsonencode({ for key, rule in var.plan.rules : key => rule.lifecycle.delete_after if var.vault_lock.create && !try((var.vault_lock.min_retention_days == null || rule.lifecycle.delete_after >= var.vault_lock.min_retention_days) && (var.vault_lock.max_retention_days == null || rule.lifecycle.delete_after <= var.vault_lock.max_retention_days), false) })}. Allowed: with vault_lock.create, each rule's delete_after within the lock's min and max retention days (backup jobs outside them fail)."
-  }
-
-  validation {
-    condition     = alltrue([for rule in values(var.plan.rules) : length(rule.copy_actions) <= 5])
-    error_message = "plan.rules with more than 5 copy_actions: ${jsonencode({ for key, rule in var.plan.rules : key => length(rule.copy_actions) if length(rule.copy_actions) > 5 })}. Allowed: at most 5 copy actions per rule."
-  }
-
-  validation {
-    condition     = alltrue([for rule in values(var.plan.rules) : length(merge(var.plan.recovery_point_tags, rule.recovery_point_tags)) <= 6])
-    error_message = "plan recovery_point_tags plus rule recovery_point_tags exceed 6 for rules ${jsonencode([for key, rule in var.plan.rules : key if length(merge(var.plan.recovery_point_tags, rule.recovery_point_tags)) > 6])}. Allowed: at most 6 caller recovery point tags per rule (the module adds the 4 governance tags)."
-  }
-
-  validation {
-    condition     = alltrue(flatten([for rule in values(var.plan.rules) : [for key in keys(rule.copy_actions) : can(regex("^[a-z][a-z0-9_]{0,46}$", key))]]))
-    error_message = "plan.rules copy_actions keys ${jsonencode(flatten([for rule in values(var.plan.rules) : [for key in keys(rule.copy_actions) : key if !can(regex("^[a-z][a-z0-9_]{0,46}$", key))]]))} are invalid. Allowed: ^[a-z][a-z0-9_]{0,46}$ (the key names the copy_jobs_failed_<key> alarm)."
-  }
-
-  validation {
-    condition     = alltrue(flatten([for rule in values(var.plan.rules) : [for copy in values(rule.copy_actions) : can(regex("^arn:aws[a-z-]*:backup:[a-z0-9-]+:[0-9]{12}:backup-vault:[A-Za-z0-9_-]{2,50}$", copy.destination_vault_arn))]]))
-    error_message = "plan.rules copy_actions destination_vault_arn values ${jsonencode(flatten([for rule in values(var.plan.rules) : [for copy in values(rule.copy_actions) : copy.destination_vault_arn if !can(regex("^arn:aws[a-z-]*:backup:[a-z0-9-]+:[0-9]{12}:backup-vault:[A-Za-z0-9_-]{2,50}$", copy.destination_vault_arn))]]))} are invalid. Allowed: Backup vault ARNs (arn:<partition>:backup:<region>:<account>:backup-vault:<name>)."
-  }
-
-  validation {
-    condition = alltrue(flatten([
-      for rule in values(var.plan.rules) : [
-        for key, copy in rule.copy_actions : alltrue([
-          for other in values(var.plan.rules) : !contains(keys(other.copy_actions), key) || other.copy_actions[key].destination_vault_arn == copy.destination_vault_arn
-        ])
-      ]
-    ]))
-    error_message = "plan.rules use one copy_actions key for different destination vaults. Allowed: a copy key that appears in several rules names the same destination_vault_arn in each (the key names one copy_jobs_failed_<key> alarm)."
-  }
-}
-
-variable "selections" {
-  description = "Backup selections of the plan, keyed by selection name (^[A-Za-z0-9_.-]{1,50}$; do not rename, the selection is replaced). Each selects resources by ARN (resources, a * only as the last character), excluded by not_resources, and narrowed by tag conditions (keys start with aws:ResourceTag/). resources = [\"*\"] needs conditions. S3 Files, S3 Tables and S3 Vectors ARNs are rejected."
+variable "plans" {
+  description = "What to back up and when, by a name. schedules: every day (default), hour, week, month or year, at a time such as 03:00 (default), keep_days (35), and cold_after_days for cheap storage, at least 90 days before the end. on_weekday (SUN), on_day (1) and in_month (1) choose the day, or cron sets everything. continuous = true lets you go back to any second, for at most 35 days. copy_to makes copies in other vaults, by a label: vault_arn, keep_days and cold_after_days. resources: tags, which must all match, and arns, or both together; except leaves some out."
   type = map(object({
-    resources     = optional(set(string), [])
-    not_resources = optional(set(string), [])
-    conditions = optional(object({
-      string_equals     = optional(list(object({ key = string, value = string })), [])
-      string_like       = optional(list(object({ key = string, value = string })), [])
-      string_not_equals = optional(list(object({ key = string, value = string })), [])
-      string_not_like   = optional(list(object({ key = string, value = string })), [])
-    }), {})
+    schedules = optional(map(object({
+      every                 = optional(string, "day")
+      at                    = optional(string, "03:00")
+      on_weekday            = optional(string, "SUN")
+      on_day                = optional(number, 1)
+      in_month              = optional(number, 1)
+      cron                  = optional(string, null)
+      keep_days             = optional(number, 35)
+      cold_after_days       = optional(number, null)
+      continuous            = optional(bool, false)
+      air_gapped            = optional(bool, false)
+      start_within_minutes  = optional(number, 480)
+      finish_within_minutes = optional(number, 10080)
+      tags                  = optional(map(string), {})
+      copy_to = optional(map(object({
+        vault_arn       = string
+        keep_days       = optional(number, null)
+        cold_after_days = optional(number, null)
+      })), {})
+    })), { daily = {} })
+    resources = object({
+      tags   = optional(map(string), {})
+      arns   = optional(list(string), [])
+      except = optional(list(string), [])
+    })
   }))
   default  = {}
   nullable = false
 
   validation {
-    condition     = length(var.selections) == 0 || var.plan.create
-    error_message = "selections has ${length(var.selections)} entries with plan.create = false. Allowed: selections only when this module creates the plan."
+    condition     = length([for key, value in var.plans : key if !can(regex("^[a-z][a-z0-9-]*$", key)) || length(value.schedules) == 0 || length([for name in keys(value.schedules) : name if !can(regex("^[a-z][a-z0-9_-]{0,49}$", name))]) > 0]) == 0
+    error_message = "plans and schedules names must start with a lowercase letter and have only lowercase letters, digits, _ and -, and a plan needs a schedule. Invalid keys: ${join(", ", [for key, value in var.plans : key if !can(regex("^[a-z][a-z0-9-]*$", key)) || length(value.schedules) == 0 || length([for name in keys(value.schedules) : name if !can(regex("^[a-z][a-z0-9_-]{0,49}$", name))]) > 0])}."
   }
 
   validation {
-    condition     = alltrue([for key in keys(var.selections) : can(regex("^[A-Za-z0-9_.-]{1,50}$", key))])
-    error_message = "selections keys ${jsonencode([for key in keys(var.selections) : key if !can(regex("^[A-Za-z0-9_.-]{1,50}$", key))])} are invalid. Allowed: ^[A-Za-z0-9_.-]{1,50}$ (the key is the selection name)."
+    condition     = length([for key, value in var.plans : key if length(value.resources.tags) + length(value.resources.arns) == 0]) == 0
+    error_message = "plans[*].resources needs tags or arns. Invalid keys: ${join(", ", [for key, value in var.plans : key if length(value.resources.tags) + length(value.resources.arns) == 0])}."
   }
 
   validation {
-    condition = alltrue([
-      for selection in values(var.selections) :
-      length(selection.resources) > 0 || length(concat(selection.conditions.string_equals, selection.conditions.string_like, selection.conditions.string_not_equals, selection.conditions.string_not_like)) > 0
-    ])
-    error_message = "selections with nothing selected (not_resources alone is rejected): ${jsonencode([for key, selection in var.selections : key if !(length(selection.resources) > 0 || length(concat(selection.conditions.string_equals, selection.conditions.string_like, selection.conditions.string_not_equals, selection.conditions.string_not_like)) > 0)])}. Allowed: a non-empty resources or at least one condition."
+    condition     = length([for key, value in var.plans : key if length([for arn in concat(value.resources.arns, value.resources.except) : arn if !can(regex("^arn:aws[a-z-]*:[a-z0-9-]+:.+$", arn))]) > 0 || contains(value.resources.arns, "*")]) == 0
+    error_message = "plans[*].resources.arns and except must be ARNs. * is allowed at the end of an ARN. For everything use a tag. Invalid keys: ${join(", ", [for key, value in var.plans : key if length([for arn in concat(value.resources.arns, value.resources.except) : arn if !can(regex("^arn:aws[a-z-]*:[a-z0-9-]+:.+$", arn))]) > 0 || contains(value.resources.arns, "*")])}."
   }
 
   validation {
-    condition = alltrue([
-      for selection in values(var.selections) :
-      !contains(selection.resources, "*") || length(concat(selection.conditions.string_equals, selection.conditions.string_like, selection.conditions.string_not_equals, selection.conditions.string_not_like)) > 0
-    ])
-    error_message = "selections with resources \"*\" and no conditions: ${jsonencode([for key, selection in var.selections : key if contains(selection.resources, "*") && length(concat(selection.conditions.string_equals, selection.conditions.string_like, selection.conditions.string_not_equals, selection.conditions.string_not_like)) == 0])}. Allowed: \"*\" only with at least one tag condition (\"*\" alone selects every supported resource in the account and Region)."
+    condition     = length([for key, value in var.plans : key if length([for schedule in values(value.schedules) : schedule if !contains(["hour", "day", "week", "month", "year"], schedule.every) || !can(regex("^([01][0-9]|2[0-3]):[0-5][0-9]$", schedule.at)) || !contains(["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"], schedule.on_weekday) || schedule.on_day < 1 || schedule.on_day > 28 || schedule.in_month < 1 || schedule.in_month > 12]) > 0]) == 0
+    error_message = "plans[*].schedules: every must be hour, day, week, month or year, at a time such as 03:00, on_weekday MON to SUN, on_day from 1 to 28, and in_month from 1 to 12. Invalid keys: ${join(", ", [for key, value in var.plans : key if length([for schedule in values(value.schedules) : schedule if !contains(["hour", "day", "week", "month", "year"], schedule.every) || !can(regex("^([01][0-9]|2[0-3]):[0-5][0-9]$", schedule.at)) || !contains(["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"], schedule.on_weekday) || schedule.on_day < 1 || schedule.on_day > 28 || schedule.in_month < 1 || schedule.in_month > 12]) > 0])}."
   }
 
   validation {
-    condition = alltrue(flatten([
-      for selection in values(var.selections) : [
-        for arn in setunion(selection.resources, selection.not_resources) :
-        (arn == "*" || can(regex("^arn:aws[a-z-]*:[a-z0-9-]+:", arn))) && !strcontains(substr(arn, 0, max(length(arn) - 1, 0)), "*")
-      ]
-    ]))
-    error_message = "selections resources or not_resources entries ${jsonencode(flatten([for key, selection in var.selections : [for arn in setunion(selection.resources, selection.not_resources) : "${key}: ${arn}" if !((arn == "*" || can(regex("^arn:aws[a-z-]*:[a-z0-9-]+:", arn))) && !strcontains(substr(arn, 0, max(length(arn) - 1, 0)), "*"))]]))} are invalid. Allowed: \"*\" or an ARN (arn:<partition>:<service>:...) with * only as the last character."
+    condition     = length([for key, value in var.plans : key if length([for schedule in values(value.schedules) : schedule if schedule.cron == null ? false : !can(regex("^(cron|rate)[(].+[)]$", schedule.cron))]) > 0]) == 0
+    error_message = "plans[*].schedules[*].cron must be cron(...) or rate(...). Invalid keys: ${join(", ", [for key, value in var.plans : key if length([for schedule in values(value.schedules) : schedule if schedule.cron == null ? false : !can(regex("^(cron|rate)[(].+[)]$", schedule.cron))]) > 0])}."
   }
 
   validation {
-    condition = alltrue([
-      for selection in values(var.selections) :
-      length(setunion(selection.resources, selection.not_resources)) <= (anytrue([for arn in setunion(selection.resources, selection.not_resources) : strcontains(arn, "*")]) ? 30 : 500) &&
-      length(concat(selection.conditions.string_equals, selection.conditions.string_like, selection.conditions.string_not_equals, selection.conditions.string_not_like)) <= 30
-    ])
-    error_message = "selections over the per-selection quotas: ${jsonencode({ for key, selection in var.selections : key => { arns = length(setunion(selection.resources, selection.not_resources)), conditions = length(concat(selection.conditions.string_equals, selection.conditions.string_like, selection.conditions.string_not_equals, selection.conditions.string_not_like)) } if !(length(setunion(selection.resources, selection.not_resources)) <= (anytrue([for arn in setunion(selection.resources, selection.not_resources) : strcontains(arn, "*")]) ? 30 : 500) && length(concat(selection.conditions.string_equals, selection.conditions.string_like, selection.conditions.string_not_equals, selection.conditions.string_not_like)) <= 30) })}. Allowed per selection: at most 500 ARNs in resources and not_resources, 30 when any ARN has a wildcard, and at most 30 conditions."
+    condition     = length([for key, value in var.plans : key if length([for schedule in values(value.schedules) : schedule if schedule.keep_days < 1 || schedule.keep_days > 36500 || floor(schedule.keep_days) != schedule.keep_days || (schedule.cold_after_days == null ? false : schedule.cold_after_days < 1 || schedule.keep_days < schedule.cold_after_days + 90)]) > 0]) == 0
+    error_message = "plans[*].schedules[*].keep_days must be from 1 to 36500, and at least 90 more than cold_after_days. Invalid keys: ${join(", ", [for key, value in var.plans : key if length([for schedule in values(value.schedules) : schedule if schedule.keep_days < 1 || schedule.keep_days > 36500 || floor(schedule.keep_days) != schedule.keep_days || (schedule.cold_after_days == null ? false : schedule.cold_after_days < 1 || schedule.keep_days < schedule.cold_after_days + 90)]) > 0])}."
   }
 
   validation {
-    condition = length(var.selections) <= 100 && length([
-      for selection in values(var.selections) : selection
-      if length(concat(selection.conditions.string_equals, selection.conditions.string_like, selection.conditions.string_not_equals, selection.conditions.string_not_like)) > 0
-    ]) <= 10
-    error_message = "selections has ${length(var.selections)} entries, ${length([for selection in values(var.selections) : selection if length(concat(selection.conditions.string_equals, selection.conditions.string_like, selection.conditions.string_not_equals, selection.conditions.string_not_like)) > 0])} with conditions. Allowed per plan: at most 100 selections and at most 10 with conditions."
+    condition     = length([for key, value in var.plans : key if length([for schedule in values(value.schedules) : schedule if schedule.continuous && (schedule.keep_days > 35 || schedule.cold_after_days != null)]) > 0]) == 0
+    error_message = "plans[*].schedules with continuous can keep at most 35 days, and have no cold_after_days. Invalid keys: ${join(", ", [for key, value in var.plans : key if length([for schedule in values(value.schedules) : schedule if schedule.continuous && (schedule.keep_days > 35 || schedule.cold_after_days != null)]) > 0])}."
   }
 
   validation {
-    condition = alltrue(flatten([
-      for selection in values(var.selections) : [
-        for condition in concat(selection.conditions.string_equals, selection.conditions.string_like, selection.conditions.string_not_equals, selection.conditions.string_not_like) :
-        startswith(condition.key, "aws:ResourceTag/") && length(condition.key) > length("aws:ResourceTag/")
-      ]
-    ]))
-    error_message = "selections condition keys ${jsonencode(flatten([for key, selection in var.selections : [for condition in concat(selection.conditions.string_equals, selection.conditions.string_like, selection.conditions.string_not_equals, selection.conditions.string_not_like) : "${key}: ${condition.key}" if !(startswith(condition.key, "aws:ResourceTag/") && length(condition.key) > length("aws:ResourceTag/"))]]))} are invalid. Allowed: keys of the form aws:ResourceTag/<tag key>."
+    condition     = length([for key, value in var.plans : key if length([for schedule in values(value.schedules) : schedule if schedule.air_gapped && var.air_gapped_vault == null]) > 0]) == 0
+    error_message = "plans[*].schedules with air_gapped need air_gapped_vault. Invalid keys: ${join(", ", [for key, value in var.plans : key if length([for schedule in values(value.schedules) : schedule if schedule.air_gapped && var.air_gapped_vault == null]) > 0])}."
   }
 
   validation {
-    condition = !anytrue(flatten([
-      for selection in values(var.selections) : [
-        for arn in setunion(selection.resources, selection.not_resources) : can(regex("^arn:aws[a-z-]*:(s3files|s3tables|s3vectors):", arn))
-      ]
-    ]))
-    error_message = "selections name S3 Files, S3 Tables or S3 Vectors resources: ${jsonencode(flatten([for key, selection in var.selections : [for arn in setunion(selection.resources, selection.not_resources) : "${key}: ${arn}" if can(regex("^arn:aws[a-z-]*:(s3files|s3tables|s3vectors):", arn))]]))}. Allowed: none; these services are exempt from this module (see the README)."
+    condition     = length([for key, value in var.plans : key if length([for schedule in values(value.schedules) : schedule if schedule.start_within_minutes < 60 || schedule.finish_within_minutes < schedule.start_within_minutes + 60]) > 0]) == 0
+    error_message = "plans[*].schedules[*].start_within_minutes must be 60 or more, and finish_within_minutes at least 60 more. Invalid keys: ${join(", ", [for key, value in var.plans : key if length([for schedule in values(value.schedules) : schedule if schedule.start_within_minutes < 60 || schedule.finish_within_minutes < schedule.start_within_minutes + 60]) > 0])}."
+  }
+
+  validation {
+    condition     = length([for key, value in var.plans : key if length(flatten([for schedule in values(value.schedules) : [for copy in values(schedule.copy_to) : copy if !can(regex("^arn:aws[a-z-]*:backup:[a-z0-9-]+:[0-9]{12}:backup-vault:[A-Za-z0-9_-]{2,50}$", copy.vault_arn)) || !try(copy.cold_after_days == null ? true : (copy.keep_days == null ? schedule.keep_days : copy.keep_days) >= copy.cold_after_days + 90, false)]])) > 0]) == 0
+    error_message = "plans[*].schedules[*].copy_to needs the ARN of a vault, and keep_days at least 90 more than cold_after_days. Invalid keys: ${join(", ", [for key, value in var.plans : key if length(flatten([for schedule in values(value.schedules) : [for copy in values(schedule.copy_to) : copy if !can(regex("^arn:aws[a-z-]*:backup:[a-z0-9-]+:[0-9]{12}:backup-vault:[A-Za-z0-9_-]{2,50}$", copy.vault_arn)) || !try(copy.cold_after_days == null ? true : (copy.keep_days == null ? schedule.keep_days : copy.keep_days) >= copy.cold_after_days + 90, false)]])) > 0])}."
+  }
+
+  validation {
+    condition     = length([for key, value in var.plans : key if var.lock == null ? false : length([for schedule in values(value.schedules) : schedule if try(schedule.keep_days < var.lock.min_days, false) || try(schedule.keep_days > var.lock.max_days, false)]) > 0]) == 0
+    error_message = "plans[*].schedules[*].keep_days does not fit lock: every backup would fail. Invalid keys: ${join(", ", [for key, value in var.plans : key if var.lock == null ? false : length([for schedule in values(value.schedules) : schedule if try(schedule.keep_days < var.lock.min_days, false) || try(schedule.keep_days > var.lock.max_days, false)]) > 0])}."
+  }
+}
+
+variable "timezone" {
+  description = "Time zone of every at, such as Europe/Berlin."
+  type        = string
+  default     = "Etc/UTC"
+  nullable    = false
+
+  validation {
+    condition     = can(regex("^[A-Za-z_]+(/[A-Za-z0-9_+-]+)*$", var.timezone))
+    error_message = "timezone must be a name such as Etc/UTC or Europe/Berlin. Got \"${var.timezone}\"."
+  }
+}
+
+variable "lock" {
+  description = "Nobody can delete a backup of the vault before its end, also not an administrator. mode governance (default) can be removed by a person with the right to do so. mode compliance can NEVER be removed after grace_days, also not by AWS, and needs cannot_be_undone = true. min_days and max_days limit how long backups may be kept."
+  type = object({
+    mode             = optional(string, "governance")
+    min_days         = optional(number, null)
+    max_days         = optional(number, null)
+    grace_days       = optional(number, 3)
+    cannot_be_undone = optional(bool, false)
+  })
+  default = null
+
+  validation {
+    condition     = try(var.lock == null ? true : contains(["governance", "compliance"], var.lock.mode) && var.lock.grace_days >= 3 && var.lock.grace_days <= 36500, false)
+    error_message = "lock.mode must be governance or compliance, and grace_days from 3 to 36500."
+  }
+
+  validation {
+    condition     = try(var.lock == null ? true : var.lock.mode == "governance" || var.lock.cannot_be_undone, false)
+    error_message = "lock with mode compliance can never be removed after grace_days, and the backups cost money until their end. Set cannot_be_undone = true if you want that."
+  }
+
+  validation {
+    condition     = try(var.lock == null ? true : (var.lock.min_days == null ? true : var.lock.min_days >= 1) && (var.lock.max_days == null ? true : var.lock.max_days >= (var.lock.min_days == null ? 1 : var.lock.min_days)), false)
+    error_message = "lock.min_days must be 1 or more, and max_days not less than min_days."
+  }
+}
+
+variable "stop_manual_deletion" {
+  description = "A policy of the vault that stops people from deleting backups or making them end earlier. AWS Backup still deletes them at their end. may_delete names exceptions."
+  type        = bool
+  default     = true
+  nullable    = false
+}
+
+variable "may_delete" {
+  description = "ARNs of roles that may delete backups by hand while stop_manual_deletion is on."
+  type        = list(string)
+  default     = []
+  nullable    = false
+
+  validation {
+    condition     = alltrue([for arn in var.may_delete : can(regex("^arn:aws[a-z-]*:iam::[0-9]{12}:(role|user)/.+$", arn))])
+    error_message = "may_delete must be ARNs of IAM roles or users."
+  }
+}
+
+variable "accept_copies_from" {
+  description = "Who may copy backups into this vault from another account, by a label: account_id, or organization_id for all accounts of the organization. Copies between accounts need cross_account_backup of account-settings/backup."
+  type = map(object({
+    account_id      = optional(string, null)
+    organization_id = optional(string, null)
+  }))
+  default  = {}
+  nullable = false
+
+  validation {
+    condition     = length([for key, value in var.accept_copies_from : key if(value.account_id == null) == (value.organization_id == null) || !try(value.account_id == null ? true : can(regex("^[0-9]{12}$", value.account_id)), false) || !try(value.organization_id == null ? true : can(regex("^o-[a-z0-9]{10,32}$", value.organization_id)), false) || !can(regex("^[a-z][a-z0-9-]*$", key))]) == 0
+    error_message = "accept_copies_from needs exactly one of account_id (12 digits) and organization_id (o-...). Invalid keys: ${join(", ", [for key, value in var.accept_copies_from : key if(value.account_id == null) == (value.organization_id == null) || !try(value.account_id == null ? true : can(regex("^[0-9]{12}$", value.account_id)), false) || !try(value.organization_id == null ? true : can(regex("^o-[a-z0-9]{10,32}$", value.organization_id)), false) || !can(regex("^[a-z][a-z0-9-]*$", key))])}."
+  }
+}
+
+variable "air_gapped_vault" {
+  description = "A second vault that is always locked and separate from your account, against ransomware, for schedules with air_gapped = true. min_days (7) and max_days (35) are the limits for keep_days there. It cannot be deleted while it has backups."
+  type = object({
+    min_days = optional(number, 7)
+    max_days = optional(number, 35)
+  })
+  default = null
+
+  validation {
+    condition     = try(var.air_gapped_vault == null ? true : var.air_gapped_vault.min_days >= 7 && var.air_gapped_vault.max_days >= var.air_gapped_vault.min_days && var.air_gapped_vault.max_days <= 36500, false)
+    error_message = "air_gapped_vault.min_days must be 7 or more, and max_days not less, at most 36500."
+  }
+}
+
+variable "restore_tests" {
+  description = "Tests that restore a backup by themselves, check it and delete the copy, by a name. PAID like the real resource while it runs. resource_type such as Aurora, DynamoDB, EBS, EC2, EFS, RDS or S3; every week (default), day or month, at, on_weekday and on_day; arns (all by default); from_last_days (30); keep_hours (1) before it is deleted; and settings, such as the subnet group of a database."
+  type = map(object({
+    resource_type  = string
+    every          = optional(string, "week")
+    at             = optional(string, "05:00")
+    on_weekday     = optional(string, "SUN")
+    on_day         = optional(number, 1)
+    arns           = optional(list(string), ["*"])
+    from_last_days = optional(number, 30)
+    keep_hours     = optional(number, 1)
+    continuous     = optional(bool, false)
+    settings       = optional(map(string), {})
+  }))
+  default  = {}
+  nullable = false
+
+  validation {
+    condition     = length([for key, value in var.restore_tests : key if !can(regex("^[a-z][a-z0-9_]*$", key)) || !contains(["Aurora", "DocumentDB", "DynamoDB", "EBS", "EC2", "EFS", "FSx", "Neptune", "RDS", "S3"], value.resource_type)]) == 0
+    error_message = "restore_tests names must have only lowercase letters, digits and _, and resource_type must be Aurora, DocumentDB, DynamoDB, EBS, EC2, EFS, FSx, Neptune, RDS or S3. Invalid keys: ${join(", ", [for key, value in var.restore_tests : key if !can(regex("^[a-z][a-z0-9_]*$", key)) || !contains(["Aurora", "DocumentDB", "DynamoDB", "EBS", "EC2", "EFS", "FSx", "Neptune", "RDS", "S3"], value.resource_type)])}."
+  }
+
+  validation {
+    condition     = length([for key, value in var.restore_tests : key if !contains(["day", "week", "month"], value.every) || !can(regex("^([01][0-9]|2[0-3]):[0-5][0-9]$", value.at)) || !contains(["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"], value.on_weekday) || value.on_day < 1 || value.on_day > 28 || value.from_last_days < 1 || value.from_last_days > 365 || value.keep_hours < 0 || value.keep_hours > 168 || length(value.arns) == 0]) == 0
+    error_message = "restore_tests: every must be day, week or month, at a time such as 05:00, on_day from 1 to 28, from_last_days from 1 to 365, keep_hours from 0 to 168, and arns not empty. Invalid keys: ${join(", ", [for key, value in var.restore_tests : key if !contains(["day", "week", "month"], value.every) || !can(regex("^([01][0-9]|2[0-3]):[0-5][0-9]$", value.at)) || !contains(["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"], value.on_weekday) || value.on_day < 1 || value.on_day > 28 || value.from_last_days < 1 || value.from_last_days > 365 || value.keep_hours < 0 || value.keep_hours > 168 || length(value.arns) == 0])}."
+  }
+}
+
+variable "reports" {
+  description = "Daily reports in a bucket: bucket_name, prefix, formats CSV or JSON, and about: backups, copies, restores, and with audit also compliance."
+  type = object({
+    bucket_name = string
+    prefix      = optional(string, null)
+    formats     = optional(set(string), ["CSV"])
+    about       = optional(set(string), ["backups", "copies", "restores"])
+  })
+  default = null
+
+  validation {
+    condition     = try(var.reports == null ? true : can(regex("^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$", var.reports.bucket_name)) && length(var.reports.formats) > 0 && length(setsubtract(var.reports.formats, ["CSV", "JSON"])) == 0 && length(var.reports.about) > 0 && length(setsubtract(var.reports.about, ["backups", "copies", "restores", "compliance"])) == 0, false)
+    error_message = "reports needs bucket_name, formats CSV or JSON, and about backups, copies, restores or compliance."
+  }
+
+  validation {
+    condition     = try(var.reports == null ? true : !contains(var.reports.about, "compliance"), false) || var.audit != null
+    error_message = "reports about compliance need audit."
+  }
+}
+
+variable "audit" {
+  description = "Checks every day if your backups follow the rules. Needs AWS Config in the Region, and is PAID for each check. keep_days (35) is the shortest time, last_backup_hours (24) the oldest age of the newest backup. in_a_plan, encrypted, no_manual_deletion, locked, other_region and other_account turn on single checks."
+  type = object({
+    keep_days          = optional(number, 35)
+    last_backup_hours  = optional(number, 24)
+    in_a_plan          = optional(bool, true)
+    encrypted          = optional(bool, true)
+    no_manual_deletion = optional(bool, true)
+    locked             = optional(bool, false)
+    other_region       = optional(bool, false)
+    other_account      = optional(bool, false)
+  })
+  default = null
+
+  validation {
+    condition     = try(var.audit == null ? true : var.audit.keep_days >= 1 && var.audit.last_backup_hours >= 1 && var.audit.last_backup_hours <= 744, false)
+    error_message = "audit.keep_days must be 1 or more, and last_backup_hours from 1 to 744."
   }
 }
 
 variable "role" {
-  description = "Service role that AWS Backup assumes for backup jobs and restore testing. create = true (default) creates <application>-<environment>-<name>-backup through security/iam/role, with the AWS managed backup policy (plus the restore policy when restore_testing.create, and the S3 backup and restore policies when s3 = true) and an inline policy on kms_key_arn. create = false uses the role at arn, which the caller owns."
-  type = object({
-    create = optional(bool, true)
-    arn    = optional(string)
-    s3     = optional(bool, false)
-  })
-  default  = {}
-  nullable = false
+  description = "Your own role for the backups, as { arn }. It must trust backup.amazonaws.com. By default the module makes one with the policies of AWS for backups."
+  type        = object({ arn = string })
+  default     = null
 
   validation {
-    condition     = var.role.create ? var.role.arn == null : var.role.arn != null
-    error_message = "role.create is ${var.role.create} and role.arn is ${jsonencode(var.role.arn)}. Allowed: create = true with arn = null, or create = false with an IAM role ARN."
+    condition     = var.role == null ? true : can(regex("^arn:aws[a-z-]*:iam::[0-9]{12}:role/.+$", var.role.arn))
+    error_message = "role.arn must be the ARN of an IAM role. Got \"${try(coalesce(var.role.arn, "null"), "null")}\"."
   }
 
   validation {
-    condition     = var.role.arn == null ? true : can(regex("^arn:aws[a-z-]*:iam::[0-9]{12}:role/.+$", var.role.arn))
-    error_message = "role.arn is ${jsonencode(var.role.arn)}. Allowed: null or an IAM role ARN (arn:<partition>:iam::<account>:role/<path><name>)."
-  }
-
-  validation {
-    condition     = var.role.create || !var.role.s3
-    error_message = "role.s3 is true with role.create = false. Allowed: s3 only on a role this module creates; attach the S3 policies to your own role yourself."
+    condition     = var.role == null || length(var.managed_policy_arns) == 0 && var.permissions_boundary_arn == null && !var.include_s3
+    error_message = "managed_policy_arns, permissions_boundary_arn and include_s3 belong to the role of the module. Leave them out together with role."
   }
 }
 
-variable "restore_testing" {
-  description = "Restore testing plan that restores recovery points on a schedule and deletes the restored resources. Off by default; it costs money and creates real resources. schedule is a cron(...) expression, required when create = true. include_vaults defaults to this module's vault. selections is keyed by name (^[a-z][a-z0-9_]{0,43}$, it also names the restore_jobs_failed_<key> alarm) and is required when create = true."
+variable "include_s3" {
+  description = "Let the role of the module back up S3 buckets. It may then read every bucket of the account. Buckets also need versioning."
+  type        = bool
+  default     = false
+  nullable    = false
+}
+
+variable "managed_policy_arns" {
+  description = "ARNs of more policies for the role of the module."
+  type        = list(string)
+  default     = []
+  nullable    = false
+
+  validation {
+    condition     = alltrue([for arn in var.managed_policy_arns : can(regex("^arn:aws[a-z-]*:iam::(aws|[0-9]{12}):policy/.+$", arn))])
+    error_message = "managed_policy_arns must be ARNs of IAM policies."
+  }
+}
+
+variable "permissions_boundary_arn" {
+  description = "ARN of a policy that limits the role of the module. Null sets none."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.permissions_boundary_arn == null ? true : can(regex("^arn:aws[a-z-]*:iam::(aws|[0-9]{12}):policy/.+$", var.permissions_boundary_arn))
+    error_message = "permissions_boundary_arn must be the ARN of an IAM policy. Got \"${coalesce(var.permissions_boundary_arn, "null")}\"."
+  }
+}
+
+variable "windows_vss" {
+  description = "Consistent backups of Windows servers on EC2, with their applications."
+  type        = bool
+  default     = false
+  nullable    = false
+}
+
+variable "malware_scan" {
+  description = "Let GuardDuty look for malware in new backups. PAID by size. scanner_role_arn is a role for GuardDuty, resource_types EBS, EC2, S3 or ALL, and full = true scans everything each time in place of only what changed."
   type = object({
-    create                = optional(bool, false)
-    schedule              = optional(string)
-    timezone              = optional(string, "Etc/UTC")
-    start_window_hours    = optional(number, 24)
-    algorithm             = optional(string, "LATEST_WITHIN_WINDOW")
-    recovery_point_types  = optional(set(string), ["SNAPSHOT"])
-    selection_window_days = optional(number, 30)
-    include_vaults        = optional(set(string))
-    exclude_vaults        = optional(set(string), [])
-    selections = optional(map(object({
-      protected_resource_type = string
-      protected_resource_arns = optional(set(string), [])
-      conditions = optional(object({
-        string_equals     = optional(list(object({ key = string, value = string })), [])
-        string_not_equals = optional(list(object({ key = string, value = string })), [])
-      }), {})
-      validation_window_hours    = optional(number)
-      restore_metadata_overrides = optional(map(string), {})
-    })), {})
+    scanner_role_arn = string
+    resource_types   = optional(set(string), ["ALL"])
+    full             = optional(bool, false)
   })
-  default  = {}
-  nullable = false
+  default = null
 
   validation {
-    condition     = !var.restore_testing.create || can(regex("^cron\\(.+\\)$", var.restore_testing.schedule))
-    error_message = "restore_testing.schedule is ${jsonencode(var.restore_testing.schedule)}. Allowed when restore_testing.create = true: a cron(...) expression."
+    condition     = try(var.malware_scan == null ? true : can(regex("^arn:aws[a-z-]*:iam::[0-9]{12}:role/.+$", var.malware_scan.scanner_role_arn)) && length(var.malware_scan.resource_types) > 0 && length(setsubtract(var.malware_scan.resource_types, ["EBS", "EC2", "S3", "ALL"])) == 0, false)
+    error_message = "malware_scan needs the ARN of a role in scanner_role_arn, and resource_types EBS, EC2, S3 or ALL."
   }
+}
+
+variable "force_delete" {
+  description = "Delete the vault with all its backups when it is destroyed. With false, AWS refuses while it has any."
+  type        = bool
+  default     = false
+  nullable    = false
 
   validation {
-    condition     = var.restore_testing.create ? length(var.restore_testing.selections) >= 1 && length(var.restore_testing.selections) <= 30 : length(var.restore_testing.selections) == 0
-    error_message = "restore_testing has create = ${var.restore_testing.create} and ${length(var.restore_testing.selections)} selections. Allowed: 1 to 30 selections when create = true, none when create = false."
-  }
-
-  validation {
-    condition     = alltrue([for key in keys(var.restore_testing.selections) : can(regex("^[a-z][a-z0-9_]{0,43}$", key))])
-    error_message = "restore_testing.selections keys ${jsonencode([for key in keys(var.restore_testing.selections) : key if !can(regex("^[a-z][a-z0-9_]{0,43}$", key))])} are invalid. Allowed: ^[a-z][a-z0-9_]{0,43}$ (AWS allows ^[A-Za-z0-9_]{1,50}$; the key also names the restore_jobs_failed_<key> alarm, which must fit 64 characters)."
-  }
-
-  validation {
-    condition     = var.restore_testing.include_vaults == null ? true : length(var.restore_testing.include_vaults) > 0 && alltrue([for arn in var.restore_testing.include_vaults : arn == "*" || can(regex("^arn:aws[a-z-]*:backup:[a-z0-9-]+:[0-9]{12}:backup-vault:[A-Za-z0-9_-]{2,50}$", arn))])
-    error_message = "restore_testing.include_vaults is ${jsonencode(var.restore_testing.include_vaults)}. Allowed: null (this module's vault) or a non-empty set of Backup vault ARNs or \"*\"."
-  }
-
-  validation {
-    condition     = alltrue([for arn in var.restore_testing.exclude_vaults : arn == "*" || can(regex("^arn:aws[a-z-]*:backup:[a-z0-9-]+:[0-9]{12}:backup-vault:[A-Za-z0-9_-]{2,50}$", arn))])
-    error_message = "restore_testing.exclude_vaults is ${jsonencode(var.restore_testing.exclude_vaults)}. Allowed: Backup vault ARNs or \"*\"."
-  }
-
-  validation {
-    condition     = contains(["LATEST_WITHIN_WINDOW", "RANDOM_WITHIN_WINDOW"], var.restore_testing.algorithm)
-    error_message = "restore_testing.algorithm is \"${var.restore_testing.algorithm}\". Allowed values: LATEST_WITHIN_WINDOW, RANDOM_WITHIN_WINDOW."
-  }
-
-  validation {
-    condition     = length(var.restore_testing.recovery_point_types) > 0 && alltrue([for type in var.restore_testing.recovery_point_types : contains(["SNAPSHOT", "CONTINUOUS"], type)])
-    error_message = "restore_testing.recovery_point_types is ${jsonencode(var.restore_testing.recovery_point_types)}. Allowed: a non-empty set of SNAPSHOT, CONTINUOUS."
-  }
-
-  validation {
-    condition     = var.restore_testing.start_window_hours >= 1 && var.restore_testing.start_window_hours <= 168 && floor(var.restore_testing.start_window_hours) == var.restore_testing.start_window_hours
-    error_message = "restore_testing.start_window_hours is ${var.restore_testing.start_window_hours}. Allowed: a whole number of hours from 1 to 168."
-  }
-
-  validation {
-    condition     = var.restore_testing.selection_window_days >= 1 && var.restore_testing.selection_window_days <= 365 && floor(var.restore_testing.selection_window_days) == var.restore_testing.selection_window_days
-    error_message = "restore_testing.selection_window_days is ${var.restore_testing.selection_window_days}. Allowed: a whole number of days from 1 to 365."
-  }
-
-  validation {
-    condition     = alltrue([for selection in values(var.restore_testing.selections) : contains(["Aurora", "DocumentDB", "DynamoDB", "EBS", "EC2", "EFS", "FSx", "Neptune", "RDS", "S3"], selection.protected_resource_type)])
-    error_message = "restore_testing.selections protected_resource_type values ${jsonencode({ for key, selection in var.restore_testing.selections : key => selection.protected_resource_type if !contains(["Aurora", "DocumentDB", "DynamoDB", "EBS", "EC2", "EFS", "FSx", "Neptune", "RDS", "S3"], selection.protected_resource_type) })} are invalid. Allowed values: Aurora, DocumentDB, DynamoDB, EBS, EC2, EFS, FSx, Neptune, RDS, S3."
-  }
-
-  validation {
-    condition = alltrue([
-      for selection in values(var.restore_testing.selections) :
-      selection.protected_resource_arns == toset(["*"]) ? length(concat(selection.conditions.string_equals, selection.conditions.string_not_equals)) > 0 : (
-        length(selection.protected_resource_arns) >= 1 && length(selection.protected_resource_arns) <= 30 &&
-        length(concat(selection.conditions.string_equals, selection.conditions.string_not_equals)) == 0 &&
-        alltrue([for arn in selection.protected_resource_arns : can(regex("^arn:aws[a-z-]*:[a-z0-9-]+:", arn)) && !strcontains(arn, "*")])
-      )
-    ])
-    error_message = "restore_testing.selections with an invalid resource choice: ${jsonencode([for key, selection in var.restore_testing.selections : key if !(selection.protected_resource_arns == toset(["*"]) ? length(concat(selection.conditions.string_equals, selection.conditions.string_not_equals)) > 0 : (length(selection.protected_resource_arns) >= 1 && length(selection.protected_resource_arns) <= 30 && length(concat(selection.conditions.string_equals, selection.conditions.string_not_equals)) == 0 && alltrue([for arn in selection.protected_resource_arns : can(regex("^arn:aws[a-z-]*:[a-z0-9-]+:", arn)) && !strcontains(arn, "*")])))])}. Allowed: 1 to 30 resource ARNs without wildcards and no conditions, or protected_resource_arns = [\"*\"] with at least one condition."
-  }
-
-  validation {
-    condition = alltrue(flatten([
-      for selection in values(var.restore_testing.selections) : [
-        for condition in concat(selection.conditions.string_equals, selection.conditions.string_not_equals) :
-        startswith(condition.key, "aws:ResourceTag/") && length(condition.key) > length("aws:ResourceTag/")
-      ]
-    ]))
-    error_message = "restore_testing.selections condition keys ${jsonencode(flatten([for key, selection in var.restore_testing.selections : [for condition in concat(selection.conditions.string_equals, selection.conditions.string_not_equals) : "${key}: ${condition.key}" if !(startswith(condition.key, "aws:ResourceTag/") && length(condition.key) > length("aws:ResourceTag/"))]]))} are invalid. Allowed: keys of the form aws:ResourceTag/<tag key>."
-  }
-
-  validation {
-    condition     = alltrue([for selection in values(var.restore_testing.selections) : selection.validation_window_hours == null ? true : selection.validation_window_hours >= 0 && selection.validation_window_hours <= 168 && floor(selection.validation_window_hours) == selection.validation_window_hours])
-    error_message = "restore_testing.selections validation_window_hours values ${jsonencode({ for key, selection in var.restore_testing.selections : key => selection.validation_window_hours if selection.validation_window_hours == null ? false : !(selection.validation_window_hours >= 0 && selection.validation_window_hours <= 168 && floor(selection.validation_window_hours) == selection.validation_window_hours) })} are invalid. Allowed: null or a whole number of hours from 0 to 168 (0 deletes the restored resource as soon as the restore completes)."
+    condition     = !var.force_delete || var.lock == null
+    error_message = "force_delete does not work with lock."
   }
 }
 
 variable "alarms" {
-  description = "CloudWatch alarms, off by default. Set create = true to create them. disabled skips single alarm keys. thresholds overrides the default threshold (1) per key. Keys: backup_jobs_failed, backup_jobs_expired, recovery_points_expired, recovery_points_partial, copy_jobs_failed_<copy key> per copy key, restore_jobs_failed_<selection key> per restore testing selection."
+  description = "CloudWatch alarms, off by default: set create = true. Keys: failed_backups, late_backups, failed_deletions and incomplete_backups, failed_copies_<plan>_<schedule>_<label> for each copy_to, and failed_restore_<name> for each restore test. Each fires at 1 in an hour."
   type = object({
     create        = optional(bool, false)
     sns_topic_arn = optional(string, null)
@@ -552,22 +434,42 @@ variable "alarms" {
 
   validation {
     condition     = var.alarms.sns_topic_arn == null ? true : can(regex("^arn:aws[a-z-]*:sns:[a-z0-9-]+:[0-9]{12}:[A-Za-z0-9_-]{1,256}(\\.fifo)?$", var.alarms.sns_topic_arn))
-    error_message = "alarms.sns_topic_arn is ${jsonencode(var.alarms.sns_topic_arn)}. Allowed: null or an SNS topic ARN (arn:<partition>:sns:<region>:<account>:<topic>)."
+    error_message = "alarms.sns_topic_arn must be null or the ARN of an SNS topic. Got \"${coalesce(var.alarms.sns_topic_arn, "null")}\"."
   }
 
   validation {
-    condition = alltrue([
-      for key in setunion(var.alarms.disabled, keys(var.alarms.thresholds)) : contains(concat(
-        ["backup_jobs_failed", "backup_jobs_expired", "recovery_points_expired", "recovery_points_partial"],
-        var.plan.create ? flatten([for rule in values(var.plan.rules) : [for copy_key in keys(rule.copy_actions) : "copy_jobs_failed_${copy_key}"]]) : [],
-        var.restore_testing.create ? [for selection_key in keys(var.restore_testing.selections) : "restore_jobs_failed_${selection_key}"] : [],
-      ), key)
-    ])
-    error_message = "alarms.disabled or alarms.thresholds name unknown keys: ${jsonencode([for key in setunion(var.alarms.disabled, keys(var.alarms.thresholds)) : key if !contains(concat(["backup_jobs_failed", "backup_jobs_expired", "recovery_points_expired", "recovery_points_partial"], var.plan.create ? flatten([for rule in values(var.plan.rules) : [for copy_key in keys(rule.copy_actions) : "copy_jobs_failed_${copy_key}"]]) : [], var.restore_testing.create ? [for selection_key in keys(var.restore_testing.selections) : "restore_jobs_failed_${selection_key}"] : []), key)])}. Allowed: backup_jobs_failed, backup_jobs_expired, recovery_points_expired, recovery_points_partial, copy_jobs_failed_<copy key> for each plan copy key, restore_jobs_failed_<selection key> for each restore testing selection."
+    condition     = length(setsubtract(setunion(var.alarms.disabled, keys(var.alarms.thresholds)), local.alarm_keys)) == 0
+    error_message = "alarms.disabled and alarms.thresholds have unknown keys: ${join(", ", setsubtract(setunion(var.alarms.disabled, keys(var.alarms.thresholds)), local.alarm_keys))}. Allowed: ${join(", ", local.alarm_keys)}."
   }
 
   validation {
-    condition     = alltrue([for value in values(var.alarms.thresholds) : value >= 0])
-    error_message = "alarms.thresholds ${jsonencode(var.alarms.thresholds)} has negative values. Allowed: numbers >= 0 (counts of jobs or recovery points per hour)."
+    condition     = length([for key, value in var.alarms.thresholds : key if try(value <= 0, true)]) == 0
+    error_message = "alarms.thresholds must be above 0. Invalid keys: ${join(", ", [for key, value in var.alarms.thresholds : key if try(value <= 0, true)])}."
+  }
+}
+
+variable "alerts" {
+  description = "Messages to an SNS topic, by a label, off by default. events: backup_failed, copy_failed and vault_changed, when somebody changes or deletes the vault. enabled = false pauses it. The topic and its key must allow events.amazonaws.com."
+  type = map(object({
+    sns_topic_arn = string
+    events        = optional(set(string), ["backup_failed", "copy_failed"])
+    enabled       = optional(bool, true)
+  }))
+  default  = {}
+  nullable = false
+
+  validation {
+    condition     = length([for key, value in var.alerts : key if !can(regex("^[a-z][a-z0-9-]*$", key)) || length("${var.application}-${var.environment}-${var.name}-backup-${key}") > 64]) == 0
+    error_message = "alerts keys must start with a lowercase letter and have only lowercase letters, digits and -, and <application>-<environment>-<name>-backup-<key> at most 64 characters. Invalid keys: ${join(", ", [for key, value in var.alerts : key if !can(regex("^[a-z][a-z0-9-]*$", key)) || length("${var.application}-${var.environment}-${var.name}-backup-${key}") > 64])}."
+  }
+
+  validation {
+    condition     = length([for key, value in var.alerts : key if !can(regex("^arn:aws[a-z-]*:sns:[a-z0-9-]+:[0-9]{12}:[A-Za-z0-9_-]{1,256}$", value.sns_topic_arn))]) == 0
+    error_message = "alerts[*].sns_topic_arn must be the ARN of a standard SNS topic. EventBridge cannot send to a FIFO topic. Invalid keys: ${join(", ", [for key, value in var.alerts : key if !can(regex("^arn:aws[a-z-]*:sns:[a-z0-9-]+:[0-9]{12}:[A-Za-z0-9_-]{1,256}$", value.sns_topic_arn))])}."
+  }
+
+  validation {
+    condition     = length([for key, value in var.alerts : key if length(value.events) == 0 || length(setsubtract(value.events, ["backup_failed", "copy_failed", "vault_changed"])) > 0]) == 0
+    error_message = "alerts[*].events must be backup_failed, copy_failed or vault_changed. Invalid keys: ${join(", ", [for key, value in var.alerts : key if length(value.events) == 0 || length(setsubtract(value.events, ["backup_failed", "copy_failed", "vault_changed"])) > 0])}."
   }
 }

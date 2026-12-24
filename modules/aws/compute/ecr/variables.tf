@@ -1,236 +1,347 @@
 variable "application" {
-  description = "Application label; first part of the repository name <application>-<environment>-<name> and the Application tag. Lowercase letters, digits and . _ -, starting and ending with a letter or digit. No /."
+  description = "First part of every name <application>-<environment>-<name>. Lowercase letters, digits and single -. A change makes new repositories."
   type        = string
   nullable    = false
 
   validation {
-    condition     = can(regex("^[a-z0-9]([a-z0-9._-]*[a-z0-9])?$", var.application))
-    error_message = "application must be lowercase letters, digits and . _ -, start and end with a letter or digit, and contain no /. Got \"${var.application}\"."
+    condition     = can(regex("^[a-z0-9]+(-[a-z0-9]+)*$", var.application))
+    error_message = "application must be non-empty and have only lowercase letters, digits and single -. Got \"${var.application}\"."
   }
 }
 
 variable "environment" {
-  description = "Deployment environment label: dev, staging or prod. A label only; no default depends on it."
+  description = "Environment label: dev, staging or prod. No default depends on it."
   type        = string
   nullable    = false
 
   validation {
     condition     = contains(["dev", "staging", "prod"], var.environment)
-    error_message = "environment must be one of dev, staging or prod. Got \"${var.environment}\"."
+    error_message = "environment must be dev, staging or prod. Got \"${var.environment}\"."
   }
 }
 
 variable "name" {
-  description = "Component name; last part of the repository name <application>-<environment>-<name>. Lowercase letters, digits and . _ -, starting and ending with a letter or digit. No /. The rendered name must be a valid ECR repository name of at most 256 characters. Changing it replaces the repository."
+  description = "Last part of every name <application>-<environment>-<name>. Lowercase letters, digits and single -."
   type        = string
   nullable    = false
 
   validation {
-    condition     = can(regex("^[a-z0-9]([a-z0-9._-]*[a-z0-9])?$", var.name))
-    error_message = "name must be lowercase letters, digits and . _ -, start and end with a letter or digit, and contain no /. Got \"${var.name}\"."
+    condition     = can(regex("^[a-z0-9]+(-[a-z0-9]+)*$", var.name))
+    error_message = "name must be non-empty and have only lowercase letters, digits and single -. Got \"${var.name}\"."
   }
 
   validation {
-    condition     = can(regex("^[a-z0-9]+((\\.|_|__|-+)[a-z0-9]+)*(/[a-z0-9]+((\\.|_|__|-+)[a-z0-9]+)*)*$", "${var.application}-${var.environment}-${var.name}")) && length("${var.application}-${var.environment}-${var.name}") >= 2 && length("${var.application}-${var.environment}-${var.name}") <= 256
-    error_message = "The repository name \"${var.application}-${var.environment}-${var.name}\" (${length("${var.application}-${var.environment}-${var.name}")} characters) must be 2 to 256 characters and separate lowercase letters and digits only with a single ., a single _, a double __ or one or more -. Names are not truncated: shorten application or name."
+    condition     = length("${var.application}-${var.environment}-${var.name}") <= 200
+    error_message = "<application>-<environment>-<name> must be at most 200 characters. Got ${length("${var.application}-${var.environment}-${var.name}")}."
   }
 }
 
 variable "tags" {
-  description = "Additional tags for the repository. At most 46 distinct keys counting the 4 governance tags; keys 1 to 128 characters and not starting with aws:; values at most 256 characters. Application, Environment, Name and ManagedBy are set by the module and win over caller values."
+  description = "Additional tags. At most 46. The governance tags Application, Environment, Name and ManagedBy always win."
   type        = map(string)
   default     = {}
   nullable    = false
 
   validation {
-    condition     = length(setunion(keys(var.tags), ["Application", "Environment", "Name", "ManagedBy"])) <= 46
-    error_message = "tags has ${length(setunion(keys(var.tags), ["Application", "Environment", "Name", "ManagedBy"]))} distinct keys with the 4 governance tags. Allowed: at most 46 (AWS allows 50 tags per resource; leave room for the stack's default_tags)."
+    condition     = length(var.tags) <= 46
+    error_message = "tags allows at most 46 entries (AWS takes 50 and the module adds 4). Got ${length(var.tags)}."
   }
 
   validation {
-    condition     = alltrue([for key, value in var.tags : length(key) >= 1 && length(key) <= 128 && length(value) <= 256 && !startswith(lower(key), "aws:")])
-    error_message = "tags keys must be 1 to 128 characters and must not start with aws:; values at most 256 characters. Invalid keys: ${join(", ", [for key, value in var.tags : key if !(length(key) >= 1 && length(key) <= 128 && length(value) <= 256 && !startswith(lower(key), "aws:"))])}."
+    condition     = length([for key, value in var.tags : key if startswith(lower(key), "aws:") || length(key) > 128 || try(length(value) > 256, true)]) == 0
+    error_message = "tags keys must be 1 to 128 characters and must not start with aws:, and values at most 256 characters. Invalid keys: ${join(", ", [for key, value in var.tags : key if startswith(lower(key), "aws:") || length(key) > 128 || try(length(value) > 256, true)])}."
+  }
+}
+
+variable "defaults" {
+  description = "Settings of every private repository. An entry in repositories can change each of them. immutable_tags = true: a tag cannot be overwritten, except changeable_tags, such as latest. Old images: delete_untagged_after_days (14), keep_last tagged images, archive_unused_after_days and delete_archived_after_days (90 or more), or your own lifecycle_policy_json. pull_from and push_from are account IDs or ARNs of roles; pull_from_organization_id is a whole organization; pull_from_lambda_in_accounts lets Lambda functions of these accounts start from the image. force_delete deletes a repository also with images."
+  type = object({
+    immutable_tags               = optional(bool, true)
+    changeable_tags              = optional(list(string), [])
+    delete_untagged_after_days   = optional(number, 14)
+    keep_last                    = optional(number, null)
+    archive_unused_after_days    = optional(number, null)
+    delete_archived_after_days   = optional(number, null)
+    lifecycle_policy_json        = optional(string, null)
+    pull_from                    = optional(list(string), [])
+    push_from                    = optional(list(string), [])
+    pull_from_organization_id    = optional(string, null)
+    pull_from_lambda_in_accounts = optional(list(string), [])
+    force_delete                 = optional(bool, false)
+  })
+  default  = {}
+  nullable = false
+
+  validation {
+    condition     = length([for key, value in { defaults = var.defaults } : key if !try(value.changeable_tags == null ? true : length(value.changeable_tags) <= 5 && alltrue([for tag in value.changeable_tags : can(regex("^[0-9a-zA-Z._*-]{1,128}$", tag)) && length(regexall("[*]", tag)) <= 2]), false)]) == 0
+    error_message = "defaults.changeable_tags takes at most 5 tags of letters, digits, . _ - and at most two * each. Invalid keys: ${join(", ", [for key, value in { defaults = var.defaults } : key if !try(value.changeable_tags == null ? true : length(value.changeable_tags) <= 5 && alltrue([for tag in value.changeable_tags : can(regex("^[0-9a-zA-Z._*-]{1,128}$", tag)) && length(regexall("[*]", tag)) <= 2]), false)])}."
+  }
+
+  validation {
+    condition     = length([for key, value in { defaults = var.defaults } : key if length([for number in [value.delete_untagged_after_days, value.keep_last, value.archive_unused_after_days] : number if !try(number == null ? true : number >= 1 && floor(number) == number, false)]) > 0]) == 0
+    error_message = "defaults.delete_untagged_after_days, keep_last and archive_unused_after_days must be whole numbers of 1 or more. Invalid keys: ${join(", ", [for key, value in { defaults = var.defaults } : key if length([for number in [value.delete_untagged_after_days, value.keep_last, value.archive_unused_after_days] : number if !try(number == null ? true : number >= 1 && floor(number) == number, false)]) > 0])}."
+  }
+
+  validation {
+    condition     = length([for key, value in { defaults = var.defaults } : key if !try(value.delete_archived_after_days == null ? true : value.delete_archived_after_days >= 90 && floor(value.delete_archived_after_days) == value.delete_archived_after_days, false)]) == 0
+    error_message = "defaults.delete_archived_after_days must be a whole number of 90 or more. Invalid keys: ${join(", ", [for key, value in { defaults = var.defaults } : key if !try(value.delete_archived_after_days == null ? true : value.delete_archived_after_days >= 90 && floor(value.delete_archived_after_days) == value.delete_archived_after_days, false)])}."
+  }
+
+  validation {
+    condition     = length([for key, value in { defaults = var.defaults } : key if value.lifecycle_policy_json == null ? false : !can(jsondecode(value.lifecycle_policy_json).rules)]) == 0
+    error_message = "defaults.lifecycle_policy_json must be JSON with rules. Invalid keys: ${join(", ", [for key, value in { defaults = var.defaults } : key if value.lifecycle_policy_json == null ? false : !can(jsondecode(value.lifecycle_policy_json).rules)])}."
+  }
+
+  validation {
+    condition     = length([for key, value in { defaults = var.defaults } : key if length([for principal in concat(value.pull_from == null ? [] : value.pull_from, value.push_from == null ? [] : value.push_from) : principal if !can(regex("^([0-9]{12}|arn:aws[a-z-]*:iam::[0-9]{12}:(root|role/[A-Za-z0-9+=,.@_/-]+|user/[A-Za-z0-9+=,.@_/-]+))$", principal))]) > 0]) == 0
+    error_message = "defaults.pull_from and push_from take account IDs of 12 digits, or ARNs of IAM roles, users or account roots. Invalid keys: ${join(", ", [for key, value in { defaults = var.defaults } : key if length([for principal in concat(value.pull_from == null ? [] : value.pull_from, value.push_from == null ? [] : value.push_from) : principal if !can(regex("^([0-9]{12}|arn:aws[a-z-]*:iam::[0-9]{12}:(root|role/[A-Za-z0-9+=,.@_/-]+|user/[A-Za-z0-9+=,.@_/-]+))$", principal))]) > 0])}."
+  }
+
+  validation {
+    condition     = length([for key, value in { defaults = var.defaults } : key if !try(value.pull_from_organization_id == null ? true : can(regex("^o-[a-z0-9]{10,32}$", value.pull_from_organization_id)), false)]) == 0
+    error_message = "defaults.pull_from_organization_id must look like o-abcdefghij. Invalid keys: ${join(", ", [for key, value in { defaults = var.defaults } : key if !try(value.pull_from_organization_id == null ? true : can(regex("^o-[a-z0-9]{10,32}$", value.pull_from_organization_id)), false)])}."
+  }
+
+  validation {
+    condition     = length([for key, value in { defaults = var.defaults } : key if !try(value.pull_from_lambda_in_accounts == null ? true : alltrue([for account in value.pull_from_lambda_in_accounts : can(regex("^[0-9]{12}$", account))]), false)]) == 0
+    error_message = "defaults.pull_from_lambda_in_accounts takes account IDs of 12 digits. Invalid keys: ${join(", ", [for key, value in { defaults = var.defaults } : key if !try(value.pull_from_lambda_in_accounts == null ? true : alltrue([for account in value.pull_from_lambda_in_accounts : can(regex("^[0-9]{12}$", account))]), false)])}."
+  }
+}
+
+variable "repositories" {
+  description = "Private repositories, by a key such as api or team/worker. Each is named <application>-<environment>-<name>/<key>, or repository_name. Every field of defaults can be set here too; a field that is left out has the value of defaults. A list replaces the list of defaults. kms_key_arn is another key for this repository only."
+  type = map(object({
+    repository_name              = optional(string, null)
+    kms_key_arn                  = optional(string, null)
+    tags                         = optional(map(string), {})
+    immutable_tags               = optional(bool, null)
+    changeable_tags              = optional(list(string), null)
+    delete_untagged_after_days   = optional(number, null)
+    keep_last                    = optional(number, null)
+    archive_unused_after_days    = optional(number, null)
+    delete_archived_after_days   = optional(number, null)
+    lifecycle_policy_json        = optional(string, null)
+    pull_from                    = optional(list(string), null)
+    push_from                    = optional(list(string), null)
+    pull_from_organization_id    = optional(string, null)
+    pull_from_lambda_in_accounts = optional(list(string), null)
+    force_delete                 = optional(bool, null)
+  }))
+  default  = {}
+  nullable = false
+
+  validation {
+    condition     = length([for key, value in var.repositories : key if !can(regex("^[a-z0-9]+((\\.|_|__|-+)[a-z0-9]+)*(/[a-z0-9]+((\\.|_|__|-+)[a-z0-9]+)*)*$", coalesce(value.repository_name, key))) || length(coalesce(value.repository_name, "${var.application}-${var.environment}-${var.name}/${key}")) > 256]) == 0
+    error_message = "repositories keys and repository_name must have lowercase letters and digits, with single . _ - or / between them, and the full name at most 256 characters. Invalid keys: ${join(", ", [for key, value in var.repositories : key if !can(regex("^[a-z0-9]+((\\.|_|__|-+)[a-z0-9]+)*(/[a-z0-9]+((\\.|_|__|-+)[a-z0-9]+)*)*$", coalesce(value.repository_name, key))) || length(coalesce(value.repository_name, "${var.application}-${var.environment}-${var.name}/${key}")) > 256])}."
+  }
+
+  validation {
+    condition     = length(distinct([for key, repository in var.repositories : coalesce(repository.repository_name, "${var.application}-${var.environment}-${var.name}/${key}")])) == length(var.repositories)
+    error_message = "repositories have the same name twice."
+  }
+
+  validation {
+    condition     = length([for key, value in var.repositories : key if value.kms_key_arn == null ? false : var.encryption != "customer_key" || !can(regex("^arn:aws[a-z-]*:kms:[a-z0-9-]+:[0-9]{12}:key/(mrk-[0-9a-f]{32}|[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12})$", value.kms_key_arn))]) == 0
+    error_message = "repositories[*].kms_key_arn must be the ARN of a KMS key, and works only with encryption customer_key. Invalid keys: ${join(", ", [for key, value in var.repositories : key if value.kms_key_arn == null ? false : var.encryption != "customer_key" || !can(regex("^arn:aws[a-z-]*:kms:[a-z0-9-]+:[0-9]{12}:key/(mrk-[0-9a-f]{32}|[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12})$", value.kms_key_arn))])}."
+  }
+
+  validation {
+    condition     = length([for key, value in var.repositories : key if !try(value.changeable_tags == null ? true : length(value.changeable_tags) <= 5 && alltrue([for tag in value.changeable_tags : can(regex("^[0-9a-zA-Z._*-]{1,128}$", tag)) && length(regexall("[*]", tag)) <= 2]), false)]) == 0
+    error_message = "repositories[*].changeable_tags takes at most 5 tags of letters, digits, . _ - and at most two * each. Invalid keys: ${join(", ", [for key, value in var.repositories : key if !try(value.changeable_tags == null ? true : length(value.changeable_tags) <= 5 && alltrue([for tag in value.changeable_tags : can(regex("^[0-9a-zA-Z._*-]{1,128}$", tag)) && length(regexall("[*]", tag)) <= 2]), false)])}."
+  }
+
+  validation {
+    condition     = length([for key, value in var.repositories : key if length([for number in [value.delete_untagged_after_days, value.keep_last, value.archive_unused_after_days] : number if !try(number == null ? true : number >= 1 && floor(number) == number, false)]) > 0]) == 0
+    error_message = "repositories[*].delete_untagged_after_days, keep_last and archive_unused_after_days must be whole numbers of 1 or more. Invalid keys: ${join(", ", [for key, value in var.repositories : key if length([for number in [value.delete_untagged_after_days, value.keep_last, value.archive_unused_after_days] : number if !try(number == null ? true : number >= 1 && floor(number) == number, false)]) > 0])}."
+  }
+
+  validation {
+    condition     = length([for key, value in var.repositories : key if !try(value.delete_archived_after_days == null ? true : value.delete_archived_after_days >= 90 && floor(value.delete_archived_after_days) == value.delete_archived_after_days, false)]) == 0
+    error_message = "repositories[*].delete_archived_after_days must be a whole number of 90 or more. Invalid keys: ${join(", ", [for key, value in var.repositories : key if !try(value.delete_archived_after_days == null ? true : value.delete_archived_after_days >= 90 && floor(value.delete_archived_after_days) == value.delete_archived_after_days, false)])}."
+  }
+
+  validation {
+    condition     = length([for key, value in var.repositories : key if value.lifecycle_policy_json == null ? false : !can(jsondecode(value.lifecycle_policy_json).rules)]) == 0
+    error_message = "repositories[*].lifecycle_policy_json must be JSON with rules. Invalid keys: ${join(", ", [for key, value in var.repositories : key if value.lifecycle_policy_json == null ? false : !can(jsondecode(value.lifecycle_policy_json).rules)])}."
+  }
+
+  validation {
+    condition     = length([for key, value in var.repositories : key if length([for principal in concat(value.pull_from == null ? [] : value.pull_from, value.push_from == null ? [] : value.push_from) : principal if !can(regex("^([0-9]{12}|arn:aws[a-z-]*:iam::[0-9]{12}:(root|role/[A-Za-z0-9+=,.@_/-]+|user/[A-Za-z0-9+=,.@_/-]+))$", principal))]) > 0]) == 0
+    error_message = "repositories[*].pull_from and push_from take account IDs of 12 digits, or ARNs of IAM roles, users or account roots. Invalid keys: ${join(", ", [for key, value in var.repositories : key if length([for principal in concat(value.pull_from == null ? [] : value.pull_from, value.push_from == null ? [] : value.push_from) : principal if !can(regex("^([0-9]{12}|arn:aws[a-z-]*:iam::[0-9]{12}:(root|role/[A-Za-z0-9+=,.@_/-]+|user/[A-Za-z0-9+=,.@_/-]+))$", principal))]) > 0])}."
+  }
+
+  validation {
+    condition     = length([for key, value in var.repositories : key if !try(value.pull_from_organization_id == null ? true : can(regex("^o-[a-z0-9]{10,32}$", value.pull_from_organization_id)), false)]) == 0
+    error_message = "repositories[*].pull_from_organization_id must look like o-abcdefghij. Invalid keys: ${join(", ", [for key, value in var.repositories : key if !try(value.pull_from_organization_id == null ? true : can(regex("^o-[a-z0-9]{10,32}$", value.pull_from_organization_id)), false)])}."
+  }
+
+  validation {
+    condition     = length([for key, value in var.repositories : key if !try(value.pull_from_lambda_in_accounts == null ? true : alltrue([for account in value.pull_from_lambda_in_accounts : can(regex("^[0-9]{12}$", account))]), false)]) == 0
+    error_message = "repositories[*].pull_from_lambda_in_accounts takes account IDs of 12 digits. Invalid keys: ${join(", ", [for key, value in var.repositories : key if !try(value.pull_from_lambda_in_accounts == null ? true : alltrue([for account in value.pull_from_lambda_in_accounts : can(regex("^[0-9]{12}$", account))]), false)])}."
+  }
+}
+
+variable "public_defaults" {
+  description = "Settings of every public repository. An entry in public_repositories can change each of them. description, about and usage (Markdown), architectures, operating_systems and logo_base64 are shown in the Amazon ECR Public Gallery. push_from are account IDs or ARNs that may push."
+  type = object({
+    description       = optional(string, null)
+    about             = optional(string, null)
+    usage             = optional(string, null)
+    architectures     = optional(set(string), [])
+    operating_systems = optional(set(string), [])
+    logo_base64       = optional(string, null)
+    push_from         = optional(list(string), [])
+    force_delete      = optional(bool, false)
+  })
+  default  = {}
+  nullable = false
+
+  validation {
+    condition     = length([for key, value in { defaults = var.public_defaults } : key if !try(value.architectures == null ? true : length(setsubtract(value.architectures, ["ARM", "ARM 64", "x86", "x86-64"])) == 0, false) || !try(value.operating_systems == null ? true : length(setsubtract(value.operating_systems, ["Linux", "Windows"])) == 0, false)]) == 0
+    error_message = "public_defaults.architectures can be ARM, ARM 64, x86 and x86-64, and operating_systems Linux and Windows. Invalid keys: ${join(", ", [for key, value in { defaults = var.public_defaults } : key if !try(value.architectures == null ? true : length(setsubtract(value.architectures, ["ARM", "ARM 64", "x86", "x86-64"])) == 0, false) || !try(value.operating_systems == null ? true : length(setsubtract(value.operating_systems, ["Linux", "Windows"])) == 0, false)])}."
+  }
+
+  validation {
+    condition     = length([for key, value in { defaults = var.public_defaults } : key if length(value.description == null ? "" : value.description) > 1024 || length(value.about == null ? "" : value.about) > 25600 || length(value.usage == null ? "" : value.usage) > 25600]) == 0
+    error_message = "public_defaults.description can have 1024 characters, about and usage 25600. Invalid keys: ${join(", ", [for key, value in { defaults = var.public_defaults } : key if length(value.description == null ? "" : value.description) > 1024 || length(value.about == null ? "" : value.about) > 25600 || length(value.usage == null ? "" : value.usage) > 25600])}."
+  }
+
+  validation {
+    condition     = length([for key, value in { defaults = var.public_defaults } : key if length([for principal in value.push_from == null ? [] : value.push_from : principal if !can(regex("^([0-9]{12}|arn:aws[a-z-]*:iam::[0-9]{12}:(root|role/[A-Za-z0-9+=,.@_/-]+|user/[A-Za-z0-9+=,.@_/-]+))$", principal))]) > 0]) == 0
+    error_message = "public_defaults.push_from takes account IDs of 12 digits, or ARNs of IAM roles, users or account roots. Invalid keys: ${join(", ", [for key, value in { defaults = var.public_defaults } : key if length([for principal in value.push_from == null ? [] : value.push_from : principal if !can(regex("^([0-9]{12}|arn:aws[a-z-]*:iam::[0-9]{12}:(root|role/[A-Za-z0-9+=,.@_/-]+|user/[A-Za-z0-9+=,.@_/-]+))$", principal))]) > 0])}."
+  }
+}
+
+variable "public_repositories" {
+  description = "Public repositories, by a key. EVERYBODY ON THE INTERNET CAN PULL THEIR IMAGES. Each is named <application>-<name>-<key>, or repository_name. Every field of public_defaults can be set here too. AWS keeps them in us-east-1."
+  type = map(object({
+    repository_name   = optional(string, null)
+    tags              = optional(map(string), {})
+    description       = optional(string, null)
+    about             = optional(string, null)
+    usage             = optional(string, null)
+    architectures     = optional(set(string), null)
+    operating_systems = optional(set(string), null)
+    logo_base64       = optional(string, null)
+    push_from         = optional(list(string), null)
+    force_delete      = optional(bool, null)
+  }))
+  default  = {}
+  nullable = false
+
+  validation {
+    condition     = length([for key, value in var.public_repositories : key if !can(regex("^[a-z0-9]+([._/-][a-z0-9]+)*$", coalesce(value.repository_name, key))) || length(coalesce(value.repository_name, "${var.application}-${var.name}-${key}")) > 205]) == 0
+    error_message = "public_repositories keys and repository_name must have lowercase letters and digits, with single . _ - or / between them, and the full name at most 205 characters. Invalid keys: ${join(", ", [for key, value in var.public_repositories : key if !can(regex("^[a-z0-9]+([._/-][a-z0-9]+)*$", coalesce(value.repository_name, key))) || length(coalesce(value.repository_name, "${var.application}-${var.name}-${key}")) > 205])}."
+  }
+
+  validation {
+    condition     = length([for key, value in var.public_repositories : key if !try(value.architectures == null ? true : length(setsubtract(value.architectures, ["ARM", "ARM 64", "x86", "x86-64"])) == 0, false) || !try(value.operating_systems == null ? true : length(setsubtract(value.operating_systems, ["Linux", "Windows"])) == 0, false)]) == 0
+    error_message = "public_repositories[*].architectures can be ARM, ARM 64, x86 and x86-64, and operating_systems Linux and Windows. Invalid keys: ${join(", ", [for key, value in var.public_repositories : key if !try(value.architectures == null ? true : length(setsubtract(value.architectures, ["ARM", "ARM 64", "x86", "x86-64"])) == 0, false) || !try(value.operating_systems == null ? true : length(setsubtract(value.operating_systems, ["Linux", "Windows"])) == 0, false)])}."
+  }
+
+  validation {
+    condition     = length([for key, value in var.public_repositories : key if length(value.description == null ? "" : value.description) > 1024 || length(value.about == null ? "" : value.about) > 25600 || length(value.usage == null ? "" : value.usage) > 25600]) == 0
+    error_message = "public_repositories[*].description can have 1024 characters, about and usage 25600. Invalid keys: ${join(", ", [for key, value in var.public_repositories : key if length(value.description == null ? "" : value.description) > 1024 || length(value.about == null ? "" : value.about) > 25600 || length(value.usage == null ? "" : value.usage) > 25600])}."
+  }
+
+  validation {
+    condition     = length([for key, value in var.public_repositories : key if length([for principal in value.push_from == null ? [] : value.push_from : principal if !can(regex("^([0-9]{12}|arn:aws[a-z-]*:iam::[0-9]{12}:(root|role/[A-Za-z0-9+=,.@_/-]+|user/[A-Za-z0-9+=,.@_/-]+))$", principal))]) > 0]) == 0
+    error_message = "public_repositories[*].push_from takes account IDs of 12 digits, or ARNs of IAM roles, users or account roots. Invalid keys: ${join(", ", [for key, value in var.public_repositories : key if length([for principal in value.push_from == null ? [] : value.push_from : principal if !can(regex("^([0-9]{12}|arn:aws[a-z-]*:iam::[0-9]{12}:(root|role/[A-Za-z0-9+=,.@_/-]+|user/[A-Za-z0-9+=,.@_/-]+))$", principal))]) > 0])}."
+  }
+}
+
+variable "pull_through_cache" {
+  description = "Copies of images of other registries, by the prefix that you pull with, such as docker-hub. upstream is docker-hub, ecr-public, github, gitlab, kubernetes, quay or chainguard, or the address of a registry (*.azurecr.io, *.dkr.ecr.*.amazonaws.com). secret_arn is a secret with a name that starts with ecr-pullthroughcache/, needed by docker-hub, github, gitlab, chainguard and Azure. role_arn is for the registry of another account. upstream_prefix limits it to a part of the other registry."
+  type = map(object({
+    upstream        = string
+    secret_arn      = optional(string, null)
+    role_arn        = optional(string, null)
+    upstream_prefix = optional(string, null)
+  }))
+  default  = {}
+  nullable = false
+
+  validation {
+    condition     = length([for key, value in var.pull_through_cache : key if !can(regex("^(ROOT|[a-z0-9]+([._/-][a-z0-9]+)*)$", key)) || length(key) < 2 || length(key) > 30]) == 0
+    error_message = "pull_through_cache keys must be 2 to 30 lowercase letters and digits, with single . _ - or / between them, or ROOT. Invalid keys: ${join(", ", [for key, value in var.pull_through_cache : key if !can(regex("^(ROOT|[a-z0-9]+([._/-][a-z0-9]+)*)$", key)) || length(key) < 2 || length(key) > 30])}."
+  }
+
+  validation {
+    condition     = length([for key, value in var.pull_through_cache : key if !contains(["docker-hub", "ecr-public", "github", "gitlab", "kubernetes", "quay", "chainguard"], value.upstream) && !can(regex("^([a-z0-9]+[.]azurecr[.]io|[0-9]{12}[.]dkr[.]ecr[.][a-z0-9-]+[.]amazonaws[.]com([.]cn)?)$", value.upstream))]) == 0
+    error_message = "pull_through_cache[*].upstream must be docker-hub, ecr-public, github, gitlab, kubernetes, quay or chainguard, or the address of an Azure or ECR registry. Invalid keys: ${join(", ", [for key, value in var.pull_through_cache : key if !contains(["docker-hub", "ecr-public", "github", "gitlab", "kubernetes", "quay", "chainguard"], value.upstream) && !can(regex("^([a-z0-9]+[.]azurecr[.]io|[0-9]{12}[.]dkr[.]ecr[.][a-z0-9-]+[.]amazonaws[.]com([.]cn)?)$", value.upstream))])}."
+  }
+
+  validation {
+    condition     = length([for key, value in var.pull_through_cache : key if contains(["docker-hub", "github", "gitlab", "chainguard"], value.upstream) && value.secret_arn == null || endswith(value.upstream, ".azurecr.io") && value.secret_arn == null]) == 0
+    error_message = "pull_through_cache[*].secret_arn is needed for docker-hub, github, gitlab, chainguard and Azure. Invalid keys: ${join(", ", [for key, value in var.pull_through_cache : key if contains(["docker-hub", "github", "gitlab", "chainguard"], value.upstream) && value.secret_arn == null || endswith(value.upstream, ".azurecr.io") && value.secret_arn == null])}."
+  }
+
+  validation {
+    condition     = length([for key, value in var.pull_through_cache : key if value.secret_arn == null ? false : !can(regex("^arn:aws[a-z-]*:secretsmanager:[a-z0-9-]+:[0-9]{12}:secret:ecr-pullthroughcache/.+$", value.secret_arn))]) == 0
+    error_message = "pull_through_cache[*].secret_arn must be the ARN of a secret with a name that starts with ecr-pullthroughcache/. AWS takes no other. Invalid keys: ${join(", ", [for key, value in var.pull_through_cache : key if value.secret_arn == null ? false : !can(regex("^arn:aws[a-z-]*:secretsmanager:[a-z0-9-]+:[0-9]{12}:secret:ecr-pullthroughcache/.+$", value.secret_arn))])}."
+  }
+
+  validation {
+    condition     = length([for key, value in var.pull_through_cache : key if value.role_arn == null ? false : !can(regex("^arn:aws[a-z-]*:iam::[0-9]{12}:role/.+$", value.role_arn)) || !strcontains(value.upstream, ".dkr.ecr.")]) == 0
+    error_message = "pull_through_cache[*].role_arn must be the ARN of an IAM role, and works only with an ECR registry. Invalid keys: ${join(", ", [for key, value in var.pull_through_cache : key if value.role_arn == null ? false : !can(regex("^arn:aws[a-z-]*:iam::[0-9]{12}:role/.+$", value.role_arn)) || !strcontains(value.upstream, ".dkr.ecr.")])}."
+  }
+}
+
+variable "encryption" {
+  description = "Encryption of the private repositories: customer_key uses kms_key_arn, aws_key uses the key of AWS. ECR always encrypts. Set once: a change needs a new repository, and AWS refuses to delete one with images."
+  type        = string
+  default     = "customer_key"
+  nullable    = false
+
+  validation {
+    condition     = contains(["customer_key", "aws_key"], var.encryption)
+    error_message = "encryption must be customer_key or aws_key. Got \"${var.encryption}\"."
   }
 }
 
 variable "kms_key_arn" {
-  description = "ARN (or key ID, where the service accepts only that form) of the customer managed KMS key that encrypts every resource this module creates. Required. Create the key with security/kms at the root of your stack and pass its arn."
+  description = "ARN of your KMS key for the private repositories. Needed with encryption customer_key. Create it with security/kms."
   type        = string
-  nullable    = false
+  default     = null
 
   validation {
-    condition     = can(regex("^arn:aws[a-z-]*:kms:[a-z0-9-]+:[0-9]{12}:key/(mrk-)?[0-9a-f-]+$", var.kms_key_arn)) || can(regex("^[0-9a-f-]{36}$|^mrk-[0-9a-f]{32}$", var.kms_key_arn))
-    error_message = "kms_key_arn must be a KMS key ARN or key ID. Aliases and AWS managed keys are not accepted."
+    condition     = var.kms_key_arn == null ? true : can(regex("^arn:aws[a-z-]*:kms:[a-z0-9-]+:[0-9]{12}:key/(mrk-[0-9a-f]{32}|[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12})$", var.kms_key_arn))
+    error_message = "kms_key_arn must be the ARN of a KMS key, not an alias. Got \"${coalesce(var.kms_key_arn, "null")}\"."
+  }
+
+  validation {
+    condition     = !(length(var.repositories) > 0) || (var.encryption == "customer_key") == (var.kms_key_arn != null)
+    error_message = "kms_key_arn is needed with encryption customer_key, and must be left out with aws_key."
   }
 }
 
-variable "repository" {
-  description = "Repository settings. image_tag_mutability: IMMUTABLE (default) or IMMUTABLE_WITH_EXCLUSION. image_tag_mutability_exclusions: wildcard tag filters that stay mutable, 1 to 5 with IMMUTABLE_WITH_EXCLUSION and none with IMMUTABLE. force_delete: delete the repository even when it holds images (default false)."
-  type = object({
-    image_tag_mutability            = optional(string, "IMMUTABLE")
-    image_tag_mutability_exclusions = optional(list(string), [])
-    force_delete                    = optional(bool, false)
-  })
+variable "alerts" {
+  description = "Messages to an SNS topic about the private repositories of this call, by a label, off by default. events: image_pushed, image_deleted, scan_finished and critical_findings, which needs basic scanning. enabled = false pauses it. The topic and its key must allow events.amazonaws.com."
+  type = map(object({
+    sns_topic_arn = string
+    events        = optional(set(string), ["critical_findings"])
+    enabled       = optional(bool, true)
+  }))
   default  = {}
   nullable = false
 
   validation {
-    condition     = contains(["IMMUTABLE", "IMMUTABLE_WITH_EXCLUSION"], var.repository.image_tag_mutability)
-    error_message = "repository.image_tag_mutability must be IMMUTABLE or IMMUTABLE_WITH_EXCLUSION; mutable tags are not offered. Got \"${coalesce(var.repository.image_tag_mutability, "null")}\"."
+    condition     = length([for key, value in var.alerts : key if !can(regex("^[a-z][a-z0-9-]*$", key)) || length("${var.application}-${var.environment}-${var.name}-ecr-${key}") > 64]) == 0
+    error_message = "alerts keys must start with a lowercase letter and have only lowercase letters, digits and -, and <application>-<environment>-<name>-ecr-<key> at most 64 characters. Invalid keys: ${join(", ", [for key, value in var.alerts : key if !can(regex("^[a-z][a-z0-9-]*$", key)) || length("${var.application}-${var.environment}-${var.name}-ecr-${key}") > 64])}."
   }
 
   validation {
-    condition     = !contains(["IMMUTABLE", "IMMUTABLE_WITH_EXCLUSION"], var.repository.image_tag_mutability) ? true : var.repository.image_tag_mutability == "IMMUTABLE_WITH_EXCLUSION" ? length(var.repository.image_tag_mutability_exclusions) >= 1 && length(var.repository.image_tag_mutability_exclusions) <= 5 : length(var.repository.image_tag_mutability_exclusions) == 0
-    error_message = "repository.image_tag_mutability_exclusions must hold 1 to 5 filters with IMMUTABLE_WITH_EXCLUSION and none with IMMUTABLE. Got ${length(var.repository.image_tag_mutability_exclusions)} with ${coalesce(var.repository.image_tag_mutability, "null")}."
+    condition     = length([for key, value in var.alerts : key if !can(regex("^arn:aws[a-z-]*:sns:[a-z0-9-]+:[0-9]{12}:[A-Za-z0-9_-]{1,256}$", value.sns_topic_arn))]) == 0
+    error_message = "alerts[*].sns_topic_arn must be the ARN of a standard SNS topic. EventBridge cannot send to a FIFO topic. Invalid keys: ${join(", ", [for key, value in var.alerts : key if !can(regex("^arn:aws[a-z-]*:sns:[a-z0-9-]+:[0-9]{12}:[A-Za-z0-9_-]{1,256}$", value.sns_topic_arn))])}."
   }
 
   validation {
-    condition     = alltrue([for filter in var.repository.image_tag_mutability_exclusions : try(can(regex("^[0-9a-zA-Z._*-]{1,128}$", filter)) && length(regexall("\\*", filter)) <= 2, false)])
-    error_message = "repository.image_tag_mutability_exclusions entries must be 1 to 128 characters of letters, digits and . _ * - with at most 2 *. Invalid: ${join(", ", [for index, filter in var.repository.image_tag_mutability_exclusions : "[${index}] ${filter == null ? "null" : filter}" if !try(can(regex("^[0-9a-zA-Z._*-]{1,128}$", filter)) && length(regexall("\\*", filter)) <= 2, false)])}."
+    condition     = length([for key, value in var.alerts : key if length(value.events) == 0 || length(setsubtract(value.events, ["image_pushed", "image_deleted", "scan_finished", "critical_findings"])) > 0]) == 0
+    error_message = "alerts[*].events must be image_pushed, image_deleted, scan_finished or critical_findings. Invalid keys: ${join(", ", [for key, value in var.alerts : key if length(value.events) == 0 || length(setsubtract(value.events, ["image_pushed", "image_deleted", "scan_finished", "critical_findings"])) > 0])}."
   }
 
   validation {
-    condition     = length(distinct(var.repository.image_tag_mutability_exclusions)) == length(var.repository.image_tag_mutability_exclusions)
-    error_message = "repository.image_tag_mutability_exclusions entries must be unique. Repeated: ${join(", ", distinct([for index, filter in var.repository.image_tag_mutability_exclusions : "[${index}] ${filter == null ? "null" : filter}" if index != try(index(var.repository.image_tag_mutability_exclusions, filter), index)]))}."
-  }
-}
-
-variable "pull_principal_arns" {
-  description = "IAM role ARNs or account root ARNs (arn:<partition>:iam::<account>:root) allowed to pull from the repository. The repository policy grants them ecr:BatchGetImage and ecr:GetDownloadUrlForLayer. Each role also needs pull_policy_json in an IAM policy. No *, users, services or sessions. Order does not matter."
-  type        = list(string)
-  default     = []
-  nullable    = false
-
-  validation {
-    condition     = alltrue([for arn in var.pull_principal_arns : try(can(regex("^arn:aws[a-z-]*:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]+$", arn)) || can(regex("^arn:aws[a-z-]*:iam::[0-9]{12}:root$", arn)), false)])
-    error_message = "pull_principal_arns must hold IAM role ARNs or account root ARNs; *, users, service principals and assumed-role sessions are rejected. Invalid: ${join(", ", [for index, arn in var.pull_principal_arns : "pull_principal_arns[${index}] = ${arn == null ? "null" : arn}" if !try(can(regex("^arn:aws[a-z-]*:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]+$", arn)) || can(regex("^arn:aws[a-z-]*:iam::[0-9]{12}:root$", arn)), false)])}."
-  }
-
-  validation {
-    condition     = length(distinct(var.pull_principal_arns)) == length(var.pull_principal_arns)
-    error_message = "pull_principal_arns must not repeat an ARN. Repeated: ${join(", ", [for index, arn in var.pull_principal_arns : "pull_principal_arns[${index}] = ${arn == null ? "null" : arn}" if index != try(index(var.pull_principal_arns, arn), index)])}."
-  }
-}
-
-variable "push_principal_arns" {
-  description = "IAM role ARNs or account root ARNs (arn:<partition>:iam::<account>:root) allowed to push to the repository. The repository policy grants them the five layer upload and PutImage actions. Each role also needs push_policy_json in an IAM policy. A role that also pulls goes in both lists. No *, users, services or sessions. Order does not matter."
-  type        = list(string)
-  default     = []
-  nullable    = false
-
-  validation {
-    condition     = alltrue([for arn in var.push_principal_arns : try(can(regex("^arn:aws[a-z-]*:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]+$", arn)) || can(regex("^arn:aws[a-z-]*:iam::[0-9]{12}:root$", arn)), false)])
-    error_message = "push_principal_arns must hold IAM role ARNs or account root ARNs; *, users, service principals and assumed-role sessions are rejected. Invalid: ${join(", ", [for index, arn in var.push_principal_arns : "push_principal_arns[${index}] = ${arn == null ? "null" : arn}" if !try(can(regex("^arn:aws[a-z-]*:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]+$", arn)) || can(regex("^arn:aws[a-z-]*:iam::[0-9]{12}:root$", arn)), false)])}."
-  }
-
-  validation {
-    condition     = length(distinct(var.push_principal_arns)) == length(var.push_principal_arns)
-    error_message = "push_principal_arns must not repeat an ARN. Repeated: ${join(", ", [for index, arn in var.push_principal_arns : "push_principal_arns[${index}] = ${arn == null ? "null" : arn}" if index != try(index(var.push_principal_arns, arn), index)])}."
-  }
-}
-
-variable "lifecycle_policy" {
-  description = "Lifecycle policy. create (default true) switches the policy. rules: null keeps the module default (expire untagged images 14 days after push); a map of stable rule id to rule replaces it. Each rule: priority (unique positive integer), description, tag_status (tagged, untagged, any), tag_prefixes or tag_patterns (exactly one for tagged, neither otherwise), count_type (imageCountMoreThan, sinceImagePushed, sinceImagePulled, sinceImageTransitioned), count_number (positive integer), action (expire or archive; default expire)."
-  type = object({
-    create = optional(bool, true)
-    rules = optional(map(object({
-      priority     = number
-      description  = optional(string)
-      tag_status   = string
-      tag_prefixes = optional(list(string), [])
-      tag_patterns = optional(list(string), [])
-      count_type   = string
-      count_number = number
-      action       = optional(string, "expire")
-    })))
-  })
-  default  = {}
-  nullable = false
-
-  validation {
-    condition     = var.lifecycle_policy.create || var.lifecycle_policy.rules == null
-    error_message = "lifecycle_policy.rules must be null when lifecycle_policy.create = false; rules without a policy have no effect. Got rules: ${try(join(", ", keys(var.lifecycle_policy.rules)), "")}."
-  }
-
-  validation {
-    condition     = !var.lifecycle_policy.create || try(length(var.lifecycle_policy.rules) > 0, true)
-    error_message = "lifecycle_policy.rules must not be empty when lifecycle_policy.create = true. Leave rules null for the module default, or set create = false for no lifecycle policy."
-  }
-
-  validation {
-    condition     = var.lifecycle_policy.rules == null ? true : alltrue([for key in keys(var.lifecycle_policy.rules) : can(regex("^[a-z][a-z0-9_]{0,63}$", key))])
-    error_message = "lifecycle_policy.rules keys must match ^[a-z][a-z0-9_]{0,63}$. Invalid: ${var.lifecycle_policy.rules == null ? "" : join(", ", [for key in keys(var.lifecycle_policy.rules) : key if !can(regex("^[a-z][a-z0-9_]{0,63}$", key))])}."
-  }
-
-  validation {
-    condition     = var.lifecycle_policy.rules == null ? true : length(var.lifecycle_policy.rules) <= 50
-    error_message = "lifecycle_policy.rules may hold at most 50 rules (ECR quota). Got ${var.lifecycle_policy.rules == null ? 0 : length(var.lifecycle_policy.rules)}."
-  }
-
-  validation {
-    condition     = var.lifecycle_policy.rules == null ? true : alltrue([for key, rule in var.lifecycle_policy.rules : try(floor(rule.priority) == rule.priority && rule.priority >= 1, false)])
-    error_message = "lifecycle_policy.rules priority must be a positive integer. Invalid: ${var.lifecycle_policy.rules == null ? "" : join(", ", [for key, rule in var.lifecycle_policy.rules : "${key} = ${rule.priority == null ? "null" : rule.priority}" if !try(floor(rule.priority) == rule.priority && rule.priority >= 1, false)])}."
-  }
-
-  validation {
-    condition     = var.lifecycle_policy.rules == null ? true : try(length(distinct([for rule in values(var.lifecycle_policy.rules) : rule.priority])) == length(var.lifecycle_policy.rules), false)
-    error_message = "lifecycle_policy.rules priorities must be unique. Got ${var.lifecycle_policy.rules == null ? "" : join(", ", [for key, rule in var.lifecycle_policy.rules : "${key} = ${rule.priority == null ? "null" : rule.priority}"])}."
-  }
-
-  validation {
-    condition     = var.lifecycle_policy.rules == null ? true : alltrue([for key, rule in var.lifecycle_policy.rules : try(contains(["tagged", "untagged", "any"], rule.tag_status), false)])
-    error_message = "lifecycle_policy.rules tag_status must be tagged, untagged or any. Invalid: ${var.lifecycle_policy.rules == null ? "" : join(", ", [for key, rule in var.lifecycle_policy.rules : "${key} = ${rule.tag_status == null ? "null" : rule.tag_status}" if !try(contains(["tagged", "untagged", "any"], rule.tag_status), false)])}."
-  }
-
-  validation {
-    condition     = var.lifecycle_policy.rules == null ? true : alltrue([for key, rule in var.lifecycle_policy.rules : try(rule.tag_status != "tagged" || (length(rule.tag_prefixes) > 0) != (length(rule.tag_patterns) > 0), false)])
-    error_message = "lifecycle_policy.rules with tag_status = tagged need exactly one of tag_prefixes or tag_patterns, not both. Invalid: ${var.lifecycle_policy.rules == null ? "" : join(", ", [for key, rule in var.lifecycle_policy.rules : key if !try(rule.tag_status != "tagged" || (length(rule.tag_prefixes) > 0) != (length(rule.tag_patterns) > 0), false)])}."
-  }
-
-  validation {
-    condition     = var.lifecycle_policy.rules == null ? true : alltrue([for key, rule in var.lifecycle_policy.rules : try(rule.tag_status == "tagged" || length(rule.tag_prefixes) + length(rule.tag_patterns) == 0, false)])
-    error_message = "lifecycle_policy.rules with tag_status = untagged or any must not set tag_prefixes or tag_patterns. Invalid: ${var.lifecycle_policy.rules == null ? "" : join(", ", [for key, rule in var.lifecycle_policy.rules : key if !try(rule.tag_status == "tagged" || length(rule.tag_prefixes) + length(rule.tag_patterns) == 0, false)])}."
-  }
-
-  validation {
-    condition     = var.lifecycle_policy.rules == null ? true : alltrue([for key, rule in var.lifecycle_policy.rules : try(alltrue([for tag in concat(rule.tag_prefixes, rule.tag_patterns) : length(tag) > 0]) && alltrue([for pattern in rule.tag_patterns : length(regexall("\\*", pattern)) <= 4]), false)])
-    error_message = "lifecycle_policy.rules tag_prefixes and tag_patterns entries must be non-empty, and each tag pattern may hold at most 4 *. Invalid: ${var.lifecycle_policy.rules == null ? "" : join(", ", [for key, rule in var.lifecycle_policy.rules : key if !try(alltrue([for tag in concat(rule.tag_prefixes, rule.tag_patterns) : length(tag) > 0]) && alltrue([for pattern in rule.tag_patterns : length(regexall("\\*", pattern)) <= 4]), false)])}."
-  }
-
-  validation {
-    condition     = var.lifecycle_policy.rules == null ? true : alltrue([for key, rule in var.lifecycle_policy.rules : try(contains(["imageCountMoreThan", "sinceImagePushed", "sinceImagePulled", "sinceImageTransitioned"], rule.count_type), false)])
-    error_message = "lifecycle_policy.rules count_type must be imageCountMoreThan, sinceImagePushed, sinceImagePulled or sinceImageTransitioned. Invalid: ${var.lifecycle_policy.rules == null ? "" : join(", ", [for key, rule in var.lifecycle_policy.rules : "${key} = ${rule.count_type == null ? "null" : rule.count_type}" if !try(contains(["imageCountMoreThan", "sinceImagePushed", "sinceImagePulled", "sinceImageTransitioned"], rule.count_type), false)])}."
-  }
-
-  validation {
-    condition     = var.lifecycle_policy.rules == null ? true : alltrue([for key, rule in var.lifecycle_policy.rules : try(floor(rule.count_number) == rule.count_number && rule.count_number >= 1, false)])
-    error_message = "lifecycle_policy.rules count_number must be a positive integer. Invalid: ${var.lifecycle_policy.rules == null ? "" : join(", ", [for key, rule in var.lifecycle_policy.rules : "${key} = ${rule.count_number == null ? "null" : rule.count_number}" if !try(floor(rule.count_number) == rule.count_number && rule.count_number >= 1, false)])}."
-  }
-
-  validation {
-    condition     = var.lifecycle_policy.rules == null ? true : alltrue([for key, rule in var.lifecycle_policy.rules : try(contains(["expire", "archive"], rule.action), false)])
-    error_message = "lifecycle_policy.rules action must be expire or archive. Invalid: ${var.lifecycle_policy.rules == null ? "" : join(", ", [for key, rule in var.lifecycle_policy.rules : "${key} = ${rule.action == null ? "null" : rule.action}" if !try(contains(["expire", "archive"], rule.action), false)])}."
-  }
-
-  validation {
-    condition     = var.lifecycle_policy.rules == null ? true : alltrue([for key, rule in var.lifecycle_policy.rules : try(rule.count_type != "sinceImageTransitioned" || (rule.action == "expire" && rule.count_number >= 90), false)])
-    error_message = "lifecycle_policy.rules with count_type = sinceImageTransitioned must use action = expire and count_number of at least 90 (days in archive before deletion). Invalid: ${var.lifecycle_policy.rules == null ? "" : join(", ", [for key, rule in var.lifecycle_policy.rules : key if !try(rule.count_type != "sinceImageTransitioned" || (rule.action == "expire" && rule.count_number >= 90), false)])}."
-  }
-
-  # Rules with count_type = sinceImageTransitioned select archived images; all others select
-  # standard images. ECR evaluates the ordering rules below within one storage class.
-  validation {
-    condition     = var.lifecycle_policy.rules == null ? true : try(alltrue([for class in ["standard", "archive"] : length([for key, rule in var.lifecycle_policy.rules : key if rule.tag_status == "untagged" && (rule.count_type == "sinceImageTransitioned" ? "archive" : "standard") == class]) <= 1]), false)
-    error_message = "lifecycle_policy.rules may hold at most one tag_status = untagged rule per storage class (standard, or archive for sinceImageTransitioned). Untagged rules: ${try(join("; ", [for class in ["standard", "archive"] : "${class}: ${join(", ", [for key, rule in var.lifecycle_policy.rules : key if rule.tag_status == "untagged" && (rule.count_type == "sinceImageTransitioned" ? "archive" : "standard") == class])}" if length([for key, rule in var.lifecycle_policy.rules : key if rule.tag_status == "untagged" && (rule.count_type == "sinceImageTransitioned" ? "archive" : "standard") == class]) > 1]), "")}."
-  }
-
-  validation {
-    condition     = var.lifecycle_policy.rules == null ? true : try(alltrue(flatten([for any_key, any_rule in var.lifecycle_policy.rules : [for key, rule in var.lifecycle_policy.rules : any_rule.priority > rule.priority if rule.tag_status != "any" && (rule.count_type == "sinceImageTransitioned") == (any_rule.count_type == "sinceImageTransitioned")] if any_rule.tag_status == "any"])), false)
-    error_message = "lifecycle_policy.rules with tag_status = any must have a higher priority number than every tagged and untagged rule of the same storage class, so ECR evaluates them last. Out of order: ${try(join(", ", flatten([for any_key, any_rule in var.lifecycle_policy.rules : [for key, rule in var.lifecycle_policy.rules : "${any_key} (any, priority ${any_rule.priority}) is not after ${key} (priority ${rule.priority})" if rule.tag_status != "any" && (rule.count_type == "sinceImageTransitioned") == (any_rule.count_type == "sinceImageTransitioned") && any_rule.priority <= rule.priority] if any_rule.tag_status == "any"])), "")}."
-  }
-
-  validation {
-    condition     = var.lifecycle_policy.rules == null ? true : try(alltrue([for class in ["standard", "archive"] : length(distinct(flatten([for rule in values(var.lifecycle_policy.rules) : concat(rule.tag_prefixes, rule.tag_patterns) if(rule.count_type == "sinceImageTransitioned" ? "archive" : "standard") == class]))) == length(flatten([for rule in values(var.lifecycle_policy.rules) : concat(rule.tag_prefixes, rule.tag_patterns) if(rule.count_type == "sinceImageTransitioned" ? "archive" : "standard") == class]))]), false)
-    error_message = "lifecycle_policy.rules must not repeat a tag prefix or tag pattern across rules of the same storage class. Repeated: ${try(join("; ", flatten([for class in ["standard", "archive"] : [for tag in distinct(flatten([for rule in values(var.lifecycle_policy.rules) : concat(rule.tag_prefixes, rule.tag_patterns) if(rule.count_type == "sinceImageTransitioned" ? "archive" : "standard") == class])) : "${class} \"${tag}\" in ${join(", ", [for key, rule in var.lifecycle_policy.rules : key if(rule.count_type == "sinceImageTransitioned" ? "archive" : "standard") == class && contains(concat(rule.tag_prefixes, rule.tag_patterns), tag)])}" if length(flatten([for rule in values(var.lifecycle_policy.rules) : [for item in concat(rule.tag_prefixes, rule.tag_patterns) : item if item == tag] if(rule.count_type == "sinceImageTransitioned" ? "archive" : "standard") == class])) > 1]])), "")}."
+    condition     = length(var.alerts) == 0 || length(var.repositories) > 0
+    error_message = "alerts need a repository in repositories."
   }
 }

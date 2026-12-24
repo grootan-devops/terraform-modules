@@ -397,11 +397,6 @@ variable "exclusive_records" {
   type        = bool
   default     = false
   nullable    = false
-
-  validation {
-    condition     = !var.exclusive_records || length(var.traffic_policies) == 0
-    error_message = "exclusive_records does not work with traffic_policies: it would delete the records that a policy makes."
-  }
 }
 
 variable "health_checks" {
@@ -532,41 +527,6 @@ variable "cidr_collections" {
   validation {
     condition     = length([for key, value in var.cidr_collections : key if length(flatten([for ranges in values(value.locations) : [for range in ranges : range if !try(can(cidrhost(range, 0)) && tonumber(split("/", range)[1]) <= (strcontains(range, ":") ? 48 : 24), false)]])) > 0 || anytrue([for ranges in values(value.locations) : length(ranges) == 0])]) == 0
     error_message = "cidr_collections[*].locations need at least one range each: IPv4 from /0 to /24, IPv6 from /0 to /48. Invalid keys: ${join(", ", [for key, value in var.cidr_collections : key if length(flatten([for ranges in values(value.locations) : [for range in ranges : range if !try(can(cidrhost(range, 0)) && tonumber(split("/", range)[1]) <= (strcontains(range, ":") ? 48 : 24), false)]])) > 0 || anytrue([for ranges in values(value.locations) : length(ranges) == 0])])}."
-  }
-}
-
-variable "traffic_policies" {
-  description = "Traffic Flow policies, by a label: a tree of routing rules in one JSON document, with a comment. records use the policy for a name: description (required), name and ttl. Each record has a fixed monthly price. For most needs records with routing are enough and cheaper."
-  type = map(object({
-    document = string
-    comment  = optional(string, null)
-    records = optional(map(object({
-      description = string
-      name        = optional(string, "")
-      ttl         = optional(number, 60)
-    })), {})
-  }))
-  default  = {}
-  nullable = false
-
-  validation {
-    condition     = length([for key, value in var.traffic_policies : key if !can(regex("^[a-z][a-z0-9_-]{0,62}$", key))]) == 0
-    error_message = "traffic_policies keys must start with a lowercase letter and have only lowercase letters, digits, _ and -, at most 63. Invalid keys: ${join(", ", [for key, value in var.traffic_policies : key if !can(regex("^[a-z][a-z0-9_-]{0,62}$", key))])}."
-  }
-
-  validation {
-    condition     = length([for key, value in var.traffic_policies : key if !can(jsondecode(value.document).StartRule) && !can(jsondecode(value.document).StartEndpoint) || length(value.document) > 102400]) == 0
-    error_message = "traffic_policies[*].document must be JSON with StartRule or StartEndpoint, at most 102400 characters. Invalid keys: ${join(", ", [for key, value in var.traffic_policies : key if !can(jsondecode(value.document).StartRule) && !can(jsondecode(value.document).StartEndpoint) || length(value.document) > 102400])}."
-  }
-
-  validation {
-    condition     = length([for key, value in var.traffic_policies : key if !try(value.comment == null ? true : length(value.comment) <= 1024, false)]) == 0
-    error_message = "traffic_policies[*].comment must be at most 1024 characters. Invalid keys: ${join(", ", [for key, value in var.traffic_policies : key if !try(value.comment == null ? true : length(value.comment) <= 1024, false)])}."
-  }
-
-  validation {
-    condition     = length([for key, value in var.traffic_policies : key if length([for record in values(value.records) : record if !try(length(trimspace(record.description)) >= 3 && length(record.description) <= 256 && record.ttl >= 0 && record.ttl <= 2147483647, false)]) > 0]) == 0
-    error_message = "traffic_policies[*].records need a description of 3 to 256 characters, and a ttl from 0 to 2147483647. Invalid keys: ${join(", ", [for key, value in var.traffic_policies : key if length([for record in values(value.records) : record if !try(length(trimspace(record.description)) >= 3 && length(record.description) <= 256 && record.ttl >= 0 && record.ttl <= 2147483647, false)]) > 0])}."
   }
 }
 

@@ -10,126 +10,153 @@ terraform {
 }
 
 provider "aws" {
-  region = "us-east-1"
+  region = "eu-west-1"
 }
 
-variable "deployer_role_arn" {
-  description = "ARN of the role that applies Terraform. It needs kms:CreateGrant and kms:DescribeKey on the key (granted below) and kms:RetireGrant in its own IAM policy."
-  type        = string
-}
-
-# The key the repository is encrypted with. The deployer gets kms:CreateGrant (for AWS resources
-# only) and kms:DescribeKey; ECR then uses the grants it creates on the key.
 module "kms" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
 
-  application = "orders"
+  application = "shop"
   environment = "prod"
   name        = "images"
-
-  grant_user_arns = { deployer = var.deployer_role_arn }
-  key_user_arns   = { deployer = var.deployer_role_arn }
+  service_principals = {
+    events = {
+      service            = "events.amazonaws.com"
+      actions            = ["kms:GenerateDataKey", "kms:Decrypt"]
+      encryption_context = { "aws:sns:topicArn" = "arn:aws:sns:eu-west-1:111122223333:shop-prod-image-alerts" }
+    }
+  }
 }
 
-# ECS task execution role that pulls the image; it gets pull_policy_json as an inline policy.
-module "task_execution_role" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
+module "alerts" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
 
-  application      = "orders"
-  environment      = "prod"
-  name             = "api-task-execution"
-  trusted_services = ["ecs-tasks.amazonaws.com"]
-  inline_policies  = { ecr-pull = { json = module.ecr.pull_policy_json } }
+  application = "shop"
+  environment = "prod"
+  name        = "image-alerts"
+  kms_key_arn = module.kms.arn
+
+  policy_statements = {
+    EventBridge = {
+      actions            = ["SNS:Publish"]
+      service_principals = ["events.amazonaws.com"]
+      conditions         = [{ test = "StringEquals", variable = "aws:SourceAccount", values = ["111122223333"] }]
+    }
+  }
 }
 
-# CodeBuild role that builds and pushes the image; it gets push_policy_json as an inline policy.
-module "image_builder_role" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
+module "docker_hub_login" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/secrets-manager?ref=<version>"
 
-  application      = "orders"
-  environment      = "prod"
-  name             = "image-builder"
-  trusted_services = ["codebuild.amazonaws.com"]
-  inline_policies  = { ecr-push = { json = module.ecr.push_policy_json } }
+  application = "shop"
+  environment = "prod"
+  name        = "docker-hub"
+  secret_name = "ecr-pullthroughcache/docker-hub"
+  kms_key_arn = module.kms.arn
+}
+
+module "registry" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/account-settings/ecr?ref=<version>"
+
+  application   = "shop"
+  environment   = "prod"
+  name          = "registry"
+  scanning      = { type = "BASIC", scan_on_push = ["*"] }
+  blob_mounting = true
+
+  replication = {
+    spare = { regions = ["us-east-1"], prefixes = ["shop-prod-"] }
+  }
 }
 
 module "ecr" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/compute/ecr?ref=<version>"
 
-  application = "orders"
+  application = "shop"
   environment = "prod"
-  name        = "api"
+  name        = "images"
+  encryption  = "customer_key"
   kms_key_arn = module.kms.arn
+  tags        = { Team = "platform" }
 
-  tags = { DataClassification = "internal" }
-
-  # Every tag is immutable except the moving dev-* tags.
-  repository = {
-    image_tag_mutability            = "IMMUTABLE_WITH_EXCLUSION"
-    image_tag_mutability_exclusions = ["dev-*"]
-    force_delete                    = false
+  defaults = {
+    immutable_tags             = true
+    changeable_tags            = ["latest"]
+    delete_untagged_after_days = 7
+    keep_last                  = 50
+    pull_from                  = ["444455556666"]
   }
 
-  pull_principal_arns = [module.task_execution_role.arn]
-  push_principal_arns = [module.image_builder_role.arn]
-
-  # Rules are listed in any order; the module emits them by priority. Archived images cannot be
-  # pulled until restored, so check the AWS lifecycle policy preview before adding an archive rule.
-  lifecycle_policy = {
-    rules = {
-      expire_untagged = {
-        priority     = 1
-        description  = "Expire untagged images 7 days after push."
-        tag_status   = "untagged"
-        count_type   = "sinceImagePushed"
-        count_number = 7
-      }
-      keep_releases = {
-        priority     = 2
-        description  = "Keep the 50 most recent release images."
-        tag_status   = "tagged"
-        tag_patterns = ["v*.*.*"]
-        count_type   = "imageCountMoreThan"
-        count_number = 50
-      }
-      expire_dev = {
-        priority     = 3
-        description  = "Expire dev images 30 days after push."
-        tag_status   = "tagged"
-        tag_prefixes = ["dev-"]
-        count_type   = "sinceImagePushed"
-        count_number = 30
-      }
-      archive_stale = {
-        priority     = 4
-        description  = "Archive images not pulled for 180 days."
-        tag_status   = "any"
-        count_type   = "sinceImagePulled"
-        count_number = 180
-        action       = "archive"
-      }
-      delete_archived = {
-        priority     = 5
-        description  = "Delete images archived for more than 365 days."
-        tag_status   = "any"
-        count_type   = "sinceImageTransitioned"
-        count_number = 365
-      }
+  repositories = {
+    api = {}
+    web = { keep_last = 20 }
+    worker = {
+      archive_unused_after_days    = 90
+      delete_archived_after_days   = 180
+      pull_from_lambda_in_accounts = ["111122223333", "444455556666"]
+    }
+    preview = {
+      immutable_tags             = false
+      changeable_tags            = []
+      delete_untagged_after_days = 1
+      pull_from                  = []
+      force_delete               = true
+      tags                       = { Purpose = "pull-requests" }
+    }
+    base = { repository_name = "base/node", pull_from_organization_id = "o-abcdefghij" }
+    nginx = {
+      repository_name = "docker-hub/library/nginx"
+      immutable_tags  = false
+      lifecycle_policy_json = jsonencode({
+        rules = [{
+          rulePriority = 1
+          description  = "Delete copies that nobody pulled for a month"
+          selection    = { tagStatus = "any", countType = "sinceImagePulled", countUnit = "days", countNumber = 30 }
+          action       = { type = "expire" }
+        }]
+      })
     }
   }
+
+  public_defaults = {
+    architectures     = ["x86-64", "ARM 64"]
+    operating_systems = ["Linux"]
+  }
+
+  public_repositories = {
+    cli = {
+      description = "Command line tool of the shop"
+      about       = "# Shop CLI"
+      usage       = "docker run public.ecr.aws/example/shop-images-cli"
+    }
+    sdk = { description = "Build image for partners", architectures = ["x86-64"] }
+  }
+
+  pull_through_cache = {
+    docker-hub = { upstream = "docker-hub", secret_arn = module.docker_hub_login.arn }
+    kubernetes = { upstream = "kubernetes" }
+  }
+
+  alerts = {
+    findings = { sns_topic_arn = module.alerts.arn, events = ["critical_findings"] }
+    deleted  = { sns_topic_arn = module.alerts.arn, events = ["image_deleted"], enabled = false }
+  }
 }
 
-output "repository_url" {
-  description = "Image reference prefix for docker push and pull."
-  value       = module.ecr.repository_url
-}
+module "pipeline_role" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
 
-output "repository_arn" {
-  description = "Repository ARN."
-  value       = module.ecr.arn
-}
+  application = "shop"
+  environment = "prod"
+  name        = "pipeline"
+  trusted_oidc = {
+    github = {
+      provider_arn = "arn:aws:iam::111122223333:oidc-provider/token.actions.githubusercontent.com"
+      subjects     = ["repo:example/shop:ref:refs/heads/main"]
+    }
+  }
 
-output "kms_key_arn" {
-  description = "Key that encrypts the repository."
-  value       = module.ecr.kms_key_arn
+  inline_policies = {
+    push-api = { json = module.ecr.push_policy_json["api"] }
+  }
 }

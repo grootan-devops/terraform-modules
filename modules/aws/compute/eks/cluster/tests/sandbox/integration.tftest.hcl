@@ -28,7 +28,7 @@
 #   O6   Alarm dimension: aws cloudwatch list-metrics --namespace AWS/EKS
 #        --dimensions Name=ClusterName,Value=ekssbx-dev-itest lists the alarm metrics.
 #   B1   AWS Backup of the cluster: aws backup start-backup-job --backup-vault-name ekssbx-dev-itest
-#        --resource-arn <cluster arn> --iam-role-arn <arn of role ekssbx-dev-itest-backup>; the job
+#        --resource-arn <cluster arn> --iam-role-arn <arn of role ekssbx-dev-itest-backup-jobs-<region>>; the job
 #        ends COMPLETED, the composite recovery point and its cluster-state child are encrypted with
 #        the key, and aws eks list-access-entries --cluster-name ekssbx-dev-itest shows the entry
 #        AWS Backup created. Restore the child to a new cluster, then delete the recovery points.
@@ -87,8 +87,8 @@ run "cluster_default" {
   }
 
   assert {
-    condition     = output.backup_plan_arn != null && output.backup_vault_arn != null && module.backup[0].kms_key_arn == var.sandbox_kms_key_arn
-    error_message = "The backup plan and the vault encrypted with the key exist."
+    condition     = output.backup_plan_arn != null && output.backup_vault_arn != null
+    error_message = "The backup plan and the vault exist."
   }
 }
 

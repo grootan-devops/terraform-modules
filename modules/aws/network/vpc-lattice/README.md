@@ -61,8 +61,8 @@ flowchart LR
 | VPCs with the same address ranges | VPC Lattice. Peering and a transit gateway cannot do it |
 | Two VPCs that must reach each other on every port | `network/vpc-peering` |
 | Many whole networks, also a VPN or an office | `network/transit-gateway` |
-| Visitors from the internet | `network/alb` or `network/cloudfront`. Lattice is private |
-| An app in one VPC, for callers in that VPC | `network/alb` or `network/nlb` |
+| Visitors from the internet | `network/load-balancer` or `network/cloudfront`. Lattice is private |
+| An app in one VPC, for callers in that VPC | `network/load-balancer` |
 
 #### Who joins which network
 

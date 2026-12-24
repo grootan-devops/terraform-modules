@@ -32,13 +32,6 @@ resource "aws_ssm_patch_baseline" "this" {
   }
 }
 
-resource "aws_ssm_default_patch_baseline" "this" {
-  for_each = { for key, baseline in var.patch_baselines : baseline.operating_system => key if baseline.default }
-
-  operating_system = each.key
-  baseline_id      = aws_ssm_patch_baseline.this[each.value].id
-}
-
 resource "aws_ssm_association" "this" {
   for_each = local.associations
 
@@ -73,6 +66,4 @@ resource "aws_ssm_association" "this" {
       s3_region      = output_location.value.region
     }
   }
-
-  depends_on = [aws_ssm_default_patch_baseline.this]
 }

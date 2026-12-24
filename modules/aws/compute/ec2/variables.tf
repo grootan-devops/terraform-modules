@@ -557,7 +557,7 @@ variable "purchase" {
 }
 
 variable "target_group_arns" {
-  description = "Load balancer target groups the instances register with: label to target group ARN (for example from network/alb), attached as traffic sources of type elbv2. Same account, Region and VPC as the group; at most 50. The caller adds an ingress rule from the load balancer security group (security_group.ingress with referenced_security_group_id)."
+  description = "Load balancer target groups the instances register with: label to target group ARN (for example from network/load-balancer), attached as traffic sources of type elbv2. Same account, Region and VPC as the group; at most 50. The caller adds an ingress rule from the load balancer security group (security_group.ingress with referenced_security_group_id)."
   type        = map(string)
   default     = {}
   nullable    = false

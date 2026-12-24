@@ -23,7 +23,7 @@ caller stack
     terraform_data.kms_key                    replaces the cluster when kms_key_arn changes
     aws_eks_access_entry.this                 per access.entries key
     aws_eks_access_policy_association.this    per entry policy key (<entry>/<policy>)
-    module.backup (storage/backup)            vault (kms_key_arn), daily plan, selection "eks" by cluster ARN
+    module.backup (storage/backup)            vault (kms_key_arn), daily plan "cluster", by cluster ARN
     module.alarms (cloudwatch/alarm)          AWS/EKS alarms, off by default
 ```
 
@@ -35,7 +35,7 @@ caller stack
 | `aws_security_group`, `aws_vpc_security_group_ingress_rule` | Owned | `security_group.create` (default true); one rule per `api_ingress` key |
 | `aws_eks_access_entry`, `aws_eks_access_policy_association` | Owned | One per `access.entries` key and per entry policy |
 | `terraform_data.kms_key` | Owned | Always (replacement trigger, no AWS object) |
-| Backup vault, plan, selection `eks` and backup role (child `storage/backup`) | Owned (vault referenced when `backup.vault = "existing"`) | `backup.create = true` (default) |
+| Backup vault, plan, selection and backup role (child `storage/backup`) | Owned (vault referenced when `backup.vault = "existing"`) | `backup.create = true` (default) |
 | CloudWatch alarms (child `observability/cloudwatch/alarm`) | Owned | `alarms.create = true` |
 | KMS key, VPC, subnets, extra security groups, IAM principals of access entries | Referenced | Inputs; the module never creates or changes them |
 | EKS-created cluster security group | Referenced (output only) | EKS creates it; the module never adds rules to it |
@@ -123,8 +123,8 @@ section 3.2). It is on by default.
   already encrypted with `kms_key_arn`). Cross-Region copy is `backup.copy_to_vault_arn`, off by
   default.
 - **Plan and selection.** One daily rule `daily` at `cron(0 5 ? * * *)` UTC keeps recovery points
-  `backup.retention_days` (35). The one selection `eks` names this cluster by ARN. The backup role
-  `<rendered>-backup` has `AWSBackupServiceRolePolicyForBackup`, which covers the cluster state and
+  `backup.retention_days` (35). The plan `cluster` names this cluster by ARN. The backup role
+  `<rendered>-backup-jobs-<region>` has `AWSBackupServiceRolePolicyForBackup`, which covers the cluster state and
   EBS and EFS persistent volumes. S3 persistent volumes need the S3 backup policies, which this module
   does not add (S3 CSI volumes then fail as child jobs).
 - **What a recovery point holds.** A composite recovery point with one child for the cluster state
@@ -133,14 +133,14 @@ section 3.2). It is on by default.
   persistent volume provisioned by the EBS, EFS or S3 CSI driver. Container images, VPCs and
   auto-generated objects (nodes, events, leases, Jobs) are not included.
 - **Prerequisites (caller).** AWS Backup needs no opt-in for EKS (the opt-in applies only to Aurora,
-  Neptune and DocumentDB). `aws_backup_region_settings` is account and Region wide, out of scope. Authentication mode API is fixed here, which AWS Backup
+  Neptune and DocumentDB). The opt-in is in `account-settings/backup`. Authentication mode API is fixed here, which AWS Backup
   needs: it creates its own access entry for the backup role in the cluster. That entry is not
   managed by this module. Namespaced custom resources must support listing across all namespaces.
 - **Not supported by AWS Backup:** in-tree or CSI-migrated volumes, S3 prefixes, EFS subpath mounts,
   cross-account EFS, FSx, Outposts. These produce failed child jobs and a `Partial` composite.
 - **Restore procedure.** In AWS Backup, pick the composite recovery point of the vault and restore
   the cluster-state child to a new or existing cluster, then the persistent-volume children. Schedule
-  a restore test (`storage/backup` `restore_testing`). The sandbox test lists the commands (B1).
+  a restore test (`storage/backup` `restore_tests`). The sandbox test lists the commands (B1).
 - **Off switch.** A cluster that keeps no state can set `backup.create = false`.
 - Backup job alarms and notifications belong to `storage/backup`; this module does not pass them.
 - Deletion protection is on by default. A vault with recovery points cannot be destroyed until they

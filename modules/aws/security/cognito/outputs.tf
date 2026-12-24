@@ -5,7 +5,7 @@ output "id" {
 }
 
 output "arn" {
-  description = "ARN of the user pool. For network/alb, network/waf (association_arns) and security/verified-permissions."
+  description = "ARN of the user pool. For network/load-balancer, network/waf (association_arns) and security/verified-permissions."
   type        = string
   value       = aws_cognito_user_pool.this.arn
 }
@@ -17,13 +17,13 @@ output "issuer_url" {
 }
 
 output "client_ids" {
-  description = "Label to ID of each client. For the app, network/alb and the audience of integration/api-gateway/http."
+  description = "Label to ID of each client. For the app, network/load-balancer and the audience of integration/api-gateway/http."
   type        = map(string)
   value       = local.client_ids
 }
 
 output "sign_in_domain" {
-  description = "Your own domain, or else the prefix, for user_pool_domain of network/alb. Null without domain."
+  description = "Your own domain, or else the prefix, for domain of login in network/load-balancer. Null without domain."
   type        = string
   value       = try(aws_cognito_user_pool_domain.this["custom"].domain, aws_cognito_user_pool_domain.this["prefix"].domain, null)
 }

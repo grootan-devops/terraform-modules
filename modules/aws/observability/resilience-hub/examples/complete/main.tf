@@ -322,7 +322,6 @@ module "resilience" {
   }
 
   failure_test_logs = { create = true, retention_in_days = 30 }
-  safety_lever      = { stop_all = false, reason = "Failure tests are allowed" }
 }
 
 module "data_account_role" {

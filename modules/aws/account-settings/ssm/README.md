@@ -29,6 +29,7 @@ flowchart LR
 | `aws_ssm_service_setting.this["/ssm/automation/enable-adaptive-concurrency"]` | When asked | `automation_adaptive_concurrency` |
 | `aws_ssm_service_setting.default_host_management[0]`, `module.host_role[0]` | When asked | `default_host_management` |
 | `terraform_data.region` | Always. It remembers the Region for the names of roles, so that `depends_on` on the module never makes a new role. Nothing in AWS | - |
+| `aws_ssm_default_patch_baseline.this["<system>"]` | One per entry | `default_patch_baselines` |
 | `aws_ssm_document.session_manager[0]` (`SSM-SessionManagerRunShell`) | When asked | `session_manager`, `session_logs` |
 | `module.session_log_group[0]` | When asked | `session_logs` |
 | `module.automation_log_group[0]` and its two settings | When asked | `automation_logs` |
@@ -108,12 +109,18 @@ session_access = {
 `automation_log_policy_json`. For the runbooks of AWS, the role or user that starts them needs it. It has `logs:CreateLogGroup` only for this log group,
 because AWS asks for it.
 
+#### Default patch baseline
+
+`default_patch_baselines = { AMAZON_LINUX_2023 = module.patching.patch_baseline_ids["linux"] }` makes your rules count for **every** node of this account and Region with that system,
+also those of other teams. Make the baseline with [`security/ssm/patching`](../../security/ssm/patching/README.md). It does not change a patch policy of Quick Setup.
+
 #### Destroy and removing a setting
 
 | Setting | After a destroy, or after you remove the input |
 | --- | --- |
 | All service settings | The default of AWS: parameters are Standard with normal throughput, no Default Host Management. **Public documents may be possible again** |
 | `SSM-SessionManagerRunShell` | Deleted. Sessions run without your key and without a log |
+| `default_patch_baselines` | The baseline of AWS is the default again |
 | Log groups | Deleted with their logs |
 
 #### Accounts and Regions
@@ -130,6 +137,7 @@ because AWS asks for it.
 | Resource | Argument | Input |
 | --- | --- | --- |
 | `aws_ssm_service_setting` | `setting_id`, `setting_value` | One input for each setting |
+| `aws_ssm_default_patch_baseline` | `operating_system`, `baseline_id` | `default_patch_baselines` |
 | `aws_ssm_document` | `content` | `session_manager`, `session_logs`, `encryption`, `kms_key_arn` |
 | | `name`, `document_type`, `document_format` | Fixed by AWS |
 | | `tags` | `tags` plus the governance tags |
@@ -195,6 +203,10 @@ in use was deprecated in the provider.
 ### Minimal Working Example
 
 ```hcl
+provider "aws" {
+  region = "us-east-1"
+}
+
 module "ssm_settings" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/account-settings/ssm?ref=<version>"
 
@@ -214,17 +226,6 @@ The policy `servers` must exist. All IDs are placeholders. `kms_key_arn` cannot 
 `default_host_management.role` with its other fields.
 
 ```hcl
-terraform {
-  required_version = ">= 1.17.0"
-
-  required_providers {
-    aws = {
-      source  = "hashicorp/aws"
-      version = ">= 6.75.0"
-    }
-  }
-}
-
 provider "aws" {
   region = local.region
 }
@@ -279,6 +280,8 @@ module "ssm_settings" {
   parameter_store_default_tier      = "Intelligent-Tiering"
   parameter_store_higher_throughput = false
   automation_adaptive_concurrency   = true
+
+  default_patch_baselines = { AMAZON_LINUX_2023 = "pb-0123456789abcdef0" }
 
   default_host_management = {
     managed_policy_arns      = ["arn:aws:iam::aws:policy/CloudWatchAgentServerPolicy"]
@@ -351,6 +354,7 @@ module "ssm_settings_frankfurt" {
 | `session_access` | Label to the tags that a node must have, such as `{ orders = { Application = "shop" } }`. Needs `session_manager` | `map(map(string))` | `{}` | No |
 | `session_logs` | `{ create = false, retention_in_days = 3 }`. Needs `session_manager` | `object({...})` | `{}` | No |
 | `automation_logs` | `{ create = false, retention_in_days = 3 }` | `object({...})` | `{}` | No |
+| `default_patch_baselines` | Operating system to the ID of the patch baseline that counts for every node | `map(string)` | `{}` | No |
 
 ## Outputs Specification
 

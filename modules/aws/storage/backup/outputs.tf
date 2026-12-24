@@ -1,44 +1,49 @@
 output "id" {
-  description = "Name of the backup vault (created or existing)."
+  description = "Name of the vault."
+  type        = string
   value       = local.vault_name
 }
 
 output "arn" {
-  description = "ARN of the backup vault (created or existing)."
+  description = "ARN of the vault, for copy_to[*].vault_arn of another call."
+  type        = string
   value       = local.vault_arn
+  depends_on  = [aws_backup_vault_policy.this]
 }
 
-output "name" {
-  description = "Name of the backup vault (created or existing)."
-  value       = local.vault_name
+output "plan_ids" {
+  description = "Name of each plan to its ID, for backup.plan_id of modules such as database/dsql and storage/s3/standard."
+  type        = map(string)
+  value       = { for key, plan in aws_backup_plan.this : key => plan.id }
 }
 
-output "vault_arn" {
-  description = "ARN of the backup vault (created or existing). Pass it to integration/sns publishers for vault notifications."
-  value       = local.vault_arn
-}
-
-output "backup_plan_arn" {
-  description = "ARN of the backup plan. null when plan.create = false."
-  value       = one(values(aws_backup_plan.this)[*].arn)
+output "plan_arns" {
+  description = "Name of each plan to its ARN."
+  type        = map(string)
+  value       = { for key, plan in aws_backup_plan.this : key => plan.arn }
 }
 
 output "role_arn" {
-  description = "ARN of the service role used by the backup and restore testing selections: the created role, role.arn, or null when no role is created or given."
+  description = "ARN of the role that makes the backups, for backup.role_arn of the same modules and the policy of other keys. Null without plans and restore tests."
+  type        = string
   value       = local.role_arn
+  depends_on  = [module.role]
 }
 
-output "kms_key_arn" {
-  description = "ARN of the caller's KMS key that encrypts the vault, read back from KMS. Never null."
-  value       = data.aws_kms_key.this.arn
-}
-
-output "restore_testing_plan_arn" {
-  description = "ARN of the restore testing plan. null when restore_testing.create = false."
-  value       = one(values(aws_backup_restore_testing_plan.this)[*].arn)
+output "air_gapped_vault_arn" {
+  description = "ARN of the air-gapped vault, to share it with security/ram. Null without one."
+  type        = string
+  value       = one(aws_backup_logically_air_gapped_vault.this[*].arn)
 }
 
 output "alarm_arns" {
-  description = "Map of alarm key to alarm ARN. Empty when alarms.create = false."
+  description = "Alarm key to alarm ARN, for a composite alarm. Empty when alarms are off."
+  type        = map(string)
   value       = module.alarms.alarm_arns
+}
+
+output "alert_rule_arns" {
+  description = "Label of each alert to the ARN of its EventBridge rule. Use it in the policy of the SNS topic."
+  type        = map(string)
+  value       = { for key, rule in aws_cloudwatch_event_rule.alert : key => rule.arn }
 }

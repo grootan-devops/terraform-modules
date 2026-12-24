@@ -4,7 +4,7 @@ A test root, not a module for callers. It wires `security/kms`, `network/vpc` an
 way a stack does: the key is created first with statements KP1 and KP2 for the Auto Scaling
 service-linked role (`key_user_arns` and `grant_user_arns`), and its `arn` is passed to the EC2
 module as `kms_key_arn`. The VPC's `id` and `subnet_ids["private"]` feed `network`. A literal target
-group ARN stands in for `network/alb`, which is not built yet.
+group ARN stands in for `network/load-balancer`.
 
 `tests/ec2_fleet.tftest.hcl` is plan-only with a mock provider (no AWS calls, account
 `111122223333`). `override_during = plan` makes the mocked computed values known at plan. Real child modules: `security/kms`, `security/iam/role` and

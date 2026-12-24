@@ -10,37 +10,44 @@ locals {
 
   tags = merge(var.tags, local.governance_tags)
 
-  # Names are lowercased so record keys and the names ACM returns match. ACM adds domain_name to the
-  # alternative names itself, so it is left out of the list the module sends.
-  domain_name               = lower(var.certificate.domain_name)
-  subject_alternative_names = sort(setsubtract([for san in var.certificate.subject_alternative_names : lower(san)], [local.domain_name]))
-  domains                   = concat([local.domain_name], local.subject_alternative_names)
+  names = concat([var.domain_name], var.other_names)
 
-  # Validation records are keyed by input names, so the keys are known at plan. A wildcard and its
-  # base name share one validation record; the base name keeps it.
-  record_domains = var.validation.create_dns_records ? toset([
-    for domain in local.domains : domain if !(startswith(domain, "*.") && contains(local.domains, trimprefix(domain, "*.")))
-  ]) : toset([])
+  record_names = var.validation == "dns" && var.private_ca == null ? toset([for name in local.names : name if !(startswith(name, "*.") && contains(local.names, trimprefix(name, "*.")))]) : toset([])
 
-  domain_validation_options = {
-    for option in aws_acm_certificate.this.domain_validation_options : option.domain_name => option
+  validation_records = {
+    for option in aws_acm_certificate.this.domain_validation_options : option.domain_name => {
+      name   = trimsuffix(option.resource_record_name, ".")
+      type   = option.resource_record_type
+      ttl    = 300
+      values = [option.resource_record_value]
+    } if var.private_ca == null
   }
 
-  # Default thresholds; a caller overrides one by key in alarms.thresholds.
-  alarm_definitions = {
-    days_to_expiry = {
-      description         = "ACM certificate ${local.rendered_name} (${local.domain_name}) expires in fewer than ${lookup(var.alarms.thresholds, "days_to_expiry", 30)} days and managed renewal has not completed. Check the certificate's renewal status in ACM, confirm every validation CNAME from the domain_validation_options output still resolves in public DNS, and confirm the certificate is still associated with a resource (unused certificates are not renewed)."
+  waits = var.wait_minutes > 0 && var.private_ca == null
+  arn   = local.waits ? aws_acm_certificate_validation.this[0].certificate_arn : aws_acm_certificate.this.arn
+
+  alarm_keys = ["days_to_expiry"]
+
+  alarms = {
+    for key in local.alarm_keys : key => {
+      description         = "Certificate ${var.domain_name} ends in fewer than ${lookup(var.alarms.thresholds, key, 30)} days, and AWS has not renewed it. Look at its renewal status in ACM, and check that each validation record still exists in public DNS and that something uses the certificate."
       namespace           = "AWS/CertificateManager"
       metric_name         = "DaysToExpiry"
-      dimensions          = { CertificateArn = aws_acm_certificate_validation.this.certificate_arn }
+      dimensions          = { CertificateArn = local.arn }
       statistic           = "Minimum"
       period              = 86400
       evaluation_periods  = 1
+      datapoints_to_alarm = 1
       comparison_operator = "LessThanThreshold"
-      threshold           = lookup(var.alarms.thresholds, "days_to_expiry", 30)
+      threshold           = lookup(var.alarms.thresholds, key, 30)
       treat_missing_data  = "ignore"
-    }
+    } if var.alarms.create && !contains(var.alarms.disabled, key)
   }
 
-  alarms = { for key, alarm in local.alarm_definitions : key => alarm if !contains(var.alarms.disabled, key) }
+  alert_events = {
+    expiring        = "ACM Certificate Approaching Expiration"
+    expired         = "ACM Certificate Expired"
+    action_required = "ACM Certificate Renewal Action Required"
+    available       = "ACM Certificate Available"
+  }
 }

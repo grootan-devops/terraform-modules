@@ -23,7 +23,7 @@ flowchart LR
   client --> identity["aws_cognito_identity_pool.this[0]"] --> roles[aws_iam_role.this]
   kms[security/kms] -->|kms_key_arn| logs[Log groups]
   pool --> logs
-  pool -->|arn| waf[network/waf, network/alb]
+  pool -->|arn| waf[network/waf, network/load-balancer]
   pool -->|issuer_url, client_ids| api[integration/api-gateway/http]
 ```
 
@@ -154,7 +154,7 @@ No secret is in the Terraform code, plan or state.
 | Secret | Where it is |
 | --- | --- |
 | Of Google, Okta and others | In your secret, from `security/secrets-manager`: JSON such as `{"client_secret":"..."}`. CloudFormation reads it at apply |
-| Of a client with `secret = true` | In Cognito. `network/alb` reads it by itself. For your own app, copy it once into your own secret |
+| Of a client with `secret = true` | In Cognito. `network/load-balancer` reads it by itself. For your own app, copy it once into your own secret |
 | Temporary passwords of `users` | Only in the email that Cognito sends |
 
 - That is why these two are CloudFormation stacks: `aws_cognito_identity_provider` and `aws_cognito_user_pool_client` would save the
@@ -798,10 +798,10 @@ module "search_login" {
 | Name | Description | Sensitive |
 | --- | --- | --- |
 | `id` | ID of the user pool. For `integration/appsync/graphql` and `analytics/opensearch/domain` | No |
-| `arn` | ARN of the user pool. For `network/alb`, `network/waf` and `security/verified-permissions` | No |
+| `arn` | ARN of the user pool. For `network/load-balancer`, `network/waf` and `security/verified-permissions` | No |
 | `issuer_url` | Address that signs the tokens. For `integration/api-gateway/http`, and with `/.well-known/openid-configuration` for `ai/bedrock-agentcore` | No |
-| `client_ids` | Label to client ID. For `network/alb` and `integration/api-gateway/http` | No |
-| `sign_in_domain` | Your own domain, or else the prefix. For `network/alb`. `null` without `domain` | No |
+| `client_ids` | Label to client ID. For `network/load-balancer` and `integration/api-gateway/http` | No |
+| `sign_in_domain` | Your own domain, or else the prefix. For `network/load-balancer`. `null` without `domain` | No |
 | `custom_domain_target` | `name` and `zone_id` for the alias record in Route 53. `null` without `domain.custom` | No |
 | `identity_pool_id` | For `analytics/opensearch/domain` and `observability/cloudwatch/website-monitoring`. `null` without `identity_pool` | No |
 | `role_arns` | `signed-in`, `guest` and `group-<name>` to role ARN. For policies of buckets and keys | No |

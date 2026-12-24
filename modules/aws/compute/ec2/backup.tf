@@ -8,11 +8,10 @@ module "backup" {
   environment = var.environment
   name        = var.name
   tags        = var.tags
-  kms_key_arn = var.kms_key_arn
+  kms_key_arn = data.aws_kms_key.this.arn
 
   permissions_boundary_arn = var.permissions_boundary_arn
 
-  vault      = local.backup_vault
-  plan       = { rules = local.backup_rules }
-  selections = local.backup_selections
+  existing_vault = local.backup_vault
+  plans          = local.backup_plans
 }

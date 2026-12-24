@@ -75,12 +75,12 @@ output "log_group_name" {
 
 output "backup_plan_arn" {
   description = "ARN of the AWS Backup plan that backs up the cluster. null when backup.create = false."
-  value       = one(module.backup[*].backup_plan_arn)
+  value       = var.backup.create ? module.backup[0].plan_arns["cluster"] : null
 }
 
 output "backup_vault_arn" {
   description = "ARN of the backup vault (created or existing). null when backup.create = false."
-  value       = one(module.backup[*].vault_arn)
+  value       = one(module.backup[*].arn)
 }
 
 output "access_entry_arns" {

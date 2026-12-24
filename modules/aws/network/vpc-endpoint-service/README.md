@@ -37,7 +37,7 @@ The service has no name of its own in AWS. Its `Name` tag is `<application>-<env
 
 #### Both sides
 
-1. **Provider:** create the load balancer (`network/nlb`) and this module. Allow the consumer in `allowed_principals`.
+1. **Provider:** create the load balancer (`network/load-balancer`) and this module. Allow the consumer in `allowed_principals`.
 2. **Consumer:** create an endpoint with `network/vpc-endpoint`, `service_name` = the output `service_name`. Use subnets
    in zones of the service (output `availability_zones`; across accounts compare zone IDs, not names).
 3. **Provider:** accept the connection with `accept_connections = { <label> = "vpce-..." }`. The consumer tells you the
@@ -98,12 +98,6 @@ Cross-Region access needs the permission `vpce:AllowMultiRegion` on both sides, 
 high availability. It does not work in some zones (`use1-az3`, `usw1-az2`, `apne1-az3`, `apne2-az2`, `apne2-az4`), with a
 custom TCP idle timeout of the load balancer, or with fragmented UDP. It does not fail over between Regions.
 
-#### Overlap with network/gwlb
-
-`network/gwlb` can create an endpoint service for its own load balancer (`endpoint_service`). One load balancer can have
-only one service. Use this module for a Gateway Load Balancer when you need principals, acceptance, notifications or
-alarms, and leave `endpoint_service` of `network/gwlb` off.
-
 #### Argument coverage
 
 Every argument of the resources in `hashicorp/aws` v6.75.0.
@@ -129,7 +123,7 @@ Every argument of the resources in `hashicorp/aws` v6.75.0.
 - The load balancer sees its own addresses, not those of the consumers. Use proxy protocol v2 for the source and the
   endpoint ID.
 - A load balancer with a security group must allow the consumers, or turn the rules off for PrivateLink traffic
-  (`security_group.enforce_inbound_rules_on_private_link_traffic = false` in `network/nlb`).
+  (`network_options.check_private_link_traffic = false` in `network/load-balancer`).
 
 #### Baseline features
 
@@ -139,7 +133,7 @@ Every argument of the resources in `hashicorp/aws` v6.75.0.
 | Backup and recovery | Not applicable: no data. A new service has a new name, and every consumer must create a new endpoint. |
 | KMS encryption | Not applicable: nothing is stored, so there is no key input. |
 | Encryption in transit | The traffic stays on the AWS network. TLS is set on the load balancer listener. |
-| Logs | Not supported for the service. Use the access logs of `network/nlb`. CloudTrail records the API calls. |
+| Logs | Not supported for the service. Use the access logs of `network/load-balancer`. CloudTrail records the API calls. |
 | Alarms and alerts | Off by default: `alarms`, and `notifications` for connection events. |
 | IAM | No role. `allowed_principals` names who may connect. |
 | Public access | Off. Only with `allow_all_principals`. |
@@ -256,46 +250,33 @@ module "consumer_vpc" {
   }
 }
 
-module "nlb" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/nlb?ref=<version>"
+module "nlb_security_group" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/security-group?ref=<version>"
 
   application = "orders"
   environment = "prod"
-  name        = "api"
+  name        = "api-nlb"
+  vpc_id      = module.provider_vpc.id
 
-  network = {
-    vpc_id     = module.provider_vpc.id
-    subnet_ids = module.provider_vpc.subnet_ids["private"]
+  egress = {
+    targets = { cidr_ipv4 = module.provider_vpc.cidr_block, from_port = 8443, to_port = 8443, description = "The app" }
   }
+}
 
-  security_group = {
-    enforce_inbound_rules_on_private_link_traffic = false
-    egress = {
-      targets = { ip_protocol = "tcp", from_port = 8443, to_port = 8443, cidr_ipv4 = module.provider_vpc.cidr_block }
-    }
-  }
+module "nlb" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/load-balancer?ref=<version>"
 
-  target_groups = {
-    app = {
-      protocol    = "TCP"
-      port        = 8443
-      target_type = "ip"
-    }
-  }
+  application        = "orders"
+  environment        = "prod"
+  name               = "api"
+  type               = "network"
+  subnet_ids         = module.provider_vpc.subnet_ids["private"]
+  security_group_ids = [module.nlb_security_group.id]
+  vpc_id             = module.provider_vpc.id
+  network_options    = { check_private_link_traffic = false }
 
-  listeners = {
-    api = {
-      port     = 443
-      protocol = "TCP"
-      default_action = {
-        target_groups = { app = {} }
-      }
-    }
-  }
-
-  access_logs = {
-    enabled = false
-  }
+  target_groups = { app = { port = 8443 } }
+  listeners     = { api = { port = 443, forward_to = "app" } }
 }
 
 module "topic_key" {

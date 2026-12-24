@@ -36,7 +36,6 @@ flowchart LR
 | `aws_route53_records_exclusive.this` | Off | `exclusive_records` |
 | `aws_route53_health_check.this`, `.calculated` | One per entry | `health_checks` |
 | `aws_route53_cidr_collection.this`, `aws_route53_cidr_location.this` | One per entry | `cidr_collections` |
-| `aws_route53_traffic_policy.this`, `aws_route53_traffic_policy_instance.this` | One per entry | `traffic_policies` |
 | `aws_route53_delegation_set.this` | Off | `delegation_set.create` |
 | `aws_route53_key_signing_key.this`, `aws_route53_hosted_zone_dnssec.this` | Off | `dnssec` |
 | `aws_route53_query_log.this` and [`log-group`](../../../observability/cloudwatch/log-group/README.md) | Off | `query_logs` |
@@ -140,7 +139,6 @@ Route 53 has no plans, but some choices cost more than others:
 | --- | --- |
 | Zone, queries | Per zone and month, and per query. Alias records to AWS targets are free |
 | `health_checks` | Per check and month. HTTPS, `search_string`, `interval_seconds = 10`, `measure_latency` and endpoints outside AWS cost extra |
-| `traffic_policies` | **A high fixed price for each entry in `records`, per month** |
 | `dnssec` | Nothing at Route 53, but the KMS key and its calls |
 
 Prices: [Route 53 pricing](https://aws.amazon.com/route53/pricing/).
@@ -251,7 +249,7 @@ module "zone" {
 A public zone with every kind of record, and a private zone for two VPCs and a VPC of another account. The IDs, addresses and the alarm are
 placeholders. A real zone needs far less.
 
-These cannot be combined: `values` and `alias`; two kinds of `routing` in one record; `exclusive_records` and `traffic_policies`; `existing_zone`
+These cannot be combined: `values` and `alias`; two kinds of `routing` in one record; `existing_zone`
 and the settings of a new zone; `main_vpc` and `type = "public"`.
 
 ```hcl
@@ -483,21 +481,6 @@ module "public_zone" {
     }
   }
 
-  traffic_policies = {
-    campaign = {
-      comment = "Sends visitors of the campaign to one address"
-      document = jsonencode({
-        AWSPolicyFormatVersion = "2015-10-01"
-        RecordType             = "A"
-        StartEndpoint          = "main"
-        Endpoints              = { main = { Type = "value", Value = "203.0.113.70" } }
-      })
-      records = {
-        campaign = { description = "Landing page of the campaign", name = "campaign", ttl = 60 }
-      }
-    }
-  }
-
   dnssec = {
     create           = true
     key_signing_keys = { first = { kms_key_arn = module.signing_key.arn } }
@@ -630,7 +613,6 @@ module "partner_private_zone" {
 | `exclusive_records` | Delete every record that is not in `records`. | `bool` | `false` | No |
 | `health_checks` | Label to `{ endpoint, alarm, calculated, routing_control, inverted = false, disabled = false }`. See [Health checks](#health-checks). | `map(object({...}))` | `{}` | No |
 | `cidr_collections` | Label to `{ locations = { <name> = [ranges] } }`. | `map(object({...}))` | `{}` | No |
-| `traffic_policies` | Label to `{ document, comment, records = { <label> = { description, name, ttl = 60 } } }`. Paid. | `map(object({...}))` | `{}` | No |
 | `dnssec` | `{ create = false, signing_status = "SIGNING", key_signing_keys = { <name> = { kms_key_arn, status = "ACTIVE" } } }`. | `object({...})` | `{}` | No |
 | `query_logs` | `{ create = false, retention_in_days = 3 }`. | `object({...})` | `{}` | No |
 | `encryption` | `customer_key` or `aws_key`, for the log group. | `string` | `"customer_key"` | No |
@@ -673,8 +655,8 @@ module "partner_private_zone" {
 | A record exists already | Somebody made it by hand | `allow_overwrite = true` once, or import it |
 | `NotAuthorizedException` when a VPC joins | The entry in `authorized_vpcs` is missing | Apply the call that owns the zone first |
 
-AWS [quotas](https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/DNSLimitations.html): 500 zones, 200 health checks, 5 CIDR collections and 5
-traffic policy records for each account, 10,000 records and 300 VPCs for each zone. The module does not check them.
+AWS [quotas](https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/DNSLimitations.html): 500 zones, 200 health checks and 5 CIDR collections
+for each account, 10,000 records and 300 VPCs for each zone. The module does not check them.
 
 ### Sandbox test
 
@@ -683,7 +665,7 @@ traffic policy records for each account, 10,000 records and 300 VPCs for each zo
 
 - Pass `-var sandbox_domain=<a domain that you own, not example.com>` and `-var sandbox_zone=<zone name of the Region>`.
 - Nothing is changed at your registrar, so the domain keeps working. The signing key stays in "Pending deletion" for 7 days.
-- It does not cover another account, traffic policies and routing controls.
+- It does not cover another account and routing controls.
 
 ## AWS References
 

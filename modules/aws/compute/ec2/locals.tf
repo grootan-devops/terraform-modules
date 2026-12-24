@@ -15,31 +15,18 @@ locals {
   backup_tag  = var.backup.create ? { key = "Backup", value = local.rendered_name } : null
   volume_tags = var.backup.create ? merge(var.tags, { Backup = local.rendered_name }, local.governance_tags) : local.tags
 
-  # storage/backup inputs: one daily rule, an optional copy, and one selection by the volume tag only
-  # (no resources list; AWS does not document resources and conditions combined in one selection).
-  backup_vault = {
-    create = var.backup.vault == "create"
-    arn    = var.backup.vault_arn
-  }
+  backup_vault = var.backup.vault == "existing" ? { arn = var.backup.vault_arn } : null
 
-  backup_rules = {
-    daily = {
-      schedule  = var.backup.schedule
-      lifecycle = { delete_after = var.backup.retention_days }
-      copy_actions = {
-        for arn in compact([var.backup.copy_to_vault_arn]) : "copy" => {
-          destination_vault_arn = arn
-          lifecycle             = { delete_after = var.backup.retention_days }
+  backup_plans = {
+    volumes = {
+      schedules = {
+        daily = {
+          cron      = var.backup.schedule
+          keep_days = var.backup.retention_days
+          copy_to   = { for arn in compact([var.backup.copy_to_vault_arn]) : "copy" => { vault_arn = arn } }
         }
       }
-    }
-  }
-
-  backup_selections = {
-    ebs = {
-      conditions = {
-        string_equals = [{ key = "aws:ResourceTag/Backup", value = local.rendered_name }]
-      }
+      resources = { tags = { Backup = local.rendered_name } }
     }
   }
 

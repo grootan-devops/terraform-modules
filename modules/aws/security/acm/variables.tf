@@ -1,137 +1,211 @@
 variable "application" {
-  description = "Application label. First part of the rendered name <application>-<environment>-<name> and the Application tag. Letters, digits, . _ - only."
+  description = "First part of every name <application>-<environment>-<name>. Letters, digits, _ and -. The certificate has no name in AWS, only tags."
   type        = string
   nullable    = false
 
   validation {
-    condition     = can(regex("^[A-Za-z0-9._-]+$", var.application))
-    error_message = "application is \"${var.application}\". Allowed: a non-empty string of letters, digits and . _ -."
+    condition     = can(regex("^[A-Za-z0-9_-]+$", var.application))
+    error_message = "application must be non-empty and have only letters, digits, _ and -. Got \"${var.application}\"."
   }
 }
 
 variable "environment" {
-  description = "Environment label: dev, staging or prod. A label only; no default or setting depends on it."
+  description = "Environment label: dev, staging or prod. No default depends on it."
   type        = string
   nullable    = false
 
   validation {
     condition     = contains(["dev", "staging", "prod"], var.environment)
-    error_message = "environment is \"${var.environment}\". Allowed values: dev, staging, prod."
+    error_message = "environment must be dev, staging or prod. Got \"${var.environment}\"."
   }
 }
 
 variable "name" {
-  description = "Component name. Last part of the rendered name <application>-<environment>-<name>, which is the certificate's Name tag and the alarm name prefix. Letters, digits, . _ - only. The rendered name is at most 256 characters (the tag value limit)."
+  description = "Last part of every name <application>-<environment>-<name>. Letters, digits, _ and -."
   type        = string
   nullable    = false
 
   validation {
-    condition     = can(regex("^[A-Za-z0-9._-]+$", var.name))
-    error_message = "name is \"${var.name}\". Allowed: a non-empty string of letters, digits and . _ -."
+    condition     = can(regex("^[A-Za-z0-9_-]+$", var.name))
+    error_message = "name must be non-empty and have only letters, digits, _ and -. Got \"${var.name}\"."
   }
 
   validation {
-    condition     = length("${var.application}-${var.environment}-${var.name}") <= 256
-    error_message = "The rendered name <application>-<environment>-<name> is ${length("${var.application}-${var.environment}-${var.name}")} characters. Allowed: at most 256 (the ACM tag value limit for the Name tag)."
+    condition     = length("${var.application}-${var.environment}-${var.name}") <= 200
+    error_message = "<application>-<environment>-<name> must be at most 200 characters. Got ${length("${var.application}-${var.environment}-${var.name}")}."
   }
 }
 
 variable "tags" {
-  description = "Additional tags for the certificate and the alarm. At most 46 distinct keys counting the 4 governance tags; keys 1 to 128 characters and not starting with aws:; values at most 256 characters. Governance tags (Application, Environment, Name, ManagedBy) are merged last and win."
+  description = "Additional tags. At most 46. The governance tags Application, Environment, Name and ManagedBy always win."
   type        = map(string)
   default     = {}
   nullable    = false
 
   validation {
-    condition     = length(setunion(keys(var.tags), ["Application", "Environment", "Name", "ManagedBy"])) <= 46
-    error_message = "tags has ${length(setunion(keys(var.tags), ["Application", "Environment", "Name", "ManagedBy"]))} distinct keys with the 4 governance tags. Allowed: at most 46 (AWS allows 50 tags per resource; leave room for the stack's default_tags)."
+    condition     = length(var.tags) <= 46
+    error_message = "tags allows at most 46 entries (AWS takes 50 and the module adds 4). Got ${length(var.tags)}."
   }
 
   validation {
-    condition     = alltrue([for key, value in var.tags : length(key) >= 1 && length(key) <= 128 && length(value) <= 256 && !startswith(lower(key), "aws:")])
-    error_message = "tags keys must be 1 to 128 characters and must not start with aws:; values at most 256 characters. Invalid keys: ${join(", ", [for key, value in var.tags : key if !(length(key) >= 1 && length(key) <= 128 && length(value) <= 256 && !startswith(lower(key), "aws:"))])}."
+    condition     = length([for key, value in var.tags : key if startswith(lower(key), "aws:") || length(key) > 128 || try(length(value) > 256, true)]) == 0
+    error_message = "tags keys must be 1 to 128 characters and must not start with aws:, and values at most 256 characters. Invalid keys: ${join(", ", [for key, value in var.tags : key if startswith(lower(key), "aws:") || length(key) > 128 || try(length(value) > 256, true)])}."
   }
 }
 
-variable "certificate" {
-  description = "The public certificate to request. domain_name (required, at most 64 characters, the certificate's common name); subject_alternative_names (set, default []; each at most 253 characters); key_algorithm (RSA_2048 default, EC_prime256v1 or EC_secp384r1); require_us_east_1 (default false; true fails the plan unless the provider's Region is us-east-1, as CloudFront needs). Names are DNS names: * only as the whole leftmost label, labels of letters, digits and inner hyphens up to 63 characters, no trailing period; at most 100 distinct names. Names are lowercased. Changing domain_name, subject_alternative_names or key_algorithm replaces the certificate."
-  type = object({
-    domain_name               = string
-    subject_alternative_names = optional(set(string), [])
-    key_algorithm             = optional(string, "RSA_2048")
-    require_us_east_1         = optional(bool, false)
-  })
-  nullable = false
+variable "domain_name" {
+  description = "Main name of the certificate, such as example.com or *.example.com, in lowercase. A change makes a new certificate."
+  type        = string
+  nullable    = false
 
   validation {
-    condition     = var.certificate.domain_name != null
-    error_message = "certificate.domain_name is null. Allowed: a DNS name such as example.com or *.example.com."
+    condition     = can(regex("^([*][.])?([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?[.])+[a-z0-9-]{2,63}$", var.domain_name)) && length(var.domain_name) <= 253
+    error_message = "domain_name must be a domain in lowercase, such as example.com or *.example.com. Got \"${var.domain_name}\"."
   }
 
   validation {
-    condition     = var.certificate.domain_name == null ? true : length(var.certificate.domain_name) <= 64
-    error_message = "certificate.domain_name \"${coalesce(var.certificate.domain_name, "null")}\" is ${var.certificate.domain_name == null ? 0 : length(var.certificate.domain_name)} characters. Allowed: at most 64 (the certificate's common name limit). Put a longer name in subject_alternative_names and use a shorter domain_name."
+    condition     = var.private_ca != null || length(var.domain_name) <= 64
+    error_message = "domain_name can have at most 64 characters, because it is the common name. Put longer names in other_names. Got ${length(var.domain_name)}."
+  }
+}
+
+variable "other_names" {
+  description = "More names on the same certificate, such as www.example.com or *.example.com. A wildcard covers one level and not the domain itself. A change makes a new certificate."
+  type        = list(string)
+  default     = []
+  nullable    = false
+
+  validation {
+    condition     = alltrue([for name in var.other_names : can(regex("^([*][.])?([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?[.])+[a-z0-9-]{2,63}$", name)) && length(name) <= 253])
+    error_message = "other_names must be domains in lowercase, such as www.example.com."
   }
 
   validation {
-    condition     = alltrue([for san in var.certificate.subject_alternative_names : length(san) <= 253])
-    error_message = "certificate.subject_alternative_names longer than 253 characters: ${jsonencode([for san in var.certificate.subject_alternative_names : san if length(san) > 253])}. Allowed: each name at most 253 characters."
+    condition     = length(distinct(concat([var.domain_name], var.other_names))) == length(var.other_names) + 1
+    error_message = "other_names has a name twice, or repeats domain_name."
   }
 
   validation {
-    condition     = alltrue([for name in concat([var.certificate.domain_name], tolist(var.certificate.subject_alternative_names)) : !endswith(name, ".") if name != null])
-    error_message = "certificate names end with a period: ${jsonencode([for name in concat([var.certificate.domain_name], tolist(var.certificate.subject_alternative_names)) : name if name != null && endswith(coalesce(name, "-"), ".")])}. Allowed: names without a trailing period (example.com, not example.com.)."
-  }
-
-  validation {
-    condition = alltrue([
-      for name in concat([var.certificate.domain_name], tolist(var.certificate.subject_alternative_names)) :
-      can(regex("^(\\*\\.)?([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$", lower(name))) if name != null
-    ])
-    error_message = "certificate names are not valid DNS names: ${jsonencode([
-      for name in concat([var.certificate.domain_name], tolist(var.certificate.subject_alternative_names)) : name
-      if name != null && !can(regex("^(\\*\\.)?([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$", lower(coalesce(name, "-"))))
-    ])}. Allowed: two or more labels separated by periods; each label 1 to 63 letters, digits or inner hyphens; * only as the whole leftmost label (*.example.com)."
-  }
-
-  validation {
-    condition     = length(distinct([for name in concat([var.certificate.domain_name], tolist(var.certificate.subject_alternative_names)) : lower(name) if name != null])) <= 100
-    error_message = "certificate has ${length(distinct([for name in concat([var.certificate.domain_name], tolist(var.certificate.subject_alternative_names)) : lower(name) if name != null]))} distinct names (domain_name plus subject_alternative_names). Allowed: at most 100 (the ACM maximum; the default account quota is 10)."
-  }
-
-  validation {
-    condition     = contains(["RSA_2048", "EC_prime256v1", "EC_secp384r1"], var.certificate.key_algorithm)
-    error_message = "certificate.key_algorithm is \"${var.certificate.key_algorithm}\". Allowed for requested public certificates: RSA_2048, EC_prime256v1, EC_secp384r1."
+    condition     = length(var.other_names) <= 99
+    error_message = "other_names allows 99 names. AWS starts with a quota of 10 names for each certificate. Got ${length(var.other_names)}."
   }
 }
 
 variable "validation" {
-  description = "DNS validation. create_dns_records (default true) writes the validation CNAMEs into the public Route 53 hosted zone zone_id (required when create_dns_records is true); false leaves the records to the caller, who creates them from the domain_validation_options output. timeout (default 75m) is how long the apply waits for the certificate to be issued, as a duration such as 75m or 2h."
+  description = "How you prove that the names are yours. dns (default) writes the records in your Route 53 zone. dns_elsewhere gives you the records in validation_records, for another DNS service. email sends a mail to the owner of the domain; it does not renew by itself, so avoid it."
+  type        = string
+  default     = "dns"
+  nullable    = false
+
+  validation {
+    condition     = contains(["dns", "dns_elsewhere", "email"], var.validation)
+    error_message = "validation must be dns, dns_elsewhere or email. Got \"${var.validation}\"."
+  }
+
+  validation {
+    condition     = var.private_ca == null || var.validation == "dns"
+    error_message = "validation does not work with private_ca: a private authority asks for no proof. Leave it out."
+  }
+}
+
+variable "zone_id" {
+  description = "ID of the public Route 53 zone of the names, from network/route53/zone. Needed with validation dns."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.zone_id == null ? true : can(regex("^Z[A-Z0-9]{1,31}$", var.zone_id))
+    error_message = "zone_id must be the ID of a hosted zone, such as Z0123456789ABCDEFGHIJ. Got \"${coalesce(var.zone_id, "null")}\"."
+  }
+
+  validation {
+    condition     = (var.zone_id != null) == (var.validation == "dns" && var.private_ca == null)
+    error_message = "zone_id is needed with validation dns, and must be left out with dns_elsewhere, email and private_ca."
+  }
+}
+
+variable "other_zone_ids" {
+  description = "Zones of names that are not in zone_id, by name of other_names, such as { \"example.net\" = module.net_zone.id }."
+  type        = map(string)
+  default     = {}
+  nullable    = false
+
+  validation {
+    condition     = length([for key, value in var.other_zone_ids : key if !contains(concat([var.domain_name], var.other_names), key) || !can(regex("^Z[A-Z0-9]{1,31}$", value)) || var.validation != "dns"]) == 0
+    error_message = "other_zone_ids keys must be names of this certificate, and values IDs of hosted zones. It works only with validation dns. Invalid keys: ${join(", ", [for key, value in var.other_zone_ids : key if !contains(concat([var.domain_name], var.other_names), key) || !can(regex("^Z[A-Z0-9]{1,31}$", value)) || var.validation != "dns"])}."
+  }
+}
+
+variable "email_domain" {
+  description = "Domain that gets the mail with validation email, such as example.com for shop.example.com. Without it, each name itself."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.email_domain == null ? true : var.validation == "email" && alltrue([for name in concat([var.domain_name], var.other_names) : trimprefix(name, "*.") == var.email_domain || endswith(name, ".${var.email_domain}")])
+    error_message = "email_domain works only with validation email, and every name must be this domain or below it."
+  }
+}
+
+variable "wait_minutes" {
+  description = "How long an apply waits until AWS has issued the certificate. 0 does not wait: then other resources cannot use it yet. Use 0 for the first apply with dns_elsewhere."
+  type        = number
+  default     = 75
+  nullable    = false
+
+  validation {
+    condition     = var.wait_minutes >= 0 && var.wait_minutes <= 4320 && floor(var.wait_minutes) == var.wait_minutes
+    error_message = "wait_minutes must be a whole number from 0 to 4320. Got ${var.wait_minutes}."
+  }
+}
+
+variable "key_algorithm" {
+  description = "RSA_2048 (default) works everywhere. EC_prime256v1 and EC_secp384r1 are faster, but not every AWS service and old client takes them. With private_ca also RSA_3072, RSA_4096 and EC_secp521r1. A change makes a new certificate."
+  type        = string
+  default     = "RSA_2048"
+  nullable    = false
+
+  validation {
+    condition     = contains(var.private_ca == null ? ["RSA_2048", "EC_prime256v1", "EC_secp384r1"] : ["RSA_2048", "RSA_3072", "RSA_4096", "EC_prime256v1", "EC_secp384r1", "EC_secp521r1"], var.key_algorithm)
+    error_message = "key_algorithm must be RSA_2048, EC_prime256v1 or EC_secp384r1, and with private_ca also RSA_3072, RSA_4096 or EC_secp521r1. Got \"${var.key_algorithm}\"."
+  }
+}
+
+variable "exportable" {
+  description = "Allow the download of the certificate with its private key, for a server outside AWS. PAID for each name, at the start and at each renewal. A change makes a new certificate."
+  type        = bool
+  default     = false
+  nullable    = false
+
+  validation {
+    condition     = !var.exportable || var.private_ca == null
+    error_message = "exportable is for public certificates. One of a private_ca can always be exported."
+  }
+}
+
+variable "transparency_log" {
+  description = "Write the certificate into the public list of all certificates. Browsers refuse a public certificate that is not there. false keeps an internal name secret."
+  type        = bool
+  default     = true
+  nullable    = false
+}
+
+variable "private_ca" {
+  description = "A certificate of your own AWS Private CA, for names that exist only inside your networks: arn, and renew_days_before, from 60 days, to renew earlier. Browsers trust it only when you install the CA. The CA has a high fixed price."
   type = object({
-    create_dns_records = optional(bool, true)
-    zone_id            = optional(string, null)
-    timeout            = optional(string, "75m")
+    arn               = string
+    renew_days_before = optional(number, null)
   })
-  nullable = false
+  default = null
 
   validation {
-    condition     = !var.validation.create_dns_records || var.validation.zone_id != null
-    error_message = "validation.create_dns_records is true and validation.zone_id is null. Allowed: set zone_id to the public hosted zone that holds the names, or set create_dns_records = false and create the records yourself."
-  }
-
-  validation {
-    condition     = var.validation.zone_id == null ? true : length(var.validation.zone_id) >= 1 && length(var.validation.zone_id) <= 32
-    error_message = "validation.zone_id \"${var.validation.zone_id == null ? "null" : var.validation.zone_id}\" is ${var.validation.zone_id == null ? 0 : length(var.validation.zone_id)} characters. Allowed: a Route 53 hosted zone ID of 1 to 32 characters, or null."
-  }
-
-  validation {
-    condition     = can(regex("^([0-9]+(ms|s|m|h))+$", var.validation.timeout))
-    error_message = "validation.timeout is \"${var.validation.timeout}\". Allowed: a duration of whole numbers with units ms, s, m or h, such as 75m, 2h or 1h30m."
+    condition     = var.private_ca == null ? true : can(regex("^arn:aws[a-z-]*:acm-pca:[a-z0-9-]+:[0-9]{12}:certificate-authority/.+$", var.private_ca.arn)) && try(var.private_ca.renew_days_before == null ? true : var.private_ca.renew_days_before >= 60, false)
+    error_message = "private_ca.arn must be the ARN of a private certificate authority, and renew_days_before 60 or more."
   }
 }
 
 variable "alarms" {
-  description = "CloudWatch alarms, off by default. Set create = true to create them. disabled skips single alarm keys. Key: days_to_expiry (default threshold 30 days). thresholds overrides a default threshold by key; each threshold is greater than 0."
+  description = "CloudWatch alarm days_to_expiry, off by default: set create = true. It fires when fewer than 30 days are left. AWS renews 60 days before the end, so an alarm means that the renewal does not work. thresholds changes the days."
   type = object({
     create        = optional(bool, false)
     sns_topic_arn = optional(string, null)
@@ -143,16 +217,42 @@ variable "alarms" {
 
   validation {
     condition     = var.alarms.sns_topic_arn == null ? true : can(regex("^arn:aws[a-z-]*:sns:[a-z0-9-]+:[0-9]{12}:[A-Za-z0-9_-]{1,256}(\\.fifo)?$", var.alarms.sns_topic_arn))
-    error_message = "alarms.sns_topic_arn is \"${coalesce(var.alarms.sns_topic_arn, "null")}\". Allowed: null or an SNS topic ARN (arn:<partition>:sns:<region>:<12-digit account>:<topic>)."
+    error_message = "alarms.sns_topic_arn must be null or the ARN of an SNS topic. Got \"${coalesce(var.alarms.sns_topic_arn, "null")}\"."
   }
 
   validation {
-    condition     = length(setsubtract(setunion(keys(var.alarms.thresholds), var.alarms.disabled), ["days_to_expiry"])) == 0
-    error_message = "alarms.thresholds and alarms.disabled name unknown keys: ${jsonencode(setsubtract(setunion(keys(var.alarms.thresholds), var.alarms.disabled), ["days_to_expiry"]))}. Allowed keys: days_to_expiry."
+    condition     = length(setsubtract(setunion(var.alarms.disabled, keys(var.alarms.thresholds)), local.alarm_keys)) == 0
+    error_message = "alarms.disabled and alarms.thresholds have unknown keys: ${join(", ", setsubtract(setunion(var.alarms.disabled, keys(var.alarms.thresholds)), local.alarm_keys))}. Allowed: ${join(", ", local.alarm_keys)}."
   }
 
   validation {
-    condition     = alltrue([for value in values(var.alarms.thresholds) : value > 0])
-    error_message = "alarms.thresholds has values that are not greater than 0: ${jsonencode({ for key, value in var.alarms.thresholds : key => value if value <= 0 })}. Allowed: a number of days greater than 0."
+    condition     = length([for key, value in var.alarms.thresholds : key if try(value <= 0, true)]) == 0
+    error_message = "alarms.thresholds must be above 0. Invalid keys: ${join(", ", [for key, value in var.alarms.thresholds : key if try(value <= 0, true)])}."
+  }
+}
+
+variable "alerts" {
+  description = "Messages to an SNS topic, by a label, off by default. events: expiring (each day from 45 days before the end), expired, action_required, when AWS cannot renew by itself, and available, when it is issued or renewed. enabled = false pauses it. The topic and its key must allow events.amazonaws.com."
+  type = map(object({
+    sns_topic_arn = string
+    events        = optional(set(string), ["expiring", "expired", "action_required"])
+    enabled       = optional(bool, true)
+  }))
+  default  = {}
+  nullable = false
+
+  validation {
+    condition     = length([for key, value in var.alerts : key if !can(regex("^[a-z][a-z0-9-]*$", key)) || length("${var.application}-${var.environment}-${var.name}-acm-${key}") > 64]) == 0
+    error_message = "alerts keys must start with a lowercase letter and have only lowercase letters, digits and -, and <application>-<environment>-<name>-acm-<key> at most 64 characters. Invalid keys: ${join(", ", [for key, value in var.alerts : key if !can(regex("^[a-z][a-z0-9-]*$", key)) || length("${var.application}-${var.environment}-${var.name}-acm-${key}") > 64])}."
+  }
+
+  validation {
+    condition     = length([for key, value in var.alerts : key if !can(regex("^arn:aws[a-z-]*:sns:[a-z0-9-]+:[0-9]{12}:[A-Za-z0-9_-]{1,256}$", value.sns_topic_arn))]) == 0
+    error_message = "alerts[*].sns_topic_arn must be the ARN of a standard SNS topic. EventBridge cannot send to a FIFO topic. Invalid keys: ${join(", ", [for key, value in var.alerts : key if !can(regex("^arn:aws[a-z-]*:sns:[a-z0-9-]+:[0-9]{12}:[A-Za-z0-9_-]{1,256}$", value.sns_topic_arn))])}."
+  }
+
+  validation {
+    condition     = length([for key, value in var.alerts : key if length(value.events) == 0 || length(setsubtract(value.events, ["expiring", "expired", "action_required", "available"])) > 0]) == 0
+    error_message = "alerts[*].events must be expiring, expired, action_required or available. Invalid keys: ${join(", ", [for key, value in var.alerts : key if length(value.events) == 0 || length(setsubtract(value.events, ["expiring", "expired", "action_required", "available"])) > 0])}."
   }
 }

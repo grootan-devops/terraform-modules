@@ -10,27 +10,18 @@ terraform {
 }
 
 provider "aws" {
-  region = "us-east-1"
+  region = "eu-west-1"
 }
 
-# A vault encrypted with the caller's key, the default daily plan (35-day retention), the
-# service role, and one selection by resource ARN. Create the key with security/kms and add the
-# key policy statements listed in the module README.
 module "backup" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/backup?ref=<version>"
 
-  application = "orders"
+  application = "shop"
   environment = "dev"
-  name        = "backup"
-  kms_key_arn = "arn:aws:kms:us-east-1:111122223333:key/0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
+  name        = "main"
+  kms_key_arn = "arn:aws:kms:eu-west-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
 
-  selections = {
-    orders_table = {
-      resources = ["arn:aws:dynamodb:us-east-1:111122223333:table/orders"]
-    }
+  plans = {
+    daily = { resources = { tags = { Backup = "daily" } } }
   }
-}
-
-output "vault_arn" {
-  value = module.backup.vault_arn
 }

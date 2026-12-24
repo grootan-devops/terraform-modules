@@ -25,9 +25,3 @@ resource "aws_arczonalshift_zonal_autoshift_configuration" "this" {
     }
   }
 }
-
-resource "aws_arczonalshift_autoshift_observer_notification_status" "this" {
-  count = var.autoshift_notifications == null ? 0 : 1
-
-  status = var.autoshift_notifications ? "ENABLED" : "DISABLED"
-}

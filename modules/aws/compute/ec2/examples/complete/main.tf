@@ -34,7 +34,7 @@ variable "vpc_cidr" {
 }
 
 variable "target_group_arn" {
-  description = "Target group of the load balancer in front of the fleet (network/alb), same account, Region and VPC."
+  description = "Target group of the load balancer in front of the fleet (network/load-balancer), same account, Region and VPC."
   type        = string
 }
 

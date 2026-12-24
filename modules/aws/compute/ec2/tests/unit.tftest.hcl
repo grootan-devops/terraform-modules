@@ -144,18 +144,17 @@ override_module {
   }
 }
 
-# storage/backup (Task 1.4) is not validated yet; its outputs are pinned here.
 override_module {
   target = module.backup
   outputs = {
-    id              = "orders-dev-web"
-    arn             = "arn:aws:backup:us-east-1:111122223333:backup-vault:orders-dev-web"
-    name            = "orders-dev-web"
-    vault_arn       = "arn:aws:backup:us-east-1:111122223333:backup-vault:orders-dev-web"
-    backup_plan_arn = "arn:aws:backup:us-east-1:111122223333:backup-plan:00000000-1111-2222-3333-444444444444"
-    role_arn        = "arn:aws:iam::111122223333:role/orders-dev-web-backup"
-    kms_key_arn     = "arn:aws:kms:us-east-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
-    alarm_arns      = {}
+    id                   = "orders-dev-web"
+    arn                  = "arn:aws:backup:us-east-1:111122223333:backup-vault:orders-dev-web"
+    plan_ids             = { volumes = "00000000-1111-2222-3333-444444444444" }
+    plan_arns            = { volumes = "arn:aws:backup:us-east-1:111122223333:backup-plan:00000000-1111-2222-3333-444444444444" }
+    role_arn             = "arn:aws:iam::111122223333:role/orders-dev-web-backup-jobs"
+    air_gapped_vault_arn = null
+    alarm_arns           = {}
+    alert_rule_arns      = {}
   }
 }
 
@@ -724,18 +723,18 @@ run "backup_default" {
   command = plan
 
   assert {
-    condition     = length(module.backup) == 1 && local.backup_vault.create == true && local.backup_vault.arn == null
+    condition     = length(module.backup) == 1 && local.backup_vault == null
     error_message = "The backup child is called and creates the vault."
   }
 
   assert {
-    condition     = local.backup_rules.daily.schedule == "cron(0 5 ? * * *)" && local.backup_rules.daily.lifecycle.delete_after == 35 && length(local.backup_rules.daily.copy_actions) == 0
+    condition     = local.backup_plans.volumes.schedules.daily.cron == "cron(0 5 ? * * *)" && local.backup_plans.volumes.schedules.daily.keep_days == 35 && length(local.backup_plans.volumes.schedules.daily.copy_to) == 0
     error_message = "One daily rule at 05:00 UTC, 35 days, no copy."
   }
 
   assert {
-    condition     = keys(local.backup_selections) == ["ebs"] && !can(local.backup_selections.ebs.resources) && local.backup_selections.ebs.conditions.string_equals == [{ key = "aws:ResourceTag/Backup", value = "orders-dev-web" }]
-    error_message = "Selection ebs matches the Backup tag only and lists no resources."
+    condition     = jsonencode(local.backup_plans.volumes.resources) == jsonencode({ tags = { Backup = "orders-dev-web" } })
+    error_message = "The plan selects by the Backup tag only and lists no ARNs."
   }
 
   assert {
@@ -744,7 +743,7 @@ run "backup_default" {
   }
 
   assert {
-    condition     = output.backup_tag == { key = "Backup", value = "orders-dev-web" } && aws_launch_template.this.tag_specifications[1].tags[output.backup_tag.key] == local.backup_selections.ebs.conditions.string_equals[0].value
+    condition     = output.backup_tag == { key = "Backup", value = "orders-dev-web" } && aws_launch_template.this.tag_specifications[1].tags[output.backup_tag.key] == local.backup_plans.volumes.resources.tags.Backup
     error_message = "The backup_tag output equals the volume tag and the selection condition."
   }
 }
@@ -763,12 +762,12 @@ run "backup_existing_vault" {
   }
 
   assert {
-    condition     = local.backup_vault == { create = false, arn = "arn:aws:backup:us-east-1:111122223333:backup-vault:shared-ec2" }
+    condition     = local.backup_vault.arn == "arn:aws:backup:us-east-1:111122223333:backup-vault:shared-ec2"
     error_message = "vault = existing passes the vault ARN and creates none."
   }
 
   assert {
-    condition     = local.backup_rules.daily.copy_actions == { copy = { destination_vault_arn = "arn:aws:backup:us-west-2:111122223333:backup-vault:dr-ec2", lifecycle = { delete_after = 14 } } } && local.backup_rules.daily.lifecycle.delete_after == 14 && local.backup_rules.daily.schedule == "cron(0 2 ? * * *)"
+    condition     = local.backup_plans.volumes.schedules.daily.copy_to.copy.vault_arn == "arn:aws:backup:us-west-2:111122223333:backup-vault:dr-ec2" && local.backup_plans.volumes.schedules.daily.keep_days == 14 && local.backup_plans.volumes.schedules.daily.cron == "cron(0 2 ? * * *)"
     error_message = "Retention, schedule and the cross-Region copy pass through."
   }
 }

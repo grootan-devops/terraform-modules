@@ -26,7 +26,6 @@ locals {
   # depend on anything the EC2 module creates, so there is no cycle and no same-apply principal risk.
   autoscaling_service_linked_role_arn = "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:role/aws-service-role/autoscaling.amazonaws.com/AWSServiceRoleForAutoScaling"
 
-  # network/alb is not built yet; a literal target group stands in for it.
   target_group_arn      = "arn:aws:elasticloadbalancing:us-east-1:111122223333:targetgroup/orders-dev-web/0123456789abcdef"
   alb_security_group_id = "sg-0cccccccccccccc01"
 }
@@ -52,8 +51,8 @@ module "vpc" {
   cidr_block  = "10.0.0.0/16"
 
   subnets = {
-    public  = { cidrs = ["10.0.0.0/24", "10.0.1.0/24", "10.0.2.0/24"] }
-    private = { cidrs = ["10.0.16.0/20", "10.0.32.0/20", "10.0.48.0/20"] }
+    public  = { type = "public", cidr_blocks = { "us-east-1a" = "10.0.0.0/24", "us-east-1b" = "10.0.1.0/24", "us-east-1c" = "10.0.2.0/24" } }
+    private = { type = "private", cidr_blocks = { "us-east-1a" = "10.0.16.0/20", "us-east-1b" = "10.0.32.0/20", "us-east-1c" = "10.0.48.0/20" } }
   }
 }
 

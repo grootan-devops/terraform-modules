@@ -226,3 +226,20 @@ variable "automation_logs" {
     error_message = "automation_logs.retention_in_days must be a retention of CloudWatch Logs, such as 1, 3, 7, 30, 90 or 365, or 0 for never expire. Got ${var.automation_logs.retention_in_days}."
   }
 }
+
+variable "default_patch_baselines" {
+  description = "Which patches are approved for every node of this account and Region, also those of other teams: operating system, such as AMAZON_LINUX_2023, to the ID of a patch baseline. Take the ID from patch_baseline_ids of security/ssm/patching. A system without an entry keeps the baseline of AWS. Removing an entry brings the baseline of AWS back."
+  type        = map(string)
+  default     = {}
+  nullable    = false
+
+  validation {
+    condition     = length(setsubtract(keys(var.default_patch_baselines), ["ALMA_LINUX", "AMAZON_LINUX_2023", "CENTOS", "DEBIAN", "MACOS", "ORACLE_LINUX", "RASPBIAN", "REDHAT_ENTERPRISE_LINUX", "ROCKY_LINUX", "SUSE", "UBUNTU", "WINDOWS"])) == 0
+    error_message = "default_patch_baselines keys must be ALMA_LINUX, AMAZON_LINUX_2023, CENTOS, DEBIAN, MACOS, ORACLE_LINUX, RASPBIAN, REDHAT_ENTERPRISE_LINUX, ROCKY_LINUX, SUSE, UBUNTU or WINDOWS. Invalid: ${join(", ", setsubtract(keys(var.default_patch_baselines), ["ALMA_LINUX", "AMAZON_LINUX_2023", "CENTOS", "DEBIAN", "MACOS", "ORACLE_LINUX", "RASPBIAN", "REDHAT_ENTERPRISE_LINUX", "ROCKY_LINUX", "SUSE", "UBUNTU", "WINDOWS"]))}."
+  }
+
+  validation {
+    condition     = length([for system, id in var.default_patch_baselines : system if !can(regex("^(arn:aws[a-z-]*:ssm:[a-z0-9-]+:[0-9]{12}:patchbaseline/)?pb-[0-9a-f]{17}$", id))]) == 0
+    error_message = "default_patch_baselines must be IDs such as pb-0123456789abcdef0, or ARNs of patch baselines. Invalid keys: ${join(", ", [for system, id in var.default_patch_baselines : system if !can(regex("^(arn:aws[a-z-]*:ssm:[a-z0-9-]+:[0-9]{12}:patchbaseline/)?pb-[0-9a-f]{17}$", id))])}."
+  }
+}

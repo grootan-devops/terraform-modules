@@ -128,43 +128,21 @@ module "alb_security_group" {
 }
 
 module "alb" {
-  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/alb?ref=<version>"
+  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/load-balancer?ref=<version>"
   providers = { aws = aws.ireland }
 
-  application = "shop"
-  environment = "prod"
-  name        = "web"
-
-  network = {
-    vpc_id     = module.vpc.id
-    subnet_ids = module.vpc.subnet_ids["private"]
-  }
-
-  security_group = {
-    create       = false
-    existing_ids = [module.alb_security_group.id]
-  }
+  application        = "shop"
+  environment        = "prod"
+  name               = "web"
+  type               = "application"
+  subnet_ids         = module.vpc.subnet_ids["private"]
+  security_group_ids = [module.alb_security_group.id]
+  certificate_arn    = "arn:aws:acm:eu-west-1:111122223333:certificate/0f1e2d3c-4b5a-6978-8a9b-0c1d2e3f4a5b"
 
   listeners = {
-    https = {
-      port            = 443
-      protocol        = "HTTPS"
-      certificate_arn = "arn:aws:acm:eu-west-1:111122223333:certificate/0f1e2d3c-4b5a-6978-8a9b-0c1d2e3f4a5b"
-      default_action = {
-        fixed_response = { content_type = "text/plain", status_code = "200", message_body = "ok" }
-      }
-    }
-    alt = {
-      port            = 8443
-      protocol        = "HTTPS"
-      certificate_arn = "arn:aws:acm:eu-west-1:111122223333:certificate/0f1e2d3c-4b5a-6978-8a9b-0c1d2e3f4a5b"
-      default_action = {
-        fixed_response = { content_type = "text/plain", status_code = "200", message_body = "ok" }
-      }
-    }
+    https = { port = 443, response = { status = 200, body = "ok" } }
+    alt   = { port = 8443, response = { status = 200, body = "ok" } }
   }
-
-  access_logs = { enabled = false }
 }
 
 resource "aws_eip" "standby" {

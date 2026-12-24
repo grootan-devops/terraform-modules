@@ -237,21 +237,6 @@ module "public_zone" {
     }
   }
 
-  traffic_policies = {
-    campaign = {
-      comment = "Sends visitors of the campaign to one address"
-      document = jsonencode({
-        AWSPolicyFormatVersion = "2015-10-01"
-        RecordType             = "A"
-        StartEndpoint          = "main"
-        Endpoints              = { main = { Type = "value", Value = "203.0.113.70" } }
-      })
-      records = {
-        campaign = { description = "Landing page of the campaign", name = "campaign", ttl = 60 }
-      }
-    }
-  }
-
   dnssec = {
     create           = true
     key_signing_keys = { first = { kms_key_arn = module.signing_key.arn } }

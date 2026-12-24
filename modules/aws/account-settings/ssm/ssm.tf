@@ -61,3 +61,10 @@ resource "aws_ssm_document" "session_manager" {
 
   depends_on = [data.aws_kms_key.this]
 }
+
+resource "aws_ssm_default_patch_baseline" "this" {
+  for_each = var.default_patch_baselines
+
+  operating_system = each.key
+  baseline_id      = each.value
+}

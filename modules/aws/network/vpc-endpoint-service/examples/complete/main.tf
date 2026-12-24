@@ -49,46 +49,33 @@ module "consumer_vpc" {
   }
 }
 
-module "nlb" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/nlb?ref=<version>"
+module "nlb_security_group" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/security-group?ref=<version>"
 
   application = "orders"
   environment = "prod"
-  name        = "api"
+  name        = "api-nlb"
+  vpc_id      = module.provider_vpc.id
 
-  network = {
-    vpc_id     = module.provider_vpc.id
-    subnet_ids = module.provider_vpc.subnet_ids["private"]
+  egress = {
+    targets = { cidr_ipv4 = module.provider_vpc.cidr_block, from_port = 8443, to_port = 8443, description = "The app" }
   }
+}
 
-  security_group = {
-    enforce_inbound_rules_on_private_link_traffic = false
-    egress = {
-      targets = { ip_protocol = "tcp", from_port = 8443, to_port = 8443, cidr_ipv4 = module.provider_vpc.cidr_block }
-    }
-  }
+module "nlb" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/load-balancer?ref=<version>"
 
-  target_groups = {
-    app = {
-      protocol    = "TCP"
-      port        = 8443
-      target_type = "ip"
-    }
-  }
+  application        = "orders"
+  environment        = "prod"
+  name               = "api"
+  type               = "network"
+  subnet_ids         = module.provider_vpc.subnet_ids["private"]
+  security_group_ids = [module.nlb_security_group.id]
+  vpc_id             = module.provider_vpc.id
+  network_options    = { check_private_link_traffic = false }
 
-  listeners = {
-    api = {
-      port     = 443
-      protocol = "TCP"
-      default_action = {
-        target_groups = { app = {} }
-      }
-    }
-  }
-
-  access_logs = {
-    enabled = false
-  }
+  target_groups = { app = { port = 8443 } }
+  listeners     = { api = { port = 443, forward_to = "app" } }
 }
 
 module "topic_key" {

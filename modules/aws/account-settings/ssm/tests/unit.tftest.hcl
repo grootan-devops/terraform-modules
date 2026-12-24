@@ -51,7 +51,7 @@ run "defaults" {
   }
 
   assert {
-    condition     = length(aws_ssm_service_setting.default_host_management) == 0 && length(aws_ssm_service_setting.automation_log_group) == 0 && length(aws_ssm_service_setting.automation_log_destination) == 0 && length(aws_ssm_document.session_manager) == 0 && length(module.host_role) == 0 && length(module.session_log_group) == 0 && length(module.automation_log_group) == 0 && length(data.aws_kms_key.this) == 0
+    condition     = length(aws_ssm_service_setting.default_host_management) == 0 && length(aws_ssm_service_setting.automation_log_group) == 0 && length(aws_ssm_service_setting.automation_log_destination) == 0 && length(aws_ssm_document.session_manager) == 0 && length(aws_ssm_default_patch_baseline.this) == 0 && length(module.host_role) == 0 && length(module.session_log_group) == 0 && length(module.automation_log_group) == 0 && length(data.aws_kms_key.this) == 0
     error_message = "No role, no log, no key."
   }
 
@@ -817,4 +817,51 @@ run "wrong_key_region" {
   }
 
   expect_failures = [data.aws_kms_key.this]
+}
+
+run "default_patch_baselines_on" {
+  command   = apply
+  state_key = "baselines"
+
+  variables {
+    default_patch_baselines = {
+      AMAZON_LINUX_2023 = "pb-0123456789abcdef0"
+      WINDOWS           = "arn:aws:ssm:us-east-1:111122223333:patchbaseline/pb-0123456789abcdef1"
+    }
+  }
+
+  assert {
+    condition     = { for system, baseline in aws_ssm_default_patch_baseline.this : system => baseline.baseline_id } == { AMAZON_LINUX_2023 = "pb-0123456789abcdef0", WINDOWS = "arn:aws:ssm:us-east-1:111122223333:patchbaseline/pb-0123456789abcdef1" } && aws_ssm_default_patch_baseline.this["WINDOWS"].operating_system == "WINDOWS"
+    error_message = "Each system must get its baseline."
+  }
+}
+
+run "default_patch_baselines_off" {
+  command   = apply
+  state_key = "baselines"
+
+  assert {
+    condition     = length(aws_ssm_default_patch_baseline.this) == 0
+    error_message = "The baseline of AWS must be the default again."
+  }
+}
+
+run "rejects_default_patch_baseline_system" {
+  command = plan
+
+  variables {
+    default_patch_baselines = { LINUX = "pb-0123456789abcdef0" }
+  }
+
+  expect_failures = [var.default_patch_baselines]
+}
+
+run "rejects_default_patch_baseline_id" {
+  command = plan
+
+  variables {
+    default_patch_baselines = { SUSE = "my-baseline" }
+  }
+
+  expect_failures = [var.default_patch_baselines]
 }

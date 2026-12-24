@@ -154,11 +154,10 @@ variable "patching" {
 }
 
 variable "patch_baselines" {
-  description = "Your own rules which patches are approved, by label, each for one operating system. rules has filters, such as { CLASSIFICATION = [\"Security\"] }, and approve_after_days (0 to 360, default 7; not used for Debian and Ubuntu) or approve_until (yyyy-mm-dd). default = true makes it count for every node of this account and Region with this system, also those of other teams. Without it, it counts only through patching.baseline_override or a patch policy. Without a baseline AWS has a good one for each system."
+  description = "Your own rules which patches are approved, by label, each for one operating system. rules has filters, such as { CLASSIFICATION = [\"Security\"] }, and approve_after_days (0 to 360, default 7; not used for Debian and Ubuntu) or approve_until (yyyy-mm-dd). A baseline counts only where you use it: through patching.baseline_override, a patch policy, or default_patch_baselines of account-settings/ssm for every node of the account and Region. Without a baseline AWS has a good one for each system."
   type = map(object({
     operating_system = string
     description      = optional(string, null)
-    default          = optional(bool, false)
     rules = optional(list(object({
       filters            = map(list(string))
       approve_after_days = optional(number, 7)
@@ -183,11 +182,6 @@ variable "patch_baselines" {
   validation {
     condition     = alltrue([for baseline in values(var.patch_baselines) : try(contains(["ALMA_LINUX", "AMAZON_LINUX_2023", "CENTOS", "DEBIAN", "MACOS", "ORACLE_LINUX", "RASPBIAN", "REDHAT_ENTERPRISE_LINUX", "ROCKY_LINUX", "SUSE", "UBUNTU", "WINDOWS"], baseline.operating_system), false)])
     error_message = "patch_baselines[*].operating_system must be ALMA_LINUX, AMAZON_LINUX_2023, CENTOS, DEBIAN, MACOS, ORACLE_LINUX, RASPBIAN, REDHAT_ENTERPRISE_LINUX, ROCKY_LINUX, SUSE, UBUNTU or WINDOWS. Amazon Linux 1, 2 and 2022 have no support any more. Invalid: ${join(", ", [for key, baseline in var.patch_baselines : key if !try(contains(["ALMA_LINUX", "AMAZON_LINUX_2023", "CENTOS", "DEBIAN", "MACOS", "ORACLE_LINUX", "RASPBIAN", "REDHAT_ENTERPRISE_LINUX", "ROCKY_LINUX", "SUSE", "UBUNTU", "WINDOWS"], baseline.operating_system), false)])}."
-  }
-
-  validation {
-    condition     = length(distinct([for baseline in values(var.patch_baselines) : baseline.operating_system if try(baseline.default, false)])) == length([for baseline in values(var.patch_baselines) : baseline if try(baseline.default, false)])
-    error_message = "patch_baselines can have only one default for each operating system. Set it only once. Got ${jsonencode({ for key, baseline in var.patch_baselines : key => baseline.operating_system if try(baseline.default, false) })}."
   }
 
   validation {

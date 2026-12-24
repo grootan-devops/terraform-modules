@@ -1,373 +1,372 @@
-# AWS ECR Repository Module
+# AWS ECR Module
 
-Creates one private Amazon ECR repository named `<application>-<environment>-<name>`, encrypted
-with the caller's customer managed KMS key, with immutable image tags and scan on push. It adds a
-repository policy that grants pull and push to the IAM role or account root ARNs the caller lists,
-and a lifecycle policy (by default untagged images expire 14 days after push). It outputs the
-repository URL and two IAM identity policy documents (`pull_policy_json`, `push_policy_json`) that
-the caller attaches to its pull and push roles. Compute modules (ECS, Lambda, Batch, EKS, SageMaker
-AI, AgentCore) take `repository_url` and attach `pull_policy_json` themselves.
+Many container repositories in one call, private and public. You set the rules once in `defaults`, and change them only where one repository needs
+something else.
+
+With only the required inputs it creates nothing. `repositories = { api = {} }` gives you a private repository with fixed tags, encrypted with your key,
+that deletes images without a tag after 14 days.
 
 ### Architecture & Managed Resources
 
-The table lists every
-resource and when it is created.
+```mermaid
+flowchart LR
+  defaults[defaults] --> repo["aws_ecr_repository.this[key]"]
+  repos[repositories] -->|overrides| repo
+  key[security/kms] -->|kms_key_arn| repo
+  repo --> life["aws_ecr_lifecycle_policy.this[key]"]
+  repo --> policy["aws_ecr_repository_policy.this[key]"]
+  repo -->|repository_urls| use[compute/ecs, compute/lambda, compute/eks/cluster]
+  repo -->|push_policy_json| role[security/iam/role of the pipeline]
+  pubd[public_defaults] --> pub["aws_ecrpublic_repository.this[key]"]
+  pubs[public_repositories] -->|overrides| pub
+  cache[pull_through_cache] --> rule["aws_ecr_pull_through_cache_rule.this[prefix]"]
+  alerts[alerts] --> event["aws_cloudwatch_event_rule.alert[label]"]
+```
 
-| Resource | File | Created when |
+| Resource | Created | Controlled by |
 | --- | --- | --- |
-| `aws_ecr_repository.this` (KMS encryption with `kms_key_arn`, scan on push, `IMMUTABLE` or `IMMUTABLE_WITH_EXCLUSION` tags) | `ecr.tf` | Always |
-| `aws_ecr_repository_policy.this["policy"]` | `repository_policy.tf` | `pull_principal_arns` or `push_principal_arns` is non-empty |
-| `aws_ecr_lifecycle_policy.this["policy"]` | `lifecycle_policy.tf` | `lifecycle_policy.create = true` (default) |
-| `data.aws_caller_identity.current`, `data.aws_region.current`, `data.aws_kms_key.this` | `data.tf` | Always (inline key check) |
+| `aws_ecr_repository.this["<key>"]` | One per entry | `repositories` |
+| `aws_ecr_lifecycle_policy.this["<key>"]` | On: images without a tag, 14 days | The fields for old images |
+| `aws_ecr_repository_policy.this["<key>"]` | With a `pull_from` or `push_from` field | Those fields |
+| `aws_ecrpublic_repository.this["<key>"]`, `aws_ecrpublic_repository_policy.this["<key>"]` | One per entry | `public_repositories` |
+| `aws_ecr_pull_through_cache_rule.this["<prefix>"]` | One per entry | `pull_through_cache` |
+| `aws_cloudwatch_event_rule.alert`, `aws_cloudwatch_event_target.alert` | One per entry | `alerts` |
 
-There is no top-level `create`. The repository is always created. The lifecycle policy has its own
-switch (`lifecycle_policy.create`); the repository policy exists exactly when a principal list is
-non-empty. The policy JSON documents are built with `jsonencode` in `locals.tf`.
+Settings of the whole registry, such as **scanning and copies to other Regions**, are in [`account-settings/ecr`](../../account-settings/ecr/README.md): they exist once for
+each account and Region.
 
-**Owned and referenced resources.** Owned: the repository, its repository policy and its lifecycle
-policy. Referenced (inputs, never created): the KMS key (`kms_key_arn`) and the pull and push
-principals. The module creates no role, attaches no policy, and creates no key, key policy, alias
-or grant.
+#### Defaults and overrides
 
-**Not managed (registry-level, account and Region-wide).** `aws_ecr_registry_policy`,
-`aws_ecr_registry_scanning_configuration`, `aws_ecr_pull_through_cache_rule`,
-`aws_ecr_replication_configuration`, `aws_ecr_repository_creation_template`,
-`aws_ecr_account_setting` and `aws_ecr_pull_time_update_exclusion` act on every repository in the
-registry; one stack owning them would override or reset every other stack's settings. They belong
-to an account-baseline stack. Also not created: ECR Public repositories, an EventBridge rule for
-`aws.ecr` events (use `integration/eventbridge/rules`), an SNS topic, ECR VPC endpoints (a caller
-concern), and the `aws_ecr_authorization_token` data source (it would put a registry credential in
-state).
+- A field in `repositories["<key>"]` wins. A field that you leave out has the value of `defaults`.
+- A list replaces the list of `defaults`. `pull_from = []` means that nobody else may pull from this repository.
+- `null` means "as in `defaults`". So you cannot switch `keep_last` off for one repository; give that one its own `lifecycle_policy_json`.
 
-**Defaults** (the same in every environment; nothing depends on `environment`):
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `immutable_tags` | `true` | A tag always means the same image |
+| `changeable_tags` | `[]` | At most 5 tags that may move, such as `latest` or `dev-*` |
+| `delete_untagged_after_days` | `14` | Old layers of a tag that moved |
+| `keep_last` | - | Keep only this many images with a tag. **It does not look if an image is in use** |
+| `archive_unused_after_days` | - | Move images that nobody pulls to the cheaper archive. They must be restored before the next pull |
+| `delete_archived_after_days` | - | 90 or more |
+| `lifecycle_policy_json` | - | Your own rules, in place of the four above |
+| `pull_from`, `push_from` | `[]` | Account IDs, or ARNs of roles and users. `push_from` may also pull |
+| `pull_from_organization_id` | - | Every account of the organization |
+| `pull_from_lambda_in_accounts` | `[]` | Lambda functions in these accounts, also your own |
+| `force_delete` | `false` | Delete the repository also with images |
 
-| Setting | Default |
+Only in `repositories`: `repository_name` in place of `<application>-<environment>-<name>/<key>`, `kms_key_arn` and `tags`.
+
+#### Who may use a repository
+
+- **Your own account:** a role with `pull_policy_json` or `push_policy_json`. No entry in `pull_from` is needed.
+- **Another account:** an entry here, and the policy at the role in that account. With your own key, the key must allow that account too.
+
+#### Public repositories
+
+**Everybody on the internet can pull their images, without a login.** Only an entry in `public_repositories` makes one. AWS keeps them in us-east-1, whatever the Region of
+your provider is. They have no scan, no key and no rules for old images.
+
+#### Pull through cache
+
+`docker pull <account>.dkr.ecr.<region>.amazonaws.com/docker-hub/library/nginx:1` copies the image once and then serves it from your registry.
+
+- The secret needs a name that starts with `ecr-pullthroughcache/` and the JSON `{"username": "...", "accessToken": "..."}`. Make it with `security/secrets-manager`, and store the value yourself.
+- The role that pulls needs `ecr:BatchImportUpstreamImage` and, for a new repository, `ecr:CreateRepository`.
+- AWS makes a missing repository with its own defaults. For your settings, make it here first, with `repository_name = "docker-hub/library/nginx"` and `immutable_tags = false`.
+
+Creation templates of ECR are not used: this module already is the template.
+
+#### Accounts and Regions
+
+| Need | How |
 | --- | --- |
-| Encryption | `KMS` with `kms_key_arn` (fixed, not an input) |
-| Scan on push | `true` (fixed, not an input) |
-| `repository.image_tag_mutability` | `IMMUTABLE` |
-| `repository.image_tag_mutability_exclusions` | `[]` |
-| `repository.force_delete` | `false` |
-| `pull_principal_arns`, `push_principal_arns` | `[]` (no repository policy) |
-| `lifecycle_policy.create` | `true` |
-| `lifecycle_policy.rules` | `null`: one rule `expire_untagged` (priority 1, `untagged`, `sinceImagePushed`, 14 days, `expire`) |
+| Create it in another account | `providers = { aws = aws.<alias> }` |
+| Use it from another account | `pull_from`, `push_from`, `pull_from_organization_id`, `pull_from_lambda_in_accounts` |
+| Create it in another Region | `providers = { aws = aws.<alias> }`. Public ones are always in us-east-1 |
+| Copy it to other Regions | `replication` of `account-settings/ecr`. Make the repository there too, or it gets the defaults of AWS |
 
-**Alarms: not supported.** There is no `alarms` input and no `alarm_arns` output. The only
-repository metric is `AWS/ECR` `RepositoryPullCount` (dimension `RepositoryName`, statistic
-`Sum`). It counts pulls, it is not an error signal, and no value is a safe default threshold.
-`AWS/Usage` `CallCount` metrics for ECR are account and Region-wide quota metrics, not
-repository-scoped. Scan results and push events are EventBridge events (source `aws.ecr`), not
-CloudWatch metrics; route them with `integration/eventbridge/rules`. If a pull-count alarm is added
-later, its key is `pull_count_high`, off by default, with a caller-chosen threshold. Sources:
-[repository metrics](https://docs.aws.amazon.com/AmazonECR/latest/userguide/ecr-repository-metrics.html),
-[usage metrics](https://docs.aws.amazon.com/AmazonECR/latest/userguide/monitoring-usage.html),
-[ECR events](https://docs.aws.amazon.com/AmazonECR/latest/userguide/ecr-eventbridge.html).
+#### What this module cannot set
 
-**Backup and recovery: exempt.** Amazon ECR is not listed on the
-[AWS Backup feature availability page](https://docs.aws.amazon.com/aws-backup/latest/devguide/backup-feature-availability.html),
-so this module creates no backup plan or vault, as for SQS. Images are build artifacts. Recovery
-is a rebuild from source by the pipeline that built them, or a copy from a replica registry. Tags
-are immutable, so a tag maps to one digest. Replication is a registry-wide setting and is not
-managed here. Retention is controlled by `lifecycle_policy.rules` (default: untagged images expire
-after 14 days). `repository.force_delete` defaults to `false`, so a destroy fails while images
-exist. Restore procedure: rebuild and push, or copy from the replica registry, then run a pull
-from a consumer role. ECR documents no native versioning or point-in-time recovery.
+Checked with provider 6.75.0 on 2026-12-24.
 
-**High availability.** ECR repositories are Regional and the provider exposes no AZ or HA
-argument, so there is no `ha` object. The HA control is the recovery path above. This README makes
-no durability claim.
+| Setting | How to set it | Recommendation |
+| --- | --- | --- |
+| Signing of images by ECR | Console or CLI | |
 
 ### Security & Compliance Guardrails
 
-- **Encryption at rest.** `encryption_type = "KMS"` with the key ARN read back by the inline key
-  check, never `var.kms_key_arn` itself (both arguments are ForceNew and the API returns an ARN, so
-  a key ID would replace the repository on every plan). No `AES256`, no AWS managed `aws/ecr` key,
-  no `KMS_DSSE` (dual-layer encryption is available only in AWS GovCloud (US) Regions). Source:
-  [encryption at rest](https://docs.aws.amazon.com/AmazonECR/latest/userguide/encryption-at-rest.html).
-- **Inline key check** (`data.tf`, standard 03 section 3.3). Six postconditions: the key is enabled;
-  customer managed; key spec `SYMMETRIC_DEFAULT` (the allowed list); key usage `ENCRYPT_DECRYPT`;
-  in the caller's account; in the caller's Region (ECR: "the key must exist in the same Region as
-  your repository"). AWS services integrated with KMS use symmetric keys only
-  ([symmetric and asymmetric keys](https://docs.aws.amazon.com/kms/latest/developerguide/symmetric-asymmetric.html)).
-  When the key is created in the same apply, Terraform reads it, and so runs the check, during
-  apply instead of plan.
-- **Immutable tags.** `MUTABLE` and `MUTABLE_WITH_EXCLUSION` are rejected at plan.
-  `IMMUTABLE_WITH_EXCLUSION` keeps 1 to 5 wildcard tag filters mutable (for example `dev-*`).
-  Source: [tag mutability](https://docs.aws.amazon.com/AmazonECR/latest/userguide/image-tag-mutability.html).
-- **Repository policy.** Least privilege from the two principal lists: `PullPrincipals`
-  (`ecr:BatchGetImage`, `ecr:GetDownloadUrlForLayer`) and `PushPrincipals`
-  (`ecr:BatchCheckLayerAvailability`, `ecr:CompleteLayerUpload`, `ecr:InitiateLayerUpload`,
-  `ecr:PutImage`, `ecr:UploadLayerPart`). `Version 2012-10-17`, `Effect Allow`, sorted
-  `Principal.AWS`, no `Resource` element (the policy is attached to the repository), no `Condition`,
-  no Deny, never a `*` principal. Only IAM role ARNs and account root ARNs are accepted; `*`,
-  users, service principals and assumed-role sessions fail at plan. An account root ARN grants the
-  action to every principal of that account whose IAM policy also allows it, so prefer role ARNs.
-  Source: [repository policies](https://docs.aws.amazon.com/AmazonECR/latest/userguide/repository-policies.html),
-  [repository policy examples](https://docs.aws.amazon.com/AmazonECR/latest/userguide/repository-policy-examples.html).
-- **The one `*` resource.** `pull_policy_json` and `push_policy_json` grant
-  `ecr:GetAuthorizationToken` on `Resource: "*"`: the action is account-wide and every pull or push
-  needs it in an IAM policy, which a repository policy cannot grant (standard 03 section 3.4). All
-  other statements name the repository ARN.
-- **Encryption in transit.** AWS requires TLS 1.2 or later on every ECR API call, so the policy has
-  no TLS-only deny. Source: [infrastructure security](https://docs.aws.amazon.com/AmazonECR/latest/userguide/infrastructure-security.html).
-- **Scanning.** `scan_on_push = true`. The ECR API marks repository-level
-  `imageScanningConfiguration` deprecated in favour of registry-level scanning, which this module
-  does not manage. With ENHANCED registry scanning, repositories that match no registry scan
-  filter are not scanned; the account owner owns those filters. Source:
-  [image scanning](https://docs.aws.amazon.com/AmazonECR/latest/userguide/image-scanning.html).
-- **No public exposure.** ECR Public is not offered.
-- **No secrets.** No secret input, no authorization token in state, no sensitive output.
-  `repository_url` holds the account ID, as AWS defines it.
-- **Security reference:** [Security in Amazon ECR](https://docs.aws.amazon.com/AmazonECR/latest/userguide/security.html)
-  (no separate ECR security best practices page was located).
+- **Scan on push is a setting of the registry.** AWS is retiring the setting on the repository, so the module leaves it out, and skips the rule `AWS-0030` of the scanner. Call
+  `account-settings/ecr` once: it scans every image.
+- The scanner rule `AWS-0031` (tags that can move) is skipped, because one repository may allow it with `immutable_tags = false`. The default stays fixed.
+- Tags are fixed, so nobody can swap an image that you have tested.
+- A repository with images cannot be deleted by mistake.
+
+#### Baseline features
+
+| Feature | Behaviour |
+| --- | --- |
+| Deletion protection | `force_delete` is `false`: AWS refuses to delete a repository with images. |
+| Backup | Not supported by AWS Backup. Use `replication` of `account-settings/ecr`. |
+| Encryption | Your key by default. `encryption = "aws_key"` uses AES-256 of AWS. |
+| Encryption in transit | ECR accepts only HTTPS. |
+| Logging | Pulls and pushes are in CloudTrail. |
+| Alarms | ECR only counts pulls, so there is no alarm. `alerts` cover events. |
+| IAM | The module makes no role. It gives you policies for one repository each. |
+| Public access | Off. Only `public_repositories` are public. |
+| High availability | Regional, run by AWS. |
+| Secrets | Only the ARN of your secret, for the cache. |
+| Cost | Storage and traffic. Images without a tag go after 14 days. |
+
+#### Alerts
+
+| Event | You get a message when |
+| --- | --- |
+| `critical_findings` (default) | A scan finds a critical vulnerability. Only with basic scanning; with enhanced scanning use `security/inspector` |
+| `scan_finished` | A scan ends |
+| `image_pushed`, `image_deleted` | An image comes or goes |
 
 ## Requirements & Providers
 
 | Name | Version |
 | --- | --- |
-| Terraform | `>= 1.17.0` |
-| `hashicorp/aws` | `>= 6.75.0` |
+| terraform | `>= 1.17.0` |
+| aws (`hashicorp/aws`) | `>= 6.75.0` |
 
-Validated against `hashicorp/aws` **6.75.0** with Terraform 1.17.3. The pinned provider schema
-(`terraform providers schema -json`) confirms the argument names used here, including the `id`
-attribute of `aws_ecr_repository` (the provider's identity is the repository name). The module declares no `provider` block and no `region` input; the calling stack's
-provider sets the Region. No child modules.
+Checked on 2026-12-24: no resource is deprecated in provider 6.75.0, and ECR is on none of the AWS maintenance, sunset or shutdown lists. The sandbox test has not run in AWS yet.
 
 ## Usage Examples
 
 ### Minimal Working Example
 
 ```hcl
+provider "aws" {
+  region = "eu-west-1"
+}
+
 module "ecr" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/compute/ecr?ref=<version>"
 
-  application = "orders"
+  application = "shop"
   environment = "dev"
-  name        = "api"
-  kms_key_arn = module.kms.arn
+  name        = "images"
+  kms_key_arn = "arn:aws:kms:eu-west-1:111122223333:key/11111111-1111-4111-8111-111111111111"
+
+  repositories = {
+    api    = {}
+    worker = {}
+  }
 }
 ```
 
 ### Complete Production Example
 
+Six private repositories, two public ones, a cache for Docker Hub, scanning and copies, and a role for the pipeline.
+
+These cannot be combined: `lifecycle_policy_json` and the four fields for old images (it wins); `kms_key_arn` and `encryption = "aws_key"`; `role_arn` and a public registry in `pull_through_cache`.
+
 ```hcl
-module "ecr" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/compute/ecr?ref=<version>"
+provider "aws" {
+  region = "eu-west-1"
+}
 
-  application = "orders"
+module "kms" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
+
+  application = "shop"
   environment = "prod"
-  name        = "api"
-  kms_key_arn = module.kms.arn
-
-  tags = { DataClassification = "internal" }
-
-  repository = {
-    image_tag_mutability            = "IMMUTABLE_WITH_EXCLUSION"
-    image_tag_mutability_exclusions = ["dev-*"]
-    force_delete                    = false
-  }
-
-  pull_principal_arns = [module.task_execution_role.arn]
-  push_principal_arns = [module.image_builder_role.arn]
-
-  lifecycle_policy = {
-    rules = {
-      expire_untagged = { priority = 1, tag_status = "untagged", count_type = "sinceImagePushed", count_number = 7 }
-      keep_releases   = { priority = 2, tag_status = "tagged", tag_patterns = ["v*.*.*"], count_type = "imageCountMoreThan", count_number = 50 }
-      expire_dev      = { priority = 3, tag_status = "tagged", tag_prefixes = ["dev-"], count_type = "sinceImagePushed", count_number = 30 }
-      archive_stale   = { priority = 4, tag_status = "any", count_type = "sinceImagePulled", count_number = 180, action = "archive" }
-      delete_archived = { priority = 5, tag_status = "any", count_type = "sinceImageTransitioned", count_number = 365 }
+  name        = "images"
+  service_principals = {
+    events = {
+      service            = "events.amazonaws.com"
+      actions            = ["kms:GenerateDataKey", "kms:Decrypt"]
+      encryption_context = { "aws:sns:topicArn" = "arn:aws:sns:eu-west-1:111122223333:shop-prod-image-alerts" }
     }
   }
 }
 
-# Attach the identity policies to the roles (security/iam/role inline_policies).
-#   task_execution_role: inline_policies = { ecr-pull = { json = module.ecr.pull_policy_json } }
-#   image_builder_role:  inline_policies = { ecr-push = { json = module.ecr.push_policy_json } }
-```
+module "alerts" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
 
-`examples/minimal` and `examples/complete` hold runnable versions, including the key
-(`security/kms`) and the two roles (`security/iam/role`).
+  application = "shop"
+  environment = "prod"
+  name        = "image-alerts"
+  kms_key_arn = module.kms.arn
+
+  policy_statements = {
+    EventBridge = {
+      actions            = ["SNS:Publish"]
+      service_principals = ["events.amazonaws.com"]
+      conditions         = [{ test = "StringEquals", variable = "aws:SourceAccount", values = ["111122223333"] }]
+    }
+  }
+}
+
+module "docker_hub_login" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/secrets-manager?ref=<version>"
+
+  application = "shop"
+  environment = "prod"
+  name        = "docker-hub"
+  secret_name = "ecr-pullthroughcache/docker-hub"
+  kms_key_arn = module.kms.arn
+}
+
+module "registry" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/account-settings/ecr?ref=<version>"
+
+  application   = "shop"
+  environment   = "prod"
+  name          = "registry"
+  scanning      = { type = "BASIC", scan_on_push = ["*"] }
+  blob_mounting = true
+
+  replication = {
+    spare = { regions = ["us-east-1"], prefixes = ["shop-prod-"] }
+  }
+}
+
+module "ecr" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/compute/ecr?ref=<version>"
+
+  application = "shop"
+  environment = "prod"
+  name        = "images"
+  encryption  = "customer_key"
+  kms_key_arn = module.kms.arn
+  tags        = { Team = "platform" }
+
+  defaults = {
+    immutable_tags             = true
+    changeable_tags            = ["latest"]
+    delete_untagged_after_days = 7
+    keep_last                  = 50
+    pull_from                  = ["444455556666"]
+  }
+
+  repositories = {
+    api = {}
+    web = { keep_last = 20 }
+    worker = {
+      archive_unused_after_days    = 90
+      delete_archived_after_days   = 180
+      pull_from_lambda_in_accounts = ["111122223333", "444455556666"]
+    }
+    preview = {
+      immutable_tags             = false
+      changeable_tags            = []
+      delete_untagged_after_days = 1
+      pull_from                  = []
+      force_delete               = true
+      tags                       = { Purpose = "pull-requests" }
+    }
+    base = { repository_name = "base/node", pull_from_organization_id = "o-abcdefghij" }
+    nginx = {
+      repository_name = "docker-hub/library/nginx"
+      immutable_tags  = false
+      lifecycle_policy_json = jsonencode({
+        rules = [{
+          rulePriority = 1
+          description  = "Delete copies that nobody pulled for a month"
+          selection    = { tagStatus = "any", countType = "sinceImagePulled", countUnit = "days", countNumber = 30 }
+          action       = { type = "expire" }
+        }]
+      })
+    }
+  }
+
+  public_defaults = {
+    architectures     = ["x86-64", "ARM 64"]
+    operating_systems = ["Linux"]
+  }
+
+  public_repositories = {
+    cli = {
+      description = "Command line tool of the shop"
+      about       = "# Shop CLI"
+      usage       = "docker run public.ecr.aws/example/shop-images-cli"
+    }
+    sdk = { description = "Build image for partners", architectures = ["x86-64"] }
+  }
+
+  pull_through_cache = {
+    docker-hub = { upstream = "docker-hub", secret_arn = module.docker_hub_login.arn }
+    kubernetes = { upstream = "kubernetes" }
+  }
+
+  alerts = {
+    findings = { sns_topic_arn = module.alerts.arn, events = ["critical_findings"] }
+    deleted  = { sns_topic_arn = module.alerts.arn, events = ["image_deleted"], enabled = false }
+  }
+}
+
+module "pipeline_role" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
+
+  application = "shop"
+  environment = "prod"
+  name        = "pipeline"
+  trusted_oidc = {
+    github = {
+      provider_arn = "arn:aws:iam::111122223333:oidc-provider/token.actions.githubusercontent.com"
+      subjects     = ["repo:example/shop:ref:refs/heads/main"]
+    }
+  }
+
+  inline_policies = {
+    push-api = { json = module.ecr.push_policy_json["api"] }
+  }
+}
+```
 
 ## Inputs Specification
 
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | --- |
-| `application` | Application label; first part of the repository name and the `Application` tag. Lowercase letters, digits and `. _ -`, starting and ending with a letter or digit; no `/`. | `string` | **Required** | Yes |
-| `environment` | `dev`, `staging` or `prod`. A label only. | `string` | **Required** | Yes |
-| `name` | Component name; last part of the repository name. Same character rule as `application`. The rendered name must be a valid ECR name of 2 to 256 characters; it is never truncated. ForceNew. | `string` | **Required** | Yes |
-| `kms_key_arn` | ARN or key ID (never an alias) of a customer managed symmetric `ENCRYPT_DECRYPT` key in the caller's account and Region. Encrypts the repository. ForceNew. | `string` | **Required** | Yes |
-| `tags` | Additional tags. At most 46 distinct keys counting the 4 governance tags; keys 1 to 128 characters, not `aws:`; values at most 256. Governance tags win. | `map(string)` | `{}` | No |
-| `repository` | `image_tag_mutability` (`IMMUTABLE` or `IMMUTABLE_WITH_EXCLUSION`, default `IMMUTABLE`), `image_tag_mutability_exclusions` (1 to 5 wildcard filters with `IMMUTABLE_WITH_EXCLUSION`, none with `IMMUTABLE`; each 1 to 128 characters of `[0-9a-zA-Z._*-]`, at most 2 `*`, unique; `filter_type` is `WILDCARD`), `force_delete` (default `false`). | `object({...})` | `{}` | No |
-| `pull_principal_arns` | IAM role ARNs or account root ARNs granted pull in the repository policy. No `*`, users, services or sessions; no duplicates; order does not matter. | `list(string)` | `[]` | No |
-| `push_principal_arns` | IAM role ARNs or account root ARNs granted push in the repository policy. Same rules as `pull_principal_arns`. A role that also pulls goes in both lists. | `list(string)` | `[]` | No |
-| `lifecycle_policy` | `create` (default `true`); `rules`: `null` for the module default, or a map of stable rule id (`^[a-z][a-z0-9_]{0,63}$`) to `{ priority, description, tag_status, tag_prefixes, tag_patterns, count_type, count_number, action }` (see Lifecycle rules). | `object({...})` | `{}` | No |
+| `application` | First part of every name. | `string` | `**Required**` | Yes |
+| `environment` | `dev`, `staging` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
+| `name` | Last part of every name. | `string` | `**Required**` | Yes |
+| `tags` | Extra tags, at most 46. | `map(string)` | `{}` | No |
+| `defaults` | Settings of every private repository. See [the table](#defaults-and-overrides). | `object({...})` | `{}` | No |
+| `repositories` | Key to overrides of `defaults`, with `repository_name`, `kms_key_arn` and `tags`. | `map(object({...}))` | `{}` | No |
+| `public_defaults` | `{ description, about, usage, architectures = [], operating_systems = [], logo_base64, push_from = [], force_delete = false }`. | `object({...})` | `{}` | No |
+| `public_repositories` | Key to overrides of `public_defaults`, with `repository_name` and `tags`. **Public.** | `map(object({...}))` | `{}` | No |
+| `pull_through_cache` | Prefix to `{ upstream, secret_arn, role_arn, upstream_prefix }`. | `map(object({...}))` | `{}` | No |
+| `encryption` | `customer_key` or `aws_key`. | `string` | `"customer_key"` | No |
+| `kms_key_arn` | Your key for the private repositories. | `string` | `null` | No |
+| `alerts` | Label to `{ sns_topic_arn, events = ["critical_findings"], enabled = true }`. | `map(object({...}))` | `{}` | No |
 
 ## Outputs Specification
 
 | Name | Description | Sensitive |
 | --- | --- | --- |
-| `id` | Repository name (the provider's resource identity). | No |
-| `arn` | Repository ARN. | No |
-| `name` | Repository name `<application>-<environment>-<name>`. | No |
-| `repository_url` | `<account>.dkr.ecr.<region>.amazonaws.com/<name>`, the image reference prefix. | No |
-| `kms_key_arn` | Key ARN read back by the inline key check. Never null. | No |
-| `pull_policy_json` | Identity policy for pull roles: `ecr:GetAuthorizationToken` on `*`; `ecr:BatchGetImage`, `ecr:GetDownloadUrlForLayer` on the repository. | No |
-| `push_policy_json` | Identity policy for push roles: `ecr:GetAuthorizationToken` on `*`; the five push actions on the repository. | No |
+| `arns` | Key to ARN. | No |
+| `ids` | Key to full name. | No |
+| `repository_urls` | Key to address. For the image of ECS, Lambda and Batch. | No |
+| `public_repository_urls` | Key to public address. | No |
+| `pull_policy_json` | Key to a policy that lets a role pull. For `security/iam/role`. | No |
+| `push_policy_json` | Key to a policy that lets a role push. For `security/iam/role`. | No |
+| `alert_rule_arns` | Label to the ARN of its rule. For the policy of the SNS topic. | No |
 
-`repository_url`, `pull_policy_json` and `push_policy_json` are module-specific outputs beyond the
-standard 04 baseline. There is no `endpoint` (the repository URL is the contract), no
-`alarm_arns` (no alarms), no `role_arn` (no role) and no `backup_plan_arn` (exempt).
+## Lifecycle and Recreation
 
-## Lifecycle rules
-
-| Field | Type | Default | Rendered as |
-| --- | --- | --- | --- |
-| `priority` | `number` | **Required** | `rulePriority`; unique positive integer |
-| `description` | `string` | `null` | `description`; omitted when null |
-| `tag_status` | `string` | **Required** | `tagStatus`: `tagged`, `untagged` or `any` |
-| `tag_prefixes` | `list(string)` | `[]` | `tagPrefixList` |
-| `tag_patterns` | `list(string)` | `[]` | `tagPatternList`; each at most 4 `*` |
-| `count_type` | `string` | **Required** | `countType`: `imageCountMoreThan`, `sinceImagePushed`, `sinceImagePulled`, `sinceImageTransitioned` |
-| `count_number` | `number` | **Required** | `countNumber`; positive integer |
-| `action` | `string` | `"expire"` | `{"type":"expire"}`, or `archive` as `{"type":"transition","targetStorageClass":"archive"}` |
-
-Derived: `countUnit = "days"` for the three `since*` count types only; `storageClass = "archive"`
-for `sinceImageTransitioned` only (it selects archived images). Rules are emitted in ascending
-`priority`, whatever the map order, because the API returns them sorted and the provider would
-otherwise re-plan forever.
-
-Rules checked at plan (V11): a `tagged` rule has exactly one of `tag_prefixes` or `tag_patterns`;
-`untagged` and `any` rules have neither; at most 50 rules. Within one storage class (standard, or
-archive for `sinceImageTransitioned`): at most one `untagged` rule, every `any` rule has a higher
-priority number than every other rule, and no tag prefix or pattern repeats across rules.
-`sinceImageTransitioned` needs `action = "expire"` and `count_number >= 90`.
-
-**Archive warning.** An archived image cannot be pulled (404) until it is restored, and archived
-images are not scanned. Lifecycle actions run within 24 hours of an image meeting the criteria.
-Check the ECR lifecycle policy preview before adding an `archive` rule. There is no default
-tag-count cap: expiring tagged images can break scale-out of a running service. Sources:
-[lifecycle policies](https://docs.aws.amazon.com/AmazonECR/latest/userguide/LifecyclePolicies.html),
-[lifecycle policy properties](https://docs.aws.amazon.com/AmazonECR/latest/userguide/lifecycle_policy_parameters.html),
-[lifecycle policy examples](https://docs.aws.amazon.com/AmazonECR/latest/userguide/lifecycle_policy_examples.html),
-[archiving images](https://docs.aws.amazon.com/AmazonECR/latest/userguide/archive-image.html).
-
-## Plan-time validations
-
-| # | Rule | Fails on |
-| --- | --- | --- |
-| V1 | `application` and `name` match `^[a-z0-9]([a-z0-9._-]*[a-z0-9])?$` | `var.application`, `var.name` |
-| V2 | `environment` is `dev`, `staging` or `prod` | `var.environment` |
-| V3 | The rendered name is a valid ECR repository name (single `.`, single `_`, double `__` or `-+` between lowercase letters and digits) of 2 to 256 characters; no truncation | `var.name` |
-| V4 | At most 46 distinct tag keys counting the 4 governance tags (`setunion` of caller and governance keys), leaving room for the stack's `default_tags` | `var.tags` |
-| V5 | `kms_key_arn` is a key ARN or key ID; alias and empty fail (null fails `nullable = false`) | `var.kms_key_arn` |
-| V6 | `image_tag_mutability` is `IMMUTABLE` or `IMMUTABLE_WITH_EXCLUSION` | `var.repository` |
-| V7 | 1 to 5 exclusions with `IMMUTABLE_WITH_EXCLUSION`, none with `IMMUTABLE` | `var.repository` |
-| V8 | Each exclusion matches `^[0-9a-zA-Z._*-]{1,128}$`, has at most 2 `*`, and is unique | `var.repository` |
-| V9 | Each principal is a role ARN or account root ARN, no duplicates within a list; the error names the list and index | `var.pull_principal_arns`, `var.push_principal_arns` |
-| V10 | The repository policy is at most 10,240 characters | `aws_ecr_repository_policy.this` precondition |
-| V11 | Lifecycle rule checks (see Lifecycle rules) | `var.lifecycle_policy` |
-| V12 | `create = false` with non-null `rules` fails | `var.lifecycle_policy` |
-| V13 | The lifecycle policy is at most 30,720 characters | `aws_ecr_lifecycle_policy.this` precondition |
-| V14 | `rules = {}` with `create = true` fails (use `create = false`) | `var.lifecycle_policy` |
-| V15 | Key enabled, customer managed, `SYMMETRIC_DEFAULT`, `ENCRYPT_DECRYPT`, same account, same Region | `data.aws_kms_key.this` postconditions |
-| V16 | Tag keys 1 to 128 characters and not starting with `aws:`; tag values at most 256 characters; the error names the bad keys | `var.tags` |
-
-V10 and V13 depend on the rendered JSON, so they are resource preconditions. They fire at plan
-when the inputs are known (with role ARNs created in the same apply, at apply). Sources:
-[CreateRepository](https://docs.aws.amazon.com/AmazonECR/latest/APIReference/API_CreateRepository.html),
-[SetRepositoryPolicy](https://docs.aws.amazon.com/AmazonECR/latest/APIReference/API_SetRepositoryPolicy.html),
-[ImageTagMutabilityExclusionFilter](https://docs.aws.amazon.com/AmazonECR/latest/APIReference/API_ImageTagMutabilityExclusionFilter.html),
-[EncryptionConfiguration](https://docs.aws.amazon.com/AmazonECR/latest/APIReference/API_EncryptionConfiguration.html).
-
-## Caller key policy statements
-
-The module changes no key policy. Build these with `security/kms` when you create the key. ECR
-creates two KMS grants on the key when it creates the repository (grantee: the repository) and
-retires them when the repository is deleted. ECR itself calls `kms:GenerateDataKey` on push and
-`kms:Decrypt` on pull through those grants, with encryption context `aws:s3:arn` and
-`aws:ecr:arn` (the repository ARN). No service principal appears in the key policy, so there is no
-`aws:SourceAccount` or `aws:SourceArn` statement.
-
-| # | Principal | Actions | Conditions | Where |
-| --- | --- | --- | --- | --- |
-| KP1 | Account root | `kms:*` | none | `security/kms` always writes it |
-| KP2 | The role that applies Terraform (creates and deletes the repository) | `kms:CreateGrant`, `kms:DescribeKey` | optional `kms:ViaService = ecr.<region>.amazonaws.com` | Key policy (`security/kms` `grant_user_arns` gives `CreateGrant` with `kms:GrantIsForAWSResource = true`; `key_user_arns` gives `DescribeKey`) or the role's IAM policy |
-| KP3 | The same role | `kms:RetireGrant` | none | The role's IAM policy only (AWS: "must be added to the IAM policy of the user or role creating the repository"); `security/kms` grant users do not get it |
-| KP4 | Pull and push roles | none | | ECR uses its own grants; to be confirmed in the sandbox |
-
-Optional scoping: `kms:EncryptionContext:aws:ecr:arn` equal to
-`arn:<partition>:ecr:<region>:<account>:repository/<application>-<environment>-<name>`. The name
-is deterministic, so the key policy does not need this module's outputs (no cycle). `security/kms`
-has no `kms:ViaService` or encryption-context input for key users, so these conditions are
-hand-written by the caller. Source:
-[encryption at rest](https://docs.aws.amazon.com/AmazonECR/latest/userguide/encryption-at-rest.html).
-
-## Integration
-
-| Side | Who | What the caller does |
-| --- | --- | --- |
-| Pull | ECS task execution, Lambda function, Batch job, EKS node, SageMaker AI and AgentCore roles | Put the role ARN in `pull_principal_arns` and attach `pull_policy_json` to the role |
-| Push | CI roles (CodeBuild, pipeline, OIDC roles) | Put the role ARN in `push_principal_arns` and attach `push_policy_json` to the role |
-| Cross-account | `arn:aws:iam::111122223333:root` or a role ARN of the other account | Both sides must allow: the repository policy here and an identity policy in the other account. The other account must have the Region enabled. The module cannot check either |
-
-- Same-account access needs only one side (repository policy or identity policy).
-  `ecr:GetAuthorizationToken` always needs the identity policy.
-- **Lambda.** Lambda adds a `LambdaECRImageRetrievalPolicy` statement to the repository policy
-  when it is missing and the caller may set repository policies. This module's policy is
-  authoritative, so the next apply removes that statement. Attach `pull_policy_json` to the
-  function's execution role and do not rely on the auto-added statement. Service principals
-  (Lambda cross-account, CodeBuild) are not supported in the repository policy. Source:
-  [Lambda container images](https://docs.aws.amazon.com/lambda/latest/dg/images-create.html).
-- **Events.** ECR publishes `ECR Image Action` and `ECR Image Scan` events with source `aws.ecr`.
-  Route them with `integration/eventbridge/rules`.
-
-## Known caveats and recreation risks
-
-- **Rename replaces the repository.** `application`, `environment` and `name` form the repository
-  name, which is ForceNew. With `force_delete = false` the destroy fails while images exist
-  ("repository not empty"); copy the images first, or set `force_delete = true` deliberately.
-- **A new key replaces the repository.** `encryption_configuration` and its key are ForceNew. A
-  different `kms_key_arn` means a new repository: copy the images and switch the consumers.
-  Rotation of the same key does not replace anything.
-- **Lifecycle and repository policy replacement.** Both resources' `repository` argument and the
-  lifecycle `policy` are ForceNew. A lifecycle policy change deletes and puts the policy; no image
-  is touched.
-- **The repository policy is authoritative.** Statements added elsewhere (console, Lambda) are
-  removed on the next apply. The statements use fixed `Sid`s.
-- **IAM eventual consistency.** A role created in the same apply as the repository policy that
-  names it can fail with "Principal not found". The provider retries for 2 minutes; if it still
-  fails, run apply again (standard 05).
-- **KMS grants.** The grants ECR creates count against the per-key grant quota, even for deleted
-  repositories. Do not retire them by hand; request a quota increase if needed.
-- **Key check at apply.** When the key is created in the same apply as the repository, the inline
-  key check (V15) runs at apply, not at plan.
-
-## Quotas and limits
-
-Not checked at plan (account quotas, standard 08 section 8.6). Source:
-[ECR service quotas](https://docs.aws.amazon.com/AmazonECR/latest/userguide/service-quotas.html).
-
-| Quota | Value |
+| Change | Effect |
 | --- | --- |
-| Registered repositories per Region | 100,000 (adjustable) |
-| Images per repository | 100,000 (adjustable) |
-| Tags per image | 1,000 |
-| Basic scans per 24 hours | 100,000; one scan per image per 24 hours |
-| Request rates | For example `PutImage` 10 per second |
-| Lifecycle rules per policy | 50 (checked at plan, V11) |
-| Lifecycle policy length | 30,720 characters (checked at plan, V13) |
-| Repository policy length | 10,240 characters (checked at plan, V10) |
+| `application`, `environment`, `name`, a key or `repository_name` | A new, empty repository. AWS refuses to delete the old one while it has images |
+| `encryption` or a `kms_key_arn` | The same: ECR cannot change the key of a repository |
+| All other fields | In place. A new rule for old images works within 24 hours |
 
-## Testing
+**Test a rule for old images before you use it:** the console shows what it would delete.
 
-- `tests/unit.tftest.hcl`: mock provider only; every input default, the policy JSON, the
-  lifecycle rendering, the outputs, the boundary passes, and one `expect_failures` run per
-  validation. A null `kms_key_arn` is rejected by `nullable = false` as a hard error that
-  `expect_failures` cannot catch, so the suite tests the empty string instead.
-- `tests/compositions/ecr/`: plan-only composition of `security/kms`, two `security/iam/role`
-  roles and this module, with the role ARNs unknown at plan.
-- `tests/sandbox/integration.tftest.hcl`: real AWS, run with
-  `terraform test -test-directory=tests/sandbox` in a sandbox account. The file header lists the
-  manual checks (tag immutability, pull without KMS permission, push-only role, empty plan after
-  apply, RSA key refused).
+### Sandbox test
+
+`tests/sandbox` makes private and public repositories with every kind of rule, and a cache. How to run it:
+[module standard, file 07](../../../../docs/module-standard/07-verification-and-rollout.md#run-the-sandbox-test). The key stays in "Pending deletion" for 7 days. The public repository is visible to everybody while the test runs.
+
+## AWS References
+
+- Tags: https://docs.aws.amazon.com/AmazonECR/latest/userguide/image-tag-mutability.html
+- Rules for old images: https://docs.aws.amazon.com/AmazonECR/latest/userguide/LifecyclePolicies.html
+- Pull through cache: https://docs.aws.amazon.com/AmazonECR/latest/userguide/pull-through-cache.html
+- Scan setting on a repository is being retired: https://docs.aws.amazon.com/AmazonECR/latest/APIReference/API_CreateRepository.html
+- Events: https://docs.aws.amazon.com/AmazonECR/latest/userguide/ecr-eventbridge.html

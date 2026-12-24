@@ -76,7 +76,7 @@ run "everything" {
     }
 
     patch_baselines = {
-      linux   = { operating_system = "AMAZON_LINUX_2023", default = true, rules = [{ filters = { CLASSIFICATION = ["Security"], SEVERITY = ["Critical"] }, approve_after_days = 3 }], rejected_patches = ["mysql*"] }
+      linux   = { operating_system = "AMAZON_LINUX_2023", rules = [{ filters = { CLASSIFICATION = ["Security"], SEVERITY = ["Critical"] }, approve_after_days = 3 }], rejected_patches = ["mysql*"] }
       ubuntu  = { operating_system = "UBUNTU", rules = [{ filters = { PRIORITY = ["Required"] } }] }
       windows = { operating_system = "WINDOWS", rules = [{ filters = { MSRC_SEVERITY = ["Critical"] } }] }
     }
@@ -102,6 +102,6 @@ run "only_scan" {
 
   assert {
     condition     = output.association_ids == tomap({ scan = run.everything.association_ids["scan"] }) && length(output.patch_baseline_ids) == 0
-    error_message = "The scan must stay when everything else goes, also the default baseline."
+    error_message = "The scan must stay when everything else goes."
   }
 }

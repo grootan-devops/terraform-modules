@@ -23,7 +23,7 @@ This table stands in for the architecture diagram from the standard 11 template.
 | `module.role` (`security/iam/role`, trust `ec2.<partition DNS suffix>`) | `iam.tf` | `instance_profile.role_name = null` (default) |
 | `aws_security_group.this` (no rules: default-deny) | `security_group.tf` | `security_group.create = true` (default) |
 | `aws_vpc_security_group_ingress_rule.this`, `aws_vpc_security_group_egress_rule.this` | `security_group.tf` | One per `security_group.ingress` and `.egress` key |
-| `module.backup` (`storage/backup`: vault, plan, tag selection `ebs`) | `backup.tf` | `backup.create = true` (default) |
+| `module.backup` (`storage/backup`: vault, plan, plan `volumes` by tag) | `backup.tf` | `backup.create = true` (default) |
 | `module.alarms` (`observability/cloudwatch/alarm`), `check.alarm_notifications` (warning) | `alarms.tf` | `alarms.create = true` |
 | `data.aws_caller_identity.current`, `data.aws_partition.current`, `data.aws_region.current`, `data.aws_kms_key.this` | `data.tf` | Always (inline key check) |
 | `data.aws_ssm_parameter.ami` (read without decryption, `String` only) | `data.tf` | `image.ssm_parameter_name` is set |
@@ -53,7 +53,7 @@ Names:
 | Instance role | `<rendered>` (the `iam/role` child truncates above 64 characters with a hash) |
 | Instance security group (immutable `name`) | `<rendered>-instance` |
 | Security group rules (`Name` tag) | `<rendered>-instance-<key>` |
-| Backup vault and plan | `<rendered>` (the backup child truncates above 50 characters); backup role `<rendered>-backup` |
+| Backup vault and plan | `<rendered>` (the backup child truncates above 50 characters); backup role `<rendered>-backup-jobs-<region>` |
 | Alarms | `<rendered>-<alarm key>` |
 
 Defaults (the same in every environment; `environment` is a label only):
@@ -302,7 +302,7 @@ skips keys; unknown keys fail. The two `AWS/AutoScaling` alarms need `GroupInSer
 | `status_check_failed` | `AWS/EC2` `StatusCheckFailed` | Maximum, 60 s, 2 of 2 | `>=`, 1 | notBreaching | Always | Check the system log, AMI and user data. |
 | `cpu_high` | `AWS/EC2` `CPUUtilization` | Average, 300 s, 3 of 3 | `>`, 90 | notBreaching | Always | Scale out or use larger types; burstable types may be out of credits. |
 
-Load balancer target health belongs to `network/alb`; backup job alarms belong to `storage/backup`.
+Load balancer target health belongs to `network/load-balancer`; backup job alarms belong to `storage/backup`.
 Sources: [Auto Scaling metrics](https://docs.aws.amazon.com/autoscaling/ec2/userguide/ec2-auto-scaling-metrics.html),
 [EC2 metrics](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/viewing_metrics_with_cloudwatch.html).
 Periods, evaluation counts and the CPU threshold are module decisions.
@@ -314,16 +314,16 @@ Periods, evaluation counts and the CPU threshold are module decisions.
   encrypted with `kms_key_arn`; `"existing"` uses `backup.vault_arn` (one owner per vault, so several
   fleets share one vault this way). Cross-Region copy is `backup.copy_to_vault_arn`, off by default.
 - **Selection.** The launch template tags every launch-time volume with `Backup = <rendered>`
-  (output `backup_tag`); the plan has one selection `ebs` with that tag condition and no resource
-  list. The tag is on volumes only, so the selection never matches the instances themselves.
+  (output `backup_tag`); the plan `volumes` selects by that tag and lists no
+  ARNs. The tag is on volumes only, so the selection never matches the instances themselves.
 - EBS recovery points keep the source volume's encryption (`kms_key_arn`); KP4 covers the service
-  role. Tag-based selection depends on the AWS Backup opt-in for EBS in the Region, which is account
+  role. Tag-based selection depends on the AWS Backup opt-in for EBS in the Region (`account-settings/backup`), which is account
   wide and not managed here.
 - A stateless fleet that keeps no data on EBS can set `backup.create = false`.
 - **Restore procedure.** In AWS Backup, pick an EBS recovery point of the vault and start a restore
   job to a new volume in the AZ of the target instance, then attach it to an instance (or use it to
   build an AMI for the launch template). The restored volume stays encrypted with the key. Schedule a
-  restore test (`storage/backup` `restore_testing`). The AWS Backup EBS restore page
+  restore test (`storage/backup` `restore_tests`). The AWS Backup EBS restore page
   (`https://docs.aws.amazon.com/aws-backup/latest/devguide/restoring-ebs.html`) was not read for this
   release; check it before relying on these steps.
 
@@ -332,7 +332,7 @@ Periods, evaluation counts and the CPU threshold are module decisions.
 | With | Direction | Wiring |
 | --- | --- | --- |
 | `network/vpc` | Input | `network.vpc_id = id`, `network.subnet_ids = subnet_ids["private"]`. Every subnet must be in the VPC (checked). |
-| `network/alb` target groups | Input | `target_group_arns = { label = arn }`, attached as `traffic_source` type `elbv2`; health check `ELB`. Add an ingress rule from the load balancer security group (`referenced_security_group_id`) on the target port. |
+| `network/load-balancer` target groups | Input | `target_group_arns = { label = arn }`, attached as `traffic_source` type `elbv2`; health check `ELB`. Add an ingress rule from the load balancer security group (`referenced_security_group_id`) on the target port. |
 | `security/kms` | Input | `kms_key_arn = module.kms.arn` with KP1 and KP2. |
 | `security/iam/role` | Child | The instance role; policies only through `instance_profile`. The deployer needs `iam:PassRole` for the profile. |
 | `storage/backup` | Child | Vault, plan and selection. |

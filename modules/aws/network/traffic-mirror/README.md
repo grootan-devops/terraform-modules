@@ -119,7 +119,7 @@ one instance give two equal alarms: set `source_instance` on one of them.
 | `<session>_skipped_in` | `NetworkSkipMirrorIn` | More bytes than the threshold were not copied in 5 minutes, because other traffic came first | 0 |
 | `<session>_skipped_out` | `NetworkSkipMirrorOut` | The same for outgoing packets | 0 |
 
-For the health of the tool, use the alarms of `network/nlb` or `network/gwlb`.
+For the health of the tool, use the alarms of `network/load-balancer`.
 
 #### What this module cannot set
 
@@ -356,80 +356,75 @@ resource "aws_instance" "sensor" {
   }
 }
 
-module "nlb" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/nlb?ref=<version>"
+module "nlb_security_group" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/security-group?ref=<version>"
 
   application = "shop"
   environment = "prod"
-  name        = "mirror"
+  name        = "mirror-nlb"
+  vpc_id      = module.vpc_tools.id
 
-  network = {
-    vpc_id     = module.vpc_tools.id
-    subnet_ids = module.vpc_tools.subnet_ids["private"]
+  ingress = {
+    mirrored = { cidr_ipv4 = "10.10.0.0/16", protocol = "udp", from_port = 4789, to_port = 4789, description = "Mirrored packets" }
   }
 
-  ha = {
-    cross_zone_enabled = true
+  egress = {
+    mirrored = { cidr_ipv4 = "10.100.0.0/16", protocol = "udp", from_port = 4789, to_port = 4789, description = "Sensors" }
+    health   = { cidr_ipv4 = "10.100.0.0/16", from_port = 8080, to_port = 8080, description = "Health checks" }
   }
+}
 
-  security_group = {
-    ingress = {
-      mirrored = { ip_protocol = "udp", from_port = 4789, to_port = 4789, cidr_ipv4 = "10.10.0.0/16", description = "Mirrored packets" }
-    }
-    egress = {
-      mirrored = { ip_protocol = "udp", from_port = 4789, to_port = 4789, cidr_ipv4 = "10.100.0.0/16", description = "Sensors" }
-      health   = { ip_protocol = "tcp", from_port = 8080, to_port = 8080, cidr_ipv4 = "10.100.0.0/16", description = "Health checks" }
-    }
-  }
+module "nlb" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/load-balancer?ref=<version>"
+
+  application        = "shop"
+  environment        = "prod"
+  name               = "mirror"
+  type               = "network"
+  subnet_ids         = module.vpc_tools.subnet_ids["private"]
+  security_group_ids = [module.nlb_security_group.id]
+  vpc_id             = module.vpc_tools.id
+  cross_zone         = true
 
   target_groups = {
     sensors = {
+      target_type  = "instance"
       protocol     = "UDP"
       port         = 4789
       health_check = { protocol = "TCP", port = "8080" }
-      targets = {
-        sensor = { target_id = aws_instance.sensor.id }
-      }
+      targets      = { sensor = { id = aws_instance.sensor.id } }
     }
   }
 
   listeners = {
-    vxlan = {
-      protocol = "UDP"
-      port     = 4789
-      default_action = {
-        target_groups = { sensors = {} }
-      }
-    }
+    vxlan = { port = 4789, protocol = "UDP", forward_to = "sensors" }
   }
-
-  access_logs = { enabled = false }
 }
 
 module "gwlb" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/gwlb?ref=<version>"
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/load-balancer?ref=<version>"
+
+  application = "shop"
+  environment = "prod"
+  name        = "inspect"
+  type        = "gateway"
+  subnet_ids  = module.vpc_tools.subnet_ids["private"]
+  vpc_id      = module.vpc_tools.id
+
+  target_groups = { appliances = { target_type = "instance" } }
+  listeners     = { all = { forward_to = "appliances" } }
+}
+
+module "gwlb_service" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/vpc-endpoint-service?ref=<version>"
 
   application = "shop"
   environment = "prod"
   name        = "inspect"
 
-  network = {
-    vpc_id     = module.vpc_tools.id
-    subnet_ids = module.vpc_tools.subnet_ids["private"]
-  }
-
-  target_groups = {
-    appliances = {}
-  }
-
-  listener = {
-    target_group = "appliances"
-  }
-
-  endpoint_service = {
-    acceptance_required = false
-    allowed_principals  = { own = "arn:aws:iam::111122223333:root" }
-  }
+  gateway_load_balancer_arns = { inspect = module.gwlb.arn }
+  allowed_principals         = { own = "arn:aws:iam::111122223333:root" }
+  acceptance_required        = false
 }
 
 module "gwlb_endpoint" {
@@ -443,7 +438,7 @@ module "gwlb_endpoint" {
   endpoints = {
     inspect = {
       type         = "GatewayLoadBalancer"
-      service_name = module.gwlb.endpoint_service_name
+      service_name = module.gwlb_service.service_name
       subnet_ids   = [module.vpc_tools.subnet_ids["private"][0]]
     }
   }

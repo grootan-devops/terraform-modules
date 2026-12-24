@@ -9,7 +9,7 @@ With only the required inputs it creates nothing and costs nothing.
 
 ```mermaid
 flowchart LR
-  lb[network/alb, network/nlb, compute/ec2, compute/eks/cluster] -->|resource_arn| auto["aws_arczonalshift_zonal_autoshift_configuration.this"]
+  lb[network/load-balancer, compute/ec2, compute/eks/cluster] -->|resource_arn| auto["aws_arczonalshift_zonal_autoshift_configuration.this"]
   alarms[observability/cloudwatch/alarm] -->|outcome_alarm_arns| auto
   alarms -->|alarms, triggers| plan["aws_arcregionswitch_plan.this[key]"]
   role["module.role[key], security/iam/role"] -->|execution_role| plan
@@ -24,7 +24,6 @@ flowchart LR
 | Resource | Created | Controlled by |
 | --- | --- | --- |
 | `aws_arczonalshift_zonal_autoshift_configuration.this["<key>"]` | One per entry | `zonal_autoshift` |
-| `aws_arczonalshift_autoshift_observer_notification_status.this` | Off | `autoshift_notifications` |
 | `aws_arcregionswitch_plan.this["<key>"]` | One per entry. **Paid** | `region_switch_plans` |
 | `module.role["<key>"]`, a role of [`security/iam/role`](../../security/iam/role/README.md) | One per plan without `role` | `region_switch_plans` |
 | `aws_route53recoverycontrolconfig_cluster.this` | Off. **Paid by the hour** | `routing_control_cluster.create` |
@@ -46,7 +45,7 @@ for the most critical ones.
 #### Zonal autoshift
 
 1. The app needs enough servers in every zone to live without one of them.
-2. Allow zonal shift at the resource: `zonal_shift_enabled` in `network/alb` and `network/nlb`, `ha.zonal_shift` in `compute/eks/cluster`. An Auto Scaling group must
+2. Allow zonal shift at the resource: `zonal_shift = true` in `network/load-balancer`, `ha.zonal_shift` in `compute/eks/cluster`. An Auto Scaling group must
    allow it too.
 3. Add an entry with an alarm that shows if your users suffer.
 
@@ -124,7 +123,7 @@ The default costs nothing. To go back, remove the entry: the payment stops when 
 | --- | --- |
 | Create it in another account | One call for each account: `providers = { aws = aws.<alias> }` |
 | Use it from another account | A plan and a cluster can be shared with `security/ram`. A plan uses resources of other accounts with `cross_account_role` |
-| Create it in another Region | `zonal_autoshift`, `autoshift_notifications` and `alerts` are Regional: one call for each Region. Plans and routing controls are global: only one call |
+| Create it in another Region | `zonal_autoshift` and `alerts` are Regional: one call for each Region. Plans and routing controls are global: only one call |
 | Copy it to other Regions | Not needed: AWS keeps a plan in both of its Regions, and a cluster in five |
 
 #### What this module cannot set
@@ -180,7 +179,7 @@ Not covered: the readiness check of ARC. AWS closed it to new customers.
 | `plan_warning` | A plan would not work, for example because a right is missing |
 
 The topic must not be FIFO. Its policy and its key must allow `events.amazonaws.com`, as in the complete example. Zone events cover the whole Region: AWS does not document how they name a
-resource. `autoshift_notifications = true` also sends an event when none of your resources moves.
+resource. [`account-settings/resilience`](../../account-settings/resilience/README.md) also sends an event when none of your resources moves.
 
 ## Requirements & Providers
 
@@ -313,12 +312,10 @@ module "zone" {
 module "recovery" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/arc?ref=<version>"
 
-  application             = "shop"
-  environment             = "prod"
-  name                    = "recovery"
-  tags                    = { Team = "platform" }
-  autoshift_notifications = true
-
+  application = "shop"
+  environment = "prod"
+  name        = "recovery"
+  tags        = { Team = "platform" }
   zonal_autoshift = {
     web = {
       resource_arn        = "arn:aws:elasticloadbalancing:eu-west-1:111122223333:loadbalancer/app/shop-prod-web/0123456789abcdef"
@@ -497,7 +494,6 @@ module "records" {
 | `name` | Last part of every name. | `string` | `**Required**` | Yes |
 | `tags` | Extra tags, at most 46. | `map(string)` | `{}` | No |
 | `zonal_autoshift` | Key to `{ resource_arn, outcome_alarm_arns, blocking_alarm_arns = [], allowed_windows = [], blocked_windows = [], blocked_dates = [], enabled = true }`. | `map(object({...}))` | `{}` | No |
-| `autoshift_notifications` | Events for every autoshift in the Region. One setting for the account and Region. | `bool` | `null` | No |
 | `region_switch_plans` | Key to `{ regions, primary_region, recovery_approach = "activePassive", workflows, alarms, triggers, report, quota_checks = "off", recovery_time_minutes, role, plan_name, description }`. Paid. | `map(object({...}))` | `{}` | No |
 | `managed_policy_arns` | More policies for each role of the module. | `list(string)` | `[]` | No |
 | `permissions_boundary_arn` | Boundary for each role of the module. | `string` | `null` | No |

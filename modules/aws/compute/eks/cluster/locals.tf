@@ -17,26 +17,19 @@ locals {
   # plan; AWS Backup resolves it when a job starts.
   cluster_arn = "arn:${data.aws_partition.current.partition}:eks:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:cluster/${local.rendered_name}"
 
-  backup_vault = {
-    create = var.backup.vault == "create"
-    arn    = var.backup.vault_arn
-  }
+  backup_vault = var.backup.vault == "existing" ? { arn = var.backup.vault_arn } : null
 
-  backup_rules = {
-    daily = {
-      schedule  = var.backup.schedule
-      lifecycle = { delete_after = var.backup.retention_days }
-      copy_actions = {
-        for arn in compact([var.backup.copy_to_vault_arn]) : "copy" => {
-          destination_vault_arn = arn
-          lifecycle             = { delete_after = var.backup.retention_days }
+  backup_plans = {
+    cluster = {
+      schedules = {
+        daily = {
+          cron      = var.backup.schedule
+          keep_days = var.backup.retention_days
+          copy_to   = { for arn in compact([var.backup.copy_to_vault_arn]) : "copy" => { vault_arn = arn } }
         }
       }
+      resources = { arns = [local.cluster_arn] }
     }
-  }
-
-  backup_selections = {
-    eks = { resources = [local.cluster_arn] }
   }
 
   private_ipv4_blocks = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"]

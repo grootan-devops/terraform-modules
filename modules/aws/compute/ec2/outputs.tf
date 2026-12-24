@@ -80,12 +80,12 @@ output "alarm_arns" {
 
 output "backup_plan_arn" {
   description = "ARN of the AWS Backup plan. null when backup.create = false."
-  value       = var.backup.create ? module.backup[0].backup_plan_arn : null
+  value       = var.backup.create ? module.backup[0].plan_arns["volumes"] : null
 }
 
 output "backup_vault_arn" {
   description = "ARN of the backup vault (created or existing). null when backup.create = false."
-  value       = var.backup.create ? module.backup[0].vault_arn : null
+  value       = var.backup.create ? module.backup[0].arn : null
 }
 
 output "backup_tag" {

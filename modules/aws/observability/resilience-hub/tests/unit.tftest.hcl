@@ -74,7 +74,7 @@ run "defaults" {
   command = plan
 
   assert {
-    condition     = length(aws_resiliencehubv2_policy.this) + length(aws_resiliencehubv2_system.this) + length(aws_resiliencehubv2_user_journey.this) + length(aws_resiliencehubv2_service.this) + length(aws_resiliencehubv2_service_function.this) + length(aws_resiliencehubv2_assertion.this) + length(aws_resiliencehubv2_input_source.this) + length(module.role) + length(aws_fis_experiment_template.this) + length(aws_fis_target_account_configuration.this) + length(aws_fis_safety_lever_state.this) + length(module.failure_test_role) + length(module.failure_test_logs) == 0
+    condition     = length(aws_resiliencehubv2_policy.this) + length(aws_resiliencehubv2_system.this) + length(aws_resiliencehubv2_user_journey.this) + length(aws_resiliencehubv2_service.this) + length(aws_resiliencehubv2_service_function.this) + length(aws_resiliencehubv2_assertion.this) + length(aws_resiliencehubv2_input_source.this) + length(module.role) + length(aws_fis_experiment_template.this) + length(aws_fis_target_account_configuration.this) + length(module.failure_test_role) + length(module.failure_test_logs) == 0
     error_message = "Nothing may exist by default, and no key is needed."
   }
 
@@ -1390,8 +1390,8 @@ run "test_minimal" {
   }
 
   assert {
-    condition     = output.failure_test_log_group_name == "/aws/vendedlogs/fis/shop-dev-rh/failure-tests" && keys(output.failure_test_ids) == tolist(["lose-tasks"]) && output.failure_test_role_arns["lose-tasks"] == "arn:aws:iam::111122223333:role/mocked" && aws_fis_experiment_template.this["lose-tasks"].role_arn == "arn:aws:iam::111122223333:role/mocked" && length(aws_fis_safety_lever_state.this) == 0
-    error_message = "Outputs must fit, and the safety lever must stay as it is."
+    condition     = output.failure_test_log_group_name == "/aws/vendedlogs/fis/shop-dev-rh/failure-tests" && keys(output.failure_test_ids) == tolist(["lose-tasks"]) && output.failure_test_role_arns["lose-tasks"] == "arn:aws:iam::111122223333:role/mocked" && aws_fis_experiment_template.this["lose-tasks"].role_arn == "arn:aws:iam::111122223333:role/mocked"
+    error_message = "Outputs must fit."
   }
 }
 
@@ -1652,32 +1652,6 @@ run "test_role_extended" {
   assert {
     condition     = length(module.failure_test_role) == 1
     error_message = "The role must take more policies and a limit."
-  }
-}
-
-run "safety_lever_on" {
-  command = plan
-
-  variables {
-    safety_lever = { stop_all = true, reason = "Sale" }
-  }
-
-  assert {
-    condition     = aws_fis_safety_lever_state.this[0].state[0].status == "engaged" && aws_fis_safety_lever_state.this[0].state[0].reason == "Sale"
-    error_message = "Every test must stop."
-  }
-}
-
-run "safety_lever_off" {
-  command = plan
-
-  variables {
-    safety_lever = { stop_all = false, reason = "Over" }
-  }
-
-  assert {
-    condition     = aws_fis_safety_lever_state.this[0].state[0].status == "disengaged"
-    error_message = "Tests must be allowed again."
   }
 }
 
@@ -2393,16 +2367,6 @@ run "rejects_test_logs_retention" {
   }
 
   expect_failures = [var.failure_test_logs]
-}
-
-run "rejects_safety_lever_reason" {
-  command = plan
-
-  variables {
-    safety_lever = { stop_all = true, reason = " " }
-  }
-
-  expect_failures = [var.safety_lever]
 }
 
 run "rejects_key_missing_for_logs" {

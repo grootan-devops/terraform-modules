@@ -13,7 +13,6 @@ module "backup" {
 
   permissions_boundary_arn = var.permissions_boundary_arn
 
-  vault      = local.backup_vault
-  plan       = { rules = local.backup_rules }
-  selections = local.backup_selections
+  existing_vault = local.backup_vault
+  plans          = local.backup_plans
 }

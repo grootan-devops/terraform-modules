@@ -23,7 +23,7 @@ run "nothing" {
   command = apply
 
   assert {
-    condition     = length(aws_ssm_association.this) == 0 && length(aws_ssm_patch_baseline.this) == 0 && length(aws_ssm_default_patch_baseline.this) == 0 && length(aws_cloudwatch_event_rule.alert) == 0
+    condition     = length(aws_ssm_association.this) == 0 && length(aws_ssm_patch_baseline.this) == 0 && length(aws_cloudwatch_event_rule.alert) == 0
     error_message = "Without inputs there is nothing."
   }
 
@@ -44,7 +44,7 @@ run "nulls" {
   }
 
   assert {
-    condition     = length(aws_ssm_association.this) == 0 && length(aws_ssm_patch_baseline.this) == 0 && length(aws_ssm_default_patch_baseline.this) == 0 && length(aws_cloudwatch_event_rule.alert) == 0
+    condition     = length(aws_ssm_association.this) == 0 && length(aws_ssm_patch_baseline.this) == 0 && length(aws_cloudwatch_event_rule.alert) == 0
     error_message = "null must be the same as not set."
   }
 }
@@ -152,7 +152,6 @@ run "baselines" {
     patch_baselines = {
       linux = {
         operating_system              = "AMAZON_LINUX_2023"
-        default                       = true
         description                   = "Linux"
         rules                         = [{ filters = { CLASSIFICATION = ["Security"], SEVERITY = ["Critical"] }, approve_after_days = 0, severity = "HIGH", non_security = true }, { filters = { PRODUCT = ["*"] }, approve_until = "2026-12-31" }]
         approved_patches              = ["a*"]
@@ -182,11 +181,6 @@ run "baselines" {
   }
 
   assert {
-    condition     = keys(aws_ssm_default_patch_baseline.this) == ["AMAZON_LINUX_2023"] && aws_ssm_default_patch_baseline.this["AMAZON_LINUX_2023"].baseline_id == "pb-0123456789abcdef2"
-    error_message = "A baseline must change the whole account only when you ask for it."
-  }
-
-  assert {
     condition     = output.patch_baseline_ids["ubuntu"] == "pb-0123456789abcdef2" && jsondecode(output.patch_baselines_json) == [{}, {}, {}]
     error_message = "The outputs must name the baselines."
   }
@@ -197,7 +191,7 @@ run "baselines_off" {
   state_key = "baselines"
 
   assert {
-    condition     = length(aws_ssm_patch_baseline.this) == 0 && length(aws_ssm_default_patch_baseline.this) == 0
+    condition     = length(aws_ssm_patch_baseline.this) == 0
     error_message = "The baselines go."
   }
 }
@@ -220,12 +214,12 @@ run "two_baselines_of_one_system" {
   command = plan
 
   variables {
-    patch_baselines = { a = { operating_system = "SUSE", default = true, rules = [{ filters = { NAME = ["x"] } }] }, b = { operating_system = "SUSE", rules = [{ filters = { NAME = ["y"] }, approve_after_days = 360 }] } }
+    patch_baselines = { a = { operating_system = "SUSE", rules = [{ filters = { NAME = ["x"] } }] }, b = { operating_system = "SUSE", rules = [{ filters = { NAME = ["y"] }, approve_after_days = 360 }] } }
   }
 
   assert {
-    condition     = keys(aws_ssm_default_patch_baseline.this) == ["SUSE"] && length(aws_ssm_patch_baseline.this) == 2
-    error_message = "Two baselines of one system must work when only one is the default."
+    condition     = length(aws_ssm_patch_baseline.this) == 2
+    error_message = "Two baselines of one system must work."
   }
 }
 
@@ -713,16 +707,6 @@ run "wrong_baseline_system_linux" {
 
   variables {
     patch_baselines = { "a" = { operating_system = "LINUX", rules = [{ filters = { NAME = ["x"] } }] } }
-  }
-
-  expect_failures = [var.patch_baselines]
-}
-
-run "wrong_baseline_defaults" {
-  command = plan
-
-  variables {
-    patch_baselines = { a = { operating_system = "SUSE", default = true, rules = [{ filters = { NAME = ["x"] } }] }, b = { operating_system = "SUSE", default = true, rules = [{ filters = { NAME = ["x"] } }] } }
   }
 
   expect_failures = [var.patch_baselines]

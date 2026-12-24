@@ -566,12 +566,6 @@ variable "zonal_autoshift" {
   }
 }
 
-variable "autoshift_notifications" {
-  description = "Events for every autoshift of AWS in this Region, also when none of your resources moves. This is one setting for the account and Region, so set it in one call only. Null leaves it alone. Removing it does not turn it off: set false first."
-  type        = bool
-  default     = null
-}
-
 variable "routing_control_cluster" {
   description = "The cluster for control_panels: five endpoints in five Regions that answer also when a Region is down. create = true costs a high fixed price for each hour. One cluster serves many apps, so make it once and pass its cluster_arn as arn everywhere else. network_type is IPV4 or DUALSTACK."
   type = object({

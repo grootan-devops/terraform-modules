@@ -32,7 +32,6 @@ flowchart LR
   cron["aws_scheduler_schedule.failure_test[label]"] -->|starts it| template
   template -->|every step| logs[module.failure_test_logs]
   template --> account["aws_fis_target_account_configuration.this[label/account]"]
-  lever["aws_fis_safety_lever_state.this[0]"] -->|stops all| template
   service -->|events| alert["aws_cloudwatch_event_rule.alert[label/event]"] --> topic[Your SNS topic]
   template -->|events| alert
 ```
@@ -55,7 +54,6 @@ flowchart LR
 | `terraform_data.region` | Always. It remembers the Region for the names of roles, so that `depends_on` on the module never makes a new role. Nothing in AWS | - |
 | `aws_scheduler_schedule.failure_test["<label>"]` and `module.failure_schedule_role["<label>"]` (`security/iam/role`) | For each test with a schedule | `failure_tests[*].schedule` |
 | `module.failure_test_logs[0]` (`observability/cloudwatch/log-group`) | With the first test, when asked | `failure_test_logs` |
-| `aws_fis_safety_lever_state.this[0]` | When set | `safety_lever` |
 
 Policies, systems and services are named `<application>-<environment>-<name>-<label>`, at most 60 characters.
 
@@ -277,7 +275,6 @@ Every argument of the eleven resources in `hashicorp/aws` v6.75.0, and the input
 | | `log_configuration` | `failure_test_logs`. Logs in S3 are not covered: CloudWatch Logs has them |
 | | `tags` | Built from the name, the label and `tags` |
 | `aws_fis_target_account_configuration` | `account_id`, `role_arn`, `experiment_template_id` | `failure_tests[*].other_account_roles` |
-| `aws_fis_safety_lever_state` | `state` | `safety_lever` |
 | `aws_scheduler_schedule` | `schedule_expression`, `schedule_expression_timezone`, `state` | `failure_tests[*].schedule` |
 | | `kms_key_arn` | `encryption` and `kms_key_arn` |
 | | `target`, `flexible_time_window`, `group_name` | Set by the module. No retry, so that a test never starts late |
@@ -324,7 +321,7 @@ The Terraform provider has no resource or argument for these settings (checked w
 - **Whoever may change tags may choose what breaks.** The same tags are on all resources of an app, so read the preview first.
 - Only FIS can use the role, and only for tests of this account and Region. A schedule has its own role, which can start only its own test.
 - **A schedule breaks things without a person.** It needs a stop alarm; `run_without_stop_alarm` is refused.
-- `safety_lever` counts for the **whole account and Region**, also for other teams. Taking it out of the code changes nothing in AWS.
+- An emergency stop for all tests of the account and Region is `safety_lever` of [`account-settings/resilience`](../../account-settings/resilience/README.md).
 
 #### Key policy
 
@@ -722,7 +719,6 @@ module "resilience" {
   }
 
   failure_test_logs = { create = true, retention_in_days = 30 }
-  safety_lever      = { stop_all = false, reason = "Failure tests are allowed" }
 }
 
 module "data_account_role" {
@@ -791,7 +787,6 @@ output "alarm_arns" {
 | `services` | Label to a service, see [Fields of a service](#fields-of-a-service). **Each one costs money.** | `map(object({...}))` | `{}` | No |
 | `failure_tests` | Label to a test, see [Fields of a failure test](#fields-of-a-failure-test). **Breaks things when a person or its `schedule` starts it.** | `map(object({...}))` | `{}` | No |
 | `failure_test_logs` | `{ create = false, retention_in_days = 3 }`. With `create = true`, created with the first test. | `object({...})` | `{}` | No |
-| `safety_lever` | `{ stop_all, reason }`. `true` stops all tests of the account and Region. `null` does not touch it. | `object({...})` | `null` | No |
 | `alerts` | Label to `{ sns_topic_arn, events = ["assessment", "test"], enabled = true }`. See [Alerts](#alerts). | `map(object({...}))` | `{}` | No |
 | `alarms` | `{ create = false, sns_topic_arn = null, disabled = [] }`. See [Alarms](#alarms). | `object({...})` | `{}` | No |
 
@@ -820,7 +815,6 @@ output "alarm_arns" {
 | Anything in an entry of `sources` | Replaces that source. The next assessment finds the resources again |
 | Name of a journey or function | Creates a new one |
 | `tags`, or the label of a failure test | Replaces the failure test: it gets a new ID. The results of old runs stay |
-| `safety_lever` set to `null` | Nothing. The lever stays as it is |
 | Everything else | In place |
 | `share_with_organization = false` | Takes the policy away from services in other accounts at once |
 
@@ -875,7 +869,6 @@ topic; without an entry there are none.
 | "Target resolution returned empty set" | No resource has all the tags, or it is in another zone | Use the preview, then correct `tags` or `filters` |
 | A failure test ends with access denied | The boundary or an SCP blocks it, or a disk or replica has its own key | Look at the log group (`failure_test_logs = { create = true }`), then add the right with `managed_policy_arns` |
 | The apply wants to change `account_targeting` or remove the report again and again | The provider does not send this change to AWS | `terraform apply -replace='module.<name>.aws_fis_experiment_template.this["<label>"]'` |
-| `safety_lever`: an error about the reason | AWS takes a new reason only together with a new status | Change both, or write the reason that is there |
 
 ### Sandbox test
 

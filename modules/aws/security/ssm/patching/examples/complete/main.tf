@@ -116,7 +116,6 @@ module "patching" {
   patch_baselines = {
     linux = {
       operating_system = "AMAZON_LINUX_2023"
-      default          = true
       description      = "Security patches after 3 days."
 
       rules = [{
@@ -138,6 +137,16 @@ module "patching" {
   alerts = {
     team = { sns_topic_arn = module.alerts.arn, enabled = true }
   }
+}
+
+module "ssm_settings" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/account-settings/ssm?ref=<version>"
+
+  application = "platform"
+  environment = "prod"
+  name        = "account"
+
+  default_patch_baselines = { AMAZON_LINUX_2023 = module.patching.patch_baseline_ids["linux"] }
 }
 
 resource "aws_s3_object" "rules" {

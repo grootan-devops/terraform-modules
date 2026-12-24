@@ -13,7 +13,7 @@ flowchart LR
   patching --> scan["aws_ssm_association.this[scan]"]
   patching -->|install_schedule| install["aws_ssm_association.this[install]"]
   baselines[patch_baselines] --> baseline["aws_ssm_patch_baseline.this[key]"]
-  baseline -->|default = true| default["aws_ssm_default_patch_baseline.this[system]"] --> scan & install
+  baseline -->|patch_baseline_ids| settings[account-settings/ssm] -->|default baseline| scan & install
   documents[security/ssm/node-management] -->|hooks, calendars| install
   scan & install -->|output| bucket[Your S3 bucket]
   scan & install -->|failed runs| rule["aws_cloudwatch_event_rule.alert[label]"] --> sns[Your SNS topic]
@@ -25,10 +25,9 @@ flowchart LR
 | `aws_ssm_association.this["scan"]` | With `patching` | `patching` |
 | `aws_ssm_association.this["install"]` | With `install_schedule` | `patching` |
 | `aws_ssm_patch_baseline.this["<key>"]` | One for each entry | `patch_baselines` |
-| `aws_ssm_default_patch_baseline.this["<system>"]` | With `default = true` | `patch_baselines[*].default` |
 | `aws_cloudwatch_event_rule.alert["<label>"]` and its target | One for each entry | `alerts` |
 
-The associations wait for the default baselines, so that the first scan already uses them (`depends_on`).
+The first scan can run before `account-settings/ssm` has set your baseline as the default. The next one uses it.
 
 #### Before you start: the servers
 
@@ -86,14 +85,13 @@ A baseline says which patches are approved. Without your own, AWS has one for ea
 
 | Your baseline counts | How |
 | --- | --- |
-| For every server with this system in the account and Region, **also those of other teams** | `default = true` |
+| For every server with this system in the account and Region, **also those of other teams** | `default_patch_baselines = { AMAZON_LINUX_2023 = module.patching.patch_baseline_ids["linux"] }` in [`account-settings/ssm`](../../../account-settings/ssm/README.md) |
 | Only for some servers | Store `patch_baselines_json` in S3, and name the file in `baseline_override` |
 | In a patch policy | Choose it in the console of Quick Setup |
-| Nowhere | `default = false` (the default) and nothing else |
+| Nowhere | Until you do one of these |
 
-- **Only one call for each account and Region should have `default = true` for a system.** Two calls overwrite each other at each apply. After a destroy the
-  baseline of AWS is the default again, for all.
-- A baseline with `default = true` does not change a patch policy.
+- The default baseline is one setting for the account and Region, so this module does not set it: two calls would overwrite each other.
+- A default baseline does not change a patch policy.
 - With `baseline_override` AWS does not write the result into the compliance report, only into the output of the run.
 - `filters` have the names of AWS: `CLASSIFICATION` and `SEVERITY` for Amazon Linux, Red Hat and SUSE, `PRIORITY` and `SECTION` for Debian and Ubuntu,
   `CLASSIFICATION` and `MSRC_SEVERITY` for Windows.
@@ -125,7 +123,6 @@ Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that s
 | | `approval_rule` | `rules` |
 | | `approved_patches_compliance_level`, `approved_patches_enable_non_security`, `rejected_patches_action` | `approved_patches_severity`, `approved_patches_non_security`, `block_rejected_dependencies` |
 | | `global_filter`, `source`, `available_security_updates_compliance_status` | Not used: few people need them |
-| `aws_ssm_default_patch_baseline` | `baseline_id`, `operating_system` | `patch_baselines[*].default` |
 | All | `tags` | `tags` plus the governance tags |
 | | `region` | Not an input: the Region of the provider |
 
@@ -156,7 +153,7 @@ the installation of this module rest on it. When AWS names a date, or the provid
 ### Security & Compliance Guardrails
 
 - **Nothing is installed or restarted without `install_schedule`.**
-- **A default baseline for the whole account is a visible choice.**
+- A baseline here changes nothing for other teams. The default of the account is set only in `account-settings/ssm`.
 - **The document runs as root.** Who can change this module can run commands on its servers.
 - Old patch documents of AWS are not used: only `AWS-RunPatchBaseline` and `AWS-RunPatchBaselineWithHooks`.
 
@@ -200,6 +197,10 @@ in use was deprecated in the provider, and Patch Manager was not on the AWS list
 Looks for missing patches every night, and installs them on Sundays at 02:00 UTC.
 
 ```hcl
+provider "aws" {
+  region = "us-east-1"
+}
+
 module "servers" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/ssm/patching?ref=<version>"
 
@@ -225,17 +226,6 @@ module "servers" {
 All IDs are placeholders. `hooks` cannot be combined with `baseline_override`.
 
 ```hcl
-terraform {
-  required_version = ">= 1.17.0"
-
-  required_providers {
-    aws = {
-      source  = "hashicorp/aws"
-      version = ">= 6.75.0"
-    }
-  }
-}
-
 provider "aws" {
   region = local.region
 }
@@ -343,7 +333,6 @@ module "patching" {
   patch_baselines = {
     linux = {
       operating_system = "AMAZON_LINUX_2023"
-      default          = true
       description      = "Security patches after 3 days."
 
       rules = [{
@@ -365,6 +354,16 @@ module "patching" {
   alerts = {
     team = { sns_topic_arn = module.alerts.arn, enabled = true }
   }
+}
+
+module "ssm_settings" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/account-settings/ssm?ref=<version>"
+
+  application = "platform"
+  environment = "prod"
+  name        = "account"
+
+  default_patch_baselines = { AMAZON_LINUX_2023 = module.patching.patch_baseline_ids["linux"] }
 }
 
 resource "aws_s3_object" "rules" {
@@ -413,7 +412,7 @@ module "server_role" {
 | `name` | Last part of the name. All three together have at most 60 characters | `string` | `**Required**` | Yes |
 | `tags` | Extra tags, at most 46. `Application`, `Environment`, `Name` and `ManagedBy` always win | `map(string)` | `{}` | No |
 | `patching` | `{ targets, scan_schedule = "cron(0 1 ? * * *)", install_schedule, reboot = true, max_concurrency = "10%", max_errors = "10%", severity, calendars, hooks = { before_install, after_install, at_the_end }, baseline_override = { file, kms_key_arn }, output = { bucket_name, prefix, region, kms_key_arn } }` | `object({...})` | `null` | No |
-| `patch_baselines` | Key to `{ operating_system, description, default = false, rules = [{ filters, approve_after_days = 7, approve_until, severity, non_security }], approved_patches, approved_patches_severity, approved_patches_non_security, rejected_patches, block_rejected_dependencies }` | `map(object({...}))` | `{}` | No |
+| `patch_baselines` | Key to `{ operating_system, description, rules = [{ filters, approve_after_days = 7, approve_until, severity, non_security }], approved_patches, approved_patches_severity, approved_patches_non_security, rejected_patches, block_rejected_dependencies }` | `map(object({...}))` | `{}` | No |
 | `alerts` | Label to `{ sns_topic_arn, enabled = true }`, see [Alerts](#alerts) | `map(object({...}))` | `{}` | No |
 
 ## Outputs Specification
@@ -434,7 +433,6 @@ There is no single `id` or `arn`: the module has several main resources.
 | Any change of `scan_schedule` or `targets` | **The scan runs at once.** The installation waits for its schedule |
 | `hooks` added or removed | The installation gets another document, so its association is made again |
 | `operating_system` of a baseline | A new baseline |
-| `default` from true to false | The baseline of AWS is the default again, for the whole account and Region |
 | `install_schedule` removed | Only the scan stays |
 
 #### What can fail
@@ -445,7 +443,6 @@ There is no single `id` or `arn`: the module has several main resources.
 | A run fails on every server | No way to the package sources, or to the S3 buckets of AWS for patches | [Requirements](https://docs.aws.amazon.com/systems-manager/latest/userguide/patch-manager-prerequisites.html) |
 | No output in the bucket | The role of the servers has no `node_policy_json`, or `output.kms_key_arn` is missing for a bucket with your own key | Set both |
 | `InvalidTarget` | A resource group with more than 5 tags or values | Use `tags` |
-| The plan changes the default baseline each time | Two calls have `default = true` for one system | Keep one |
 
 #### Quotas
 
@@ -457,7 +454,7 @@ For each account and Region: 50 patch baselines, 2,000 associations and 20 for o
 `tests/sandbox` creates the scan, the installation, three baselines and an alert, for servers that do not exist, and then removes all but the scan. How to run it:
 [module standard, file 07](../../../../../docs/module-standard/07-verification-and-rollout.md#run-the-sandbox-test).
 
-- It uses `us-east-1`. **While it runs, the default patch baseline for Amazon Linux 2023 of the account is another one.**
+- It uses `us-east-1`.
 - The KMS key stays in "Pending deletion" for 7 days.
 - It does not patch a real server, and does not test if the messages arrive.
 

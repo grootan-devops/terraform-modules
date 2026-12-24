@@ -64,6 +64,8 @@ module "ssm_settings" {
   parameter_store_higher_throughput = false
   automation_adaptive_concurrency   = true
 
+  default_patch_baselines = { AMAZON_LINUX_2023 = "pb-0123456789abcdef0" }
+
   default_host_management = {
     managed_policy_arns      = ["arn:aws:iam::aws:policy/CloudWatchAgentServerPolicy"]
     permissions_boundary_arn = "arn:aws:iam::${local.account_id}:policy/servers"

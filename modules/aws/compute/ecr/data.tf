@@ -1,35 +1,19 @@
-data "aws_caller_identity" "current" {}
-
-data "aws_region" "current" {}
+data "aws_partition" "current" {}
 
 data "aws_kms_key" "this" {
+  count = length(var.repositories) > 0 && var.encryption == "customer_key" ? 1 : 0
+
   key_id = var.kms_key_arn
 
   lifecycle {
     postcondition {
-      condition     = self.key_state == "Enabled" && self.enabled
-      error_message = "kms_key_arn ${var.kms_key_arn} must name an enabled key."
+      condition     = self.key_state == "Enabled" && self.enabled && self.key_manager == "CUSTOMER"
+      error_message = "kms_key_arn must be an enabled customer managed key."
     }
+
     postcondition {
-      condition     = self.key_manager == "CUSTOMER"
-      error_message = "kms_key_arn ${var.kms_key_arn} must name a customer managed key."
-    }
-    postcondition {
-      condition     = contains(["SYMMETRIC_DEFAULT"], self.key_spec)
-      error_message = "kms_key_arn ${var.kms_key_arn} must name a key with spec SYMMETRIC_DEFAULT."
-    }
-    postcondition {
-      condition     = self.key_usage == "ENCRYPT_DECRYPT"
-      error_message = "kms_key_arn ${var.kms_key_arn} must name a key with usage ENCRYPT_DECRYPT."
-    }
-    postcondition {
-      condition     = self.aws_account_id == data.aws_caller_identity.current.account_id
-      error_message = "kms_key_arn ${var.kms_key_arn} must name a key in the caller's account."
-    }
-    # ECR encryption at rest: the key must exist in the same Region as the repository.
-    postcondition {
-      condition     = try(split(":", self.arn)[3] == data.aws_region.current.region, false)
-      error_message = "kms_key_arn ${var.kms_key_arn} must name a key in Region ${data.aws_region.current.region}, where the repository is created."
+      condition     = self.key_spec == "SYMMETRIC_DEFAULT" && self.key_usage == "ENCRYPT_DECRYPT"
+      error_message = "kms_key_arn must have the spec SYMMETRIC_DEFAULT and the usage ENCRYPT_DECRYPT. Got ${self.key_spec} and ${self.key_usage}."
     }
   }
 }

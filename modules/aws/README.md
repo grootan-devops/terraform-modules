@@ -42,9 +42,10 @@ module "logs_key" {
 | Deployments from GitHub or GitLab without AWS keys | `security/iam/identity-provider` and `security/iam/role` |
 | Sign-in for the users of your app | `security/cognito` |
 | A serverless API | `integration/api-gateway/http`, `compute/lambda`, `database/dynamodb` |
-| A container app | `network/vpc`, `network/alb`, `compute/ecr`, `compute/ecs` |
+| A container app | `network/vpc`, `network/load-balancer`, `compute/ecr`, `compute/ecs` |
 | Kubernetes | `network/vpc`, `compute/eks/cluster`, `compute/eks/node_group` |
 | A website with files in S3 | `storage/s3/standard`, `network/cloudfront`, `network/waf`, `security/acm`, `network/route53/zone` |
+| Backups of many resources, with copies elsewhere | `account-settings/backup`, `storage/backup` |
 | Work in the background | `integration/sqs`, `compute/lambda` |
 | Something on a schedule | `integration/eventbridge/scheduler` |
 | To react to an event of an AWS service | `integration/eventbridge/rules` |
@@ -55,7 +56,7 @@ module "logs_key" {
 | To send email | `integration/ses/sending`, `network/route53/zone` |
 | Feature flags | `management/appconfig` |
 | Settings of an app | `security/ssm/parameter-store`. For passwords and rotation: `security/secrets-manager` |
-| Servers with the newest patches | `security/ssm/patching` |
+| Servers with the newest patches | `security/ssm/patching`. For your own rules on every server: `account-settings/ssm` |
 | A relational database | `database/rds/aurora` for PostgreSQL or MySQL, or `database/rds/instance` for one server, also with MariaDB, Oracle, SQL Server or Db2 |
 | A cache | `database/elasticache/serverless` |
 | Logs and alarms | `observability/cloudwatch/log-group`, `observability/cloudwatch/alarm`, `integration/sns` |
@@ -65,7 +66,7 @@ module "logs_key" {
 | Many VPCs, accounts or offices connected | `network/ipam`, `network/transit-gateway/hub`, `network/transit-gateway/vpc-attachment`, `network/vpn`, `security/ram` |
 | AWS services without the internet | `gateway_endpoints` of `network/vpc` for S3 and DynamoDB (free), `network/vpc-endpoint` for the others |
 | Many AWS accounts | `organization`, `security/iam/identity-center`, `security/ram` |
-| Basic security for an account | `account-settings/s3`, `account-settings/ec2`, `account-settings/ssm`, `security/cloudtrail`, `security/guardduty`, `security/inspector`, `security/security-hub` |
+| Basic security for an account | `account-settings/s3`, `account-settings/ec2`, `account-settings/ssm`, `security/cloudtrail`, `security/config`, `security/guardduty`, `security/inspector`, `security/security-hub` |
 | A data lake | `storage/s3/standard`, `analytics/glue`, `analytics/lake-formation`, `analytics/athena` |
 | AI answers from your own documents | `ai/bedrock`, `analytics/opensearch/serverless` |
 
@@ -84,6 +85,9 @@ These have a fixed price, also without traffic, and one can serve many. Look for
 | `network/transit-gateway/hub`, `network/client-vpn`, `network/vpn`, `network/vpc-lattice` | Many VPCs and accounts | Networks that must never meet |
 | `network/global-accelerator` | Several apps on different ports | An app needs its own addresses |
 | `network/route53/resolver` with `endpoints` | All VPCs and accounts of a Region, through shared rules | Networks that must never meet |
+| `network/load-balancer` | Several apps, with a rule for each name or path | Another kind, much load, or apps that must not share a security group |
+| `network/waf` | Many load balancers and APIs of a Region, through `association_arns` | An app needs other rules |
+| `security/cloudtrail`, `security/config` | The whole account: a second one is paid again | - |
 | `network/arc` with `routing_control_cluster` | All apps: 300 switches in one cluster | - |
 | `integration/ses/receiving` | Many addresses and domains | More than 40 rules |
 | `security/kms` | Everything of one app and environment | Sensitive data, or another account |
@@ -115,9 +119,12 @@ Settings that exist once for a whole account, or once for each Region of it.
 | [`account-settings/s3`](account-settings/s3) | S3 | Once per account: no public buckets, dashboards of the usage, and S3 Tables for Athena | Once per account. The S3 Tables catalog and the alerts are per Region | New |
 | [`account-settings/ec2`](account-settings/ec2) | EC2, EBS, VPC | Settings for a whole account and Region: disk encryption, no public snapshots and images, IMDSv2, no public access to VPCs | Once per account and Region | New |
 | [`account-settings/cloudwatch`](account-settings/cloudwatch) | CloudWatch | Log and metric settings for a whole account | Once per account and Region | New |
+| [`account-settings/resilience`](account-settings/resilience) | ARC, FIS | A message for every autoshift of AWS, and the emergency stop for failure tests | Once per account and Region | New |
 | [`account-settings/ssm`](account-settings/ssm) | Systems Manager | No public documents, manage every EC2 instance, tier and speed of Parameter Store, sessions on servers without SSH and who may start them | Once per account and Region | New |
 | [`account-settings/ses`](account-settings/ses) | SES | Suppression list, paid delivery dashboard (off), alarms for bounces and complaints | Once per account and Region | New |
 | [`account-settings/sns`](account-settings/sns) | SNS | Limit, sender and logs of SMS | Once per account and Region | New |
+| [`account-settings/backup`](account-settings/backup) | AWS Backup | Which services may be backed up, and copies between accounts | Once per account and Region | New |
+| [`account-settings/ecr`](account-settings/ecr) | ECR | Scan every image, copy images to other Regions and accounts | Once per account and Region | New |
 | [`account-settings/api-gateway`](account-settings/api-gateway) | API Gateway | Lets REST and WebSocket APIs write logs | Once per account and Region | New |
 
 ### Security and access
@@ -137,13 +144,13 @@ Settings that exist once for a whole account, or once for each Region of it.
 | [`security/ssm/parameter-store`](security/ssm/parameter-store) | Systems Manager | Settings and secrets of an app below one path, with the policy to read them. You store the values of secrets yourself | New |
 | [`security/ssm/patching`](security/ssm/patching) | Systems Manager | Installs patches on servers on a schedule, with own rules and a message when it fails | New |
 | [`security/ssm/node-management`](security/ssm/node-management) | Systems Manager | Servers on EC2 and elsewhere: own commands, State Manager, maintenance windows, inventory | New |
-| [`security/acm`](security/acm) | Certificate Manager | A public TLS certificate, checked through DNS | Older |
-| [`security/cloudtrail`](security/cloudtrail) | CloudTrail | A trail that records who did what in the account | Older |
-| [`security/config`](security/config) | AWS Config | Records settings of resources and checks them with rules | Older |
+| [`security/acm`](security/acm) | Certificate Manager | A TLS certificate, public or from a private CA, checked through DNS or email | New |
+| [`security/cloudtrail`](security/cloudtrail) | CloudTrail | Records who did what, in all Regions or accounts, with messages when somebody stops it | New |
+| [`security/config`](security/config) | AWS Config | Records settings, and checks them: name a service and all its rules are on. Also repairs, and one view over many accounts | New |
 | [`security/security-hub`](security/security-hub) | Security Hub | All security findings in one place, with messages to SNS | New |
-| [`security/guardduty`](security/guardduty) | GuardDuty | Finds threats, such as a stolen key in use | Older |
+| [`security/guardduty`](security/guardduty) | GuardDuty | Finds threats, such as a stolen key in use, and scans new files for malware. For one account or an organization | New |
 | [`security/inspector`](security/inspector) | Inspector | Finds known vulnerabilities in EC2, container images and Lambda | New |
-| [`security/macie`](security/macie) | Macie | Finds personal data in S3 | Older |
+| [`security/macie`](security/macie) | Macie | Finds personal data in S3, and warns about public buckets | New |
 | [`security/detective`](security/detective) | Detective | Shows what happened after a finding | New |
 | [`security/security-lake`](security/security-lake) | Security Lake | Security logs of all accounts and Regions in one place and one format, for tools such as Splunk or for Athena | New |
 
@@ -168,7 +175,7 @@ Settings that exist once for a whole account, or once for each Region of it.
 | [`compute/ecs`](compute/ecs) | ECS | Containers on Fargate: cluster and services. Not on EC2 | Older |
 | [`compute/eks/cluster`](compute/eks/cluster) | EKS | A Kubernetes control plane | Older |
 | [`compute/eks/node_group`](compute/eks/node_group) | EKS | Worker nodes for that cluster | Older |
-| [`compute/ecr`](compute/ecr) | ECR | A private container registry | Older |
+| [`compute/ecr`](compute/ecr) | ECR | Many private and public container repositories, with defaults that each one can override, and a cache for other registries | New |
 | [`compute/ec2`](compute/ec2) | EC2 | Virtual machines as an Auto Scaling group, also for a single one | Older |
 | [`compute/batch`](compute/batch) | Batch | Batch jobs on Fargate. Not on EC2 | Older |
 | [`compute/auto-scaling`](compute/auto-scaling) | Application Auto Scaling | Scaling for ECS, DynamoDB, Lambda, Aurora and more. EC2 scaling is in `compute/ec2` | Older |
@@ -180,8 +187,8 @@ Settings that exist once for a whole account, or once for each Region of it.
 | [`storage/s3/standard`](storage/s3/standard) | S3 | A private, encrypted bucket that cleans up after itself. Options: log bucket, public files, copies to other Regions or accounts, access points, messages | New |
 | [`storage/s3/table`](storage/s3/table) | S3 Tables | Tables for Athena, Spark and Redshift (Apache Iceberg), with copies to other Regions | New |
 | [`storage/s3/vector`](storage/s3/vector) | S3 Vectors | Vectors for AI search, also for Bedrock | New |
-| [`storage/efs`](storage/efs) | EFS | A shared file system | Older |
-| [`storage/backup`](storage/backup) | AWS Backup | A vault, backup plans and restore tests | Older |
+| [`storage/efs`](storage/efs) | EFS | A shared file system over several zones, with a folder for each app and a copy in another Region | New |
+| [`storage/backup`](storage/backup) | AWS Backup | A vault, and plans that say what is backed up, when and for how long. Copies, locks and restore tests | New |
 
 ### Hosting
 
@@ -221,13 +228,10 @@ Settings that exist once for a whole account, or once for each Region of it.
 | [`network/transit-gateway/vpc-attachment`](network/transit-gateway/vpc-attachment) | Transit Gateway | Connects one VPC to that hub, also from another account | New |
 | [`network/vpn`](network/vpn) | Site-to-Site VPN | Connects offices and data centres to a VPC, a transit gateway or Cloud WAN | New |
 | [`network/client-vpn`](network/client-vpn) | Client VPN | VPN for people, with your company login or certificates | New |
-| [`network/alb`](network/alb) | Load balancer | For HTTP and HTTPS | Older |
-| [`network/nlb`](network/nlb) | Load balancer | For TCP and UDP | Older |
-| [`network/gwlb`](network/gwlb) | Load balancer | Sends traffic through firewall appliances | Older |
-| [`network/cloudfront`](network/cloudfront) | CloudFront | A content delivery network | Older |
+| [`network/load-balancer`](network/load-balancer) | Load balancer | One module for all kinds: for HTTP and HTTPS, for TCP and UDP, or for firewall appliances | New |
+| [`network/cloudfront`](network/cloudfront) | CloudFront | A fast HTTPS site for a bucket, an app or an API, or one setup for many customers | New |
 | [`network/global-accelerator`](network/global-accelerator) | Global Accelerator | Fixed IP addresses for an app, and the nearest healthy Region | New |
-| [`network/waf`](network/waf) | WAF | Rules that block bad web requests | Older |
-| [`network/network-firewall`](network/network-firewall) | Network Firewall | A firewall for a whole VPC | Older |
+| [`network/waf`](network/waf) | WAF | Blocks bad web requests: rule sets of AWS, IP addresses, countries, too many requests, and your own rules | New |
 | [`network/route53/zone`](network/route53/zone) | Route 53 | A public or private DNS zone with its records, each with a description, health checks, all kinds of routing and DNSSEC. Also for VPCs of other accounts | New |
 | [`network/route53/resolver`](network/route53/resolver) | Route 53 | DNS between your VPCs and your data centre, shared rules, a log of all DNS queries, and DNS settings of a VPC | New |
 | [`network/arc`](network/arc) | Application Recovery Controller | Moves traffic out of a broken zone (free), moves an app to another Region step by step, and switches that work when a Region is down. **The last two have a fixed price** | New |
@@ -288,6 +292,7 @@ We would build these when a project needs them.
 | Service | What it is | Until then |
 | --- | --- | --- |
 | Direct Connect | A private line to your data centre | `network/vpn` |
+| Network Firewall | A firewall for all traffic of a VPC. Costs money per hour | `network/security-group`, `network/route53/dns-firewall`, and an example in `network/transit-gateway/hub` |
 | Cloud WAN | A network over many Regions with one policy | `network/transit-gateway/hub` with peering |
 | Route 53 Profiles | One set of DNS settings for many VPCs. Costs money per hour | `security/ram` to share DNS rules |
 | VPC Route Server | Routes from your own network appliances with BGP. Costs money per hour | Routes in `network/vpc` and `network/transit-gateway/hub` |

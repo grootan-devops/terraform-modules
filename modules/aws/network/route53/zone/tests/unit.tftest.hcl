@@ -19,10 +19,6 @@ mock_provider "aws" {
     }
   }
 
-  mock_resource "aws_route53_traffic_policy" {
-    defaults = { version = 1 }
-  }
-
   mock_resource "aws_route53_key_signing_key" {
     defaults = { ds_record = "12345 13 2 ABCDEF" }
   }
@@ -78,7 +74,7 @@ run "defaults" {
   }
 
   assert {
-    condition     = length(aws_route53_record.this) + length(aws_route53_records_exclusive.this) + length(aws_route53_health_check.this) + length(aws_route53_health_check.calculated) + length(aws_route53_cidr_collection.this) + length(aws_route53_traffic_policy.this) + length(aws_route53_key_signing_key.this) + length(aws_route53_hosted_zone_dnssec.this) + length(aws_route53_query_log.this) + length(aws_route53_delegation_set.this) + length(aws_route53_zone_association.this) + length(aws_route53_vpc_association_authorization.this) + length(terraform_data.descriptions) + length(terraform_data.main_vpc) + length(output.alarm_arns) == 0
+    condition     = length(aws_route53_record.this) + length(aws_route53_records_exclusive.this) + length(aws_route53_health_check.this) + length(aws_route53_health_check.calculated) + length(aws_route53_cidr_collection.this) + length(aws_route53_key_signing_key.this) + length(aws_route53_hosted_zone_dnssec.this) + length(aws_route53_query_log.this) + length(aws_route53_delegation_set.this) + length(aws_route53_zone_association.this) + length(aws_route53_vpc_association_authorization.this) + length(terraform_data.descriptions) + length(terraform_data.main_vpc) + length(output.alarm_arns) == 0
     error_message = "Nothing but the zone may be created by default."
   }
 
@@ -203,41 +199,6 @@ run "records_and_health_checks" {
   assert {
     condition     = length(aws_route53_cidr_location.this["networks/office"].cidr_blocks) == 2
     error_message = "A location must hold its ranges."
-  }
-}
-
-run "traffic_policy_on" {
-  command   = apply
-  state_key = "policy"
-
-  variables {
-    traffic_policies = {
-      tree = {
-        document = jsonencode({ AWSPolicyFormatVersion = "2015-10-01", RecordType = "A", StartEndpoint = "one", Endpoints = { one = { Type = "value", Value = "203.0.113.1" } } })
-        comment  = "Main tree"
-        records  = { app = { description = "Entry of the app", name = "app" }, root = { description = "Entry of the domain" } }
-      }
-    }
-  }
-
-  assert {
-    condition     = aws_route53_traffic_policy.this["tree"].name == "shop-dev-main-tree" && aws_route53_traffic_policy.this["tree"].comment == "Main tree" && aws_route53_traffic_policy_instance.this["tree/app"].name == "app.example.com" && aws_route53_traffic_policy_instance.this["tree/root"].name == "example.com" && aws_route53_traffic_policy_instance.this["tree/app"].ttl == 60
-    error_message = "A policy must be used by its records."
-  }
-
-  assert {
-    condition     = length(terraform_data.descriptions[0].input) == 2
-    error_message = "Descriptions of policy records must be kept too."
-  }
-}
-
-run "traffic_policy_off" {
-  command   = apply
-  state_key = "policy"
-
-  assert {
-    condition     = length(aws_route53_traffic_policy.this) + length(aws_route53_traffic_policy_instance.this) == 0 && length(aws_route53_zone.this) == 1
-    error_message = "The policy goes and the zone stays."
   }
 }
 
@@ -934,17 +895,6 @@ run "records_mixed_routing_fails" {
   expect_failures = [terraform_data.descriptions]
 }
 
-run "exclusive_with_policy_fails" {
-  command = plan
-
-  variables {
-    exclusive_records = true
-    traffic_policies  = { a = { document = jsonencode({ StartEndpoint = "x" }) } }
-  }
-
-  expect_failures = [var.exclusive_records]
-}
-
 run "health_check_key_fails" {
   command = plan
 
@@ -1123,46 +1073,6 @@ run "cidr_range_fails" {
   }
 
   expect_failures = [var.cidr_collections]
-}
-
-run "policy_key_fails" {
-  command = plan
-
-  variables {
-    traffic_policies = { A = { document = jsonencode({ StartEndpoint = "x" }) } }
-  }
-
-  expect_failures = [var.traffic_policies]
-}
-
-run "policy_document_fails" {
-  command = plan
-
-  variables {
-    traffic_policies = { a = { document = "x" } }
-  }
-
-  expect_failures = [var.traffic_policies]
-}
-
-run "policy_comment_fails" {
-  command = plan
-
-  variables {
-    traffic_policies = { a = { document = jsonencode({ StartEndpoint = "x" }), comment = join("", [for index in range(205) : "abcde"]) } }
-  }
-
-  expect_failures = [var.traffic_policies]
-}
-
-run "policy_record_description_fails" {
-  command = plan
-
-  variables {
-    traffic_policies = { a = { document = jsonencode({ StartEndpoint = "x" }), records = { b = { description = "" } } } }
-  }
-
-  expect_failures = [var.traffic_policies]
 }
 
 run "dnssec_private_fails" {

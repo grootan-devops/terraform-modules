@@ -186,12 +186,3 @@ resource "aws_fis_target_account_configuration" "this" {
   role_arn               = each.value.role_arn
   description            = each.value.description
 }
-
-resource "aws_fis_safety_lever_state" "this" {
-  count = var.safety_lever == null ? 0 : 1
-
-  state {
-    status = var.safety_lever.stop_all ? "engaged" : "disengaged"
-    reason = var.safety_lever.reason
-  }
-}

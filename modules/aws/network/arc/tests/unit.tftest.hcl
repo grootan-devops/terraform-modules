@@ -47,7 +47,7 @@ run "defaults" {
   command = apply
 
   assert {
-    condition     = length(aws_arcregionswitch_plan.this) + length(module.role) + length(aws_arczonalshift_zonal_autoshift_configuration.this) + length(aws_arczonalshift_autoshift_observer_notification_status.this) + length(aws_route53recoverycontrolconfig_cluster.this) + length(aws_route53recoverycontrolconfig_control_panel.this) + length(aws_route53recoverycontrolconfig_routing_control.this) + length(aws_route53recoverycontrolconfig_safety_rule.this) + length(aws_cloudwatch_event_rule.alert) == 0
+    condition     = length(aws_arcregionswitch_plan.this) + length(module.role) + length(aws_arczonalshift_zonal_autoshift_configuration.this) + length(aws_route53recoverycontrolconfig_cluster.this) + length(aws_route53recoverycontrolconfig_control_panel.this) + length(aws_route53recoverycontrolconfig_routing_control.this) + length(aws_route53recoverycontrolconfig_safety_rule.this) + length(aws_cloudwatch_event_rule.alert) == 0
     error_message = "Nothing may be created, and nothing paid, by default."
   }
 
@@ -66,7 +66,6 @@ run "zonal_autoshift" {
       web = { resource_arn = "arn:aws:elasticloadbalancing:eu-west-1:111122223333:loadbalancer/app/web/0123456789abcdef", outcome_alarm_arns = ["arn:aws:cloudwatch:eu-west-1:111122223333:alarm:errors"], blocking_alarm_arns = ["arn:aws:cloudwatch:eu-west-1:111122223333:alarm:release"], allowed_windows = ["Mon:09:00-Mon:17:00"], blocked_dates = ["2027-01-31"] }
       eks = { resource_arn = "arn:aws:eks:eu-west-1:111122223333:cluster/shop", outcome_alarm_arns = ["arn:aws:cloudwatch:eu-west-1:111122223333:alarm:errors"], blocked_windows = ["Fri:12:00-Mon:06:00"], enabled = false }
     }
-    autoshift_notifications = false
   }
 
   assert {
@@ -75,7 +74,7 @@ run "zonal_autoshift" {
   }
 
   assert {
-    condition     = aws_arczonalshift_zonal_autoshift_configuration.this["eks"].zonal_autoshift_status == "DISABLED" && aws_arczonalshift_zonal_autoshift_configuration.this["eks"].blocked_windows == tolist(["Fri:12:00-Mon:06:00"]) && aws_arczonalshift_autoshift_observer_notification_status.this[0].status == "DISABLED"
+    condition     = aws_arczonalshift_zonal_autoshift_configuration.this["eks"].zonal_autoshift_status == "DISABLED" && aws_arczonalshift_zonal_autoshift_configuration.this["eks"].blocked_windows == tolist(["Fri:12:00-Mon:06:00"])
     error_message = "Off must be sent to AWS."
   }
 }
@@ -85,7 +84,7 @@ run "zonal_autoshift_off" {
   state_key = "zonal"
 
   assert {
-    condition     = length(aws_arczonalshift_zonal_autoshift_configuration.this) + length(aws_arczonalshift_autoshift_observer_notification_status.this) == 0
+    condition     = length(aws_arczonalshift_zonal_autoshift_configuration.this) == 0
     error_message = "Everything must go again."
   }
 }

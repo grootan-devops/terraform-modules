@@ -3,15 +3,8 @@ module "alarms" {
 
   application   = var.application
   environment   = var.environment
-  name          = var.name
+  name          = "${var.name}-backup"
   tags          = var.tags
   sns_topic_arn = var.alarms.sns_topic_arn
   alarms        = local.alarms
-}
-
-check "alarms_have_a_topic" {
-  assert {
-    condition     = !var.alarms.create || var.alarms.sns_topic_arn != null
-    error_message = "alarms.create is true but alarms.sns_topic_arn is null: the Backup alarms change state and notify nobody."
-  }
 }

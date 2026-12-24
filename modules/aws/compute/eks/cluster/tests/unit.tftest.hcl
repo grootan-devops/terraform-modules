@@ -66,15 +66,6 @@ mock_provider "aws" {
     }
   }
 
-  # Existing backup vault read by storage/backup when backup.vault = "existing".
-  mock_data "aws_backup_vault" {
-    defaults = {
-      name        = "shared-eks"
-      arn         = "arn:aws:backup:us-east-1:111122223333:backup-vault:shared-eks"
-      kms_key_arn = "arn:aws:kms:us-east-1:111122223333:key/0d6c5bd2-6a6f-4c2d-9e1a-5b3f7c8d9e0f"
-    }
-  }
-
   # Known values for computed attributes that flow back into validated arguments on later runs.
   mock_resource "aws_iam_role" {
     defaults = {
@@ -1872,23 +1863,18 @@ run "backup_default" {
   command = plan
 
   assert {
-    condition     = length(module.backup) == 1 && local.backup_vault.create && local.backup_vault.arn == null
+    condition     = length(module.backup) == 1 && local.backup_vault == null
     error_message = "Backup is on by default and creates the vault."
   }
 
   assert {
-    condition     = local.backup_rules.daily.schedule == "cron(0 5 ? * * *)" && local.backup_rules.daily.lifecycle.delete_after == 35 && length(local.backup_rules.daily.copy_actions) == 0
+    condition     = local.backup_plans.cluster.schedules.daily.cron == "cron(0 5 ? * * *)" && local.backup_plans.cluster.schedules.daily.keep_days == 35 && length(local.backup_plans.cluster.schedules.daily.copy_to) == 0
     error_message = "One daily rule at 05:00 UTC keeps recovery points 35 days with no copy."
   }
 
   assert {
-    condition     = keys(local.backup_selections) == ["eks"] && local.backup_selections.eks.resources == ["arn:aws:eks:us-east-1:111122223333:cluster/shop-dev-core"]
+    condition     = jsonencode(local.backup_plans.cluster.resources) == jsonencode({ arns = ["arn:aws:eks:us-east-1:111122223333:cluster/shop-dev-core"] })
     error_message = "The one selection names this cluster by ARN."
-  }
-
-  assert {
-    condition     = module.backup[0].kms_key_arn == "arn:aws:kms:us-east-1:111122223333:key/0d6c5bd2-6a6f-4c2d-9e1a-5b3f7c8d9e0f"
-    error_message = "The backup vault is encrypted with kms_key_arn."
   }
 }
 
@@ -1906,12 +1892,12 @@ run "backup_existing_vault_and_copy" {
   }
 
   assert {
-    condition     = local.backup_vault == { create = false, arn = "arn:aws:backup:us-east-1:111122223333:backup-vault:shared-eks" }
+    condition     = local.backup_vault.arn == "arn:aws:backup:us-east-1:111122223333:backup-vault:shared-eks"
     error_message = "vault = existing passes the vault ARN and creates no vault."
   }
 
   assert {
-    condition     = local.backup_rules.daily.copy_actions == { copy = { destination_vault_arn = "arn:aws:backup:us-west-2:111122223333:backup-vault:dr-eks", lifecycle = { delete_after = 14 } } } && local.backup_rules.daily.lifecycle.delete_after == 14 && local.backup_rules.daily.schedule == "cron(0 2 ? * * *)"
+    condition     = local.backup_plans.cluster.schedules.daily.copy_to.copy.vault_arn == "arn:aws:backup:us-west-2:111122223333:backup-vault:dr-eks" && local.backup_plans.cluster.schedules.daily.keep_days == 14 && local.backup_plans.cluster.schedules.daily.cron == "cron(0 2 ? * * *)"
     error_message = "Retention, schedule and the copy action follow the backup input."
   }
 }

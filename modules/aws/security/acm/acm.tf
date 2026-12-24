@@ -1,19 +1,49 @@
 resource "aws_acm_certificate" "this" {
-  domain_name               = local.domain_name
-  subject_alternative_names = length(local.subject_alternative_names) > 0 ? local.subject_alternative_names : null
-  validation_method         = "DNS"
-  key_algorithm             = var.certificate.key_algorithm
+  domain_name               = var.domain_name
+  subject_alternative_names = var.other_names
+  validation_method         = var.private_ca != null ? null : var.validation == "email" ? "EMAIL" : "DNS"
+  key_algorithm             = var.key_algorithm
+  certificate_authority_arn = try(var.private_ca.arn, null)
+  early_renewal_duration    = try(var.private_ca.renew_days_before, null) == null ? null : "P${var.private_ca.renew_days_before}D"
+  tags                      = local.tags
 
-  tags = local.tags
+  options {
+    certificate_transparency_logging_preference = var.transparency_log ? "ENABLED" : "DISABLED"
+    export                                      = var.private_ca != null ? null : var.exportable ? "ENABLED" : "DISABLED"
+  }
+
+  dynamic "validation_option" {
+    for_each = var.email_domain == null ? [] : local.names
+
+    content {
+      domain_name       = validation_option.value
+      validation_domain = var.email_domain
+    }
+  }
 
   lifecycle {
-    # domain_name, subject_alternative_names and key_algorithm force replacement. The new certificate
-    # exists before the old one is deleted, so consumers in this state can switch to it first.
     create_before_destroy = true
+  }
+}
 
-    precondition {
-      condition     = !var.certificate.require_us_east_1 || data.aws_region.current.region == "us-east-1"
-      error_message = "certificate.require_us_east_1 is true but the provider's Region is ${data.aws_region.current.region}. Allowed: us-east-1. Pass providers = { aws = aws.us_east_1 } to this module instance (CloudFront accepts only us-east-1 certificates)."
-    }
+resource "aws_route53_record" "validation" {
+  for_each = local.record_names
+
+  zone_id         = lookup(var.other_zone_ids, each.key, var.zone_id)
+  name            = local.validation_records[each.key].name
+  type            = local.validation_records[each.key].type
+  ttl             = local.validation_records[each.key].ttl
+  records         = local.validation_records[each.key].values
+  allow_overwrite = true
+}
+
+resource "aws_acm_certificate_validation" "this" {
+  count = local.waits ? 1 : 0
+
+  certificate_arn         = aws_acm_certificate.this.arn
+  validation_record_fqdns = var.validation == "dns" ? [for record in aws_route53_record.validation : record.fqdn] : null
+
+  timeouts {
+    create = "${var.wait_minutes}m"
   }
 }

@@ -582,20 +582,6 @@ variable "failure_test_logs" {
   }
 }
 
-variable "safety_lever" {
-  description = "Emergency stop of AWS Fault Injection Service for the whole account and Region. stop_all = true stops every running test and blocks new ones, also those of other teams. null does not touch it. Set it in one place for each account."
-  type = object({
-    stop_all = bool
-    reason   = string
-  })
-  default = null
-
-  validation {
-    condition     = var.safety_lever == null || try(var.safety_lever.stop_all != null && length(trimspace(var.safety_lever.reason)) >= 1, false)
-    error_message = "safety_lever needs stop_all and a reason."
-  }
-}
-
 variable "alarms" {
   description = "Alarms for services with a policy, off by default: set create = true. disabled skips single alarms, with the keys <service>_availability, <service>_multi_az and <service>_multi_region. An alarm exists for each part that the policy has. It goes off when the last assessment says that the target cannot be reached. There is no threshold: the answer is yes or no."
   type = object({

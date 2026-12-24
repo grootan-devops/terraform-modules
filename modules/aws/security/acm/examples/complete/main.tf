@@ -18,86 +18,113 @@ provider "aws" {
   region = "us-east-1"
 }
 
-variable "zone_id" {
-  description = "ID of the public Route 53 hosted zone for example.com."
-  type        = string
+module "kms" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
+
+  application = "shop"
+  environment = "prod"
+  name        = "certificates"
+  service_principals = {
+    alarms = {
+      service         = "cloudwatch.amazonaws.com"
+      actions         = ["kms:GenerateDataKey", "kms:Decrypt"]
+      source_accounts = ["111122223333"]
+    }
+
+    events = {
+      service            = "events.amazonaws.com"
+      actions            = ["kms:GenerateDataKey", "kms:Decrypt"]
+      encryption_context = { "aws:sns:topicArn" = "arn:aws:sns:eu-west-1:111122223333:shop-prod-certificates" }
+    }
+  }
 }
 
-variable "alarm_topic_arn" {
-  description = "SNS topic in eu-west-1 for the regional certificate's alarm."
-  type        = string
+module "alerts" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
+
+  application = "shop"
+  environment = "prod"
+  name        = "certificates"
+  kms_key_arn = module.kms.arn
+  publishers  = { alarms = "arn:aws:cloudwatch:eu-west-1:111122223333:alarm:*" }
+
+  policy_statements = {
+    EventBridge = {
+      actions            = ["SNS:Publish"]
+      service_principals = ["events.amazonaws.com"]
+      conditions         = [{ test = "StringEquals", variable = "aws:SourceAccount", values = ["111122223333"] }]
+    }
+  }
 }
 
-variable "alarm_topic_arn_us_east_1" {
-  description = "SNS topic in us-east-1 for the CloudFront certificate's alarm."
-  type        = string
+module "zone" {
+  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/route53/zone?ref=<version>"
+  providers = { aws = aws, aws.us_east_1 = aws.us_east_1 }
+
+  application = "shop"
+  environment = "prod"
+  name        = "com"
+  domain_name = "example.com"
+  type        = "public"
 }
 
-# Regional certificate for a load balancer. ECDSA P-256, apex plus wildcard (one shared validation
-# record) and an API name. This instance owns the validation records.
+module "second_zone" {
+  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/route53/zone?ref=<version>"
+  providers = { aws = aws, aws.us_east_1 = aws.us_east_1 }
+
+  application = "shop"
+  environment = "prod"
+  name        = "net"
+  domain_name = "example.net"
+  type        = "public"
+}
+
 module "certificate" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/acm?ref=<version>"
 
-  application = "orders"
-  environment = "prod"
-  name        = "web"
-
-  tags = { CostCentre = "platform" }
-
-  certificate = {
-    domain_name               = "example.com"
-    subject_alternative_names = ["*.example.com", "api.example.com"]
-    key_algorithm             = "EC_prime256v1"
-  }
-
-  validation = {
-    zone_id = var.zone_id
-    timeout = "2h"
-  }
+  application      = "shop"
+  environment      = "prod"
+  name             = "web"
+  tags             = { Team = "web" }
+  domain_name      = "example.com"
+  other_names      = ["*.example.com", "www.example.net"]
+  zone_id          = module.zone.id
+  other_zone_ids   = { "www.example.net" = module.second_zone.id }
+  key_algorithm    = "EC_prime256v1"
+  exportable       = false
+  transparency_log = true
+  wait_minutes     = 60
 
   alarms = {
     create        = true
-    sns_topic_arn = var.alarm_topic_arn
-    thresholds    = { days_to_expiry = 40 }
+    sns_topic_arn = module.alerts.arn
+    thresholds    = { days_to_expiry = 25 }
+  }
+
+  alerts = {
+    renewal = { sns_topic_arn = module.alerts.arn, events = ["expiring", "expired", "action_required"] }
+    issued  = { sns_topic_arn = module.alerts.arn, events = ["available"], enabled = false }
   }
 }
 
-# CloudFront certificate for the same names: a second instance in us-east-1. It writes no records,
-# because the regional instance owns the same validation CNAMEs; its validation waits (up to the
-# timeout) until those records resolve. No depends_on: it would defer the us-east-1 check to apply.
 module "cloudfront_certificate" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/acm?ref=<version>"
+  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/acm?ref=<version>"
+  providers = { aws = aws.us_east_1 }
 
-  providers = {
-    aws = aws.us_east_1
-  }
-
-  application = "orders"
+  application = "shop"
   environment = "prod"
   name        = "cdn"
-
-  tags = { CostCentre = "platform" }
-
-  certificate = {
-    domain_name               = "example.com"
-    subject_alternative_names = ["*.example.com"]
-    require_us_east_1         = true
-  }
-
-  validation = { create_dns_records = false }
-
-  alarms = {
-    create        = true
-    sns_topic_arn = var.alarm_topic_arn_us_east_1
-  }
+  domain_name = "cdn.example.com"
+  zone_id     = module.zone.id
 }
 
-output "certificate_arn" {
-  description = "Regional certificate ARN, for network/alb."
-  value       = module.certificate.arn
-}
+module "partner_certificate" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/acm?ref=<version>"
 
-output "cloudfront_certificate_arn" {
-  description = "us-east-1 certificate ARN, for network/cloudfront."
-  value       = module.cloudfront_certificate.arn
+  application  = "shop"
+  environment  = "prod"
+  name         = "partner"
+  domain_name  = "shop.example.org"
+  validation   = "dns_elsewhere"
+  wait_minutes = 0
 }

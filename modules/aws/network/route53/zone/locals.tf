@@ -27,21 +27,7 @@ locals {
     })
   }
 
-  policy_records = merge([
-    for policy_key, policy in var.traffic_policies : {
-      for key, record in policy.records : "${policy_key}/${key}" => {
-        policy      = policy_key
-        description = record.description
-        ttl         = record.ttl
-        fqdn        = record.name == "" ? var.domain_name : record.name == var.domain_name || endswith(record.name, ".${var.domain_name}") ? record.name : "${record.name}.${var.domain_name}"
-      }
-    }
-  ]...)
-
-  descriptions = merge(
-    { for key, record in local.records : key => "${record.fqdn} ${record.type}: ${record.description}" },
-    { for key, record in local.policy_records : key => "${record.fqdn} traffic policy ${record.policy}: ${record.description}" },
-  )
+  descriptions = { for key, record in local.records : key => "${record.fqdn} ${record.type}: ${record.description}" }
 
   records_by_set = {
     for key, record in local.records : "${record.fqdn} ${record.type}${record.set_identifier == null ? "" : " ${record.set_identifier}"}" => key...

@@ -148,12 +148,17 @@ override_module {
   }
 }
 
-# storage/backup (Task 1.4) is not validated yet.
 override_module {
   target = module.ec2.module.backup
   outputs = {
-    vault_arn       = "arn:aws:backup:us-east-1:111122223333:backup-vault:orders-dev-web"
-    backup_plan_arn = "arn:aws:backup:us-east-1:111122223333:backup-plan:00000000-1111-2222-3333-444444444444"
+    id                   = "orders-dev-web"
+    arn                  = "arn:aws:backup:us-east-1:111122223333:backup-vault:orders-dev-web"
+    plan_ids             = { volumes = "00000000-1111-2222-3333-444444444444" }
+    plan_arns            = { volumes = "arn:aws:backup:us-east-1:111122223333:backup-plan:00000000-1111-2222-3333-444444444444" }
+    role_arn             = "arn:aws:iam::111122223333:role/orders-dev-web-backup-jobs"
+    air_gapped_vault_arn = null
+    alarm_arns           = {}
+    alert_rule_arns      = {}
   }
 }
 
