@@ -1,158 +1,247 @@
 variable "application" {
-  description = "Application label. First part of the rendered name <application>-<environment>-<name>, used in classification job names and the Application tag. Letters, digits, hyphens and underscores."
+  description = "First part of every name <application>-<environment>-<name>. Letters, digits, _ and -. A change makes the jobs again."
   type        = string
   nullable    = false
 
   validation {
     condition     = can(regex("^[A-Za-z0-9_-]+$", var.application))
-    error_message = "application is \"${var.application}\". Allowed: one or more letters, digits, hyphens or underscores."
+    error_message = "application must be non-empty and have only letters, digits, _ and -. Got \"${var.application}\"."
   }
 }
 
 variable "environment" {
-  description = "Environment label: dev, staging or prod. A label only; no default depends on it."
+  description = "Environment label: dev, staging or prod. No default depends on it."
   type        = string
   nullable    = false
 
   validation {
     condition     = contains(["dev", "staging", "prod"], var.environment)
-    error_message = "environment is \"${var.environment}\". Allowed values: dev, staging, prod."
+    error_message = "environment must be dev, staging or prod. Got \"${var.environment}\"."
   }
 }
 
 variable "name" {
-  description = "Name part of the rendered name. Letters, digits, hyphens and underscores. Each job is named <application>-<environment>-<name>-<job key>, which must be at most 500 characters."
+  description = "Last part of every name <application>-<environment>-<name>. Letters, digits, _ and -."
   type        = string
   nullable    = false
 
   validation {
     condition     = can(regex("^[A-Za-z0-9_-]+$", var.name))
-    error_message = "name is \"${var.name}\". Allowed: one or more letters, digits, hyphens or underscores."
+    error_message = "name must be non-empty and have only letters, digits, _ and -. Got \"${var.name}\"."
+  }
+
+  validation {
+    condition     = length("${var.application}-${var.environment}-${var.name}") <= 200
+    error_message = "<application>-<environment>-<name> must be at most 200 characters. Got ${length("${var.application}-${var.environment}-${var.name}")}."
   }
 }
 
 variable "tags" {
-  description = "Caller tags merged under the four mandatory tags on classification jobs. At most 46."
+  description = "Additional tags. At most 46. The governance tags Application, Environment, Name and ManagedBy always win."
   type        = map(string)
   default     = {}
   nullable    = false
 
   validation {
     condition     = length(var.tags) <= 46
-    error_message = "tags has ${length(var.tags)} entries. Allowed: at most 46."
+    error_message = "tags allows at most 46 entries (AWS takes 50 and the module adds 4). Got ${length(var.tags)}."
   }
 
   validation {
-    condition     = alltrue([for key in keys(var.tags) : !startswith(lower(key), "aws:")])
-    error_message = "tags keys ${jsonencode([for key in keys(var.tags) : key if startswith(lower(key), "aws:")])} use the reserved aws: prefix. Allowed: keys that do not start with aws: in any casing."
+    condition     = length([for key, value in var.tags : key if startswith(lower(key), "aws:") || length(key) > 128 || try(length(value) > 256, true)]) == 0
+    error_message = "tags keys must be 1 to 128 characters and must not start with aws:, and values at most 256 characters. Invalid keys: ${join(", ", [for key, value in var.tags : key if startswith(lower(key), "aws:") || length(key) > 128 || try(length(value) > 256, true)])}."
   }
 }
 
-variable "kms_key_arn" {
-  description = "ARN or key ID of the customer managed KMS key that encrypts the classification findings export (s3_destination kms_key_arn). Required. Create the key with security/kms at the root of your stack and pass its arn. Aliases are not accepted."
-  type        = string
+variable "enabled" {
+  description = "false pauses Macie and its jobs, and keeps the findings."
+  type        = bool
+  default     = true
+  nullable    = false
+}
+
+variable "update_minutes" {
+  description = "How often a finding about a bucket setting that happens again is sent: 15 (default), 60 or 360 minutes. New ones come at once."
+  type        = number
+  default     = 15
   nullable    = false
 
   validation {
-    condition     = can(regex("^arn:aws[a-z-]*:kms:[a-z0-9-]+:[0-9]{12}:key/(mrk-)?[0-9a-f-]+$", var.kms_key_arn)) || can(regex("^[0-9a-f-]{36}$|^mrk-[0-9a-f]{32}$", var.kms_key_arn))
-    error_message = "kms_key_arn must be a KMS key ARN or key ID. Aliases and AWS managed keys are not accepted."
+    condition     = contains([15, 60, 360], var.update_minutes)
+    error_message = "update_minutes must be 15, 60 or 360."
   }
 }
 
-variable "findings_bucket_arn" {
-  description = "ARN of the S3 bucket that receives classification findings, from storage/s3/standard. Required. The module derives the bucket name from it. Apply this module's bucket_policy_statements to the bucket."
-  type        = string
-  nullable    = false
+variable "results_export" {
+  description = "Store the details of every scanned file in a bucket: bucket_name and prefix. AWS keeps them for only 90 days, and asks for this within 30 days. Needs kms_key_arn, your key in the Region of the bucket: AWS always encrypts the export."
+  type = object({
+    bucket_name = string
+    kms_key_arn = string
+    prefix      = optional(string, null)
+  })
+  default = null
 
   validation {
-    condition     = can(regex("^arn:aws[a-z-]*:s3:::[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$", var.findings_bucket_arn))
-    error_message = "findings_bucket_arn is \"${var.findings_bucket_arn}\". Allowed: an S3 bucket ARN arn:<partition>:s3:::<bucket name>, with no object path."
+    condition     = try(var.results_export == null ? true : can(regex("^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$", var.results_export.bucket_name)) && can(regex("^arn:aws[a-z-]*:kms:[a-z0-9-]+:[0-9]{12}:key/(mrk-[0-9a-f]{32}|[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12})$", var.results_export.kms_key_arn)), false)
+    error_message = "results_export needs the name of a bucket, and kms_key_arn, the ARN of a KMS key and not an alias."
   }
 }
 
-variable "findings_key_prefix" {
-  description = "Key prefix in the findings bucket for classification findings. No leading or trailing slash. Default macie-findings."
-  type        = string
-  default     = "macie-findings"
-  nullable    = false
-
-  validation {
-    condition     = can(regex("^[A-Za-z0-9!_.*'()-][A-Za-z0-9!_.*'()/-]*[A-Za-z0-9!_.*'()-]$|^[A-Za-z0-9!_.*'()-]$", var.findings_key_prefix))
-    error_message = "findings_key_prefix \"${var.findings_key_prefix}\" is invalid. Allowed: letters, digits and !_.*'() with inner slashes, and no leading or trailing slash."
-  }
-}
-
-variable "finding_publishing_frequency" {
-  description = "How often policy findings are published. Default FIFTEEN_MINUTES."
-  type        = string
-  default     = "FIFTEEN_MINUTES"
-  nullable    = false
-
-  validation {
-    condition     = contains(["FIFTEEN_MINUTES", "ONE_HOUR", "SIX_HOURS"], var.finding_publishing_frequency)
-    error_message = "finding_publishing_frequency is \"${var.finding_publishing_frequency}\". Allowed values: FIFTEEN_MINUTES, ONE_HOUR, SIX_HOURS."
-  }
-}
-
-variable "classification_jobs" {
-  description = "Classification jobs keyed by a short name. job_type ONE_TIME runs once when created (and cannot be changed later); SCHEDULED needs schedule (frequency DAILY, WEEKLY with weekly_day, or MONTHLY with monthly_day). bucket_names are buckets in account_id. sampling_percentage (1 to 100) samples objects; default 100. Jobs are named <application>-<environment>-<name>-<key>."
+variable "jobs" {
+  description = "Scans of files for personal data, by a name. PAID by size. Choose buckets, buckets_of_accounts (account ID to bucket names) or bucket_tags. every: once (default), day, week or month, with on_weekday (MONDAY) and on_day (1). A repeated job reads only new files; scan_existing = false also skips the old ones at the start. sample_percent (100) reads only a part. prefixes, extensions, skip_prefixes and skip_extensions choose files. identifiers are labels of data_identifiers. Nearly every change makes a new job, which reads and costs again."
   type = map(object({
-    job_type            = string
-    account_id          = string
-    bucket_names        = list(string)
-    sampling_percentage = optional(number, 100)
-    description         = optional(string)
-    schedule = optional(object({
-      frequency   = string
-      weekly_day  = optional(string, "MONDAY")
-      monthly_day = optional(number, 1)
+    description         = optional(string, null)
+    buckets             = optional(list(string), [])
+    buckets_of_accounts = optional(map(list(string)), {})
+    bucket_tags         = optional(map(string), {})
+    every               = optional(string, "once")
+    on_weekday          = optional(string, "MONDAY")
+    on_day              = optional(number, 1)
+    scan_existing       = optional(bool, true)
+    sample_percent      = optional(number, 100)
+    prefixes            = optional(list(string), [])
+    extensions          = optional(list(string), [])
+    skip_prefixes       = optional(list(string), [])
+    skip_extensions     = optional(list(string), [])
+    identifiers         = optional(set(string), [])
+    paused              = optional(bool, false)
+  }))
+  default  = {}
+  nullable = false
+
+  validation {
+    condition     = length([for key, value in var.jobs : key if length([for given in [length(value.buckets) + length(value.buckets_of_accounts) > 0, length(value.bucket_tags) > 0] : given if given]) != 1]) == 0
+    error_message = "jobs need buckets or buckets_of_accounts, or bucket_tags, but not both kinds. Invalid keys: ${join(", ", [for key, value in var.jobs : key if length([for given in [length(value.buckets) + length(value.buckets_of_accounts) > 0, length(value.bucket_tags) > 0] : given if given]) != 1])}."
+  }
+
+  validation {
+    condition     = length([for key, value in var.jobs : key if !contains(["once", "day", "week", "month"], value.every) || !contains(["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY"], value.on_weekday) || value.on_day < 1 || value.on_day > 31 || value.sample_percent < 1 || value.sample_percent > 100]) == 0
+    error_message = "jobs: every must be once, day, week or month, on_weekday a day such as MONDAY, on_day from 1 to 31, and sample_percent from 1 to 100. Invalid keys: ${join(", ", [for key, value in var.jobs : key if !contains(["once", "day", "week", "month"], value.every) || !contains(["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY"], value.on_weekday) || value.on_day < 1 || value.on_day > 31 || value.sample_percent < 1 || value.sample_percent > 100])}."
+  }
+
+  validation {
+    condition     = length([for key, value in var.jobs : key if length([for account in keys(value.buckets_of_accounts) : account if !can(regex("^[0-9]{12}$", account))]) > 0 || length(setsubtract(value.identifiers, keys(var.data_identifiers))) > 0 || !try(value.description == null ? true : length(value.description) <= 200, false)]) == 0
+    error_message = "jobs: buckets_of_accounts needs 12-digit account IDs, identifiers must be keys of data_identifiers, and description has at most 200 characters. Invalid keys: ${join(", ", [for key, value in var.jobs : key if length([for account in keys(value.buckets_of_accounts) : account if !can(regex("^[0-9]{12}$", account))]) > 0 || length(setsubtract(value.identifiers, keys(var.data_identifiers))) > 0 || !try(value.description == null ? true : length(value.description) <= 200, false)])}."
+  }
+}
+
+variable "data_identifiers" {
+  description = "Your own patterns for data that Macie does not know, such as customer numbers, by a label: regex, keywords that must be near (within max_distance characters, 50) and ignore_words."
+  type = map(object({
+    regex        = string
+    description  = optional(string, null)
+    keywords     = optional(set(string), [])
+    max_distance = optional(number, 50)
+    ignore_words = optional(set(string), [])
+  }))
+  default  = {}
+  nullable = false
+
+  validation {
+    condition     = length([for key, value in var.data_identifiers : key if length(value.regex) < 1 || length(value.regex) > 512 || length(value.keywords) > 50 || length(value.ignore_words) > 10 || value.max_distance < 1 || value.max_distance > 300]) == 0
+    error_message = "data_identifiers: regex has at most 512 characters, keywords 50 entries, ignore_words 10, and max_distance is from 1 to 300. Invalid keys: ${join(", ", [for key, value in var.data_identifiers : key if length(value.regex) < 1 || length(value.regex) > 512 || length(value.keywords) > 50 || length(value.ignore_words) > 10 || value.max_distance < 1 || value.max_distance > 300])}."
+  }
+
+  validation {
+    condition     = length([for key, value in var.data_identifiers : key if length([for word in value.keywords : word if length(word) < 3 || length(word) > 90]) + length([for word in value.ignore_words : word if length(word) < 4 || length(word) > 90]) > 0]) == 0
+    error_message = "data_identifiers: a keyword has 3 to 90 characters, and an ignore word 4 to 90. Invalid keys: ${join(", ", [for key, value in var.data_identifiers : key if length([for word in value.keywords : word if length(word) < 3 || length(word) > 90]) + length([for word in value.ignore_words : word if length(word) < 4 || length(word) > 90]) > 0])}."
+  }
+}
+
+variable "filters" {
+  description = "Saved filters of findings, by a name. archive = true hides matching findings, also from alerts. criteria: name of a field, such as type or resourcesAffected.s3Bucket.name, to eq, neq, eq_exact_match, gt, gte, lt or lte."
+  type = map(object({
+    description = optional(string, null)
+    archive     = optional(bool, false)
+    position    = optional(number, null)
+    criteria = map(object({
+      eq             = optional(set(string), null)
+      neq            = optional(set(string), null)
+      eq_exact_match = optional(set(string), null)
+      gt             = optional(string, null)
+      gte            = optional(string, null)
+      lt             = optional(string, null)
+      lte            = optional(string, null)
     }))
   }))
   default  = {}
   nullable = false
 
   validation {
-    condition     = alltrue([for key in keys(var.classification_jobs) : can(regex("^[a-z0-9-]{1,40}$", key))])
-    error_message = "classification_jobs keys ${jsonencode([for key in keys(var.classification_jobs) : key if !can(regex("^[a-z0-9-]{1,40}$", key))])} are invalid. Allowed: 1 to 40 lowercase letters, digits or hyphens."
+    condition     = length([for key, value in var.filters : key if !can(regex("^[A-Za-z0-9_-]{1,30}$", key)) || length(value.criteria) == 0 || length("${var.application}-${var.environment}-${var.name}-${key}") > 64]) == 0
+    error_message = "filters names must have only letters, digits, _ and -, at most 30, need criteria, and <application>-<environment>-<name>-<key> has at most 64 characters. Invalid keys: ${join(", ", [for key, value in var.filters : key if !can(regex("^[A-Za-z0-9_-]{1,30}$", key)) || length(value.criteria) == 0 || length("${var.application}-${var.environment}-${var.name}-${key}") > 64])}."
+  }
+}
+
+variable "delegated_admin_account_id" {
+  description = "Account that manages Macie for the organization. Only in the management account, once for each Region."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.delegated_admin_account_id == null ? true : can(regex("^[0-9]{12}$", var.delegated_admin_account_id))
+    error_message = "delegated_admin_account_id must have 12 digits."
+  }
+}
+
+variable "organization" {
+  description = "Only in the account of delegated_admin_account_id. auto_enable = true (default) turns Macie on in each new account of the organization. Accounts that exist already go into members."
+  type        = object({ auto_enable = optional(bool, true) })
+  default     = null
+}
+
+variable "members" {
+  description = "Accounts that this one manages, by a label: account_id and email of its root user. invite = true asks an account that is not in the organization. enabled = false pauses Macie there."
+  type = map(object({
+    account_id = string
+    email      = string
+    invite     = optional(bool, false)
+    message    = optional(string, null)
+    enabled    = optional(bool, true)
+  }))
+  default  = {}
+  nullable = false
+
+  validation {
+    condition     = length([for key, value in var.members : key if !can(regex("^[0-9]{12}$", value.account_id)) || !can(regex("^[^@ ]+@[^@ ]+$", value.email))]) == 0
+    error_message = "members need account_id with 12 digits and email. Invalid keys: ${join(", ", [for key, value in var.members : key if !can(regex("^[0-9]{12}$", value.account_id)) || !can(regex("^[^@ ]+@[^@ ]+$", value.email))])}."
+  }
+}
+
+variable "accept_invitation_from" {
+  description = "ID of an account outside the organization that may manage Macie here."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.accept_invitation_from == null ? true : can(regex("^[0-9]{12}$", var.accept_invitation_from))
+    error_message = "accept_invitation_from must have 12 digits."
+  }
+}
+
+variable "alerts" {
+  description = "Messages to an SNS topic, by a label, off by default. events: personal_data (default), when a job finds some, and bucket_setting (default), when a bucket becomes public or loses its encryption. only_high = true leaves out low and medium ones. enabled = false pauses it. The topic and its key must allow events.amazonaws.com."
+  type = map(object({
+    sns_topic_arn = string
+    events        = optional(set(string), ["personal_data", "bucket_setting"])
+    only_high     = optional(bool, false)
+    enabled       = optional(bool, true)
+  }))
+  default  = {}
+  nullable = false
+
+  validation {
+    condition     = length([for key, value in var.alerts : key if !can(regex("^[a-z][a-z0-9-]*$", key)) || length("${var.application}-${var.environment}-${var.name}-macie-${key}") > 64]) == 0
+    error_message = "alerts keys must start with a lowercase letter and have only lowercase letters, digits and -, and <application>-<environment>-<name>-macie-<key> at most 64 characters. Invalid keys: ${join(", ", [for key, value in var.alerts : key if !can(regex("^[a-z][a-z0-9-]*$", key)) || length("${var.application}-${var.environment}-${var.name}-macie-${key}") > 64])}."
   }
 
   validation {
-    condition     = alltrue([for job in values(var.classification_jobs) : contains(["ONE_TIME", "SCHEDULED"], job.job_type)])
-    error_message = "classification_jobs job_type must be ONE_TIME or SCHEDULED."
+    condition     = length([for key, value in var.alerts : key if !can(regex("^arn:aws[a-z-]*:sns:[a-z0-9-]+:[0-9]{12}:[A-Za-z0-9_-]{1,256}$", value.sns_topic_arn))]) == 0
+    error_message = "alerts[*].sns_topic_arn must be the ARN of a standard SNS topic. EventBridge cannot send to a FIFO topic. Invalid keys: ${join(", ", [for key, value in var.alerts : key if !can(regex("^arn:aws[a-z-]*:sns:[a-z0-9-]+:[0-9]{12}:[A-Za-z0-9_-]{1,256}$", value.sns_topic_arn))])}."
   }
 
   validation {
-    condition     = alltrue([for job in values(var.classification_jobs) : can(regex("^[0-9]{12}$", job.account_id))])
-    error_message = "classification_jobs account_id must be a 12-digit account ID."
-  }
-
-  validation {
-    condition     = alltrue([for job in values(var.classification_jobs) : length(job.bucket_names) >= 1 && alltrue([for bucket in job.bucket_names : can(regex("^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$", bucket))])])
-    error_message = "classification_jobs bucket_names must each be a bucket name, and each job needs at least one bucket."
-  }
-
-  validation {
-    condition     = alltrue([for job in values(var.classification_jobs) : job.sampling_percentage >= 1 && job.sampling_percentage <= 100])
-    error_message = "classification_jobs sampling_percentage must be between 1 and 100."
-  }
-
-  validation {
-    condition     = alltrue([for job in values(var.classification_jobs) : job.job_type == "ONE_TIME" ? job.schedule == null : job.schedule != null])
-    error_message = "classification_jobs: a SCHEDULED job needs schedule, and a ONE_TIME job must not set it. Set schedule for SCHEDULED jobs and remove it from ONE_TIME jobs."
-  }
-
-  validation {
-    condition     = alltrue([for job in values(var.classification_jobs) : job.schedule == null || contains(["DAILY", "WEEKLY", "MONTHLY"], job.schedule.frequency)])
-    error_message = "classification_jobs schedule.frequency must be DAILY, WEEKLY or MONTHLY."
-  }
-
-  validation {
-    condition     = alltrue([for job in values(var.classification_jobs) : job.schedule == null || job.schedule.frequency != "WEEKLY" || contains(["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY"], job.schedule.weekly_day)])
-    error_message = "classification_jobs schedule.weekly_day must be MONDAY through SUNDAY when frequency is WEEKLY."
-  }
-
-  validation {
-    condition     = alltrue([for job in values(var.classification_jobs) : job.schedule == null || job.schedule.frequency != "MONTHLY" || (job.schedule.monthly_day >= 1 && job.schedule.monthly_day <= 31)])
-    error_message = "classification_jobs schedule.monthly_day must be between 1 and 31 when frequency is MONTHLY."
+    condition     = length([for key, value in var.alerts : key if length(value.events) == 0 || length(setsubtract(value.events, ["personal_data", "bucket_setting"])) > 0]) == 0
+    error_message = "alerts[*].events must be personal_data or bucket_setting. Invalid keys: ${join(", ", [for key, value in var.alerts : key if length(value.events) == 0 || length(setsubtract(value.events, ["personal_data", "bucket_setting"])) > 0])}."
   }
 }

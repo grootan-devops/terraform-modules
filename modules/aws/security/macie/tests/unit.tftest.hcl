@@ -1,138 +1,310 @@
+variables {
+  application = "shop"
+  environment = "dev"
+  name        = "main"
+}
+
 mock_provider "aws" {
-  mock_resource "aws_macie2_account" {
-    defaults = {
-      id     = "111122223333"
-      status = "ENABLED"
-    }
+  mock_data "aws_partition" {
+    defaults = { partition = "aws", dns_suffix = "amazonaws.com" }
   }
 
-  mock_resource "aws_macie2_classification_job" {
-    defaults = {
-      id = "abcdef0123456789abcdef0123456789"
-    }
-  }
-
-  mock_resource "aws_macie2_classification_export_configuration" {
-    defaults = {
-      id = "111122223333"
-    }
+  mock_data "aws_region" {
+    defaults = { region = "eu-west-1" }
   }
 
   mock_data "aws_caller_identity" {
-    defaults = {
-      account_id = "111122223333"
-    }
+    defaults = { account_id = "111122223333" }
   }
 
-  mock_data "aws_kms_key" {
-    defaults = {
-      arn            = "arn:aws:kms:us-east-1:111122223333:key/1234abcd-12ab-34cd-86ef-1234567890ab"
-      key_state      = "Enabled"
-      enabled        = true
-      key_manager    = "CUSTOMER"
-      key_spec       = "SYMMETRIC_DEFAULT"
-      key_usage      = "ENCRYPT_DECRYPT"
-      aws_account_id = "111122223333"
-    }
+  mock_resource "aws_cloudwatch_event_rule" {
+    defaults = { arn = "arn:aws:events:eu-west-1:111122223333:rule/mocked" }
+  }
+
+  mock_resource "aws_macie2_account" {
+    defaults = { id = "macie-1", service_role = "arn:aws:iam::111122223333:role/aws-service-role/macie.amazonaws.com/AWSServiceRoleForAmazonMacie" }
   }
 }
-
-variables {
-  application         = "shop"
-  environment         = "dev"
-  name                = "sensitive"
-  kms_key_arn         = "arn:aws:kms:us-east-1:111122223333:key/1234abcd-12ab-34cd-86ef-1234567890ab"
-  findings_bucket_arn = "arn:aws:s3:::shop-dev-macie-findings"
-}
-
-# ---------------------------------------------------------------------------
-# Defaults: account enabled, export derived from the ARN, no jobs
-# ---------------------------------------------------------------------------
 
 run "defaults" {
-  command = apply
+  command   = apply
+  state_key = "all"
 
   assert {
-    condition     = aws_macie2_account.this.status == "ENABLED" && aws_macie2_account.this.finding_publishing_frequency == "FIFTEEN_MINUTES"
-    error_message = "The Macie account must be enabled with 15-minute publishing by default."
+    condition     = aws_macie2_account.this.status == "ENABLED" && aws_macie2_account.this.finding_publishing_frequency == "FIFTEEN_MINUTES" && output.id == "macie-1"
+    error_message = "Macie must be on."
   }
 
   assert {
-    condition     = aws_macie2_classification_export_configuration.this.s3_destination[0].bucket_name == "shop-dev-macie-findings" && aws_macie2_classification_export_configuration.this.s3_destination[0].key_prefix == "macie-findings"
-    error_message = "The export must go to the bucket named in findings_bucket_arn under macie-findings."
-  }
-
-  assert {
-    condition     = output.bucket_policy_statements["MaciePutFindings"].resource_suffixes == ["/macie-findings/*"]
-    error_message = "The put statement must follow findings_key_prefix."
-  }
-
-  assert {
-    condition     = length(aws_macie2_classification_job.this) == 0
-    error_message = "No jobs are created when classification_jobs is empty."
+    condition     = length(aws_macie2_classification_job.this) + length(aws_macie2_custom_data_identifier.this) + length(aws_macie2_findings_filter.this) + length(aws_macie2_classification_export_configuration.this) + length(aws_macie2_member.this) + length(aws_macie2_organization_configuration.this) + length(aws_macie2_organization_admin_account.this) + length(aws_macie2_invitation_accepter.this) + length(aws_cloudwatch_event_rule.alert) == 0
+    error_message = "No paid job, and nothing else, by default."
   }
 }
 
-# ---------------------------------------------------------------------------
-# One ONE_TIME and one SCHEDULED job with sampling
-# ---------------------------------------------------------------------------
+run "bucket_policy" {
+  command = plan
 
-run "jobs" {
-  command = apply
+  assert {
+    condition     = output.bucket_policy_statements["MacieWrite"].conditions[0].values == tolist(["111122223333"]) && length(output.bucket_policy_statements) == 2
+    error_message = "Only this account may write."
+  }
+}
+
+run "every_feature" {
+  command   = apply
+  state_key = "all"
 
   variables {
-    classification_jobs = {
-      initial-scan = {
-        job_type            = "ONE_TIME"
-        account_id          = "111122223333"
-        bucket_names        = ["shop-dev-orders"]
-        sampling_percentage = 50
-      }
-      weekly-scan = {
-        job_type     = "SCHEDULED"
-        account_id   = "111122223333"
-        bucket_names = ["shop-dev-uploads"]
-        schedule = {
-          frequency  = "WEEKLY"
-          weekly_day = "FRIDAY"
-        }
-      }
+    enabled          = false
+    update_minutes   = 360
+    results_export   = { bucket_name = "results", kms_key_arn = "arn:aws:kms:eu-west-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e", prefix = "m" }
+    data_identifiers = { number = { regex = "A[0-9]+", keywords = ["customer"], ignore_words = ["A0000"] }, plain = { regex = "B" } }
+    jobs = {
+      once  = { buckets = ["a-bucket"], buckets_of_accounts = { "444455556666" = ["b-bucket"] }, identifiers = ["number"] }
+      day   = { buckets = ["a-bucket"], every = "day", scan_existing = false, prefixes = ["in/"], extensions = ["csv"], skip_prefixes = ["in/tmp/"], skip_extensions = ["png"] }
+      week  = { bucket_tags = { Data = "x" }, every = "week", on_weekday = "FRIDAY", sample_percent = 10, paused = true }
+      month = { buckets = ["a-bucket"], every = "month", on_day = 15 }
     }
+    filters                    = { tests = { archive = true, criteria = { type = { eq = ["a"] }, "severity.score" = { lt = "2" } } } }
+    delegated_admin_account_id = "444455556666"
+    organization               = {}
+    members                    = { partner = { account_id = "555566667777", email = "a@example.com", invite = true }, plain = { account_id = "666677778888", email = "b@example.com", enabled = false } }
+    accept_invitation_from     = "777788889999"
+    alerts                     = { ops = { sns_topic_arn = "arn:aws:sns:eu-west-1:111122223333:alerts" }, high = { sns_topic_arn = "arn:aws:sns:eu-west-1:111122223333:alerts", events = ["personal_data"], only_high = true, enabled = false } }
   }
 
   assert {
-    condition     = aws_macie2_classification_job.this["initial-scan"].name == "shop-dev-sensitive-initial-scan" && aws_macie2_classification_job.this["initial-scan"].sampling_percentage == 50
-    error_message = "A job is named <rendered name>-<key> and keeps its sampling."
+    condition     = aws_macie2_account.this.status == "PAUSED" && aws_macie2_classification_job.this["once"].job_type == "ONE_TIME" && length(aws_macie2_classification_job.this["once"].s3_job_definition[0].bucket_definitions) == 2 && length(aws_macie2_classification_job.this["once"].custom_data_identifier_ids) == 1 && aws_macie2_classification_job.this["day"].schedule_frequency[0].daily_schedule && !aws_macie2_classification_job.this["day"].initial_run && aws_macie2_classification_job.this["week"].schedule_frequency[0].weekly_schedule == "FRIDAY" && aws_macie2_classification_job.this["week"].job_status == "USER_PAUSED" && aws_macie2_classification_job.this["month"].schedule_frequency[0].monthly_schedule == 15
+    error_message = "Each job must have its time and its buckets."
   }
 
   assert {
-    condition     = aws_macie2_classification_job.this["weekly-scan"].job_type == "SCHEDULED"
-    error_message = "A SCHEDULED job must keep its type."
+    condition     = length(aws_macie2_classification_job.this["day"].s3_job_definition[0].scoping[0].includes[0].and) == 2 && length(aws_macie2_classification_job.this["day"].s3_job_definition[0].scoping[0].excludes[0].and) == 2 && length(aws_macie2_classification_job.this["once"].s3_job_definition[0].scoping) == 0 && aws_macie2_classification_job.this["week"].s3_job_definition[0].bucket_criteria[0].includes[0].and[0].tag_criterion[0].tag_values[0].key == "Data"
+    error_message = "Files and tags must be chosen."
+  }
+
+  assert {
+    condition     = aws_macie2_findings_filter.this["tests"].action == "ARCHIVE" && aws_macie2_custom_data_identifier.this["number"].maximum_match_distance == 50 && aws_macie2_classification_export_configuration.this[0].s3_destination[0].bucket_name == "results"
+    error_message = "Filter, pattern and export."
+  }
+
+  assert {
+    condition     = aws_macie2_organization_configuration.this[0].auto_enable && length(aws_macie2_organization_admin_account.this) == 1 && aws_macie2_member.this["plain"].status == "PAUSED" && aws_macie2_member.this["partner"].invite && length(aws_macie2_invitation_accepter.this) == 1
+    error_message = "Organization and members."
+  }
+
+  assert {
+    condition     = jsondecode(aws_cloudwatch_event_rule.alert["high"].event_pattern).detail.severity.description[0] == "High" && !can(jsondecode(aws_cloudwatch_event_rule.alert["ops"].event_pattern).detail.severity) && length(jsondecode(aws_cloudwatch_event_rule.alert["ops"].event_pattern).detail.type) == 2 && aws_cloudwatch_event_rule.alert["high"].state == "DISABLED"
+    error_message = "Two alerts, one paused and only for high ones."
   }
 }
 
-run "scheduled_without_schedule_fails" {
+run "application_fails" {
   command = plan
 
   variables {
-    classification_jobs = {
-      broken = {
-        job_type     = "SCHEDULED"
-        account_id   = "111122223333"
-        bucket_names = ["shop-dev-uploads"]
-      }
-    }
+    application = "a b"
   }
 
-  expect_failures = [var.classification_jobs]
+  expect_failures = [var.application]
 }
 
-run "bad_findings_bucket_arn_fails" {
+run "environment_fails" {
   command = plan
 
   variables {
-    findings_bucket_arn = "arn:aws:s3:::shop-dev-macie-findings/macie-findings"
+    environment = "qa"
   }
 
-  expect_failures = [var.findings_bucket_arn]
+  expect_failures = [var.environment]
+}
+
+run "name_characters_fails" {
+  command = plan
+
+  variables {
+    name = "a b"
+  }
+
+  expect_failures = [var.name]
+}
+
+run "name_length_fails" {
+  command = plan
+
+  variables {
+    name = join("", [for index in range(200) : "a"])
+  }
+
+  expect_failures = [var.name]
+}
+
+run "tags_count_fails" {
+  command = plan
+
+  variables {
+    tags = { for index in range(47) : "k${index}" => "v" }
+  }
+
+  expect_failures = [var.tags]
+}
+
+run "tags_aws_fails" {
+  command = plan
+
+  variables {
+    tags = { "aws:x" = "v" }
+  }
+
+  expect_failures = [var.tags]
+}
+
+run "alerts_key_fails" {
+  command = plan
+
+  variables {
+    alerts = { X = { sns_topic_arn = "arn:aws:sns:eu-west-1:111122223333:alerts" } }
+  }
+
+  expect_failures = [var.alerts]
+}
+
+run "alerts_topic_fails" {
+  command = plan
+
+  variables {
+    alerts = { a = { sns_topic_arn = "x" } }
+  }
+
+  expect_failures = [var.alerts]
+}
+
+run "alerts_event_fails" {
+  command = plan
+
+  variables {
+    alerts = { a = { sns_topic_arn = "arn:aws:sns:eu-west-1:111122223333:alerts", events = ["x"] } }
+  }
+
+  expect_failures = [var.alerts]
+}
+
+run "update_minutes_fails" {
+  command = plan
+
+  variables {
+    update_minutes = 30
+  }
+
+  expect_failures = [var.update_minutes]
+}
+
+run "results_export_fails" {
+  command = plan
+
+  variables {
+    results_export = { bucket_name = "a-bucket", kms_key_arn = "alias/x" }
+  }
+
+  expect_failures = [var.results_export]
+}
+
+run "results_export_bucket_fails" {
+  command = plan
+
+  variables {
+    results_export = { bucket_name = "A", kms_key_arn = "arn:aws:kms:eu-west-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e" }
+  }
+
+  expect_failures = [var.results_export]
+}
+
+run "jobs_buckets_fails" {
+  command = plan
+
+  variables {
+    jobs = { a = {} }
+  }
+
+  expect_failures = [var.jobs]
+}
+
+run "jobs_every_fails" {
+  command = plan
+
+  variables {
+    jobs = { a = { buckets = ["a"], every = "hour" } }
+  }
+
+  expect_failures = [var.jobs]
+}
+
+run "jobs_identifiers_fails" {
+  command = plan
+
+  variables {
+    jobs = { a = { buckets = ["a"], identifiers = ["x"] } }
+  }
+
+  expect_failures = [var.jobs]
+}
+
+run "data_identifiers_fails" {
+  command = plan
+
+  variables {
+    data_identifiers = { a = { regex = "" } }
+  }
+
+  expect_failures = [var.data_identifiers]
+}
+
+run "data_identifiers_words_fails" {
+  command = plan
+
+  variables {
+    data_identifiers = { a = { regex = "a", ignore_words = ["a"] } }
+  }
+
+  expect_failures = [var.data_identifiers]
+}
+
+run "filters_fails" {
+  command = plan
+
+  variables {
+    filters = { a = { criteria = {} } }
+  }
+
+  expect_failures = [var.filters]
+}
+
+run "delegated_admin_account_id_fails" {
+  command = plan
+
+  variables {
+    delegated_admin_account_id = "1"
+  }
+
+  expect_failures = [var.delegated_admin_account_id]
+}
+
+run "members_fails" {
+  command = plan
+
+  variables {
+    members = { a = { account_id = "1", email = "a@example.com" } }
+  }
+
+  expect_failures = [var.members]
+}
+
+run "accept_invitation_from_fails" {
+  command = plan
+
+  variables {
+    accept_invitation_from = "1"
+  }
+
+  expect_failures = [var.accept_invitation_from]
 }

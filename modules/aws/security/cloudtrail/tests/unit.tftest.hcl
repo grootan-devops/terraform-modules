@@ -1,138 +1,414 @@
+variables {
+  application = "shop"
+  environment = "dev"
+  name        = "main"
+  bucket_name = "files"
+  kms_key_arn = "arn:aws:kms:eu-west-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
+}
+
 mock_provider "aws" {
-  mock_resource "aws_cloudtrail" {
-    defaults = {
-      arn         = "arn:aws:cloudtrail:us-east-1:111122223333:trail/shop-dev-audit"
-      name        = "shop-dev-audit"
-      home_region = "us-east-1"
-    }
-  }
-
-  mock_data "aws_caller_identity" {
-    defaults = {
-      account_id = "111122223333"
-    }
-  }
-
   mock_data "aws_partition" {
-    defaults = {
-      partition = "aws"
-    }
+    defaults = { partition = "aws", dns_suffix = "amazonaws.com" }
   }
 
   mock_data "aws_region" {
-    defaults = {
-      region = "us-east-1"
-    }
+    defaults = { region = "eu-west-1" }
+  }
+
+  mock_data "aws_caller_identity" {
+    defaults = { account_id = "111122223333" }
   }
 
   mock_data "aws_kms_key" {
-    defaults = {
-      arn            = "arn:aws:kms:us-east-1:111122223333:key/1234abcd-12ab-34cd-86ef-1234567890ab"
-      key_state      = "Enabled"
-      enabled        = true
-      key_manager    = "CUSTOMER"
-      key_spec       = "SYMMETRIC_DEFAULT"
-      key_usage      = "ENCRYPT_DECRYPT"
-      aws_account_id = "111122223333"
-    }
+    defaults = { arn = "arn:aws:kms:eu-west-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e", key_state = "Enabled", enabled = true, key_usage = "ENCRYPT_DECRYPT", key_spec = "SYMMETRIC_DEFAULT", key_manager = "CUSTOMER", aws_account_id = "111122223333" }
+  }
+
+  mock_resource "aws_iam_role" {
+    defaults = { arn = "arn:aws:iam::111122223333:role/mocked" }
+  }
+
+  mock_resource "aws_cloudwatch_event_rule" {
+    defaults = { arn = "arn:aws:events:eu-west-1:111122223333:rule/mocked" }
+  }
+
+  mock_resource "aws_cloudtrail" {
+    defaults = { arn = "arn:aws:cloudtrail:eu-west-1:111122223333:trail/mocked", home_region = "eu-west-1" }
+  }
+
+  mock_resource "aws_cloudwatch_log_group" {
+    defaults = { arn = "arn:aws:logs:eu-west-1:111122223333:log-group:mocked" }
   }
 }
-
-variables {
-  application    = "shop"
-  environment    = "dev"
-  name           = "audit"
-  kms_key_arn    = "arn:aws:kms:us-east-1:111122223333:key/1234abcd-12ab-34cd-86ef-1234567890ab"
-  s3_bucket_name = "shop-dev-cloudtrail-logs"
-}
-
-# ---------------------------------------------------------------------------
-# Defaults: management events only, multi-Region, validation on, KMS on the trail
-# ---------------------------------------------------------------------------
 
 run "defaults" {
-  command = apply
+  command   = apply
+  state_key = "all"
 
   assert {
-    condition     = aws_cloudtrail.this.name == "shop-dev-audit"
-    error_message = "The trail name must be <application>-<environment>-<name>."
+    condition     = aws_cloudtrail.this.is_multi_region_trail && aws_cloudtrail.this.enable_log_file_validation && aws_cloudtrail.this.enable_logging && !aws_cloudtrail.this.is_organization_trail && aws_cloudtrail.this.kms_key_id == "arn:aws:kms:eu-west-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
+    error_message = "Every Region, encrypted, and nobody can change a file without a trace."
   }
 
   assert {
-    condition     = aws_cloudtrail.this.is_multi_region_trail == true && aws_cloudtrail.this.enable_log_file_validation == true
-    error_message = "The trail must be multi-Region with log file validation on by default."
+    condition     = length(aws_cloudtrail.this.advanced_event_selector) == 1 && length({ for field in one([for selector in aws_cloudtrail.this.advanced_event_selector : selector if selector.name == "Management events"]).field_selector : field.field => field }) == 1
+    error_message = "Every management event, and nothing paid."
   }
 
   assert {
-    condition     = aws_cloudtrail.this.kms_key_id == "arn:aws:kms:us-east-1:111122223333:key/1234abcd-12ab-34cd-86ef-1234567890ab"
-    error_message = "The trail must be encrypted with kms_key_arn."
-  }
-
-  assert {
-    condition     = aws_cloudtrail.this.tags == tomap({ Application = "shop", Environment = "dev", Name = "shop-dev-audit", ManagedBy = "Terraform" })
-    error_message = "The trail must carry the four mandatory tags."
-  }
-
-  assert {
-    condition     = output.bucket_policy_statements["CloudTrailWrite"].resource_suffixes == ["/AWSLogs/111122223333/*"]
-    error_message = "The write statement must scope to AWSLogs/<account>/ at the bucket root when no prefix is set."
+    condition     = length(module.logs) + length(module.role) + length(aws_cloudtrail.this.insight_selector) + length(aws_cloudtrail_organization_delegated_admin_account.this) + length(aws_cloudwatch_event_rule.alert) == 0 && output.log_group_name == null && output.role_arn == null
+    error_message = "Everything else is off."
   }
 }
 
-# ---------------------------------------------------------------------------
-# Key prefix and data events flow into the trail and the bucket statements
-# ---------------------------------------------------------------------------
-
-run "data_events_and_prefix" {
-  command = apply
+run "every_feature" {
+  command   = apply
+  state_key = "all"
 
   variables {
-    s3_key_prefix = "trail"
+    bucket_prefix     = "trails"
+    organization      = true
+    management_events = { record = "write", exclude = ["kms", "rds_data"] }
     data_events = {
-      s3_object_bucket_arns = ["arn:aws:s3:::shop-dev-orders/"]
-      lambda_function_arns  = ["arn:aws:lambda:us-east-1:111122223333:function:shop-dev-ingest"]
+      files = { type = "AWS::S3::Object", arns = ["arn:aws:s3:::a/"], except_arns = ["arn:aws:s3:::a/tmp/"], event_names = ["GetObject"], only = "read" }
+      calls = { type = "AWS::Lambda::Function" }
     }
+    network_events             = { s3 = { service = "s3.amazonaws.com", event_names = ["PutObject"] } }
+    insights                   = ["call_rate", "error_rate"]
+    logs                       = { create = true, retention_in_days = 30 }
+    files_topic_arn            = "arn:aws:sns:eu-west-1:111122223333:alerts"
+    record_own_deliveries      = false
+    delegated_admin_account_id = "444455556666"
+    alerts                     = { ops = { sns_topic_arn = "arn:aws:sns:eu-west-1:111122223333:alerts" }, all = { sns_topic_arn = "arn:aws:sns:eu-west-1:111122223333:alerts", events = ["login_without_mfa", "access_key_created", "key_deletion"], enabled = false } }
   }
 
   assert {
-    condition     = output.bucket_policy_statements["CloudTrailWrite"].resource_suffixes == ["/trail/AWSLogs/111122223333/*"]
-    error_message = "The write statement must follow s3_key_prefix."
+    condition     = { for field in one([for selector in aws_cloudtrail.this.advanced_event_selector : selector if selector.name == "Management events"]).field_selector : field.field => field }["readOnly"].equals == tolist(["false"]) && { for field in one([for selector in aws_cloudtrail.this.advanced_event_selector : selector if selector.name == "Management events"]).field_selector : field.field => field }["eventSource"].not_equals == tolist(["kms.amazonaws.com", "rdsdata.amazonaws.com"])
+    error_message = "Only changes, without the noisy services."
   }
 
   assert {
-    condition     = output.bucket_policy_statements["CloudTrailAclCheck"].conditions[0].values == ["arn:aws:cloudtrail:us-east-1:111122223333:trail/shop-dev-audit"]
-    error_message = "The ACL statement must be scoped to the trail ARN built from the name and Region."
+    condition     = { for field in one([for selector in aws_cloudtrail.this.advanced_event_selector : selector if selector.name == "files"]).field_selector : field.field => field }["resources.ARN"].starts_with == tolist(["arn:aws:s3:::a/"]) && { for field in one([for selector in aws_cloudtrail.this.advanced_event_selector : selector if selector.name == "files"]).field_selector : field.field => field }["resources.ARN"].not_starts_with == tolist(["arn:aws:s3:::a/tmp/"]) && { for field in one([for selector in aws_cloudtrail.this.advanced_event_selector : selector if selector.name == "files"]).field_selector : field.field => field }["readOnly"].equals == tolist(["true"]) && length({ for field in one([for selector in aws_cloudtrail.this.advanced_event_selector : selector if selector.name == "calls"]).field_selector : field.field => field }) == 2 && { for field in one([for selector in aws_cloudtrail.this.advanced_event_selector : selector if selector.name == "s3"]).field_selector : field.field => field }["eventCategory"].equals == tolist(["NetworkActivity"])
+    error_message = "Data and network events must reach AWS."
+  }
+
+  assert {
+    condition     = aws_cloudtrail.this.is_organization_trail && aws_cloudtrail.this.cloud_watch_logs_group_arn == "${module.logs[0].arn}:*" && aws_cloudtrail.this.cloud_watch_logs_role_arn == "arn:aws:iam::111122223333:role/mocked" && length(aws_cloudtrail.this.insight_selector) == 2 && !aws_cloudtrail.this.recursive_logging
+    error_message = "The organization, the copy in CloudWatch Logs and insights."
+  }
+
+  assert {
+    condition     = aws_cloudwatch_event_rule.alert["all"].state == "DISABLED" && length(jsondecode(aws_cloudwatch_event_rule.alert["ops"].event_pattern)["$or"]) == 2
+    error_message = "Two alerts, one paused."
   }
 }
 
-run "kms_arn_with_invalid_alias_fails" {
+run "one_region_own_role" {
+  command   = apply
+  state_key = "role"
+
+  variables {
+    all_regions = false
+    encryption  = "aws_key"
+    kms_key_arn = null
+    role        = { arn = "arn:aws:iam::111122223333:role/trail" }
+    logs        = { create = true }
+  }
+
+  assert {
+    condition     = !aws_cloudtrail.this.is_multi_region_trail && !aws_cloudtrail.this.include_global_service_events && length(module.role) == 0 && output.role_arn == "arn:aws:iam::111122223333:role/trail"
+    error_message = "Your role, and one Region."
+  }
+}
+
+run "application_fails" {
   command = plan
 
   variables {
-    kms_key_arn = "alias/shop-dev"
+    application = "a b"
+  }
+
+  expect_failures = [var.application]
+}
+
+run "environment_fails" {
+  command = plan
+
+  variables {
+    environment = "qa"
+  }
+
+  expect_failures = [var.environment]
+}
+
+run "name_characters_fails" {
+  command = plan
+
+  variables {
+    name = "a b"
+  }
+
+  expect_failures = [var.name]
+}
+
+run "name_length_fails" {
+  command = plan
+
+  variables {
+    name = join("", [for index in range(100) : "a"])
+  }
+
+  expect_failures = [var.name]
+}
+
+run "tags_count_fails" {
+  command = plan
+
+  variables {
+    tags = { for index in range(47) : "k${index}" => "v" }
+  }
+
+  expect_failures = [var.tags]
+}
+
+run "tags_aws_fails" {
+  command = plan
+
+  variables {
+    tags = { "aws:x" = "v" }
+  }
+
+  expect_failures = [var.tags]
+}
+
+run "encryption_fails" {
+  command = plan
+
+  variables {
+    encryption = "none"
+  }
+
+  expect_failures = [var.encryption]
+}
+
+run "kms_key_arn_fails" {
+  command = plan
+
+  variables {
+    kms_key_arn = "alias/x"
   }
 
   expect_failures = [var.kms_key_arn]
 }
 
-run "bad_bucket_name_fails" {
+run "kms_key_missing_fails" {
   command = plan
 
   variables {
-    s3_bucket_name = "Shop_Dev"
+    kms_key_arn = null
   }
 
-  expect_failures = [var.s3_bucket_name]
+  expect_failures = [var.kms_key_arn]
 }
 
-run "data_event_arn_without_slash_fails" {
+run "role_fails" {
   command = plan
 
   variables {
-    data_events = {
-      s3_object_bucket_arns = ["arn:aws:s3:::shop-dev-orders"]
-    }
+    role = { arn = "x" }
+  }
+
+  expect_failures = [var.role]
+}
+
+run "role_and_boundary_fails" {
+  command = plan
+
+  variables {
+    role                     = { arn = "arn:aws:iam::111122223333:role/a" }
+    permissions_boundary_arn = "arn:aws:iam::111122223333:policy/a"
+  }
+
+  expect_failures = [var.role]
+}
+
+run "managed_policy_arns_fails" {
+  command = plan
+
+  variables {
+    managed_policy_arns = ["x"]
+  }
+
+  expect_failures = [var.managed_policy_arns]
+}
+
+run "permissions_boundary_arn_fails" {
+  command = plan
+
+  variables {
+    permissions_boundary_arn = "x"
+  }
+
+  expect_failures = [var.permissions_boundary_arn]
+}
+
+run "alerts_key_fails" {
+  command = plan
+
+  variables {
+    alerts = { X = { sns_topic_arn = "arn:aws:sns:eu-west-1:111122223333:alerts" } }
+  }
+
+  expect_failures = [var.alerts]
+}
+
+run "alerts_topic_fails" {
+  command = plan
+
+  variables {
+    alerts = { a = { sns_topic_arn = "x" } }
+  }
+
+  expect_failures = [var.alerts]
+}
+
+run "alerts_event_fails" {
+  command = plan
+
+  variables {
+    alerts = { a = { sns_topic_arn = "arn:aws:sns:eu-west-1:111122223333:alerts", events = ["x"] } }
+  }
+
+  expect_failures = [var.alerts]
+}
+
+run "bucket_name_fails" {
+  command = plan
+
+  variables {
+    bucket_name = "A"
+  }
+
+  expect_failures = [var.bucket_name]
+}
+
+run "bucket_prefix_fails" {
+  command = plan
+
+  variables {
+    bucket_prefix = "a/"
+  }
+
+  expect_failures = [var.bucket_prefix]
+}
+
+run "organization_fails" {
+  command = plan
+
+  variables {
+    organization = true
+    all_regions  = false
+  }
+
+  expect_failures = [var.organization]
+}
+
+run "management_events_fails" {
+  command = plan
+
+  variables {
+    management_events = { record = "some" }
+  }
+
+  expect_failures = [var.management_events]
+}
+
+run "records_nothing_fails" {
+  command = plan
+
+  variables {
+    management_events = { record = "none" }
+  }
+
+  expect_failures = [var.management_events]
+}
+
+run "data_events_type_fails" {
+  command = plan
+
+  variables {
+    data_events = { a = { type = "s3" } }
   }
 
   expect_failures = [var.data_events]
+}
+
+run "data_events_arn_fails" {
+  command = plan
+
+  variables {
+    data_events = { a = { type = "AWS::S3::Object", arns = ["a"] } }
+  }
+
+  expect_failures = [var.data_events]
+}
+
+run "network_events_fails" {
+  command = plan
+
+  variables {
+    network_events = { a = { service = "s3" } }
+  }
+
+  expect_failures = [var.network_events]
+}
+
+run "insights_fails" {
+  command = plan
+
+  variables {
+    insights = ["x"]
+  }
+
+  expect_failures = [var.insights]
+}
+
+run "insights_without_events_fails" {
+  command = plan
+
+  variables {
+    management_events = { record = "read" }
+    insights          = ["call_rate"]
+  }
+
+  expect_failures = [var.insights]
+}
+
+run "logs_fails" {
+  command = plan
+
+  variables {
+    logs = { retention_in_days = 2 }
+  }
+
+  expect_failures = [var.logs]
+}
+
+run "files_topic_arn_fails" {
+  command = plan
+
+  variables {
+    files_topic_arn = "x"
+  }
+
+  expect_failures = [var.files_topic_arn]
+}
+
+run "delegated_admin_account_id_fails" {
+  command = plan
+
+  variables {
+    delegated_admin_account_id = "1"
+  }
+
+  expect_failures = [var.delegated_admin_account_id]
 }

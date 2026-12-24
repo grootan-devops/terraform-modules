@@ -10,45 +10,22 @@ terraform {
 }
 
 provider "aws" {
-  region = "us-east-1"
+  region = "eu-west-1"
 }
 
-variable "kms_key_arn" {
-  description = "ARN of a customer managed symmetric key in us-east-1 whose policy lets EFS use it (statements KP1 and KP2 in the module README)."
-  type        = string
-}
-
-variable "private_subnet_ids" {
-  description = "Private subnet IDs, one per AZ, all in one VPC (for example network/vpc subnet_ids[\"private\"])."
-  type        = list(string)
-}
-
-variable "mount_target_security_group_id" {
-  description = "Caller-owned security group for the mount targets that allows inbound TCP 2049 from the clients. Not the VPC default group."
-  type        = string
-}
-
-# Regional file system, Elastic throughput, IA after 30 days, native backups on, TLS-only policy.
-module "efs" {
+module "files" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/efs?ref=<version>"
 
-  application = "orders"
-  environment = "dev"
-  name        = "shared"
-  kms_key_arn = var.kms_key_arn
+  application        = "shop"
+  environment        = "dev"
+  name               = "files"
+  kms_key_arn        = "arn:aws:kms:eu-west-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
+  security_group_ids = ["sg-0123456789abcdef0"]
 
-  network = {
-    subnets            = { for index, id in var.private_subnet_ids : "az${index}" => id }
-    security_group_ids = [var.mount_target_security_group_id]
+  subnets = {
+    eu-west-1a = "subnet-0123456789abcdef0"
+    eu-west-1b = "subnet-0123456789abcdef1"
   }
-}
 
-output "file_system_id" {
-  description = "File system ID."
-  value       = module.efs.id
-}
-
-output "dns_name" {
-  description = "Mount with: sudo mount -t efs -o tls <id>:/ /mnt/efs (amazon-efs-utils)."
-  value       = module.efs.dns_name
+  access_points = { app = {} }
 }

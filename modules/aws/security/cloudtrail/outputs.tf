@@ -1,24 +1,36 @@
-output "arn" {
-  description = "Trail ARN. Pass it to the event rules or dashboards that read the trail."
-  value       = aws_cloudtrail.this.arn
-}
-
-output "name" {
-  description = "Trail name, <application>-<environment>-<name>."
+output "id" {
+  description = "Name of the trail."
+  type        = string
   value       = aws_cloudtrail.this.name
 }
 
+output "arn" {
+  description = "ARN of the trail, for the policy of the bucket and the key."
+  type        = string
+  value       = aws_cloudtrail.this.arn
+}
+
 output "home_region" {
-  description = "Region that stores the trail configuration. Multi-Region trails log from every Region to this home Region."
+  description = "Region in which the trail can be changed."
+  type        = string
   value       = aws_cloudtrail.this.home_region
 }
 
-output "kms_key_arn" {
-  description = "ARN of the customer managed KMS key that encrypts the log files, read back from the key. Never null."
-  value       = data.aws_kms_key.this.arn
+output "log_group_name" {
+  description = "Name of the log group, for metrics and searches. Null without logs."
+  type        = string
+  value       = one(module.logs[*].name)
 }
 
-output "bucket_policy_statements" {
-  description = "Bucket policy statements (AWSCloudTrailAclCheck and AWSCloudTrailWrite) in the storage/s3/standard policy_statements shape. Pass them to storage/s3/standard so the bucket accepts log delivery."
-  value       = local.bucket_policy_statements
+output "role_arn" {
+  description = "ARN of the role that writes to CloudWatch Logs. Null without logs."
+  type        = string
+  value       = var.logs.create ? (var.role != null ? var.role.arn : module.role[0].arn) : null
+  depends_on  = [module.role]
+}
+
+output "alert_rule_arns" {
+  description = "Label of each alert to the ARN of its EventBridge rule. Use it in the policy of the SNS topic."
+  type        = map(string)
+  value       = { for key, rule in aws_cloudwatch_event_rule.alert : key => rule.arn }
 }

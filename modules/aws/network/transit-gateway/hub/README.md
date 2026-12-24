@@ -139,7 +139,7 @@ Two hubs know each other through a peering. One asks, the other accepts, also in
 #### One central firewall
 
 Off by default. All traffic between VPCs and to the internet can pass one
-[AWS Network Firewall](../../network-firewall/README.md) in a VPC of its own. The full code is in
+AWS Network Firewall in a VPC of its own. There is no module for the firewall, so the example makes it with plain resources. The full code is in
 [`examples/central-firewall`](examples/central-firewall/main.tf).
 
 ```mermaid
@@ -184,8 +184,7 @@ routes = {
 `security_group_referencing` does not work through the firewall. To add the firewall later: first build its VPC and add
 the entry `firewall`, then move the spokes. Every move cuts their connections for a moment.
 
-AWS can also connect a Network Firewall without a VPC. `network/network-firewall` does not build that kind yet. If you
-have one, add it here with `type = "network-function"`.
+AWS can also connect a Network Firewall without a VPC. If you have one, add it here with `type = "network-function"`.
 
 #### Options that exclude each other
 

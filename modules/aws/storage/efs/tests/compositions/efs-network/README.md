@@ -9,7 +9,7 @@ A test root, not a module for callers. It wires `security/kms`, `network/vpc`, `
 - `network/vpc` `subnet_ids["private"]` becomes `network.subnets` through a `for` expression keyed
   `az<index>`;
 - the caller owns the mount target security group (inbound TCP 2049);
-- the EFS native backup policy is off (`backup.enabled = false`) and `storage/backup` selects the
+- the EFS native backup policy is off (`automatic_backup = false`) and `storage/backup` selects the
   file system by `arn`, so one backup stream runs, in a vault encrypted with the caller's key.
 
 `tests/plan.tftest.hcl` runs `command = plan` with a mock provider only (no AWS calls, account
@@ -23,8 +23,8 @@ at plan. It checks that:
 - the key policy input names the EFS service principal.
 
 The file system's key check (`data.aws_kms_key`) depends on a key created in the same run, so
-Terraform reads it at apply and `module.efs.kms_key_arn` is unknown at plan; the module's unit test
-asserts that `kms_key_arn` is read back. A successful plan also shows there is no dependency cycle
+Terraform reads it at apply and its result is unknown at plan; the unit test
+of the module checks the key. A successful plan also shows there is no dependency cycle
 between the key and the file system. The key policy document itself is internal to `security/kms` and has no output; that module's
 unit test asserts how `service_principals` become statements.
 

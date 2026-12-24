@@ -1,49 +1,50 @@
 output "id" {
-  description = "File system ID (fs-...)."
+  description = "ID of the file system, fs-..."
+  type        = string
   value       = aws_efs_file_system.this.id
+  depends_on  = [aws_efs_mount_target.this, aws_efs_file_system_policy.this]
 }
 
 output "arn" {
-  description = "File system ARN. Pass it to storage/backup selections to back up into your own vault."
+  description = "ARN of the file system, for plans of storage/backup and for policies of roles."
+  type        = string
   value       = aws_efs_file_system.this.arn
 }
 
-output "name" {
-  description = "Rendered name <application>-<environment>-<name> (the file system Name tag)."
-  value       = local.rendered_name
-}
-
-output "kms_key_arn" {
-  description = "The caller's KMS key that encrypts the file system, read back by the inline key check. Never null."
-  value       = data.aws_kms_key.this.arn
-}
-
 output "dns_name" {
-  description = "File system DNS name (<fs-id>.efs.<region>.amazonaws.com). Resolves to the mount target in the client's AZ, so the client's AZ needs a mount target."
+  description = "Name for the mount command."
+  type        = string
   value       = aws_efs_file_system.this.dns_name
-}
-
-output "endpoint" {
-  description = "Same value as dns_name (standard baseline output name)."
-  value       = aws_efs_file_system.this.dns_name
+  depends_on  = [aws_efs_mount_target.this]
 }
 
 output "mount_target_ids" {
-  description = "Map of network.subnets label to mount target ID."
-  value       = { for label, mount_target in aws_efs_mount_target.this : label => mount_target.id }
+  description = "Zone name to the ID of its entrance."
+  type        = map(string)
+  value       = { for zone, target in aws_efs_mount_target.this : zone => target.id }
 }
 
 output "access_point_ids" {
-  description = "Map of access point key to access point ID (fsap-...). Empty when access_points is empty."
-  value       = { for key, access_point in aws_efs_access_point.this : key => access_point.id }
+  description = "Label of each access point to its ID, for the volume of a container."
+  type        = map(string)
+  value       = { for key, point in aws_efs_access_point.this : key => point.id }
 }
 
 output "access_point_arns" {
-  description = "Map of access point key to access point ARN. Empty when access_points is empty."
-  value       = { for key, access_point in aws_efs_access_point.this : key => access_point.arn }
+  description = "Label of each access point to its ARN, for file_system of compute/lambda. Ready when the entrances are."
+  type        = map(string)
+  value       = { for key, point in aws_efs_access_point.this : key => point.arn }
+  depends_on  = [aws_efs_mount_target.this, aws_efs_file_system_policy.this]
+}
+
+output "replica_id" {
+  description = "ID of the copy. Null without replica."
+  type        = string
+  value       = one(aws_efs_replication_configuration.this[*].destination[0].file_system_id)
 }
 
 output "alarm_arns" {
-  description = "Map of alarm key to alarm ARN. Empty when alarms are off."
-  value       = var.alarms.create ? module.alarms[0].alarm_arns : {}
+  description = "Alarm key to alarm ARN, for a composite alarm. Empty when alarms are off."
+  type        = map(string)
+  value       = module.alarms.alarm_arns
 }

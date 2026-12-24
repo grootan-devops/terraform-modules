@@ -73,12 +73,6 @@ run "efs_on_vpc_with_own_backup" {
     error_message = "One mount target label per VPC private subnet (3), planned while the subnet IDs are unknown."
   }
 
-  # Not asserted here: module.efs.kms_key_arn == module.kms.arn. The EFS key check
-  # (data.aws_kms_key.this) takes a key that is created in the same run, so Terraform defers the read
-  # to apply and the value is unknown at plan. An override_data with override_during = plan does not
-  # help because the read is skipped, not mocked. It needs an apply run (mocks only); the unit test
-  # asserts kms_key_arn == the key it was given.
-
   assert {
     condition     = contains(output.backup_selection_resources, output.efs.arn)
     error_message = "The storage/backup selection contains the file system ARN."

@@ -91,57 +91,142 @@ module "kms" {
   application = "platform"
   environment = "prod"
   name        = "firewall"
+}
 
-  key_policy_statements = {
-    logs = {
-      principals = { Service = ["logs.eu-central-1.amazonaws.com"] }
-      actions = [
-        "kms:Encrypt", "kms:Decrypt", "kms:ReEncryptFrom", "kms:ReEncryptTo", "kms:GenerateDataKey",
-        "kms:GenerateDataKeyWithoutPlaintext", "kms:DescribeKey",
-      ]
-      conditions = [
-        { test = "ArnLike", variable = "kms:EncryptionContext:aws:logs:arn", values = ["arn:aws:logs:eu-central-1:111122223333:log-group:/aws/network-firewall/platform-prod-central/*"] },
-      ]
+resource "aws_networkfirewall_rule_group" "between_vpcs" {
+  name     = "platform-prod-central-between-vpcs"
+  type     = "STATEFUL"
+  capacity = 10
+
+  encryption_configuration {
+    type   = "CUSTOMER_KMS"
+    key_id = module.kms.arn
+  }
+
+  rule_group {
+    rule_variables {
+      ip_sets {
+        key = "HOME_NET"
+
+        ip_set {
+          definition = ["10.0.0.0/8"]
+        }
+      }
+    }
+
+    rules_source {
+      stateful_rule {
+        action = "PASS"
+
+        header {
+          protocol         = "TCP"
+          source           = "$HOME_NET"
+          source_port      = "ANY"
+          direction        = "FORWARD"
+          destination      = "$HOME_NET"
+          destination_port = "443"
+        }
+
+        rule_option {
+          keyword  = "sid"
+          settings = ["1000"]
+        }
+      }
+    }
+
+    stateful_rule_options {
+      rule_order = "STRICT_ORDER"
     }
   }
 }
 
-module "network_firewall" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/network-firewall?ref=<version>"
+resource "aws_networkfirewall_rule_group" "allowed_domains" {
+  name     = "platform-prod-central-allowed-domains"
+  type     = "STATEFUL"
+  capacity = 100
 
-  application = "platform"
-  environment = "prod"
-  name        = "central"
-  kms_key_arn = module.kms.arn
-
-  firewall = {
-    vpc_id          = module.firewall_vpc.id
-    subnet_mappings = { for zone in local.zones : zone => { subnet_id = module.firewall_vpc.subnet_ids_by_zone["firewall"][zone] } }
+  encryption_configuration {
+    type   = "CUSTOMER_KMS"
+    key_id = module.kms.arn
   }
 
-  policy = {
-    home_net_cidrs = ["10.0.0.0/8"]
-  }
+  rule_group {
+    rule_variables {
+      ip_sets {
+        key = "HOME_NET"
 
-  rule_groups = {
-    between-vpcs = {
-      type     = "STATEFUL"
-      capacity = 10
-      priority = 10
-      stateful_rules = [
-        { action = "PASS", protocol = "TCP", source = "$HOME_NET", destination = "$HOME_NET", destination_port = "443", sid = 1000 },
-      ]
+        ip_set {
+          definition = ["10.0.0.0/8"]
+        }
+      }
     }
-    allowed-domains = {
-      type     = "STATEFUL"
-      capacity = 100
-      priority = 20
-      domain_list = {
+
+    rules_source {
+      rules_source_list {
         generated_rules_type = "ALLOWLIST"
         target_types         = ["TLS_SNI", "HTTP_HOST"]
         targets              = [".amazonaws.com", "api.example.com"]
       }
     }
+
+    stateful_rule_options {
+      rule_order = "STRICT_ORDER"
+    }
+  }
+}
+
+resource "aws_networkfirewall_firewall_policy" "central" {
+  name = "platform-prod-central"
+
+  encryption_configuration {
+    type   = "CUSTOMER_KMS"
+    key_id = module.kms.arn
+  }
+
+  firewall_policy {
+    stateless_default_actions          = ["aws:forward_to_sfe"]
+    stateless_fragment_default_actions = ["aws:forward_to_sfe"]
+    stateful_default_actions           = ["aws:drop_established", "aws:alert_established"]
+
+    stateful_engine_options {
+      rule_order = "STRICT_ORDER"
+    }
+
+    stateful_rule_group_reference {
+      priority     = 10
+      resource_arn = aws_networkfirewall_rule_group.between_vpcs.arn
+    }
+
+    stateful_rule_group_reference {
+      priority     = 20
+      resource_arn = aws_networkfirewall_rule_group.allowed_domains.arn
+    }
+  }
+}
+
+resource "aws_networkfirewall_firewall" "central" {
+  name                = "platform-prod-central"
+  vpc_id              = module.firewall_vpc.id
+  firewall_policy_arn = aws_networkfirewall_firewall_policy.central.arn
+  delete_protection   = true
+
+  encryption_configuration {
+    type   = "CUSTOMER_KMS"
+    key_id = module.kms.arn
+  }
+
+  dynamic "subnet_mapping" {
+    for_each = toset(local.zones)
+
+    content {
+      subnet_id = module.firewall_vpc.subnet_ids_by_zone["firewall"][subnet_mapping.value]
+    }
+  }
+}
+
+locals {
+  firewall_endpoint_ids = {
+    for state in flatten(aws_networkfirewall_firewall.central.firewall_status[*].sync_states) : state.availability_zone => one(state.attachment[*].endpoint_id)
   }
 }
 
@@ -150,7 +235,7 @@ resource "aws_route" "hub_to_firewall" {
 
   route_table_id         = module.firewall_vpc.route_table_ids["hub-${each.key}"]
   destination_cidr_block = "0.0.0.0/0"
-  vpc_endpoint_id        = module.network_firewall.endpoint_ids[each.key]
+  vpc_endpoint_id        = local.firewall_endpoint_ids[each.key]
 }
 
 module "egress_vpc" {

@@ -60,11 +60,9 @@ module "vpc" {
   cidr_block  = "10.0.0.0/16"
 
   subnets = {
-    private = { cidrs = ["10.0.16.0/20", "10.0.32.0/20", "10.0.48.0/20"] }
+    private = { type = "private", cidr_blocks = { "us-east-1a" = "10.0.16.0/20", "us-east-1b" = "10.0.32.0/20", "us-east-1c" = "10.0.48.0/20" } }
   }
 
-  nat     = { mode = "none" }
-  logging = { create = false }
 }
 
 resource "aws_security_group" "efs" {
@@ -91,13 +89,11 @@ module "efs" {
   name        = "files"
   kms_key_arn = module.kms.arn
 
-  network = {
-    subnets            = { for index, id in module.vpc.subnet_ids["private"] : "az${index}" => id }
-    security_group_ids = [aws_security_group.efs.id]
-  }
+  subnets            = module.vpc.subnet_ids_by_zone["private"]
+  security_group_ids = [aws_security_group.efs.id]
 
   # One backup stream: storage/backup below, encrypted with the caller's key.
-  backup = { enabled = false }
+  automatic_backup = false
 }
 
 module "backup" {
@@ -108,8 +104,8 @@ module "backup" {
   name        = "files"
   kms_key_arn = module.kms.arn
 
-  selections = {
-    efs = { resources = local.backup_selection_resources }
+  plans = {
+    files = { resources = { arns = local.backup_selection_resources } }
   }
 }
 
@@ -132,7 +128,6 @@ output "efs" {
   description = "EFS module outputs the composition checks."
   value = {
     arn              = module.efs.arn
-    kms_key_arn      = module.efs.kms_key_arn
     mount_target_ids = module.efs.mount_target_ids
   }
 }

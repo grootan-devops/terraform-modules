@@ -1,5 +1,6 @@
 locals {
   rendered_name = "${var.application}-${var.environment}-${var.name}"
+  account_id    = data.aws_caller_identity.current.account_id
 
   governance_tags = {
     Application = var.application
@@ -10,41 +11,50 @@ locals {
 
   tags = merge(var.tags, local.governance_tags)
 
-  # Built from the name and the Region, not from aws_cloudtrail.this, so the bucket policy
-  # can be created before the trail without a dependency cycle.
-  trail_arn = "arn:${data.aws_partition.current.partition}:cloudtrail:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:trail/${local.rendered_name}"
-
-  key_prefix = var.s3_key_prefix == null ? "" : "${var.s3_key_prefix}/"
-
-  data_resources = merge(
-    length(var.data_events.s3_object_bucket_arns) > 0 ? {
-      s3 = { type = "AWS::S3::Object", values = var.data_events.s3_object_bucket_arns }
-    } : {},
-    length(var.data_events.lambda_function_arns) > 0 ? {
-      lambda = { type = "AWS::Lambda::Function", values = var.data_events.lambda_function_arns }
-    } : {},
+  event_selectors = concat(
+    [
+      for record in [var.management_events.record] : {
+        name = "Management events"
+        fields = concat(
+          [{ field = "eventCategory", equals = ["Management"], starts_with = null, not_starts_with = null, not_equals = null }],
+          [for value in [{ write = "false", read = "true", all = null }[record]] : { field = "readOnly", equals = [value], starts_with = null, not_starts_with = null, not_equals = null } if value != null],
+          [for sources in [[for service in sort(var.management_events.exclude) : { kms = "kms.amazonaws.com", rds_data = "rdsdata.amazonaws.com" }[service]]] : { field = "eventSource", equals = null, starts_with = null, not_starts_with = null, not_equals = sources } if length(sources) > 0],
+        )
+      } if record != "none"
+    ],
+    [
+      for label, event in var.data_events : {
+        name = label
+        fields = concat(
+          [
+            { field = "eventCategory", equals = ["Data"], starts_with = null, not_starts_with = null, not_equals = null },
+            { field = "resources.type", equals = [event.type], starts_with = null, not_starts_with = null, not_equals = null },
+          ],
+          [for arns in [concat(event.arns, event.except_arns)] : { field = "resources.ARN", equals = null, starts_with = length(event.arns) > 0 ? event.arns : null, not_starts_with = length(event.except_arns) > 0 ? event.except_arns : null, not_equals = null } if length(arns) > 0],
+          [for names in [event.event_names] : { field = "eventName", equals = names, starts_with = null, not_starts_with = null, not_equals = null } if length(names) > 0],
+          [for only in event.only[*] : { field = "readOnly", equals = [tostring(only == "read")], starts_with = null, not_starts_with = null, not_equals = null }],
+        )
+      }
+    ],
+    [
+      for label, event in var.network_events : {
+        name = label
+        fields = concat(
+          [
+            { field = "eventCategory", equals = ["NetworkActivity"], starts_with = null, not_starts_with = null, not_equals = null },
+            { field = "eventSource", equals = [event.service], starts_with = null, not_starts_with = null, not_equals = null },
+          ],
+          [for names in [event.event_names] : { field = "eventName", equals = names, starts_with = null, not_starts_with = null, not_equals = null } if length(names) > 0],
+        )
+      }
+    ],
   )
 
-  cloudtrail_principal = [{ type = "Service", identifiers = ["cloudtrail.amazonaws.com"] }]
-
-  # Statements in the storage/s3/standard policy_statements shape. The caller passes them to that module.
-  bucket_policy_statements = {
-    CloudTrailAclCheck = {
-      actions           = ["s3:GetBucketAcl"]
-      resource_suffixes = [""]
-      principals        = local.cloudtrail_principal
-      conditions = [
-        { test = "StringEquals", variable = "aws:SourceArn", values = [local.trail_arn] },
-      ]
-    }
-    CloudTrailWrite = {
-      actions           = ["s3:PutObject"]
-      resource_suffixes = ["/${local.key_prefix}AWSLogs/${data.aws_caller_identity.current.account_id}/*"]
-      principals        = local.cloudtrail_principal
-      conditions = [
-        { test = "StringEquals", variable = "s3:x-amz-acl", values = ["bucket-owner-full-control"] },
-        { test = "StringEquals", variable = "aws:SourceArn", values = [local.trail_arn] },
-      ]
-    }
+  alert_patterns = {
+    trail_changed      = { source = ["aws.cloudtrail"], "detail-type" = ["AWS API Call via CloudTrail"], detail = { eventName = ["StopLogging", "DeleteTrail", "UpdateTrail", "PutEventSelectors", "PutInsightSelectors"] } }
+    root_used          = { "detail-type" = ["AWS API Call via CloudTrail", "AWS Console Sign In via CloudTrail"], detail = { userIdentity = { type = ["Root"] } } }
+    login_without_mfa  = { source = ["aws.signin"], "detail-type" = ["AWS Console Sign In via CloudTrail"], detail = { eventName = ["ConsoleLogin"], userIdentity = { type = ["IAMUser", "Root"] }, additionalEventData = { MFAUsed = ["No"] }, responseElements = { ConsoleLogin = ["Success"] } } }
+    access_key_created = { source = ["aws.iam"], "detail-type" = ["AWS API Call via CloudTrail"], detail = { eventName = ["CreateAccessKey"] } }
+    key_deletion       = { source = ["aws.kms"], "detail-type" = ["AWS API Call via CloudTrail"], detail = { eventName = ["ScheduleKeyDeletion", "DisableKey"] } }
   }
 }

@@ -1,140 +1,314 @@
 variable "application" {
-  description = "Application name. First part of the trail name <application>-<environment>-<name> and the Application tag. Letters, digits, hyphens and underscores."
+  description = "First part of every name <application>-<environment>-<name>. Letters, digits, _ and -. A change makes a new trail."
   type        = string
   nullable    = false
 
   validation {
     condition     = can(regex("^[A-Za-z0-9_-]+$", var.application))
-    error_message = "application is \"${var.application}\". Allowed: one or more letters, digits, hyphens or underscores."
+    error_message = "application must be non-empty and have only letters, digits, _ and -. Got \"${var.application}\"."
   }
 }
 
 variable "environment" {
-  description = "Environment label: dev, staging or prod. A label only; no default depends on it."
+  description = "Environment label: dev, staging or prod. No default depends on it."
   type        = string
   nullable    = false
 
   validation {
     condition     = contains(["dev", "staging", "prod"], var.environment)
-    error_message = "environment is \"${var.environment}\". Allowed values: dev, staging, prod."
+    error_message = "environment must be dev, staging or prod. Got \"${var.environment}\"."
   }
 }
 
 variable "name" {
-  description = "Trail name part. The trail is named <application>-<environment>-<name>. Letters, digits, hyphens and underscores. The rendered name must be 3 to 128 characters."
+  description = "Last part of every name <application>-<environment>-<name>. Letters, digits, _ and -."
   type        = string
   nullable    = false
 
   validation {
     condition     = can(regex("^[A-Za-z0-9_-]+$", var.name))
-    error_message = "name is \"${var.name}\". Allowed: one or more letters, digits, hyphens or underscores."
+    error_message = "name must be non-empty and have only letters, digits, _ and -. Got \"${var.name}\"."
   }
 
   validation {
-    condition     = length("${var.application}-${var.environment}-${var.name}") >= 3 && length("${var.application}-${var.environment}-${var.name}") <= 128
-    error_message = "The rendered trail name \"${var.application}-${var.environment}-${var.name}\" has ${length("${var.application}-${var.environment}-${var.name}")} characters. Allowed: 3 to 128. Shorten or lengthen name."
+    condition     = length("${var.application}-${var.environment}-${var.name}") <= 100
+    error_message = "<application>-<environment>-<name> must be at most 100 characters. Got ${length("${var.application}-${var.environment}-${var.name}")}."
   }
 }
 
 variable "tags" {
-  description = "Caller tags merged under the four mandatory tags on the trail. At most 46. Provider default_tags count against the same 50-tag AWS limit."
+  description = "Additional tags. At most 46. The governance tags Application, Environment, Name and ManagedBy always win."
   type        = map(string)
   default     = {}
   nullable    = false
 
   validation {
     condition     = length(var.tags) <= 46
-    error_message = "tags has ${length(var.tags)} entries. Allowed: at most 46."
+    error_message = "tags allows at most 46 entries (AWS takes 50 and the module adds 4). Got ${length(var.tags)}."
   }
 
   validation {
-    condition     = alltrue([for key in keys(var.tags) : !startswith(lower(key), "aws:")])
-    error_message = "tags keys ${jsonencode([for key in keys(var.tags) : key if startswith(lower(key), "aws:")])} use the reserved aws: prefix. Allowed: keys that do not start with aws: in any casing."
+    condition     = length([for key, value in var.tags : key if startswith(lower(key), "aws:") || length(key) > 128 || try(length(value) > 256, true)]) == 0
+    error_message = "tags keys must be 1 to 128 characters and must not start with aws:, and values at most 256 characters. Invalid keys: ${join(", ", [for key, value in var.tags : key if startswith(lower(key), "aws:") || length(key) > 128 || try(length(value) > 256, true)])}."
   }
 }
 
-variable "kms_key_arn" {
-  description = "ARN or key ID of the customer managed KMS key that encrypts the log files (CloudTrail kms_key_id). Required. Create the key with security/kms at the root of your stack and pass its arn. The key policy must grant cloudtrail.amazonaws.com kms:GenerateDataKey* and kms:DescribeKey with an aws:SourceArn condition on the trail (see the module README)."
+variable "bucket_name" {
+  description = "Bucket for the log files. Make it with storage/s3/standard and log_delivery cloudtrail. It can be in another account."
   type        = string
   nullable    = false
 
   validation {
-    condition     = can(regex("^arn:aws[a-z-]*:kms:[a-z0-9-]+:[0-9]{12}:key/(mrk-)?[0-9a-f-]+$", var.kms_key_arn)) || can(regex("^[0-9a-f-]{36}$|^mrk-[0-9a-f]{32}$", var.kms_key_arn))
-    error_message = "kms_key_arn must be a KMS key ARN or key ID. Aliases and AWS managed keys are not accepted."
+    condition     = can(regex("^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$", var.bucket_name))
+    error_message = "bucket_name must be the name of a bucket. Got \"${var.bucket_name}\"."
   }
 }
 
-variable "s3_bucket_name" {
-  description = "Name of the S3 bucket that receives the log files. Create it with storage/s3/standard and pass its bucket_policy_statements from this module into that module's policy_statements. Required."
-  type        = string
-  nullable    = false
-
-  validation {
-    condition     = can(regex("^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$", var.s3_bucket_name))
-    error_message = "s3_bucket_name is \"${var.s3_bucket_name}\". Allowed: a bucket name of 3 to 63 lowercase letters, digits, hyphens or periods."
-  }
-}
-
-variable "s3_key_prefix" {
-  description = "Optional key prefix inside the log bucket. Null writes to the bucket root. No leading or trailing slash."
+variable "bucket_prefix" {
+  description = "Folder in the bucket, without a slash at the end."
   type        = string
   default     = null
 
   validation {
-    condition     = var.s3_key_prefix == null ? true : (can(regex("^[A-Za-z0-9!_.*'()-][A-Za-z0-9!_.*'()/-]*[A-Za-z0-9!_.*'()-]$|^[A-Za-z0-9!_.*'()-]$", var.s3_key_prefix)))
-    error_message = "s3_key_prefix \"${coalesce(var.s3_key_prefix, "null")}\" is invalid. Allowed: null, or letters, digits and !_.*'() with inner slashes, and no leading or trailing slash."
+    condition     = var.bucket_prefix == null ? true : can(regex("^[A-Za-z0-9!_.*'()/-]{1,200}$", var.bucket_prefix)) && !endswith(coalesce(var.bucket_prefix, "x"), "/")
+    error_message = "bucket_prefix must not end with a slash."
   }
 }
 
-variable "multi_region" {
-  description = "Record events from every Region into one trail (is_multi_region_trail). Default true. Set false only for a single-Region trail."
-  type        = bool
-  default     = true
-  nullable    = false
-}
-
-variable "include_global_service_events" {
-  description = "Record events from global services such as IAM and STS. Default true."
-  type        = bool
-  default     = true
-  nullable    = false
-}
-
-variable "enable_log_file_validation" {
-  description = "Write digest files so log integrity can be checked. Default true."
-  type        = bool
-  default     = true
-  nullable    = false
-}
-
-variable "read_write_type" {
-  description = "Management event selector: All, ReadOnly or WriteOnly. Default All."
+variable "encryption" {
+  description = "Encryption of the log files: customer_key uses kms_key_arn, aws_key uses the key of AWS."
   type        = string
-  default     = "All"
+  default     = "customer_key"
   nullable    = false
 
   validation {
-    condition     = contains(["All", "ReadOnly", "WriteOnly"], var.read_write_type)
-    error_message = "read_write_type is \"${var.read_write_type}\". Allowed values: All, ReadOnly, WriteOnly."
+    condition     = contains(["customer_key", "aws_key"], var.encryption)
+    error_message = "encryption must be customer_key or aws_key. Got \"${var.encryption}\"."
   }
 }
 
-variable "data_events" {
-  description = "Optional data events. s3_object_bucket_arns: object-level S3 selectors, each arn:<partition>:s3:::<bucket>/ or with a prefix after the slash. lambda_function_arns: Lambda invoke selectors, each a function ARN. Data events are billed per event; leave both empty for management events only."
+variable "kms_key_arn" {
+  description = "ARN of your KMS key for the log files. Needed with encryption customer_key. Create it with security/kms."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.kms_key_arn == null ? true : can(regex("^arn:aws[a-z-]*:kms:[a-z0-9-]+:[0-9]{12}:key/(mrk-[0-9a-f]{32}|[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12})$", var.kms_key_arn))
+    error_message = "kms_key_arn must be the ARN of a KMS key, not an alias. Got \"${coalesce(var.kms_key_arn, "null")}\"."
+  }
+
+  validation {
+    condition     = (var.encryption == "customer_key") == (var.kms_key_arn != null)
+    error_message = "kms_key_arn is needed with encryption customer_key, and must be left out with aws_key."
+  }
+}
+
+variable "enabled" {
+  description = "false stops the recording, but keeps the trail. An attacker would do the same, so use it only for a short time."
+  type        = bool
+  default     = true
+  nullable    = false
+}
+
+variable "all_regions" {
+  description = "Record every Region, also new ones. IAM and other global services are in it too. false records only this Region."
+  type        = bool
+  default     = true
+  nullable    = false
+}
+
+variable "organization" {
+  description = "Record every account of the organization. Only in the management account or the delegated administrator, and with all_regions. The bucket needs a policy for it, see the README."
+  type        = bool
+  default     = false
+  nullable    = false
+
+  validation {
+    condition     = !var.organization || var.all_regions
+    error_message = "organization needs all_regions = true."
+  }
+}
+
+variable "management_events" {
+  description = "Changes and reads of settings, such as a new role: all (default), write, read or none. The first copy in each Region is free. exclude leaves out noisy services: kms and rds_data."
   type = object({
-    s3_object_bucket_arns = optional(list(string), [])
-    lambda_function_arns  = optional(list(string), [])
+    record  = optional(string, "all")
+    exclude = optional(set(string), [])
   })
   default  = {}
   nullable = false
 
   validation {
-    condition     = alltrue([for arn in var.data_events.s3_object_bucket_arns : can(regex("^arn:aws[a-z-]*:s3:::[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]/.*$", arn))])
-    error_message = "data_events.s3_object_bucket_arns ${jsonencode([for arn in var.data_events.s3_object_bucket_arns : arn if !can(regex("^arn:aws[a-z-]*:s3:::[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]/.*$", arn))])} are invalid. Allowed: arn:<partition>:s3:::<bucket>/ (object level, trailing slash)."
+    condition     = contains(["all", "write", "read", "none"], var.management_events.record) && length(setsubtract(var.management_events.exclude, ["kms", "rds_data"])) == 0
+    error_message = "management_events.record must be all, write, read or none, and exclude kms or rds_data."
   }
 
   validation {
-    condition     = alltrue([for arn in var.data_events.lambda_function_arns : can(regex("^arn:aws[a-z-]*:lambda:[a-z0-9-]+:[0-9]{12}:function:[A-Za-z0-9_-]+$", arn))])
-    error_message = "data_events.lambda_function_arns ${jsonencode([for arn in var.data_events.lambda_function_arns : arn if !can(regex("^arn:aws[a-z-]*:lambda:[a-z0-9-]+:[0-9]{12}:function:[A-Za-z0-9_-]+$", arn))])} are invalid. Allowed: Lambda function ARNs arn:<partition>:lambda:<region>:<account>:function:<name>."
+    condition     = var.management_events.record != "none" || length(var.data_events) + length(var.network_events) > 0
+    error_message = "The trail records nothing. Set management_events, data_events or network_events."
+  }
+}
+
+variable "data_events" {
+  description = "Work with data, such as reading a file, by a label. PAID for each event. type is AWS::S3::Object, AWS::Lambda::Function, AWS::DynamoDB::Table or another type of AWS. arns are the start of the ARNs, such as arn:aws:s3:::my-bucket/, all without it. except_arns leaves some out, event_names takes only some calls, and only is read or write."
+  type = map(object({
+    type        = string
+    arns        = optional(list(string), [])
+    except_arns = optional(list(string), [])
+    event_names = optional(list(string), [])
+    only        = optional(string, null)
+  }))
+  default  = {}
+  nullable = false
+
+  validation {
+    condition     = length([for key, value in var.data_events : key if !can(regex("^AWS::[A-Za-z0-9]+::[A-Za-z0-9]+$", value.type)) || !try(value.only == null ? true : contains(["read", "write"], value.only), false)]) == 0
+    error_message = "data_events need a type such as AWS::S3::Object, and only must be read or write. Invalid keys: ${join(", ", [for key, value in var.data_events : key if !can(regex("^AWS::[A-Za-z0-9]+::[A-Za-z0-9]+$", value.type)) || !try(value.only == null ? true : contains(["read", "write"], value.only), false)])}."
+  }
+
+  validation {
+    condition     = length([for key, value in var.data_events : key if length([for arn in concat(value.arns, value.except_arns) : arn if !startswith(arn, "arn:aws")]) > 0]) == 0
+    error_message = "data_events[*].arns and except_arns must start with arn:aws. Invalid keys: ${join(", ", [for key, value in var.data_events : key if length([for arn in concat(value.arns, value.except_arns) : arn if !startswith(arn, "arn:aws")]) > 0])}."
+  }
+}
+
+variable "network_events" {
+  description = "Calls that go through your VPC endpoints, by a label: service, such as s3.amazonaws.com, and event_names. PAID for each event."
+  type = map(object({
+    service     = string
+    event_names = optional(list(string), [])
+  }))
+  default  = {}
+  nullable = false
+
+  validation {
+    condition     = length([for key, value in var.network_events : key if !can(regex("^[a-z0-9-]+\\.amazonaws\\.com$", value.service))]) == 0
+    error_message = "network_events[*].service must be a name such as s3.amazonaws.com. Invalid keys: ${join(", ", [for key, value in var.network_events : key if !can(regex("^[a-z0-9-]+\\.amazonaws\\.com$", value.service))])}."
+  }
+}
+
+variable "insights" {
+  description = "Finds unusual numbers of calls: call_rate and error_rate. PAID by the number of events. Needs management_events all or write for call_rate, and any for error_rate."
+  type        = set(string)
+  default     = []
+  nullable    = false
+
+  validation {
+    condition     = length(setsubtract(var.insights, ["call_rate", "error_rate"])) == 0
+    error_message = "insights must be call_rate or error_rate."
+  }
+
+  validation {
+    condition     = length(var.insights) == 0 || var.management_events.record != "none" && !(contains(var.insights, "call_rate") && var.management_events.record == "read")
+    error_message = "insights need management_events: call_rate needs all or write."
+  }
+}
+
+variable "logs" {
+  description = "A copy in CloudWatch Logs, to search it at once and for metrics. Off by default. PAID by size."
+  type = object({
+    create            = optional(bool, false)
+    retention_in_days = optional(number, 3)
+  })
+  default  = {}
+  nullable = false
+
+  validation {
+    condition     = contains([1, 3, 5, 7, 14, 30, 60, 90, 120, 150, 180, 365, 400, 545, 731, 1096, 1827, 2192, 2557, 2922, 3288, 3653], var.logs.retention_in_days)
+    error_message = "logs.retention_in_days must be a number of days that CloudWatch Logs allows, such as 3, 30 or 365."
+  }
+}
+
+variable "files_topic_arn" {
+  description = "SNS topic that gets a message for each new log file, for tools that read them. For messages to people use alerts."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.files_topic_arn == null ? true : can(regex("^arn:aws[a-z-]*:sns:[a-z0-9-]+:[0-9]{12}:[A-Za-z0-9_-]{1,256}$", var.files_topic_arn))
+    error_message = "files_topic_arn must be the ARN of a standard SNS topic."
+  }
+}
+
+variable "record_own_deliveries" {
+  description = "Also record that CloudTrail writes its own log files. Matters only when data_events include the bucket of the trail."
+  type        = bool
+  default     = true
+  nullable    = false
+}
+
+variable "delegated_admin_account_id" {
+  description = "Member account that may manage the trails of the organization. Only in the management account. Leave it out when delegated_administrators of the module organization has cloudtrail.amazonaws.com."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.delegated_admin_account_id == null ? true : can(regex("^[0-9]{12}$", var.delegated_admin_account_id))
+    error_message = "delegated_admin_account_id must have 12 digits."
+  }
+}
+
+variable "role" {
+  description = "Your own role for the copy in CloudWatch Logs, as { arn }. By default the module makes one. It must trust cloudtrail.amazonaws.com."
+  type        = object({ arn = string })
+  default     = null
+
+  validation {
+    condition     = var.role == null ? true : can(regex("^arn:aws[a-z-]*:iam::[0-9]{12}:role/.+$", var.role.arn))
+    error_message = "role.arn must be the ARN of an IAM role."
+  }
+
+  validation {
+    condition     = var.role == null || length(var.managed_policy_arns) == 0 && var.permissions_boundary_arn == null
+    error_message = "managed_policy_arns and permissions_boundary_arn belong to the role of the module. Leave them out together with role."
+  }
+}
+
+variable "managed_policy_arns" {
+  description = "ARNs of more policies for the role of the module."
+  type        = list(string)
+  default     = []
+  nullable    = false
+
+  validation {
+    condition     = alltrue([for arn in var.managed_policy_arns : can(regex("^arn:aws[a-z-]*:iam::(aws|[0-9]{12}):policy/.+$", arn))])
+    error_message = "managed_policy_arns must be ARNs of IAM policies."
+  }
+}
+
+variable "permissions_boundary_arn" {
+  description = "ARN of a policy that limits the roles of the module. Null sets none."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.permissions_boundary_arn == null ? true : can(regex("^arn:aws[a-z-]*:iam::(aws|[0-9]{12}):policy/.+$", var.permissions_boundary_arn))
+    error_message = "permissions_boundary_arn must be the ARN of an IAM policy."
+  }
+}
+
+variable "alerts" {
+  description = "Messages to an SNS topic, by a label, off by default. events: trail_changed (default), when somebody stops, changes or deletes a trail, root_used (default), login_without_mfa, access_key_created and key_deletion, when a KMS key is turned off or deleted. enabled = false pauses it. IAM and root events arrive only in us-east-1. The topic and its key must allow events.amazonaws.com."
+  type = map(object({
+    sns_topic_arn = string
+    events        = optional(set(string), ["trail_changed", "root_used"])
+    enabled       = optional(bool, true)
+  }))
+  default  = {}
+  nullable = false
+
+  validation {
+    condition     = length([for key, value in var.alerts : key if !can(regex("^[a-z][a-z0-9-]*$", key)) || length("${var.application}-${var.environment}-${var.name}-trail-${key}") > 64]) == 0
+    error_message = "alerts keys must start with a lowercase letter and have only lowercase letters, digits and -, and <application>-<environment>-<name>-trail-<key> at most 64 characters. Invalid keys: ${join(", ", [for key, value in var.alerts : key if !can(regex("^[a-z][a-z0-9-]*$", key)) || length("${var.application}-${var.environment}-${var.name}-trail-${key}") > 64])}."
+  }
+
+  validation {
+    condition     = length([for key, value in var.alerts : key if !can(regex("^arn:aws[a-z-]*:sns:[a-z0-9-]+:[0-9]{12}:[A-Za-z0-9_-]{1,256}$", value.sns_topic_arn))]) == 0
+    error_message = "alerts[*].sns_topic_arn must be the ARN of a standard SNS topic. EventBridge cannot send to a FIFO topic. Invalid keys: ${join(", ", [for key, value in var.alerts : key if !can(regex("^arn:aws[a-z-]*:sns:[a-z0-9-]+:[0-9]{12}:[A-Za-z0-9_-]{1,256}$", value.sns_topic_arn))])}."
+  }
+
+  validation {
+    condition     = length([for key, value in var.alerts : key if length(value.events) == 0 || length(setsubtract(value.events, ["trail_changed", "root_used", "login_without_mfa", "access_key_created", "key_deletion"])) > 0]) == 0
+    error_message = "alerts[*].events must be trail_changed, root_used, login_without_mfa, access_key_created or key_deletion. Invalid keys: ${join(", ", [for key, value in var.alerts : key if length(value.events) == 0 || length(setsubtract(value.events, ["trail_changed", "root_used", "login_without_mfa", "access_key_created", "key_deletion"])) > 0])}."
   }
 }

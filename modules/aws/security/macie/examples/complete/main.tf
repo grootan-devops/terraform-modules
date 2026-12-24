@@ -10,57 +10,100 @@ terraform {
 }
 
 provider "aws" {
-  region = "us-east-1"
+  region = "eu-west-1"
 }
 
-# Findings bucket wired through storage/s3/standard. Its policy statements come from this module.
-module "macie" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/macie?ref=<version>"
+module "kms" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
 
-  application                  = "shop"
-  environment                  = "prod"
-  name                         = "sensitive"
-  kms_key_arn                  = "arn:aws:kms:us-east-1:111122223333:key/1234abcd-12ab-34cd-86ef-1234567890ab"
-  findings_bucket_arn          = "arn:aws:s3:::shop-prod-macie-findings"
-  findings_key_prefix          = "macie-findings"
-  finding_publishing_frequency = "ONE_HOUR"
-
-  classification_jobs = {
-    monthly-customer-data = {
-      job_type            = "SCHEDULED"
-      account_id          = "111122223333"
-      bucket_names        = ["shop-prod-customer-data"]
-      sampling_percentage = 100
-      description         = "Monthly scan of customer data buckets."
-      schedule = {
-        frequency   = "MONTHLY"
-        monthly_day = 1
-      }
+  application = "shop"
+  environment = "prod"
+  name        = "personal-data"
+  service_principals = {
+    macie = {
+      service         = "macie.amazonaws.com"
+      actions         = ["kms:GenerateDataKey", "kms:Encrypt"]
+      source_accounts = ["111122223333"]
     }
-    onboarding-scan = {
-      job_type            = "ONE_TIME"
-      account_id          = "111122223333"
-      bucket_names        = ["shop-prod-uploads"]
-      sampling_percentage = 25
-    }
-  }
 
-  tags = {
-    Team = "security"
+    events = {
+      service            = "events.amazonaws.com"
+      actions            = ["kms:GenerateDataKey", "kms:Decrypt"]
+      encryption_context = { "aws:sns:topicArn" = "arn:aws:sns:eu-west-1:111122223333:shop-prod-personal-data" }
+    }
   }
 }
 
-module "findings_bucket" {
+module "results" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/s3/standard?ref=<version>"
 
   application = "shop"
   environment = "prod"
-  name        = "macie-findings"
-  kms_key_arn = "arn:aws:kms:us-east-1:111122223333:key/1234abcd-12ab-34cd-86ef-1234567890ab"
+  name        = "macie-results"
+  kms_key_arn = module.kms.arn
 
   policy_statements = module.macie.bucket_policy_statements
 }
 
-output "job_ids" {
-  value = module.macie.job_ids
+module "alerts" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
+
+  application = "shop"
+  environment = "prod"
+  name        = "personal-data"
+  kms_key_arn = module.kms.arn
+
+  policy_statements = {
+    EventBridge = {
+      actions            = ["SNS:Publish"]
+      service_principals = ["events.amazonaws.com"]
+      conditions         = [{ test = "StringEquals", variable = "aws:SourceAccount", values = ["111122223333"] }]
+    }
+  }
+}
+
+module "macie" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/macie?ref=<version>"
+
+  application    = "shop"
+  environment    = "prod"
+  name           = "main"
+  results_export = { bucket_name = module.results.ready.name, kms_key_arn = module.kms.arn, prefix = "macie" }
+
+  data_identifiers = {
+    customer-number = {
+      regex        = "SHOP-[0-9]{8}"
+      description  = "Our customer number"
+      keywords     = ["customer", "account"]
+      ignore_words = ["SHOP-00000000"]
+    }
+  }
+
+  jobs = {
+    uploads = {
+      description     = "New uploads, every week"
+      buckets         = ["shop-prod-uploads"]
+      every           = "week"
+      on_weekday      = "SUNDAY"
+      skip_extensions = ["png", "jpg"]
+      identifiers     = ["customer-number"]
+    }
+
+    tagged = {
+      bucket_tags    = { Data = "unknown" }
+      every          = "month"
+      sample_percent = 20
+    }
+  }
+
+  filters = {
+    test-data = {
+      archive  = true
+      criteria = { "resourcesAffected.s3Bucket.name" = { eq = ["shop-prod-test-data"] } }
+    }
+  }
+
+  organization = { auto_enable = true }
+
+  alerts = { security = { sns_topic_arn = module.alerts.arn } }
 }

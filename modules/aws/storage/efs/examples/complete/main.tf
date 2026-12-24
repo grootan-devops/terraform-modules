@@ -10,149 +10,119 @@ terraform {
 }
 
 provider "aws" {
-  region = "us-east-1"
+  region = "eu-west-1"
 }
 
-variable "vpc_id" {
-  description = "VPC of the private subnets (for example network/vpc id)."
-  type        = string
+provider "aws" {
+  alias  = "spare"
+  region = "eu-central-1"
 }
 
-variable "private_subnet_ids" {
-  description = "Private subnet IDs, one per AZ, all in vpc_id (for example network/vpc subnet_ids[\"private\"])."
-  type        = list(string)
-}
-
-variable "client_security_group_id" {
-  description = "Security group of the compute that mounts the file system (ECS tasks, Lambda, EC2)."
-  type        = string
-}
-
-variable "app_role_arn" {
-  description = "IAM role of the application that reads and writes /data through the app access point."
-  type        = string
-}
-
-variable "reporting_role_arn" {
-  description = "IAM role of the reporting job that only reads the file system."
-  type        = string
-}
-
-variable "deployer_role_arn" {
-  description = "IAM role that runs Terraform. It needs kms:CreateGrant and the key-user actions on the key (KP1 in the module README)."
-  type        = string
-}
-
-variable "alarm_topic_arn" {
-  description = "SNS topic ARN that receives alarm notifications."
-  type        = string
-}
-
-data "aws_caller_identity" "current" {}
-
-# KP1: the deployer is a key user and may create grants for AWS resources.
-# KP2: the EFS service principal, scoped to this account.
 module "kms" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
 
-  application = "orders"
+  application = "shop"
   environment = "prod"
   name        = "files"
-
-  key_user_arns   = { deployer = var.deployer_role_arn }
-  grant_user_arns = { deployer = var.deployer_role_arn }
-
   service_principals = {
-    efs = {
-      service         = "elasticfilesystem.amazonaws.com"
-      actions         = ["kms:Decrypt", "kms:GenerateDataKeyWithoutPlaintext", "kms:DescribeKey", "kms:CreateGrant"]
-      source_accounts = [data.aws_caller_identity.current.account_id]
+    alarms = {
+      service         = "cloudwatch.amazonaws.com"
+      actions         = ["kms:GenerateDataKey", "kms:Decrypt"]
+      source_accounts = ["111122223333"]
     }
   }
 }
 
-# The caller owns the mount target group: NFS (TCP 2049) from the client group only.
-resource "aws_security_group" "efs" {
-  name        = "orders-prod-files-efs"
-  description = "EFS mount targets of orders-prod-files: NFS from the application tier only"
-  vpc_id      = var.vpc_id
+module "kms_spare" {
+  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
+  providers = { aws = aws.spare }
 
-  tags = {
-    Name = "orders-prod-files-efs"
+  application = "shop"
+  environment = "prod"
+  name        = "files-spare"
+}
+
+module "vpc" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/vpc?ref=<version>"
+
+  application = "shop"
+  environment = "prod"
+  name        = "files"
+  cidr_block  = "10.0.0.0/16"
+  encryption  = "aws_key"
+
+  subnets = {
+    private = {
+      type        = "private"
+      cidr_blocks = { "eu-west-1a" = "10.0.10.0/24", "eu-west-1b" = "10.0.11.0/24" }
+    }
   }
 }
 
-resource "aws_vpc_security_group_ingress_rule" "nfs" {
-  security_group_id            = aws_security_group.efs.id
-  description                  = "NFS over TLS from the application tier"
-  ip_protocol                  = "tcp"
-  from_port                    = 2049
-  to_port                      = 2049
-  referenced_security_group_id = var.client_security_group_id
+module "security_group" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/security-group?ref=<version>"
+
+  application = "shop"
+  environment = "prod"
+  name        = "files"
+  vpc_id      = module.vpc.id
+
+  ingress = {
+    nfs = { cidr_ipv4 = "10.0.10.0/23", from_port = 2049, to_port = 2049, description = "NFS from the private subnets" }
+  }
 }
 
-module "efs" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/efs?ref=<version>"
+module "app_role" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
 
-  application = "orders"
+  application      = "shop"
+  environment      = "prod"
+  name             = "app"
+  trusted_services = ["ecs-tasks.amazonaws.com"]
+}
+
+module "report_role" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
+
+  application      = "shop"
+  environment      = "prod"
+  name             = "reports"
+  trusted_services = ["lambda.amazonaws.com"]
+}
+
+module "alerts" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
+
+  application = "shop"
   environment = "prod"
   name        = "files"
   kms_key_arn = module.kms.arn
+  publishers  = { alarms = "arn:aws:cloudwatch:eu-west-1:111122223333:alarm:*" }
+}
 
-  tags = {
-    CostCentre = "platform"
-  }
+module "files" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/efs?ref=<version>"
 
-  network = {
-    subnets            = { for index, id in var.private_subnet_ids : "az${index}" => id }
-    security_group_ids = [aws_security_group.efs.id]
-  }
-
-  throughput = { mode = "elastic" }
-
-  lifecycle_policy = {
-    transition_to_ia      = "AFTER_30_DAYS"
-    transition_to_archive = "AFTER_180_DAYS"
-  }
+  application        = "shop"
+  environment        = "prod"
+  name               = "files"
+  kms_key_arn        = module.kms.arn
+  subnets            = module.vpc.subnet_ids_by_zone["private"]
+  security_group_ids = [module.security_group.id]
+  move_unused_files  = { after_days = 30, archive_after_days = 90, back_on_access = true }
+  automatic_backup   = true
 
   access_points = {
-    app = {
-      posix_user = { uid = 1000, gid = 1000 }
-      root_directory = {
-        path          = "/data"
-        creation_info = { owner_uid = 1000, owner_gid = 1000, permissions = "0750" }
-      }
-    }
+    app     = { path = "/app", uid = 1000, gid = 1000, permissions = "0750" }
+    reports = { path = "/app/reports", uid = 1001, gid = 1000 }
   }
 
-  client_role_arns = {
-    app       = { arn = var.app_role_arn, access = "write", access_point_key = "app" }
-    reporting = { arn = var.reporting_role_arn }
+  clients = {
+    app     = { role_arns = [module.app_role.arn], access_point = "app" }
+    reports = { role_arns = [module.report_role.arn], access_point = "reports", write = false }
   }
 
-  alarms = {
-    create        = true
-    sns_topic_arn = var.alarm_topic_arn
-    thresholds    = { percent_io_limit = 80 }
-  }
-}
+  replica = { region = "eu-central-1", kms_key_arn = module.kms_spare.arn }
 
-output "file_system_arn" {
-  description = "File system ARN."
-  value       = module.efs.arn
-}
-
-output "dns_name" {
-  description = "File system DNS name."
-  value       = module.efs.dns_name
-}
-
-output "access_point_arns" {
-  description = "Access point ARNs by key. Mount with: sudo mount -t efs -o tls,iam,accesspoint=<id> <fs-id>:/ /mnt/data"
-  value       = module.efs.access_point_arns
-}
-
-output "alarm_arns" {
-  description = "Alarm ARNs by key."
-  value       = module.efs.alarm_arns
+  alarms = { create = true, sns_topic_arn = module.alerts.arn, thresholds = { stored_bytes = 500000000000 } }
 }

@@ -1,115 +1,258 @@
 # AWS CloudTrail Module
 
-Creates one Amazon CloudTrail trail, named `<application>-<environment>-<name>`, that records
-management events from every Region into a log bucket, encrypted with the caller's customer managed KMS
-key. Optional S3 object and Lambda data events are added through the event selector. The module
-writes no bucket policy: it outputs the statements the log bucket needs, and `storage/s3/standard` applies them.
+One trail that records who did what in the account, in all Regions. The files go to your bucket, encrypted with your key.
 
-Validated against Terraform 1.17.3 and `hashicorp/aws` v6.75.0 (spec:
-`docs/superpowers/specs/aws/security-cloudtrail.md`).
+With only the required inputs it records every change and read of settings in every Region. AWS does not charge for the first copy of these events; you pay for storage and the key.
 
 ### Architecture & Managed Resources
 
-| Resource | Owned or referenced | Notes |
+```mermaid
+flowchart LR
+  calls[Calls to AWS] --> trail["aws_cloudtrail.this"]
+  trail --> bucket[storage/s3/standard]
+  key[security/kms] -->|kms_key_arn| trail
+  trail -->|logs| group["module.logs"]
+  role["module.role"] --> group
+  calls --> rule["aws_cloudwatch_event_rule.alert[label]"] --> topic[integration/sns]
+  bucket --> athena[analytics/athena]
+```
+
+| Resource | Created | Controlled by |
 | --- | --- | --- |
-| `aws_cloudtrail.this` | Owned | Always created. Multi-Region, log file validation on, one event selector. |
-| `data.aws_kms_key.this` | Read | Inline key check (standard 03 section 3.3). |
-| `data.aws_caller_identity`, `data.aws_partition`, `data.aws_region` | Read | Build the trail ARN for the bucket statements. |
-| Log bucket | Referenced | Created with `storage/s3/standard`. This module sees only its name. |
-| KMS key and key policy | Referenced | Created with `security/kms`. The module creates no key, alias or grant. |
+| `aws_cloudtrail.this` | Always | The inputs below |
+| `module.logs` ([`observability/cloudwatch/log-group`](../../observability/cloudwatch/log-group/README.md)) | Off | `logs.create` |
+| `module.role` ([`security/iam/role`](../iam/role/README.md)) | With `logs` | Off with `role` |
+| `aws_cloudtrail_organization_delegated_admin_account.this` | Off | `delegated_admin_account_id` |
+| `aws_cloudwatch_event_rule.alert`, `aws_cloudwatch_event_target.alert` | One per entry | `alerts` |
+| `terraform_data.region` | On. Nothing in AWS: it keeps the name of the role | - |
 
-No CloudWatch Logs delivery, no metric-filter alarms and no SNS topic. These are deferred: they need a log
-group and a delivery role, and are the next iteration. There are no alarms, because CloudTrail publishes no
-CloudWatch metric; standard 3.7 logging is the trail itself.
+One trail for each account is enough. **A second trail with the same management events is paid.**
 
-Deferred: organization trails (need the management account), insight and advanced event selectors.
+#### What is recorded
+
+| Events | Input | Default | Cost |
+| --- | --- | --- | --- |
+| Settings: a new role, a changed bucket | `management_events` | All | First copy free |
+| Data: a file read, a row written | `data_events` | None | For each event. **A busy bucket can cost a lot: name only the `arns` you need** |
+| Calls through VPC endpoints | `network_events` | None | For each event |
+| Unusual numbers of calls or errors | `insights` | None | By the number of events |
+
+To search the files use [`analytics/athena`](../../analytics/athena/README.md). **CloudTrail Lake (`aws_cloudtrail_event_data_store`) is not in this module:** AWS closed it for new customers on 2026-05-31.
+
+#### Accounts and Regions
+
+| Need | How |
+| --- | --- |
+| Create it in another account | `providers = { aws = aws.<alias> }`, or `organization = true` once for all accounts |
+| Use it from another account | The bucket can be in another account, such as one for audits |
+| Create it in another Region | Not needed: `all_regions` is on |
+| Copy it to other Regions | `replication` of the bucket in `storage/s3/standard` |
+
+For `organization = true` the bucket needs one more statement in `policy_statements` of `storage/s3/standard`: `cloudtrail.amazonaws.com` may `s3:PutObject` to `AWSLogs/<organization ID>/*`.
+
+#### What this module cannot set
+
+Checked with provider 6.75.0 on 2026-12-25.
+
+| Setting | How to set it | Recommendation |
+| --- | --- | --- |
+| Insights for data events | Console or CLI | |
+| Tags of resources in the events | Console or CLI | |
 
 ### Security & Compliance Guardrails
 
-- **Encryption.** Log files are encrypted with `kms_key_arn`. The key policy must grant
-  `cloudtrail.amazonaws.com` `kms:GenerateDataKey*` and `kms:DescribeKey`, with
-  `kms:EncryptionContext:aws:cloudtrail:arn` set to the trail ARN `arn:<partition>:cloudtrail:<region>:<account>:trail/<name>`.
-  The caller writes this statement when it creates the key.
-- **Integrity.** `enable_log_file_validation` defaults to `true`.
-- **Bucket policy.** Two statements, `CloudTrailAclCheck` (`s3:GetBucketAcl`) and `CloudTrailWrite`
-  (`s3:PutObject` under `AWSLogs/<account>/`, `bucket-owner-full-control`), both conditioned on
-  `aws:SourceArn`. The bucket policy is written by `storage/s3/standard` through `policy_statements`.
-- **Coverage.** Multi-Region by default, global service events on by default.
-- **Data events.** Off by default. They are billed per event; enable them only for buckets and functions that
-  need object-level audit.
-- **Ordering.** The bucket and its policy must exist before the trail is created. The trail ARN in the
-  policy is built from the name, so the bucket can be planned first without a cycle.
-- **Account limits.** Trails per account and per Region are listed in the AWS CloudTrail quotas page
-  (https://docs.aws.amazon.com/awscloudtrail/latest/userguide/cloudtrail-quotas.html). The module does not check them.
-- **Security best practices.** CloudTrail security best practices:
-  https://docs.aws.amazon.com/awscloudtrail/latest/userguide/best-practices-security.html
+- **Proof of changes is always on** (`enable_log_file_validation`): AWS signs the files, and `aws cloudtrail validate-logs` finds a changed or deleted one.
+- Put the bucket into another account, so that nobody here can delete the files.
+- `trail_changed` tells you when somebody stops the trail, which attackers do first.
+
+#### Key policy
+
+The key needs `cloudtrail.amazonaws.com` with `kms:GenerateDataKey`, `kms:Decrypt` and `kms:DescribeKey`, limited to the ARN of the trail. With `logs` it also needs `logs.<region>.amazonaws.com`. Both are in the complete example.
+
+#### Baseline features
+
+| Feature | Behaviour |
+| --- | --- |
+| Deletion protection | Not supported by AWS. The files in the bucket stay after a destroy. Use Object Lock of the bucket. |
+| Backup | The bucket keeps the files. |
+| Encryption | Your key by default. `encryption = "aws_key"` leaves it to the bucket. |
+| Encryption in transit | CloudTrail uses only TLS. |
+| Logging | This is the log. The copy in CloudWatch Logs is off, and kept for 3 days. |
+| Alarms | No metric of its own. Use `alerts`, or metrics on the log group. |
+| IAM | One role for CloudWatch Logs, or yours. |
+| Public access | None. |
+| High availability | Run by AWS, in every Region. |
+| Secrets | None. Values of passwords and secrets are not in the events. |
+| Cost | Storage, and each paid event: [prices](https://aws.amazon.com/cloudtrail/pricing/). |
+
+#### Alerts
+
+| Event | You get a message when |
+| --- | --- |
+| `trail_changed` (default) | Somebody stops, changes or deletes a trail |
+| `root_used` (default) | Somebody works as root |
+| `login_without_mfa` | An IAM user or root signs in to the console without a second factor |
+| `access_key_created` | Somebody makes an access key |
+| `key_deletion` | A KMS key is turned off or will be deleted |
+
+EventBridge sees only calls in its own Region. **Calls of IAM and root arrive in us-east-1:** call the module there too, or send them on with `integration/eventbridge/rules`.
 
 ## Requirements & Providers
 
 | Name | Version |
 | --- | --- |
-| terraform | >= 1.17.0 |
-| aws | >= 6.75.0 |
+| terraform | `>= 1.17.0` |
+| aws (`hashicorp/aws`) | `>= 6.75.0` |
+
+Checked on 2026-12-25: no resource is deprecated in provider 6.75.0. The sandbox test has not run in AWS yet.
 
 ## Usage Examples
 
-Pin the `?ref=` to a release tag.
-
 ### Minimal Working Example
 
-[examples/minimal/main.tf](examples/minimal/main.tf)
-
 ```hcl
-module "audit_trail" {
+provider "aws" {
+  region = "eu-west-1"
+}
+
+module "trail" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/cloudtrail?ref=<version>"
 
-  application    = "shop"
-  environment    = "dev"
-  name           = "audit"
-  kms_key_arn    = "arn:aws:kms:us-east-1:111122223333:key/1234abcd-12ab-34cd-86ef-1234567890ab"
-  s3_bucket_name = "shop-dev-cloudtrail-logs"
+  application = "shop"
+  environment = "dev"
+  name        = "main"
+  bucket_name = "shop-dev-trail-files"
+  kms_key_arn = "arn:aws:kms:eu-west-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
 }
 ```
 
 ### Complete Production Example
 
-[examples/complete/main.tf](examples/complete/main.tf). It wires the bucket through `storage/s3/standard` and
-adds S3 and Lambda data events.
+All settings, two kinds of data events, calls through the S3 endpoint, a copy in CloudWatch Logs and alerts.
+
+These cannot be combined: `organization` and `all_regions = false`; `call_rate` and `record = "read"`; `role` and `managed_policy_arns` or `permissions_boundary_arn`.
 
 ```hcl
-module "log_bucket" {
+provider "aws" {
+  region = "eu-west-1"
+}
+
+module "kms" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
+
+  application = "shop"
+  environment = "prod"
+  name        = "trail"
+  service_principals = {
+    trail = {
+      service     = "cloudtrail.amazonaws.com"
+      actions     = ["kms:GenerateDataKey", "kms:Decrypt", "kms:DescribeKey"]
+      source_arns = ["arn:aws:cloudtrail:eu-west-1:111122223333:trail/shop-prod-main"]
+    }
+
+    events = {
+      service            = "events.amazonaws.com"
+      actions            = ["kms:GenerateDataKey", "kms:Decrypt"]
+      encryption_context = { "aws:sns:topicArn" = "arn:aws:sns:eu-west-1:111122223333:shop-prod-trail-alerts" }
+    }
+  }
+
+  key_policy_statements = {
+    logs = {
+      principals = { Service = ["logs.eu-west-1.amazonaws.com"] }
+      actions    = ["kms:Encrypt", "kms:Decrypt", "kms:ReEncryptFrom", "kms:ReEncryptTo", "kms:GenerateDataKey", "kms:GenerateDataKeyWithoutPlaintext", "kms:DescribeKey"]
+      conditions = [{ test = "ArnLike", variable = "kms:EncryptionContext:aws:logs:arn", values = ["arn:aws:logs:eu-west-1:111122223333:log-group:/aws/cloudtrail/shop-prod-*"] }]
+    }
+  }
+}
+
+module "files" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/s3/standard?ref=<version>"
-  # ...
-  policy_statements = module.audit_trail.bucket_policy_statements
+
+  application  = "shop"
+  environment  = "prod"
+  name         = "trail-files"
+  kms_key_arn  = module.kms.arn
+  log_delivery = ["cloudtrail"]
+}
+
+module "alerts" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
+
+  application = "shop"
+  environment = "prod"
+  name        = "trail-alerts"
+  kms_key_arn = module.kms.arn
+
+  policy_statements = {
+    EventBridge = {
+      actions            = ["SNS:Publish"]
+      service_principals = ["events.amazonaws.com"]
+      conditions         = [{ test = "StringEquals", variable = "aws:SourceAccount", values = ["111122223333"] }]
+    }
+  }
+}
+
+module "trail" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/cloudtrail?ref=<version>"
+
+  application       = "shop"
+  environment       = "prod"
+  name              = "main"
+  bucket_name       = module.files.ready.name
+  kms_key_arn       = module.kms.arn
+  management_events = { exclude = ["rds_data"] }
+  insights          = ["error_rate"]
+
+  data_events = {
+    customer-files = { type = "AWS::S3::Object", arns = ["arn:aws:s3:::shop-prod-customer-files/"] }
+    order-changes  = { type = "AWS::DynamoDB::Table", arns = ["arn:aws:dynamodb:eu-west-1:111122223333:table/orders"], only = "write" }
+  }
+
+  network_events = {
+    s3 = { service = "s3.amazonaws.com" }
+  }
+
+  logs   = { create = true, retention_in_days = 3 }
+  alerts = { security = { sns_topic_arn = module.alerts.arn, events = ["trail_changed", "root_used", "login_without_mfa", "key_deletion"] } }
 }
 ```
-
-Set `s3_bucket_name` to the bucket's name literally, as the example does. Passing `module.log_bucket.name`
-would create a cycle, because the bucket policy depends on the trail module's outputs.
 
 ## Inputs Specification
 
 | Name | Description | Type | Default | Required |
-| --- | --- | --- | --- | :---: |
-| `application` | Application name, first part of the trail name and the Application tag. | `string` | **Required** | Yes |
-| `environment` | `dev`, `staging` or `prod`. A label only. | `string` | **Required** | Yes |
-| `name` | Trail name part. The rendered name must be 3 to 128 characters. | `string` | **Required** | Yes |
-| `kms_key_arn` | ARN or key ID of the customer managed KMS key for the log files. Aliases are rejected. | `string` | **Required** | Yes |
-| `s3_bucket_name` | Name of the log bucket created with `storage/s3/standard`. | `string` | **Required** | Yes |
-| `s3_key_prefix` | Optional prefix inside the bucket. No leading or trailing slash. | `string` | `null` | No |
-| `multi_region` | Record events from every Region. | `bool` | `true` | No |
-| `include_global_service_events` | Record global service events such as IAM and STS. | `bool` | `true` | No |
-| `enable_log_file_validation` | Write digest files for integrity checks. | `bool` | `true` | No |
-| `read_write_type` | Management event selector: `All`, `ReadOnly` or `WriteOnly`. | `string` | `"All"` | No |
-| `data_events` | `s3_object_bucket_arns` (list, `arn:<partition>:s3:::<bucket>/`) and `lambda_function_arns` (list of function ARNs). | `object({ s3_object_bucket_arns = list(string), lambda_function_arns = list(string) })` | `{}` | No |
-| `tags` | Caller tags, at most 46. The four mandatory tags win on collision. | `map(string)` | `{}` | No |
+| --- | --- | --- | --- | --- |
+| `application` | First part of every name. | `string` | `**Required**` | Yes |
+| `environment` | `dev`, `staging` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
+| `name` | Last part of every name. | `string` | `**Required**` | Yes |
+| `tags` | Extra tags, at most 46. | `map(string)` | `{}` | No |
+| `bucket_name` | Bucket for the files. | `string` | `**Required**` | Yes |
+| `bucket_prefix` | Folder in the bucket. | `string` | `null` | No |
+| `encryption` | `customer_key` or `aws_key`. | `string` | `"customer_key"` | No |
+| `kms_key_arn` | Your key, in the Region of the bucket. | `string` | `null` | With `customer_key` |
+| `enabled` | `false` stops the recording. | `bool` | `true` | No |
+| `all_regions` | Every Region, also new ones. | `bool` | `true` | No |
+| `organization` | Every account of the organization. | `bool` | `false` | No |
+| `management_events` | `{ record = "all", exclude = [] }`. | `object({...})` | `{}` | No |
+| `data_events` | Label to `{ type, arns = [], except_arns = [], event_names = [], only }`. **Paid.** | `map(object({...}))` | `{}` | No |
+| `network_events` | Label to `{ service, event_names = [] }`. **Paid.** | `map(object({...}))` | `{}` | No |
+| `insights` | `call_rate`, `error_rate`. **Paid.** | `set(string)` | `[]` | No |
+| `logs` | `{ create = false, retention_in_days = 3 }`. | `object({...})` | `{}` | No |
+| `files_topic_arn` | SNS topic for each new file. | `string` | `null` | No |
+| `record_own_deliveries` | Record the writes of the trail itself. | `bool` | `true` | No |
+| `delegated_admin_account_id` | Member account that manages the trails of the organization. | `string` | `null` | No |
+| `role` | `{ arn }` of your own role for CloudWatch Logs. | `object({...})` | `null` | No |
+| `managed_policy_arns` | More policies for the role of the module. | `list(string)` | `[]` | No |
+| `permissions_boundary_arn` | Limits the role of the module. | `string` | `null` | No |
+| `alerts` | Label to `{ sns_topic_arn, events, enabled = true }`. | `map(object({...}))` | `{}` | No |
 
 ## Outputs Specification
 
 | Name | Description | Sensitive |
-| --- | --- | :---: |
-| `arn` | Trail ARN. | No |
-| `name` | Trail name. | No |
-| `home_region` | Home Region of the trail. | No |
-| `kms_key_arn` | KMS key ARN, read back from the key. | No |
-| `bucket_policy_statements` | Bucket policy statements in the `storage/s3/standard` `policy_statements` shape. | No |
+| --- | --- | --- |
+| `id` | Name of the trail. | No |
+| `arn` | ARN of the trail. | No |
+| `home_region` | Region in which it can be changed. | No |
+| `log_group_name` | Null without `logs`. | No |
+| `role_arn` | Null without `logs`. | No |
+| `alert_rule_arns` | Label of each alert to the ARN of its rule. | No |

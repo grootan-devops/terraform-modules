@@ -129,7 +129,7 @@ an endpoint.
 
 Network Firewall can block a connection to an IP address that the VPC resolver never returned. It takes the ID of a DNS
 Firewall rule group (`rule_group_ids`), and uses the answers of every VPC associated with it. A group without rules is
-enough, and costs nothing. `network/network-firewall` has no input for this setting yet.
+enough, and costs nothing.
 [AWS guide](https://docs.aws.amazon.com/network-firewall/latest/developerguide/route53-resolved-ip-validation.html).
 
 #### Plans
@@ -208,7 +208,7 @@ The Terraform provider has no resource or argument for these settings (checked w
 - **Fail closed** is the AWS default and stays unless you set `open`.
 - **DNS Firewall checks only queries to the VPC resolver.** An instance that asks another DNS server, or uses DNS over
   HTTPS or TLS, passes it by. Block outbound ports 53 and 853 to other servers with security groups or
-  `network/network-firewall`, which can also filter HTTPS names. Cached answers are not checked again.
+  AWS Network Firewall, which can also filter HTTPS names. Cached answers are not checked again.
 - Wrong rules fail at plan: `ALLOW` with a threat, a confidence without a threat, the same priority twice.
 
 #### Baseline features

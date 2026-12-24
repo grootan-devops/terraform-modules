@@ -10,51 +10,97 @@ terraform {
 }
 
 provider "aws" {
-  region = "us-east-1"
+  region = "eu-west-1"
 }
 
-# Findings bucket wired through storage/s3/standard. Its policy statements come from this module.
-module "guardduty" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/guardduty?ref=<version>"
+module "kms" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
 
-  application                  = "shop"
-  environment                  = "prod"
-  name                         = "threat"
-  kms_key_arn                  = "arn:aws:kms:us-east-1:111122223333:key/1234abcd-12ab-34cd-86ef-1234567890ab"
-  findings_bucket_arn          = "arn:aws:s3:::shop-prod-guardduty-findings"
-  finding_publishing_frequency = "ONE_HOUR"
+  application = "shop"
+  environment = "prod"
+  name        = "threats"
+  service_principals = {
+    guardduty = {
+      service         = "guardduty.amazonaws.com"
+      actions         = ["kms:GenerateDataKey"]
+      source_accounts = ["111122223333"]
+    }
 
-  features = {
-    S3_DATA_EVENTS         = { status = "ENABLED" }
-    EKS_AUDIT_LOGS         = { status = "ENABLED" }
-    EBS_MALWARE_PROTECTION = { status = "ENABLED" }
-    RDS_LOGIN_EVENTS       = { status = "ENABLED" }
-    LAMBDA_NETWORK_LOGS    = { status = "ENABLED" }
-    RUNTIME_MONITORING = {
-      status = "ENABLED"
-      additional_configuration = {
-        EKS_ADDON_MANAGEMENT = "ENABLED"
-        EC2_AGENT_MANAGEMENT = "ENABLED"
-      }
+    events = {
+      service            = "events.amazonaws.com"
+      actions            = ["kms:GenerateDataKey", "kms:Decrypt"]
+      encryption_context = { "aws:sns:topicArn" = "arn:aws:sns:eu-west-1:111122223333:shop-prod-threats" }
     }
   }
-
-  tags = {
-    Team = "security"
-  }
 }
 
-module "findings_bucket" {
+module "findings" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/s3/standard?ref=<version>"
 
   application = "shop"
   environment = "prod"
-  name        = "guardduty-findings"
-  kms_key_arn = "arn:aws:kms:us-east-1:111122223333:key/1234abcd-12ab-34cd-86ef-1234567890ab"
+  name        = "findings"
+  kms_key_arn = module.kms.arn
 
   policy_statements = module.guardduty.bucket_policy_statements
 }
 
-output "features" {
-  value = module.guardduty.features
+module "alerts" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
+
+  application = "shop"
+  environment = "prod"
+  name        = "threats"
+  kms_key_arn = module.kms.arn
+
+  policy_statements = {
+    EventBridge = {
+      actions            = ["SNS:Publish"]
+      service_principals = ["events.amazonaws.com"]
+      conditions         = [{ test = "StringEquals", variable = "aws:SourceAccount", values = ["111122223333"] }]
+    }
+  }
+}
+
+module "guardduty" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/guardduty?ref=<version>"
+
+  application = "shop"
+  environment = "prod"
+  name        = "main"
+  features = {
+    s3_events          = true
+    ec2_malware        = true
+    rds_logins         = true
+    runtime_monitoring = true
+    runtime_agents     = ["ec2", "ecs"]
+  }
+
+  findings_export = { bucket_name = module.findings.ready.name, kms_key_arn = module.kms.arn }
+
+  filters = {
+    office-scanner = {
+      description = "Our own scanner looks for open ports every night"
+      archive     = true
+      criteria = {
+        type                                                                 = { equals = ["Recon:EC2/Portscan"] }
+        "service.action.networkConnectionAction.remoteIpDetails.ipAddressV4" = { equals = ["203.0.113.10"] }
+      }
+    }
+  }
+
+  threat_lists = {
+    partner = { location = "s3://shop-prod-lists/bad-addresses.txt" }
+  }
+
+  malware_scans = {
+    uploads = { bucket_name = "shop-prod-uploads", prefixes = ["incoming/"], kms_key_arn = module.kms.arn }
+  }
+
+  organization = {
+    auto_enable = "ALL"
+    features    = { s3_events = true }
+  }
+
+  alerts = { security = { sns_topic_arn = module.alerts.arn } }
 }

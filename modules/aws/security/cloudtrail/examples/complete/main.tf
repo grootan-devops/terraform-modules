@@ -10,47 +10,85 @@ terraform {
 }
 
 provider "aws" {
-  region = "us-east-1"
+  region = "eu-west-1"
 }
 
-# Log bucket wired to the trail through storage/s3/standard. The bucket policy statements come from
-# this module, so the bucket accepts CloudTrail delivery without a hand-written policy.
-module "audit_trail" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/cloudtrail?ref=<version>"
-
-  application    = "shop"
-  environment    = "prod"
-  name           = "audit"
-  kms_key_arn    = "arn:aws:kms:us-east-1:111122223333:key/1234abcd-12ab-34cd-86ef-1234567890ab"
-  s3_bucket_name = "shop-prod-cloudtrail-logs"
-  s3_key_prefix  = "trail"
-
-  read_write_type = "All"
-  data_events = {
-    s3_object_bucket_arns = ["arn:aws:s3:::shop-prod-orders/"]
-    lambda_function_arns  = ["arn:aws:lambda:us-east-1:111122223333:function:shop-prod-ingest"]
-  }
-
-  tags = {
-    Team = "platform"
-  }
-}
-
-module "log_bucket" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/s3/standard?ref=<version>"
+module "kms" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
 
   application = "shop"
   environment = "prod"
-  name        = "cloudtrail-logs"
-  kms_key_arn = "arn:aws:kms:us-east-1:111122223333:key/1234abcd-12ab-34cd-86ef-1234567890ab"
+  name        = "trail"
+  service_principals = {
+    trail = {
+      service     = "cloudtrail.amazonaws.com"
+      actions     = ["kms:GenerateDataKey", "kms:Decrypt", "kms:DescribeKey"]
+      source_arns = ["arn:aws:cloudtrail:eu-west-1:111122223333:trail/shop-prod-main"]
+    }
 
-  policy_statements = module.audit_trail.bucket_policy_statements
+    events = {
+      service            = "events.amazonaws.com"
+      actions            = ["kms:GenerateDataKey", "kms:Decrypt"]
+      encryption_context = { "aws:sns:topicArn" = "arn:aws:sns:eu-west-1:111122223333:shop-prod-trail-alerts" }
+    }
+  }
+
+  key_policy_statements = {
+    logs = {
+      principals = { Service = ["logs.eu-west-1.amazonaws.com"] }
+      actions    = ["kms:Encrypt", "kms:Decrypt", "kms:ReEncryptFrom", "kms:ReEncryptTo", "kms:GenerateDataKey", "kms:GenerateDataKeyWithoutPlaintext", "kms:DescribeKey"]
+      conditions = [{ test = "ArnLike", variable = "kms:EncryptionContext:aws:logs:arn", values = ["arn:aws:logs:eu-west-1:111122223333:log-group:/aws/cloudtrail/shop-prod-*"] }]
+    }
+  }
 }
 
-output "trail_arn" {
-  value = module.audit_trail.arn
+module "files" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/s3/standard?ref=<version>"
+
+  application  = "shop"
+  environment  = "prod"
+  name         = "trail-files"
+  kms_key_arn  = module.kms.arn
+  log_delivery = ["cloudtrail"]
 }
 
-output "log_bucket_arn" {
-  value = module.log_bucket.arn
+module "alerts" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
+
+  application = "shop"
+  environment = "prod"
+  name        = "trail-alerts"
+  kms_key_arn = module.kms.arn
+
+  policy_statements = {
+    EventBridge = {
+      actions            = ["SNS:Publish"]
+      service_principals = ["events.amazonaws.com"]
+      conditions         = [{ test = "StringEquals", variable = "aws:SourceAccount", values = ["111122223333"] }]
+    }
+  }
+}
+
+module "trail" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/cloudtrail?ref=<version>"
+
+  application       = "shop"
+  environment       = "prod"
+  name              = "main"
+  bucket_name       = module.files.ready.name
+  kms_key_arn       = module.kms.arn
+  management_events = { exclude = ["rds_data"] }
+  insights          = ["error_rate"]
+
+  data_events = {
+    customer-files = { type = "AWS::S3::Object", arns = ["arn:aws:s3:::shop-prod-customer-files/"] }
+    order-changes  = { type = "AWS::DynamoDB::Table", arns = ["arn:aws:dynamodb:eu-west-1:111122223333:table/orders"], only = "write" }
+  }
+
+  network_events = {
+    s3 = { service = "s3.amazonaws.com" }
+  }
+
+  logs   = { create = true, retention_in_days = 3 }
+  alerts = { security = { sns_topic_arn = module.alerts.arn, events = ["trail_changed", "root_used", "login_without_mfa", "key_deletion"] } }
 }
