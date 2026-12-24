@@ -607,7 +607,7 @@ variable "replication_sources" {
 }
 
 variable "notifications" {
-  description = "Messages about files. eventbridge = true sends every event to EventBridge, for rules of integration/eventbridge. queues, topics and functions, by label, get the chosen events directly: arn, events such as s3:ObjectCreated:*, prefix and suffix. The queue or topic must allow s3.amazonaws.com; for functions the module does it."
+  description = "Messages about files. eventbridge = true sends every event to EventBridge, for rules of integration/eventbridge/rules. queues, topics and functions, by label, get the chosen events directly: arn, events such as s3:ObjectCreated:*, prefix and suffix. The queue or topic must allow s3.amazonaws.com; for functions the module does it."
   type = object({
     eventbridge = optional(bool, false)
     queues = optional(map(object({

@@ -289,15 +289,15 @@ A locked version cannot be changed or deleted before its time is over.
 
 | You want | Use |
 | --- | --- |
-| Many targets, FIFO queues, or filters on more than the name | `notifications = { eventbridge = true }` and a rule in `integration/eventbridge` |
+| Many targets, FIFO queues, or filters on more than the name | `notifications = { eventbridge = true }` and a rule in `integration/eventbridge/rules` |
 | One queue, topic or function, directly | `queues`, `topics`, `functions`: `arn`, `events`, `prefix`, `suffix` |
 
 - `events` is `["s3:ObjectCreated:*"]` by default.
 - S3 refuses two targets for the same event when their `prefix` and `suffix` overlap.
 - For functions the module gives S3 the right to call them. The policy of a queue or topic must allow `s3.amazonaws.com`, and its
   key too: use `producers` of `integration/sqs` and `publishers` of `integration/sns` with the output `arn`.
-- **The policy must be there first.** If the first apply says `Unable to validate the following destination configurations`, apply
-  again.
+- **The policy must be there first.** Take `ready_arn` of `integration/sqs` and `integration/sns` for the queue or topic: it waits for the
+  policy.
 - This module owns all notifications of the bucket. What you add by hand is removed.
 
 #### Access logs
@@ -932,7 +932,7 @@ output "uploads_bucket" {
 | --- | --- | --- |
 | `AccessDenied` when the policy is written | A public statement, and the bucket, account or organization blocks public access | See [Public files](#public-files) |
 | `AccessDenied` for a role with S3 rights | It has no right on the key, or it uses HTTP | Add `kms:Decrypt` or `kms:GenerateDataKey` |
-| `Unable to validate the following destination configurations` | The policy of the queue or topic is not there yet | Apply again |
+| `Unable to validate the following destination configurations` | The policy of the queue or topic is not there yet | Use `ready_arn` of the queue or topic, or apply again |
 | Files stay `FAILED` in a replication | A key or the policy of the target does not allow the role | Fix it, then S3 Batch Replication. Lifecycle rules do not touch such files |
 | No ALB or S3 access logs | The log bucket uses a KMS key | `encryption = "aws_key"` |
 | Flow logs or a trail cannot be created | The service checked the bucket before its policy was there | Use `ready.name` or `ready.arn` |
@@ -950,7 +950,6 @@ feature. How to run it:
 - It works only in the normal `aws` partition, and not in Bahrain and UAE.
 - Not covered: `public_read`, because the account may block it; `object_lock`, because it stays; another account; queues, functions
   and `backup`.
-- The first apply of `every_feature` can fail once, because the topic policy must be known to S3. Run it again.
 - The KMS key stays in "Pending deletion" for 7 days.
 
 ## AWS References

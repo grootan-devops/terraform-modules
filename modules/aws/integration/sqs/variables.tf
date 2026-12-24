@@ -1,310 +1,367 @@
 variable "application" {
-  description = "Application name. First part of the queue name <application>-<environment>-<name> and the Application tag. Letters, digits, hyphens and underscores."
+  description = "First part of the name <application>-<environment>-<name>. Lowercase letters, digits and -. A change replaces the queue, and its messages are lost."
   type        = string
   nullable    = false
 
   validation {
-    condition     = can(regex("^[A-Za-z0-9_-]+$", var.application))
-    error_message = "application is \"${var.application}\". Allowed: one or more letters, digits, hyphens or underscores (SQS queue name characters)."
+    condition     = can(regex("^[a-z0-9][a-z0-9-]*$", var.application))
+    error_message = "application must start with a lowercase letter or digit and have only lowercase letters, digits and -. Got \"${var.application}\"."
   }
 }
 
 variable "environment" {
-  description = "Environment label: dev, staging or prod. A label only; no default depends on it."
+  description = "Environment label: dev, staging or prod. No default depends on it. A change replaces the queue, and its messages are lost."
   type        = string
   nullable    = false
 
   validation {
     condition     = contains(["dev", "staging", "prod"], var.environment)
-    error_message = "environment is \"${var.environment}\". Allowed values: dev, staging, prod."
+    error_message = "environment must be one of dev, staging or prod. Got \"${var.environment}\"."
   }
 }
 
 variable "name" {
-  description = "Queue name part. The queue is named <application>-<environment>-<name>, plus .fifo on a FIFO queue. Letters, digits, hyphens and underscores. The rendered name is validated, not truncated: at most 80 characters for a standard queue and 75 for a FIFO queue (.fifo makes 80)."
+  description = "Last part of the name <application>-<environment>-<name>. Lowercase letters, digits and -. A change replaces the queue, and its messages are lost."
   type        = string
   nullable    = false
 
   validation {
-    condition     = can(regex("^[A-Za-z0-9_-]+$", var.name))
-    error_message = "name is \"${var.name}\". Allowed: one or more letters, digits, hyphens or underscores (SQS queue name characters)."
+    condition     = can(regex("^[a-z0-9-]*[a-z0-9]$", var.name))
+    error_message = "name must end with a lowercase letter or digit and have only lowercase letters, digits and -. Got \"${var.name}\"."
   }
 
   validation {
-    condition     = length("${var.application}-${var.environment}-${var.name}") <= (var.queue.fifo ? 75 : 80)
-    error_message = "The rendered queue name \"${var.application}-${var.environment}-${var.name}\" has ${length("${var.application}-${var.environment}-${var.name}")} characters and queue.fifo is ${var.queue.fifo}. Allowed: at most 80 characters for a standard queue, or at most 75 for a FIFO queue (the module appends .fifo, which counts toward the 80-character SQS limit). Shorten name."
+    condition     = length("${var.application}-${var.environment}-${var.name}") <= 71
+    error_message = "The name <application>-<environment>-<name> must be at most 71 characters: a queue name has 80, and -dlq and .fifo are added. Got ${length("${var.application}-${var.environment}-${var.name}")}."
   }
 }
 
 variable "tags" {
-  description = "Caller tags merged under the four mandatory tags on the queue and passed to the alarm child. At most 46. Provider default_tags count against the same 50-tag AWS limit."
+  description = "Additional tags of the queues and alarms. At most 46. The governance tags Application, Environment, Name and ManagedBy always win."
   type        = map(string)
   default     = {}
   nullable    = false
 
   validation {
     condition     = length(var.tags) <= 46
-    error_message = "tags has ${length(var.tags)} entries. Allowed: at most 46 (AWS allows 50 per resource and the module adds 4)."
+    error_message = "tags allows at most 46 entries (AWS takes 50 tags and the 4 governance tags use the rest). Got ${length(var.tags)}."
+  }
+
+  validation {
+    condition     = alltrue([for key, value in var.tags : can(regex("^[a-zA-Z0-9 +=._:/@-]{1,128}$", key)) && try(length(value) <= 256, false)])
+    error_message = "tags keys must be 1 to 128 letters, digits, spaces and + = . _ : / @ -, and values at most 256 characters. Invalid keys: ${join(", ", [for key, value in var.tags : key if !(can(regex("^[a-zA-Z0-9 +=._:/@-]{1,128}$", key)) && try(length(value) <= 256, false))])}."
   }
 
   validation {
     condition     = alltrue([for key in keys(var.tags) : !startswith(lower(key), "aws:")])
-    error_message = "tags keys ${jsonencode([for key in keys(var.tags) : key if startswith(lower(key), "aws:")])} use the reserved aws: prefix. Allowed: keys that do not start with aws: in any casing."
+    error_message = "tags keys must not start with aws: in any case (reserved by AWS). Invalid: ${join(", ", [for key in keys(var.tags) : key if startswith(lower(key), "aws:")])}."
+  }
+}
+
+variable "encryption" {
+  description = "Encryption of the messages: customer_key uses kms_key_arn, aws_key uses a key that SQS owns, without KMS cost. With aws_key nobody needs a right on a key, but EventBridge cannot send. There is no off."
+  type        = string
+  default     = "customer_key"
+  nullable    = false
+
+  validation {
+    condition     = contains(["customer_key", "aws_key"], var.encryption)
+    error_message = "encryption must be customer_key or aws_key. Got \"${var.encryption}\"."
   }
 }
 
 variable "kms_key_arn" {
-  description = "ARN or key ID of the customer managed KMS key that encrypts the queue (SQS kms_master_key_id). Required. Create the key with security/kms at the root of your stack and pass its arn. The module resolves a key ID to the key ARN; aliases are not accepted."
+  description = "ARN of your symmetric KMS key, in the same account and Region, for the queue and its dead-letter queue. Needed with customer_key, not allowed with aws_key. After a change keep the old key until the old messages are gone."
   type        = string
-  nullable    = false
+  default     = null
 
   validation {
-    condition     = can(regex("^arn:aws[a-z-]*:kms:[a-z0-9-]+:[0-9]{12}:key/(mrk-)?[0-9a-f-]+$", var.kms_key_arn)) || can(regex("^[0-9a-f-]{36}$|^mrk-[0-9a-f]{32}$", var.kms_key_arn))
-    error_message = "kms_key_arn must be a KMS key ARN or key ID. Aliases and AWS managed keys are not accepted."
+    condition     = var.kms_key_arn == null || can(regex("^arn:aws[a-z-]*:kms:[a-z0-9-]+:[0-9]{12}:key/([0-9a-f-]{36}|mrk-[0-9a-f]{32})$", var.kms_key_arn))
+    error_message = "kms_key_arn must be a KMS key ARN. Key IDs and aliases are not accepted. Got \"${coalesce(var.kms_key_arn, "null")}\"."
+  }
+
+  validation {
+    condition     = (var.encryption == "customer_key") == (var.kms_key_arn != null)
+    error_message = "kms_key_arn is needed exactly when encryption is customer_key. Got encryption \"${var.encryption}\" and kms_key_arn \"${coalesce(var.kms_key_arn, "null")}\"."
   }
 }
 
-variable "dead_letter_queue_arn" {
-  description = "ARN of the dead-letter queue (created with integration/dlq) that receives a message after max_receive_count failed receives. Required. It must be in the same account and Region as this queue, and must be a FIFO queue exactly when queue.fifo is true."
-  type        = string
+variable "fifo" {
+  description = "true makes a FIFO queue: messages stay in order inside a message group, and each is delivered once. .fifo is added to the name. A change replaces the queues, and their messages are lost."
+  type        = bool
+  default     = false
+  nullable    = false
+}
+
+variable "content_based_deduplication" {
+  description = "Only with fifo. true finds duplicates by the text of the message, so the sender needs no deduplication ID."
+  type        = bool
+  default     = false
   nullable    = false
 
   validation {
-    condition     = can(regex("^arn:aws[a-z-]*:sqs:[a-z0-9-]+:[0-9]{12}:([A-Za-z0-9_-]{1,80}|[A-Za-z0-9_-]{1,75}\\.fifo)$", var.dead_letter_queue_arn))
-    error_message = "dead_letter_queue_arn is \"${var.dead_letter_queue_arn}\". Allowed: an SQS queue ARN arn:<partition>:sqs:<region>:<12-digit account>:<queue name>, where the queue name is at most 80 characters including any .fifo suffix."
-  }
-
-  validation {
-    condition     = endswith(var.dead_letter_queue_arn, ".fifo") == var.queue.fifo
-    error_message = "dead_letter_queue_arn \"${var.dead_letter_queue_arn}\" is a ${endswith(var.dead_letter_queue_arn, ".fifo") ? "FIFO" : "standard"} queue, but queue.fifo is ${var.queue.fifo}. Allowed: a FIFO dead-letter queue (name ending in .fifo) for a FIFO queue, and a standard dead-letter queue for a standard queue."
+    condition     = var.fifo || !var.content_based_deduplication
+    error_message = "content_based_deduplication needs fifo = true."
   }
 }
 
-variable "max_receive_count" {
-  description = "Number of receives after which SQS moves a message to the dead-letter queue (redrive maxReceiveCount). Integer from 1 to 1000."
+variable "deduplication_scope" {
+  description = "Only with fifo. queue (default) looks for duplicates in the whole queue, messageGroup only inside each message group."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.deduplication_scope == null || (var.fifo && contains(["queue", "messageGroup"], coalesce(var.deduplication_scope, "queue")))
+    error_message = "deduplication_scope must be queue or messageGroup, and needs fifo = true. Got \"${coalesce(var.deduplication_scope, "null")}\"."
+  }
+}
+
+variable "fifo_throughput_limit" {
+  description = "Only with fifo. perQueue (default) allows 300 calls a second for the queue. perMessageGroupId turns on high throughput, and needs deduplication_scope = messageGroup."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.fifo_throughput_limit == null || (var.fifo && contains(["perQueue", "perMessageGroupId"], coalesce(var.fifo_throughput_limit, "perQueue")))
+    error_message = "fifo_throughput_limit must be perQueue or perMessageGroupId, and needs fifo = true. Got \"${coalesce(var.fifo_throughput_limit, "null")}\"."
+  }
+
+  validation {
+    condition     = coalesce(var.fifo_throughput_limit, "perQueue") != "perMessageGroupId" || coalesce(var.deduplication_scope, "queue") == "messageGroup"
+    error_message = "fifo_throughput_limit = perMessageGroupId needs deduplication_scope = messageGroup. Got \"${coalesce(var.deduplication_scope, "null")}\"."
+  }
+}
+
+variable "visibility_timeout_seconds" {
+  description = "Seconds in which a received message is hidden from other consumers, 0 to 43200. Longer than the work on one message takes. For Lambda 6 times the timeout of the function."
   type        = number
-  default     = 5
+  default     = 30
   nullable    = false
 
   validation {
-    condition     = var.max_receive_count >= 1 && var.max_receive_count <= 1000 && floor(var.max_receive_count) == var.max_receive_count
-    error_message = "max_receive_count is ${var.max_receive_count}. Allowed: a whole number from 1 to 1000."
+    condition     = var.visibility_timeout_seconds >= 0 && var.visibility_timeout_seconds <= 43200 && floor(var.visibility_timeout_seconds) == var.visibility_timeout_seconds
+    error_message = "visibility_timeout_seconds must be a whole number from 0 to 43200. Got ${var.visibility_timeout_seconds}."
   }
 }
 
-variable "queue" {
-  description = "Queue settings. fifo (default false) and the FIFO-only fields content_based_deduplication (false), deduplication_scope (messageGroup or queue) and fifo_throughput_limit (perQueue or perMessageGroupId); visibility_timeout_seconds (30, 0 to 43200), message_retention_seconds (604800, 60 to 1209600), delay_seconds (0, 0 to 900), max_message_size (1048576, 1024 to 1048576 bytes), receive_wait_time_seconds (20, 0 to 20) and kms_data_key_reuse_period_seconds (300, 60 to 86400). Changing fifo recreates the queue."
+variable "message_retention_seconds" {
+  description = "Seconds until AWS deletes a message that nobody took, 60 to 1209600 (14 days). Default 4 days. A shorter time can delete waiting messages at once."
+  type        = number
+  default     = 345600
+  nullable    = false
+
+  validation {
+    condition     = var.message_retention_seconds >= 60 && var.message_retention_seconds <= 1209600 && floor(var.message_retention_seconds) == var.message_retention_seconds
+    error_message = "message_retention_seconds must be a whole number from 60 to 1209600. Got ${var.message_retention_seconds}."
+  }
+}
+
+variable "delay_seconds" {
+  description = "Seconds until a new message can be received, 0 to 900. The dead-letter queue has no delay."
+  type        = number
+  default     = 0
+  nullable    = false
+
+  validation {
+    condition     = var.delay_seconds >= 0 && var.delay_seconds <= 900 && floor(var.delay_seconds) == var.delay_seconds
+    error_message = "delay_seconds must be a whole number from 0 to 900. Got ${var.delay_seconds}."
+  }
+}
+
+variable "max_message_size" {
+  description = "Largest message in bytes, 1024 to 1048576 (1 MiB, the most that AWS allows). Also for the dead-letter queue."
+  type        = number
+  default     = 1048576
+  nullable    = false
+
+  validation {
+    condition     = var.max_message_size >= 1024 && var.max_message_size <= 1048576 && floor(var.max_message_size) == var.max_message_size
+    error_message = "max_message_size must be a whole number from 1024 to 1048576. Got ${var.max_message_size}."
+  }
+}
+
+variable "receive_wait_time_seconds" {
+  description = "Long polling: seconds that a receive call waits for a message, 0 to 20. 20 gives the fewest empty calls and the lowest cost."
+  type        = number
+  default     = 20
+  nullable    = false
+
+  validation {
+    condition     = var.receive_wait_time_seconds >= 0 && var.receive_wait_time_seconds <= 20 && floor(var.receive_wait_time_seconds) == var.receive_wait_time_seconds
+    error_message = "receive_wait_time_seconds must be a whole number from 0 to 20. Got ${var.receive_wait_time_seconds}."
+  }
+}
+
+variable "kms_data_key_reuse_period_seconds" {
+  description = "Seconds in which SQS uses one data key again before it calls KMS, 60 to 86400. null is 300. Longer costs less for KMS. Only with customer_key."
+  type        = number
+  default     = null
+
+  validation {
+    condition     = var.kms_data_key_reuse_period_seconds == null || try(var.kms_data_key_reuse_period_seconds >= 60 && var.kms_data_key_reuse_period_seconds <= 86400 && floor(var.kms_data_key_reuse_period_seconds) == var.kms_data_key_reuse_period_seconds, false)
+    error_message = "kms_data_key_reuse_period_seconds must be a whole number from 60 to 86400. Got ${coalesce(var.kms_data_key_reuse_period_seconds, 0)}."
+  }
+
+  validation {
+    condition     = var.kms_data_key_reuse_period_seconds == null || var.encryption == "customer_key"
+    error_message = "kms_data_key_reuse_period_seconds needs encryption customer_key: with aws_key SQS does not call KMS."
+  }
+}
+
+variable "dead_letter_queue" {
+  description = "Where messages go that failed max_receive_count times (default 5, 1 to 1000). By default the module creates <name>-dlq, which keeps them for message_retention_seconds (default 14 days, the longest). existing = { arn } uses a queue of yours in the same account and Region, and none is created. create = false without existing: no dead-letter queue."
   type = object({
-    fifo                              = optional(bool, false)
-    content_based_deduplication       = optional(bool, false)
-    deduplication_scope               = optional(string)
-    fifo_throughput_limit             = optional(string)
-    visibility_timeout_seconds        = optional(number, 30)
-    message_retention_seconds         = optional(number, 604800)
-    delay_seconds                     = optional(number, 0)
-    max_message_size                  = optional(number, 1048576)
-    receive_wait_time_seconds         = optional(number, 20)
-    kms_data_key_reuse_period_seconds = optional(number, 300)
+    create                    = optional(bool, true)
+    existing                  = optional(object({ arn = string }), null)
+    max_receive_count         = optional(number, 5)
+    message_retention_seconds = optional(number, 1209600)
   })
   default  = {}
   nullable = false
 
   validation {
-    condition     = var.queue.visibility_timeout_seconds >= 0 && var.queue.visibility_timeout_seconds <= 43200 && floor(var.queue.visibility_timeout_seconds) == var.queue.visibility_timeout_seconds
-    error_message = "queue.visibility_timeout_seconds is ${var.queue.visibility_timeout_seconds}. Allowed: a whole number from 0 to 43200."
+    condition     = var.dead_letter_queue.existing == null || can(regex("^arn:aws[a-z-]*:sqs:[a-z0-9-]+:[0-9]{12}:[A-Za-z0-9_-]{1,80}(\\.fifo)?$", var.dead_letter_queue.existing.arn))
+    error_message = "dead_letter_queue.existing.arn must be the ARN of an SQS queue. Got \"${try(coalesce(var.dead_letter_queue.existing.arn, "null"), "null")}\"."
   }
 
   validation {
-    condition     = var.queue.message_retention_seconds >= 60 && var.queue.message_retention_seconds <= 1209600 && floor(var.queue.message_retention_seconds) == var.queue.message_retention_seconds
-    error_message = "queue.message_retention_seconds is ${var.queue.message_retention_seconds}. Allowed: a whole number from 60 to 1209600 (14 days)."
+    condition     = var.dead_letter_queue.existing == null || try(endswith(var.dead_letter_queue.existing.arn, ".fifo") == var.fifo, true)
+    error_message = "dead_letter_queue.existing must be a FIFO queue exactly when fifo is true. Got fifo ${var.fifo} and \"${try(coalesce(var.dead_letter_queue.existing.arn, "null"), "null")}\"."
   }
 
   validation {
-    condition     = var.queue.delay_seconds >= 0 && var.queue.delay_seconds <= 900 && floor(var.queue.delay_seconds) == var.queue.delay_seconds
-    error_message = "queue.delay_seconds is ${var.queue.delay_seconds}. Allowed: a whole number from 0 to 900."
+    condition     = var.dead_letter_queue.max_receive_count >= 1 && var.dead_letter_queue.max_receive_count <= 1000 && floor(var.dead_letter_queue.max_receive_count) == var.dead_letter_queue.max_receive_count
+    error_message = "dead_letter_queue.max_receive_count must be a whole number from 1 to 1000. Got ${var.dead_letter_queue.max_receive_count}."
   }
 
   validation {
-    condition     = var.queue.max_message_size >= 1024 && var.queue.max_message_size <= 1048576 && floor(var.queue.max_message_size) == var.queue.max_message_size
-    error_message = "queue.max_message_size is ${var.queue.max_message_size}. Allowed: a whole number of bytes from 1024 to 1048576."
+    condition     = var.dead_letter_queue.message_retention_seconds >= 60 && var.dead_letter_queue.message_retention_seconds <= 1209600 && floor(var.dead_letter_queue.message_retention_seconds) == var.dead_letter_queue.message_retention_seconds
+    error_message = "dead_letter_queue.message_retention_seconds must be a whole number from 60 to 1209600. Got ${var.dead_letter_queue.message_retention_seconds}."
+  }
+}
+
+variable "redrive_sources" {
+  description = "Queues that may use this queue as their dead-letter queue, by your own label: up to 10 queue ARNs of this account and Region, or one entry with * for every queue there. Empty (default): none may. The dead-letter queue that the module creates needs no entry."
+  type        = map(string)
+  default     = {}
+  nullable    = false
+
+  validation {
+    condition     = alltrue([for arn in values(var.redrive_sources) : try(arn == "*", false) || can(regex("^arn:aws[a-z-]*:sqs:[a-z0-9-]+:[0-9]{12}:[A-Za-z0-9_-]{1,80}(\\.fifo)?$", arn))])
+    error_message = "redrive_sources must be ARNs of SQS queues, or *. Invalid labels: ${join(", ", [for label, arn in var.redrive_sources : label if !(try(arn == "*", false) || can(regex("^arn:aws[a-z-]*:sqs:[a-z0-9-]+:[0-9]{12}:[A-Za-z0-9_-]{1,80}(\\.fifo)?$", arn)))])}."
   }
 
   validation {
-    condition     = var.queue.receive_wait_time_seconds >= 0 && var.queue.receive_wait_time_seconds <= 20 && floor(var.queue.receive_wait_time_seconds) == var.queue.receive_wait_time_seconds
-    error_message = "queue.receive_wait_time_seconds is ${var.queue.receive_wait_time_seconds}. Allowed: a whole number from 0 to 20."
+    condition     = length(var.redrive_sources) <= 10
+    error_message = "redrive_sources takes at most 10 queues. Got ${length(var.redrive_sources)}. For more use one entry with *."
   }
 
   validation {
-    condition     = var.queue.kms_data_key_reuse_period_seconds >= 60 && var.queue.kms_data_key_reuse_period_seconds <= 86400 && floor(var.queue.kms_data_key_reuse_period_seconds) == var.queue.kms_data_key_reuse_period_seconds
-    error_message = "queue.kms_data_key_reuse_period_seconds is ${var.queue.kms_data_key_reuse_period_seconds}. Allowed: a whole number from 60 to 86400."
+    condition     = length(var.redrive_sources) <= 1 || !anytrue([for arn in values(var.redrive_sources) : try(arn == "*", false)])
+    error_message = "redrive_sources with * must have no other entry."
   }
 
   validation {
-    condition     = var.queue.deduplication_scope == null || contains(["messageGroup", "queue"], coalesce(var.queue.deduplication_scope, "null"))
-    error_message = "queue.deduplication_scope is \"${coalesce(var.queue.deduplication_scope, "null")}\". Allowed: null, messageGroup or queue."
-  }
-
-  validation {
-    condition     = var.queue.fifo_throughput_limit == null || contains(["perQueue", "perMessageGroupId"], coalesce(var.queue.fifo_throughput_limit, "null"))
-    error_message = "queue.fifo_throughput_limit is \"${coalesce(var.queue.fifo_throughput_limit, "null")}\". Allowed: null, perQueue or perMessageGroupId."
-  }
-
-  validation {
-    condition     = var.queue.fifo || !var.queue.content_based_deduplication
-    error_message = "queue.content_based_deduplication is true but queue.fifo is false. Allowed: content_based_deduplication = true only on a FIFO queue."
-  }
-
-  validation {
-    condition     = var.queue.fifo || (var.queue.deduplication_scope == null && var.queue.fifo_throughput_limit == null)
-    error_message = "queue.deduplication_scope is \"${coalesce(var.queue.deduplication_scope, "null")}\" and queue.fifo_throughput_limit is \"${coalesce(var.queue.fifo_throughput_limit, "null")}\" but queue.fifo is false. Allowed: both null on a standard queue; they apply only to FIFO queues."
-  }
-
-  validation {
-    condition     = var.queue.fifo_throughput_limit != "perMessageGroupId" || var.queue.deduplication_scope == "messageGroup"
-    error_message = "queue.fifo_throughput_limit is perMessageGroupId but queue.deduplication_scope is \"${coalesce(var.queue.deduplication_scope, "null")}\". Allowed: fifo_throughput_limit = perMessageGroupId only with deduplication_scope = messageGroup (high-throughput FIFO)."
+    condition     = alltrue([for arn in values(var.redrive_sources) : try(arn == "*" || endswith(arn, ".fifo") == var.fifo, true)])
+    error_message = "redrive_sources must be FIFO queues exactly when fifo is true. Wrong labels: ${join(", ", [for label, arn in var.redrive_sources : label if !try(arn == "*" || endswith(arn, ".fifo") == var.fifo, true)])}."
   }
 }
 
 variable "producers" {
-  description = "Map of statement key to producer ARN. The type comes from the ARN: SNS topic, S3 bucket, EventBridge rule or IAM role. Each producer gets one queue-policy statement (Sid Producer<key>) that allows only sqs:SendMessage. Keys: a letter, then letters or digits, at most 64. The whole queue policy allows 20 statements, 50 principals and 10 conditions; an SNS, S3 or EventBridge producer uses two conditions, so at most 4 fit beside the TLS deny."
+  description = "Who may send, by your own label: ARN of an SNS topic, S3 bucket of this account, EventBridge rule or event bus, or an IAM ARN of a role, user or account (:root), also of other accounts. Names of topics, rules and buses can have *. EventBridge needs customer_key. The module finds the service in the ARN. A role of this account can use producer_policy_json in place of an entry."
   type        = map(string)
   default     = {}
   nullable    = false
 
   validation {
-    condition     = alltrue([for key in keys(var.producers) : can(regex("^[A-Za-z][A-Za-z0-9]{0,63}$", key))])
-    error_message = "producers keys ${jsonencode([for key in keys(var.producers) : key if !can(regex("^[A-Za-z][A-Za-z0-9]{0,63}$", key))])} are invalid. Allowed: ^[A-Za-z][A-Za-z0-9]{0,63}$ (the key becomes part of the statement Sid)."
+    condition     = alltrue([for arn in values(var.producers) : can(regex("^(arn:aws[a-z-]*:iam::[0-9]{12}:(root|(role|user)/[A-Za-z0-9+=,.@_/-]+)|arn:aws[a-z-]*:(sns:[a-z0-9-]+:[0-9]{12}:[A-Za-z0-9_*-]{1,256}(\\.fifo)?|s3:::[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]|events:[a-z0-9-]+:[0-9]{12}:(rule|event-bus)/[A-Za-z0-9._/*-]+))$", arn))])
+    error_message = "producers must be ARNs of SNS topics, S3 buckets, EventBridge rules or event buses, or IAM ARNs of accounts (:root), roles or users. For other services use policy_statements. Invalid labels: ${join(", ", [for label, arn in var.producers : label if !can(regex("^(arn:aws[a-z-]*:iam::[0-9]{12}:(root|(role|user)/[A-Za-z0-9+=,.@_/-]+)|arn:aws[a-z-]*:(sns:[a-z0-9-]+:[0-9]{12}:[A-Za-z0-9_*-]{1,256}(\\.fifo)?|s3:::[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]|events:[a-z0-9-]+:[0-9]{12}:(rule|event-bus)/[A-Za-z0-9._/*-]+))$", arn))])}."
   }
 
   validation {
-    condition     = alltrue([for arn in values(var.producers) : can(regex("^arn:aws[a-z-]*:(sns:[a-z0-9-]+:[0-9]{12}:[A-Za-z0-9_-]{1,256}(\\.fifo)?|s3:::[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]|events:[a-z0-9-]+:[0-9]{12}:rule/([A-Za-z0-9._-]{1,256}/)?[A-Za-z0-9._-]{1,64}|iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]+)$", arn))])
-    error_message = "producers entries ${jsonencode({ for key, arn in var.producers : key => arn if !can(regex("^arn:aws[a-z-]*:(sns:[a-z0-9-]+:[0-9]{12}:[A-Za-z0-9_-]{1,256}(\\.fifo)?|s3:::[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]|events:[a-z0-9-]+:[0-9]{12}:rule/([A-Za-z0-9._-]{1,256}/)?[A-Za-z0-9._-]{1,64}|iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]+)$", arn)) })} are not a supported producer ARN. Allowed: an SNS topic, S3 bucket, EventBridge rule or IAM role ARN. Queues are not producers."
+    condition     = !var.fifo || !anytrue([for arn in values(var.producers) : can(regex("^arn:aws[a-z-]*:s3:", arn))])
+    error_message = "producers must have no S3 bucket when fifo is true: S3 sends only to standard queues. Use an EventBridge rule. Wrong labels: ${join(", ", [for label, arn in var.producers : label if can(regex("^arn:aws[a-z-]*:s3:", arn))])}."
   }
 
   validation {
-    condition     = !var.queue.fifo || !anytrue([for arn in values(var.producers) : can(regex("^arn:aws[a-z-]*:s3:::", arn))])
-    error_message = "producers ${jsonencode([for key, arn in var.producers : key if can(regex("^arn:aws[a-z-]*:s3:::", arn))])} are S3 buckets but queue.fifo is true. Allowed: S3 producers only on a standard queue (S3 event notifications cannot target FIFO queues)."
-  }
-
-  validation {
-    condition     = var.queue.max_message_size >= 65536 || !anytrue([for arn in values(var.producers) : can(regex("^arn:aws[a-z-]*:s3:::", arn))])
-    error_message = "producers ${jsonencode([for key, arn in var.producers : key if can(regex("^arn:aws[a-z-]*:s3:::", arn))])} are S3 buckets but queue.max_message_size is ${var.queue.max_message_size}. Allowed: queue.max_message_size of at least 65536 with an S3 producer (S3 event messages can be up to 64 KB)."
-  }
-
-  validation {
-    condition     = 1 + length(var.producers) + (length(var.event_sources) > 0 ? 1 : 0) + length(var.queue_policy_statements) <= 20
-    error_message = "The queue policy would have ${1 + length(var.producers) + (length(var.event_sources) > 0 ? 1 : 0) + length(var.queue_policy_statements)} statements (1 TLS deny + ${length(var.producers)} producers + ${length(var.event_sources) > 0 ? 1 : 0} ConsumerRoles + ${length(var.queue_policy_statements)} queue_policy_statements). Allowed: at most 20 statements per SQS policy."
-  }
-
-  # SQS counts principals and conditions per queue policy, across all statements, not per
-  # statement (AWS General Reference, SQS quotas: "Principals per Queue Policy" 50, "Conditions per
-  # Queue Policy" 10). The TLS deny's * principal and its one condition are counted.
-  validation {
-    condition     = 1 + length(var.producers) + length(var.event_sources) + sum(concat([0], [for statement in values(var.queue_policy_statements) : length(flatten([for principal in statement.principals : principal.identifiers]))])) <= 50
-    error_message = "The queue policy would name ${1 + length(var.producers) + length(var.event_sources) + sum(concat([0], [for statement in values(var.queue_policy_statements) : length(flatten([for principal in statement.principals : principal.identifiers]))]))} principals (1 TLS deny + ${length(var.producers)} producers + ${length(var.event_sources)} event_sources roles + ${sum(concat([0], [for statement in values(var.queue_policy_statements) : length(flatten([for principal in statement.principals : principal.identifiers]))]))} queue_policy_statements identifiers). Allowed: at most 50 principals per SQS queue policy, counted across all statements."
-  }
-
-  # A condition is counted as one operator and key pair. An SNS, S3 or EventBridge producer adds
-  # two (aws:SourceArn and aws:SourceAccount); an IAM role producer adds none.
-  validation {
-    condition     = 1 + 2 * length([for arn in values(var.producers) : arn if !can(regex("^arn:aws[a-z-]*:iam::", arn))]) + sum(concat([0], [for statement in values(var.queue_policy_statements) : length(statement.conditions)])) <= 10
-    error_message = "The queue policy would have ${1 + 2 * length([for arn in values(var.producers) : arn if !can(regex("^arn:aws[a-z-]*:iam::", arn))]) + sum(concat([0], [for statement in values(var.queue_policy_statements) : length(statement.conditions)]))} conditions (1 TLS deny + 2 for each of the ${length([for arn in values(var.producers) : arn if !can(regex("^arn:aws[a-z-]*:iam::", arn))])} SNS, S3 or EventBridge producers + ${sum(concat([0], [for statement in values(var.queue_policy_statements) : length(statement.conditions)]))} queue_policy_statements conditions). Allowed: at most 10 conditions per SQS queue policy, counted across all statements; at most 4 service producers when no other condition is set."
+    condition     = var.encryption == "customer_key" || !anytrue([for arn in values(var.producers) : can(regex("^arn:aws[a-z-]*:events:", arn))])
+    error_message = "producers must have no EventBridge rule or bus when encryption is aws_key: EventBridge does not support queues with a key that AWS owns. Use customer_key. Wrong labels: ${join(", ", [for label, arn in var.producers : label if can(regex("^arn:aws[a-z-]*:events:", arn))])}."
   }
 }
 
-variable "event_sources" {
-  description = "Map of key to consumer IAM role ARN (for example a Lambda or ECS task role). The roles share one ConsumerRoles queue-policy statement. The module attaches nothing to the roles: attach the consumer_policy_json output to each role. At most 50 roles, and every role counts toward the 50 principals the whole queue policy allows."
+variable "consumers" {
+  description = "Who may receive and delete messages, by your own label: IAM ARNs of roles, users or accounts (:root), also of other accounts. A role of this account can use consumer_policy_json in place of an entry. Another account needs both, and kms:Decrypt on your key."
   type        = map(string)
   default     = {}
   nullable    = false
 
   validation {
-    condition     = alltrue([for key in keys(var.event_sources) : can(regex("^[A-Za-z][A-Za-z0-9]{0,63}$", key))])
-    error_message = "event_sources keys ${jsonencode([for key in keys(var.event_sources) : key if !can(regex("^[A-Za-z][A-Za-z0-9]{0,63}$", key))])} are invalid. Allowed: ^[A-Za-z][A-Za-z0-9]{0,63}$."
-  }
-
-  validation {
-    condition     = alltrue([for arn in values(var.event_sources) : can(regex("^arn:aws[a-z-]*:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]+$", arn))])
-    error_message = "event_sources entries ${jsonencode({ for key, arn in var.event_sources : key => arn if !can(regex("^arn:aws[a-z-]*:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]+$", arn)) })} are not IAM role ARNs. Allowed: ^arn:aws[a-z-]*:iam::<12-digit account>:role/<path and name>$."
-  }
-
-  validation {
-    condition     = length(var.event_sources) <= 50
-    error_message = "event_sources has ${length(var.event_sources)} roles. Allowed: at most 50 (the principal limit of the single ConsumerRoles statement)."
+    condition     = alltrue([for arn in values(var.consumers) : can(regex("^arn:aws[a-z-]*:iam::[0-9]{12}:(root|(role|user)/[A-Za-z0-9+=,.@_/-]+)$", arn))])
+    error_message = "consumers must be IAM ARNs of accounts (:root), roles or users. * is not accepted. Invalid labels: ${join(", ", [for label, arn in var.consumers : label if !can(regex("^arn:aws[a-z-]*:iam::[0-9]{12}:(root|(role|user)/[A-Za-z0-9+=,.@_/-]+)$", arn))])}."
   }
 }
 
-variable "queue_policy_statements" {
-  description = "Extra queue-policy statements keyed by Sid, for principals that are neither producers nor consumers. Each has effect (Allow or Deny, default Allow), actions (1 to 7, no wildcard such as *, sqs:* or sqs:Send*), principals (list of {type, identifiers}, 1 to 50 identifiers, no *) and conditions (list of {test, variable, values}, at most 10). Identifiers and conditions also count toward the whole queue policy: at most 50 principals and 10 conditions across all statements. Keys DenyInsecureTransport, ConsumerRoles and Producer* are reserved. The TLS-only deny is always present."
+variable "policy_statements" {
+  description = "Own statements of the queue policy, by label (letters and digits), for what producers and consumers cannot say, such as a whole organization, another AWS service, or a Deny. effect is Allow or Deny. Allow for * needs a condition on the organization or account of the caller, and Allow for a service one on its source. A wrong Deny can lock you out."
   type = map(object({
-    effect  = optional(string, "Allow")
-    actions = list(string)
-    principals = list(object({
-      type        = string
-      identifiers = list(string)
-    }))
-    conditions = optional(list(object({
-      test     = string
-      variable = string
-      values   = list(string)
-    })), [])
+    effect             = optional(string, "Allow")
+    actions            = list(string)
+    service_principals = optional(list(string), [])
+    aws_principals     = optional(list(string), [])
+    conditions         = optional(list(object({ test = string, variable = string, values = list(string) })), [])
   }))
   default  = {}
   nullable = false
 
   validation {
-    condition     = alltrue([for key in keys(var.queue_policy_statements) : can(regex("^[A-Za-z][A-Za-z0-9]{0,63}$", key))])
-    error_message = "queue_policy_statements keys ${jsonencode([for key in keys(var.queue_policy_statements) : key if !can(regex("^[A-Za-z][A-Za-z0-9]{0,63}$", key))])} are invalid. Allowed: ^[A-Za-z][A-Za-z0-9]{0,63}$ (the key is the statement Sid)."
+    condition     = alltrue([for label, statement in var.policy_statements : can(regex("^[A-Za-z0-9]{1,64}$", label)) && !contains(["DenyWithoutTls", "Consumers", "ProducerSns", "ProducerS3", "ProducerEvents", "ProducerIam"], label) && try(contains(["Allow", "Deny"], statement.effect), false)])
+    error_message = "policy_statements need labels of 1 to 64 letters and digits, not DenyWithoutTls, Consumers, ProducerSns, ProducerS3, ProducerEvents or ProducerIam, and an effect of Allow or Deny. Got ${jsonencode({ for label, statement in var.policy_statements : label => try(statement.effect, null) })}."
   }
 
   validation {
-    condition     = alltrue([for key in keys(var.queue_policy_statements) : !contains(["DenyInsecureTransport", "ConsumerRoles"], key) && !startswith(key, "Producer")])
-    error_message = "queue_policy_statements keys ${jsonencode([for key in keys(var.queue_policy_statements) : key if contains(["DenyInsecureTransport", "ConsumerRoles"], key) || startswith(key, "Producer")])} are reserved. Allowed: any key except DenyInsecureTransport, ConsumerRoles and keys starting with Producer."
+    condition     = alltrue([for statement in values(var.policy_statements) : try(length(statement.actions) > 0 && length(statement.actions) <= 7 && alltrue([for action in statement.actions : can(regex("^sqs:[A-Za-z*]+$", action)) && (statement.effect == "Deny" || !strcontains(action, "*"))]), false)])
+    error_message = "policy_statements[*].actions must be 1 to 7 SQS actions such as sqs:SendMessage. Only Deny takes *. Got ${jsonencode({ for label, statement in var.policy_statements : label => try(statement.actions, null) })}."
   }
 
   validation {
-    condition     = alltrue([for statement in values(var.queue_policy_statements) : contains(["Allow", "Deny"], statement.effect)])
-    error_message = "queue_policy_statements with an invalid effect: ${jsonencode({ for key, statement in var.queue_policy_statements : key => statement.effect if !contains(["Allow", "Deny"], statement.effect) })}. Allowed: Allow or Deny."
+    condition = alltrue([for statement in values(var.policy_statements) : try(length(statement.service_principals) + length(statement.aws_principals) > 0 && alltrue(concat(
+      [for principal in statement.service_principals : can(regex("^[a-z0-9.-]+\\.amazonaws\\.com(\\.cn)?$", principal))],
+      [for principal in statement.aws_principals : principal == "*" || can(regex("^arn:aws[a-z-]*:iam::[0-9]{12}:(root|(role|user)/[A-Za-z0-9+=,.@_/-]+)$", principal))],
+    )), false)])
+    error_message = "policy_statements need service_principals such as scheduler.amazonaws.com, or aws_principals with IAM ARNs or *. Got ${jsonencode({ for label, statement in var.policy_statements : label => try(concat(statement.service_principals, statement.aws_principals), null) })}."
   }
 
   validation {
-    condition     = alltrue([for statement in values(var.queue_policy_statements) : length(statement.actions) >= 1 && length(statement.actions) <= 7])
-    error_message = "queue_policy_statements with an invalid number of actions: ${jsonencode({ for key, statement in var.queue_policy_statements : key => length(statement.actions) if length(statement.actions) < 1 || length(statement.actions) > 7 })}. Allowed: 1 to 7 actions per statement."
+    condition     = alltrue([for statement in values(var.policy_statements) : try(alltrue([for condition in statement.conditions : length(condition.values) > 0]) && length(distinct([for condition in statement.conditions : "${condition.test} ${lower(condition.variable)}"])) == length(statement.conditions), false)])
+    error_message = "policy_statements[*].conditions need values, and each pair of test and variable only once. Got ${jsonencode({ for label, statement in var.policy_statements : label => try([for condition in statement.conditions : "${condition.test} ${condition.variable}"], null) })}."
   }
 
   validation {
-    condition     = alltrue([for statement in values(var.queue_policy_statements) : !anytrue([for action in statement.actions : strcontains(action, "*")])])
-    error_message = "queue_policy_statements ${jsonencode({ for key, statement in var.queue_policy_statements : key => [for action in statement.actions : action if strcontains(action, "*")] if anytrue([for action in statement.actions : strcontains(action, "*")]) })} use a wildcard action. Allowed: named SQS actions without * (for example sqs:SendMessage); *, sqs:* and partial wildcards such as sqs:Send* are rejected."
+    condition = alltrue([for statement in values(var.policy_statements) : try(!contains(statement.aws_principals, "*") || (statement.effect == "Deny" ? length(statement.conditions) > 0 : anytrue([
+      for condition in statement.conditions :
+      (condition.test == "StringEquals" && contains(["aws:principalorgid", "aws:principalaccount"], lower(condition.variable))) ||
+      (contains(["ForAnyValue:StringEquals", "ForAnyValue:StringLike"], condition.test) && lower(condition.variable) == "aws:principalorgpaths" && alltrue([for value in condition.values : can(regex("^o-[a-z0-9]{10,32}/", value))]))
+    ])), false)])
+    error_message = "policy_statements for * need a condition. For Allow it must be StringEquals on aws:PrincipalOrgID or aws:PrincipalAccount, or ForAnyValue:StringEquals or ForAnyValue:StringLike on aws:PrincipalOrgPaths with values that start with <organization ID>/: a queue is never public. Deny without a condition would lock out everybody, also you. Got ${jsonencode({ for label, statement in var.policy_statements : label => try([for condition in statement.conditions : "${condition.test} ${condition.variable}"], null) })}."
   }
 
   validation {
-    condition     = alltrue([for statement in values(var.queue_policy_statements) : alltrue([for principal in statement.principals : contains(["AWS", "Service", "Federated", "CanonicalUser"], principal.type)])])
-    error_message = "queue_policy_statements with an invalid principal type: ${jsonencode({ for key, statement in var.queue_policy_statements : key => [for principal in statement.principals : principal.type] if !alltrue([for principal in statement.principals : contains(["AWS", "Service", "Federated", "CanonicalUser"], principal.type)]) })}. Allowed: AWS, Service, Federated or CanonicalUser."
-  }
-
-  validation {
-    condition     = alltrue([for statement in values(var.queue_policy_statements) : !anytrue([for principal in statement.principals : contains(principal.identifiers, "*")])])
-    error_message = "queue_policy_statements ${jsonencode([for key, statement in var.queue_policy_statements : key if anytrue([for principal in statement.principals : contains(principal.identifiers, "*")])])} use a * principal. Allowed: named principals only; public access is not supported."
-  }
-
-  validation {
-    condition     = alltrue([for statement in values(var.queue_policy_statements) : length(flatten([for principal in statement.principals : principal.identifiers])) >= 1 && length(flatten([for principal in statement.principals : principal.identifiers])) <= 50])
-    error_message = "queue_policy_statements with an invalid number of principals: ${jsonencode({ for key, statement in var.queue_policy_statements : key => length(flatten([for principal in statement.principals : principal.identifiers])) if length(flatten([for principal in statement.principals : principal.identifiers])) < 1 || length(flatten([for principal in statement.principals : principal.identifiers])) > 50 })}. Allowed: 1 to 50 principal identifiers per statement."
-  }
-
-  validation {
-    condition     = alltrue([for statement in values(var.queue_policy_statements) : length(statement.conditions) <= 10])
-    error_message = "queue_policy_statements with too many conditions: ${jsonencode({ for key, statement in var.queue_policy_statements : key => length(statement.conditions) if length(statement.conditions) > 10 })}. Allowed: at most 10 conditions per statement."
-  }
-
-  validation {
-    condition     = alltrue([for statement in values(var.queue_policy_statements) : length(statement.conditions) == length(distinct([for condition in statement.conditions : "${condition.test} ${condition.variable}"]))])
-    error_message = "queue_policy_statements ${jsonencode([for key, statement in var.queue_policy_statements : key if length(statement.conditions) != length(distinct([for condition in statement.conditions : "${condition.test} ${condition.variable}"]))])} repeat a condition test and variable pair. Allowed: each test and variable pair once per statement; list every value in its values."
+    condition = alltrue([for statement in values(var.policy_statements) : try(statement.effect == "Deny" || length(statement.service_principals) == 0 || anytrue([
+      for condition in statement.conditions :
+      contains(["aws:sourcearn", "aws:sourceaccount", "aws:sourceorgid", "aws:sourceorgpaths"], lower(condition.variable)) &&
+      !can(regex("(?i)(Not|Null|IfExists)", condition.test)) && alltrue([for value in condition.values : can(regex({
+        "aws:sourceaccount"  = "^[0-9]{12}$"
+        "aws:sourceorgid"    = "^o-[a-z0-9]{10,32}$"
+        "aws:sourceorgpaths" = "^o-[a-z0-9]{10,32}/"
+        "aws:sourcearn"      = "^arn:[a-z-]+:[a-z0-9-]+:[^:]*:([0-9]{12}:.+|:[^*?:].*)$"
+      }[lower(condition.variable)], value))])
+    ]), false)])
+    error_message = "policy_statements that allow an AWS service need a condition on aws:SourceArn, aws:SourceAccount, aws:SourceOrgID or aws:SourceOrgPaths, or the service could act for somebody else. The test must not have Not, Null or IfExists. The value must name an account, an organization, or an ARN with an account or bucket. Got ${jsonencode({ for label, statement in var.policy_statements : label => try([for condition in statement.conditions : "${condition.test} ${condition.variable}"], null) })}."
   }
 }
 
 variable "alarms" {
-  description = "CloudWatch alarms, off by default. Set create = true to create them. disabled skips single alarm keys. The only key is queue_oldest_message_age; its default threshold is half of queue.message_retention_seconds, in seconds."
+  description = "CloudWatch alarms, off by default: set create = true. Keys: dead_letter_messages (default 1 message, only with the dead-letter queue of the module), oldest_message_age (seconds, default half of message_retention_seconds) and backlog (messages that wait, only with an entry in thresholds). disabled skips single keys."
   type = object({
     create        = optional(bool, false)
     sns_topic_arn = optional(string, null)
@@ -315,22 +372,22 @@ variable "alarms" {
   nullable = false
 
   validation {
-    condition     = var.alarms.sns_topic_arn == null || can(regex("^arn:aws[a-z-]*:sns:[a-z0-9-]+:[0-9]{12}:[A-Za-z0-9_-]{1,256}(\\.fifo)?$", coalesce(var.alarms.sns_topic_arn, "null")))
-    error_message = "alarms.sns_topic_arn is \"${coalesce(var.alarms.sns_topic_arn, "null")}\". Allowed: null or an SNS topic ARN matching ^arn:aws[a-z-]*:sns:<region>:<12-digit account>:<topic>(.fifo)?$."
+    condition     = var.alarms.sns_topic_arn == null || can(regex("^arn:aws[a-z-]*:sns:[a-z0-9-]+:[0-9]{12}:[A-Za-z0-9_-]{1,256}(\\.fifo)?$", var.alarms.sns_topic_arn))
+    error_message = "alarms.sns_topic_arn must be null or an SNS topic ARN. Got \"${coalesce(var.alarms.sns_topic_arn, "null")}\"."
   }
 
   validation {
-    condition     = alltrue([for key in var.alarms.disabled : contains(["queue_oldest_message_age"], key)])
-    error_message = "alarms.disabled has unknown keys ${jsonencode([for key in var.alarms.disabled : key if !contains(["queue_oldest_message_age"], key)])}. Allowed: queue_oldest_message_age."
+    condition     = length(setsubtract(concat(tolist(var.alarms.disabled), keys(var.alarms.thresholds)), ["dead_letter_messages", "oldest_message_age", "backlog"])) == 0
+    error_message = "alarms.disabled and alarms.thresholds take dead_letter_messages, oldest_message_age and backlog. Got ${join(", ", distinct(concat(tolist(var.alarms.disabled), keys(var.alarms.thresholds))))}."
   }
 
   validation {
-    condition     = alltrue([for key in keys(var.alarms.thresholds) : contains(["queue_oldest_message_age"], key)])
-    error_message = "alarms.thresholds has unknown keys ${jsonencode([for key in keys(var.alarms.thresholds) : key if !contains(["queue_oldest_message_age"], key)])}. Allowed: queue_oldest_message_age."
+    condition     = alltrue([for threshold in values(var.alarms.thresholds) : try(threshold > 0, false)])
+    error_message = "alarms.thresholds must be above 0. Got ${jsonencode(var.alarms.thresholds)}."
   }
 
   validation {
-    condition     = alltrue([for threshold in values(var.alarms.thresholds) : threshold > 0])
-    error_message = "alarms.thresholds ${jsonencode({ for key, threshold in var.alarms.thresholds : key => threshold if threshold <= 0 })} are not positive. Allowed: a threshold greater than 0 (seconds)."
+    condition     = !contains(keys(var.alarms.thresholds), "dead_letter_messages") || (var.dead_letter_queue.create && var.dead_letter_queue.existing == null)
+    error_message = "alarms.thresholds has dead_letter_messages, but this module creates no dead-letter queue. Set backlog in the call that creates it."
   }
 }

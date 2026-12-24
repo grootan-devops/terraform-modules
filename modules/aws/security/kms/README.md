@@ -229,6 +229,8 @@ whose IAM policy allows KMS actions on the key can use it, so control access to 
   with a condition that limits it to named accounts or an organization, so the key is never public.
 - An `Allow` for an AWS service needs a source account, source ARN, organization or encryption context
   condition, and cannot include administrator actions.
+- A service needs a source condition such as `aws:SourceAccount`. Only for a service that sends none, such as the mail archive of SES, write
+  `Bool` on `aws:PrincipalIsAWSService` with `true`. **This does not limit the account.**
 - The four role inputs accept only roles in this account and partition. Use `key_policy_statements`
   for another account.
 - A grant cannot go to an account root or a wildcard, its operations must suit the key type, and

@@ -471,25 +471,17 @@ module "network_payments" {
 }
 
 module "health_events" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/eventbridge?ref=<version>"
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/eventbridge/rules?ref=<version>"
 
   application = "orders"
   environment = "prod"
   name        = "network"
-  create_bus  = false
-  kms_key_arn = module.kms.arn
 
   rules = {
-    orders-prod-internet-health = {
-      description   = "Internet Monitor health events"
-      event_pattern = jsonencode({ source = ["aws.internetmonitor"] })
-    }
-  }
-
-  targets = {
-    alerts = {
-      rule_name = "orders-prod-internet-health"
-      arn       = module.alerts.arn
+    internet-health = {
+      description = "Internet Monitor health events"
+      pattern     = jsonencode({ source = ["aws.internetmonitor"] })
+      targets     = { alerts = { type = "sns", arn = module.alerts.arn } }
     }
   }
 }

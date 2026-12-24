@@ -24,7 +24,7 @@ flowchart LR
   kms[security/kms] -->|kms_key_arn| logs[Log groups]
   pool --> logs
   pool -->|arn| waf[network/waf, network/alb]
-  pool -->|issuer_url, client_ids| api[integration/api-gateway]
+  pool -->|issuer_url, client_ids| api[integration/api-gateway/http]
 ```
 
 | Resource | Created | Controlled by |
@@ -300,7 +300,9 @@ The Terraform provider has no argument for these settings (checked with 6.75.0 o
 
 Without `email`, Cognito sends only a few emails a day: good for tests. For your own sender, the SES identity must be verified and
 SES out of the sandbox. The identity needs no policy: AWS makes a service-linked role, so the role that runs Terraform needs
-`iam:CreateServiceLinkedRole`, also for logs. Not every Region has SES for Cognito: see [the list](https://docs.aws.amazon.com/cognito/latest/developerguide/user-pool-email.html).
+`iam:CreateServiceLinkedRole`, also for logs. Make the identity with `integration/ses/sending`, and pass its `arn` and `configuration_set_name`.
+**Some Regions have no SES of their own for Cognito**, see [the list](https://docs.aws.amazon.com/cognito/latest/developerguide/user-pool-email.html). There the identity
+is in another Region and needs a policy: `cognito_user_pools` of `integration/ses/sending`.
 
 With MFA by email, a user cannot also reset the password by email. Offer `authenticator_app` too, or an administrator must reset it.
 
@@ -795,10 +797,10 @@ module "search_login" {
 
 | Name | Description | Sensitive |
 | --- | --- | --- |
-| `id` | ID of the user pool. For `integration/appsync` and `analytics/opensearch/domain` | No |
+| `id` | ID of the user pool. For `integration/appsync/graphql` and `analytics/opensearch/domain` | No |
 | `arn` | ARN of the user pool. For `network/alb`, `network/waf` and `security/verified-permissions` | No |
-| `issuer_url` | Address that signs the tokens. For `integration/api-gateway`, and with `/.well-known/openid-configuration` for `ai/bedrock-agentcore` | No |
-| `client_ids` | Label to client ID. For `network/alb` and `integration/api-gateway` | No |
+| `issuer_url` | Address that signs the tokens. For `integration/api-gateway/http`, and with `/.well-known/openid-configuration` for `ai/bedrock-agentcore` | No |
+| `client_ids` | Label to client ID. For `network/alb` and `integration/api-gateway/http` | No |
 | `sign_in_domain` | Your own domain, or else the prefix. For `network/alb`. `null` without `domain` | No |
 | `custom_domain_target` | `name` and `zone_id` for the alias record in Route 53. `null` without `domain.custom` | No |
 | `identity_pool_id` | For `analytics/opensearch/domain` and `observability/cloudwatch/website-monitoring`. `null` without `identity_pool` | No |

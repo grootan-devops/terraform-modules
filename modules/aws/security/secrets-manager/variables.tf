@@ -182,14 +182,22 @@ variable "policy_statements" {
 
   validation {
     condition = alltrue([for statement in values(var.policy_statements) : try(!anytrue([for principal in statement.principals : contains(principal.identifiers, "*")]) || (statement.effect == "Deny" ? length(statement.conditions) > 0 : anytrue([
-      for condition in statement.conditions : contains(["aws:principalorgid", "aws:principalorgpaths", "aws:principalaccount"], lower(condition.variable)) && !contains(condition.values, "*") && startswith(condition.test, "String") && !strcontains(condition.test, "Not") && !endswith(condition.test, "IfExists")
+      for condition in statement.conditions : contains(["aws:principalorgid", "aws:principalorgpaths", "aws:principalaccount"], lower(condition.variable)) && alltrue([for value in condition.values : can(regex("^([0-9]{12}$|o-[a-z0-9]{10,32}($|/))", value))]) && can(regex("^(ForAnyValue:)?String(Equals|EqualsIgnoreCase|Like)$", condition.test))
     ])), false)])
     error_message = "policy_statements with the principal * need a condition. For Allow it must be a String test on aws:PrincipalOrgID, aws:PrincipalOrgPaths or aws:PrincipalAccount: a secret is never public. Deny without a condition would lock out everybody, also you. Got ${jsonencode({ for label, statement in var.policy_statements : label => try([for condition in statement.conditions : "${condition.test} ${condition.variable}"], null) })}."
   }
 
   validation {
-    condition     = alltrue([for statement in values(var.policy_statements) : try(statement.effect == "Deny" || !contains(statement.principals[*].type, "Service") || anytrue([for condition in statement.conditions : contains(["aws:sourcearn", "aws:sourceaccount", "aws:sourceorgid"], lower(condition.variable))]), false)])
-    error_message = "policy_statements that allow an AWS service need a condition on aws:SourceArn, aws:SourceAccount or aws:SourceOrgID, or the service could act for somebody else. Got ${jsonencode({ for label, statement in var.policy_statements : label => try([for condition in statement.conditions : condition.variable], null) })}."
+    condition = alltrue([for statement in values(var.policy_statements) : try(statement.effect == "Deny" || !contains(statement.principals[*].type, "Service") || anytrue([
+      for condition in statement.conditions :
+      contains(["aws:sourcearn", "aws:sourceaccount", "aws:sourceorgid"], lower(condition.variable)) &&
+      !can(regex("(?i)(Not|Null|IfExists)", condition.test)) && alltrue([for value in condition.values : can(regex({
+        "aws:sourceaccount" = "^[0-9]{12}$"
+        "aws:sourceorgid"   = "^o-[a-z0-9]{10,32}$"
+        "aws:sourcearn"     = "^arn:[a-z-]+:[a-z0-9-]+:[^:]*:([0-9]{12}:.+|:[^*?:].*)$"
+      }[lower(condition.variable)], value))])
+    ]), false)])
+    error_message = "policy_statements that allow an AWS service need a condition on aws:SourceArn, aws:SourceAccount or aws:SourceOrgID that names an account, an ARN with an account, or an organization, or the service could act for somebody else. Got ${jsonencode({ for label, statement in var.policy_statements : label => try([for condition in statement.conditions : condition.variable], null) })}."
   }
 }
 

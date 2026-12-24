@@ -375,7 +375,7 @@ Each entry of `alerts` is an EventBridge rule that sends findings to an SNS topi
   message would arrive. The example has both.
 - To keep **every** finding, use `finding_logs`. To send them to S3 or Firehose instead, use `observability/cloudwatch/export` with
   `log_type = "SECURITY_FINDING_LOGS"` and a `resource_arn` that ends in `hubv2/*`.
-- For a queue or a Lambda function, use `integration/eventbridge` with `source = aws.securityhub` and
+- For a queue or a Lambda function, use `integration/eventbridge/rules` with `source = aws.securityhub` and
   `detail-type = Findings Imported V2` on the `default` bus.
 
 ## Inputs Specification

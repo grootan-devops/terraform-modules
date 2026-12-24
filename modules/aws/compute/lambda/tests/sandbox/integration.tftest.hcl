@@ -21,7 +21,7 @@
 #
 # The key is created beforehand with security/kms in sandbox_region with the module README
 # statements K1 to K5 for the function sbx-dev-itest. The failure queue's policy names the role
-# sbx-dev-itest-exec as a producer (integration/dlq producers), after the first run created it
+# sbx-dev-itest-exec as a producer (integration/sqs producers), after the first run created it
 # (IAM eventual consistency: re-run once if the first apply fails with an invalid principal).
 #
 # Facts this file checks, from the spec's open questions and risks:

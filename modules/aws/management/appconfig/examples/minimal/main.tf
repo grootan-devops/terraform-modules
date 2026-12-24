@@ -13,40 +13,22 @@ provider "aws" {
   region = "us-east-1"
 }
 
-module "appconfig" {
+module "settings" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/management/appconfig?ref=<version>"
 
   application = "shop"
   environment = "dev"
-  name        = "checkout"
-  kms_key_arn = "arn:aws:kms:us-east-1:111122223333:key/1234abcd-12ab-34cd-86ef-1234567890ab"
+  name        = "settings"
+  kms_key_arn = "arn:aws:kms:us-east-1:111122223333:key/1a2b3c4d-1a2b-4c3d-8e4f-1a2b3c4d5e6f"
 
   environments = {
     dev = {}
   }
 
   profiles = {
-    flags = {
-      type = "AWS.AppConfig.FeatureFlags"
-      hosted = {
-        content = jsonencode({
-          version = "1"
-          flags   = { new-checkout = { enabled = false } }
-          values  = {}
-        })
-      }
+    limits = {
+      hosted    = { content = jsonencode({ max_items = 50 }) }
+      deploy_to = { dev = {} }
     }
   }
-
-  deployments = {
-    flags-dev = {
-      environment = "dev"
-      profile     = "flags"
-      strategy    = "AppConfig.AllAtOnce"
-    }
-  }
-}
-
-output "application_id" {
-  value = module.appconfig.application_id
 }

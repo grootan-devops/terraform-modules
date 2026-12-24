@@ -39,7 +39,7 @@ output "task_definition_arns" {
 }
 
 output "task_role_arns" {
-  description = "Map of service key to task role ARN. Feed these to other modules (for example integration/sqs event_sources)."
+  description = "Map of service key to task role ARN. Feed these to other modules (for example integration/sqs consumers)."
   value       = { for key, role in aws_iam_role.task : key => role.arn }
 }
 

@@ -74,7 +74,7 @@ locals {
     orders = { arn = module.queue.arn, report_batch_item_failures = true }
     stream = { arn = local.stream_arn }
   }
-  queue_event_sources = {
+  queue_consumers = {
     worker = module.lambda.role_arn
   }
 }
@@ -91,46 +91,26 @@ module "kms" {
   key_user_arns      = { deployer = local.deployer_arn }
 }
 
-# Dead-letter queue of the trigger queue. The source ARN comes from the formula, so the DLQ and the
-# queue do not reference each other's outputs.
-module "dlq" {
-  source = "../../../../../integration/dlq"
-
-  application       = local.application
-  environment       = local.environment
-  name              = "orders"
-  kms_key_arn       = module.kms.arn
-  source_queue_arns = [local.queue_arn]
-}
-
-# Trigger queue. Its policy lets the function's role consume (role_arn in, queue arn out: R12).
 module "queue" {
   source = "../../../../../integration/sqs"
 
-  application           = local.application
-  environment           = local.environment
-  name                  = "orders"
-  kms_key_arn           = module.kms.arn
-  dead_letter_queue_arn = module.dlq.arn
-  max_receive_count     = 5
-
-  queue = {
-    visibility_timeout_seconds = local.visibility_timeout
-  }
-
-  event_sources = local.queue_event_sources
+  application                = local.application
+  environment                = local.environment
+  name                       = "orders"
+  kms_key_arn                = module.kms.arn
+  visibility_timeout_seconds = local.visibility_timeout
+  consumers                  = local.queue_consumers
 }
 
-# Failure destination of the function, separate from the trigger queue and its DLQ. The dlq module
-# needs a source queue; the trigger queue is named so the redrive allow policy stays narrow.
 module "failures" {
-  source = "../../../../../integration/dlq"
+  source = "../../../../../integration/sqs"
 
-  application       = local.application
-  environment       = local.environment
-  name              = "worker-failures"
-  kms_key_arn       = module.kms.arn
-  source_queue_arns = [local.queue_arn]
+  application               = local.application
+  environment               = local.environment
+  name                      = "worker-failures"
+  kms_key_arn               = module.kms.arn
+  message_retention_seconds = 1209600
+  dead_letter_queue         = { create = false }
 
   producers = {
     worker = module.lambda.role_arn
@@ -179,7 +159,7 @@ output "key_policy_log_group_arn" {
 }
 
 output "trigger_queue_arn" {
-  description = "Formula ARN of the trigger queue, as the DLQ allows it."
+  description = "Formula ARN of the trigger queue."
   value       = local.queue_arn
 }
 
@@ -187,7 +167,6 @@ output "queue" {
   description = "Trigger queue outputs the composition checks."
   value = {
     arn                  = module.queue.arn
-    kms_key_arn          = module.queue.kms_key_arn
     consumer_policy_json = module.queue.consumer_policy_json
   }
 }
@@ -202,9 +181,9 @@ output "lambda_event_sources" {
   value       = local.lambda_event_sources
 }
 
-output "queue_event_sources" {
-  description = "event_sources passed to the trigger queue (the Lambda execution role)."
-  value       = local.queue_event_sources
+output "queue_consumers" {
+  description = "consumers passed to the trigger queue (the Lambda execution role)."
+  value       = local.queue_consumers
 }
 
 output "failures_arn" {
@@ -214,7 +193,7 @@ output "failures_arn" {
 
 output "dlq_arn" {
   description = "Dead-letter queue ARN of the trigger queue."
-  value       = module.dlq.arn
+  value       = module.queue.dead_letter_arn
 }
 
 output "lambda" {

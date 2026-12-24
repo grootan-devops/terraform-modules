@@ -1,120 +1,152 @@
-# Sandbox integration test. It creates real resources: run it only in a sandbox account with
-#   terraform test -test-directory=tests/sandbox \
-#     -var kms_key_arn=<key arn> -var dead_letter_queue_arn=<standard dlq arn> \
-#     -var sandbox_role_arn=<role arn> -var sandbox_topic_arn=<sns topic arn> \
-#     -var kp1_source_arn=<aws:SourceArn value in the key's KP1 statement>
-# The key (security/kms), the standard dead-letter queue (integration/dlq), the role and the SNS
-# topic must already exist in the same account and Region. A plain `terraform test` never reads
-# this directory.
-#
-# KP1 form under test (README, caller key policy statements). AWS SQS key management says to set
-# aws:SourceArn to the ARN of the resource being encrypted, so the key's KP1 statement for
-# sns.amazonaws.com names this queue's ARN, not the topic's:
-#   {
-#     "Effect": "Allow",
-#     "Principal": { "Service": "sns.amazonaws.com" },
-#     "Action": ["kms:GenerateDataKey", "kms:Decrypt"],
-#     "Resource": "*",
-#     "Condition": {
-#       "StringEquals": { "aws:SourceAccount": "111122223333" },
-#       "ArnEquals": { "aws:SourceArn": "arn:aws:sqs:<region>:111122223333:sbx-dev-sqs-it" }
-#     }
-#   }
-# The run "kp1_queue_arn" checks that kp1_source_arn is this queue's ARN. Then, by hand: publish
-# one message to the topic and confirm it arrives in the queue. If it does not arrive, record the
-# NumberOfNotificationsFailed metric and retry with aws:SourceAccount only.
-#
-# Also checked by hand in the sandbox: a non-TLS request being denied, a redrive into the
-# dead-letter queue, replacing a queue with the same name, and roles in another account.
-
-variable "sandbox_role_arn" {
-  description = "Existing IAM role in the sandbox account, used as both a producer and a consumer."
-  type        = string
-}
-
-variable "sandbox_topic_arn" {
-  description = "Existing SNS topic in the sandbox account and Region, used as an sns producer."
-  type        = string
-}
-
-variable "kp1_source_arn" {
-  description = "The aws:SourceArn value the sandbox key's KP1 statement for sns.amazonaws.com uses. It must be this queue's ARN."
-  type        = string
-}
+provider "aws" {}
 
 variables {
-  application = "sbx"
+  application = "sqs-sbx"
   environment = "dev"
-  name        = "sqs-it"
+  name        = "main"
 }
 
-run "standard_queue" {
-  command = apply
-
+run "aws_key" {
   variables {
-    producers = {
-      api = var.sandbox_role_arn
-    }
-    event_sources = {
-      worker = var.sandbox_role_arn
-    }
+    encryption = "aws_key"
   }
 
   assert {
-    condition     = aws_sqs_queue.this.kms_master_key_id == data.aws_kms_key.this.arn
-    error_message = "The queue must be encrypted with the caller's key."
-  }
-
-  assert {
-    condition     = jsondecode(aws_sqs_queue_policy.this.policy).Version == "2012-10-17"
-    error_message = "The stored queue policy must keep Version 2012-10-17."
-  }
-
-  assert {
-    condition     = contains([for statement in jsondecode(aws_sqs_queue_policy.this.policy).Statement : statement.Sid], "DenyInsecureTransport")
-    error_message = "The TLS-only deny must be in the stored queue policy."
-  }
-
-  assert {
-    condition     = contains([for statement in jsondecode(aws_sqs_queue_policy.this.policy).Statement : statement.Sid], "ConsumerRoles")
-    error_message = "The ConsumerRoles statement must be in the stored queue policy."
-  }
-
-  assert {
-    condition     = jsondecode(aws_sqs_queue_redrive_policy.this.redrive_policy).deadLetterTargetArn == var.dead_letter_queue_arn
-    error_message = "The stored redrive policy must point at the dead-letter queue."
-  }
-
-  assert {
-    condition     = jsondecode(aws_sqs_queue_redrive_policy.this.redrive_policy).maxReceiveCount == 5
-    error_message = "The stored maxReceiveCount must be 5."
-  }
-
-  assert {
-    condition     = aws_sqs_queue.this.max_message_size == 1048576
-    error_message = "AWS must accept and store the 1 MiB default max_message_size."
+    condition     = startswith(output.ready_arn, "arn:") && startswith(output.dead_letter_arn, "arn:") && aws_sqs_queue.this.sqs_managed_sse_enabled
+    error_message = "AWS must create both queues with the key of SQS."
   }
 }
 
-run "kp1_queue_arn" {
-  command = apply
+run "setup_kms" {
+  state_key = "kms"
+
+  module {
+    source = "../../security/kms"
+  }
 
   variables {
-    producers = {
-      topic = var.sandbox_topic_arn
+    deletion_window_in_days = 7
+
+    service_principals = {
+      for service in ["events", "s3", "sns"] : service => {
+        service         = "${service}.amazonaws.com"
+        actions         = ["kms:Decrypt", "kms:GenerateDataKey"]
+        source_accounts = [split(":", run.aws_key.arn)[4]]
+      }
     }
   }
+}
 
-  assert {
-    condition     = aws_sqs_queue.this.arn == var.kp1_source_arn
-    error_message = "KP1 aws:SourceArn must be the queue ARN (the resource being encrypted), not the producer ARN."
+run "setup_bucket" {
+  state_key = "bucket"
+
+  module {
+    source = "../../storage/s3/standard"
+  }
+
+  variables {
+    encryption    = "aws_key"
+    force_destroy = true
+  }
+}
+
+run "customer_key" {
+  variables {
+    kms_key_arn                       = run.setup_kms.arn
+    kms_data_key_reuse_period_seconds = 600
+    consumers                         = { own = "arn:aws:iam::${split(":", run.aws_key.arn)[4]}:root" }
+    redrive_sources                   = { later = "${run.aws_key.arn}-later" }
+
+    producers = {
+      bucket = run.setup_bucket.arn
+      rules  = "arn:aws:events:${split(":", run.aws_key.arn)[3]}:${split(":", run.aws_key.arn)[4]}:rule/sqs-sbx-*"
+      topics = "arn:aws:sns:${split(":", run.aws_key.arn)[3]}:${split(":", run.aws_key.arn)[4]}:sqs-sbx-*"
+      own    = "arn:aws:iam::${split(":", run.aws_key.arn)[4]}:root"
+    }
+
+    policy_statements = {
+      OnlyAccountPurges = {
+        effect         = "Deny"
+        actions        = ["sqs:PurgeQueue"]
+        aws_principals = ["*"]
+        conditions     = [{ test = "StringNotEquals", variable = "aws:PrincipalAccount", values = [split(":", run.aws_key.arn)[4]] }]
+      }
+    }
+
+    alarms = { create = true, thresholds = { backlog = 100 } }
   }
 
   assert {
-    condition = anytrue([
-      for statement in jsondecode(aws_sqs_queue_policy.this.policy).Statement :
-      statement.Sid == "Producertopic" && statement.Condition.ArnEquals["aws:SourceArn"] == var.sandbox_topic_arn
-    ])
-    error_message = "The queue policy must scope the SNS producer to the topic ARN; the key policy scopes it to the queue ARN."
+    condition     = output.arn == run.aws_key.arn && !aws_sqs_queue.this.sqs_managed_sse_enabled && length(output.alarm_arns) == 3
+    error_message = "The key must change in place, and AWS must accept the policy and a source queue that does not exist yet."
+  }
+}
+
+run "setup_notification" {
+  state_key = "bucket"
+
+  module {
+    source = "../../storage/s3/standard"
+  }
+
+  variables {
+    encryption    = "aws_key"
+    force_destroy = true
+    notifications = { queues = { new-file = { arn = run.customer_key.ready_arn } } }
+  }
+
+  assert {
+    condition     = output.arn == run.setup_bucket.arn
+    error_message = "S3 must accept the queue: it checks the queue policy and the key."
+  }
+}
+
+run "source_queue" {
+  state_key = "source"
+
+  variables {
+    name              = "main-later"
+    kms_key_arn       = run.setup_kms.arn
+    dead_letter_queue = { existing = { arn = run.customer_key.ready_arn } }
+  }
+
+  assert {
+    condition     = output.dead_letter_arn == null && length(aws_sqs_queue_redrive_policy.this) == 1
+    error_message = "A queue in redrive_sources must be able to use the other queue as its dead-letter queue."
+  }
+}
+
+run "fifo_high_throughput" {
+  state_key = "fifo"
+
+  variables {
+    encryption                  = "aws_key"
+    fifo                        = true
+    content_based_deduplication = true
+    deduplication_scope         = "messageGroup"
+    fifo_throughput_limit       = "perMessageGroupId"
+  }
+
+  assert {
+    condition     = endswith(output.arn, ".fifo") && endswith(output.dead_letter_arn, "-dlq.fifo")
+    error_message = "AWS must accept high throughput on both queues."
+  }
+}
+
+run "no_change" {
+  command   = plan
+  state_key = "fifo"
+
+  variables {
+    encryption                  = "aws_key"
+    fifo                        = true
+    content_based_deduplication = true
+    deduplication_scope         = "messageGroup"
+    fifo_throughput_limit       = "perMessageGroupId"
+  }
+
+  assert {
+    condition     = output.arn == run.fifo_high_throughput.arn
+    error_message = "A second plan must keep the queue."
   }
 }

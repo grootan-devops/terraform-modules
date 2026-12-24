@@ -489,7 +489,7 @@ variable "event_sources" {
 }
 
 variable "failure_destination" {
-  description = "Where failed asynchronous invocations and failed stream batches go: arn is a standard SQS queue (for example integration/dlq arn) or a standard SNS topic. kms_key_arn is the destination's key (null: kms_key_arn); the execution role gets send and key actions on them. Not used for SQS sources, whose dead-letter queue belongs on the source queue."
+  description = "Where failed asynchronous invocations and failed stream batches go: arn is a standard SQS queue (for example integration/sqs arn) or a standard SNS topic. kms_key_arn is the destination's key (null: kms_key_arn); the execution role gets send and key actions on them. Not used for SQS sources, whose dead-letter queue belongs on the source queue."
   type = object({
     arn         = string
     kms_key_arn = optional(string)

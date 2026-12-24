@@ -1,175 +1,174 @@
-# Sandbox integration test. Written, not run by the unit gate. It applies real resources.
-#
-# Run in a sandbox account only:
-#   terraform test -test-directory=tests/sandbox \
-#     -var 'sandbox_kms_key_arn=<customer managed symmetric key ARN>' \
-#     -var 'sandbox_queue_arn=<standard queue ARN>' \
-#     -var 'sandbox_dlq_arn=<standard DLQ ARN>' \
-#     -var 'sandbox_fifo_queue_arn=<FIFO queue ARN>' \
-#     -var 'sandbox_fifo_dlq_arn=<FIFO DLQ ARN>' \
-#     -var 'sandbox_lambda_arn=<Lambda function ARN>' \
-#     -var 'sandbox_trail_name=<CloudTrail trail name in the same account and Region>'
-#
-# The queues, DLQs, function and key are created beforehand (security/kms, integration/sqs,
-# integration/dlq, compute/lambda) with the grants listed in the module README: queue and DLQ
-# policies for sns.amazonaws.com from these topics, the Lambda permission, and key policy
-# statements K1 to K6.
-#
-# Facts this file checks, from the spec's open questions:
-#   OQ-6  KmsMasterKeyId given as a key ARN is stored and read back unchanged (no perpetual diff).
-#   OQ-11 The generated topic policy (no owner statement) applies, and the owner account still
-#         manages the topic through its identity policies.
-#   OQ-5  Delivery to an encrypted queue works with the K1 statement (encryption context plus
-#         aws:SourceAccount): confirm messages arrive after a manual publish.
-#   OQ-8  A FIFO topic accepts a FIFO DLQ on a FIFO queue subscription.
-#   Risk 5: an archive policy blocks deletion; clearing it before destroy lets teardown succeed.
-#   Publisher access: the module replaces the default topic policy, so its owner statement is
-#         gone. Run service_publishers checks that AWS stores the CloudTrail and Config statements
-#         from policy_statements and no default statement. Then, by hand: point a trail
-#         (sandbox_trail_name) and the Config delivery channel at the topic and confirm both
-#         deliver; remove ConfigPublish and CloudTrailPublish, re-apply, and record the CloudTrail
-#         InsufficientSnsTopicPolicyException and whether Config still delivers through its role.
-#
-# Checked by hand in the same sandbox, because the module rejects the input at plan time or
-# Terraform cannot observe the result:
-#   OQ-2  Subscribe a FIFO queue to a standard topic with the CLI; record the API error.
-#   OQ-4  Backup notifications reach a topic whose Backup statement has no condition.
-#   OQ-7  SetTopicAttributes TracingConfig=Active on a FIFO topic; record the API error.
-#   OQ-14 Read the TopicName dimension of a FIFO topic's metrics (with or without .fifo) and
-#         publish to a topic subscribed by a qualified Lambda ARN.
+provider "aws" {
+  region = "us-east-1"
+}
 
 variables {
-  application = "sbx"
+  application = "sns-sbx"
   environment = "dev"
-  name        = "sns-it"
-  kms_key_arn = var.sandbox_kms_key_arn
+  name        = "main"
 }
 
-run "standard_topic" {
-  command = apply
+run "aws_key" {
+  state_key = "aws-key"
 
   variables {
+    name       = "plain"
+    encryption = "aws_key"
+
     subscriptions = {
-      queue = {
-        endpoint_arn          = var.sandbox_queue_arn
-        dead_letter_queue_arn = var.sandbox_dlq_arn
-        raw_message_delivery  = true
+      team = { protocol = "email", endpoint = "nobody@example.com" }
+    }
+  }
+
+  assert {
+    condition     = endswith(output.arn, ":sns-sbx-dev-plain") && aws_sns_topic_subscription.this["team"].pending_confirmation
+    error_message = "AWS must create a topic with its own key, and wait for the answer to the email."
+  }
+}
+
+run "setup_kms" {
+  state_key = "kms"
+
+  module {
+    source = "../../security/kms"
+  }
+
+  variables {
+    deletion_window_in_days = 7
+
+    key_policy_statements = {
+      senders = {
+        principals = { Service = ["cloudwatch.amazonaws.com", "s3.amazonaws.com", "sns.amazonaws.com"] }
+        actions    = ["kms:Decrypt", "kms:GenerateDataKey"]
+        conditions = [{ test = "ArnLike", variable = "kms:EncryptionContext:aws:sns:topicArn", values = ["arn:aws:sns:us-east-1:*:sns-sbx-*"] }]
       }
-      handler = {
-        endpoint_arn = var.sandbox_lambda_arn
+
+      delivery-logs = {
+        principals = { Service = ["logs.us-east-1.amazonaws.com"] }
+        actions    = ["kms:Encrypt", "kms:Decrypt", "kms:ReEncryptFrom", "kms:ReEncryptTo", "kms:GenerateDataKey", "kms:GenerateDataKeyWithoutPlaintext", "kms:DescribeKey"]
+        conditions = [{ test = "ArnLike", variable = "kms:EncryptionContext:aws:logs:arn", values = ["arn:aws:logs:us-east-1:*:*"] }]
       }
     }
+  }
+}
+
+run "topic" {
+  variables {
+    kms_key_arn = run.setup_kms.arn
+  }
+
+  assert {
+    condition     = output.ready_arn == output.arn && length(jsondecode(aws_sns_topic_policy.this.policy).Statement) == 1
+    error_message = "AWS must take the policy with only the TLS statement."
+  }
+}
+
+run "setup_queue" {
+  state_key = "queue"
+
+  module {
+    source = "../sqs"
+  }
+
+  variables {
+    kms_key_arn = run.setup_kms.arn
+    producers   = { topic = run.topic.arn }
+  }
+}
+
+run "every_statement_and_a_queue" {
+  variables {
+    kms_key_arn    = run.setup_kms.arn
+    display_name   = "Sandbox"
+    tracing        = "Active"
+    https_delivery = { retries = 5, max_per_second = 10, content_type = "application/json" }
+
     publishers = {
-      alarms = "arn:aws:cloudwatch:${split(":", var.sandbox_queue_arn)[3]}:${split(":", var.sandbox_queue_arn)[4]}:alarm:*"
+      alarms = "arn:aws:cloudwatch:${split(":", run.setup_kms.arn)[3]}:${split(":", run.setup_kms.arn)[4]}:alarm:*"
+      bucket = "arn:aws:s3:::sns-sbx-some-bucket"
+      budget = "arn:aws:budgets::${split(":", run.setup_kms.arn)[4]}:*"
+      rds    = "arn:aws:rds:${split(":", run.setup_kms.arn)[3]}:${split(":", run.setup_kms.arn)[4]}:db:*"
+      ses    = "arn:aws:ses:${split(":", run.setup_kms.arn)[3]}:${split(":", run.setup_kms.arn)[4]}:identity/example.com"
+      trail  = "arn:aws:cloudtrail:${split(":", run.setup_kms.arn)[3]}:${split(":", run.setup_kms.arn)[4]}:trail/main"
+      vault  = "arn:aws:backup:${split(":", run.setup_kms.arn)[3]}:${split(":", run.setup_kms.arn)[4]}:backup-vault:main"
     }
-  }
 
-  assert {
-    condition     = aws_sns_topic.this.kms_master_key_id == var.sandbox_kms_key_arn
-    error_message = "OQ-6: SNS did not return KmsMasterKeyId unchanged."
-  }
-
-  assert {
-    condition     = jsondecode(aws_sns_topic_policy.this.policy).Statement[0].Sid == "DenyInsecureTransport"
-    error_message = "OQ-11: the generated topic policy was not applied as written."
-  }
-
-  assert {
-    condition     = alltrue([for subscription in aws_sns_topic_subscription.this : !subscription.pending_confirmation])
-    error_message = "SQS and Lambda subscriptions must be confirmed at once."
-  }
-}
-
-run "fifo_topic" {
-  command = apply
-
-  state_key = "fifo"
-
-  variables {
-    name = "sns-it-fifo"
-    fifo = {
-      enabled                = true
-      archive_retention_days = 1
-    }
-    subscriptions = {
-      queue = {
-        endpoint_arn          = var.sandbox_fifo_queue_arn
-        dead_letter_queue_arn = var.sandbox_fifo_dlq_arn
-      }
-    }
-  }
-
-  assert {
-    condition     = endswith(aws_sns_topic.this.name, ".fifo") && aws_sns_topic.this.fifo_throughput_scope == "Topic"
-    error_message = "The FIFO topic was not created as configured."
-  }
-
-  assert {
-    condition     = aws_sns_topic.this.beginning_archive_time != null
-    error_message = "The archive policy did not start an archive."
-  }
-}
-
-# Risk 5: clear the archive policy so the teardown destroy can delete the FIFO topic.
-run "fifo_topic_clear_archive" {
-  command = apply
-
-  state_key = "fifo"
-
-  variables {
-    name = "sns-it-fifo"
-    fifo = {
-      enabled = true
-    }
-    subscriptions = {
-      queue = {
-        endpoint_arn          = var.sandbox_fifo_queue_arn
-        dead_letter_queue_arn = var.sandbox_fifo_dlq_arn
-      }
-    }
-  }
-
-  assert {
-    condition     = aws_sns_topic.this.archive_policy == null || aws_sns_topic.this.archive_policy == ""
-    error_message = "The archive policy was not removed."
-  }
-}
-
-run "service_publishers" {
-  command = apply
-
-  state_key = "service_publishers"
-
-  variables {
-    name = "sns-it-svc"
     policy_statements = {
-      CloudTrailPublish = {
+      EventBridge = {
         actions            = ["SNS:Publish"]
-        service_principals = ["cloudtrail.amazonaws.com"]
-        conditions = [
-          {
-            test     = "StringEquals"
-            variable = "aws:SourceArn"
-            values   = ["arn:aws:cloudtrail:${split(":", var.sandbox_queue_arn)[3]}:${split(":", var.sandbox_queue_arn)[4]}:trail/${var.sandbox_trail_name}"]
-          },
-        ]
+        service_principals = ["events.amazonaws.com"]
+        conditions         = [{ test = "StringEquals", variable = "aws:SourceAccount", values = [split(":", run.setup_kms.arn)[4]] }]
       }
-      ConfigPublish = {
-        actions            = ["SNS:Publish"]
-        service_principals = ["config.amazonaws.com"]
-        conditions = [
-          {
-            test     = "StringEquals"
-            variable = "aws:SourceAccount"
-            values   = [split(":", var.sandbox_queue_arn)[4]]
-          },
-        ]
+
+      Account = {
+        actions        = ["SNS:Subscribe"]
+        aws_principals = ["arn:aws:iam::${split(":", run.setup_kms.arn)[4]}:root"]
+        conditions     = [{ test = "StringEquals", variable = "sns:Protocol", values = ["sqs"] }]
       }
     }
+
+    subscriptions = {
+      orders = {
+        protocol              = "sqs"
+        endpoint_arn          = run.setup_queue.ready_arn
+        dead_letter_queue_arn = run.setup_queue.ready_arn
+        raw_message_delivery  = true
+        filter_policy         = "{\"order\":{\"status\":[\"paid\"]}}"
+        filter_policy_scope   = "MessageBody"
+      }
+    }
+
+    delivery_logs = { create = true, success_sample_rate = 100 }
   }
 
   assert {
-    condition     = toset([for statement in jsondecode(aws_sns_topic_policy.this.policy).Statement : statement.Sid]) == toset(["DenyInsecureTransport", "CloudTrailPublish", "ConfigPublish"])
-    error_message = "AWS must store exactly the module's statements: the TLS deny and the two service publishers, with no default owner statement."
+    condition     = !aws_sns_topic_subscription.this["orders"].pending_confirmation && startswith(aws_sns_topic_subscription.this["orders"].arn, output.arn)
+    error_message = "AWS must confirm the queue at once."
+  }
+
+  assert {
+    condition     = length(jsondecode(aws_sns_topic_policy.this.policy).Statement) == 10 && startswith(aws_sns_topic.this.sqs_failure_feedback_role_arn, "arn:")
+    error_message = "AWS must take every statement, and the role for the logs."
+  }
+}
+
+run "everything_off_again" {
+  variables {
+    kms_key_arn = run.setup_kms.arn
+  }
+
+  assert {
+    condition     = output.arn == run.topic.arn && length(aws_sns_topic_subscription.this) == 0 && length(module.delivery_log_groups) == 0
+    error_message = "The topic must stay when the rest goes."
+  }
+}
+
+run "fifo_with_archive" {
+  state_key = "fifo"
+
+  variables {
+    name        = "fifo"
+    kms_key_arn = run.setup_kms.arn
+    fifo        = { enabled = true, content_based_deduplication = true, archive_retention_days = 1 }
+  }
+
+  assert {
+    condition     = endswith(output.arn, ".fifo") && aws_sns_topic.this.beginning_archive_time != ""
+    error_message = "AWS must create the FIFO topic with an archive."
+  }
+}
+
+run "fifo_without_archive" {
+  state_key = "fifo"
+
+  variables {
+    name        = "fifo"
+    kms_key_arn = run.setup_kms.arn
+    fifo        = { enabled = true, content_based_deduplication = true }
+  }
+
+  assert {
+    condition     = output.arn == run.fifo_with_archive.arn
+    error_message = "The archive must go without a new topic, so that AWS can delete the topic."
   }
 }

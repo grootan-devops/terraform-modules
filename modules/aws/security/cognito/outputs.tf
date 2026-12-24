@@ -1,5 +1,5 @@
 output "id" {
-  description = "ID of the user pool, such as us-east-1_AbCdEf123. For integration/appsync, analytics/opensearch/domain and the SDK of the app."
+  description = "ID of the user pool, such as us-east-1_AbCdEf123. For integration/appsync/graphql, analytics/opensearch/domain and the SDK of the app."
   type        = string
   value       = aws_cognito_user_pool.this.id
 }
@@ -11,13 +11,13 @@ output "arn" {
 }
 
 output "issuer_url" {
-  description = "Address that signs the tokens. For the JWT authorizer of integration/api-gateway, and with /.well-known/openid-configuration for ai/bedrock-agentcore."
+  description = "Address that signs the tokens. For the JWT authorizer of integration/api-gateway/http, and with /.well-known/openid-configuration for ai/bedrock-agentcore."
   type        = string
   value       = "https://${aws_cognito_user_pool.this.endpoint}"
 }
 
 output "client_ids" {
-  description = "Label to ID of each client. For the app, network/alb and the audience of integration/api-gateway."
+  description = "Label to ID of each client. For the app, network/alb and the audience of integration/api-gateway/http."
   type        = map(string)
   value       = local.client_ids
 }

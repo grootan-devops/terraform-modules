@@ -432,13 +432,13 @@ variable "key_policy_statements" {
     condition = alltrue([for statement in values(var.key_policy_statements) : statement.effect == "Deny" || !contains(keys(statement.principals), "Service") || anytrue([
       for condition in statement.conditions :
       !can(regex("(?i)(Not|Null|IfExists)", condition.test)) &&
-      can(regex("^(aws:source(account|arn|orgid|orgpaths)|kms:encryptioncontext:.+)$", lower(condition.variable))) &&
+      (can(regex("^(aws:source(account|arn|orgid|orgpaths)|kms:encryptioncontext:.+)$", lower(condition.variable))) || condition.test == "Bool" && lower(condition.variable) == "aws:principalisawsservice" && join(",", condition.values) == "true") &&
       alltrue([for value in condition.values : value != "*"])
     ])])
-    error_message = "An Allow for a Service principal needs a condition on aws:SourceAccount, aws:SourceArn, aws:SourceOrgID, aws:SourceOrgPaths or kms:EncryptionContext:<key>. Invalid keys: ${join(", ", [for key, statement in var.key_policy_statements : key if !(statement.effect == "Deny" || !contains(keys(statement.principals), "Service") || anytrue([
+    error_message = "An Allow for a Service principal needs a condition on aws:SourceAccount, aws:SourceArn, aws:SourceOrgID, aws:SourceOrgPaths or kms:EncryptionContext:<key>. For a service that sends none of them, such as the mail archive of SES, use Bool on aws:PrincipalIsAWSService with true: it does not limit the account. Invalid keys: ${join(", ", [for key, statement in var.key_policy_statements : key if !(statement.effect == "Deny" || !contains(keys(statement.principals), "Service") || anytrue([
       for condition in statement.conditions :
       !can(regex("(?i)(Not|Null|IfExists)", condition.test)) &&
-      can(regex("^(aws:source(account|arn|orgid|orgpaths)|kms:encryptioncontext:.+)$", lower(condition.variable))) &&
+      (can(regex("^(aws:source(account|arn|orgid|orgpaths)|kms:encryptioncontext:.+)$", lower(condition.variable))) || condition.test == "Bool" && lower(condition.variable) == "aws:principalisawsservice" && join(",", condition.values) == "true") &&
       alltrue([for value in condition.values : value != "*"])
     ]))])}."
   }

@@ -1,0 +1,27 @@
+type Order @aws_cognito_user_pools @aws_iam {
+  id: ID!
+  customer: String!
+  status: String!
+}
+
+type Report {
+  month: String!
+  total: Int!
+}
+
+type Query {
+  getOrder(id: ID!): Order
+  searchOrders(text: String!): [Order!]
+  report(month: String!): [Report!] @aws_cognito_user_pools(cognito_groups: ["managers"])
+  summary(id: ID!): String
+}
+
+type Mutation {
+  placeOrder(product: ID!): Order
+  startReturn(id: ID!): String
+  notify(id: ID!, customer: String!, status: String!): Order @aws_iam
+}
+
+type Subscription {
+  onNotify(customer: String!): Order @aws_subscribe(mutations: ["notify"])
+}

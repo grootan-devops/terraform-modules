@@ -1,5 +1,5 @@
 # Composition test, plan only, mock provider only (no AWS calls, account 111122223333):
-# security/kms -> integration/dlq -> integration/sqs -> compute/lambda, with the Lambda role_arn fed
+# security/kms -> integration/sqs -> compute/lambda, with the Lambda role_arn fed
 # back into the queue policy and the failure DLQ (R12), and a DynamoDB stream as a second source.
 # Overrides apply during plan so module outputs are known when asserted.
 
@@ -69,7 +69,7 @@ override_resource {
 }
 
 override_resource {
-  target          = module.dlq.aws_sqs_queue.this
+  target          = module.queue.aws_sqs_queue.dlq
   override_during = plan
   values = {
     arn = "arn:aws:sqs:us-east-1:111122223333:shop-dev-orders-dlq"
@@ -82,9 +82,9 @@ override_resource {
   target          = module.failures.aws_sqs_queue.this
   override_during = plan
   values = {
-    arn = "arn:aws:sqs:us-east-1:111122223333:shop-dev-worker-failures-dlq"
-    id  = "https://sqs.us-east-1.amazonaws.com/111122223333/shop-dev-worker-failures-dlq"
-    url = "https://sqs.us-east-1.amazonaws.com/111122223333/shop-dev-worker-failures-dlq"
+    arn = "arn:aws:sqs:us-east-1:111122223333:shop-dev-worker-failures"
+    id  = "https://sqs.us-east-1.amazonaws.com/111122223333/shop-dev-worker-failures"
+    url = "https://sqs.us-east-1.amazonaws.com/111122223333/shop-dev-worker-failures"
   }
 }
 
@@ -132,7 +132,7 @@ run "async_worker_plans" {
   }
 
   assert {
-    condition     = output.queue_event_sources == { worker = output.lambda.role_arn }
+    condition     = output.queue_consumers == { worker = output.lambda.role_arn }
     error_message = "The trigger queue's only consumer role is the composed Lambda role_arn."
   }
 
@@ -143,7 +143,7 @@ run "async_worker_plans" {
 
   assert {
     condition     = output.trigger_queue_arn == output.queue.arn
-    error_message = "The formula ARN the DLQ allows is the trigger queue's ARN."
+    error_message = "The formula ARN is the trigger queue's ARN."
   }
 
   # The modules' inline key checks read a key created in the same plan, so Terraform defers them
@@ -235,23 +235,19 @@ run "queue_policy_names_role_arn" {
   }
 
   variables {
-    application           = "shop"
-    environment           = "dev"
-    name                  = "orders"
-    kms_key_arn           = run.async_worker_plans.kms_key_arn
-    dead_letter_queue_arn = run.async_worker_plans.dlq_arn
-    max_receive_count     = 5
-    queue = {
-      visibility_timeout_seconds = run.async_worker_plans.visibility_timeout
-    }
-    event_sources = run.async_worker_plans.queue_event_sources
+    application                = "shop"
+    environment                = "dev"
+    name                       = "orders"
+    kms_key_arn                = run.async_worker_plans.kms_key_arn
+    visibility_timeout_seconds = run.async_worker_plans.visibility_timeout
+    consumers                  = run.async_worker_plans.queue_consumers
   }
 
   assert {
     condition = one([
-      for statement in jsondecode(aws_sqs_queue_policy.this.policy).Statement : statement.Principal.AWS if statement.Sid == "ConsumerRoles"
+      for statement in jsondecode(aws_sqs_queue_policy.this.policy).Statement : statement.Principal.AWS if statement.Sid == "Consumers"
     ]) == [run.async_worker_plans.lambda.role_arn]
-    error_message = "The queue policy statement ConsumerRoles names the Lambda role_arn."
+    error_message = "The queue policy statement Consumers names the Lambda role_arn."
   }
 
   assert {

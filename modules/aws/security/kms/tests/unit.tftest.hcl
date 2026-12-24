@@ -1894,6 +1894,57 @@ run "statement_bad_service_fails" {
   expect_failures = [var.key_policy_statements]
 }
 
+run "statement_service_without_source" {
+  command = plan
+
+  variables {
+    key_policy_statements = {
+      archive = {
+        principals = { Service = ["ses.amazonaws.com"] }
+        actions    = ["kms:Decrypt", "kms:GenerateDataKey"]
+        conditions = [{ test = "Bool", variable = "aws:PrincipalIsAWSService", values = ["true"] }]
+      }
+    }
+  }
+
+  assert {
+    condition     = one([for statement in jsondecode(aws_kms_key_policy.this.policy).Statement : statement.Condition if statement.Sid == "Custom-archive"]) == { Bool = { "aws:PrincipalIsAWSService" = ["true"] } }
+    error_message = "A service without a source condition needs the visible aws:PrincipalIsAWSService."
+  }
+}
+
+run "statement_service_without_source_false_fails" {
+  command = plan
+
+  variables {
+    key_policy_statements = {
+      archive = {
+        principals = { Service = ["ses.amazonaws.com"] }
+        actions    = ["kms:Decrypt", "kms:GenerateDataKey"]
+        conditions = [{ test = "Bool", variable = "aws:PrincipalIsAWSService", values = ["false"] }]
+      }
+    }
+  }
+
+  expect_failures = [var.key_policy_statements]
+}
+
+run "statement_service_without_source_not_fails" {
+  command = plan
+
+  variables {
+    key_policy_statements = {
+      archive = {
+        principals = { Service = ["ses.amazonaws.com"] }
+        actions    = ["kms:Decrypt", "kms:GenerateDataKey"]
+        conditions = [{ test = "BoolIfExists", variable = "aws:PrincipalIsAWSService", values = ["true"] }]
+      }
+    }
+  }
+
+  expect_failures = [var.key_policy_statements]
+}
+
 run "statement_allow_wildcard_action_fails" {
   command = plan
 

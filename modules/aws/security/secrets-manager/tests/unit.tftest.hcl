@@ -1479,3 +1479,159 @@ run "key_other_region" {
 
   expect_failures = [data.aws_kms_key.this]
 }
+
+run "wrong_service_source_account_wildcards" {
+  command = plan
+
+  variables {
+    policy_statements = {
+      Service = {
+        actions    = ["secretsmanager:GetSecretValue"]
+        principals = [{ type = "Service", identifiers = ["events.amazonaws.com"] }]
+        conditions = [{ test = "StringLike", variable = "aws:SourceAccount", values = ["????????????"] }]
+      }
+    }
+  }
+
+  expect_failures = [var.policy_statements]
+}
+
+run "wrong_service_source_arn_star" {
+  command = plan
+
+  variables {
+    policy_statements = {
+      Service = {
+        actions    = ["secretsmanager:GetSecretValue"]
+        principals = [{ type = "Service", identifiers = ["events.amazonaws.com"] }]
+        conditions = [{ test = "ArnLike", variable = "aws:SourceArn", values = ["arn:*"] }]
+      }
+    }
+  }
+
+  expect_failures = [var.policy_statements]
+}
+
+run "wrong_service_source_arn_any_account" {
+  command = plan
+
+  variables {
+    policy_statements = {
+      Service = {
+        actions    = ["secretsmanager:GetSecretValue"]
+        principals = [{ type = "Service", identifiers = ["events.amazonaws.com"] }]
+        conditions = [{ test = "ArnLike", variable = "aws:SourceArn", values = ["arn:aws:events:us-east-1:*:rule/x"] }]
+      }
+    }
+  }
+
+  expect_failures = [var.policy_statements]
+}
+
+run "wrong_service_source_arn_any_bucket" {
+  command = plan
+
+  variables {
+    policy_statements = {
+      Service = {
+        actions    = ["secretsmanager:GetSecretValue"]
+        principals = [{ type = "Service", identifiers = ["events.amazonaws.com"] }]
+        conditions = [{ test = "ArnLike", variable = "aws:SourceArn", values = ["arn:aws:s3:::*"] }]
+      }
+    }
+  }
+
+  expect_failures = [var.policy_statements]
+}
+
+run "wrong_service_source_organization_wildcards" {
+  command = plan
+
+  variables {
+    policy_statements = {
+      Service = {
+        actions    = ["secretsmanager:GetSecretValue"]
+        principals = [{ type = "Service", identifiers = ["events.amazonaws.com"] }]
+        conditions = [{ test = "StringLike", variable = "aws:SourceOrgID", values = ["o-*"] }]
+      }
+    }
+  }
+
+  expect_failures = [var.policy_statements]
+}
+
+run "service_source_account" {
+  command = apply
+
+  variables {
+    policy_statements = {
+      Service = {
+        actions    = ["secretsmanager:GetSecretValue"]
+        principals = [{ type = "Service", identifiers = ["events.amazonaws.com"] }]
+        conditions = [{ test = "StringEquals", variable = "aws:SourceAccount", values = ["111122223333"] }]
+      }
+    }
+  }
+
+  assert {
+    condition     = strcontains(aws_secretsmanager_secret_policy.this[0].policy, "111122223333")
+    error_message = "A service that is limited to one source must be accepted."
+  }
+}
+
+run "service_source_arn" {
+  command = apply
+
+  variables {
+    policy_statements = {
+      Service = {
+        actions    = ["secretsmanager:GetSecretValue"]
+        principals = [{ type = "Service", identifiers = ["events.amazonaws.com"] }]
+        conditions = [{ test = "ArnLike", variable = "aws:SourceArn", values = ["arn:aws:events:us-east-1:111122223333:rule/*"] }]
+      }
+    }
+  }
+
+  assert {
+    condition     = strcontains(aws_secretsmanager_secret_policy.this[0].policy, "arn:aws:events:us-east-1:111122223333:rule/*")
+    error_message = "A service that is limited to one source must be accepted."
+  }
+}
+
+run "service_source_bucket" {
+  command = apply
+
+  variables {
+    policy_statements = {
+      Service = {
+        actions    = ["secretsmanager:GetSecretValue"]
+        principals = [{ type = "Service", identifiers = ["events.amazonaws.com"] }]
+        conditions = [{ test = "ArnLike", variable = "aws:SourceArn", values = ["arn:aws:s3:::shop-prod-uploads"] }]
+      }
+    }
+  }
+
+  assert {
+    condition     = strcontains(aws_secretsmanager_secret_policy.this[0].policy, "arn:aws:s3:::shop-prod-uploads")
+    error_message = "A service that is limited to one source must be accepted."
+  }
+}
+
+run "service_source_organization" {
+  command = apply
+
+  variables {
+    policy_statements = {
+      Service = {
+        actions    = ["secretsmanager:GetSecretValue"]
+        principals = [{ type = "Service", identifiers = ["events.amazonaws.com"] }]
+        conditions = [{ test = "StringEquals", variable = "aws:SourceOrgID", values = ["o-a1b2c3d4e5"] }]
+      }
+    }
+  }
+
+  assert {
+    condition     = strcontains(aws_secretsmanager_secret_policy.this[0].policy, "o-a1b2c3d4e5")
+    error_message = "A service that is limited to one source must be accepted."
+  }
+}

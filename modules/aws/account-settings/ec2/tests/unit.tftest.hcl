@@ -385,7 +385,7 @@ run "key_id" {
   command = plan
 
   variables {
-    kms_key_arn = "1a2b3c4d-1a2b-4c3d-8e4f-1a2b3c4d5e6f"
+    kms_key_arn = "11111111-1111-4111-8111-111111111111"
   }
 
   expect_failures = [var.kms_key_arn]

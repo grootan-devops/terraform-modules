@@ -179,7 +179,7 @@ run "every_feature" {
     }
 
     alarms = { create = true, sns_topic_arn = run.setup_topic.arn, thresholds = { first_byte_latency = 1000, bucket_size = 1 } }
-    alerts = { copies = { sns_topic_arn = run.setup_topic.arn, events = ["replication_failed", "replication_late"] } }
+    alerts = { copies = { sns_topic_arn = run.setup_topic.ready_arn, events = ["replication_failed", "replication_late"] } }
   }
 
   assert {

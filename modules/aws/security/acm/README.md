@@ -270,7 +270,7 @@ the mapped provider.
 - `network/cloudfront`: pass `arn` from a `us-east-1` instance with `require_us_east_1 = true`.
   Every CloudFront alternate domain name must be covered by `domain_name` or a SAN (a wildcard
   covers one label).
-- Other consumers (`security/cognito` custom domains, `integration/api-gateway` edge endpoints,
+- Other consumers (`security/cognito` custom domains, `integration/api-gateway/rest` edge endpoints,
   AppSync) have not been reviewed here; check whether each one needs `us-east-1` and supports the
   chosen `key_algorithm`. `RSA_2048` is the default for that reason.
 

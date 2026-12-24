@@ -10,85 +10,246 @@ terraform {
 }
 
 provider "aws" {
-  region = "us-east-1"
+  region = local.region
 }
 
-# In a real stack these come from security/kms (arn), integration/dlq (arn),
-# integration/sns (arn) and the consumer's role module (arn). Placeholders are shown.
 locals {
-  kms_key_arn           = "arn:aws:kms:us-east-1:111122223333:key/1234abcd-12ab-34cd-86ef-1234567890ab"
-  dead_letter_queue_arn = "arn:aws:sqs:us-east-1:111122223333:shop-prod-orders-dlq"
-  alerts_topic_arn      = "arn:aws:sns:us-east-1:111122223333:shop-prod-alerts"
+  account_id      = "111122223333"
+  partner_account = "444455556666"
+  organization_id = "o-a1b2c3d4e5"
+  region          = "us-east-1"
 }
 
-module "orders_queue" {
+module "kms" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
+
+  application = "shop"
+  environment = "prod"
+  name        = "messages"
+
+  service_principals = {
+    for service in ["cloudwatch", "events", "s3", "sns"] : service => {
+      service         = "${service}.amazonaws.com"
+      actions         = ["kms:Decrypt", "kms:GenerateDataKey"]
+      source_accounts = [local.account_id]
+    }
+  }
+
+  key_policy_statements = {
+    partner-sends = {
+      principals = { AWS = ["arn:aws:iam::${local.partner_account}:role/checkout"] }
+      actions    = ["kms:Decrypt", "kms:GenerateDataKey"]
+    }
+  }
+}
+
+module "alarm_topic" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
+
+  application = "shop"
+  environment = "prod"
+  name        = "alarms"
+  kms_key_arn = module.kms.arn
+  publishers  = { alarms = "arn:aws:cloudwatch:${local.region}:${local.account_id}:alarm:*" }
+}
+
+module "order_topic" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
+
+  application = "shop"
+  environment = "prod"
+  name        = "orders"
+  kms_key_arn = module.kms.arn
+}
+
+module "invoices" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/s3/standard?ref=<version>"
+
+  application = "shop"
+  environment = "prod"
+  name        = "invoices"
+  kms_key_arn = module.kms.arn
+
+  notifications = {
+    queues = { new-invoice = { arn = module.orders.ready_arn, prefix = "new/" } }
+  }
+}
+
+module "orders" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sqs?ref=<version>"
 
-  application           = "shop"
-  environment           = "prod"
-  name                  = "orders"
-  kms_key_arn           = local.kms_key_arn
-  dead_letter_queue_arn = local.dead_letter_queue_arn
-  max_receive_count     = 5
+  application = "shop"
+  environment = "prod"
+  name        = "orders"
+  tags        = { Team = "orders" }
 
-  queue = {
-    visibility_timeout_seconds        = 180
-    message_retention_seconds         = 1209600
-    delay_seconds                     = 0
-    max_message_size                  = 1048576
-    receive_wait_time_seconds         = 20
-    kms_data_key_reuse_period_seconds = 300
+  encryption                        = "customer_key"
+  kms_key_arn                       = module.kms.arn
+  kms_data_key_reuse_period_seconds = 3600
+
+  visibility_timeout_seconds = 180
+  message_retention_seconds  = 604800
+  delay_seconds              = 5
+  max_message_size           = 262144
+  receive_wait_time_seconds  = 20
+
+  dead_letter_queue = {
+    create                    = true
+    max_receive_count         = 5
+    message_retention_seconds = 1209600
   }
 
   producers = {
-    orderEvents = "arn:aws:sns:us-east-1:111122223333:shop-prod-order-events"
-    uploads     = "arn:aws:s3:::shop-prod-uploads"
-    nightly     = "arn:aws:events:us-east-1:111122223333:rule/shop-prod-nightly"
-    api         = "arn:aws:iam::111122223333:role/shop-prod-api"
+    order-topic = module.order_topic.arn
+    invoices    = module.invoices.arn
+    new-orders  = module.order_rules.arns["new-order"]
+    partner     = "arn:aws:iam::${local.partner_account}:role/checkout"
   }
 
-  event_sources = {
-    worker = "arn:aws:iam::111122223333:role/shop-prod-orders-worker"
+  consumers = {
+    worker = module.worker_role.arn
   }
 
-  queue_policy_statements = {
-    AllowAuditRead = {
-      actions = ["sqs:GetQueueAttributes"]
-      principals = [
-        {
-          type        = "AWS"
-          identifiers = ["arn:aws:iam::111122223333:role/shop-prod-audit"]
-        },
-      ]
+  policy_statements = {
+    OrganizationReadsSettings = {
+      actions        = ["sqs:GetQueueAttributes", "sqs:GetQueueUrl"]
+      aws_principals = ["*"]
+      conditions     = [{ test = "StringEquals", variable = "aws:PrincipalOrgID", values = [local.organization_id] }]
+    }
+    NobodyDeletesAllMessages = {
+      effect         = "Deny"
+      actions        = ["sqs:PurgeQueue"]
+      aws_principals = ["*"]
+      conditions     = [{ test = "ArnNotLike", variable = "aws:PrincipalArn", values = ["arn:aws:iam::${local.account_id}:role/on-call"] }]
     }
   }
 
   alarms = {
     create        = true
-    sns_topic_arn = local.alerts_topic_arn
-    thresholds = {
-      queue_oldest_message_age = 3600
+    sns_topic_arn = module.alarm_topic.arn
+    disabled      = []
+    thresholds    = { dead_letter_messages = 1, oldest_message_age = 3600, backlog = 1000 }
+  }
+}
+
+resource "aws_sns_topic_subscription" "orders" {
+  topic_arn = module.order_topic.arn
+  protocol  = "sqs"
+  endpoint  = module.orders.ready_arn
+
+  redrive_policy = jsonencode({ deadLetterTargetArn = module.undelivered.ready_arn })
+}
+
+module "order_rules" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/eventbridge/rules?ref=<version>"
+
+  application = "shop"
+  environment = "prod"
+  name        = "orders"
+
+  rules = {
+    new-order = {
+      pattern = jsonencode({ source = ["shop.checkout"], "detail-type" = ["Order Created"] })
+
+      targets = {
+        orders = {
+          type              = "sqs"
+          arn               = module.orders.arn
+          dead_letter_queue = { arn = module.undelivered.arn }
+        }
+      }
     }
   }
+}
 
-  tags = {
-    Team = "orders"
+module "worker_role" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
+
+  application      = "shop"
+  environment      = "prod"
+  name             = "order-worker"
+  trusted_services = ["ecs-tasks.amazonaws.com"]
+
+  inline_policies = {
+    receive-orders = { json = module.orders.consumer_policy_json }
+    send-payments  = { json = module.payments.producer_policy_json }
   }
 }
 
-output "queue_arn" {
-  value = module.orders_queue.arn
+module "undelivered" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sqs?ref=<version>"
+
+  application               = "shop"
+  environment               = "prod"
+  name                      = "undelivered"
+  kms_key_arn               = module.kms.arn
+  message_retention_seconds = 1209600
+  dead_letter_queue         = { create = false }
+
+  producers = {
+    new-orders  = module.order_rules.arns["new-order"]
+    order-topic = module.order_topic.arn
+  }
+
+  alarms = {
+    create        = true
+    sns_topic_arn = module.alarm_topic.arn
+    disabled      = ["oldest_message_age"]
+    thresholds    = { backlog = 1 }
+  }
 }
 
-output "queue_url" {
-  value = module.orders_queue.url
+module "payments" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sqs?ref=<version>"
+
+  application                 = "shop"
+  environment                 = "prod"
+  name                        = "payments"
+  kms_key_arn                 = module.kms.arn
+  fifo                        = true
+  content_based_deduplication = true
+  deduplication_scope         = "messageGroup"
+  fifo_throughput_limit       = "perMessageGroupId"
+  dead_letter_queue           = { max_receive_count = 3 }
 }
 
-# Attach this to the worker role (for example as an inline policy of its role module).
-output "consumer_policy_json" {
-  value = module.orders_queue.consumer_policy_json
+module "emails" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sqs?ref=<version>"
+
+  application       = "shop"
+  environment       = "prod"
+  name              = "emails"
+  kms_key_arn       = module.kms.arn
+  dead_letter_queue = { existing = { arn = module.mail_failed.ready_arn } }
 }
 
-output "alarm_arns" {
-  value = module.orders_queue.alarm_arns
+module "receipts" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sqs?ref=<version>"
+
+  application       = "shop"
+  environment       = "prod"
+  name              = "receipts"
+  kms_key_arn       = module.kms.arn
+  dead_letter_queue = { existing = { arn = module.mail_failed.ready_arn } }
+}
+
+module "mail_failed" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sqs?ref=<version>"
+
+  application               = "shop"
+  environment               = "prod"
+  name                      = "mail-failed"
+  kms_key_arn               = module.kms.arn
+  message_retention_seconds = 1209600
+  dead_letter_queue         = { create = false }
+  redrive_sources           = { emails = module.emails.arn, receipts = module.receipts.arn }
+}
+
+module "thumbnails" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sqs?ref=<version>"
+
+  application = "shop"
+  environment = "prod"
+  name        = "thumbnails"
+  encryption  = "aws_key"
 }

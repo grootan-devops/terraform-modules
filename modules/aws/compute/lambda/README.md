@@ -281,7 +281,7 @@ after the role exists (see [IAM eventual consistency](#known-caveats-and-recreat
 | K5 | `lambda.amazonaws.com`, only with `function.durable` | `kms:GenerateDataKey`, `kms:Decrypt` | `aws:SourceAccount` = account, `aws:SourceArn` = the function ARN, `kms:EncryptionContext:aws:lambda:FunctionArn` = the function ARN | `service_principals` with `source_accounts`, `source_arns`, `encryption_context` |
 | K5b | Durable functions: the execution role (reads state), the function author (`kms:DescribeKey`, `kms:GenerateDataKey`, `kms:Decrypt`), operators (`kms:Decrypt`) | as listed | AWS scopes them with `kms:ViaService` and the function encryption context; `security/kms` role lists cannot, so they are broader | `decrypt_only_arns`, `key_user_arns` |
 | K6 | The execution role, on each source key (SQS queue key, Kinesis stream key, DynamoDB table key when set) | `kms:Decrypt` | none | The module writes the identity side. A same-account role needs no key policy edit (the `security/kms` root statement delegates to IAM); a cross-account role must be named in that key's policy. |
-| K7 | The execution role, on the failure and success destination keys | SQS: `kms:GenerateDataKey`, `kms:Decrypt`; SNS: `kms:GenerateDataKey`, `kms:Decrypt` | none | The module writes the identity side; the destination module's README lists the key statement (`integration/dlq` producer of type `iam_role`). |
+| K7 | The execution role, on the failure and success destination keys | SQS: `kms:GenerateDataKey`, `kms:Decrypt`; SNS: `kms:GenerateDataKey`, `kms:Decrypt` | none | The module writes the identity side; the destination module's README lists the key statement (`integration/sqs`, `producers`). |
 
 If the key is created in the same apply as the function, the inline key check runs at apply.
 
@@ -369,8 +369,8 @@ function timeout, DynamoDB and Kinesis source Regions, and the runtime list itse
 
 | Consumer or producer | Wiring | Policy it needs |
 | --- | --- | --- |
-| `integration/sqs` (trigger) | its `arn` into `event_sources`; this `role_arn` into its `event_sources` | queue policy written by `integration/sqs`; identity side here |
-| `integration/dlq` (failure destination) | its `arn` into `failure_destination.arn`; this `role_arn` into its `producers` | `sqs:SendMessage` in its queue policy; key statement K7 |
+| `integration/sqs` (trigger) | its `arn` into `event_sources`; this `role_arn` into its `consumers` | queue policy written by `integration/sqs`; identity side here |
+| `integration/sqs` with `dead_letter_queue = { create = false }` (failure destination) | its `arn` into `failure_destination.arn`; this `role_arn` into its `producers` | `sqs:SendMessage` in its queue policy; key statement K7 |
 | `database/dynamodb`, Kinesis | `stream_arn` / stream ARN into `event_sources` | identity side here; reader maps on the source module if it has one |
 | `security/secrets-manager` | `role_arn` into `reader_arns`; or `arn` as the rotation function with an `invokers` entry for `secretsmanager.amazonaws.com` | |
 | API Gateway, EventBridge, SNS, S3, CloudWatch Logs subscriptions, Cognito, AppSync, Step Functions | `invoke_arn` or `alias_arn`; an `invokers` entry with the service principal and `source_arn` (S3 also `source_account`) | |

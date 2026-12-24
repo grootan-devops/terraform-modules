@@ -37,7 +37,7 @@ or grant.
 `aws_ecr_account_setting` and `aws_ecr_pull_time_update_exclusion` act on every repository in the
 registry; one stack owning them would override or reset every other stack's settings. They belong
 to an account-baseline stack. Also not created: ECR Public repositories, an EventBridge rule for
-`aws.ecr` events (use `integration/eventbridge`), an SNS topic, ECR VPC endpoints (a caller
+`aws.ecr` events (use `integration/eventbridge/rules`), an SNS topic, ECR VPC endpoints (a caller
 concern), and the `aws_ecr_authorization_token` data source (it would put a registry credential in
 state).
 
@@ -59,7 +59,7 @@ repository metric is `AWS/ECR` `RepositoryPullCount` (dimension `RepositoryName`
 `Sum`). It counts pulls, it is not an error signal, and no value is a safe default threshold.
 `AWS/Usage` `CallCount` metrics for ECR are account and Region-wide quota metrics, not
 repository-scoped. Scan results and push events are EventBridge events (source `aws.ecr`), not
-CloudWatch metrics; route them with `integration/eventbridge`. If a pull-count alarm is added
+CloudWatch metrics; route them with `integration/eventbridge/rules`. If a pull-count alarm is added
 later, its key is `pull_count_high`, off by default, with a caller-chosen threshold. Sources:
 [repository metrics](https://docs.aws.amazon.com/AmazonECR/latest/userguide/ecr-repository-metrics.html),
 [usage metrics](https://docs.aws.amazon.com/AmazonECR/latest/userguide/monitoring-usage.html),
@@ -322,7 +322,7 @@ hand-written by the caller. Source:
   (Lambda cross-account, CodeBuild) are not supported in the repository policy. Source:
   [Lambda container images](https://docs.aws.amazon.com/lambda/latest/dg/images-create.html).
 - **Events.** ECR publishes `ECR Image Action` and `ECR Image Scan` events with source `aws.ecr`.
-  Route them with `integration/eventbridge`.
+  Route them with `integration/eventbridge/rules`.
 
 ## Known caveats and recreation risks
 

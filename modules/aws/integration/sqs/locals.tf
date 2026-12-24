@@ -1,5 +1,6 @@
 locals {
   rendered_name = "${var.application}-${var.environment}-${var.name}"
+  suffix        = var.fifo ? ".fifo" : ""
 
   governance_tags = {
     Application = var.application
@@ -10,118 +11,107 @@ locals {
 
   tags = merge(var.tags, local.governance_tags)
 
-  # SQS requires an explicit FIFO name to end in .fifo, and the suffix counts toward the
-  # 80-character limit. It is appended once, here, and never to the Name tag.
-  queue_name = var.queue.fifo ? "${local.rendered_name}.fifo" : local.rendered_name
+  deduplication_scope               = var.fifo ? coalesce(var.deduplication_scope, "queue") : null
+  fifo_throughput_limit             = var.fifo ? coalesce(var.fifo_throughput_limit, "perQueue") : null
+  kms_data_key_reuse_period_seconds = var.encryption == "customer_key" ? coalesce(var.kms_data_key_reuse_period_seconds, 300) : null
 
-  # The producer type comes from the ARN service field; variables.tf has already checked
-  # the full ARN, so "unknown" appears only while a validation error is being reported.
-  producer_types = {
-    for key, arn in var.producers : key => lookup(
-      {
-        sns    = "sns"
-        s3     = "s3"
-        events = "eventbridge"
-        iam    = "iam_role"
-      },
-      try(split(":", arn)[2], ""),
-      "unknown",
-    )
+  own_dead_letter_queue = var.dead_letter_queue.create && var.dead_letter_queue.existing == null
+
+  access = {
+    consumer = {
+      sid         = "Receive"
+      actions     = ["sqs:ChangeMessageVisibility", "sqs:DeleteMessage", "sqs:GetQueueAttributes", "sqs:GetQueueUrl", "sqs:ReceiveMessage"]
+      key_actions = ["kms:Decrypt"]
+    }
+
+    producer = {
+      sid         = "Send"
+      actions     = ["sqs:GetQueueUrl", "sqs:SendMessage"]
+      key_actions = ["kms:Decrypt", "kms:GenerateDataKey"]
+    }
   }
 
-  producer_service_principals = {
-    sns         = "sns.amazonaws.com"
-    s3          = "s3.amazonaws.com"
-    eventbridge = "events.amazonaws.com"
+  access_policy_json = {
+    for level, access in local.access : level => jsonencode({
+      Version = "2012-10-17"
+      Statement = concat(
+        [{
+          Sid      = "${access.sid}Messages"
+          Effect   = "Allow"
+          Action   = access.actions
+          Resource = aws_sqs_queue.this.arn
+        }],
+        [
+          for encryption in [var.encryption] : {
+            Sid      = "KeyTo${access.sid}"
+            Effect   = "Allow"
+            Action   = access.key_actions
+            Resource = var.kms_key_arn
+          } if encryption == "customer_key"
+        ],
+      )
+    })
   }
 
-  consumer_actions = [
-    "sqs:ChangeMessageVisibility",
-    "sqs:DeleteMessage",
-    "sqs:GetQueueAttributes",
-    "sqs:ReceiveMessage",
-  ]
+  producers_by_service = {
+    for arn in values(var.producers) : split(":", arn)[2] => arn...
+  }
 
-  # Built with jsonencode rather than aws_iam_policy_document so the rendered policy is
-  # plain data that unit tests can inspect under mock_provider. Version is always set,
-  # because a queue policy without it can hang create or update.
+  deny_without_tls = {
+    Sid       = "DenyWithoutTls"
+    Effect    = "Deny"
+    Principal = { AWS = "*" }
+    Action    = "sqs:*"
+    Condition = { Bool = { "aws:SecureTransport" = "false" } }
+  }
+
   queue_policy = jsonencode({
     Version = "2012-10-17"
     Statement = concat(
+      [merge(local.deny_without_tls, { Resource = aws_sqs_queue.this.arn })],
       [
-        {
-          Sid       = "DenyInsecureTransport"
-          Effect    = "Deny"
-          Principal = "*"
-          Action    = "sqs:*"
-          Resource  = aws_sqs_queue.this.arn
-          Condition = {
-            Bool = {
-              "aws:SecureTransport" = "false"
-            }
-          }
-        },
-      ],
-      [
-        for key, arn in var.producers : {
-          Sid    = "Producer${key}"
-          Effect = "Allow"
-          Principal = {
-            Service = lookup(local.producer_service_principals, local.producer_types[key], "unknown")
-          }
-          Action   = ["sqs:SendMessage"]
-          Resource = aws_sqs_queue.this.arn
-          Condition = {
-            (local.producer_types[key] == "s3" ? "ArnLike" : "ArnEquals") = {
-              "aws:SourceArn" = arn
-            }
-            # S3 bucket ARNs carry no account, so S3 is scoped to the caller's account.
-            StringEquals = {
-              "aws:SourceAccount" = local.producer_types[key] == "s3" ? data.aws_caller_identity.current.account_id : try(split(":", arn)[4], "")
-            }
-          }
-        } if local.producer_types[key] != "iam_role"
-      ],
-      [
-        for key, arn in var.producers : {
-          Sid    = "Producer${key}"
-          Effect = "Allow"
-          Principal = {
-            AWS = arn
-          }
-          Action   = ["sqs:SendMessage"]
-          Resource = aws_sqs_queue.this.arn
-        } if local.producer_types[key] == "iam_role"
-      ],
-      # One statement over all roles, so the plan never filters on a role ARN that may be unknown.
-      [
-        for roles in [values(var.event_sources)] : {
-          Sid    = "ConsumerRoles"
-          Effect = "Allow"
-          Principal = {
-            AWS = roles
-          }
-          Action   = local.consumer_actions
-          Resource = aws_sqs_queue.this.arn
-        } if length(roles) > 0
-      ],
-      [
-        for key, statement in var.queue_policy_statements : merge(
+        for service, arns in local.producers_by_service : merge(
           {
-            Sid    = key
-            Effect = statement.effect
+            Sid      = "Producer${title(service)}"
+            Effect   = "Allow"
+            Resource = aws_sqs_queue.this.arn
+            Action   = service == "iam" ? local.access.producer.actions : ["sqs:SendMessage"]
             Principal = {
-              for type, identifiers in { for principal in statement.principals : principal.type => principal.identifiers... } :
-              type => distinct(flatten(identifiers))
+              (service == "iam" ? "AWS" : "Service") = service == "iam" ? sort(distinct(arns)) : ["${service}.amazonaws.com"]
             }
+          },
+          service == "iam" ? {} : {
+            Condition = merge(
+              { ArnLike = { "aws:SourceArn" = sort(distinct(arns)) } },
+              service == "s3" ? { StringEquals = { "aws:SourceAccount" = data.aws_caller_identity.current.account_id } } : {},
+            )
+          },
+        )
+      ],
+      [
+        for arns in [values(var.consumers)] : {
+          Sid       = "Consumers"
+          Effect    = "Allow"
+          Principal = { AWS = sort(distinct(arns)) }
+          Action    = local.access.consumer.actions
+          Resource  = aws_sqs_queue.this.arn
+        } if length(arns) > 0
+      ],
+      [
+        for label, statement in var.policy_statements : merge(
+          {
+            Sid      = label
+            Effect   = statement.effect
             Action   = statement.actions
             Resource = aws_sqs_queue.this.arn
+            Principal = {
+              for type, names in { AWS = statement.aws_principals, Service = statement.service_principals } : type => names if length(names) > 0
+            }
           },
           length(statement.conditions) == 0 ? {} : {
             Condition = {
-              for test in distinct([for condition in statement.conditions : condition.test]) : test => {
-                for variable, values in { for condition in statement.conditions : condition.variable => condition.values... if condition.test == test } :
-                variable => distinct(flatten(values))
+              for test in distinct(statement.conditions[*].test) : test => {
+                for condition in statement.conditions : condition.variable => condition.values if condition.test == test
               }
             }
           },
@@ -130,50 +120,49 @@ locals {
     )
   })
 
-  consumer_policy = jsonencode({
-    Version = "2012-10-17"
-    Statement = [
-      {
-        Sid      = "ConsumeQueueMessages"
-        Effect   = "Allow"
-        Action   = local.consumer_actions
-        Resource = aws_sqs_queue.this.arn
-      },
-      {
-        Sid      = "DecryptQueueMessages"
-        Effect   = "Allow"
-        Action   = ["kms:Decrypt"]
-        Resource = data.aws_kms_key.this.arn
-      },
-    ]
-  })
+  policy_principals = length(flatten([for statement in jsondecode(local.queue_policy).Statement : values(statement.Principal)]))
+  policy_conditions = length(flatten([for statement in jsondecode(local.queue_policy).Statement : [for variables in values(try(statement.Condition, {})) : keys(variables)]]))
 
-  redrive_policy = jsonencode({
-    deadLetterTargetArn = var.dead_letter_queue_arn
-    maxReceiveCount     = var.max_receive_count
-  })
+  thresholds = merge(
+    { dead_letter_messages = 1, oldest_message_age = max(1, floor(var.message_retention_seconds / 2)) },
+    var.alarms.thresholds,
+  )
 
-  oldest_message_age_threshold = lookup(var.alarms.thresholds, "queue_oldest_message_age", floor(var.queue.message_retention_seconds / 2))
+  possible_alarms = {
+    dead_letter_messages = {
+      queue       = "${local.rendered_name}-dlq${local.suffix}"
+      metric_name = "ApproximateNumberOfMessagesVisible"
+      description = "Messages failed ${var.dead_letter_queue.max_receive_count} times and are in the dead-letter queue. Find the error in the logs of the consumer, fix it, then move them back with a dead-letter queue redrive."
+      enabled     = local.own_dead_letter_queue
+    }
 
-  alarm_definitions = {
-    queue_oldest_message_age = {
-      description = "The oldest message in SQS queue ${local.queue_name} has waited at least ${local.oldest_message_age_threshold} seconds; messages are deleted after ${var.queue.message_retention_seconds} seconds. Check that the consumers are running, not failing or throttled, and scaled for the load."
-      namespace   = "AWS/SQS"
+    oldest_message_age = {
+      queue       = "${local.rendered_name}${local.suffix}"
       metric_name = "ApproximateAgeOfOldestMessage"
-      dimensions = {
-        QueueName = aws_sqs_queue.this.name
-      }
+      description = "The oldest message waits too long. After ${var.message_retention_seconds} seconds AWS deletes it. Check that the consumers run without errors, and add more of them."
+      enabled     = true
+    }
+
+    backlog = {
+      queue       = "${local.rendered_name}${local.suffix}"
+      metric_name = "ApproximateNumberOfMessagesVisible"
+      description = "More messages wait than you expect. Check that the consumers run without errors, and add more of them."
+      enabled     = contains(keys(var.alarms.thresholds), "backlog")
+    }
+  }
+
+  alarms = {
+    for key, alarm in local.possible_alarms : key => {
+      description         = alarm.description
+      namespace           = "AWS/SQS"
+      metric_name         = alarm.metric_name
+      dimensions          = { QueueName = alarm.queue }
       statistic           = "Maximum"
       period              = 300
       evaluation_periods  = 1
       comparison_operator = "GreaterThanOrEqualToThreshold"
-      threshold           = local.oldest_message_age_threshold
-      # The metric is reported only while the queue holds a message.
-      treat_missing_data = "notBreaching"
-    }
+      threshold           = local.thresholds[key]
+      treat_missing_data  = "notBreaching"
+    } if var.alarms.create && alarm.enabled && !contains(var.alarms.disabled, key)
   }
-
-  alarms = var.alarms.create ? {
-    for key, alarm in local.alarm_definitions : key => alarm if !contains(var.alarms.disabled, key)
-  } : {}
 }
