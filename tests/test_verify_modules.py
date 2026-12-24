@@ -418,6 +418,21 @@ class RebuiltModuleStandardTests(unittest.TestCase):
         for tool in verify_modules.TOOLS:
             self.assertIn(tool, found)
 
+    def test_only_the_known_missing_provider_is_skipped(self):
+        def validate(alias):
+            message = f'Error: missing provider provider["registry.terraform.io/hashicorp/aws"].{alias}'
+            self.patch(
+                verify_modules.subprocess, "run",
+                lambda command, **_: subprocess.CompletedProcess(command, 1, stdout="", stderr=message),
+            )
+            return verify_modules.run(
+                ["terraform", "validate"], self.module, allowed_errors=verify_modules.VALIDATE_SKIPS
+            )
+
+        self.assertFalse(validate("us_east_1"))
+        with self.assertRaises(AssertionError):
+            validate("other")
+
     def test_failure_names_the_module_and_not_the_scratch_copy(self):
         with self.assertRaisesRegex(AssertionError, "failed in modules/aws/messaging/queue\n"):
             verify_modules.run(["false"], self.scratch() / "modules/aws/messaging/queue")

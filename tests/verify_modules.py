@@ -283,7 +283,12 @@ def scratch_copy(scratch):
         tf.write_text(localise_sources(tf.read_text(), scratch, tf.parent))
 
 
-VALIDATE_SKIPS = ("Failed to load plugin schemas", "Provider configuration not present")
+# The last message: network/route53/zone gets its us-east-1 provider from the caller, and validate checks it alone.
+VALIDATE_SKIPS = (
+    "Failed to load plugin schemas",
+    "Provider configuration not present",
+    'missing provider provider["registry.terraform.io/hashicorp/aws"].us_east_1',
+)
 
 
 def tool_steps(module, scratch):
