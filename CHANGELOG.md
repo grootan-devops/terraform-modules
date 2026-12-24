@@ -43,6 +43,8 @@ changed, and AWS builds many resources again.** Read the README of a module befo
   protected against deletion by default. **AWS makes a new load balancer with a new DNS name.** Build the new one first, then change DNS.
 - **Breaking:** `network/cloudfront` is new from scratch: private origins, functions, own policies, many customers in one setup, and a test copy. The inputs have new names. Without `logs` nothing is written.
 - **Breaking:** `storage/efs` is new from scratch. Give it your security groups. Access without TLS is refused, and root of a client counts as nobody until you allow it.
+- **Breaking:** `compute/ec2` is new from scratch: `single` is one server without a template, with a fixed address, data disks that stay and a schedule, and `group` is an Auto Scaling group
+  with scaling, forecast, lifecycle hooks and rolling updates. Give it your security groups. Backups come from an existing plan. AWS makes the servers again.
 - **Breaking:** `network/waf` is new from scratch. Three free rule sets of AWS block by default. `association_arns` is a map, and your own rules are in one rule group. The web ACL is made again.
 - **Breaking:** `database/documentdb` is new from scratch: serverless, copies in other Regions, restore, clones and alerts. The password comes from a secret of yours. The default is two instances, not three.
 - **Breaking:** the database modules create no security group any more. Give them yours in `security_group_ids`.

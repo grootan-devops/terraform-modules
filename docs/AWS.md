@@ -28,6 +28,7 @@ All AWS modules are organized into functional domain categories under `modules/a
 | **Analytics** | [`modules/aws/analytics/opensearch/domain`](../modules/aws/analytics/opensearch/domain) | `aws_opensearch_domain`, `aws_opensearch_domain_saml_options`, `aws_security_group` | Encryption at Rest and In Transit |
 | | [`modules/aws/analytics/opensearch/serverless`](../modules/aws/analytics/opensearch/serverless) | `aws_opensearchserverless_collection`, `aws_opensearchserverless_collection_group`, `aws_opensearchserverless_security_policy`, `aws_opensearchserverless_access_policy` | KMS-encrypted Collections |
 | **Compute** | [`modules/aws/compute/batch`](../modules/aws/compute/batch) | `aws_batch_compute_environment`, `aws_batch_job_queue`, `aws_batch_job_definition` | SOC2 Type II |
+| | [`modules/aws/compute/ec2`](../modules/aws/compute/ec2) | `aws_instance`, `aws_autoscaling_group`, `aws_launch_template`, `aws_ebs_volume`, `aws_eip` | IMDSv2 only, KMS-encrypted, no SSH key, private |
 | | [`modules/aws/compute/ecr`](../modules/aws/compute/ecr) | `aws_ecr_repository`, `aws_ecr_lifecycle_policy`, `aws_ecrpublic_repository`, `aws_ecr_pull_through_cache_rule` | Fixed Tags, KMS-encrypted |
 | | [`modules/aws/compute/ecs`](../modules/aws/compute/ecs) | `aws_ecs_cluster`, `aws_ecs_task_definition`, `aws_ecs_service` | AWS Container Security |
 | | [`modules/aws/compute/eks/cluster`](../modules/aws/compute/eks/cluster) | `aws_eks_cluster`, `aws_eks_access_entry`, `aws_eks_identity_provider_config` | CIS EKS Benchmark v1.4 |

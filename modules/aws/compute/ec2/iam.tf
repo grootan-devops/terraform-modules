@@ -1,17 +1,28 @@
+resource "terraform_data" "region" {
+  input = local.region
+
+  lifecycle {
+    ignore_changes = [input]
+  }
+}
+
 module "role" {
   source = "../../security/iam/role"
-  count  = local.create_role ? 1 : 0
+  count  = var.role == null ? 1 : 0
 
-  application = var.application
-  environment = var.environment
-  name        = var.name
-  tags        = var.tags
-  description = "EC2 instance role of ${local.rendered_name}"
-  path        = var.instance_profile.path
+  application              = var.application
+  environment              = var.environment
+  name                     = "${var.name}-ec2-${terraform_data.region.output}"
+  description              = "Rights of the servers ${local.rendered_name}."
+  tags                     = var.tags
+  trusted_services         = ["ec2.amazonaws.com"]
+  managed_policy_arns      = local.managed_policy_arns
+  inline_policies          = { for name, policy in var.inline_policies : name => { json = policy } }
+  permissions_boundary_arn = var.permissions_boundary_arn
+}
 
-  trusted_services    = [local.instance_role_service]
-  managed_policy_arns = values(local.managed_policy_arns)
-  inline_policies     = { for name, policy in var.instance_profile.inline_policies : name => { json = policy } }
-
-  permissions_boundary_arn = local.role_permissions_boundary_arn
+resource "aws_iam_instance_profile" "this" {
+  name = "${local.short_name}-ec2-${terraform_data.region.output}"
+  role = local.role_name
+  tags = local.tags
 }

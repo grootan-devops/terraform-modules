@@ -10,155 +10,207 @@ terraform {
 }
 
 provider "aws" {
-  region = "us-east-1"
-}
-
-data "aws_caller_identity" "current" {}
-
-data "aws_partition" "current" {}
-
-variable "vpc_id" {
-  description = "VPC ID, for example network/vpc output id."
-  type        = string
-}
-
-variable "private_subnet_ids" {
-  description = "Private subnets in three AZs, for example network/vpc output subnet_ids[\"private\"]."
-  type        = list(string)
-}
-
-variable "vpc_cidr" {
-  description = "VPC IPv4 CIDR, for the egress rule to the VPC endpoints."
-  type        = string
-  default     = "10.0.0.0/16"
-}
-
-variable "target_group_arn" {
-  description = "Target group of the load balancer in front of the fleet (network/load-balancer), same account, Region and VPC."
-  type        = string
-}
-
-variable "alb_security_group_id" {
-  description = "Security group of the load balancer; the instances accept traffic on 8080 from it only."
-  type        = string
-}
-
-variable "sns_topic_arn" {
-  description = "SNS topic for alarm notifications (integration/sns)."
-  type        = string
-}
-
-variable "dr_vault_arn" {
-  description = "Backup vault in another Region that receives a copy of each recovery point."
-  type        = string
-}
-
-locals {
-  # The Auto Scaling service-linked role launches the instances and needs the key (KP1, KP2). It must
-  # exist before the key policy names it: create it in the account foundation stack first.
-  autoscaling_service_linked_role_arn = "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:role/aws-service-role/autoscaling.amazonaws.com/AWSServiceRoleForAutoScaling"
+  region = "eu-west-1"
 }
 
 module "kms" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
 
-  application = "orders"
+  application = "shop"
   environment = "prod"
-  name        = "web-ebs"
+  name        = "servers"
 
-  # KP1: encrypt, decrypt, re-encrypt, data keys, describe. KP2: CreateGrant with GrantIsForAWSResource.
-  key_user_arns   = { asg_slr = local.autoscaling_service_linked_role_arn }
-  grant_user_arns = { asg_slr = local.autoscaling_service_linked_role_arn }
+  key_user_arns   = { scaling = "arn:aws:iam::111122223333:role/aws-service-role/autoscaling.amazonaws.com/AWSServiceRoleForAutoScaling" }
+  grant_user_arns = { scaling = "arn:aws:iam::111122223333:role/aws-service-role/autoscaling.amazonaws.com/AWSServiceRoleForAutoScaling" }
+
+  service_principals = {
+    alarms = {
+      service         = "cloudwatch.amazonaws.com"
+      actions         = ["kms:GenerateDataKey", "kms:Decrypt"]
+      source_accounts = ["111122223333"]
+    }
+    events = {
+      service            = "events.amazonaws.com"
+      actions            = ["kms:GenerateDataKey", "kms:Decrypt"]
+      encryption_context = { "aws:sns:topicArn" = "arn:aws:sns:eu-west-1:111122223333:shop-prod-servers" }
+    }
+  }
 }
 
-# Three AZs, two instance types with a 30 percent Spot share above two On-Demand instances, load
-# balancer traffic, a gp3 data volume, alarms to SNS, backup with a cross-Region copy.
-module "ec2" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/compute/ec2?ref=<version>"
+module "vpc" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/vpc?ref=<version>"
 
-  application = "orders"
+  application = "shop"
+  environment = "prod"
+  name        = "servers"
+  cidr_block  = "10.0.0.0/16"
+  encryption  = "aws_key"
+
+  subnets = {
+    public = {
+      type        = "public"
+      cidr_blocks = { "eu-west-1a" = "10.0.0.0/24", "eu-west-1b" = "10.0.1.0/24" }
+    }
+    private = {
+      type        = "private"
+      cidr_blocks = { "eu-west-1a" = "10.0.10.0/24", "eu-west-1b" = "10.0.11.0/24" }
+    }
+  }
+}
+
+module "load_balancer_security_group" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/security-group?ref=<version>"
+
+  application = "shop"
+  environment = "prod"
+  name        = "web-load-balancer"
+  vpc_id      = module.vpc.id
+  ingress     = { office = { cidr_ipv4 = "10.0.0.0/16", from_port = 443, to_port = 443 } }
+  egress      = { web = { cidr_ipv4 = "10.0.10.0/23", from_port = 8080, to_port = 8080 } }
+}
+
+#trivy:ignore:AWS-0104
+module "server_security_group" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/security-group?ref=<version>"
+
+  application = "shop"
+  environment = "prod"
+  name        = "servers"
+  vpc_id      = module.vpc.id
+  ingress     = { web = { security_group_id = module.load_balancer_security_group.id, from_port = 8080, to_port = 8080 } }
+  egress      = { https = { cidr_ipv4 = "0.0.0.0/0", from_port = 443, to_port = 443, description = "Session Manager and updates" } }
+}
+
+module "load_balancer" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/load-balancer?ref=<version>"
+
+  application = "shop"
   environment = "prod"
   name        = "web"
+
+  type               = "application"
+  subnet_ids         = module.vpc.subnet_ids["private"]
+  security_group_ids = [module.load_balancer_security_group.id]
+  vpc_id             = module.vpc.id
+  certificate_arn    = "arn:aws:acm:eu-west-1:111122223333:certificate/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
+
+  target_groups = { web = { target_type = "instance", port = 8080, health_path = "/health" } }
+  listeners     = { https = { port = 443, forward_to = "web" } }
+}
+
+module "alerts" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
+
+  application = "shop"
+  environment = "prod"
+  name        = "servers"
   kms_key_arn = module.kms.arn
-  tags        = { Team = "storefront" }
+  publishers  = { alarms = "arn:aws:cloudwatch:eu-west-1:111122223333:alarm:*" }
 
-  network = {
-    vpc_id     = var.vpc_id
-    subnet_ids = var.private_subnet_ids
-  }
-
-  image = {
-    ssm_parameter_name = "/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64"
-  }
-
-  instance = {
-    types     = ["m7i.large", "m6i.large"]
-    user_data = "#!/bin/bash\ndnf install -y nginx\nsystemctl enable --now nginx\n"
-  }
-
-  root_volume = { size = 30, type = "gp3" }
-
-  data_volumes = {
-    data = { device_name = "/dev/sdf", size = 100, type = "gp3", throughput = 250 }
-  }
-
-  security_group = {
-    ingress = {
-      alb = { ip_protocol = "tcp", from_port = 8080, to_port = 8080, referenced_security_group_id = var.alb_security_group_id, description = "From the load balancer" }
-    }
-    egress = {
-      https = { ip_protocol = "tcp", from_port = 443, to_port = 443, cidr_ipv4 = var.vpc_cidr, description = "HTTPS to VPC endpoints" }
+  policy_statements = {
+    EventBridge = {
+      actions            = ["SNS:Publish"]
+      service_principals = ["events.amazonaws.com"]
+      conditions         = [{ test = "StringEquals", variable = "aws:SourceAccount", values = ["111122223333"] }]
     }
   }
+}
+
+module "backup" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/backup?ref=<version>"
+
+  application = "shop"
+  environment = "prod"
+  name        = "servers"
+  kms_key_arn = module.kms.arn
+
+  plans = { daily = { resources = { tags = { Backup = "daily" } } } }
+}
+
+module "web" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/compute/ec2?ref=<version>"
+
+  application = "shop"
+  environment = "prod"
+  name        = "web"
+  tags        = { Team = "web" }
+
+  instance_type      = "m7g.large"
+  security_group_ids = [module.server_security_group.id]
+  target_group_arns  = module.load_balancer.target_group_arns
+  kms_key_arn        = module.kms.arn
+  root_disk          = { size = 30, iops = 4000, throughput = 250 }
+  data_disks         = { cache = { device_name = "/dev/sdf", size = 50 } }
+
+  user_data = <<-EOT
+    #!/bin/bash
+    dnf install -y nginx
+    systemctl enable --now nginx
+  EOT
 
   group = {
-    min_size                = 3
-    max_size                = 9
-    default_instance_warmup = 120
+    subnet_ids           = module.vpc.subnet_ids["private"]
+    min_size             = 2
+    max_size             = 10
+    other_instance_types = ["m8g.large", "m6g.large"]
+    max_age_days         = 30
   }
 
-  purchase = {
-    on_demand_base_capacity         = 2
-    on_demand_percentage_above_base = 70
-    spot_allocation_strategy        = "price-capacity-optimized"
+  spot = { percent = 50, on_demand_base = 2 }
+
+  scaling = {
+    cpu      = 50
+    forecast = "watch"
+    requests = {
+      per_server        = 1000
+      load_balancer_arn = module.load_balancer.arn
+      target_group      = "web"
+    }
+    schedules = {
+      morning = { cron = "0 7 * * 1-5", timezone = "Europe/Dublin", min_size = 4 }
+      evening = { cron = "0 20 * * 1-5", timezone = "Europe/Dublin", min_size = 2 }
+    }
   }
 
-  target_group_arns = { web = var.target_group_arn }
-
-  instance_refresh = {
-    min_healthy_percentage = 90
-    max_healthy_percentage = 120
-    instance_warmup        = 120
+  rolling_update = {
+    max_healthy = 150
+    checkpoints = { percentages = [20, 100], wait_seconds = 600 }
   }
 
-  backup = {
-    retention_days    = 35
-    copy_to_vault_arn = var.dr_vault_arn
+  lifecycle_hooks = {
+    copy-logs = { on = "terminate", wait_seconds = 300, if_no_answer = "CONTINUE" }
   }
 
-  alarms = {
-    create        = true
-    sns_topic_arn = var.sns_topic_arn
-    thresholds    = { cpu_high = 80 }
-  }
+  alarms = { create = true, sns_topic_arn = module.alerts.arn, thresholds = { cpu = 85 } }
+  alerts = { servers = { sns_topic_arn = module.alerts.arn } }
 }
 
-output "autoscaling_group_name" {
-  description = "Auto Scaling group name, for compute/auto-scaling policies."
-  value       = module.ec2.autoscaling_group_name
-}
+module "reports" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/compute/ec2?ref=<version>"
 
-output "launch_template_id" {
-  description = "Launch template ID."
-  value       = module.ec2.launch_template_id
-}
+  application = "shop"
+  environment = "prod"
+  name        = "reports"
 
-output "security_group_id" {
-  description = "Instance security group ID."
-  value       = module.ec2.security_group_id
-}
+  instance_type      = "t4g.medium"
+  cpu_credits        = "standard"
+  security_group_ids = [module.server_security_group.id]
+  kms_key_arn        = module.kms.arn
+  data_disks         = { files = { device_name = "/dev/sdf", size = 100 } }
+  backup             = { plan_id = module.backup.plan_ids["daily"], role_arn = module.backup.role_arn }
 
-output "alarm_arns" {
-  description = "Alarm key to ARN."
-  value       = module.ec2.alarm_arns
+  single = {
+    subnet_id  = module.vpc.subnet_ids["public"][0]
+    private_ip = "10.0.0.10"
+    elastic_ip = {}
+
+    schedule = {
+      start    = "cron(0 7 ? * MON-FRI *)"
+      stop     = "cron(0 19 ? * MON-FRI *)"
+      timezone = "Europe/Dublin"
+    }
+  }
+
+  alarms = { create = true, sns_topic_arn = module.alerts.arn, disabled = ["disk_check"] }
+  alerts = { state = { sns_topic_arn = module.alerts.arn, events = ["terminated"] } }
 }

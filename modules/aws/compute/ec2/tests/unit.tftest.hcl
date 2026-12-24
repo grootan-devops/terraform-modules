@@ -1,2029 +1,2759 @@
+variables {
+  application        = "shop"
+  environment        = "prod"
+  name               = "web"
+  instance_type      = "t4g.small"
+  security_group_ids = ["sg-0a1b2c3d4e5f60001"]
+  kms_key_arn        = "arn:aws:kms:us-east-1:111122223333:key/11111111-1111-4111-8111-111111111111"
+  single             = { subnet_id = "subnet-0a1b2c3d4e5f60001" }
+}
+
 mock_provider "aws" {
+
+
   mock_data "aws_caller_identity" {
-    defaults = {
-      account_id = "111122223333"
-      arn        = "arn:aws:iam::111122223333:role/terraform"
-      user_id    = "AROAEXAMPLEID:terraform"
-    }
+    defaults = { account_id = "111122223333" }
   }
 
   mock_data "aws_partition" {
-    defaults = {
-      partition          = "aws"
-      dns_suffix         = "amazonaws.com"
-      reverse_dns_prefix = "com.amazonaws"
-    }
+    defaults = { partition = "aws" }
   }
 
   mock_data "aws_region" {
-    defaults = {
-      region      = "us-east-1"
-      name        = "us-east-1"
-      description = "US East (N. Virginia)"
-      endpoint    = "ec2.us-east-1.amazonaws.com"
-    }
+    defaults = { region = "us-east-1" }
+  }
+
+  mock_data "aws_subnet" {
+    defaults = { availability_zone = "us-east-1a" }
   }
 
   mock_data "aws_kms_key" {
-    defaults = {
-      arn            = "arn:aws:kms:us-east-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
-      key_state      = "Enabled"
-      enabled        = true
-      key_manager    = "CUSTOMER"
-      key_spec       = "SYMMETRIC_DEFAULT"
-      key_usage      = "ENCRYPT_DECRYPT"
-      aws_account_id = "111122223333"
-    }
-  }
-
-  mock_data "aws_ami" {
-    defaults = {
-      id               = "ami-0123456789abcdef0"
-      image_id         = "ami-0123456789abcdef0"
-      state            = "available"
-      architecture     = "x86_64"
-      root_device_type = "ebs"
-      root_device_name = "/dev/xvda"
-      block_device_mappings = [
-        { device_name = "/dev/xvda", ebs = { volume_size = "8", volume_type = "gp3", encrypted = "false" }, no_device = "", virtual_name = "" },
-      ]
-    }
+    defaults = { arn = "arn:aws:kms:us-east-1:111122223333:key/11111111-1111-4111-8111-111111111111", enabled = true, key_manager = "CUSTOMER", key_spec = "SYMMETRIC_DEFAULT", key_state = "Enabled", key_usage = "ENCRYPT_DECRYPT" }
   }
 
   mock_data "aws_ssm_parameter" {
-    defaults = {
-      type           = "String"
-      insecure_value = "ami-0fedcba9876543210"
-      value          = "ami-0fedcba9876543210"
-    }
+    defaults = { type = "String", insecure_value = "ami-0aaaaaaaaaaaaaaa1" }
   }
 
-  # availability_zone is left to the mock, which generates a distinct value per subnet: three subnets
-  # in three AZs of one VPC.
-  mock_data "aws_subnet" {
-    defaults = {
-      vpc_id                  = "vpc-0123456789abcdef0"
-      map_public_ip_on_launch = false
-    }
+  mock_data "aws_ami" {
+    defaults = { id = "ami-0aaaaaaaaaaaaaaa1", state = "available", root_device_type = "ebs", root_device_name = "/dev/xvda", architecture = "arm64", platform_details = "Linux/UNIX", block_device_mappings = [] }
   }
 
   mock_data "aws_ec2_instance_type" {
-    defaults = {
-      supported_architectures     = ["x86_64"]
-      ebs_encryption_support      = "supported"
-      supported_root_device_types = ["ebs"]
-      supported_usages_classes    = ["on-demand", "spot"]
-    }
+    defaults = { supported_architectures = ["arm64"], supported_usages_classes = ["on-demand", "spot"] }
   }
 
-  mock_data "aws_lb_target_group" {
-    defaults = {
-      vpc_id = "vpc-0123456789abcdef0"
-    }
-  }
-
-  mock_data "aws_iam_role" {
-    defaults = {
-      arn                = "arn:aws:iam::111122223333:role/existing-web"
-      assume_role_policy = "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"Service\":\"ec2.amazonaws.com\"},\"Action\":\"sts:AssumeRole\"}]}"
-      path               = "/"
-    }
-  }
-
-  mock_resource "aws_launch_template" {
-    defaults = {
-      id             = "lt-0123456789abcdef0"
-      arn            = "arn:aws:ec2:us-east-1:111122223333:launch-template/lt-0123456789abcdef0"
-      latest_version = 3
-    }
+  mock_resource "aws_instance" {
+    defaults = { id = "i-0123456789abcdef0", arn = "arn:aws:ec2:us-east-1:111122223333:instance/i-0123456789abcdef0" }
   }
 
   mock_resource "aws_autoscaling_group" {
-    defaults = {
-      id  = "orders-dev-web"
-      arn = "arn:aws:autoscaling:us-east-1:111122223333:autoScalingGroup:11111111-2222-3333-4444-555555555555:autoScalingGroupName/orders-dev-web"
-    }
+    defaults = { arn = "arn:aws:autoscaling:us-east-1:111122223333:autoScalingGroup:1:autoScalingGroupName/shop-prod-web" }
+  }
+
+  mock_resource "aws_iam_role" {
+    defaults = { arn = "arn:aws:iam::111122223333:role/mocked" }
   }
 
   mock_resource "aws_iam_instance_profile" {
-    defaults = {
-      arn = "arn:aws:iam::111122223333:instance-profile/orders-dev-web"
-    }
+    defaults = { arn = "arn:aws:iam::111122223333:instance-profile/mocked" }
   }
 
-  mock_resource "aws_security_group" {
-    defaults = {
-      id  = "sg-0aaaaaaaaaaaaaaa0"
-      arn = "arn:aws:ec2:us-east-1:111122223333:security-group/sg-0aaaaaaaaaaaaaaa0"
-    }
+  mock_resource "aws_launch_template" {
+    defaults = { id = "lt-0123456789abcdef0", latest_version = 7 }
   }
-}
 
-override_module {
-  target = module.role
-  outputs = {
-    arn       = "arn:aws:iam::111122223333:role/orders-dev-web"
-    name      = "orders-dev-web"
-    id        = "orders-dev-web"
-    unique_id = "AROAEXAMPLEROLEID0001"
+  mock_resource "aws_ec2_capacity_reservation" {
+    defaults = { id = "cr-0123456789abcdef0" }
   }
-}
 
-override_module {
-  target = module.alarms
-  outputs = {
-    alarm_arns = {
-      in_service_instances_low = "arn:aws:cloudwatch:us-east-1:111122223333:alarm:orders-dev-web-in_service_instances_low"
-      max_capacity_reached     = "arn:aws:cloudwatch:us-east-1:111122223333:alarm:orders-dev-web-max_capacity_reached"
-      status_check_failed      = "arn:aws:cloudwatch:us-east-1:111122223333:alarm:orders-dev-web-status_check_failed"
-      cpu_high                 = "arn:aws:cloudwatch:us-east-1:111122223333:alarm:orders-dev-web-cpu_high"
-    }
-    alarm_names     = {}
-    mute_rule_arns  = {}
-    mute_rule_names = {}
+  mock_resource "aws_cloudwatch_metric_alarm" {
+    defaults = { arn = "arn:aws:cloudwatch:us-east-1:111122223333:alarm:mocked" }
+  }
+
+  mock_resource "aws_cloudwatch_event_rule" {
+    defaults = { arn = "arn:aws:events:us-east-1:111122223333:rule/mocked" }
+  }
+
+  mock_resource "aws_backup_selection" {
+    defaults = { id = "selection" }
   }
 }
 
-override_module {
-  target = module.backup
-  outputs = {
-    id                   = "orders-dev-web"
-    arn                  = "arn:aws:backup:us-east-1:111122223333:backup-vault:orders-dev-web"
-    plan_ids             = { volumes = "00000000-1111-2222-3333-444444444444" }
-    plan_arns            = { volumes = "arn:aws:backup:us-east-1:111122223333:backup-plan:00000000-1111-2222-3333-444444444444" }
-    role_arn             = "arn:aws:iam::111122223333:role/orders-dev-web-backup-jobs"
-    air_gapped_vault_arn = null
-    alarm_arns           = {}
-    alert_rule_arns      = {}
+mock_provider "aws" {
+  alias = "new_image"
+
+  mock_data "aws_caller_identity" {
+    defaults = { account_id = "111122223333" }
+  }
+
+  mock_data "aws_partition" {
+    defaults = { partition = "aws" }
+  }
+
+  mock_data "aws_region" {
+    defaults = { region = "us-east-1" }
+  }
+
+  mock_data "aws_subnet" {
+    defaults = { availability_zone = "us-east-1a" }
+  }
+
+  mock_data "aws_kms_key" {
+    defaults = { arn = "arn:aws:kms:us-east-1:111122223333:key/11111111-1111-4111-8111-111111111111", enabled = true, key_manager = "CUSTOMER", key_spec = "SYMMETRIC_DEFAULT", key_state = "Enabled", key_usage = "ENCRYPT_DECRYPT" }
+  }
+
+  mock_data "aws_ssm_parameter" {
+    defaults = { type = "String", insecure_value = "ami-0bbbbbbbbbbbbbbb2" }
+  }
+
+  mock_data "aws_ami" {
+    defaults = { id = "ami-0bbbbbbbbbbbbbbb2", state = "available", root_device_type = "ebs", root_device_name = "/dev/xvda", architecture = "arm64", platform_details = "Linux/UNIX", block_device_mappings = [] }
+  }
+
+  mock_data "aws_ec2_instance_type" {
+    defaults = { supported_architectures = ["arm64"], supported_usages_classes = ["on-demand", "spot"] }
+  }
+
+  mock_resource "aws_instance" {
+    defaults = { id = "i-0123456789abcdef0", arn = "arn:aws:ec2:us-east-1:111122223333:instance/i-0123456789abcdef0" }
+  }
+
+  mock_resource "aws_autoscaling_group" {
+    defaults = { arn = "arn:aws:autoscaling:us-east-1:111122223333:autoScalingGroup:1:autoScalingGroupName/shop-prod-web" }
+  }
+
+  mock_resource "aws_iam_role" {
+    defaults = { arn = "arn:aws:iam::111122223333:role/mocked" }
+  }
+
+  mock_resource "aws_iam_instance_profile" {
+    defaults = { arn = "arn:aws:iam::111122223333:instance-profile/mocked" }
+  }
+
+  mock_resource "aws_launch_template" {
+    defaults = { id = "lt-0123456789abcdef0", latest_version = 7 }
+  }
+
+  mock_resource "aws_ec2_capacity_reservation" {
+    defaults = { id = "cr-0123456789abcdef0" }
+  }
+
+  mock_resource "aws_cloudwatch_metric_alarm" {
+    defaults = { arn = "arn:aws:cloudwatch:us-east-1:111122223333:alarm:mocked" }
+  }
+
+  mock_resource "aws_cloudwatch_event_rule" {
+    defaults = { arn = "arn:aws:events:us-east-1:111122223333:rule/mocked" }
+  }
+
+  mock_resource "aws_backup_selection" {
+    defaults = { id = "selection" }
   }
 }
 
-variables {
-  application = "orders"
-  environment = "dev"
-  name        = "web"
-  kms_key_arn = "arn:aws:kms:us-east-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
-  network = {
-    vpc_id     = "vpc-0123456789abcdef0"
-    subnet_ids = ["subnet-0aaaaaaaaaaaaaaa1", "subnet-0aaaaaaaaaaaaaaa2", "subnet-0aaaaaaaaaaaaaaa3"]
+mock_provider "aws" {
+  alias = "other_zone"
+
+  mock_data "aws_caller_identity" {
+    defaults = { account_id = "111122223333" }
   }
-  image = {
-    id = "ami-0123456789abcdef0"
+
+  mock_data "aws_partition" {
+    defaults = { partition = "aws" }
+  }
+
+  mock_data "aws_region" {
+    defaults = { region = "us-east-1" }
+  }
+
+  mock_data "aws_subnet" {
+    defaults = { availability_zone = "us-east-1b" }
+  }
+
+  mock_data "aws_kms_key" {
+    defaults = { arn = "arn:aws:kms:us-east-1:111122223333:key/11111111-1111-4111-8111-111111111111", enabled = true, key_manager = "CUSTOMER", key_spec = "SYMMETRIC_DEFAULT", key_state = "Enabled", key_usage = "ENCRYPT_DECRYPT" }
+  }
+
+  mock_data "aws_ssm_parameter" {
+    defaults = { type = "String", insecure_value = "ami-0aaaaaaaaaaaaaaa1" }
+  }
+
+  mock_data "aws_ami" {
+    defaults = { id = "ami-0aaaaaaaaaaaaaaa1", state = "available", root_device_type = "ebs", root_device_name = "/dev/xvda", architecture = "arm64", platform_details = "Linux/UNIX", block_device_mappings = [] }
+  }
+
+  mock_data "aws_ec2_instance_type" {
+    defaults = { supported_architectures = ["arm64"], supported_usages_classes = ["on-demand", "spot"] }
+  }
+
+  mock_resource "aws_instance" {
+    defaults = { id = "i-0123456789abcdef0", arn = "arn:aws:ec2:us-east-1:111122223333:instance/i-0123456789abcdef0" }
+  }
+
+  mock_resource "aws_autoscaling_group" {
+    defaults = { arn = "arn:aws:autoscaling:us-east-1:111122223333:autoScalingGroup:1:autoScalingGroupName/shop-prod-web" }
+  }
+
+  mock_resource "aws_iam_role" {
+    defaults = { arn = "arn:aws:iam::111122223333:role/mocked" }
+  }
+
+  mock_resource "aws_iam_instance_profile" {
+    defaults = { arn = "arn:aws:iam::111122223333:instance-profile/mocked" }
+  }
+
+  mock_resource "aws_launch_template" {
+    defaults = { id = "lt-0123456789abcdef0", latest_version = 7 }
+  }
+
+  mock_resource "aws_ec2_capacity_reservation" {
+    defaults = { id = "cr-0123456789abcdef0" }
+  }
+
+  mock_resource "aws_cloudwatch_metric_alarm" {
+    defaults = { arn = "arn:aws:cloudwatch:us-east-1:111122223333:alarm:mocked" }
+  }
+
+  mock_resource "aws_cloudwatch_event_rule" {
+    defaults = { arn = "arn:aws:events:us-east-1:111122223333:rule/mocked" }
+  }
+
+  mock_resource "aws_backup_selection" {
+    defaults = { id = "selection" }
   }
 }
 
-# ---------------------------------------------------------------------------------------------
-# 1. Defaults
-# ---------------------------------------------------------------------------------------------
+mock_provider "aws" {
+  alias = "intel_only"
 
-run "defaults" {
+  mock_data "aws_caller_identity" {
+    defaults = { account_id = "111122223333" }
+  }
+
+  mock_data "aws_partition" {
+    defaults = { partition = "aws" }
+  }
+
+  mock_data "aws_region" {
+    defaults = { region = "us-east-1" }
+  }
+
+  mock_data "aws_subnet" {
+    defaults = { availability_zone = "us-east-1a" }
+  }
+
+  mock_data "aws_kms_key" {
+    defaults = { arn = "arn:aws:kms:us-east-1:111122223333:key/11111111-1111-4111-8111-111111111111", enabled = true, key_manager = "CUSTOMER", key_spec = "SYMMETRIC_DEFAULT", key_state = "Enabled", key_usage = "ENCRYPT_DECRYPT" }
+  }
+
+  mock_data "aws_ssm_parameter" {
+    defaults = { type = "String", insecure_value = "ami-0aaaaaaaaaaaaaaa1" }
+  }
+
+  mock_data "aws_ami" {
+    defaults = { id = "ami-0aaaaaaaaaaaaaaa1", state = "available", root_device_type = "ebs", root_device_name = "/dev/xvda", architecture = "arm64", platform_details = "Linux/UNIX", block_device_mappings = [] }
+  }
+
+  mock_data "aws_ec2_instance_type" {
+    defaults = { supported_architectures = ["x86_64"], supported_usages_classes = ["on-demand", "spot"] }
+  }
+
+  mock_resource "aws_instance" {
+    defaults = { id = "i-0123456789abcdef0", arn = "arn:aws:ec2:us-east-1:111122223333:instance/i-0123456789abcdef0" }
+  }
+
+  mock_resource "aws_autoscaling_group" {
+    defaults = { arn = "arn:aws:autoscaling:us-east-1:111122223333:autoScalingGroup:1:autoScalingGroupName/shop-prod-web" }
+  }
+
+  mock_resource "aws_iam_role" {
+    defaults = { arn = "arn:aws:iam::111122223333:role/mocked" }
+  }
+
+  mock_resource "aws_iam_instance_profile" {
+    defaults = { arn = "arn:aws:iam::111122223333:instance-profile/mocked" }
+  }
+
+  mock_resource "aws_launch_template" {
+    defaults = { id = "lt-0123456789abcdef0", latest_version = 7 }
+  }
+
+  mock_resource "aws_ec2_capacity_reservation" {
+    defaults = { id = "cr-0123456789abcdef0" }
+  }
+
+  mock_resource "aws_cloudwatch_metric_alarm" {
+    defaults = { arn = "arn:aws:cloudwatch:us-east-1:111122223333:alarm:mocked" }
+  }
+
+  mock_resource "aws_cloudwatch_event_rule" {
+    defaults = { arn = "arn:aws:events:us-east-1:111122223333:rule/mocked" }
+  }
+
+  mock_resource "aws_backup_selection" {
+    defaults = { id = "selection" }
+  }
+}
+
+mock_provider "aws" {
+  alias = "no_spot"
+
+  mock_data "aws_caller_identity" {
+    defaults = { account_id = "111122223333" }
+  }
+
+  mock_data "aws_partition" {
+    defaults = { partition = "aws" }
+  }
+
+  mock_data "aws_region" {
+    defaults = { region = "us-east-1" }
+  }
+
+  mock_data "aws_subnet" {
+    defaults = { availability_zone = "us-east-1a" }
+  }
+
+  mock_data "aws_kms_key" {
+    defaults = { arn = "arn:aws:kms:us-east-1:111122223333:key/11111111-1111-4111-8111-111111111111", enabled = true, key_manager = "CUSTOMER", key_spec = "SYMMETRIC_DEFAULT", key_state = "Enabled", key_usage = "ENCRYPT_DECRYPT" }
+  }
+
+  mock_data "aws_ssm_parameter" {
+    defaults = { type = "String", insecure_value = "ami-0aaaaaaaaaaaaaaa1" }
+  }
+
+  mock_data "aws_ami" {
+    defaults = { id = "ami-0aaaaaaaaaaaaaaa1", state = "available", root_device_type = "ebs", root_device_name = "/dev/xvda", architecture = "arm64", platform_details = "Linux/UNIX", block_device_mappings = [] }
+  }
+
+  mock_data "aws_ec2_instance_type" {
+    defaults = { supported_architectures = ["arm64"], supported_usages_classes = ["on-demand"] }
+  }
+
+  mock_resource "aws_instance" {
+    defaults = { id = "i-0123456789abcdef0", arn = "arn:aws:ec2:us-east-1:111122223333:instance/i-0123456789abcdef0" }
+  }
+
+  mock_resource "aws_autoscaling_group" {
+    defaults = { arn = "arn:aws:autoscaling:us-east-1:111122223333:autoScalingGroup:1:autoScalingGroupName/shop-prod-web" }
+  }
+
+  mock_resource "aws_iam_role" {
+    defaults = { arn = "arn:aws:iam::111122223333:role/mocked" }
+  }
+
+  mock_resource "aws_iam_instance_profile" {
+    defaults = { arn = "arn:aws:iam::111122223333:instance-profile/mocked" }
+  }
+
+  mock_resource "aws_launch_template" {
+    defaults = { id = "lt-0123456789abcdef0", latest_version = 7 }
+  }
+
+  mock_resource "aws_ec2_capacity_reservation" {
+    defaults = { id = "cr-0123456789abcdef0" }
+  }
+
+  mock_resource "aws_cloudwatch_metric_alarm" {
+    defaults = { arn = "arn:aws:cloudwatch:us-east-1:111122223333:alarm:mocked" }
+  }
+
+  mock_resource "aws_cloudwatch_event_rule" {
+    defaults = { arn = "arn:aws:events:us-east-1:111122223333:rule/mocked" }
+  }
+
+  mock_resource "aws_backup_selection" {
+    defaults = { id = "selection" }
+  }
+}
+
+mock_provider "aws" {
+  alias = "image_gone"
+
+  mock_data "aws_caller_identity" {
+    defaults = { account_id = "111122223333" }
+  }
+
+  mock_data "aws_partition" {
+    defaults = { partition = "aws" }
+  }
+
+  mock_data "aws_region" {
+    defaults = { region = "us-east-1" }
+  }
+
+  mock_data "aws_subnet" {
+    defaults = { availability_zone = "us-east-1a" }
+  }
+
+  mock_data "aws_kms_key" {
+    defaults = { arn = "arn:aws:kms:us-east-1:111122223333:key/11111111-1111-4111-8111-111111111111", enabled = true, key_manager = "CUSTOMER", key_spec = "SYMMETRIC_DEFAULT", key_state = "Enabled", key_usage = "ENCRYPT_DECRYPT" }
+  }
+
+  mock_data "aws_ssm_parameter" {
+    defaults = { type = "String", insecure_value = "ami-0aaaaaaaaaaaaaaa1" }
+  }
+
+  mock_data "aws_ami" {
+    defaults = { id = "ami-0aaaaaaaaaaaaaaa1", state = "deregistered", root_device_type = "ebs", root_device_name = "/dev/xvda", architecture = "arm64", platform_details = "Linux/UNIX", block_device_mappings = [] }
+  }
+
+  mock_data "aws_ec2_instance_type" {
+    defaults = { supported_architectures = ["arm64"], supported_usages_classes = ["on-demand", "spot"] }
+  }
+
+  mock_resource "aws_instance" {
+    defaults = { id = "i-0123456789abcdef0", arn = "arn:aws:ec2:us-east-1:111122223333:instance/i-0123456789abcdef0" }
+  }
+
+  mock_resource "aws_autoscaling_group" {
+    defaults = { arn = "arn:aws:autoscaling:us-east-1:111122223333:autoScalingGroup:1:autoScalingGroupName/shop-prod-web" }
+  }
+
+  mock_resource "aws_iam_role" {
+    defaults = { arn = "arn:aws:iam::111122223333:role/mocked" }
+  }
+
+  mock_resource "aws_iam_instance_profile" {
+    defaults = { arn = "arn:aws:iam::111122223333:instance-profile/mocked" }
+  }
+
+  mock_resource "aws_launch_template" {
+    defaults = { id = "lt-0123456789abcdef0", latest_version = 7 }
+  }
+
+  mock_resource "aws_ec2_capacity_reservation" {
+    defaults = { id = "cr-0123456789abcdef0" }
+  }
+
+  mock_resource "aws_cloudwatch_metric_alarm" {
+    defaults = { arn = "arn:aws:cloudwatch:us-east-1:111122223333:alarm:mocked" }
+  }
+
+  mock_resource "aws_cloudwatch_event_rule" {
+    defaults = { arn = "arn:aws:events:us-east-1:111122223333:rule/mocked" }
+  }
+
+  mock_resource "aws_backup_selection" {
+    defaults = { id = "selection" }
+  }
+}
+
+mock_provider "aws" {
+  alias = "secret_parameter"
+
+  mock_data "aws_caller_identity" {
+    defaults = { account_id = "111122223333" }
+  }
+
+  mock_data "aws_partition" {
+    defaults = { partition = "aws" }
+  }
+
+  mock_data "aws_region" {
+    defaults = { region = "us-east-1" }
+  }
+
+  mock_data "aws_subnet" {
+    defaults = { availability_zone = "us-east-1a" }
+  }
+
+  mock_data "aws_kms_key" {
+    defaults = { arn = "arn:aws:kms:us-east-1:111122223333:key/11111111-1111-4111-8111-111111111111", enabled = true, key_manager = "CUSTOMER", key_spec = "SYMMETRIC_DEFAULT", key_state = "Enabled", key_usage = "ENCRYPT_DECRYPT" }
+  }
+
+  mock_data "aws_ssm_parameter" {
+    defaults = { type = "SecureString", insecure_value = "ami-0aaaaaaaaaaaaaaa1" }
+  }
+
+  mock_data "aws_ami" {
+    defaults = { id = "ami-0aaaaaaaaaaaaaaa1", state = "available", root_device_type = "ebs", root_device_name = "/dev/xvda", architecture = "arm64", platform_details = "Linux/UNIX", block_device_mappings = [] }
+  }
+
+  mock_data "aws_ec2_instance_type" {
+    defaults = { supported_architectures = ["arm64"], supported_usages_classes = ["on-demand", "spot"] }
+  }
+
+  mock_resource "aws_instance" {
+    defaults = { id = "i-0123456789abcdef0", arn = "arn:aws:ec2:us-east-1:111122223333:instance/i-0123456789abcdef0" }
+  }
+
+  mock_resource "aws_autoscaling_group" {
+    defaults = { arn = "arn:aws:autoscaling:us-east-1:111122223333:autoScalingGroup:1:autoScalingGroupName/shop-prod-web" }
+  }
+
+  mock_resource "aws_iam_role" {
+    defaults = { arn = "arn:aws:iam::111122223333:role/mocked" }
+  }
+
+  mock_resource "aws_iam_instance_profile" {
+    defaults = { arn = "arn:aws:iam::111122223333:instance-profile/mocked" }
+  }
+
+  mock_resource "aws_launch_template" {
+    defaults = { id = "lt-0123456789abcdef0", latest_version = 7 }
+  }
+
+  mock_resource "aws_ec2_capacity_reservation" {
+    defaults = { id = "cr-0123456789abcdef0" }
+  }
+
+  mock_resource "aws_cloudwatch_metric_alarm" {
+    defaults = { arn = "arn:aws:cloudwatch:us-east-1:111122223333:alarm:mocked" }
+  }
+
+  mock_resource "aws_cloudwatch_event_rule" {
+    defaults = { arn = "arn:aws:events:us-east-1:111122223333:rule/mocked" }
+  }
+
+  mock_resource "aws_backup_selection" {
+    defaults = { id = "selection" }
+  }
+}
+
+mock_provider "aws" {
+  alias = "key_disabled"
+
+  mock_data "aws_caller_identity" {
+    defaults = { account_id = "111122223333" }
+  }
+
+  mock_data "aws_partition" {
+    defaults = { partition = "aws" }
+  }
+
+  mock_data "aws_region" {
+    defaults = { region = "us-east-1" }
+  }
+
+  mock_data "aws_subnet" {
+    defaults = { availability_zone = "us-east-1a" }
+  }
+
+  mock_data "aws_kms_key" {
+    defaults = { arn = "arn:aws:kms:us-east-1:111122223333:key/11111111-1111-4111-8111-111111111111", enabled = true, key_manager = "CUSTOMER", key_spec = "SYMMETRIC_DEFAULT", key_state = "Disabled", key_usage = "ENCRYPT_DECRYPT" }
+  }
+
+  mock_data "aws_ssm_parameter" {
+    defaults = { type = "String", insecure_value = "ami-0aaaaaaaaaaaaaaa1" }
+  }
+
+  mock_data "aws_ami" {
+    defaults = { id = "ami-0aaaaaaaaaaaaaaa1", state = "available", root_device_type = "ebs", root_device_name = "/dev/xvda", architecture = "arm64", platform_details = "Linux/UNIX", block_device_mappings = [] }
+  }
+
+  mock_data "aws_ec2_instance_type" {
+    defaults = { supported_architectures = ["arm64"], supported_usages_classes = ["on-demand", "spot"] }
+  }
+
+  mock_resource "aws_instance" {
+    defaults = { id = "i-0123456789abcdef0", arn = "arn:aws:ec2:us-east-1:111122223333:instance/i-0123456789abcdef0" }
+  }
+
+  mock_resource "aws_autoscaling_group" {
+    defaults = { arn = "arn:aws:autoscaling:us-east-1:111122223333:autoScalingGroup:1:autoScalingGroupName/shop-prod-web" }
+  }
+
+  mock_resource "aws_iam_role" {
+    defaults = { arn = "arn:aws:iam::111122223333:role/mocked" }
+  }
+
+  mock_resource "aws_iam_instance_profile" {
+    defaults = { arn = "arn:aws:iam::111122223333:instance-profile/mocked" }
+  }
+
+  mock_resource "aws_launch_template" {
+    defaults = { id = "lt-0123456789abcdef0", latest_version = 7 }
+  }
+
+  mock_resource "aws_ec2_capacity_reservation" {
+    defaults = { id = "cr-0123456789abcdef0" }
+  }
+
+  mock_resource "aws_cloudwatch_metric_alarm" {
+    defaults = { arn = "arn:aws:cloudwatch:us-east-1:111122223333:alarm:mocked" }
+  }
+
+  mock_resource "aws_cloudwatch_event_rule" {
+    defaults = { arn = "arn:aws:events:us-east-1:111122223333:rule/mocked" }
+  }
+
+  mock_resource "aws_backup_selection" {
+    defaults = { id = "selection" }
+  }
+}
+
+mock_provider "aws" {
+  alias = "key_wrong_spec"
+
+  mock_data "aws_caller_identity" {
+    defaults = { account_id = "111122223333" }
+  }
+
+  mock_data "aws_partition" {
+    defaults = { partition = "aws" }
+  }
+
+  mock_data "aws_region" {
+    defaults = { region = "us-east-1" }
+  }
+
+  mock_data "aws_subnet" {
+    defaults = { availability_zone = "us-east-1a" }
+  }
+
+  mock_data "aws_kms_key" {
+    defaults = { arn = "arn:aws:kms:us-east-1:111122223333:key/11111111-1111-4111-8111-111111111111", enabled = true, key_manager = "CUSTOMER", key_spec = "RSA_2048", key_state = "Enabled", key_usage = "ENCRYPT_DECRYPT" }
+  }
+
+  mock_data "aws_ssm_parameter" {
+    defaults = { type = "String", insecure_value = "ami-0aaaaaaaaaaaaaaa1" }
+  }
+
+  mock_data "aws_ami" {
+    defaults = { id = "ami-0aaaaaaaaaaaaaaa1", state = "available", root_device_type = "ebs", root_device_name = "/dev/xvda", architecture = "arm64", platform_details = "Linux/UNIX", block_device_mappings = [] }
+  }
+
+  mock_data "aws_ec2_instance_type" {
+    defaults = { supported_architectures = ["arm64"], supported_usages_classes = ["on-demand", "spot"] }
+  }
+
+  mock_resource "aws_instance" {
+    defaults = { id = "i-0123456789abcdef0", arn = "arn:aws:ec2:us-east-1:111122223333:instance/i-0123456789abcdef0" }
+  }
+
+  mock_resource "aws_autoscaling_group" {
+    defaults = { arn = "arn:aws:autoscaling:us-east-1:111122223333:autoScalingGroup:1:autoScalingGroupName/shop-prod-web" }
+  }
+
+  mock_resource "aws_iam_role" {
+    defaults = { arn = "arn:aws:iam::111122223333:role/mocked" }
+  }
+
+  mock_resource "aws_iam_instance_profile" {
+    defaults = { arn = "arn:aws:iam::111122223333:instance-profile/mocked" }
+  }
+
+  mock_resource "aws_launch_template" {
+    defaults = { id = "lt-0123456789abcdef0", latest_version = 7 }
+  }
+
+  mock_resource "aws_ec2_capacity_reservation" {
+    defaults = { id = "cr-0123456789abcdef0" }
+  }
+
+  mock_resource "aws_cloudwatch_metric_alarm" {
+    defaults = { arn = "arn:aws:cloudwatch:us-east-1:111122223333:alarm:mocked" }
+  }
+
+  mock_resource "aws_cloudwatch_event_rule" {
+    defaults = { arn = "arn:aws:events:us-east-1:111122223333:rule/mocked" }
+  }
+
+  mock_resource "aws_backup_selection" {
+    defaults = { id = "selection" }
+  }
+}
+
+mock_provider "aws" {
+  alias = "key_other_region"
+
+  mock_data "aws_caller_identity" {
+    defaults = { account_id = "111122223333" }
+  }
+
+  mock_data "aws_partition" {
+    defaults = { partition = "aws" }
+  }
+
+  mock_data "aws_region" {
+    defaults = { region = "us-east-1" }
+  }
+
+  mock_data "aws_subnet" {
+    defaults = { availability_zone = "us-east-1a" }
+  }
+
+  mock_data "aws_kms_key" {
+    defaults = { arn = "arn:aws:kms:us-west-2:111122223333:key/11111111-1111-4111-8111-111111111111", enabled = true, key_manager = "CUSTOMER", key_spec = "SYMMETRIC_DEFAULT", key_state = "Enabled", key_usage = "ENCRYPT_DECRYPT" }
+  }
+
+  mock_data "aws_ssm_parameter" {
+    defaults = { type = "String", insecure_value = "ami-0aaaaaaaaaaaaaaa1" }
+  }
+
+  mock_data "aws_ami" {
+    defaults = { id = "ami-0aaaaaaaaaaaaaaa1", state = "available", root_device_type = "ebs", root_device_name = "/dev/xvda", architecture = "arm64", platform_details = "Linux/UNIX", block_device_mappings = [] }
+  }
+
+  mock_data "aws_ec2_instance_type" {
+    defaults = { supported_architectures = ["arm64"], supported_usages_classes = ["on-demand", "spot"] }
+  }
+
+  mock_resource "aws_instance" {
+    defaults = { id = "i-0123456789abcdef0", arn = "arn:aws:ec2:us-east-1:111122223333:instance/i-0123456789abcdef0" }
+  }
+
+  mock_resource "aws_autoscaling_group" {
+    defaults = { arn = "arn:aws:autoscaling:us-east-1:111122223333:autoScalingGroup:1:autoScalingGroupName/shop-prod-web" }
+  }
+
+  mock_resource "aws_iam_role" {
+    defaults = { arn = "arn:aws:iam::111122223333:role/mocked" }
+  }
+
+  mock_resource "aws_iam_instance_profile" {
+    defaults = { arn = "arn:aws:iam::111122223333:instance-profile/mocked" }
+  }
+
+  mock_resource "aws_launch_template" {
+    defaults = { id = "lt-0123456789abcdef0", latest_version = 7 }
+  }
+
+  mock_resource "aws_ec2_capacity_reservation" {
+    defaults = { id = "cr-0123456789abcdef0" }
+  }
+
+  mock_resource "aws_cloudwatch_metric_alarm" {
+    defaults = { arn = "arn:aws:cloudwatch:us-east-1:111122223333:alarm:mocked" }
+  }
+
+  mock_resource "aws_cloudwatch_event_rule" {
+    defaults = { arn = "arn:aws:events:us-east-1:111122223333:rule/mocked" }
+  }
+
+  mock_resource "aws_backup_selection" {
+    defaults = { id = "selection" }
+  }
+}
+
+mock_provider "aws" {
+  alias = "more_disks"
+
+  mock_data "aws_caller_identity" {
+    defaults = { account_id = "111122223333" }
+  }
+
+  mock_data "aws_partition" {
+    defaults = { partition = "aws" }
+  }
+
+  mock_data "aws_region" {
+    defaults = { region = "us-east-1" }
+  }
+
+  mock_data "aws_subnet" {
+    defaults = { availability_zone = "us-east-1a" }
+  }
+
+  mock_data "aws_kms_key" {
+    defaults = { arn = "arn:aws:kms:us-east-1:111122223333:key/11111111-1111-4111-8111-111111111111", enabled = true, key_manager = "CUSTOMER", key_spec = "SYMMETRIC_DEFAULT", key_state = "Enabled", key_usage = "ENCRYPT_DECRYPT" }
+  }
+
+  mock_data "aws_ssm_parameter" {
+    defaults = { type = "String", insecure_value = "ami-0aaaaaaaaaaaaaaa1" }
+  }
+
+  mock_data "aws_ami" {
+    defaults = { id = "ami-0aaaaaaaaaaaaaaa1", state = "available", root_device_type = "ebs", root_device_name = "/dev/xvda", architecture = "arm64", platform_details = "Linux/UNIX", block_device_mappings = [{ device_name = "/dev/sdz", ebs = { volume_size = "8" }, no_device = "", virtual_name = "" }] }
+  }
+
+  mock_data "aws_ec2_instance_type" {
+    defaults = { supported_architectures = ["arm64"], supported_usages_classes = ["on-demand", "spot"] }
+  }
+
+  mock_resource "aws_instance" {
+    defaults = { id = "i-0123456789abcdef0", arn = "arn:aws:ec2:us-east-1:111122223333:instance/i-0123456789abcdef0" }
+  }
+
+  mock_resource "aws_autoscaling_group" {
+    defaults = { arn = "arn:aws:autoscaling:us-east-1:111122223333:autoScalingGroup:1:autoScalingGroupName/shop-prod-web" }
+  }
+
+  mock_resource "aws_iam_role" {
+    defaults = { arn = "arn:aws:iam::111122223333:role/mocked" }
+  }
+
+  mock_resource "aws_iam_instance_profile" {
+    defaults = { arn = "arn:aws:iam::111122223333:instance-profile/mocked" }
+  }
+
+  mock_resource "aws_launch_template" {
+    defaults = { id = "lt-0123456789abcdef0", latest_version = 7 }
+  }
+
+  mock_resource "aws_ec2_capacity_reservation" {
+    defaults = { id = "cr-0123456789abcdef0" }
+  }
+
+  mock_resource "aws_cloudwatch_metric_alarm" {
+    defaults = { arn = "arn:aws:cloudwatch:us-east-1:111122223333:alarm:mocked" }
+  }
+
+  mock_resource "aws_cloudwatch_event_rule" {
+    defaults = { arn = "arn:aws:events:us-east-1:111122223333:rule/mocked" }
+  }
+
+  mock_resource "aws_backup_selection" {
+    defaults = { id = "selection" }
+  }
+}
+
+mock_provider "aws" {
+  alias = "root_b"
+
+  mock_data "aws_caller_identity" {
+    defaults = { account_id = "111122223333" }
+  }
+
+  mock_data "aws_partition" {
+    defaults = { partition = "aws" }
+  }
+
+  mock_data "aws_region" {
+    defaults = { region = "us-east-1" }
+  }
+
+  mock_data "aws_subnet" {
+    defaults = { availability_zone = "us-east-1a" }
+  }
+
+  mock_data "aws_kms_key" {
+    defaults = { arn = "arn:aws:kms:us-east-1:111122223333:key/11111111-1111-4111-8111-111111111111", enabled = true, key_manager = "CUSTOMER", key_spec = "SYMMETRIC_DEFAULT", key_state = "Enabled", key_usage = "ENCRYPT_DECRYPT" }
+  }
+
+  mock_data "aws_ssm_parameter" {
+    defaults = { type = "String", insecure_value = "ami-0aaaaaaaaaaaaaaa1" }
+  }
+
+  mock_data "aws_ami" {
+    defaults = { id = "ami-0aaaaaaaaaaaaaaa1", state = "available", root_device_type = "ebs", root_device_name = "/dev/xvdb", architecture = "arm64", platform_details = "Linux/UNIX", block_device_mappings = [] }
+  }
+
+  mock_data "aws_ec2_instance_type" {
+    defaults = { supported_architectures = ["arm64"], supported_usages_classes = ["on-demand", "spot"] }
+  }
+
+  mock_resource "aws_instance" {
+    defaults = { id = "i-0123456789abcdef0", arn = "arn:aws:ec2:us-east-1:111122223333:instance/i-0123456789abcdef0" }
+  }
+
+  mock_resource "aws_autoscaling_group" {
+    defaults = { arn = "arn:aws:autoscaling:us-east-1:111122223333:autoScalingGroup:1:autoScalingGroupName/shop-prod-web" }
+  }
+
+  mock_resource "aws_iam_role" {
+    defaults = { arn = "arn:aws:iam::111122223333:role/mocked" }
+  }
+
+  mock_resource "aws_iam_instance_profile" {
+    defaults = { arn = "arn:aws:iam::111122223333:instance-profile/mocked" }
+  }
+
+  mock_resource "aws_launch_template" {
+    defaults = { id = "lt-0123456789abcdef0", latest_version = 7 }
+  }
+
+  mock_resource "aws_ec2_capacity_reservation" {
+    defaults = { id = "cr-0123456789abcdef0" }
+  }
+
+  mock_resource "aws_cloudwatch_metric_alarm" {
+    defaults = { arn = "arn:aws:cloudwatch:us-east-1:111122223333:alarm:mocked" }
+  }
+
+  mock_resource "aws_cloudwatch_event_rule" {
+    defaults = { arn = "arn:aws:events:us-east-1:111122223333:rule/mocked" }
+  }
+
+  mock_resource "aws_backup_selection" {
+    defaults = { id = "selection" }
+  }
+}
+
+run "single_defaults" {
+  command = apply
+
+  assert {
+    condition     = length(aws_launch_template.this) == 0 && length(aws_autoscaling_group.this) == 0 && length(aws_instance.this) == 1
+    error_message = "A single server must have no template and no group."
+  }
+
+  assert {
+    condition     = aws_instance.this["this"].ami == "ami-0aaaaaaaaaaaaaaa1" && aws_instance.this["this"].instance_type == "t4g.small" && local.key_name == null && aws_instance.this["this"].disable_api_termination && aws_instance.this["this"].monitoring == false
+    error_message = "The server needs the newest image, its type, no key and termination protection."
+  }
+
+  assert {
+    condition     = data.aws_ssm_parameter.image[0].name == "/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-arm64"
+    error_message = "A Graviton type must take the ARM image."
+  }
+
+  assert {
+    condition     = aws_instance.this["this"].metadata_options[0].http_tokens == "required" && aws_instance.this["this"].metadata_options[0].http_put_response_hop_limit == 1 && aws_instance.this["this"].metadata_options[0].instance_metadata_tags == "disabled"
+    error_message = "Only IMDSv2 is allowed."
+  }
+
+  assert {
+    condition     = aws_instance.this["this"].root_block_device[0].encrypted && aws_instance.this["this"].root_block_device[0].kms_key_id == var.kms_key_arn && aws_instance.this["this"].root_block_device[0].volume_type == "gp3"
+    error_message = "The system disk must be gp3 and encrypted with the key."
+  }
+
+  assert {
+    condition     = aws_instance.this["this"].maintenance_options[0].auto_recovery == "default"
+    error_message = "Recovery must be on."
+  }
+
+  assert {
+    condition     = one(aws_instance.this["this"].primary_network_interface[*].network_interface_id) == aws_network_interface.this["this"].id && aws_network_interface.this["this"].subnet_id == "subnet-0a1b2c3d4e5f60001" && aws_network_interface.this["this"].security_groups == toset(["sg-0a1b2c3d4e5f60001"])
+    error_message = "The server must use its own network card with the security group."
+  }
+
+  assert {
+    condition     = length(aws_eip.this) == 0 && length(aws_eip_association.this) == 0 && length(aws_ebs_volume.this) == 0 && length(aws_scheduler_schedule.this) == 0 && length(aws_backup_selection.this) == 0
+    error_message = "Extras must be off."
+  }
+
+  assert {
+    condition     = jsonencode(local.managed_policy_arns) == jsonencode(["arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore"])
+    error_message = "The role must allow Session Manager."
+  }
+
+  assert {
+    condition     = aws_instance.this["this"].tags == tomap({ Application = "shop", Environment = "prod", Name = "shop-prod-web", ManagedBy = "Terraform" })
+    error_message = "The server needs the governance tags."
+  }
+
+  assert {
+    condition     = output.id == "i-0123456789abcdef0" && output.launch_template_id == null && output.public_ip == null && length(output.alarm_arns) == 0 && length(output.data_disk_ids) == 0
+    error_message = "The outputs must name the server."
+  }
+}
+
+run "new_image_keeps_the_server" {
+  command = apply
+
+  providers = {
+    aws = aws.new_image
+  }
+
+  assert {
+    condition     = data.aws_ami.this.id == "ami-0bbbbbbbbbbbbbbb2" && aws_instance.this["this"].ami == "ami-0aaaaaaaaaaaaaaa1"
+    error_message = "A newer Amazon Linux must not replace a single server."
+  }
+}
+
+run "chosen_image_replaces_the_server" {
   command = apply
 
   variables {
-    tags = { Team = "core", Name = "spoofed", ManagedBy = "someone-else" }
+    image = { id = "ami-0ccccccccccccccc3" }
   }
 
   assert {
-    condition     = aws_launch_template.this.metadata_options[0].http_tokens == "required" && aws_launch_template.this.metadata_options[0].http_endpoint == "enabled" && aws_launch_template.this.metadata_options[0].http_put_response_hop_limit == 1 && aws_launch_template.this.metadata_options[0].instance_metadata_tags == "disabled"
-    error_message = "IMDSv2 is required, the endpoint is enabled, hop limit 1, instance tags in IMDS off."
-  }
-
-  assert {
-    condition     = length(aws_launch_template.this.network_interfaces) == 1 && aws_launch_template.this.network_interfaces[0].device_index == 0 && aws_launch_template.this.network_interfaces[0].associate_public_ip_address == "false"
-    error_message = "One network interface at device index 0 with no public IP."
-  }
-
-  assert {
-    condition     = aws_launch_template.this.network_interfaces[0].security_groups == toset([aws_security_group.this[0].id]) && length(coalesce(aws_launch_template.this.vpc_security_group_ids, [])) == 0
-    error_message = "The module security group sits in the network interface and not at template top level."
-  }
-
-  assert {
-    condition     = length(aws_launch_template.this.block_device_mappings) == 1 && aws_launch_template.this.block_device_mappings[0].device_name == "/dev/xvda" && aws_launch_template.this.block_device_mappings[0].ebs[0].encrypted == "true" && aws_launch_template.this.block_device_mappings[0].ebs[0].kms_key_id == var.kms_key_arn && aws_launch_template.this.block_device_mappings[0].ebs[0].delete_on_termination == "true" && aws_launch_template.this.block_device_mappings[0].ebs[0].volume_type == "gp3"
-    error_message = "The root mapping uses the AMI root device name, gp3, deleted on termination, encrypted with the input key."
-  }
-
-  assert {
-    condition     = aws_launch_template.this.image_id == "ami-0123456789abcdef0" && aws_launch_template.this.instance_type == "t3.micro" && aws_launch_template.this.update_default_version && aws_launch_template.this.monitoring[0].enabled == false
-    error_message = "AMI ID path, t3.micro, update_default_version true, basic monitoring."
-  }
-
-  assert {
-    condition     = aws_autoscaling_group.this.min_size == 2 && aws_autoscaling_group.this.max_size == 4 && var.group.desired_capacity == null
-    error_message = "Group min 2, max 4, desired capacity left unmanaged (null)."
-  }
-
-  assert {
-    condition     = keys(data.aws_subnet.this) == ["0", "1", "2"] && aws_autoscaling_group.this.vpc_zone_identifier == toset(var.network.subnet_ids) && length(distinct([for subnet in data.aws_subnet.this : subnet.availability_zone])) == 3
-    error_message = "Subnets are keyed by index and span three AZs."
-  }
-
-  assert {
-    condition     = aws_autoscaling_group.this.health_check_type == "EC2" && aws_autoscaling_group.this.health_check_grace_period == 300 && aws_autoscaling_group.this.availability_zone_distribution[0].capacity_distribution_strategy == "balanced-best-effort"
-    error_message = "Health check EC2 with a 300 s grace period; balanced-best-effort AZ distribution."
-  }
-
-  assert {
-    condition     = length(aws_autoscaling_group.this.launch_template) == 1 && length(aws_autoscaling_group.this.mixed_instances_policy) == 0 && aws_autoscaling_group.this.launch_template[0].version == "3" && aws_autoscaling_group.this.launch_template[0].id == aws_launch_template.this.id
-    error_message = "A single type uses the launch_template block pinned to the numbered version."
-  }
-
-  assert {
-    condition     = length(aws_autoscaling_group.this.traffic_source) == 0 && length(aws_autoscaling_group.this.warm_pool) == 0 && length(aws_autoscaling_group.this.capacity_reservation_specification) == 0
-    error_message = "No traffic source, no warm pool and no capacity reservation preference by default."
-  }
-
-  assert {
-    condition     = length(aws_vpc_security_group_ingress_rule.this) == 0 && length(aws_vpc_security_group_egress_rule.this) == 0 && length(aws_security_group.this) == 1
-    error_message = "The module security group is created with no rules (default-deny)."
-  }
-
-  assert {
-    condition     = aws_launch_template.this.name == "orders-dev-web" && aws_autoscaling_group.this.name == "orders-dev-web" && aws_iam_instance_profile.this.name == "orders-dev-web" && aws_security_group.this[0].name == "orders-dev-web-instance"
-    error_message = "Names follow <application>-<environment>-<name>; the security group adds -instance."
-  }
-
-  assert {
-    condition     = local.tags == { Team = "core", Application = "orders", Environment = "dev", Name = "orders-dev-web", ManagedBy = "Terraform" }
-    error_message = "Four governance tags win over caller tags; caller metadata is kept."
-  }
-
-  assert {
-    condition     = aws_launch_template.this.tags == tomap(local.tags) && aws_iam_instance_profile.this.tags == tomap(local.tags) && alltrue([for tag in aws_autoscaling_group.this.tag : !tag.propagate_at_launch && local.tags[tag.key] == tag.value]) && length(aws_autoscaling_group.this.tag) == 5
-    error_message = "The template, profile and group carry local.tags; group tags are not propagated at launch."
-  }
-
-  assert {
-    condition     = length(module.role) == 1 && length(data.aws_iam_role.existing) == 0 && aws_iam_instance_profile.this.role == "orders-dev-web"
-    error_message = "The instance role is created through security/iam/role and wrapped by the profile."
-  }
-
-  assert {
-    condition     = length(module.alarms) == 0 && output.alarm_arns == {} && length(module.backup) == 1
-    error_message = "Alarms are off by default; backup is on by default."
+    condition     = aws_instance.this["this"].ami == "ami-0ccccccccccccccc3"
+    error_message = "An image that the caller sets must replace the server."
   }
 }
 
-# ---------------------------------------------------------------------------------------------
-# 2. IMDS
-# ---------------------------------------------------------------------------------------------
-
-run "imds" {
-  command = plan
-
-  variables {
-    # http_tokens is not an attribute of metadata: Terraform drops it and IMDSv2 stays required.
-    metadata = { hop_limit = 2, http_endpoint = "disabled", instance_tags = "enabled", http_tokens = "optional" }
-  }
-
-  assert {
-    condition     = aws_launch_template.this.metadata_options[0].http_put_response_hop_limit == 2 && aws_launch_template.this.metadata_options[0].http_endpoint == "disabled" && aws_launch_template.this.metadata_options[0].instance_metadata_tags == "enabled"
-    error_message = "Hop limit 2, endpoint disabled and instance tags enabled pass through."
-  }
-
-  assert {
-    condition     = aws_launch_template.this.metadata_options[0].http_tokens == "required" && !can(var.metadata.http_tokens)
-    error_message = "There is no http_tokens input; the template always requires IMDSv2 tokens."
-  }
-}
-
-# ---------------------------------------------------------------------------------------------
-# 3. EBS encryption
-# ---------------------------------------------------------------------------------------------
-
-run "ebs_encrypted" {
-  command = plan
-
-  variables {
-    root_volume = { size = 30, type = "gp3", iops = 4000, throughput = 250 }
-    data_volumes = {
-      data    = { device_name = "/dev/sdf", size = 100 }
-      scratch = { device_name = "/dev/sdg", size = 500, type = "st1", delete_on_termination = false }
-    }
-  }
-
-  assert {
-    condition     = length(aws_launch_template.this.block_device_mappings) == 3 && alltrue([for mapping in aws_launch_template.this.block_device_mappings : mapping.ebs[0].encrypted == "true" && mapping.ebs[0].kms_key_id == var.kms_key_arn])
-    error_message = "Every mapping (root and two data volumes) is encrypted with the input key."
-  }
-
-  assert {
-    condition     = alltrue([for mapping in aws_launch_template.this.block_device_mappings : mapping.ebs[0].snapshot_id == null])
-    error_message = "No mapping sets snapshot_id."
-  }
-
-  assert {
-    condition     = { for mapping in aws_launch_template.this.block_device_mappings : mapping.device_name => mapping.ebs[0].delete_on_termination } == { "/dev/xvda" = "true", "/dev/sdf" = "true", "/dev/sdg" = "false" }
-    error_message = "delete_on_termination is fixed true on the root and follows the input on data volumes."
-  }
-
-  assert {
-    condition     = aws_launch_template.this.block_device_mappings[0].ebs[0].volume_size == 30 && aws_launch_template.this.block_device_mappings[0].ebs[0].iops == 4000 && aws_launch_template.this.block_device_mappings[0].ebs[0].throughput == 250
-    error_message = "Root size, IOPS and throughput pass through."
-  }
-
-  assert {
-    condition     = local.volume_tags["Backup"] == "orders-dev-web"
-    error_message = "Launch-time volumes carry the backup selection tag."
-  }
-}
-
-# ---------------------------------------------------------------------------------------------
-# 4. Public IP opt-in
-# ---------------------------------------------------------------------------------------------
-
-run "public_ip" {
-  command = plan
-
-  variables {
-    network = {
-      vpc_id                      = "vpc-0123456789abcdef0"
-      subnet_ids                  = ["subnet-0aaaaaaaaaaaaaaa1", "subnet-0aaaaaaaaaaaaaaa2"]
-      associate_public_ip_address = true
-    }
-  }
-
-  assert {
-    condition     = aws_launch_template.this.network_interfaces[0].associate_public_ip_address == "true"
-    error_message = "associate_public_ip_address = true is passed to the interface."
-  }
-}
-
-# ---------------------------------------------------------------------------------------------
-# 5. Traffic sources
-# ---------------------------------------------------------------------------------------------
-
-run "traffic_sources" {
+run "single_with_everything" {
   command = apply
 
   variables {
-    target_group_arns = {
-      web = "arn:aws:elasticloadbalancing:us-east-1:111122223333:targetgroup/web/0123456789abcdef"
-      api = "arn:aws:elasticloadbalancing:us-east-1:111122223333:targetgroup/api/fedcba9876543210"
-    }
-  }
-
-  assert {
-    condition     = length(aws_autoscaling_group.this.traffic_source) == 2 && alltrue([for source in aws_autoscaling_group.this.traffic_source : source.type == "elbv2"]) && toset([for source in aws_autoscaling_group.this.traffic_source : source.identifier]) == toset(values(var.target_group_arns))
-    error_message = "Two target groups give two elbv2 traffic sources."
-  }
-
-  assert {
-    condition     = aws_autoscaling_group.this.health_check_type == "ELB"
-    error_message = "Attached target groups derive health check type ELB."
-  }
-
-  assert {
-    condition     = length(aws_autoscaling_group.this.target_group_arns) == 0 && length(aws_autoscaling_group.this.load_balancers) == 0
-    error_message = "target_group_arns and load_balancers are never set."
-  }
-
-  assert {
-    condition     = keys(data.aws_lb_target_group.this) == ["api", "web"]
-    error_message = "Target groups are read by caller label for the VPC check."
-  }
-}
-
-# ---------------------------------------------------------------------------------------------
-# 6. Image paths (the failing AMI cases are the V9 negative runs)
-# ---------------------------------------------------------------------------------------------
-
-run "image_ssm_path" {
-  command = plan
-
-  variables {
-    image = { ssm_parameter_name = "/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64" }
-  }
-
-  assert {
-    condition     = aws_launch_template.this.image_id == "ami-0fedcba9876543210" && output.ami_id == "ami-0fedcba9876543210"
-    error_message = "The template stores the AMI ID resolved from the SSM parameter, not the parameter."
-  }
-
-  assert {
-    condition     = length(data.aws_ssm_parameter.ami) == 1 && data.aws_ssm_parameter.ami[0].with_decryption == false
-    error_message = "The parameter is read without decryption."
-  }
-}
-
-# ---------------------------------------------------------------------------------------------
-# 7. Mixed instances and Spot
-# ---------------------------------------------------------------------------------------------
-
-run "mixed_and_spot" {
-  command = plan
-
-  variables {
-    instance = { types = ["m6i.large", "m5.large"] }
-    purchase = { on_demand_base_capacity = 1, on_demand_percentage_above_base = 25, spot_allocation_strategy = "price-capacity-optimized" }
-  }
-
-  assert {
-    condition     = length(aws_autoscaling_group.this.mixed_instances_policy) == 1 && length(aws_autoscaling_group.this.launch_template) == 0
-    error_message = "Two types use mixed_instances_policy and no launch_template block."
-  }
-
-  assert {
-    condition     = [for override in aws_autoscaling_group.this.mixed_instances_policy[0].launch_template[0].override : override.instance_type] == ["m6i.large", "m5.large"]
-    error_message = "Each instance type is an override, in order."
-  }
-
-  assert {
-    condition     = aws_autoscaling_group.this.mixed_instances_policy[0].instances_distribution[0].on_demand_base_capacity == 1 && aws_autoscaling_group.this.mixed_instances_policy[0].instances_distribution[0].on_demand_percentage_above_base_capacity == 25 && aws_autoscaling_group.this.mixed_instances_policy[0].instances_distribution[0].spot_allocation_strategy == "price-capacity-optimized"
-    error_message = "The Spot share fills instances_distribution."
-  }
-
-  assert {
-    condition     = aws_launch_template.this.instance_type == "m6i.large" && local.spot_share
-    error_message = "types[0] goes in the template; the share is Spot."
-  }
-}
-
-# ---------------------------------------------------------------------------------------------
-# 8. Instance refresh
-# ---------------------------------------------------------------------------------------------
-
-run "instance_refresh_default" {
-  command = apply
-
-  assert {
-    condition     = length(aws_autoscaling_group.this.instance_refresh) == 1 && aws_autoscaling_group.this.instance_refresh[0].strategy == "Rolling"
-    error_message = "A rolling instance refresh is configured by default."
-  }
-
-  assert {
-    condition     = aws_autoscaling_group.this.instance_refresh[0].preferences[0].min_healthy_percentage == 90 && aws_autoscaling_group.this.instance_refresh[0].preferences[0].max_healthy_percentage == 100 && aws_autoscaling_group.this.instance_refresh[0].preferences[0].auto_rollback == true && aws_autoscaling_group.this.instance_refresh[0].preferences[0].skip_matching == false
-    error_message = "Defaults 90 and 100 percent, auto rollback on, skip matching off."
-  }
-
-  assert {
-    condition     = aws_autoscaling_group.this.launch_template[0].version == tostring(aws_launch_template.this.latest_version) && !contains(["$Latest", "$Default"], aws_autoscaling_group.this.launch_template[0].version)
-    error_message = "The group pins the numbered latest version, so rollback is possible."
-  }
-}
-
-run "instance_refresh_preferences" {
-  command = plan
-
-  variables {
-    instance_refresh = {
-      min_healthy_percentage       = 50
-      max_healthy_percentage       = 150
-      instance_warmup              = 120
-      checkpoint_percentages       = [25, 50, 100]
-      checkpoint_delay             = 600
-      scale_in_protected_instances = "Wait"
-      standby_instances            = "Terminate"
-      alarm_names                  = ["orders-dev-web-cpu_high"]
-    }
-  }
-
-  assert {
-    condition     = aws_autoscaling_group.this.instance_refresh[0].preferences[0].min_healthy_percentage == 50 && aws_autoscaling_group.this.instance_refresh[0].preferences[0].max_healthy_percentage == 150 && aws_autoscaling_group.this.instance_refresh[0].preferences[0].instance_warmup == "120" && aws_autoscaling_group.this.instance_refresh[0].preferences[0].checkpoint_delay == "600"
-    error_message = "Percentages and string-typed warmup and delay pass through."
-  }
-
-  assert {
-    condition     = aws_autoscaling_group.this.instance_refresh[0].preferences[0].checkpoint_percentages == tolist([25, 50, 100]) && aws_autoscaling_group.this.instance_refresh[0].preferences[0].scale_in_protected_instances == "Wait" && aws_autoscaling_group.this.instance_refresh[0].preferences[0].standby_instances == "Terminate" && aws_autoscaling_group.this.instance_refresh[0].preferences[0].alarm_specification[0].alarms == tolist(["orders-dev-web-cpu_high"])
-    error_message = "Checkpoints, protected and standby handling and the alarm specification pass through."
-  }
-}
-
-run "instance_refresh_disabled" {
-  command = plan
-
-  variables {
-    instance_refresh = { enabled = false }
-  }
-
-  assert {
-    condition     = length(aws_autoscaling_group.this.instance_refresh) == 0
-    error_message = "enabled = false omits the instance_refresh block."
-  }
-}
-
-# ---------------------------------------------------------------------------------------------
-# 9. Warm pool (Spot rejection is a V25 negative run)
-# ---------------------------------------------------------------------------------------------
-
-run "warm_pool_on" {
-  command = plan
-
-  variables {
-    warm_pool = { create = true, min_size = 1, max_group_prepared_capacity = 3, reuse_on_scale_in = true }
-  }
-
-  assert {
-    condition     = length(aws_autoscaling_group.this.warm_pool) == 1 && aws_autoscaling_group.this.warm_pool[0].pool_state == "Stopped" && aws_autoscaling_group.this.warm_pool[0].min_size == 1 && aws_autoscaling_group.this.warm_pool[0].max_group_prepared_capacity == 3 && aws_autoscaling_group.this.warm_pool[0].instance_reuse_policy[0].reuse_on_scale_in
-    error_message = "A Stopped warm pool with the given sizes and reuse policy."
-  }
-}
-
-# ---------------------------------------------------------------------------------------------
-# 10. Capacity reservations
-# ---------------------------------------------------------------------------------------------
-
-run "capacity_reservation" {
-  command = plan
-
-  variables {
-    capacity_reservation = { preference = "capacity-reservations-first", ids = ["cr-0123456789abcdef0", "cr-0fedcba9876543210"] }
-    ha                   = { az_distribution = "reservations-then-balanced" }
-  }
-
-  assert {
-    condition     = aws_autoscaling_group.this.capacity_reservation_specification[0].capacity_reservation_preference == "capacity-reservations-first" && aws_autoscaling_group.this.capacity_reservation_specification[0].capacity_reservation_target[0].capacity_reservation_ids == tolist(["cr-0123456789abcdef0", "cr-0fedcba9876543210"])
-    error_message = "Preference and reservation IDs map through."
-  }
-
-  assert {
-    condition     = aws_autoscaling_group.this.availability_zone_distribution[0].capacity_distribution_strategy == "reservations-then-balanced"
-    error_message = "reservations-then-balanced is accepted with reservation IDs."
-  }
-}
-
-# ---------------------------------------------------------------------------------------------
-# 11. Role
-# ---------------------------------------------------------------------------------------------
-
-run "role_created" {
-  command = plan
-
-  variables {
+    tags                     = { Team = "ops" }
+    instance_type            = "t3.small"
+    image                    = { id = "ami-0ccccccccccccccc3", owner_id = "444455556666" }
+    user_data                = "#!/bin/bash\necho hello\n"
+    key_name                 = "ops"
+    target_group_arns        = { web = "arn:aws:elasticloadbalancing:us-east-1:111122223333:targetgroup/web/0123456789abcdef" }
+    session_manager          = false
+    managed_policy_arns      = ["arn:aws:iam::aws:policy/CloudWatchAgentServerPolicy"]
+    inline_policies          = { queue = "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":\"sqs:SendMessage\",\"Resource\":\"*\"}]}" }
     permissions_boundary_arn = "arn:aws:iam::111122223333:policy/boundary"
-    instance_profile = {
-      inline_policies = { "read-config" = "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":\"ssm:GetParameter\",\"Resource\":\"arn:aws:ssm:us-east-1:111122223333:parameter/orders/*\"}]}" }
-      path            = "/workloads/"
+    root_disk                = { size = 20, iops = 4000, throughput = 250 }
+    metadata                 = { hop_limit = 2, tags = true }
+    cpu_credits              = "standard"
+    detailed_monitoring      = true
+    placement                = { strategy = "partition", partitions = 3, tenancy = "dedicated" }
+    capacity_reservation     = { create = true }
+    backup                   = { plan_id = "plan", role_arn = "arn:aws:iam::111122223333:role/backup" }
+    alarms                   = { create = true, sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:ops", thresholds = { cpu = 70 } }
+    alerts                   = { ops = { sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:ops" }, quiet = { sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:ops", events = ["running"], enabled = false } }
+    data_disks = {
+      files = { device_name = "/dev/sdf", size = 100 }
+      old   = { device_name = "/dev/sdg", snapshot_id = "snap-0123456789abcdef0", type = "io2", iops = 500 }
+    }
+    single = {
+      subnet_id              = "subnet-0a1b2c3d4e5f60001"
+      private_ip             = "10.0.1.10"
+      elastic_ip             = {}
+      network_cards          = { admin = { index = 1, subnet_id = "subnet-0a1b2c3d4e5f60002", security_group_ids = ["sg-0a1b2c3d4e5f60002"], private_ip = "10.0.2.10" } }
+      source_dest_check      = false
+      termination_protection = false
+      recovery               = false
+      replace_on_user_data   = true
+      schedule               = { start = "cron(0 7 ? * MON-FRI *)", stop = "cron(0 19 ? * MON-FRI *)", timezone = "Europe/Dublin" }
     }
   }
 
   assert {
-    condition     = length(module.role) == 1 && local.instance_role_service == "ec2.amazonaws.com"
-    error_message = "The role child is created and trusts ec2.amazonaws.com."
+    condition     = aws_instance.this["this"].key_name == "ops" && aws_instance.this["this"].user_data == var.user_data && aws_instance.this["this"].user_data_replace_on_change && aws_instance.this["this"].monitoring && !aws_instance.this["this"].disable_api_termination && aws_instance.this["this"].maintenance_options[0].auto_recovery == "disabled"
+    error_message = "The server settings must reach the server."
   }
 
   assert {
-    condition     = local.managed_policy_arns == tomap({ ssm = "arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore" })
-    error_message = "managed_policy_arns = null gives the default SSM core policy."
+    condition     = aws_instance.this["this"].root_block_device[0].volume_size == 20 && aws_instance.this["this"].root_block_device[0].iops == 4000 && aws_instance.this["this"].root_block_device[0].throughput == 250
+    error_message = "The system disk must have its size and speed."
   }
 
   assert {
-    condition     = aws_iam_instance_profile.this.role == "orders-dev-web" && aws_iam_instance_profile.this.path == "/workloads/" && output.role_name == "orders-dev-web" && output.role_arn == "arn:aws:iam::111122223333:role/orders-dev-web"
-    error_message = "The profile wraps the child role, with the given path; role outputs come from the child."
+    condition     = aws_instance.this["this"].metadata_options[0].http_put_response_hop_limit == 2 && aws_instance.this["this"].metadata_options[0].instance_metadata_tags == "enabled" && aws_instance.this["this"].credit_specification[0].cpu_credits == "standard"
+    error_message = "Metadata and credits must be set."
   }
 
   assert {
-    condition     = local.role_permissions_boundary_arn == "arn:aws:iam::111122223333:policy/boundary"
-    error_message = "permissions_boundary_arn is the value passed to module.role."
+    condition     = contains(data.aws_ami.this.owners, "444455556666") && length(data.aws_ssm_parameter.image) == 0
+    error_message = "The image may come from the account that shares it."
+  }
+
+  assert {
+    condition     = aws_instance.this["this"].placement_group == "shop-prod-web" && aws_instance.this["this"].tenancy == "dedicated" && aws_placement_group.this[0].partition_count == 3
+    error_message = "The placement group must be used."
+  }
+
+  assert {
+    condition     = aws_instance.this["this"].capacity_reservation_specification[0].capacity_reservation_target[0].capacity_reservation_id == "cr-0123456789abcdef0" && aws_ec2_capacity_reservation.this["0"].instance_count == 1 && aws_ec2_capacity_reservation.this["0"].instance_match_criteria == "targeted" && aws_ec2_capacity_reservation.this["0"].availability_zone == "us-east-1a"
+    error_message = "The server must use its reservation."
+  }
+
+  assert {
+    condition     = jsonencode(aws_network_interface.this["this"].private_ips) == jsonencode(["10.0.1.10"]) && !aws_network_interface.this["this"].source_dest_check
+    error_message = "The first card needs its address."
+  }
+
+  assert {
+    condition     = aws_network_interface_attachment.extra["admin"].device_index == 1 && aws_network_interface.extra["admin"].tags["Name"] == "shop-prod-web-admin"
+    error_message = "The second card must be attached."
+  }
+
+  assert {
+    condition     = aws_eip.this[0].domain == "vpc" && aws_eip_association.this[0].network_interface_id == aws_network_interface.this["this"].id && output.public_ip == aws_eip.this[0].public_ip
+    error_message = "The fixed address must sit on the network card."
+  }
+
+  assert {
+    condition     = aws_ebs_volume.this["files"].availability_zone == "us-east-1a" && aws_ebs_volume.this["files"].encrypted && aws_ebs_volume.this["files"].kms_key_id == var.kms_key_arn && aws_ebs_volume.this["files"].final_snapshot && aws_ebs_volume.this["old"].snapshot_id == "snap-0123456789abcdef0" && aws_ebs_volume.this["old"].iops == 500
+    error_message = "Data disks must be encrypted and keep a last snapshot."
+  }
+
+  assert {
+    condition     = aws_volume_attachment.this["files"].device_name == "/dev/sdf" && aws_volume_attachment.this["files"].stop_instance_before_detaching
+    error_message = "A data disk must be attached, and the server stopped before it is taken off."
+  }
+
+  assert {
+    condition     = aws_lb_target_group_attachment.this["web"].target_id == aws_instance.this["this"].id
+    error_message = "The server must be in the target group."
+  }
+
+  assert {
+    condition     = aws_scheduler_schedule.this["stop"].target[0].arn == "arn:aws:scheduler:::aws-sdk:ec2:stopInstances" && aws_scheduler_schedule.this["start"].schedule_expression == "cron(0 7 ? * MON-FRI *)" && aws_scheduler_schedule.this["start"].schedule_expression_timezone == "Europe/Dublin" && jsondecode(aws_scheduler_schedule.this["stop"].target[0].input).InstanceIds[0] == "i-0123456789abcdef0"
+    error_message = "The schedule must stop and start this server."
+  }
+
+  assert {
+    condition     = jsonencode(keys(local.schedule_statements)) == jsonencode(["ReadSchedule", "StartAndStop", "UseDiskKey"]) && jsonencode(local.schedule_statements["StartAndStop"].resources) == jsonencode(["arn:aws:ec2:us-east-1:111122223333:instance/i-0123456789abcdef0"])
+    error_message = "The schedule may reach only this server and the key."
+  }
+
+  assert {
+    condition     = jsonencode(local.managed_policy_arns) == jsonencode(["arn:aws:iam::aws:policy/CloudWatchAgentServerPolicy"])
+    error_message = "Session Manager can be off, and other policies added."
+  }
+
+  assert {
+    condition     = jsonencode(aws_backup_selection.this[0].resources) == jsonencode([aws_instance.this["this"].arn]) && aws_backup_selection.this[0].plan_id == "plan"
+    error_message = "The server must be in the backup plan."
+  }
+
+  assert {
+    condition     = jsonencode(keys(module.alarms.alarm_arns)) == jsonencode(["cpu", "disk_check", "status_check"]) && local.alarms["cpu"].threshold == 70 && local.alarms["cpu"].dimensions["InstanceId"] == "i-0123456789abcdef0"
+    error_message = "A single server has three alarms with standard credits."
+  }
+
+  assert {
+    condition     = jsondecode(aws_cloudwatch_event_rule.alert["ops"].event_pattern) == { source = ["aws.ec2"], detail-type = ["EC2 Instance State-change Notification"], detail = { instance-id = ["i-0123456789abcdef0"], state = ["stopped", "terminated"] } }
+    error_message = "Messages must be about this server only."
+  }
+
+  assert {
+    condition     = aws_cloudwatch_event_rule.alert["quiet"].state == "DISABLED" && aws_cloudwatch_event_target.alert["ops"].arn == "arn:aws:sns:us-east-1:111122223333:ops"
+    error_message = "A message can be paused."
+  }
+
+  assert {
+    condition     = length(output.data_disk_ids) == 2
+    error_message = "The disks must be in the outputs."
   }
 }
 
-run "role_partition" {
-  command = plan
+run "disks_first" {
+  state_key = "disks"
+  command   = apply
 
   variables {
-    kms_key_arn      = "arn:aws-cn:kms:cn-north-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
-    instance_profile = { managed_policy_arns = {} }
+    data_disks = { files = { device_name = "/dev/sdf", size = 100 } }
+  }
+}
+
+run "disks_cannot_move_zone" {
+  state_key = "disks"
+  command   = plan
+
+  providers = {
+    aws = aws.other_zone
+  }
+
+  variables {
+    data_disks = { files = { device_name = "/dev/sdf", size = 100 } }
+  }
+
+  expect_failures = [terraform_data.disks]
+}
+
+run "disks_cannot_change_key" {
+  state_key = "disks"
+  command   = plan
+
+  variables {
+    data_disks  = { files = { device_name = "/dev/sdf", size = 100 } }
+    kms_key_arn = null
+    encryption  = "aws_key"
+  }
+
+  expect_failures = [terraform_data.disks]
+}
+
+run "aws_key_and_own_parts" {
+  state_key = "own"
+  command   = apply
+
+  variables {
+    encryption           = "aws_key"
+    kms_key_arn          = null
+    key_name             = ""
+    role                 = { arn = "arn:aws:iam::111122223333:role/teams/web" }
+    placement            = { group_name = "close" }
+    data_disks           = { files = { device_name = "/dev/sdf", size = 125, type = "st1" } }
+    capacity_reservation = { ids = ["cr-0aaaaaaaaaaaaaaaa"] }
+    single               = { subnet_id = "subnet-0a1b2c3d4e5f60001", elastic_ip = { allocation_id = "eipalloc-0123456789abcdef0" }, final_snapshots = false, schedule = { stop = "cron(0 19 ? * MON-FRI *)" } }
+  }
+
+  assert {
+    condition     = local.key_name == null && aws_instance.this["this"].placement_group == "close" && aws_instance.this["this"].root_block_device[0].encrypted && length(data.aws_kms_key.this) == 0
+    error_message = "An empty key name means no key, and the disk stays encrypted."
+  }
+
+  assert {
+    condition     = length(module.role) == 0 && aws_iam_instance_profile.this.role == "web" && output.role_arn == "arn:aws:iam::111122223333:role/teams/web"
+    error_message = "The own role must be used."
+  }
+
+  assert {
+    condition     = length(aws_eip.this) == 0 && aws_eip_association.this[0].allocation_id == "eipalloc-0123456789abcdef0" && !aws_ebs_volume.this["files"].final_snapshot
+    error_message = "The own address must be used."
+  }
+
+  assert {
+    condition     = length(aws_scheduler_schedule.this) == 1 && jsonencode(keys(local.schedule_statements)) == jsonencode(["StartAndStop"])
+    error_message = "Only the stop is planned, without rights on a key."
+  }
+
+  assert {
+    condition     = length(aws_ec2_capacity_reservation.this) == 0 && aws_instance.this["this"].capacity_reservation_specification[0].capacity_reservation_target[0].capacity_reservation_id == "cr-0aaaaaaaaaaaaaaaa"
+    error_message = "The own reservation must be used."
+  }
+}
+
+run "group_defaults" {
+  state_key = "group"
+  command   = apply
+
+  variables {
+    single = null
+    group  = { subnet_ids = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"] }
   }
 
   override_data {
-    target = data.aws_partition.current
-    values = { partition = "aws-cn", dns_suffix = "amazonaws.com.cn", reverse_dns_prefix = "cn.com.amazonaws" }
+    target = data.aws_subnet.this[0]
+    values = { availability_zone = "us-east-1a" }
   }
 
   override_data {
-    target = data.aws_region.current
-    values = { region = "cn-north-1", name = "cn-north-1" }
+    target = data.aws_subnet.this[1]
+    values = { availability_zone = "us-east-1b" }
+  }
+
+  assert {
+    condition     = length(aws_instance.this) == 0 && length(aws_network_interface.this) == 0 && length(aws_autoscaling_group.this) == 1
+    error_message = "A group must make no single server."
+  }
+
+  assert {
+    condition     = aws_autoscaling_group.this["this"].min_size == 2 && aws_autoscaling_group.this["this"].max_size == 4 && aws_autoscaling_group.this["this"].health_check_type == "EC2" && aws_autoscaling_group.this["this"].default_instance_warmup == 120 && aws_autoscaling_group.this["this"].max_instance_lifetime == 0 && !aws_autoscaling_group.this["this"].protect_from_scale_in && !aws_autoscaling_group.this["this"].capacity_rebalance
+    error_message = "The group must have its defaults."
+  }
+
+  assert {
+    condition     = aws_autoscaling_group.this["this"].launch_template[0].version == "7" && length(aws_autoscaling_group.this["this"].mixed_instances_policy) == 0
+    error_message = "The group must use a numbered version of the template."
+  }
+
+  assert {
+    condition     = aws_autoscaling_group.this["this"].instance_refresh[0].preferences[0].auto_rollback && aws_autoscaling_group.this["this"].instance_refresh[0].preferences[0].min_healthy_percentage == 100 && aws_autoscaling_group.this["this"].instance_refresh[0].preferences[0].max_healthy_percentage == 110 && aws_autoscaling_group.this["this"].instance_maintenance_policy[0].max_healthy_percentage == 110
+    error_message = "Updates must roll, start new servers first and go back when they fail."
+  }
+
+  assert {
+    condition     = aws_launch_template.this["this"].metadata_options[0].http_tokens == "required" && aws_launch_template.this["this"].network_interfaces[0].associate_public_ip_address == "false" && aws_launch_template.this["this"].key_name == null && aws_launch_template.this["this"].image_id == "ami-0aaaaaaaaaaaaaaa1"
+    error_message = "The template must be private and allow only IMDSv2."
+  }
+
+  assert {
+    condition     = alltrue([for mapping in aws_launch_template.this["this"].block_device_mappings : mapping.ebs[0].encrypted == "true" && mapping.ebs[0].kms_key_id == var.kms_key_arn]) && length(aws_launch_template.this["this"].block_device_mappings) == 1
+    error_message = "The disk must be encrypted."
+  }
+
+  assert {
+    condition     = length(aws_launch_template.this["this"].tag_specifications) == 3
+    error_message = "Servers, disks and network cards must have tags."
+  }
+
+  assert {
+    condition     = aws_autoscaling_policy.cpu["this"].target_tracking_configuration[0].target_value == 60 && length(aws_autoscaling_policy.requests) + length(aws_autoscaling_policy.queue) + length(aws_autoscaling_policy.forecast) + length(aws_autoscaling_schedule.this) == 0
+    error_message = "Only the CPU scales by default."
+  }
+
+  assert {
+    condition     = output.id == "shop-prod-web" && output.launch_template_id == "lt-0123456789abcdef0" && output.private_ip == null
+    error_message = "The outputs must name the group."
+  }
+}
+
+run "group_follows_new_images" {
+  state_key = "group"
+  command   = apply
+
+  providers = {
+    aws = aws.new_image
+  }
+
+  variables {
+    single = null
+    group  = { subnet_ids = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"] }
   }
 
   override_data {
-    target = data.aws_kms_key.this
-    values = {
-      arn            = "arn:aws-cn:kms:cn-north-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
-      key_state      = "Enabled"
-      enabled        = true
-      key_manager    = "CUSTOMER"
-      key_spec       = "SYMMETRIC_DEFAULT"
-      key_usage      = "ENCRYPT_DECRYPT"
-      aws_account_id = "111122223333"
+    target = data.aws_subnet.this[0]
+    values = { availability_zone = "us-east-1a" }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[1]
+    values = { availability_zone = "us-east-1b" }
+  }
+
+  assert {
+    condition     = aws_launch_template.this["this"].image_id == "ami-0bbbbbbbbbbbbbbb2"
+    error_message = "A group must take a newer image."
+  }
+}
+
+run "group_with_everything" {
+  state_key = "group_full"
+  command   = apply
+
+  variables {
+    single               = null
+    instance_type        = "m7g.large"
+    user_data            = "#!/bin/bash\necho hello\n"
+    target_group_arns    = { web = "arn:aws:elasticloadbalancing:us-east-1:111122223333:targetgroup/web/0123456789abcdef" }
+    data_disks           = { cache = { device_name = "/dev/sdf", size = 50 } }
+    spot                 = { percent = 70, on_demand_base = 1, max_price = "0.05" }
+    capacity_reservation = { create = true, servers_per_subnet = 2, only = true }
+    placement            = { strategy = "spread" }
+    group = {
+      subnet_ids           = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"]
+      min_size             = 1
+      max_size             = 8
+      desired_size         = 3
+      other_instance_types = ["m8g.large"]
+      public_ips           = true
+      max_age_days         = 30
+      scale_in_protection  = true
+      termination_policies = ["OldestInstance"]
+      wait_for_capacity    = "0"
     }
-  }
-
-  assert {
-    condition     = local.instance_role_service == "ec2.amazonaws.com.cn" && local.default_managed_policy_arns.ssm == "arn:aws-cn:iam::aws:policy/AmazonSSMManagedInstanceCore"
-    error_message = "The trust principal and the default policy ARN follow the partition."
-  }
-
-  assert {
-    condition     = length(local.managed_policy_arns) == 0
-    error_message = "managed_policy_arns = {} attaches no managed policy."
-  }
-}
-
-run "role_existing" {
-  command = plan
-
-  variables {
-    instance_profile = { role_name = "existing-web" }
-  }
-
-  assert {
-    condition     = length(module.role) == 0 && length(data.aws_iam_role.existing) == 1
-    error_message = "An existing role skips the child and is read by name."
-  }
-
-  assert {
-    condition     = aws_iam_instance_profile.this.role == "existing-web" && aws_iam_instance_profile.this.name == "orders-dev-web" && output.role_arn == "arn:aws:iam::111122223333:role/existing-web" && output.role_name == "existing-web"
-    error_message = "The profile wraps the existing role and keeps the rendered name."
-  }
-}
-
-# ---------------------------------------------------------------------------------------------
-# 12. Security group
-# ---------------------------------------------------------------------------------------------
-
-run "security_group_rules" {
-  command = apply
-
-  variables {
-    network = {
-      vpc_id             = "vpc-0123456789abcdef0"
-      subnet_ids         = ["subnet-0aaaaaaaaaaaaaaa1", "subnet-0aaaaaaaaaaaaaaa2"]
-      security_group_ids = ["sg-0bbbbbbbbbbbbbbb1"]
+    scaling = {
+      cpu       = 40
+      forecast  = "on"
+      requests  = { per_server = 500, load_balancer_arn = "arn:aws:elasticloadbalancing:us-east-1:111122223333:loadbalancer/app/web/0123456789abcdef", target_group = "web" }
+      queue     = { name = "orders", messages_per_server = 20 }
+      schedules = { night = { cron = "0 20 * * *", min_size = 0 } }
     }
-    security_group = {
-      ingress = {
-        alb = { ip_protocol = "tcp", from_port = 8080, to_port = 8080, referenced_security_group_id = "sg-0cccccccccccccc01", description = "From the load balancer" }
-      }
-      egress = {
-        https = { ip_protocol = "tcp", from_port = 443, to_port = 443, cidr_ipv4 = "10.0.0.0/16", description = "HTTPS to the VPC (SSM endpoints)" }
-        icmp  = { ip_protocol = "icmp", from_port = 8, to_port = 0, cidr_ipv4 = "10.0.0.0/16" }
-      }
+    rolling_update = { min_healthy = 50, max_healthy = 120, auto_rollback = false, alarm_names = ["errors"], checkpoints = { percentages = [5, 20, 100], wait_seconds = 60 }, protected_servers = "Refresh" }
+    lifecycle_hooks = {
+      warm = { on = "launch", wait_seconds = 60, if_no_answer = "ABANDON", metadata = "x", notify = { target_arn = "arn:aws:sqs:us-east-1:111122223333:hooks", role_arn = "arn:aws:iam::111122223333:role/hooks" } }
+      logs = { on = "terminate", wait_seconds = 300, if_no_answer = "CONTINUE" }
     }
+    alarms = { create = true, disabled = ["disk_check"] }
+    alerts = { ops = { sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:ops" }, all = { sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:ops", events = ["launched", "update_started"] } }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[0]
+    values = { availability_zone = "us-east-1a" }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[1]
+    values = { availability_zone = "us-east-1b" }
   }
 
   assert {
-    condition     = aws_vpc_security_group_ingress_rule.this["alb"].referenced_security_group_id == "sg-0cccccccccccccc01" && aws_vpc_security_group_ingress_rule.this["alb"].from_port == 8080 && aws_vpc_security_group_ingress_rule.this["alb"].security_group_id == aws_security_group.this[0].id
-    error_message = "The ingress rule from a referenced group is created on the module group."
+    condition     = aws_autoscaling_group.this["this"].health_check_type == "ELB" && aws_autoscaling_group.this["this"].desired_capacity == 3 && aws_autoscaling_group.this["this"].max_instance_lifetime == 2592000 && aws_autoscaling_group.this["this"].protect_from_scale_in && jsonencode(aws_autoscaling_group.this["this"].termination_policies) == jsonencode(["OldestInstance"]) && aws_autoscaling_group.this["this"].placement_group == "shop-prod-web" && aws_autoscaling_group.this["this"].capacity_rebalance
+    error_message = "The group settings must reach the group."
   }
 
   assert {
-    condition     = aws_vpc_security_group_egress_rule.this["https"].cidr_ipv4 == "10.0.0.0/16" && aws_vpc_security_group_egress_rule.this["https"].ip_protocol == "tcp" && aws_vpc_security_group_egress_rule.this["icmp"].from_port == 8
-    error_message = "Egress HTTPS and ICMP (type 8, code 0) rules are created."
+    condition     = one(aws_autoscaling_group.this["this"].traffic_source[*].identifier) == "arn:aws:elasticloadbalancing:us-east-1:111122223333:targetgroup/web/0123456789abcdef" && one(aws_autoscaling_group.this["this"].traffic_source[*].type) == "elbv2"
+    error_message = "The group must send its servers to the target group."
   }
 
   assert {
-    condition     = aws_launch_template.this.network_interfaces[0].security_groups == toset([aws_security_group.this[0].id, "sg-0bbbbbbbbbbbbbbb1"])
-    error_message = "The interface carries the module group and the caller groups."
+    condition     = aws_autoscaling_group.this["this"].mixed_instances_policy[0].instances_distribution[0].on_demand_percentage_above_base_capacity == 30 && aws_autoscaling_group.this["this"].mixed_instances_policy[0].instances_distribution[0].on_demand_base_capacity == 1 && aws_autoscaling_group.this["this"].mixed_instances_policy[0].instances_distribution[0].spot_allocation_strategy == "price-capacity-optimized" && aws_autoscaling_group.this["this"].mixed_instances_policy[0].instances_distribution[0].spot_max_price == "0.05"
+    error_message = "Spot must be 70 percent above one normal server."
+  }
+
+  assert {
+    condition     = jsonencode(aws_autoscaling_group.this["this"].mixed_instances_policy[0].launch_template[0].override[*].instance_type) == jsonencode(["m7g.large", "m8g.large"]) && length(aws_autoscaling_group.this["this"].launch_template) == 0
+    error_message = "Both types must be offered in order."
+  }
+
+  assert {
+    condition     = aws_autoscaling_group.this["this"].capacity_reservation_specification[0].capacity_reservation_preference == "capacity-reservations-only" && length(aws_autoscaling_group.this["this"].capacity_reservation_specification[0].capacity_reservation_target[0].capacity_reservation_ids) == 2 && aws_ec2_capacity_reservation.this["1"].instance_count == 2 && aws_ec2_capacity_reservation.this["1"].availability_zone == "us-east-1b"
+    error_message = "Each subnet needs its reservation."
+  }
+
+  assert {
+    condition     = !aws_autoscaling_group.this["this"].instance_refresh[0].preferences[0].auto_rollback && jsonencode(aws_autoscaling_group.this["this"].instance_refresh[0].preferences[0].checkpoint_percentages) == jsonencode([5, 20, 100]) && aws_autoscaling_group.this["this"].instance_refresh[0].preferences[0].checkpoint_delay == "60" && jsonencode(aws_autoscaling_group.this["this"].instance_refresh[0].preferences[0].alarm_specification[0].alarms) == jsonencode(["errors"]) && aws_autoscaling_group.this["this"].instance_refresh[0].preferences[0].scale_in_protected_instances == "Refresh"
+    error_message = "The update must stop at its checkpoints."
+  }
+
+  assert {
+    condition     = length(aws_autoscaling_group.this["this"].initial_lifecycle_hook) == 2 && aws_autoscaling_lifecycle_hook.this["warm"].lifecycle_transition == "autoscaling:EC2_INSTANCE_LAUNCHING" && aws_autoscaling_lifecycle_hook.this["warm"].default_result == "ABANDON" && aws_autoscaling_lifecycle_hook.this["warm"].notification_target_arn == "arn:aws:sqs:us-east-1:111122223333:hooks" && aws_autoscaling_lifecycle_hook.this["logs"].lifecycle_transition == "autoscaling:EC2_INSTANCE_TERMINATING" && aws_autoscaling_lifecycle_hook.this["logs"].heartbeat_timeout == 300
+    error_message = "Hooks must also cover the first servers."
+  }
+
+  assert {
+    condition     = aws_autoscaling_policy.requests[0].target_tracking_configuration[0].predefined_metric_specification[0].resource_label == "app/web/0123456789abcdef/targetgroup/web/0123456789abcdef"
+    error_message = "The label must name the load balancer and the target group."
+  }
+
+  assert {
+    condition     = one([for metric in aws_autoscaling_policy.queue[0].target_tracking_configuration[0].customized_metric_specification[0].metrics : metric.expression if metric.return_data]) == "IF(servers > 0, messages / servers, messages)"
+    error_message = "The queue must count for each server, also with none."
+  }
+
+  assert {
+    condition     = aws_autoscaling_policy.forecast[0].predictive_scaling_configuration[0].mode == "ForecastAndScale" && tonumber(aws_autoscaling_policy.forecast[0].predictive_scaling_configuration[0].metric_specification[0].target_value) == 40
+    error_message = "The forecast must scale."
+  }
+
+  assert {
+    condition     = aws_autoscaling_schedule.this["night"].min_size == 0 && aws_autoscaling_schedule.this["night"].max_size == -1 && aws_autoscaling_schedule.this["night"].desired_capacity == -1
+    error_message = "A schedule must change only what it names."
+  }
+
+  assert {
+    condition     = aws_launch_template.this["this"].user_data == base64encode(var.user_data) && aws_launch_template.this["this"].network_interfaces[0].associate_public_ip_address == "true" && length(aws_launch_template.this["this"].block_device_mappings) == 2 && length(aws_ebs_volume.this) == 0
+    error_message = "The template must hold the script and the disks."
+  }
+
+  assert {
+    condition     = jsonencode(keys(module.alarms.alarm_arns)) == jsonencode(["cpu", "max_size_reached", "servers_low", "status_check"]) && local.alarms["servers_low"].threshold == 1 && local.alarms["max_size_reached"].threshold == 8 && local.alarms["cpu"].dimensions["AutoScalingGroupName"] == "shop-prod-web"
+    error_message = "A group has its own alarms."
+  }
+
+  assert {
+    condition     = jsondecode(aws_cloudwatch_event_rule.alert["ops"].event_pattern).detail-type == ["EC2 Instance Launch Unsuccessful", "EC2 Instance Terminate Unsuccessful", "EC2 Auto Scaling Instance Refresh Failed", "EC2 Auto Scaling Instance Refresh Rollback Failed", "EC2 Auto Scaling Instance Refresh Rollback Succeeded"] && jsondecode(aws_cloudwatch_event_rule.alert["all"].event_pattern).detail.AutoScalingGroupName == ["shop-prod-web"]
+    error_message = "Failures of this group must send a message."
   }
 }
 
-run "security_group_caller_only" {
-  command = plan
+run "group_with_warm_pool" {
+  state_key = "warm"
+  command   = apply
 
   variables {
-    network = {
-      vpc_id             = "vpc-0123456789abcdef0"
-      subnet_ids         = ["subnet-0aaaaaaaaaaaaaaa1", "subnet-0aaaaaaaaaaaaaaa2"]
-      security_group_ids = ["sg-0bbbbbbbbbbbbbbb1", "sg-0bbbbbbbbbbbbbbb2"]
-    }
-    security_group = { create = false }
+    single               = null
+    group                = { subnet_ids = ["subnet-0a1b2c3d4e5f60001"], one_zone = true, min_size = 0, max_size = 1 }
+    scaling              = { cpu = 0 }
+    rolling_update       = { enabled = false }
+    warm_pool            = { min_size = 1, max_prepared = 2, reuse = true }
+    placement            = { strategy = "cluster" }
+    capacity_reservation = { resource_group_arn = "arn:aws:resource-groups:us-east-1:111122223333:group/reserved" }
+    alarms               = { create = true }
   }
 
   assert {
-    condition     = length(aws_security_group.this) == 0 && aws_launch_template.this.network_interfaces[0].security_groups == toset(["sg-0bbbbbbbbbbbbbbb1", "sg-0bbbbbbbbbbbbbbb2"]) && output.security_group_id == null
-    error_message = "create = false uses only the caller groups; security_group_id is null."
+    condition     = aws_autoscaling_group.this["this"].warm_pool[0].pool_state == "Stopped" && aws_autoscaling_group.this["this"].warm_pool[0].min_size == 1 && aws_autoscaling_group.this["this"].warm_pool[0].max_group_prepared_capacity == 2 && aws_autoscaling_group.this["this"].warm_pool[0].instance_reuse_policy[0].reuse_on_scale_in
+    error_message = "The warm pool must be set."
+  }
+
+  assert {
+    condition     = length(aws_autoscaling_group.this["this"].instance_refresh) == 0 && length(aws_autoscaling_policy.cpu) == 0
+    error_message = "Updates and scaling can be off."
+  }
+
+  assert {
+    condition     = aws_autoscaling_group.this["this"].capacity_reservation_specification[0].capacity_reservation_preference == "capacity-reservations-first" && jsonencode(aws_autoscaling_group.this["this"].capacity_reservation_specification[0].capacity_reservation_target[0].capacity_reservation_resource_group_arns) == jsonencode(["arn:aws:resource-groups:us-east-1:111122223333:group/reserved"])
+    error_message = "A group of reservations can be used."
+  }
+
+  assert {
+    condition     = !contains(keys(local.alarms), "servers_low") && contains(keys(local.alarms), "surplus_credits")
+    error_message = "A group that may be empty has no alarm for too few servers."
   }
 }
 
-run "security_group_public_opt_in" {
-  command = plan
+run "long_name_is_shortened" {
+  state_key = "long"
+  command   = apply
 
   variables {
-    security_group = {
-      allow_public_ingress = true
-      ingress = {
-        https    = { ip_protocol = "tcp", from_port = 443, to_port = 443, cidr_ipv4 = "0.0.0.0/0" }
-        https_v6 = { ip_protocol = "tcp", from_port = 443, to_port = 443, cidr_ipv6 = "::/0" }
-      }
-    }
+    name   = "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    alerts = { operations-team-a1 = { sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:ops" } }
   }
 
   assert {
-    condition     = length(aws_vpc_security_group_ingress_rule.this) == 2 && aws_vpc_security_group_ingress_rule.this["https_v6"].cidr_ipv6 == "::/0"
-    error_message = "Public ingress is accepted with the explicit opt-in."
+    condition     = length(aws_cloudwatch_event_rule.alert["operations-team-a1"].name) <= 64 && length(aws_iam_instance_profile.this.name) <= 128
+    error_message = "Long names must fit."
   }
 }
 
-# ---------------------------------------------------------------------------------------------
-# 13. Backup
-# ---------------------------------------------------------------------------------------------
-
-run "backup_default" {
-  command = plan
-
-  assert {
-    condition     = length(module.backup) == 1 && local.backup_vault == null
-    error_message = "The backup child is called and creates the vault."
-  }
-
-  assert {
-    condition     = local.backup_plans.volumes.schedules.daily.cron == "cron(0 5 ? * * *)" && local.backup_plans.volumes.schedules.daily.keep_days == 35 && length(local.backup_plans.volumes.schedules.daily.copy_to) == 0
-    error_message = "One daily rule at 05:00 UTC, 35 days, no copy."
-  }
-
-  assert {
-    condition     = jsonencode(local.backup_plans.volumes.resources) == jsonencode({ tags = { Backup = "orders-dev-web" } })
-    error_message = "The plan selects by the Backup tag only and lists no ARNs."
-  }
-
-  assert {
-    condition     = [for spec in aws_launch_template.this.tag_specifications : spec.resource_type] == ["instance", "volume", "network-interface"] && aws_launch_template.this.tag_specifications[1].tags["Backup"] == "orders-dev-web" && !contains(keys(aws_launch_template.this.tag_specifications[0].tags), "Backup") && !contains(keys(aws_launch_template.this.tag_specifications[2].tags), "Backup")
-    error_message = "Only the volume tag specification carries Backup = <rendered_name>."
-  }
-
-  assert {
-    condition     = output.backup_tag == { key = "Backup", value = "orders-dev-web" } && aws_launch_template.this.tag_specifications[1].tags[output.backup_tag.key] == local.backup_plans.volumes.resources.tags.Backup
-    error_message = "The backup_tag output equals the volume tag and the selection condition."
-  }
-}
-
-run "backup_existing_vault" {
-  command = plan
+run "refuses_bad_application" {
+  state_key = "refuse"
+  command   = plan
 
   variables {
-    backup = {
-      vault             = "existing"
-      vault_arn         = "arn:aws:backup:us-east-1:111122223333:backup-vault:shared-ec2"
-      retention_days    = 14
-      schedule          = "cron(0 2 ? * * *)"
-      copy_to_vault_arn = "arn:aws:backup:us-west-2:111122223333:backup-vault:dr-ec2"
-    }
+    application = "a b"
   }
 
-  assert {
-    condition     = local.backup_vault.arn == "arn:aws:backup:us-east-1:111122223333:backup-vault:shared-ec2"
-    error_message = "vault = existing passes the vault ARN and creates none."
-  }
-
-  assert {
-    condition     = local.backup_plans.volumes.schedules.daily.copy_to.copy.vault_arn == "arn:aws:backup:us-west-2:111122223333:backup-vault:dr-ec2" && local.backup_plans.volumes.schedules.daily.keep_days == 14 && local.backup_plans.volumes.schedules.daily.cron == "cron(0 2 ? * * *)"
-    error_message = "Retention, schedule and the cross-Region copy pass through."
-  }
+  expect_failures = [var.application]
 }
 
-run "backup_off" {
-  command = plan
+run "refuses_bad_environment" {
+  state_key = "refuse"
+  command   = plan
 
   variables {
-    backup = { create = false }
+    environment = "test"
   }
 
-  assert {
-    condition     = length(module.backup) == 0 && output.backup_plan_arn == null && output.backup_vault_arn == null && output.backup_tag == null
-    error_message = "backup.create = false calls no child and nulls the backup outputs."
-  }
-
-  assert {
-    condition     = !contains(keys(aws_launch_template.this.tag_specifications[1].tags), "Backup")
-    error_message = "Volumes carry no Backup tag when backup is off."
-  }
-}
-
-# ---------------------------------------------------------------------------------------------
-# 14. Alarms
-# ---------------------------------------------------------------------------------------------
-
-run "alarms_on" {
-  command = plan
-
-  variables {
-    alarms = { create = true, sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:ops-alerts" }
-  }
-
-  assert {
-    condition     = length(module.alarms) == 1 && keys(local.alarm_definitions) == ["cpu_high", "in_service_instances_low", "max_capacity_reached", "status_check_failed"]
-    error_message = "alarms.create gives the four alarm keys."
-  }
-
-  assert {
-    condition     = alltrue([for alarm in values(local.alarm_definitions) : alarm.dimensions == { AutoScalingGroupName = "orders-dev-web" }])
-    error_message = "Every alarm uses the AutoScalingGroupName dimension of the group."
-  }
-
-  assert {
-    condition     = local.alarm_definitions.in_service_instances_low.threshold == 2 && local.alarm_definitions.in_service_instances_low.namespace == "AWS/AutoScaling" && local.alarm_definitions.in_service_instances_low.treat_missing_data == "breaching" && local.alarm_definitions.max_capacity_reached.threshold == 4 && local.alarm_definitions.cpu_high.threshold == 90 && local.alarm_definitions.status_check_failed.threshold == 1
-    error_message = "Default thresholds: min_size, max_size, 90 percent CPU, 1 failed status check."
-  }
-
-  assert {
-    condition     = length(output.alarm_arns) == 4 && alltrue([for key, arn in output.alarm_arns : module.alarms[0].alarm_arns[key] == arn])
-    error_message = "alarm_arns passes the child output through."
-  }
-}
-
-run "alarms_disabled_and_thresholds" {
-  command = plan
-
-  variables {
-    alarms = { create = true, sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:ops-alerts", disabled = ["status_check_failed"], thresholds = { cpu_high = 75 } }
-  }
-
-  assert {
-    condition     = !contains(keys(local.alarm_definitions), "status_check_failed") && local.alarm_definitions.cpu_high.threshold == 75
-    error_message = "disabled skips a key and thresholds override by key."
-  }
-}
-
-run "alarms_scale_to_zero" {
-  command = plan
-
-  variables {
-    network = { vpc_id = "vpc-0123456789abcdef0", subnet_ids = ["subnet-0aaaaaaaaaaaaaaa1"] }
-    ha      = { multi_az = false }
-    group   = { min_size = 0, max_size = 2 }
-    alarms  = { create = true, sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:ops-alerts" }
-  }
-
-  assert {
-    condition     = !contains(keys(local.alarm_definitions), "in_service_instances_low") && contains(keys(local.alarm_definitions), "max_capacity_reached")
-    error_message = "min_size = 0 omits in_service_instances_low."
-  }
-}
-
-run "alarms_fixed_size" {
-  command = plan
-
-  variables {
-    group  = { min_size = 2, max_size = 2 }
-    alarms = { create = true, sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:ops-alerts" }
-  }
-
-  assert {
-    condition     = !contains(keys(local.alarm_definitions), "max_capacity_reached") && contains(keys(local.alarm_definitions), "in_service_instances_low")
-    error_message = "max_size = min_size omits max_capacity_reached."
-  }
-}
-
-# ---------------------------------------------------------------------------------------------
-# 15. Outputs
-# ---------------------------------------------------------------------------------------------
-
-run "outputs" {
-  command = apply
-
-  assert {
-    condition     = output.id == "orders-dev-web" && output.name == "orders-dev-web" && output.autoscaling_group_name == output.name && output.arn == aws_autoscaling_group.this.arn && output.autoscaling_group_arn == output.arn
-    error_message = "id, name and arn come from the group; the plan-named aliases match."
-  }
-
-  assert {
-    condition     = output.launch_template_id == "lt-0123456789abcdef0" && output.launch_template_arn != null && output.launch_template_latest_version == 3
-    error_message = "Launch template ID, ARN and numbered latest version."
-  }
-
-  assert {
-    condition     = output.instance_profile_arn == "arn:aws:iam::111122223333:instance-profile/orders-dev-web" && output.instance_profile_name == "orders-dev-web" && output.role_arn != null && output.role_name != null
-    error_message = "Profile and role outputs are set."
-  }
-
-  assert {
-    condition     = output.kms_key_arn == "arn:aws:kms:us-east-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e" && output.ami_id == "ami-0123456789abcdef0" && output.security_group_id == "sg-0aaaaaaaaaaaaaaa0"
-    error_message = "kms_key_arn is read back; AMI and security group IDs are set."
-  }
-
-  assert {
-    condition     = output.backup_plan_arn != null && output.backup_vault_arn == "arn:aws:backup:us-east-1:111122223333:backup-vault:orders-dev-web" && output.alarm_arns == {}
-    error_message = "Backup outputs are set by default; alarm_arns is empty with alarms off."
-  }
-}
-
-run "outputs_null_cases" {
-  command = plan
-
-  variables {
-    network = {
-      vpc_id             = "vpc-0123456789abcdef0"
-      subnet_ids         = ["subnet-0aaaaaaaaaaaaaaa1", "subnet-0aaaaaaaaaaaaaaa2"]
-      security_group_ids = ["sg-0bbbbbbbbbbbbbbb1"]
-    }
-    security_group = { create = false }
-    backup         = { create = false }
-  }
-
-  assert {
-    condition     = output.security_group_id == null && output.backup_plan_arn == null && output.backup_vault_arn == null && output.backup_tag == null && output.alarm_arns == {}
-    error_message = "Optional outputs are null (or empty) when their switch is off."
-  }
-}
-
-# ---------------------------------------------------------------------------------------------
-# 16. Tags
-# ---------------------------------------------------------------------------------------------
-
-run "tags_cap_and_rules" {
-  command = plan
-
-  variables {
-    tags = merge({ for index in range(44) : "key${index}" => "value${index}" }, { Name = "spoofed", Backup = "spoofed" })
-    security_group = {
-      ingress = { alb = { ip_protocol = "tcp", from_port = 80, to_port = 80, referenced_security_group_id = "sg-0cccccccccccccc01" } }
-      egress  = { https = { ip_protocol = "tcp", from_port = 443, to_port = 443, cidr_ipv4 = "10.0.0.0/16" } }
-    }
-  }
-
-  assert {
-    condition     = length(var.tags) == 46 && length(local.tags) == 49 && length(local.volume_tags) == 49 && local.volume_tags["Backup"] == "orders-dev-web" && local.tags["Name"] == "orders-dev-web"
-    error_message = "46 caller tags are accepted; governance and Backup values win."
-  }
-
-  assert {
-    condition     = aws_vpc_security_group_ingress_rule.this["alb"].tags["Name"] == "orders-dev-web-instance-alb" && aws_vpc_security_group_egress_rule.this["https"].tags["Name"] == "orders-dev-web-instance-https" && aws_security_group.this[0].tags["Name"] == "orders-dev-web-instance"
-    error_message = "Rule resources and the group override only Name."
-  }
-
-  assert {
-    condition     = aws_vpc_security_group_ingress_rule.this["alb"].tags["Application"] == "orders" && aws_vpc_security_group_ingress_rule.this["alb"].tags["key0"] == "value0"
-    error_message = "Rule resources carry governance and caller tags."
-  }
-}
-
-run "tags_46_backup_off" {
-  command = plan
-
-  variables {
-    tags   = { for index in range(46) : "key${index}" => "value${index}" }
-    backup = { create = false }
-  }
-
-  assert {
-    condition     = length(local.tags) == 50 && tomap(local.volume_tags) == tomap(local.tags)
-    error_message = "46 distinct caller tags are accepted when no Backup tag is added."
-  }
-}
-
-# ---------------------------------------------------------------------------------------------
-# Single instance (min = max = 1)
-# ---------------------------------------------------------------------------------------------
-
-run "single_instance" {
-  command = plan
-
-  variables {
-    network = { vpc_id = "vpc-0123456789abcdef0", subnet_ids = ["subnet-0aaaaaaaaaaaaaaa1"] }
-    ha      = { multi_az = false }
-    group   = { min_size = 1, max_size = 1 }
-  }
-
-  assert {
-    condition     = aws_autoscaling_group.this.min_size == 1 && aws_autoscaling_group.this.max_size == 1 && aws_autoscaling_group.this.vpc_zone_identifier == toset(["subnet-0aaaaaaaaaaaaaaa1"])
-    error_message = "A single instance is a group of one in one subnet."
-  }
-}
-
-# =============================================================================================
-# Negative runs: one or more per validation (V1 to V32 from the spec, plus identity checks).
-# Each carries "# expect:" with a fragment of the intended error message.
-# =============================================================================================
-
-# --- Identity ---------------------------------------------------------------------------------
-
-run "environment_qa_fails" {
-  # expect: Allowed values: dev, staging, prod
-  command = plan
-  variables { environment = "qa" }
   expect_failures = [var.environment]
 }
 
-run "application_characters_fail" {
-  # expect: application is "orders.web"
-  command = plan
-  variables { application = "orders.web" }
-  expect_failures = [var.application]
-}
+run "refuses_bad_name" {
+  state_key = "refuse"
+  command   = plan
 
-run "application_sg_prefix_fails" {
-  # expect: does not start with sg-
-  command = plan
-  variables { application = "sg-orders" }
-  expect_failures = [var.application]
-}
+  variables {
+    name = "a b"
+  }
 
-run "name_characters_fail" {
-  # expect: name is "web app"
-  command = plan
-  variables { name = "web app" }
   expect_failures = [var.name]
 }
 
-run "v1_rendered_name_too_long_fails" {
-  # expect: Allowed: at most 100, so every derived name
-  command = plan
-  variables { name = "abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmn" }
+run "refuses_long_name" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    name = "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+  }
+
   expect_failures = [var.name]
 }
 
-run "permissions_boundary_fails" {
-  # expect: permissions_boundary_arn is "arn:aws:iam::111122223333:role/boundary"
-  command = plan
-  variables { permissions_boundary_arn = "arn:aws:iam::111122223333:role/boundary" }
+run "refuses_too_many_tags" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    tags = { for index in range(47) : "k${index}" => "v" }
+  }
+
+  expect_failures = [var.tags]
+}
+
+run "refuses_reserved_tags" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    tags = { "aws:x" = "y" }
+  }
+
+  expect_failures = [var.tags]
+}
+
+run "refuses_both_kinds" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    group = { subnet_ids = ["subnet-0a1b2c3d4e5f60001"], one_zone = true }
+  }
+
+  expect_failures = [var.single]
+}
+
+run "refuses_neither_kind" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    single = null
+  }
+
+  expect_failures = [var.single]
+}
+
+run "refuses_bad_subnet" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    single = { subnet_id = "x" }
+  }
+
+  expect_failures = [var.single]
+}
+
+run "refuses_bad_private_ip" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    single = { subnet_id = "subnet-0a1b2c3d4e5f60001", private_ip = "x" }
+  }
+
+  expect_failures = [var.single]
+}
+
+run "refuses_bad_elastic_ip" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    single = { subnet_id = "subnet-0a1b2c3d4e5f60001", elastic_ip = { allocation_id = "x" } }
+  }
+
+  expect_failures = [var.single]
+}
+
+run "refuses_card_with_index_zero" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    single = { subnet_id = "subnet-0a1b2c3d4e5f60001", network_cards = { a = { index = 0, subnet_id = "subnet-0a1b2c3d4e5f60002", security_group_ids = ["sg-0a1b2c3d4e5f60001"] } } }
+  }
+
+  expect_failures = [var.single]
+}
+
+run "refuses_cards_with_same_index" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    single = { subnet_id = "subnet-0a1b2c3d4e5f60001", network_cards = { a = { index = 1, subnet_id = "subnet-0a1b2c3d4e5f60002", security_group_ids = ["sg-0a1b2c3d4e5f60001"] }, b = { index = 1, subnet_id = "subnet-0a1b2c3d4e5f60002", security_group_ids = ["sg-0a1b2c3d4e5f60001"] } } }
+  }
+
+  expect_failures = [var.single]
+}
+
+run "refuses_empty_schedule" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    single = { subnet_id = "subnet-0a1b2c3d4e5f60001", schedule = {} }
+  }
+
+  expect_failures = [var.single]
+}
+
+run "refuses_bad_schedule" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    single = { subnet_id = "subnet-0a1b2c3d4e5f60001", schedule = { stop = "0 19 * * *" } }
+  }
+
+  expect_failures = [var.single]
+}
+
+run "refuses_one_subnet" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    single = null
+    group  = { subnet_ids = ["subnet-0a1b2c3d4e5f60001"] }
+  }
+
+  expect_failures = [var.group]
+}
+
+run "refuses_min_above_max" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    single = null
+    group  = { subnet_ids = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"], min_size = 5 }
+  }
+
+  expect_failures = [var.group]
+}
+
+run "refuses_desired_above_max" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    single = null
+    group  = { subnet_ids = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"], desired_size = 9 }
+  }
+
+  expect_failures = [var.group]
+}
+
+run "refuses_same_type_twice" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    single = null
+    group  = { subnet_ids = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"], other_instance_types = ["t4g.small"] }
+  }
+
+  expect_failures = [var.group]
+}
+
+run "refuses_bad_warmup" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    single = null
+    group  = { subnet_ids = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"], warmup_seconds = 4000 }
+  }
+
+  expect_failures = [var.group]
+}
+
+run "refuses_bad_age" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    single = null
+    group  = { subnet_ids = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"], max_age_days = 400 }
+  }
+
+  expect_failures = [var.group]
+}
+
+run "refuses_bad_termination_policy" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    single = null
+    group  = { subnet_ids = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"], termination_policies = ["x"] }
+  }
+
+  expect_failures = [var.group]
+}
+
+run "refuses_bad_wait" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    single = null
+    group  = { subnet_ids = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"], wait_for_capacity = "x" }
+  }
+
+  expect_failures = [var.group]
+}
+
+run "refuses_subnets_in_one_zone" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    single = null
+    group  = { subnet_ids = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"] }
+  }
+
+  expect_failures = [aws_autoscaling_group.this]
+}
+
+run "refuses_bad_type" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    instance_type = "x"
+  }
+
+  expect_failures = [var.instance_type]
+}
+
+run "refuses_two_images" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    image = { id = "ami-0ccccccccccccccc3", ssm_parameter_name = "/a/b" }
+  }
+
+  expect_failures = [var.image]
+}
+
+run "refuses_bad_image" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    image = { id = "x" }
+  }
+
+  expect_failures = [var.image]
+}
+
+run "refuses_bad_parameter" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    image = { ssm_parameter_name = "x" }
+  }
+
+  expect_failures = [var.image]
+}
+
+run "refuses_bad_owner" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    image = { owner_id = "x" }
+  }
+
+  expect_failures = [var.image]
+}
+
+run "refuses_long_user_data" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    user_data = join("", [for index in range(1000) : "twenty letters here!"])
+  }
+
+  expect_failures = [var.user_data]
+}
+
+run "refuses_long_key_name" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    key_name = join("", [for index in range(256) : "x"])
+  }
+
+  expect_failures = [var.key_name]
+}
+
+run "refuses_no_security_group" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    security_group_ids = []
+  }
+
+  expect_failures = [var.security_group_ids]
+}
+
+run "refuses_bad_target_group" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    target_group_arns = { a = "x" }
+  }
+
+  expect_failures = [var.target_group_arns]
+}
+
+run "refuses_bad_role" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    role = { arn = "x" }
+  }
+
+  expect_failures = [var.role]
+}
+
+run "refuses_policies_with_own_role" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    role                = { arn = "arn:aws:iam::111122223333:role/web" }
+    managed_policy_arns = ["arn:aws:iam::aws:policy/ReadOnlyAccess"]
+  }
+
+  expect_failures = [var.role]
+}
+
+run "refuses_bad_policy" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    managed_policy_arns = ["x"]
+  }
+
+  expect_failures = [var.managed_policy_arns]
+}
+
+run "refuses_reserved_policy_name" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    inline_policies = { schedule = "{}" }
+  }
+
+  expect_failures = [var.inline_policies]
+}
+
+run "refuses_bad_boundary" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    permissions_boundary_arn = "x"
+  }
+
   expect_failures = [var.permissions_boundary_arn]
 }
 
-# --- V2 KMS -----------------------------------------------------------------------------------
-# A null kms_key_arn has no negative run: Terraform reports a null for a required variable with
-# nullable = false as "Required variable not set" before any validation block runs, so it is not a
-# checkable failure that expect_failures can name. nullable = false (and no default) is the enforcement.
+run "refuses_no_encryption" {
+  state_key = "refuse"
+  command   = plan
 
-run "v2_kms_alias_fails" {
-  # expect: Aliases and AWS managed keys are not accepted
-  command = plan
-  variables { kms_key_arn = "arn:aws:kms:us-east-1:111122223333:alias/ebs" }
+  variables {
+    encryption  = "off"
+    kms_key_arn = null
+  }
+
+  expect_failures = [var.encryption]
+}
+
+run "refuses_key_alias" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    kms_key_arn = "alias/x"
+  }
+
   expect_failures = [var.kms_key_arn]
 }
 
-run "v2_kms_alias_name_fails" {
-  # expect: Aliases and AWS managed keys are not accepted
-  command = plan
-  variables { kms_key_arn = "alias/aws/ebs" }
+run "refuses_missing_key" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    kms_key_arn = null
+  }
+
   expect_failures = [var.kms_key_arn]
 }
 
+run "refuses_old_root_type" {
+  state_key = "refuse"
+  command   = plan
 
-run "v2_kms_other_account_fails" {
-  # expect: must name a key in the caller's account
-  command = plan
-  override_data {
-    target = data.aws_kms_key.this
-    values = {
-      arn            = "arn:aws:kms:us-east-1:000000000000:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
-      key_state      = "Enabled"
-      enabled        = true
-      key_manager    = "CUSTOMER"
-      key_spec       = "SYMMETRIC_DEFAULT"
-      key_usage      = "ENCRYPT_DECRYPT"
-      aws_account_id = "000000000000"
-    }
-  }
-  expect_failures = [data.aws_kms_key.this]
-}
-
-run "v2_kms_disabled_fails" {
-  # expect: must name an enabled key
-  command = plan
-  override_data {
-    target = data.aws_kms_key.this
-    values = {
-      arn            = "arn:aws:kms:us-east-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
-      key_state      = "Disabled"
-      enabled        = false
-      key_manager    = "CUSTOMER"
-      key_spec       = "SYMMETRIC_DEFAULT"
-      key_usage      = "ENCRYPT_DECRYPT"
-      aws_account_id = "111122223333"
-    }
-  }
-  expect_failures = [data.aws_kms_key.this]
-}
-
-run "v2_kms_pending_deletion_fails" {
-  # expect: must name an enabled key
-  command = plan
-  override_data {
-    target = data.aws_kms_key.this
-    values = {
-      arn            = "arn:aws:kms:us-east-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
-      key_state      = "PendingDeletion"
-      enabled        = false
-      key_manager    = "CUSTOMER"
-      key_spec       = "SYMMETRIC_DEFAULT"
-      key_usage      = "ENCRYPT_DECRYPT"
-      aws_account_id = "111122223333"
-    }
-  }
-  expect_failures = [data.aws_kms_key.this]
-}
-
-run "v2_kms_aws_managed_fails" {
-  # expect: must name a customer managed key
-  command = plan
-  override_data {
-    target = data.aws_kms_key.this
-    values = {
-      arn            = "arn:aws:kms:us-east-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
-      key_state      = "Enabled"
-      enabled        = true
-      key_manager    = "AWS"
-      key_spec       = "SYMMETRIC_DEFAULT"
-      key_usage      = "ENCRYPT_DECRYPT"
-      aws_account_id = "111122223333"
-    }
-  }
-  expect_failures = [data.aws_kms_key.this]
-}
-
-run "v2_kms_rsa_encrypt_fails" {
-  # expect: must name a key with spec SYMMETRIC_DEFAULT
-  command = plan
-  override_data {
-    target = data.aws_kms_key.this
-    values = {
-      arn            = "arn:aws:kms:us-east-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
-      key_state      = "Enabled"
-      enabled        = true
-      key_manager    = "CUSTOMER"
-      key_spec       = "RSA_2048"
-      key_usage      = "ENCRYPT_DECRYPT"
-      aws_account_id = "111122223333"
-    }
-  }
-  expect_failures = [data.aws_kms_key.this]
-}
-
-run "v2_kms_ecc_sign_fails" {
-  # expect: must name a key with usage ENCRYPT_DECRYPT
-  command = plan
-  override_data {
-    target = data.aws_kms_key.this
-    values = {
-      arn            = "arn:aws:kms:us-east-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
-      key_state      = "Enabled"
-      enabled        = true
-      key_manager    = "CUSTOMER"
-      key_spec       = "ECC_NIST_P256"
-      key_usage      = "SIGN_VERIFY"
-      aws_account_id = "111122223333"
-    }
-  }
-  expect_failures = [data.aws_kms_key.this]
-}
-
-run "v2_kms_other_region_fails" {
-  # expect: must name a key in partition aws and Region us-east-1
-  command = plan
-  variables { kms_key_arn = "arn:aws:kms:us-west-2:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e" }
-  override_data {
-    target = data.aws_kms_key.this
-    values = {
-      arn            = "arn:aws:kms:us-west-2:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
-      key_state      = "Enabled"
-      enabled        = true
-      key_manager    = "CUSTOMER"
-      key_spec       = "SYMMETRIC_DEFAULT"
-      key_usage      = "ENCRYPT_DECRYPT"
-      aws_account_id = "111122223333"
-    }
-  }
-  expect_failures = [data.aws_kms_key.this]
-}
-
-# --- V3 network patterns ----------------------------------------------------------------------
-
-run "v3_vpc_id_fails" {
-  # expect: network.vpc_id is "vpc-xyz"
-  command = plan
-  variables { network = { vpc_id = "vpc-xyz", subnet_ids = ["subnet-0aaaaaaaaaaaaaaa1", "subnet-0aaaaaaaaaaaaaaa2"] } }
-  expect_failures = [var.network]
-}
-
-run "v3_subnet_id_fails" {
-  # expect: Allowed: a non-empty list of unique subnet IDs
-  command = plan
-  variables { network = { vpc_id = "vpc-0123456789abcdef0", subnet_ids = ["subnet-0aaaaaaaaaaaaaaa1", "sn-12345678"] } }
-  expect_failures = [var.network]
-}
-
-run "v3_subnets_empty_fails" {
-  # expect: Allowed: a non-empty list of unique subnet IDs
-  command = plan
-  variables { network = { vpc_id = "vpc-0123456789abcdef0", subnet_ids = [] } }
-  expect_failures = [var.network]
-}
-
-run "v3_security_group_id_fails" {
-  # expect: Allowed: a list of unique security group IDs
-  command = plan
-  variables { network = { vpc_id = "vpc-0123456789abcdef0", subnet_ids = ["subnet-0aaaaaaaaaaaaaaa1", "subnet-0aaaaaaaaaaaaaaa2"], security_group_ids = ["default"] } }
-  expect_failures = [var.network]
-}
-
-# --- V4 subnet VPC ----------------------------------------------------------------------------
-
-run "v4_subnet_other_vpc_fails" {
-  # expect: Allowed: subnets in network.vpc_id vpc-0123456789abcdef0
-  command = plan
-  override_data {
-    target = data.aws_subnet.this
-    values = { vpc_id = "vpc-0fffffffffffffff0" }
-  }
-  expect_failures = [data.aws_subnet.this]
-}
-
-# --- V5 HA ------------------------------------------------------------------------------------
-
-run "v5_multi_az_one_az_fails" {
-  # expect: with multi_az = true, subnets in at least 2 AZs
-  command = plan
-  override_data {
-    target = data.aws_subnet.this
-    values = { vpc_id = "vpc-0123456789abcdef0", availability_zone = "us-east-1a" }
-  }
-  expect_failures = [aws_autoscaling_group.this]
-}
-
-run "v5_multi_az_min_size_one_fails" {
-  # expect: with multi_az, min_size >= 2
-  command = plan
-  variables { group = { min_size = 1, max_size = 2 } }
-  expect_failures = [var.ha]
-}
-
-run "v5_multi_az_one_subnet_fails" {
-  # expect: with multi_az, min_size >= 2 and at least 2 subnets
-  command = plan
-  variables { network = { vpc_id = "vpc-0123456789abcdef0", subnet_ids = ["subnet-0aaaaaaaaaaaaaaa1"] } }
-  expect_failures = [var.ha]
-}
-
-run "v5_single_az_two_azs_fails" {
-  # expect: with multi_az = false, every subnet in one AZ
-  command = plan
   variables {
-    ha    = { multi_az = false }
-    group = { min_size = 1, max_size = 1 }
+    root_disk = { type = "gp2" }
   }
-  expect_failures = [aws_autoscaling_group.this]
+
+  expect_failures = [var.root_disk]
 }
 
-# --- V6 security group presence ---------------------------------------------------------------
+run "refuses_io2_root_without_iops" {
+  state_key = "refuse"
+  command   = plan
 
-run "v6_no_security_group_fails" {
-  # expect: with create = false, at least one caller security group
-  command = plan
-  variables { security_group = { create = false } }
-  expect_failures = [var.security_group]
-}
-
-run "v6_rules_without_group_fails" {
-  # expect: Allowed: rules only on the group this module creates
-  command = plan
   variables {
-    network        = { vpc_id = "vpc-0123456789abcdef0", subnet_ids = ["subnet-0aaaaaaaaaaaaaaa1", "subnet-0aaaaaaaaaaaaaaa2"], security_group_ids = ["sg-0bbbbbbbbbbbbbbb1"] }
-    security_group = { create = false, egress = { https = { ip_protocol = "tcp", from_port = 443, to_port = 443, cidr_ipv4 = "10.0.0.0/16" } } }
+    root_disk = { type = "io2" }
   }
-  expect_failures = [var.security_group]
+
+  expect_failures = [var.root_disk]
 }
 
-run "security_group_key_fails" {
-  # expect: security_group rule keys ["HTTPS"] are invalid
-  command = plan
-  variables { security_group = { egress = { HTTPS = { ip_protocol = "tcp", from_port = 443, to_port = 443, cidr_ipv4 = "10.0.0.0/16" } } } }
-  expect_failures = [var.security_group]
-}
+run "refuses_slow_gp3" {
+  state_key = "refuse"
+  command   = plan
 
-# --- V7 rules ---------------------------------------------------------------------------------
-
-run "v7_two_sources_fails" {
-  # expect: without exactly one source or destination: ["ingress.web"]
-  command = plan
-  variables { security_group = { ingress = { web = { ip_protocol = "tcp", from_port = 80, to_port = 80, cidr_ipv4 = "10.0.0.0/16", referenced_security_group_id = "sg-0cccccccccccccc01" } } } }
-  expect_failures = [var.security_group]
-}
-
-run "v7_no_source_fails" {
-  # expect: without exactly one source or destination: ["egress.web"]
-  command = plan
-  variables { security_group = { egress = { web = { ip_protocol = "tcp", from_port = 80, to_port = 80 } } } }
-  expect_failures = [var.security_group]
-}
-
-run "v7_all_protocol_with_ports_fails" {
-  # expect: with missing or forbidden ports: ["egress.all"]
-  command = plan
-  variables { security_group = { egress = { all = { ip_protocol = "-1", from_port = 0, to_port = 65535, cidr_ipv4 = "10.0.0.0/16" } } } }
-  expect_failures = [var.security_group]
-}
-
-run "v7_tcp_without_ports_fails" {
-  # expect: with missing or forbidden ports: ["ingress.web"]
-  command = plan
-  variables { security_group = { ingress = { web = { ip_protocol = "tcp", cidr_ipv4 = "10.0.0.0/16" } } } }
-  expect_failures = [var.security_group]
-}
-
-run "v7_from_greater_than_to_fails" {
-  # expect: with an invalid port range
-  command = plan
-  variables { security_group = { ingress = { web = { ip_protocol = "tcp", from_port = 8080, to_port = 80, cidr_ipv4 = "10.0.0.0/16" } } } }
-  expect_failures = [var.security_group]
-}
-
-run "v7_protocol_fails" {
-  # expect: with an invalid ip_protocol
-  command = plan
-  variables { security_group = { ingress = { web = { ip_protocol = "http", from_port = 80, to_port = 80, cidr_ipv4 = "10.0.0.0/16" } } } }
-  expect_failures = [var.security_group]
-}
-
-run "v7_malformed_source_fails" {
-  # expect: with a malformed source or destination
-  command = plan
-  variables { security_group = { ingress = { web = { ip_protocol = "tcp", from_port = 80, to_port = 80, cidr_ipv4 = "10.0.0.300/16" } } } }
-  expect_failures = [var.security_group]
-}
-
-# --- V8 image ---------------------------------------------------------------------------------
-
-run "v8_both_image_sources_fail" {
-  # expect: Allowed: exactly one of the two
-  command = plan
-  variables { image = { id = "ami-0123456789abcdef0", ssm_parameter_name = "/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64" } }
-  expect_failures = [var.image]
-}
-
-run "v8_no_image_source_fails" {
-  # expect: Allowed: exactly one of the two
-  command = plan
-  variables { image = {} }
-  expect_failures = [var.image]
-}
-
-run "v8_bad_ami_id_fails" {
-  # expect: Allowed: id matching ^ami-[0-9a-f]{8,17}$
-  command = plan
-  variables { image = { id = "ami-XYZ" } }
-  expect_failures = [var.image]
-}
-
-run "v8_bad_ssm_name_fails" {
-  # expect: ssm_parameter_name a parameter path starting with /
-  command = plan
-  variables { image = { ssm_parameter_name = "al2023-latest" } }
-  expect_failures = [var.image]
-}
-
-# --- V9 AMI and instance type -----------------------------------------------------------------
-
-run "v9_ami_pending_fails" {
-  # expect: is in state pending. Allowed: available
-  command = plan
-  override_data {
-    target = data.aws_ami.this
-    values = {
-      id                    = "ami-0123456789abcdef0"
-      state                 = "pending"
-      architecture          = "x86_64"
-      root_device_type      = "ebs"
-      root_device_name      = "/dev/xvda"
-      block_device_mappings = [{ device_name = "/dev/xvda", ebs = { volume_size = "8" }, no_device = "", virtual_name = "" }]
-    }
+  variables {
+    root_disk = { iops = 100 }
   }
-  expect_failures = [data.aws_ami.this]
+
+  expect_failures = [var.root_disk]
 }
 
-run "v9_ami_instance_store_fails" {
-  # expect: has root device type instance-store
-  command = plan
-  override_data {
-    target = data.aws_ami.this
-    values = {
-      id                    = "ami-0123456789abcdef0"
-      state                 = "available"
-      architecture          = "x86_64"
-      root_device_type      = "instance-store"
-      root_device_name      = "/dev/sda1"
-      block_device_mappings = []
-    }
+run "refuses_disk_named_root" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    data_disks = { root = { device_name = "/dev/sdf", size = 5 } }
   }
-  expect_failures = [data.aws_ami.this]
+
+  expect_failures = [var.data_disks]
 }
 
-run "v9_ami_wrong_architecture_fails" {
-  # expect: but AMI ami-0123456789abcdef0 is x86_64
-  command = plan
-  override_data {
-    target = data.aws_ec2_instance_type.this
-    values = {
-      supported_architectures     = ["arm64"]
-      ebs_encryption_support      = "supported"
-      supported_root_device_types = ["ebs"]
-      supported_usages_classes    = ["on-demand", "spot"]
-    }
+run "refuses_old_disk_type" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    data_disks = { a = { device_name = "/dev/sdf", size = 5, type = "gp2" } }
   }
-  expect_failures = [data.aws_ec2_instance_type.this]
+
+  expect_failures = [var.data_disks]
 }
 
-run "v9_ami_extra_ebs_mapping_fails" {
-  # expect: has EBS mappings besides the root device /dev/xvda
-  command = plan
-  override_data {
-    target = data.aws_ami.this
-    values = {
-      id               = "ami-0123456789abcdef0"
-      state            = "available"
-      architecture     = "x86_64"
-      root_device_type = "ebs"
-      root_device_name = "/dev/xvda"
-      block_device_mappings = [
-        { device_name = "/dev/xvda", ebs = { volume_size = "8" }, no_device = "", virtual_name = "" },
-        { device_name = "/dev/xvdb", ebs = { volume_size = "100" }, no_device = "", virtual_name = "" },
-      ]
-    }
+run "refuses_disk_without_size" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    data_disks = { a = { device_name = "/dev/sdf", type = "gp3" } }
   }
-  expect_failures = [data.aws_ami.this]
+
+  expect_failures = [var.data_disks]
 }
 
-run "v9_type_without_ebs_root_fails" {
-  # expect: Allowed: types that support an EBS root volume
-  command = plan
-  override_data {
-    target = data.aws_ec2_instance_type.this
-    values = {
-      supported_architectures     = ["x86_64"]
-      ebs_encryption_support      = "supported"
-      supported_root_device_types = ["instance-store"]
-      supported_usages_classes    = ["on-demand", "spot"]
-    }
+run "refuses_small_st1" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    data_disks = { a = { device_name = "/dev/sdf", size = 5, type = "st1" } }
   }
-  expect_failures = [data.aws_ec2_instance_type.this]
+
+  expect_failures = [var.data_disks]
 }
 
-# --- V10 SSM parameter type -------------------------------------------------------------------
+run "refuses_iops_on_st1" {
+  state_key = "refuse"
+  command   = plan
 
-run "v10_secure_string_fails" {
-  # expect: is a SecureString parameter
-  command = plan
-  variables { image = { ssm_parameter_name = "/orders/ami" } }
-  override_data {
-    target = data.aws_ssm_parameter.ami
-    values = { type = "SecureString", insecure_value = "ami-0fedcba9876543210" }
+  variables {
+    data_disks = { a = { device_name = "/dev/sdf", size = 200, type = "st1", iops = 500 } }
   }
-  expect_failures = [data.aws_ssm_parameter.ami]
+
+  expect_failures = [var.data_disks]
 }
 
-# --- V11 instance types -----------------------------------------------------------------------
+run "refuses_throughput_on_io2" {
+  state_key = "refuse"
+  command   = plan
 
-run "v11_types_empty_fails" {
-  # expect: Allowed: a non-empty list of unique instance types
-  command = plan
-  variables { instance = { types = [] } }
-  expect_failures = [var.instance]
-}
-
-run "v11_types_duplicate_fails" {
-  # expect: Allowed: a non-empty list of unique instance types
-  command = plan
-  variables { instance = { types = ["m5.large", "m5.large"] } }
-  expect_failures = [var.instance]
-}
-
-run "v11_types_pattern_fails" {
-  # expect: Allowed: a non-empty list of unique instance types
-  command = plan
-  variables { instance = { types = ["M5.Large"] } }
-  expect_failures = [var.instance]
-}
-
-run "v11_encryption_unsupported_fails" {
-  # expect: does not support EBS encryption
-  command = plan
-  override_data {
-    target = data.aws_ec2_instance_type.this
-    values = {
-      supported_architectures     = ["x86_64"]
-      ebs_encryption_support      = "unsupported"
-      supported_root_device_types = ["ebs"]
-      supported_usages_classes    = ["on-demand"]
-    }
+  variables {
+    data_disks = { a = { device_name = "/dev/sdf", size = 5, type = "io2", iops = 500, throughput = 200 } }
   }
-  expect_failures = [data.aws_ec2_instance_type.this]
+
+  expect_failures = [var.data_disks]
 }
 
-run "v11_cpu_credits_fails" {
-  # expect: Allowed: null, standard or unlimited
-  command = plan
-  variables { instance = { cpu_credits = "boost" } }
-  expect_failures = [var.instance]
+run "refuses_same_device_twice" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    data_disks = { a = { device_name = "/dev/sdf", size = 5 }, b = { device_name = "/dev/sdf", size = 5 } }
+  }
+
+  expect_failures = [var.data_disks]
 }
 
-# --- V12 volume types and arguments -----------------------------------------------------------
+run "refuses_bad_snapshot" {
+  state_key = "refuse"
+  command   = plan
 
-run "v12_root_st1_fails" {
-  # expect: st1 and sc1 HDD volumes cannot be boot volumes
-  command = plan
-  variables { root_volume = { type = "st1", size = 500 } }
-  expect_failures = [var.root_volume]
+  variables {
+    data_disks = { a = { device_name = "/dev/sdf", snapshot_id = "x" } }
+  }
+
+  expect_failures = [var.data_disks]
 }
 
-run "v12_root_iops_on_gp2_fails" {
-  # expect: root_volume has type "gp2" and iops 3000
-  command = plan
-  variables { root_volume = { type = "gp2", iops = 3000 } }
-  expect_failures = [var.root_volume]
-}
+run "refuses_bad_hop_limit" {
+  state_key = "refuse"
+  command   = plan
 
-run "v12_root_io1_without_iops_fails" {
-  # expect: root_volume has type "io1" and iops null
-  command = plan
-  variables { root_volume = { type = "io1", size = 50 } }
-  expect_failures = [var.root_volume]
-}
+  variables {
+    metadata = { hop_limit = 0 }
+  }
 
-run "v12_root_throughput_on_io1_fails" {
-  # expect: root_volume has type "io1" and throughput 250
-  command = plan
-  variables { root_volume = { type = "io1", iops = 1000, throughput = 250 } }
-  expect_failures = [var.root_volume]
-}
-
-run "v12_root_throughput_too_high_fails" {
-  # expect: root_volume has type "gp3" and throughput 2001
-  command = plan
-  variables { root_volume = { type = "gp3", throughput = 2001 } }
-  expect_failures = [var.root_volume]
-}
-
-run "v12_root_size_fails" {
-  # expect: root_volume has type "io1" and size 2
-  command = plan
-  variables { root_volume = { type = "io1", iops = 100, size = 2 } }
-  expect_failures = [var.root_volume]
-}
-
-run "v12_data_type_fails" {
-  # expect: data_volumes with an invalid type
-  command = plan
-  variables { data_volumes = { data = { device_name = "/dev/sdf", size = 100, type = "gp4" } } }
-  expect_failures = [var.data_volumes]
-}
-
-run "v12_data_iops_on_gp2_fails" {
-  # expect: data_volumes with invalid iops
-  command = plan
-  variables { data_volumes = { data = { device_name = "/dev/sdf", size = 100, type = "gp2", iops = 3000 } } }
-  expect_failures = [var.data_volumes]
-}
-
-run "v12_data_throughput_on_io1_fails" {
-  # expect: data_volumes with invalid throughput
-  command = plan
-  variables { data_volumes = { data = { device_name = "/dev/sdf", size = 100, type = "io1", iops = 1000, throughput = 250 } } }
-  expect_failures = [var.data_volumes]
-}
-
-run "v12_data_sc1_too_small_fails" {
-  # expect: data_volumes with an invalid size
-  command = plan
-  variables { data_volumes = { cold = { device_name = "/dev/sdf", size = 100, type = "sc1" } } }
-  expect_failures = [var.data_volumes]
-}
-
-run "data_volumes_key_fails" {
-  # expect: data_volumes keys ["Data"] are invalid
-  command = plan
-  variables { data_volumes = { Data = { device_name = "/dev/sdf", size = 100 } } }
-  expect_failures = [var.data_volumes]
-}
-
-# --- V13 device names -------------------------------------------------------------------------
-
-run "v13_duplicate_device_names_fail" {
-  # expect: are not unique or are empty
-  command = plan
-  variables { data_volumes = { a = { device_name = "/dev/sdf", size = 10 }, b = { device_name = "/dev/sdf", size = 20 } } }
-  expect_failures = [var.data_volumes]
-}
-
-run "v13_device_equals_root_fails" {
-  # expect: data_volumes uses the AMI root device name /dev/xvda
-  command = plan
-  variables { data_volumes = { a = { device_name = "/dev/xvda", size = 10 } } }
-  expect_failures = [data.aws_ami.this]
-}
-
-# --- V14 user data ----------------------------------------------------------------------------
-
-run "v14_user_data_too_large_fails" {
-  # expect: Allowed: at most 16,384 (16 KB)
-  command = plan
-  variables { instance = { user_data = join("", [for index in range(1000) : "echo hello world"]) } }
-  expect_failures = [var.instance]
-}
-
-# --- V15 metadata -----------------------------------------------------------------------------
-
-run "v15_hop_limit_zero_fails" {
-  # expect: metadata.hop_limit is 0
-  command = plan
-  variables { metadata = { hop_limit = 0 } }
   expect_failures = [var.metadata]
 }
 
-run "v15_hop_limit_65_fails" {
-  # expect: metadata.hop_limit is 65
-  command = plan
-  variables { metadata = { hop_limit = 65 } }
-  expect_failures = [var.metadata]
-}
+run "refuses_credits_on_other_types" {
+  state_key = "refuse"
+  command   = plan
 
-run "v15_endpoint_value_fails" {
-  # expect: metadata has http_endpoint "on"
-  command = plan
-  variables { metadata = { http_endpoint = "on" } }
-  expect_failures = [var.metadata]
-}
-
-# --- V16 to V19, V27 group --------------------------------------------------------------------
-
-run "v16_max_below_min_fails" {
-  # expect: Allowed: whole numbers with 0 <= min_size <= max_size
-  command = plan
-  variables { group = { min_size = 3, max_size = 2 } }
-  expect_failures = [var.group]
-}
-
-run "v16_desired_out_of_range_fails" {
-  # expect: desired_capacity 9
-  command = plan
-  variables { group = { min_size = 2, max_size = 4, desired_capacity = 9 } }
-  expect_failures = [var.group]
-}
-
-run "v17_lifetime_fails" {
-  # expect: group.max_instance_lifetime is 3600
-  command = plan
-  variables { group = { max_instance_lifetime = 3600 } }
-  expect_failures = [var.group]
-}
-
-run "v18_termination_policy_fails" {
-  # expect: group.termination_policies has ["Random"]
-  command = plan
-  variables { group = { termination_policies = ["OldestInstance", "Random"] } }
-  expect_failures = [var.group]
-}
-
-run "v19_health_check_type_fails" {
-  # expect: group has health_check_type "EBS"
-  command = plan
-  variables { group = { health_check_type = "EBS" } }
-  expect_failures = [var.group]
-}
-
-run "v27_service_linked_role_fails" {
-  # expect: group.service_linked_role_arn is "arn:aws:iam::111122223333:role/MyAutoScalingRole"
-  command = plan
-  variables { group = { service_linked_role_arn = "arn:aws:iam::111122223333:role/MyAutoScalingRole" } }
-  expect_failures = [var.group]
-}
-
-# --- V20, V21 target groups -------------------------------------------------------------------
-
-run "v20_target_group_other_account_fails" {
-  # expect: are not in account 111122223333, Region us-east-1
-  command = plan
-  variables { target_group_arns = { web = "arn:aws:elasticloadbalancing:us-east-1:000000000000:targetgroup/web/0123456789abcdef" } }
-  expect_failures = [aws_autoscaling_group.this]
-}
-
-run "v20_target_group_other_region_fails" {
-  # expect: are not in account 111122223333, Region us-east-1
-  command = plan
-  variables { target_group_arns = { web = "arn:aws:elasticloadbalancing:eu-west-1:111122223333:targetgroup/web/0123456789abcdef" } }
-  expect_failures = [aws_autoscaling_group.this]
-}
-
-run "v20_target_group_wrong_service_fails" {
-  # expect: Allowed: at most 50 target group ARNs
-  command = plan
-  variables { target_group_arns = { web = "arn:aws:elasticloadbalancing:us-east-1:111122223333:loadbalancer/app/web/0123456789abcdef" } }
-  expect_failures = [var.target_group_arns]
-}
-
-run "v20_target_group_count_fails" {
-  # expect: target_group_arns has 51 entries
-  command = plan
-  variables { target_group_arns = { for index in range(51) : "tg${index}" => "arn:aws:elasticloadbalancing:us-east-1:111122223333:targetgroup/tg${index}/0123456789abcdef" } }
-  expect_failures = [var.target_group_arns]
-}
-
-run "v21_target_group_other_vpc_fails" {
-  # expect: Allowed: target groups in network.vpc_id
-  command = plan
-  variables { target_group_arns = { web = "arn:aws:elasticloadbalancing:us-east-1:111122223333:targetgroup/web/0123456789abcdef" } }
-  override_data {
-    target = data.aws_lb_target_group.this
-    values = { vpc_id = "vpc-0fffffffffffffff0" }
-  }
-  expect_failures = [data.aws_lb_target_group.this]
-}
-
-# --- V22, V23 distribution and reservations ---------------------------------------------------
-
-run "v22_distribution_value_fails" {
-  # expect: ha.az_distribution is "round-robin"
-  command = plan
-  variables { ha = { az_distribution = "round-robin" } }
-  expect_failures = [var.ha]
-}
-
-run "v22_reservations_without_reservation_fails" {
-  # expect: reservations-then-balanced needs capacity_reservation.ids
-  command = plan
-  variables { ha = { az_distribution = "reservations-then-balanced" } }
-  expect_failures = [var.ha]
-}
-
-run "v23_preference_value_fails" {
-  # expect: capacity_reservation.preference is "always"
-  command = plan
-  variables { capacity_reservation = { preference = "always" } }
-  expect_failures = [var.capacity_reservation]
-}
-
-run "v23_ids_and_groups_fail" {
-  # expect: Allowed: ids or resource_group_arns, not both
-  command = plan
-  variables { capacity_reservation = { preference = "capacity-reservations-only", ids = ["cr-0123456789abcdef0"], resource_group_arns = ["arn:aws:resource-groups:us-east-1:111122223333:group/reservations"] } }
-  expect_failures = [var.capacity_reservation]
-}
-
-run "v23_id_format_fails" {
-  # expect: Allowed: ids matching ^cr-[0-9a-f]{8,17}$
-  command = plan
-  variables { capacity_reservation = { preference = "capacity-reservations-only", ids = ["reservation-1"] } }
-  expect_failures = [var.capacity_reservation]
-}
-
-run "v23_targets_need_preference_fails" {
-  # expect: Allowed: ids or resource_group_arns only with preference
-  command = plan
-  variables { capacity_reservation = { preference = "default", ids = ["cr-0123456789abcdef0"] } }
-  expect_failures = [var.capacity_reservation]
-}
-
-# --- V24 instance refresh ---------------------------------------------------------------------
-
-run "v24_checkpoints_not_ascending_fail" {
-  # expect: instance_refresh.checkpoint_percentages is [50,25,100]
-  command = plan
-  variables { instance_refresh = { checkpoint_percentages = [50, 25, 100] } }
-  expect_failures = [var.instance_refresh]
-}
-
-run "v24_checkpoints_not_ending_100_fail" {
-  # expect: instance_refresh.checkpoint_percentages is [25,50]
-  command = plan
-  variables { instance_refresh = { checkpoint_percentages = [25, 50] } }
-  expect_failures = [var.instance_refresh]
-}
-
-run "v24_percentages_out_of_range_fail" {
-  # expect: instance_refresh has min_healthy_percentage 90 and max_healthy_percentage 250
-  command = plan
-  variables { instance_refresh = { max_healthy_percentage = 250 } }
-  expect_failures = [var.instance_refresh]
-}
-
-run "v24_healthy_spread_fails" {
-  # expect: Allowed: max_healthy_percentage - min_healthy_percentage at most 100
-  command = plan
-  variables { instance_refresh = { min_healthy_percentage = 50, max_healthy_percentage = 200 } }
-  expect_failures = [var.instance_refresh]
-}
-
-run "v24_checkpoint_delay_range_fails" {
-  # expect: instance_refresh.checkpoint_delay is 172801
-  command = plan
-  variables { instance_refresh = { checkpoint_percentages = [50, 100], checkpoint_delay = 172801 } }
-  expect_failures = [var.instance_refresh]
-}
-
-run "v24_checkpoint_delay_negative_fails" {
-  # expect: instance_refresh.checkpoint_delay is -1
-  command = plan
-  variables { instance_refresh = { checkpoint_percentages = [50, 100], checkpoint_delay = -1 } }
-  expect_failures = [var.instance_refresh]
-}
-
-run "v24_checkpoint_delay_without_percentages_fails" {
-  # expect: Allowed: checkpoint_delay only together with checkpoint_percentages
-  command = plan
-  variables { instance_refresh = { checkpoint_delay = 600 } }
-  expect_failures = [var.instance_refresh]
-}
-
-run "v24_standby_value_fails" {
-  # expect: standby_instances "Detach"
-  command = plan
-  variables { instance_refresh = { standby_instances = "Detach" } }
-  expect_failures = [var.instance_refresh]
-}
-
-# --- V25 warm pool ----------------------------------------------------------------------------
-
-run "v25_warm_pool_with_spot_fails" {
-  # expect: warm pools do not support Spot Instances
-  command = plan
   variables {
-    warm_pool = { create = true }
-    purchase  = { on_demand_percentage_above_base = 50 }
+    instance_type = "m7g.large"
+    cpu_credits   = "standard"
   }
-  expect_failures = [var.warm_pool]
+
+  expect_failures = [var.cpu_credits]
 }
 
-run "v25_warm_pool_hibernated_fails" {
-  # expect: warm_pool.pool_state is "Hibernated"
-  command = plan
-  variables { warm_pool = { create = true, pool_state = "Hibernated" } }
-  expect_failures = [var.warm_pool]
+run "refuses_strategy_and_group_name" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    placement = { strategy = "spread", group_name = "a" }
+  }
+
+  expect_failures = [var.placement]
 }
 
-run "v25_warm_pool_min_size_fails" {
-  # expect: warm_pool.min_size is -1
-  command = plan
-  variables { warm_pool = { create = true, min_size = -1 } }
-  expect_failures = [var.warm_pool]
+run "refuses_partitions_without_strategy" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    placement = { partitions = 3 }
+  }
+
+  expect_failures = [var.placement]
 }
 
-# --- V26 purchase -----------------------------------------------------------------------------
+run "refuses_host_tenancy" {
+  state_key = "refuse"
+  command   = plan
 
-run "v26_spot_pools_wrong_strategy_fails" {
-  # expect: spot_instance_pools (1 to 20) only with spot_allocation_strategy = "lowest-price"
-  command = plan
-  variables { purchase = { on_demand_percentage_above_base = 0, spot_allocation_strategy = "capacity-optimized", spot_instance_pools = 4 } }
-  expect_failures = [var.purchase]
+  variables {
+    placement = { tenancy = "host" }
+  }
+
+  expect_failures = [var.placement]
 }
 
-run "v26_percentage_out_of_range_fails" {
-  # expect: on_demand_percentage_above_base 101
-  command = plan
-  variables { purchase = { on_demand_percentage_above_base = 101 } }
-  expect_failures = [var.purchase]
-}
+run "refuses_cluster_over_zones" {
+  state_key = "refuse"
+  command   = plan
 
-run "v26_strategy_value_fails" {
-  # expect: spot_allocation_strategy "cheapest"
-  command = plan
-  variables { purchase = { spot_allocation_strategy = "cheapest" } }
-  expect_failures = [var.purchase]
-}
+  variables {
+    single    = null
+    group     = { subnet_ids = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"] }
+    placement = { strategy = "cluster" }
+  }
 
-run "v26_type_not_spot_capable_fails" {
-  # expect: is not offered as Spot
-  command = plan
-  variables { purchase = { on_demand_percentage_above_base = 50 } }
   override_data {
-    target = data.aws_ec2_instance_type.this
-    values = {
-      supported_architectures     = ["x86_64"]
-      ebs_encryption_support      = "supported"
-      supported_root_device_types = ["ebs"]
-      supported_usages_classes    = ["on-demand"]
-    }
+    target = data.aws_subnet.this[0]
+    values = { availability_zone = "us-east-1a" }
   }
+
+  override_data {
+    target = data.aws_subnet.this[1]
+    values = { availability_zone = "us-east-1b" }
+  }
+
+  expect_failures = [var.placement]
+}
+
+run "refuses_empty_reservation" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    capacity_reservation = {}
+  }
+
+  expect_failures = [var.capacity_reservation]
+}
+
+run "refuses_two_reservations_for_one" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    capacity_reservation = { ids = ["cr-0aaaaaaaaaaaaaaaa", "cr-0bbbbbbbbbbbbbbbb"] }
+  }
+
+  expect_failures = [var.capacity_reservation]
+}
+
+run "refuses_only_for_single" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    capacity_reservation = { create = true, only = true }
+  }
+
+  expect_failures = [var.capacity_reservation]
+}
+
+run "refuses_scaling_for_single" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    scaling = { cpu = 50 }
+  }
+
+  expect_failures = [var.scaling]
+}
+
+run "refuses_bad_cpu" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    single  = null
+    group   = { subnet_ids = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"] }
+    scaling = { cpu = 101 }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[0]
+    values = { availability_zone = "us-east-1a" }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[1]
+    values = { availability_zone = "us-east-1b" }
+  }
+
+  expect_failures = [var.scaling]
+}
+
+run "refuses_requests_without_target_group" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    single  = null
+    group   = { subnet_ids = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"] }
+    scaling = { requests = { per_server = 5, load_balancer_arn = "arn:aws:elasticloadbalancing:us-east-1:111122223333:loadbalancer/app/web/0123456789abcdef", target_group = "x" } }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[0]
+    values = { availability_zone = "us-east-1a" }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[1]
+    values = { availability_zone = "us-east-1b" }
+  }
+
+  expect_failures = [var.scaling]
+}
+
+run "refuses_queue_arn" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    single  = null
+    group   = { subnet_ids = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"] }
+    scaling = { queue = { name = "arn:aws:sqs:us-east-1:111122223333:a", messages_per_server = 5 } }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[0]
+    values = { availability_zone = "us-east-1a" }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[1]
+    values = { availability_zone = "us-east-1b" }
+  }
+
+  expect_failures = [var.scaling]
+}
+
+run "refuses_forecast_without_cpu" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    single  = null
+    group   = { subnet_ids = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"] }
+    scaling = { cpu = 0, forecast = "on" }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[0]
+    values = { availability_zone = "us-east-1a" }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[1]
+    values = { availability_zone = "us-east-1b" }
+  }
+
+  expect_failures = [var.scaling]
+}
+
+run "refuses_schedule_without_size" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    single  = null
+    group   = { subnet_ids = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"] }
+    scaling = { schedules = { a = { cron = "0 1 * * *" } } }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[0]
+    values = { availability_zone = "us-east-1a" }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[1]
+    values = { availability_zone = "us-east-1b" }
+  }
+
+  expect_failures = [var.scaling]
+}
+
+run "refuses_spot_for_single" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    spot = { percent = 50 }
+  }
+
+  expect_failures = [var.spot]
+}
+
+run "refuses_bad_spot" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    single = null
+    group  = { subnet_ids = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"] }
+    spot   = { percent = 0 }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[0]
+    values = { availability_zone = "us-east-1a" }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[1]
+    values = { availability_zone = "us-east-1b" }
+  }
+
+  expect_failures = [var.spot]
+}
+
+run "refuses_bad_spot_price" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    single = null
+    group  = { subnet_ids = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"] }
+    spot   = { percent = 5, max_price = "x" }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[0]
+    values = { availability_zone = "us-east-1a" }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[1]
+    values = { availability_zone = "us-east-1b" }
+  }
+
+  expect_failures = [var.spot]
+}
+
+run "refuses_rolling_update_for_single" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    rolling_update = { max_healthy = 150 }
+  }
+
+  expect_failures = [var.rolling_update]
+}
+
+run "refuses_update_that_cannot_move" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    single         = null
+    group          = { subnet_ids = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"] }
+    rolling_update = { min_healthy = 100, max_healthy = 100 }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[0]
+    values = { availability_zone = "us-east-1a" }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[1]
+    values = { availability_zone = "us-east-1b" }
+  }
+
+  expect_failures = [var.rolling_update]
+}
+
+run "refuses_bad_checkpoints" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    single         = null
+    group          = { subnet_ids = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"] }
+    rolling_update = { checkpoints = { percentages = [50, 20, 100] } }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[0]
+    values = { availability_zone = "us-east-1a" }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[1]
+    values = { availability_zone = "us-east-1b" }
+  }
+
+  expect_failures = [var.rolling_update]
+}
+
+run "refuses_checkpoints_without_end" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    single         = null
+    group          = { subnet_ids = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"] }
+    rolling_update = { checkpoints = { percentages = [50] } }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[0]
+    values = { availability_zone = "us-east-1a" }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[1]
+    values = { availability_zone = "us-east-1b" }
+  }
+
+  expect_failures = [var.rolling_update]
+}
+
+run "refuses_bad_protected_servers" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    single         = null
+    group          = { subnet_ids = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"] }
+    rolling_update = { protected_servers = "x" }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[0]
+    values = { availability_zone = "us-east-1a" }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[1]
+    values = { availability_zone = "us-east-1b" }
+  }
+
+  expect_failures = [var.rolling_update]
+}
+
+run "refuses_hook_for_single" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    lifecycle_hooks = { a = { on = "launch", wait_seconds = 60, if_no_answer = "CONTINUE" } }
+  }
+
+  expect_failures = [var.lifecycle_hooks]
+}
+
+run "refuses_bad_hook" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    single          = null
+    group           = { subnet_ids = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"] }
+    lifecycle_hooks = { a = { on = "x", wait_seconds = 60, if_no_answer = "CONTINUE" } }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[0]
+    values = { availability_zone = "us-east-1a" }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[1]
+    values = { availability_zone = "us-east-1b" }
+  }
+
+  expect_failures = [var.lifecycle_hooks]
+}
+
+run "refuses_bad_hook_target" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    single          = null
+    group           = { subnet_ids = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"] }
+    lifecycle_hooks = { a = { on = "launch", wait_seconds = 60, if_no_answer = "CONTINUE", notify = { target_arn = "x", role_arn = "x" } } }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[0]
+    values = { availability_zone = "us-east-1a" }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[1]
+    values = { availability_zone = "us-east-1b" }
+  }
+
+  expect_failures = [var.lifecycle_hooks]
+}
+
+run "refuses_warm_pool_for_single" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    warm_pool = {}
+  }
+
+  expect_failures = [var.warm_pool]
+}
+
+run "refuses_bad_warm_pool" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    single    = null
+    group     = { subnet_ids = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"] }
+    warm_pool = { state = "x" }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[0]
+    values = { availability_zone = "us-east-1a" }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[1]
+    values = { availability_zone = "us-east-1b" }
+  }
+
+  expect_failures = [var.warm_pool]
+}
+
+run "refuses_warm_pool_with_spot" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    single    = null
+    group     = { subnet_ids = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"] }
+    warm_pool = {}
+    spot      = { percent = 50 }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[0]
+    values = { availability_zone = "us-east-1a" }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[1]
+    values = { availability_zone = "us-east-1b" }
+  }
+
+  expect_failures = [var.warm_pool]
+}
+
+run "refuses_backup_for_group" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    single = null
+    group  = { subnet_ids = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"] }
+    backup = { plan_id = "a", role_arn = "arn:aws:iam::111122223333:role/a" }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[0]
+    values = { availability_zone = "us-east-1a" }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[1]
+    values = { availability_zone = "us-east-1b" }
+  }
+
+  expect_failures = [var.backup]
+}
+
+run "refuses_bad_backup" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    backup = { plan_id = "", role_arn = "x" }
+  }
+
+  expect_failures = [var.backup]
+}
+
+run "refuses_bad_alarm_topic" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    alarms = { sns_topic_arn = "x" }
+  }
+
+  expect_failures = [var.alarms]
+}
+
+run "refuses_unknown_alarm" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    alarms = { disabled = ["servers_low"] }
+  }
+
+  expect_failures = [var.alarms]
+}
+
+run "refuses_zero_threshold" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    alarms = { thresholds = { cpu = 0 } }
+  }
+
+  expect_failures = [var.alarms]
+}
+
+run "refuses_bad_alert_label" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    alerts = { A = { sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:ops" } }
+  }
+
+  expect_failures = [var.alerts]
+}
+
+run "refuses_fifo_alert_topic" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    alerts = { a = { sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:ops.fifo" } }
+  }
+
+  expect_failures = [var.alerts]
+}
+
+run "refuses_unknown_event" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    alerts = { a = { sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:ops", events = ["launched"] } }
+  }
+
+  expect_failures = [var.alerts]
+}
+
+run "refuses_type_that_does_not_fit_the_image" {
+  state_key = "refuse"
+  command   = plan
+
+  providers = {
+    aws = aws.intel_only
+  }
+
   expect_failures = [data.aws_ec2_instance_type.this]
 }
 
-# --- V28 instance profile ---------------------------------------------------------------------
+run "refuses_type_without_spot" {
+  state_key = "refuse"
+  command   = plan
 
-run "v28_existing_role_with_policies_fails" {
-  # expect: Allowed: with an existing role, no managed_policy_arns and no inline_policies
-  command = plan
-  variables { instance_profile = { role_name = "existing-web", managed_policy_arns = { ssm = "arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore" } } }
-  expect_failures = [var.instance_profile]
-}
+  providers = {
+    aws = aws.no_spot
+  }
 
-run "v28_existing_role_trust_fails" {
-  # expect: does not trust ec2.amazonaws.com
-  command = plan
-  variables { instance_profile = { role_name = "lambda-role" } }
+  variables {
+    single = null
+    group  = { subnet_ids = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"] }
+    spot   = { percent = 50 }
+  }
+
   override_data {
-    target = data.aws_iam_role.existing
-    values = {
-      arn                = "arn:aws:iam::111122223333:role/lambda-role"
-      assume_role_policy = "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"Service\":\"lambda.amazonaws.com\"},\"Action\":\"sts:AssumeRole\"}]}"
-      path               = "/"
-    }
+    target = data.aws_subnet.this[0]
+    values = { availability_zone = "us-east-1a" }
   }
-  expect_failures = [data.aws_iam_role.existing]
+
+  override_data {
+    target = data.aws_subnet.this[1]
+    values = { availability_zone = "us-east-1b" }
+  }
+
+  expect_failures = [data.aws_ec2_instance_type.this]
 }
 
-run "instance_profile_role_arn_fails" {
-  # expect: Allowed: null or an IAM role name
-  command = plan
-  variables { instance_profile = { role_name = "arn:aws:iam::111122223333:role/existing-web" } }
-  expect_failures = [var.instance_profile]
+run "refuses_image_that_is_gone" {
+  state_key = "refuse"
+  command   = plan
+
+  providers = {
+    aws = aws.image_gone
+  }
+
+  expect_failures = [data.aws_ami.this]
 }
 
-run "instance_profile_path_fails" {
-  # expect: instance_profile.path is "workloads"
-  command = plan
-  variables { instance_profile = { path = "workloads" } }
-  expect_failures = [var.instance_profile]
+run "refuses_image_with_more_disks" {
+  state_key = "refuse"
+  command   = plan
+
+  providers = {
+    aws = aws.more_disks
+  }
+
+  expect_failures = [data.aws_ami.this]
 }
 
-# --- V29 backup -------------------------------------------------------------------------------
+run "refuses_disk_on_the_system_device" {
+  state_key = "refuse"
+  command   = plan
 
-run "v29_existing_without_arn_fails" {
-  # expect: backup.vault is "existing" with vault_arn null
-  command = plan
-  variables { backup = { vault = "existing" } }
-  expect_failures = [var.backup]
-}
+  providers = {
+    aws = aws.root_b
+  }
 
-run "v29_create_with_arn_fails" {
-  # expect: backup.vault is "create" with vault_arn
-  command = plan
-  variables { backup = { vault_arn = "arn:aws:backup:us-east-1:111122223333:backup-vault:shared-ec2" } }
-  expect_failures = [var.backup]
-}
-
-run "v29_schedule_fails" {
-  # expect: backup.schedule is "rate(1 day)"
-  command = plan
-  variables { backup = { schedule = "rate(1 day)" } }
-  expect_failures = [var.backup]
-}
-
-run "v29_retention_fails" {
-  # expect: backup.retention_days is 0
-  command = plan
-  variables { backup = { retention_days = 0 } }
-  expect_failures = [var.backup]
-}
-
-run "v29_copy_vault_arn_fails" {
-  # expect: Allowed: null or a Backup vault ARN
-  command = plan
-  variables { backup = { copy_to_vault_arn = "arn:aws:s3:::dr-bucket" } }
-  expect_failures = [var.backup]
-}
-
-# --- V30 public ingress -----------------------------------------------------------------------
-
-run "v30_public_ingress_without_opt_in_fails" {
-  # expect: open the instances to the internet
-  command = plan
-  variables { security_group = { ingress = { ssh = { ip_protocol = "tcp", from_port = 22, to_port = 22, cidr_ipv4 = "0.0.0.0/0" } } } }
-  expect_failures = [var.security_group]
-}
-
-# --- V31 alarms -------------------------------------------------------------------------------
-
-run "v31_unknown_threshold_key_fails" {
-  # expect: alarms.thresholds has unknown keys ["memory_high"]
-  command = plan
-  variables { alarms = { create = true, thresholds = { memory_high = 80 } } }
-  expect_failures = [var.alarms]
-}
-
-run "v31_unknown_disabled_key_fails" {
-  # expect: alarms.disabled has unknown keys ["memory_high"]
-  command = plan
-  variables { alarms = { create = true, disabled = ["memory_high"] } }
-  expect_failures = [var.alarms]
-}
-
-run "v31_group_metric_missing_fails" {
-  # expect: does not enable GroupInServiceInstances
-  command = plan
   variables {
-    alarms = { create = true }
-    group  = { group_metrics = ["GroupDesiredCapacity"] }
+    data_disks = { a = { device_name = "/dev/xvdf", size = 5 }, b = { device_name = "/dev/xvdb", size = 5 } }
   }
-  expect_failures = [var.alarms]
+
+  expect_failures = [data.aws_ami.this]
 }
 
-# --- V32 tags ---------------------------------------------------------------------------------
+run "refuses_secret_parameter" {
+  state_key = "refuse"
+  command   = plan
 
-run "v32_too_many_tags_fails" {
-  # expect: tags has 47 entries. Allowed: at most 46
-  command = plan
-  variables {
-    tags   = { for index in range(47) : "key${index}" => "value${index}" }
-    backup = { create = false }
+  providers = {
+    aws = aws.secret_parameter
   }
-  expect_failures = [var.tags]
+
+  expect_failures = [data.aws_ssm_parameter.image]
 }
 
-run "v32_aws_prefix_fails" {
-  # expect: use the reserved aws: prefix
-  command = plan
-  variables { tags = { "AWS:team" = "core" } }
-  expect_failures = [var.tags]
+run "refuses_disabled_key" {
+  state_key = "refuse"
+  command   = plan
+
+  providers = {
+    aws = aws.key_disabled
+  }
+
+  expect_failures = [data.aws_kms_key.this]
 }
 
-run "v32_value_too_long_fails" {
-  # expect: are too long
-  command = plan
-  variables { tags = { Team = join("", [for index in range(26) : "abcdefghij"]) } }
-  expect_failures = [var.tags]
+run "refuses_key_with_wrong_spec" {
+  state_key = "refuse"
+  command   = plan
+
+  providers = {
+    aws = aws.key_wrong_spec
+  }
+
+  expect_failures = [data.aws_kms_key.this]
 }
 
-run "v32_volume_tag_count_with_backup_fails" {
-  # expect: the volumes would carry 51 tags
-  command = plan
-  variables { tags = { for index in range(46) : "key${index}" => "value${index}" } }
-  expect_failures = [var.tags]
+run "refuses_key_of_another_region" {
+  state_key = "refuse"
+  command   = plan
+
+  providers = {
+    aws = aws.key_other_region
+  }
+
+  expect_failures = [data.aws_kms_key.this]
 }

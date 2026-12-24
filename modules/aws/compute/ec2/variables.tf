@@ -1,739 +1,701 @@
 variable "application" {
-  description = "Application label. First part of the rendered name <application>-<environment>-<name> and the Application tag. Letters, digits, _ and - only; must not start with sg-."
+  description = "First part of every name <application>-<environment>-<name>. Letters, digits, _ and -. A change replaces the servers."
   type        = string
   nullable    = false
 
   validation {
     condition     = can(regex("^[A-Za-z0-9_-]+$", var.application))
-    error_message = "application is ${jsonencode(var.application)}. Allowed: a non-empty string of letters, digits, _ and - (^[A-Za-z0-9_-]+$, valid for the launch template, Auto Scaling group, IAM role and AWS Backup names)."
-  }
-
-  validation {
-    condition     = !startswith(lower(var.application), "sg-")
-    error_message = "application is ${jsonencode(var.application)}. Allowed: a value that does not start with sg- (the security group name <application>-<environment>-<name>-instance must not start with sg-)."
+    error_message = "application must be non-empty and have only letters, digits, _ and -. Got \"${var.application}\"."
   }
 }
 
 variable "environment" {
-  description = "Environment label: dev, staging or prod. A label only; no default or setting depends on it."
+  description = "Environment label: dev, staging or prod. No default depends on it."
   type        = string
   nullable    = false
 
   validation {
     condition     = contains(["dev", "staging", "prod"], var.environment)
-    error_message = "environment is ${jsonencode(var.environment)}. Allowed values: dev, staging, prod."
+    error_message = "environment must be dev, staging or prod. Got \"${var.environment}\"."
   }
 }
 
 variable "name" {
-  description = "Component name. Last part of the rendered name <application>-<environment>-<name>, which names the launch template, the Auto Scaling group and the instance profile. Letters, digits, _ and - only. The rendered name is at most 100 characters. Renaming replaces the fleet."
+  description = "Last part of every name <application>-<environment>-<name>. Letters, digits, _ and -. A change replaces the servers."
   type        = string
   nullable    = false
 
   validation {
     condition     = can(regex("^[A-Za-z0-9_-]+$", var.name))
-    error_message = "name is ${jsonencode(var.name)}. Allowed: a non-empty string of letters, digits, _ and - (^[A-Za-z0-9_-]+$)."
+    error_message = "name must be non-empty and have only letters, digits, _ and -. Got \"${var.name}\"."
   }
 
-  # V1
   validation {
-    condition     = length(var.application) + length(var.environment) + length(var.name) + 2 <= 100
-    error_message = "The rendered name <application>-<environment>-<name> is ${length(var.application) + length(var.environment) + length(var.name) + 2} characters (application ${length(var.application)}, environment ${length(var.environment)}, name ${length(var.name)}). Allowed: at most 100, so every derived name (launch template 125, instance profile 128, Auto Scaling group 255) stays valid without truncation."
+    condition     = length("${var.application}-${var.environment}-${var.name}") <= 100
+    error_message = "<application>-<environment>-<name> must be at most 100 characters. Got ${length("${var.application}-${var.environment}-${var.name}")}."
   }
 }
 
 variable "tags" {
-  description = "Additional tags for every resource that accepts tags, including the instances, volumes and network interfaces the launch template creates. At most 46; keys 1 to 128 characters and not starting with aws:; values at most 256 characters. Governance tags (Application, Environment, Name, ManagedBy) win. With backup.create the volumes also carry the Backup tag, so caller tags plus the 5 module tags must stay within 50."
+  description = "Additional tags, also for the servers, disks and network cards. At most 46. The governance tags Application, Environment, Name and ManagedBy always win."
   type        = map(string)
   default     = {}
   nullable    = false
 
-  # V32
   validation {
     condition     = length(var.tags) <= 46
-    error_message = "tags has ${length(var.tags)} entries. Allowed: at most 46 (AWS allows 50 per resource and the module adds 4)."
+    error_message = "tags allows at most 46 entries (AWS takes 50 and the module adds 4). Got ${length(var.tags)}."
   }
 
-  # V32
   validation {
-    condition     = alltrue([for key in keys(var.tags) : !startswith(lower(key), "aws:")])
-    error_message = "tags keys ${jsonencode([for key in keys(var.tags) : key if startswith(lower(key), "aws:")])} use the reserved aws: prefix. Allowed: keys that do not start with aws: in any casing."
-  }
-
-  # V32
-  validation {
-    condition     = alltrue([for key, value in var.tags : length(key) >= 1 && length(key) <= 128 && length(value) <= 256])
-    error_message = "tags entries ${jsonencode([for key, value in var.tags : key if !(length(key) >= 1 && length(key) <= 128 && length(value) <= 256)])} are too long. Allowed: keys 1 to 128 characters, values at most 256 characters."
-  }
-
-  # V32: the launch template tags volumes with the caller tags, the 4 governance tags and Backup.
-  validation {
-    condition     = !var.backup.create || length(setunion(keys(var.tags), ["Application", "Environment", "Name", "ManagedBy", "Backup"])) <= 50
-    error_message = "tags has ${length(var.tags)} entries and backup.create is true: the volumes would carry ${length(setunion(keys(var.tags), ["Application", "Environment", "Name", "ManagedBy", "Backup"]))} tags. Allowed: at most 50 per volume, so at most 45 caller tags (other than Application, Environment, Name, ManagedBy, Backup) with backup on."
+    condition     = length([for key, value in var.tags : key if startswith(lower(key), "aws:") || length(key) > 128 || try(length(value) > 256, true)]) == 0
+    error_message = "tags keys must be 1 to 128 characters and must not start with aws:, and values at most 256 characters. Invalid keys: ${join(", ", [for key, value in var.tags : key if startswith(lower(key), "aws:") || length(key) > 128 || try(length(value) > 256, true)])}."
   }
 }
 
-variable "kms_key_arn" {
-  description = "ARN (or key ID, where the service accepts only that form) of the customer managed KMS key that encrypts every resource this module creates. Required. Create the key with security/kms at the root of your stack and pass its arn. It encrypts the root volume and every data volume the launch template creates, and the backup vault when backup.vault = \"create\". The launch template accepts a key ID, alias or ARN; this module accepts the ARN or key ID only. Symmetric (SYMMETRIC_DEFAULT) keys only: EBS does not support asymmetric keys."
+variable "single" {
+  description = "One server without a launch template. Set this or group. subnet_id: where it runs. private_ip: its address, which AWS picks when null and which stays when the server is replaced. elastic_ip: {} makes a fixed public address, allocation_id uses yours. network_cards: more cards by label, each with an index from 1. source_dest_check = false is for a router or NAT. termination_protection must be false before anything replaces or destroys the server. recovery moves it to healthy hardware. final_snapshots keeps a snapshot of each data disk that Terraform deletes. replace_on_user_data makes a new server when user_data changes, otherwise it only restarts. schedule: start and stop as cron(...) of EventBridge Scheduler."
+  type = object({
+    subnet_id  = string
+    private_ip = optional(string, null)
+    elastic_ip = optional(object({
+      allocation_id = optional(string, null)
+    }), null)
+    network_cards = optional(map(object({
+      index              = number
+      subnet_id          = string
+      security_group_ids = list(string)
+      private_ip         = optional(string, null)
+    })), {})
+    source_dest_check      = optional(bool, true)
+    termination_protection = optional(bool, true)
+    recovery               = optional(bool, true)
+    final_snapshots        = optional(bool, true)
+    replace_on_user_data   = optional(bool, false)
+    schedule = optional(object({
+      start    = optional(string, null)
+      stop     = optional(string, null)
+      timezone = optional(string, "UTC")
+    }), null)
+  })
+  default = null
+
+  validation {
+    condition     = (var.single == null) != (var.group == null)
+    error_message = "Set exactly one of single (one server) and group (Auto Scaling)."
+  }
+
+  validation {
+    condition     = var.single == null ? true : can(regex("^subnet-[0-9a-f]{8,17}$", var.single.subnet_id))
+    error_message = "single.subnet_id must be a subnet ID. Got \"${try(var.single.subnet_id, "null")}\"."
+  }
+
+  validation {
+    condition     = var.single == null ? true : length([for address in concat([var.single.private_ip], [for card in values(var.single.network_cards) : card.private_ip]) : address if address != null && !can(cidrnetmask("${address}/32"))]) == 0
+    error_message = "private_ip in single and in single.network_cards must be an IPv4 address such as 10.0.1.10."
+  }
+
+  validation {
+    condition     = try(var.single.elastic_ip.allocation_id, null) == null ? true : can(regex("^eipalloc-[0-9a-f]{8,17}$", var.single.elastic_ip.allocation_id))
+    error_message = "single.elastic_ip.allocation_id must be the ID of an Elastic IP, eipalloc-..., or null for a new one."
+  }
+
+  validation {
+    condition     = var.single == null ? true : length([for label, card in var.single.network_cards : label if !(can(regex("^[a-z][a-z0-9-]{0,30}$", label)) && try(floor(card.index) == card.index && card.index >= 1 && card.index <= 15, false) && can(regex("^subnet-[0-9a-f]{8,17}$", card.subnet_id)) && length(card.security_group_ids) >= 1 && length(card.security_group_ids) <= 16)]) == 0
+    error_message = "single.network_cards needs labels of lowercase letters, digits and -, an index of 1 to 15, a subnet_id and 1 to 16 security_group_ids. Invalid: ${join(", ", [for label, card in try(var.single.network_cards, {}) : label if !(can(regex("^[a-z][a-z0-9-]{0,30}$", label)) && try(floor(card.index) == card.index && card.index >= 1 && card.index <= 15, false) && can(regex("^subnet-[0-9a-f]{8,17}$", card.subnet_id)) && length(card.security_group_ids) >= 1 && length(card.security_group_ids) <= 16)])}."
+  }
+
+  validation {
+    condition     = var.single == null ? true : length(distinct([for card in values(var.single.network_cards) : card.index])) == length(var.single.network_cards)
+    error_message = "single.network_cards needs a different index for each card."
+  }
+
+  validation {
+    condition     = try(var.single.schedule, null) == null ? true : length(compact([var.single.schedule.start, var.single.schedule.stop])) > 0 && alltrue([for expression in compact([var.single.schedule.start, var.single.schedule.stop]) : can(regex("^cron\\(\\S+( \\S+){5}\\)$", expression))])
+    error_message = "single.schedule needs start, stop or both, each as cron(...) with 6 fields, such as cron(0 19 ? * MON-FRI *)."
+  }
+}
+
+variable "group" {
+  description = "Servers in an Auto Scaling group with a launch template. Set this or single. subnet_ids: in at least two zones, except with one_zone. desired_size null leaves the number to the scaling. other_instance_types may be used too, in this order. public_ips gives each server a changing public address. warmup_seconds: how long a new server needs before it counts. max_age_days replaces older servers, 0 is off. scale_in_protection keeps servers when the group shrinks. termination_policies: which server goes first. wait_for_capacity: how long Terraform waits for healthy servers, 0 does not wait."
+  type = object({
+    subnet_ids           = list(string)
+    one_zone             = optional(bool, false)
+    min_size             = optional(number, 2)
+    max_size             = optional(number, 4)
+    desired_size         = optional(number, null)
+    other_instance_types = optional(list(string), [])
+    public_ips           = optional(bool, false)
+    health_check_grace   = optional(number, 300)
+    warmup_seconds       = optional(number, 120)
+    max_age_days         = optional(number, 0)
+    scale_in_protection  = optional(bool, false)
+    termination_policies = optional(list(string), [])
+    wait_for_capacity    = optional(string, "10m")
+  })
+  default = null
+
+  validation {
+    condition     = var.group == null ? true : length(var.group.subnet_ids) >= (var.group.one_zone ? 1 : 2) && alltrue([for id in var.group.subnet_ids : can(regex("^subnet-[0-9a-f]{8,17}$", id))])
+    error_message = "group.subnet_ids needs at least two subnet IDs, or one with one_zone = true."
+  }
+
+  validation {
+    condition     = var.group == null ? true : try(floor(var.group.min_size) == var.group.min_size && floor(var.group.max_size) == var.group.max_size && var.group.min_size >= 0 && var.group.max_size >= 1 && var.group.min_size <= var.group.max_size, false)
+    error_message = "group.min_size and max_size must be whole numbers, min_size from 0 and not above max_size. Got ${try(var.group.min_size, "null")} and ${try(var.group.max_size, "null")}."
+  }
+
+  validation {
+    condition     = try(var.group.desired_size, null) == null ? true : var.group.desired_size >= var.group.min_size && var.group.desired_size <= var.group.max_size
+    error_message = "group.desired_size must be null or between min_size and max_size. Got ${try(coalesce(var.group.desired_size, "null"), "null")}."
+  }
+
+  validation {
+    condition     = var.group == null ? true : length(distinct(concat([var.instance_type], var.group.other_instance_types))) == length(var.group.other_instance_types) + 1 && length(var.group.other_instance_types) <= 39 && alltrue([for type in var.group.other_instance_types : can(regex("^[a-z0-9-]+\\.[a-z0-9-]+$", type))])
+    error_message = "group.other_instance_types takes up to 39 different types, without instance_type itself."
+  }
+
+  validation {
+    condition     = var.group == null ? true : var.group.health_check_grace >= 0 && var.group.warmup_seconds >= 0 && var.group.warmup_seconds <= 3600
+    error_message = "group.health_check_grace must be 0 or more, and warmup_seconds 0 to 3600."
+  }
+
+  validation {
+    condition     = var.group == null ? true : var.group.max_age_days == 0 || try(floor(var.group.max_age_days) == var.group.max_age_days && var.group.max_age_days >= 1 && var.group.max_age_days <= 365, false)
+    error_message = "group.max_age_days must be 0 for off, or 1 to 365. Got ${try(var.group.max_age_days, "null")}."
+  }
+
+  validation {
+    condition     = var.group == null ? true : length(setsubtract(var.group.termination_policies, ["AllocationStrategy", "ClosestToNextInstanceHour", "Default", "NewestInstance", "OldestInstance", "OldestLaunchTemplate"])) == 0
+    error_message = "group.termination_policies allows AllocationStrategy, ClosestToNextInstanceHour, Default, NewestInstance, OldestInstance and OldestLaunchTemplate."
+  }
+
+  validation {
+    condition     = var.group == null ? true : can(regex("^(0|[0-9]+(s|m|h))$", var.group.wait_for_capacity))
+    error_message = "group.wait_for_capacity must be 0 or a time such as 10m. Got \"${try(var.group.wait_for_capacity, "null")}\"."
+  }
+}
+
+variable "instance_type" {
+  description = "Size of the server, such as t4g.small. A change restarts a single server, and replaces the servers of a group step by step. A change between Intel or AMD and ARM replaces a single server."
   type        = string
   nullable    = false
 
   validation {
-    condition     = can(regex("^arn:aws[a-z-]*:kms:[a-z0-9-]+:[0-9]{12}:key/(mrk-)?[0-9a-f-]+$", var.kms_key_arn)) || can(regex("^[0-9a-f-]{36}$|^mrk-[0-9a-f]{32}$", var.kms_key_arn))
-    error_message = "kms_key_arn must be a KMS key ARN or key ID. Aliases and AWS managed keys are not accepted."
-  }
-}
-
-variable "permissions_boundary_arn" {
-  description = "Optional IAM policy ARN set as the permissions boundary of the instance role this module creates (passed to security/iam/role) and of the AWS Backup service role (passed to storage/backup). null sets none."
-  type        = string
-  default     = null
-
-  validation {
-    condition     = var.permissions_boundary_arn == null ? true : can(regex("^arn:aws[a-z-]*:iam::(aws|[0-9]{12}):policy/.+$", var.permissions_boundary_arn)) && length(var.permissions_boundary_arn) >= 20 && length(var.permissions_boundary_arn) <= 2048
-    error_message = "permissions_boundary_arn is ${jsonencode(var.permissions_boundary_arn)}. Allowed: null or an IAM policy ARN (arn:<partition>:iam::<aws or account>:policy/<path><name>, 20 to 2,048 characters)."
-  }
-}
-
-variable "network" {
-  description = "Network placement. vpc_id and subnet_ids (for example network/vpc id and subnet_ids[\"private\"]; every subnet must be in vpc_id) are required. security_group_ids are extra caller security groups on the instance network interface (the module's own group is added when security_group.create). associate_public_ip_address is an explicit opt-in, default false."
-  type = object({
-    vpc_id                      = string
-    subnet_ids                  = list(string)
-    security_group_ids          = optional(list(string), [])
-    associate_public_ip_address = optional(bool, false)
-  })
-  nullable = false
-
-  # V3
-  validation {
-    condition     = can(regex("^vpc-[0-9a-f]{8,17}$", var.network.vpc_id))
-    error_message = "network.vpc_id is ${jsonencode(var.network.vpc_id)}. Allowed: a VPC ID (^vpc-[0-9a-f]{8,17}$)."
-  }
-
-  # V3
-  validation {
-    condition     = try(length(var.network.subnet_ids) >= 1 && length(distinct(var.network.subnet_ids)) == length(var.network.subnet_ids) && alltrue([for id in var.network.subnet_ids : can(regex("^subnet-[0-9a-f]{8,17}$", id))]), false)
-    error_message = "network.subnet_ids is ${jsonencode(var.network.subnet_ids)}. Allowed: a non-empty list of unique subnet IDs (^subnet-[0-9a-f]{8,17}$)."
-  }
-
-  # V3
-  validation {
-    condition     = try(length(distinct(var.network.security_group_ids)) == length(var.network.security_group_ids) && alltrue([for id in var.network.security_group_ids : can(regex("^sg-[0-9a-f]{8,17}$", id))]), false)
-    error_message = "network.security_group_ids is ${jsonencode(var.network.security_group_ids)}. Allowed: a list of unique security group IDs (^sg-[0-9a-f]{8,17}$)."
-  }
-}
-
-variable "security_group" {
-  description = "Module-owned instance security group <rendered>-instance. create (default true) creates it with no rules: default-deny in both directions. ingress and egress are maps keyed by a stable label (^[a-z][a-z0-9_-]{0,63}$) of { ip_protocol (tcp, udp, icmp, icmpv6, -1 or 0 to 255), from_port, to_port, exactly one of cidr_ipv4, cidr_ipv6, prefix_list_id, referenced_security_group_id, description }. Ingress from 0.0.0.0/0 or ::/0 needs allow_public_ingress = true. create = false needs network.security_group_ids and no rules."
-  type = object({
-    create               = optional(bool, true)
-    allow_public_ingress = optional(bool, false)
-    ingress = optional(map(object({
-      ip_protocol                  = string
-      from_port                    = optional(number)
-      to_port                      = optional(number)
-      cidr_ipv4                    = optional(string)
-      cidr_ipv6                    = optional(string)
-      prefix_list_id               = optional(string)
-      referenced_security_group_id = optional(string)
-      description                  = optional(string)
-    })), {})
-    egress = optional(map(object({
-      ip_protocol                  = string
-      from_port                    = optional(number)
-      to_port                      = optional(number)
-      cidr_ipv4                    = optional(string)
-      cidr_ipv6                    = optional(string)
-      prefix_list_id               = optional(string)
-      referenced_security_group_id = optional(string)
-      description                  = optional(string)
-    })), {})
-  })
-  default  = {}
-  nullable = false
-
-  validation {
-    condition     = alltrue([for key in concat(keys(var.security_group.ingress), keys(var.security_group.egress)) : can(regex("^[a-z][a-z0-9_-]{0,63}$", key))])
-    error_message = "security_group rule keys ${jsonencode([for key in concat(keys(var.security_group.ingress), keys(var.security_group.egress)) : key if !can(regex("^[a-z][a-z0-9_-]{0,63}$", key))])} are invalid. Allowed: ^[a-z][a-z0-9_-]{0,63}$."
-  }
-
-  # V6
-  validation {
-    condition     = var.security_group.create || try(length(var.network.security_group_ids) > 0, false)
-    error_message = "security_group.create is false and network.security_group_ids is ${jsonencode(var.network.security_group_ids)}. Allowed: with create = false, at least one caller security group in network.security_group_ids (a launch template with no group falls back to the VPC default group)."
-  }
-
-  # V6
-  validation {
-    condition     = var.security_group.create || length(var.security_group.ingress) + length(var.security_group.egress) == 0
-    error_message = "security_group.create is false with ${length(var.security_group.ingress)} ingress and ${length(var.security_group.egress)} egress rules. Allowed: rules only on the group this module creates (create = true)."
-  }
-
-  # V7
-  validation {
-    condition = alltrue([
-      for rule in concat(values(var.security_group.ingress), values(var.security_group.egress)) :
-      contains(["-1", "tcp", "udp", "icmp", "icmpv6"], rule.ip_protocol) || try(can(regex("^[0-9]{1,3}$", rule.ip_protocol)) && tonumber(rule.ip_protocol) <= 255, false)
-    ])
-    error_message = "security_group rules with an invalid ip_protocol: ${jsonencode(merge({ for key, rule in var.security_group.ingress : "ingress.${key}" => rule.ip_protocol if !(contains(["-1", "tcp", "udp", "icmp", "icmpv6"], rule.ip_protocol) || try(can(regex("^[0-9]{1,3}$", rule.ip_protocol)) && tonumber(rule.ip_protocol) <= 255, false)) }, { for key, rule in var.security_group.egress : "egress.${key}" => rule.ip_protocol if !(contains(["-1", "tcp", "udp", "icmp", "icmpv6"], rule.ip_protocol) || try(can(regex("^[0-9]{1,3}$", rule.ip_protocol)) && tonumber(rule.ip_protocol) <= 255, false)) }))}. Allowed: tcp, udp, icmp, icmpv6, -1 (all) or a protocol number 0 to 255."
-  }
-
-  # V7
-  validation {
-    condition = alltrue([
-      for rule in concat(values(var.security_group.ingress), values(var.security_group.egress)) :
-      length(compact([rule.cidr_ipv4, rule.cidr_ipv6, rule.prefix_list_id, rule.referenced_security_group_id])) == 1
-    ])
-    error_message = "security_group rules without exactly one source or destination: ${jsonencode(concat([for key, rule in var.security_group.ingress : "ingress.${key}" if length(compact([rule.cidr_ipv4, rule.cidr_ipv6, rule.prefix_list_id, rule.referenced_security_group_id])) != 1], [for key, rule in var.security_group.egress : "egress.${key}" if length(compact([rule.cidr_ipv4, rule.cidr_ipv6, rule.prefix_list_id, rule.referenced_security_group_id])) != 1]))}. Allowed: exactly one of cidr_ipv4, cidr_ipv6, prefix_list_id, referenced_security_group_id per rule."
-  }
-
-  # V7
-  validation {
-    condition = alltrue([
-      for rule in concat(values(var.security_group.ingress), values(var.security_group.egress)) :
-      (rule.cidr_ipv4 == null || can(cidrnetmask(rule.cidr_ipv4))) &&
-      (rule.cidr_ipv6 == null || try(strcontains(rule.cidr_ipv6, ":") && can(cidrhost(rule.cidr_ipv6, 0)), false)) &&
-      (rule.prefix_list_id == null || can(regex("^pl-[0-9a-f]{8,17}$", rule.prefix_list_id))) &&
-      (rule.referenced_security_group_id == null || can(regex("^sg-[0-9a-f]{8,17}$", rule.referenced_security_group_id)))
-    ])
-    error_message = "security_group rules with a malformed source or destination: ${jsonencode(concat([for key, rule in var.security_group.ingress : "ingress.${key}" if !((rule.cidr_ipv4 == null || can(cidrnetmask(rule.cidr_ipv4))) && (rule.cidr_ipv6 == null || try(strcontains(rule.cidr_ipv6, ":") && can(cidrhost(rule.cidr_ipv6, 0)), false)) && (rule.prefix_list_id == null || can(regex("^pl-[0-9a-f]{8,17}$", rule.prefix_list_id))) && (rule.referenced_security_group_id == null || can(regex("^sg-[0-9a-f]{8,17}$", rule.referenced_security_group_id))))], [for key, rule in var.security_group.egress : "egress.${key}" if !((rule.cidr_ipv4 == null || can(cidrnetmask(rule.cidr_ipv4))) && (rule.cidr_ipv6 == null || try(strcontains(rule.cidr_ipv6, ":") && can(cidrhost(rule.cidr_ipv6, 0)), false)) && (rule.prefix_list_id == null || can(regex("^pl-[0-9a-f]{8,17}$", rule.prefix_list_id))) && (rule.referenced_security_group_id == null || can(regex("^sg-[0-9a-f]{8,17}$", rule.referenced_security_group_id))))]))}. Allowed: cidr_ipv4 an IPv4 CIDR, cidr_ipv6 an IPv6 CIDR, prefix_list_id ^pl-[0-9a-f]{8,17}$, referenced_security_group_id ^sg-[0-9a-f]{8,17}$."
-  }
-
-  # V7: -1 takes no ports; tcp, udp and icmp (and their numbers 6, 17, 1) need both; icmpv6 and other numbers may omit them.
-  validation {
-    condition = alltrue([
-      for rule in concat(values(var.security_group.ingress), values(var.security_group.egress)) :
-      rule.ip_protocol == "-1" ? rule.from_port == null && rule.to_port == null : (contains(["tcp", "udp", "icmp", "6", "17", "1"], rule.ip_protocol) ? rule.from_port != null && rule.to_port != null : true)
-    ])
-    error_message = "security_group rules with missing or forbidden ports: ${jsonencode(concat([for key, rule in var.security_group.ingress : "ingress.${key}" if !(rule.ip_protocol == "-1" ? rule.from_port == null && rule.to_port == null : (contains(["tcp", "udp", "icmp", "6", "17", "1"], rule.ip_protocol) ? rule.from_port != null && rule.to_port != null : true))], [for key, rule in var.security_group.egress : "egress.${key}" if !(rule.ip_protocol == "-1" ? rule.from_port == null && rule.to_port == null : (contains(["tcp", "udp", "icmp", "6", "17", "1"], rule.ip_protocol) ? rule.from_port != null && rule.to_port != null : true))]))}. Allowed: ip_protocol -1 with no from_port or to_port; tcp, udp and icmp with both from_port and to_port (for icmp the ICMP type and code)."
-  }
-
-  # V7: tcp and udp ports 0 to 65535 with from_port <= to_port; icmp and icmpv6 type and code -1 to 255.
-  validation {
-    condition = alltrue([
-      for rule in concat(values(var.security_group.ingress), values(var.security_group.egress)) :
-      rule.from_port == null || rule.to_port == null ? true : (
-        contains(["icmp", "icmpv6", "1", "58"], rule.ip_protocol)
-        ? rule.from_port >= -1 && rule.from_port <= 255 && rule.to_port >= -1 && rule.to_port <= 255
-        : rule.from_port >= 0 && rule.to_port <= 65535 && rule.from_port <= rule.to_port && floor(rule.from_port) == rule.from_port && floor(rule.to_port) == rule.to_port
-      )
-    ])
-    error_message = "security_group rules with an invalid port range: ${jsonencode(merge({ for key, rule in var.security_group.ingress : "ingress.${key}" => [rule.from_port, rule.to_port] if !(rule.from_port == null || rule.to_port == null ? true : (contains(["icmp", "icmpv6", "1", "58"], rule.ip_protocol) ? rule.from_port >= -1 && rule.from_port <= 255 && rule.to_port >= -1 && rule.to_port <= 255 : rule.from_port >= 0 && rule.to_port <= 65535 && rule.from_port <= rule.to_port && floor(rule.from_port) == rule.from_port && floor(rule.to_port) == rule.to_port)) }, { for key, rule in var.security_group.egress : "egress.${key}" => [rule.from_port, rule.to_port] if !(rule.from_port == null || rule.to_port == null ? true : (contains(["icmp", "icmpv6", "1", "58"], rule.ip_protocol) ? rule.from_port >= -1 && rule.from_port <= 255 && rule.to_port >= -1 && rule.to_port <= 255 : rule.from_port >= 0 && rule.to_port <= 65535 && rule.from_port <= rule.to_port && floor(rule.from_port) == rule.from_port && floor(rule.to_port) == rule.to_port)) }))}. Allowed: whole ports 0 to 65535 with from_port <= to_port; for icmp and icmpv6 a type and code from -1 to 255."
-  }
-
-  # V30
-  validation {
-    condition     = var.security_group.allow_public_ingress || alltrue([for rule in values(var.security_group.ingress) : !endswith(coalesce(rule.cidr_ipv4, rule.cidr_ipv6, "none"), "/0")])
-    error_message = "security_group.ingress rules ${jsonencode([for key, rule in var.security_group.ingress : key if endswith(coalesce(rule.cidr_ipv4, rule.cidr_ipv6, "none"), "/0")])} open the instances to the internet (0.0.0.0/0 or ::/0) and allow_public_ingress is false. Allowed: set security_group.allow_public_ingress = true to opt in, or narrow the CIDR."
+    condition     = can(regex("^[a-z0-9-]+\\.[a-z0-9-]+$", var.instance_type))
+    error_message = "instance_type must be a type such as t4g.small. Got \"${var.instance_type}\"."
   }
 }
 
 variable "image" {
-  description = "AMI, exactly one of id (ami-...) or ssm_parameter_name (a String parameter whose value is an AMI ID, for example /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64). Resolved to an AMI ID at plan; the launch template always stores the ID, so a new parameter value shows as a new template version."
+  description = "Image of the servers. {} is the newest Amazon Linux 2023 for the processor of instance_type. id is your AMI, ssm_parameter_name a public or own parameter that holds an AMI ID, and owner_id the account that shares the AMI with you. A single server keeps its image until you change this input. A group follows new images."
   type = object({
-    id                 = optional(string)
-    ssm_parameter_name = optional(string)
-  })
-  nullable = false
-
-  # V8
-  validation {
-    condition     = (var.image.id == null) != (var.image.ssm_parameter_name == null)
-    error_message = "image has id ${jsonencode(var.image.id)} and ssm_parameter_name ${jsonencode(var.image.ssm_parameter_name)}. Allowed: exactly one of the two."
-  }
-
-  # V8
-  validation {
-    condition     = (var.image.id == null || can(regex("^ami-[0-9a-f]{8,17}$", var.image.id))) && (var.image.ssm_parameter_name == null || try(startswith(var.image.ssm_parameter_name, "/") && length(var.image.ssm_parameter_name) <= 2048, false))
-    error_message = "image has id ${jsonencode(var.image.id)} and ssm_parameter_name ${jsonencode(var.image.ssm_parameter_name)}. Allowed: id matching ^ami-[0-9a-f]{8,17}$; ssm_parameter_name a parameter path starting with / (at most 2,048 characters)."
-  }
-}
-
-variable "instance" {
-  description = "Instance settings. types: one or more instance types (default [\"t3.micro\"]); types[0] goes in the launch template, more than one (or any purchase setting) makes the group use a mixed instances policy. key_name: an existing key pair (access is SSM Session Manager by default). user_data: plain text, base64-encoded by the module, at most 16 KB encoded; never put secrets in it (it is stored in the launch template and in state). ebs_optimized: null keeps the instance type default. detailed_monitoring: 1-minute EC2 metrics, default false (cost). cpu_credits: standard or unlimited for burstable types, null keeps the default."
-  type = object({
-    types               = optional(list(string), ["t3.micro"])
-    key_name            = optional(string)
-    user_data           = optional(string)
-    ebs_optimized       = optional(bool)
-    detailed_monitoring = optional(bool, false)
-    cpu_credits         = optional(string)
+    id                 = optional(string, null)
+    ssm_parameter_name = optional(string, null)
+    owner_id           = optional(string, null)
   })
   default  = {}
   nullable = false
 
-  # V11
   validation {
-    condition     = length(var.instance.types) >= 1 && length(distinct(var.instance.types)) == length(var.instance.types) && alltrue([for type in var.instance.types : can(regex("^[a-z0-9-]+\\.[a-z0-9]+$", type))])
-    error_message = "instance.types is ${jsonencode(var.instance.types)}. Allowed: a non-empty list of unique instance types such as t3.micro (^[a-z0-9-]+\\.[a-z0-9]+$)."
+    condition     = length([for value in [var.image.id, var.image.ssm_parameter_name] : value if value != null]) <= 1
+    error_message = "image takes id or ssm_parameter_name, not both."
   }
 
-  # V14
   validation {
-    condition     = var.instance.user_data == null || length(base64encode(coalesce(var.instance.user_data, " "))) <= 16384
-    error_message = "instance.user_data is ${length(base64encode(coalesce(var.instance.user_data, " ")))} characters after base64 encoding. Allowed: at most 16,384 (16 KB). Move large scripts to S3 or SSM documents and fetch them at boot."
+    condition     = var.image.id == null ? true : can(regex("^ami-[0-9a-f]{8,17}$", var.image.id))
+    error_message = "image.id must be an AMI ID, ami-... Got \"${coalesce(var.image.id, "null")}\"."
   }
 
-  # V11
   validation {
-    condition     = var.instance.cpu_credits == null || contains(["standard", "unlimited"], coalesce(var.instance.cpu_credits, "standard"))
-    error_message = "instance.cpu_credits is ${jsonencode(var.instance.cpu_credits)}. Allowed: null, standard or unlimited."
+    condition     = var.image.ssm_parameter_name == null ? true : can(regex("^/[A-Za-z0-9_./-]+$", var.image.ssm_parameter_name))
+    error_message = "image.ssm_parameter_name must be a path such as /aws/service/... Got \"${coalesce(var.image.ssm_parameter_name, "null")}\"."
+  }
+
+  validation {
+    condition     = var.image.owner_id == null ? true : can(regex("^[0-9]{12}$", var.image.owner_id))
+    error_message = "image.owner_id must be an account ID of 12 digits. Got \"${coalesce(var.image.owner_id, "null")}\"."
   }
 }
 
-variable "root_volume" {
-  description = "Root volume. Always encrypted with kms_key_arn and deleted on termination. size: GiB, null keeps the AMI snapshot size. type: standard, gp2, gp3 (default), io1 or io2 (HDD types cannot boot). iops: io1 and io2 (required) and gp3 only. throughput: gp3 only, 125 to 2,000 MiB/s."
+variable "user_data" {
+  description = "Script for the first start, as plain text, at most 16 KB. Never put a secret in it: everybody who may read the server settings can see it."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.user_data == null ? true : length(base64encode(var.user_data)) <= 21848
+    error_message = "user_data must be at most 16 KB. Put a longer script in S3 and load it from here."
+  }
+}
+
+variable "key_name" {
+  description = "Name of an existing SSH key pair. Null or empty for none. The module never makes a key. A change replaces a single server."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.key_name == null ? true : length(var.key_name) <= 255
+    error_message = "key_name must be at most 255 characters."
+  }
+}
+
+variable "security_group_ids" {
+  description = "1 to 16 security groups of the servers. AWS allows 5 for each network card until you raise the quota. Create them with network/security-group."
+  type        = list(string)
+  nullable    = false
+
+  validation {
+    condition     = length(var.security_group_ids) >= 1 && length(var.security_group_ids) <= 16 && alltrue([for id in var.security_group_ids : can(regex("^sg-[0-9a-f]{8,17}$", id))])
+    error_message = "security_group_ids needs 1 to 16 security group IDs, sg-..."
+  }
+}
+
+variable "target_group_arns" {
+  description = "Target groups of a load balancer that send traffic to the servers, by your own label. They need target_type instance. From target_group_arns of network/load-balancer."
+  type        = map(string)
+  default     = {}
+  nullable    = false
+
+  validation {
+    condition     = length([for label, arn in var.target_group_arns : label if !can(regex("^arn:aws[a-z-]*:elasticloadbalancing:[a-z0-9-]+:[0-9]{12}:targetgroup/[A-Za-z0-9-]+/[0-9a-f]+$", arn))]) == 0
+    error_message = "target_group_arns must be ARNs of target groups. Invalid: ${join(", ", [for label, arn in var.target_group_arns : label if !can(regex("^arn:aws[a-z-]*:elasticloadbalancing:[a-z0-9-]+:[0-9]{12}:targetgroup/[A-Za-z0-9-]+/[0-9a-f]+$", arn))])}."
+  }
+}
+
+variable "role" {
+  description = "Your own IAM role for the servers, as { arn }. It must trust ec2.amazonaws.com. Null makes a role."
   type = object({
-    size       = optional(number)
+    arn = string
+  })
+  default = null
+
+  validation {
+    condition     = var.role == null ? true : can(regex("^arn:aws[a-z-]*:iam::[0-9]{12}:role/.+$", var.role.arn))
+    error_message = "role.arn must be the ARN of an IAM role. Got \"${try(var.role.arn, "null")}\"."
+  }
+
+  validation {
+    condition     = var.role == null || (length(var.managed_policy_arns) == 0 && length(var.inline_policies) == 0)
+    error_message = "managed_policy_arns and inline_policies are for the role that the module makes. Attach them to your own role yourself."
+  }
+}
+
+variable "session_manager" {
+  description = "Lets people log in with Session Manager, without a key and without an open port: gives the role that the module makes the policy AmazonSSMManagedInstanceCore. Who may log in: account-settings/ssm."
+  type        = bool
+  default     = true
+  nullable    = false
+}
+
+variable "managed_policy_arns" {
+  description = "More policies for the role that the module makes."
+  type        = list(string)
+  default     = []
+  nullable    = false
+
+  validation {
+    condition     = alltrue([for arn in var.managed_policy_arns : can(regex("^arn:aws[a-z-]*:iam::(aws|[0-9]{12}):policy/.+$", arn))])
+    error_message = "managed_policy_arns must be ARNs of IAM policies."
+  }
+}
+
+variable "inline_policies" {
+  description = "Own policies for the role that the module makes: name to JSON, such as consumer_policy_json of integration/sqs."
+  type        = map(string)
+  default     = {}
+  nullable    = false
+
+  validation {
+    condition     = !contains(keys(var.inline_policies), "schedule")
+    error_message = "inline_policies must not use the name schedule."
+  }
+}
+
+variable "permissions_boundary_arn" {
+  description = "Permissions boundary for the roles that the module makes."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.permissions_boundary_arn == null ? true : can(regex("^arn:aws[a-z-]*:iam::(aws|[0-9]{12}):policy/.+$", var.permissions_boundary_arn))
+    error_message = "permissions_boundary_arn must be null or the ARN of an IAM policy. Got \"${coalesce(var.permissions_boundary_arn, "null")}\"."
+  }
+}
+
+variable "encryption" {
+  description = "Encryption of all disks and snapshots: customer_key uses kms_key_arn, aws_key uses the default key of EBS in this account. A change replaces the servers, and stops the plan when a single server has data disks."
+  type        = string
+  default     = "customer_key"
+  nullable    = false
+
+  validation {
+    condition     = contains(["customer_key", "aws_key"], var.encryption)
+    error_message = "encryption must be customer_key or aws_key. Got \"${var.encryption}\"."
+  }
+}
+
+variable "kms_key_arn" {
+  description = "ARN of your KMS key. Required while encryption is customer_key. For a group the key must allow the Auto Scaling role, see the README. Create it with security/kms."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.kms_key_arn == null ? true : can(regex("^arn:aws[a-z-]*:kms:[a-z0-9-]+:[0-9]{12}:key/(mrk-[0-9a-f]{32}|[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12})$", var.kms_key_arn))
+    error_message = "kms_key_arn must be the ARN of a KMS key, not an alias. Got \"${coalesce(var.kms_key_arn, "null")}\"."
+  }
+
+  validation {
+    condition     = (var.encryption == "customer_key") == (var.kms_key_arn != null)
+    error_message = "Set kms_key_arn with encryption customer_key, and leave it out with aws_key."
+  }
+}
+
+variable "root_disk" {
+  description = "Disk with the system. size in GiB, null takes the size of the image. type gp3 or io2. iops: 3000 to 80000 for gp3, 100 to 256000 for io2, where it is required. throughput in MiB/s, only for gp3, 125 to 2000. It is deleted with the server."
+  type = object({
+    size       = optional(number, null)
     type       = optional(string, "gp3")
-    iops       = optional(number)
-    throughput = optional(number)
+    iops       = optional(number, null)
+    throughput = optional(number, null)
   })
   default  = {}
   nullable = false
 
-  # V12
   validation {
-    condition     = contains(["standard", "gp2", "gp3", "io1", "io2"], var.root_volume.type)
-    error_message = "root_volume.type is ${jsonencode(var.root_volume.type)}. Allowed: standard, gp2, gp3, io1, io2 (st1 and sc1 HDD volumes cannot be boot volumes)."
+    condition     = contains(["gp3", "io2"], var.root_disk.type)
+    error_message = "root_disk.type must be gp3 or io2. Got \"${var.root_disk.type}\"."
   }
 
-  # V12
   validation {
-    condition = !contains(["standard", "gp2", "gp3", "io1", "io2"], var.root_volume.type) || (
-      contains(["io1", "io2"], var.root_volume.type)
-      ? try(var.root_volume.iops >= 100 && var.root_volume.iops <= (var.root_volume.type == "io1" ? 64000 : 256000) && floor(var.root_volume.iops) == var.root_volume.iops, false)
-      : (var.root_volume.type == "gp3" ? var.root_volume.iops == null || try(var.root_volume.iops >= 3000 && var.root_volume.iops <= 80000 && floor(var.root_volume.iops) == var.root_volume.iops, false) : var.root_volume.iops == null)
-    )
-    error_message = "root_volume has type ${jsonencode(var.root_volume.type)} and iops ${jsonencode(var.root_volume.iops)}. Allowed: iops required for io1 (100 to 64,000) and io2 (100 to 256,000), optional for gp3 (3,000 to 80,000), and not set for standard or gp2."
-  }
-
-  # V12
-  validation {
-    condition     = var.root_volume.throughput == null || (var.root_volume.type == "gp3" && try(var.root_volume.throughput >= 125 && var.root_volume.throughput <= 2000 && floor(var.root_volume.throughput) == var.root_volume.throughput, false))
-    error_message = "root_volume has type ${jsonencode(var.root_volume.type)} and throughput ${jsonencode(var.root_volume.throughput)}. Allowed: throughput only for gp3, a whole number from 125 to 2,000 MiB/s."
-  }
-
-  # V12
-  validation {
-    condition     = var.root_volume.size == null || !contains(["standard", "gp2", "gp3", "io1", "io2"], var.root_volume.type) || try(var.root_volume.size >= lookup({ standard = 1, gp2 = 1, gp3 = 1, io1 = 4, io2 = 4 }, var.root_volume.type) && var.root_volume.size <= lookup({ standard = 1024, gp2 = 16384, gp3 = 65536, io1 = 16384, io2 = 65536 }, var.root_volume.type) && floor(var.root_volume.size) == var.root_volume.size, false)
-    error_message = "root_volume has type ${jsonencode(var.root_volume.type)} and size ${jsonencode(var.root_volume.size)}. Allowed: null (AMI size) or whole GiB within the type range: standard 1 to 1,024, gp2 1 to 16,384, gp3 1 to 65,536, io1 4 to 16,384, io2 4 to 65,536."
+    condition     = (contains(keys(local.disk_limits), var.root_disk.type) ? (var.root_disk.size == null ? true : try(floor(var.root_disk.size) == var.root_disk.size && var.root_disk.size >= local.disk_limits[var.root_disk.type].min_size && var.root_disk.size <= local.disk_limits[var.root_disk.type].max_size, false)) && (var.root_disk.iops == null ? var.root_disk.type != "io2" : try(floor(var.root_disk.iops) == var.root_disk.iops && local.disk_limits[var.root_disk.type].max_iops > 0 && var.root_disk.iops >= local.disk_limits[var.root_disk.type].min_iops && var.root_disk.iops <= local.disk_limits[var.root_disk.type].max_iops, false)) && (var.root_disk.throughput == null ? true : try(var.root_disk.type == "gp3" && floor(var.root_disk.throughput) == var.root_disk.throughput && var.root_disk.throughput >= 125 && var.root_disk.throughput <= 2000, false)) : true)
+    error_message = "root_disk has a size, iops or throughput that its type does not allow. See Disks in the README."
   }
 }
 
-variable "data_volumes" {
-  description = "Extra EBS volumes created with each instance, keyed by a stable label (^[a-z][a-z0-9_-]{0,63}$). Each { device_name (unique, not the AMI root device), size (GiB), type (standard, gp2, gp3 default, io1, io2, st1, sc1), iops, throughput, delete_on_termination (default true) }. Always encrypted with kms_key_arn; no snapshot source. They live and die with the instance: keep durable data elsewhere."
+variable "data_disks" {
+  description = "More disks by label. device_name: such as /dev/sdf. size in GiB, null only with snapshot_id. type gp3, io2, st1 or sc1. snapshot_id: start with the data of a snapshot, counts only when the disk is made. Disks of a single server stay when it is replaced. Disks of a group are deleted with each server."
   type = map(object({
-    device_name           = string
-    size                  = number
-    type                  = optional(string, "gp3")
-    iops                  = optional(number)
-    throughput            = optional(number)
-    delete_on_termination = optional(bool, true)
+    device_name = string
+    size        = optional(number, null)
+    type        = optional(string, "gp3")
+    iops        = optional(number, null)
+    throughput  = optional(number, null)
+    snapshot_id = optional(string, null)
   }))
   default  = {}
   nullable = false
 
   validation {
-    condition     = alltrue([for key in keys(var.data_volumes) : can(regex("^[a-z][a-z0-9_-]{0,63}$", key))])
-    error_message = "data_volumes keys ${jsonencode([for key in keys(var.data_volumes) : key if !can(regex("^[a-z][a-z0-9_-]{0,63}$", key))])} are invalid. Allowed: ^[a-z][a-z0-9_-]{0,63}$."
+    condition     = length([for label in keys(var.data_disks) : label if label == "root" || !can(regex("^[a-z][a-z0-9-]{0,30}$", label))]) == 0
+    error_message = "data_disks labels start with a lowercase letter, have lowercase letters, digits and -, at most 31, and are not root."
   }
 
-  # V12
   validation {
-    condition     = alltrue([for volume in values(var.data_volumes) : contains(["standard", "gp2", "gp3", "io1", "io2", "st1", "sc1"], volume.type)])
-    error_message = "data_volumes with an invalid type: ${jsonencode({ for key, volume in var.data_volumes : key => volume.type if !contains(["standard", "gp2", "gp3", "io1", "io2", "st1", "sc1"], volume.type) })}. Allowed: standard, gp2, gp3, io1, io2, st1, sc1."
+    condition     = alltrue([for disk in values(var.data_disks) : contains(["gp3", "io2", "st1", "sc1"], disk.type)])
+    error_message = "data_disks type must be gp3, io2, st1 or sc1. Invalid: ${join(", ", [for label, disk in var.data_disks : label if !contains(["gp3", "io2", "st1", "sc1"], disk.type)])}."
   }
 
-  # V12
   validation {
-    condition = alltrue([
-      for volume in values(var.data_volumes) :
-      contains(["io1", "io2"], volume.type)
-      ? try(volume.iops >= 100 && volume.iops <= (volume.type == "io1" ? 64000 : 256000) && floor(volume.iops) == volume.iops, false)
-      : (volume.type == "gp3" ? volume.iops == null || try(volume.iops >= 3000 && volume.iops <= 80000 && floor(volume.iops) == volume.iops, false) : volume.iops == null)
-    ])
-    error_message = "data_volumes with invalid iops: ${jsonencode({ for key, volume in var.data_volumes : key => { type = volume.type, iops = volume.iops } if !(contains(["io1", "io2"], volume.type) ? try(volume.iops >= 100 && volume.iops <= (volume.type == "io1" ? 64000 : 256000) && floor(volume.iops) == volume.iops, false) : (volume.type == "gp3" ? volume.iops == null || try(volume.iops >= 3000 && volume.iops <= 80000 && floor(volume.iops) == volume.iops, false) : volume.iops == null)) })}. Allowed: iops required for io1 (100 to 64,000) and io2 (100 to 256,000), optional for gp3 (3,000 to 80,000), and not set for other types."
+    condition     = length([for label, disk in var.data_disks : label if !(contains(keys(local.disk_limits), disk.type) ? (disk.size == null ? disk.snapshot_id != null : try(floor(disk.size) == disk.size && disk.size >= local.disk_limits[disk.type].min_size && disk.size <= local.disk_limits[disk.type].max_size, false)) && (disk.iops == null ? disk.type != "io2" : try(floor(disk.iops) == disk.iops && local.disk_limits[disk.type].max_iops > 0 && disk.iops >= local.disk_limits[disk.type].min_iops && disk.iops <= local.disk_limits[disk.type].max_iops, false)) && (disk.throughput == null ? true : try(disk.type == "gp3" && floor(disk.throughput) == disk.throughput && disk.throughput >= 125 && disk.throughput <= 2000, false)) : true)]) == 0
+    error_message = "data_disks have a size, iops or throughput that the type does not allow, or neither size nor snapshot_id. Invalid: ${join(", ", [for label, disk in var.data_disks : label if !(contains(keys(local.disk_limits), disk.type) ? (disk.size == null ? disk.snapshot_id != null : try(floor(disk.size) == disk.size && disk.size >= local.disk_limits[disk.type].min_size && disk.size <= local.disk_limits[disk.type].max_size, false)) && (disk.iops == null ? disk.type != "io2" : try(floor(disk.iops) == disk.iops && local.disk_limits[disk.type].max_iops > 0 && disk.iops >= local.disk_limits[disk.type].min_iops && disk.iops <= local.disk_limits[disk.type].max_iops, false)) && (disk.throughput == null ? true : try(disk.type == "gp3" && floor(disk.throughput) == disk.throughput && disk.throughput >= 125 && disk.throughput <= 2000, false)) : true)])}. See Disks in the README."
   }
 
-  # V12
   validation {
-    condition     = alltrue([for volume in values(var.data_volumes) : volume.throughput == null || (volume.type == "gp3" && try(volume.throughput >= 125 && volume.throughput <= 2000 && floor(volume.throughput) == volume.throughput, false))])
-    error_message = "data_volumes with invalid throughput: ${jsonencode({ for key, volume in var.data_volumes : key => { type = volume.type, throughput = volume.throughput } if !(volume.throughput == null || (volume.type == "gp3" && try(volume.throughput >= 125 && volume.throughput <= 2000 && floor(volume.throughput) == volume.throughput, false))) })}. Allowed: throughput only for gp3, a whole number from 125 to 2,000 MiB/s."
+    condition     = alltrue([for disk in values(var.data_disks) : can(regex("^(/dev/(sd|xvd)[b-z]|xvd[b-z][a-z]?)$", disk.device_name))]) && length(distinct([for disk in values(var.data_disks) : disk.device_name])) == length(var.data_disks)
+    error_message = "data_disks device_name must be different for each disk, such as /dev/sdf, or xvdf for Windows."
   }
 
-  # V12: st1 and sc1 start at 125 GiB.
   validation {
-    condition = alltrue([
-      for volume in values(var.data_volumes) :
-      !contains(["standard", "gp2", "gp3", "io1", "io2", "st1", "sc1"], volume.type) || try(volume.size >= lookup({ standard = 1, gp2 = 1, gp3 = 1, io1 = 4, io2 = 4, st1 = 125, sc1 = 125 }, volume.type) && volume.size <= lookup({ standard = 1024, gp2 = 16384, gp3 = 65536, io1 = 16384, io2 = 65536, st1 = 16384, sc1 = 16384 }, volume.type) && floor(volume.size) == volume.size, false)
-    ])
-    error_message = "data_volumes with an invalid size: ${jsonencode({ for key, volume in var.data_volumes : key => { type = volume.type, size = volume.size } if contains(["standard", "gp2", "gp3", "io1", "io2", "st1", "sc1"], volume.type) && !try(volume.size >= lookup({ standard = 1, gp2 = 1, gp3 = 1, io1 = 4, io2 = 4, st1 = 125, sc1 = 125 }, volume.type) && volume.size <= lookup({ standard = 1024, gp2 = 16384, gp3 = 65536, io1 = 16384, io2 = 65536, st1 = 16384, sc1 = 16384 }, volume.type) && floor(volume.size) == volume.size, false) })}. Allowed: whole GiB within the type range: standard 1 to 1,024, gp2 1 to 16,384, gp3 1 to 65,536, io1 4 to 16,384, io2 4 to 65,536, st1 and sc1 125 to 16,384."
-  }
-
-  # V13
-  validation {
-    condition     = try(length(distinct([for volume in values(var.data_volumes) : volume.device_name])) == length(var.data_volumes) && alltrue([for volume in values(var.data_volumes) : length(volume.device_name) > 0]), false)
-    error_message = "data_volumes device names ${jsonencode({ for key, volume in var.data_volumes : key => volume.device_name })} are not unique or are empty. Allowed: one distinct, non-empty device_name per volume."
+    condition     = alltrue([for disk in values(var.data_disks) : disk.snapshot_id == null || can(regex("^snap-[0-9a-f]{8,17}$", disk.snapshot_id))])
+    error_message = "data_disks snapshot_id must be a snapshot ID, snap-..."
   }
 }
 
 variable "metadata" {
-  description = "Instance metadata service. http_tokens is fixed to required (IMDSv2 only) and is not an input. http_endpoint: enabled (default) or disabled. hop_limit: 1 (default) to 64; use 2 for container hosts. instance_tags: disabled (default) or enabled (tags readable from IMDS)."
+  description = "Metadata service of the servers. Only IMDSv2 with a token is allowed. hop_limit: 1, or 2 when containers on the server need it. tags = true lets the server read its own tags."
   type = object({
-    http_endpoint = optional(string, "enabled")
-    hop_limit     = optional(number, 1)
-    instance_tags = optional(string, "disabled")
+    hop_limit = optional(number, 1)
+    tags      = optional(bool, false)
   })
   default  = {}
   nullable = false
 
-  # V15
   validation {
-    condition     = var.metadata.hop_limit >= 1 && var.metadata.hop_limit <= 64 && floor(var.metadata.hop_limit) == var.metadata.hop_limit
-    error_message = "metadata.hop_limit is ${var.metadata.hop_limit}. Allowed: a whole number from 1 to 64."
-  }
-
-  # V15
-  validation {
-    condition     = contains(["enabled", "disabled"], var.metadata.http_endpoint) && contains(["enabled", "disabled"], var.metadata.instance_tags)
-    error_message = "metadata has http_endpoint ${jsonencode(var.metadata.http_endpoint)} and instance_tags ${jsonencode(var.metadata.instance_tags)}. Allowed for each: enabled or disabled."
+    condition     = try(floor(var.metadata.hop_limit) == var.metadata.hop_limit && var.metadata.hop_limit >= 1 && var.metadata.hop_limit <= 64, false)
+    error_message = "metadata.hop_limit must be 1 to 64. Got ${var.metadata.hop_limit}."
   }
 }
 
-variable "instance_profile" {
-  description = "Instance role and profile. role_name = null (default) creates the role <rendered> through security/iam/role, trusting ec2.amazonaws.com, with managed_policy_arns (null: { ssm = AmazonSSMManagedInstanceCore }; {} for none) and inline_policies (name to JSON); policies attached elsewhere are removed. role_name set uses that existing role, whose trust policy must name ec2.amazonaws.com; managed_policy_arns and inline_policies must then be unset. path is the IAM path of the profile and of the created role."
-  type = object({
-    role_name           = optional(string)
-    managed_policy_arns = optional(map(string))
-    inline_policies     = optional(map(string), {})
-    path                = optional(string, "/")
-  })
-  default  = {}
-  nullable = false
-
-  # V28
-  validation {
-    condition     = var.instance_profile.role_name == null || (var.instance_profile.managed_policy_arns == null && length(var.instance_profile.inline_policies) == 0)
-    error_message = "instance_profile.role_name is ${jsonencode(var.instance_profile.role_name)} with managed_policy_arns ${jsonencode(var.instance_profile.managed_policy_arns)} and inline policies ${jsonencode(keys(var.instance_profile.inline_policies))}. Allowed: with an existing role, no managed_policy_arns and no inline_policies (the module never attaches policies to a role it does not own)."
-  }
+variable "cpu_credits" {
+  description = "For t types: standard slows down when the credits are used up, unlimited goes on and may cost extra. Null takes the default of AWS, which is unlimited for t3, t3a and t4g."
+  type        = string
+  default     = null
 
   validation {
-    condition     = var.instance_profile.role_name == null || can(regex("^[A-Za-z0-9+=,.@_-]{1,64}$", var.instance_profile.role_name))
-    error_message = "instance_profile.role_name is ${jsonencode(var.instance_profile.role_name)}. Allowed: null or an IAM role name (1 to 64 of letters, digits and + = , . @ _ -), not an ARN."
+    condition     = var.cpu_credits == null ? true : contains(["standard", "unlimited"], var.cpu_credits) && local.burstable
+    error_message = "cpu_credits must be null, standard or unlimited, and works only with t types. Got \"${coalesce(var.cpu_credits, "null")}\" with ${var.instance_type}."
   }
+}
 
-  validation {
-    condition     = length(var.instance_profile.path) <= 512 && can(regex("^/$|^/[!-~]+/$", var.instance_profile.path))
-    error_message = "instance_profile.path is ${jsonencode(var.instance_profile.path)}. Allowed: / or a path that starts and ends with / with printable ASCII between, at most 512 characters."
-  }
+variable "detailed_monitoring" {
+  description = "Metrics each minute in place of every five minutes. Costs extra for each server. Makes the scaling of a group faster."
+  type        = bool
+  default     = false
+  nullable    = false
 }
 
 variable "placement" {
-  description = "Placement. group_name: an existing placement group name; the module does not create one. null (default) uses none."
+  description = "Where the servers stand. strategy makes a placement group: cluster (close together, one zone), spread (each on other hardware) or partition with partitions from 1 to 7. group_name uses yours. tenancy = dedicated is hardware only for your account and costs extra."
   type = object({
-    group_name = optional(string)
-  })
-  default  = {}
-  nullable = false
-}
-
-variable "group" {
-  description = "Auto Scaling group. min_size 2, max_size 4 by default; desired_capacity null leaves capacity to the group and to scaling policies (Terraform does not reset it). health_check_type null derives ELB when target_group_arns is set, else EC2. health_check_grace_period 300 s. termination_policies [] uses Default. max_instance_lifetime null or 0 (off), or 86400 to 31536000 s. group_metrics: 1-minute group metrics (free); the default enables the 8 core metrics. service_linked_role_arn: a custom-suffix Auto Scaling service-linked role, null uses AWSServiceRoleForAutoScaling."
-  type = object({
-    min_size                  = optional(number, 2)
-    max_size                  = optional(number, 4)
-    desired_capacity          = optional(number)
-    health_check_type         = optional(string)
-    health_check_grace_period = optional(number, 300)
-    default_instance_warmup   = optional(number)
-    termination_policies      = optional(list(string), [])
-    protect_from_scale_in     = optional(bool, false)
-    max_instance_lifetime     = optional(number)
-    wait_for_capacity_timeout = optional(string, "10m")
-    group_metrics = optional(list(string), [
-      "GroupMinSize",
-      "GroupMaxSize",
-      "GroupDesiredCapacity",
-      "GroupInServiceInstances",
-      "GroupPendingInstances",
-      "GroupStandbyInstances",
-      "GroupTerminatingInstances",
-      "GroupTotalInstances",
-    ])
-    service_linked_role_arn = optional(string)
+    strategy   = optional(string, null)
+    partitions = optional(number, null)
+    group_name = optional(string, null)
+    tenancy    = optional(string, "default")
   })
   default  = {}
   nullable = false
 
-  # V16
   validation {
-    condition = (
-      var.group.min_size >= 0 && floor(var.group.min_size) == var.group.min_size &&
-      var.group.max_size >= var.group.min_size && floor(var.group.max_size) == var.group.max_size &&
-      (var.group.desired_capacity == null || try(var.group.desired_capacity >= var.group.min_size && var.group.desired_capacity <= var.group.max_size && floor(var.group.desired_capacity) == var.group.desired_capacity, false))
-    )
-    error_message = "group has min_size ${var.group.min_size}, max_size ${var.group.max_size} and desired_capacity ${jsonencode(var.group.desired_capacity)}. Allowed: whole numbers with 0 <= min_size <= max_size and desired_capacity null or within [min_size, max_size]."
+    condition     = var.placement.strategy == null ? true : contains(["cluster", "spread", "partition"], var.placement.strategy) && var.placement.group_name == null
+    error_message = "placement.strategy must be cluster, spread or partition, and cannot be used with group_name."
   }
 
-  # V17
   validation {
-    condition     = var.group.max_instance_lifetime == null || try(var.group.max_instance_lifetime == 0 || (var.group.max_instance_lifetime >= 86400 && var.group.max_instance_lifetime <= 31536000 && floor(var.group.max_instance_lifetime) == var.group.max_instance_lifetime), false)
-    error_message = "group.max_instance_lifetime is ${jsonencode(var.group.max_instance_lifetime)}. Allowed: null or 0 (no limit), or whole seconds from 86400 (1 day) to 31536000 (365 days)."
+    condition     = var.placement.partitions == null ? true : var.placement.strategy == "partition" && var.placement.partitions >= 1 && var.placement.partitions <= 7
+    error_message = "placement.partitions must be 1 to 7, and needs strategy partition."
   }
 
-  # V18
   validation {
-    condition     = alltrue([for policy in var.group.termination_policies : contains(["OldestInstance", "NewestInstance", "OldestLaunchConfiguration", "ClosestToNextInstanceHour", "OldestLaunchTemplate", "AllocationStrategy", "Default"], policy)])
-    error_message = "group.termination_policies has ${jsonencode([for policy in var.group.termination_policies : policy if !contains(["OldestInstance", "NewestInstance", "OldestLaunchConfiguration", "ClosestToNextInstanceHour", "OldestLaunchTemplate", "AllocationStrategy", "Default"], policy)])}. Allowed: OldestInstance, NewestInstance, OldestLaunchConfiguration, ClosestToNextInstanceHour, OldestLaunchTemplate, AllocationStrategy, Default (custom Lambda termination policies are not supported)."
+    condition     = contains(["default", "dedicated"], var.placement.tenancy)
+    error_message = "placement.tenancy must be default or dedicated. Got \"${var.placement.tenancy}\"."
   }
 
-  # V19
   validation {
-    condition     = (var.group.health_check_type == null || contains(["EC2", "ELB"], coalesce(var.group.health_check_type, "EC2"))) && var.group.health_check_grace_period >= 0 && floor(var.group.health_check_grace_period) == var.group.health_check_grace_period
-    error_message = "group has health_check_type ${jsonencode(var.group.health_check_type)} and health_check_grace_period ${var.group.health_check_grace_period}. Allowed: health_check_type null (derived), EC2 or ELB; health_check_grace_period whole seconds >= 0."
-  }
-
-  # V27
-  validation {
-    condition     = var.group.service_linked_role_arn == null || can(regex("^arn:aws[a-z-]*:iam::[0-9]{12}:role/aws-service-role/autoscaling\\.amazonaws\\.com(\\.cn)?/AWSServiceRoleForAutoScaling(_[A-Za-z0-9+=,.@-]{1,59})?$", var.group.service_linked_role_arn))
-    error_message = "group.service_linked_role_arn is ${jsonencode(var.group.service_linked_role_arn)}. Allowed: null or arn:<partition>:iam::<account>:role/aws-service-role/autoscaling.amazonaws.com/AWSServiceRoleForAutoScaling with an optional _<suffix>."
-  }
-}
-
-variable "ha" {
-  description = "High availability. multi_az = true (default): the subnets span at least 2 Availability Zones and group.min_size is at least 2. multi_az = false: every subnet is in one AZ (a single instance is min_size = max_size = 1). az_distribution: balanced-best-effort (default), balanced-only or reservations-then-balanced (needs capacity_reservation ids or resource group ARNs)."
-  type = object({
-    multi_az        = optional(bool, true)
-    az_distribution = optional(string, "balanced-best-effort")
-  })
-  default  = {}
-  nullable = false
-
-  # V5 (the AZ spread itself is checked on the subnets by a precondition on the group)
-  validation {
-    condition     = !var.ha.multi_az || (var.group.min_size >= 2 && try(length(var.network.subnet_ids) >= 2, false))
-    error_message = "ha.multi_az is true with group.min_size ${var.group.min_size} and ${try(length(var.network.subnet_ids), 0)} subnets. Allowed: with multi_az, min_size >= 2 and at least 2 subnets in different AZs; for a single instance set ha.multi_az = false."
-  }
-
-  # V22
-  validation {
-    condition     = contains(["balanced-only", "balanced-best-effort", "reservations-then-balanced"], var.ha.az_distribution) && (var.ha.az_distribution != "reservations-then-balanced" || length(var.capacity_reservation.ids) + length(var.capacity_reservation.resource_group_arns) > 0)
-    error_message = "ha.az_distribution is ${jsonencode(var.ha.az_distribution)} with ${length(var.capacity_reservation.ids)} capacity reservation IDs and ${length(var.capacity_reservation.resource_group_arns)} resource group ARNs. Allowed: balanced-only, balanced-best-effort or reservations-then-balanced; reservations-then-balanced needs capacity_reservation.ids or resource_group_arns."
-  }
-}
-
-variable "purchase" {
-  description = "Purchase options, applied through a mixed instances policy. All null (default): pure On-Demand. on_demand_percentage_above_base below 100 adds a Spot share. Null fields keep the AWS defaults (base 0, percentage 100, On-Demand lowest-price or prioritized, Spot price-capacity-optimized per provider)."
-  type = object({
-    on_demand_base_capacity         = optional(number)
-    on_demand_percentage_above_base = optional(number)
-    on_demand_allocation_strategy   = optional(string)
-    spot_allocation_strategy        = optional(string)
-    spot_instance_pools             = optional(number)
-    spot_max_price                  = optional(string)
-  })
-  default  = {}
-  nullable = false
-
-  # V26
-  validation {
-    condition     = (var.purchase.on_demand_base_capacity == null || try(var.purchase.on_demand_base_capacity >= 0 && floor(var.purchase.on_demand_base_capacity) == var.purchase.on_demand_base_capacity, false)) && (var.purchase.on_demand_percentage_above_base == null || try(var.purchase.on_demand_percentage_above_base >= 0 && var.purchase.on_demand_percentage_above_base <= 100 && floor(var.purchase.on_demand_percentage_above_base) == var.purchase.on_demand_percentage_above_base, false))
-    error_message = "purchase has on_demand_base_capacity ${jsonencode(var.purchase.on_demand_base_capacity)} and on_demand_percentage_above_base ${jsonencode(var.purchase.on_demand_percentage_above_base)}. Allowed: base a whole number >= 0; percentage a whole number from 0 to 100."
-  }
-
-  # V26
-  validation {
-    condition     = (var.purchase.on_demand_allocation_strategy == null || contains(["lowest-price", "prioritized"], coalesce(var.purchase.on_demand_allocation_strategy, "prioritized"))) && (var.purchase.spot_allocation_strategy == null || contains(["lowest-price", "capacity-optimized", "capacity-optimized-prioritized", "price-capacity-optimized"], coalesce(var.purchase.spot_allocation_strategy, "lowest-price")))
-    error_message = "purchase has on_demand_allocation_strategy ${jsonencode(var.purchase.on_demand_allocation_strategy)} and spot_allocation_strategy ${jsonencode(var.purchase.spot_allocation_strategy)}. Allowed: On-Demand lowest-price or prioritized; Spot lowest-price, capacity-optimized, capacity-optimized-prioritized or price-capacity-optimized."
-  }
-
-  # V26
-  validation {
-    condition     = var.purchase.spot_instance_pools == null || (var.purchase.spot_allocation_strategy == "lowest-price" && try(var.purchase.spot_instance_pools >= 1 && var.purchase.spot_instance_pools <= 20 && floor(var.purchase.spot_instance_pools) == var.purchase.spot_instance_pools, false))
-    error_message = "purchase has spot_instance_pools ${jsonencode(var.purchase.spot_instance_pools)} with spot_allocation_strategy ${jsonencode(var.purchase.spot_allocation_strategy)}. Allowed: spot_instance_pools (1 to 20) only with spot_allocation_strategy = \"lowest-price\"."
-  }
-}
-
-variable "target_group_arns" {
-  description = "Load balancer target groups the instances register with: label to target group ARN (for example from network/load-balancer), attached as traffic sources of type elbv2. Same account, Region and VPC as the group; at most 50. The caller adds an ingress rule from the load balancer security group (security_group.ingress with referenced_security_group_id)."
-  type        = map(string)
-  default     = {}
-  nullable    = false
-
-  # V20
-  validation {
-    condition     = length(var.target_group_arns) <= 50 && alltrue([for arn in values(var.target_group_arns) : can(regex("^arn:aws[a-z-]*:elasticloadbalancing:[a-z0-9-]+:[0-9]{12}:targetgroup/.+$", arn))])
-    error_message = "target_group_arns has ${length(var.target_group_arns)} entries; invalid: ${jsonencode([for key, arn in var.target_group_arns : key if !can(regex("^arn:aws[a-z-]*:elasticloadbalancing:[a-z0-9-]+:[0-9]{12}:targetgroup/.+$", arn))])}. Allowed: at most 50 target group ARNs (arn:<partition>:elasticloadbalancing:<region>:<account>:targetgroup/<name>/<id>)."
+    condition     = var.placement.strategy != "cluster" || try(var.group.one_zone, true)
+    error_message = "placement.strategy cluster works in one zone only. Set group.one_zone = true."
   }
 }
 
 variable "capacity_reservation" {
-  description = "Capacity Reservation preference of the group (reference only; the module creates no reservation). preference null (default) omits the setting; otherwise default, capacity-reservations-only, capacity-reservations-first or none. ids (cr-...) or resource_group_arns (not both) target specific reservations and need preference capacity-reservations-only or capacity-reservations-first."
+  description = "Reserved room for the servers. create makes a reservation: one server for single, servers_per_subnet in each subnet of a group. You pay for it from the start, also when no server uses it. ids or resource_group_arn use yours. only = true starts no server outside of it, for group. A single server always uses only the reservation."
   type = object({
-    preference          = optional(string)
-    ids                 = optional(list(string), [])
-    resource_group_arns = optional(list(string), [])
+    create             = optional(bool, false)
+    servers_per_subnet = optional(number, 1)
+    ids                = optional(list(string), [])
+    resource_group_arn = optional(string, null)
+    only               = optional(bool, false)
   })
-  default  = {}
-  nullable = false
+  default = null
 
-  # V23
   validation {
-    condition     = var.capacity_reservation.preference == null || contains(["default", "capacity-reservations-only", "capacity-reservations-first", "none"], coalesce(var.capacity_reservation.preference, "none"))
-    error_message = "capacity_reservation.preference is ${jsonencode(var.capacity_reservation.preference)}. Allowed: null, default, capacity-reservations-only, capacity-reservations-first or none."
+    condition     = var.capacity_reservation == null ? true : length([for set in [var.capacity_reservation.create, length(var.capacity_reservation.ids) > 0, var.capacity_reservation.resource_group_arn != null] : set if set]) == 1
+    error_message = "capacity_reservation needs exactly one of create = true, ids and resource_group_arn."
   }
 
-  # V23
   validation {
-    condition     = length(var.capacity_reservation.ids) == 0 || length(var.capacity_reservation.resource_group_arns) == 0
-    error_message = "capacity_reservation has ${length(var.capacity_reservation.ids)} ids and ${length(var.capacity_reservation.resource_group_arns)} resource_group_arns. Allowed: ids or resource_group_arns, not both."
+    condition     = var.capacity_reservation == null ? true : alltrue([for id in var.capacity_reservation.ids : can(regex("^cr-[0-9a-f]{8,17}$", id))]) && (var.group != null || length(var.capacity_reservation.ids) <= 1)
+    error_message = "capacity_reservation.ids must be cr-..., and only one for a single server."
   }
 
-  # V23
   validation {
-    condition     = alltrue([for id in var.capacity_reservation.ids : can(regex("^cr-[0-9a-f]{8,17}$", id))]) && alltrue([for arn in var.capacity_reservation.resource_group_arns : can(regex("^arn:aws[a-z-]*:resource-groups:[a-z0-9-]+:[0-9]{12}:group/.+$", arn))])
-    error_message = "capacity_reservation has ids ${jsonencode(var.capacity_reservation.ids)} and resource_group_arns ${jsonencode(var.capacity_reservation.resource_group_arns)}. Allowed: ids matching ^cr-[0-9a-f]{8,17}$; resource group ARNs arn:<partition>:resource-groups:<region>:<account>:group/<name>."
-  }
-
-  # V23
-  validation {
-    condition     = length(var.capacity_reservation.ids) + length(var.capacity_reservation.resource_group_arns) == 0 || contains(["capacity-reservations-only", "capacity-reservations-first"], coalesce(var.capacity_reservation.preference, "none"))
-    error_message = "capacity_reservation targets reservations with preference ${jsonencode(var.capacity_reservation.preference)}. Allowed: ids or resource_group_arns only with preference capacity-reservations-only or capacity-reservations-first."
+    condition     = var.capacity_reservation == null ? true : try(floor(var.capacity_reservation.servers_per_subnet) == var.capacity_reservation.servers_per_subnet && var.capacity_reservation.servers_per_subnet >= 1, false) && (var.group != null || (var.capacity_reservation.servers_per_subnet == 1 && !var.capacity_reservation.only))
+    error_message = "capacity_reservation.servers_per_subnet must be 1 or more. servers_per_subnet and only are for group."
   }
 }
 
-variable "instance_refresh" {
-  description = "Rolling instance refresh started by every launch template change (the group pins a numbered version, so auto rollback works). enabled (default true) is the switch. min_healthy_percentage 90 and max_healthy_percentage 100 (AWS defaults; with one instance this replaces it with downtime); max minus min at most 100. instance_warmup null uses the group default. auto_rollback true. checkpoint_percentages strictly ascending ending in 100; checkpoint_delay 0 to 172800 s, only with checkpoint_percentages. scale_in_protected_instances and standby_instances: Ignore (default). alarm_names: CloudWatch alarms that stop and roll back the refresh."
+variable "scaling" {
+  description = "How a group changes its number of servers. cpu: average CPU in percent to hold, 0 is off. requests: requests each minute for one server, with load_balancer_arn and the label in target_group_arns. queue: messages of an SQS queue for one server. forecast learns the daily pattern of the CPU: off, watch (only shows it) or on. schedules by label: cron with 5 fields, timezone, and min_size, max_size or desired_size."
   type = object({
-    enabled                      = optional(bool, true)
-    min_healthy_percentage       = optional(number, 90)
-    max_healthy_percentage       = optional(number, 100)
-    instance_warmup              = optional(number)
-    auto_rollback                = optional(bool, true)
-    skip_matching                = optional(bool, false)
-    checkpoint_percentages       = optional(list(number))
-    checkpoint_delay             = optional(number)
-    scale_in_protected_instances = optional(string, "Ignore")
-    standby_instances            = optional(string, "Ignore")
-    alarm_names                  = optional(list(string), [])
+    cpu = optional(number, 60)
+    requests = optional(object({
+      per_server        = number
+      load_balancer_arn = string
+      target_group      = string
+    }), null)
+    queue = optional(object({
+      name                = string
+      messages_per_server = number
+    }), null)
+    forecast = optional(string, "off")
+    schedules = optional(map(object({
+      cron         = string
+      timezone     = optional(string, "UTC")
+      min_size     = optional(number, null)
+      max_size     = optional(number, null)
+      desired_size = optional(number, null)
+    })), {})
   })
   default  = {}
   nullable = false
 
-  # V24
   validation {
-    condition     = var.instance_refresh.min_healthy_percentage >= 0 && var.instance_refresh.min_healthy_percentage <= 100 && var.instance_refresh.max_healthy_percentage >= 100 && var.instance_refresh.max_healthy_percentage <= 200
-    error_message = "instance_refresh has min_healthy_percentage ${var.instance_refresh.min_healthy_percentage} and max_healthy_percentage ${var.instance_refresh.max_healthy_percentage}. Allowed: min 0 to 100, max 100 to 200."
+    condition     = var.group != null || jsonencode(var.scaling) == jsonencode({ cpu = 60, forecast = "off", queue = null, requests = null, schedules = {} })
+    error_message = "scaling works only with group."
   }
 
-  # V24
   validation {
-    condition     = var.instance_refresh.max_healthy_percentage - var.instance_refresh.min_healthy_percentage <= 100
-    error_message = "instance_refresh has min_healthy_percentage ${var.instance_refresh.min_healthy_percentage} and max_healthy_percentage ${var.instance_refresh.max_healthy_percentage} (spread ${var.instance_refresh.max_healthy_percentage - var.instance_refresh.min_healthy_percentage}). Allowed: max_healthy_percentage - min_healthy_percentage at most 100."
+    condition     = var.scaling.cpu >= 0 && var.scaling.cpu <= 100
+    error_message = "scaling.cpu must be 1 to 100, or 0 for off. Got ${var.scaling.cpu}."
   }
 
-  # V24
   validation {
-    condition     = var.instance_refresh.checkpoint_delay == null || try(var.instance_refresh.checkpoint_delay >= 0 && var.instance_refresh.checkpoint_delay <= 172800 && floor(var.instance_refresh.checkpoint_delay) == var.instance_refresh.checkpoint_delay, false)
-    error_message = "instance_refresh.checkpoint_delay is ${jsonencode(var.instance_refresh.checkpoint_delay)}. Allowed: null or whole seconds from 0 to 172800 (48 hours)."
+    condition     = var.scaling.requests == null ? true : var.scaling.requests.per_server > 0 && contains(keys(var.target_group_arns), var.scaling.requests.target_group) && can(regex("^arn:aws[a-z-]*:elasticloadbalancing:[a-z0-9-]+:[0-9]{12}:loadbalancer/app/[A-Za-z0-9-]+/[0-9a-f]+$", var.scaling.requests.load_balancer_arn))
+    error_message = "scaling.requests needs per_server above 0, the ARN of an application load balancer, and a target_group that is a label of target_group_arns."
   }
 
-  # V24
   validation {
-    condition     = var.instance_refresh.checkpoint_delay == null || var.instance_refresh.checkpoint_percentages != null
-    error_message = "instance_refresh.checkpoint_delay is ${jsonencode(var.instance_refresh.checkpoint_delay)} with checkpoint_percentages null. Allowed: checkpoint_delay only together with checkpoint_percentages."
+    condition     = var.scaling.queue == null ? true : var.scaling.queue.messages_per_server > 0 && can(regex("^[A-Za-z0-9_-]{1,80}(\\.fifo)?$", var.scaling.queue.name))
+    error_message = "scaling.queue needs the name of an SQS queue, not its ARN or URL, and messages_per_server above 0."
   }
 
-  # V24
   validation {
-    condition = var.instance_refresh.checkpoint_percentages == null || try(
-      length(var.instance_refresh.checkpoint_percentages) >= 1 &&
-      var.instance_refresh.checkpoint_percentages[length(var.instance_refresh.checkpoint_percentages) - 1] == 100 &&
-      alltrue([for index, value in var.instance_refresh.checkpoint_percentages : value >= 1 && (index == 0 || value > var.instance_refresh.checkpoint_percentages[max(index - 1, 0)])]),
-    false)
-    error_message = "instance_refresh.checkpoint_percentages is ${jsonencode(var.instance_refresh.checkpoint_percentages)}. Allowed: null or a strictly ascending list of percentages from 1 that ends in 100."
+    condition     = contains(["off", "watch", "on"], var.scaling.forecast) && (var.scaling.forecast == "off" || var.scaling.cpu > 0)
+    error_message = "scaling.forecast must be off, watch or on, and needs scaling.cpu above 0. Got \"${var.scaling.forecast}\"."
   }
 
-  # V24
   validation {
-    condition     = contains(["Refresh", "Ignore", "Wait"], var.instance_refresh.scale_in_protected_instances) && contains(["Terminate", "Ignore", "Wait"], var.instance_refresh.standby_instances)
-    error_message = "instance_refresh has scale_in_protected_instances ${jsonencode(var.instance_refresh.scale_in_protected_instances)} and standby_instances ${jsonencode(var.instance_refresh.standby_instances)}. Allowed: scale_in_protected_instances Refresh, Ignore or Wait; standby_instances Terminate, Ignore or Wait."
+    condition     = length([for label, schedule in var.scaling.schedules : label if !(can(regex("^[a-z][a-z0-9-]{0,62}$", label)) && can(regex("^\\S+( \\S+){4}$", schedule.cron)) && length([for size in [schedule.min_size, schedule.max_size, schedule.desired_size] : size if size != null]) > 0)]) == 0
+    error_message = "scaling.schedules needs labels of lowercase letters, digits and -, a cron with 5 fields such as 0 7 * * 1-5, and at least one size. Invalid: ${join(", ", [for label, schedule in var.scaling.schedules : label if !(can(regex("^[a-z][a-z0-9-]{0,62}$", label)) && can(regex("^\\S+( \\S+){4}$", schedule.cron)) && length([for size in [schedule.min_size, schedule.max_size, schedule.desired_size] : size if size != null]) > 0)])}."
+  }
+}
+
+variable "spot" {
+  description = "Cheaper servers that AWS can take back after a warning of 2 minutes, for a group. percent of the servers that are Spot, above on_demand_base servers that never are. max_price for each hour, null is the On-Demand price. Name other_instance_types too, so that AWS finds more room."
+  type = object({
+    percent        = number
+    on_demand_base = optional(number, 0)
+    max_price      = optional(string, null)
+  })
+  default = null
+
+  validation {
+    condition     = var.spot == null || var.group != null
+    error_message = "spot works only with group."
+  }
+
+  validation {
+    condition     = var.spot == null ? true : try(floor(var.spot.percent) == var.spot.percent && var.spot.percent >= 1 && var.spot.percent <= 100 && floor(var.spot.on_demand_base) == var.spot.on_demand_base && var.spot.on_demand_base >= 0, false)
+    error_message = "spot.percent must be a whole number from 1 to 100, and on_demand_base 0 or more."
+  }
+
+  validation {
+    condition     = try(var.spot.max_price, null) == null ? true : can(regex("^[0-9]+(\\.[0-9]+)?$", var.spot.max_price))
+    error_message = "spot.max_price must be a price in USD such as 0.05."
+  }
+}
+
+variable "rolling_update" {
+  description = "Replaces the servers of a group step by step after each change of the template. min_healthy and max_healthy in percent of the group: 100 and 110 starts a new server before an old one goes, also when AWS replaces a broken one. auto_rollback goes back to the last template when it fails, or when one of alarm_names fires, such as alarms of your load balancer. checkpoints: stop at these percentages, the last is 100, and wait. protected_servers: Ignore, Refresh or Wait for servers with scale-in protection. enabled = false changes only new servers."
+  type = object({
+    enabled       = optional(bool, true)
+    min_healthy   = optional(number, 100)
+    max_healthy   = optional(number, 110)
+    auto_rollback = optional(bool, true)
+    alarm_names   = optional(list(string), [])
+    checkpoints = optional(object({
+      percentages  = list(number)
+      wait_seconds = optional(number, 3600)
+    }), null)
+    protected_servers = optional(string, "Ignore")
+  })
+  default  = {}
+  nullable = false
+
+  validation {
+    condition     = var.group != null || jsonencode(var.rolling_update) == jsonencode({ alarm_names = [], auto_rollback = true, checkpoints = null, enabled = true, max_healthy = 110, min_healthy = 100, protected_servers = "Ignore" })
+    error_message = "rolling_update works only with group."
+  }
+
+  validation {
+    condition     = var.rolling_update.min_healthy >= 0 && var.rolling_update.min_healthy <= 100 && var.rolling_update.max_healthy >= 100 && var.rolling_update.max_healthy <= 200 && var.rolling_update.max_healthy - var.rolling_update.min_healthy <= 100 && !(var.rolling_update.min_healthy == 100 && var.rolling_update.max_healthy == 100)
+    error_message = "rolling_update.min_healthy must be 0 to 100 and max_healthy 100 to 200, at most 100 apart and not both 100. Got ${var.rolling_update.min_healthy} and ${var.rolling_update.max_healthy}."
+  }
+
+  validation {
+    condition     = var.rolling_update.checkpoints == null ? true : try(jsonencode(var.rolling_update.checkpoints.percentages) == jsonencode([for text in sort([for value in distinct(var.rolling_update.checkpoints.percentages) : format("%03d", value)]) : tonumber(text)]) && element(var.rolling_update.checkpoints.percentages, -1) == 100 && var.rolling_update.checkpoints.percentages[0] >= 1 && var.rolling_update.checkpoints.wait_seconds >= 0 && var.rolling_update.checkpoints.wait_seconds <= 172800, false)
+    error_message = "rolling_update.checkpoints needs rising percentages that end with 100, such as [20, 100], and wait_seconds of 0 to 172800."
+  }
+
+  validation {
+    condition     = contains(["Ignore", "Refresh", "Wait"], var.rolling_update.protected_servers)
+    error_message = "rolling_update.protected_servers must be Ignore, Refresh or Wait. Got \"${var.rolling_update.protected_servers}\"."
+  }
+}
+
+variable "lifecycle_hooks" {
+  description = "Pauses for the servers of a group, by label. on: launch (before it gets traffic) or terminate (before it is deleted). wait_seconds, 30 to 7200: how long to wait for the answer CompleteLifecycleAction. if_no_answer: CONTINUE, or ABANDON, which deletes a new server. EventBridge gets an event for each pause. notify sends it to an SNS topic or SQS queue too, with a role that may do that."
+  type = map(object({
+    on           = string
+    wait_seconds = number
+    if_no_answer = string
+    metadata     = optional(string, null)
+    notify = optional(object({
+      target_arn = string
+      role_arn   = string
+    }), null)
+  }))
+  default  = {}
+  nullable = false
+
+  validation {
+    condition     = length(var.lifecycle_hooks) == 0 || var.group != null
+    error_message = "lifecycle_hooks work only with group."
+  }
+
+  validation {
+    condition     = length([for label, hook in var.lifecycle_hooks : label if !(can(regex("^[a-z][a-z0-9-]{0,62}$", label)) && contains(["launch", "terminate"], hook.on) && hook.wait_seconds >= 30 && hook.wait_seconds <= 7200 && contains(["CONTINUE", "ABANDON"], hook.if_no_answer))]) == 0
+    error_message = "lifecycle_hooks needs labels of lowercase letters, digits and -, on launch or terminate, wait_seconds of 30 to 7200, and if_no_answer CONTINUE or ABANDON. Invalid: ${join(", ", [for label, hook in var.lifecycle_hooks : label if !(can(regex("^[a-z][a-z0-9-]{0,62}$", label)) && contains(["launch", "terminate"], hook.on) && hook.wait_seconds >= 30 && hook.wait_seconds <= 7200 && contains(["CONTINUE", "ABANDON"], hook.if_no_answer))])}."
+  }
+
+  validation {
+    condition     = length([for label, hook in var.lifecycle_hooks : label if !(hook.notify == null ? true : can(regex("^arn:aws[a-z-]*:(sns|sqs):[a-z0-9-]+:[0-9]{12}:.+$", hook.notify.target_arn)) && can(regex("^arn:aws[a-z-]*:iam::[0-9]{12}:role/.+$", hook.notify.role_arn)))]) == 0
+    error_message = "lifecycle_hooks notify needs target_arn of an SNS topic or SQS queue, and role_arn."
   }
 }
 
 variable "warm_pool" {
-  description = "Warm pool of pre-initialized instances. Off by default (create = false): stopped instances still pay for EBS, and instances enter the pool without waiting for user data. pool_state Stopped (default) or Running (Hibernated is not supported). min_size >= 0. reuse_on_scale_in returns instances to the pool on scale in. Not allowed with a Spot share."
+  description = "Servers of a group that are already prepared and start faster. state: Stopped (you pay for the disks) or Running (you pay for the servers). min_size: how many at least. max_prepared: running and prepared together, null is max_size of the group. reuse puts servers back when the group shrinks. Not with spot."
   type = object({
-    create                      = optional(bool, false)
-    pool_state                  = optional(string, "Stopped")
-    min_size                    = optional(number, 0)
-    max_group_prepared_capacity = optional(number)
-    reuse_on_scale_in           = optional(bool, false)
+    state        = optional(string, "Stopped")
+    min_size     = optional(number, 0)
+    max_prepared = optional(number, null)
+    reuse        = optional(bool, false)
   })
-  default  = {}
-  nullable = false
+  default = null
 
-  # V25
   validation {
-    condition     = !var.warm_pool.create || var.purchase.on_demand_percentage_above_base == null || var.purchase.on_demand_percentage_above_base == 100
-    error_message = "warm_pool.create is true with purchase.on_demand_percentage_above_base ${jsonencode(var.purchase.on_demand_percentage_above_base)}. Allowed: a warm pool only on a pure On-Demand group (percentage null or 100); warm pools do not support Spot Instances."
+    condition     = var.warm_pool == null || (var.group != null && var.spot == null)
+    error_message = "warm_pool works only with group, and not with spot."
   }
 
-  # V25
   validation {
-    condition     = contains(["Stopped", "Running"], var.warm_pool.pool_state)
-    error_message = "warm_pool.pool_state is ${jsonencode(var.warm_pool.pool_state)}. Allowed: Stopped or Running (Hibernated needs hibernation options in the launch template, which this module does not expose)."
-  }
-
-  # V25
-  validation {
-    condition     = var.warm_pool.min_size >= 0 && floor(var.warm_pool.min_size) == var.warm_pool.min_size
-    error_message = "warm_pool.min_size is ${var.warm_pool.min_size}. Allowed: a whole number >= 0."
+    condition     = var.warm_pool == null ? true : contains(["Stopped", "Running"], var.warm_pool.state) && var.warm_pool.min_size >= 0
+    error_message = "warm_pool.state must be Stopped or Running, and min_size 0 or more."
   }
 }
 
 variable "backup" {
-  description = "EBS backup through storage/backup (on by default). vault = \"create\" (default) creates a vault encrypted with kms_key_arn; \"existing\" uses vault_arn. One daily rule (schedule cron(0 5 ? * * *) UTC) keeps recovery points retention_days (35). Volumes are selected by the tag Backup = <rendered>, which the launch template puts on volumes only. copy_to_vault_arn copies each recovery point to another vault (off by default). Stateless fleets can set create = false."
+  description = "Adds a single server with all its disks to an existing AWS Backup plan: plan_id, and role_arn of a role that may back up EC2. Null adds nothing. Create the plan with storage/backup."
   type = object({
-    create            = optional(bool, true)
-    vault             = optional(string, "create")
-    vault_arn         = optional(string)
-    retention_days    = optional(number, 35)
-    schedule          = optional(string, "cron(0 5 ? * * *)")
-    copy_to_vault_arn = optional(string)
+    plan_id  = string
+    role_arn = string
   })
-  default  = {}
-  nullable = false
+  default = null
 
-  # V29
   validation {
-    condition     = contains(["create", "existing"], var.backup.vault) && (var.backup.vault == "existing" ? var.backup.vault_arn != null : var.backup.vault_arn == null)
-    error_message = "backup.vault is ${jsonencode(var.backup.vault)} with vault_arn ${jsonencode(var.backup.vault_arn)}. Allowed: vault = \"create\" with no vault_arn, or vault = \"existing\" with the vault_arn of an existing vault."
+    condition     = var.backup == null || var.single != null
+    error_message = "backup works only with single, because the servers of a group are temporary. Keep their data in a database, EFS or S3."
   }
 
-  # V29
   validation {
-    condition     = var.backup.retention_days >= 1 && floor(var.backup.retention_days) == var.backup.retention_days
-    error_message = "backup.retention_days is ${var.backup.retention_days}. Allowed: a whole number of days >= 1."
-  }
-
-  # V29
-  validation {
-    condition     = can(regex("^cron\\(.+\\)$", var.backup.schedule))
-    error_message = "backup.schedule is ${jsonencode(var.backup.schedule)}. Allowed: a cron(...) expression, for example cron(0 5 ? * * *)."
-  }
-
-  # V29
-  validation {
-    condition     = alltrue([for arn in compact([var.backup.vault_arn, var.backup.copy_to_vault_arn]) : can(regex("^arn:aws[a-z-]*:backup:[a-z0-9-]+:[0-9]{12}:backup-vault:[A-Za-z0-9_-]{2,50}$", arn))])
-    error_message = "backup has vault_arn ${jsonencode(var.backup.vault_arn)} and copy_to_vault_arn ${jsonencode(var.backup.copy_to_vault_arn)}. Allowed: null or a Backup vault ARN (arn:<partition>:backup:<region>:<account>:backup-vault:<name>)."
+    condition     = var.backup == null ? true : try(length(var.backup.plan_id) > 0, false) && can(regex("^arn:aws[a-z-]*:iam::[0-9]{12}:role/.+$", var.backup.role_arn))
+    error_message = "backup needs plan_id, and role_arn of an IAM role."
   }
 }
 
 variable "alarms" {
-  description = "CloudWatch alarms, off by default. Set create = true to create them. disabled skips single alarm keys. Keys: in_service_instances_low, max_capacity_reached, status_check_failed, cpu_high (see the README)."
+  description = "CloudWatch alarms, off by default: set create = true. Keys: cpu (90 percent), status_check, disk_check, surplus_credits (t types that are not standard), and for a group servers_low (below min_size) and max_size_reached. disabled skips single keys, thresholds changes them."
   type = object({
     create        = optional(bool, false)
     sns_topic_arn = optional(string, null)
@@ -743,21 +705,44 @@ variable "alarms" {
   default  = {}
   nullable = false
 
-  # V31
   validation {
-    condition     = alltrue([for key in keys(var.alarms.thresholds) : contains(["in_service_instances_low", "max_capacity_reached", "status_check_failed", "cpu_high"], key)])
-    error_message = "alarms.thresholds has unknown keys ${jsonencode([for key in keys(var.alarms.thresholds) : key if !contains(["in_service_instances_low", "max_capacity_reached", "status_check_failed", "cpu_high"], key)])}. Allowed: in_service_instances_low, max_capacity_reached, status_check_failed, cpu_high."
+    condition     = var.alarms.sns_topic_arn == null ? true : can(regex("^arn:aws[a-z-]*:sns:[a-z0-9-]+:[0-9]{12}:[A-Za-z0-9_-]{1,256}(\\.fifo)?$", var.alarms.sns_topic_arn))
+    error_message = "alarms.sns_topic_arn must be null or the ARN of an SNS topic. Got \"${coalesce(var.alarms.sns_topic_arn, "null")}\"."
   }
 
-  # V31
   validation {
-    condition     = alltrue([for key in var.alarms.disabled : contains(["in_service_instances_low", "max_capacity_reached", "status_check_failed", "cpu_high"], key)])
-    error_message = "alarms.disabled has unknown keys ${jsonencode([for key in var.alarms.disabled : key if !contains(["in_service_instances_low", "max_capacity_reached", "status_check_failed", "cpu_high"], key)])}. Allowed: in_service_instances_low, max_capacity_reached, status_check_failed, cpu_high."
+    condition     = length(setsubtract(setunion(var.alarms.disabled, keys(var.alarms.thresholds)), local.alarm_keys)) == 0
+    error_message = "alarms.disabled and alarms.thresholds have unknown keys: ${join(", ", setsubtract(setunion(var.alarms.disabled, keys(var.alarms.thresholds)), local.alarm_keys))}. Allowed: ${join(", ", local.alarm_keys)}."
   }
 
-  # V31
   validation {
-    condition     = !var.alarms.create || contains(var.group.group_metrics, "GroupInServiceInstances") || (contains(var.alarms.disabled, "in_service_instances_low") && contains(var.alarms.disabled, "max_capacity_reached"))
-    error_message = "alarms.create is true and group.group_metrics ${jsonencode(var.group.group_metrics)} does not enable GroupInServiceInstances, which the in_service_instances_low and max_capacity_reached alarms read. Allowed: add GroupInServiceInstances to group.group_metrics, or disable both alarm keys."
+    condition     = length([for key, value in var.alarms.thresholds : key if try(value <= 0, true)]) == 0
+    error_message = "alarms.thresholds must be above 0. Invalid keys: ${join(", ", [for key, value in var.alarms.thresholds : key if try(value <= 0, true)])}."
+  }
+}
+
+variable "alerts" {
+  description = "Messages about events, by label, to an SNS topic that allows events.amazonaws.com. events of a single server: running, stopped, terminated. events of a group: launched, launch_failed, terminated, terminate_failed, update_started, update_succeeded, update_failed, update_rolled_back. Null takes stopped and terminated, or all that failed and update_rolled_back. enabled = false pauses it."
+  type = map(object({
+    sns_topic_arn = string
+    events        = optional(set(string), null)
+    enabled       = optional(bool, true)
+  }))
+  default  = {}
+  nullable = false
+
+  validation {
+    condition     = length([for label in keys(var.alerts) : label if !can(regex("^[a-z][a-z0-9-]{0,17}$", label))]) == 0
+    error_message = "alerts labels start with a lowercase letter and have at most 18 lowercase letters, digits and -."
+  }
+
+  validation {
+    condition     = alltrue([for alert in values(var.alerts) : can(regex("^arn:aws[a-z-]*:sns:[a-z0-9-]+:[0-9]{12}:[A-Za-z0-9_-]{1,256}$", alert.sns_topic_arn))])
+    error_message = "alerts sns_topic_arn must be the ARN of a standard SNS topic. EventBridge cannot send to a FIFO topic."
+  }
+
+  validation {
+    condition     = alltrue([for alert in values(var.alerts) : alert.events == null ? true : length(alert.events) > 0 && length(setsubtract(alert.events, keys(local.event_names))) == 0])
+    error_message = "alerts events must be at least one of ${join(", ", keys(local.event_names))}."
   }
 }

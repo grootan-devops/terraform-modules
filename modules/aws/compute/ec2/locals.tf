@@ -1,5 +1,6 @@
 locals {
   rendered_name = "${var.application}-${var.environment}-${var.name}"
+  short_name    = length(local.rendered_name) <= 40 ? local.rendered_name : "${substr(local.rendered_name, 0, 31)}-${substr(sha256(local.rendered_name), 0, 8)}"
 
   governance_tags = {
     Application = var.application
@@ -10,119 +11,149 @@ locals {
 
   tags = merge(var.tags, local.governance_tags)
 
-  # AWS Backup selects volumes by this tag. It is put on volumes only, so the selection cannot also
-  # match the instances (AWS Backup supports EC2 instances as a resource type of their own).
-  backup_tag  = var.backup.create ? { key = "Backup", value = local.rendered_name } : null
-  volume_tags = var.backup.create ? merge(var.tags, { Backup = local.rendered_name }, local.governance_tags) : local.tags
+  account_id = data.aws_caller_identity.current.account_id
+  partition  = data.aws_partition.current.partition
+  region     = data.aws_region.current.region
 
-  backup_vault = var.backup.vault == "existing" ? { arn = var.backup.vault_arn } : null
+  single = { for key, value in { this = var.single } : key => value if value != null }
+  group  = { for key, value in { this = var.group } : key => value if value != null }
 
-  backup_plans = {
-    volumes = {
-      schedules = {
-        daily = {
-          cron      = var.backup.schedule
-          keep_days = var.backup.retention_days
-          copy_to   = { for arn in compact([var.backup.copy_to_vault_arn]) : "copy" => { vault_arn = arn } }
-        }
+  subnet_ids     = concat([for single in values(local.single) : single.subnet_id], flatten([for group in values(local.group) : group.subnet_ids]))
+  instance_types = concat([var.instance_type], flatten([for group in values(local.group) : group.other_instance_types]))
+  burstable      = startswith(var.instance_type, "t")
+  arm            = can(regex("^(a1|[a-z]+[0-9]+g[a-z]*)\\.", var.instance_type))
+  key_name       = var.key_name == null || var.key_name == "" ? null : var.key_name
+
+  image_parameter = var.image.ssm_parameter_name != null ? var.image.ssm_parameter_name : "/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-${local.arm ? "arm64" : "x86_64"}"
+  image_choice    = var.image.id != null ? var.image.id : local.image_parameter
+  image_id        = var.image.id != null ? var.image.id : one(data.aws_ssm_parameter.image[*].insecure_value)
+  image_owners    = concat(["self", "amazon", "aws-marketplace"], var.image.owner_id[*])
+
+  disk_limits = {
+    gp3 = { min_size = 1, max_size = 65536, min_iops = 3000, max_iops = 80000 }
+    io2 = { min_size = 4, max_size = 65536, min_iops = 100, max_iops = 256000 }
+    st1 = { min_size = 125, max_size = 16384, min_iops = 0, max_iops = 0 }
+    sc1 = { min_size = 125, max_size = 16384, min_iops = 0, max_iops = 0 }
+  }
+
+  single_disks    = var.single == null ? {} : var.data_disks
+  network_cards   = try(var.single.network_cards, {})
+  placement_group = var.placement.strategy != null ? one(aws_placement_group.this[*].name) : var.placement.group_name
+
+  schedule_actions = {
+    for action, call in { start = "startInstances", stop = "stopInstances" } : action => {
+      call                      = call
+      expression                = var.single.schedule[action]
+      timezone                  = var.single.schedule.timezone
+    } if try(var.single.schedule[action], null) != null
+  }
+
+  schedule_statements = merge(
+    {
+      StartAndStop = {
+        actions   = ["ec2:StartInstances", "ec2:StopInstances"]
+        resources = [for instance in values(aws_instance.this) : instance.arn]
       }
-      resources = { tags = { Backup = local.rendered_name } }
+    },
+    {
+      for sid, statement in {
+        UseDiskKey = {
+          actions    = ["kms:CreateGrant"]
+          conditions = [{ test = "Bool", variable = "kms:GrantIsForAWSResource", values = ["true"] }]
+        }
+        ReadSchedule = {
+          actions    = ["kms:Decrypt"]
+          conditions = [{ test = "ArnLike", variable = "kms:EncryptionContext:aws:scheduler:schedule:arn", values = ["arn:${local.partition}:scheduler:${local.region}:${local.account_id}:schedule/default/${local.short_name}-ec2-*"] }]
+        }
+      } : sid => merge(statement, { resources = [var.kms_key_arn] }) if var.encryption == "customer_key"
+    },
+  )
+
+  reservation_subnets = try(var.capacity_reservation.create, false) ? { for index in range(length(local.subnet_ids)) : tostring(index) => index } : {}
+  reservation_ids     = concat([for reservation in values(aws_ec2_capacity_reservation.this) : reservation.id], try(var.capacity_reservation.ids, []))
+
+  mixed = var.spot != null || length(try(var.group.other_instance_types, [])) > 0
+
+  managed_policy_arns = concat(var.session_manager ? ["arn:${local.partition}:iam::aws:policy/AmazonSSMManagedInstanceCore"] : [], var.managed_policy_arns)
+  role_name           = var.role == null ? one(module.role[*].name) : element(split("/", var.role.arn), -1)
+  role_arn            = var.role == null ? one(module.role[*].arn) : var.role.arn
+
+  hooks = {
+    for label, hook in var.lifecycle_hooks : label => {
+      transition = hook.on == "launch" ? "autoscaling:EC2_INSTANCE_LAUNCHING" : "autoscaling:EC2_INSTANCE_TERMINATING"
+      result     = hook.if_no_answer
+      timeout    = hook.wait_seconds
+      metadata   = hook.metadata
+      target_arn = try(hook.notify.target_arn, null)
+      role_arn   = try(hook.notify.role_arn, null)
     }
   }
 
-  resolved_ami_id  = var.image.id != null ? var.image.id : one(data.aws_ssm_parameter.ami[*].insecure_value)
-  root_device_name = data.aws_ami.this.root_device_name
+  event_names = var.group == null ? {
+    running    = "running"
+    stopped    = "stopped"
+    terminated = "terminated"
+    } : {
+    launched           = "EC2 Instance Launch Successful"
+    launch_failed      = "EC2 Instance Launch Unsuccessful"
+    terminated         = "EC2 Instance Terminate Successful"
+    terminate_failed   = "EC2 Instance Terminate Unsuccessful"
+    update_started     = "EC2 Auto Scaling Instance Refresh Started"
+    update_succeeded   = "EC2 Auto Scaling Instance Refresh Succeeded"
+    update_failed      = "EC2 Auto Scaling Instance Refresh Failed"
+    update_rolled_back = "EC2 Auto Scaling Instance Refresh Rollback Succeeded"
+  }
 
-  # Keyed by list index so the keys are known at plan even when the IDs come from another module.
-  subnet_map = { for index, id in var.network.subnet_ids : tostring(index) => id }
+  default_events = var.group == null ? ["stopped", "terminated"] : ["launch_failed", "terminate_failed", "update_failed", "update_rolled_back"]
 
-  spot_share          = var.purchase.on_demand_percentage_above_base != null && try(var.purchase.on_demand_percentage_above_base < 100, false)
-  use_mixed_instances = length(var.instance.types) > 1 || anytrue([for value in values(var.purchase) : value != null])
+  alert_values = {
+    for label, alert in var.alerts : label => flatten([
+      for event in sort(alert.events == null ? local.default_events : alert.events) :
+      event == "update_failed" ? [local.event_names[event], "EC2 Auto Scaling Instance Refresh Rollback Failed"] : [local.event_names[event]]
+    ])
+  }
 
-  health_check_type = coalesce(var.group.health_check_type, length(var.target_group_arns) > 0 ? "ELB" : "EC2")
+  alert_patterns = {
+    for label, values in local.alert_values : label => var.group == null ? jsonencode({
+      source      = ["aws.ec2"]
+      detail-type = ["EC2 Instance State-change Notification"]
+      detail      = { instance-id = [for instance in aws_instance.this : instance.id], state = values }
+      }) : jsonencode({
+      source      = ["aws.autoscaling"]
+      detail-type = values
+      detail      = { AutoScalingGroupName = [for group in aws_autoscaling_group.this : group.name] }
+    })
+  }
 
-  instance_role_service       = "ec2.${data.aws_partition.current.dns_suffix}"
-  default_managed_policy_arns = { ssm = "arn:${data.aws_partition.current.partition}:iam::aws:policy/AmazonSSMManagedInstanceCore" }
-  managed_policy_arns         = var.instance_profile.managed_policy_arns == null ? local.default_managed_policy_arns : var.instance_profile.managed_policy_arns
-
-  # Passed to module.role; a local so the unit test can check the value while the child is overridden.
-  role_permissions_boundary_arn = var.permissions_boundary_arn
-
-  create_role = var.instance_profile.role_name == null
-  role_name   = local.create_role ? module.role[0].name : var.instance_profile.role_name
-  role_arn    = local.create_role ? module.role[0].arn : data.aws_iam_role.existing[0].arn
-
-  security_group_ids = concat(aws_security_group.this[*].id, var.network.security_group_ids)
-
-  # Alarms. Default thresholds; a caller overrides one by key in alarms.thresholds.
   alarm_catalog = {
-    in_service_instances_low = {
-      present             = var.group.min_size >= 1
-      description         = "Auto Scaling group ${local.rendered_name} has fewer in-service instances than its minimum for 5 minutes. Check the group activity history for failed launches (capacity, quota, AMI, key or subnet errors) and the instance health checks; fix the cause or roll back the last launch template change."
-      namespace           = "AWS/AutoScaling"
-      metric_name         = "GroupInServiceInstances"
-      statistic           = "Minimum"
-      period              = 60
-      evaluation_periods  = 5
-      datapoints_to_alarm = 5
-      comparison_operator = "LessThanThreshold"
-      threshold           = lookup(var.alarms.thresholds, "in_service_instances_low", var.group.min_size)
-      treat_missing_data  = "breaching"
-    }
-    max_capacity_reached = {
-      present             = var.group.max_size > var.group.min_size
-      description         = "Auto Scaling group ${local.rendered_name} has run at its maximum size for 15 minutes and cannot scale out further. Check the load and the scaling policies; raise group.max_size or use larger instance types."
-      namespace           = "AWS/AutoScaling"
-      metric_name         = "GroupInServiceInstances"
-      statistic           = "Maximum"
-      period              = 300
-      evaluation_periods  = 3
-      datapoints_to_alarm = 3
-      comparison_operator = "GreaterThanOrEqualToThreshold"
-      threshold           = lookup(var.alarms.thresholds, "max_capacity_reached", var.group.max_size)
-      treat_missing_data  = "notBreaching"
-    }
-    status_check_failed = {
-      present             = true
-      description         = "An instance of Auto Scaling group ${local.rendered_name} failed an EC2 status check for 2 minutes. The group replaces it when health_check_type is EC2 or ELB; if it repeats, check the system log, the AMI and user data, and the AWS Health Dashboard."
-      namespace           = "AWS/EC2"
-      metric_name         = "StatusCheckFailed"
-      statistic           = "Maximum"
-      period              = 60
-      evaluation_periods  = 2
-      datapoints_to_alarm = 2
-      comparison_operator = "GreaterThanOrEqualToThreshold"
-      threshold           = lookup(var.alarms.thresholds, "status_check_failed", 1)
-      treat_missing_data  = "notBreaching"
-    }
-    cpu_high = {
-      present             = true
-      description         = "Average CPU of Auto Scaling group ${local.rendered_name} is above the threshold for 15 minutes. Check the workload and the scaling policies (compute/auto-scaling); scale out or use larger instance types. Burstable types may be out of CPU credits."
-      namespace           = "AWS/EC2"
-      metric_name         = "CPUUtilization"
-      statistic           = "Average"
-      period              = 300
-      evaluation_periods  = 3
-      datapoints_to_alarm = 3
-      comparison_operator = "GreaterThanThreshold"
-      threshold           = lookup(var.alarms.thresholds, "cpu_high", 90)
-      treat_missing_data  = "notBreaching"
-    }
+    cpu              = { on = true, namespace = "AWS/EC2", metric = "CPUUtilization", statistic = "Average", comparison = "GreaterThanOrEqualToThreshold", threshold = 90, period = 300, periods = 3, missing = "notBreaching", text = "The CPU of ${local.rendered_name} is nearly full. Look at what uses it, or take a larger type or more servers." }
+    status_check     = { on = true, namespace = "AWS/EC2", metric = "StatusCheckFailed", statistic = "Maximum", comparison = "GreaterThanOrEqualToThreshold", threshold = 1, period = 60, periods = 3, missing = "notBreaching", text = "A server of ${local.rendered_name} fails its check. Look at the system log. If the system of the server hangs, restart it. AWS moves it only when the hardware is broken." }
+    disk_check       = { on = true, namespace = "AWS/EC2", metric = "StatusCheckFailed_AttachedEBS", statistic = "Maximum", comparison = "GreaterThanOrEqualToThreshold", threshold = 1, period = 60, periods = 3, missing = "notBreaching", text = "A server of ${local.rendered_name} cannot reach a disk. Look at the disks in EC2 and at the AWS Health Dashboard." }
+    surplus_credits  = { on = local.burstable && var.cpu_credits != "standard", namespace = "AWS/EC2", metric = "CPUSurplusCreditsCharged", statistic = "Maximum", comparison = "GreaterThanOrEqualToThreshold", threshold = 1, period = 300, periods = 3, missing = "notBreaching", text = "${local.rendered_name} uses more CPU than its type includes, and you pay extra for it. Take a larger type, or one that is not a t type." }
+    servers_low      = { on = try(var.group.min_size > 0, false), namespace = "AWS/AutoScaling", metric = "GroupInServiceInstances", statistic = "Minimum", comparison = "LessThanThreshold", threshold = try(var.group.min_size, 1), period = 60, periods = 5, missing = "breaching", text = "${local.rendered_name} has fewer running servers than min_size. Look at the activity of the Auto Scaling group for the reason." }
+    max_size_reached = { on = try(var.group.max_size > var.group.min_size, false), namespace = "AWS/AutoScaling", metric = "GroupInServiceInstances", statistic = "Minimum", comparison = "GreaterThanOrEqualToThreshold", threshold = try(var.group.max_size, 1), period = 300, periods = 3, missing = "notBreaching", text = "${local.rendered_name} runs with max_size servers and cannot grow. Raise max_size, or look for the reason of the load." }
   }
 
-  alarm_definitions = {
-    for key, alarm in local.alarm_catalog : key => {
-      description         = alarm.description
-      namespace           = alarm.namespace
-      metric_name         = alarm.metric_name
-      dimensions          = { AutoScalingGroupName = aws_autoscaling_group.this.name }
-      statistic           = alarm.statistic
-      period              = alarm.period
-      evaluation_periods  = alarm.evaluation_periods
-      datapoints_to_alarm = alarm.datapoints_to_alarm
-      comparison_operator = alarm.comparison_operator
-      threshold           = alarm.threshold
-      treat_missing_data  = alarm.treat_missing_data
-    } if alarm.present && !contains(var.alarms.disabled, key)
+  alarm_keys = [for key, alarm in local.alarm_catalog : key if alarm.on]
+
+  alarm_dimensions = merge(
+    { for instance in values(aws_instance.this) : "InstanceId" => instance.id },
+    { for group in values(aws_autoscaling_group.this) : "AutoScalingGroupName" => group.name },
+  )
+
+  alarms = {
+    for key in local.alarm_keys : key => {
+      description         = local.alarm_catalog[key].text
+      namespace           = local.alarm_catalog[key].namespace
+      metric_name         = local.alarm_catalog[key].metric
+      dimensions          = local.alarm_dimensions
+      statistic           = local.alarm_catalog[key].statistic
+      period              = local.alarm_catalog[key].period
+      evaluation_periods  = local.alarm_catalog[key].periods
+      datapoints_to_alarm = local.alarm_catalog[key].periods
+      comparison_operator = local.alarm_catalog[key].comparison
+      threshold           = lookup(var.alarms.thresholds, key, local.alarm_catalog[key].threshold)
+      treat_missing_data  = local.alarm_catalog[key].missing
+    } if var.alarms.create && !contains(var.alarms.disabled, key)
   }
 }

@@ -56,6 +56,7 @@ module "logs_key" {
 | To send email | `integration/ses/sending`, `network/route53/zone` |
 | Feature flags | `management/appconfig` |
 | Settings of an app | `security/ssm/parameter-store`. For passwords and rotation: `security/secrets-manager` |
+| A server, or a group of servers | `compute/ec2`, with `network/vpc`, `network/security-group` and `security/kms` |
 | Servers with the newest patches | `security/ssm/patching`. For your own rules on every server: `account-settings/ssm` |
 | A relational database | `database/rds/aurora` for PostgreSQL or MySQL, or `database/rds/instance` for one server, also with MariaDB, Oracle, SQL Server or Db2 |
 | A cache | `database/elasticache/serverless` |
@@ -177,7 +178,7 @@ Settings that exist once for a whole account, or once for each Region of it.
 | [`compute/eks/cluster`](compute/eks/cluster) | EKS | A Kubernetes control plane | Older |
 | [`compute/eks/node_group`](compute/eks/node_group) | EKS | Worker nodes for that cluster | Older |
 | [`compute/ecr`](compute/ecr) | ECR | Many private and public container repositories, with defaults that each one can override, and a cache for other registries | New |
-| [`compute/ec2`](compute/ec2) | EC2 | Virtual machines as an Auto Scaling group, also for a single one | Older |
+| [`compute/ec2`](compute/ec2) | EC2 | Servers: one that keeps its address and disks, or a group that scales and replaces its servers by itself. Login without SSH keys | New |
 | [`compute/batch`](compute/batch) | Batch | Batch jobs on Fargate. Not on EC2 | Older |
 | [`compute/auto-scaling`](compute/auto-scaling) | Application Auto Scaling | Scaling for ECS, DynamoDB, Lambda, Aurora and more. EC2 scaling is in `compute/ec2` | Older |
 

@@ -1,8 +1,3 @@
-# Plan-only composition test. override_during = plan makes the mocked computed values (key ARN,
-# security group and launch template IDs, alarm ARNs) known at plan, so nothing is applied, even in
-# memory. Needs Terraform 1.11 or later. The EC2 module's inline key check (data.aws_kms_key) reads a key
-# created in the same plan, so Terraform defers that read, its postconditions and the kms_key_arn output
-# to apply (spec R16); this test does not assert them.
 mock_provider "aws" {
   override_during = plan
 
@@ -57,6 +52,7 @@ mock_provider "aws" {
       image_id         = "ami-0123456789abcdef0"
       state            = "available"
       architecture     = "x86_64"
+      platform_details = "Linux/UNIX"
       root_device_type = "ebs"
       root_device_name = "/dev/xvda"
       block_device_mappings = [
@@ -65,12 +61,6 @@ mock_provider "aws" {
     }
   }
 
-  mock_data "aws_subnet" {
-    defaults = {
-      vpc_id                  = "vpc-0123456789abcdef0"
-      map_public_ip_on_launch = false
-    }
-  }
 
   mock_data "aws_ec2_instance_type" {
     defaults = {
@@ -78,12 +68,6 @@ mock_provider "aws" {
       ebs_encryption_support      = "supported"
       supported_root_device_types = ["ebs"]
       supported_usages_classes    = ["on-demand", "spot"]
-    }
-  }
-
-  mock_data "aws_lb_target_group" {
-    defaults = {
-      vpc_id = "vpc-0123456789abcdef0"
     }
   }
 
@@ -103,12 +87,6 @@ mock_provider "aws" {
   mock_resource "aws_iam_role" {
     defaults = {
       arn = "arn:aws:iam::111122223333:role/orders-dev-web"
-    }
-  }
-
-  mock_resource "aws_security_group" {
-    defaults = {
-      id = "sg-0aaaaaaaaaaaaaaa0"
     }
   }
 
@@ -138,8 +116,6 @@ mock_provider "aws" {
   }
 }
 
-# network/vpc under mock: its subnet IDs would be random strings that fail the EC2 subnet ID checks,
-# so its outputs are pinned. network/vpc has its own unit and composition tests.
 override_module {
   target = module.vpc
   outputs = {
@@ -148,50 +124,44 @@ override_module {
   }
 }
 
-override_module {
-  target = module.ec2.module.backup
-  outputs = {
-    id                   = "orders-dev-web"
-    arn                  = "arn:aws:backup:us-east-1:111122223333:backup-vault:orders-dev-web"
-    plan_ids             = { volumes = "00000000-1111-2222-3333-444444444444" }
-    plan_arns            = { volumes = "arn:aws:backup:us-east-1:111122223333:backup-plan:00000000-1111-2222-3333-444444444444" }
-    role_arn             = "arn:aws:iam::111122223333:role/orders-dev-web-backup-jobs"
-    air_gapped_vault_arn = null
-    alarm_arns           = {}
-    alert_rule_arns      = {}
-  }
-}
-
 run "fleet_composition" {
   command = plan
 
+  override_data {
+    target          = module.ec2.data.aws_subnet.this[0]
+    override_during = plan
+    values          = { availability_zone = "us-east-1a" }
+  }
+
+  override_data {
+    target          = module.ec2.data.aws_subnet.this[1]
+    override_during = plan
+    values          = { availability_zone = "us-east-1b" }
+  }
+
+  override_data {
+    target          = module.ec2.data.aws_subnet.this[2]
+    override_during = plan
+    values          = { availability_zone = "us-east-1c" }
+  }
+
   assert {
-    condition     = length(output.private_subnet_ids) == 3 && output.ec2.security_group_id == "sg-0aaaaaaaaaaaaaaa0"
-    error_message = "The private subnets of network/vpc feed the group; the module security group is created."
+    condition     = length(output.private_subnet_ids) == 3 && output.ec2.id == "orders-dev-web" && output.ec2.launch_template_id == "lt-0123456789abcdef0"
+    error_message = "The private subnets of network/vpc must feed the group."
   }
 
   assert {
     condition     = output.ec2.role_arn == "arn:aws:iam::111122223333:role/orders-dev-web"
-    error_message = "The instance role comes from security/iam/role."
+    error_message = "The role of the servers must come from security/iam/role."
   }
 
   assert {
-    condition     = toset(keys(output.ec2.alarm_arns)) == toset(["in_service_instances_low", "max_capacity_reached", "status_check_failed", "cpu_high"])
-    error_message = "The real alarm module accepts and creates the four alarm keys."
+    condition     = jsonencode(keys(output.ec2.alarm_arns)) == jsonencode(["cpu", "disk_check", "max_size_reached", "servers_low", "status_check"])
+    error_message = "The alarm module must take the alarms of a group."
   }
 
   assert {
-    condition     = output.ec2.backup_tag == { key = "Backup", value = output.ec2.name } && output.ec2.backup_plan_arn != null
-    error_message = "The backup selection tag equals the rendered name carried by the volume tag specification."
-  }
-
-  assert {
-    condition     = output.ec2.autoscaling_group_name == "orders-dev-web" && output.ec2.launch_template_id == "lt-0123456789abcdef0"
-    error_message = "autoscaling_group_name and launch_template_id are available to consumers."
-  }
-
-  assert {
-    condition     = output.key_user_arns == ["arn:aws:iam::111122223333:role/aws-service-role/autoscaling.amazonaws.com/AWSServiceRoleForAutoScaling"] && !contains(output.key_user_arns, output.ec2.role_arn)
-    error_message = "The key policy names the Auto Scaling service-linked role, not the instance role (no cycle)."
+    condition     = jsonencode(output.key_user_arns) == jsonencode(["arn:aws:iam::111122223333:role/aws-service-role/autoscaling.amazonaws.com/AWSServiceRoleForAutoScaling"])
+    error_message = "The key must allow the Auto Scaling role, and not depend on the servers."
   }
 }
