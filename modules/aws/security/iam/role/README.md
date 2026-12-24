@@ -52,7 +52,8 @@ flowchart LR
 | `aws_iam_instance_profile.this[0]` | When asked | `create_instance_profile` |
 
 The role is named `<application>-<environment>-<name>`. Above 64 characters it is cut to 58 and ends in
-`-` and a 5-character hash; the `Name` tag keeps the full name.
+`-` and a 5-character hash; the `Name` tag keeps the full name. `role_name` replaces the whole name, for AWS services that
+accept only a fixed one.
 
 Not covered: service-linked roles, guest roles of a Cognito identity pool, users, groups, and the OIDC and SAML
 providers themselves, which
@@ -107,7 +108,7 @@ Every argument of the five resources in `hashicorp/aws` v6.75.0, and the input t
 
 | Resource | Argument | Input |
 | --- | --- | --- |
-| `aws_iam_role` | `name` | Built from `application`, `environment` and `name` |
+| `aws_iam_role` | `name` | Built from `application`, `environment` and `name`, or `role_name` |
 | | `assume_role_policy` | Built from the trust inputs |
 | | `description`, `path`, `max_session_duration`, `force_detach_policies` | Same name |
 | | `permissions_boundary` | `permissions_boundary_arn` |
@@ -207,7 +208,7 @@ module "role" {
 
 ### Complete Production Example
 
-Every input. The partner account, external ID, GitHub repository, bucket and policy names are placeholders;
+Every input but `role_name`. The partner account, external ID, GitHub repository, bucket and policy names are placeholders;
 the OIDC and SAML providers and the boundary policy must exist.
 
 ```hcl
@@ -348,6 +349,7 @@ managed_policy_arns = [module.role.policy_arns["read-files"]]
 | `application` | First part of the name. | `string` | `**Required**` | Yes |
 | `environment` | `dev`, `staging` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
 | `name` | Last part of the name. Letters, digits and `_ + = . @ -`. | `string` | `**Required**` | Yes |
+| `role_name` | Own full name of the role, 1 to 64 characters, for services that accept only a fixed name, such as Security Lake. | `string` | `null` | No |
 | `tags` | Extra tags, at most 46. `Application`, `Environment`, `Name` and `ManagedBy` always win. | `map(string)` | `{}` | No |
 | `description` | Role description, at most 1,000 characters. | `string` | `null` | No |
 | `path` | IAM path of the role, its instance profile and its new policies. Replaces them. | `string` | `"/"` | No |

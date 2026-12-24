@@ -1,7 +1,7 @@
 locals {
   rendered_name  = "${var.application}-${var.environment}-${var.name}"
   role_name_hash = substr(md5(local.rendered_name), 0, 5)
-  role_name      = length(local.rendered_name) > 64 ? "${substr(local.rendered_name, 0, 58)}-${local.role_name_hash}" : local.rendered_name
+  role_name      = var.role_name != null ? var.role_name : length(local.rendered_name) > 64 ? "${substr(local.rendered_name, 0, 58)}-${local.role_name_hash}" : local.rendered_name
 
   governance_tags = {
     Application = var.application

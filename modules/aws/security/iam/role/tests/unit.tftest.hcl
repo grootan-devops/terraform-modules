@@ -98,6 +98,53 @@ run "defaults" {
   }
 }
 
+run "role_name" {
+  command = plan
+
+  variables {
+    role_name = "AmazonSecurityLakeMetaStoreManagerV2"
+    path      = "/service-role/"
+  }
+
+  assert {
+    condition     = aws_iam_role.this.name == "AmazonSecurityLakeMetaStoreManagerV2" && aws_iam_role.this.path == "/service-role/" && aws_iam_role.this.tags["Name"] == "${var.application}-${var.environment}-${var.name}"
+    error_message = "role_name must replace the whole name, and the Name tag stays."
+  }
+}
+
+run "role_name_64" {
+  command = plan
+
+  variables {
+    role_name = join("", [for i in range(64) : "a"])
+  }
+
+  assert {
+    condition     = length(aws_iam_role.this.name) == 64
+    error_message = "64 characters must be accepted."
+  }
+}
+
+run "role_name_65" {
+  command = plan
+
+  variables {
+    role_name = join("", [for i in range(65) : "a"])
+  }
+
+  expect_failures = [var.role_name]
+}
+
+run "role_name_character" {
+  command = plan
+
+  variables {
+    role_name = "my role"
+  }
+
+  expect_failures = [var.role_name]
+}
+
 run "caller_tags" {
   command = plan
 

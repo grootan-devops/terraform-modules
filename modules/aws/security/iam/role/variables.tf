@@ -36,6 +36,17 @@ variable "name" {
   }
 }
 
+variable "role_name" {
+  description = "Own full name of the role in place of <application>-<environment>-<name>, for AWS services that accept only a fixed name, such as Security Lake. Changing it replaces the role."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.role_name == null || can(regex("^[A-Za-z0-9_+=,.@-]{1,64}$", var.role_name))
+    error_message = "role_name must be 1 to 64 letters, digits and _ + = , . @ -. Got \"${coalesce(var.role_name, "null")}\"."
+  }
+}
+
 variable "tags" {
   description = "Additional tags. At most 46. The governance tags Application, Environment, Name and ManagedBy always win."
   type        = map(string)
