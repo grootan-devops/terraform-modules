@@ -1,24 +1,31 @@
 resource "aws_dynamodb_resource_policy" "this" {
-  count = local.create_policy ? 1 : 0
+  for_each = local.has_policy ? toset(concat(["table"], keys(var.replicas))) : toset([])
 
-  resource_arn = aws_dynamodb_table.this.arn
-  policy       = local.policy
+  region       = each.key == "table" ? null : each.key
+  resource_arn = local.table_arns[each.key]
+  policy       = local.table_policies[each.key]
 
   lifecycle {
-    # L1
     precondition {
-      condition     = alltrue([for arn in values(local.policy_role_arns) : split(":", arn)[4] == data.aws_caller_identity.current.account_id])
-      error_message = "Role ARNs ${jsonencode({ for label, arn in local.policy_role_arns : label => arn if split(":", arn)[4] != data.aws_caller_identity.current.account_id })} are not in account ${data.aws_caller_identity.current.account_id}. Allowed: roles in the caller's account; cross-account principals are deferred to Wave 6."
-    }
-    # L2
-    precondition {
-      condition     = alltrue([for arn in values(local.policy_role_arns) : split(":", arn)[1] == data.aws_partition.current.partition])
-      error_message = "Role ARNs ${jsonencode({ for label, arn in local.policy_role_arns : label => arn if split(":", arn)[1] != data.aws_partition.current.partition })} are not in partition ${data.aws_partition.current.partition}. Allowed: roles in the caller's partition."
-    }
-    # L3: AWS limits a resource-based policy to 20 KB, whitespace included.
-    precondition {
-      condition     = length(local.policy) <= 20000
-      error_message = "The table resource-based policy has ${length(local.policy)} characters. Allowed: at most 20000 (AWS limit 20 KB). Use fewer reader_role_arns or writer_role_arns, or fewer indexes."
+      condition     = length(local.table_policies[each.key]) <= 20480
+      error_message = "The policy of the table has ${length(local.table_policies[each.key])} characters. AWS allows 20,480."
     }
   }
+}
+
+resource "aws_dynamodb_resource_policy" "stream" {
+  count = length(try(var.stream.reader_arns, {})) > 0 ? 1 : 0
+
+  resource_arn = aws_dynamodb_table.this.stream_arn
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Sid       = "ReadStream"
+      Effect    = "Allow"
+      Principal = { AWS = sort(distinct(values(var.stream.reader_arns))) }
+      Action    = local.stream_actions
+      Resource  = aws_dynamodb_table.this.stream_arn
+    }]
+  })
 }

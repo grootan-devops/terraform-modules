@@ -13,31 +13,12 @@ provider "aws" {
   region = "us-east-1"
 }
 
-variable "kms_key_arn" {
-  description = "ARN of a customer managed symmetric key in us-east-1 whose key policy (or the applying role's IAM policy) gives the applying role statement KP1 from the module README."
-  type        = string
-}
-
-# On-demand table with PITR (35 days), deletion protection and the caller's key.
-module "dynamodb" {
+module "carts" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/dynamodb?ref=<version>"
 
-  application = "orders"
-  environment = "dev"
-  name        = "orders"
-  kms_key_arn = var.kms_key_arn
-
-  key = {
-    hash = { name = "pk", type = "S" }
-  }
-}
-
-output "table_name" {
-  description = "Table name."
-  value       = module.dynamodb.name
-}
-
-output "table_arn" {
-  description = "Table ARN."
-  value       = module.dynamodb.arn
+  application   = "shop"
+  environment   = "dev"
+  name          = "carts"
+  kms_key_arn   = "arn:aws:kms:us-east-1:111122223333:key/1a2b3c4d-1a2b-4c3d-8e4f-1a2b3c4d5e6f"
+  partition_key = { name = "customer_id" }
 }

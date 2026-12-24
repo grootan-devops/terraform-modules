@@ -1,63 +1,32 @@
-# Plan and mock-apply runs only; no AWS calls. A missing or null kms_key_arn is a hard Terraform
-# error (required, nullable = false) raised before any validation runs, so expect_failures cannot
-# catch it and no run tests it.
+variables {
+  application = "shop"
+  environment = "dev"
+  name        = "web-orders"
+  kms_key_arn = "arn:aws:kms:us-east-1:111122223333:key/11111111-1111-4111-8111-111111111111"
+
+  tables = {
+    orders = {
+      columns       = { order_id = "uuid", status = "text" }
+      partition_key = ["order_id"]
+    }
+  }
+}
 
 mock_provider "aws" {
+  mock_data "aws_caller_identity" {
+    defaults = { account_id = "111122223333" }
+  }
+
   mock_data "aws_partition" {
-    defaults = {
-      partition          = "aws"
-      dns_suffix         = "amazonaws.com"
-      reverse_dns_prefix = "com.amazonaws"
-    }
+    defaults = { partition = "aws", dns_suffix = "amazonaws.com" }
   }
 
   mock_data "aws_region" {
+    defaults = { region = "us-east-1" }
+  }
+
+  mock_data "aws_kms_key" {
     defaults = {
-      region      = "us-east-1"
-      name        = "us-east-1"
-      description = "US East (N. Virginia)"
-      endpoint    = "ec2.us-east-1.amazonaws.com"
-    }
-  }
-
-  mock_data "aws_iam_policy_document" {
-    defaults = {
-      json = "{\"Version\":\"2012-10-17\",\"Statement\":[]}"
-    }
-  }
-
-  mock_resource "aws_keyspaces_keyspace" {
-    defaults = {
-      id  = "core_prod_orders"
-      arn = "arn:aws:cassandra:us-east-1:111122223333:/keyspace/core_prod_orders/"
-    }
-  }
-
-  mock_resource "aws_keyspaces_table" {
-    defaults = {
-      arn = "arn:aws:cassandra:us-east-1:111122223333:/keyspace/core_prod_orders/table/mock"
-    }
-  }
-
-  mock_resource "aws_cloudwatch_metric_alarm" {
-    defaults = {
-      arn = "arn:aws:cloudwatch:us-east-1:111122223333:alarm:core-prod-orders-mock"
-    }
-  }
-
-  override_data {
-    target = data.aws_caller_identity.current
-    values = {
-      account_id = "111122223333"
-      arn        = "arn:aws:iam::111122223333:role/terraform"
-      user_id    = "AROAEXAMPLEID:terraform"
-    }
-  }
-
-  override_data {
-    target = data.aws_kms_key.this
-    values = {
-      arn            = "arn:aws:kms:us-east-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
       key_state      = "Enabled"
       enabled        = true
       key_manager    = "CUSTOMER"
@@ -66,464 +35,920 @@ mock_provider "aws" {
       aws_account_id = "111122223333"
     }
   }
+
+  mock_resource "aws_keyspaces_keyspace" {
+    defaults = { arn = "arn:aws:cassandra:us-east-1:111122223333:/keyspace/shop_dev_web_orders/" }
+  }
+
+  mock_resource "aws_keyspaces_table" {
+    defaults = {
+      id  = "shop_dev_web_orders/orders"
+      arn = "arn:aws:cassandra:us-east-1:111122223333:/keyspace/shop_dev_web_orders/table/orders"
+    }
+  }
+
+  mock_resource "aws_cloudwatch_metric_alarm" {
+    defaults = { arn = "arn:aws:cloudwatch:us-east-1:111122223333:alarm:mocked" }
+  }
 }
 
-variables {
-  application = "core"
-  environment = "prod"
-  name        = "orders"
-  kms_key_arn = "arn:aws:kms:us-east-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
+run "defaults" {
+  command   = apply
+  state_key = "defaults"
+
+  assert {
+    condition     = aws_keyspaces_keyspace.this[0].name == "shop_dev_web_orders" && aws_keyspaces_keyspace.this[0].replication_specification[0].replication_strategy == "SINGLE_REGION" && try(length(aws_keyspaces_keyspace.this[0].replication_specification[0].region_list), 0) == 0
+    error_message = "The keyspace must have the rendered name with _ and no copy in another Region."
+  }
+
+  assert {
+    condition     = aws_keyspaces_keyspace.this[0].tags == tomap({ Application = "shop", Environment = "dev", Name = "shop-dev-web-orders", ManagedBy = "Terraform" }) && aws_keyspaces_table.this["orders"].tags == tomap({ Application = "shop", Environment = "dev", Name = "shop-dev-web-orders-orders", ManagedBy = "Terraform" })
+    error_message = "Keyspace and table must have the governance tags."
+  }
+
+  assert {
+    condition     = aws_keyspaces_table.this["orders"].keyspace_name == "shop_dev_web_orders" && aws_keyspaces_table.this["orders"].table_name == "orders" && { for column in aws_keyspaces_table.this["orders"].schema_definition[0].column : column.name => column.type } == { order_id = "uuid", status = "text" } && aws_keyspaces_table.this["orders"].schema_definition[0].partition_key[*].name == tolist(["order_id"]) && length(aws_keyspaces_table.this["orders"].schema_definition[0].clustering_key) == 0 && length(aws_keyspaces_table.this["orders"].schema_definition[0].static_column) == 0
+    error_message = "The table must have the columns and the key."
+  }
+
+  assert {
+    condition     = aws_keyspaces_table.this["orders"].encryption_specification[0].type == "CUSTOMER_MANAGED_KMS_KEY" && aws_keyspaces_table.this["orders"].encryption_specification[0].kms_key_identifier == "arn:aws:kms:us-east-1:111122223333:key/11111111-1111-4111-8111-111111111111" && length(data.aws_kms_key.this) == 1
+    error_message = "The table must use your key."
+  }
+
+  assert {
+    condition     = aws_keyspaces_table.this["orders"].point_in_time_recovery[0].status == "ENABLED" && aws_keyspaces_table.this["orders"].capacity_specification[0].throughput_mode == "PAY_PER_REQUEST" && aws_keyspaces_table.this["orders"].capacity_specification[0].read_capacity_units == null && aws_keyspaces_table.this["orders"].capacity_specification[0].write_capacity_units == null
+    error_message = "Recovery is on, and you pay for each request."
+  }
+
+  assert {
+    condition     = length(aws_keyspaces_table.this["orders"].ttl) == 0 && aws_keyspaces_table.this["orders"].default_time_to_live == null && length(aws_keyspaces_table.this["orders"].client_side_timestamps) == 0 && length(aws_appautoscaling_target.this) == 0 && length(aws_appautoscaling_policy.this) == 0 && length(aws_cloudwatch_event_rule.alert) == 0 && length(output.alarm_arns) == 0
+    error_message = "Nothing that cannot be undone, and no scaling, alert or alarm."
+  }
+
+  assert {
+    condition     = output.id == "shop_dev_web_orders" && output.arn == "arn:aws:cassandra:us-east-1:111122223333:/keyspace/shop_dev_web_orders/" && output.table_arns == tomap({ orders = "arn:aws:cassandra:us-east-1:111122223333:/keyspace/shop_dev_web_orders/table/orders" }) && length(output.replica_arns) == 0 && length(output.replica_table_arns) == 0
+    error_message = "The outputs must name the keyspace and the table."
+  }
+
+  assert {
+    condition     = jsondecode(output.reader_policy_json) == { Version = "2012-10-17", Statement = [{ Sid = "Tables", Effect = "Allow", Action = ["cassandra:Select"], Resource = ["arn:aws:cassandra:us-east-1:111122223333:/keyspace/shop_dev_web_orders/table/orders"] }, { Sid = "SystemTables", Effect = "Allow", Action = ["cassandra:Select"], Resource = ["arn:aws:cassandra:us-east-1:111122223333:/keyspace/system*"] }, { Sid = "KeyThroughKeyspaces", Effect = "Allow", Action = ["kms:Decrypt"], Resource = ["arn:aws:kms:us-east-1:111122223333:key/11111111-1111-4111-8111-111111111111"], Condition = { StringLike = { "kms:ViaService" = "cassandra.*.amazonaws.com" } } }] }
+    error_message = "The reader reads the table and the system tables, and uses the key only through Keyspaces."
+  }
+
+  assert {
+    condition     = jsondecode(output.writer_policy_json).Statement[0] == { Sid = "Tables", Effect = "Allow", Action = ["cassandra:Select", "cassandra:Modify"], Resource = ["arn:aws:cassandra:us-east-1:111122223333:/keyspace/shop_dev_web_orders/table/orders"] } && slice(jsondecode(output.writer_policy_json).Statement, 1, 3) == slice(jsondecode(output.reader_policy_json).Statement, 1, 3)
+    error_message = "The writer also changes rows, but no system table and no table settings."
+  }
+
 }
 
-# --- Positive runs -------------------------------------------------------------------------------
+run "nulls" {
+  command   = apply
+  state_key = "nulls"
 
-run "kms_key_empty" {
+  variables {
+    tags            = null
+    keyspace_name   = null
+    create_keyspace = null
+    replica_regions = null
+    encryption      = null
+    alarms          = null
+    alerts          = null
+
+    tables = {
+      orders = {
+        columns                = { order_id = "uuid" }
+        partition_key          = ["order_id"]
+        clustering_key         = null
+        static_columns         = null
+        ttl                    = null
+        client_side_timestamps = null
+        point_in_time_recovery = null
+        capacity               = null
+      }
+    }
+  }
+
+  assert {
+    condition     = aws_keyspaces_keyspace.this[0].name == "shop_dev_web_orders" && aws_keyspaces_table.this["orders"].point_in_time_recovery[0].status == "ENABLED" && length(aws_keyspaces_table.this["orders"].ttl) == 0 && length(aws_keyspaces_table.this["orders"].client_side_timestamps) == 0 && aws_keyspaces_table.this["orders"].capacity_specification[0].throughput_mode == "PAY_PER_REQUEST" && aws_keyspaces_table.this["orders"].encryption_specification[0].type == "CUSTOMER_MANAGED_KMS_KEY" && length(output.alarm_arns) == 0 && length(aws_cloudwatch_event_rule.alert) == 0
+    error_message = "null must be the same as not set."
+  }
+
+}
+
+run "no_tables" {
+  command   = apply
+  state_key = "no-tables"
+
+  variables {
+    tables = null
+  }
+
+  assert {
+    condition     = length(aws_keyspaces_table.this) == 0 && length(output.table_arns) == 0 && [for statement in jsondecode(output.reader_policy_json).Statement : statement.Sid] == ["SystemTables", "KeyThroughKeyspaces"]
+    error_message = "A keyspace without tables is allowed, and gives no right on a table."
+  }
+
+}
+
+run "settings" {
+  command   = apply
+  state_key = "settings"
+
+  variables {
+    keyspace_name = "k234567890123456789012345678901234567890123456_8"
+    tags          = { Team = "data", Environment = "wrong" }
+
+    tables = {
+      orders = {
+        columns                = { tenant = "text", day = "date", at = "timestamp", id = "timeuuid", note = "map<text,int>", pair = "map<text,  uuid>", labels = "set<text>", owner = "text" }
+        partition_key          = ["tenant", "day"]
+        clustering_key         = [{ name = "at", order = "DESC" }, { name = "id" }]
+        static_columns         = ["owner"]
+        ttl                    = { default_seconds = 630720000 }
+        client_side_timestamps = true
+        point_in_time_recovery = false
+      }
+    }
+  }
+
+  assert {
+    condition     = aws_keyspaces_keyspace.this[0].name == "k234567890123456789012345678901234567890123456_8" && output.id == "k234567890123456789012345678901234567890123456_8" && aws_keyspaces_table.this["orders"].keyspace_name == "k234567890123456789012345678901234567890123456_8"
+    error_message = "A name with 48 characters must reach the keyspace and the table."
+  }
+
+  assert {
+    condition     = aws_keyspaces_keyspace.this[0].tags["Team"] == "data" && aws_keyspaces_table.this["orders"].tags["Team"] == "data" && aws_keyspaces_table.this["orders"].tags["Environment"] == "dev"
+    error_message = "The governance tags must win."
+  }
+
+  assert {
+    condition     = aws_keyspaces_table.this["orders"].schema_definition[0].partition_key[*].name == tolist(["tenant", "day"]) && [for column in aws_keyspaces_table.this["orders"].schema_definition[0].clustering_key : "${column.name} ${column.order_by}"] == ["at DESC", "id ASC"] && [for column in aws_keyspaces_table.this["orders"].schema_definition[0].static_column : column.name] == ["owner"]
+    error_message = "Keys keep their order, and the static column is set."
+  }
+
+  assert {
+    condition     = { for column in aws_keyspaces_table.this["orders"].schema_definition[0].column : column.name => column.type if contains(["note", "pair", "labels"], column.name) } == { note = "map<text, int>", pair = "map<text, uuid>", labels = "set<text>" }
+    error_message = "Types with two parts must have one space, as AWS writes them."
+  }
+
+  assert {
+    condition     = aws_keyspaces_table.this["orders"].ttl[0].status == "ENABLED" && aws_keyspaces_table.this["orders"].default_time_to_live == 630720000 && aws_keyspaces_table.this["orders"].client_side_timestamps[0].status == "ENABLED" && aws_keyspaces_table.this["orders"].point_in_time_recovery[0].status == "DISABLED"
+    error_message = "Each setting must reach the table."
+  }
+
+}
+
+run "ttl_without_default" {
+  command   = apply
+  state_key = "ttl-without-default"
+
+  variables {
+    tables = {
+      orders = {
+        columns       = { id = "uuid", at = "timestamp", note = "text" }
+        partition_key = ["id"]
+        ttl           = {}
+      }
+    }
+  }
+
+  assert {
+    condition     = aws_keyspaces_table.this["orders"].ttl[0].status == "ENABLED" && aws_keyspaces_table.this["orders"].default_time_to_live == null
+    error_message = "An empty ttl only allows a time for single rows."
+  }
+
+}
+
+run "ttl_shortest" {
   command = plan
 
   variables {
-    kms_key_arn = ""
-  }
-
-  expect_failures = [var.kms_key_arn]
-}
-
-run "minimal" {
-  command = apply
-
-  assert {
-    condition     = aws_keyspaces_keyspace.this.name == "core_prod_orders"
-    error_message = "The keyspace name is <application>_<environment>_<name> with underscores."
-  }
-
-  assert {
-    condition     = one(aws_keyspaces_keyspace.this.replication_specification).replication_strategy == "SINGLE_REGION"
-    error_message = "The keyspace is single-Region."
-  }
-
-  assert {
-    condition = aws_keyspaces_keyspace.this.tags == tomap({
-      Application = "core"
-      Environment = "prod"
-      Name        = "core-prod-orders"
-      ManagedBy   = "Terraform"
-    })
-    error_message = "The keyspace carries the four governance tags with a hyphenated Name."
-  }
-
-  assert {
-    condition     = length(aws_keyspaces_table.this) == 0 && length(data.aws_iam_policy_document.reader) == 0 && length(data.aws_iam_policy_document.writer) == 0 && length(module.alarms) == 0
-    error_message = "With no tables and alarms off the module creates only the keyspace."
-  }
-
-  assert {
-    condition     = output.reader_policy_json == null && output.writer_policy_json == null
-    error_message = "The policy outputs are null when tables = {}."
-  }
-
-  assert {
-    condition     = output.table_arns == {} && output.alarm_arns == {}
-    error_message = "table_arns and alarm_arns are empty maps."
-  }
-
-  assert {
-    condition     = output.kms_key_arn == var.kms_key_arn && output.name == "core_prod_orders" && output.id == "core_prod_orders"
-    error_message = "kms_key_arn reads back the key; id and name are the keyspace name."
-  }
-}
-
-run "multi_table" {
-  command = apply
-
-  variables {
-    tags = { Team = "data" }
     tables = {
-      events = {
-        columns = {
-          tenant_id  = "text"
-          day        = "date"
-          event_time = "timestamp"
-          event_id   = "uuid"
-          payload    = "text"
-          labels     = "map<text, text>"
-          tenant_cfg = "text"
-        }
-        partition_keys = ["tenant_id", "day"]
-        clustering_keys = [
-          { name = "event_time", order_by = "DESC" },
-          { name = "event_id" },
-        ]
-        static_columns = ["tenant_cfg"]
-        comment        = "Tenant events"
-        ttl            = { custom_enabled = true, default_seconds = 2592000 }
-      }
-      users = {
-        columns        = { user_id = "uuid", email = "text" }
-        partition_keys = ["user_id"]
+      orders = {
+        columns       = { id = "uuid", at = "timestamp", note = "text" }
+        partition_key = ["id"]
+        ttl           = { default_seconds = 1 }
       }
     }
   }
 
   assert {
-    condition     = toset(keys(aws_keyspaces_table.this)) == toset(["events", "users"]) && alltrue([for key, table in aws_keyspaces_table.this : table.table_name == key && table.keyspace_name == "core_prod_orders"])
-    error_message = "One table per map key, named after the key, in the module's keyspace."
+    condition     = aws_keyspaces_table.this["orders"].default_time_to_live == 1
+    error_message = "One second is the shortest time."
   }
 
-  assert {
-    condition = aws_keyspaces_table.this["events"].schema_definition[0].column == toset([
-      { name = "tenant_id", type = "text" },
-      { name = "day", type = "date" },
-      { name = "event_time", type = "timestamp" },
-      { name = "event_id", type = "uuid" },
-      { name = "payload", type = "text" },
-      { name = "labels", type = "map<text, text>" },
-      { name = "tenant_cfg", type = "text" },
-    ])
-    error_message = "Every column is passed with its type."
-  }
-
-  assert {
-    condition     = [for key in aws_keyspaces_table.this["events"].schema_definition[0].partition_key : key.name] == ["tenant_id", "day"]
-    error_message = "Partition keys keep their order."
-  }
-
-  assert {
-    condition = aws_keyspaces_table.this["events"].schema_definition[0].clustering_key == tolist([
-      { name = "event_time", order_by = "DESC" },
-      { name = "event_id", order_by = "ASC" },
-    ])
-    error_message = "Clustering keys keep their order; order_by defaults to ASC."
-  }
-
-  assert {
-    condition     = aws_keyspaces_table.this["events"].schema_definition[0].static_column == toset([{ name = "tenant_cfg" }])
-    error_message = "Static columns are passed."
-  }
-
-  assert {
-    condition     = one(aws_keyspaces_table.this["events"].ttl).status == "ENABLED" && aws_keyspaces_table.this["events"].default_time_to_live == 2592000
-    error_message = "Custom TTL is enabled and the default TTL is set on events."
-  }
-
-  assert {
-    condition     = length(aws_keyspaces_table.this["users"].ttl) == 0 && aws_keyspaces_table.this["users"].default_time_to_live == null
-    error_message = "users has no TTL settings."
-  }
-
-  assert {
-    condition     = one(aws_keyspaces_table.this["events"].comment).message == "Tenant events" && length(aws_keyspaces_table.this["users"].comment) == 0
-    error_message = "The comment is set only when given."
-  }
-
-  assert {
-    condition     = length(aws_keyspaces_table.this["users"].schema_definition[0].clustering_key) == 0 && length(aws_keyspaces_table.this["users"].schema_definition[0].static_column) == 0
-    error_message = "users has no clustering or static columns."
-  }
-
-  assert {
-    condition = aws_keyspaces_table.this["events"].tags == tomap({
-      Team        = "data"
-      Application = "core"
-      Environment = "prod"
-      Name        = "core-prod-orders-events"
-      ManagedBy   = "Terraform"
-    })
-    error_message = "Each table carries caller tags, governance tags and a table-specific Name."
-  }
-
-  assert {
-    condition     = toset(keys(output.table_arns)) == toset(["events", "users"]) && output.reader_policy_json != null && output.writer_policy_json != null
-    error_message = "table_arns has one entry per table and both policy outputs are set."
-  }
 }
 
-run "fixed_values" {
-  command = plan
+run "aws_key" {
+  command   = apply
+  state_key = "key"
+
+  variables {
+    encryption  = "aws_key"
+    kms_key_arn = null
+  }
+
+  assert {
+    condition     = aws_keyspaces_table.this["orders"].encryption_specification[0].type == "AWS_OWNED_KMS_KEY" && aws_keyspaces_table.this["orders"].encryption_specification[0].kms_key_identifier == null && length(data.aws_kms_key.this) == 0
+    error_message = "aws_key must be sent to AWS, without a key of yours."
+  }
+
+  assert {
+    condition     = [for statement in jsondecode(output.writer_policy_json).Statement : statement.Sid] == ["Tables", "SystemTables"]
+    error_message = "Without a key of yours there is no key statement."
+  }
+
+}
+
+run "customer_key_again" {
+  command   = apply
+  state_key = "key"
+
+  assert {
+    condition     = aws_keyspaces_table.this["orders"].encryption_specification[0].type == "CUSTOMER_MANAGED_KMS_KEY" && aws_keyspaces_table.this["orders"].arn == run.aws_key.table_arns["orders"]
+    error_message = "The key changes in place."
+  }
+
+}
+
+run "capacity" {
+  command   = apply
+  state_key = "capacity"
 
   variables {
     tables = {
-      users = {
-        columns        = { user_id = "uuid" }
-        partition_keys = ["user_id"]
+      orders = {
+        columns       = { id = "uuid", at = "timestamp", note = "text" }
+        partition_key = ["id"]
+        capacity      = { read = { min = 5, max = 100 }, write = { min = 1, max = 1, target_percent = 90 } }
       }
     }
   }
 
   assert {
-    condition     = one(aws_keyspaces_table.this["users"].capacity_specification).throughput_mode == "PAY_PER_REQUEST"
-    error_message = "Tables are on-demand."
+    condition     = aws_keyspaces_table.this["orders"].capacity_specification[0].throughput_mode == "PROVISIONED" && aws_keyspaces_table.this["orders"].capacity_specification[0].read_capacity_units == 5 && aws_keyspaces_table.this["orders"].capacity_specification[0].write_capacity_units == 1
+    error_message = "The table starts with the smallest capacity."
   }
 
   assert {
-    condition = (
-      one(aws_keyspaces_table.this["users"].encryption_specification).type == "CUSTOMER_MANAGED_KMS_KEY" &&
-      one(aws_keyspaces_table.this["users"].encryption_specification).kms_key_identifier == var.kms_key_arn
-    )
-    error_message = "Tables are encrypted with the caller's customer managed key."
+    condition     = { for key, target in aws_appautoscaling_target.this : key => [target.service_namespace, target.resource_id, target.scalable_dimension, tostring(target.min_capacity), tostring(target.max_capacity)] } == { "orders/read" = ["cassandra", "keyspace/shop_dev_web_orders/table/orders", "cassandra:table:ReadCapacityUnits", "5", "100"], "orders/write" = ["cassandra", "keyspace/shop_dev_web_orders/table/orders", "cassandra:table:WriteCapacityUnits", "1", "1"] } && aws_appautoscaling_target.this["orders/read"].tags["Name"] == "shop-dev-web-orders-orders"
+    error_message = "Read and write scale on their own."
   }
 
   assert {
-    condition     = one(aws_keyspaces_table.this["users"].point_in_time_recovery).status == "ENABLED"
-    error_message = "PITR is always on."
+    condition     = { for key, policy in aws_appautoscaling_policy.this : key => [policy.name, policy.policy_type, policy.service_namespace, policy.resource_id, policy.scalable_dimension, tostring(policy.target_tracking_scaling_policy_configuration[0].target_value), policy.target_tracking_scaling_policy_configuration[0].predefined_metric_specification[0].predefined_metric_type] } == { "orders/read" = ["shop-dev-web-orders-orders-read", "TargetTrackingScaling", "cassandra", "keyspace/shop_dev_web_orders/table/orders", "cassandra:table:ReadCapacityUnits", "70", "CassandraReadCapacityUtilization"], "orders/write" = ["shop-dev-web-orders-orders-write", "TargetTrackingScaling", "cassandra", "keyspace/shop_dev_web_orders/table/orders", "cassandra:table:WriteCapacityUnits", "90", "CassandraWriteCapacityUtilization"] }
+    error_message = "Each policy keeps the use near target_percent."
   }
 
-  assert {
-    condition     = length(aws_keyspaces_table.this["users"].client_side_timestamps) == 0
-    error_message = "Client-side timestamps are not set."
-  }
 }
 
-run "policies" {
-  command = apply
+run "capacity_changed" {
+  command   = apply
+  state_key = "capacity"
 
   variables {
     tables = {
-      users = {
-        columns        = { user_id = "uuid" }
-        partition_keys = ["user_id"]
+      orders = {
+        columns       = { id = "uuid", at = "timestamp", note = "text" }
+        partition_key = ["id"]
+        capacity      = { read = { min = 50, max = 200 }, write = { min = 1, max = 1, target_percent = 90 } }
       }
     }
   }
 
   assert {
-    condition = (
-      data.aws_iam_policy_document.reader["this"].statement[0].actions == toset(["cassandra:Select"]) &&
-      data.aws_iam_policy_document.reader["this"].statement[0].resources == toset([
-        "arn:aws:cassandra:us-east-1:111122223333:/keyspace/core_prod_orders/table/mock",
-        "arn:aws:cassandra:us-east-1:111122223333:/keyspace/system*",
-      ])
-    )
-    error_message = "Readers get cassandra:Select on the tables and the system keyspaces."
+    condition     = aws_keyspaces_table.this["orders"].capacity_specification[0].read_capacity_units == 5 && aws_appautoscaling_target.this["orders/read"].min_capacity == 50 && aws_appautoscaling_target.this["orders/read"].max_capacity == 200
+    error_message = "The scaling changes the units of a table that exists, not Terraform."
   }
 
-  assert {
-    condition = (
-      data.aws_iam_policy_document.reader["this"].statement[1].actions == toset(["kms:Decrypt", "kms:DescribeKey"]) &&
-      data.aws_iam_policy_document.reader["this"].statement[1].resources == toset([var.kms_key_arn]) &&
-      one(data.aws_iam_policy_document.reader["this"].statement[1].condition).test == "StringLike" &&
-      one(data.aws_iam_policy_document.reader["this"].statement[1].condition).variable == "kms:ViaService" &&
-      one(data.aws_iam_policy_document.reader["this"].statement[1].condition).values == tolist(["cassandra.*.amazonaws.com"])
-    )
-    error_message = "Readers get kms:Decrypt and kms:DescribeKey through Keyspaces only."
-  }
-
-  assert {
-    condition = (
-      data.aws_iam_policy_document.writer["this"].statement[0].actions == toset(["cassandra:Select"]) &&
-      data.aws_iam_policy_document.writer["this"].statement[1].actions == toset(["cassandra:Modify"]) &&
-      data.aws_iam_policy_document.writer["this"].statement[1].resources == toset(["arn:aws:cassandra:us-east-1:111122223333:/keyspace/core_prod_orders/table/mock"])
-    )
-    error_message = "Writers get Select like readers plus cassandra:Modify on the tables only."
-  }
-
-  assert {
-    condition = (
-      data.aws_iam_policy_document.writer["this"].statement[2].actions == toset([
-        "kms:Decrypt", "kms:DescribeKey", "kms:Encrypt", "kms:GenerateDataKey",
-        "kms:GenerateDataKeyWithoutPlaintext", "kms:ReEncryptFrom", "kms:ReEncryptTo",
-      ]) &&
-      data.aws_iam_policy_document.writer["this"].statement[2].resources == toset([var.kms_key_arn]) &&
-      one(data.aws_iam_policy_document.writer["this"].statement[2].condition).values == tolist(["cassandra.*.amazonaws.com"])
-    )
-    error_message = "Writers get the explicit KMS key-user actions through Keyspaces only."
-  }
-
-  assert {
-    condition     = alltrue([for doc in concat(values(data.aws_iam_policy_document.reader), values(data.aws_iam_policy_document.writer)) : alltrue([for s in doc.statement : !contains(s.actions, "*") && !contains(s.resources, "*")])])
-    error_message = "No statement uses a bare * action or resource."
-  }
 }
 
-run "alarms_on_one_disabled" {
-  command = apply
+run "capacity_removed_later" {
+  command   = plan
+  state_key = "capacity"
 
   variables {
     tables = {
-      events = {
-        columns        = { id = "uuid" }
-        partition_keys = ["id"]
-      }
-      users = {
-        columns        = { id = "uuid" }
-        partition_keys = ["id"]
+      orders = {
+        columns       = { id = "uuid", at = "timestamp", note = "text" }
+        partition_key = ["id"]
+
       }
     }
+  }
+
+  expect_failures = [aws_keyspaces_table.this]
+}
+
+run "on_demand" {
+  command   = apply
+  state_key = "on-demand"
+
+  assert {
+    condition     = aws_keyspaces_table.this["orders"].capacity_specification[0].throughput_mode == "PAY_PER_REQUEST"
+    error_message = "The table starts without capacity."
+  }
+
+}
+
+run "capacity_added_later" {
+  command   = plan
+  state_key = "on-demand"
+
+  variables {
+    tables = {
+      orders = {
+        columns       = { id = "uuid", at = "timestamp", note = "text" }
+        partition_key = ["id"]
+        capacity      = { read = { min = 5, max = 100 }, write = { min = 1, max = 1, target_percent = 90 } }
+      }
+    }
+  }
+
+  expect_failures = [aws_keyspaces_table.this]
+}
+
+run "replicas" {
+  command   = apply
+  state_key = "replicas"
+
+  variables {
+    encryption      = "aws_key"
+    kms_key_arn     = null
+    replica_regions = ["eu-west-1", "us-west-2"]
+  }
+
+  assert {
+    condition     = aws_keyspaces_keyspace.this[0].replication_specification[0].replication_strategy == "MULTI_REGION" && aws_keyspaces_keyspace.this[0].replication_specification[0].region_list == toset(["eu-west-1", "us-east-1", "us-west-2"])
+    error_message = "The own Region must be in the list too."
+  }
+
+  assert {
+    condition     = aws_keyspaces_table.this["orders"].client_side_timestamps[0].status == "ENABLED"
+    error_message = "AWS turns the timestamps on. Without them here each plan would replace the table."
+  }
+
+  assert {
+    condition     = output.replica_arns == tomap({ eu-west-1 = "arn:aws:cassandra:eu-west-1:111122223333:/keyspace/shop_dev_web_orders/", us-west-2 = "arn:aws:cassandra:us-west-2:111122223333:/keyspace/shop_dev_web_orders/" }) && output.replica_table_arns == tomap({ eu-west-1 = tomap({ orders = "arn:aws:cassandra:eu-west-1:111122223333:/keyspace/shop_dev_web_orders/table/orders" }), us-west-2 = tomap({ orders = "arn:aws:cassandra:us-west-2:111122223333:/keyspace/shop_dev_web_orders/table/orders" }) })
+    error_message = "Each Region has its own ARNs."
+  }
+
+  assert {
+    condition     = jsondecode(output.writer_policy_json) == { Version = "2012-10-17", Statement = [{ Sid = "Tables", Effect = "Allow", Action = ["cassandra:Select", "cassandra:Modify", "cassandra:SelectMultiRegionResource", "cassandra:ModifyMultiRegionResource"], Resource = ["arn:aws:cassandra:us-east-1:111122223333:/keyspace/shop_dev_web_orders/table/orders", "arn:aws:cassandra:eu-west-1:111122223333:/keyspace/shop_dev_web_orders/table/orders", "arn:aws:cassandra:us-west-2:111122223333:/keyspace/shop_dev_web_orders/table/orders"] }, { Sid = "SystemTables", Effect = "Allow", Action = ["cassandra:Select", "cassandra:SelectMultiRegionResource"], Resource = ["arn:aws:cassandra:eu-west-1:111122223333:/keyspace/system*", "arn:aws:cassandra:us-east-1:111122223333:/keyspace/system*", "arn:aws:cassandra:us-west-2:111122223333:/keyspace/system*"] }] }
+    error_message = "The writer may use the table in every Region."
+  }
+
+}
+
+run "replicas_plan_again" {
+  command   = plan
+  state_key = "replicas"
+
+  variables {
+    encryption      = "aws_key"
+    kms_key_arn     = null
+    replica_regions = ["eu-west-1", "us-west-2"]
+  }
+
+  assert {
+    condition     = aws_keyspaces_keyspace.this[0].arn == run.replicas.arn
+    error_message = "The same Regions change nothing."
+  }
+
+}
+
+run "replicas_removed_later" {
+  command   = plan
+  state_key = "replicas"
+
+  variables {
+    encryption  = "aws_key"
+    kms_key_arn = null
+  }
+
+  expect_failures = [aws_keyspaces_keyspace.this]
+}
+
+run "replica_added_later" {
+  command   = plan
+  state_key = "replicas"
+
+  variables {
+    encryption      = "aws_key"
+    kms_key_arn     = null
+    replica_regions = ["eu-west-1", "us-west-2", "ap-south-1"]
+  }
+
+  expect_failures = [aws_keyspaces_keyspace.this]
+}
+
+run "add_to_keyspace" {
+  command   = apply
+  state_key = "add-to-keyspace"
+
+  variables {
+    create_keyspace = false
+    keyspace_name   = "shared"
+  }
+
+  assert {
+    condition     = length(aws_keyspaces_keyspace.this) == 0 && aws_keyspaces_table.this["orders"].keyspace_name == "shared" && output.id == "shared" && output.arn == "arn:aws:cassandra:us-east-1:111122223333:/keyspace/shared/"
+    error_message = "The tables go into the keyspace that exists already."
+  }
+
+}
+
+run "add_to_keyspace_with_replicas" {
+  command   = apply
+  state_key = "add-to-keyspace-with-replicas"
+
+  variables {
+    create_keyspace = false
+    keyspace_name   = "shared"
+    encryption      = "aws_key"
+    kms_key_arn     = null
+    replica_regions = ["eu-west-1", "us-west-2"]
+  }
+
+  assert {
+    condition     = aws_keyspaces_table.this["orders"].client_side_timestamps[0].status == "ENABLED" && output.replica_arns["eu-west-1"] == "arn:aws:cassandra:eu-west-1:111122223333:/keyspace/shared/"
+    error_message = "Tables in a copied keyspace need the timestamps too."
+  }
+
+}
+
+run "alarms" {
+  command   = apply
+  state_key = "alarms"
+
+  variables {
+    alarms = { create = true, sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:alerts" }
+  }
+
+  assert {
+    condition     = toset(keys(output.alarm_arns)) == toset(["orders_connection_limit", "orders_hot_partitions", "orders_read_throttles", "orders_system_errors", "orders_user_errors", "orders_write_throttles"])
+    error_message = "Without capacity there is no alarm for the units."
+  }
+
+  assert {
+    condition     = local.alarms["orders_read_throttles"].metric_queries["used"].expression == "SELECT SUM(ReadThrottleEvents) FROM \"AWS/Cassandra\" WHERE Keyspace = 'shop_dev_web_orders' AND TableName = 'orders'" && local.alarms["orders_read_throttles"].threshold == 10 && local.alarms["orders_read_throttles"].comparison_operator == "GreaterThanOrEqualToThreshold" && local.alarms["orders_read_throttles"].treat_missing_data == "notBreaching" && local.alarms["orders_read_throttles"].evaluation_periods == 1 && local.alarms["orders_read_throttles"].metric_queries["used"].period == 300 && endswith(local.alarms["orders_read_throttles"].description, "Table shop_dev_web_orders.orders.")
+    error_message = "The query sums all operations of the table."
+  }
+
+  assert {
+    condition     = { for key, alarm in local.alarms : key => "${split(")", split("(", alarm.metric_queries["used"].expression)[1])[0]} ${alarm.threshold}" } == { orders_connection_limit = "PerConnectionRequestRateExceeded 10", orders_hot_partitions = "StoragePartitionThroughputCapacityExceeded 10", orders_read_throttles = "ReadThrottleEvents 10", orders_system_errors = "SystemErrors 5", orders_user_errors = "UserErrors 10", orders_write_throttles = "WriteThrottleEvents 10" }
+    error_message = "Each alarm has its metric and threshold."
+  }
+
+}
+
+run "alarms_off" {
+  command   = apply
+  state_key = "alarms"
+
+  assert {
+    condition     = length(output.alarm_arns) == 0 && length(aws_keyspaces_table.this) == 1
+    error_message = "The alarms go, and the table stays."
+  }
+
+}
+
+run "alarms_changed" {
+  command   = apply
+  state_key = "alarms-changed"
+
+  variables {
     alarms = {
-      create        = true
-      sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:ops"
-      disabled      = ["storage_partition_throughput_exceeded"]
-      thresholds    = { read_throttle_events = 25 }
+      create     = true
+      disabled   = ["user_errors", "carts_system_errors", "carts_read_units"]
+      thresholds = { read_units = 500, orders_read_units = 900, carts_read_units = 1, system_errors = 7, orders_write_units = 20 }
     }
-  }
 
-  assert {
-    condition = sort(keys(output.alarm_arns)) == tolist([
-      "events/read_throttle_events", "events/system_errors", "events/write_throttle_events",
-      "users/read_throttle_events", "users/system_errors", "users/write_throttle_events",
-    ])
-    error_message = "Alarm keys are <table_key>/<alarm_key>; the disabled key is skipped on every table."
-  }
-
-  assert {
-    condition     = module.alarms["events"].alarm_names["system_errors"] == "core-prod-orders-events-system_errors"
-    error_message = "Alarm names are <application>-<environment>-<name>-<table_key>-<alarm_key>."
-  }
-
-  assert {
-    condition = (
-      local.alarms["events"]["read_throttle_events"].threshold == 25 &&
-      local.alarms["events"]["write_throttle_events"].threshold == 10 &&
-      local.alarms["events"]["system_errors"].threshold == 1
-    )
-    error_message = "thresholds overrides one key; the others keep their defaults."
-  }
-
-  assert {
-    condition = (
-      local.alarms["users"]["system_errors"].metric_queries["e_total"].expression == "SUM([m_delete, m_insert, m_select, m_update])" &&
-      local.alarms["users"]["system_errors"].metric_queries["m_select"].dimensions == { Keyspace = "core_prod_orders", TableName = "users", Operation = "SELECT" } &&
-      local.alarms["users"]["system_errors"].metric_queries["m_select"].namespace == "AWS/Cassandra" &&
-      local.alarms["users"]["system_errors"].metric_queries["m_select"].stat == "Sum" &&
-      local.alarms["users"]["system_errors"].metric_queries["m_select"].period == 300 &&
-      local.alarms["users"]["system_errors"].evaluation_periods == 1 &&
-      local.alarms["users"]["system_errors"].treat_missing_data == "notBreaching"
-    )
-    error_message = "Each alarm sums the four operations in AWS/Cassandra, Sum over 300 seconds, one period, missing data not breaching."
-  }
-}
-
-run "alarms_off_by_default" {
-  command = plan
-
-  variables {
     tables = {
-      users = {
-        columns        = { id = "uuid" }
-        partition_keys = ["id"]
+      orders = { columns = { id = "uuid" }, partition_key = ["id"] }
+      carts = {
+        columns       = { id = "uuid" }
+        partition_key = ["id"]
+        capacity      = { read = { min = 1, max = 100 }, write = { min = 1, max = 50 } }
       }
+      events = { columns = { id = "uuid" }, partition_key = ["id"] }
     }
   }
 
   assert {
-    condition     = length(module.alarms) == 0
-    error_message = "Alarms are off by default."
+    condition     = { for key, alarm in local.alarms : key => alarm.threshold if strcontains(key, "_units") || endswith(key, "system_errors") } == { carts_write_units = 45, events_read_units = 500, events_system_errors = 7, orders_read_units = 900, orders_system_errors = 7, orders_write_units = 20 }
+    error_message = "One table wins over all tables, disabled wins over both, and 90 percent of max is the default."
   }
+
+  assert {
+    condition     = !contains(keys(local.alarms), "orders_user_errors") && !contains(keys(local.alarms), "carts_user_errors") && contains(keys(output.alarm_arns), "carts_write_units")
+    error_message = "A key without a table is off for all tables."
+  }
+
+  assert {
+    condition     = local.alarms["carts_write_units"].metric_queries["used"].metric_name == "ConsumedWriteCapacityUnits" && local.alarms["carts_write_units"].metric_queries["used"].dimensions == tomap({ Keyspace = "shop_dev_web_orders", TableName = "carts" }) && local.alarms["carts_write_units"].metric_queries["used"].stat == "Sum" && !local.alarms["carts_write_units"].metric_queries["used"].return_data && local.alarms["carts_write_units"].metric_queries["per_second"].expression == "used / 300" && local.alarms["carts_write_units"].metric_queries["per_second"].return_data && local.alarms["events_read_units"].metric_queries["used"].metric_name == "ConsumedReadCapacityUnits"
+    error_message = "The alarm compares units a second."
+  }
+
 }
 
-run "alarms_without_topic_warn" {
-  command = plan
+run "alarms_replicas" {
+  command   = apply
+  state_key = "alarms-replicas"
 
   variables {
-    tables = {
-      users = {
-        columns        = { id = "uuid" }
-        partition_keys = ["id"]
-      }
+    encryption      = "aws_key"
+    kms_key_arn     = null
+    replica_regions = ["eu-west-1", "us-west-2"]
+    alarms          = { create = true }
+  }
+
+  assert {
+    condition     = local.alarms["orders_replication_latency"].threshold == 60000 && local.alarms["orders_replication_latency"].metric_queries["used"].expression == "SELECT MAX(ReplicationLatency) FROM \"AWS/Cassandra\" WHERE TableName = 'orders'"
+    error_message = "With copies there is an alarm for late writes. AWS has no Keyspace in this metric."
+  }
+
+}
+
+run "alerts" {
+  command   = apply
+  state_key = "alerts"
+
+  variables {
+    alerts = {
+      all     = { sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:alerts" }
+      deletes = { sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:alerts", events = ["table_deleted"], enabled = false }
     }
-    alarms = { create = true }
   }
 
-  expect_failures = [check.alarm_notifications]
+  assert {
+    condition     = jsondecode(aws_cloudwatch_event_rule.alert["all"].event_pattern) == { "detail-type" = ["AWS API Call via CloudTrail"], detail = { eventSource = ["cassandra.amazonaws.com"], "$or" = [{ eventName = ["AlterKeyspace"], requestParameters = { keyspaceName = ["shop_dev_web_orders"] } }, { eventName = ["DropKeyspace"], requestParameters = { keyspaceName = ["shop_dev_web_orders"] } }, { eventName = ["AlterTable"], requestParameters = { keyspaceName = ["shop_dev_web_orders"], tableName = ["orders"] }, userIdentity = { invokedBy = [{ exists = false }, { "anything-but" = "application-autoscaling.amazonaws.com" }] } }, { eventName = ["DropTable"], requestParameters = { keyspaceName = ["shop_dev_web_orders"], tableName = ["orders"] } }] } }
+    error_message = "The rule must see only this keyspace and its tables, and not the auto scaling."
+  }
+
+  assert {
+    condition     = jsondecode(aws_cloudwatch_event_rule.alert["deletes"].event_pattern) == { "detail-type" = ["AWS API Call via CloudTrail"], detail = { eventSource = ["cassandra.amazonaws.com"], "$or" = [{ eventName = ["DropTable"], requestParameters = { keyspaceName = ["shop_dev_web_orders"], tableName = ["orders"] } }] } }
+    error_message = "Only the chosen events."
+  }
+
+  assert {
+    condition     = aws_cloudwatch_event_rule.alert["all"].name == "shop-dev-web-orders-keyspaces-all" && aws_cloudwatch_event_rule.alert["all"].tags["Name"] == "shop-dev-web-orders-keyspaces-all" && aws_cloudwatch_event_rule.alert["all"].event_bus_name == "default" && aws_cloudwatch_event_rule.alert["all"].state == "ENABLED" && aws_cloudwatch_event_rule.alert["deletes"].state == "DISABLED"
+    error_message = "Rules are on the default bus, and enabled = false pauses one."
+  }
+
+  assert {
+    condition     = aws_cloudwatch_event_target.alert["all"].arn == "arn:aws:sns:us-east-1:111122223333:alerts" && aws_cloudwatch_event_target.alert["all"].rule == "shop-dev-web-orders-keyspaces-all" && aws_cloudwatch_event_target.alert["all"].event_bus_name == "default" && aws_cloudwatch_event_target.alert["all"].target_id == "sns"
+    error_message = "The messages go to the topic."
+  }
+
 }
 
-# --- Negative runs: inputs ------------------------------------------------------------------------
+run "alerts_off" {
+  command   = apply
+  state_key = "alerts"
 
-run "environment_invalid" {
+  assert {
+    condition     = length(aws_cloudwatch_event_rule.alert) == 0 && length(aws_cloudwatch_event_target.alert) == 0 && length(aws_keyspaces_table.this) == 1
+    error_message = "The rules go, and the table stays."
+  }
+
+}
+
+run "alerts_without_tables" {
+  command   = apply
+  state_key = "alerts-without-tables"
+
+  variables {
+    tables = {}
+    alerts = { all = { sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:alerts" } }
+  }
+
+  assert {
+    condition     = jsondecode(aws_cloudwatch_event_rule.alert["all"].event_pattern) == { "detail-type" = ["AWS API Call via CloudTrail"], detail = { eventSource = ["cassandra.amazonaws.com"], "$or" = [{ eventName = ["AlterKeyspace"], requestParameters = { keyspaceName = ["shop_dev_web_orders"] } }, { eventName = ["DropKeyspace"], requestParameters = { keyspaceName = ["shop_dev_web_orders"] } }] } }
+    error_message = "Without tables there is no empty list of tables, which EventBridge refuses."
+  }
+
+}
+
+run "china" {
+  command   = apply
+  state_key = "china"
+
+  variables {
+    kms_key_arn = "arn:aws-cn:kms:cn-north-1:111122223333:key/11111111-1111-4111-8111-111111111111"
+  }
+
+  override_data {
+    target = data.aws_partition.current
+    values = { partition = "aws-cn", dns_suffix = "amazonaws.com.cn" }
+  }
+
+  override_data {
+    target = data.aws_region.current
+    values = { region = "cn-north-1" }
+  }
+
+  assert {
+    condition     = jsondecode(output.reader_policy_json).Statement[1].Resource == ["arn:aws-cn:cassandra:cn-north-1:111122223333:/keyspace/system*"] && jsondecode(output.reader_policy_json).Statement[2].Condition.StringLike["kms:ViaService"] == "cassandra.*.amazonaws.com.cn"
+    error_message = "ARNs and service names must follow the partition."
+  }
+
+}
+
+run "bad_application" {
   command = plan
 
   variables {
-    environment = "production"
-  }
-
-  expect_failures = [var.environment]
-}
-
-run "application_hyphen" {
-  command = plan
-
-  variables {
-    application = "core-api"
+    application = "Shop"
   }
 
   expect_failures = [var.application]
 }
 
-run "name_hyphen" {
+run "application_starts_with_digit" {
   command = plan
 
   variables {
-    name = "orders-v2"
+    application = "1shop"
+  }
+
+  expect_failures = [var.application]
+}
+
+run "bad_environment" {
+  command = plan
+
+  variables {
+    environment = "test"
+  }
+
+  expect_failures = [var.environment]
+}
+
+run "bad_name" {
+  command = plan
+
+  variables {
+    name = "orders-"
   }
 
   expect_failures = [var.name]
 }
 
-run "rendered_name_too_long" {
+run "name_too_long" {
   command = plan
 
   variables {
-    application = "applicationname"
-    name        = "a_rather_long_keyspace_name_xyz"
+    keyspace_name = "orders"
+    name          = "a234567890a234567890a234567890a234567890a234567890a234567890a234567890a234567890a2"
   }
 
   expect_failures = [var.name]
 }
 
-run "kms_alias_rejected" {
+run "too_many_tags" {
   command = plan
 
   variables {
-    kms_key_arn = "arn:aws:kms:us-east-1:111122223333:alias/orders"
-  }
-
-  expect_failures = [var.kms_key_arn]
-}
-
-run "kms_key_id_rejected" {
-  command = plan
-
-  variables {
-    kms_key_arn = "0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
-  }
-
-  expect_failures = [var.kms_key_arn]
-}
-
-run "tags_too_many" {
-  command = plan
-
-  variables {
-    tags = { for i in range(47) : "k${i}" => "v" }
+    tags = { for index in range(47) : "tag${index}" => "x" }
   }
 
   expect_failures = [var.tags]
 }
 
-run "tags_aws_prefix" {
+run "empty_tag" {
   command = plan
 
   variables {
-    tags = { "AWS:Owner" = "x" }
+    tags = { Team = "" }
   }
 
   expect_failures = [var.tags]
 }
 
-# --- Negative runs: inline key check -------------------------------------------------------------
+run "bad_tag_key" {
+  command = plan
+
+  variables {
+    tags = { "Team@home" = "x" }
+  }
+
+  expect_failures = [var.tags]
+}
+
+run "reserved_tag" {
+  command = plan
+
+  variables {
+    tags = { "AWS:team" = "x" }
+  }
+
+  expect_failures = [var.tags]
+}
+
+run "keyspace_name_with_hyphen" {
+  command = plan
+
+  variables {
+    keyspace_name = "shop-orders"
+  }
+
+  expect_failures = [var.keyspace_name]
+}
+
+run "keyspace_name_49" {
+  command = plan
+
+  variables {
+    keyspace_name = "k2345678901234567890123456789012345678901234567_9"
+  }
+
+  expect_failures = [var.keyspace_name]
+}
+
+run "rendered_keyspace_name_49" {
+  command = plan
+
+  variables {
+    name = "a234567890123456789012345678901234567890"
+  }
+
+  expect_failures = [var.keyspace_name]
+}
+
+run "keyspace_name_system" {
+  command = plan
+
+  variables {
+    keyspace_name = "system_shop"
+  }
+
+  expect_failures = [var.keyspace_name]
+}
+
+run "rendered_keyspace_name_system" {
+  command = plan
+
+  variables {
+    application = "systems"
+  }
+
+  expect_failures = [var.keyspace_name]
+}
+
+run "existing_keyspace_without_name" {
+  command = plan
+
+  variables {
+    create_keyspace = false
+  }
+
+  expect_failures = [var.create_keyspace]
+}
+
+run "bad_replica_region" {
+  command = plan
+
+  variables {
+    encryption      = "aws_key"
+    kms_key_arn     = null
+    replica_regions = ["eu-west-1", "virginia"]
+  }
+
+  expect_failures = [var.replica_regions]
+}
+
+run "too_many_replicas" {
+  command = plan
+
+  variables {
+    encryption      = "aws_key"
+    kms_key_arn     = null
+    replica_regions = ["eu-west-1", "us-west-2", "eu-west-2", "eu-west-3", "ap-south-1", "sa-east-1"]
+  }
+
+  expect_failures = [var.replica_regions]
+}
+
+run "replicas_with_customer_key" {
+  command = plan
+
+  variables {
+    replica_regions = ["eu-west-1"]
+  }
+
+  expect_failures = [var.replica_regions]
+}
+
+run "replicas_with_capacity" {
+  command = plan
+
+  variables {
+    encryption      = "aws_key"
+    kms_key_arn     = null
+    replica_regions = ["eu-west-1", "us-west-2"]
+
+    tables = {
+      orders = {
+        columns       = { id = "uuid", at = "timestamp", note = "text" }
+        partition_key = ["id"]
+        capacity      = { read = { min = 5, max = 100 }, write = { min = 1, max = 1, target_percent = 90 } }
+      }
+    }
+  }
+
+  expect_failures = [var.replica_regions]
+}
+
+run "replica_in_own_region" {
+  command = plan
+
+  variables {
+    encryption      = "aws_key"
+    kms_key_arn     = null
+    replica_regions = ["eu-west-1", "us-east-1"]
+  }
+
+  expect_failures = [data.aws_region.current]
+}
+
+run "replicas_in_govcloud" {
+  command = plan
+
+  variables {
+    encryption      = "aws_key"
+    kms_key_arn     = null
+    replica_regions = ["eu-west-1", "us-west-2"]
+  }
+
+  override_data {
+    target = data.aws_partition.current
+    values = { partition = "aws-us-gov", dns_suffix = "amazonaws.com" }
+  }
+
+  expect_failures = [aws_keyspaces_keyspace.this]
+}
+
+run "bad_encryption" {
+  command = plan
+
+  variables {
+    encryption  = "off"
+    kms_key_arn = null
+  }
+
+  expect_failures = [var.encryption]
+}
+
+run "key_id" {
+  command = plan
+
+  variables {
+    kms_key_arn = "11111111-1111-4111-8111-111111111111"
+  }
+
+  expect_failures = [var.kms_key_arn]
+}
+
+run "customer_key_without_key" {
+  command = plan
+
+  variables {
+    kms_key_arn = null
+  }
+
+  expect_failures = [var.kms_key_arn]
+}
+
+run "aws_key_with_key" {
+  command = plan
+
+  variables {
+    encryption = "aws_key"
+  }
+
+  expect_failures = [var.kms_key_arn]
+}
 
 run "key_disabled" {
   command = plan
 
   override_data {
     target = data.aws_kms_key.this
-    values = {
-      arn            = "arn:aws:kms:us-east-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
-      key_state      = "Disabled"
-      enabled        = false
-      key_manager    = "CUSTOMER"
-      key_spec       = "SYMMETRIC_DEFAULT"
-      key_usage      = "ENCRYPT_DECRYPT"
-      aws_account_id = "111122223333"
-    }
+    values = { key_state = "Enabled", enabled = false, key_manager = "CUSTOMER", key_spec = "SYMMETRIC_DEFAULT", key_usage = "ENCRYPT_DECRYPT", aws_account_id = "111122223333" }
+  }
+
+  expect_failures = [data.aws_kms_key.this]
+}
+
+run "key_pending" {
+  command = plan
+
+  override_data {
+    target = data.aws_kms_key.this
+    values = { key_state = "PendingDeletion", enabled = true, key_manager = "CUSTOMER", key_spec = "SYMMETRIC_DEFAULT", key_usage = "ENCRYPT_DECRYPT", aws_account_id = "111122223333" }
   }
 
   expect_failures = [data.aws_kms_key.this]
@@ -534,34 +959,18 @@ run "key_aws_managed" {
 
   override_data {
     target = data.aws_kms_key.this
-    values = {
-      arn            = "arn:aws:kms:us-east-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
-      key_state      = "Enabled"
-      enabled        = true
-      key_manager    = "AWS"
-      key_spec       = "SYMMETRIC_DEFAULT"
-      key_usage      = "ENCRYPT_DECRYPT"
-      aws_account_id = "111122223333"
-    }
+    values = { key_state = "Enabled", enabled = true, key_manager = "AWS", key_spec = "SYMMETRIC_DEFAULT", key_usage = "ENCRYPT_DECRYPT", aws_account_id = "111122223333" }
   }
 
   expect_failures = [data.aws_kms_key.this]
 }
 
-run "key_wrong_spec" {
+run "key_asymmetric" {
   command = plan
 
   override_data {
     target = data.aws_kms_key.this
-    values = {
-      arn            = "arn:aws:kms:us-east-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
-      key_state      = "Enabled"
-      enabled        = true
-      key_manager    = "CUSTOMER"
-      key_spec       = "RSA_2048"
-      key_usage      = "ENCRYPT_DECRYPT"
-      aws_account_id = "111122223333"
-    }
+    values = { key_state = "Enabled", enabled = true, key_manager = "CUSTOMER", key_spec = "RSA_2048", key_usage = "ENCRYPT_DECRYPT", aws_account_id = "111122223333" }
   }
 
   expect_failures = [data.aws_kms_key.this]
@@ -572,15 +981,7 @@ run "key_wrong_usage" {
 
   override_data {
     target = data.aws_kms_key.this
-    values = {
-      arn            = "arn:aws:kms:us-east-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
-      key_state      = "Enabled"
-      enabled        = true
-      key_manager    = "CUSTOMER"
-      key_spec       = "SYMMETRIC_DEFAULT"
-      key_usage      = "GENERATE_VERIFY_MAC"
-      aws_account_id = "111122223333"
-    }
+    values = { key_state = "Enabled", enabled = true, key_manager = "CUSTOMER", key_spec = "SYMMETRIC_DEFAULT", key_usage = "SIGN_VERIFY", aws_account_id = "111122223333" }
   }
 
   expect_failures = [data.aws_kms_key.this]
@@ -591,30 +992,61 @@ run "key_other_account" {
 
   override_data {
     target = data.aws_kms_key.this
-    values = {
-      arn            = "arn:aws:kms:us-east-1:000000000000:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
-      key_state      = "Enabled"
-      enabled        = true
-      key_manager    = "CUSTOMER"
-      key_spec       = "SYMMETRIC_DEFAULT"
-      key_usage      = "ENCRYPT_DECRYPT"
-      aws_account_id = "000000000000"
-    }
+    values = { key_state = "Enabled", enabled = true, key_manager = "CUSTOMER", key_spec = "SYMMETRIC_DEFAULT", key_usage = "ENCRYPT_DECRYPT", aws_account_id = "444455556666" }
   }
 
   expect_failures = [data.aws_kms_key.this]
 }
 
-# --- Negative runs: tables -----------------------------------------------------------------------
+run "key_other_region" {
+  command = plan
 
-run "table_key_invalid" {
+  variables {
+    kms_key_arn = "arn:aws:kms:eu-west-1:111122223333:key/11111111-1111-4111-8111-111111111111"
+  }
+
+  expect_failures = [data.aws_kms_key.this]
+}
+
+run "table_null" {
+  command = plan
+
+  variables {
+    tables = { orders = null }
+  }
+
+  expect_failures = [var.tables]
+}
+
+run "table_name_upper" {
+  command = plan
+
+  variables {
+    tables = { Orders = { columns = { id = "uuid" }, partition_key = ["id"] } }
+  }
+
+  expect_failures = [var.tables]
+}
+
+run "table_name_49" {
+  command = plan
+
+  variables {
+    tables = { a234567890123456789012345678901234567890123456789 = { columns = { id = "uuid" }, partition_key = ["id"] } }
+  }
+
+  expect_failures = [var.tables]
+}
+
+run "column_name_upper" {
   command = plan
 
   variables {
     tables = {
-      Users = {
-        columns        = { id = "uuid" }
-        partition_keys = ["id"]
+      orders = {
+        columns       = { id = "uuid", Note = "text" }
+        partition_key = ["id"]
+
       }
     }
   }
@@ -622,14 +1054,15 @@ run "table_key_invalid" {
   expect_failures = [var.tables]
 }
 
-run "column_name_invalid" {
+run "column_type_unknown" {
   command = plan
 
   variables {
     tables = {
-      users = {
-        columns        = { id = "uuid", "Email" = "text" }
-        partition_keys = ["id"]
+      orders = {
+        columns       = { id = "uuid", note = "string" }
+        partition_key = ["id"]
+
       }
     }
   }
@@ -637,14 +1070,15 @@ run "column_name_invalid" {
   expect_failures = [var.tables]
 }
 
-run "column_type_invalid" {
+run "column_type_varchar" {
   command = plan
 
   variables {
     tables = {
-      users = {
-        columns        = { id = "uuid", email = "TEXT" }
-        partition_keys = ["id"]
+      orders = {
+        columns       = { id = "uuid", note = "varchar" }
+        partition_key = ["id"]
+
       }
     }
   }
@@ -652,14 +1086,15 @@ run "column_type_invalid" {
   expect_failures = [var.tables]
 }
 
-run "partition_keys_empty" {
+run "column_type_nested" {
   command = plan
 
   variables {
     tables = {
-      users = {
-        columns        = { id = "uuid" }
-        partition_keys = []
+      orders = {
+        columns       = { id = "uuid", note = "frozen<list<text>>" }
+        partition_key = ["id"]
+
       }
     }
   }
@@ -667,15 +1102,15 @@ run "partition_keys_empty" {
   expect_failures = [var.tables]
 }
 
-run "order_by_invalid" {
+run "column_type_counter_in_list" {
   command = plan
 
   variables {
     tables = {
-      users = {
-        columns         = { id = "uuid", created = "timestamp" }
-        partition_keys  = ["id"]
-        clustering_keys = [{ name = "created", order_by = "desc" }]
+      orders = {
+        columns       = { id = "uuid", note = "list<counter>" }
+        partition_key = ["id"]
+
       }
     }
   }
@@ -683,15 +1118,15 @@ run "order_by_invalid" {
   expect_failures = [var.tables]
 }
 
-run "key_column_missing" {
+run "column_type_map_one_part" {
   command = plan
 
   variables {
     tables = {
-      users = {
-        columns         = { id = "uuid" }
-        partition_keys  = ["id"]
-        clustering_keys = [{ name = "created" }]
+      orders = {
+        columns       = { id = "uuid", note = "map<text>" }
+        partition_key = ["id"]
+
       }
     }
   }
@@ -699,16 +1134,15 @@ run "key_column_missing" {
   expect_failures = [var.tables]
 }
 
-run "static_column_is_key" {
+run "column_type_own" {
   command = plan
 
   variables {
     tables = {
-      users = {
-        columns         = { id = "uuid", created = "timestamp" }
-        partition_keys  = ["id"]
-        clustering_keys = [{ name = "created" }]
-        static_columns  = ["id"]
+      orders = {
+        columns       = { id = "uuid", note = "address" }
+        partition_key = ["id"]
+
       }
     }
   }
@@ -716,15 +1150,15 @@ run "static_column_is_key" {
   expect_failures = [var.tables]
 }
 
-run "duplicate_key_columns" {
+run "partition_key_empty" {
   command = plan
 
   variables {
     tables = {
-      users = {
-        columns         = { id = "uuid" }
-        partition_keys  = ["id"]
-        clustering_keys = [{ name = "id" }]
+      orders = {
+        columns       = { id = "uuid", at = "timestamp", note = "text" }
+        partition_key = []
+
       }
     }
   }
@@ -732,15 +1166,15 @@ run "duplicate_key_columns" {
   expect_failures = [var.tables]
 }
 
-run "static_without_clustering" {
+run "partition_key_unknown" {
   command = plan
 
   variables {
     tables = {
-      users = {
-        columns        = { id = "uuid", plan = "text" }
-        partition_keys = ["id"]
-        static_columns = ["plan"]
+      orders = {
+        columns       = { id = "uuid", at = "timestamp", note = "text" }
+        partition_key = ["other"]
+
       }
     }
   }
@@ -748,15 +1182,15 @@ run "static_without_clustering" {
   expect_failures = [var.tables]
 }
 
-run "ttl_default_zero" {
+run "key_column_twice" {
   command = plan
 
   variables {
     tables = {
-      users = {
-        columns        = { id = "uuid" }
-        partition_keys = ["id"]
-        ttl            = { default_seconds = 0 }
+      orders = {
+        columns        = { id = "uuid", at = "timestamp", note = "text" }
+        partition_key  = ["id"]
+        clustering_key = [{ name = "id" }]
       }
     }
   }
@@ -764,15 +1198,15 @@ run "ttl_default_zero" {
   expect_failures = [var.tables]
 }
 
-run "ttl_default_too_large" {
+run "clustering_key_unknown" {
   command = plan
 
   variables {
     tables = {
-      users = {
-        columns        = { id = "uuid" }
-        partition_keys = ["id"]
-        ttl            = { default_seconds = 630720001 }
+      orders = {
+        columns        = { id = "uuid", at = "timestamp", note = "text" }
+        partition_key  = ["id"]
+        clustering_key = [{ name = "other" }]
       }
     }
   }
@@ -780,13 +1214,358 @@ run "ttl_default_too_large" {
   expect_failures = [var.tables]
 }
 
-# --- Negative runs: alarms -----------------------------------------------------------------------
-
-run "alarm_unknown_threshold" {
+run "clustering_order" {
   command = plan
 
   variables {
-    alarms = { thresholds = { latency = 5 } }
+    tables = {
+      orders = {
+        columns        = { id = "uuid", at = "timestamp", note = "text" }
+        partition_key  = ["id"]
+        clustering_key = [{ name = "at", order = "asc" }]
+      }
+    }
+  }
+
+  expect_failures = [var.tables]
+}
+
+run "key_type_counter" {
+  command = plan
+
+  variables {
+    tables = {
+      orders = {
+        columns       = { id = "counter" }
+        partition_key = ["id"]
+
+      }
+    }
+  }
+
+  expect_failures = [var.tables]
+}
+
+run "key_type_list" {
+  command = plan
+
+  variables {
+    tables = {
+      orders = {
+        columns       = { id = "list<text>" }
+        partition_key = ["id"]
+
+      }
+    }
+  }
+
+  expect_failures = [var.tables]
+}
+
+run "key_type_set" {
+  command = plan
+
+  variables {
+    tables = {
+      orders = {
+        columns       = { id = "set<text>" }
+        partition_key = ["id"]
+
+      }
+    }
+  }
+
+  expect_failures = [var.tables]
+}
+
+run "key_type_map" {
+  command = plan
+
+  variables {
+    tables = {
+      orders = {
+        columns       = { id = "map<text, text>" }
+        partition_key = ["id"]
+
+      }
+    }
+  }
+
+  expect_failures = [var.tables]
+}
+
+run "clustering_key_type" {
+  command = plan
+
+  variables {
+    tables = {
+      orders = {
+        columns        = { id = "uuid", at = "set<text>" }
+        partition_key  = ["id"]
+        clustering_key = [{ name = "at" }]
+      }
+    }
+  }
+
+  expect_failures = [var.tables]
+}
+
+run "counter_with_other_column" {
+  command = plan
+
+  variables {
+    tables = {
+      orders = {
+        columns       = { id = "uuid", hits = "counter", note = "text" }
+        partition_key = ["id"]
+
+      }
+    }
+  }
+
+  expect_failures = [var.tables]
+}
+
+run "static_without_clustering_key" {
+  command = plan
+
+  variables {
+    tables = {
+      orders = {
+        columns        = { id = "uuid", at = "timestamp", note = "text" }
+        partition_key  = ["id"]
+        static_columns = ["note"]
+      }
+    }
+  }
+
+  expect_failures = [var.tables]
+}
+
+run "static_unknown" {
+  command = plan
+
+  variables {
+    tables = {
+      orders = {
+        columns        = { id = "uuid", at = "timestamp", note = "text" }
+        partition_key  = ["id"]
+        clustering_key = [{ name = "at" }]
+        static_columns = ["other"]
+      }
+    }
+  }
+
+  expect_failures = [var.tables]
+}
+
+run "static_in_key" {
+  command = plan
+
+  variables {
+    tables = {
+      orders = {
+        columns        = { id = "uuid", at = "timestamp", note = "text" }
+        partition_key  = ["id"]
+        clustering_key = [{ name = "at" }]
+        static_columns = ["at"]
+      }
+    }
+  }
+
+  expect_failures = [var.tables]
+}
+
+run "ttl_zero" {
+  command = plan
+
+  variables {
+    tables = {
+      orders = {
+        columns       = { id = "uuid", at = "timestamp", note = "text" }
+        partition_key = ["id"]
+        ttl           = { default_seconds = 0 }
+      }
+    }
+  }
+
+  expect_failures = [var.tables]
+}
+
+run "ttl_too_long" {
+  command = plan
+
+  variables {
+    tables = {
+      orders = {
+        columns       = { id = "uuid", at = "timestamp", note = "text" }
+        partition_key = ["id"]
+        ttl           = { default_seconds = 630720001 }
+      }
+    }
+  }
+
+  expect_failures = [var.tables]
+}
+
+run "ttl_fraction" {
+  command = plan
+
+  variables {
+    tables = {
+      orders = {
+        columns       = { id = "uuid", at = "timestamp", note = "text" }
+        partition_key = ["id"]
+        ttl           = { default_seconds = 1.5 }
+      }
+    }
+  }
+
+  expect_failures = [var.tables]
+}
+
+run "capacity_min_zero" {
+  command = plan
+
+  variables {
+    tables = {
+      orders = {
+        columns       = { id = "uuid", at = "timestamp", note = "text" }
+        partition_key = ["id"]
+        capacity      = { read = { min = 0, max = 1 }, write = { min = 1, max = 1 } }
+      }
+    }
+  }
+
+  expect_failures = [var.tables]
+}
+
+run "capacity_max_below_min" {
+  command = plan
+
+  variables {
+    tables = {
+      orders = {
+        columns       = { id = "uuid", at = "timestamp", note = "text" }
+        partition_key = ["id"]
+        capacity      = { read = { min = 5, max = 4 }, write = { min = 1, max = 1 } }
+      }
+    }
+  }
+
+  expect_failures = [var.tables]
+}
+
+run "capacity_min_fraction" {
+  command = plan
+
+  variables {
+    tables = {
+      orders = {
+        columns       = { id = "uuid", at = "timestamp", note = "text" }
+        partition_key = ["id"]
+        capacity      = { read = { min = 1.5, max = 4 }, write = { min = 1, max = 1 } }
+      }
+    }
+  }
+
+  expect_failures = [var.tables]
+}
+
+run "capacity_max_fraction" {
+  command = plan
+
+  variables {
+    tables = {
+      orders = {
+        columns       = { id = "uuid", at = "timestamp", note = "text" }
+        partition_key = ["id"]
+        capacity      = { read = { min = 1, max = 4.5 }, write = { min = 1, max = 1 } }
+      }
+    }
+  }
+
+  expect_failures = [var.tables]
+}
+
+run "capacity_target_19" {
+  command = plan
+
+  variables {
+    tables = {
+      orders = {
+        columns       = { id = "uuid", at = "timestamp", note = "text" }
+        partition_key = ["id"]
+        capacity      = { read = { min = 1, max = 4, target_percent = 19 }, write = { min = 1, max = 1 } }
+      }
+    }
+  }
+
+  expect_failures = [var.tables]
+}
+
+run "capacity_target_91" {
+  command = plan
+
+  variables {
+    tables = {
+      orders = {
+        columns       = { id = "uuid", at = "timestamp", note = "text" }
+        partition_key = ["id"]
+        capacity      = { read = { min = 1, max = 4 }, write = { min = 1, max = 4, target_percent = 91 } }
+      }
+    }
+  }
+
+  expect_failures = [var.tables]
+}
+
+run "counters_and_types" {
+  command = plan
+
+  variables {
+    tables = {
+      hits  = { columns = { id = "uuid", at = "date", hits = "counter", clicks = "counter" }, partition_key = ["id"], clustering_key = [{ name = "at" }] }
+      pairs = { columns = { id = "blob" }, partition_key = ["id"], capacity = { read = { min = 1, max = 1, target_percent = 20 }, write = { min = 1, max = 1 } } }
+    }
+  }
+
+  assert {
+    condition     = length(aws_keyspaces_table.this) == 2 && aws_appautoscaling_policy.this["pairs/read"].target_tracking_scaling_policy_configuration[0].target_value == 20
+    error_message = "A table of counters and a key of the type blob are allowed."
+  }
+
+}
+
+run "scaling_in_uae" {
+  command = plan
+
+  variables {
+    encryption  = "aws_key"
+    kms_key_arn = null
+
+    tables = {
+      orders = {
+        columns       = { id = "uuid", at = "timestamp", note = "text" }
+        partition_key = ["id"]
+        capacity      = { read = { min = 5, max = 100 }, write = { min = 1, max = 1, target_percent = 90 } }
+      }
+    }
+  }
+
+  override_data {
+    target = data.aws_region.current
+    values = { region = "me-central-1" }
+  }
+
+  expect_failures = [aws_appautoscaling_target.this]
+}
+
+run "alarm_topic" {
+  command = plan
+
+  variables {
+    alarms = { create = true, sns_topic_arn = "alerts" }
   }
 
   expect_failures = [var.alarms]
@@ -796,18 +1575,214 @@ run "alarm_unknown_disabled" {
   command = plan
 
   variables {
-    alarms = { disabled = ["system_error"] }
+    alarms = { disabled = ["errors"] }
   }
 
   expect_failures = [var.alarms]
 }
 
-run "alarm_sns_topic_invalid" {
+run "alarm_unknown_table" {
   command = plan
 
   variables {
-    alarms = { create = true, sns_topic_arn = "arn:aws:sqs:us-east-1:111122223333:ops" }
+    alarms = { thresholds = { carts_read_units = 5 } }
   }
 
   expect_failures = [var.alarms]
+}
+
+run "alarm_threshold_zero" {
+  command = plan
+
+  variables {
+    alarms = { thresholds = { read_units = 0 } }
+  }
+
+  expect_failures = [var.alarms]
+}
+
+run "alert_null" {
+  command = plan
+
+  variables {
+    alerts = { all = null }
+  }
+
+  expect_failures = [var.alerts]
+}
+
+run "alert_label" {
+  command = plan
+
+  variables {
+    alerts = { All = { sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:alerts" } }
+  }
+
+  expect_failures = [var.alerts]
+}
+
+run "alert_name_65" {
+  command = plan
+
+  variables {
+    alerts = { a2345678901234567890123456789012345 = { sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:alerts" } }
+  }
+
+  expect_failures = [var.alerts]
+}
+
+run "alert_fifo_topic" {
+  command = plan
+
+  variables {
+    alerts = { all = { sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:alerts.fifo" } }
+  }
+
+  expect_failures = [var.alerts]
+}
+
+run "alert_unknown_event" {
+  command = plan
+
+  variables {
+    alerts = { all = { sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:alerts", events = ["deleted"] } }
+  }
+
+  expect_failures = [var.alerts]
+}
+
+run "alert_no_event" {
+  command = plan
+
+  variables {
+    alerts = { all = { sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:alerts", events = [] } }
+  }
+
+  expect_failures = [var.alerts]
+}
+
+run "alert_table_events_without_tables" {
+  command = plan
+
+  variables {
+    tables = {}
+    alerts = { all = { sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:alerts", events = ["table_deleted"] } }
+  }
+
+  expect_failures = [var.alerts]
+}
+
+run "schema_first" {
+  state_key = "schema-later"
+
+  variables {
+    name   = "schema"
+    tables = { items = { columns = { id = "uuid", at = "date", m = "map<text,int>" }, partition_key = ["id"] } }
+  }
+}
+
+run "schema_column_new" {
+  command   = plan
+  state_key = "schema-later"
+
+  variables {
+    name   = "schema"
+    tables = { items = { columns = { id = "uuid", at = "date", m = "map<text,int>", l = "list<text>" }, partition_key = ["id"] } }
+  }
+
+  expect_failures = [aws_keyspaces_table.this]
+}
+
+run "schema_column_removed" {
+  command   = plan
+  state_key = "schema-later"
+
+  variables {
+    name   = "schema"
+    tables = { items = { columns = { id = "uuid", at = "date" }, partition_key = ["id"] } }
+  }
+
+  expect_failures = [aws_keyspaces_table.this]
+}
+
+run "schema_column_renamed" {
+  command   = plan
+  state_key = "schema-later"
+
+  variables {
+    name   = "schema"
+    tables = { items = { columns = { id = "uuid", at = "date", labels = "map<text,int>" }, partition_key = ["id"] } }
+  }
+
+  expect_failures = [aws_keyspaces_table.this]
+}
+
+run "schema_column_type" {
+  command   = plan
+  state_key = "schema-later"
+
+  variables {
+    name   = "schema"
+    tables = { items = { columns = { id = "uuid", at = "text", m = "map<text,int>" }, partition_key = ["id"] } }
+  }
+
+  expect_failures = [aws_keyspaces_table.this]
+}
+
+run "schema_key" {
+  command   = plan
+  state_key = "schema-later"
+
+  variables {
+    name   = "schema"
+    tables = { items = { columns = { id = "uuid", at = "date", m = "map<text,int>" }, partition_key = ["id", "at"] } }
+  }
+
+  expect_failures = [aws_keyspaces_table.this]
+}
+
+run "schema_sort" {
+  command   = plan
+  state_key = "schema-later"
+
+  variables {
+    name   = "schema"
+    tables = { items = { columns = { id = "uuid", at = "date", m = "map<text,int>" }, partition_key = ["id"], clustering_key = [{ name = "at" }] } }
+  }
+
+  expect_failures = [aws_keyspaces_table.this]
+}
+
+run "schema_timestamps" {
+  command   = plan
+  state_key = "schema-later"
+
+  variables {
+    name   = "schema"
+    tables = { items = { columns = { id = "uuid", at = "date", m = "map<text,int>" }, partition_key = ["id"], client_side_timestamps = true } }
+  }
+
+  expect_failures = [aws_keyspaces_table.this]
+}
+
+run "keyspace_other_name_later" {
+  command   = plan
+  state_key = "schema-later"
+
+  variables {
+    name   = "other"
+    tables = { items = { columns = { id = "uuid", at = "date", m = "map<text,int>" }, partition_key = ["id"] } }
+  }
+
+  expect_failures = [aws_keyspaces_keyspace.this]
+}
+
+run "refuse_tuple" {
+  command = plan
+
+  variables {
+    tables = { items = { columns = { id = "uuid", pair = "tuple<text, int>" }, partition_key = ["id"] } }
+  }
+
+  expect_failures = [var.tables]
 }

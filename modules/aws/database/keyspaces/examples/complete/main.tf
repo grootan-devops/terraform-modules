@@ -10,132 +10,199 @@ terraform {
 }
 
 provider "aws" {
-  region = "us-east-1"
+  region = local.region
 }
 
-variable "deployer_role_arn" {
-  description = "Existing IAM role that runs Terraform for this stack. It creates the tables, so it is a key user and may create grants for AWS resources (KP1 in the module README)."
-  type        = string
+locals {
+  account_id      = "111122223333"
+  partner_account = "444455556666"
+  region          = "us-east-1"
+  topic_arn       = "arn:aws:sns:${local.region}:${local.account_id}:shop-prod-database-alerts"
 }
 
-variable "alarm_topic_arn" {
-  description = "SNS topic ARN that receives alarm notifications."
-  type        = string
-}
-
-# Key for the tables. The deployer is a key user and grant user. The account root statement that
-# security/kms always writes lets the application roles below use the key through their own IAM
-# policies (the module's policy JSON, scoped with kms:ViaService), so the key policy does not name
-# roles created in this apply (no IAM eventual-consistency retry).
 module "kms" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
 
-  application = "orders"
+  application = "shop"
   environment = "prod"
-  name        = "orders-keyspace"
+  name        = "orders-tables"
 
-  key_user_arns = {
-    deployer = var.deployer_role_arn
-  }
-
-  grant_user_arns = {
-    deployer = var.deployer_role_arn
+  service_principals = {
+    for service in ["cloudwatch", "events", "sns"] : service => {
+      service            = "${service}.amazonaws.com"
+      actions            = ["kms:Decrypt", "kms:GenerateDataKey"]
+      encryption_context = { "aws:sns:topicArn" = local.topic_arn }
+    }
   }
 }
 
-module "keyspaces" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/keyspaces?ref=<version>"
+module "alerts" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
 
-  application = "orders"
+  application = "shop"
   environment = "prod"
-  name        = "orders"
+  name        = "database-alerts"
   kms_key_arn = module.kms.arn
 
-  tags = {
-    DataClass = "confidential"
+  policy_statements = {
+    AlarmsAndEvents = {
+      actions            = ["SNS:Publish"]
+      service_principals = ["cloudwatch.amazonaws.com", "events.amazonaws.com"]
+      conditions         = [{ test = "StringEquals", variable = "aws:SourceAccount", values = [local.account_id] }]
+    }
   }
+}
+
+module "orders" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/keyspaces?ref=<version>"
+
+  application = "shop"
+  environment = "prod"
+  name        = "orders"
+  tags        = { Team = "orders" }
+  encryption  = "customer_key"
+  kms_key_arn = module.kms.arn
 
   tables = {
     orders = {
       columns = {
-        customer_id = "uuid"
-        order_time  = "timestamp"
-        order_id    = "uuid"
-        status      = "text"
-        items       = "map<text, int>"
-        customer    = "text"
+        customer_id   = "uuid"
+        ordered_at    = "timestamp"
+        order_id      = "timeuuid"
+        customer_name = "text"
+        status        = "text"
+        items         = "map<text, int>"
       }
-      partition_keys = ["customer_id"]
-      clustering_keys = [
-        { name = "order_time", order_by = "DESC" },
+
+      partition_key = ["customer_id"]
+
+      clustering_key = [
+        { name = "ordered_at", order = "DESC" },
         { name = "order_id" },
       ]
-      static_columns = ["customer"]
-      comment        = "Orders per customer, newest first"
+
+      static_columns         = ["customer_name"]
+      client_side_timestamps = true
+      point_in_time_recovery = true
     }
 
-    sessions = {
-      columns        = { session_id = "uuid", user_id = "uuid", data = "text" }
-      partition_keys = ["session_id"]
-      ttl            = { custom_enabled = true, default_seconds = 86400 }
+    stock = {
+      columns       = { warehouse = "text", product_id = "uuid", amount = "int" }
+      partition_key = ["warehouse", "product_id"]
+
+      capacity = {
+        read  = { min = 50, max = 1000, target_percent = 70 }
+        write = { min = 10, max = 200, target_percent = 60 }
+      }
+    }
+
+    carts = {
+      columns                = { cart_id = "uuid", products = "list<uuid>" }
+      partition_key          = ["cart_id"]
+      ttl                    = { default_seconds = 604800 }
+      point_in_time_recovery = false
     }
   }
 
   alarms = {
     create        = true
-    sns_topic_arn = var.alarm_topic_arn
-    thresholds    = { read_throttle_events = 50 }
+    sns_topic_arn = module.alerts.arn
+    disabled      = ["carts_user_errors"]
+
+    thresholds = {
+      system_errors     = 10
+      orders_read_units = 2000
+    }
+  }
+
+  alerts = {
+    deleted = {
+      sns_topic_arn = module.alerts.arn
+      events        = ["keyspace_deleted", "table_deleted"]
+      enabled       = true
+    }
+
+    changed = {
+      sns_topic_arn = module.alerts.arn
+      events        = ["keyspace_changed", "table_changed"]
+    }
   }
 }
 
-# Application roles. Keyspaces has no resource-based policy, so access is the identity policy only.
-module "api_role" {
+module "reports" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/keyspaces?ref=<version>"
+
+  application     = "shop"
+  environment     = "prod"
+  name            = "reports"
+  create_keyspace = false
+  keyspace_name   = module.orders.id
+  kms_key_arn     = module.kms.arn
+
+  tables = {
+    sales_per_day = {
+      columns        = { shop = "text", day = "date", total = "decimal" }
+      partition_key  = ["shop"]
+      clustering_key = [{ name = "day", order = "DESC" }]
+    }
+  }
+}
+
+module "sessions" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/keyspaces?ref=<version>"
+
+  application     = "shop"
+  environment     = "prod"
+  name            = "sessions"
+  keyspace_name   = "shop_sessions"
+  encryption      = "aws_key"
+  replica_regions = ["eu-west-1"]
+
+  tables = {
+    sessions = {
+      columns       = { session_id = "uuid", customer_id = "uuid" }
+      partition_key = ["session_id"]
+      ttl           = { default_seconds = 86400 }
+    }
+  }
+}
+
+module "app_role" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
 
-  application      = "orders"
+  application      = "shop"
   environment      = "prod"
-  name             = "orders-api"
+  name             = "orders-app"
   trusted_services = ["ecs-tasks.amazonaws.com"]
 
   inline_policies = {
-    keyspaces-read = { json = module.keyspaces.reader_policy_json }
+    write-orders   = { json = module.orders.writer_policy_json }
+    read-reports   = { json = module.reports.reader_policy_json }
+    write-sessions = { json = module.sessions.writer_policy_json }
+
+    find-vpc-endpoints = {
+      statements = {
+        FindVpcEndpoints = {
+          actions   = ["ec2:DescribeNetworkInterfaces", "ec2:DescribeVpcEndpoints"]
+          resources = ["*"]
+        }
+      }
+    }
   }
 }
 
-module "ingest_role" {
+module "partner_role" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
 
-  application      = "orders"
-  environment      = "prod"
-  name             = "orders-ingest"
-  trusted_services = ["lambda.amazonaws.com"]
+  application = "shop"
+  environment = "prod"
+  name        = "partner-reads-reports"
+
+  trusted_principals = {
+    partner = { arns = ["arn:aws:iam::${local.partner_account}:role/reporting"] }
+  }
 
   inline_policies = {
-    keyspaces-write = { json = module.keyspaces.writer_policy_json }
+    read-reports = { json = module.reports.reader_policy_json }
   }
-}
-
-output "keyspace_arn" {
-  description = "Keyspace ARN."
-  value       = module.keyspaces.arn
-}
-
-output "table_arns" {
-  description = "Table key to ARN."
-  value       = module.keyspaces.table_arns
-}
-
-output "alarm_arns" {
-  description = "<table_key>/<alarm_key> to alarm ARN."
-  value       = module.keyspaces.alarm_arns
-}
-
-output "api_role_arn" {
-  description = "Reader role ARN."
-  value       = module.api_role.arn
-}
-
-output "ingest_role_arn" {
-  description = "Writer role ARN."
-  value       = module.ingest_role.arn
 }

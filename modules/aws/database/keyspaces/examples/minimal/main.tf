@@ -13,34 +13,18 @@ provider "aws" {
   region = "us-east-1"
 }
 
-variable "kms_key_arn" {
-  description = "ARN of a customer managed symmetric key in us-east-1 whose key policy gives the applying role the table-creator statement KP1 from the module README."
-  type        = string
-}
-
-# One keyspace (orders_dev_orders) with one on-demand table, PITR on and the caller's key.
-module "keyspaces" {
+module "orders" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/keyspaces?ref=<version>"
 
-  application = "orders"
+  application = "shop"
   environment = "dev"
   name        = "orders"
-  kms_key_arn = var.kms_key_arn
+  kms_key_arn = "arn:aws:kms:us-east-1:111122223333:key/1a2b3c4d-1a2b-4c3d-8e4f-1a2b3c4d5e6f"
 
   tables = {
     orders = {
-      columns        = { order_id = "uuid", status = "text" }
-      partition_keys = ["order_id"]
+      columns       = { order_id = "uuid", status = "text" }
+      partition_key = ["order_id"]
     }
   }
-}
-
-output "keyspace_name" {
-  description = "Keyspace name."
-  value       = module.keyspaces.name
-}
-
-output "table_arns" {
-  description = "Table key to ARN."
-  value       = module.keyspaces.table_arns
 }

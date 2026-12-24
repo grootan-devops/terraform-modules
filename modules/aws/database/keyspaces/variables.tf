@@ -1,141 +1,221 @@
 variable "application" {
-  description = "Application label. First part of the keyspace name <application>_<environment>_<name> and the Application tag. Lowercase letters, digits and underscores, starting with a letter (keyspace names forbid hyphens)."
+  description = "First part of the name <application>-<environment>-<name>. Starts with a lowercase letter, then lowercase letters, digits and -. A change gives the keyspace another name, which would delete all tables, so the plan stops: keep the old name with keyspace_name."
   type        = string
   nullable    = false
 
   validation {
-    condition     = can(regex("^[a-z][a-z0-9_]*$", var.application))
-    error_message = "application is \"${var.application}\". Allowed: ^[a-z][a-z0-9_]*$ (lowercase letters, digits and underscores, starting with a letter; no hyphens)."
+    condition     = can(regex("^[a-z][a-z0-9-]*$", var.application))
+    error_message = "application must start with a lowercase letter and have only lowercase letters, digits and -. Got \"${var.application}\"."
   }
 }
 
 variable "environment" {
-  description = "Environment label: dev, staging or prod. A label only; no default or setting depends on it."
+  description = "Environment label: dev, staging or prod. No default depends on it. A change gives the keyspace another name, which would delete all tables, so the plan stops: keep the old name with keyspace_name."
   type        = string
   nullable    = false
 
   validation {
     condition     = contains(["dev", "staging", "prod"], var.environment)
-    error_message = "environment is \"${var.environment}\". Allowed values: dev, staging, prod."
+    error_message = "environment must be one of dev, staging or prod. Got \"${var.environment}\"."
   }
 }
 
 variable "name" {
-  description = "Keyspace name part. Last part of the keyspace name <application>_<environment>_<name>, which must be 48 characters or fewer (no truncation). Lowercase letters, digits and underscores, starting with a letter. Changing application, environment or name replaces the keyspace and every table in it."
+  description = "Last part of the name <application>-<environment>-<name>. Lowercase letters, digits and -. A change gives the keyspace another name, which would delete all tables, so the plan stops: keep the old name with keyspace_name."
   type        = string
   nullable    = false
 
   validation {
-    condition     = can(regex("^[a-z][a-z0-9_]*$", var.name))
-    error_message = "name is \"${var.name}\". Allowed: ^[a-z][a-z0-9_]*$ (lowercase letters, digits and underscores, starting with a letter; no hyphens)."
+    condition     = can(regex("^[a-z0-9-]*[a-z0-9]$", var.name))
+    error_message = "name must end with a lowercase letter or digit and have only lowercase letters, digits and -. Got \"${var.name}\"."
   }
 
   validation {
-    condition     = length("${var.application}_${var.environment}_${var.name}") <= 48
-    error_message = "The rendered keyspace name \"${var.application}_${var.environment}_${var.name}\" has ${length("${var.application}_${var.environment}_${var.name}")} characters. Allowed: at most 48 characters (Keyspaces limit; the module does not truncate). Shorten application or name."
+    condition     = length("${var.application}-${var.environment}-${var.name}") <= 90
+    error_message = "The name <application>-<environment>-<name> must be at most 90 characters, because it is also part of other names. Got ${length("${var.application}-${var.environment}-${var.name}")}."
+  }
+}
+
+variable "tags" {
+  description = "Additional tags of the keyspace, the tables, the scaling, the alarms and the alert rules. At most 46. Keyspaces does not take empty values. The governance tags Application, Environment, Name and ManagedBy always win."
+  type        = map(string)
+  default     = {}
+  nullable    = false
+
+  validation {
+    condition     = length(var.tags) <= 46
+    error_message = "tags allows at most 46 entries (AWS takes 50 tags and the 4 governance tags use the rest). Got ${length(var.tags)}."
+  }
+
+  validation {
+    condition     = alltrue([for key, value in var.tags : can(regex("^[a-zA-Z0-9 +=._:/-]{1,128}$", key)) && can(regex("^[a-zA-Z0-9 +=._:/-]{1,256}$", value))])
+    error_message = "tags keys must be 1 to 128 and values 1 to 256 letters, digits, spaces and + = . _ : / -. Invalid keys: ${join(", ", [for key, value in var.tags : key if !(can(regex("^[a-zA-Z0-9 +=._:/-]{1,128}$", key)) && can(regex("^[a-zA-Z0-9 +=._:/-]{1,256}$", value)))])}."
+  }
+
+  validation {
+    condition     = alltrue([for key in keys(var.tags) : !startswith(lower(key), "aws:")])
+    error_message = "tags keys must not start with aws: in any case (reserved by AWS). Invalid: ${join(", ", [for key in keys(var.tags) : key if startswith(lower(key), "aws:")])}."
+  }
+}
+
+variable "keyspace_name" {
+  description = "Own name of the keyspace in place of <application>_<environment>_<name>, where each - is a _. Starts with a lowercase letter, then lowercase letters, digits and _, at most 48 characters. A change would delete all tables, so the plan stops."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.keyspace_name == null || can(regex("^[a-z][a-z0-9_]{0,47}$", var.keyspace_name))
+    error_message = "keyspace_name must start with a lowercase letter and have at most 48 lowercase letters, digits and _. Got \"${coalesce(var.keyspace_name, "null")}\"."
+  }
+
+  validation {
+    condition     = var.keyspace_name != null || length("${var.application}_${var.environment}_${var.name}") <= 48
+    error_message = "The keyspace name <application>_<environment>_<name> has ${length("${var.application}_${var.environment}_${var.name}")} characters. AWS allows 48. Set a shorter keyspace_name."
+  }
+
+  validation {
+    condition     = !startswith(coalesce(var.keyspace_name, var.application), "system")
+    error_message = "The keyspace name must not start with system: every client may read keyspaces with that start. Got \"${coalesce(var.keyspace_name, var.application)}\"."
+  }
+}
+
+variable "create_keyspace" {
+  description = "true creates the keyspace. false adds the tables to a keyspace that another call owns: set keyspace_name, and the same replica_regions as there, or the plan stops. A change from true to false DELETES the keyspace and all its tables."
+  type        = bool
+  default     = true
+  nullable    = false
+
+  validation {
+    condition     = var.create_keyspace || var.keyspace_name != null
+    error_message = "create_keyspace is false, so keyspace_name must name the keyspace that exists already."
+  }
+}
+
+variable "replica_regions" {
+  description = "Other Regions with a full copy of the keyspace, at most 5. Every copy can be read and written. Needs encryption aws_key and tables without capacity. Terraform cannot change it later: the plan stops, see Copies in other Regions in the README. AWS cannot remove a Region."
+  type        = set(string)
+  default     = []
+  nullable    = false
+
+  validation {
+    condition     = alltrue([for region in var.replica_regions : can(regex("^[a-z]{2}(-[a-z]+)+-[0-9]$", region))]) && length(var.replica_regions) <= 5
+    error_message = "replica_regions takes at most 5 Regions such as eu-west-1. Got ${jsonencode(var.replica_regions)}."
+  }
+
+  validation {
+    condition     = length(var.replica_regions) == 0 || var.encryption == "aws_key"
+    error_message = "replica_regions needs encryption \"aws_key\": AWS does not support customer managed keys for tables with copies in other Regions. Got \"${var.encryption}\"."
+  }
+
+  validation {
+    condition     = length(var.replica_regions) == 0 || alltrue([for table in values(var.tables) : try(table.capacity, null) == null])
+    error_message = "replica_regions needs tables without capacity: the Terraform provider cannot send provisioned capacity for tables with copies. Tables with capacity: ${join(", ", [for name, table in var.tables : name if try(table.capacity, null) != null])}."
+  }
+}
+
+variable "encryption" {
+  description = "Encryption of the tables: customer_key uses kms_key_arn, aws_key uses the key that AWS owns, at no cost. replica_regions works only with aws_key. AWS always encrypts, so there is no off."
+  type        = string
+  default     = "customer_key"
+  nullable    = false
+
+  validation {
+    condition     = contains(["customer_key", "aws_key"], var.encryption)
+    error_message = "encryption must be customer_key or aws_key. Got \"${var.encryption}\"."
   }
 }
 
 variable "kms_key_arn" {
-  description = "ARN of the customer managed symmetric KMS key (SYMMETRIC_DEFAULT, ENCRYPT_DECRYPT, enabled) in the caller's account that encrypts every table. Required. The key ARN only (key/<id> or key/mrk-<id>); key IDs and aliases are rejected because Keyspaces takes a key ARN. Use a key in the provider's Region. Create the key with security/kms at the root of your stack and pass its arn."
+  description = "ARN of your symmetric KMS key, in the same account and Region. Needed with customer_key, not allowed with aws_key. A change works in place. If the key is disabled for 7 days, AWS DELETES the tables."
   type        = string
-  nullable    = false
+  default     = null
 
   validation {
-    condition     = can(regex("^arn:aws[a-z-]*:kms:[a-z0-9-]+:[0-9]{12}:key/(mrk-)?[0-9a-f-]+$", var.kms_key_arn))
-    error_message = "kms_key_arn is \"${var.kms_key_arn}\". Allowed: a KMS key ARN arn:<partition>:kms:<region>:<account>:key/<key-id> (or key/mrk-<id>). Key IDs, aliases and AWS managed keys are not accepted."
+    condition     = var.kms_key_arn == null || can(regex("^arn:aws[a-z-]*:kms:[a-z0-9-]+:[0-9]{12}:key/([0-9a-f-]{36}|mrk-[0-9a-f]{32})$", var.kms_key_arn))
+    error_message = "kms_key_arn must be a KMS key ARN. Key IDs and aliases are not accepted. Got \"${coalesce(var.kms_key_arn, "null")}\"."
+  }
+
+  validation {
+    condition     = (var.encryption == "customer_key") == (var.kms_key_arn != null)
+    error_message = "kms_key_arn is needed exactly when encryption is customer_key. Got encryption \"${var.encryption}\" and kms_key_arn \"${coalesce(var.kms_key_arn, "null")}\"."
   }
 }
 
 variable "tables" {
-  description = "Tables in the keyspace, keyed by table name (^[a-z][a-z0-9_]{0,47}$). columns: map of column name (^[0-9a-z_]{1,48}$) to CQL type (for example text, int, timestamp, list<text>, map<text, int>); every key and static column must be listed. partition_keys: at least one column. clustering_keys: list of { name, order_by = ASC (default) or DESC }, default []. static_columns: non-key columns shared by a partition, default []; needs at least one clustering key. comment: optional table description. ttl: { custom_enabled = false, default_seconds = null }; default_seconds 1 to 630720000. Every table is on-demand, has PITR on and is encrypted with kms_key_arn. Removing a column or changing a key replaces the table; enabling custom TTL cannot be undone (keep custom_enabled = true once applied)."
+  description = "Tables by name (lowercase letters, digits and _). A removed or renamed table is DELETED. For a new column the plan stops and shows the AWS CLI command that adds it. Keys, static_columns, column types and removed columns cannot change in AWS, so the plan stops. client_side_timestamps cannot be turned off again. ttl cannot be turned off again. Fields: columns (name to type), partition_key, clustering_key (list of { name, order }), static_columns, ttl ({ default_seconds }), client_side_timestamps, point_in_time_recovery, capacity ({ read, write }, each { min, max, target_percent }; without it you pay for each request). See Tables in the README."
   type = map(object({
-    columns        = map(string)
-    partition_keys = list(string)
-    clustering_keys = optional(list(object({
-      name     = string
-      order_by = optional(string, "ASC")
-    })), [])
-    static_columns = optional(set(string), [])
-    comment        = optional(string)
-    ttl = optional(object({
-      custom_enabled  = optional(bool, false)
-      default_seconds = optional(number)
-    }), {})
+    columns                = map(string)
+    partition_key          = list(string)
+    clustering_key         = optional(list(object({ name = string, order = optional(string, "ASC") })), [])
+    static_columns         = optional(set(string), [])
+    ttl                    = optional(object({ default_seconds = optional(number) }))
+    client_side_timestamps = optional(bool, false)
+    point_in_time_recovery = optional(bool, true)
+    capacity = optional(object({
+      read  = object({ min = number, max = number, target_percent = optional(number, 70) })
+      write = object({ min = number, max = number, target_percent = optional(number, 70) })
+    }))
   }))
   default  = {}
   nullable = false
 
   validation {
-    condition     = alltrue([for key in keys(var.tables) : can(regex("^[a-z][a-z0-9_]{0,47}$", key))])
-    error_message = "tables keys ${jsonencode([for key in keys(var.tables) : key if !can(regex("^[a-z][a-z0-9_]{0,47}$", key))])} are invalid. Allowed: ^[a-z][a-z0-9_]{0,47}$ (the key is the table name)."
+    condition     = alltrue([for name, table in var.tables : table != null && can(regex("^[a-z][a-z0-9_]{0,47}$", name))])
+    error_message = "tables must not be null, and names must start with a lowercase letter and have at most 48 lowercase letters, digits and _. Invalid: ${join(", ", [for name, table in var.tables : name if !(table != null && can(regex("^[a-z][a-z0-9_]{0,47}$", name)))])}."
   }
 
   validation {
-    condition     = alltrue(flatten([for table in values(var.tables) : [for column in keys(table.columns) : can(regex("^[0-9a-z_]{1,48}$", column))]]))
-    error_message = "tables column names ${jsonencode(flatten([for key, table in var.tables : [for column in keys(table.columns) : "${key}.${column}" if !can(regex("^[0-9a-z_]{1,48}$", column))]]))} are invalid. Allowed: ^[0-9a-z_]{1,48}$."
+    condition     = alltrue([for table in values(var.tables) : try(alltrue([for column in keys(table.columns) : can(regex("^[a-z0-9_]{1,48}$", column))]), false)])
+    error_message = "tables[*].columns names must be 1 to 48 lowercase letters, digits and _. Tables with an invalid name: ${join(", ", [for name, table in var.tables : name if !try(alltrue([for column in keys(table.columns) : can(regex("^[a-z0-9_]{1,48}$", column))]), false)])}."
   }
 
   validation {
-    condition     = alltrue(flatten([for table in values(var.tables) : [for type in values(table.columns) : can(regex("^[0-9a-z]+(<[0-9a-z]+(, *[0-9a-z]+){0,1}>)?$", type))]]))
-    error_message = "tables column types ${jsonencode(merge({}, [for key, table in var.tables : { for column, type in table.columns : "${key}.${column}" => type if !can(regex("^[0-9a-z]+(<[0-9a-z]+(, *[0-9a-z]+){0,1}>)?$", type)) }]...))} are invalid. Allowed: ^[0-9a-z]+(<[0-9a-z]+(, *[0-9a-z]+){0,1}>)?$, a lowercase CQL type with at most two lowercase type arguments (for example text, list<text>, map<text, int>)."
+    condition     = alltrue([for table in values(var.tables) : try(alltrue([for type in values(table.columns) : can(regex(local.column_type_pattern, type))]), false)])
+    error_message = "tables[*].columns types must be ascii, bigint, blob, boolean, counter, date, decimal, double, float, inet, int, smallint, text, time, timestamp, timeuuid, tinyint, uuid or varint, or list<type>, set<type> or map<type, type> of them. Use text for varchar. The provider takes no deeper types. Tables with an invalid type: ${join(", ", [for name, table in var.tables : name if !try(alltrue([for type in values(table.columns) : can(regex(local.column_type_pattern, type))]), false)])}."
   }
 
   validation {
-    condition     = alltrue([for table in values(var.tables) : length(table.partition_keys) >= 1])
-    error_message = "tables ${jsonencode([for key, table in var.tables : key if length(table.partition_keys) == 0])} have no partition_keys. Allowed: at least one partition key column per table."
+    condition     = alltrue([for table in values(var.tables) : try(length(table.partition_key) > 0 && length(distinct(concat(table.partition_key, table.clustering_key[*].name))) == length(table.partition_key) + length(table.clustering_key) && length(setsubtract(concat(table.partition_key, table.clustering_key[*].name), keys(table.columns))) == 0, false)])
+    error_message = "tables[*] need at least one column in partition_key, each key column once in partition_key or clustering_key, and each one in columns. Invalid tables: ${join(", ", [for name, table in var.tables : name if !try(length(table.partition_key) > 0 && length(distinct(concat(table.partition_key, table.clustering_key[*].name))) == length(table.partition_key) + length(table.clustering_key) && length(setsubtract(concat(table.partition_key, table.clustering_key[*].name), keys(table.columns))) == 0, false)])}."
   }
 
   validation {
-    condition     = alltrue(flatten([for table in values(var.tables) : [for clustering in table.clustering_keys : contains(["ASC", "DESC"], clustering.order_by)]]))
-    error_message = "tables clustering_keys order_by values ${jsonencode(flatten([for key, table in var.tables : [for clustering in table.clustering_keys : "${key}.${clustering.name}=${clustering.order_by}" if !contains(["ASC", "DESC"], clustering.order_by)]]))} are invalid. Allowed values: ASC, DESC."
+    condition     = alltrue([for table in values(var.tables) : try(alltrue([for column in table.clustering_key : contains(["ASC", "DESC"], column.order)]), false)])
+    error_message = "tables[*].clustering_key[*].order must be ASC or DESC. Invalid tables: ${join(", ", [for name, table in var.tables : name if !try(alltrue([for column in table.clustering_key : contains(["ASC", "DESC"], column.order)]), false)])}."
   }
 
   validation {
-    condition = alltrue([
-      for table in values(var.tables) : length(setsubtract(concat(table.partition_keys, [for clustering in table.clustering_keys : clustering.name], tolist(table.static_columns)), keys(table.columns))) == 0
-    ])
-    error_message = "tables name key or static columns that are not in columns: ${jsonencode({
-      for key, table in var.tables : key => setsubtract(concat(table.partition_keys, [for clustering in table.clustering_keys : clustering.name], tolist(table.static_columns)), keys(table.columns))
-      if length(setsubtract(concat(table.partition_keys, [for clustering in table.clustering_keys : clustering.name], tolist(table.static_columns)), keys(table.columns))) > 0
-    })}. Allowed: every partition_keys, clustering_keys and static_columns entry is a key of the table's columns."
+    condition     = alltrue([for table in values(var.tables) : try(alltrue([for column in concat(table.partition_key, table.clustering_key[*].name) : !can(regex("^(counter$|list<|set<|map<)", lookup(table.columns, column, "")))]), false)])
+    error_message = "tables[*] key columns must not be of type counter, list, set or map. Invalid tables: ${join(", ", [for name, table in var.tables : name if !try(alltrue([for column in concat(table.partition_key, table.clustering_key[*].name) : !can(regex("^(counter$|list<|set<|map<)", lookup(table.columns, column, "")))]), false)])}."
   }
 
   validation {
-    condition = alltrue([
-      for table in values(var.tables) : length(setintersection(table.static_columns, concat(table.partition_keys, [for clustering in table.clustering_keys : clustering.name]))) == 0
-    ])
-    error_message = "tables static_columns that are primary-key columns: ${jsonencode({
-      for key, table in var.tables : key => setintersection(table.static_columns, concat(table.partition_keys, [for clustering in table.clustering_keys : clustering.name]))
-      if length(setintersection(table.static_columns, concat(table.partition_keys, [for clustering in table.clustering_keys : clustering.name]))) > 0
-    })}. Allowed: a static column is not a partition or clustering key column."
+    condition     = alltrue([for table in values(var.tables) : try(length(distinct([for column, type in table.columns : type == "counter" if !contains(concat(table.partition_key, table.clustering_key[*].name), column)])) <= 1, false)])
+    error_message = "tables[*] with a counter must have only counters next to the key columns. Invalid tables: ${join(", ", [for name, table in var.tables : name if !try(length(distinct([for column, type in table.columns : type == "counter" if !contains(concat(table.partition_key, table.clustering_key[*].name), column)])) <= 1, false)])}."
   }
 
   validation {
-    condition = alltrue([
-      for table in values(var.tables) : length(distinct(concat(table.partition_keys, [for clustering in table.clustering_keys : clustering.name]))) == length(table.partition_keys) + length(table.clustering_keys)
-    ])
-    error_message = "tables with duplicate key columns: ${jsonencode({
-      for key, table in var.tables : key => concat(table.partition_keys, [for clustering in table.clustering_keys : clustering.name])
-      if length(distinct(concat(table.partition_keys, [for clustering in table.clustering_keys : clustering.name]))) != length(table.partition_keys) + length(table.clustering_keys)
-    })}. Allowed: each column at most once across partition_keys and clustering_keys."
+    condition     = alltrue([for table in values(var.tables) : try(length(table.static_columns) == 0 || (length(table.clustering_key) > 0 && length(setsubtract(table.static_columns, setsubtract(keys(table.columns), concat(table.partition_key, table.clustering_key[*].name)))) == 0), false)])
+    error_message = "tables[*].static_columns need a clustering_key, and must be in columns but not in a key. Invalid tables: ${join(", ", [for name, table in var.tables : name if !try(length(table.static_columns) == 0 || (length(table.clustering_key) > 0 && length(setsubtract(table.static_columns, setsubtract(keys(table.columns), concat(table.partition_key, table.clustering_key[*].name)))) == 0), false)])}."
   }
 
   validation {
-    condition     = alltrue([for table in values(var.tables) : length(table.static_columns) == 0 || length(table.clustering_keys) > 0])
-    error_message = "tables ${jsonencode([for key, table in var.tables : key if length(table.static_columns) > 0 && length(table.clustering_keys) == 0])} have static_columns but no clustering_keys. Allowed: static_columns only on a table with at least one clustering key (CQL rule)."
+    condition     = alltrue([for table in values(var.tables) : try(table.ttl.default_seconds, null) == null || try(table.ttl.default_seconds >= 1 && table.ttl.default_seconds <= 630720000 && floor(table.ttl.default_seconds) == table.ttl.default_seconds, false)])
+    error_message = "tables[*].ttl.default_seconds must be a whole number from 1 to 630720000 (20 years). Got ${jsonencode({ for name, table in var.tables : name => table.ttl.default_seconds if try(table.ttl.default_seconds, null) != null })}."
   }
 
   validation {
-    condition = alltrue([
-      for table in values(var.tables) : table.ttl.default_seconds == null ? true : floor(table.ttl.default_seconds) == table.ttl.default_seconds && table.ttl.default_seconds >= 1 && table.ttl.default_seconds <= 630720000
-    ])
-    error_message = "tables ttl.default_seconds ${jsonencode({ for key, table in var.tables : key => table.ttl.default_seconds if table.ttl.default_seconds != null })} are invalid. Allowed: null or a whole number from 1 to 630720000 (20 years)."
+    condition = alltrue(flatten([
+      for table in values(var.tables) : [
+        for units in [table.capacity.read, table.capacity.write] : try(units.min >= 1 && units.max >= units.min && floor(units.min) == units.min && floor(units.max) == units.max && units.target_percent >= 20 && units.target_percent <= 90, false)
+      ] if try(table.capacity, null) != null
+    ]))
+    error_message = "tables[*].capacity needs read and write, each with whole numbers min of at least 1 and max not below min, and target_percent from 20 to 90. Got ${jsonencode({ for name, table in var.tables : name => table.capacity if try(table.capacity, null) != null })}."
   }
 }
 
 variable "alarms" {
-  description = "CloudWatch alarms, off by default. Set create = true to create them for every table. disabled skips single alarm keys on every table; thresholds overrides a default threshold by key. Keys: system_errors, read_throttle_events, write_throttle_events, storage_partition_throughput_exceeded."
+  description = "CloudWatch alarms for each table, off by default: set create = true. Keys: read_throttles, write_throttles, hot_partitions, connection_limit, system_errors, user_errors, read_units, write_units and replication_latency. read_units and write_units have a default only with capacity (90 percent of max), replication_latency only exists with replica_regions. disabled and thresholds take a key for all tables, or <table>_<key> for one."
   type = object({
     create        = optional(bool, false)
     sns_topic_arn = optional(string, null)
@@ -146,29 +226,48 @@ variable "alarms" {
   nullable = false
 
   validation {
-    condition     = var.alarms.sns_topic_arn == null ? true : can(regex("^arn:aws[a-z-]*:sns:[a-z0-9-]+:[0-9]{12}:[A-Za-z0-9_-]{1,256}(\\.fifo)?$", var.alarms.sns_topic_arn))
-    error_message = "alarms.sns_topic_arn is \"${coalesce(var.alarms.sns_topic_arn, "null")}\". Allowed: null or an SNS topic ARN arn:<partition>:sns:<region>:<account>:<topic>."
+    condition     = var.alarms.sns_topic_arn == null || can(regex("^arn:aws[a-z-]*:sns:[a-z0-9-]+:[0-9]{12}:[A-Za-z0-9_-]{1,256}(\\.fifo)?$", var.alarms.sns_topic_arn))
+    error_message = "alarms.sns_topic_arn must be null or an SNS topic ARN. Got \"${coalesce(var.alarms.sns_topic_arn, "null")}\"."
   }
 
   validation {
-    condition     = length(setsubtract(setunion(keys(var.alarms.thresholds), var.alarms.disabled), ["read_throttle_events", "storage_partition_throughput_exceeded", "system_errors", "write_throttle_events"])) == 0
-    error_message = "alarms.thresholds and alarms.disabled name unknown keys ${jsonencode(setsubtract(setunion(keys(var.alarms.thresholds), var.alarms.disabled), ["read_throttle_events", "storage_partition_throughput_exceeded", "system_errors", "write_throttle_events"]))}. Allowed keys: read_throttle_events, storage_partition_throughput_exceeded, system_errors, write_throttle_events."
+    condition     = length(setsubtract(setunion(var.alarms.disabled, keys(var.alarms.thresholds)), local.alarm_keys)) == 0
+    error_message = "alarms.disabled and alarms.thresholds have unknown keys: ${join(", ", setsubtract(setunion(var.alarms.disabled, keys(var.alarms.thresholds)), local.alarm_keys))}. Allowed: ${join(", ", keys(local.alarm_catalog))}, or <table>_<key> for one table."
+  }
+
+  validation {
+    condition     = alltrue([for threshold in values(var.alarms.thresholds) : try(threshold > 0, false)])
+    error_message = "alarms.thresholds must be above 0. Got ${jsonencode(var.alarms.thresholds)}."
   }
 }
 
-variable "tags" {
-  description = "Additional tags for every taggable resource. At most 46 entries; keys must not start with aws:. Governance tags (Application, Environment, Name, ManagedBy) are merged last and win."
-  type        = map(string)
-  default     = {}
-  nullable    = false
+variable "alerts" {
+  description = "Messages about changes to an SNS topic, by your own label, off by default. events: table_deleted, table_changed, keyspace_deleted and keyspace_changed; default all. enabled = false pauses it. Needs a CloudTrail trail in this Region. The topic and its key must allow events.amazonaws.com."
+  type = map(object({
+    sns_topic_arn = string
+    events        = optional(set(string), ["keyspace_changed", "keyspace_deleted", "table_changed", "table_deleted"])
+    enabled       = optional(bool, true)
+  }))
+  default  = {}
+  nullable = false
 
   validation {
-    condition     = length(setunion(keys(var.tags), ["Application", "Environment", "Name", "ManagedBy"])) <= 46
-    error_message = "tags has ${length(setunion(keys(var.tags), ["Application", "Environment", "Name", "ManagedBy"]))} distinct keys with the 4 governance tags. Allowed: at most 46 (AWS allows 50 tags per resource; leave room for the stack's default_tags)."
+    condition     = alltrue([for label, alert in var.alerts : alert != null && can(regex("^[a-z][a-z0-9-]*$", label)) && length("${var.application}-${var.environment}-${var.name}-keyspaces-${label}") <= 64])
+    error_message = "alerts must not be null, labels start with a lowercase letter and have only lowercase letters, digits and -, and <application>-<environment>-<name>-keyspaces-<label> is at most 64 characters. Got ${join(", ", keys(var.alerts))}."
   }
 
   validation {
-    condition     = alltrue([for key in keys(var.tags) : !startswith(lower(key), "aws:")])
-    error_message = "tags keys ${jsonencode([for key in keys(var.tags) : key if startswith(lower(key), "aws:")])} use the reserved aws: prefix. Allowed: keys that do not start with aws: in any casing."
+    condition     = alltrue([for alert in values(var.alerts) : try(can(regex("^arn:aws[a-z-]*:sns:[a-z0-9-]+:[0-9]{12}:[A-Za-z0-9_-]{1,256}$", alert.sns_topic_arn)), false)])
+    error_message = "alerts[*].sns_topic_arn must be the ARN of a standard SNS topic. EventBridge cannot send to a FIFO topic."
+  }
+
+  validation {
+    condition     = alltrue([for alert in values(var.alerts) : try(length(alert.events) > 0 && length(setsubtract(alert.events, ["keyspace_changed", "keyspace_deleted", "table_changed", "table_deleted"])) == 0, false)])
+    error_message = "alerts[*].events takes table_deleted, table_changed, keyspace_deleted and keyspace_changed, at least one. Got ${jsonencode({ for label, alert in var.alerts : label => try(alert.events, null) })}."
+  }
+
+  validation {
+    condition     = length(var.tables) > 0 || alltrue([for alert in values(var.alerts) : try(length(setintersection(alert.events, ["keyspace_changed", "keyspace_deleted"])) > 0, false)])
+    error_message = "alerts[*].events has only table events, but tables is empty."
   }
 }

@@ -1,5 +1,6 @@
 locals {
   rendered_name = "${var.application}-${var.environment}-${var.name}"
+  table_name    = coalesce(var.table_name, local.rendered_name)
 
   governance_tags = {
     Application = var.application
@@ -10,176 +11,255 @@ locals {
 
   tags = merge(var.tags, local.governance_tags)
 
-  provisioned  = var.capacity.mode == "provisioned"
-  billing_mode = local.provisioned ? "PROVISIONED" : "PAY_PER_REQUEST"
+  customer_keys = var.encryption == "customer_key" ? merge(
+    { table = var.kms_key_arn },
+    { for region, replica in var.replicas : region => replica.kms_key_arn },
+  ) : {}
 
-  # Every key attribute of the table and its indexes, once each. The provider rejects an attribute
-  # that no key uses and a key without an attribute, so the set is derived, never an input.
-  # variables.tf rejects one name with two types, so the first type is the only type.
-  attributes = {
+  provisioned = var.capacity.mode == "provisioned"
+
+  scaling = local.provisioned ? {
+    read  = merge(var.capacity.read, { label = "Read" })
+    write = merge(var.capacity.write, { label = "Write" })
+  } : {}
+
+  key_attributes = {
     for name, types in {
-      for attr in concat(
-        [var.key.hash],
-        var.key.range == null ? [] : [var.key.range],
-        flatten([for gsi in values(var.global_secondary_indexes) : concat(gsi.hash_keys, gsi.range_keys)]),
-        [for lsi in values(var.local_secondary_indexes) : lsi.range_key],
-      ) : attr.name => attr.type...
+      for key in concat(
+        [var.partition_key],
+        var.sort_key == null ? [] : [var.sort_key],
+        flatten([for index in values(var.global_indexes) : concat(index.partition_keys, index.sort_keys)]),
+        [for index in values(var.local_indexes) : index.sort_key],
+      ) : key.name => key.type...
     } : name => types[0]
   }
 
-  # Built from the naming formula so the policy and index ARNs are known at plan; the table
-  # postcondition checks the formula against the ARN AWS returns.
-  table_arn = "arn:${data.aws_partition.current.partition}:dynamodb:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:table/${local.rendered_name}"
-
-  # A replica keeps the table name; its ARN differs only in the Region (the provider builds it the
-  # same way).
-  replica_arns = {
-    for region in keys(var.replicas) : region => "arn:${data.aws_partition.current.partition}:dynamodb:${region}:${data.aws_caller_identity.current.account_id}:table/${local.rendered_name}"
+  projections = {
+    for name, attributes in merge(
+      { for name, index in var.global_indexes : name => index.attributes },
+      { for name, index in var.local_indexes : name => index.attributes },
+    ) : name => attributes == null ? "ALL" : length(attributes) == 0 ? "KEYS_ONLY" : "INCLUDE"
   }
 
-  index_arns = {
-    for name in concat(keys(var.global_secondary_indexes), keys(var.local_secondary_indexes)) : name => "${local.table_arn}/index/${name}"
+  copies_with_stream = length(var.replicas) > 0 && var.strong_consistency == null
+  stream_view_type   = var.stream != null ? var.stream.view_type : local.copies_with_stream ? "NEW_AND_OLD_IMAGES" : null
+  stream_actions     = ["dynamodb:DescribeStream", "dynamodb:GetRecords", "dynamodb:GetShardIterator"]
+
+  insights = var.contributor_insights.enabled ? merge(
+    { table = null },
+    { for name in var.contributor_insights.indexes : "index/${name}" => name },
+  ) : {}
+}
+
+locals {
+  arn_parts = split(":", aws_dynamodb_table.this.arn)
+
+  table_arns = merge(
+    { table = aws_dynamodb_table.this.arn },
+    { for region in keys(var.replicas) : region => join(":", concat(slice(local.arn_parts, 0, 3), [region], slice(local.arn_parts, 4, length(local.arn_parts)))) },
+  )
+
+  has_indexes = length(var.global_indexes) + length(var.local_indexes) > 0
+
+  access = {
+    reader = {
+      sid     = "ReadItems"
+      arns    = var.reader_arns
+      actions = ["dynamodb:BatchGetItem", "dynamodb:ConditionCheckItem", "dynamodb:DescribeTable", "dynamodb:GetItem", "dynamodb:PartiQLSelect", "dynamodb:Query", "dynamodb:Scan"]
+      indexes = local.has_indexes
+    }
+
+    writer = {
+      sid     = "WriteItems"
+      arns    = var.writer_arns
+      actions = ["dynamodb:BatchWriteItem", "dynamodb:ConditionCheckItem", "dynamodb:DeleteItem", "dynamodb:DescribeTable", "dynamodb:PartiQLDelete", "dynamodb:PartiQLInsert", "dynamodb:PartiQLUpdate", "dynamodb:PutItem", "dynamodb:UpdateItem"]
+      indexes = false
+    }
   }
 
-  # Table resource-based policy. Readers get the table and each explicit index ARN (no index/*
-  # wildcard); writers get the table only. A statement exists only when its map is non-empty.
-  policy_statements = concat(
-    length(var.reader_role_arns) == 0 ? [] : [{
-      Sid       = "Readers"
+  key_statements = [
+    for arns in [distinct(values(local.customer_keys))] : {
+      Sid       = "KeyOfTable"
       Effect    = "Allow"
-      Principal = { AWS = sort(distinct(values(var.reader_role_arns))) }
-      Action    = ["dynamodb:BatchGetItem", "dynamodb:GetItem", "dynamodb:Query", "dynamodb:Scan"]
-      Resource  = concat([local.table_arn], [for name in sort(keys(local.index_arns)) : local.index_arns[name]])
-    }],
-    length(var.writer_role_arns) == 0 ? [] : [{
-      Sid       = "Writers"
-      Effect    = "Allow"
-      Principal = { AWS = sort(distinct(values(var.writer_role_arns))) }
-      Action    = ["dynamodb:BatchWriteItem", "dynamodb:DeleteItem", "dynamodb:PutItem", "dynamodb:UpdateItem"]
-      Resource  = [local.table_arn]
-    }],
-  )
-
-  create_policy = length(local.policy_statements) > 0
-
-  policy = jsonencode({
-    Version   = "2012-10-17"
-    Statement = local.policy_statements
-  })
-
-  policy_role_arns = merge(
-    { for label, arn in var.reader_role_arns : "reader_role_arns.${label}" => arn },
-    { for label, arn in var.writer_role_arns : "writer_role_arns.${label}" => arn },
-  )
-
-  # Contributor Insights: key table for the table itself, the index name for each listed GSI.
-  insights = var.contributor_insights.enabled ? {
-    for key in concat(["table"], sort(tolist(var.contributor_insights.gsi_names))) : key => key == "table" ? null : key
-  } : {}
-
-  # Alarms. Default thresholds are design choices (AWS gives none); alarms.thresholds overrides by key.
-  alarm_keys_known = [
-    "read_capacity_utilization",
-    "read_key_range_throttle",
-    "read_max_on_demand_throttle",
-    "read_provisioned_throttle",
-    "write_capacity_utilization",
-    "write_key_range_throttle",
-    "write_max_on_demand_throttle",
-    "write_provisioned_throttle",
+      Action    = ["kms:Decrypt"]
+      Resource  = arns
+      Condition = { StringEquals = { "kms:EncryptionContext:aws:dynamodb:tableName" = local.table_name } }
+    } if length(arns) > 0
   ]
 
-  alarm_keys = sort(concat(
-    ["read_key_range_throttle", "write_key_range_throttle"],
-    local.provisioned ? ["read_provisioned_throttle", "write_provisioned_throttle", "read_capacity_utilization", "write_capacity_utilization"] : [],
-    !local.provisioned && try(var.capacity.on_demand_max_read_units >= 1, false) ? ["read_max_on_demand_throttle"] : [],
-    !local.provisioned && try(var.capacity.on_demand_max_write_units >= 1, false) ? ["write_max_on_demand_throttle"] : [],
-  ))
-
-  alarm_dimensions = { TableName = aws_dynamodb_table.this.name }
-
-  throttle_alarms = {
-    read_provisioned_throttle = {
-      metric_name = "ReadProvisionedThroughputThrottleEvents"
-      description = "Reads on DynamoDB table ${local.rendered_name} are throttled above provisioned read capacity. Raise capacity.read_units (and GSI read_units), or move to on-demand; autoscaling is a later release."
-    }
-    write_provisioned_throttle = {
-      metric_name = "WriteProvisionedThroughputThrottleEvents"
-      description = "Writes on DynamoDB table ${local.rendered_name} are throttled above provisioned write capacity. Raise capacity.write_units (and GSI write_units), or move to on-demand; autoscaling is a later release."
-    }
-    read_max_on_demand_throttle = {
-      metric_name = "ReadMaxOnDemandThroughputThrottleEvents"
-      description = "Reads on DynamoDB table ${local.rendered_name} are throttled at the on-demand maximum. Raise capacity.on_demand_max_read_units (or -1 to remove it) or reduce the read load."
-    }
-    write_max_on_demand_throttle = {
-      metric_name = "WriteMaxOnDemandThroughputThrottleEvents"
-      description = "Writes on DynamoDB table ${local.rendered_name} are throttled at the on-demand maximum. Raise capacity.on_demand_max_write_units (or -1 to remove it) or reduce the write load."
-    }
-    read_key_range_throttle = {
-      metric_name = "ReadKeyRangeThroughputThrottleEvents"
-      description = "Reads on DynamoDB table ${local.rendered_name} are throttled by partition limits (hot key). Find the hot partition key with Contributor Insights and spread reads across more key values or cache them."
-    }
-    write_key_range_throttle = {
-      metric_name = "WriteKeyRangeThroughputThrottleEvents"
-      description = "Writes on DynamoDB table ${local.rendered_name} are throttled by partition limits (hot key). Find the hot partition key with Contributor Insights and spread writes across more key values (write sharding)."
-    }
+  access_policy_json = {
+    for level, access in local.access : level => jsonencode({
+      Version = "2012-10-17"
+      Statement = concat(
+        [{
+          Sid      = access.sid
+          Effect   = "Allow"
+          Action   = access.actions
+          Resource = concat(values(local.table_arns), access.indexes ? [for arn in values(local.table_arns) : "${arn}/index/*"] : [])
+        }],
+        local.key_statements,
+      )
+    })
   }
 
-  simple_alarms = {
-    for key, alarm in local.throttle_alarms : key => {
-      description         = alarm.description
-      namespace           = "AWS/DynamoDB"
-      metric_name         = alarm.metric_name
-      dimensions          = local.alarm_dimensions
-      statistic           = "Sum"
-      period              = 300
-      evaluation_periods  = 3
-      datapoints_to_alarm = 3
-      comparison_operator = "GreaterThanOrEqualToThreshold"
-      threshold           = lookup(var.alarms.thresholds, key, 1)
-      treat_missing_data  = "notBreaching"
-    }
+  has_policy = length(var.reader_arns) + length(var.writer_arns) + length(var.policy_statements) > 0
+
+  table_policies = {
+    for place, arn in local.table_arns : place => jsonencode({
+      Version = "2012-10-17"
+      Statement = concat(
+        [
+          for access in values(local.access) : {
+            Sid       = access.sid
+            Effect    = "Allow"
+            Principal = { AWS = sort(distinct(values(access.arns))) }
+            Action    = access.actions
+            Resource  = concat([arn], access.indexes ? ["${arn}/index/*"] : [])
+          } if length(access.arns) > 0
+        ],
+        [
+          for label, statement in var.policy_statements : merge(
+            {
+              Sid      = label
+              Effect   = statement.effect
+              Action   = statement.actions
+              Resource = concat([arn], local.has_indexes ? ["${arn}/index/*"] : [])
+              Principal = {
+                for type in distinct(statement.principals[*].type) : type => flatten([for principal in statement.principals : principal.identifiers if principal.type == type])
+              }
+            },
+            length(statement.conditions) == 0 ? {} : {
+              Condition = {
+                for test in distinct(statement.conditions[*].test) : test => {
+                  for condition in statement.conditions : condition.variable => condition.values if condition.test == test
+                }
+              }
+            },
+          )
+        ],
+      )
+    })
   }
 
-  # Utilization in percent: consumed units over the period divided by provisioned units per second
-  # times the period. ProvisionedReadCapacityUnits is published every 5 minutes.
-  utilization_alarms = {
-    for direction, label in { read = "Read", write = "Write" } : "${direction}_capacity_utilization" => {
-      description                  = "${label} capacity utilization of DynamoDB table ${local.rendered_name} is at or above the threshold. Raise capacity.${direction}_units before throttling starts."
-      evaluation_periods           = 3
-      datapoints_to_alarm          = 3
-      comparison_operator          = "GreaterThanOrEqualToThreshold"
-      threshold                    = lookup(var.alarms.thresholds, "${direction}_capacity_utilization", 80)
-      treat_missing_data           = "notBreaching"
+  table_requests  = { requestParameters = { tableName = [local.table_name, aws_dynamodb_table.this.arn] } }
+  policy_requests = { requestParameters = { resourceArn = [aws_dynamodb_table.this.arn] } }
 
-      metric_queries = {
-        m1 = {
-          metric_name = "Consumed${label}CapacityUnits"
+  alert_patterns = {
+    deleted        = merge(local.table_requests, { eventName = ["DeleteTable"] })
+    changed        = merge(local.table_requests, { eventName = ["UpdateTable", "UpdateTimeToLive"] })
+    backup_changed = merge(local.table_requests, { eventName = ["UpdateContinuousBackups"] })
+    policy_changed = merge(local.policy_requests, { eventName = ["DeleteResourcePolicy", "PutResourcePolicy"] })
+  }
+}
+
+locals {
+  capacity_alarms = {
+    for direction, scaling in local.scaling : "${direction}_capacity" => {
+      threshold   = 90
+      description = "${scaling.label}s use most of capacity.${direction}.max (${scaling.max} units). Raise max before requests are refused, or change to on_demand."
+      queries = {
+        used = {
+          metric_name = "Consumed${scaling.label}CapacityUnits"
           namespace   = "AWS/DynamoDB"
-          dimensions  = local.alarm_dimensions
+          dimensions  = { TableName = local.table_name }
           stat        = "Sum"
           period      = 300
-          return_data = false
         }
-        m2 = {
-          metric_name = "Provisioned${label}CapacityUnits"
-          namespace   = "AWS/DynamoDB"
-          dimensions  = local.alarm_dimensions
-          stat        = "Average"
-          period      = 300
-          return_data = false
-        }
-        e1 = {
-          expression  = "m1 / (m2 * 300) * 100"
-          label       = "${label} capacity utilization (%)"
+
+        percent = {
+          expression  = "used / 300 / ${scaling.max} * 100"
+          label       = "Percent of capacity.${direction}.max"
           return_data = true
         }
       }
     }
   }
 
+  query_alarms = {
+    read_throttles = {
+      select      = "SUM(ReadThrottleEvents)"
+      dimensions  = "TableName"
+      threshold   = 1
+      description = "Reads of the table are refused. Look in Contributor Insights if one key gets most reads, and if max_read_units or capacity.read.max is too low."
+      enabled     = true
+    }
+
+    write_throttles = {
+      select      = "SUM(WriteThrottleEvents)"
+      dimensions  = "TableName"
+      threshold   = 1
+      description = "Writes to the table are refused. Look in Contributor Insights if one key gets most writes, and if max_write_units or capacity.write.max is too low."
+      enabled     = true
+    }
+
+    index_read_throttles = {
+      select      = "SUM(ReadThrottleEvents)"
+      dimensions  = "GlobalSecondaryIndexName, TableName"
+      threshold   = 1
+      description = "Reads of a global index are refused. Find the index in the metrics of the table, then raise its read_units or max_read_units."
+      enabled     = length(var.global_indexes) > 0
+    }
+
+    index_write_throttles = {
+      select      = "SUM(WriteThrottleEvents)"
+      dimensions  = "GlobalSecondaryIndexName, TableName"
+      threshold   = 1
+      description = "A global index is too slow for the writes, and AWS then also refuses writes to the table. Find the index in the metrics of the table, then raise its write_units or max_write_units."
+      enabled     = length(var.global_indexes) > 0
+    }
+
+    system_errors = {
+      select      = "SUM(SystemErrors)"
+      dimensions  = "Operation, TableName"
+      threshold   = 5
+      description = "DynamoDB answers with server errors. Look at the AWS Health Dashboard, and check that the app tries again."
+      enabled     = true
+    }
+
+    replication_delay = {
+      select      = "MAX(ReplicationLatency)"
+      dimensions  = "ReceivingRegion, TableName"
+      threshold   = 60000
+      description = "Changes need too long to reach another Region. Look at the AWS Health Dashboard, and check that the keys of all Regions are enabled."
+      enabled     = local.copies_with_stream
+    }
+
+    kinesis_delay = {
+      select      = "MAX(AgeOfOldestUnreplicatedRecord)"
+      dimensions  = "DelegatedOperation, TableName"
+      threshold   = 3600000
+      description = "Changes wait to get into the Kinesis stream. Give the stream more capacity, and check that its key is enabled. After 168 hours changes are lost."
+      enabled     = var.kinesis_stream != null
+    }
+  }
+
+  possible_alarms = merge(
+    local.capacity_alarms,
+    {
+      for key, alarm in local.query_alarms : key => {
+        threshold   = alarm.threshold
+        description = alarm.description
+        queries = {
+          total = {
+            expression  = "SELECT ${alarm.select} FROM SCHEMA(\"AWS/DynamoDB\", ${alarm.dimensions}) WHERE TableName = '${local.table_name}'"
+            label       = key
+            period      = 300
+            return_data = true
+          }
+        }
+      } if alarm.enabled
+    },
+  )
+
   alarms = {
-    for key, alarm in merge(local.simple_alarms, local.utilization_alarms) : key => alarm
-    if contains(local.alarm_keys, key) && !contains(var.alarms.disabled, key)
+    for key, alarm in local.possible_alarms : key => {
+      description         = alarm.description
+      metric_queries      = alarm.queries
+      evaluation_periods  = 3
+      datapoints_to_alarm = 2
+      comparison_operator = "GreaterThanOrEqualToThreshold"
+      threshold           = lookup(var.alarms.thresholds, key, alarm.threshold)
+      treat_missing_data  = "notBreaching"
+    } if var.alarms.create && !contains(var.alarms.disabled, key)
   }
 }

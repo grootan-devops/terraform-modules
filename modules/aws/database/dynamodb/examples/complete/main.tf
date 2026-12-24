@@ -10,181 +10,249 @@ terraform {
 }
 
 provider "aws" {
-  region = "us-east-1"
+  region = local.region
 }
 
-variable "deployer_role_arn" {
-  description = "Existing IAM role that runs Terraform for this stack (KP1). It selects the key when the table is created or updated."
-  type        = string
+provider "aws" {
+  alias  = "ireland"
+  region = "eu-west-1"
 }
 
-variable "reader_role_arn" {
-  description = "Existing IAM role in this account that reads the table (for example an API service role)."
-  type        = string
+locals {
+  account_id      = "111122223333"
+  partner_account = "444455556666"
+  organization_id = "o-a1b2c3d4e5"
+  region          = "us-east-1"
+  topic_arn       = "arn:aws:sns:${local.region}:${local.account_id}:shop-prod-table-alerts"
+
+  key_policy_statements = {
+    other-accounts-use-the-table = {
+      principals = { AWS = ["*"] }
+      actions    = ["kms:Decrypt"]
+      conditions = [
+        { test = "StringEquals", variable = "aws:PrincipalOrgID", values = [local.organization_id] },
+        { test = "StringEquals", variable = "kms:EncryptionContext:aws:dynamodb:tableName", values = ["shop-prod-orders"] },
+      ]
+    }
+  }
 }
 
-variable "writer_role_arn" {
-  description = "Existing IAM role in this account that writes the table (for example an ingest Lambda execution role)."
-  type        = string
-}
-
-variable "kinesis_stream_arn" {
-  description = "Existing Kinesis data stream in this account and us-east-1 that receives item-level changes."
-  type        = string
-}
-
-variable "alarm_topic_arn" {
-  description = "SNS topic ARN that receives alarm notifications."
-  type        = string
-}
-
-# Key for the table. KP1: the deployer is a key user (broader than AWS's kms:ViaService example; an
-# IAM policy on the deployer scoped to this key is the narrower choice). KP3 and KP4: the reader and
-# writer roles get kms:Decrypt. The roles exist before this apply (IAM eventual consistency).
-# multi_region with a replica in us-west-2 gives the global table replica its key (KP6) with the
-# same key policy.
 module "kms" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
 
-  application  = "orders"
-  environment  = "prod"
-  name         = "orders-table"
-  multi_region = true
+  application           = "shop"
+  environment           = "prod"
+  name                  = "tables"
+  key_policy_statements = local.key_policy_statements
 
-  replicas = {
-    west = { region = "us-west-2" }
-  }
+  service_principals = {
+    cloudwatch = {
+      service            = "cloudwatch.amazonaws.com"
+      actions            = ["kms:GenerateDataKey", "kms:Decrypt"]
+      encryption_context = { "aws:sns:topicArn" = local.topic_arn }
+    }
 
-  key_user_arns = {
-    deployer = var.deployer_role_arn
-  }
-
-  decrypt_only_arns = {
-    reader = var.reader_role_arn
-    writer = var.writer_role_arn
+    events = {
+      service            = "events.amazonaws.com"
+      actions            = ["kms:GenerateDataKey", "kms:Decrypt"]
+      encryption_context = { "aws:sns:topicArn" = local.topic_arn }
+    }
   }
 }
 
-module "dynamodb" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/dynamodb?ref=<version>"
+module "kms_ireland" {
+  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
+  providers = { aws = aws.ireland }
 
-  application = "orders"
+  application           = "shop"
+  environment           = "prod"
+  name                  = "tables"
+  key_policy_statements = local.key_policy_statements
+}
+
+module "alerts" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
+
+  application = "shop"
   environment = "prod"
-  name        = "orders"
+  name        = "table-alerts"
   kms_key_arn = module.kms.arn
 
-  tags = {
-    DataClass = "confidential"
-  }
-
-  key = {
-    hash  = { name = "pk", type = "S" }
-    range = { name = "sk", type = "S" }
-  }
-
-  global_secondary_indexes = {
-    by_status = {
-      hash_keys  = [{ name = "status", type = "S" }]
-      range_keys = [{ name = "created_at", type = "N" }]
-    }
-    by_customer = {
-      hash_keys          = [{ name = "tenant_id", type = "S" }, { name = "customer_id", type = "S" }]
-      projection_type    = "INCLUDE"
-      non_key_attributes = ["total", "currency"]
+  policy_statements = {
+    AlarmsAndEvents = {
+      actions            = ["SNS:Publish"]
+      service_principals = ["cloudwatch.amazonaws.com", "events.amazonaws.com"]
+      conditions         = [{ test = "StringEquals", variable = "aws:SourceAccount", values = [local.account_id] }]
     }
   }
+}
 
-  local_secondary_indexes = {
-    by_updated = {
-      range_key       = { name = "updated_at", type = "N" }
-      projection_type = "KEYS_ONLY"
+module "orders" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/dynamodb?ref=<version>"
+
+  application         = "shop"
+  environment         = "prod"
+  name                = "orders"
+  tags                = { Team = "orders" }
+  table_class         = "STANDARD"
+  encryption          = "customer_key"
+  kms_key_arn         = module.kms.arn
+  deletion_protection = true
+  partition_key       = { name = "customer_id" }
+  sort_key            = { name = "ordered_at", type = "N" }
+
+  global_indexes = {
+    by-state = {
+      partition_keys  = [{ name = "country" }, { name = "state" }]
+      sort_keys       = [{ name = "ordered_at", type = "N" }]
+      attributes      = ["email", "total"]
+      max_read_units  = 1000
+      max_write_units = 1000
     }
   }
 
-  capacity = {
-    mode                      = "on_demand"
-    on_demand_max_read_units  = 4000
-    on_demand_max_write_units = 2000
+  local_indexes = {
+    by-total = { sort_key = { name = "total", type = "N" }, attributes = [] }
   }
 
-  table = {
-    table_class         = "STANDARD"
-    deletion_protection = true
-    pitr_recovery_days  = 35
+  capacity               = { mode = "on_demand", max_read_units = 2000, max_write_units = 1000 }
+  ttl                    = { attribute_name = "delete_after", enabled = true }
+  point_in_time_recovery = { enabled = true, days = 35 }
+
+  replicas = {
+    eu-west-1 = { kms_key_arn = module.kms_ireland.arn, deletion_protection = true, point_in_time_recovery = true }
   }
 
   stream = {
-    enabled   = true
-    view_type = "NEW_AND_OLD_IMAGES"
+    view_type   = "NEW_AND_OLD_IMAGES"
+    reader_arns = { partner = "arn:aws:iam::${local.partner_account}:role/order-events" }
   }
 
-  ttl = {
-    attribute_name = "expires_at"
+  kinesis_stream = {
+    arn            = "arn:aws:kinesis:${local.region}:${local.account_id}:stream/shop-prod-changes"
+    time_precision = "MICROSECOND"
   }
 
-  contributor_insights = {
-    enabled   = true
-    mode      = "THROTTLED_KEYS"
-    gsi_names = ["by_status"]
-  }
+  reader_arns = { reports = "arn:aws:iam::${local.partner_account}:role/reports" }
+  writer_arns = { returns = "arn:aws:iam::${local.partner_account}:role/returns" }
 
-  reader_role_arns = {
-    api = var.reader_role_arn
-  }
-
-  writer_role_arns = {
-    ingest = var.writer_role_arn
-  }
-
-  kinesis = {
-    enabled    = true
-    stream_arn = var.kinesis_stream_arn
-  }
-
-  # Global table replica in us-west-2 (needs the stream above with NEW_AND_OLD_IMAGES and on-demand
-  # capacity). deletion_protection and point_in_time_recovery default to true.
-  replicas = {
-    "us-west-2" = {
-      # A multi-Region replica key has the primary's ARN with its own Region.
-      kms_key_arn = replace(module.kms.arn, "us-east-1", "us-west-2")
+  policy_statements = {
+    OrganizationReads = {
+      effect     = "Allow"
+      actions    = ["dynamodb:GetItem", "dynamodb:Query"]
+      principals = [{ type = "AWS", identifiers = ["*"] }]
+      conditions = [
+        { test = "StringEquals", variable = "aws:PrincipalOrgID", values = [local.organization_id] },
+        { test = "StringEquals", variable = "aws:PrincipalTag/Team", values = ["reporting"] },
+      ]
     }
   }
+
+  contributor_insights = { enabled = true, mode = "THROTTLED_KEYS", indexes = ["by-state"] }
 
   alarms = {
     create        = true
-    sns_topic_arn = var.alarm_topic_arn
-    thresholds = {
-      read_key_range_throttle = 5
+    sns_topic_arn = module.alerts.arn
+    disabled      = ["system_errors"]
+    thresholds    = { replication_delay = 30000 }
+  }
+
+  alerts = {
+    problems = {
+      sns_topic_arn = module.alerts.arn
+      events        = ["backup_changed", "deleted", "policy_changed"]
+      enabled       = true
     }
   }
 }
 
-output "table_arn" {
-  description = "Table ARN."
-  value       = module.dynamodb.arn
+module "sessions" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/dynamodb?ref=<version>"
+
+  application   = "shop"
+  environment   = "prod"
+  name          = "sessions"
+  encryption    = "aws_key"
+  partition_key = { name = "session_id" }
+
+  global_indexes = {
+    by-user = { partition_keys = [{ name = "user_id" }], read_units = 20, write_units = 50 }
+  }
+
+  capacity = {
+    mode  = "provisioned"
+    read  = { min = 20, max = 400, target_percent = 70 }
+    write = { min = 10, max = 50, target_percent = 70 }
+  }
 }
 
-output "stream_arn" {
-  description = "DynamoDB stream ARN, for a compute/lambda event source."
-  value       = module.dynamodb.stream_arn
+module "payments" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/dynamodb?ref=<version>"
+
+  application        = "shop"
+  environment        = "prod"
+  name               = "payments"
+  kms_key_arn        = module.kms.arn
+  partition_key      = { name = "payment_id" }
+  replicas           = { eu-west-1 = { kms_key_arn = module.kms_ireland.arn } }
+  strong_consistency = { witness_region = "eu-west-2" }
 }
 
-output "replica_arns" {
-  description = "Replica Region to replica table ARN."
-  value       = module.dynamodb.replica_arns
+module "products" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/dynamodb?ref=<version>"
+
+  application   = "shop"
+  environment   = "prod"
+  name          = "products"
+  table_name    = "shop-product-list"
+  kms_key_arn   = module.kms.arn
+  partition_key = { name = "product_id" }
+
+  import_from_s3 = {
+    bucket        = "shop-prod-imports"
+    key_prefix    = "products/"
+    bucket_owner  = local.account_id
+    format        = "CSV"
+    compression   = "GZIP"
+    csv_delimiter = ";"
+  }
 }
 
-output "replica_stream_arns" {
-  description = "Replica Region to the replica's stream ARN."
-  value       = module.dynamodb.replica_stream_arns
+module "orders_of_monday" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/dynamodb?ref=<version>"
+
+  application   = "shop"
+  environment   = "prod"
+  name          = "orders-of-monday"
+  kms_key_arn   = module.kms.arn
+  partition_key = { name = "customer_id" }
+
+  restore = {
+    table_arn = "arn:aws:dynamodb:${local.region}:${local.account_id}:table/shop-prod-old-orders"
+    date_time = "2026-12-21T08:00:00Z"
+  }
 }
 
-output "index_arns" {
-  description = "Index name to index ARN."
-  value       = module.dynamodb.index_arns
+module "orders_app" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
+
+  application      = "shop"
+  environment      = "prod"
+  name             = "orders-app"
+  trusted_services = ["lambda.amazonaws.com"]
+
+  inline_policies = {
+    read-orders  = { json = module.orders.reader_policy_json }
+    write-orders = { json = module.orders.writer_policy_json }
+    read-changes = { json = module.orders.stream_reader_policy_json }
+  }
 }
 
-output "alarm_arns" {
-  description = "Alarm key to alarm ARN."
-  value       = module.dynamodb.alarm_arns
+output "orders" {
+  description = "What the app needs: the name in its own Region, and the stream for its event source."
+  value = {
+    name       = module.orders.name
+    stream_arn = module.orders.stream_arn
+    ireland    = module.orders.replica_arns["eu-west-1"]
+  }
 }

@@ -1,98 +1,350 @@
 # AWS Keyspaces Module
 
-Creates one Amazon Keyspaces (for Apache Cassandra) keyspace in the provider's Region and any number
-of tables in it, keyed by table name. Every table is on-demand, has point-in-time recovery on and is
-encrypted with the caller's customer managed KMS key. Optional CloudWatch alarms per table. Outputs
-reader and writer IAM policy JSON for the caller to attach to its own roles.
+Creates one keyspace in Amazon Keyspaces with its tables, for apps that use Apache Cassandra drivers. There are no servers. It can
+also add tables to a keyspace that another call owns, and copy a keyspace to other Regions.
+
+With only the required inputs and one table you get a table that is encrypted with your KMS key, that you can restore to any second
+of the last 35 days, and that you pay for each request.
+
+> **Before you change something**
+>
+> - **A table that is removed or renamed in `tables` is deleted**, and so are all tables when this call is removed.
+> - Changes that AWS cannot make in a table **stop the plan**, and the message says what to do. Without this stop, Terraform would delete the
+>   table and its backup.
+> - If the plan says that a table `will be created` although you had it before, do not apply. [Restore it](#restore-a-table) first.
+>
+> See [Changes that delete data](#changes-that-delete-data).
 
 ### Architecture & Managed Resources
 
-| Resource | Owned | Created when |
+```mermaid
+flowchart LR
+  kms[security/kms] -->|kms_key_arn| table
+  keyspace["aws_keyspaces_keyspace.this[0]"] --> table["aws_keyspaces_table.this[name]"]
+  other[Another call of this module] -->|id to keyspace_name, create_keyspace = false| table
+  table -->|capacity| scaling["aws_appautoscaling_target and policy.this[name/read, name/write]"]
+  keyspace -->|replica_regions| copy[Copy in another Region]
+  table -->|metrics| alarms["observability/cloudwatch/alarm"] --> sns[Your SNS topic]
+  table -->|CloudTrail events| rule["aws_cloudwatch_event_rule.alert[label]"] --> sns
+  table -->|reader_policy_json, writer_policy_json| role[security/iam/role]
+```
+
+| Resource | Created | Controlled by |
 | --- | --- | --- |
-| `aws_keyspaces_keyspace.this` | Yes | Always. Name `<application>_<environment>_<name>`, `SINGLE_REGION` replication |
-| `aws_keyspaces_table.this[<key>]` | Yes | One per `tables` entry. Table name = map key |
-| `module.alarms[<table_key>]` (`observability/cloudwatch/alarm`) | Yes | `alarms.create = true`, one instance per table |
-| `data.aws_kms_key.this`, `data.aws_caller_identity.current` | Read | Always (inline key check, standard 03 section 3.3) |
-| `data.aws_partition.current`, `data.aws_region.current` | Read | Always (system keyspace ARN, ViaService suffix) |
-| `data.aws_iam_policy_document.reader["this"]` / `.writer["this"]` | Read | `tables` is not empty |
-| KMS key, key policy, grants | Referenced | Never created. Pass `kms_key_arn` |
-| IAM roles | Referenced | Never created. Attach `reader_policy_json` / `writer_policy_json` to roles you build with `security/iam/role` |
+| `aws_keyspaces_keyspace.this[0]` | Not with `create_keyspace = false` | `application`, `environment`, `name`, `keyspace_name`, `replica_regions` |
+| `aws_keyspaces_table.this["<table>"]` | One for each entry | `tables`, `encryption`, `kms_key_arn` |
+| `aws_appautoscaling_target.this["<table>/read"]`, `/write`, and `aws_appautoscaling_policy.this` | For tables with `capacity` | `tables[*].capacity` |
+| `module.alarms` | With `alarms.create = true` | `alarms` |
+| `aws_cloudwatch_event_rule.alert["<label>"]` and its target | One for each entry | `alerts` |
 
-Not in scope: provisioned capacity, auto scaling, multi-Region replication, client-side
-timestamps, CDC streams, user-defined types, AWS Backup plans.
+#### Names
 
-Encryption is set per table; the keyspace has no encryption argument. Fixed arguments:
-`capacity_specification.throughput_mode = PAY_PER_REQUEST`,
-`encryption_specification.type = CUSTOMER_MANAGED_KMS_KEY` with the checked key ARN,
-`point_in_time_recovery.status = ENABLED`, `replication_specification.replication_strategy =
-SINGLE_REGION`. The `region` and `timeouts` arguments are not used.
+- The keyspace is `<application>_<environment>_<name>`: Cassandra names have no `-`, so each `-` becomes a `_`.
+- AWS allows 48 characters. A longer name fails at plan. Set a shorter `keyspace_name`.
+- Keyspaces and tables have only lowercase letters, digits and `_`: with capitals every query would need quotes.
+- A name must not start with `system`. Every client may read `system*`, because drivers need these tables.
+- Tags, alarms and alerts keep `<application>-<environment>-<name>`.
 
-**Naming.** Keyspace names allow only letters, digits and underscores (at most 48 characters), so
-the keyspace name is `<application>_<environment>_<name>` and `application` and `name` are
-`^[a-z][a-z0-9_]*$`. The module does not truncate: a rendered name over 48 characters fails at plan.
-The `Name` tag keeps the hyphenated form `<application>-<environment>-<name>` (standard 12), and
-each table's `Name` tag is `<application>-<environment>-<name>-<table_key>`.
+#### Choosing inputs
 
-**High availability.** Keyspaces is Regional and stores three copies of each table across
-Availability Zones; there is no AZ setting, so the module has no `ha` input. Multi-Region
-replication is out of scope. The recovery path is PITR (below).
+| You need | Use |
+| --- | --- |
+| An app that reads, or that reads and writes | `reader_policy_json` or `writer_policy_json` on its role |
+| Rows that delete themselves after some time | `ttl = { default_seconds = 86400 }`. With `ttl = {}` only rows with their own time |
+| The app decides which write is the last | `client_side_timestamps = true` |
+| A value once for all rows of a partition | `static_columns` |
+| Steady traffic that you know | `capacity`, see [Capacity](#capacity) |
+| Tables of another team in the same keyspace | A second call with `create_keyspace = false` and `keyspace_name = module.<first>.id` |
+| The same data near users in other Regions | `replica_regions`, see [Copies in other Regions](#copies-in-other-regions) |
+| A message when something is wrong or deleted | `alarms` and `alerts` |
+
+#### Tables
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `columns` | Required | Name to type. All columns, also those of the keys |
+| `partition_key` | Required | List of columns that decide where a row is stored. Choose columns with many different values |
+| `clustering_key` | `[]` | List of `{ name, order }` that sorts the rows in a partition. `order` is `ASC` (default) or `DESC` |
+| `static_columns` | `[]` | Columns with one value for the whole partition. Need a `clustering_key` |
+| `ttl` | `null` | Turns on Time to Live. **AWS cannot turn it off again**, only the default time can go |
+| `client_side_timestamps` | `false` | **AWS cannot turn it off again**, so back to `false` stops the plan |
+| `point_in_time_recovery` | `true` | Restore to any second of the last 35 days. `false` deletes the backup at once |
+| `capacity` | `null` | `{ read, write }`, each `{ min, max, target_percent = 70 }`. `null`: you pay for each request |
+
+- **Types:** `ascii`, `bigint`, `blob`, `boolean`, `counter`, `date`, `decimal`, `double`, `float`, `inet`, `int`, `smallint`, `text`,
+  `time`, `timestamp`, `timeuuid`, `tinyint`, `uuid`, `varint`, and `list<type>`, `set<type>` and `map<type, type>`
+  of them. Use `text` for `varchar`, it is the same.
+- The provider takes no `frozen<...>` with something inside and no deeper types. `tuple` is left out: nobody knows yet in which form AWS
+  returns it, and another form would look like a change.
+- Key columns cannot be `counter`, `list`, `set` or `map`. A table with a `counter` has only counters next to the key.
+- **A new column needs two steps:** write it here and plan. The plan stops and shows an AWS CLI command. Run it, then apply. Why: the provider
+  cannot tell a new column from a renamed one, and after a rename it deletes the table in the next run.
+- A column that somebody adds with CQL stops the plan until it is here too.
+
+#### Changes that delete data
+
+| Change | Effect |
+| --- | --- |
+| A table removed or renamed in `tables` | **Deletes the table** |
+| `create_keyspace` from `true` to `false`, or this call removed | **Deletes the keyspace and all tables**, also those of other calls |
+| A table was deleted outside Terraform, and the plan says `will be created` | **An apply makes it empty, and its backup is lost.** Do not apply. [Restore it](#restore-a-table) first |
+| `partition_key`, `clustering_key`, `static_columns`, a column removed, renamed or with another type, `client_side_timestamps` back to `false` | The plan stops. AWS cannot do it in the same table |
+| A new column, `client_side_timestamps = true` | The plan stops and shows an AWS CLI command. Run it, then apply |
+| Another name of the keyspace, also through `application`, `environment` or `name` | The plan stops. Keep the old name with `keyspace_name` |
+| `capacity` added or removed, `replica_regions` | The plan stops and says what to do |
+| `encryption`, `kms_key_arn`, `point_in_time_recovery`, `ttl`, `min` and `max` of `capacity`, `tags` | In place, no data is lost |
+
+- **Why a replaced table is lost for good:** the new table has the same name, and AWS then no longer restores the old one. A table that is only
+  deleted can be restored for 35 days, see [Restore a table](#restore-a-table).
+- You really want a new, empty table? `terraform plan -replace='module.<call>.aws_keyspaces_table.this["<table>"]'` opens the stop.
+- To change a key without loss, add a second table with a new name, copy the rows, change the app, then remove the first table.
+- Look for `must be replaced` in each plan. AWS has no deletion protection for Keyspaces.
+- To protect a table, take `cassandra:Drop` and `cassandra:DropMultiRegionResource` away from the people and pipelines that never
+  delete tables, with a Deny in their policy or permissions boundary.
+
+#### Capacity
+
+| | Without `capacity` (default) | With `capacity` |
+| --- | --- | --- |
+| You pay for | Each request | The units each second, also when nobody uses them |
+| Limit | Double the last peak at once, more within about 30 minutes | `max` |
+| Scaling | AWS | Application Auto Scaling keeps the use near `target_percent` (20 to 90) |
+| Works with `replica_regions` | Yes | No, the plan stops |
+
+- AWS changes the units between `min` and `max`. Terraform ignores that (`ignore_changes`), so a plan never sets them back.
+- For a fixed capacity, use the same `min` and `max`. A new `min` or `max` works in place.
+- **To add or remove `capacity` later**, the plan stops and shows an AWS CLI command. Run it, then apply again. The table and its data
+  stay. Why: the provider cannot change the mode and leave the units to the scaling at the same time.
+- AWS allows the change back to paying for each request only once in 24 hours, and not in the first 24 hours of a table.
+- There is no auto scaling in `me-central-1` (UAE), so the plan stops there.
+
+#### Copies in other Regions
+
+`replica_regions = ["eu-west-1"]` makes a keyspace that every listed Region can read **and write**. AWS copies each write in about a
+second. If two Regions change the same row, the last write wins.
+
+- **Only with `encryption = "aws_key"`.** AWS does not support customer managed keys for copied tables.
+- **Only without `capacity`.** AWS supports it, but the provider cannot send it.
+- Client-side timestamps are on for every table. AWS needs them.
+- `ttl` must be right from the start. AWS cannot change it on a copied table.
+- Terraform shows and changes only the own Region. New tags and a new `point_in_time_recovery` reach only the tables there.
+- At most 5 Regions, a limit of the provider. Not in the GovCloud and China Regions. A Region that is off by default must be on.
+
+The provider would delete the keyspace to change the Regions, so this module stops the plan. **Add a Region like this:**
+
+1. Set `encryption = "aws_key"` and remove `capacity`, if the tables have them, and apply.
+2. Run this with **all** Regions, also the old ones. AWS copies the data and takes a price for each GB:
+
+   ```bash
+   aws keyspaces update-keyspace --keyspace-name <name> --client-side-timestamps '{"status": "ENABLED"}' \
+     --replication-specification '{"replicationStrategy": "MULTI_REGION", "regionList": ["us-east-1", "eu-west-1"]}'
+   ```
+
+3. Wait until `aws keyspaces get-keyspace` says `ACTIVE` for each Region.
+4. Set `replica_regions` here **and in every call that adds tables** to this keyspace. Without it the plan of that call
+   stops. Apply.
+
+AWS cannot remove a Region from a keyspace.
+
+#### Who can use the tables
+
+| Reader or writer | How |
+| --- | --- |
+| Role of this account | `reader_policy_json` or `writer_policy_json` in `inline_policies` of `security/iam/role` |
+| Another account | It takes a role of **this** account that has one of these policies (`trusted_principals`). Keyspaces has no resource policy |
+| App in a VPC without internet | An interface endpoint for `com.amazonaws.<region>.cassandra` with `network/vpc-endpoint`, port 9142 |
+
+- Both policies also read `system*`. Every driver reads these tables when it connects. They have names and
+  settings of keyspaces and tables, but no rows.
+- The writer reads too. It cannot create, change or delete a table.
+- With a VPC endpoint, the role also needs `ec2:DescribeNetworkInterfaces` and `ec2:DescribeVpcEndpoints` on `*`, so that the driver
+  finds all addresses. The complete example has it.
+- Apps connect to `cassandra.<region>.amazonaws.com:9142` with TLS and the SigV4 plugin of their driver, and write with
+  `LOCAL_QUORUM`.
+
+#### Key policy
+
+Keyspaces uses the key with the rights of the caller. The key of `security/kms` lets IAM policies of the account decide, so these
+rights can be in the IAM policy of the role. Limit them with the condition `kms:ViaService` = `cassandra.*.amazonaws.com`. The `*` for
+the Region is needed.
+
+| Who | Needs on the key |
+| --- | --- |
+| The role that runs Terraform | `kms:Encrypt`, `kms:Decrypt`, `kms:ReEncrypt*`, `kms:GenerateDataKey*`, `kms:DescribeKey`, `kms:CreateGrant` |
+| A reader or writer | `kms:Decrypt`. Both policy outputs have it |
+
+- Keyspaces makes a grant on the key for each table. If you revoke it, AWS cannot use the table.
+- **If the key is disabled or will be deleted, nobody can read the tables, and after 7 days AWS deletes them.** AWS then keeps a
+  backup for 35 days, which needs the same key.
+- AWS describes the right of the caller, but its own example of the CloudTrail event shows the service. If readers need `kms:Decrypt`
+  is therefore not confirmed.
+
+#### Restore a table
+
+```bash
+aws keyspaces restore-table --source-keyspace-name <keyspace> --source-table-name orders \
+  --target-keyspace-name <keyspace> --target-table-name orders_restored --restore-timestamp 2026-12-24T10:00:00Z
+```
+
+1. A restore always makes a new table. A deleted table can only go back to the time when it was deleted: leave out the time.
+2. **Do not create a new table with the old name first.** Remove the table from `tables` before the next apply.
+3. Add `orders_restored` to `tables`, and import it: `import { to = module.<call>.aws_keyspaces_table.this["orders_restored"], id = "<keyspace>/orders_restored" }`.
+4. Tags, alarms and IAM rights are not restored. The apply makes them. Change the name in the app.
+
+It takes 20 minutes or more, also for a small table. A copied table needs recovery in all its Regions, and a target with the same Regions.
+
+#### Accounts and Regions
+
+| Need | How |
+| --- | --- |
+| Create it in another account | One call for each account: `providers = { aws = aws.<alias> }` |
+| Use it from another account | A role of this account that the other account may take, see [Who can use the tables](#who-can-use-the-tables) |
+| Create it in another Region | One call for each Region: `providers = { aws = aws.<alias> }`, with a key of that Region |
+| Copy it to other Regions | `replica_regions`, see [Copies in other Regions](#copies-in-other-regions) |
+
+#### Argument coverage
+
+Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that sets it.
+
+| Resource | Argument | Input |
+| --- | --- | --- |
+| `aws_keyspaces_keyspace` | `name` | `application`, `environment`, `name`, or `keyspace_name` |
+| | `replication_specification` | `replica_regions` |
+| | `timeouts` | Always 10 minutes. The default of 1 minute is short for copies |
+| `aws_keyspaces_table` | `keyspace_name` | The keyspace of this call, or `keyspace_name` |
+| | `table_name`, `schema_definition` | The key of `tables`, `columns`, `partition_key`, `clustering_key`, `static_columns` |
+| | `capacity_specification` | `capacity`, with `min` as the first units |
+| | `default_time_to_live`, `ttl` | `ttl` |
+| | `client_side_timestamps`, `point_in_time_recovery` | Same name |
+| | `encryption_specification` | `encryption`, `kms_key_arn` |
+| | `comment`, `timeouts` | Not used, see [Not covered](#not-covered) |
+| `aws_appautoscaling_target` | `min_capacity`, `max_capacity`, and the names of the table | `capacity` |
+| | `role_arn`, `suspended_state` | Not used, see [Not covered](#not-covered) |
+| `aws_appautoscaling_policy` | `target_tracking_scaling_policy_configuration` | `capacity.*.target_percent` |
+| | Cooldowns, `disable_scale_in`, step and predictive scaling | Not used, see [Not covered](#not-covered) |
+| All | `tags` | `tags` plus the governance tags |
+| | `region` | Not an input: the Region of the provider |
+
+#### Not covered
+
+| Left out | Reason |
+| --- | --- |
+| `comment` of a table | **Every change of the text would delete the table.** Use `tags` |
+| `timeouts` of a table | 10 and 30 minutes are the default |
+| Cooldowns, `disable_scale_in`, scheduled and other scaling | The default is good for most tables. `role_arn` is always the role of AWS |
+| `varchar` | The same as `text`. It is not confirmed which name AWS returns, and another name would look like a change |
+
+#### What this module cannot set
+
+The Terraform provider has no argument for these settings (checked with 6.75.0 on 2026-12-24).
+
+| Setting | How to set it | Recommendation |
+| --- | --- | --- |
+| Change data capture (CDC) streams | `aws keyspaces update-table --cdc-specification` | A plan does not show it. A replaced table loses it |
+| Warm throughput (pre-warming) | `aws keyspaces update-table --warm-throughput-specification` | Before a big import or event. It costs once |
+| User-defined types | `CREATE TYPE` in CQL, and also the table that uses it | Such a table cannot be in `tables` |
+| `frozen<...>` with collections, tuples | `CREATE TABLE` in CQL | Such a table cannot be in `tables` |
+| Provisioned capacity of copied tables, also for each Region | `aws keyspaces create-table` with `--replica-specifications` and `--auto-scaling-specification` | Stay without `capacity` |
+| Add a Region | `aws keyspaces update-keyspace` | See [Copies in other Regions](#copies-in-other-regions) |
+| Change the capacity mode while AWS scales | `aws keyspaces update-table` | See [Capacity](#capacity) |
+| Partitioner of the account | CQL, see [this page](https://docs.aws.amazon.com/keyspaces/latest/devguide/working-with-partitioners-change.html) | Leave the default |
+
+#### What Terraform does not show
+
+- The units that the auto scaling has set, and who uses the tables.
+- Settings of the tables in other Regions, streams and warm throughput.
+- `ttl` that was removed here: AWS keeps it on, and **each plan shows the change again**. Leave `ttl = {}`.
 
 ### Security & Compliance Guardrails
 
-- **Encryption at rest** with the caller's customer managed key on every table, always. No AWS
-  owned key fallback. The inline key check fails the plan unless the key is enabled, customer
-  managed, `SYMMETRIC_DEFAULT`, `ENCRYPT_DECRYPT` and in the caller's account. The module does not
-  check that the key is in the provider's Region; use a key in the same Region as the tables.
-- **Encryption in transit.** Keyspaces accepts only TLS connections (port 9142); there is no
-  setting to turn TLS off.
-- **No public exposure.** Keyspaces has no resource-based policy. Access is the IAM identity
-  policy only; the module writes the policy JSON and attaches nothing.
-- **Least privilege.** Readers get `cassandra:Select`; writers get `cassandra:Select` and
-  `cassandra:Modify` (Modify on the module's tables only). KMS actions are explicit (no wildcards)
-  and scoped with `kms:ViaService = cassandra.*.<dns suffix>`.
-- **Wildcards AWS requires (standard 03 section 3.4).** The `Select` statement includes
-  `arn:<partition>:cassandra:<region>:<account>:/keyspace/system*`: CQL drivers read the system
-  keyspaces on every connection, and AWS documents this resource. The `kms:ViaService` value uses
-  `cassandra.*` so the policy is not tied to one Region's endpoint name.
-- **No guardrails** (no SCP, RCP or deny statements). No `permissions_boundary_arn`, because the
-  module creates no role.
-- **Logging.** Keyspaces has no service log the module can configure, so there is no log group and
-  no `logging` input. Data-plane audit is CloudTrail data events for `AWS::Cassandra::Table`,
-  configured on a trail the caller owns.
-- **Backup (standard 03 section 3.2).** Native PITR is the control and is always on (35-day window,
-  fixed by AWS). Keyspaces is not in the AWS Backup feature availability table, so the module
-  creates no vault or plan.
-- Security best practices:
-  https://docs.aws.amazon.com/keyspaces/latest/devguide/best-practices-security.html
+- **Changes stop at plan when Terraform would replace a table for them.** Only a table or call that you remove is deleted.
+- **The key is checked before anything is created:** enabled, yours, symmetric, and in the same account and Region.
+- **Least privilege:** the policies name only the tables of this call. The one wildcard is `system*`, which AWS requires.
+- Names of keyspaces, tables and columns, and tags, are not secret. Never write personal data there.
+
+#### Baseline features
+
+| Feature | Behaviour |
+| --- | --- |
+| Deletion protection | AWS has none. A deleted table with point-in-time recovery can be restored for 35 days, a replaced one cannot. `alerts` tells you |
+| Backup and recovery | Point-in-time recovery is on by default, always 35 days. AWS Backup does not support Keyspaces |
+| KMS encryption | Your key by default, `aws_key` as a choice and with `replica_regions`. No `off`: AWS always encrypts |
+| Encryption in transit | Keyspaces takes only TLS 1.2 or newer |
+| Logs | Keyspaces writes no log to CloudWatch Logs. CloudTrail records changes, and reads and writes of rows if your trail has data events for `AWS::Cassandra::Table` |
+| Alarms and alerts | Both, off by default |
+| IAM | No role. `reader_policy_json` and `writer_policy_json` name only these tables. AWS makes its own roles for scaling and copies |
+| Public access | The endpoint of AWS is public, like that of every AWS service, but each request needs a signature of IAM. There is no switch |
+| High availability | Three copies in more than one zone, managed by AWS. Copies in other Regions with `replica_regions`, off by default |
+| Secrets | None. Use roles, not the service-specific passwords of IAM users |
+| Cost | Without `capacity` you pay for requests, storage and backup. `ttl` deletes old rows, and each delete has a price |
+
+#### Alarms
+
+Off by default. `create = true` makes them for every table, with the key `<table>_<alarm>`.
+
+| Alarm | Goes off when | Default |
+| --- | --- | --- |
+| `read_throttles`, `write_throttles` | AWS refuses requests because the capacity is used up | 10 in 5 minutes |
+| `hot_partitions` | One partition gets too much traffic | 10 in 5 minutes |
+| `connection_limit` | A connection has more than 3000 requests a second | 10 in 5 minutes |
+| `system_errors` | Keyspaces has errors of its own | 5 in 5 minutes |
+| `user_errors` | Clients send wrong requests | 10 in 5 minutes |
+| `read_units`, `write_units` | The table uses more units a second (average of 5 minutes) | 90 percent of `max` with `capacity`. Without it, only with an entry in `thresholds` |
+| `replication_latency` | A write needs too long to another Region | 60000 milliseconds. Only with `replica_regions` |
+
+- `disabled` and `thresholds` take `system_errors` for all tables, or `orders_system_errors` for one. One table wins over all, and
+  `disabled` wins over `thresholds`.
+- The alarms see only the requests of their own Region.
+- AWS does not say which values the dimension `Operation` has, so the alarms use Metrics Insights queries that add them up.
+- **AWS allows 200 alarms with Metrics Insights in a Region**, for all modules together. Each table uses 7 of them, 8 with `replica_regions`. With
+  many tables turn some off with `disabled`.
+- AWS writes that `UserErrors` counts for the whole account, but lists it for each table. Which one is right is not confirmed.
+- `ReplicationLatency` has no keyspace, so a table with the same name in another keyspace counts too.
+
+#### Alerts
+
+Off by default. Each entry sends its events to one SNS topic. `enabled = false` pauses it.
+
+| Event | When |
+| --- | --- |
+| `table_deleted` | A table of this call is deleted, also by Terraform |
+| `table_changed` | Somebody changes a column, a setting or a tag. Changes by the auto scaling are left out |
+| `keyspace_deleted` | The keyspace is deleted. AWS deletes its tables with it |
+| `keyspace_changed` | A Region changes |
+
+- **You need a CloudTrail trail in this Region.** Without it nothing arrives.
+- The topic must allow `events.amazonaws.com`, and so must its key. The complete example shows both.
+- A change that somebody makes in another Region of a copied keyspace is an event there, not here.
+- AWS shows examples of these events only for CQL. Calls of the AWS CLI and Terraform have the same names,
+  but that their request fields are the same is not confirmed.
 
 ## Requirements & Providers
 
 | Name | Version |
 | --- | --- |
-| Terraform | `>= 1.17.0` |
-| `hashicorp/aws` | `>= 6.75.0` |
+| terraform | `>= 1.17.0` |
+| aws (`hashicorp/aws`) | `>= 6.75.0` |
 
-Validated against `hashicorp/aws` **6.75.0** with Terraform 1.17.3 (plan and mock tests only). The
-module declares no `provider` block and no `region` input; the calling stack's provider sets the
-Region. Child module: `observability/cloudwatch/alarm` (same repository and release).
+Tested with Terraform 1.17.3 and provider 6.75.0, without AWS: the sandbox test has not run yet. On 2026-12-24 Keyspaces was in none of
+the AWS lists of retired services, and no argument in use was deprecated in the provider.
 
 ## Usage Examples
 
 ### Minimal Working Example
 
 ```hcl
-module "keyspaces" {
+module "orders" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/keyspaces?ref=<version>"
 
-  application = "orders"
+  application = "shop"
   environment = "dev"
   name        = "orders"
-  kms_key_arn = var.kms_key_arn
+  kms_key_arn = "arn:aws:kms:us-east-1:111122223333:key/1a2b3c4d-1a2b-4c3d-8e4f-1a2b3c4d5e6f"
 
   tables = {
     orders = {
-      columns        = { order_id = "uuid", status = "text" }
-      partition_keys = ["order_id"]
+      columns       = { order_id = "uuid", status = "text" }
+      partition_key = ["order_id"]
     }
   }
 }
@@ -100,193 +352,311 @@ module "keyspaces" {
 
 ### Complete Production Example
 
-```hcl
-module "keyspaces" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/keyspaces?ref=<version>"
+1. `orders` uses your key and has three tables: `orders` with every field of the schema, `stock` with fixed limits for its capacity, and
+   `carts`, which forgets each cart after 7 days. It has alarms and two alerts.
+2. `reports` adds a table to the same keyspace, from its own call.
+3. `sessions` has a copy in Ireland, so it uses the key of AWS.
+4. `app_role` writes orders and sessions and reads reports. `partner_role` lets a role of another account read the reports.
 
-  application = "orders"
+`replica_regions` cannot be combined with `customer_key` or `capacity`, so `sessions` is its own call. The role `reporting` in the other
+account must exist before the first apply. All IDs are placeholders.
+
+```hcl
+terraform {
+  required_version = ">= 1.17.0"
+
+  required_providers {
+    aws = {
+      source  = "hashicorp/aws"
+      version = ">= 6.75.0"
+    }
+  }
+}
+
+provider "aws" {
+  region = local.region
+}
+
+locals {
+  account_id      = "111122223333"
+  partner_account = "444455556666"
+  region          = "us-east-1"
+  topic_arn       = "arn:aws:sns:${local.region}:${local.account_id}:shop-prod-database-alerts"
+}
+
+module "kms" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
+
+  application = "shop"
   environment = "prod"
-  name        = "orders"
+  name        = "orders-tables"
+
+  service_principals = {
+    for service in ["cloudwatch", "events", "sns"] : service => {
+      service            = "${service}.amazonaws.com"
+      actions            = ["kms:Decrypt", "kms:GenerateDataKey"]
+      encryption_context = { "aws:sns:topicArn" = local.topic_arn }
+    }
+  }
+}
+
+module "alerts" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
+
+  application = "shop"
+  environment = "prod"
+  name        = "database-alerts"
   kms_key_arn = module.kms.arn
 
-  tags = { DataClass = "confidential" }
+  policy_statements = {
+    AlarmsAndEvents = {
+      actions            = ["SNS:Publish"]
+      service_principals = ["cloudwatch.amazonaws.com", "events.amazonaws.com"]
+      conditions         = [{ test = "StringEquals", variable = "aws:SourceAccount", values = [local.account_id] }]
+    }
+  }
+}
+
+module "orders" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/keyspaces?ref=<version>"
+
+  application = "shop"
+  environment = "prod"
+  name        = "orders"
+  tags        = { Team = "orders" }
+  encryption  = "customer_key"
+  kms_key_arn = module.kms.arn
 
   tables = {
     orders = {
       columns = {
-        customer_id = "uuid"
-        order_time  = "timestamp"
-        order_id    = "uuid"
-        status      = "text"
-        items       = "map<text, int>"
-        customer    = "text"
+        customer_id   = "uuid"
+        ordered_at    = "timestamp"
+        order_id      = "timeuuid"
+        customer_name = "text"
+        status        = "text"
+        items         = "map<text, int>"
       }
-      partition_keys  = ["customer_id"]
-      clustering_keys = [{ name = "order_time", order_by = "DESC" }, { name = "order_id" }]
-      static_columns  = ["customer"]
-      comment         = "Orders per customer, newest first"
+
+      partition_key = ["customer_id"]
+
+      clustering_key = [
+        { name = "ordered_at", order = "DESC" },
+        { name = "order_id" },
+      ]
+
+      static_columns         = ["customer_name"]
+      client_side_timestamps = true
+      point_in_time_recovery = true
     }
-    sessions = {
-      columns        = { session_id = "uuid", user_id = "uuid", data = "text" }
-      partition_keys = ["session_id"]
-      ttl            = { custom_enabled = true, default_seconds = 86400 }
+
+    stock = {
+      columns       = { warehouse = "text", product_id = "uuid", amount = "int" }
+      partition_key = ["warehouse", "product_id"]
+
+      capacity = {
+        read  = { min = 50, max = 1000, target_percent = 70 }
+        write = { min = 10, max = 200, target_percent = 60 }
+      }
+    }
+
+    carts = {
+      columns                = { cart_id = "uuid", products = "list<uuid>" }
+      partition_key          = ["cart_id"]
+      ttl                    = { default_seconds = 604800 }
+      point_in_time_recovery = false
     }
   }
 
   alarms = {
     create        = true
-    sns_topic_arn = var.alarm_topic_arn
-    thresholds    = { read_throttle_events = 50 }
+    sns_topic_arn = module.alerts.arn
+    disabled      = ["carts_user_errors"]
+
+    thresholds = {
+      system_errors     = 10
+      orders_read_units = 2000
+    }
+  }
+
+  alerts = {
+    deleted = {
+      sns_topic_arn = module.alerts.arn
+      events        = ["keyspace_deleted", "table_deleted"]
+      enabled       = true
+    }
+
+    changed = {
+      sns_topic_arn = module.alerts.arn
+      events        = ["keyspace_changed", "table_changed"]
+    }
   }
 }
 
-module "ingest_role" {
+module "reports" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/keyspaces?ref=<version>"
+
+  application     = "shop"
+  environment     = "prod"
+  name            = "reports"
+  create_keyspace = false
+  keyspace_name   = module.orders.id
+  kms_key_arn     = module.kms.arn
+
+  tables = {
+    sales_per_day = {
+      columns        = { shop = "text", day = "date", total = "decimal" }
+      partition_key  = ["shop"]
+      clustering_key = [{ name = "day", order = "DESC" }]
+    }
+  }
+}
+
+module "sessions" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/keyspaces?ref=<version>"
+
+  application     = "shop"
+  environment     = "prod"
+  name            = "sessions"
+  keyspace_name   = "shop_sessions"
+  encryption      = "aws_key"
+  replica_regions = ["eu-west-1"]
+
+  tables = {
+    sessions = {
+      columns       = { session_id = "uuid", customer_id = "uuid" }
+      partition_key = ["session_id"]
+      ttl           = { default_seconds = 86400 }
+    }
+  }
+}
+
+module "app_role" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
 
-  application      = "orders"
+  application      = "shop"
   environment      = "prod"
-  name             = "orders-ingest"
-  trusted_services = ["lambda.amazonaws.com"]
-  inline_policies  = { keyspaces-write = { json = module.keyspaces.writer_policy_json } }
+  name             = "orders-app"
+  trusted_services = ["ecs-tasks.amazonaws.com"]
+
+  inline_policies = {
+    write-orders   = { json = module.orders.writer_policy_json }
+    read-reports   = { json = module.reports.reader_policy_json }
+    write-sessions = { json = module.sessions.writer_policy_json }
+
+    find-vpc-endpoints = {
+      statements = {
+        FindVpcEndpoints = {
+          actions   = ["ec2:DescribeNetworkInterfaces", "ec2:DescribeVpcEndpoints"]
+          resources = ["*"]
+        }
+      }
+    }
+  }
+}
+
+module "partner_role" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
+
+  application = "shop"
+  environment = "prod"
+  name        = "partner-reads-reports"
+
+  trusted_principals = {
+    partner = { arns = ["arn:aws:iam::${local.partner_account}:role/reporting"] }
+  }
+
+  inline_policies = {
+    read-reports = { json = module.reports.reader_policy_json }
+  }
 }
 ```
-
-The full stack, with the key from `security/kms` and a reader role, is in `examples/complete`.
 
 ## Inputs Specification
 
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | --- |
-| `application` | First part of the keyspace name and the `Application` tag. `^[a-z][a-z0-9_]*$`. | `string` | **Required** | Yes |
-| `environment` | `dev`, `staging` or `prod`. A label only. | `string` | **Required** | Yes |
-| `name` | Last part of the keyspace name `<application>_<environment>_<name>` (at most 48 characters in total). `^[a-z][a-z0-9_]*$`. ForceNew for the keyspace and all its tables. | `string` | **Required** | Yes |
-| `kms_key_arn` | Customer managed symmetric key ARN (ARN only, no key ID or alias) in the caller's account. Encrypts every table. | `string` | **Required** | Yes |
-| `tables` | Table name (`^[a-z][a-z0-9_]{0,47}$`) to `{ columns = map(string), partition_keys = list(string), clustering_keys = optional(list({ name, order_by = "ASC" }), []), static_columns = optional(set(string), []), comment = optional(string), ttl = optional({ custom_enabled = false, default_seconds = null }) }`. See [Tables](#tables). | `map(object({...}))` | `{}` | No |
-| `alarms` | `create` (`false`), `sns_topic_arn` (`null`), `disabled` (`[]`), `thresholds` (`{}`). Keys in [Alarms](#alarms). Unknown keys fail. | `object({...})` | `{}` | No |
-| `tags` | Additional tags. At most 46 distinct keys counting the 4 governance tags; no `aws:` prefix. Governance tags win. | `map(string)` | `{}` | No |
+| `application` | First part of the name. Starts with a letter, then lowercase letters, digits and `-`. A change stops the plan, unless `keyspace_name` is set | `string` | `**Required**` | Yes |
+| `environment` | `dev`, `staging` or `prod`. Changes no default. A change stops the plan, unless `keyspace_name` is set | `string` | `**Required**` | Yes |
+| `name` | Last part of the name. A change stops the plan, unless `keyspace_name` is set | `string` | `**Required**` | Yes |
+| `tags` | Extra tags, at most 46, without empty values. `Application`, `Environment`, `Name` and `ManagedBy` always win | `map(string)` | `{}` | No |
+| `keyspace_name` | Own name of the keyspace, at most 48 lowercase letters, digits and `_`. A change stops the plan | `string` | `null` | No |
+| `create_keyspace` | `false` adds the tables to the keyspace `keyspace_name` that exists already. **From `true` to `false` deletes all tables** | `bool` | `true` | No |
+| `replica_regions` | Other Regions with a copy, at most 5. Needs `aws_key` and no `capacity`. See [Copies in other Regions](#copies-in-other-regions) | `set(string)` | `[]` | No |
+| `encryption` | `customer_key` or `aws_key` | `string` | `"customer_key"` | No |
+| `kms_key_arn` | ARN of your symmetric key in the same account and Region. Needed with `customer_key`, not allowed with `aws_key` | `string` | `null` | No |
+| `tables` | Table name to its fields, see [Tables](#tables). **A removed table is deleted**, see [the list](#changes-that-delete-data) | `map(object({...}))` | `{}` | No |
+| `alarms` | `{ create = false, sns_topic_arn, disabled = [], thresholds = {} }`, see [Alarms](#alarms) | `object({...})` | `{}` | No |
+| `alerts` | Label to `{ sns_topic_arn, events, enabled = true }`, see [Alerts](#alerts). `events` is all four by default | `map(object({...}))` | `{}` | No |
 
 ## Outputs Specification
 
 | Name | Description | Sensitive |
 | --- | --- | --- |
-| `id` | Keyspace name (the provider `id`). | No |
-| `name` | Keyspace name `<application>_<environment>_<name>`. | No |
-| `arn` | Keyspace ARN. | No |
-| `kms_key_arn` | The caller's key, read back by the inline key check. Never null. | No |
-| `table_arns` | Table key to table ARN; `{}` when `tables = {}`. | No |
-| `reader_policy_json` | Identity policy JSON: `cassandra:Select` on the tables and `system*`, `kms:Decrypt` and `kms:DescribeKey` through Keyspaces. `null` when `tables = {}`. | No |
-| `writer_policy_json` | Reader statements plus `cassandra:Modify` on the tables and `kms:Encrypt`, `ReEncryptFrom`, `ReEncryptTo`, `GenerateDataKey`, `GenerateDataKeyWithoutPlaintext` through Keyspaces. `null` when `tables = {}`. | No |
-| `alarm_arns` | `<table_key>/<alarm_key>` to alarm ARN; `{}` when alarms are off. | No |
+| `id` | Name of the keyspace, for the app, and for `keyspace_name` of another call of this module | No |
+| `arn` | ARN of the keyspace | No |
+| `table_arns` | Table name to ARN, for `resources` in policies of `security/iam/role` | No |
+| `replica_arns` | Region to the ARN of the keyspace there | No |
+| `replica_table_arns` | Region to table name to the ARN there, for `resources` in policies of `security/iam/role` | No |
+| `reader_policy_json` | Reads the tables of this call. For `inline_policies` of `security/iam/role` | No |
+| `writer_policy_json` | Reads and writes the tables of this call. For `inline_policies` of `security/iam/role` | No |
+| `alarm_arns` | Alarm key `<table>_<alarm>` to ARN, for a composite alarm | No |
 
-## Tables
+## Lifecycle and Recreation
 
-- `columns`: column name (`^[0-9a-z_]{1,48}$`) to CQL type matching
-  `^[0-9a-z]+(<[0-9a-z]+(, *[0-9a-z]+){0,1}>)?$` (for example `text`, `uuid`, `list<text>`,
-  `map<text, int>`). Every partition, clustering and static column must be listed. Nested types
-  such as `frozen<list<text>>` are rejected (the provider pattern).
-- `partition_keys`: at least one column, in order.
-- `clustering_keys`: `{ name, order_by }` in order; `order_by` is `ASC` (default) or `DESC`.
-- `static_columns`: non-key columns shared by a partition; only on a table with a clustering key.
-- `ttl.custom_enabled = true` turns on custom TTL for the table. **It cannot be turned off**:
-  setting it back to `false` leaves TTL on in AWS (the provider sends no update) and every later
-  plan shows a diff on `ttl`. Keep it `true` once applied. `ttl.default_seconds` (1 to 630720000) sets the
-  table default TTL; it is independent of `custom_enabled`.
+[Changes that delete data](#changes-that-delete-data) has every change that deletes something. More rules:
 
-Plan-time checks (standard 08 section 8.9): table key, column name and type patterns; at least one
-partition key; `order_by` values; every key and static column in `columns`; no static column that
-is a key column; no duplicate key columns; static columns need a clustering key; `default_seconds`
-range; the rendered keyspace name length. Each has a negative test in `tests/unit.tftest.hcl`.
+- The encryption of a table can change 4 times in 24 hours, and then once every 6 hours. Back to `aws_key` always works.
+- `point_in_time_recovery` off and on again starts with an empty backup.
+- A destroy deletes all tables without a question. Tables with recovery can be restored for 35 days.
+- A table that was made with CQL can be imported with `<keyspace>/<table>`. Write its schema first. The plan stops when it is
+  not the same.
 
-## Caller key policy statements
+#### What can fail
 
-The module creates no key policy. Create the key with `security/kms` and add these statements
-(`security/kms` writes the account root statement, so roles that attach this module's policy JSON
-can also use the key through IAM). `<via>` is `"StringLike": { "kms:ViaService": "cassandra.*.amazonaws.com" }`.
-
-| Id | Principal | Actions | Condition |
-| --- | --- | --- | --- |
-| KP1 | The role that applies Terraform (creates and updates tables) | `kms:Encrypt`, `kms:Decrypt`, `kms:ReEncryptFrom`, `kms:ReEncryptTo`, `kms:GenerateDataKey`, `kms:GenerateDataKeyWithoutPlaintext`, `kms:DescribeKey`, `kms:CreateGrant` | `<via>` |
-| KP2 | Writer roles (when not granted through IAM) | Same as KP1 | `<via>` |
-| KP3 | Reader roles (when not granted through IAM) | `kms:Decrypt`, `kms:DescribeKey` | `<via>` |
-| KP4 | Key administrators | `kms:Describe*`, `kms:Get*`, `kms:List*`, `kms:RevokeGrant` | None |
-
-Optional: scope KP1 to KP3 further with `kms:EncryptionContext:aws:cassandra:keyspaceName`,
-`kms:EncryptionContext:aws:cassandra:tableName` or `kms:EncryptionContext:aws:cassandra:subscriberId`.
-No service principal statement is needed (none is in the AWS key policy example). Whether
-`security/kms` `key_user_arns` can carry the `kms:ViaService` condition is an owner decision; until
-then, `key_user_arns` grants KP1's actions without it.
-
-IAM eventual consistency (standard 05): if the key policy names a role created in the same apply,
-the first apply can fail with an invalid-principal error. Create the role first, or re-run the
-apply.
-
-## Integration
-
-Keyspaces has no resource-based policy and the module takes no role inputs. Attach
-`reader_policy_json` or `writer_policy_json` to roles you build (for example
-`security/iam/role` `inline_policies`). The policy resources are the table ARNs AWS returns, so the
-JSON is known after the tables exist.
-
-## Alarms
-
-Off by default. Namespace `AWS/Cassandra`, dimensions `Keyspace`, `TableName` and `Operation`.
-Each alarm sums the metric over `Operation` in `SELECT`, `INSERT`, `UPDATE`, `DELETE` with metric
-math (`SUM([...])`), statistic `Sum`, period 300 seconds, 1 evaluation period, missing data
-`notBreaching`, comparison `>=`. Alarm names are
-`<application>-<environment>-<name>-<table_key>-<alarm_key>`; `alarm_arns` keys are
-`<table_key>/<alarm_key>`. `disabled` and `thresholds` take the alarm keys below and apply to
-every table.
-
-| Key | Metric | Default threshold | Action |
-| --- | --- | --- | --- |
-| `system_errors` | `SystemErrors` | `>= 1` | Retry with backoff; check AWS Health and open a support case if it persists |
-| `read_throttle_events` | `ReadThrottleEvents` | `>= 10` | Ramp traffic gradually; spread reads across partition keys |
-| `write_throttle_events` | `WriteThrottleEvents` | `>= 10` | Ramp traffic gradually; spread writes across partition keys |
-| `storage_partition_throughput_exceeded` | `StoragePartitionThroughputCapacityExceeded` | `>= 10` | Redesign the partition key (hot partition) |
-
-Metrics: https://docs.aws.amazon.com/keyspaces/latest/devguide/metrics-dimensions.html
-
-## Backup and recovery
-
-PITR is always on; AWS keeps continuous backups for 35 days. Restore procedure:
-
-1. Restore to a **new** table name in the same keyspace (console, `aws keyspaces restore-table`,
-   or CQL `RESTORE TABLE`), choosing a timestamp in the last 35 days.
-2. Check the restored table: schema, row counts, encryption type and key, and PITR status.
-3. Add the restored table to `tables` with the same schema and import it into
-   `module.<name>.aws_keyspaces_table.this["<table_key>"]`; the module then enforces PITR and the key.
-4. Point clients at the restored table, then remove the old entry.
-
-Schedule a restore test per environment. Source:
-https://docs.aws.amazon.com/keyspaces/latest/devguide/PointInTimeRecovery.html
-
-## Known caveats and failure modes
-
-| What fails | Effect | Operator action |
+| You see | Cause | Do |
 | --- | --- | --- |
-| A column removed or a key column, `order_by` or static column changed | The table is **replaced** (data lost). A new table with the same name makes the old PITR backup unrestorable | Review every plan that touches `tables`; record it in `CHANGELOG.md`; restore to a new name before replacing |
-| `application`, `environment` or `name` changed | The keyspace and every table are replaced | Do not rename; migrate data instead |
-| `terraform destroy` or removing the module | Deletes the keyspace and all its tables | Blast radius is the whole keyspace; restore from PITR within 35 days |
-| Key disabled or scheduled for deletion | Keyspaces makes the table inaccessible and deletes it after 7 days (a restorable backup is kept for 35 days) | Re-enable the key; the inline key check fails the next plan while the key is disabled |
-| Key policy lacks KP1 | Table create or update fails with an access error | Add KP1 and re-apply |
-| More than 4 key changes per table in 24 hours | AWS rejects the change | Wait 24 hours |
-| Throttling | Alarms `read_throttle_events`, `write_throttle_events`, `storage_partition_throughput_exceeded` | See [Alarms](#alarms) |
+| `Table ... is PAY_PER_REQUEST in AWS`, or `PROVISIONED` | `capacity` was added or removed, or somebody changed it by hand | Run the command in the message, or change `capacity` back |
+| `replica_regions is ..., but the copies in AWS are ...` | Another list than AWS has | [Copies in other Regions](#copies-in-other-regions) |
+| `Table ... has other keys`, `has new columns` or `has client-side timestamps` | The table in AWS and `tables` are not the same, or a call without `replica_regions` adds tables to a copied keyspace | Do what the message says. Nothing was changed |
+| The plan creates a table that you had before | Somebody deleted it outside Terraform | Do not apply. [Restore it](#restore-a-table) first |
+| `ValidationException` about the key at create | The role that runs Terraform has no right on the key | [Key policy](#key-policy) |
+| `ConflictException`, `ResourceInUseException`, or the table waits long | Another change of the same table or keyspace runs | Apply again |
+| `Read_Timeout`, `Write_Timeout` or `NoHostAvailable` in the app | No capacity left, a hot partition, or too few connections | The alarms say which one |
+| The app cannot connect | No right on `system*`, port 9142 closed, or TLS off | [Who can use the tables](#who-can-use-the-tables) |
+| `iam:CreateServiceLinkedRole` denied | First copy or first scaling in the account | Allow it for `replication.cassandra.amazonaws.com` or `cassandra.application-autoscaling.amazonaws.com` |
 
-## Quotas and limits
+#### Quotas
 
-- 256 keyspaces and 256 tables per Region per account (adjustable). Not checked at plan.
-- Keyspace and table names: at most 48 characters.
-- Default TTL: 1 to 630720000 seconds.
-- 50,000 grants per KMS key; 4 customer managed key changes per table per 24 hours.
+256 keyspaces and 256 tables for each Region, 40,000 read and 40,000 write units a second for each table, 80,000 of each for all
+provisioned tables, and 50 changes of tables at the same time. A row has at most 1 MB, and a partition 3000 read and 1000 write units a
+second. The quotas for keyspaces, tables and units can be raised. 200 Metrics Insights alarms for each Region. See
+[the quotas](https://docs.aws.amazon.com/keyspaces/latest/devguide/quotas.html).
 
-Quotas: https://docs.aws.amazon.com/keyspaces/latest/devguide/quotas.html
+#### Sandbox test
 
-## Sources
+`tests/sandbox` creates a keyspace with the key of AWS, one with a KMS key, scaling, alarms, alerts and a role, changes it in place, adds
+a table from a second call, and makes a copy in another Region. After each part a second plan must show that no table is replaced. How to
+run it: [module standard, file 07](../../../../docs/module-standard/07-verification-and-rollout.md#run-the-sandbox-test).
 
-- Provider `hashicorp/aws` 6.75.0: `aws_keyspaces_keyspace`, `aws_keyspaces_table`,
-  `internal/service/keyspaces`.
-- Encryption at rest: https://docs.aws.amazon.com/keyspaces/latest/devguide/EncryptionAtRest.html
-- Capacity modes: https://docs.aws.amazon.com/keyspaces/latest/devguide/ReadWriteCapacityMode.html
-- TTL: https://docs.aws.amazon.com/keyspaces/latest/devguide/TTL.html
-- IAM examples: https://docs.aws.amazon.com/keyspaces/latest/devguide/security_iam_id-based-policy-examples.html
-- AWS Backup feature availability: https://docs.aws.amazon.com/aws-backup/latest/devguide/backup-feature-availability.html
+- It uses `us-east-1` and `us-west-2`.
+- The KMS key stays in "Pending deletion" for 7 days, the backup of the deleted tables for 35 days, and the roles
+  `AWSServiceRoleForAmazonKeyspacesReplication` and `AWSServiceRoleForApplicationAutoScaling_CassandraTable` stay.
+- It does not test a client, another account, if messages arrive, or the change of the capacity mode with the AWS CLI.
+
+## AWS References
+
+- Keyspaces: https://docs.aws.amazon.com/keyspaces/latest/devguide/what-is-keyspaces.html
+- Customer managed keys: https://docs.aws.amazon.com/keyspaces/latest/devguide/encryption.customermanaged.html
+- Copies in other Regions: https://docs.aws.amazon.com/keyspaces/latest/devguide/multiRegion-replication_usage-notes.html
+- Recovery: https://docs.aws.amazon.com/keyspaces/latest/devguide/PointInTimeRecovery_HowItWorks.html
+- Time to Live: https://docs.aws.amazon.com/keyspaces/latest/devguide/TTL.html
+- Client-side timestamps: https://docs.aws.amazon.com/keyspaces/latest/devguide/client-side-timestamps.html
+- Capacity modes: https://docs.aws.amazon.com/keyspaces/latest/devguide/ReadWriteCapacityMode.SwitchReadWriteCapacityMode.html
+- Auto scaling: https://docs.aws.amazon.com/keyspaces/latest/devguide/autoscaling.html
+- Types: https://docs.aws.amazon.com/keyspaces/latest/devguide/cql.elements.html
+- IAM: https://docs.aws.amazon.com/keyspaces/latest/devguide/security_iam_service-with-iam.html
+- Other accounts: https://docs.aws.amazon.com/keyspaces/latest/devguide/access.cross-account.html
+- VPC endpoints: https://docs.aws.amazon.com/keyspaces/latest/devguide/vpc-endpoints.html
+- Metrics: https://docs.aws.amazon.com/keyspaces/latest/devguide/metrics-dimensions.html
+- CloudTrail events: https://docs.aws.amazon.com/keyspaces/latest/devguide/logging-using-cloudtrail.html
