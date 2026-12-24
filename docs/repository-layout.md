@@ -19,13 +19,13 @@ terraform-modules/
 │   └── assets/                         # Architecture diagram template
 └── modules/
     ├── aws/                            # AWS infrastructure modules
-    │   ├── account-settings/           # cloudwatch, ec2, iam, s3
+    │   ├── account-settings/           # api-gateway, cloudwatch, ec2, iam, s3, ses, sns, ssm
     │   ├── ai/                         # bedrock, bedrock-agentcore
     │   ├── analytics/                  # athena, firehose, glue, kinesis, lake-formation, opensearch, redshift
     │   ├── compute/                    # auto-scaling, batch, ec2, ecr, ecs, eks, lambda
-    │   ├── database/                   # documentdb, dsql, dynamodb, elasticache, keyspaces, memorydb, neptune, rds
+    │   ├── database/                   # dax, documentdb, dsql, dynamodb, elasticache, keyspaces, memorydb, neptune, rds
     │   ├── hosting/                    # amplify
-    │   ├── integration/                # api-gateway, appsync, dlq, eventbridge, sns, sqs, step-functions
+    │   ├── integration/                # api-gateway, appsync, eventbridge, ses, sns, sqs, step-functions
     │   ├── management/                 # appconfig, license-manager, resource-explorer, resource-group
     │   ├── network/                    # vpc, load balancers, cloudfront, route53, transit-gateway, vpn, waf and more
     │   ├── observability/              # cloudwatch, resilience-hub

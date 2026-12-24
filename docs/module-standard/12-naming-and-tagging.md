@@ -28,7 +28,7 @@ modules with the same base name never use the same name:
 | Dashboard | `<application>-<environment>-<name>-<label>` | `shop-prod-orders-overview` |
 
 - The Region is in the name of a role because IAM is the same for all Regions. `security/iam/role` shortens a name above 64 characters.
-- `transit-gateway/hub` uses `transit-gateway`. `security/iam/role` and `observability/cloudwatch/alarm` take the name as the caller gives it.
+- `transit-gateway/hub` uses `transit-gateway`, `ses/sending` uses `ses-sending` and `ses/receiving` uses `ses-receiving`: the folder name alone would say too little. `security/iam/role` and `observability/cloudwatch/alarm` take the name as the caller gives it.
 
 ### Log groups
 
@@ -50,6 +50,8 @@ validate the length of the full name at plan.
 | `aws_s3_bucket` | 3–63 | lowercase, digits, hyphen, period | Global namespace. Use `bucket_name_override`, or append a deterministic account or region hash |
 | `aws_iam_role` | 1–64 | `^[a-zA-Z0-9+=,.@_-]+$` | Truncate the name to 58 characters, then `-`, then a 5-character MD5 of the full name (64 characters in total) |
 | `aws_db_instance` | 1–63 | lowercase, digits, hyphen | Truncate to 57 characters plus a 5-character hash |
+| `aws_dax_cluster` | 1–20 | starts with a letter; lowercase, digits, single hyphens, none at the end | No truncation: the name is in the address and in public certificate logs. The plan fails above 20, and the caller sets `cluster_name` |
+| `aws_keyspaces_keyspace` | 1–48 | letters, digits and `_`, not `_` first | `<application>_<environment>_<name>`, with each `-` as `_`. No truncation: a longer name fails at plan, and the caller sets `keyspace_name` |
 | `aws_kms_alias` | 1–256 including `alias/` | `^alias/[a-zA-Z0-9/_-]+$`; must not begin with `alias/aws/` | No truncation; validate the rendered alias at plan time. A rename replaces the alias (`name` is ForceNew), not the key, so consumers reference the key ARN |
 
 ```hcl

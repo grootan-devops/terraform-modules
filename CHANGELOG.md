@@ -26,20 +26,31 @@ changed, and AWS builds many resources again.** Read the README of a module befo
 - **Breaking:** `security/cognito` is new from scratch, on the free plan `essentials`. The paid `plus` is a choice. New: Google, Apple, OIDC and SAML,
   the new sign-in page, APIs, users, threat protection, alarms and alerts. No secret is in the state, so clients with a secret get a new ID.
   See "Move from 3.1.0" in its README.
+- **Breaking:** `integration/sqs` is new from scratch. One call makes a queue and its dead-letter queue. Messages can have 1 MiB, and long polling is on.
+- **Breaking:** `integration/eventbridge` is now `eventbridge/rules` (events of AWS services), `event-bus` (the new bus for your own events), `scheduler` and
+  `pipe`. Rules get new names, so they are made again.
+- **Breaking:** `integration/api-gateway` is now `api-gateway/rest`, new from scratch, and `api-gateway/http` for HTTP and WebSocket. Every route says who may call it.
+  A REST API is private by default; `endpoint.type = "REGIONAL"` puts it on the internet. Logs, X-Ray and the request limit are off by default.
+- **Breaking:** `integration/step-functions` is new from scratch. `lambda_function_arns` is now `access.functions`, and logs have a new log group.
+- **Breaking:** `database/dynamodb` is new from scratch. A table keeps its data when its name and keys stay the same, but nearly all inputs have new names.
+  New: auto scaling, strong consistency over Regions, access for other accounts, import from S3, restore, alarms and alerts. See "Move from 3.1.0" in its README.
 - Logs are off by default and kept for 3 days. Only VPC flow logs are on, and logs that AWS always writes.
 - Alarms and alerts are optional and off by default.
 
 ### Added
 
+- Database: `dax`, a cache in front of DynamoDB tables, with its role, encryption, alarms and policies for the apps, and `keyspaces`, a keyspace with
+  its tables for Apache Cassandra clients.
 - Network: `security-group`, `ipam`, `vpc-endpoint`, `vpc-endpoint-service`, `vpc-lattice`, `vpc-peering`, `transit-gateway/hub`,
   `transit-gateway/vpc-attachment`, `vpn`, `client-vpn`, `global-accelerator`, `traffic-mirror`, `route53/dns-firewall`, `route53/resolver`,
   `route53/zone`, `nlb`, `gwlb` and `network-firewall`.
-- Security: `iam/role`, `iam/user`, `iam/group`, `iam/identity-center`, `iam/identity-provider`, `ram`, `config`, `ssm`,
+- Security: `iam/role`, `iam/user`, `iam/group`, `iam/identity-center`, `iam/identity-provider`, `ram`, `config`, `ssm/parameter-store`, `ssm/patching`, `ssm/node-management`,
   `security-hub`, `inspector`, `detective`, `verified-permissions`, `guardduty`, `macie`, `cloudtrail`, `security-lake` and `acm`.
 - CloudWatch: `log-group`, `alarm`, `dashboard`, `export`, `cross-account-observability`, `website-monitoring` and
   `network-monitoring`.
 - Organization: `organization`.
-- Account settings: `account-settings/iam`, `account-settings/s3`, `account-settings/ec2` and `account-settings/cloudwatch`.
+- Account settings, in `account-settings`: `iam`, `s3`, `ec2`, `cloudwatch`, `ssm`, `ses`, `sns` and `api-gateway`.
+- Messages and APIs: `integration/sns`, `integration/appsync/graphql` and `events`, `integration/ses/sending` and `receiving`.
 - Resilience: `observability/resilience-hub` with failure tests.
 - Management: `license-manager`, `resource-explorer`, `resource-group` and `appconfig`.
 - Compute: `auto-scaling`, `ec2` and `ecr`.

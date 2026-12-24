@@ -23,6 +23,34 @@ Only open work. What is built is in the README of each module, in the table "Bas
   guess), if AWS takes a rotation on an empty secret, and `*` with `aws:PrincipalOrgID`
 - [ ] `security/cognito`: try the secret of Google in the stack, MFA by email without a phone number as the second way to recover, a second plan
   with SAML, and look if alerts and alarms get data
+- [ ] `security/security-lake`: look if the size alarms get data, if AWS returns the key ARN as it was given (else each plan shows a change), and
+  if a copy works without the metastore role as administrator in Lake Formation
+- [ ] `integration/sns`: look if messages arrive with `aws:SourceAccount` in the key policy, if logs and alarms of a FIFO topic get data, and if a second
+  plan with `https_delivery` shows no change
+- [ ] `integration/sqs`: try `redrive_sources` with a queue that does not exist yet, and the change from `aws_key` to your own key
+- [ ] `integration/eventbridge/rules`: look if the bus loses its old key after a change to `aws_key`, if the replication role works, and which form of
+  `input` Run Command takes
+- [ ] `integration/eventbridge/event-bus`: several subscribers in one apply, the dimension of the publish metrics, and `kms:Decrypt` for publishers
+- [ ] `integration/eventbridge/scheduler`: does the dead-letter queue work without `scheduler.amazonaws.com` in its key policy?
+- [ ] `integration/eventbridge/pipe`: a second plan while the log is `OFF`, the rights for each target, and the log group of Kafka and MQ sources
+- [ ] `integration/step-functions`: the source ARN for distributed Maps, and logs that are turned on right after the role changed
+- [ ] `integration/api-gateway/http`: look if a removed WebSocket route really stops, and try VPC link, own domain, mutual TLS and another account.
+  Also look what AWS does with a stage limit above the limit of the account, and if the list of Regions with a smaller limit is still right
+- [ ] `integration/api-gateway/rest`: a route with an authorizer and an API key, `throttling` of paths with several parts, `$default` as content type, a
+  canary, and a second plan with a private domain
+- [ ] `integration/appsync/graphql` and `events`: look if logs arrive, and if a merged API answers with the role of the module
+- [ ] `database/dynamodb`: look if the alerts `backup_changed` and `policy_changed` arrive, if the index and Kinesis alarms get data, and if a restored table is
+  complete after the second apply. Look if the plan stops when the last global index is removed. Try strong consistency with a witness, and the change between on-demand and provisioned
+- [ ] `database/keyspaces`: look if AWS returns the types `set` and `tuple` as they were sent, then allow `tuple`. Also the fields of the alerts, the CLI commands in
+  the messages (new column, capacity mode), and a reader without `kms:Decrypt`
+- [ ] `database/dax`: read a table through the cluster with a client, look if `cpu` leaves "Insufficient data", and if two subnet groups can share a subnet
+- [ ] `integration/ses/sending`: look if the DKIM records come back in the first apply
+- [ ] `integration/ses/receiving`: store a mail in the archive with your own key and find it again, change the key, and try a relay without login
+- [ ] `management/appconfig`: look if a rollback works after the old version was deleted, and if the message of a rollback arrives
+- [ ] `security/ssm/parameter-store`: the placeholder of a webhook, and a second plan that shows no change
+- [ ] `security/ssm/patching` and `node-management`: one real server, with output in a bucket with your own key
+- [ ] `account-settings/ssm`: a second plan that shows no change, and a session with key and log
+- [ ] `account-settings/sns`: send one SMS, look for its log entry, and turn the sender and the logs on and off
 
 ## Wait for the Terraform provider
 
@@ -33,9 +61,23 @@ Check again after an upgrade. Not possible in 6.75.0:
 - [ ] `account-settings/ec2`: force IMDSv2 for all instances, not only as the default
 - [ ] `storage/s3/table`: metrics and alarm of a failed copy, access logs, storage class
 - [ ] `security/secrets-manager`: a copy of a secret in another account
+- [ ] `security/security-lake`: the administrator account, sources for new accounts, and messages about failures
 - [ ] `storage/s3/vector`: access logs, and full-text search
 - [ ] `security/cognito`: your own KMS key for the users, a copy in another Region, passkeys with required MFA, SMS through End User Messaging,
   and TLS 1.3 only on your own domain
+- [ ] `integration/eventbridge/event-bus`: own resources for subscribers, event sources and the policy, in place of Cloud Control
+- [ ] `integration/eventbridge/rules` and `integration/sns`: write-only arguments, so that connections and apps on phones are possible without a
+  secret in the state
+- [ ] `integration/eventbridge/scheduler`: the new event bus as a target. `integration/eventbridge/pipe`: 0 retries for a stream
+- [ ] `integration/appsync`: a change of the event bus of a data source is not sent
+- [ ] `database/dynamodb`: vector indexes, copies in another account, removing the last global index, protection and tags already at an import or restore, auto scaling of indexes without a change at each plan, and CSV headers in the right order
+- [ ] `database/keyspaces`: CDC streams, warm throughput, user-defined types, `frozen` types, adding a Region or column without the CLI, capacity for copied tables
+- [ ] `database/dax`: the network type (IPv4, IPv6)
+- [ ] `integration/ses`: email templates, the pricing plan, address lists, and storing sent mail in the archive
+- [ ] `integration/api-gateway/rest`: portals, and routing rules for private domains
+- [ ] `management/appconfig`: deletion protection of the account
+- [ ] `security/ssm/patching` and `node-management`: an own role for State Manager (issue 51025). AWS is phasing out the way without it, no date yet
+- [ ] `security/ssm/parameter-store`: changes of a secret without its value (issue 50182)
 
 ## To decide
 

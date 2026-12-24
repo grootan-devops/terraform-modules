@@ -16,6 +16,10 @@ All AWS modules are organized into functional domain categories under `modules/a
 | | [`modules/aws/account-settings/s3`](../modules/aws/account-settings/s3) | `aws_s3_account_public_access_block`, `aws_s3control_storage_lens_configuration`, `aws_glue_catalog` | Account Baseline |
 | | [`modules/aws/account-settings/ec2`](../modules/aws/account-settings/ec2) | `aws_vpc_block_public_access_options`, `aws_ebs_encryption_by_default`, `aws_ec2_instance_metadata_defaults`, `aws_ec2_image_block_public_access` | Account Baseline |
 | | [`modules/aws/account-settings/cloudwatch`](../modules/aws/account-settings/cloudwatch) | `aws_cloudwatch_log_account_policy`, `aws_observabilityadmin_telemetry_enrichment`, `aws_observabilityadmin_s3_table_integration` | Account-wide Telemetry |
+| | [`modules/aws/account-settings/ssm`](../modules/aws/account-settings/ssm) | `aws_ssm_service_setting`, `aws_ssm_document` | Account Baseline |
+| | [`modules/aws/account-settings/ses`](../modules/aws/account-settings/ses) | `aws_sesv2_account_suppression_attributes`, `aws_sesv2_account_vdm_attributes` | Sender Reputation |
+| | [`modules/aws/account-settings/sns`](../modules/aws/account-settings/sns) | `aws_sns_sms_preferences` | SMS Spending Limit |
+| | [`modules/aws/account-settings/api-gateway`](../modules/aws/account-settings/api-gateway) | `aws_api_gateway_account` | API Logging |
 | **AI** | [`modules/aws/ai/bedrock`](../modules/aws/ai/bedrock) | `aws_bedrock_guardrail`, `aws_bedrockagent_knowledge_base`, `aws_bedrock_inference_profile` | KMS-encrypted Guardrails |
 | | [`modules/aws/ai/bedrock-agentcore`](../modules/aws/ai/bedrock-agentcore) | `aws_bedrockagentcore_harness`, `aws_bedrockagentcore_gateway`, `aws_bedrockagentcore_gateway_target` | Least-privilege Agents |
 | **Analytics** | [`modules/aws/analytics/opensearch/domain`](../modules/aws/analytics/opensearch/domain) | `aws_opensearch_domain`, `aws_opensearch_domain_saml_options`, `aws_security_group` | Encryption at Rest and In Transit |
@@ -26,16 +30,27 @@ All AWS modules are organized into functional domain categories under `modules/a
 | | [`modules/aws/compute/eks/cluster`](../modules/aws/compute/eks/cluster) | Standalone Control Plane, Secrets Envelope Encryption, OIDC Provider | CIS EKS Control Plane |
 | | `compute/eks/node_group` (planned, not built) | Managed Node Group, IMDSv2 Launch Template, KMS EBS Encryption | CIS EKS Worker Nodes |
 | | [`modules/aws/compute/lambda`](../modules/aws/compute/lambda) | `aws_lambda_function`, `aws_lambda_alias`, `aws_cloudwatch_log_group` | CIS Serverless 1.1 |
-| **Database** | [`modules/aws/database/dynamodb`](../modules/aws/database/dynamodb) | `aws_dynamodb_table`, `aws_dynamodb_contributor_insights` | CIS DynamoDB 1.1 |
+| **Database** | [`modules/aws/database/dynamodb`](../modules/aws/database/dynamodb) | `aws_dynamodb_table`, `aws_dynamodb_resource_policy`, `aws_appautoscaling_policy`, `aws_dynamodb_kinesis_streaming_destination` | CIS DynamoDB 1.1 |
+| | [`modules/aws/database/dax`](../modules/aws/database/dax) | `aws_dax_cluster`, `aws_dax_subnet_group`, `aws_dax_parameter_group` | Encrypted at rest and in transit, least privilege |
+| | [`modules/aws/database/keyspaces`](../modules/aws/database/keyspaces) | `aws_keyspaces_keyspace`, `aws_keyspaces_table`, `aws_appautoscaling_policy` | KMS-encrypted, point-in-time recovery |
 | | [`modules/aws/database/elasticache/serverless`](../modules/aws/database/elasticache/serverless) | `aws_elasticache_serverless_cache`, `aws_elasticache_user`, `aws_security_group` | Valkey and Memcached, KMS-encrypted |
 | | [`modules/aws/database/elasticache/valkey`](../modules/aws/database/elasticache/valkey) | `aws_elasticache_replication_group`, `aws_elasticache_parameter_group` | PCI-DSS In-Transit |
 | | [`modules/aws/database/rds/postgres`](../modules/aws/database/rds/postgres) | `aws_db_instance`, `aws_db_parameter_group`, `aws_db_subnet_group` | CIS RDS 2.3.1 - 2.3.3 |
 | | [`modules/aws/database/rds/proxy`](../modules/aws/database/rds/proxy) | `aws_db_proxy`, `aws_db_proxy_default_target_group`, `aws_iam_role` | Connection Resilience |
 | **Hosting** | [`modules/aws/hosting/amplify`](../modules/aws/hosting/amplify) | `aws_amplify_app`, `aws_amplify_branch`, `aws_amplify_domain_association` | Static Web Hosting |
-| **Integration** | [`modules/aws/integration/api-gateway`](../modules/aws/integration/api-gateway) | `aws_apigatewayv2_api`, `aws_apigatewayv2_stage`, `aws_cloudwatch_log_group` (HTTP and WebSocket only; REST is out) | API Security Top 10 |
-| | [`modules/aws/integration/eventbridge`](../modules/aws/integration/eventbridge) | `aws_cloudwatch_event_bus`, `aws_cloudwatch_event_rule`, `aws_cloudwatch_event_target` | Enterprise Event Mesh |
-| | [`modules/aws/integration/sqs`](../modules/aws/integration/sqs) | `aws_sqs_queue`, `aws_sqs_queue_redrive_policy`, `aws_sqs_queue_policy` | Resilient Messaging |
-| | [`modules/aws/integration/step-functions`](../modules/aws/integration/step-functions) | `aws_sfn_state_machine`, `aws_cloudwatch_log_group`, `aws_iam_role` | Orchestration Security |
+| **Integration** | [`modules/aws/integration/api-gateway/http`](../modules/aws/integration/api-gateway/http) | `aws_apigatewayv2_api`, `aws_apigatewayv2_route`, `aws_apigatewayv2_integration`, `aws_apigatewayv2_authorizer`, `aws_apigatewayv2_stage` | API Security Top 10 |
+| | [`modules/aws/integration/api-gateway/rest`](../modules/aws/integration/api-gateway/rest) | `aws_api_gateway_rest_api`, `aws_api_gateway_stage`, `aws_api_gateway_domain_name`, `aws_api_gateway_usage_plan` | API Security Top 10 |
+| | [`modules/aws/integration/appsync/graphql`](../modules/aws/integration/appsync/graphql) | `aws_appsync_graphql_api`, `aws_appsync_datasource`, `aws_appsync_resolver`, `aws_appsync_source_api_association` | Signed Requests by Default |
+| | [`modules/aws/integration/appsync/events`](../modules/aws/integration/appsync/events) | `aws_appsync_api`, `aws_appsync_channel_namespace`, `aws_appsync_datasource` | Signed Requests by Default |
+| | [`modules/aws/integration/eventbridge/rules`](../modules/aws/integration/eventbridge/rules) | `aws_cloudwatch_event_rule`, `aws_cloudwatch_event_target`, `aws_cloudwatch_event_bus`, `aws_cloudwatch_event_archive` | Events of AWS Services |
+| | [`modules/aws/integration/eventbridge/event-bus`](../modules/aws/integration/eventbridge/event-bus) | `aws_eventbridgev2_event_bus`, `aws_cloudcontrolapi_resource` | Events Between Apps and Accounts |
+| | [`modules/aws/integration/eventbridge/scheduler`](../modules/aws/integration/eventbridge/scheduler) | `aws_scheduler_schedule_group`, `aws_scheduler_schedule` | Work at a Time |
+| | [`modules/aws/integration/eventbridge/pipe`](../modules/aws/integration/eventbridge/pipe) | `aws_pipes_pipe` | One Source to One Target |
+| | [`modules/aws/integration/ses/sending`](../modules/aws/integration/ses/sending) | `aws_sesv2_email_identity`, `aws_sesv2_configuration_set`, `aws_sesv2_configuration_set_event_destination` | DKIM, SPF, DMARC |
+| | [`modules/aws/integration/ses/receiving`](../modules/aws/integration/ses/receiving) | `aws_mailmanager_ingress_point`, `aws_mailmanager_traffic_policy`, `aws_mailmanager_rule_set`, `aws_mailmanager_archive` | Mail Filters and Archive |
+| | [`modules/aws/integration/sns`](../modules/aws/integration/sns) | `aws_sns_topic`, `aws_sns_topic_policy`, `aws_sns_topic_subscription` | Encrypted Messages |
+| | [`modules/aws/integration/sqs`](../modules/aws/integration/sqs) | `aws_sqs_queue`, `aws_sqs_queue_policy`, `aws_sqs_queue_redrive_policy`, `aws_sqs_queue_redrive_allow_policy` | Resilient Messaging |
+| | [`modules/aws/integration/step-functions`](../modules/aws/integration/step-functions) | `aws_sfn_state_machine`, `aws_sfn_alias`, `aws_sfn_activity` | Orchestration Security |
 | **Network** | [`modules/aws/network/alb`](../modules/aws/network/alb) | `aws_lb`, `aws_lb_listener`, `aws_lb_target_group` | AWS Well-Architected |
 | | [`modules/aws/network/cloudfront`](../modules/aws/network/cloudfront) | `aws_cloudfront_distribution`, `aws_cloudfront_origin_access_control` | CIS CloudFront 1.1 |
 | | [`modules/aws/network/gwlb`](../modules/aws/network/gwlb) | `aws_lb`, `aws_lb_listener`, `aws_lb_target_group`, `aws_vpc_endpoint_service` | AWS Well-Architected |
@@ -55,7 +70,8 @@ All AWS modules are organized into functional domain categories under `modules/a
 | | [`modules/aws/network/vpc-peering`](../modules/aws/network/vpc-peering) | `aws_vpc_peering_connection`, `aws_vpc_peering_connection_accepter`, `aws_route` | Two Networks |
 | | [`modules/aws/network/vpn`](../modules/aws/network/vpn) | `aws_cloudformation_stack` (with `AWS::EC2::VPNConnection`), `aws_customer_gateway`, `aws_vpn_gateway`, `aws_vpn_concentrator` | Keys Only by Secret ARN |
 | | [`modules/aws/network/waf`](../modules/aws/network/waf) | `aws_wafv2_web_acl`, `aws_wafv2_ip_set`, `aws_wafv2_logging_configuration` | OWASP Top 10 |
-| **Management** | [`modules/aws/management/license-manager`](../modules/aws/management/license-manager) | `aws_licensemanager_license_configuration`, `aws_licensemanager_grant` | License Usage |
+| **Management** | [`modules/aws/management/appconfig`](../modules/aws/management/appconfig) | `aws_appconfig_application`, `aws_appconfig_configuration_profile`, `aws_appconfig_deployment`, `aws_appconfig_environment` | Safe Changes with Rollback |
+| | [`modules/aws/management/license-manager`](../modules/aws/management/license-manager) | `aws_licensemanager_license_configuration`, `aws_licensemanager_grant` | License Usage |
 | | [`modules/aws/management/resource-explorer`](../modules/aws/management/resource-explorer) | `aws_resourceexplorer2_index`, `aws_resourceexplorer2_view` | Resource Search |
 | | [`modules/aws/management/resource-group`](../modules/aws/management/resource-group) | `aws_resourcegroups_group`, `aws_resourcegroups_resource` | Named Resource Lists |
 | **Observability** | [`modules/aws/observability/cloudwatch/alarm`](../modules/aws/observability/cloudwatch/alarm) | `aws_cloudwatch_metric_alarm`, `aws_cloudwatch_composite_alarm`, `aws_cloudwatch_alarm_mute_rule` | Alarm Coverage |
@@ -79,16 +95,15 @@ All AWS modules are organized into functional domain categories under `modules/a
 | | [`modules/aws/security/ram`](../modules/aws/security/ram) | `aws_ram_resource_share`, `aws_ram_resource_share_associations_exclusive`, `aws_ram_permission` | Multi-account Sharing |
 | | [`modules/aws/security/secrets-manager`](../modules/aws/security/secrets-manager) | `aws_secretsmanager_secret`, `aws_secretsmanager_secret_policy`, `aws_secretsmanager_secret_rotation` | CIS Secrets 1.1 |
 | | [`modules/aws/security/security-hub`](../modules/aws/security/security-hub) | `aws_cloudcontrolapi_resource` (`AWS::SecurityHub::HubV2`), `aws_securityhub_aggregator_v2`, `aws_securityhub_automation_rule_v2` | Central Findings |
+| | [`modules/aws/security/security-lake`](../modules/aws/security/security-lake) | `aws_securitylake_data_lake`, `aws_securitylake_aws_log_source`, `aws_securitylake_custom_log_source`, `aws_securitylake_subscriber` | Central Security Logs |
+| | [`modules/aws/security/ssm/parameter-store`](../modules/aws/security/ssm/parameter-store) | `aws_ssm_parameter` | CIS Secrets 1.1 |
+| | [`modules/aws/security/ssm/patching`](../modules/aws/security/ssm/patching) | `aws_ssm_association`, `aws_ssm_patch_baseline`, `aws_ssm_default_patch_baseline` | Patch Baseline |
+| | [`modules/aws/security/ssm/node-management`](../modules/aws/security/ssm/node-management) | `aws_ssm_document`, `aws_ssm_association`, `aws_ssm_maintenance_window`, `aws_ssm_resource_data_sync` | Commands Without SSH |
 | | [`modules/aws/security/verified-permissions`](../modules/aws/security/verified-permissions) | `aws_verifiedpermissions_policy_store`, `aws_verifiedpermissions_policy`, `aws_verifiedpermissions_identity_source` | Application Authorization |
 | **Storage** | [`modules/aws/storage/efs`](../modules/aws/storage/efs) | `aws_efs_file_system`, `aws_efs_mount_target`, `aws_efs_file_system_policy` | CIS EFS 1.1 |
 | | [`modules/aws/storage/s3/standard`](../modules/aws/storage/s3/standard) | `aws_s3_bucket`, `aws_s3_bucket_policy`, `aws_s3_bucket_lifecycle_configuration`, `aws_s3_bucket_replication_configuration`, `aws_s3_access_point` | CIS S3 2.1 |
 | | [`modules/aws/storage/s3/table`](../modules/aws/storage/s3/table) | `aws_s3tables_table_bucket`, `aws_s3tables_namespace`, `aws_s3tables_table`, `aws_s3tables_table_bucket_replication` | Encrypted Tables |
 | | [`modules/aws/storage/s3/vector`](../modules/aws/storage/s3/vector) | `aws_s3vectors_vector_bucket`, `aws_s3vectors_index` | Encrypted Vectors |
-
-Wave 0 catalogue notes:
-
-- `integration/sqs` is not a Wave 0 module. It is rewritten in Wave 1 (plan task 1.2) and creates its own DLQ (`<name>-dlq`) with the same `kms_key_arn`.
-- There is no `integration/dlq` module. The DLQ is part of `integration/sqs`.
 
 ---
 
