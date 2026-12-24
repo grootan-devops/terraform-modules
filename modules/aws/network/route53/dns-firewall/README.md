@@ -122,8 +122,8 @@ longer filtered. The group and the VPC must be in the same Region. Outside the o
 #### Query logs
 
 This module creates no log. Resolver query logs show each query, the VPC, the instance, the rule group, the list and the
-action. [`network/route53/resolver`](../resolver/README.md) turns them on, with `logging`. It also creates or uses
-resolver endpoints: today it needs at least one endpoint or one shared rule, so it cannot turn on logs alone.
+action. [`network/route53/resolver`](../resolver/README.md) turns them on, with `query_logs`, also without
+an endpoint.
 
 #### Resolved IP validation with Network Firewall
 

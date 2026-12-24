@@ -49,7 +49,8 @@ changed, and AWS builds many resources again.** Read the README of a module befo
   its tables for Apache Cassandra clients, `rds/aurora`, `dsql`, `elasticache/serverless`, `memorydb`, `neptune` and `documentdb`.
 - Network: `security-group`, `ipam`, `vpc-endpoint`, `vpc-endpoint-service`, `vpc-lattice`, `vpc-peering`, `transit-gateway/hub`,
   `transit-gateway/vpc-attachment`, `vpn`, `client-vpn`, `global-accelerator`, `traffic-mirror`, `route53/dns-firewall`, `route53/resolver`,
-  `route53/zone`, `nlb`, `gwlb` and `network-firewall`.
+  `route53/zone`, `nlb`, `gwlb`, `network-firewall` and `arc`. `route53/zone` holds records, each with a description that says why it exists, health checks, every
+  kind of routing and VPCs of other accounts. `arc` moves traffic out of a broken zone or Region.
 - Security: `iam/role`, `iam/user`, `iam/group`, `iam/identity-center`, `iam/identity-provider`, `ram`, `config`, `ssm/parameter-store`, `ssm/patching`, `ssm/node-management`,
   `security-hub`, `inspector`, `detective`, `verified-permissions`, `guardduty`, `macie`, `cloudtrail`, `security-lake` and `acm`.
 - CloudWatch: `log-group`, `alarm`, `dashboard`, `export`, `cross-account-observability`, `website-monitoring` and

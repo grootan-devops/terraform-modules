@@ -9,163 +9,354 @@ terraform {
   }
 }
 
-# The stack's Region. Private zones associate VPCs in this Region.
 provider "aws" {
   region = "eu-west-1"
 }
 
-# Query log groups, DNSSEC signing keys and Route 53 metrics live in us-east-1.
 provider "aws" {
   alias  = "us_east_1"
   region = "us-east-1"
 }
 
-variable "vpc_id" {
-  description = "VPC (in the stack's Region, DNS support and DNS hostnames on) to associate with the private zone."
-  type        = string
-}
+provider "aws" {
+  alias  = "partner"
+  region = "eu-west-1"
 
-variable "alarm_topic_arn" {
-  description = "SNS topic in us-east-1 that receives the DNSSEC alarms."
-  type        = string
-}
-
-data "aws_caller_identity" "current" {}
-
-locals {
-  application = "orders"
-  environment = "prod"
-  domain_name = "example.com"
-}
-
-# Symmetric key for the query log group, with statement K1 from the module README. The us-east-1
-# CloudWatch Logs resource policy that lets route53.amazonaws.com write to /aws/route53/* is owned
-# by the account baseline and must exist before the first apply.
-module "query_log_key" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-
-  providers = {
-    aws = aws.us_east_1
+  assume_role {
+    role_arn = "arn:aws:iam::444455556666:role/terraform"
   }
+}
 
-  application = local.application
-  environment = local.environment
-  name        = "dns-query-log"
+provider "aws" {
+  alias  = "partner_us_east_1"
+  region = "us-east-1"
+
+  assume_role {
+    role_arn = "arn:aws:iam::444455556666:role/terraform"
+  }
+}
+
+module "kms" {
+  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
+  providers = { aws = aws.us_east_1 }
+
+  application = "shop"
+  environment = "prod"
+  name        = "dns"
 
   service_principals = {
+    alarms = {
+      service         = "cloudwatch.amazonaws.com"
+      actions         = ["kms:GenerateDataKey", "kms:Decrypt"]
+      source_accounts = ["111122223333"]
+    }
+  }
+
+  key_policy_statements = {
     logs = {
-      service = "logs.us-east-1.amazonaws.com"
-      actions = [
-        "kms:Encrypt",
-        "kms:Decrypt",
-        "kms:ReEncryptFrom",
-        "kms:ReEncryptTo",
-        "kms:GenerateDataKey",
-        "kms:GenerateDataKeyWithoutPlaintext",
-        "kms:DescribeKey",
-      ]
-      encryption_context = { "aws:logs:arn" = "arn:aws:logs:us-east-1:${data.aws_caller_identity.current.account_id}:log-group:/aws/route53/${local.domain_name}" }
+      principals = { Service = ["logs.us-east-1.amazonaws.com"] }
+      actions    = ["kms:Encrypt", "kms:Decrypt", "kms:ReEncryptFrom", "kms:ReEncryptTo", "kms:GenerateDataKey", "kms:GenerateDataKeyWithoutPlaintext", "kms:DescribeKey"]
+      conditions = [{ test = "ArnLike", variable = "kms:EncryptionContext:aws:logs:arn", values = ["arn:aws:logs:us-east-1:111122223333:log-group:/aws/route53/shop-prod-*"] }]
     }
   }
 }
 
-# DNSSEC signing key with statements D1 and D2 from the module README (security/kms splits
-# kms:CreateGrant into its own statement with kms:GrantIsForAWSResource = true).
-module "dnssec_key" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
+module "signing_key" {
+  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
+  providers = { aws = aws.us_east_1 }
 
-  providers = {
-    aws = aws.us_east_1
-  }
-
-  application = local.application
-  environment = local.environment
-  name        = "dnssec-ksk"
-  key_usage   = "SIGN_VERIFY"
+  application = "shop"
+  environment = "prod"
+  name        = "dnssec"
   key_spec    = "ECC_NIST_P256"
+  key_usage   = "SIGN_VERIFY"
 
   service_principals = {
     dnssec = {
       service         = "dnssec-route53.amazonaws.com"
       actions         = ["kms:DescribeKey", "kms:GetPublicKey", "kms:Sign", "kms:CreateGrant"]
-      source_accounts = [data.aws_caller_identity.current.account_id]
+      source_accounts = ["111122223333"]
       source_arns     = ["arn:aws:route53:::hostedzone/*"]
     }
   }
 }
 
-# Public zone: DNSSEC with one KSK, query logging kept 365 days, accelerated recovery and alarms.
+module "alerts" {
+  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
+  providers = { aws = aws.us_east_1 }
+
+  application = "shop"
+  environment = "prod"
+  name        = "dns-alerts"
+  kms_key_arn = module.kms.arn
+  publishers  = { alarms = "arn:aws:cloudwatch:us-east-1:111122223333:alarm:*" }
+}
+
 module "public_zone" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/route53/zone?ref=<version>"
+  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/route53/zone?ref=<version>"
+  providers = { aws = aws, aws.us_east_1 = aws.us_east_1 }
 
-  providers = {
-    aws           = aws
-    aws.us_east_1 = aws.us_east_1
+  application          = "shop"
+  environment          = "prod"
+  name                 = "public"
+  domain_name          = "example.com"
+  type                 = "public"
+  comment              = "Public names of the shop"
+  accelerated_recovery = true
+  kms_key_arn          = module.kms.arn
+  tags                 = { Team = "network" }
+
+  delegation_set = { create = true }
+
+  health_checks = {
+    ireland = {
+      endpoint = {
+        domain_name       = "ireland.example.com"
+        path              = "/health"
+        search_string     = "ok"
+        interval_seconds  = 30
+        failure_threshold = 3
+        regions           = ["eu-west-1", "us-east-1", "us-west-2"]
+      }
+    }
+    database = { alarm = { name = "shop-prod-orders-aurora-cpu", region = "eu-west-1", when_no_data = "LastKnownStatus" } }
+    shop     = { calculated = { health_checks = ["ireland", "database"], healthy_threshold = 2 } }
   }
 
-  application = local.application
-  environment = local.environment
-  name        = "public-dns"
-  kms_key_arn = module.query_log_key.arn
-  tags        = { CostCentre = "platform" }
-
-  zone = {
-    domain_name = local.domain_name
-    type        = "public"
-    comment     = "Public zone for ${local.domain_name}"
-    timeouts    = { create = "4h", update = "4h" }
+  cidr_collections = {
+    networks = { locations = { office = ["203.0.113.0/24", "2001:db8::/32"] } }
   }
 
-  dnssec = {
-    create = true
-    key_signing_keys = {
-      ksk_2026 = { signing_key_arn = module.dnssec_key.arn }
+  records = {
+    website = {
+      description = "Website on CloudFront"
+      type        = "A"
+      alias       = { name = "d111111abcdef8.cloudfront.net", zone_id = "Z2FDTNDATAQYW2" }
+    }
+    www = {
+      description = "Old address of the website, still in printed flyers"
+      name        = "www"
+      type        = "CNAME"
+      ttl         = 3600
+      values      = ["example.com"]
+    }
+    mail = {
+      description = "Mail goes to our mail provider"
+      type        = "MX"
+      ttl         = 3600
+      values      = ["10 mx1.example.net", "20 mx2.example.net"]
+    }
+    shop_ireland = {
+      description  = "Shop in Ireland, main Region"
+      name         = "shop"
+      type         = "A"
+      ttl          = 60
+      values       = ["203.0.113.10"]
+      routing      = { failover = "PRIMARY" }
+      health_check = "shop"
+    }
+    shop_virginia = {
+      description = "Shop in Virginia, takes over when Ireland is down"
+      name        = "shop"
+      type        = "A"
+      ttl         = 60
+      values      = ["203.0.113.20"]
+      routing     = { failover = "SECONDARY" }
+    }
+    api_old = {
+      description = "Old version of the API, gets 90 percent"
+      name        = "api"
+      type        = "A"
+      ttl         = 60
+      values      = ["203.0.113.30"]
+      routing     = { weight = 90 }
+    }
+    api_new = {
+      description = "New version of the API, gets 10 percent"
+      name        = "api"
+      type        = "A"
+      ttl         = 60
+      values      = ["203.0.113.31"]
+      routing     = { weight = 10 }
+    }
+    images_ireland = {
+      description = "Images for visitors near Ireland"
+      name        = "images"
+      type        = "A"
+      values      = ["203.0.113.40"]
+      routing     = { latency_region = "eu-west-1" }
+    }
+    images_virginia = {
+      description = "Images for visitors near Virginia"
+      name        = "images"
+      type        = "A"
+      values      = ["203.0.113.41"]
+      routing     = { latency_region = "us-east-1" }
+    }
+    legal_germany = {
+      description = "Legal pages for visitors from Germany"
+      name        = "legal"
+      type        = "CNAME"
+      values      = ["legal-de.example.net"]
+      routing     = { geolocation = { country = "DE" } }
+    }
+    legal_others = {
+      description = "Legal pages for everybody else"
+      name        = "legal"
+      type        = "CNAME"
+      values      = ["legal-en.example.net"]
+      routing     = { geolocation = { country = "*" } }
+    }
+    files_berlin = {
+      description = "File server in our data centre in Berlin"
+      name        = "files"
+      type        = "A"
+      values      = ["203.0.113.50"]
+      routing     = { geoproximity = { coordinates = { latitude = "52.52", longitude = "13.40" }, bias = 10 } }
+    }
+    files_ireland = {
+      description = "File server in Ireland"
+      name        = "files"
+      type        = "A"
+      values      = ["203.0.113.51"]
+      routing     = { geoproximity = { aws_region = "eu-west-1" } }
+    }
+    vpn_office = {
+      description = "Fast VPN gateway for the office network"
+      name        = "vpn"
+      type        = "A"
+      values      = ["203.0.113.60"]
+      routing     = { ip_based = { collection = "networks", location = "office" } }
+    }
+    vpn_others = {
+      description = "VPN gateway for everybody else"
+      name        = "vpn"
+      type        = "A"
+      values      = ["203.0.113.61"]
+      routing     = { ip_based = { collection = "networks", location = "*" } }
     }
   }
 
-  logging = { retention_in_days = 365 }
-  ha      = { accelerated_recovery = true }
-  alarms  = { create = true, sns_topic_arn = var.alarm_topic_arn }
+  traffic_policies = {
+    campaign = {
+      comment = "Sends visitors of the campaign to one address"
+      document = jsonencode({
+        AWSPolicyFormatVersion = "2015-10-01"
+        RecordType             = "A"
+        StartEndpoint          = "main"
+        Endpoints              = { main = { Type = "value", Value = "203.0.113.70" } }
+      })
+      records = {
+        campaign = { description = "Landing page of the campaign", name = "campaign", ttl = 60 }
+      }
+    }
+  }
+
+  dnssec = {
+    create           = true
+    key_signing_keys = { first = { kms_key_arn = module.signing_key.arn } }
+  }
+
+  query_logs = {
+    create            = true
+    retention_in_days = 3
+  }
+
+  alarms = {
+    create        = true
+    sns_topic_arn = module.alerts.arn
+    disabled      = ["database_unhealthy"]
+    thresholds    = { dns_queries = 100000 }
+  }
 }
 
-# Private zone for the VPC. No DNSSEC, query logging or accelerated recovery (public-only features);
-# the key is still required by the module.
+module "vpc" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/vpc?ref=<version>"
+
+  application = "shop"
+  environment = "prod"
+  name        = "main"
+  cidr_block  = "10.0.0.0/16"
+  encryption  = "aws_key"
+
+  subnets = {
+    private = {
+      type        = "private"
+      cidr_blocks = { "eu-west-1a" = "10.0.0.0/24", "eu-west-1b" = "10.0.1.0/24" }
+    }
+  }
+}
+
+module "tools_vpc" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/vpc?ref=<version>"
+
+  application = "shop"
+  environment = "prod"
+  name        = "tools"
+  cidr_block  = "10.1.0.0/16"
+  encryption  = "aws_key"
+
+  subnets = {
+    private = {
+      type        = "private"
+      cidr_blocks = { "eu-west-1a" = "10.1.0.0/24", "eu-west-1b" = "10.1.1.0/24" }
+    }
+  }
+}
+
+module "partner_vpc" {
+  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/vpc?ref=<version>"
+  providers = { aws = aws.partner }
+
+  application = "shop"
+  environment = "prod"
+  name        = "partner"
+  cidr_block  = "10.2.0.0/16"
+  encryption  = "aws_key"
+
+  subnets = {
+    private = {
+      type        = "private"
+      cidr_blocks = { "eu-west-1a" = "10.2.0.0/24", "eu-west-1b" = "10.2.1.0/24" }
+    }
+  }
+}
+
 module "private_zone" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/route53/zone?ref=<version>"
+  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/route53/zone?ref=<version>"
+  providers = { aws = aws, aws.us_east_1 = aws.us_east_1 }
 
-  providers = {
-    aws           = aws
-    aws.us_east_1 = aws.us_east_1
+  application     = "shop"
+  environment     = "prod"
+  name            = "private"
+  domain_name     = "shop.internal"
+  type            = "private"
+  main_vpc        = { id = module.vpc.id }
+  vpcs            = { tools = { id = module.tools_vpc.id } }
+  authorized_vpcs = { partner = { id = module.partner_vpc.id, region = "eu-west-1" } }
+
+  records = {
+    database = {
+      description = "Address of the orders database"
+      name        = "orders-db"
+      type        = "CNAME"
+      ttl         = 60
+      values      = ["shop-prod-orders.cluster-abcdefghijkl.eu-west-1.rds.amazonaws.com"]
+    }
   }
-
-  application = local.application
-  environment = local.environment
-  name        = "private-dns"
-  kms_key_arn = module.query_log_key.arn
-
-  zone = {
-    domain_name = "internal.${local.domain_name}"
-    type        = "private"
-    vpc_ids     = { core = var.vpc_id }
-  }
 }
 
-output "public_zone_id" {
-  description = "Public hosted zone ID, for security/acm validation.zone_id."
-  value       = module.public_zone.id
-}
+module "partner_private_zone" {
+  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/route53/zone?ref=<version>"
+  providers = { aws = aws.partner, aws.us_east_1 = aws.partner_us_east_1 }
 
-output "name_servers" {
-  description = "Name servers to delegate example.com to."
-  value       = module.public_zone.name_servers
-}
+  application   = "shop"
+  environment   = "prod"
+  name          = "partner"
+  domain_name   = "shop.internal"
+  type          = "private"
+  existing_zone = { id = module.private_zone.id }
+  vpcs          = { partner = { id = module.partner_vpc.id } }
 
-output "dnssec_ds_records" {
-  description = "DS records to publish at the registrar or parent zone."
-  value       = module.public_zone.dnssec_ds_records
-}
-
-output "private_zone_id" {
-  description = "Private hosted zone ID."
-  value       = module.private_zone.id
+  depends_on = [module.private_zone]
 }

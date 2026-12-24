@@ -1,54 +1,49 @@
 output "id" {
-  description = "Hosted zone ID (for example Z0123456789ABCDEFGHIJ). Feed it to security/acm validation.zone_id and to record-owning stacks."
-  value       = aws_route53_zone.this.zone_id
+  description = "ID of the hosted zone. Pass it to validation.zone_id of security/acm and to route53 inputs of other modules."
+  type        = string
+  value       = local.zone_id
 }
 
 output "arn" {
-  description = "Hosted zone ARN."
-  value       = aws_route53_zone.this.arn
-}
-
-output "name" {
-  description = "DNS name of the hosted zone (zone.domain_name as Route 53 stores it). The rendered name <application>-<environment>-<name> is only the Name tag."
-  value       = aws_route53_zone.this.name
-}
-
-output "kms_key_arn" {
-  description = "ARN of the caller's query log key, read back by the inline key check. Never null."
-  value       = data.aws_kms_key.this.arn
+  description = "ARN of the hosted zone, for a Route 53 Profile and IAM policies. Null with existing_zone."
+  type        = string
+  value       = one(aws_route53_zone.this[*].arn)
 }
 
 output "name_servers" {
-  description = "Name servers of the zone. Put them in the parent zone's NS record or at the registrar to delegate a public zone."
-  value       = aws_route53_zone.this.name_servers
+  description = "Name servers of the zone. Put them at your registrar, or in an NS record of the parent zone. Empty with existing_zone."
+  type        = list(string)
+  value       = try(aws_route53_zone.this[0].name_servers, [])
 }
 
-output "query_log_group_arn" {
-  description = "Query log group ARN in us-east-1 (without :*). Null when query logging is off."
-  value       = try(module.query_log_group["this"].arn, null)
+output "delegation_set_id" {
+  description = "ID of the reusable delegation set, for delegation_set.id of other zones. Null when this call makes none."
+  type        = string
+  value       = one(aws_route53_delegation_set.this[*].id)
 }
 
-output "query_log_group_name" {
-  description = "Query log group name /aws/route53/<domain_name>. Null when query logging is off."
-  value       = try(module.query_log_group["this"].name, null)
+output "health_check_ids" {
+  description = "Key of health_checks to its ID, for records[*].health_check_id of another call and for health checks of other modules."
+  type        = map(string)
+  value       = local.health_check_ids
 }
 
-output "dnssec_signing_status" {
-  description = "DNSSEC signing status (SIGNING or NOT_SIGNING). Null when dnssec.create = false."
-  value       = one([for dnssec in aws_route53_hosted_zone_dnssec.this : dnssec.signing_status])
+output "cidr_collection_ids" {
+  description = "Key of cidr_collections to its ID, for records[*].routing.ip_based.collection_id of another call."
+  type        = map(string)
+  value       = { for key, collection in aws_route53_cidr_collection.this : key => collection.id }
+  depends_on  = [aws_route53_cidr_location.this]
 }
 
-output "dnssec_ds_records" {
-  description = "Map of KSK name to its DS record, to publish in the parent zone or at the registrar. Public data. Empty when dnssec.create = false."
-  value       = { for key, ksk in aws_route53_key_signing_key.this : key => ksk.ds_record }
-}
-
-output "dnssec_dnskey_records" {
-  description = "Map of KSK name to its DNSKEY record. Public data. Empty when dnssec.create = false."
-  value       = { for key, ksk in aws_route53_key_signing_key.this : key => ksk.dnskey_record }
+output "ds_records" {
+  description = "Name of each signing key to its DS record. Put it at your registrar, or in a DS record of the parent zone. Empty without DNSSEC."
+  type        = map(string)
+  value       = { for key, signing_key in aws_route53_key_signing_key.this : key => signing_key.ds_record }
+  depends_on  = [aws_route53_hosted_zone_dnssec.this]
 }
 
 output "alarm_arns" {
-  description = "Map of alarm key to alarm ARN. Empty unless both alarms.create and dnssec.create are true."
-  value       = try(module.alarms["this"].alarm_arns, {})
+  description = "Alarm key to alarm ARN, for a composite alarm. The alarms are in us-east-1. Empty when alarms are off."
+  type        = map(string)
+  value       = module.alarms.alarm_arns
 }

@@ -10,132 +10,227 @@ terraform {
 }
 
 provider "aws" {
+  region = "eu-west-1"
+}
+
+provider "aws" {
+  alias  = "us_east_1"
   region = "us-east-1"
 }
 
-variable "vpc_id" {
-  description = "Hub VPC that hosts both endpoints (default tenancy)."
-  type        = string
-}
+provider "aws" {
+  alias  = "workload"
+  region = "eu-west-1"
 
-variable "subnet_ids" {
-  description = "Three private subnets of vpc_id, one per Availability Zone."
-  type        = list(string)
-}
-
-variable "spoke_vpc_ids" {
-  description = "Other VPCs in this account that resolve on-premises names through the hub, keyed by a stable key."
-  type        = map(string)
-  default     = {}
-}
-
-variable "alarm_topic_arn" {
-  description = "SNS topic ARN that receives alarm notifications."
-  type        = string
-}
-
-variable "network_security_group_id" {
-  description = "Extra security group (sg-...) attached to both endpoints, for example a shared monitoring group."
-  type        = string
-}
-
-data "aws_caller_identity" "current" {}
-
-locals {
-  # S1: the key policy names the exact query log group the module creates.
-  query_log_group_arn = "arn:aws:logs:us-east-1:${data.aws_caller_identity.current.account_id}:log-group:/aws/route53resolver/dns-prod-hub/query-logs"
+  assume_role {
+    role_arn = "arn:aws:iam::444455556666:role/terraform"
+  }
 }
 
 module "kms" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
 
-  application = "dns"
+  application = "platform"
   environment = "prod"
-  name        = "dns-logs"
+  name        = "dns"
 
   service_principals = {
-    querylogs = {
-      service = "logs.us-east-1.amazonaws.com"
-      actions = [
-        "kms:Encrypt",
-        "kms:Decrypt",
-        "kms:ReEncryptFrom",
-        "kms:ReEncryptTo",
-        "kms:GenerateDataKey",
-        "kms:GenerateDataKeyWithoutPlaintext",
-        "kms:DescribeKey",
-      ]
-      encryption_context = { "aws:logs:arn" = local.query_log_group_arn }
+    alarms = {
+      service         = "cloudwatch.amazonaws.com"
+      actions         = ["kms:GenerateDataKey", "kms:Decrypt"]
+      source_accounts = ["111122223333"]
+    }
+  }
+
+  key_policy_statements = {
+    logs = {
+      principals = { Service = ["logs.eu-west-1.amazonaws.com"] }
+      actions    = ["kms:Encrypt", "kms:Decrypt", "kms:ReEncryptFrom", "kms:ReEncryptTo", "kms:GenerateDataKey", "kms:GenerateDataKeyWithoutPlaintext", "kms:DescribeKey"]
+      conditions = [{ test = "ArnLike", variable = "kms:EncryptionContext:aws:logs:arn", values = ["arn:aws:logs:eu-west-1:111122223333:log-group:/aws/vendedlogs/route53resolver/platform-prod-*"] }]
     }
   }
 }
 
-# A DNS hub: inbound for on-premises clients (Do53 and DoH), outbound for forwarding to on-premises,
-# fixed inbound addresses so on-premises forwarders keep working across endpoint replacement.
+module "alerts" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
+
+  application = "platform"
+  environment = "prod"
+  name        = "dns-alerts"
+  kms_key_arn = module.kms.arn
+  publishers  = { alarms = "arn:aws:cloudwatch:eu-west-1:111122223333:alarm:*" }
+}
+
+module "hub_vpc" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/vpc?ref=<version>"
+
+  application = "platform"
+  environment = "prod"
+  name        = "hub"
+  cidr_block  = "10.0.0.0/16"
+  encryption  = "aws_key"
+
+  subnets = {
+    private = {
+      type        = "private"
+      cidr_blocks = { "eu-west-1a" = "10.0.0.0/24", "eu-west-1b" = "10.0.1.0/24" }
+    }
+  }
+}
+
+module "inbound_security_group" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/security-group?ref=<version>"
+
+  application = "platform"
+  environment = "prod"
+  name        = "dns-inbound"
+  vpc_id      = module.hub_vpc.id
+
+  ingress = {
+    dns_udp   = { cidr_ipv4 = "192.168.0.0/16", protocol = "udp", from_port = 53, to_port = 53, description = "DNS from the data centre" }
+    dns_tcp   = { cidr_ipv4 = "192.168.0.0/16", protocol = "tcp", from_port = 53, to_port = 53, description = "Large DNS answers for the data centre" }
+    dns_https = { cidr_ipv4 = "192.168.0.0/16", protocol = "tcp", from_port = 443, to_port = 443, description = "DNS over HTTPS from the data centre" }
+  }
+}
+
+module "outbound_security_group" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/security-group?ref=<version>"
+
+  application = "platform"
+  environment = "prod"
+  name        = "dns-outbound"
+  vpc_id      = module.hub_vpc.id
+
+  egress = {
+    dns_udp   = { cidr_ipv4 = "192.168.0.0/24", protocol = "udp", from_port = 53, to_port = 53, description = "DNS to the data centre" }
+    dns_tcp   = { cidr_ipv4 = "192.168.0.0/24", protocol = "tcp", from_port = 53, to_port = 53, description = "Large DNS answers of the data centre" }
+    dns_https = { cidr_ipv4 = "192.168.0.0/24", protocol = "tcp", from_port = 443, to_port = 443, description = "DNS over HTTPS to the data centre" }
+  }
+}
+
 module "resolver" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/route53/resolver?ref=<version>"
 
-  application = "dns"
+  application = "platform"
   environment = "prod"
-  name        = "hub"
+  name        = "dns"
   kms_key_arn = module.kms.arn
+  tags        = { Team = "network" }
 
-  tags = { CostCentre = "platform" }
-
-  network = {
-    vpc_id                        = var.vpc_id
-    subnet_ids                    = var.subnet_ids
-    additional_security_group_ids = [var.network_security_group_id]
-  }
-
-  inbound = {
-    create              = true
-    protocols           = ["Do53", "DoH"]
-    allowed_cidr_blocks = ["192.168.0.0/16"]
-    ip_addresses        = [{ ip = "10.20.16.53" }, { ip = "10.20.32.53" }, { ip = "10.20.48.53" }]
-  }
-
-  outbound = {
-    create                     = true
-    target_name_server_metrics = true
+  endpoints = {
+    inbound = {
+      direction          = "INBOUND"
+      subnet_ids         = module.hub_vpc.subnet_ids["private"]
+      security_group_ids = [module.inbound_security_group.id]
+      protocols          = ["Do53", "DoH"]
+      fixed_ips          = [{ ip = "10.0.0.10" }, { ip = "10.0.1.10" }]
+      address_metrics    = true
+    }
+    outbound = {
+      direction          = "OUTBOUND"
+      subnet_ids         = module.hub_vpc.subnet_ids["private"]
+      security_group_ids = [module.outbound_security_group.id]
+      protocols          = ["Do53", "DoH"]
+      target_metrics     = true
+    }
   }
 
   rules = {
     corp = {
       domain_name = "corp.example.com"
-      target_ips  = [{ ip = "192.168.10.10" }, { ip = "192.168.20.10", port = 5353 }]
-      vpc_ids     = var.spoke_vpc_ids
+      endpoint    = "outbound"
+      targets     = [{ ip = "192.168.0.2" }, { ip = "192.168.0.3", protocol = "DoH" }]
+      vpc_ids     = { hub = module.hub_vpc.id }
     }
-    corp-aws = {
-      domain_name = "aws.corp.example.com"
+    cloud = {
+      domain_name = "cloud.corp.example.com"
       type        = "SYSTEM"
-      vpc_ids     = var.spoke_vpc_ids
+      vpc_ids     = { hub = module.hub_vpc.id }
     }
   }
 
-  logging = {
-    retention_in_days = 365
-    vpc_ids           = var.spoke_vpc_ids
+  vpc_settings = {
+    hub = { vpc_id = module.hub_vpc.id, dnssec_validation = true, reverse_dns = true }
+  }
+
+  query_logs = {
+    create            = true
+    vpc_ids           = { hub = module.hub_vpc.id }
+    retention_in_days = 3
   }
 
   alarms = {
     create        = true
-    sns_topic_arn = var.alarm_topic_arn
-    thresholds    = { outbound_capacity_status = 2 }
+    sns_topic_arn = module.alerts.arn
+    disabled      = ["inbound_unhealthy_addresses"]
+    thresholds    = { outbound_capacity = 2 }
   }
 }
 
-output "inbound_ip_addresses" {
-  description = "Point on-premises conditional forwarders for AWS-hosted names at these addresses."
-  value       = module.resolver.endpoint_ip_addresses["inbound"]
+module "private_zone" {
+  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/route53/zone?ref=<version>"
+  providers = { aws = aws, aws.us_east_1 = aws.us_east_1 }
+
+  application = "platform"
+  environment = "prod"
+  name        = "cloud"
+  domain_name = "cloud.corp.example.com"
+  type        = "private"
+  main_vpc    = { id = module.hub_vpc.id }
+
+  records = {
+    wiki = { description = "Wiki, also for the data centre through the inbound endpoint", name = "wiki", type = "A", values = ["10.0.0.50"] }
+  }
 }
 
-output "rule_arns" {
-  description = "Rule ARNs to share with other accounts through security/ram."
-  value       = module.resolver.rule_arns
+module "ram" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/ram?ref=<version>"
+
+  application = "platform"
+  environment = "prod"
+  name        = "dns"
+
+  shares = {
+    dns = {
+      resource_arns = [module.resolver.rule_arns["corp"], module.resolver.query_log_config_arn]
+      share_with    = ["444455556666"]
+    }
+  }
 }
 
-output "query_log_group_arn" {
-  description = "Query log group, encrypted with the key from security/kms."
-  value       = module.resolver.log_group_arn
+module "workload_vpc" {
+  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/vpc?ref=<version>"
+  providers = { aws = aws.workload }
+
+  application = "shop"
+  environment = "prod"
+  name        = "app"
+  cidr_block  = "10.1.0.0/16"
+  encryption  = "aws_key"
+
+  subnets = {
+    private = {
+      type        = "private"
+      cidr_blocks = { "eu-west-1a" = "10.1.0.0/24", "eu-west-1b" = "10.1.1.0/24" }
+    }
+  }
+}
+
+module "workload_resolver" {
+  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/route53/resolver?ref=<version>"
+  providers = { aws = aws.workload }
+
+  application = "shop"
+  environment = "prod"
+  name        = "dns"
+
+  shared_rules = {
+    corp = { rule_id = module.resolver.rule_ids["corp"], vpc_ids = { app = module.workload_vpc.id } }
+  }
+
+  shared_query_logs = {
+    central = { config_id = module.resolver.query_log_config_id, vpc_ids = { app = module.workload_vpc.id } }
+  }
+
+  depends_on = [module.ram]
 }

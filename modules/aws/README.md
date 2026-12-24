@@ -49,6 +49,9 @@ module "logs_key" {
 | Something on a schedule | `integration/eventbridge/scheduler` |
 | To react to an event of an AWS service | `integration/eventbridge/rules` |
 | Events between your own apps and teams | `integration/eventbridge/event-bus` |
+| Names in DNS, and failover between two addresses | `network/route53/zone` |
+| DNS between AWS and your data centre | `network/route53/resolver`, `network/route53/zone` |
+| To survive a broken zone, or move an app to another Region | `network/arc` |
 | To send email | `integration/ses/sending`, `network/route53/zone` |
 | Feature flags | `management/appconfig` |
 | Settings of an app | `security/ssm/parameter-store`. For passwords and rotation: `security/secrets-manager` |
@@ -80,6 +83,8 @@ These have a fixed price, also without traffic, and one can serve many. Look for
 | `network/vpc-endpoint` | Many VPCs, see "Central endpoints" in its README | The VPCs are not connected |
 | `network/transit-gateway/hub`, `network/client-vpn`, `network/vpn`, `network/vpc-lattice` | Many VPCs and accounts | Networks that must never meet |
 | `network/global-accelerator` | Several apps on different ports | An app needs its own addresses |
+| `network/route53/resolver` with `endpoints` | All VPCs and accounts of a Region, through shared rules | Networks that must never meet |
+| `network/arc` with `routing_control_cluster` | All apps: 300 switches in one cluster | - |
 | `integration/ses/receiving` | Many addresses and domains | More than 40 rules |
 | `security/kms` | Everything of one app and environment | Sensitive data, or another account |
 | `security/secrets-manager` | Several values in one secret, as JSON | Not everybody who reads one value may read the others |
@@ -90,7 +95,7 @@ Not shareable: `database/rds/proxy` (one for each database, turn it on there wit
 
 ## 2. All modules
 
-114 modules. **New** means that the module follows the current standard, with a full example and the same README layout. **Older**
+115 modules. **New** means that the module follows the current standard, with a full example and the same README layout. **Older**
 modules wait for their rework: their inputs may still change, and the tests of some fail. Run `make verify MODULE=<path>` before you
 use one for the first time.
 
@@ -223,8 +228,9 @@ Settings that exist once for a whole account, or once for each Region of it.
 | [`network/global-accelerator`](network/global-accelerator) | Global Accelerator | Fixed IP addresses for an app, and the nearest healthy Region | New |
 | [`network/waf`](network/waf) | WAF | Rules that block bad web requests | Older |
 | [`network/network-firewall`](network/network-firewall) | Network Firewall | A firewall for a whole VPC | Older |
-| [`network/route53/zone`](network/route53/zone) | Route 53 | A public or private DNS zone | Older |
-| [`network/route53/resolver`](network/route53/resolver) | Route 53 | DNS between a VPC and your data centre | Older |
+| [`network/route53/zone`](network/route53/zone) | Route 53 | A public or private DNS zone with its records, each with a description, health checks, all kinds of routing and DNSSEC. Also for VPCs of other accounts | New |
+| [`network/route53/resolver`](network/route53/resolver) | Route 53 | DNS between your VPCs and your data centre, shared rules, a log of all DNS queries, and DNS settings of a VPC | New |
+| [`network/arc`](network/arc) | Application Recovery Controller | Moves traffic out of a broken zone (free), moves an app to another Region step by step, and switches that work when a Region is down. **The last two have a fixed price** | New |
 | [`network/route53/dns-firewall`](network/route53/dns-firewall) | Route 53 | Blocks or reports DNS requests for bad domains, for many VPCs | New |
 | [`network/traffic-mirror`](network/traffic-mirror) | VPC | Copies network packets to an analysis tool | New |
 
@@ -335,7 +341,6 @@ AWS still offers these, but we decided against a module.
 | CloudWatch Omni | A separate web app on top of CloudWatch, with its own alerts and dashboards | The CloudWatch modules |
 | Database Migration Service, DataSync, Transfer Family | For migrations. No project needs them | - |
 | Elastic Disaster Recovery | For servers outside AWS or in another Region. No project needs it | `storage/backup` |
-| Application Recovery Controller | For failover of very critical apps. No project needs it | `network/route53/zone` |
 | Device Farm, Location Service | Niche. No project needs them | - |
 | Personalize, Polly, Rekognition, Textract, Transcribe | Ready-made AI services that an app calls directly | `security/iam/role` for the permission, or `ai/bedrock` |
 | AWS Agent Registry, Amazon Nova Act | Niche AI services. No project needs them | `ai/bedrock-agentcore` |

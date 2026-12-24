@@ -1,115 +1,77 @@
-# Sandbox integration test. Creates real resources (a Resolver endpoint with two ENIs, a rule, query
-# logging, alarms) that cost money while they exist. Run only in a sandbox account, never in CI by
-# default:
-#
-#   terraform test -test-directory=tests/sandbox \
-#     -var 'sandbox_region=<region>' \
-#     -var 'sandbox_account_id=<12-digit account>' \
-#     -var 'sandbox_kms_key_arn=<key ARN>' \
-#     -var 'sandbox_vpc_id=<vpc-...>' \
-#     -var 'sandbox_subnet_ids=["<subnet in AZ a>","<subnet in AZ b>"]' \
-#     -var 'sandbox_target_ip=<IPv4 of a DNS server reachable from the VPC>' \
-#     -var 'sandbox_sns_topic_arn=<topic ARN>' \
-#     -var 'sandbox_firehose_arn=<deliverystream ARN in sandbox_region>' \
-#     -var 'sandbox_shared_rule_id=<rslvr-rr-... shared with this account through RAM>' \
-#     -var 'sandbox_shared_rule_owner=<12-digit account that shared it>'
-#
-# A plain `terraform test` reads only tests/*.tftest.hcl and never runs this file.
-#
-# The key is created beforehand with security/kms in sandbox_region, with statements S1 and S2 from
-# the module README for the log group /aws/route53resolver/r53sbx-dev-itest/query-logs.
-#
-# Facts this file settles, from the spec's open questions:
-#   OQ5   Shared rule owner: run "shared_rule" passes only if the data source's owner_id is the
-#         account that shared the rule. If it reports this account instead, drop owner_account_id.
-#   OQ7   Firehose destination: run "firehose_destination" creates a query log config to Firehose.
-#   OQ9   Alarm dimension: after run "outbound_forward_logged", the three outbound alarms leave
-#         INSUFFICIENT_DATA within 15 minutes (EndpointId is the right dimension name and case).
-#   OQ10  CMK log group: after run "outbound_forward_logged", resolve a name from an instance in the
-#         VPC and confirm events arrive in the log group with only S1 in the key policy.
-#   OQ11  Log group ARN: the config accepts the log group ARN without :* (asserted below).
-#   OQ13  Duplicate domains: manually add a second rule for sandbox.example.internal associated with
-#         the same VPC and record AWS's answer in the README; terraform test cannot expect an apply
-#         error from the provider.
-
-provider "aws" {
-  region = var.sandbox_region
-}
+provider "aws" {}
 
 variables {
-  application = "r53sbx"
+  application = "resolver-sbx"
   environment = "dev"
-  name        = "itest"
-  kms_key_arn = var.sandbox_kms_key_arn
-
-  network  = { vpc_id = var.sandbox_vpc_id, subnet_ids = var.sandbox_subnet_ids }
-  outbound = { create = true }
-
-  rules = {
-    sandbox = {
-      domain_name = "sandbox.example.internal"
-      target_ips  = [{ ip = var.sandbox_target_ip }]
-      vpc_ids     = { hub = var.sandbox_vpc_id }
-    }
-  }
-
-  alarms = { create = true, sns_topic_arn = var.sandbox_sns_topic_arn }
+  name        = "test"
 }
 
-# Outbound endpoint across two AZs, a FORWARD rule, and query logs to the CMK-encrypted module group.
-run "outbound_forward_logged" {
-  assert {
-    condition     = length(output.endpoint_ip_addresses["outbound"]) == 2 && length(distinct([for subnet in data.aws_subnet.this : subnet.availability_zone])) == 2
-    error_message = "The outbound endpoint has one address in each of two AZs."
+run "setup_vpc" {
+  state_key = "vpc"
+
+  module {
+    source = "../../vpc"
   }
 
-  assert {
-    condition     = output.log_group_arn == "arn:aws:logs:${var.sandbox_region}:${var.sandbox_account_id}:log-group:/aws/route53resolver/r53sbx-dev-itest/query-logs"
-    error_message = "The query log group ARN is passed to the config without :* (OQ11)."
-  }
-
-  assert {
-    condition     = aws_route53_resolver_query_log_config.this[0].destination_arn == output.log_group_arn && output.query_log_config_id != null
-    error_message = "The query log config sends to the module log group."
-  }
-
-  assert {
-    condition     = output.rule_association_ids["sandbox/hub"] != null && output.rule_arns["sandbox"] != null
-    error_message = "The FORWARD rule is created and associated with the VPC."
-  }
-
-  assert {
-    condition     = length(output.alarm_arns) == 3
-    error_message = "Three alarms are created for the outbound endpoint (OQ9 is checked in the console)."
-  }
-}
-
-# OQ7: a Firehose destination is accepted for Resolver query logs.
-run "firehose_destination" {
   variables {
-    logging = { destination_arn = var.sandbox_firehose_arn }
-  }
-
-  assert {
-    condition     = aws_route53_resolver_query_log_config.this[0].destination_arn == var.sandbox_firehose_arn && output.log_group_arn == null
-    error_message = "The query log config sends to the Firehose stream and no log group is created."
+    cidr_block = "10.93.0.0/24"
+    encryption = "aws_key"
+    subnets    = { dns = { type = "isolated", cidr_blocks = { (var.sandbox_zones[0]) = "10.93.0.0/28", (var.sandbox_zones[1]) = "10.93.0.16/28" } } }
   }
 }
 
-# OQ5: a rule shared through RAM is associated, and the owner check holds against AWS.
-run "shared_rule" {
+run "setup_security_group" {
+  state_key = "security_group"
+
+  module {
+    source = "../../security-group"
+  }
+
   variables {
-    shared_rules = {
-      corp = {
-        rule_id          = var.sandbox_shared_rule_id
-        owner_account_id = var.sandbox_shared_rule_owner
-        vpc_ids          = { hub = var.sandbox_vpc_id }
-      }
+    vpc_id  = run.setup_vpc.id
+    ingress = { dns = { cidr_ipv4 = "10.93.0.0/24", protocol = "udp", from_port = 53, to_port = 53 } }
+    egress  = { dns = { cidr_ipv4 = "10.93.0.0/24", protocol = "udp", from_port = 53, to_port = 53 } }
+  }
+}
+
+run "every_feature" {
+  variables {
+    encryption = "aws_key"
+
+    endpoints = {
+      inbound  = { direction = "INBOUND", subnet_ids = run.setup_vpc.subnet_ids["dns"], security_group_ids = [run.setup_security_group.id], fixed_ips = [{ ip = "10.93.0.10" }, { ip = "10.93.0.26" }] }
+      outbound = { direction = "OUTBOUND", subnet_ids = run.setup_vpc.subnet_ids["dns"], security_group_ids = [run.setup_security_group.id], protocols = ["Do53", "DoH"], target_metrics = true }
     }
+
+    rules = {
+      corp  = { domain_name = "corp.example.com", endpoint = "outbound", targets = [{ ip = "10.93.0.5" }], vpc_ids = { hub = run.setup_vpc.id } }
+      cloud = { domain_name = "cloud.corp.example.com", type = "SYSTEM", vpc_ids = { hub = run.setup_vpc.id } }
+    }
+
+    vpc_settings = { hub = { vpc_id = run.setup_vpc.id, dnssec_validation = true, reverse_dns = false } }
+    query_logs   = { create = true, vpc_ids = { hub = run.setup_vpc.id } }
+    alarms       = { create = true }
   }
 
   assert {
-    condition     = output.rule_association_ids["corp/hub"] != null
-    error_message = "The shared rule is associated with the VPC."
+    condition     = output.endpoint_ip_addresses["inbound"] == tolist(["10.93.0.10", "10.93.0.26"]) && can(regex("^rslvr-out-", output.endpoint_ids["outbound"]))
+    error_message = "AWS must accept both endpoints and the fixed addresses."
+  }
+
+  assert {
+    condition     = can(regex("^rslvr-rr-", output.rule_ids["corp"])) && can(regex("^rqlc-", output.query_log_config_id)) && length(output.alarm_arns) == 6
+    error_message = "AWS must accept the rules, the query log and the alarms."
+  }
+}
+
+run "only_logs" {
+  variables {
+    encryption = "aws_key"
+    query_logs = { create = true, vpc_ids = { hub = run.setup_vpc.id } }
+  }
+
+  assert {
+    condition     = length(output.endpoint_ids) == 0 && can(regex("^rqlc-", output.query_log_config_id))
+    error_message = "The log must stay when the endpoints go."
   }
 }

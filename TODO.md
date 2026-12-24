@@ -64,6 +64,11 @@ Only open work. What is built is in the README of each module, in the table "Bas
 - [ ] `security/ssm/patching` and `node-management`: one real server, with output in a bucket with your own key
 - [ ] `account-settings/ssm`: a second plan that shows no change, and a session with key and log
 - [ ] `account-settings/sns`: send one SMS, look for its log entry, and turn the sender and the logs on and off
+- [ ] `network/route53/zone`: look if Route 53 accepts the policy on the log group itself, if a second plan with `exclusive_records` and a long TXT value is
+  empty, and try a VPC of another account, a traffic policy and a routing control
+- [ ] `network/route53/resolver`: look if AWS adds the log policy for `/aws/vendedlogs/` by itself, and try a shared rule and log in another account
+- [ ] `network/arc`: run a plan once, with its rights for each kind of step. Look how fast the health checks appear, how zone events name a resource (then filter them), if
+  `threshold` 0 is right for `AND` and `OR` rules, and try a cluster for one hour
 
 ## Wait for the Terraform provider
 
@@ -95,6 +100,9 @@ Check again after an upgrade. Not possible in 6.75.0:
 - [ ] `database/memorydb`: a new `node_type` over several Regions (pull request 48832), deleting two Regions in one run (issue 41623), and write-only passwords
 - [ ] `database/neptune`: `aws_neptunegraph_graph` has no `compute_configuration` (issue 51456). When it has, make the graph in `analytics_graphs` when `id` is left out
 - [ ] `database/neptune`: restore to a point in time, and the running version next to the wanted one
+- [ ] `network/route53/zone`: health checks of private addresses, routing by zone (AZ affinity) and record set protection
+- [ ] `network/route53/resolver`: `DELEGATE` rules, the server name of a DoH target, DNS64
+- [ ] `network/arc`: the step for Systems Manager Run Command
 - [ ] `integration/ses`: email templates, the pricing plan, address lists, and storing sent mail in the archive
 - [ ] `integration/api-gateway/rest`: portals, and routing rules for private domains
 - [ ] `management/appconfig`: deletion protection of the account

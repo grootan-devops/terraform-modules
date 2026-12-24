@@ -186,24 +186,21 @@ module "ssm_zone" {
   application = "platform"
   environment = "prod"
   name        = "ssm"
-  kms_key_arn = module.dns_key.arn
+  domain_name = "ssm.us-east-1.amazonaws.com"
+  type        = "private"
+  main_vpc    = { id = module.hub_vpc.id }
+  vpcs        = { spoke = { id = module.spoke_vpc.id } }
 
-  zone = {
-    domain_name = "ssm.us-east-1.amazonaws.com"
-    type        = "private"
-    vpc_ids     = { hub = module.hub_vpc.id, spoke = module.spoke_vpc.id }
-  }
-}
-
-resource "aws_route53_record" "ssm" {
-  zone_id = module.ssm_zone.id
-  name    = "ssm.us-east-1.amazonaws.com"
-  type    = "A"
-
-  alias {
-    name                   = module.endpoints.dns_entries["ssm"][0].dns_name
-    zone_id                = module.endpoints.dns_entries["ssm"][0].hosted_zone_id
-    evaluate_target_health = true
+  records = {
+    ssm = {
+      description = "Sends Systems Manager to the central endpoint"
+      type        = "A"
+      alias = {
+        name                   = module.endpoints.dns_entries["ssm"][0].dns_name
+        zone_id                = module.endpoints.dns_entries["ssm"][0].hosted_zone_id
+        evaluate_target_health = true
+      }
+    }
   }
 }
 
@@ -224,12 +221,11 @@ module "spoke_attachment" {
 }
 ```
 
-- `module.dns_key` is a `security/kms` key in `us-east-1`, which `route53/zone` needs.
 - The hub VPC needs its own attachment with routes back to the spoke ranges. The hub must accept each attachment, and
   its route tables must connect the two.
 - The first entry of `dns_entries` is used as the Regional name, as in the examples of the provider.
-- **A spoke in another account:** call `route53/zone` and the record there, with the VPC of that account. `route53/zone`
-  cannot add a VPC of another account to a zone.
+- **A spoke in another account:** name its VPC in `authorized_vpcs` of `route53/zone`. That account then calls `route53/zone` with
+  `existing_zone` and `vpcs`.
 - S3 has many names under its own domain (bucket names). The zone then also needs a `*` record.
 
 #### Security group

@@ -1,81 +1,4 @@
-# Sandbox integration test. Creates real hosted zones, KSKs, a query log group and alarms that cost
-# money while they exist (accelerated recovery can take hours to turn on). Run only in a sandbox
-# account, never in CI by default:
-#
-#   terraform test -test-directory=tests/sandbox \
-#     -var 'sandbox_region=<stack Region>' \
-#     -var 'sandbox_account_id=<12-digit account>' \
-#     -var 'sandbox_domain=<a test domain, for example r53sbx.example.net>' \
-#     -var 'sandbox_kms_key_arn=<us-east-1 symmetric key ARN>' \
-#     -var 'sandbox_signing_key_arn_a=<us-east-1 ECC_NIST_P256 key ARN>' \
-#     -var 'sandbox_signing_key_arn_b=<second us-east-1 ECC_NIST_P256 key ARN>' \
-#     -var 'sandbox_vpc_id=<VPC in sandbox_region with DNS support and hostnames on>' \
-#     -var 'sandbox_alarm_topic_arn=<SNS topic ARN in us-east-1>'
-#
-# A plain `terraform test` reads only tests/*.tftest.hcl and never runs this file.
-#
-# Prerequisites, created beforehand outside this module:
-#   - A CloudWatch Logs resource policy in us-east-1 that lets route53.amazonaws.com call
-#     logs:CreateLogStream and logs:PutLogEvents on
-#     arn:aws:logs:us-east-1:<account>:log-group:/aws/route53/*, scoped by aws:SourceAccount.
-#   - The log key with statement K1 for /aws/route53/<sandbox_domain> (module README).
-#   - Two signing keys with statements D1 and D2, created with security/kms (which also puts
-#     aws:SourceAccount and aws:SourceArn on the CreateGrant statement).
-#
-# Facts this file checks, from the spec's open questions:
-#   OQ5   KSK, DNSSEC and query log calls work through the aws.us_east_1 alias while the zone uses
-#         the default provider in another Region ("alias_default", "dnssec_enable").
-#   OQ6   Query log creation succeeds with only K1 on the log key ("alias_default").
-#   OQ8   The KSK reaches ACTIVE and signing starts with D2 as security/kms writes it
-#         ("dnssec_enable"); if the KSK goes to ACTION_NEEDED, D2 needs a different condition.
-#   OQ9   Changing a KSK's signing key ARN in place is a no-op in AWS: the DS record stays the old
-#         key's ("ksk_arn_change_in_place").
-#   OQ11  Accelerated recovery timing; the zone timeouts are raised for it.
-#   Risk 4 The AWS DNSSEC disable order: NOT_SIGNING, then INACTIVE keys, then DNSSEC off.
-
-variable "sandbox_region" {
-  description = "Region of the default provider (the stack's Region; the private zone's VPC is here)."
-  type        = string
-}
-
-variable "sandbox_account_id" {
-  description = "Sandbox account ID."
-  type        = string
-}
-
-variable "sandbox_domain" {
-  description = "Test domain for the public zone; it does not need to be delegated."
-  type        = string
-}
-
-variable "sandbox_kms_key_arn" {
-  description = "us-east-1 symmetric key ARN with statement K1 for /aws/route53/<sandbox_domain>."
-  type        = string
-}
-
-variable "sandbox_signing_key_arn_a" {
-  description = "First us-east-1 ECC_NIST_P256 SIGN_VERIFY key ARN with statements D1 and D2."
-  type        = string
-}
-
-variable "sandbox_signing_key_arn_b" {
-  description = "Second us-east-1 ECC_NIST_P256 SIGN_VERIFY key ARN with statements D1 and D2."
-  type        = string
-}
-
-variable "sandbox_vpc_id" {
-  description = "VPC in sandbox_region with DNS support and DNS hostnames on."
-  type        = string
-}
-
-variable "sandbox_alarm_topic_arn" {
-  description = "SNS topic in us-east-1 for the DNSSEC alarms."
-  type        = string
-}
-
-provider "aws" {
-  region = var.sandbox_region
-}
+provider "aws" {}
 
 provider "aws" {
   alias  = "us_east_1"
@@ -83,192 +6,137 @@ provider "aws" {
 }
 
 variables {
-  application = "r53sbx"
+  application = "zone-sbx"
   environment = "dev"
-  name        = "itest"
-  kms_key_arn = var.sandbox_kms_key_arn
-  zone = {
-    domain_name = var.sandbox_domain
-    type        = "public"
-    timeouts    = { create = "6h", update = "6h", delete = "1h" }
-  }
+  name        = "test"
 }
 
-# Public zone with the default query logging, through the alias.
-run "alias_default" {
-  assert {
-    condition     = output.query_log_group_name == "/aws/route53/${var.sandbox_domain}" && output.query_log_group_arn == "arn:aws:logs:us-east-1:${var.sandbox_account_id}:log-group:/aws/route53/${var.sandbox_domain}"
-    error_message = "The query log group is created in us-east-1 in the sandbox account."
+run "setup_vpc" {
+  state_key = "vpc"
+
+  module {
+    source = "../../vpc"
   }
 
-  assert {
-    condition     = length(aws_route53_query_log.this) == 1 && length(output.name_servers) == 4
-    error_message = "The query log config exists and the zone has four name servers."
-  }
-
-  assert {
-    condition     = output.kms_key_arn == var.sandbox_kms_key_arn
-    error_message = "The log key is read back through the alias."
-  }
-}
-
-# DNSSEC with one KSK and the alarms, notifying a us-east-1 topic (OQ10).
-run "dnssec_enable" {
   variables {
-    dnssec = {
-      create           = true
-      key_signing_keys = { ksk_a = { signing_key_arn = var.sandbox_signing_key_arn_a } }
-    }
-    alarms = { create = true, sns_topic_arn = var.sandbox_alarm_topic_arn }
-  }
-
-  assert {
-    condition     = output.dnssec_signing_status == "SIGNING" && length(output.dnssec_ds_records["ksk_a"]) > 0
-    error_message = "Signing starts and the KSK has a DS record (D1 and D2 are sufficient)."
-  }
-
-  assert {
-    condition     = length(output.alarm_arns) == 2 && alltrue([for arn in values(output.alarm_arns) : startswith(arn, "arn:aws:cloudwatch:us-east-1:")])
-    error_message = "Both DNSSEC alarms are created in us-east-1."
+    cidr_block = "10.91.0.0/24"
+    encryption = "aws_key"
+    subnets    = { data = { type = "isolated", cidr_blocks = { (var.sandbox_zone) = "10.91.0.0/28" } } }
   }
 }
 
-# Rollover step 1: add a second KSK.
-run "ksk_rollover_add" {
+run "setup_second_vpc" {
+  state_key = "second_vpc"
+
+  module {
+    source = "../../vpc"
+  }
+
   variables {
-    dnssec = {
-      create = true
-      key_signing_keys = {
-        ksk_a = { signing_key_arn = var.sandbox_signing_key_arn_a }
-        ksk_b = { signing_key_arn = var.sandbox_signing_key_arn_b }
+    name       = "second"
+    cidr_block = "10.92.0.0/24"
+    encryption = "aws_key"
+    subnets    = { data = { type = "isolated", cidr_blocks = { (var.sandbox_zone) = "10.92.0.0/28" } } }
+  }
+}
+
+run "setup_signing_key" {
+  state_key = "signing_key"
+
+  module {
+    source = "../../../security/kms"
+  }
+
+  providers = { aws = aws.us_east_1 }
+
+  variables {
+    key_spec                = "ECC_NIST_P256"
+    key_usage               = "SIGN_VERIFY"
+    deletion_window_in_days = 7
+
+    service_principals = {
+      dnssec = {
+        service         = "dnssec-route53.amazonaws.com"
+        actions         = ["kms:DescribeKey", "kms:GetPublicKey", "kms:Sign", "kms:CreateGrant"]
+        source_accounts = [split(":", run.setup_vpc.arn)[4]]
       }
     }
   }
-
-  assert {
-    condition     = length(output.dnssec_ds_records) == 2
-    error_message = "Two KSKs, each with a DS record."
-  }
 }
 
-# Rollover step 2: remove the old KSK (it is deactivated and deleted by the provider).
-run "ksk_rollover_remove_old" {
+run "public_zone" {
+  state_key = "public"
+
   variables {
-    dnssec = {
-      create           = true
-      key_signing_keys = { ksk_b = { signing_key_arn = var.sandbox_signing_key_arn_b } }
+    domain_name       = var.sandbox_domain
+    type              = "public"
+    encryption        = "aws_key"
+    query_logs        = { create = true }
+    dnssec            = { create = true, key_signing_keys = { first = { kms_key_arn = run.setup_signing_key.arn } } }
+    delegation_set    = { create = true }
+    exclusive_records = true
+    cidr_collections  = { networks = { locations = { office = ["203.0.113.0/24"] } } }
+
+    health_checks = {
+      site = { endpoint = { domain_name = "aws.amazon.com" } }
+      both = { calculated = { health_checks = ["site"], healthy_threshold = 1 } }
     }
-  }
 
-  assert {
-    condition     = keys(output.dnssec_ds_records) == ["ksk_b"] && output.dnssec_signing_status == "SIGNING"
-    error_message = "Signing continues on the new KSK alone."
-  }
-}
-
-# OQ9: pointing ksk_b at key A in place. Expected: the apply reports success, AWS keeps key B, so
-# the DS record is unchanged and the next plan shows the same diff again.
-run "ksk_arn_change_in_place" {
-  variables {
-    dnssec = {
-      create           = true
-      key_signing_keys = { ksk_b = { signing_key_arn = var.sandbox_signing_key_arn_a } }
+    records = {
+      text      = { description = "A value above 255 characters", name = "long", type = "TXT", values = [join("", [for index in range(300) : "a"])] }
+      primary   = { description = "Failover, first", name = "failover", type = "A", values = ["203.0.113.1"], routing = { failover = "PRIMARY" }, health_check = "site" }
+      secondary = { description = "Failover, second", name = "failover", type = "A", values = ["203.0.113.2"], routing = { failover = "SECONDARY" } }
+      office    = { description = "Office network", name = "ip", type = "A", values = ["203.0.113.3"], routing = { ip_based = { collection = "networks", location = "office" } } }
+      others    = { description = "Other networks", name = "ip", type = "A", values = ["203.0.113.4"], routing = { ip_based = { collection = "networks", location = "*" } } }
     }
+
+    alarms = { create = true }
   }
 
   assert {
-    condition     = output.dnssec_ds_records["ksk_b"] == run.ksk_rollover_remove_old.dnssec_ds_records["ksk_b"]
-    error_message = "The in-place ARN change did not take effect in AWS (the DS record is still key B's)."
+    condition     = can(regex("^Z", output.id)) && length(output.name_servers) == 4 && can(regex("^[0-9]+ 13 2 ", output.ds_records["first"]))
+    error_message = "AWS must accept the zone and sign it."
+  }
+
+  assert {
+    condition     = length(aws_route53_query_log.this) == 1 && length(output.alarm_arns) == 4
+    error_message = "AWS must accept the query log with the policy on the log group, and the alarms."
   }
 }
 
-run "ksk_arn_restore" {
+run "public_zone_again" {
+  state_key = "public"
+  command   = plan
+
   variables {
-    dnssec = {
-      create           = true
-      key_signing_keys = { ksk_b = { signing_key_arn = var.sandbox_signing_key_arn_b } }
-    }
-  }
-}
-
-# Disable order step 1: stop signing, keys stay active.
-run "disable_not_signing" {
-  variables {
-    dnssec = {
-      create           = true
-      signing_status   = "NOT_SIGNING"
-      key_signing_keys = { ksk_b = { signing_key_arn = var.sandbox_signing_key_arn_b } }
-    }
+    domain_name       = var.sandbox_domain
+    type              = "public"
+    encryption        = "aws_key"
+    query_logs        = { create = true }
+    dnssec            = { create = true, signing_status = "NOT_SIGNING", key_signing_keys = { first = { kms_key_arn = run.setup_signing_key.arn } } }
+    delegation_set    = { create = true }
+    exclusive_records = true
   }
 
   assert {
-    condition     = output.dnssec_signing_status == "NOT_SIGNING"
-    error_message = "Signing is off."
+    condition     = length(aws_route53_zone.this) == 1
+    error_message = "The zone must stay when the records go."
   }
 }
 
-# Disable order step 2: deactivate the keys.
-run "disable_keys_inactive" {
-  variables {
-    dnssec = {
-      create           = true
-      signing_status   = "NOT_SIGNING"
-      key_signing_keys = { ksk_b = { signing_key_arn = var.sandbox_signing_key_arn_b, status = "INACTIVE" } }
-    }
-  }
-
-  assert {
-    condition     = aws_route53_key_signing_key.this["ksk_b"].status == "INACTIVE"
-    error_message = "The KSK is inactive."
-  }
-}
-
-# Disable order step 3: remove DNSSEC and the KSKs; the alarms go with them.
-run "disable_dnssec_off" {
-  assert {
-    condition     = output.dnssec_signing_status == null && output.dnssec_ds_records == {} && output.alarm_arns == {}
-    error_message = "DNSSEC, the KSKs and the alarms are removed."
-  }
-}
-
-# OQ11: accelerated recovery on (can take hours), then off again so the zone can be destroyed.
-run "accelerated_recovery_on" {
-  variables {
-    ha = { accelerated_recovery = true }
-  }
-
-  assert {
-    condition     = aws_route53_zone.this.enable_accelerated_recovery == true
-    error_message = "Accelerated recovery is on."
-  }
-}
-
-run "accelerated_recovery_off" {
-  variables {
-    ha = { accelerated_recovery = false }
-  }
-
-  assert {
-    condition     = aws_route53_zone.this.enable_accelerated_recovery == false
-    error_message = "Accelerated recovery is off, so the zone can be deleted."
-  }
-}
-
-# A private zone in its own state: VPC association with the DNS attribute checks, no query log.
 run "private_zone" {
   state_key = "private"
 
   variables {
-    name = "itest-private"
-    zone = {
-      domain_name = "internal.${var.sandbox_domain}"
-      type        = "private"
-      vpc_ids     = { sandbox = var.sandbox_vpc_id }
-    }
+    domain_name = "zone-sbx.internal"
+    type        = "private"
+    main_vpc    = { id = run.setup_vpc.id }
+    vpcs        = { second = { id = run.setup_second_vpc.id } }
+    records     = { app = { description = "An app in the VPC", name = "app", type = "A", values = ["10.91.0.5"] } }
   }
 
   assert {
-    condition     = length(aws_route53_zone.this.vpc) == 1 && output.query_log_group_arn == null
-    error_message = "The private zone is associated with the VPC and has no query log."
+    condition     = aws_route53_zone_association.this["second"].vpc_id == run.setup_second_vpc.id && aws_route53_record.this["app"].fqdn == "app.zone-sbx.internal"
+    error_message = "AWS must join both VPCs to the zone."
   }
 }

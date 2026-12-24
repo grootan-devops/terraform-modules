@@ -1,28 +1,44 @@
+resource "terraform_data" "main_vpc" {
+  count = local.creates_zone && var.type == "private" ? 1 : 0
+
+  input = var.main_vpc.id
+
+  lifecycle {
+    ignore_changes = [input]
+  }
+}
+
+resource "aws_route53_delegation_set" "this" {
+  count = var.delegation_set.create ? 1 : 0
+
+  reference_name = local.rendered_name
+}
+
 resource "aws_route53_zone" "this" {
-  name              = var.zone.domain_name
-  comment           = var.zone.comment
-  force_destroy     = var.zone.force_destroy
-  delegation_set_id = var.zone.delegation_set_id
+  count = local.creates_zone ? 1 : 0
 
-  # Optional and Computed in the provider: set it explicitly on public zones so turning it off is a
-  # real change, and leave it null on private zones, which do not support it.
-  enable_accelerated_recovery = local.is_public ? var.ha.accelerated_recovery : null
+  name                        = var.domain_name
+  comment                     = var.comment
+  force_destroy               = var.force_destroy
+  delegation_set_id           = var.delegation_set.create ? aws_route53_delegation_set.this[0].id : var.delegation_set.id
+  enable_accelerated_recovery = var.type == "public" ? var.accelerated_recovery : null
+  tags                        = local.tags
 
-  # The inline set is exclusive: associations made outside this module are removed on apply. The
-  # data source reference orders the DNS attribute checks before the zone.
   dynamic "vpc" {
-    for_each = data.aws_vpc.this
+    for_each = var.type == "private" ? [var.main_vpc] : []
 
     content {
-      vpc_id = vpc.value.id
+      vpc_id     = vpc.value.id
+      vpc_region = vpc.value.region
     }
   }
 
-  tags = local.tags
+  lifecycle {
+    ignore_changes = [vpc]
 
-  timeouts {
-    create = var.zone.timeouts.create
-    update = var.zone.timeouts.update
-    delete = var.zone.timeouts.delete
+    precondition {
+      condition     = var.type == "public" || try(terraform_data.main_vpc[0].output == var.main_vpc.id, false)
+      error_message = "main_vpc is ${try(var.main_vpc.id, "null")}, but this zone was created with another VPC. AWS needs one VPC at all times, so main_vpc cannot change. Set it back, and add the new VPC in vpcs."
+    }
   }
 }

@@ -1,5 +1,6 @@
 locals {
-  rendered_name = "${var.application}-${var.environment}-${var.name}"
+  rendered_name     = "${var.application}-${var.environment}-${var.name}"
+  creates_log_group = var.query_logs.create && var.query_logs.destination == null
 
   governance_tags = {
     Application = var.application
@@ -10,142 +11,72 @@ locals {
 
   tags = merge(var.tags, local.governance_tags)
 
-  # Endpoints keyed inbound and outbound, in one shape so both directions share one resource block.
-  endpoint_settings = {
-    inbound = {
-      create                     = var.inbound.create
-      direction                  = "INBOUND"
-      subnet_ids                 = var.inbound.subnet_ids != null ? var.inbound.subnet_ids : var.network.subnet_ids
-      ip_type                    = var.inbound.ip_type
-      protocols                  = var.inbound.protocols
-      ip_addresses               = var.inbound.ip_addresses
-      rni_enhanced_metrics       = var.inbound.rni_enhanced_metrics
-      target_name_server_metrics = null
+  rule_vpcs = merge(
+    merge([for rule_key, rule in var.rules : {
+      for vpc_key, vpc_id in rule.vpc_ids : "${rule_key}/${vpc_key}" => { rule = rule_key, rule_id = null, vpc_id = vpc_id, shared = false }
+    }]...),
+    merge([for rule_key, rule in var.shared_rules : {
+      for vpc_key, vpc_id in rule.vpc_ids : "${rule_key}/${vpc_key}" => { rule = null, rule_id = rule.rule_id, vpc_id = vpc_id, shared = true }
+    }]...),
+  )
+
+  query_log_vpcs = merge(
+    { for vpc_key, vpc_id in var.query_logs.vpc_ids : "own/${vpc_key}" => { config_id = null, vpc_id = vpc_id, shared = false } if var.query_logs.create },
+    merge([for config_key, config in var.shared_query_logs : {
+      for vpc_key, vpc_id in config.vpc_ids : "${config_key}/${vpc_key}" => { config_id = config.config_id, vpc_id = vpc_id, shared = true }
+    }]...),
+  )
+
+  endpoint_alarms = {
+    unhealthy_addresses = {
+      metric_name         = "EndpointUnhealthyENICount"
+      statistic           = "Maximum"
+      comparison_operator = "GreaterThanOrEqualToThreshold"
+      missing             = "notBreaching"
+      text                = "has a network interface that AWS is repairing. Until then it answers fewer queries. Look at the endpoint in the Route 53 console, and at its subnets and security group."
     }
-    outbound = {
-      create                     = var.outbound.create
-      direction                  = "OUTBOUND"
-      subnet_ids                 = var.outbound.subnet_ids != null ? var.outbound.subnet_ids : var.network.subnet_ids
-      ip_type                    = var.outbound.ip_type
-      protocols                  = var.outbound.protocols
-      ip_addresses               = var.outbound.ip_addresses
-      rni_enhanced_metrics       = var.outbound.rni_enhanced_metrics
-      target_name_server_metrics = var.outbound.target_name_server_metrics
+    healthy_addresses = {
+      metric_name         = "EndpointHealthyENICount"
+      statistic           = "Minimum"
+      comparison_operator = "LessThanThreshold"
+      missing             = "breaching"
+      text                = "has fewer working network interfaces than addresses, so a zone may have no DNS. Look at the endpoint in the Route 53 console, and at its subnets."
+    }
+    capacity = {
+      metric_name         = "ResolverEndpointCapacityStatus"
+      statistic           = "Maximum"
+      comparison_operator = "GreaterThanOrEqualToThreshold"
+      missing             = "notBreaching"
+      text                = "uses more than 50 percent (1) or 75 percent (2) of what one network interface can answer. Add subnets to the endpoint, or look for a client that asks too often."
     }
   }
 
-  endpoints = { for direction, endpoint in local.endpoint_settings : direction => endpoint if endpoint.create }
+  alarm_keys = flatten([for endpoint in keys(var.endpoints) : [for alarm in keys(local.endpoint_alarms) : "${endpoint}_${alarm}"]])
 
-  # Keyed <direction>-<index>, not by subnet ID, so the keys are known at plan even when the IDs come
-  # from a VPC created in the same apply.
-  endpoint_subnets = merge([
-    for direction, endpoint in local.endpoints : {
-      for index, subnet_id in endpoint.subnet_ids : "${direction}-${index}" => {
-        direction = direction
-        subnet_id = subnet_id
-        ip_type   = endpoint.ip_type
-        ip        = try(endpoint.ip_addresses[index].ip, null)
-        ipv6      = try(endpoint.ip_addresses[index].ipv6, null)
-      }
-    }
-  ]...)
-
-  # Inbound security group: each allowed CIDR on TCP and UDP 53 (Do53) and TCP 443 (DoH, DoH-FIPS).
-  inbound_ports = concat(
-    contains(var.inbound.protocols, "Do53") ? [{ protocol = "tcp", port = 53 }, { protocol = "udp", port = 53 }] : [],
-    contains(var.inbound.protocols, "DoH") || contains(var.inbound.protocols, "DoH-FIPS") ? [{ protocol = "tcp", port = 443 }] : [],
+  thresholds = merge(
+    merge([for key, endpoint in var.endpoints : {
+      "${key}_unhealthy_addresses" = 1
+      "${key}_healthy_addresses"   = length(endpoint.subnet_ids)
+      "${key}_capacity"            = 1
+    }]...),
+    var.alarms.thresholds,
   )
 
-  inbound_ingress = var.inbound.create ? merge([
-    for cidr in var.inbound.allowed_cidr_blocks : {
-      for port in local.inbound_ports : "${port.protocol}-${port.port}-${cidr}" => {
-        cidr     = cidr
-        ipv6     = can(regex(":", cidr))
-        protocol = port.protocol
-        port     = port.port
-      }
-    }
-  ]...) : {}
-
-  # Outbound security group: egress to each FORWARD target only, deduplicated across rules.
-  forward_targets = distinct(flatten([
-    for rule in values(var.rules) : [
-      for target in rule.target_ips : {
-        address  = target.ip != null ? target.ip : target.ipv6
-        ipv6     = target.ip == null
-        port     = coalesce(target.port, 53)
-        protocol = target.protocol
-      }
-    ] if rule.type == "FORWARD"
-  ]))
-
-  outbound_egress = var.outbound.create ? merge([
-    for target in local.forward_targets : {
-      for protocol in(target.protocol == "Do53" ? ["tcp", "udp"] : ["tcp"]) : "${protocol}-${target.port}-${target.address}" => {
-        cidr     = target.ipv6 ? "${target.address}/128" : "${target.address}/32"
-        ipv6     = target.ipv6
-        protocol = protocol
-        port     = target.port
-      }
-    }
-  ]...) : {}
-
-  # Rule associations keyed <rule key>/<vpc key>, for module rules and shared rules alike.
-  rule_associations = merge(
-    merge([for rule_key, rule in var.rules : { for vpc_key, vpc_id in rule.vpc_ids : "${rule_key}/${vpc_key}" => { rule_key = rule_key, vpc_id = vpc_id, shared = false } }]...),
-    merge([for rule_key, rule in var.shared_rules : { for vpc_key, vpc_id in rule.vpc_ids : "${rule_key}/${vpc_key}" => { rule_key = rule_key, vpc_id = vpc_id, shared = true } }]...),
-  )
-
-  # Query logging. The log group name is deterministic so the caller's key policy can name it.
-  create_query_log_config = var.logging.create && var.logging.existing_config_id == null
-  create_log_group        = local.create_query_log_config && var.logging.destination_arn == null
-  query_log_group_name    = "/aws/route53resolver/${local.rendered_name}/query-logs"
-  query_log_vpcs          = var.logging.create ? merge({ network = var.network.vpc_id }, var.logging.vpc_ids) : {}
-
-  # Default thresholds; a caller overrides one by key in alarms.thresholds.
-  alarm_definitions = merge([
-    for direction, endpoint in local.endpoints : {
-      "${direction}_unhealthy_eni_count" = {
-        description         = "Route 53 Resolver ${direction} endpoint ${local.rendered_name}-${direction} reports an unhealthy network interface (EndpointUnhealthyENICount >= threshold). AWS is auto-recovering it and capacity is reduced meanwhile. Check the endpoint status in the Route 53 console and the AWS Health Dashboard; if it persists, check the subnet, security group and ENI limits, then open an AWS support case."
+  alarms = merge([
+    for endpoint in keys(var.endpoints) : {
+      for alarm_key, alarm in local.endpoint_alarms : "${endpoint}_${alarm_key}" => {
+        description         = "Resolver endpoint ${local.rendered_name}-${endpoint} ${alarm.text}"
         namespace           = "AWS/Route53Resolver"
-        metric_name         = "EndpointUnhealthyENICount"
-        dimensions          = { EndpointId = aws_route53_resolver_endpoint.this[direction].id }
-        statistic           = "Maximum"
+        metric_name         = alarm.metric_name
+        dimensions          = { EndpointId = aws_route53_resolver_endpoint.this[endpoint].id }
+        statistic           = alarm.statistic
         period              = 300
         evaluation_periods  = 2
         datapoints_to_alarm = 2
-        comparison_operator = "GreaterThanOrEqualToThreshold"
-        threshold           = lookup(var.alarms.thresholds, "${direction}_unhealthy_eni_count", 1)
-        treat_missing_data  = "notBreaching"
-      }
-      "${direction}_healthy_eni_count" = {
-        description         = "Route 53 Resolver ${direction} endpoint ${local.rendered_name}-${direction} has fewer healthy network interfaces than configured IP addresses (EndpointHealthyENICount < threshold, default ${length(endpoint.subnet_ids)}). DNS capacity and AZ redundancy are reduced. Check the endpoint's IP addresses and status in the Route 53 console; replace a failed address or subnet if AWS does not recover it."
-        namespace           = "AWS/Route53Resolver"
-        metric_name         = "EndpointHealthyENICount"
-        dimensions          = { EndpointId = aws_route53_resolver_endpoint.this[direction].id }
-        statistic           = "Minimum"
-        period              = 300
-        evaluation_periods  = 2
-        datapoints_to_alarm = 2
-        comparison_operator = "LessThanThreshold"
-        threshold           = lookup(var.alarms.thresholds, "${direction}_healthy_eni_count", length(endpoint.subnet_ids))
-        treat_missing_data  = "missing"
-      }
-      "${direction}_capacity_status" = {
-        description         = "Route 53 Resolver ${direction} endpoint ${local.rendered_name}-${direction} has a network interface over 50% (1) or 75% (2) of its query capacity (ResolverEndpointCapacityStatus >= threshold). Add IP addresses (subnets) to the endpoint, spread clients, or loosen security group rules that force connection tracking."
-        namespace           = "AWS/Route53Resolver"
-        metric_name         = "ResolverEndpointCapacityStatus"
-        dimensions          = { EndpointId = aws_route53_resolver_endpoint.this[direction].id }
-        statistic           = "Maximum"
-        period              = 300
-        evaluation_periods  = 3
-        datapoints_to_alarm = 3
-        comparison_operator = "GreaterThanOrEqualToThreshold"
-        threshold           = lookup(var.alarms.thresholds, "${direction}_capacity_status", 1)
-        treat_missing_data  = "ignore"
-      }
+        comparison_operator = alarm.comparison_operator
+        threshold           = local.thresholds["${endpoint}_${alarm_key}"]
+        treat_missing_data  = alarm.missing
+      } if var.alarms.create && !contains(var.alarms.disabled, "${endpoint}_${alarm_key}")
     }
   ]...)
-
-  alarms = { for key, alarm in local.alarm_definitions : key => alarm if !contains(var.alarms.disabled, key) }
 }
