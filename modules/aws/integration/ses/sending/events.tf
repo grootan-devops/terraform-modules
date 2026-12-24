@@ -69,7 +69,7 @@ module "firehose_role" {
 
   application              = var.application
   environment              = var.environment
-  name                     = "${var.name}-ses-sending-firehose-${local.region}"
+  name                     = "${var.name}-ses-sending-firehose-${terraform_data.region.output}"
   description              = "Lets SES write the events of ${local.rendered_name} to Firehose."
   tags                     = var.tags
   trusted_services         = ["ses.amazonaws.com"]

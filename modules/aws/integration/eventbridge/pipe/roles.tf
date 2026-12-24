@@ -4,7 +4,7 @@ module "pipe_role" {
 
   application              = var.application
   environment              = var.environment
-  name                     = "${var.name}-pipe-run-${data.aws_region.current.region}"
+  name                     = "${var.name}-pipe-run-${terraform_data.region.output}"
   description              = "Lets the pipe ${local.rendered_name} read its source and call its enrichment and target."
   tags                     = var.tags
   trusted_services         = ["pipes.amazonaws.com"]

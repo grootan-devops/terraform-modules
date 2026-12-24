@@ -4,7 +4,7 @@ module "role" {
 
   application              = var.application
   environment              = var.environment
-  name                     = "${var.name}-step-functions-workflow-${local.region}"
+  name                     = "${var.name}-step-functions-workflow-${terraform_data.region.output}"
   description              = "Lets the workflow ${local.rendered_name} use what its definition calls."
   tags                     = var.tags
   trusted_services         = ["states.amazonaws.com"]

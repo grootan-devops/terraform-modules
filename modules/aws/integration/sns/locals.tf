@@ -94,7 +94,7 @@ locals {
     ))
   }
 
-  log_group_name = "sns/${data.aws_region.current.region}/${data.aws_caller_identity.current.account_id}/${local.topic_name}"
+  log_group_name = "sns/${terraform_data.location.output.region}/${terraform_data.location.output.account_id}/${local.topic_name}"
 
   log_group_names = var.delivery_logs.create ? {
     success = local.log_group_name

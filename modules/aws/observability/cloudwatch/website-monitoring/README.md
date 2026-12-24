@@ -31,6 +31,7 @@ flowchart LR
 | --- | --- | --- |
 | `aws_synthetics_canary.this["<key>"]` | One per entry | `canaries` |
 | `module.canary_role[0]` | With canaries, without `canary_role` | `canary_policy_arns`, `permissions_boundary_arn` |
+| `terraform_data.region` | Always. It remembers the Region for the names of roles, so that `depends_on` on the module never makes a new role. Nothing in AWS | - |
 | `aws_synthetics_group.this[0]` and `aws_synthetics_group_association.this["<key>"]` | When asked, with canaries | `create_canary_group` |
 | `aws_synthetics_group_association.existing["<group>/<key>"]` | One per group and canary | `canary_group_names` |
 | `aws_rum_app_monitor.this["<key>"]` | One per entry | `app_monitors` |

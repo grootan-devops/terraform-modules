@@ -4,7 +4,7 @@ module "role" {
 
   application              = var.application
   environment              = var.environment
-  name                     = "${var.name}-scheduler-targets-${data.aws_region.current.region}"
+  name                     = "${var.name}-scheduler-targets-${terraform_data.region.output}"
   description              = "Lets the schedules of the group ${local.rendered_name} reach their targets."
   tags                     = var.tags
   trusted_services         = ["scheduler.amazonaws.com"]

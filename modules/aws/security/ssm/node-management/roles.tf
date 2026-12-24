@@ -4,7 +4,7 @@ module "window_role" {
 
   application              = var.application
   environment              = var.environment
-  name                     = "${var.name}-node-management-maintenance-window-${local.region}"
+  name                     = "${var.name}-node-management-maintenance-window-${terraform_data.region.output}"
   description              = "Lets the maintenance windows of ${local.rendered_name} run their tasks."
   tags                     = var.tags
   trusted_services         = ["ssm.amazonaws.com"]
@@ -19,7 +19,7 @@ module "automation_role" {
 
   application              = var.application
   environment              = var.environment
-  name                     = "${var.name}-node-management-automation-${local.region}"
+  name                     = "${var.name}-node-management-automation-${terraform_data.region.output}"
   description              = "What the runbooks of ${local.rendered_name} may do."
   tags                     = var.tags
   trusted_services         = ["ssm.amazonaws.com"]

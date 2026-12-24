@@ -4,7 +4,7 @@ module "retrieval_role" {
 
   application              = var.application
   environment              = var.environment
-  name                     = "${var.name}-appconfig-retrieval-${local.region}"
+  name                     = "${var.name}-appconfig-retrieval-${terraform_data.region.output}"
   description              = "Lets AppConfig read the sources of ${local.rendered_name}."
   tags                     = var.tags
   trusted_services         = ["appconfig.amazonaws.com"]
@@ -22,7 +22,7 @@ module "monitor_role" {
 
   application              = var.application
   environment              = var.environment
-  name                     = "${var.name}-appconfig-monitor-${local.region}"
+  name                     = "${var.name}-appconfig-monitor-${terraform_data.region.output}"
   description              = "Lets AppConfig look at the alarms that roll back a deployment of ${local.rendered_name}."
   tags                     = var.tags
   trusted_services         = ["appconfig.amazonaws.com"]
@@ -47,7 +47,7 @@ module "extension_role" {
 
   application              = var.application
   environment              = var.environment
-  name                     = "${var.name}-appconfig-extension-${local.region}"
+  name                     = "${var.name}-appconfig-extension-${terraform_data.region.output}"
   description              = "Lets AppConfig call the functions of the extensions of ${local.rendered_name}."
   tags                     = var.tags
   trusted_services         = ["appconfig.amazonaws.com"]

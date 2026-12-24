@@ -24,6 +24,7 @@ flowchart LR
 | `aws_scheduler_schedule_group.this` | Always | `application`, `environment`, `name`, `tags` |
 | `aws_scheduler_schedule.this["<label>"]` | One for each entry | `schedules`, `encryption`, `kms_key_arn` |
 | `module.role[0]` | With a schedule, unless you bring your own role | `role`, `managed_policy_arns`, `permissions_boundary_arn` |
+| `terraform_data.region` | Always. It remembers the Region for the names of roles, so that `depends_on` on the module never makes a new role. Nothing in AWS | - |
 | `module.alarms` | With `alarms` | `alarms` |
 
 For events, such as "a file was uploaded", use [`eventbridge/rules`](../rules) or [`eventbridge/event-bus`](../event-bus). Scheduled rules of

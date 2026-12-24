@@ -52,6 +52,7 @@ flowchart LR
 | `aws_fis_experiment_template.this["<label>"]` | One per entry | `failure_tests` |
 | `aws_fis_target_account_configuration.this["<test>/<label>"]` | One per account | `failure_tests[*].other_account_roles` |
 | `module.failure_test_role["<label>"]` (`security/iam/role`) | For each test without `role` | `failure_tests` |
+| `terraform_data.region` | Always. It remembers the Region for the names of roles, so that `depends_on` on the module never makes a new role. Nothing in AWS | - |
 | `aws_scheduler_schedule.failure_test["<label>"]` and `module.failure_schedule_role["<label>"]` (`security/iam/role`) | For each test with a schedule | `failure_tests[*].schedule` |
 | `module.failure_test_logs[0]` (`observability/cloudwatch/log-group`) | With the first test, when asked | `failure_test_logs` |
 | `aws_fis_safety_lever_state.this[0]` | When set | `safety_lever` |

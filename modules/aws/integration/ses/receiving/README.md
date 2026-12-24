@@ -35,6 +35,7 @@ flowchart LR
 | `aws_mailmanager_archive.this[0]` | With `archive` | `archive`, `encryption`, `kms_key_arn` |
 | `aws_mailmanager_relay.this["<label>"]` | One for each entry | `relays` |
 | Role, from `security/iam/role` | When a rule has `s3`, `sns`, `lambda`, `send` or `bounce` | `role`, `managed_policy_arns`, `permissions_boundary_arn` |
+| `terraform_data.region` | Always. It remembers the Region for the names of roles, so that `depends_on` on the module never makes a new role. Nothing in AWS | - |
 | Log groups, `aws_cloudwatch_log_delivery_source`, `_destination` and `aws_cloudwatch_log_delivery` | With `mail_logs.create` | `mail_logs` |
 | Alarms from `observability/cloudwatch/alarm` | With `alarms.create` | `alarms` |
 

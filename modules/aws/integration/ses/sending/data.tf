@@ -10,3 +10,11 @@ data "aws_cloudcontrolapi_resource" "identity" {
   type_name  = "AWS::SES::EmailIdentity"
   identifier = aws_sesv2_email_identity.this.id
 }
+
+resource "terraform_data" "region" {
+  input = data.aws_region.current.region
+
+  lifecycle {
+    ignore_changes = [input]
+  }
+}

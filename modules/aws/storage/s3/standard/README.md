@@ -34,6 +34,7 @@ flowchart LR
 | `aws_s3_bucket_intelligent_tiering_configuration.this["<label>"]` | When asked | `archive_tiers` |
 | `aws_s3_bucket_object_lock_configuration.this[0]` | When asked | `object_lock` |
 | `aws_s3_bucket_replication_configuration.this[0]`, `module.replication_role[0]` | When asked | `replication`, `replication_role` |
+| `terraform_data.region` | Always. It remembers the Region for the names of roles, so that `depends_on` on the module never makes a new role. Nothing in AWS | - |
 | `aws_s3_bucket_notification.this[0]`, `aws_lambda_permission.this["<label>"]` | When asked | `notifications`, `alerts`, `backup` |
 | `module.access_log_group[0]`, `aws_cloudwatch_log_delivery*.access_logs[0]` | When asked | `access_logs.create` |
 | `aws_s3_bucket_logging.this[0]` | When asked | `access_logs.bucket` |

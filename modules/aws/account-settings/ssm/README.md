@@ -28,6 +28,7 @@ flowchart LR
 | `aws_ssm_service_setting.this["/ssm/parameter-store/high-throughput-enabled"]` | When asked | `parameter_store_higher_throughput` |
 | `aws_ssm_service_setting.this["/ssm/automation/enable-adaptive-concurrency"]` | When asked | `automation_adaptive_concurrency` |
 | `aws_ssm_service_setting.default_host_management[0]`, `module.host_role[0]` | When asked | `default_host_management` |
+| `terraform_data.region` | Always. It remembers the Region for the names of roles, so that `depends_on` on the module never makes a new role. Nothing in AWS | - |
 | `aws_ssm_document.session_manager[0]` (`SSM-SessionManagerRunShell`) | When asked | `session_manager`, `session_logs` |
 | `module.session_log_group[0]` | When asked | `session_logs` |
 | `module.automation_log_group[0]` and its two settings | When asked | `automation_logs` |

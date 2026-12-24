@@ -28,6 +28,7 @@ flowchart LR
 | --- | --- | --- |
 | `aws_pipes_pipe.this` | Always | `event_source`, `enrichment`, `target`, `paused`, `encryption`, `kms_key_arn` |
 | `module.pipe_role[0]` ([`security/iam/role`](../../../security/iam/role/README.md)) | Unless you set `role` | `connected_kms_key_arns`, `managed_policy_arns`, `permissions_boundary_arn` |
+| `terraform_data.region` | Always. It remembers the Region for the names of roles, so that `depends_on` on the module never makes a new role. Nothing in AWS | - |
 | `module.log_group[0]` ([`log-group`](../../../observability/cloudwatch/log-group/README.md)) | With `pipe_logs.create` | `pipe_logs` |
 | `module.alarms` ([`alarm`](../../../observability/cloudwatch/alarm/README.md)) | With `alarms.create` | `alarms` |
 

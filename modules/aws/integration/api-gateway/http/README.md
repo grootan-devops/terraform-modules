@@ -35,6 +35,7 @@ flowchart LR
 | `aws_lambda_permission.this["route <key>"]`, `["authorizer <label>"]` | One for each function | `create_permission` of `lambda` |
 | `aws_apigatewayv2_vpc_link.this["<label>"]` | One for each entry | `vpc_links` |
 | `module.service_role[0]` | With `aws_service` in a route | `role`, `managed_policy_arns`, `permissions_boundary_arn` |
+| `terraform_data.region` | Always. It remembers the Region for the names of roles, so that `depends_on` on the module never makes a new role. Nothing in AWS | - |
 | `aws_apigatewayv2_domain_name.this[0]` | With `domain.create` | `domain` |
 | `aws_apigatewayv2_api_mapping.this[0]` | With `domain` | `domain.base_path` |
 | `aws_apigatewayv2_route_response`, `_integration_response`, `_model` | WebSocket only | `reply`, `response_template`, `message_schema` |

@@ -212,7 +212,7 @@ locals {
 
   replicates                 = try(var.global_endpoint.replication, false)
   replication_role_arn       = try(var.global_endpoint.role, null) == null ? one(module.replication_role[*].arn) : var.global_endpoint.role.arn
-  full_replication_role_name = "${local.rendered_name}-rules-replication-${local.region}"
+  full_replication_role_name = "${local.rendered_name}-rules-replication-${terraform_data.region.output}"
   replication_role_name      = length(local.full_replication_role_name) > 64 ? "${substr(local.full_replication_role_name, 0, 58)}-${substr(md5(local.full_replication_role_name), 0, 5)}" : local.full_replication_role_name
 
   alarm_types = {

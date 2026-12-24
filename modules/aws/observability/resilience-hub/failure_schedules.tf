@@ -4,7 +4,7 @@ module "failure_schedule_role" {
 
   application              = var.application
   environment              = var.environment
-  name                     = "${var.name}-resilience-hub-${each.key}-cron-${data.aws_region.current.region}"
+  name                     = "${var.name}-resilience-hub-${each.key}-cron-${terraform_data.region.output}"
   description              = "Lets EventBridge Scheduler start the failure test ${each.key}."
   tags                     = var.tags
   trusted_services         = ["scheduler.amazonaws.com"]

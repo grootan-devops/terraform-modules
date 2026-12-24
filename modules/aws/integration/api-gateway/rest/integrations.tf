@@ -29,7 +29,7 @@ module "role" {
 
   application              = var.application
   environment              = var.environment
-  name                     = "${var.name}-rest-integration-${local.region}"
+  name                     = "${var.name}-rest-integration-${terraform_data.region.output}"
   description              = "Lets API Gateway call the AWS services behind ${local.rendered_name}."
   tags                     = var.tags
   trusted_services         = ["apigateway.amazonaws.com"]

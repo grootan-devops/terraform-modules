@@ -4,7 +4,7 @@ module "service_role" {
 
   application              = var.application
   environment              = var.environment
-  name                     = "${var.name}-http-services-${data.aws_region.current.region}"
+  name                     = "${var.name}-http-services-${terraform_data.region.output}"
   description              = "Lets the API ${local.rendered_name} call the AWS services of its routes."
   tags                     = var.tags
   trusted_services         = ["apigateway.amazonaws.com"]

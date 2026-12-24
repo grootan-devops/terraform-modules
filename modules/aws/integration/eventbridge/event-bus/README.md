@@ -34,6 +34,7 @@ flowchart LR
 | `aws_cloudcontrolapi_resource.subscriber["<label>"]`, an `AWS::EventsV2::Subscriber` | One for each entry | `subscribers` |
 | `terraform_data.bus`, `terraform_data.subscriber["<label>"]` | Always, and one for each subscriber | Nothing in AWS. They make Terraform replace a subscriber when AWS cannot change it |
 | `module.delivery_role[0]` ([`security/iam/role`](../../../security/iam/role/README.md)) | With subscribers, unless you set `role` | `target_kms_key_arns`, `managed_policy_arns`, `permissions_boundary_arn` |
+| `terraform_data.region` | Always. It remembers the Region for the names of roles, so that `depends_on` on the module never makes a new role. Nothing in AWS | - |
 | `module.log_group[0]` ([`log-group`](../../../observability/cloudwatch/log-group/README.md)) and `module.log_export[0]` ([`export`](../../../observability/cloudwatch/export/README.md)) | With `subscriber_logs.create` | `subscriber_logs` |
 | `module.alarms` ([`alarm`](../../../observability/cloudwatch/alarm/README.md)) | With `alarms.create` | `alarms` |
 

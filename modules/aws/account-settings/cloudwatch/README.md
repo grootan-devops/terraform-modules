@@ -36,6 +36,7 @@ flowchart LR
 | `aws_observabilityadmin_s3_table_integration.this[0]` | When asked | `s3_tables`, `encryption`, `kms_key_arn` |
 | `aws_cloudwatch_log_s3_table_integration_source.this["<name>/<type>"]` | One per source | `s3_tables.sources` |
 | `module.role["<use>"]` (`security/iam/role`) | One for each pipeline with `data_source`, and one for S3 tables | The same inputs |
+| `terraform_data.region` | Always. It remembers the Region for the names of roles, so that `depends_on` on the module never makes a new role. Nothing in AWS | - |
 | `module.alarms`: `aws_cloudwatch_metric_alarm` | One per alarm | `alarms` |
 
 #### Choosing inputs

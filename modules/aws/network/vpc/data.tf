@@ -18,3 +18,11 @@ data "aws_vpc_endpoint_service" "gateway" {
   service      = each.key
   service_type = "Gateway"
 }
+
+resource "terraform_data" "region" {
+  input = data.aws_region.current.region
+
+  lifecycle {
+    ignore_changes = [input]
+  }
+}

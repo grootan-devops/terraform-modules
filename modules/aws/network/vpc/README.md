@@ -44,6 +44,7 @@ flowchart LR
 | `aws_flow_log.nat["<destination>"]` | With `nat.mode = "regional"` | `flow_logs.include_regional_nat_gateway` |
 | `module.flow_log_group[0]`, `module.flow_log_role[0]` | By default | `flow_logs.cloudwatch` |
 | `module.flow_log_firehose_role[0]` | For a stream in another account | `flow_logs.firehose.cross_account` |
+| `terraform_data.region` | Always. It remembers the Region for the names of roles, so that `depends_on` on the module never makes a new role. Nothing in AWS | - |
 | `aws_vpc_dhcp_options.this[0]` and its association | When asked | `dhcp_options` |
 | `aws_vpc_encryption_control.this[0]` | When asked | `encryption_control` |
 | `aws_vpc_block_public_access_exclusion.vpc[0]`, `.subnet["<tier>/<zone>"]` | When asked | `block_public_access_exclusion` |

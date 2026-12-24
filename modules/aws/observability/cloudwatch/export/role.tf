@@ -4,7 +4,7 @@ module "role" {
 
   application              = var.application
   environment              = var.environment
-  name                     = "${var.name}-export-${each.key}-stream-${data.aws_region.current.region}"
+  name                     = "${var.name}-export-${each.key}-stream-${terraform_data.region.output}"
   tags                     = var.tags
   description              = "Lets the CloudWatch metric stream ${local.stream_names[each.key]} write to its Firehose stream."
   trusted_services         = ["streams.metrics.cloudwatch.amazonaws.com"]

@@ -74,7 +74,8 @@ run "more_policies" {
 }
 
 run "china" {
-  command = apply
+  command   = apply
+  state_key = "china"
 
   override_data {
     target = data.aws_partition.current

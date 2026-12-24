@@ -2,7 +2,7 @@ locals {
   clear_hint = "Clear it once with the command in the README under \"Settings that were there before\", then apply again."
 
   log_group_arn_prefix = "arn:${data.aws_partition.current.partition}:logs:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:log-group"
-  log_group_name       = "sns/${data.aws_region.current.region}/${data.aws_caller_identity.current.account_id}/DirectPublishToPhoneNumber"
+  log_group_name       = "sns/${terraform_data.location.output.region}/${terraform_data.location.output.account_id}/DirectPublishToPhoneNumber"
 
   log_group_names = var.delivery_logs.create ? {
     success = local.log_group_name

@@ -25,6 +25,7 @@ flowchart LR
 | --- | --- | --- |
 | `aws_sfn_state_machine.this` | Always | `application`, `environment`, `name`, `type`, `definition`, `encryption`, `kms_key_arn`, `kms_data_key_reuse_period_seconds`, `publish_versions`, `tracing_enabled` |
 | `module.role[0]` (`security/iam/role`) | Without `role` | `access`, `policy_statements`, `managed_policy_arns`, `permissions_boundary_arn` |
+| `terraform_data.region` | Always. It remembers the Region for the names of roles, so that `depends_on` on the module never makes a new role. Nothing in AWS | - |
 | `aws_sfn_alias.this["<name>"]` | One for each entry | `aliases` |
 | `aws_sfn_activity.this["<name>"]` | One for each entry | `activities` |
 | `terraform_data.activity_encryption[0]` | With `activities` | Makes the activities again when the key changes, because AWS cannot change it |

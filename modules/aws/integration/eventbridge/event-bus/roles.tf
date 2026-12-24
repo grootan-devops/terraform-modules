@@ -4,7 +4,7 @@ module "delivery_role" {
 
   application              = var.application
   environment              = var.environment
-  name                     = "${var.name}-event-bus-delivery-${data.aws_region.current.region}"
+  name                     = "${var.name}-event-bus-delivery-${terraform_data.region.output}"
   description              = "Lets the subscribers of ${local.rendered_name} deliver events to their targets."
   tags                     = var.tags
   trusted_services         = ["events.amazonaws.com"]

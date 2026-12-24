@@ -4,7 +4,7 @@ module "role" {
 
   application              = var.application
   environment              = var.environment
-  name                     = "${var.name}-account-settings-${each.key}-${data.aws_region.current.region}"
+  name                     = "${var.name}-account-settings-${each.key}-${terraform_data.region.output}"
   description              = "Lets CloudWatch Logs run the ${each.key} setting of this account."
   tags                     = var.tags
   trusted_services         = ["logs.amazonaws.com"]

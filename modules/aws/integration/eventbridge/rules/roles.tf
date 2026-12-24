@@ -4,7 +4,7 @@ module "target_role" {
 
   application              = var.application
   environment              = var.environment
-  name                     = "${var.name}-rules-targets-${data.aws_region.current.region}"
+  name                     = "${var.name}-rules-targets-${terraform_data.region.output}"
   description              = "Lets EventBridge reach the targets of the rules ${local.rendered_name}-*."
   tags                     = var.tags
   trusted_services         = ["events.amazonaws.com"]
@@ -29,7 +29,7 @@ module "replication_role" {
 
   application              = var.application
   environment              = var.environment
-  name                     = "${var.name}-rules-replication-${data.aws_region.current.region}"
+  name                     = "${var.name}-rules-replication-${terraform_data.region.output}"
   role_name                = local.replication_role_name
   description              = "Lets EventBridge copy events between the two buses ${local.bus_name}."
   tags                     = var.tags

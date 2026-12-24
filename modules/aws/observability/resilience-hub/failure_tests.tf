@@ -18,7 +18,7 @@ module "failure_test_role" {
 
   application              = var.application
   environment              = var.environment
-  name                     = "${var.name}-resilience-hub-${each.key}-test-${data.aws_region.current.region}"
+  name                     = "${var.name}-resilience-hub-${each.key}-test-${terraform_data.region.output}"
   description              = "Lets AWS Fault Injection Service run the failure test ${each.key}."
   tags                     = var.tags
   trusted_services         = ["fis.amazonaws.com"]

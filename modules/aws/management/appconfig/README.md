@@ -35,6 +35,7 @@ flowchart LR
 | `aws_appconfig_extension.this["<label>"]` | For each entry without `arn` | `extensions` |
 | `aws_appconfig_extension_association.this["<label>/<target>"]` | One for each entry of `attach_to` | `extensions` |
 | `module.retrieval_role[0]`, `module.monitor_role[0]`, `module.extension_role[0]` | Only when needed | `roles` |
+| `terraform_data.region` | Always. It remembers the Region for the names of roles, so that `depends_on` on the module never makes a new role. Nothing in AWS | - |
 | `aws_appconfig_extension_association.events[0]` | With `alerts` | Makes AppConfig send its events |
 | `aws_cloudwatch_event_rule.alert["<label>"]` and its target | One for each entry | `alerts` |
 

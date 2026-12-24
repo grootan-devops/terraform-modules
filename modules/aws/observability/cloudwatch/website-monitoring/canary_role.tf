@@ -5,7 +5,7 @@ module "canary_role" {
 
   application              = var.application
   environment              = var.environment
-  name                     = "${var.name}-website-monitoring-canary-${data.aws_region.current.region}"
+  name                     = "${var.name}-website-monitoring-canary-${terraform_data.region.output}"
   description              = "Runs the CloudWatch Synthetics canaries of ${local.rendered_name}."
   trusted_services         = ["lambda.amazonaws.com"]
   managed_policy_arns      = var.canary_policy_arns

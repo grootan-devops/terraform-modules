@@ -629,3 +629,25 @@ run "refuses_key_of_other_region" {
 
   expect_failures = [data.aws_kms_key.this]
 }
+
+run "region_first" {
+  command   = apply
+  state_key = "region"
+}
+
+run "region_moved" {
+  command   = plan
+  state_key = "region"
+
+  override_data {
+    target = data.aws_region.current
+    values = { region = "eu-west-3" }
+  }
+
+  expect_failures = [terraform_data.location]
+}
+
+run "region_back" {
+  command   = plan
+  state_key = "region"
+}

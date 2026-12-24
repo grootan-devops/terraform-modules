@@ -34,6 +34,7 @@ flowchart LR
 | `aws_lambda_permission.this["<label>"]` | One for each function | `functions` |
 | `aws_apigatewayv2_vpc_link.this["<label>"]` | One for each new link | `vpc_links` |
 | `module.role[0]` ([`security/iam/role`](../../../security/iam/role/README.md)) | When a route calls an AWS service | `role`, `managed_policy_arns`, `permissions_boundary_arn` |
+| `terraform_data.region` | Always. It remembers the Region for the names of roles, so that `depends_on` on the module never makes a new role. Nothing in AWS | - |
 | `aws_api_gateway_rest_api_policy.this` | Always. Without `access` it lets everybody reach the routes without `iam` | `access`, `endpoint` |
 | `aws_api_gateway_method_settings.stage`, `.this["<route>"]` | Always, and one for each route with its own `throttling` or `cache_seconds` | `throttling`, `execution_logs`, `detailed_metrics`, `routes` |
 | `aws_api_gateway_domain_name.this[0]` | With `domain`, unless `create = false` | `domain` |

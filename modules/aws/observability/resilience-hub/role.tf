@@ -4,7 +4,7 @@ module "role" {
 
   application              = var.application
   environment              = var.environment
-  name                     = "${var.name}-resilience-hub-${each.key}-${data.aws_region.current.region}"
+  name                     = "${var.name}-resilience-hub-${each.key}-${terraform_data.region.output}"
   description              = "Lets Resilience Hub read the resources of service ${each.key}."
   tags                     = var.tags
   trusted_services         = ["resiliencehub.amazonaws.com"]

@@ -4,7 +4,7 @@ module "replication_role" {
 
   application              = var.application
   environment              = var.environment
-  name                     = "${var.name}-s3-replication-${local.region}"
+  name                     = "${var.name}-s3-replication-${terraform_data.region.output}"
   description              = "Lets S3 copy files from the bucket ${aws_s3_bucket.this.bucket}."
   tags                     = var.tags
   trusted_services         = ["s3.amazonaws.com"]

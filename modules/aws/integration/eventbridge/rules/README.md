@@ -30,6 +30,7 @@ flowchart LR
 | `aws_cloudwatch_event_target.this["<rule>/<target>"]` | One for each target | `rules[*].targets` |
 | `aws_lambda_permission.this["<rule>/<target>"]` | For targets of type `lambda` | Lets only this rule call the function |
 | `module.target_role[0]` | When a target needs a role | `role`, `managed_policy_arns`, `permissions_boundary_arn` |
+| `terraform_data.region` | Always. It remembers the Region for the names of roles, so that `depends_on` on the module never makes a new role. Nothing in AWS | - |
 | `aws_cloudwatch_event_bus.this[0]` | With `classic_bus` | `classic_bus`, `encryption`, `kms_key_arn`, `bus_logs` |
 | `aws_cloudwatch_event_bus_policy.this[0]` | With `publishers` | `publishers` |
 | `aws_cloudwatch_event_archive.this["<label>"]` | One for each entry | `archives` |

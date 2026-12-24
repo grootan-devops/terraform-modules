@@ -42,6 +42,7 @@ flowchart LR
 | `aws_ec2_transit_gateway_peering_attachment.this["<key>"]` | One per entry | `peerings` |
 | `aws_ec2_transit_gateway_metering_policy.this[0]` and `..._entry.this["<key>"]` | When asked | `metering` |
 | `aws_flow_log.this[0]`, `module.log_group[0]`, `module.flow_logs_role[0]` | When asked | `flow_logs` |
+| `terraform_data.region` | Always. It remembers the Region for the names of roles, so that `depends_on` on the module never makes a new role. Nothing in AWS | - |
 | `module.alarms` | One alarm per threshold | `alarms` |
 
 #### Choosing inputs

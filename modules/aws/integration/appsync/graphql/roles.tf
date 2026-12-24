@@ -4,7 +4,7 @@ module "source_role" {
 
   application              = var.application
   environment              = var.environment
-  name                     = "${var.name}-graphql-source-${each.key}-${data.aws_region.current.region}"
+  name                     = "${var.name}-graphql-source-${each.key}-${terraform_data.region.output}"
   description              = "Lets the AppSync API ${local.rendered_name} use its data source ${each.key}."
   tags                     = var.tags
   trusted_services         = ["appsync.amazonaws.com"]
@@ -20,7 +20,7 @@ module "log_role" {
 
   application              = var.application
   environment              = var.environment
-  name                     = "${var.name}-graphql-logs-${data.aws_region.current.region}"
+  name                     = "${var.name}-graphql-logs-${terraform_data.region.output}"
   description              = "Lets the AppSync API ${local.rendered_name} write its logs."
   tags                     = var.tags
   trusted_services         = ["appsync.amazonaws.com"]
@@ -46,7 +46,7 @@ module "merge_role" {
 
   application              = var.application
   environment              = var.environment
-  name                     = "${var.name}-graphql-merge-${data.aws_region.current.region}"
+  name                     = "${var.name}-graphql-merge-${terraform_data.region.output}"
   description              = "Lets the merged AppSync API ${local.rendered_name} use its source APIs."
   tags                     = var.tags
   trusted_services         = ["appsync.amazonaws.com"]

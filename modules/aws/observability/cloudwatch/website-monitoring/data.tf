@@ -43,3 +43,11 @@ data "aws_synthetics_runtime_version" "this" {
   prefix = local.runtime_prefixes[each.key]
   latest = true
 }
+
+resource "terraform_data" "region" {
+  input = data.aws_region.current.region
+
+  lifecycle {
+    ignore_changes = [input]
+  }
+}

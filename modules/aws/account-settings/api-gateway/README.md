@@ -22,6 +22,7 @@ flowchart LR
 | --- | --- | --- |
 | `aws_api_gateway_account.this` | Always | `role` |
 | `module.role[0]` ([`security/iam/role`](../../security/iam/role/README.md)) | Always, unless you bring your own | `role`, `managed_policy_arns`, `permissions_boundary_arn` |
+| `terraform_data.region` | Always. It remembers the Region for the names of roles, so that `depends_on` on the module never makes a new role. Nothing in AWS | - |
 
 The setting waits for the role and its policy (`depends_on`), because AWS checks the permissions when it is set.
 

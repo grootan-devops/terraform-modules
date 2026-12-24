@@ -27,6 +27,7 @@ flowchart LR
 | `aws_appsync_channel_namespace.this["<name>"]` | One for each entry | `channels` |
 | `aws_appsync_datasource.this["<label>"]` | One for each entry | `data_sources` |
 | `module.source_role["<label>"]` ([`security/iam/role`](../../../security/iam/role/README.md)) | One for each data source that needs a role, unless you bring your own | `data_sources` |
+| `terraform_data.region` | Always. It remembers the Region for the names of roles, so that `depends_on` on the module never makes a new role. Nothing in AWS | - |
 | `aws_appsync_domain_name.this[0]`, `aws_appsync_domain_name_api_association.this[0]` | When set | `domain` |
 | `aws_wafv2_web_acl_association.this[0]` | When set | `web_acl` |
 | `aws_lambda_permission.authorizer[0]` | With the type `lambda` | `authentication`. Lets only this API call your function |

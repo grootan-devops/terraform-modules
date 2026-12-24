@@ -4,7 +4,7 @@ module "delivery_log_role" {
 
   application              = var.application
   environment              = var.environment
-  name                     = "${var.name}-sns-sms-logs-${data.aws_region.current.region}"
+  name                     = "${var.name}-sns-sms-logs-${terraform_data.location.output.region}"
   description              = "Lets SNS write the delivery logs of SMS."
   tags                     = var.tags
   trusted_services         = ["sns.amazonaws.com"]

@@ -4,7 +4,7 @@ module "lake_formation_role" {
 
   application              = var.application
   environment              = var.environment
-  name                     = "${var.name}-s3-account-settings-lake-formation-${data.aws_region.current.region}"
+  name                     = "${var.name}-s3-account-settings-lake-formation-${terraform_data.region.output}"
   description              = "Lets Lake Formation give query engines access to the S3 table buckets."
   tags                     = var.tags
   trusted_services         = ["lakeformation.amazonaws.com"]

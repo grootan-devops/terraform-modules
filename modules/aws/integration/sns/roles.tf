@@ -4,7 +4,7 @@ module "firehose_role" {
 
   application              = var.application
   environment              = var.environment
-  name                     = "${var.name}-sns-firehose-${data.aws_region.current.region}"
+  name                     = "${var.name}-sns-firehose-${terraform_data.location.output.region}"
   description              = "Lets SNS put messages of ${local.topic_name} into Firehose."
   tags                     = var.tags
   trusted_services         = ["sns.amazonaws.com"]
@@ -22,7 +22,7 @@ module "delivery_log_role" {
 
   application              = var.application
   environment              = var.environment
-  name                     = "${var.name}-sns-delivery-logs-${data.aws_region.current.region}"
+  name                     = "${var.name}-sns-delivery-logs-${terraform_data.location.output.region}"
   description              = "Lets SNS write the delivery logs of ${local.topic_name}."
   tags                     = var.tags
   trusted_services         = ["sns.amazonaws.com"]

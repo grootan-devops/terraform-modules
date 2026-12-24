@@ -31,6 +31,7 @@ flowchart LR
 | `aws_cloudwatch_log_delivery.this["<label>"]` | One per entry | `log_deliveries` |
 | `aws_cloudwatch_metric_stream.this["<label>"]` | One per entry | `metric_streams` |
 | `module.role["<label>"]`: `aws_iam_role` and one policy | One per metric stream | `metric_streams` |
+| `terraform_data.region` | Always. It remembers the Region for the names of roles, so that `depends_on` on the module never makes a new role. Nothing in AWS | - |
 | `module.alarms`: `aws_cloudwatch_metric_alarm` | One per metric stream, with `alarms.create = true` | `alarms` |
 
 Everything is named `<application>-<environment>-<name>-<label>`: at most 60 characters for logs and 225 for metric streams.

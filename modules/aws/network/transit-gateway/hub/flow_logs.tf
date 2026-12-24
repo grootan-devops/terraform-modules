@@ -18,7 +18,7 @@ module "flow_logs_role" {
 
   application              = var.application
   environment              = var.environment
-  name                     = "${var.name}-transit-gateway-flow-logs-${local.region}"
+  name                     = "${var.name}-transit-gateway-flow-logs-${terraform_data.region.output}"
   description              = "Lets VPC Flow Logs write the flow logs of the transit gateway ${local.rendered_name}."
   tags                     = var.tags
   trusted_services         = ["vpc-flow-logs.amazonaws.com"]

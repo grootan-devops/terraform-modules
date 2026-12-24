@@ -4,7 +4,7 @@ module "host_role" {
 
   application              = var.application
   environment              = var.environment
-  name                     = "${var.name}-ssm-host-management-${local.region}"
+  name                     = "${var.name}-ssm-host-management-${terraform_data.region.output}"
   path                     = "/service-role/"
   description              = "Lets Systems Manager manage every EC2 instance of ${local.region} without an instance profile."
   tags                     = var.tags

@@ -33,6 +33,7 @@ flowchart LR
 | `aws_glue_catalog.s3_tables[0]` | When asked | `s3_tables_catalog.create` |
 | `aws_lakeformation_resource.s3_tables[0]` | When asked | `s3_tables_catalog.lake_formation.create` |
 | `module.lake_formation_role[0]` (`security/iam/role`) | With Lake Formation, without `role` | `s3_tables_catalog.lake_formation` |
+| `terraform_data.region` | Always. It remembers the Region for the names of roles, so that `depends_on` on the module never makes a new role. Nothing in AWS | - |
 | `aws_cloudwatch_event_rule.alert["<label>"]`, `aws_cloudwatch_event_target.alert["<label>"]` | One for each entry | `alerts` |
 
 #### For the account or for one Region

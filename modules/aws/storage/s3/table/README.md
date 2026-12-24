@@ -45,6 +45,7 @@ flowchart LR
 | `aws_s3tables_table_bucket_policy.this[0]` | With statements or sources | `policy_statements`, `replication_sources` |
 | `aws_s3tables_table_policy.this["<key>"]` | One per table with statements | `tables[*].policy_statements` |
 | `module.replication_role[0]` ([`security/iam/role`](../../../security/iam/role/README.md)) | With `replication` and no `replication.role` | `replication` |
+| `terraform_data.region` | Always. It remembers the Region for the names of roles, so that `depends_on` on the module never makes a new role. Nothing in AWS | - |
 | `aws_s3tables_table_bucket_replication.this[0]` | With a destination that has `all_tables` | `replication.destinations` |
 | `aws_s3tables_table_replication.this["<key>"]` | One per table with `replicate_to` | `tables[*].replicate_to` |
 | `module.alarms` ([`observability/cloudwatch/alarm`](../../../observability/cloudwatch/alarm/README.md)) | One per table with `putrows`, when on | `alarms` |

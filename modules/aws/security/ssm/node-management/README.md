@@ -32,6 +32,7 @@ flowchart LR
 | `aws_ssm_resource_data_sync.this["<key>"]` | One for each entry | `data_syncs` |
 | `module.window_role[0]` | With a maintenance window, unless you bring your own | `roles.maintenance_window` |
 | `module.automation_role[0]` | When a runbook runs and `roles.automation` has rights, unless you bring your own | `roles.automation` |
+| `terraform_data.region` | Always. It remembers the Region for the names of roles, so that `depends_on` on the module never makes a new role. Nothing in AWS | - |
 | `module.task_log_group[0]` | With `create = true` | `task_logs`, `encryption`, `kms_key_arn` |
 | `aws_cloudwatch_event_rule.alert["<label>"]` and its target | One for each entry | `alerts` |
 

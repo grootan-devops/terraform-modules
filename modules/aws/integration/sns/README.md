@@ -34,6 +34,7 @@ flowchart LR
 | `aws_lambda_permission.this["<label>"]` | One for each function | Lets this topic call the function |
 | `module.firehose_role[0]` | With a Firehose subscription and no own role | `firehose_role` |
 | `module.delivery_log_role[0]` | With `delivery_logs.create` and no own role | `delivery_logs` |
+| `terraform_data.location` | Always. It remembers the Region and account for the names of roles and log groups, so that `depends_on` on the module never makes them again. The plan stops when the provider changes to another Region or account. Nothing in AWS | - |
 | `module.delivery_log_groups["success"]`, `["failure"]` | With `delivery_logs.create` | `delivery_logs`, `encryption` |
 | `module.alarms` | With `alarms.create` | `alarms` |
 

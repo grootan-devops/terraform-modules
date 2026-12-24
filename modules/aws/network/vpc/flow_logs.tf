@@ -18,7 +18,7 @@ module "flow_log_role" {
 
   application              = var.application
   environment              = var.environment
-  name                     = "${var.name}-vpc-flow-logs-${local.region}"
+  name                     = "${var.name}-vpc-flow-logs-${terraform_data.region.output}"
   description              = "Lets VPC flow logs write to one log group."
   tags                     = var.tags
   trusted_services         = ["vpc-flow-logs.amazonaws.com"]
@@ -38,7 +38,7 @@ module "flow_log_firehose_role" {
 
   application              = var.application
   environment              = var.environment
-  name                     = "${var.name}-vpc-flow-logs-firehose-${local.region}"
+  name                     = "${var.name}-vpc-flow-logs-firehose-${terraform_data.region.output}"
   description              = "Lets VPC flow logs send to a Firehose stream in another account."
   tags                     = var.tags
   trusted_services         = ["delivery.logs.amazonaws.com"]

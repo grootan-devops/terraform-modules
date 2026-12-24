@@ -596,7 +596,8 @@ run "alarm_for_many_messages" {
 }
 
 run "china" {
-  command = apply
+  command   = apply
+  state_key = "china"
 
   variables {
     kms_key_arn   = "arn:aws-cn:kms:cn-north-1:111122223333:key/11111111-1111-4111-8111-111111111111"
@@ -2134,4 +2135,30 @@ run "service_source_organization" {
     condition     = strcontains(aws_sns_topic_policy.this.policy, "o-a1b2c3d4e5")
     error_message = "A service that is limited to one source must be accepted."
   }
+}
+
+run "region_first" {
+  command   = apply
+  state_key = "region"
+}
+
+run "region_moved" {
+  command   = plan
+  state_key = "region"
+
+  variables {
+    kms_key_arn = "arn:aws:kms:eu-west-3:111122223333:key/11111111-1111-4111-8111-111111111111"
+  }
+
+  override_data {
+    target = data.aws_region.current
+    values = { region = "eu-west-3" }
+  }
+
+  expect_failures = [terraform_data.location]
+}
+
+run "region_back" {
+  command   = plan
+  state_key = "region"
 }

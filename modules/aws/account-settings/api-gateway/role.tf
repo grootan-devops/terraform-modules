@@ -4,7 +4,7 @@ module "role" {
 
   application              = var.application
   environment              = var.environment
-  name                     = "${var.name}-api-gateway-logs-${data.aws_region.current.region}"
+  name                     = "${var.name}-api-gateway-logs-${terraform_data.region.output}"
   description              = "Lets API Gateway write the logs of all REST and WebSocket APIs of this Region to CloudWatch."
   tags                     = var.tags
   trusted_services         = ["apigateway.amazonaws.com"]

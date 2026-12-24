@@ -321,7 +321,7 @@ module "role" {
 
   application              = var.application
   environment              = var.environment
-  name                     = "${var.name}-ses-receiving-rules-${local.region}"
+  name                     = "${var.name}-ses-receiving-rules-${terraform_data.region.output}"
   description              = "Lets SES run the rules of ${local.rendered_name}."
   tags                     = var.tags
   trusted_services         = ["ses.amazonaws.com"]

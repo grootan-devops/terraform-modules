@@ -34,6 +34,7 @@ flowchart LR
 | `aws_sesv2_email_identity_policy.this[0]` | With `senders` or `cognito_user_pools` | `senders`, `cognito_user_pools` |
 | `aws_sesv2_configuration_set_event_destination.this["<label>"]` | One for each entry | `event_destinations` |
 | Role for Firehose, from `security/iam/role` | When an entry uses `firehose` | `role`, `managed_policy_arns`, `permissions_boundary_arn` |
+| `terraform_data.region` | Always. It remembers the Region for the names of roles, so that `depends_on` on the module never makes a new role. Nothing in AWS | - |
 | `aws_sesv2_dedicated_ip_pool.this[0]`, `aws_sesv2_dedicated_ip_assignment.this["<label>"]` | With `dedicated_ips.type` | `dedicated_ips` |
 | `aws_sesv2_contact_list.this[0]` | With `contact_list` | `contact_list` |
 | `aws_cloudcontrolapi_resource.template["<label>"]` | One for each entry | `templates` |

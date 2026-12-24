@@ -29,6 +29,7 @@ flowchart LR
 | `aws_appsync_graphql_api.this` | Always | `schema`, `authentication`, `public_access`, `introspection`, the limits, `xray_tracing`, `enhanced_metrics` |
 | `aws_appsync_datasource.this["<label>"]` | One for each entry | `data_sources` |
 | `module.source_role["<label>"]` ([`security/iam/role`](../../../security/iam/role/README.md)) | One for each data source that needs a role, unless you bring your own | `data_sources` |
+| `terraform_data.region` | Always. It remembers the Region for the names of roles, so that `depends_on` on the module never makes a new role. Nothing in AWS | - |
 | `aws_appsync_function.this["<name>"]` | One for each entry | `functions` |
 | `aws_appsync_resolver.this["<Type.field>"]` | One for each entry | `resolvers` |
 | `aws_appsync_api_cache.this[0]` | When set | `cache` |
