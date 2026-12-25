@@ -178,6 +178,7 @@ module "account_settings" {
   }
 
   telemetry_enrichment = true
+  transaction_search   = { enabled = true, indexed_percent = 1 }
 
   otel_enrichment = {
     create  = true

@@ -12,6 +12,8 @@ locals {
   arn_suffix     = "${data.aws_region.current.region}:${local.account_id}"
   log_groups_arn = "arn:${data.aws_partition.current.partition}:logs:${local.arn_suffix}:log-group"
 
+  transaction_search = var.transaction_search == null ? false : var.transaction_search.enabled
+
   roles = merge(
     {
       for key, pipeline in var.pipelines : "pipeline-${key}" => {

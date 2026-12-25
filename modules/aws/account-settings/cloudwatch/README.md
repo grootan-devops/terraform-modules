@@ -1,7 +1,7 @@
 # AWS CloudWatch Account Settings Module
 
 CloudWatch settings that apply to a whole account in one Region: policies for all log groups, cheaper log storage, tags on
-metrics and logs, log pipelines, and logs as S3 tables.
+metrics and logs, log pipelines, logs as S3 tables, and traces in CloudWatch (Transaction Search).
 
 With only the required inputs it creates nothing. Each input turns on one setting.
 
@@ -11,6 +11,7 @@ With only the required inputs it creates nothing. Each input turns on one settin
 flowchart LR
   lp[log_policies] --> pol["aws_cloudwatch_log_account_policy.this[label]"] --> lg[All log groups of the Region]
   st[log_storage_tier] --> tier[aws_cloudwatch_log_storage_tier_policy.this] --> lg
+  ts[transaction_search] --> trace[aws_xray_trace_segment_destination.this] --> spans[Log group aws/spans]
   te[telemetry_enrichment] --> enr[aws_observabilityadmin_telemetry_enrichment.this]
   ot[otel_enrichment] --> otel[aws_cloudwatch_otel_enrichment.this]
   otel -->|needs| enr
@@ -29,6 +30,9 @@ flowchart LR
 | --- | --- | --- |
 | `aws_cloudwatch_log_account_policy.this["<label>"]` | One per entry | `log_policies` |
 | `aws_cloudwatch_log_storage_tier_policy.this[0]` | When set | `log_storage_tier` |
+| `aws_xray_trace_segment_destination.this[0]` | When set | `transaction_search` |
+| `aws_cloudwatch_log_resource_policy.traces[0]` | With `enabled = true`. Lets X-Ray write the traces, only for this account | `transaction_search` |
+| `aws_xray_indexing_rule.this[0]` | When set | `transaction_search.indexed_percent` |
 | `aws_observabilityadmin_telemetry_enrichment.this[0]` | When asked | `telemetry_enrichment` |
 | `aws_cloudwatch_otel_enrichment.this[0]` | When asked | `otel_enrichment` |
 | `aws_cloudwatch_resource_metrics_configuration.this["<label>"]` | One per entry | `resource_metrics` |
@@ -46,6 +50,7 @@ flowchart LR
 | Cheaper storage for logs that nobody reads | `log_storage_tier = "INTELLIGENT_TIERING"` | Free to turn on. Logs that nobody read for 30 days, and again after 90 days, cost less |
 | Personal data hidden in every log group | `log_policies` with `DATA_PROTECTION_POLICY` | Free for the class Standard, charged for each GB in Infrequent Access |
 | All logs sent to one place | `log_policies` with `SUBSCRIPTION_FILTER_POLICY` | The destination costs money |
+| Traces of AgentCore agents and other apps, searchable in CloudWatch | `transaction_search = { enabled = true }` | **Charged** for each GB of traces, for all apps of the account that send traces to X-Ray |
 | Metrics grouped by your own tags | `telemetry_enrichment` | AWS lists no price for it |
 | Metrics of AWS services in PromQL | `otel_enrichment` | **Charged** for each GB that gets a tag |
 | Detailed metrics of an ElastiCache group | `resource_metrics` | **Charged** |
@@ -89,7 +94,7 @@ covers all.
 
 #### Argument coverage
 
-Every argument of the eight resources in `hashicorp/aws` v6.75.0, and the input that sets it.
+Every argument of the eleven resources in `hashicorp/aws` v6.75.0, and the input that sets it.
 
 | Resource | Argument | Input |
 | --- | --- | --- |
@@ -99,6 +104,11 @@ Every argument of the eight resources in `hashicorp/aws` v6.75.0, and the input 
 | | `scope` | Not an input: `ALL` is the only value |
 | `aws_cloudwatch_log_storage_tier_policy` | `storage_tier` | `log_storage_tier` |
 | `aws_cloudwatch_otel_enrichment` | `include_filter`, `exclude_filter` | `include` and `exclude` in `otel_enrichment` |
+| `aws_xray_trace_segment_destination` | `destination` | `transaction_search.enabled` |
+| `aws_xray_indexing_rule` | `name` | Not an input: `Default` is the only rule |
+| | `rule` | `transaction_search.indexed_percent` |
+| `aws_cloudwatch_log_resource_policy` | `policy_name`, `policy_document` | Built by the module |
+| | `resource_arn` | Not used: the policy is for two log groups of the account |
 | `aws_observabilityadmin_telemetry_enrichment` | None | `telemetry_enrichment` |
 | `aws_cloudwatch_resource_metrics_configuration` | `resource_arn`, `metric_selection` | `resource_arn` and `metrics` in `resource_metrics` |
 | `aws_observabilityadmin_telemetry_pipeline` | `name` | Key of `pipelines` |
@@ -117,6 +127,8 @@ AWS has these settings, but provider 6.75.0 does not.
 | Setting | What happens |
 | --- | --- |
 | `RETENTION_POLICY`, one retention for all log groups | Set `retention_in_days` on each log group |
+| Your own key for the traces in `aws/spans` | CloudWatch uses its own key. Set yours by hand after the first apply: `aws logs associate-kms-key --log-group-name aws/spans --kms-key-id <key ARN>`. It counts for new traces |
+| How long traces stay | AWS makes the log groups `aws/spans` and `/aws/application-signals/data`. Set the days by hand: `aws logs put-retention-policy --log-group-name aws/spans --retention-in-days 30` |
 | Free `otel_enrichment` without tags | AWS uses the charged level with tags |
 
 #### What Terraform does not show
@@ -133,6 +145,13 @@ AWS has these settings, but provider 6.75.0 does not.
 - **The key is checked before anything is created:** enabled, yours, symmetric, and in the same account and Region.
 - **A pipeline changes the logs, and the original is lost.** Do not use one on audit logs.
 - Do not put secrets in `pipelines`: AWS does not encrypt the configuration with your key and writes it to CloudTrail.
+
+#### Rights to turn on traces
+
+The role that runs Terraform needs more than usual for `transaction_search`: `xray:GetTraceSegmentDestination`, `xray:UpdateTraceSegmentDestination`,
+`xray:GetIndexingRules`, `xray:UpdateIndexingRule`, `logs:PutResourcePolicy`, `logs:DescribeResourcePolicies`, `logs:DeleteResourcePolicy`,
+`application-signals:StartDiscovery`, `cloudtrail:CreateServiceLinkedChannel`, and the rights to make two log groups and one service-linked role. AWS has the
+[whole policy](https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/Enable-TransactionSearch.html).
 
 #### Key policy
 
@@ -204,6 +223,7 @@ placeholders.
 | `log_policies.archive`, `archive_stream`, `archive_bucket` | A copy of all logs: delivery, Firehose and storage. Lower it with `FilterPattern` |
 | `otel_enrichment` | Each GB that gets a tag |
 | `resource_metrics` | The detailed metrics |
+| `transaction_search` | Each GB of traces |
 | `s3_tables` | Reading the tables |
 | `alarms` | Each alarm |
 | `kms` | The key, and its use |
@@ -384,6 +404,7 @@ module "account_settings" {
   }
 
   telemetry_enrichment = true
+  transaction_search   = { enabled = true, indexed_percent = 1 }
 
   otel_enrichment = {
     create  = true
@@ -478,6 +499,7 @@ output "log_archive_bucket" {
 | `kms_key_arn` | Your key. Needed exactly when `s3_tables.create` is true and `encryption` is `customer_key`. | `string` | `null` | No |
 | `log_policies` | Label to `{ type, document, selection_criteria = null }`. See [Log policies](#log-policies). | `map(object({...}))` | `{}` | No |
 | `log_storage_tier` | `STANDARD` or `INTELLIGENT_TIERING`. `null` changes nothing. | `string` | `null` | No |
+| `transaction_search` | `enabled` sends the traces of the account to CloudWatch (`true`) or back to X-Ray (`false`). `indexed_percent`, 0 to 100: how many also get a summary in X-Ray; AWS uses 1 when nobody set it. `null` changes nothing. | `object` | `null` | No |
 | `telemetry_enrichment` | Adds the tags of your resources to metrics and logs. | `bool` | `false` | No |
 | `otel_enrichment` | `{ create = false, include = {}, exclude = {} }`. Both map a namespace to metric names, `[]` for all. **Costs money.** | `object({...})` | `{}` | No |
 | `resource_metrics` | Label to `{ resource_arn, metrics = [] }`. ElastiCache replication groups only. **Costs money.** | `map(object({...}))` | `{}` | No |
@@ -505,6 +527,9 @@ output "log_archive_bucket" {
 | `type` or `selection_criteria` of a log policy | Replaces the policy. For a moment there is none |
 | Name in `pipelines` | Replaces the pipeline |
 | `encryption` or `kms_key_arn` | **Replaces the S3 table integration.** Old logs are not copied again |
+| `transaction_search` with `enabled = false` | New traces go to X-Ray again. Old ones stay in `aws/spans` |
+| `transaction_search` removed, or `terraform destroy`, while it is on | **Do not do this: new traces get lost.** AWS keeps sending traces to CloudWatch, but the right to write them is gone. Set `enabled = false` and apply first |
+| `transaction_search.indexed_percent` removed | The last value stays |
 | `log_storage_tier` removed | The Region goes back to `STANDARD` |
 
 ### Alarms
@@ -554,4 +579,5 @@ The other settings publish no metric for errors.
 - Pipeline permissions: https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/pipeline-iam-reference.html
 - OTel enrichment filters:
   https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/CloudWatch-OTelEnrichment-Filtering.html
+- Transaction Search: https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/Enable-TransactionSearch.html
 - Prices: https://aws.amazon.com/cloudwatch/pricing/

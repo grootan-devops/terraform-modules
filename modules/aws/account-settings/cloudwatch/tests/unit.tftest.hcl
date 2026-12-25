@@ -61,7 +61,7 @@ run "defaults_create_nothing" {
   command = plan
 
   assert {
-    condition     = length(aws_cloudwatch_log_account_policy.this) + length(aws_cloudwatch_log_storage_tier_policy.this) + length(aws_cloudwatch_otel_enrichment.this) + length(aws_cloudwatch_resource_metrics_configuration.this) + length(aws_observabilityadmin_telemetry_enrichment.this) + length(aws_observabilityadmin_telemetry_pipeline.this) + length(aws_observabilityadmin_s3_table_integration.this) + length(aws_cloudwatch_log_s3_table_integration_source.this) + length(module.role) == 0
+    condition     = length(aws_cloudwatch_log_account_policy.this) + length(aws_cloudwatch_log_storage_tier_policy.this) + length(aws_xray_trace_segment_destination.this) + length(aws_cloudwatch_log_resource_policy.traces) + length(aws_xray_indexing_rule.this) + length(aws_cloudwatch_otel_enrichment.this) + length(aws_cloudwatch_resource_metrics_configuration.this) + length(aws_observabilityadmin_telemetry_enrichment.this) + length(aws_observabilityadmin_telemetry_pipeline.this) + length(aws_observabilityadmin_s3_table_integration.this) + length(aws_cloudwatch_log_s3_table_integration_source.this) + length(module.role) == 0
     error_message = "Without optional inputs nothing may be created."
   }
 
@@ -973,6 +973,82 @@ run "rejects_null_policy" {
   }
 
   expect_failures = [var.log_policies]
+}
+
+run "traces_on" {
+  command   = apply
+  state_key = "traces"
+
+  variables {
+    transaction_search = { enabled = true, indexed_percent = 5 }
+  }
+
+  assert {
+    condition     = aws_xray_trace_segment_destination.this[0].destination == "CloudWatchLogs" && aws_xray_indexing_rule.this[0].name == "Default" && aws_xray_indexing_rule.this[0].rule[0].probabilistic[0].desired_sampling_percentage == 5
+    error_message = "Traces must go to CloudWatch, with 5 percent indexed."
+  }
+
+  assert {
+    condition     = aws_cloudwatch_log_resource_policy.traces[0].policy_name == "platform-dev-cw-transaction-search" && jsondecode(aws_cloudwatch_log_resource_policy.traces[0].policy_document).Statement[0].Principal.Service == "xray.amazonaws.com" && jsondecode(aws_cloudwatch_log_resource_policy.traces[0].policy_document).Statement[0].Condition.ArnLike["aws:SourceArn"] == "arn:aws:xray:us-east-1:111122223333:*" && jsondecode(aws_cloudwatch_log_resource_policy.traces[0].policy_document).Statement[0].Condition.StringEquals["aws:SourceAccount"] == "111122223333" && contains(jsondecode(aws_cloudwatch_log_resource_policy.traces[0].policy_document).Statement[0].Resource, "arn:aws:logs:us-east-1:111122223333:log-group:aws/spans:*")
+    error_message = "Only X-Ray of this account may write the traces."
+  }
+}
+
+run "traces_off_again" {
+  command   = apply
+  state_key = "traces"
+
+  variables {
+    transaction_search = { enabled = false }
+  }
+
+  assert {
+    condition     = aws_xray_trace_segment_destination.this[0].destination == "XRay" && length(aws_cloudwatch_log_resource_policy.traces) == 0 && length(aws_xray_indexing_rule.this) == 0
+    error_message = "Traces must go to X-Ray again."
+  }
+}
+
+run "traces_without_percent" {
+  command = plan
+
+  variables {
+    transaction_search = { enabled = true }
+  }
+
+  assert {
+    condition     = length(aws_xray_indexing_rule.this) == 0
+    error_message = "Without indexed_percent the rule stays as it is."
+  }
+}
+
+run "rejects_index_above_100" {
+  command = plan
+
+  variables {
+    transaction_search = { enabled = true, indexed_percent = 101 }
+  }
+
+  expect_failures = [var.transaction_search]
+}
+
+run "rejects_index_below_0" {
+  command = plan
+
+  variables {
+    transaction_search = { enabled = true, indexed_percent = -1 }
+  }
+
+  expect_failures = [var.transaction_search]
+}
+
+run "rejects_index_while_off" {
+  command = plan
+
+  variables {
+    transaction_search = { enabled = false, indexed_percent = 1 }
+  }
+
+  expect_failures = [var.transaction_search]
 }
 
 run "rejects_storage_tier" {

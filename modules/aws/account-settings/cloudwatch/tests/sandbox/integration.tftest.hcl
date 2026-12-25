@@ -43,6 +43,28 @@ run "settings" {
   }
 }
 
+run "traces_on" {
+  variables {
+    transaction_search = { enabled = true, indexed_percent = 1 }
+  }
+
+  assert {
+    condition     = aws_xray_trace_segment_destination.this[0].destination == "CloudWatchLogs"
+    error_message = "AWS must accept the policy and send traces to CloudWatch."
+  }
+}
+
+run "traces_off" {
+  variables {
+    transaction_search = { enabled = false }
+  }
+
+  assert {
+    condition     = aws_xray_trace_segment_destination.this[0].destination == "XRay"
+    error_message = "Traces must go to X-Ray again."
+  }
+}
+
 run "setup_kms" {
   state_key = "kms"
 

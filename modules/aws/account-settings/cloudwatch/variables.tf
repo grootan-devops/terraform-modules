@@ -163,6 +163,20 @@ variable "log_storage_tier" {
   }
 }
 
+variable "transaction_search" {
+  description = "Traces of the whole account in CloudWatch, needed to see the traces of AgentCore agents. enabled = true sends them to the log group aws/spans, false sends them to X-Ray again. indexed_percent of them also get a summary in X-Ray. Null (default) leaves the account as it is."
+  type = object({
+    enabled         = bool
+    indexed_percent = optional(number)
+  })
+  default = null
+
+  validation {
+    condition     = var.transaction_search == null ? true : var.transaction_search.indexed_percent == null ? true : var.transaction_search.enabled && var.transaction_search.indexed_percent >= 0 && var.transaction_search.indexed_percent <= 100
+    error_message = "transaction_search.indexed_percent must be 0 to 100, and needs enabled = true. Got ${jsonencode(var.transaction_search)}."
+  }
+}
+
 variable "telemetry_enrichment" {
   description = "Add the tags of your AWS resources to their metrics and logs. One for each account and Region."
   type        = bool
