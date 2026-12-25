@@ -178,6 +178,14 @@ module "orders" {
     cors       = { allow_origins = ["https://shop.example.com"], allow_methods = ["GET", "POST"] }
   }
 
+  release = {
+    type           = "canary"
+    canary_percent = 10
+    wait_minutes   = 15
+    alarm_names    = ["shop-prod-orders-lambda-errors"]
+    hook_arns      = { smoke = "arn:aws:lambda:eu-west-1:111122223333:function:shop-prod-smoke" }
+  }
+
   deployer = {
     principal_arns = { pipeline = "arn:aws:iam::111122223333:role/gitlab-runner" }
     artifacts      = { bucket_arn = "arn:aws:s3:::shop-prod-code" }

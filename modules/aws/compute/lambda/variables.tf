@@ -939,6 +939,55 @@ variable "invocation" {
   }
 }
 
+variable "release" {
+  description = "Moves the traffic to a new version with AWS CodeDeploy, when your pipeline releases the code. type: canary (canary_percent of the calls first, 10 by default, and the rest after wait_minutes), linear (step_percent more, 20 by default, after each wait_minutes) or blue_green (all at once). wait_minutes is 10 by default. It goes back when it fails or when one of alarm_names fires, unless auto_rollback = false. hook_arns: functions that your pipeline calls as a test before or after. Null lets the pipeline move the alias by itself."
+  type = object({
+    type           = optional(string, "canary")
+    canary_percent = optional(number)
+    step_percent   = optional(number)
+    wait_minutes   = optional(number)
+    auto_rollback  = optional(bool, true)
+    alarm_names    = optional(set(string), [])
+    hook_arns      = optional(map(string), {})
+  })
+  default = null
+
+  validation {
+    condition     = var.release == null || (var.code.managed_by == "pipeline" && var.capacity_provider == null)
+    error_message = "release needs code.managed_by = \"pipeline\" and no capacity_provider. Terraform moves the alias at once, and a capacity provider has no alias."
+  }
+
+  validation {
+    condition     = try(var.release == null ? true : contains(["canary", "linear", "blue_green"], var.release.type), false)
+    error_message = "release.type must be canary, linear or blue_green. Got \"${try(var.release.type, "null")}\"."
+  }
+
+  validation {
+    condition     = try(var.release == null ? true : (var.release.canary_percent == null || var.release.type == "canary") && (var.release.step_percent == null || var.release.type == "linear") && (var.release.wait_minutes == null || var.release.type != "blue_green"), false)
+    error_message = "release.canary_percent works only with canary, step_percent only with linear, and wait_minutes with both of them."
+  }
+
+  validation {
+    condition     = try(var.release == null ? true : alltrue([for percent in [coalesce(var.release.canary_percent, 10), coalesce(var.release.step_percent, 20)] : percent >= 1 && percent <= 99 && floor(percent) == percent]), false)
+    error_message = "release.canary_percent and step_percent must be whole numbers from 1 to 99."
+  }
+
+  validation {
+    condition     = try(var.release == null ? true : coalesce(var.release.wait_minutes, 10) >= 1 && floor(coalesce(var.release.wait_minutes, 10)) == coalesce(var.release.wait_minutes, 10) && (var.release.type == "linear" ? ceil(100 / coalesce(var.release.step_percent, 20)) - 1 : 1) * coalesce(var.release.wait_minutes, 10) <= 2880, false)
+    error_message = "release.wait_minutes must be a whole number from 1, and all waits together at most 2880 minutes (48 hours)."
+  }
+
+  validation {
+    condition     = try(var.release == null ? true : length(var.release.alarm_names) <= 50 && alltrue([for name in var.release.alarm_names : length(name) > 0 && !startswith(name, "arn:")]), false)
+    error_message = "release.alarm_names takes at most 50 names of CloudWatch alarms, not ARNs."
+  }
+
+  validation {
+    condition     = try(var.release == null ? true : alltrue([for arn in values(var.release.hook_arns) : can(regex("^arn:aws[a-z-]*:lambda:[a-z0-9-]+:[0-9]{12}:function:[A-Za-z0-9_-]+$", arn))]), false)
+    error_message = "release.hook_arns must be ARNs of functions, without a version or alias."
+  }
+}
+
 variable "deployer" {
   description = "Makes a role for your pipeline that may only release code of this function. principal_arns: roles that may take it. artifacts: bucket_arn, prefix (the name of the function without it) and kms_key_arn of the bucket. repository_arn: the ECR repository to push images to. managed_policy_arns: more policies. Null makes none."
   type = object({

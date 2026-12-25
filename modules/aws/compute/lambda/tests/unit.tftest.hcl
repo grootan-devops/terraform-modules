@@ -1420,6 +1420,203 @@ run "deployer_prefix" {
   }
 }
 
+run "release_canary" {
+  command   = apply
+  state_key = "release"
+
+  variables {
+    release  = { alarm_names = ["shop-prod-orders-lambda-errors"], hook_arns = { smoke = "arn:aws:lambda:us-east-1:111122223333:function:shop-prod-smoke" } }
+    deployer = { principal_arns = { ci = "arn:aws:iam::111122223333:role/ci" } }
+  }
+
+  assert {
+    condition     = aws_codedeploy_app.this[0].name == "shop-prod-orders" && aws_codedeploy_app.this[0].compute_platform == "Lambda" && aws_codedeploy_app.this[0].tags["Application"] == "shop" && aws_codedeploy_deployment_config.this[0].compute_platform == "Lambda" && aws_codedeploy_deployment_config.this[0].deployment_config_name == "shop-prod-orders-canary-10-10" && aws_codedeploy_deployment_config.this[0].traffic_routing_config[0].type == "TimeBasedCanary" && aws_codedeploy_deployment_config.this[0].traffic_routing_config[0].time_based_canary[0].percentage == 10 && aws_codedeploy_deployment_config.this[0].traffic_routing_config[0].time_based_canary[0].interval == 10 && length(aws_codedeploy_deployment_config.this[0].traffic_routing_config[0].time_based_linear) == 0
+    error_message = "By default 10 percent of the calls go first, and the rest after 10 minutes."
+  }
+
+  assert {
+    condition     = aws_codedeploy_deployment_group.this[0].app_name == "shop-prod-orders" && aws_codedeploy_deployment_group.this[0].deployment_config_name == "shop-prod-orders-canary-10-10" && aws_codedeploy_deployment_group.this[0].service_role_arn == module.release_role[0].arn && aws_codedeploy_deployment_group.this[0].deployment_style[0].deployment_option == "WITH_TRAFFIC_CONTROL" && aws_codedeploy_deployment_group.this[0].deployment_style[0].deployment_type == "BLUE_GREEN" && aws_codedeploy_deployment_group.this[0].tags["Name"] == "shop-prod-orders" && output.release_name == "shop-prod-orders"
+    error_message = "The group must move traffic with the settings of the module."
+  }
+
+  assert {
+    condition     = aws_codedeploy_deployment_group.this[0].auto_rollback_configuration[0].enabled && length(aws_codedeploy_deployment_group.this[0].auto_rollback_configuration[0].events) == 3 && aws_codedeploy_deployment_group.this[0].alarm_configuration[0].enabled && contains(aws_codedeploy_deployment_group.this[0].alarm_configuration[0].alarms, "shop-prod-orders-lambda-errors")
+    error_message = "A failed release or an alarm must take the old version back."
+  }
+
+  assert {
+    condition = jsonencode(local.release_statements) == jsonencode([
+      { Sid = "MoveAlias", Effect = "Allow", Action = ["lambda:GetAlias", "lambda:UpdateAlias", "lambda:GetProvisionedConcurrencyConfig"], Resource = ["arn:aws:lambda:us-east-1:111122223333:function:shop-prod-orders", "arn:aws:lambda:us-east-1:111122223333:function:shop-prod-orders:*"] },
+      { Sid = "ReadAlarms", Effect = "Allow", Action = ["cloudwatch:DescribeAlarms"], Resource = "*" },
+      { Sid = "RunTests", Effect = "Allow", Action = ["lambda:InvokeFunction"], Resource = ["arn:aws:lambda:us-east-1:111122223333:function:shop-prod-smoke", "arn:aws:lambda:us-east-1:111122223333:function:shop-prod-smoke:*"] },
+    ])
+    error_message = "The role of the release may only move this alias, read alarms and call the test functions."
+  }
+
+  assert {
+    condition     = !contains(one([for item in local.deployer_statements : item if item.Sid == "ReleaseCode"]).Action, "lambda:UpdateAlias") && one([for item in local.deployer_statements : item if item.Sid == "StartRelease"]).Resource == "arn:aws:codedeploy:us-east-1:111122223333:deploymentgroup:shop-prod-orders/shop-prod-orders" && one([for item in local.deployer_statements : item if item.Sid == "RegisterRelease"]).Resource == "arn:aws:codedeploy:us-east-1:111122223333:application:shop-prod-orders" && jsonencode(one([for item in local.deployer_statements : item if item.Sid == "ReadReleaseType"]).Resource) == jsonencode(["arn:aws:codedeploy:us-east-1:111122223333:deploymentconfig:CodeDeployDefault.LambdaAllAtOnce", "arn:aws:codedeploy:us-east-1:111122223333:deploymentconfig:shop-prod-orders-*"])
+    error_message = "The pipeline must go through the release, and not move the alias by itself."
+  }
+}
+
+run "release_linear" {
+  command   = apply
+  state_key = "release"
+
+  variables {
+    release = { type = "linear", step_percent = 25, wait_minutes = 3, auto_rollback = false }
+  }
+
+  assert {
+    condition     = aws_codedeploy_deployment_config.this[0].deployment_config_name == "shop-prod-orders-linear-25-3" && aws_codedeploy_deployment_config.this[0].traffic_routing_config[0].type == "TimeBasedLinear" && aws_codedeploy_deployment_config.this[0].traffic_routing_config[0].time_based_linear[0].percentage == 25 && aws_codedeploy_deployment_config.this[0].traffic_routing_config[0].time_based_linear[0].interval == 3 && length(aws_codedeploy_deployment_config.this[0].traffic_routing_config[0].time_based_canary) == 0 && aws_codedeploy_deployment_group.this[0].deployment_config_name == "shop-prod-orders-linear-25-3"
+    error_message = "Linear must move 25 percent every 3 minutes."
+  }
+
+  assert {
+    condition     = !aws_codedeploy_deployment_group.this[0].auto_rollback_configuration[0].enabled && length(aws_codedeploy_deployment_group.this[0].alarm_configuration) == 0 && jsonencode(local.release_statements[*].Sid) == jsonencode(["MoveAlias", "ReadAlarms"]) && aws_lambda_alias.pipeline[0].name == "live"
+    error_message = "Rollback and alarms must go away, and the alias stays."
+  }
+}
+
+run "release_blue_green" {
+  command   = apply
+  state_key = "release"
+
+  variables {
+    release = { type = "blue_green" }
+  }
+
+  assert {
+    condition     = length(aws_codedeploy_deployment_config.this) == 0 && aws_codedeploy_deployment_group.this[0].deployment_config_name == "CodeDeployDefault.LambdaAllAtOnce"
+    error_message = "Blue/green moves all calls at once."
+  }
+}
+
+run "release_off" {
+  command   = apply
+  state_key = "release"
+
+  variables {
+    deployer = { principal_arns = { ci = "arn:aws:iam::111122223333:role/ci" } }
+  }
+
+  assert {
+    condition     = length(aws_codedeploy_app.this) + length(aws_codedeploy_deployment_group.this) + length(module.release_role) == 0 && output.release_name == null && contains(one([for item in local.deployer_statements : item if item.Sid == "ReleaseCode"]).Action, "lambda:UpdateAlias") && length(aws_lambda_alias.pipeline) == 1
+    error_message = "Without release the pipeline moves the alias again."
+  }
+}
+
+run "wrong_release_terraform_code" {
+  command = plan
+
+  variables {
+    release = {}
+    code    = { managed_by = "terraform", file = "tests/code.zip" }
+  }
+
+  expect_failures = [var.release]
+}
+
+run "wrong_release_type" {
+  command = plan
+
+  variables {
+    release = { type = "rolling" }
+  }
+
+  expect_failures = [var.release]
+}
+
+run "wrong_release_foreign_field" {
+  command = plan
+
+  variables {
+    release = { type = "linear", canary_percent = 5 }
+  }
+
+  expect_failures = [var.release]
+}
+
+run "wrong_release_foreign_step" {
+  command = plan
+
+  variables {
+    release = { type = "canary", step_percent = 5 }
+  }
+
+  expect_failures = [var.release]
+}
+
+run "wrong_release_foreign_wait" {
+  command = plan
+
+  variables {
+    release = { type = "blue_green", wait_minutes = 5 }
+  }
+
+  expect_failures = [var.release]
+}
+
+run "wrong_release_percent" {
+  command = plan
+
+  variables {
+    release = { canary_percent = 100 }
+  }
+
+  expect_failures = [var.release]
+}
+
+run "wrong_release_step" {
+  command = plan
+
+  variables {
+    release = { type = "linear", step_percent = 0 }
+  }
+
+  expect_failures = [var.release]
+}
+
+run "wrong_release_wait_zero" {
+  command = plan
+
+  variables {
+    release = { wait_minutes = 0 }
+  }
+
+  expect_failures = [var.release]
+}
+
+run "wrong_release_wait_long" {
+  command = plan
+
+  variables {
+    release = { type = "linear", step_percent = 10, wait_minutes = 321 }
+  }
+
+  expect_failures = [var.release]
+}
+
+run "wrong_release_alarm" {
+  command = plan
+
+  variables {
+    release = { alarm_names = ["arn:aws:cloudwatch:us-east-1:111122223333:alarm:errors"] }
+  }
+
+  expect_failures = [var.release]
+}
+
+run "wrong_release_hook" {
+  command = plan
+
+  variables {
+    release = { hook_arns = { a = "arn:aws:lambda:us-east-1:111122223333:function:smoke:live" } }
+  }
+
+  expect_failures = [var.release]
+}
+
 run "own_policies" {
   command   = apply
   state_key = "own_policies"

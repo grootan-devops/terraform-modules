@@ -41,6 +41,12 @@ output "deployer_role_arn" {
   value       = one(module.deployer_role[*].arn)
 }
 
+output "release_name" {
+  description = "Name of the CodeDeploy application and of its deployment group, for the release command of your pipeline. Null without release."
+  type        = string
+  value       = one(aws_codedeploy_deployment_group.this[*].deployment_group_name)
+}
+
 output "capacity_provider_arn" {
   description = "ARN of the capacity provider that the module made, for capacity_provider.arn of other functions. Null without one."
   type        = string

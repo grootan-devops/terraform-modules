@@ -236,6 +236,20 @@ locals {
     [for on in [var.tracing || var.application_signals_layer_arn != null] : { Sid = "WriteTraces", Effect = "Allow", Action = ["xray:PutTraceSegments", "xray:PutTelemetryRecords"], Resource = "*" } if on],
   )
 
+  gradual         = var.release == null ? false : var.release.type != "blue_green"
+  release_percent = var.release == null ? null : var.release.type == "canary" ? coalesce(var.release.canary_percent, 10) : coalesce(var.release.step_percent, 20)
+  release_wait    = var.release == null ? null : coalesce(var.release.wait_minutes, 10)
+  all_at_once     = "CodeDeployDefault.LambdaAllAtOnce"
+  codedeploy_arn  = "arn:${local.partition}:codedeploy:${local.region}:${local.account_id}"
+
+  release_statements = concat(
+    [
+      { Sid = "MoveAlias", Effect = "Allow", Action = ["lambda:GetAlias", "lambda:UpdateAlias", "lambda:GetProvisionedConcurrencyConfig"], Resource = [local.function_arn, "${local.function_arn}:*"] },
+      { Sid = "ReadAlarms", Effect = "Allow", Action = ["cloudwatch:DescribeAlarms"], Resource = "*" },
+    ],
+    [for arns in [try(values(var.release.hook_arns), [])] : { Sid = "RunTests", Effect = "Allow", Action = ["lambda:InvokeFunction"], Resource = flatten([for arn in arns : [arn, "${arn}:*"]]) } if length(arns) > 0],
+  )
+
   artifacts       = try(var.deployer.artifacts, null)
   artifact_prefix = try(coalesce(local.artifacts.prefix, local.name), null)
 
@@ -244,7 +258,7 @@ locals {
       {
         Sid      = "ReleaseCode"
         Effect   = "Allow"
-        Action   = ["lambda:GetFunction", "lambda:GetFunctionConfiguration", "lambda:UpdateFunctionCode", "lambda:PublishVersion", "lambda:ListVersionsByFunction", "lambda:GetAlias", "lambda:UpdateAlias", "lambda:InvokeFunction"]
+        Action   = concat(["lambda:GetFunction", "lambda:GetFunctionConfiguration", "lambda:UpdateFunctionCode", "lambda:PublishVersion", "lambda:ListVersionsByFunction", "lambda:GetAlias", "lambda:InvokeFunction"], var.release == null ? ["lambda:UpdateAlias"] : [])
         Resource = [local.function_arn, "${local.function_arn}:*"]
       },
       {
@@ -254,6 +268,9 @@ locals {
         Resource = ["${local.function_arn}:*"]
       },
     ],
+    [for release in var.release[*] : { Sid = "StartRelease", Effect = "Allow", Action = ["codedeploy:CreateDeployment", "codedeploy:GetDeployment"], Resource = "${local.codedeploy_arn}:deploymentgroup:${local.name}/${local.name}" }],
+    [for release in var.release[*] : { Sid = "RegisterRelease", Effect = "Allow", Action = ["codedeploy:RegisterApplicationRevision", "codedeploy:GetApplicationRevision"], Resource = "${local.codedeploy_arn}:application:${local.name}" }],
+    [for release in var.release[*] : { Sid = "ReadReleaseType", Effect = "Allow", Action = ["codedeploy:GetDeploymentConfig"], Resource = ["${local.codedeploy_arn}:deploymentconfig:${local.all_at_once}", "${local.codedeploy_arn}:deploymentconfig:${local.name}-*"] }],
     [for store in local.artifacts[*] : { Sid = "FindZips", Effect = "Allow", Action = ["s3:ListBucket"], Resource = store.bucket_arn, Condition = { StringLike = { "s3:prefix" = ["${local.artifact_prefix}/*"] } } }],
     [for store in local.artifacts[*] : { Sid = "FindBucket", Effect = "Allow", Action = ["s3:GetBucketLocation"], Resource = store.bucket_arn }],
     [for store in local.artifacts[*] : { Sid = "StoreZips", Effect = "Allow", Action = ["s3:GetObject", "s3:GetObjectVersion", "s3:PutObject"], Resource = "${store.bucket_arn}/${local.artifact_prefix}/*" }],

@@ -40,6 +40,7 @@ flowchart LR
 | `aws_lambda_invocation.this` | Off | `invocation` |
 | `aws_lambda_capacity_provider.this`, `module.operator_role` | Off | `capacity_provider.create` |
 | `aws_lambda_function_scaling_config.this` | Off | `capacity_provider.min_copies`, `max_copies` |
+| `aws_codedeploy_app.this`, `aws_codedeploy_deployment_group.this`, `aws_codedeploy_deployment_config.this`, `module.release_role` | Off | `release` |
 | `module.deployer_role` | Off | `deployer` |
 | `module.alarms` ([`observability/cloudwatch/alarm`](../../observability/cloudwatch/alarm/README.md)) | Off | `alarms` |
 | `aws_cloudwatch_event_rule.alert`, `aws_cloudwatch_event_target.alert` | Off | `alerts` |
@@ -60,6 +61,7 @@ A release by the pipeline, with the role in `deployer_role_arn`:
 aws lambda update-function-code --function-name shop-prod-orders --s3-bucket shop-prod-code --s3-key shop-prod-orders/1.2.0.zip
 aws lambda wait function-updated-v2 --function-name shop-prod-orders
 version=$(aws lambda publish-version --function-name shop-prod-orders --query Version --output text)
+aws lambda wait published-version-active --function-name shop-prod-orders --qualifier "$version"
 aws lambda update-alias --function-name shop-prod-orders --name live --function-version "$version"
 ```
 
@@ -67,6 +69,41 @@ aws lambda update-alias --function-name shop-prod-orders --name live --function-
 - Terraform cannot switch `ignore_changes` with an input. So there are two resources, and only one of them exists. To change `managed_by` later without a new function, first run `terraform state mv` for the function and the alias, from `.pipeline[0]` to `.terraform[0]` or back.
 - With `capacity_provider` there is no alias. The pipeline then ends with `aws lambda publish-version --publish-to LATEST_PUBLISHED`.
 - With zip code, plan and apply must run in the same folder, because the starter is written to `.terraform` during the plan.
+
+#### Canary, linear and blue/green releases
+
+Off by default: your pipeline moves the alias, and all calls go to the new version at once. With `release`, [CodeDeploy](https://docs.aws.amazon.com/codedeploy/latest/userguide/deployment-steps-lambda.html) moves them step by step and
+goes back by itself when the release fails or an alarm fires.
+
+| `type` | What happens | Fields |
+| --- | --- | --- |
+| `canary` (default) | A small part of the calls first, the rest later | `canary_percent = 10`, `wait_minutes = 10` |
+| `linear` | The same share again and again | `step_percent = 20`, `wait_minutes = 10` |
+| `blue_green` | All calls at once, with tests before and after | - |
+
+There is no rolling release, because Lambda has no servers. `release` needs `code.managed_by = "pipeline"` and does not work with `capacity_provider`. The pipeline replaces the last line above, `update-alias`, with:
+
+```bash
+name=shop-prod-orders
+current=$(aws lambda get-alias --function-name "$name" --name live --query FunctionVersion --output text)
+content=$(printf '{"version":0.0,"Resources":[{"app":{"Type":"AWS::Lambda::Function","Properties":{"Name":"%s","Alias":"live","CurrentVersion":"%s","TargetVersion":"%s"}}}]}' \
+  "$name" "$current" "$version")
+input=$(jq -nc --arg name "$name" --arg content "$content" \
+  '{applicationName: $name, deploymentGroupName: $name, revision: {revisionType: "AppSpecContent", appSpecContent: {content: $content}}}')
+id=$(aws deploy create-deployment --cli-input-json "$input" --query deploymentId --output text)
+aws deploy wait deployment-successful --deployment-id "$id"
+```
+
+- **First release:** the old version is the starter code, which always fails. Add `--deployment-config-name CodeDeployDefault.LambdaAllAtOnce`, so that no caller waits for the first real code. The deployer may use it.
+- **While one of `alarm_names` fires, CodeDeploy stops every release, also the one with the repair.** Then a person with `codedeploy:UpdateDeploymentGroup` starts it, with the same command and
+  `--override-alarm-configuration enabled=false,ignorePollAlarmFailure=true`. The deployer cannot do it, because this right could also turn off the way back. The first release can need it too, when somebody called the starter code.
+- With `provisioned_concurrency` two versions share the warm copies during a release. Some calls can start cold and the alarm `provisioned_spillover` can fire, so do not put it into `alarm_names`.
+- The wait of the AWS CLI ends with an error after 30 minutes. For a longer release ask `aws deploy get-deployment` again, or do not wait.
+- The deployer role can then only release through CodeDeploy and no longer move the alias itself. To stop a running release, a person uses the console or `aws deploy stop-deployment`: AWS cannot limit this right to one function.
+- `alarm_names`: the alarm must exist. The own alarm of the module is `<application>-<environment>-<name>-lambda-errors`, with `alarms = { create = true }`. It watches all versions together.
+- `hook_arns`: functions that test the new version. Name them in the content after `Resources`: `"Hooks":[{"BeforeAllowTraffic":"<name>"},{"AfterAllowTraffic":"<name>"}]`. Each one must answer with `codedeploy:PutLifecycleEventHookExecutionStatus`
+  within one hour, so its own role needs this right.
+- All waits together take at most 48 hours. AWS sends calls to a version by chance, so with few calls the real share differs.
 
 #### Runtimes
 
@@ -172,7 +209,7 @@ Not covered: `dead_letter_config`, because `async.on_failure` does more; schema 
 - The scanner `trivy` reports `AWS-0066` (no traces), and the code skips it: X-Ray costs money by use, so it is off by default. Turn it on with `tracing`.
 - Nobody may call the function without an entry. A service needs `source_arn` or `source_account`.
 - Secrets are only named. The code reads them, for example with the [Parameters and Secrets extension](https://docs.aws.amazon.com/secretsmanager/latest/userguide/retrieving-secrets_lambda.html) in `layer_arns`. **Never write one into `environment_variables`**, which are in the Terraform state.
-- The deployer may release code, but not change settings or the role, and not delete the function.
+- The deployer may release code, but not change settings or the role, and not delete the function. The role of `release` may only move the alias, read alarms and call the functions in `hook_arns`.
 
 #### Key policy
 
@@ -242,6 +279,7 @@ Lambda sends events only for durable runs: `RUNNING`, `SUCCEEDED`, `STOPPED`, `F
 | --- | --- |
 | `application`, `environment`, `name`, `tenant_isolation`, zip to image or back, adding or removing `durable`, `capacity_provider` or `gpu_memory` | A new function. **With a pipeline it starts with the first code**, so release again |
 | `code.managed_by` | A new function, unless you move the state first |
+| `release` on, off or changed | The function and the alias stay. Do it while no release runs |
 | `architecture`, `encryption` or `kms_key_arn` with a pipeline | Terraform loads the first code again as the newest code. The alias stays on your release. Release again |
 | `arn`, `start`, `topic` or `brokers` of a source | A new mapping. With `TRIM_HORIZON` it reads the stream from its start |
 | `runtime_updates.mode = "Manual"` | Blocks a new `runtime`. Set `Auto` first |
@@ -470,6 +508,14 @@ module "orders" {
     cors       = { allow_origins = ["https://shop.example.com"], allow_methods = ["GET", "POST"] }
   }
 
+  release = {
+    type           = "canary"
+    canary_percent = 10
+    wait_minutes   = 15
+    alarm_names    = ["shop-prod-orders-lambda-errors"]
+    hook_arns      = { smoke = "arn:aws:lambda:eu-west-1:111122223333:function:shop-prod-smoke" }
+  }
+
   deployer = {
     principal_arns = { pipeline = "arn:aws:iam::111122223333:role/gitlab-runner" }
     artifacts      = { bucket_arn = "arn:aws:s3:::shop-prod-code" }
@@ -557,6 +603,7 @@ These cannot be together in one function: `snap_start` with `provisioned_concurr
 | `resource_policy` | A full policy as JSON in place of invoke_permissions. It replaces every permission on the alias, also those of other modules. Null turns it off. | `string` | `null` | No |
 | `function_url` | Gives the function its own HTTPS address. principals (label to account ID or ARN of a role or user) may call it with a signature of IAM. public = true lets everybody on the internet call it. stream sends the answer in parts. cors for calls from a browser. Null makes none. | `object({...})` | `null` | No |
 | `invocation` | Calls the function once after it is made: input as JSON, and triggers, whose change calls it again. every_change = true also calls it at each change and before it is destroyed. The answer is in the Terraform state, so it must hold no secret. Null calls nothing. | `object({...})` | `null` | No |
+| `release` | Moves the traffic to a new version with AWS CodeDeploy, when your pipeline releases the code. type: canary (canary_percent of the calls first, 10 by default, and the rest after wait_minutes), linear (step_percent more, 20 by default, after each wait_minutes) or blue_green (all at once). wait_minutes is 10 by default. It goes back when it fails or when one of alarm_names fires, unless auto_rollback = false. hook_arns: functions that your pipeline calls as a test before or after. Null lets the pipeline move the alias by itself. | `object({...})` | `null` | No |
 | `deployer` | Makes a role for your pipeline that may only release code of this function. principal_arns: roles that may take it. artifacts: bucket_arn, prefix (the name of the function without it) and kms_key_arn of the bucket. repository_arn: the ECR repository to push images to. managed_policy_arns: more policies. Null makes none. | `object({...})` | `null` | No |
 | `managed_policy_arns` | More policies for the role of the function. Add new ones at the end. | `list(string)` | `[]` | No |
 | `inline_policies` | Name to JSON of own policies for the role of the function. The name lambda is taken. | `map(string)` | `{}` | No |
@@ -578,6 +625,7 @@ These cannot be together in one function: `snap_start` with `provisioned_concurr
 | `function_url` | HTTPS address of the function, for network/cloudfront. Null without function_url. | No |
 | `role_arn` | ARN of the role of the function, for policies of buckets, queues, keys and secrets. | No |
 | `deployer_role_arn` | ARN of the role for your pipeline. Null without deployer. | No |
+| `release_name` | Name of the CodeDeploy application and of its deployment group, for the release command of your pipeline. Null without release. | No |
 | `capacity_provider_arn` | ARN of the capacity provider that the module made, for capacity_provider.arn of other functions. Null without one. | No |
 | `layer_arns` | Label to ARN of the layers that the module made, for layer_arns of other functions. | No |
 | `alarm_arns` | Alarm key to ARN, for a composite alarm. | No |
