@@ -19,9 +19,13 @@ locals {
   provisioned = var.capacity.mode == "provisioned"
 
   scaling = local.provisioned ? {
-    read  = merge(var.capacity.read, { label = "Read" })
-    write = merge(var.capacity.write, { label = "Write" })
+    read  = merge(var.capacity.read, { label = "Read", highest = max(var.capacity.read.max, values(var.capacity.read.schedules)[*].max...) })
+    write = merge(var.capacity.write, { label = "Write", highest = max(var.capacity.write.max, values(var.capacity.write.schedules)[*].max...) })
   } : {}
+
+  scaling_schedules = merge([
+    for key, scaling in local.scaling : { for label, item in scaling.schedules : "${key}/${label}" => merge(item, { scaling = key, label = label, limits = [scaling.min, scaling.max] }) }
+  ]...)
 
   key_attributes = {
     for name, types in {
@@ -156,7 +160,7 @@ locals {
   capacity_alarms = {
     for direction, scaling in local.scaling : "${direction}_capacity" => {
       threshold   = 90
-      description = "${scaling.label}s use most of capacity.${direction}.max (${scaling.max} units). Raise max before requests are refused, or change to on_demand."
+      description = "${scaling.label}s use most of capacity.${direction}.max (${scaling.highest} units, with its schedules). Raise max before requests are refused, or change to on_demand."
       queries = {
         used = {
           metric_name = "Consumed${scaling.label}CapacityUnits"
@@ -167,7 +171,7 @@ locals {
         }
 
         percent = {
-          expression  = "used / 300 / ${scaling.max} * 100"
+          expression  = "used / 300 / ${scaling.highest} * 100"
           label       = "Percent of capacity.${direction}.max"
           return_data = true
         }

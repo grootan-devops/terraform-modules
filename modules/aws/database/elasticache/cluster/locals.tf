@@ -51,6 +51,10 @@ locals {
     }) if scaling != null },
   )
 
+  scaling_schedules = merge([
+    for key, scaling in local.scaling : { for label, item in scaling.schedules : "${key}/${label}" => merge(item, { scaling = key, label = label, limits = [scaling.min, scaling.max] }) }
+  ]...)
+
   connect_policy_json = {
     for label, user in var.users : label => jsonencode({
       Version = "2012-10-17"

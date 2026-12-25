@@ -597,6 +597,28 @@ run "scaling_on" {
   }
 }
 
+run "scaling_schedules" {
+  command   = apply
+  state_key = "scaling"
+
+  variables {
+    cluster_mode = "enabled"
+    shards       = 2
+    replicas     = 1
+    auto_scaling = { shards = { min = 2, max = 10, schedules = { morning = { expression = "cron(0 7 ? * MON-FRI *)", timezone = "Europe/Berlin", min = 4, max = 20 }, night = { expression = "cron(0 20 * * ? *)", min = 1, max = 2 } } }, replicas = { min = 1, max = 5, target_percent = 35, schedules = { sale = { expression = "at(2027-11-26T06:00:00)", min = 3, max = 5 } } } }
+  }
+
+  assert {
+    condition     = { for key, action in aws_appautoscaling_scheduled_action.this : key => [action.name, action.schedule, action.timezone, tostring(action.scalable_target_action[0].min_capacity), tostring(action.scalable_target_action[0].max_capacity)] } == { "replicas/sale" = ["shop-prod-orders-elasticache-replicas-sale", "at(2027-11-26T06:00:00)", "UTC", "3", "5"], "shards/morning" = ["shop-prod-orders-elasticache-shards-morning", "cron(0 7 ? * MON-FRI *)", "Europe/Berlin", "4", "20"], "shards/night" = ["shop-prod-orders-elasticache-shards-night", "cron(0 20 * * ? *)", "UTC", "1", "2"] }
+    error_message = "The schedules must set their own limits."
+  }
+
+  assert {
+    condition     = aws_appautoscaling_target.this["shards"].max_capacity == 10 && aws_appautoscaling_scheduled_action.this["replicas/sale"].scalable_dimension == "elasticache:replication-group:Replicas"
+    error_message = "The normal limits must stay."
+  }
+}
+
 run "scaling_small_start" {
   command   = apply
   state_key = "small-start"
@@ -3318,4 +3340,59 @@ run "wrong_topic_fifo" {
   }
 
   expect_failures = [var.notification_topic_arn]
+}
+
+run "wrong_schedule_label" {
+  command = plan
+
+  variables {
+    cluster_mode = "enabled"
+    auto_scaling = { shards = { min = 1, max = 5, schedules = { "Day 1" = { expression = "cron(0 7 ? * MON-FRI *)", min = 1, max = 5 } } } }
+  }
+
+  expect_failures = [var.auto_scaling]
+}
+
+run "wrong_schedule_expression" {
+  command = plan
+
+  variables {
+    cluster_mode = "enabled"
+    auto_scaling = { shards = { min = 1, max = 5, schedules = { day = { expression = "0 7 * * *", min = 1, max = 5 } } } }
+  }
+
+  expect_failures = [var.auto_scaling]
+}
+
+run "wrong_schedule_limits" {
+  command = plan
+
+  variables {
+    cluster_mode = "enabled"
+    auto_scaling = { shards = { min = 1, max = 5, schedules = { day = { expression = "cron(0 7 ? * MON-FRI *)", min = 5, max = 1 } } } }
+  }
+
+  expect_failures = [var.auto_scaling]
+}
+
+run "wrong_schedule_low" {
+  command = plan
+
+  variables {
+    cluster_mode = "enabled"
+    auto_scaling = { shards = { min = 1, max = 5, schedules = { day = { expression = "cron(0 7 ? * MON-FRI *)", min = 0, max = 5 } } } }
+  }
+
+  expect_failures = [var.auto_scaling]
+}
+
+run "wrong_schedule_replicas" {
+  command = plan
+
+  variables {
+    cluster_mode = "enabled"
+    auto_scaling = { replicas = { min = 1, max = 5, schedules = { day = { expression = "cron(0 7 ? * MON-FRI *)", min = 1, max = 6 } } } }
+  }
+
+  expect_failures = [var.auto_scaling]
 }

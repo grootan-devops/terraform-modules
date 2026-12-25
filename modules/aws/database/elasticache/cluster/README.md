@@ -40,6 +40,8 @@ With `engine = "memcached"` the cache is `aws_elasticache_cluster.this[0]`, with
 | `aws_elasticache_user.default[0]` | Redis OSS with `users` | A user `default` that is off, see [Users](#users) |
 | `aws_elasticache_global_replication_group.this[0]` | With `global.create` | `global` |
 | `aws_appautoscaling_target.this`, `aws_appautoscaling_policy.this` | With `auto_scaling` | `auto_scaling` |
+| `aws_appautoscaling_scheduled_action.this["<shards or replicas>/<label>"]` | One for each schedule | `auto_scaling.shards.schedules`, `auto_scaling.replicas.schedules` |
+| `terraform_data.scaling_limits`, `terraform_data.schedule_limits` | With `auto_scaling`. They make the scaling new when `min` or `max` changes. Nothing in AWS | - |
 | `terraform_data.created` | Always | Nothing in AWS. It remembers that the first apply is over, and stops a change of the Region, from or to Memcached, and of `global.id` |
 | `module.log_group` ([`observability/cloudwatch/log-group`](../../../observability/cloudwatch/log-group/README.md)) | With `logs.create` | `logs` |
 | `module.alarms` ([`observability/cloudwatch/alarm`](../../../observability/cloudwatch/alarm/README.md)) | With `alarms.create` | `alarms` |
@@ -119,6 +121,10 @@ You pay for the nodes, not for each app. Apps can share one cache.
 - `metric = "memory"` works best with `parameters = { maxmemory-policy = "noeviction" }`. With `gd` types it counts the disk too.
 - AWS adds at least 20 percent of the shards at a time, and takes shards away only when the use is below 75 percent of the target.
   `scale_in = false` never takes any away.
+- **By time:** `schedules` set another `min` and `max` at a time, such as more in the morning and less at night. They stay until the next schedule. A higher `min` works at once, without waiting for load,
+  and a lower `max` takes nodes away. `expression` is `cron(...)` with six fields, `rate(...)` or `at(...)` for one time.
+- Terraform does not set back what a schedule changed. A new `min` or `max` makes the scaling again with the normal limits, until the next schedule runs. The nodes stay as they are.
+  A schedule with a lower `max` takes shards away also with `scale_in = false`.
 - AWS makes two alarms for each policy, and the role `AWSServiceRoleForApplicationAutoScaling_ElastiCacheRG`. Do not change them.
 - For `replicas` the target is 35 to 70 percent. We did not find a range for shards.
 
@@ -356,7 +362,7 @@ Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that s
 | Outposts and Local Zones | Rare, and most features do not work there |
 | `cache.i8ge.48xlarge` (cache for language models) | It has other rules for nearly everything: no replicas, no backups, one zone, no change of the size |
 | Logs to Data Firehose, or as text | CloudWatch with JSON is enough. `observability/cloudwatch/log-group` can send them on |
-| Scaling at fixed times, and own metrics | Add an `aws_appautoscaling_scheduled_action` with the output `id` |
+| Scaling with own metrics | Add an `aws_appautoscaling_policy` with the output `id` |
 | Auto scaling of Memcached | Taking a node away loses its part of the items |
 | `aws_elasticache_user_group_association` | The group already lists its users. Both together would work against each other |
 | Reserved nodes (`aws_elasticache_reserved_cache_node`) | A purchase, not a setting |
@@ -893,7 +899,17 @@ module "sessions_cache" {
 
   auto_scaling = {
     shards   = { min = 2, max = 6, metric = "memory", target_percent = 60, scale_in = false }
-    replicas = { min = 1, max = 3, target_percent = 60 }
+
+    replicas = {
+      min            = 1
+      max            = 3
+      target_percent = 60
+
+      schedules = {
+        morning = { expression = "cron(0 7 ? * MON-FRI *)", timezone = "Europe/Berlin", min = 2, max = 3 }
+        evening = { expression = "cron(0 20 * * ? *)", timezone = "Europe/Berlin", min = 1, max = 2 }
+      }
+    }
   }
 }
 
@@ -971,7 +987,7 @@ output "orders_cache" {
 | `user_group_id` | ID of a user group that you made, in place of users, for example to use the same users for several caches. Its engine must fit: a Redis OSS cache needs a REDIS group. The module does not check who is in it. | `string` | `null` | No |
 | `parameters` | Settings of the engine, by name, such as { maxmemory-policy = "allkeys-lru" }. Most count at once, some only after a restart of the nodes: see the README. cluster-enabled is set by cluster_mode. | `map(string)` | `{}` | No |
 | `durability` | Valkey 9 keeps writes also in a log over several zones. sync: no confirmed write is lost, but writes are slower. async: up to 10 seconds can be lost. disabled: off. By default the module sends nothing, and AWS keeps it off. Needs cluster_mode enabled, a replica, and the families m6g, m7g, m8g, r6g, r7g, r8g, c7gn or c8gn. A change stops the plan: see the README. | `string` | `null` | No |
-| `auto_scaling` | Changes the number of shards or replicas by itself, off by default. min and max: the limits. target_percent: the use that AWS aims at. shards.metric: cpu (default) or memory. scale_in = false never takes nodes away. Needs cluster_mode enabled, a size of large, xlarge or 2xlarge, and no global datastore. Then shards and replicas are only the numbers at the start. | `object({...})` | `{}` | No |
+| `auto_scaling` | Changes the number of shards or replicas by itself, off by default. min and max: the limits. target_percent: the use that AWS aims at. shards.metric: cpu (default) or memory. scale_in = false never takes nodes away. Needs cluster_mode enabled, a size of large, xlarge or 2xlarge, and no global datastore. Then shards and replicas are only the numbers at the start. schedules: another min and max at the time in expression, such as cron(0 7 ? * MON-FRI *), in timezone, by a label of yours. | `object({...})` | `{}` | No |
 | `global` | Global datastore, off by default: a second cluster in another Region gets a copy of all writes. First call: create = true. Second call, with the provider of the other Region: id, the output global_id of the first call; this cluster can only be read. Needs a node_type of the size large or more, not t3 or t4g, and the same cluster_mode in both calls, both with replicas or both without. Setting or removing id later stops the plan. | `object({...})` | `null` | No |
 | `backup_retention_days` | Days that the daily backup is kept, 0 to 35. The default is 1. 0 turns the backups off. AWS deletes these backups together with the cache: final_snapshot stays. Not for Memcached, which has no backups. | `number` | `null` | No |
 | `backup_window` | Daily time for the backup in UTC, at least 60 minutes, such as 03:00-04:00. By default AWS picks it. Removing it later keeps the last window. | `string` | `null` | No |

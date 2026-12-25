@@ -313,12 +313,41 @@ run "provisioned" {
   }
 }
 
+run "schedules" {
+  command   = apply
+  state_key = "mode"
+
+  variables {
+    capacity = {
+      mode  = "provisioned"
+      read  = { min = 5, max = 100, schedules = { morning = { expression = "cron(0 7 ? * MON-FRI *)", timezone = "Europe/Berlin", min = 50, max = 400 }, night = { expression = "cron(0 20 * * ? *)", min = 1, max = 10 } } }
+      write = { min = 2, max = 50 }
+    }
+    alarms = { create = true }
+  }
+
+  assert {
+    condition     = { for key, action in aws_appautoscaling_scheduled_action.this : key => [action.name, action.schedule, action.timezone, tostring(action.scalable_target_action[0].min_capacity), tostring(action.scalable_target_action[0].max_capacity)] } == { "read/morning" = ["shop-dev-orders-dynamodb-read-morning", "cron(0 7 ? * MON-FRI *)", "Europe/Berlin", "50", "400"], "read/night" = ["shop-dev-orders-dynamodb-read-night", "cron(0 20 * * ? *)", "UTC", "1", "10"] }
+    error_message = "The schedules must set their own limits."
+  }
+
+  assert {
+    condition     = aws_appautoscaling_target.this["read"].min_capacity == 5 && aws_appautoscaling_target.this["read"].max_capacity == 100 && aws_appautoscaling_scheduled_action.this["read/morning"].scalable_dimension == "dynamodb:table:ReadCapacityUnits"
+    error_message = "The normal limits must stay."
+  }
+
+  assert {
+    condition     = strcontains(jsonencode(local.capacity_alarms), "used / 300 / 400 * 100") && strcontains(jsonencode(local.capacity_alarms), "used / 300 / 50 * 100")
+    error_message = "The alarm must compare with the highest max, also of a schedule."
+  }
+}
+
 run "back_to_on_demand" {
   command   = apply
   state_key = "mode"
 
   assert {
-    condition     = aws_dynamodb_table.this.billing_mode == "PAY_PER_REQUEST" && length(aws_appautoscaling_target.this) + length(aws_appautoscaling_policy.this) == 0 && length(output.alarm_arns) == 0 && aws_dynamodb_table.this.arn == run.provisioned.arn
+    condition     = aws_dynamodb_table.this.billing_mode == "PAY_PER_REQUEST" && length(aws_appautoscaling_target.this) + length(aws_appautoscaling_policy.this) + length(aws_appautoscaling_scheduled_action.this) == 0 && length(output.alarm_arns) == 0 && aws_dynamodb_table.this.arn == run.provisioned.arn
     error_message = "The scaling goes and the table stays."
   }
 }
@@ -1854,4 +1883,44 @@ run "insights_mode_changed" {
     condition     = aws_dynamodb_contributor_insights.this["table"].mode == "THROTTLED_KEYS" && terraform_data.insights_mode.output == "THROTTLED_KEYS"
     error_message = "A new mode turns the insights off and on again."
   }
+}
+
+run "wrong_schedule_label" {
+  command = plan
+
+  variables {
+    capacity = { mode = "provisioned", read = { min = 1, max = 2 }, write = { min = 1, max = 2, schedules = { "Day 1" = { expression = "cron(0 7 ? * MON-FRI *)", min = 1, max = 5 } } } }
+  }
+
+  expect_failures = [var.capacity]
+}
+
+run "wrong_schedule_expression" {
+  command = plan
+
+  variables {
+    capacity = { mode = "provisioned", read = { min = 1, max = 2 }, write = { min = 1, max = 2, schedules = { day = { expression = "0 7 * * *", min = 1, max = 5 } } } }
+  }
+
+  expect_failures = [var.capacity]
+}
+
+run "wrong_schedule_limits" {
+  command = plan
+
+  variables {
+    capacity = { mode = "provisioned", read = { min = 1, max = 2 }, write = { min = 1, max = 2, schedules = { day = { expression = "cron(0 7 ? * MON-FRI *)", min = 5, max = 1 } } } }
+  }
+
+  expect_failures = [var.capacity]
+}
+
+run "wrong_schedule_low" {
+  command = plan
+
+  variables {
+    capacity = { mode = "provisioned", read = { min = 1, max = 2 }, write = { min = 1, max = 2, schedules = { day = { expression = "cron(0 7 ? * MON-FRI *)", min = 0, max = 5 } } } }
+  }
+
+  expect_failures = [var.capacity]
 }

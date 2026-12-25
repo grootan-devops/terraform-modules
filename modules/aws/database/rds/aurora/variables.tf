@@ -184,12 +184,23 @@ variable "limitless" {
 }
 
 variable "reader_auto_scaling" {
-  description = "AWS adds and removes readers, off by default. max_readers counts all readers, also those in instances, which always stay. cpu_percent: the CPU to keep, as the average of all readers. New readers have the class of the writer. Not with db.serverless."
+  description = "AWS adds and removes readers, off by default. max_readers counts all readers, also those in instances, which always stay. cpu_percent: the CPU to keep, as the average of all readers. New readers have the class of the writer. Not with db.serverless. schedules: another min and max number of readers at the time in expression, such as cron(0 7 ? * MON-FRI *), in timezone, by a label of yours."
   type = object({
     max_readers = number
     cpu_percent = optional(number, 60)
+    schedules = optional(map(object({
+      expression = string
+      timezone   = optional(string, "UTC")
+      min        = number
+      max        = number
+    })), {})
   })
   default = null
+
+  validation {
+    condition     = var.reader_auto_scaling == null ? true : alltrue([for label, item in var.reader_auto_scaling.schedules : try(can(regex("^[a-z0-9]+(-[a-z0-9]+)*$", label)) && length(label) <= 64 && can(regex("^(cron|rate|at)[(].+[)]$", item.expression)) && can(regex("^[A-Za-z0-9_+/-]{1,50}$", item.timezone)) && floor(item.min) == item.min && floor(item.max) == item.max && item.min <= item.max && item.min >= length(local.instances) - 1 && item.max <= 15, false)])
+    error_message = "reader_auto_scaling.schedules need labels of lowercase letters, digits and single -, expression cron(...), rate(...) or at(...), a timezone such as Europe/Berlin, and whole numbers min and max: min not below the readers in instances, max not above 15. Got ${jsonencode(try(var.reader_auto_scaling.schedules, null))}."
+  }
 
   validation {
     condition     = var.reader_auto_scaling == null ? true : length(local.instances) >= 2 && !local.has_serverless

@@ -251,7 +251,15 @@ module "orders_database" {
     reports = { promotion_tier = 15, availability_zone = "us-east-1c", instance_class = "db.r8g.xlarge" }
   }
 
-  reader_auto_scaling = { max_readers = 5, cpu_percent = 60 }
+  reader_auto_scaling = {
+    max_readers = 5
+    cpu_percent = 60
+
+    schedules = {
+      morning = { expression = "cron(0 7 ? * MON-FRI *)", timezone = "Europe/Berlin", min = 3, max = 5 }
+      evening = { expression = "cron(0 20 * * ? *)", timezone = "Europe/Berlin", min = 2, max = 2 }
+    }
+  }
 
   endpoints = {
     app     = { type = "reader", excluded_instances = ["reports"] }

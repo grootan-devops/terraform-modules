@@ -1,3 +1,9 @@
+resource "terraform_data" "scaling_limits" {
+  count = var.reader_auto_scaling == null ? 0 : 1
+
+  triggers_replace = [length(var.instances) - 1, var.reader_auto_scaling.max_readers]
+}
+
 resource "aws_appautoscaling_target" "readers" {
   count = var.reader_auto_scaling == null ? 0 : 1
 
@@ -7,6 +13,11 @@ resource "aws_appautoscaling_target" "readers" {
   min_capacity       = length(var.instances) - 1
   max_capacity       = var.reader_auto_scaling.max_readers
   tags               = local.tags
+
+  lifecycle {
+    ignore_changes       = [min_capacity, max_capacity]
+    replace_triggered_by = [terraform_data.scaling_limits[0]]
+  }
 
   depends_on = [aws_neptune_cluster_instance.this]
 }
@@ -28,5 +39,29 @@ resource "aws_appautoscaling_policy" "readers" {
     predefined_metric_specification {
       predefined_metric_type = "NeptuneReaderAverageCPUUtilization"
     }
+  }
+
+  lifecycle {
+    replace_triggered_by = [terraform_data.scaling_limits[0]]
+  }
+}
+
+resource "aws_appautoscaling_scheduled_action" "readers" {
+  for_each = var.reader_auto_scaling == null ? {} : var.reader_auto_scaling.schedules
+
+  name               = "${local.rendered_name}-neptune-readers-${each.key}"
+  service_namespace  = aws_appautoscaling_target.readers[0].service_namespace
+  resource_id        = aws_appautoscaling_target.readers[0].resource_id
+  scalable_dimension = aws_appautoscaling_target.readers[0].scalable_dimension
+  schedule           = each.value.expression
+  timezone           = each.value.timezone
+
+  scalable_target_action {
+    min_capacity = each.value.min
+    max_capacity = each.value.max
+  }
+
+  lifecycle {
+    replace_triggered_by = [terraform_data.scaling_limits[0]]
   }
 }

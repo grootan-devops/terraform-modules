@@ -25,6 +25,8 @@ locals {
   qualifier = local.managed ? null : local.alias.name
   target    = local.managed ? local.function.arn : local.alias.arn
 
+  scales = var.provisioned_concurrency != null && var.provisioned_scaling != null
+
   zip     = var.code.image == null
   starter = local.zip && var.code.file == null && var.code.s3 == null
   handler = local.zip ? coalesce(var.handler, startswith(coalesce(var.runtime, "none"), "nodejs") ? "index.handler" : "lambda_function.handler") : null
@@ -87,7 +89,7 @@ locals {
     recursion_stopped     = { on = !var.allow_recursion, metric = "RecursiveInvocationsDropped", statistic = "Sum", threshold = 1, text = "Lambda stopped a loop. The function writes to the source that starts it." }
     iterator_age          = { on = length([for source in values(var.event_sources) : source if contains(["dynamodb", "kinesis", "documentdb"], source.type)]) > 0, metric = "IteratorAge", statistic = "Maximum", threshold = 300000, text = "The function is behind its stream. Look for errors, or raise parallel." }
     concurrency           = { on = coalesce(var.reserved_concurrency, 0) > 0, metric = "ConcurrentExecutions", statistic = "Maximum", threshold = ceil(coalesce(var.reserved_concurrency, 0) * 0.8), text = "Nearly all of reserved_concurrency is in use." }
-    provisioned_spillover = { on = var.provisioned_concurrency != null, metric = "ProvisionedConcurrencySpilloverInvocations", statistic = "Sum", threshold = 1, text = "More calls than warm copies. Raise provisioned_concurrency." }
+    provisioned_spillover = { on = var.provisioned_concurrency != null, metric = "ProvisionedConcurrencySpilloverInvocations", statistic = "Sum", threshold = 1, text = "More calls than warm copies. Raise provisioned_concurrency, or provisioned_scaling.max." }
     url_errors            = { on = var.function_url != null, metric = "Url5xxCount", statistic = "Sum", threshold = 1, text = "The address of the function answered with an error. Look at the logs." }
   }
 

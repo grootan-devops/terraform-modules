@@ -182,6 +182,11 @@ module "graph" {
   reader_auto_scaling = {
     max_readers = 6
     cpu_percent = 60
+
+    schedules = {
+      morning = { expression = "cron(0 7 ? * MON-FRI *)", timezone = "Europe/Berlin", min = 3, max = 6 }
+      evening = { expression = "cron(0 20 * * ? *)", timezone = "Europe/Berlin", min = 2, max = 3 }
+    }
   }
 
   updates = {

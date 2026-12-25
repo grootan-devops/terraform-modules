@@ -325,6 +325,32 @@ run "capacity_changed" {
 
 }
 
+run "capacity_with_schedules" {
+  command   = apply
+  state_key = "capacity"
+
+  variables {
+    tables = {
+      orders = {
+        columns       = { id = "uuid", at = "timestamp", note = "text" }
+        partition_key = ["id"]
+        capacity      = { read = { min = 50, max = 200, schedules = { morning = { expression = "cron(0 7 ? * MON-FRI *)", timezone = "Europe/Berlin", min = 100, max = 400 }, night = { expression = "cron(0 20 * * ? *)", min = 1, max = 10 } } }, write = { min = 1, max = 1, target_percent = 90 } }
+      }
+    }
+    alarms = { create = true }
+  }
+
+  assert {
+    condition     = { for key, action in aws_appautoscaling_scheduled_action.this : key => [action.name, action.schedule, action.timezone, tostring(action.scalable_target_action[0].min_capacity), tostring(action.scalable_target_action[0].max_capacity)] } == { "orders/read/morning" = ["${aws_appautoscaling_policy.this["orders/read"].name}-morning", "cron(0 7 ? * MON-FRI *)", "Europe/Berlin", "100", "400"], "orders/read/night" = ["${aws_appautoscaling_policy.this["orders/read"].name}-night", "cron(0 20 * * ? *)", "UTC", "1", "10"] }
+    error_message = "The schedules must set their own limits."
+  }
+
+  assert {
+    condition     = aws_appautoscaling_target.this["orders/read"].max_capacity == 200 && strcontains(jsonencode(local.alarms), "360")
+    error_message = "The normal limits must stay, and the alarm counts from the highest max."
+  }
+}
+
 run "capacity_removed_later" {
   command   = plan
   state_key = "capacity"
@@ -1782,6 +1808,70 @@ run "refuse_tuple" {
 
   variables {
     tables = { items = { columns = { id = "uuid", pair = "tuple<text, int>" }, partition_key = ["id"] } }
+  }
+
+  expect_failures = [var.tables]
+}
+
+run "schedule_wrong_label" {
+  command = plan
+
+  variables {
+    tables = {
+      orders = {
+        columns       = { id = "uuid", at = "timestamp", note = "text" }
+        partition_key = ["id"]
+        capacity      = { read = { min = 50, max = 200 }, write = { min = 1, max = 1, target_percent = 90, schedules = { "Day 1" = { expression = "cron(0 7 ? * MON-FRI *)", min = 1, max = 5 } } } }
+      }
+    }
+  }
+
+  expect_failures = [var.tables]
+}
+
+run "schedule_wrong_expression" {
+  command = plan
+
+  variables {
+    tables = {
+      orders = {
+        columns       = { id = "uuid", at = "timestamp", note = "text" }
+        partition_key = ["id"]
+        capacity      = { read = { min = 50, max = 200 }, write = { min = 1, max = 1, target_percent = 90, schedules = { day = { expression = "0 7 * * *", min = 1, max = 5 } } } }
+      }
+    }
+  }
+
+  expect_failures = [var.tables]
+}
+
+run "schedule_wrong_limits" {
+  command = plan
+
+  variables {
+    tables = {
+      orders = {
+        columns       = { id = "uuid", at = "timestamp", note = "text" }
+        partition_key = ["id"]
+        capacity      = { read = { min = 50, max = 200 }, write = { min = 1, max = 1, target_percent = 90, schedules = { day = { expression = "cron(0 7 ? * MON-FRI *)", min = 5, max = 1 } } } }
+      }
+    }
+  }
+
+  expect_failures = [var.tables]
+}
+
+run "schedule_wrong_low" {
+  command = plan
+
+  variables {
+    tables = {
+      orders = {
+        columns       = { id = "uuid", at = "timestamp", note = "text" }
+        partition_key = ["id"]
+        capacity      = { read = { min = 50, max = 200 }, write = { min = 1, max = 1, target_percent = 90, schedules = { day = { expression = "cron(0 7 ? * MON-FRI *)", min = 0, max = 5 } } } }
+      }
+    }
   }
 
   expect_failures = [var.tables]

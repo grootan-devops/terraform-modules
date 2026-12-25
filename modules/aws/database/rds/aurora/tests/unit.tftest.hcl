@@ -2622,6 +2622,26 @@ run "wrong_scaling_without_reader" {
   expect_failures = [var.reader_auto_scaling]
 }
 
+run "scaling_schedules" {
+  command   = apply
+  state_key = "scaling_schedules"
+
+  variables {
+    instance_class      = "db.r8g.large"
+    reader_auto_scaling = { max_readers = 5, schedules = { morning = { expression = "cron(0 7 ? * MON-FRI *)", timezone = "Europe/Berlin", min = 3, max = 8 }, night = { expression = "cron(0 20 * * ? *)", min = 1, max = 1 } } }
+  }
+
+  assert {
+    condition     = { for key, action in aws_appautoscaling_scheduled_action.readers : key => [action.name, action.schedule, action.timezone, tostring(action.scalable_target_action[0].min_capacity), tostring(action.scalable_target_action[0].max_capacity)] } == { morning = ["shop-prod-orders-aurora-readers-morning", "cron(0 7 ? * MON-FRI *)", "Europe/Berlin", "3", "8"], night = ["shop-prod-orders-aurora-readers-night", "cron(0 20 * * ? *)", "UTC", "1", "1"] }
+    error_message = "The schedules must set their own limits."
+  }
+
+  assert {
+    condition     = aws_appautoscaling_target.readers[0].max_capacity == 5 && aws_appautoscaling_scheduled_action.readers["morning"].scalable_dimension == aws_appautoscaling_target.readers[0].scalable_dimension
+    error_message = "The normal limits must stay."
+  }
+}
+
 run "wrong_scaling_max" {
   command = plan
 
@@ -3703,4 +3723,59 @@ run "wrong_alert_event" {
   }
 
   expect_failures = [var.alerts]
+}
+
+run "wrong_schedule_label" {
+  command = plan
+
+  variables {
+    instance_class      = "db.r8g.large"
+    reader_auto_scaling = { max_readers = 5, schedules = { "Day 1" = { expression = "cron(0 7 ? * MON-FRI *)", min = 1, max = 5 } } }
+  }
+
+  expect_failures = [var.reader_auto_scaling]
+}
+
+run "wrong_schedule_expression" {
+  command = plan
+
+  variables {
+    instance_class      = "db.r8g.large"
+    reader_auto_scaling = { max_readers = 5, schedules = { day = { expression = "0 7 * * *", min = 1, max = 5 } } }
+  }
+
+  expect_failures = [var.reader_auto_scaling]
+}
+
+run "wrong_schedule_limits" {
+  command = plan
+
+  variables {
+    instance_class      = "db.r8g.large"
+    reader_auto_scaling = { max_readers = 5, schedules = { day = { expression = "cron(0 7 ? * MON-FRI *)", min = 5, max = 1 } } }
+  }
+
+  expect_failures = [var.reader_auto_scaling]
+}
+
+run "wrong_schedule_low" {
+  command = plan
+
+  variables {
+    instance_class      = "db.r8g.large"
+    reader_auto_scaling = { max_readers = 5, schedules = { day = { expression = "cron(0 7 ? * MON-FRI *)", min = 0, max = 5 } } }
+  }
+
+  expect_failures = [var.reader_auto_scaling]
+}
+
+run "wrong_schedule_high" {
+  command = plan
+
+  variables {
+    instance_class      = "db.r8g.large"
+    reader_auto_scaling = { max_readers = 5, schedules = { day = { expression = "cron(0 7 ? * MON-FRI *)", min = 1, max = 16 } } }
+  }
+
+  expect_failures = [var.reader_auto_scaling]
 }

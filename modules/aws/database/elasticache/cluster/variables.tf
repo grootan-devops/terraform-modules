@@ -419,7 +419,7 @@ variable "durability" {
 }
 
 variable "auto_scaling" {
-  description = "Changes the number of shards or replicas by itself, off by default. min and max: the limits. target_percent: the use that AWS aims at. shards.metric: cpu (default) or memory. scale_in = false never takes nodes away. Needs cluster_mode enabled, a size of large, xlarge or 2xlarge, and no global datastore. Then shards and replicas are only the numbers at the start."
+  description = "Changes the number of shards or replicas by itself, off by default. min and max: the limits. target_percent: the use that AWS aims at. shards.metric: cpu (default) or memory. scale_in = false never takes nodes away. Needs cluster_mode enabled, a size of large, xlarge or 2xlarge, and no global datastore. Then shards and replicas are only the numbers at the start. schedules: another min and max at the time in expression, such as cron(0 7 ? * MON-FRI *), in timezone, by a label of yours."
   type = object({
     shards = optional(object({
       min            = number
@@ -427,12 +427,24 @@ variable "auto_scaling" {
       metric         = optional(string, "cpu")
       target_percent = optional(number, 60)
       scale_in       = optional(bool, true)
+      schedules = optional(map(object({
+        expression = string
+        timezone   = optional(string, "UTC")
+        min        = number
+        max        = number
+      })), {})
     }), null)
     replicas = optional(object({
       min            = number
       max            = number
       target_percent = optional(number, 60)
       scale_in       = optional(bool, true)
+      schedules = optional(map(object({
+        expression = string
+        timezone   = optional(string, "UTC")
+        min        = number
+        max        = number
+      })), {})
     }), null)
   })
   default  = {}
@@ -451,6 +463,11 @@ variable "auto_scaling" {
   validation {
     condition     = var.auto_scaling.replicas == null ? true : try(var.auto_scaling.replicas.min >= 1 && var.auto_scaling.replicas.max <= 5 && var.auto_scaling.replicas.min <= var.auto_scaling.replicas.max && alltrue([for value in [var.auto_scaling.replicas.min, var.auto_scaling.replicas.max] : floor(value) == value]) && coalesce(var.replicas, 1) >= var.auto_scaling.replicas.min && coalesce(var.replicas, 1) <= var.auto_scaling.replicas.max, false)
     error_message = "auto_scaling.replicas: min and max are whole numbers from 1 to 5, and replicas must be between them. Got ${jsonencode(var.auto_scaling.replicas)} and replicas ${coalesce(var.replicas, 1)}."
+  }
+
+  validation {
+    condition     = alltrue(flatten([for part, limit in { shards = 500, replicas = 5 } : [for label, item in try(var.auto_scaling[part].schedules, {}) : try(can(regex("^[a-z0-9]+(-[a-z0-9]+)*$", label)) && length(label) <= 64 && can(regex("^(cron|rate|at)[(].+[)]$", item.expression)) && can(regex("^[A-Za-z0-9_+/-]{1,50}$", item.timezone)) && floor(item.min) == item.min && floor(item.max) == item.max && item.min <= item.max && item.min >= 1 && item.max <= limit, false)]]))
+    error_message = "auto_scaling.shards.schedules and replicas.schedules need labels of lowercase letters, digits and single -, expression cron(...), rate(...) or at(...), a timezone such as Europe/Berlin, and whole numbers min and max: 1 to 500 for shards, 1 to 5 for replicas. Got ${jsonencode({ for part in ["shards", "replicas"] : part => try(var.auto_scaling[part].schedules, null) })}."
   }
 
   validation {

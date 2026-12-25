@@ -152,8 +152,28 @@ variable "tables" {
     client_side_timestamps = optional(bool, false)
     point_in_time_recovery = optional(bool, true)
     capacity = optional(object({
-      read  = object({ min = number, max = number, target_percent = optional(number, 70) })
-      write = object({ min = number, max = number, target_percent = optional(number, 70) })
+      read = object({
+        min            = number
+        max            = number
+        target_percent = optional(number, 70)
+        schedules = optional(map(object({
+          expression = string
+          timezone   = optional(string, "UTC")
+          min        = number
+          max        = number
+        })), {})
+      })
+      write = object({
+        min            = number
+        max            = number
+        target_percent = optional(number, 70)
+        schedules = optional(map(object({
+          expression = string
+          timezone   = optional(string, "UTC")
+          min        = number
+          max        = number
+        })), {})
+      })
     }))
   }))
   default  = {}
@@ -211,6 +231,11 @@ variable "tables" {
       ] if try(table.capacity, null) != null
     ]))
     error_message = "tables[*].capacity needs read and write, each with whole numbers min of at least 1 and max not below min, and target_percent from 20 to 90. Got ${jsonencode({ for name, table in var.tables : name => table.capacity if try(table.capacity, null) != null })}."
+  }
+
+  validation {
+    condition     = alltrue(flatten([for table in values(var.tables) : [for scaling in [table.capacity.read, table.capacity.write] : [for label, item in scaling.schedules : try(can(regex("^[a-z0-9]+(-[a-z0-9]+)*$", label)) && length(label) <= 64 && can(regex("^(cron|rate|at)[(].+[)]$", item.expression)) && can(regex("^[A-Za-z0-9_+/-]{1,50}$", item.timezone)) && floor(item.min) == item.min && floor(item.max) == item.max && item.min <= item.max && item.min >= 1, false)]] if try(table.capacity, null) != null]))
+    error_message = "tables[*].capacity.read.schedules and write.schedules need labels of lowercase letters, digits and single -, expression cron(...), rate(...) or at(...), a timezone such as Europe/Berlin, and whole numbers min and max from 1. Got ${jsonencode({ for name, table in var.tables : name => [table.capacity.read.schedules, table.capacity.write.schedules] if try(table.capacity, null) != null })}."
   }
 }
 

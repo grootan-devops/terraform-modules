@@ -281,8 +281,18 @@ module "sessions_cache" {
   user_group_id      = "company-redis-users"
 
   auto_scaling = {
-    shards   = { min = 2, max = 6, metric = "memory", target_percent = 60, scale_in = false }
-    replicas = { min = 1, max = 3, target_percent = 60 }
+    shards = { min = 2, max = 6, metric = "memory", target_percent = 60, scale_in = false }
+
+    replicas = {
+      min            = 1
+      max            = 3
+      target_percent = 60
+
+      schedules = {
+        morning = { expression = "cron(0 7 ? * MON-FRI *)", timezone = "Europe/Berlin", min = 2, max = 3 }
+        evening = { expression = "cron(0 20 * * ? *)", timezone = "Europe/Berlin", min = 1, max = 2 }
+      }
+    }
   }
 }
 

@@ -382,13 +382,33 @@ run "auto_scaling_on" {
   }
 }
 
+run "scaling_schedules" {
+  command   = apply
+  state_key = "scaling"
+
+  variables {
+    reader_auto_scaling = { max_readers = 5, schedules = { morning = { expression = "cron(0 7 ? * MON-FRI *)", timezone = "Europe/Berlin", min = 3, max = 8 }, night = { expression = "cron(0 20 * * ? *)", min = 1, max = 1 } } }
+    instances           = { a = {}, b = {} }
+  }
+
+  assert {
+    condition     = { for key, action in aws_appautoscaling_scheduled_action.readers : key => [action.name, action.schedule, action.timezone, tostring(action.scalable_target_action[0].min_capacity), tostring(action.scalable_target_action[0].max_capacity)] } == { morning = ["shop-prod-graph-neptune-readers-morning", "cron(0 7 ? * MON-FRI *)", "Europe/Berlin", "3", "8"], night = ["shop-prod-graph-neptune-readers-night", "cron(0 20 * * ? *)", "UTC", "1", "1"] }
+    error_message = "The schedules must set their own limits."
+  }
+
+  assert {
+    condition     = aws_appautoscaling_target.readers[0].max_capacity == 5 && aws_appautoscaling_scheduled_action.readers["morning"].scalable_dimension == aws_appautoscaling_target.readers[0].scalable_dimension
+    error_message = "The normal limits must stay."
+  }
+}
+
 run "auto_scaling_off" {
   command = apply
 
   state_key = "scaling"
 
   assert {
-    condition     = length(aws_appautoscaling_target.readers) == 0 && length(aws_appautoscaling_policy.readers) == 0 && aws_neptune_cluster.this.id == run.auto_scaling_on.id
+    condition     = length(aws_appautoscaling_target.readers) == 0 && length(aws_appautoscaling_policy.readers) == 0 && length(aws_appautoscaling_scheduled_action.readers) == 0 && aws_neptune_cluster.this.id == run.auto_scaling_on.id
     error_message = "Auto scaling must go, and the cluster must stay."
   }
 }
@@ -2533,4 +2553,54 @@ run "wrong_analytics_alarm_percent" {
   }
 
   expect_failures = [var.alarms]
+}
+
+run "wrong_schedule_label" {
+  command = plan
+
+  variables {
+    reader_auto_scaling = { max_readers = 5, schedules = { "Day 1" = { expression = "cron(0 7 ? * MON-FRI *)", min = 1, max = 5 } } }
+  }
+
+  expect_failures = [var.reader_auto_scaling]
+}
+
+run "wrong_schedule_expression" {
+  command = plan
+
+  variables {
+    reader_auto_scaling = { max_readers = 5, schedules = { day = { expression = "0 7 * * *", min = 1, max = 5 } } }
+  }
+
+  expect_failures = [var.reader_auto_scaling]
+}
+
+run "wrong_schedule_limits" {
+  command = plan
+
+  variables {
+    reader_auto_scaling = { max_readers = 5, schedules = { day = { expression = "cron(0 7 ? * MON-FRI *)", min = 5, max = 1 } } }
+  }
+
+  expect_failures = [var.reader_auto_scaling]
+}
+
+run "wrong_schedule_low" {
+  command = plan
+
+  variables {
+    reader_auto_scaling = { max_readers = 5, schedules = { day = { expression = "cron(0 7 ? * MON-FRI *)", min = 0, max = 5 } } }
+  }
+
+  expect_failures = [var.reader_auto_scaling]
+}
+
+run "wrong_schedule_high" {
+  command = plan
+
+  variables {
+    reader_auto_scaling = { max_readers = 5, schedules = { day = { expression = "cron(0 7 ? * MON-FRI *)", min = 1, max = 16 } } }
+  }
+
+  expect_failures = [var.reader_auto_scaling]
 }

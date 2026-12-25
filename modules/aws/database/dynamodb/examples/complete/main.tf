@@ -181,8 +181,18 @@ module "sessions" {
 
   capacity = {
     mode  = "provisioned"
-    read  = { min = 20, max = 400, target_percent = 70 }
     write = { min = 10, max = 50, target_percent = 70 }
+
+    read = {
+      min            = 20
+      max            = 400
+      target_percent = 70
+
+      schedules = {
+        morning = { expression = "cron(0 7 ? * MON-FRI *)", timezone = "Europe/Berlin", min = 100, max = 400 }
+        evening = { expression = "cron(0 20 * * ? *)", timezone = "Europe/Berlin", min = 20, max = 100 }
+      }
+    }
   }
 }
 

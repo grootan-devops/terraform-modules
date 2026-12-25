@@ -124,8 +124,15 @@ module "orders" {
 
   reserved_concurrency    = 50
   provisioned_concurrency = 2
-  runtime_updates         = { mode = "FunctionUpdate" }
-  tracing                 = true
+  provisioned_scaling = {
+    max = 20
+    schedules = {
+      morning = { expression = "cron(0 7 ? * MON-FRI *)", timezone = "Europe/Berlin", min = 5, max = 20 }
+      evening = { expression = "cron(0 20 * * ? *)", timezone = "Europe/Berlin", min = 2, max = 2 }
+    }
+  }
+  runtime_updates = { mode = "FunctionUpdate" }
+  tracing         = true
 
   network = {
     subnet_ids         = ["subnet-0123456789abcdef0", "subnet-0123456789abcdef1"]

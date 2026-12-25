@@ -14,7 +14,7 @@ output "alias_arn" {
   description = "ARN that callers use, for integration/eventbridge/rules, integration/sns, storage/s3 and all other modules that call a function. It is the ARN of the alias, or of the function with capacity_provider."
   type        = string
   value       = local.target
-  depends_on  = [aws_lambda_provisioned_concurrency_config.this, aws_lambda_function_scaling_config.this]
+  depends_on  = [aws_lambda_provisioned_concurrency_config.this, aws_lambda_provisioned_concurrency_config.scaled, aws_lambda_function_scaling_config.this]
 }
 
 output "invoke_arn" {

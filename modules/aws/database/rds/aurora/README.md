@@ -42,6 +42,8 @@ flowchart LR
 | `aws_rds_shard_group.this[0]` | With `limitless` | `limitless`, `public_access` |
 | `aws_rds_cluster_endpoint.this[<label>]` | With `endpoints` | `endpoints` |
 | `aws_appautoscaling_target.readers[0]`, `aws_appautoscaling_policy.readers[0]` | With `reader_auto_scaling` | `reader_auto_scaling` |
+| `aws_appautoscaling_scheduled_action.readers["<label>"]` | One for each schedule | `reader_auto_scaling.schedules` |
+| `terraform_data.scaling_limits[0]` | With `reader_auto_scaling`. It makes the scaling new when its limits change. Nothing in AWS | - |
 | `aws_rds_global_cluster.this[0]` | With `global.create` | `global` |
 | `aws_rds_cluster_role_association.this[<feature>]` | With `associated_roles` | `associated_roles` |
 | `aws_rds_cluster_activity_stream.this[0]` | With `activity_stream` | `activity_stream` |
@@ -138,6 +140,9 @@ A reader with `promotion_tier` 0 or 1, like the default 1, pauses and grows toge
 - **Before `terraform destroy`:** set `reader_auto_scaling = null` and apply, then delete the readers `application-autoscaling-...` of this cluster
   by hand: `aws rds delete-db-instance --db-instance-identifier <name>`. The provider does not delete them, and AWS refuses to delete a cluster
   that still has one. Look for them too when you only turn the scaling off.
+- **By time:** `schedules` set another `min` and `max` at a time, such as more in the morning and less at night. They stay until the next schedule. A higher `min` works at once, without waiting for load,
+  and a lower `max` takes readers that AWS made away. `expression` is `cron(...)` with six fields, `rate(...)` or `at(...)` for one time.
+- Terraform does not set back what a schedule changed. A new `max_readers`, or another number of `instances`, makes the scaling again with the normal limits, until the next schedule runs. No reader is removed by that.
 - `max_readers` counts all readers. The ones in `instances` always stay: add an entry there for a larger minimum.
 
 #### Several Regions
@@ -988,7 +993,15 @@ module "orders_database" {
     reports = { promotion_tier = 15, availability_zone = "us-east-1c", instance_class = "db.r8g.xlarge" }
   }
 
-  reader_auto_scaling = { max_readers = 5, cpu_percent = 60 }
+  reader_auto_scaling = {
+    max_readers = 5
+    cpu_percent = 60
+
+    schedules = {
+      morning = { expression = "cron(0 7 ? * MON-FRI *)", timezone = "Europe/Berlin", min = 3, max = 5 }
+      evening = { expression = "cron(0 20 * * ? *)", timezone = "Europe/Berlin", min = 2, max = 2 }
+    }
+  }
 
   endpoints = {
     app     = { type = "reader", excluded_instances = ["reports"] }
@@ -1137,7 +1150,7 @@ output "orders_database_endpoints" {
 | `instances` | The instances, by a label of yours: 1 to 16, two by default (a and b). AWS makes one the writer and the others readers, and changes that when the writer fails. instance_class: for this one only. promotion_tier: 0 to 15, the lowest becomes the writer first; serverless readers in 0 and 1 have the size of the writer. availability_zone: AWS picks one if not set; a change makes a new instance. | `map(object({...}))` | `null` | No |
 | `serverless` | Limits for every db.serverless instance, in ACU (about 2 GiB of memory each), in steps of 0.5. min_capacity 0 pauses an instance without connections after pause_after_seconds (300 to 86400, 300 by default); the next connection waits about 15 seconds. 0.5 or more never pauses. Older versions cannot pause, and the plan says so. | `object({...})` | `null` | No |
 | `limitless` | Aurora PostgreSQL Limitless Database: one database whose tables are spread over many instances that AWS manages. Off by default. min_capacity (16) to max_capacity (16 to 6144) in ACU for all of them together; the minimum always runs and costs money. standby_copies: 0, 1 or 2 more copies in other zones, each costs the full compute again. Only for a new cluster, forever. The module then turns on io_optimized, insights with 31 days, enhanced_monitoring and the PostgreSQL log, because AWS needs them. | `object({...})` | `null` | No |
-| `reader_auto_scaling` | AWS adds and removes readers, off by default. max_readers counts all readers, also those in instances, which always stay. cpu_percent: the CPU to keep, as the average of all readers. New readers have the class of the writer. Not with db.serverless. | `object({` | `null` | No |
+| `reader_auto_scaling` | AWS adds and removes readers, off by default. max_readers counts all readers, also those in instances, which always stay. cpu_percent: the CPU to keep, as the average of all readers. New readers have the class of the writer. Not with db.serverless. schedules: another min and max number of readers at the time in expression, such as cron(0 7 ? * MON-FRI *), in timezone, by a label of yours. | `object({...})` | `null` | No |
 | `endpoints` | Extra addresses for a part of the instances, by a label of yours. type: reader (default) or any, which can also reach the writer. instances: only these labels of instances. excluded_instances: all but these, also readers that come later. Without both: all. | `map(object({...}))` | `{}` | No |
 | `subnet_ids` | Your private subnets, in at least two zones of one VPC. The module cannot move a running cluster to another VPC. | `list(string)` | **Required** | Yes |
 | `security_group_ids` | Your security groups for the database. They must allow the output port from the apps. The module opens nothing itself. | `list(string)` | **Required** | Yes |

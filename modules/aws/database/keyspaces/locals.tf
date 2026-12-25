@@ -23,6 +23,10 @@ locals {
     } if table.capacity != null
   ]...)
 
+  scaling_schedules = merge([
+    for key, scaling in local.scaling : { for label, item in scaling.schedules : "${key}/${label}" => merge(item, { scaling = key, label = label, limits = [scaling.min, scaling.max] }) }
+  ]...)
+
   arn_prefixes = {
     for region in setunion(var.replica_regions, [data.aws_region.current.region]) :
     region => "arn:${data.aws_partition.current.partition}:cassandra:${region}:${data.aws_caller_identity.current.account_id}:/keyspace"
@@ -140,7 +144,7 @@ locals {
         metric      = alarm.metric
         description = "${alarm.description} Table ${local.keyspace_name}.${name}."
         threshold = lookup(var.alarms.thresholds, "${name}_${key}", lookup(var.alarms.thresholds, key,
-          endswith(key, "_units") && table.capacity != null ? try(table.capacity[trimsuffix(key, "_units")].max * 0.9, null) : alarm.threshold
+          endswith(key, "_units") && table.capacity != null ? try(max(table.capacity[trimsuffix(key, "_units")].max, values(table.capacity[trimsuffix(key, "_units")].schedules)[*].max...) * 0.9, null) : alarm.threshold
         ))
       } if key != "replication_latency" || length(var.replica_regions) > 0
     }

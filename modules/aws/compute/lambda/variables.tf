@@ -285,6 +285,57 @@ variable "provisioned_concurrency" {
   }
 }
 
+variable "provisioned_scaling" {
+  description = "Changes the number of warm copies by itself, from provisioned_concurrency (the smallest number) to max. By load: AWS keeps target_percent (10 to 90) of the copies busy; by_load = false turns this off. By time: schedules, by label, set a new min and max at the time in expression, such as cron(0 8 ? * MON-FRI *), in the timezone. Null keeps the number fixed."
+  type = object({
+    max            = number
+    by_load        = optional(bool, true)
+    target_percent = optional(number, 70)
+    schedules = optional(map(object({
+      expression = string
+      timezone   = optional(string, "UTC")
+      min        = number
+      max        = number
+    })), {})
+  })
+  default = null
+
+  validation {
+    condition     = var.provisioned_scaling == null || var.provisioned_concurrency != null
+    error_message = "provisioned_scaling needs provisioned_concurrency: the number of warm copies to start with."
+  }
+
+  validation {
+    condition     = var.provisioned_scaling == null ? true : try(floor(var.provisioned_scaling.max) == var.provisioned_scaling.max && var.provisioned_scaling.max >= coalesce(var.provisioned_concurrency, 1) && var.provisioned_scaling.max <= coalesce(var.reserved_concurrency, var.provisioned_scaling.max), false)
+    error_message = "provisioned_scaling.max must be a whole number, not below provisioned_concurrency and not above reserved_concurrency. Got ${jsonencode(try(var.provisioned_scaling.max, null))}."
+  }
+
+  validation {
+    condition     = var.provisioned_scaling == null ? true : try(var.provisioned_scaling.target_percent >= 10 && var.provisioned_scaling.target_percent <= 90, false)
+    error_message = "provisioned_scaling.target_percent must be 10 to 90. Got ${jsonencode(try(var.provisioned_scaling.target_percent, null))}."
+  }
+
+  validation {
+    condition     = var.provisioned_scaling == null ? true : try(var.provisioned_scaling.by_load || length(var.provisioned_scaling.schedules) > 0, false)
+    error_message = "provisioned_scaling does nothing with by_load = false and without schedules. Set provisioned_scaling to null for a fixed number."
+  }
+
+  validation {
+    condition     = var.provisioned_scaling == null ? true : alltrue([for label, schedule in var.provisioned_scaling.schedules : schedule != null && can(regex("^[a-z0-9]+(-[a-z0-9]+)*$", label)) && length(label) <= 64])
+    error_message = "provisioned_scaling.schedules labels are lowercase letters, digits and single -, at most 64, and entries must not be null. Got ${jsonencode(try(keys(var.provisioned_scaling.schedules), []))}."
+  }
+
+  validation {
+    condition     = var.provisioned_scaling == null ? true : alltrue([for schedule in values(var.provisioned_scaling.schedules) : try(can(regex("^(cron|rate|at)\\(.+\\)$", schedule.expression)) && can(regex("^[A-Za-z0-9_+/-]+$", schedule.timezone)), false)])
+    error_message = "provisioned_scaling.schedules[*].expression must be cron(...), rate(...) or at(...), and timezone a name such as Europe/Berlin. Got ${jsonencode({ for label, schedule in try(var.provisioned_scaling.schedules, {}) : label => try([schedule.expression, schedule.timezone], null) })}."
+  }
+
+  validation {
+    condition     = var.provisioned_scaling == null ? true : alltrue([for schedule in values(var.provisioned_scaling.schedules) : try(floor(schedule.min) == schedule.min && floor(schedule.max) == schedule.max && schedule.min >= 1 && schedule.min <= schedule.max && schedule.max <= coalesce(var.reserved_concurrency, schedule.max), false)])
+    error_message = "provisioned_scaling.schedules[*] min and max must be whole numbers from 1, min not above max, and max not above reserved_concurrency. 0 is not possible: AWS then removes the setting, and Terraform would make it again. Got ${jsonencode({ for label, schedule in try(var.provisioned_scaling.schedules, {}) : label => try([schedule.min, schedule.max], null) })}."
+  }
+}
+
 variable "snap_start" {
   description = "Starts new copies from a snapshot. Only Java 11, Python 3.12 and .NET 10 and later."
   type        = bool

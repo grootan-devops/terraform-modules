@@ -46,6 +46,8 @@ flowchart LR
 | `terraform_data.encryption` | Always. Not in AWS | It remembers `encryption`, so that a change is refused |
 | `aws_neptune_cluster_endpoint.this["<label>"]` | One for each entry | `endpoints` |
 | `aws_appautoscaling_target.readers[0]`, `aws_appautoscaling_policy.readers[0]` | With `reader_auto_scaling` | `reader_auto_scaling` |
+| `aws_appautoscaling_scheduled_action.readers["<label>"]` | One for each schedule | `reader_auto_scaling.schedules` |
+| `terraform_data.scaling_limits[0]` | With `reader_auto_scaling`. It makes the scaling new when its limits change. Nothing in AWS | - |
 | `aws_neptune_global_cluster.this[0]` | With `global.create` | `global`, `deletion_protection` |
 | `module.log_group["<type>"]` ([`observability/cloudwatch/log-group`](../../observability/cloudwatch/log-group/README.md)) | With `logs.create` | `logs` |
 | `module.alarms` ([`observability/cloudwatch/alarm`](../../observability/cloudwatch/alarm/README.md)) | With `alarms.create` | `alarms` |
@@ -106,6 +108,9 @@ flowchart LR
 - **Before you delete the cluster:** set `reader_auto_scaling = null` and apply, so that no new one comes. Then delete the readers `autoscaled-reader...` of this cluster by hand:
   `aws neptune delete-db-instance --db-instance-identifier <name>`. The provider does not delete them, and AWS keeps a cluster that still has an instance. If you forget it, your own
   instances are gone, the delete stops, and that reader goes on and costs money.
+- **By time:** `schedules` set another `min` and `max` at a time, such as more in the morning and less at night. They stay until the next schedule. A higher `min` works at once, without waiting for load,
+  and a lower `max` takes readers that AWS made away. `expression` is `cron(...)` with six fields, `rate(...)` or `at(...)` for one time.
+- Terraform does not set back what a schedule changed. A new `max_readers`, or another number of `instances`, makes the scaling again with the normal limits, until the next schedule runs. No reader is removed by that.
 - `alerts` do not include them. Alarms do.
 - With serverless, set `max_capacity` high enough first: a larger instance comes faster than a new one.
 - Not in every Region, and not in the joined Regions of a global database.
@@ -535,7 +540,7 @@ Every argument of the Neptune resources in `hashicorp/aws` v6.75.0, and the inpu
 | Export of a graph to S3 | An action, not a setting: `aws neptune-graph start-export-task` |
 | `aws_neptune_engine_version`, `aws_neptune_orderable_db_instance` | Lookups that are not needed. A version that has ended is no longer in them, and every plan would stop |
 | IPv6 (`network_type = "DUAL"`) | Apps in a VPC reach the cluster with IPv4. A second kind of address needs its own ranges and rules |
-| A schedule or other pauses for auto scaling | Few need it. The pause between two steps is 300 seconds, the default of AWS. Neptune can only follow the CPU |
+| Other pauses for auto scaling | Few need it. The pause between two steps is 300 seconds, the default of AWS. Neptune can only follow the CPU |
 | `availability_zones` | The provider makes a new cluster for a change, and AWS spreads the storage itself |
 | `replication_source_identifier` | A copy from another cluster. `global` does this and stays in sync |
 | `engine_version`, `preferred_backup_window` of an instance | AWS says that they have no effect: the cluster decides |
@@ -951,6 +956,11 @@ module "graph" {
   reader_auto_scaling = {
     max_readers = 6
     cpu_percent = 60
+
+    schedules = {
+      morning = { expression = "cron(0 7 ? * MON-FRI *)", timezone = "Europe/Berlin", min = 3, max = 6 }
+      evening = { expression = "cron(0 20 * * ? *)", timezone = "Europe/Berlin", min = 2, max = 3 }
+    }
   }
 
   updates = {
@@ -1199,7 +1209,7 @@ output "analytics" {
 | `instance_class` | Size of the instances: db.serverless, or a fixed size such as db.r8g.large. db.t3.medium and db.t4g.medium are for tests. You pay for each instance and hour, also without traffic. Serverless is not in every Region. | `string` | **Required** | Yes |
 | `instances` | Instances of the cluster by your own label, 1 to 16. By default two, in two zones: one writes, the other reads and takes over when the first one fails. AWS decides which one writes. instance_class: another size than the others. promotion_tier: 0 to 15, the lowest takes over first; serverless readers in 0 and 1 (default) keep the size of the writer. {} only with global.id: a copy of the data without any instance. | `map(object({...}))` | `{ a = {}, b = {} }` | No |
 | `serverless` | Smallest and largest size of each serverless instance, in capacity units (NCU) of 2 GiB of memory: min_capacity 1 to 128, max_capacity 2.5 to 128. 1 and 16 when an instance is db.serverless and you set nothing. You pay at least min_capacity for each instance, all the time. When you change back to fixed sizes, leave it here. | `object({...})` | `null` | No |
-| `reader_auto_scaling` | AWS adds and removes readers by their CPU, off by default. max_readers counts all readers, also those in instances, which always stay. cpu_percent: the target for the average of all readers. Needs two instances. Not with global.id. New readers are not in Terraform: delete them before you delete the cluster, see the README. | `object({...})` | `null` | No |
+| `reader_auto_scaling` | AWS adds and removes readers by their CPU, off by default. max_readers counts all readers, also those in instances, which always stay. cpu_percent: the target for the average of all readers. Needs two instances. Not with global.id. New readers are not in Terraform: delete them before you delete the cluster, see the README. schedules: another min and max number of readers at the time in expression, such as cron(0 7 ? * MON-FRI *), in timezone, by a label of yours. | `object({...})` | `null` | No |
 | `endpoints` | More host names by your own label, at most 5, each for a part of the instances. type: reader (default) or any. instances: only these labels of instances. excluded_instances: all but these, also new ones and those of auto scaling. A change of the label or type makes a new one. | `map(object({...}))` | `{}` | No |
 | `subnet_ids` | Private subnets, all in one VPC and in at least two zones, better three. The instances spread over their zones in the order of the list. Subnets of another VPC need a new cluster. | `list(string)` | **Required** | Yes |
 | `security_group_ids` | Your security groups for the cluster. They must allow the port from the apps, TCP 8182 by default, and TCP 443 for the private endpoints of analytics_graphs. The module opens nothing itself. | `list(string)` | **Required** | Yes |

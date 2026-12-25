@@ -91,8 +91,18 @@ module "orders" {
       partition_key = ["warehouse", "product_id"]
 
       capacity = {
-        read  = { min = 50, max = 1000, target_percent = 70 }
         write = { min = 10, max = 200, target_percent = 60 }
+
+        read = {
+          min            = 50
+          max            = 1000
+          target_percent = 70
+
+          schedules = {
+            morning = { expression = "cron(0 7 ? * MON-FRI *)", timezone = "Europe/Berlin", min = 300, max = 1000 }
+            evening = { expression = "cron(0 20 * * ? *)", timezone = "Europe/Berlin", min = 50, max = 200 }
+          }
+        }
       }
     }
 

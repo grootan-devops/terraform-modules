@@ -33,7 +33,9 @@ flowchart LR
 | `aws_lambda_resource_policy.this` | Off | `resource_policy` |
 | `aws_lambda_function_url.this`, `aws_lambda_permission.url`, `aws_lambda_permission.url_invoke` | Off | `function_url` |
 | `aws_lambda_layer_version.this["<label>"]`, `aws_lambda_layer_version_permission.this` | Off | `layers` |
-| `aws_lambda_provisioned_concurrency_config.this` | Off | `provisioned_concurrency` |
+| `aws_lambda_provisioned_concurrency_config.this`, or `.scaled` with scaling | Off | `provisioned_concurrency` |
+| `aws_appautoscaling_target.this`, `aws_appautoscaling_policy.this`, `aws_appautoscaling_scheduled_action.this["<label>"]` | Off | `provisioned_scaling` |
+| `terraform_data.scaling_switch`, `terraform_data.scaling_limits` | With `provisioned_concurrency` | They only set the order of changes. Nothing in AWS |
 | `aws_lambda_runtime_management_config.this` | Off | `runtime_updates` |
 | `aws_lambda_invocation.this` | Off | `invocation` |
 | `aws_lambda_capacity_provider.this`, `module.operator_role` | Off | `capacity_provider.create` |
@@ -119,6 +121,27 @@ With `capacity_provider` the function runs on EC2 servers that Lambda manages. T
 - One copy runs many calls at the same time, so the code must be ready for it.
 - **All functions on one capacity provider must trust each other.** One can serve many functions: make it once with `create`, and give `capacity_provider_arn` to the others as `arn`.
 - The subnets and security groups are those of the servers. `network`, `file_system`, `snap_start`, `provisioned_concurrency` and `tenant_isolation` do not work with it.
+
+#### Scaling
+
+**Lambda scales by itself**: each call gets a copy of the function, up to `reserved_concurrency` or the limit of the account. You need nothing for that.
+
+Only the **warm copies** of `provisioned_concurrency` are a fixed number. `provisioned_scaling` changes it:
+
+| You want | Set |
+| --- | --- |
+| Always the same number | Only `provisioned_concurrency` |
+| More copies when many are busy | `provisioned_scaling = { max = 20 }`. AWS keeps `target_percent` (70) of them busy |
+| More copies at some times of the day | `schedules`, each with a new `min` and `max` |
+| Only by time | `by_load = false` and `schedules` |
+
+- `provisioned_concurrency` is then the smallest number, and the one to start with.
+- **AWS needs about 3 minutes of high load before it adds copies.** For short peaks use a schedule. Calls above the warm copies still work, but start cold.
+- **Without calls AWS gets no numbers and does not take copies away.** Add a schedule that lowers `max` in the evening, or you pay for them all night.
+- `min` cannot be 0. AWS would then remove the setting, and the next apply would make it again.
+- Terraform does not set the number back. A change of `provisioned_concurrency` or `max` starts again with these limits, until the next schedule runs. With only
+  schedules, the number itself can stay until then (not confirmed).
+- Turning scaling on or off takes the warm copies away for some minutes. Calls go on, but start cold.
 
 #### Accounts and Regions
 
@@ -393,8 +416,15 @@ module "orders" {
 
   reserved_concurrency    = 50
   provisioned_concurrency = 2
-  runtime_updates         = { mode = "FunctionUpdate" }
-  tracing                 = true
+  provisioned_scaling = {
+    max = 20
+    schedules = {
+      morning = { expression = "cron(0 7 ? * MON-FRI *)", timezone = "Europe/Berlin", min = 5, max = 20 }
+      evening = { expression = "cron(0 20 * * ? *)", timezone = "Europe/Berlin", min = 2, max = 2 }
+    }
+  }
+  runtime_updates = { mode = "FunctionUpdate" }
+  tracing         = true
 
   network = {
     subnet_ids         = ["subnet-0123456789abcdef0", "subnet-0123456789abcdef1"]
@@ -506,6 +536,7 @@ These cannot be together in one function: `snap_start` with `provisioned_concurr
 | `reserved_concurrency` | Most runs at the same time, kept free for this function. 0 stops it. Null sets no limit. | `number` | `null` | No |
 | `alias` | The alias that callers use: name, description, and other_versions (one version number to its share of the calls, 0 to 1, only with code.managed_by terraform). Not used with capacity_provider. | `object({...})` | `{}` | No |
 | `provisioned_concurrency` | Copies of the function that are always warm, on the alias. Costs money all the time. Null turns it off. | `number` | `null` | No |
+| `provisioned_scaling` | Changes the number of warm copies by itself: `{ max, by_load = true, target_percent = 70, schedules = { <label> = { expression, timezone = "UTC", min, max } } }`. See [Scaling](#scaling). Null keeps the number fixed. | `object` | `null` | No |
 | `snap_start` | Starts new copies from a snapshot. Only Java 11, Python 3.12 and .NET 10 and later. | `bool` | `false` | No |
 | `durable` | Runs that can wait and go on for up to a year: execution_timeout in seconds (1 to 31622400) and retention_days (1 to 90) of their history. Adding or removing it makes a new function. | `object({...})` | `null` | No |
 | `tenant_isolation` | Never shares a copy of the function between tenants. Each call then needs a tenant ID. A change makes a new function. | `bool` | `false` | No |

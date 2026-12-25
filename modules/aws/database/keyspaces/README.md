@@ -34,6 +34,8 @@ flowchart LR
 | `aws_keyspaces_keyspace.this[0]` | Not with `create_keyspace = false` | `application`, `environment`, `name`, `keyspace_name`, `replica_regions` |
 | `aws_keyspaces_table.this["<table>"]` | One for each entry | `tables`, `encryption`, `kms_key_arn` |
 | `aws_appautoscaling_target.this["<table>/read"]`, `/write`, and `aws_appautoscaling_policy.this` | For tables with `capacity` | `tables[*].capacity` |
+| `aws_appautoscaling_scheduled_action.this["<table>/<read or write>/<label>"]` | One for each schedule | `tables[*].capacity.read.schedules`, `write.schedules` |
+| `terraform_data.scaling_limits`, `terraform_data.schedule_limits` | With the scaling. They make it new when `min` or `max` changes. Nothing in AWS | - |
 | `module.alarms` | With `alarms.create = true` | `alarms` |
 | `aws_cloudwatch_event_rule.alert["<label>"]` and its target | One for each entry | `alerts` |
 
@@ -69,7 +71,7 @@ flowchart LR
 | `ttl` | `null` | Turns on Time to Live. **AWS cannot turn it off again**, only the default time can go |
 | `client_side_timestamps` | `false` | **AWS cannot turn it off again**, so back to `false` stops the plan |
 | `point_in_time_recovery` | `true` | Restore to any second of the last 35 days. `false` deletes the backup at once |
-| `capacity` | `null` | `{ read, write }`, each `{ min, max, target_percent = 70 }`. `null`: you pay for each request |
+| `capacity` | `null` | `{ read, write }`, each `{ min, max, target_percent = 70, schedules = { <label> = { expression, timezone = "UTC", min, max } } }`. `null`: you pay for each request |
 
 - **Types:** `ascii`, `bigint`, `blob`, `boolean`, `counter`, `date`, `decimal`, `double`, `float`, `inet`, `int`, `smallint`, `text`,
   `time`, `timestamp`, `timeuuid`, `tinyint`, `uuid`, `varint`, and `list<type>`, `set<type>` and `map<type, type>`
@@ -112,7 +114,10 @@ flowchart LR
 | Works with `replica_regions` | Yes | No, the plan stops |
 
 - AWS changes the units between `min` and `max`. Terraform ignores that (`ignore_changes`), so a plan never sets them back.
-- For a fixed capacity, use the same `min` and `max`. A new `min` or `max` works in place.
+- For a fixed capacity, use the same `min` and `max`.
+- **By time:** `schedules` set another `min` and `max` at a time, such as more in the morning and less at night. They stay until the next schedule. A higher `min` works at once, without waiting for load,
+  and a lower `max` takes units away. `expression` is `cron(...)` with six fields, `rate(...)` or `at(...)` for one time.
+- Terraform does not set back what a schedule changed. A new `min` or `max` makes the scaling again with the normal limits, until the next schedule runs. The units of the table stay as they are.
 - **To add or remove `capacity` later**, the plan stops and shows an AWS CLI command. Run it, then apply again. The table and its data
   stay. Why: the provider cannot change the mode and leave the units to the scaling at the same time.
 - AWS allows the change back to paying for each request only once in 24 hours, and not in the first 24 hours of a table.
@@ -220,6 +225,8 @@ Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that s
 | | `comment`, `timeouts` | Not used, see [Not covered](#not-covered) |
 | `aws_appautoscaling_target` | `min_capacity`, `max_capacity`, and the names of the table | `capacity` |
 | | `role_arn`, `suspended_state` | Not used, see [Not covered](#not-covered) |
+| `aws_appautoscaling_scheduled_action` | `schedule`, `timezone`, `scalable_target_action` | `capacity.*.schedules` |
+| | `start_time`, `end_time` | Not used: remove the schedule when it is over |
 | `aws_appautoscaling_policy` | `target_tracking_scaling_policy_configuration` | `capacity.*.target_percent` |
 | | Cooldowns, `disable_scale_in`, step and predictive scaling | Not used, see [Not covered](#not-covered) |
 | All | `tags` | `tags` plus the governance tags |
@@ -231,7 +238,7 @@ Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that s
 | --- | --- |
 | `comment` of a table | **Every change of the text would delete the table.** Use `tags` |
 | `timeouts` of a table | 10 and 30 minutes are the default |
-| Cooldowns, `disable_scale_in`, scheduled and other scaling | The default is good for most tables. `role_arn` is always the role of AWS |
+| Cooldowns, `disable_scale_in`, step and predictive scaling | The default is good for most tables. `role_arn` is always the role of AWS |
 | `varchar` | The same as `text`. It is not confirmed which name AWS returns, and another name would look like a change |
 
 #### What this module cannot set
@@ -455,8 +462,18 @@ module "orders" {
       partition_key = ["warehouse", "product_id"]
 
       capacity = {
-        read  = { min = 50, max = 1000, target_percent = 70 }
         write = { min = 10, max = 200, target_percent = 60 }
+
+        read = {
+          min            = 50
+          max            = 1000
+          target_percent = 70
+
+          schedules = {
+            morning = { expression = "cron(0 7 ? * MON-FRI *)", timezone = "Europe/Berlin", min = 300, max = 1000 }
+            evening = { expression = "cron(0 20 * * ? *)", timezone = "Europe/Berlin", min = 50, max = 200 }
+          }
+        }
       }
     }
 

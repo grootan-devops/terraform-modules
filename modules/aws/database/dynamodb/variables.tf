@@ -190,13 +190,33 @@ variable "local_indexes" {
 }
 
 variable "capacity" {
-  description = "How the table handles load. mode on_demand (default) scales by itself and costs per request; max_read_units and max_write_units limit it and the cost, and -1 takes a limit away again. mode provisioned costs per hour and is for steady load: read and write are { min, max, target_percent = 70 }, and auto scaling moves between min and max. For a fixed number set min and max to the same."
+  description = "How the table handles load. mode on_demand (default) scales by itself and costs per request; max_read_units and max_write_units limit it and the cost, and -1 takes a limit away again. mode provisioned costs per hour and is for steady load: read and write are { min, max, target_percent = 70 }, and auto scaling moves between min and max. For a fixed number set min and max to the same. schedules in read and write set another min and max at the time in expression, such as cron(0 7 ? * MON-FRI *), in timezone, by a label of yours."
   type = object({
     mode            = optional(string, "on_demand")
     max_read_units  = optional(number, null)
     max_write_units = optional(number, null)
-    read            = optional(object({ min = number, max = number, target_percent = optional(number, 70) }), null)
-    write           = optional(object({ min = number, max = number, target_percent = optional(number, 70) }), null)
+    read = optional(object({
+      min            = number
+      max            = number
+      target_percent = optional(number, 70)
+      schedules = optional(map(object({
+        expression = string
+        timezone   = optional(string, "UTC")
+        min        = number
+        max        = number
+      })), {})
+    }), null)
+    write = optional(object({
+      min            = number
+      max            = number
+      target_percent = optional(number, 70)
+      schedules = optional(map(object({
+        expression = string
+        timezone   = optional(string, "UTC")
+        min        = number
+        max        = number
+      })), {})
+    }), null)
   })
   default  = {}
   nullable = false
@@ -214,6 +234,11 @@ variable "capacity" {
   validation {
     condition     = alltrue([for scaling in [var.capacity.read, var.capacity.write] : scaling == null ? true : try(scaling.min >= 1 && scaling.max >= scaling.min && floor(scaling.min) == scaling.min && floor(scaling.max) == scaling.max && scaling.target_percent >= 20 && scaling.target_percent <= 90, false)])
     error_message = "capacity.read and capacity.write need whole numbers with 1 <= min <= max, and target_percent from 20 to 90. Got ${jsonencode({ read = var.capacity.read, write = var.capacity.write })}."
+  }
+
+  validation {
+    condition     = alltrue(flatten([for scaling in [var.capacity.read, var.capacity.write] : [for label, item in try(scaling.schedules, {}) : try(can(regex("^[a-z0-9]+(-[a-z0-9]+)*$", label)) && length(label) <= 64 && can(regex("^(cron|rate|at)[(].+[)]$", item.expression)) && can(regex("^[A-Za-z0-9_+/-]{1,50}$", item.timezone)) && floor(item.min) == item.min && floor(item.max) == item.max && item.min <= item.max && item.min >= 1, false)]]))
+    error_message = "capacity.read.schedules and capacity.write.schedules need labels of lowercase letters, digits and single -, expression cron(...), rate(...) or at(...), a timezone such as Europe/Berlin, and whole numbers min and max from 1. Got ${jsonencode({ read = try(var.capacity.read.schedules, null), write = try(var.capacity.write.schedules, null) })}."
   }
 
   validation {

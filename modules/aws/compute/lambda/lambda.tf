@@ -341,11 +341,13 @@ resource "aws_lambda_runtime_management_config" "this" {
 }
 
 resource "aws_lambda_provisioned_concurrency_config" "this" {
-  count = var.provisioned_concurrency == null ? 0 : 1
+  count = var.provisioned_concurrency != null && var.provisioned_scaling == null ? 1 : 0
 
   function_name                     = local.function.function_name
   qualifier                         = local.qualifier
   provisioned_concurrent_executions = var.provisioned_concurrency
+
+  depends_on = [terraform_data.scaling_switch]
 }
 
 resource "aws_lambda_invocation" "this" {

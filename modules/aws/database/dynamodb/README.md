@@ -34,6 +34,8 @@ flowchart LR
 | --- | --- | --- |
 | `aws_dynamodb_table.this` | Always | All inputs that are not named below |
 | `aws_appautoscaling_target.this["read"]`, `["write"]` and `aws_appautoscaling_policy.this[...]` | With `capacity.mode = "provisioned"` | `capacity.read`, `capacity.write` |
+| `aws_appautoscaling_scheduled_action.this["<read or write>/<label>"]` | One for each schedule | `capacity.read.schedules`, `capacity.write.schedules` |
+| `terraform_data.scaling_limits`, `terraform_data.schedule_limits` | With the scaling. They make it new when `min` or `max` changes. Nothing in AWS | - |
 | `aws_dynamodb_resource_policy.this["table"]`, and one for each copy | With one of the three inputs | `reader_arns`, `writer_arns`, `policy_statements` |
 | `aws_dynamodb_resource_policy.stream[0]` | With `stream.reader_arns` | `stream` |
 | `aws_dynamodb_kinesis_streaming_destination.this[0]` | With `kinesis_stream` | `kinesis_stream` |
@@ -70,6 +72,9 @@ flowchart LR
   `write_units`: when it is too slow, AWS refuses writes to the table too. If that is hard to plan, use `on_demand`.
 - Terraform ignores the present capacity of the table, so auto scaling and Terraform do not work against each other. For a fixed
   number set `min` and `max` to the same.
+- **By time:** `schedules` set another `min` and `max` at a time, such as more in the morning and less at night. They stay until the next schedule. A higher `min` works at once, without waiting for load,
+  and a lower `max` takes units away. `expression` is `cron(...)` with six fields, `rate(...)` or `at(...)` for one time.
+- Terraform does not set back what a schedule changed. A new `min` or `max` makes the scaling again with the normal limits, until the next schedule runs. The units of the table stay as they are.
 - **From on-demand to provisioned:** Terraform starts the table with 1 unit, and auto scaling lifts it to `min` some minutes later. Until
   then AWS refuses most requests. For a table in use, change it with the AWS CLI first, then set `capacity.mode` and apply:
 
@@ -513,8 +518,18 @@ module "sessions" {
 
   capacity = {
     mode  = "provisioned"
-    read  = { min = 20, max = 400, target_percent = 70 }
     write = { min = 10, max = 50, target_percent = 70 }
+
+    read = {
+      min            = 20
+      max            = 400
+      target_percent = 70
+
+      schedules = {
+        morning = { expression = "cron(0 7 ? * MON-FRI *)", timezone = "Europe/Berlin", min = 100, max = 400 }
+        evening = { expression = "cron(0 20 * * ? *)", timezone = "Europe/Berlin", min = 20, max = 100 }
+      }
+    }
   }
 }
 
@@ -603,7 +618,7 @@ output "orders" {
 | `sort_key` | `{ name, type = "S" }`. A change stops the plan | `object({...})` | `null` | No |
 | `global_indexes` | Index name to `{ partition_keys, sort_keys = [], attributes = null, read_units, write_units, max_read_units, max_write_units }`. `attributes`: `null` copies all, `[]` only the keys | `map(object({...}))` | `{}` | No |
 | `local_indexes` | Index name to `{ sort_key, attributes = null }`. Every later change stops the plan | `map(object({...}))` | `{}` | No |
-| `capacity` | `{ mode = "on_demand", max_read_units, max_write_units, read = { min, max, target_percent = 70 }, write = {...} }`, see [Capacity](#capacity) | `object({...})` | `{}` | No |
+| `capacity` | `{ mode = "on_demand", max_read_units, max_write_units, read = { min, max, target_percent = 70, schedules = { <label> = { expression, timezone = "UTC", min, max } } }, write = {...} }`, see [Capacity](#capacity) | `object({...})` | `{}` | No |
 | `table_class` | `STANDARD` or `STANDARD_INFREQUENT_ACCESS` | `string` | `"STANDARD"` | No |
 | `ttl` | `{ attribute_name, enabled = true }`. To turn it off set `enabled = false` and apply before you remove it | `object({...})` | `null` | No |
 | `deletion_protection` | Stops every delete of the table | `bool` | `true` | No |

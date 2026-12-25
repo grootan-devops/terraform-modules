@@ -376,7 +376,7 @@ run "defaults" {
   }
 
   assert {
-    condition     = length(aws_lambda_event_source_mapping.this) + length(aws_lambda_function_event_invoke_config.this) + length(aws_lambda_provisioned_concurrency_config.this) + length(aws_lambda_invocation.this) + length(aws_lambda_layer_version.this) + length(aws_lambda_capacity_provider.this) + length(aws_lambda_function_scaling_config.this) + length(aws_lambda_runtime_management_config.this) + length(module.deployer_role) + length(module.operator_role) + length(local.alarms) + length(aws_cloudwatch_event_rule.alert) == 0
+    condition     = length(aws_lambda_event_source_mapping.this) + length(aws_lambda_function_event_invoke_config.this) + length(aws_lambda_provisioned_concurrency_config.this) + length(aws_lambda_provisioned_concurrency_config.scaled) + length(aws_appautoscaling_target.this) + length(terraform_data.scaling_switch) + length(aws_lambda_invocation.this) + length(aws_lambda_layer_version.this) + length(aws_lambda_capacity_provider.this) + length(aws_lambda_function_scaling_config.this) + length(aws_lambda_runtime_management_config.this) + length(module.deployer_role) + length(module.operator_role) + length(local.alarms) + length(aws_cloudwatch_event_rule.alert) == 0
     error_message = "An optional resource is on."
   }
 
@@ -719,6 +719,73 @@ run "concurrency" {
   assert {
     condition     = aws_lambda_provisioned_concurrency_config.this[0].provisioned_concurrent_executions == 10 && aws_lambda_provisioned_concurrency_config.this[0].qualifier == "live"
     error_message = "The warm copies are wrong."
+  }
+}
+
+run "scaling_by_load_and_time" {
+  command   = apply
+  state_key = "concurrency"
+
+  variables {
+    reserved_concurrency    = 50
+    provisioned_concurrency = 2
+    provisioned_scaling = {
+      max            = 20
+      target_percent = 60
+      schedules = {
+        morning = { expression = "cron(0 7 ? * MON-FRI *)", timezone = "Europe/Berlin", min = 5, max = 20 }
+        night   = { expression = "cron(0 20 * * ? *)", min = 1, max = 1 }
+      }
+    }
+  }
+
+  assert {
+    condition     = length(aws_lambda_provisioned_concurrency_config.this) == 0 && aws_lambda_provisioned_concurrency_config.scaled[0].provisioned_concurrent_executions == 2 && aws_lambda_provisioned_concurrency_config.scaled[0].qualifier == "live"
+    error_message = "Scaling must start with provisioned_concurrency."
+  }
+
+  assert {
+    condition     = [aws_appautoscaling_target.this[0].service_namespace, aws_appautoscaling_target.this[0].scalable_dimension, aws_appautoscaling_target.this[0].resource_id] == ["lambda", "lambda:function:ProvisionedConcurrency", "function:${local.name}:live"] && aws_appautoscaling_target.this[0].min_capacity == 2 && aws_appautoscaling_target.this[0].max_capacity == 20
+    error_message = "The target must be the alias, with the limits of the inputs."
+  }
+
+  assert {
+    condition     = aws_appautoscaling_policy.this[0].policy_type == "TargetTrackingScaling" && aws_appautoscaling_policy.this[0].target_tracking_scaling_policy_configuration[0].target_value == 0.6 && aws_appautoscaling_policy.this[0].target_tracking_scaling_policy_configuration[0].predefined_metric_specification[0].predefined_metric_type == "LambdaProvisionedConcurrencyUtilization"
+    error_message = "AWS takes the share of busy copies as 0.6, not as 60."
+  }
+
+  assert {
+    condition     = { for label, action in aws_appautoscaling_scheduled_action.this : label => [action.schedule, action.timezone, tostring(action.scalable_target_action[0].min_capacity), tostring(action.scalable_target_action[0].max_capacity)] } == { morning = ["cron(0 7 ? * MON-FRI *)", "Europe/Berlin", "5", "20"], night = ["cron(0 20 * * ? *)", "UTC", "1", "1"] }
+    error_message = "The schedules are wrong."
+  }
+}
+
+run "scaling_only_by_time" {
+  command   = apply
+  state_key = "concurrency"
+
+  variables {
+    provisioned_concurrency = 2
+    provisioned_scaling     = { max = 4, by_load = false, schedules = { morning = { expression = "cron(0 7 * * ? *)", min = 4, max = 4 } } }
+  }
+
+  assert {
+    condition     = length(aws_appautoscaling_policy.this) == 0 && length(aws_appautoscaling_scheduled_action.this) == 1 && aws_appautoscaling_target.this[0].max_capacity == 4
+    error_message = "by_load = false must leave only the schedules, and a new max must count."
+  }
+}
+
+run "scaling_off_again" {
+  command   = apply
+  state_key = "concurrency"
+
+  variables {
+    provisioned_concurrency = 3
+  }
+
+  assert {
+    condition     = length(aws_appautoscaling_target.this) + length(aws_appautoscaling_policy.this) + length(aws_appautoscaling_scheduled_action.this) + length(aws_lambda_provisioned_concurrency_config.scaled) == 0 && aws_lambda_provisioned_concurrency_config.this[0].provisioned_concurrent_executions == 3
+    error_message = "Without provisioned_scaling the number must be fixed again."
   }
 }
 
@@ -3276,4 +3343,92 @@ run "wrong_alerts_4" {
   }
 
   expect_failures = [var.alerts]
+}
+
+run "wrong_scaling_without_copies" {
+  command = plan
+
+  variables {
+    provisioned_scaling = { max = 5 }
+  }
+
+  expect_failures = [var.provisioned_scaling]
+}
+
+run "wrong_scaling_max_too_small" {
+  command = plan
+
+  variables {
+    provisioned_concurrency = 5
+    provisioned_scaling     = { max = 4 }
+  }
+
+  expect_failures = [var.provisioned_scaling]
+}
+
+run "wrong_scaling_max_above_reserved" {
+  command = plan
+
+  variables {
+    reserved_concurrency    = 10
+    provisioned_concurrency = 5
+    provisioned_scaling     = { max = 11 }
+  }
+
+  expect_failures = [var.provisioned_scaling]
+}
+
+run "wrong_scaling_target_too_high" {
+  command = plan
+
+  variables {
+    provisioned_concurrency = 1
+    provisioned_scaling     = { max = 5, target_percent = 91 }
+  }
+
+  expect_failures = [var.provisioned_scaling]
+}
+
+run "wrong_scaling_nothing_to_do" {
+  command = plan
+
+  variables {
+    provisioned_concurrency = 1
+    provisioned_scaling     = { max = 5, by_load = false }
+  }
+
+  expect_failures = [var.provisioned_scaling]
+}
+
+run "wrong_scaling_label" {
+  command = plan
+
+  variables {
+    provisioned_concurrency = 1
+    provisioned_scaling     = { max = 5, schedules = { "Day 1" = { expression = "cron(0 7 * * ? *)", min = 1, max = 5 } } }
+  }
+
+  expect_failures = [var.provisioned_scaling]
+}
+
+run "wrong_scaling_expression" {
+  command = plan
+
+  variables {
+    provisioned_concurrency = 1
+    provisioned_scaling     = { max = 5, schedules = { day = { expression = "0 7 * * *", min = 1, max = 5 } } }
+  }
+
+  expect_failures = [var.provisioned_scaling]
+}
+
+run "wrong_scaling_schedule_zero" {
+  command = plan
+
+  variables {
+    provisioned_concurrency = 1
+    provisioned_scaling     = { max = 5, schedules = { night = { expression = "cron(0 20 * * ? *)", min = 0, max = 0 } } }
+  }
+
+  expect_failures = [var.provisioned_scaling]
 }
