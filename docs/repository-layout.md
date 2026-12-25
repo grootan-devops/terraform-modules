@@ -13,6 +13,7 @@ terraform-modules/
 │   ├── consumption.md                  # Calling modules and the rules for composing environments
 │   ├── other-providers.md              # Naming bounds and capability tables beyond AWS
 │   ├── provider-schema.md              # Deriving inputs and outputs from the schema
+│   ├── aws-module-guide.md            # Which AWS module for which task, and why a service has none
 │   ├── repository-layout.md            # This layout
 │   ├── terragrunt.md                   # The Terragrunt live-repository layout
 │   └── testing.md                      # make verify, the gate, test levels and test shapes

@@ -9,6 +9,7 @@ and the OneUptime monitoring that watches it.
 
 | Task | Read |
 | --- | --- |
+| See which AWS modules exist, come later or are ignored | [AWS modules](modules/aws/README.md), [AWS module guide](docs/aws-module-guide.md) |
 | Find a module and see how the repository is laid out | [Repository layout](docs/repository-layout.md) |
 | Consume modules in a Terraform or Terragrunt stack | [Consuming modules](docs/consumption.md), [Terragrunt architecture](docs/terragrunt.md) |
 | Design a module's public API | [AWS module standard](docs/module-standard/README.md), [Provider schema](docs/provider-schema.md) |

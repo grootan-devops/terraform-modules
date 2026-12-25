@@ -118,7 +118,7 @@ Ask this for each paid resource, before you decide where it goes:
 | Can serve many things | Its own module, which takes a map of them. No input elsewhere, or each call would pay for one | `tables` in `database/dax` |
 | Is another service that only sounds similar | Its own module | `database/dsql` and `database/rds/aurora` |
 
-If one can serve many and has a fixed price, the README has a part "One for many, or one each?", and the module index lists it under
+If one can serve many and has a fixed price, the README has a part "One for many, or one each?", and the [module guide](../aws-module-guide.md#what-to-create-only-once) lists it under
 "What to create only once". It says what the sharing apps have in common: load, rights, restore and upgrades.
 
 #### Free and paid plans

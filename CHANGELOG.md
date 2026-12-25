@@ -9,7 +9,7 @@ this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 All AWS modules are written again to the [module standard](docs/module-standard/README.md). **Almost every input and output has
 changed, and AWS builds many resources again.** Read the README of a module before you move to this version. The
-[module index](modules/aws/README.md) lists all modules and says which ones still wait for their rework.
+[module index](modules/aws/README.md) lists all modules, and the [module guide](docs/aws-module-guide.md) says what each one does.
 
 ### Changed
 
