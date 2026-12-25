@@ -88,6 +88,10 @@ Only open work. What is built is in the README of each module, in the table "Bas
 - [ ] `security/cloudtrail`: an organization trail, network events, and if `root_used` arrives in us-east-1
 - [ ] `security/guardduty`: the extras that AWS turns on by itself, a scan of a file with a test virus, and `ai_protection` in a Region that has it
 - [ ] `security/macie`: a job with `sample_percent = 1`, and if automated discovery is on after the first apply
+- [ ] `storage/s3/multi-region-access-point`: a failover and back, a request with SigV4A by a role with `writer_policy_json` (its condition `s3:DataAccessPointArn` on the buckets), a role of another account, `only_from_vpc_ids` with a VPC endpoint, a changed bucket list with the same name, which must fail and keep the old one, and a second plan that shows no change
+- [ ] `network/route53/profile`: a zone, a rule, an interface endpoint with and without private DNS, query logs and a new firewall priority, a VPC of another account through `security/ram`, and a second plan that shows no change
+- [ ] `storage/s3/standard` with `access_grants`: a read and a write through `s3:GetDataAccess` by a role and by a group of the directory, a role that asks for another folder and is refused, another account, and a destroy of the bucket before the instance
+- [ ] `storage/s3/express`: a session that reads and one that writes, a role of another account, an access point with `prefixes` and `permissions`, the clean-up by `lifecycle.s3.amazonaws.com`, a list with a key, the alarm `bucket_size`, `encryption` from `customer_key` to `aws_key`, and a second plan that shows no change
 - [ ] `storage/s3/files`: the role with only the rights below `prefix` (the status must be `AVAILABLE`), a rule for a folder below `prefix`, a mount through an access point and one that is refused, a change in both directions, `allow_outside_vpc`, and a destroy right after a change
 - [ ] `storage/efs`: a copy in another Region, its alarm `replica_late`, and a mount without TLS, which must fail
 - [ ] `network/cloudfront`: each kind of origin, a function URL, `multi_tenant` with a certificate of AWS, `rollout`, and a second plan that shows no change
@@ -142,8 +146,12 @@ Check again after an upgrade. Not possible in 6.75.0:
 - [ ] `security/acm`: ACME endpoints
 - [ ] `security/guardduty`: entity lists with domain names, in place of the old IP lists
 - [ ] `security/macie`: automated discovery, and lists of allowed texts
+- [ ] `network/route53/profile`: `priority` for a second profile on a VPC, and DNSSEC, reverse DNS and the failure mode of DNS Firewall on the profile
+- [ ] `storage/s3/standard`: `access_grants` for an attribute of the login and for one app of IAM Identity Center
 - [ ] `storage/s3/files`: `forceDelete`, when the provider has it
 - [ ] `storage/efs`: more than one copy
+- [ ] `network/vpc`: `gateway_endpoints` for S3 Express (`s3express`), so that `storage/s3/express` needs no plain resource
+- [ ] `storage/s3/express`: a limit to the account for `lifecycle.s3.amazonaws.com`, when AWS documents one
 - [ ] `network/waf`: payments by bots, hiding data in samples, and the answer check of the login sets are in the provider, but not in the module yet
 - [ ] `compute/ec2`: keep a server when its terminate hook fails (`instance_lifecycle_policy`), IPv6, Linux users for Session Manager, and hibernation
 - [ ] `compute/eks`: S3 Files with the add-on `efs`, `control_plane_egress_mode`, placement groups, capacity reservations and network cards for machine learning (EFA) on nodes, and moving a cluster from `aws_key` to a key of yours

@@ -89,6 +89,7 @@ These have a fixed price, also without traffic, and one can serve many. Look for
 | `network/transit-gateway/hub`, `network/client-vpn`, `network/vpn`, `network/vpc-lattice` | Many VPCs and accounts | Networks that must never meet |
 | `network/global-accelerator` | Several apps on different ports | An app needs its own addresses |
 | `network/route53/resolver` with `endpoints` | All VPCs and accounts of a Region, through shared rules | Networks that must never meet |
+| `network/route53/profile` | All VPCs and accounts of a Region, through `security/ram` | `prod` and `dev`, both in the same account so that the fixed price is paid once |
 | `network/load-balancer` | Several apps, with a rule for each name or path | Another kind, much load, or apps that must not share a security group |
 | `network/waf` | Many load balancers and APIs of a Region, through `association_arns` | An app needs other rules |
 | `security/cloudtrail`, `security/config` | The whole account: a second one is paid again | - |
@@ -103,7 +104,7 @@ Not shareable: `database/rds/proxy` (one for each database, turn it on there wit
 
 ## 2. All modules
 
-120 modules. All of them follow the current standard, with a full example and the same README layout, except the 8 modules in
+123 modules. All of them follow the current standard, with a full example and the same README layout, except the 8 modules in
 [Data and analytics](#data-and-analytics).
 
 ### Organization
@@ -193,6 +194,8 @@ Settings that exist once for a whole account, or once for each Region of it.
 | [`storage/s3/table`](storage/s3/table) | S3 Tables | Tables for Athena, Spark and Redshift (Apache Iceberg), with copies to other Regions |
 | [`storage/s3/vector`](storage/s3/vector) | S3 Vectors | Vectors for AI search, also for Bedrock |
 | [`storage/s3/files`](storage/s3/files) | S3 Files | A bucket, or one folder of it, as a file system for servers, containers and functions |
+| [`storage/s3/express`](storage/s3/express) | S3 Express One Zone | A very fast bucket in one zone, for caches and machine learning. The files are lost when the zone is lost |
+| [`storage/s3/multi-region-access-point`](storage/s3/multi-region-access-point) | S3 | One address for buckets in several Regions, with failover |
 | [`storage/efs`](storage/efs) | EFS | A shared file system over several zones, with a folder for each app and a copy in another Region |
 | [`storage/backup`](storage/backup) | AWS Backup | A vault, and plans that say what is backed up, when and for how long. Copies, locks and restore tests |
 
@@ -242,6 +245,7 @@ Settings that exist once for a whole account, or once for each Region of it.
 | [`network/route53/resolver`](network/route53/resolver) | Route 53 | DNS between your VPCs and your data centre, shared rules, a log of all DNS queries, and DNS settings of a VPC |
 | [`network/arc`](network/arc) | Application Recovery Controller | Moves traffic out of a broken zone (free), moves an app to another Region step by step, and switches that work when a Region is down. **The last two have a fixed price** |
 | [`network/route53/dns-firewall`](network/route53/dns-firewall) | Route 53 | Blocks or reports DNS requests for bad domains, for many VPCs |
+| [`network/route53/profile`](network/route53/profile) | Route 53 | One set of DNS settings for many VPCs and accounts. **Has a high fixed price per hour** |
 | [`network/traffic-mirror`](network/traffic-mirror) | VPC | Copies network packets to an analysis tool |
 
 ### Messages and APIs
@@ -313,10 +317,6 @@ before you use one for the first time.
 | --- | --- | --- |
 | Network Firewall | A firewall for all traffic of a VPC. Costs money per hour | `network/security-group`, `network/route53/dns-firewall`, and an example in `network/transit-gateway/hub` |
 | DocumentDB elastic clusters | DocumentDB with shards, for very many writes | `database/documentdb`, or `database/dynamodb` for very many writes |
-| Route 53 Profiles | One set of DNS settings for many VPCs. Costs money per hour. Would be a new module, `network/route53/profile` | `security/ram` to share DNS rules |
-| S3 Express One Zone (directory buckets) | A very fast bucket in one zone. Would be a new module, `storage/s3/express` | `storage/s3/standard` |
-| S3 Access Grants | Access to files by person or group of IAM Identity Center. Would be inputs: the instance in `account-settings/s3`, because it exists once per account and Region, and the grants in `storage/s3/standard` | `access_points` of `storage/s3/standard` |
-| S3 Multi-Region Access Points | One address for buckets in several Regions. Would be a new module, `storage/s3/multi-region-access-point` | `replication` of `storage/s3/standard` |
 | Route 53 Global Resolver | DNS for clients anywhere, with filters. The provider has no resource for it yet. Would be a new module, `network/route53/global-resolver` | `network/route53/resolver` for DNS of a VPC |
 | Amazon Managed Grafana | Grafana dashboards | `observability/cloudwatch/dashboard` |
 | Amazon Managed Service for Prometheus | Prometheus metrics | CloudWatch metrics |

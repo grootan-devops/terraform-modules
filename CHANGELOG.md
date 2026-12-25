@@ -49,6 +49,10 @@ changed, and AWS builds many resources again.** Read the README of a module befo
   each add-on and app has its own role, and nobody gets hidden admin rights. **A running cluster cannot move to it.**
 - **Breaking:** `compute/ecs` is new from scratch. One call makes the cluster and all apps in `services`, on Fargate, Spot, managed servers or own EC2 servers. Each app has its own roles, scaling by CPU, memory, requests, queue, forecast
   and schedule, and rolling, blue/green, canary or linear releases. The module makes no security group any more. **Build the new cluster beside the old one** and move the users.
+- `storage/s3/express`: new module for S3 Express One Zone, a very fast bucket in one zone, with access points, clean-up, lists and alarms. A new name, zone or key fails at plan, because the files would be lost.
+- `storage/s3/multi-region-access-point`: new module for one address over buckets in several Regions, with failover, rights for other accounts and access only from your VPCs. The copies come from `replication` of `storage/s3/standard`.
+- `network/route53/profile`: new module for Route 53 Profiles, one set of DNS settings (private zones, Resolver rules, DNS Firewall, endpoints, query logs) for many VPCs and accounts. It has a high fixed price per hour.
+- S3 Access Grants: `access_grants` in `account-settings/s3` makes the instance of a Region, and `access_grants` in `storage/s3/standard` gives folders to roles and to people and groups of the company directory. Both are off by default. `security/iam/role` trusts the service with `sts:SetSourceIdentity`, which it needs.
 - `storage/s3/files`: new module for S3 Files, a bucket as a file system, with its role, entrances, access points, rights and alarms. `compute/lambda` can mount it.
 - `account-settings/ecs`: new module for the ECS defaults of an account and Region. Nothing changes until an input is set.
 - `network/load-balancer`: `ecs_release` on a rule or listener, so that Terraform leaves the traffic to a release of ECS, and the output `listener_rule_arns`.

@@ -30,7 +30,7 @@ terraform-modules/
     │   ├── observability/              # cloudwatch, resilience-hub
     │   ├── organization/               # the AWS organization. A module itself, not a group
     │   ├── security/                   # iam, kms, secrets-manager, ssm, cloudtrail, config, guardduty and more
-    │   └── storage/                    # backup, efs, s3 (files, standard, table, vector)
+    │   └── storage/                    # backup, efs, s3 (express, files, multi-region-access-point, standard, table, vector)
     └── oneuptime/                      # OneUptime monitors, on-call, status pages, workflows
         ├── <area>/                     # internal areas: alerts, incidents, monitors, oncall, status-pages, workflows
         └── workflows-templates/        # the teams-notification template

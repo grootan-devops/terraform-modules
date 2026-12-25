@@ -28,7 +28,7 @@ modules with the same base name never use the same name:
 | Dashboard | `<application>-<environment>-<name>-<label>` | `shop-prod-orders-overview` |
 
 - The Region is in the name of a role because IAM is the same for all Regions. `security/iam/role` shortens a name above 64 characters.
-- `transit-gateway/hub` uses `transit-gateway`, `ses/sending` uses `ses-sending` and `ses/receiving` uses `ses-receiving`, `storage/s3/files` uses `s3-files`, `ai/agentcore/gateway` uses `agentcore-gateway`, and `account-settings/bedrock` uses `bedrock-account`: the folder name alone would say too little. `security/iam/role` and `observability/cloudwatch/alarm` take the name as the caller gives it.
+- `transit-gateway/hub` uses `transit-gateway`, `ses/sending` uses `ses-sending` and `ses/receiving` uses `ses-receiving`, `storage/s3/files` uses `s3-files`, `storage/s3/express` uses `s3-express`, `ai/agentcore/gateway` uses `agentcore-gateway`, and `account-settings/bedrock` uses `bedrock-account`: the folder name alone would say too little. `security/iam/role` and `observability/cloudwatch/alarm` take the name as the caller gives it.
 
 ### Log groups
 
@@ -57,6 +57,9 @@ validate the length of the full name at plan.
 | `aws_bedrockagent_knowledge_base`, `aws_bedrockagent_data_source` | 1–100 | letters, digits, single `-` or `_`, not at the start or end | No truncation: a longer name fails at plan. The name of a source is its label |
 | `aws_bedrockagentcore_harness`, `aws_bedrockagentcore_agent_runtime`, `aws_bedrockagentcore_memory` | 1–40 for a harness, 1–48 for the others | starts with a letter; letters, digits and `_` | `<application>_<environment>_<name>`, with each `-` as `_`. No truncation: a longer name fails at plan, and the caller sets `agent_name` or `memory.name` |
 | `aws_bedrockagentcore_gateway` | 1–48 in the module | letters, digits, single `-` | No truncation: a longer name fails at plan, and the caller sets `gateway_name` |
+| `aws_s3_directory_bucket` | 3–63 with `--<zone_id>--x-s3` | lowercase, digits, hyphen | No truncation: a longer name fails at plan, and the caller sets `bucket_name`. An access point has at most 50 characters before `--<zone_id>--xa-s3` |
+| `aws_s3control_multi_region_access_point` | 3–50 | lowercase, digits, hyphen, none at the start or end | No truncation: a longer name fails at plan, and the caller sets `access_point_name` |
+| `aws_route53profiles_profile` | 1–64 | starts with a letter in the module; letters, digits, `_` and `-` | No truncation: a longer name fails at plan. Names of its connections are cut to 58 characters, then `-`, then a 5-character MD5 |
 | `aws_kms_alias` | 1–256 including `alias/` | `^alias/[a-zA-Z0-9/_-]+$`; must not begin with `alias/aws/` | No truncation; validate the rendered alias at plan time. A rename replaces the alias (`name` is ForceNew), not the key, so consumers reference the key ARN |
 
 ```hcl
