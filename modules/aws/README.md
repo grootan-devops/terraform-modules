@@ -104,7 +104,7 @@ Not shareable: `database/rds/proxy` (one for each database, turn it on there wit
 
 ## 2. All modules
 
-124 modules. All of them follow the current standard, with a full example and the same README layout, except 6 modules in
+124 modules. All of them follow the current standard, with a full example and the same README layout, except 5 modules in
 [Data and analytics](#data-and-analytics).
 
 ### Organization
@@ -269,7 +269,7 @@ Settings that exist once for a whole account, or once for each Region of it.
 
 ### Data and analytics
 
-`analytics/glue` and `analytics/athena` are finished. The others wait for their rework: their inputs may still change, and the tests
+`analytics/glue`, `analytics/athena` and `analytics/lake-formation` are finished. The others wait for their rework: their inputs may still change, and the tests
 of some fail. Run `make verify MODULE=<path>` before you use one of them for the first time.
 
 | Module | Service | What it does |
@@ -278,7 +278,7 @@ of some fail. Run `make verify MODULE=<path>` before you use one of them for the
 | [`analytics/firehose`](analytics/firehose) | Data Firehose | Delivers data to S3, Redshift, OpenSearch, Splunk or an HTTPS address |
 | [`analytics/glue`](analytics/glue) | Glue | Spark jobs that extract, clean and join data, crawlers, connections, the list of tables, quality rules, triggers and schemas |
 | [`analytics/athena`](analytics/athena) | Athena | SQL on files in S3, Glue tables and S3 Tables, with a limit for each query, saved queries and policies for users |
-| [`analytics/lake-formation`](analytics/lake-formation) | Lake Formation | Who may read which table of a data lake |
+| [`analytics/lake-formation`](analytics/lake-formation) | Lake Formation | Who may see which table, column or row of a data lake, by name or by tag, also for other accounts |
 | [`analytics/redshift`](analytics/redshift) | Redshift Serverless | A data warehouse. Not with nodes that you choose |
 | [`analytics/opensearch/domain`](analytics/opensearch/domain) | OpenSearch Service | Search and log analysis, with nodes that you choose |
 | [`analytics/opensearch/serverless`](analytics/opensearch/serverless) | OpenSearch Serverless | The same without nodes, also for vectors |

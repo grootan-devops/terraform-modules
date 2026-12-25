@@ -178,7 +178,7 @@ Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that s
 | Left out | Reason |
 | --- | --- |
 | Copies to another Region than the main one | One place for all logs is the normal case, and it keeps the module simple |
-| Changes in Lake Formation, such as administrators | They belong to the account: `analytics/lake-formation` |
+| Changes in Lake Formation, such as administrators | They belong to the account: `lake_formation.admins` of `account-settings/data-catalog` |
 | Finding threats in the logs | `security/guardduty` and `security/security-hub` |
 
 #### What this module cannot set
@@ -510,7 +510,7 @@ AWS has no ID for a data lake besides its ARN, so there is no `id`.
 | --- | --- | --- |
 | `arn` | ARN of the data lake in the main Region | No |
 | `bucket_arns` | Region to the ARN of the bucket. For `inline_policies` of `security/iam/role` | No |
-| `metastore_role_arn` | For `data_lake_admins` of `analytics/lake-formation`. AWS asks for it with `copy_to_main_region` | No |
+| `metastore_role_arn` | For `lake_formation.admins` of `account-settings/data-catalog`. AWS asks for it with `copy_to_main_region` | No |
 | `custom_sources` | `<name>-<region>` to `{ role_arn, location }`, for the tool that writes | No |
 | `subscribers` | Label to `{ role_arn, resource_share_arn, resource_share_name, endpoint }`, for the reader | No |
 | `alarm_arns` | Alarm key to ARN, for a composite alarm | No |

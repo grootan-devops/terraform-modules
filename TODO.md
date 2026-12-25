@@ -90,6 +90,7 @@ Only open work. What is built is in the README of each module, in the table "Bas
 - [ ] `security/macie`: a job with `sample_percent = 1`, and if automated discovery is on after the first apply
 - [ ] `account-settings/data-catalog`: the encryption role with a table that a user without key rights opens, if Glue sends `aws:SourceAccount` for it, a second plan with `aws_key` that shows no change, a change of `default_access` both ways, `cross_account_version = 5` and then a destroy, a role of another account through `catalog_access`, and the alerts
 - [ ] `analytics/glue`: a job that reads bronze and writes silver in S3 Tables and is refused for gold, `lake_formation`, bookmarks, a JDBC connection with a secret ARN and a network, a Kinesis stream, the two log groups of a job, a crawler, `optimize`, each alert, and a second plan that shows no change after a job wrote to an Iceberg table
+- [ ] `analytics/lake-formation`: a second plan that shows no change for each kind of grant (all six rights on a table may come back as `ALL`), a query by a role with `without_columns` and with `rows`, a grant and a tag on S3 Tables, `opt_in` in a hybrid location, a group of IAM Identity Center, another account, and if a removed grant is really gone
 - [ ] `analytics/athena`: a query by a role with `user_policy_json` on a Glue table and on S3 Tables, with IAM and with Lake Formation, a write to S3 Tables with `writer_policy_json` and managed results with your own key, if `SUM(ProcessedBytes)` counts each query once, the spelling of the state `CANCELLED` in events, `capacity` and its removal, `identity_center`, and a second plan that shows no change
 - [ ] `storage/s3/multi-region-access-point`: a failover and back, a request with SigV4A by a role with `writer_policy_json` (its condition `s3:DataAccessPointArn` on the buckets), a role of another account, `only_from_vpc_ids` with a VPC endpoint, a changed bucket list with the same name, which must fail and keep the old one, and a second plan that shows no change
 - [ ] `network/route53/profile`: a zone, a rule, an interface endpoint with and without private DNS, query logs and a new firewall priority, a VPC of another account through `security/ram`, and a second plan that shows no change
@@ -151,13 +152,13 @@ Check again after an upgrade. Not possible in 6.75.0:
 - [ ] `security/macie`: automated discovery, and lists of allowed texts
 - [ ] `account-settings/data-catalog`: other accounts and apps for the connection to IAM Identity Center, `IdpSettings`, and auto-discovery of the catalog
 - [ ] `analytics/glue`: worker types with `.GRAVITON`, connections with `INSTANCE_URL` (Salesforce, Zendesk and more), zero-ETL integrations, and schedules for quality rules
+- [ ] `analytics/lake-formation`: single users of IAM Identity Center, saved LF-Tag expressions in grants, and rights on a whole catalog
 - [ ] `analytics/athena`: data catalogs of the type `FEDERATED`, and the engine DuckDB when it is no longer a preview
 - [ ] `network/route53/profile`: `priority` for a second profile on a VPC, and DNSSEC, reverse DNS and the failure mode of DNS Firewall on the profile
 - [ ] `storage/s3/standard`: `access_grants` for an attribute of the login and for one app of IAM Identity Center
 - [ ] `storage/s3/files`: `forceDelete`, when the provider has it
 - [ ] `storage/efs`: more than one copy
 - [ ] `analytics/glue`: retention and key of the shared log groups `/aws-glue/crawlers` and `/aws-glue/iceberg-...`, best once per account and Region
-- [ ] `analytics/lake-formation`: remove its catalog encryption and data lake settings, which `account-settings/data-catalog` owns
 - [ ] `storage/s3/express`: a limit to the account for `lifecycle.s3.amazonaws.com`, when AWS documents one
 - [ ] `network/waf`: payments by bots, hiding data in samples, and the answer check of the login sets are in the provider, but not in the module yet
 - [ ] `compute/ec2`: keep a server when its terminate hook fails (`instance_lifecycle_policy`), IPv6, Linux users for Session Manager, and hibernation

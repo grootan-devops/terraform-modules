@@ -10,20 +10,22 @@ terraform {
 }
 
 provider "aws" {
-  region = "us-east-1"
+  region = "eu-west-1"
 }
 
-# The key comes from security/kms at the root of the stack.
-module "lake" {
+module "data_access" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/analytics/lake-formation?ref=<version>"
 
-  application      = "shop"
-  environment      = "dev"
-  name             = "lake"
-  kms_key_arn      = "arn:aws:kms:us-east-1:111122223333:key/1234abcd-12ab-34cd-86ef-1234567890ab"
-  data_lake_admins = ["arn:aws:iam::111122223333:role/lake-admin"]
-}
+  application = "shop"
+  environment = "dev"
+  name        = "lake"
 
-output "catalog_arn" {
-  value = module.lake.arn
+  grants = {
+    analysts = {
+      to              = { analysts = "arn:aws:iam::111122223333:role/analysts" }
+      database        = "gold"
+      tables          = ["customers"]
+      without_columns = ["email"]
+    }
+  }
 }

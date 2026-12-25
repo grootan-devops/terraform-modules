@@ -223,7 +223,8 @@ table buckets of the account and Region, also old ones, then appear in Athena, R
 - **Lake Formation mode** registers `bucket/*` with Lake Formation, with privileged access for the Terraform role, as
   AWS does. The Terraform role needs `lakeformation:RegisterResource`,
   `lakeformation:RegisterResourceWithPrivilegedAccess` and `lakeformation:CreateCatalog`, or is a data lake
-  administrator. Grants are not part of this module, and `analytics/lake-formation` cannot grant on this catalog yet.
+  administrator. Grants are not part of this module: use `table_bucket_arn` in `grants` of
+  `analytics/lake-formation`.
 - **The role:** it trusts `lakeformation.amazonaws.com` for this account and holds the S3 Tables actions that AWS
   lists, also the ones that create and delete. Lake Formation grants limit what a user gets. Name the keys of your table
   buckets in `kms_key_arns`, add policies with `managed_policy_arns`, cap it with `permissions_boundary_arn`, or bring
