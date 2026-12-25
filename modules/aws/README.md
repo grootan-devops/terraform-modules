@@ -104,7 +104,7 @@ Not shareable: `database/rds/proxy` (one for each database, turn it on there wit
 
 ## 2. All modules
 
-123 modules. All of them follow the current standard, with a full example and the same README layout, except the 8 modules in
+124 modules. All of them follow the current standard, with a full example and the same README layout, except 6 modules in
 [Data and analytics](#data-and-analytics).
 
 ### Organization
@@ -132,6 +132,7 @@ Settings that exist once for a whole account, or once for each Region of it.
 | [`account-settings/ecs`](account-settings/ecs) | ECS | Defaults for all clusters: metrics, updates of Fargate, IPv6, FIPS, log mode | Once per account and Region |
 | [`account-settings/api-gateway`](account-settings/api-gateway) | API Gateway | Lets REST and WebSocket APIs write logs | Once per account and Region |
 | [`account-settings/bedrock`](account-settings/bedrock) | Bedrock, AgentCore | Form and terms of models, logs of all model calls, one guardrail for every call, key of the token vault | Once per account and Region. Form and terms once per account |
+| [`account-settings/data-catalog`](account-settings/data-catalog) | Glue, Lake Formation | Encryption of the Data Catalog, admins and defaults of Lake Formation, sharing the catalog | Once per account and Region |
 
 ### Security and access
 
@@ -268,15 +269,15 @@ Settings that exist once for a whole account, or once for each Region of it.
 
 ### Data and analytics
 
-These modules wait for their rework: their inputs may still change, and the tests of some fail. Run `make verify MODULE=<path>`
-before you use one for the first time.
+`analytics/glue` and `analytics/athena` are finished. The others wait for their rework: their inputs may still change, and the tests
+of some fail. Run `make verify MODULE=<path>` before you use one of them for the first time.
 
 | Module | Service | What it does |
 | --- | --- | --- |
 | [`analytics/kinesis`](analytics/kinesis) | Kinesis | A data stream that several apps can read |
 | [`analytics/firehose`](analytics/firehose) | Data Firehose | Delivers data to S3, Redshift, OpenSearch, Splunk or an HTTPS address |
-| [`analytics/glue`](analytics/glue) | Glue | Data Catalog, crawlers and Spark jobs |
-| [`analytics/athena`](analytics/athena) | Athena | SQL on files in S3 |
+| [`analytics/glue`](analytics/glue) | Glue | Spark jobs that extract, clean and join data, crawlers, connections, the list of tables, quality rules, triggers and schemas |
+| [`analytics/athena`](analytics/athena) | Athena | SQL on files in S3, Glue tables and S3 Tables, with a limit for each query, saved queries and policies for users |
 | [`analytics/lake-formation`](analytics/lake-formation) | Lake Formation | Who may read which table of a data lake |
 | [`analytics/redshift`](analytics/redshift) | Redshift Serverless | A data warehouse. Not with nodes that you choose |
 | [`analytics/opensearch/domain`](analytics/opensearch/domain) | OpenSearch Service | Search and log analysis, with nodes that you choose |
@@ -306,7 +307,6 @@ before you use one for the first time.
 
 | Planned module | What it will do |
 | --- | --- |
-| `account-settings/data-catalog` | Settings of the Glue Data Catalog and Lake Formation that exist once per account and Region |
 | `analytics/pipeline` | Connects Lambda, Glue, Batch, ECS and other steps to one pipeline, with triggers, stages and a query section |
 | `analytics/redshift/cluster` | Redshift with nodes. Today's `analytics/redshift` becomes `analytics/redshift/serverless` |
 | `analytics/opensearch/ingestion` | Collects, changes and loads data into OpenSearch |
@@ -325,7 +325,7 @@ before you use one for the first time.
 | Amazon EMR | Spark, Hadoop, Trino and Hive | `analytics/glue`, `analytics/athena` or `analytics/redshift` |
 | Amazon Timestream for InfluxDB | Time series. The other kind, LiveAnalytics, is closed to new customers | - |
 | Amazon FSx | Ready-made file systems: Windows File Server, Lustre, NetApp ONTAP and OpenZFS | `storage/efs` or `storage/s3/files` for Linux |
-| Amazon AppFlow | Copies data between SaaS apps, such as Salesforce, and AWS without code | `analytics/glue` |
+| Amazon AppFlow | Copies data between SaaS apps, such as Salesforce, Zendesk or SAP, and AWS without code. Build it when a project needs one of them, because Terraform cannot make these connections in Glue yet | A script in `analytics/glue` or `compute/lambda` that reads the API |
 | AWS End User Messaging | Sends SMS, voice and WhatsApp messages from an app | `integration/ses/sending` for email |
 | Amazon MQ | RabbitMQ and ActiveMQ | `integration/sqs`, `integration/sns` or `integration/eventbridge/event-bus` |
 | Managed Workflows for Apache Airflow | Airflow | `integration/step-functions` |

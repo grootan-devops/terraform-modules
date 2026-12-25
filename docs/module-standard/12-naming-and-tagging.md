@@ -60,6 +60,8 @@ validate the length of the full name at plan.
 | `aws_s3_directory_bucket` | 3–63 with `--<zone_id>--x-s3` | lowercase, digits, hyphen | No truncation: a longer name fails at plan, and the caller sets `bucket_name`. An access point has at most 50 characters before `--<zone_id>--xa-s3` |
 | `aws_s3control_multi_region_access_point` | 3–50 | lowercase, digits, hyphen, none at the start or end | No truncation: a longer name fails at plan, and the caller sets `access_point_name` |
 | `aws_route53profiles_profile` | 1–64 | starts with a letter in the module; letters, digits, `_` and `-` | No truncation: a longer name fails at plan. Names of its connections are cut to 58 characters, then `-`, then a 5-character MD5 |
+| `aws_athena_workgroup` | 1–128 | letters, digits, `.`, `_`, `-` | No truncation: a longer name fails at plan |
+| `aws_glue_catalog_database` | 1–255 | lowercase, digits, `_` | `<application>_<environment>_<name>_<label>`, with each `-` as `_`. The caller can set `databases[*].name` |
 | `aws_kms_alias` | 1–256 including `alias/` | `^alias/[a-zA-Z0-9/_-]+$`; must not begin with `alias/aws/` | No truncation; validate the rendered alias at plan time. A rename replaces the alias (`name` is ForceNew), not the key, so consumers reference the key ARN |
 
 ```hcl

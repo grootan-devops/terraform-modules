@@ -1,44 +1,89 @@
-output "kms_key_arn" {
-  description = "ARN of the customer managed KMS key that encrypts the catalog, job logs and S3 writes, read back from the key. Never null."
-  value       = data.aws_kms_key.this.arn
-}
-
 output "database_names" {
-  description = "Catalog database names keyed by the catalog_databases key."
-  value       = { for key, database in aws_glue_catalog_database.this : key => database.name }
+  description = "Label of each database to its name, for SQL, and for database_names of other modules such as analytics/lake-formation."
+  type        = map(string)
+  value       = local.database_names
 }
 
-output "security_configuration_name" {
-  description = "Name of the security configuration that encrypts crawler and job logs and S3 writes."
-  value       = aws_glue_security_configuration.this.name
-}
-
-output "crawler_names" {
-  description = "Crawler names keyed by the crawlers key."
-  value       = { for key, crawler in aws_glue_crawler.this : key => crawler.name }
-}
-
-output "crawler_arns" {
-  description = "Crawler ARNs keyed by the crawlers key."
-  value       = { for key, crawler in aws_glue_crawler.this : key => crawler.arn }
+output "table_names" {
+  description = "Label of each table to <database>.<table>, for SQL."
+  type        = map(string)
+  value       = { for label, table in merge(aws_glue_catalog_table.iceberg, aws_glue_catalog_table.files) : label => "${table.database_name}.${table.name}" }
 }
 
 output "job_names" {
-  description = "Job names keyed by the jobs key."
-  value       = { for key, job in aws_glue_job.this : key => job.name }
+  description = "Label of each job to its name, to start it from Step Functions, analytics/pipeline or an app."
+  type        = map(string)
+  value       = { for label, job in aws_glue_job.this : label => job.name }
 }
 
 output "job_arns" {
-  description = "Job ARNs keyed by the jobs key."
-  value       = { for key, job in aws_glue_job.this : key => job.arn }
+  description = "Label of each job to its ARN, for the policy of whoever starts it."
+  type        = map(string)
+  value       = { for label, job in aws_glue_job.this : label => job.arn }
+}
+
+output "job_role_arns" {
+  description = "Label of each job to the ARN of its role, for bucket policies, key policies and grants of Lake Formation."
+  type        = map(string)
+  value       = { for label, job in var.jobs : label => job.role == null ? module.job_roles[label].arn : job.role.arn }
+}
+
+output "crawler_names" {
+  description = "Label of each crawler to its name, to start it."
+  type        = map(string)
+  value       = { for label, crawler in aws_glue_crawler.this : label => crawler.name }
+}
+
+output "crawler_arns" {
+  description = "Label of each crawler to its ARN, for the policy of whoever starts it."
+  type        = map(string)
+  value       = { for label, crawler in aws_glue_crawler.this : label => crawler.arn }
+}
+
+output "crawler_role_arns" {
+  description = "Label of each crawler to the ARN of its role, for bucket policies, key policies and grants of Lake Formation."
+  type        = map(string)
+  value       = { for label, crawler in var.crawlers : label => crawler.role == null ? module.crawler_roles[label].arn : crawler.role.arn }
 }
 
 output "connection_names" {
-  description = "Connection names keyed by the connections key."
-  value       = { for key, connection in aws_glue_connection.this : key => connection.name }
+  description = "Label of each connection to its name, for scripts."
+  type        = map(string)
+  value       = { for label, connection in aws_glue_connection.this : label => connection.name }
 }
 
-output "connection_arns" {
-  description = "Connection ARNs keyed by the connections key."
-  value       = { for key, connection in aws_glue_connection.this : key => connection.arn }
+output "quality_rule_names" {
+  description = "Label of each entry of quality_rules to its name, for arguments of a job."
+  type        = map(string)
+  value       = { for label, rules in aws_glue_data_quality_ruleset.this : label => rules.name }
+}
+
+output "workflow_names" {
+  description = "Label of each workflow to its name."
+  type        = map(string)
+  value       = { for label, workflow in aws_glue_workflow.this : label => workflow.name }
+}
+
+output "workflow_arns" {
+  description = "Label of each workflow to its ARN, for a rule of integration/eventbridge/rules that starts it."
+  type        = map(string)
+  value       = { for label, workflow in aws_glue_workflow.this : label => workflow.arn }
+}
+
+output "schema_arns" {
+  description = "Label of each schema to its ARN, for producers and consumers."
+  type        = map(string)
+  value       = { for label, schema in aws_glue_schema.this : label => schema.arn }
+}
+
+output "alarm_arns" {
+  description = "Alarm key to alarm ARN, for a composite alarm. Empty when alarms are off."
+  type        = map(string)
+  value       = module.alarms.alarm_arns
+}
+
+output "alert_rule_arns" {
+  description = "Rule of each alert to its ARN, <label>-<kind>. Use it in the policy of the SNS topic."
+  type        = map(string)
+  value       = { for key, rule in aws_cloudwatch_event_rule.alert : key => rule.arn }
 }
