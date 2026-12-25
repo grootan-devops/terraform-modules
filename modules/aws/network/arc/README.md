@@ -9,7 +9,7 @@ With only the required inputs it creates nothing and costs nothing.
 
 ```mermaid
 flowchart LR
-  lb[network/load-balancer, compute/ec2, compute/eks/cluster] -->|resource_arn| auto["aws_arczonalshift_zonal_autoshift_configuration.this"]
+  lb[network/load-balancer, compute/ec2, compute/eks] -->|resource_arn| auto["aws_arczonalshift_zonal_autoshift_configuration.this"]
   alarms[observability/cloudwatch/alarm] -->|outcome_alarm_arns| auto
   alarms -->|alarms, triggers| plan["aws_arcregionswitch_plan.this[key]"]
   role["module.role[key], security/iam/role"] -->|execution_role| plan
@@ -45,7 +45,7 @@ for the most critical ones.
 #### Zonal autoshift
 
 1. The app needs enough servers in every zone to live without one of them.
-2. Allow zonal shift at the resource: `zonal_shift = true` in `network/load-balancer`, `ha.zonal_shift` in `compute/eks/cluster`. An Auto Scaling group must
+2. Allow zonal shift at the resource: `zonal_shift = true` in `network/load-balancer`, `zonal_shift = true` in `compute/eks`. An Auto Scaling group must
    allow it too.
 3. Add an entry with an alarm that shows if your users suffer.
 

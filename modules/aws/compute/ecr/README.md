@@ -15,7 +15,7 @@ flowchart LR
   key[security/kms] -->|kms_key_arn| repo
   repo --> life["aws_ecr_lifecycle_policy.this[key]"]
   repo --> policy["aws_ecr_repository_policy.this[key]"]
-  repo -->|repository_urls| use[compute/ecs, compute/lambda, compute/eks/cluster]
+  repo -->|repository_urls| use[compute/ecs, compute/lambda, compute/eks]
   repo -->|push_policy_json| role[security/iam/role of the pipeline]
   pubd[public_defaults] --> pub["aws_ecrpublic_repository.this[key]"]
   pubs[public_repositories] -->|overrides| pub
