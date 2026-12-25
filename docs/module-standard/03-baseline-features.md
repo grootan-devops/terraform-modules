@@ -76,6 +76,8 @@ variable "alarms" {
 - **Metrics and events:** if the service has both, offer both. An event such as a failed build has no metric that shows it.
 - **Only the module's own resources.** An alarm, alert, log delivery or policy names what the module creates, never the whole account,
   unless the setting itself is for the account.
+- **One event in an alert:** EventBridge knows `$or` only with two or more entries. With one entry the alert never comes, so write the
+  pattern without `$or` then. Test an alert with one event. Example: `security/guardduty/alerts.tf`.
 - **EventBridge and an encrypted topic:** the key policy takes only `kms:EncryptionContext:aws:sns:topicArn` as the condition. AWS
   does not support `aws:SourceAccount` and `aws:SourceArn` there, and messages would not arrive.
 

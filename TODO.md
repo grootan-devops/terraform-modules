@@ -62,7 +62,10 @@ Only open work. What is built is in the README of each module, in the table "Bas
 - [ ] `compute/eks`: a second plan that shows no change, all add-ons with their own role, a mount of S3 and EFS, the disk driver with an own key, the autoscaler, an upgrade by one version, `newest_image`, a capability, and if the metrics have the dimension `ClusterName`
 - [ ] `compute/lambda`: a second plan that shows no change, a release by the deployer role, each event source, `capacity_provider` with an own key and without an alias, S3 Files, durable runs with an own key, and if the spillover metric has the dimension `FunctionName` alone
 - [ ] `compute/lambda`: `provisioned_scaling` by load and by schedule, a second plan after AWS changed the number, and a higher `provisioned_concurrency` with only schedules
+- [ ] `compute/lambda`: `release` with the deployer role: canary, linear, a test function, an alarm that takes the old version back, and a release together with `provisioned_concurrency`
 - [ ] Scaling with `schedules` in `database/{rds/aurora,neptune,elasticache/cluster,dynamodb,keyspaces}`: a schedule that runs, and a second plan after it that shows no change
+- [ ] `compute/ecs`: an app on Fargate with an own key, a second plan after a canary and linear release, a queue that starts the first copy from 0, a schedule that runs, taking away the last hook or Service Connect, moving an app between Fargate and servers, `terraform state mv` for `managed_by`, and for managed servers the key of their disks and the dimensions of `<label>_full`
+- [ ] `account-settings/ecs`: a destroy with `fargate_update_windows`, and `ipv6_addresses`
 - [ ] `compute/batch`: servers with a key of yours, access to an EKS cluster, and the account condition in the trust of the execution role
 - [ ] `compute/lambda-web`, `compute/lambda-microvm`: `lambda:PassNetworkConnector` limited to one connector
 - [ ] `integration/ses/sending`: look if the DKIM records come back in the first apply
@@ -144,6 +147,7 @@ Check again after an upgrade. Not possible in 6.75.0:
 - [ ] `compute/eks`: S3 Files with the add-on `efs`, `control_plane_egress_mode`, placement groups, capacity reservations and network cards for machine learning (EFA) on nodes, and moving a cluster from `aws_key` to a key of yours
 - [ ] `security/iam/role`: `sts:TagSession` for `capabilities.eks.amazonaws.com`, so that `compute/eks` needs no own role for capabilities
 - [ ] `compute/lambda`: schema registries for Kafka, Kinesis consumers, and `S3ObjectStorageMode`, `ConsumptionMode`, `DirectS3Read` and `PropagateTags`, when the provider has them
+- [ ] `compute/ecs`: `monitoring` for faster scaling, `earlySuccessCriteria`, thresholds of the circuit breaker, daemons that are not critical, type and speed of the disks of managed servers, and removing alarms, hooks and the default namespace, when the provider has them
 - [ ] `compute/batch`: ECS Managed Instances (`managedInstancesProvider`), `updateToLatestImageVersion`, the ordered instance strategies, and `accessEntry` for EKS clusters that are not in `API` mode, when the provider has them
 - [ ] `compute/lambda-microvm`: KMS key, size, hooks, build logs and x86, when the provider has them
 - [ ] `compute/lambda-web`, `compute/lambda-microvm`: tags and fixed public addresses of the network connector, when the provider has them

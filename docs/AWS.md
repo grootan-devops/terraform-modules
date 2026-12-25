@@ -22,6 +22,7 @@ All AWS modules are organized into functional domain categories under `modules/a
 | | [`modules/aws/account-settings/sns`](../modules/aws/account-settings/sns) | `aws_sns_sms_preferences` | SMS Spending Limit |
 | | [`modules/aws/account-settings/backup`](../modules/aws/account-settings/backup) | `aws_backup_region_settings`, `aws_backup_global_settings` | Backups for Every Service |
 | | [`modules/aws/account-settings/ecr`](../modules/aws/account-settings/ecr) | `aws_ecr_registry_scanning_configuration`, `aws_ecr_replication_configuration`, `aws_ecr_registry_policy`, `aws_ecr_account_setting` | Scan Every Image |
+| | [`modules/aws/account-settings/ecs`](../modules/aws/account-settings/ecs) | `aws_ecs_account_setting_default` | Account Baseline |
 | | [`modules/aws/account-settings/api-gateway`](../modules/aws/account-settings/api-gateway) | `aws_api_gateway_account` | API Logging |
 | | [`modules/aws/account-settings/bedrock`](../modules/aws/account-settings/bedrock) | `aws_bedrock_model_invocation_logging_configuration`, `aws_bedrock_enforced_guardrail_configuration`, `aws_bedrock_foundation_model_agreement`, `aws_bedrockagentcore_token_vault_cmk` | Model Logs, Guardrail for Every Call |
 | **AI** | [`modules/aws/ai/bedrock`](../modules/aws/ai/bedrock) | `aws_bedrock_guardrail`, `aws_bedrock_guardrail_version`, `aws_bedrock_guardrail_resource_policy`, `aws_bedrock_inference_profile` | Filters on by Default, KMS-encrypted |
@@ -33,9 +34,9 @@ All AWS modules are organized into functional domain categories under `modules/a
 | **Compute** | [`modules/aws/compute/batch`](../modules/aws/compute/batch) | `aws_batch_compute_environment`, `aws_batch_job_queue`, `aws_batch_job_definition`, `aws_batch_scheduling_policy`, `aws_launch_template`, `aws_scheduler_schedule`, `aws_cloudwatch_event_rule` | One role for each job, no public address, encrypted disks and IMDSv2 on servers |
 | | [`modules/aws/compute/ec2`](../modules/aws/compute/ec2) | `aws_instance`, `aws_autoscaling_group`, `aws_launch_template`, `aws_ebs_volume`, `aws_eip` | IMDSv2 only, KMS-encrypted, no SSH key, private |
 | | [`modules/aws/compute/ecr`](../modules/aws/compute/ecr) | `aws_ecr_repository`, `aws_ecr_lifecycle_policy`, `aws_ecrpublic_repository`, `aws_ecr_pull_through_cache_rule` | Fixed Tags, KMS-encrypted |
-| | [`modules/aws/compute/ecs`](../modules/aws/compute/ecs) | `aws_ecs_cluster`, `aws_ecs_task_definition`, `aws_ecs_service` | AWS Container Security |
+| | [`modules/aws/compute/ecs`](../modules/aws/compute/ecs) | `aws_ecs_cluster`, `aws_ecs_service`, `aws_ecs_task_definition`, `aws_ecs_capacity_provider`, `aws_ecs_daemon`, `aws_appautoscaling_target` | Private, KMS-encrypted, own roles for each app |
 | | [`modules/aws/compute/eks`](../modules/aws/compute/eks) | `aws_eks_cluster`, `aws_eks_node_group`, `aws_eks_addon`, `aws_eks_access_entry`, `aws_eks_pod_identity_association` | Private API, KMS-encrypted, IMDSv2, one role for each add-on and app |
-| | [`modules/aws/compute/lambda`](../modules/aws/compute/lambda) | `aws_lambda_function`, `aws_lambda_alias`, `aws_lambda_event_source_mapping`, `aws_lambda_function_url`, `aws_lambda_capacity_provider` | Private, KMS-encrypted, least privilege, no deprecated runtimes |
+| | [`modules/aws/compute/lambda`](../modules/aws/compute/lambda) | `aws_lambda_function`, `aws_lambda_alias`, `aws_lambda_event_source_mapping`, `aws_lambda_function_url`, `aws_lambda_capacity_provider`, `aws_codedeploy_deployment_group` | Private, KMS-encrypted, least privilege, no deprecated runtimes |
 | | [`modules/aws/compute/lambda-microvm`](../modules/aws/compute/lambda-microvm) | `aws_lambdamicrovms_image`, `aws_lambdacore_network_connector` | A policy limited to one image, a token for each request |
 | | [`modules/aws/compute/lambda-web`](../modules/aws/compute/lambda-web) | `aws_lambdaweb_function`, `aws_lambdaweb_function_revision`, `aws_lambdaweb_function_endpoint`, `aws_lambdaweb_resource_policy`, `aws_lambdacore_network_connector` | IAM signature by default |
 | **Database** | [`modules/aws/database/dynamodb`](../modules/aws/database/dynamodb) | `aws_dynamodb_table`, `aws_dynamodb_resource_policy`, `aws_appautoscaling_policy`, `aws_dynamodb_kinesis_streaming_destination` | CIS DynamoDB 1.1 |
@@ -272,6 +273,16 @@ module "db" {
 }
 
 # 5. Containerized Compute Workload (Compute)
+module "app_security_group" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/security-group?ref=<version>"
+
+  application = "core"
+  environment = "prod"
+  name        = "app"
+  description = "Containers of the app"
+  vpc_id      = module.vpc.id
+}
+
 module "ecs" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/compute/ecs?ref=<version>"
 
@@ -280,17 +291,15 @@ module "ecs" {
   name        = "cluster"
 
   kms_key_arn = module.kms.arn
-  vpc_id      = module.vpc.id
+  network     = { subnet_ids = module.vpc.subnet_ids["app"], security_group_ids = [module.app_security_group.id] }
 
   services = {
-    backend-api = {
-      cpu               = 1024
-      memory            = 2048
-      subnet_ids        = module.vpc.subnet_ids["app"]
-      assign_public_ip  = false
-      container_port    = 8080
-      image             = "123456789012.dkr.ecr.us-west-2.amazonaws.com/api:v1.2.0"
-      desired_count     = 3
+    api = {
+      image      = "111122223333.dkr.ecr.us-west-2.amazonaws.com/api:1.2.0"
+      port       = 8080
+      vcpus      = 1
+      memory_mib = 2048
+      copies     = { min = 3, max = 10 }
       environment_variables = {
         DB_HOST   = module.db.endpoint
         S3_BUCKET = module.app_storage.bucket_name

@@ -18,10 +18,10 @@ terraform-modules/
 │   └── testing.md                      # make verify, the gate, test levels and test shapes
 └── modules/
     ├── aws/                            # AWS infrastructure modules
-    │   ├── account-settings/           # api-gateway, backup, bedrock, cloudwatch, ec2, ecr, iam, resilience, s3, ses, sns, ssm
+    │   ├── account-settings/           # api-gateway, backup, bedrock, cloudwatch, ec2, ecr, ecs, iam, resilience, s3, ses, sns, ssm
     │   ├── ai/                         # agentcore, bedrock, knowledge-base
     │   ├── analytics/                  # athena, firehose, glue, kinesis, lake-formation, opensearch, redshift
-    │   ├── compute/                    # auto-scaling, batch, ec2, ecr, ecs, eks, lambda, lambda-microvm, lambda-web
+    │   ├── compute/                    # batch, ec2, ecr, ecs, eks, lambda, lambda-microvm, lambda-web
     │   ├── database/                   # dax, documentdb, dsql, dynamodb, elasticache, keyspaces, memorydb, neptune, rds
     │   ├── hosting/                    # amplify
     │   ├── integration/                # api-gateway, appsync, eventbridge, ses, sns, sqs, step-functions

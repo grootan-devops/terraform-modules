@@ -47,8 +47,16 @@ changed, and AWS builds many resources again.** Read the README of a module befo
   with scaling, forecast, lifecycle hooks and rolling updates. Give it your security groups. Backups come from an existing plan. AWS makes the servers again.
 - **Breaking:** `compute/eks` is new from scratch and replaces `compute/eks/cluster` and `compute/eks/node_group`. One call makes the cluster, the node groups, the add-ons and the access. The API is private,
   each add-on and app has its own role, and nobody gets hidden admin rights. **A running cluster cannot move to it.**
+- **Breaking:** `compute/ecs` is new from scratch. One call makes the cluster and all apps in `services`, on Fargate, Spot, managed servers or own EC2 servers. Each app has its own roles, scaling by CPU, memory, requests, queue, forecast
+  and schedule, and rolling, blue/green, canary or linear releases. The module makes no security group any more. **Build the new cluster beside the old one** and move the users.
+- `account-settings/ecs`: new module for the ECS defaults of an account and Region. Nothing changes until an input is set.
+- `network/load-balancer`: `ecs_release` on a rule or listener, so that Terraform leaves the traffic to a release of ECS, and the output `listener_rule_arns`.
+- `security/kms`: `grant_operations` in `service_principals`, for the key policy that Fargate needs.
+- Alerts for only one event work now in `account-settings/ecr`, `compute/ecr`, `database/{dynamodb,keyspaces,memorydb}`, `network/arc`, `security/{cloudtrail,config,guardduty,secrets-manager}`, `security/ssm/{node-management,parameter-store}` and
+  `storage/backup`. EventBridge ignores `$or` with one entry, so these alerts never came.
 - **Breaking:** `compute/lambda` is new from scratch. Your pipeline releases the code and moves the alias, or Terraform does with `code.managed_by = "terraform"`. The role gets only the rights that the inputs need. New: Kafka, MQ and DocumentDB as sources, durable runs, layers, S3 Files, managed servers, warm copies that scale by load or time, a role for the pipeline and alarms. `arm64` is the default. Security groups are only taken by ID.
 - **Breaking:** `compute/batch` is new from scratch. All inputs and outputs changed. It runs jobs on Fargate, EC2 or an EKS cluster, with schedules, events, fair sharing, alarms and alerts. Every resource is made again and waiting jobs are lost, so let the queues run empty first.
+- `compute/lambda`: `release` moves the calls to a new version step by step (canary, linear or blue/green) with CodeDeploy, and back when it fails. Off by default.
 - `compute/lambda-web`: new module for web apps and APIs on Lambda Web Functions, with releases, split traffic, IAM or public endpoints, a way into the VPC, logs and alarms.
 - `compute/lambda-microvm`: new module with the image, roles, network connector and limited policy for apps that start Lambda MicroVMs on demand.
 - **Breaking:** `network/waf` is new from scratch. Three free rule sets of AWS block by default. `association_arns` is a map, and your own rules are in one rule group. The web ACL is made again.
@@ -85,6 +93,7 @@ changed, and AWS builds many resources again.** Read the README of a module befo
 
 ### Removed
 
+- `compute/auto-scaling`. Each module has its own scaling now: `compute/ecs`, `compute/ec2`, `compute/lambda` and the databases.
 - Changelogs of single modules. This file is the only one.
 - Diagram images in the modules, and their template in `docs/assets`.
 

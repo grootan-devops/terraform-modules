@@ -129,6 +129,7 @@ Settings that exist once for a whole account, or once for each Region of it.
 | [`account-settings/sns`](account-settings/sns) | SNS | Limit, sender and logs of SMS | Once per account and Region | New |
 | [`account-settings/backup`](account-settings/backup) | AWS Backup | Which services may be backed up, and copies between accounts | Once per account and Region | New |
 | [`account-settings/ecr`](account-settings/ecr) | ECR | Scan every image, copy images to other Regions and accounts | Once per account and Region | New |
+| [`account-settings/ecs`](account-settings/ecs) | ECS | Defaults for all clusters: metrics, updates of Fargate, IPv6, FIPS, log mode | Once per account and Region | New |
 | [`account-settings/api-gateway`](account-settings/api-gateway) | API Gateway | Lets REST and WebSocket APIs write logs | Once per account and Region | New |
 | [`account-settings/bedrock`](account-settings/bedrock) | Bedrock, AgentCore | Form and terms of models, logs of all model calls, one guardrail for every call, key of the token vault | Once per account and Region. Form and terms once per account | New |
 
@@ -176,15 +177,14 @@ Settings that exist once for a whole account, or once for each Region of it.
 
 | Module | Service | What it does | Standard |
 | --- | --- | --- | --- |
-| [`compute/lambda`](compute/lambda) | Lambda | One function with role, logs, alias, event sources, layers and a role for your pipeline | New |
+| [`compute/lambda`](compute/lambda) | Lambda | One function with role, logs, alias, event sources, layers, canary and linear releases, and a role for your pipeline | New |
 | [`compute/lambda-web`](compute/lambda-web) | Lambda Web Functions | Web app or API in Node.js with an HTTPS address, releases and split traffic | New |
 | [`compute/lambda-microvm`](compute/lambda-microvm) | Lambda MicroVMs | Image, roles and policy for an app that starts one small computer per user or job | New |
-| [`compute/ecs`](compute/ecs) | ECS | Containers on Fargate: cluster and services. Not on EC2 | Older |
+| [`compute/ecs`](compute/ecs) | ECS | Containers that always run: a cluster and all its apps in one call, with auto scaling and rolling, blue/green, canary or linear releases, on Fargate, managed or own servers | New |
 | [`compute/eks`](compute/eks) | EKS | A private Kubernetes cluster with node groups, add-ons that each have their own rights, access for people, and rights for apps. Fargate and Argo CD as options | New |
 | [`compute/ecr`](compute/ecr) | ECR | Many private and public container repositories, with defaults that each one can override, and a cache for other registries | New |
 | [`compute/ec2`](compute/ec2) | EC2 | Servers: one that keeps its address and disks, or a group that scales and replaces its servers by itself. Login without SSH keys | New |
 | [`compute/batch`](compute/batch) | Batch | Container jobs that start, work and end, on Fargate, EC2 or EKS, by schedule or event | New |
-| [`compute/auto-scaling`](compute/auto-scaling) | Application Auto Scaling | Scaling for ECS, DynamoDB, Lambda, Aurora and more. EC2 scaling is in `compute/ec2` | Older |
 
 ### Storage
 
@@ -326,8 +326,9 @@ Parts of a service that the modules do not cover:
 | Service | Covered | Not covered |
 | --- | --- | --- |
 | RDS | Every engine as one server, PostgreSQL and MySQL also with Aurora | RDS Custom (for Oracle it ends on 2027-03-31), Multi-AZ DB clusters with three nodes |
-| ECS, Batch | Fargate | EC2 |
-| EKS | Control plane and managed node groups | Add-ons, Fargate profiles, Pod Identity associations |
+| ECS | Fargate, Managed Instances, own EC2 servers, all release types | ECS Anywhere (servers outside AWS), Express Mode (makes its own load balancer and scaling), Service Connect with TLS (its keys would be in the account) |
+| Batch | Fargate, EC2 and EKS | ECS Managed Instances: the provider has no setting for it yet |
+| EKS | Control plane, managed node groups, add-ons, access, Pod Identity, Fargate profiles, Argo CD, ACK and kro | Auto Mode |
 | ElastiCache | Valkey, Redis OSS and Memcached, with and without nodes | Reserved nodes, Outposts |
 | Neptune | Neptune Database, and what a graph of Neptune Analytics needs around it | Making the graph itself: you do it with one AWS CLI command, because the provider has only the deprecated size setting |
 | Redshift | Serverless | Clusters with nodes |
@@ -379,7 +380,7 @@ list. If a project needs one, decide first and then move it to section 3.
 | Game Development | GameLift Servers |
 | End User Computing | WorkSpaces |
 | Blockchain | Managed Blockchain, which AWS is ending |
-| Developer Tools | CodeBuild, CodePipeline, CodeDeploy, CodeArtifact. AppConfig is the exception: it has a module |
+| Developer Tools | CodeBuild, CodePipeline, CodeDeploy, CodeArtifact. AppConfig is the exception: it has a module. `compute/lambda` uses CodeDeploy for its releases |
 | Satellite | Ground Station |
 | Customer Enablement | AWS Support |
 | Cloud Financial Management | Budgets, Cost Explorer |
