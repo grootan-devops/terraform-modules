@@ -1,5 +1,10 @@
 locals {
-  rendered_name = "${var.application}-${var.environment}-${var.name}"
+  rendered_name   = "${var.application}-${var.environment}-${var.name}"
+  collection_name = coalesce(var.collection_name, local.rendered_name)
+  account_id      = data.aws_caller_identity.current.account_id
+  region          = data.aws_region.current.region
+  group_name      = var.existing_group == null ? one(aws_opensearchserverless_collection_group.this[*].name) : one(data.aws_opensearchserverless_collection_group.existing[*].name)
+  group_id        = var.existing_group == null ? one(aws_opensearchserverless_collection_group.this[*].id) : one(data.aws_opensearchserverless_collection_group.existing[*].id)
 
   governance_tags = {
     Application = var.application
@@ -10,185 +15,109 @@ locals {
 
   tags = merge(var.tags, local.governance_tags)
 
-  network_policy_name = "${local.rendered_name}-net"
-  access_policy_name  = "${local.rendered_name}-data"
-
-  # AWS defaults for a NextGen group (min 0 scales to zero, max 96). All four values are always sent.
-  capacity = var.collection_group.capacity != null ? var.collection_group.capacity : {
-    min_indexing_ocu = 0
-    max_indexing_ocu = 96
-    min_search_ocu   = 0
-    max_search_ocu   = 96
+  fixed = {
+    name       = local.collection_name
+    type       = var.type
+    encryption = var.encryption
+    key        = var.kms_key_arn
+    group      = var.existing_group == null ? "own" : var.existing_group.name
   }
 
-  # Exactly one of the owned group or the existing group exists.
-  collection_group = one(concat(
-    [for group in aws_opensearchserverless_collection_group.this : {
-      id               = group.id
-      name             = group.name
-      max_indexing_ocu = local.capacity.max_indexing_ocu
-      max_search_ocu   = local.capacity.max_search_ocu
-    }],
-    [for group in data.aws_opensearchserverless_collection_group.existing : {
-      id               = group.id
-      name             = group.name
-      max_indexing_ocu = coalesce(try(group.capacity_limits[0].max_indexing_capacity_in_ocu, null), 96)
-      max_search_ocu   = coalesce(try(group.capacity_limits[0].max_search_capacity_in_ocu, null), 96)
-    }],
-  ))
+  types = { search = "SEARCH", time_series = "TIMESERIES", vector = "VECTORSEARCH" }
 
-  # Network policy: one rule set for the collection endpoint and, when dashboards is on, one for
-  # Dashboards. A public rule carries no source lists; source_services never reaches Dashboards.
-  collection_sources = var.network.allow_public ? {} : merge(
-    length(var.network.vpc_endpoint_ids) > 0 ? { SourceVPCEs = sort(var.network.vpc_endpoint_ids) } : {},
-    length(var.network.source_services) > 0 ? { SourceServices = sort(var.network.source_services) } : {},
-  )
+  max_ocu = {
+    indexing = var.existing_group == null ? var.capacity.max_indexing : coalesce(try(data.aws_opensearchserverless_collection_group.existing[0].capacity_limits[0].max_indexing_capacity_in_ocu, null), 96)
+    search   = var.existing_group == null ? var.capacity.max_search : coalesce(try(data.aws_opensearchserverless_collection_group.existing[0].capacity_limits[0].max_search_capacity_in_ocu, null), 96)
+  }
 
-  dashboard_sources = var.network.allow_public ? {} : { SourceVPCEs = sort(var.network.vpc_endpoint_ids) }
-
-  network_policy = jsonencode(concat(
-    [merge({
-      Description     = "Collection endpoint access for ${local.rendered_name}"
-      Rules           = [{ ResourceType = "collection", Resource = ["collection/${local.rendered_name}"] }]
-      AllowFromPublic = var.network.allow_public
-    }, local.collection_sources)],
-    var.network.dashboards ? [merge({
-      Description     = "Dashboards access for ${local.rendered_name}"
-      Rules           = [{ ResourceType = "dashboard", Resource = ["collection/${local.rendered_name}"] }]
-      AllowFromPublic = var.network.allow_public
-    }, local.dashboard_sources)] : [],
-  ))
-
-  # Data access policy: one statement per non-empty tier, each with one collection rule and one
-  # index rule. Permissions are listed explicitly; aoss:* is never written.
-  reader_collection_permissions = ["aoss:DescribeCollectionItems"]
-  reader_index_permissions      = ["aoss:DescribeIndex", "aoss:ReadDocument"]
-  writer_collection_permissions = concat(local.reader_collection_permissions, ["aoss:CreateCollectionItems", "aoss:UpdateCollectionItems"])
-  writer_index_permissions      = concat(local.reader_index_permissions, ["aoss:CreateIndex", "aoss:UpdateIndex", "aoss:WriteDocument"])
-  admin_collection_permissions  = concat(local.writer_collection_permissions, ["aoss:DeleteCollectionItems", "aoss:DescribeSnapshot", "aoss:RestoreSnapshot"])
-  admin_index_permissions       = concat(local.writer_index_permissions, ["aoss:DeleteIndex"])
-
-  access_tiers = [
-    { tier = "reader", principals = var.reader_arns, collection = local.reader_collection_permissions, index = local.reader_index_permissions },
-    { tier = "writer", principals = var.writer_arns, collection = local.writer_collection_permissions, index = local.writer_index_permissions },
-    { tier = "admin", principals = var.admin_arns, collection = local.admin_collection_permissions, index = local.admin_index_permissions },
+  network_rules = [
+    for endpoint in concat(["collection"], var.network.dashboards ? ["dashboard"] : []) : merge(
+      {
+        Description     = endpoint == "collection" ? "Who reaches the data" : "Who reaches Dashboards"
+        Rules           = [{ ResourceType = endpoint, Resource = ["collection/${aws_opensearchserverless_collection.this.name}"] }]
+        AllowFromPublic = var.network.public
+      },
+      { for key in ["SourceVPCEs"] : key => sort(var.network.vpc_endpoint_ids) if length(var.network.vpc_endpoint_ids) > 0 },
+      { for key in ["SourceServices"] : key => ["bedrock.amazonaws.com"] if var.network.bedrock && endpoint == "collection" },
+    )
   ]
 
-  access_statements = [
-    for tier in local.access_tiers : {
-      Description = "${tier.tier} access to ${local.rendered_name}"
+  access_levels = {
+    reader = {
+      principals = var.reader_arns
+      collection = ["aoss:DescribeCollectionItems"]
+      index      = ["aoss:DescribeIndex", "aoss:ReadDocument"]
+    }
+    writer = {
+      principals = var.writer_arns
+      collection = ["aoss:CreateCollectionItems", "aoss:DescribeCollectionItems", "aoss:UpdateCollectionItems"]
+      index      = ["aoss:CreateIndex", "aoss:DescribeIndex", "aoss:ReadDocument", "aoss:UpdateIndex", "aoss:WriteDocument"]
+    }
+    admin = {
+      principals = var.admin_arns
+      collection = ["aoss:CreateCollectionItems", "aoss:DeleteCollectionItems", "aoss:DescribeCollectionItems", "aoss:DescribeSnapshot", "aoss:RestoreSnapshot", "aoss:UpdateCollectionItems"]
+      index      = ["aoss:CreateIndex", "aoss:DeleteIndex", "aoss:DescribeIndex", "aoss:ReadDocument", "aoss:UpdateIndex", "aoss:WriteDocument"]
+    }
+  }
+
+  has_access = length(var.reader_arns) + length(var.writer_arns) + length(var.admin_arns) > 0
+  role_arns  = [for principal in concat(values(var.reader_arns), values(var.writer_arns), values(var.admin_arns)) : principal if startswith(principal, "arn:")]
+
+  access_rules = [
+    for level in ["reader", "writer", "admin"] : {
+      Description = "Rights of each ${level}"
       Rules = [
-        { ResourceType = "collection", Resource = ["collection/${local.rendered_name}"], Permission = sort(tier.collection) },
-        { ResourceType = "index", Resource = ["index/${local.rendered_name}/*"], Permission = sort(tier.index) },
+        { ResourceType = "collection", Resource = ["collection/${aws_opensearchserverless_collection.this.name}"], Permission = local.access_levels[level].collection },
+        { ResourceType = "index", Resource = ["index/${aws_opensearchserverless_collection.this.name}/*"], Permission = local.access_levels[level].index },
       ]
-      Principal = sort(distinct(values(tier.principals)))
-    } if length(tier.principals) > 0
+      Principal = sort(distinct(values(local.access_levels[level].principals)))
+    } if length(local.access_levels[level].principals) > 0
   ]
 
-  access_policy  = jsonencode(local.access_statements)
-  principal_arns = distinct(concat(values(var.reader_arns), values(var.writer_arns), values(var.admin_arns)))
-
-  # Identity-side policy each principal needs besides the data access grant.
-  data_plane_policy_json = jsonencode({
+  user_policy_json = jsonencode({
     Version = "2012-10-17"
     Statement = concat(
-      [{
-        Sid      = "CollectionApiAccess"
-        Effect   = "Allow"
-        Action   = ["aoss:APIAccessAll"]
-        Resource = [aws_opensearchserverless_collection.this.arn]
-      }],
-      var.network.dashboards ? [{
-        Sid      = "DashboardsAccess"
-        Effect   = "Allow"
-        Action   = ["aoss:DashboardsAccessAll"]
-        Resource = ["arn:${data.aws_partition.current.partition}:aoss:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:dashboards/default"]
-      }] : [],
+      [{ Sid = "UseCollection", Effect = "Allow", Action = ["aoss:APIAccessAll"], Resource = [aws_opensearchserverless_collection.this.arn] }],
+      [for used in [var.network.dashboards] : {
+        Sid       = "UseDashboards"
+        Effect    = "Allow"
+        Action    = ["aoss:DashboardsAccessAll"]
+        Resource  = ["arn:${data.aws_partition.current.partition}:aoss:${local.region}:${local.account_id}:dashboards/default"]
+        Condition = { StringEquals = { "aoss:collection" = [aws_opensearchserverless_collection.this.name] } }
+      } if used],
     )
   })
 
-  alarm_keys = ["server_errors", "search_request_errors", "ingestion_request_errors", "search_latency", "ingestion_latency", "search_ocu", "indexing_ocu"]
+  collection_dimensions = { ClientId = local.account_id, CollectionId = aws_opensearchserverless_collection.this.id, CollectionName = aws_opensearchserverless_collection.this.name }
+  group_dimensions      = { ClientId = local.account_id, CollectionGroupId = local.group_id, CollectionGroupName = local.group_name }
 
-  # ClientId is the account ID (assumed; open question O18, sandbox S7).
-  collection_dimensions = {
-    ClientId       = data.aws_caller_identity.current.account_id
-    CollectionId   = aws_opensearchserverless_collection.this.id
-    CollectionName = aws_opensearchserverless_collection.this.name
+  alarm_catalog = {
+    server_errors     = { metric = "5xx", statistic = "Sum", dimensions = local.collection_dimensions, threshold = 1, text = "Requests to ${local.collection_name} fail in OpenSearch. Look if the group is at its max of compute units, and at the AWS Health Dashboard." }
+    search_errors     = { metric = "SearchRequestErrors", statistic = "Sum", dimensions = local.collection_dimensions, threshold = 1, text = "Searches in ${local.collection_name} fail. Look at the query, the rights of the role and the compute units for searching." }
+    write_errors      = { metric = "IngestionRequestErrors", statistic = "Sum", dimensions = local.collection_dimensions, threshold = 1, text = "Writes to ${local.collection_name} fail. Look at the rights of the writer, the fields of the index and the compute units for indexing." }
+    search_slow       = { metric = "SearchRequestLatency", statistic = "Average", dimensions = local.collection_dimensions, threshold = null, text = "Searches in ${local.collection_name} are slow. Make the query smaller, or raise capacity." }
+    write_slow        = { metric = "IngestionRequestLatency", statistic = "Average", dimensions = local.collection_dimensions, threshold = null, text = "Writes to ${local.collection_name} are slow. Send bigger batches, or raise capacity." }
+    search_capacity   = { metric = "SearchOCU", statistic = "Sum", dimensions = local.group_dimensions, threshold = local.max_ocu.search * 0.8, text = "The group of ${local.collection_name} is near its max of compute units for searching. Raise capacity.max_search, or look for heavy queries." }
+    indexing_capacity = { metric = "IndexingOCU", statistic = "Sum", dimensions = local.group_dimensions, threshold = local.max_ocu.indexing * 0.8, text = "The group of ${local.collection_name} is near its max of compute units for writing. Raise capacity.max_indexing, or send less at once." }
   }
 
-  group_dimensions = {
-    ClientId            = data.aws_caller_identity.current.account_id
-    CollectionGroupId   = local.collection_group.id
-    CollectionGroupName = local.collection_group.name
-  }
+  alarm_keys = ["indexing_capacity", "search_capacity", "search_errors", "search_slow", "server_errors", "write_errors", "write_slow"]
 
-  # Default thresholds are module choices, not AWS values. OCU alarms fire at 80% of the group maximum;
-  # X9 rejects an OCU alarm on a maximum of 0.
-  alarm_defaults = {
-    server_errors = {
-      metric_name = "5xx"
-      statistic   = "Sum"
-      threshold   = 1
-      dimensions  = local.collection_dimensions
-      description = "Collection ${local.rendered_name} returned HTTP 5xx errors for 5 minutes. Check the AWS Health Dashboard and the collection group's OCU usage; raise max capacity if OCUs are at the limit."
-    }
-    search_request_errors = {
-      metric_name = "SearchRequestErrors"
-      statistic   = "Sum"
-      threshold   = 1
-      dimensions  = local.collection_dimensions
-      description = "Search requests to ${local.rendered_name} failed for 5 minutes. Check client queries, the data access policy and the search OCU usage."
-    }
-    ingestion_request_errors = {
-      metric_name = "IngestionRequestErrors"
-      statistic   = "Sum"
-      threshold   = 1
-      dimensions  = local.collection_dimensions
-      description = "Ingestion requests to ${local.rendered_name} failed for 5 minutes. Check writer permissions, document mappings and the indexing OCU usage."
-    }
-    search_latency = {
-      metric_name = "SearchRequestLatency"
-      statistic   = "Average"
-      threshold   = 1000
-      dimensions  = local.collection_dimensions
-      description = "Average search latency on ${local.rendered_name} was at or above the threshold (ms) for 5 minutes. Check query cost and whether search OCUs are capped at the group maximum."
-    }
-    ingestion_latency = {
-      metric_name = "IngestionRequestLatency"
-      statistic   = "Average"
-      threshold   = 1000
-      dimensions  = local.collection_dimensions
-      description = "Average ingestion latency on ${local.rendered_name} was at or above the threshold (ms) for 5 minutes. Check bulk request sizes and whether indexing OCUs are capped at the group maximum."
-    }
-    search_ocu = {
-      metric_name = "SearchOCU"
-      statistic   = "Sum"
-      threshold   = local.collection_group.max_search_ocu * 0.8
-      dimensions  = local.group_dimensions
-      description = "Search OCUs of group ${local.collection_group.name} reached 80% of its maximum for 5 minutes. Raise max_search_ocu or reduce query load before requests are throttled."
-    }
-    indexing_ocu = {
-      metric_name = "IndexingOCU"
-      statistic   = "Sum"
-      threshold   = local.collection_group.max_indexing_ocu * 0.8
-      dimensions  = local.group_dimensions
-      description = "Indexing OCUs of group ${local.collection_group.name} reached 80% of its maximum for 5 minutes. Raise max_indexing_ocu or reduce ingestion load before requests are throttled."
-    }
-  }
+  active_alarm_keys = [for key in local.alarm_keys : key if var.alarms.create && !contains(var.alarms.disabled, key) && (!endswith(key, "_slow") || contains(keys(var.alarms.thresholds), key))]
 
-  alarms = var.alarms.create ? {
-    for key, alarm in local.alarm_defaults : key => {
-      description         = alarm.description
+  alarms = {
+    for key in local.active_alarm_keys : key => {
+      description         = local.alarm_catalog[key].text
       namespace           = "AWS/AOSS"
-      metric_name         = alarm.metric_name
-      statistic           = alarm.statistic
-      dimensions          = alarm.dimensions
-      comparison_operator = "GreaterThanOrEqualToThreshold"
-      threshold           = lookup(var.alarms.thresholds, key, alarm.threshold)
+      metric_name         = local.alarm_catalog[key].metric
+      dimensions          = local.alarm_catalog[key].dimensions
+      statistic           = local.alarm_catalog[key].statistic
       period              = 60
       evaluation_periods  = 5
       datapoints_to_alarm = 5
+      comparison_operator = "GreaterThanOrEqualToThreshold"
+      threshold           = lookup(var.alarms.thresholds, key, local.alarm_catalog[key].threshold)
       treat_missing_data  = "notBreaching"
-    } if !contains(var.alarms.disabled, key)
-  } : {}
+    }
+  }
 }

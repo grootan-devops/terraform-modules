@@ -1,54 +1,47 @@
 output "id" {
-  description = "Collection ID."
+  description = "ID of the collection, which is also in its address."
+  type        = string
   value       = aws_opensearchserverless_collection.this.id
 }
 
 output "arn" {
-  description = "Collection ARN (arn:<partition>:aoss:<region>:<account>:collection/<id>)."
+  description = "ARN of the collection, for destination.opensearch_serverless of analytics/firehose, sink.collection of analytics/opensearch/ingestion and store.opensearch_serverless of ai/knowledge-base. It is ready before the policies, so that a role in writer_arns can use it."
+  type        = string
   value       = aws_opensearchserverless_collection.this.arn
 }
 
 output "name" {
-  description = "Collection name, <application>-<environment>-<name>."
+  description = "Name of the collection, for sink.collection of analytics/opensearch/ingestion."
+  type        = string
   value       = aws_opensearchserverless_collection.this.name
 }
 
-output "kms_key_arn" {
-  description = "ARN of the caller's KMS key that encrypts the collection, read back from the key. Never null."
-  value       = data.aws_kms_key.this.arn
-}
-
 output "endpoint" {
-  description = "Collection endpoint for OpenSearch API calls."
+  description = "Address of the collection, https://..., for apps, analytics/firehose and analytics/opensearch/ingestion. It is ready before the network and the rights, so that a role in writer_arns can use it."
+  type        = string
   value       = aws_opensearchserverless_collection.this.collection_endpoint
 }
 
-output "dashboard_endpoint" {
-  description = "OpenSearch Dashboards endpoint. It exists even when network.dashboards = false, but is then not reachable."
+output "dashboards_url" {
+  description = "Address of OpenSearch Dashboards. It answers only with network.dashboards = true."
+  type        = string
   value       = aws_opensearchserverless_collection.this.dashboard_endpoint
 }
 
-output "collection_group_name" {
-  description = "Name of the owned or referenced NextGen collection group."
-  value       = local.collection_group.name
+output "group_name" {
+  description = "Name of the group with the compute units, for existing_group of another call."
+  type        = string
+  value       = local.group_name
 }
 
-output "network_policy_name" {
-  description = "Name of the network security policy, <rendered>-net."
-  value       = aws_opensearchserverless_security_policy.network.name
-}
-
-output "access_policy_name" {
-  description = "Name of the data access policy, <rendered>-data. Null when reader_arns, writer_arns and admin_arns are all empty."
-  value       = one([for policy in aws_opensearchserverless_access_policy.data : policy.name])
-}
-
-output "data_plane_policy_json" {
-  description = "Identity policy JSON each principal needs besides the data access grant: aoss:APIAccessAll on the collection, plus aoss:DashboardsAccessAll on dashboards/default when network.dashboards = true. Attach it to the roles yourself; the module attaches nothing."
-  value       = local.data_plane_policy_json
+output "user_policy_json" {
+  description = "IAM policy that each role in reader_arns, writer_arns and admin_arns also needs. What it may do is decided by the three inputs. Attach it with inline_policies of security/iam/role."
+  type        = string
+  value       = local.user_policy_json
 }
 
 output "alarm_arns" {
-  description = "Map of alarm key to alarm ARN. Empty when alarms are off."
+  description = "Alarm key to alarm ARN, for a composite alarm. Empty when alarms are off."
+  type        = map(string)
   value       = module.alarms.alarm_arns
 }

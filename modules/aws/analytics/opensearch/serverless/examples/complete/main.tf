@@ -10,128 +10,153 @@ terraform {
 }
 
 provider "aws" {
-  region = "us-east-1"
+  region = "eu-west-1"
 }
 
-variable "alarm_topic_arn" {
-  description = "SNS topic that receives the collection alarms."
-  type        = string
-}
-
-variable "admin_role_arn" {
-  description = "Existing operator role in this account that administers the collection data."
-  type        = string
-}
-
-# Customer managed key. The Terraform apply role needs kms:DescribeKey and kms:CreateGrant on it,
-# scoped to aoss.<region>.amazonaws.com (see the module README, Caller key policy).
 module "kms" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
 
-  application = "search"
+  application = "shop"
   environment = "prod"
-  name        = "catalog"
-  description = "Encrypts the search-prod-catalog OpenSearch Serverless collection."
+  name        = "search"
+  service_principals = {
+    alarms = {
+      service         = "cloudwatch.amazonaws.com"
+      actions         = ["kms:GenerateDataKey", "kms:Decrypt"]
+      source_accounts = ["111122223333"]
+    }
+  }
 }
 
-# VPC with an aoss-data PrivateLink endpoint (private DNS on, TCP 443 from the VPC CIDR).
 module "vpc" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/vpc?ref=<version>"
 
-  application = "search"
+  application = "shop"
   environment = "prod"
-  name        = "network"
-  kms_key_arn = module.kms.arn
-  cidr_block  = "10.20.0.0/16"
+  name        = "search"
+  cidr_block  = "10.0.0.0/16"
+  encryption  = "aws_key"
 
   subnets = {
     private = {
-      cidrs = ["10.20.0.0/20", "10.20.16.0/20", "10.20.32.0/20"]
+      type        = "private"
+      cidr_blocks = { "eu-west-1a" = "10.0.10.0/24", "eu-west-1b" = "10.0.11.0/24" }
     }
+  }
+}
+
+module "endpoints" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/vpc-endpoint?ref=<version>"
+
+  application = "shop"
+  environment = "prod"
+  name        = "search"
+  vpc_id      = module.vpc.id
+  subnet_ids  = module.vpc.subnet_ids["private"]
+
+  security_group = {
+    allowed_cidr_blocks = { vpc = "10.0.0.0/16" }
   }
 
   endpoints = {
-    interface = {
-      services = {
-        "aoss-data" = {}
-      }
-    }
+    search = { service = "aoss-data" }
   }
 }
 
-# Ingestion role. It gets the identity-side data plane policy from the module; the data access
-# policy grants it writer permissions.
-module "ingest_role" {
+module "shop_role" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
 
-  application      = "search"
+  application      = "shop"
   environment      = "prod"
-  name             = "catalog-ingest"
-  trusted_services = ["lambda.amazonaws.com"]
+  name             = "shop"
+  trusted_services = ["ecs-tasks.amazonaws.com"]
 
   inline_policies = {
-    aoss-data-plane = { json = module.search.data_plane_policy_json }
+    search = { json = module.products.user_policy_json }
   }
 }
 
-module "search" {
+module "knowledge_role" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
+
+  application      = "shop"
+  environment      = "prod"
+  name             = "knowledge"
+  trusted_services = ["bedrock.amazonaws.com"]
+
+  inline_policies = {
+    vectors = { json = module.vectors.user_policy_json }
+  }
+}
+
+module "alerts" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
+
+  application = "shop"
+  environment = "prod"
+  name        = "search"
+  kms_key_arn = module.kms.arn
+  publishers  = { alarms = "arn:aws:cloudwatch:eu-west-1:111122223333:alarm:*" }
+}
+
+module "products" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/analytics/opensearch/serverless?ref=<version>"
 
-  application = "search"
+  application = "shop"
   environment = "prod"
-  name        = "catalog"
+  name        = "products"
+  tags        = { Team = "search" }
+  type        = "search"
+  encryption  = "customer_key"
   kms_key_arn = module.kms.arn
 
-  tags = {
-    DataClassification = "internal"
-  }
-
-  collection = {
-    type        = "SEARCH"
-    description = "Product catalog search"
-  }
-
-  collection_group = {
-    description = "Product catalog search capacity"
-    capacity = {
-      min_indexing_ocu = 2
-      max_indexing_ocu = 32
-      min_search_ocu   = 2
-      max_search_ocu   = 64
-    }
+  capacity = {
+    min_indexing = 0
+    max_indexing = 4
+    min_search   = 2
+    max_search   = 16
   }
 
   network = {
+    vpc_endpoint_ids = [module.endpoints.ids["search"]]
     dashboards       = true
-    vpc_endpoint_ids = [module.vpc.vpc_endpoint_ids["interface:aoss-data"]]
   }
 
-  writer_arns = {
-    ingest = module.ingest_role.arn
-  }
-
-  admin_arns = {
-    operators = var.admin_role_arn
-  }
+  reader_arns = { support = "saml/111122223333/company/group/support" }
+  writer_arns = { shop = module.shop_role.arn }
+  admin_arns  = { platform = "arn:aws:iam::111122223333:role/platform" }
 
   alarms = {
     create        = true
-    sns_topic_arn = var.alarm_topic_arn
-    disabled      = ["ingestion_latency"]
-    thresholds = {
-      search_latency = 500
-    }
+    sns_topic_arn = module.alerts.arn
+    disabled      = ["write_errors"]
+    thresholds    = { search_slow = 500 }
   }
 }
 
-output "endpoint" {
-  value = module.search.endpoint
+module "reviews" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/analytics/opensearch/serverless?ref=<version>"
+
+  application    = "shop"
+  environment    = "prod"
+  name           = "reviews"
+  type           = "search"
+  kms_key_arn    = module.kms.arn
+  existing_group = { name = module.products.group_name }
+  network        = { vpc_endpoint_ids = [module.endpoints.ids["search"]] }
+  writer_arns    = { shop = module.shop_role.arn }
 }
 
-output "dashboard_endpoint" {
-  value = module.search.dashboard_endpoint
-}
+module "vectors" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/analytics/opensearch/serverless?ref=<version>"
 
-output "alarm_arns" {
-  value = module.search.alarm_arns
+  application         = "shop"
+  environment         = "prod"
+  name                = "vectors"
+  collection_name     = "shop-prod-knowledge"
+  type                = "vector"
+  vector_acceleration = "ALLOWED"
+  kms_key_arn         = module.kms.arn
+  network             = { bedrock = true }
+  writer_arns         = { knowledge = module.knowledge_role.arn }
 }

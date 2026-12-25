@@ -66,7 +66,7 @@ For `type = "vector"`. The module creates no store: it takes the ARN, and gives 
 | `store` | You give | Good to know |
 | --- | --- | --- |
 | `s3_vectors` | `index_arn`, `kms_key_arn` | **The cheapest without load:** you pay for storage and requests only. Create it with [`storage/s3/vector`](../../storage/s3/vector/README.md) and `for_bedrock = true`. Not for hierarchical pieces with many tokens |
-| `opensearch_serverless` | `collection_arn`, `index_name`, `fields` | [`analytics/opensearch/serverless`](../../analytics/opensearch/serverless/README.md) with `writer_arns = { knowledge = module.<name>.role_arn }` and `bedrock.amazonaws.com` in `network`. The index needs the engine `faiss`. See [Order with OpenSearch Serverless](#order-with-opensearch-serverless) |
+| `opensearch_serverless` | `collection_arn`, `index_name`, `fields` | [`analytics/opensearch/serverless`](../../analytics/opensearch/serverless/README.md) with `writer_arns = { knowledge = module.<name>.role_arn }` and `network = { bedrock = true }`. The index needs the engine `faiss`. See [Order with OpenSearch Serverless](#order-with-opensearch-serverless) |
 | `opensearch` | `domain_arn`, `endpoint`, `index_name`, `fields` | A domain with public access: AWS does not support one in a VPC here. Allow the role in the domain too |
 | `aurora` | `cluster_arn`, `database_name`, `table_name`, `secret_arn`, `secret_kms_key_arn`, `columns` | Aurora PostgreSQL with pgvector and the Data API, in the same account |
 | `neptune_analytics` | `graph_arn`, `model_arn`, `invoke_arns`, `fields` | Adds a graph of people, things and how they belong together. The model builds it at each sync, which costs money. Only with S3 sources. The provider docs say that the model must be an inference profile |

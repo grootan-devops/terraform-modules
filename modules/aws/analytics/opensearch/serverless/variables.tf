@@ -1,241 +1,227 @@
 variable "application" {
-  description = "Application name. First part of the rendered name <application>-<environment>-<name> and the Application tag."
+  description = "First part of every name <application>-<environment>-<name>. Lowercase letters, digits and -. A change needs a new collection, so the plan stops for a collection that exists."
   type        = string
   nullable    = false
 
   validation {
-    condition     = length(trimspace(var.application)) > 0
-    error_message = "application is \"${var.application}\". Allowed: a non-empty string. The rendered name rules are checked on name."
+    condition     = can(regex("^[a-z][a-z0-9-]*$", var.application))
+    error_message = "application must be non-empty and start with a lowercase letter and have only lowercase letters, digits and -. Got \"${var.application}\"."
   }
 }
 
 variable "environment" {
-  description = "Environment label: dev, staging or prod. A label only; no default depends on it."
+  description = "Environment label: dev, staging or prod. No default depends on it."
   type        = string
   nullable    = false
 
-  # V1
   validation {
     condition     = contains(["dev", "staging", "prod"], var.environment)
-    error_message = "environment is \"${var.environment}\". Allowed values: dev, staging, prod."
+    error_message = "environment must be dev, staging or prod. Got \"${var.environment}\"."
   }
 }
 
 variable "name" {
-  description = "Name of the collection within the application. The collection and the collection group are named <application>-<environment>-<name>, the network policy <rendered>-net and the data access policy <rendered>-data. The rendered name must be 3 to 27 characters matching ^[a-z][a-z0-9-]+$. ForceNew: a change replaces the collection and deletes its data."
+  description = "Last part of every name <application>-<environment>-<name>. Lowercase letters, digits and -. A change needs a new collection, so the plan stops for a collection that exists."
   type        = string
   nullable    = false
 
-  # V5: 27 characters leave room for the -data suffix within the 32-character AOSS policy name limit.
   validation {
-    condition = (
-      length(trimspace(var.name)) > 0 &&
-      can(regex("^[a-z][a-z0-9-]+$", "${var.application}-${var.environment}-${var.name}")) &&
-      length("${var.application}-${var.environment}-${var.name}") >= 3 &&
-      length("${var.application}-${var.environment}-${var.name}") <= 27
-    )
-    error_message = "The rendered name \"${var.application}-${var.environment}-${var.name}\" (${length("${var.application}-${var.environment}-${var.name}")} characters) is invalid. Allowed: a non-empty name and a rendered name of 3 to 27 characters matching ^[a-z][a-z0-9-]+$ (lowercase letters, digits and hyphens, starting with a letter). 27 leaves room for the -data policy suffix within the 32-character AOSS limit."
+    condition     = can(regex("^[a-z0-9-]+$", var.name))
+    error_message = "name must be non-empty and have only lowercase letters, digits and -. Got \"${var.name}\"."
+  }
+
+  validation {
+    condition     = var.collection_name != null || length("${var.application}-${var.environment}-${var.name}") <= 32
+    error_message = "<application>-<environment>-<name> must be at most 32 characters. Got ${length("${var.application}-${var.environment}-${var.name}")}. Use a shorter name, or set collection_name."
   }
 }
 
 variable "tags" {
-  description = "Caller tags for the collection and the collection group, merged under the mandatory tags (Application, Environment, Name, ManagedBy), which always win. At most 46 entries. Keys must not start with aws: in any casing (reserved by AWS). The policies have no tags argument."
+  description = "Additional tags. At most 46. The governance tags Application, Environment, Name and ManagedBy always win."
   type        = map(string)
   default     = {}
   nullable    = false
 
-  # V2
   validation {
     condition     = length(var.tags) <= 46
-    error_message = "tags has ${length(var.tags)} entries. Allowed: at most 46 (AWS allows 50 per resource and the module adds 4)."
+    error_message = "tags allows at most 46 entries (AWS takes 50 and the module adds 4). Got ${length(var.tags)}."
   }
 
-  # V2: AWS reserves the aws: prefix. Same check as observability/cloudwatch/alarm, so the error
-  # names this module's input instead of the alarm child's.
   validation {
-    condition     = alltrue([for key in keys(var.tags) : !startswith(lower(key), "aws:")])
-    error_message = "tags keys ${jsonencode([for key in keys(var.tags) : key if startswith(lower(key), "aws:")])} use the reserved aws: prefix. Allowed: keys that do not start with aws: in any casing."
+    condition     = length([for key, value in var.tags : key if startswith(lower(key), "aws:") || length(key) > 128 || try(length(value) > 256, true)]) == 0
+    error_message = "tags keys must be 1 to 128 characters and must not start with aws:, and values at most 256 characters. Invalid keys: ${join(", ", [for key, value in var.tags : key if startswith(lower(key), "aws:") || length(key) > 128 || try(length(value) > 256, true)])}."
+  }
+}
+
+variable "collection_name" {
+  description = "Own name of the collection, its group and its policies, 3 to 32 lowercase letters, digits and -. Null (default) is <application>-<environment>-<name>. A change needs a new collection, so the plan stops for a collection that exists."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.collection_name == null ? true : can(regex("^[a-z][a-z0-9-]{2,31}$", var.collection_name))
+    error_message = "collection_name must have 3 to 32 lowercase letters, digits and -, and start with a letter. Got \"${coalesce(var.collection_name, "null")}\"."
+  }
+}
+
+variable "type" {
+  description = "What the collection is for: search (text search of an app), time_series (logs and events) or vector (search by meaning, also for Bedrock). It can never change: the plan stops for a collection that exists."
+  type        = string
+  nullable    = false
+
+  validation {
+    condition     = contains(["search", "time_series", "vector"], var.type)
+    error_message = "type must be search, time_series or vector. Got \"${var.type}\"."
+  }
+}
+
+variable "vector_acceleration" {
+  description = "Build big vector indexes with graphics processors, only with type vector: ENABLED, DISABLED or ALLOWED. Null (default) leaves it to AWS, which has it on. It is paid by use."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.vector_acceleration == null ? true : contains(["ENABLED", "DISABLED", "ALLOWED"], var.vector_acceleration) && var.type == "vector"
+    error_message = "vector_acceleration must be ENABLED, DISABLED or ALLOWED, and only with type vector. Got \"${coalesce(var.vector_acceleration, "null")}\"."
+  }
+}
+
+variable "encryption" {
+  description = "Encryption of the data: customer_key (default) uses kms_key_arn, aws_key uses a key that AWS owns. A change needs a new collection, so the plan stops for a collection that exists."
+  type        = string
+  default     = "customer_key"
+  nullable    = false
+
+  validation {
+    condition     = contains(["customer_key", "aws_key"], var.encryption)
+    error_message = "encryption must be customer_key or aws_key. Got \"${var.encryption}\"."
   }
 }
 
 variable "kms_key_arn" {
-  description = "ARN of the customer managed KMS key (SYMMETRIC_DEFAULT, ENCRYPT_DECRYPT, same account) that encrypts the collection through encryption_config. Required. The AOSS API takes the key ARN, so key IDs and aliases are rejected. Create the key with security/kms at the root of your stack and pass its arn. ForceNew: a different key replaces the collection and deletes its data."
+  description = "ARN of your KMS key for the data, in the same account and Region. Needed with encryption customer_key. Create it with security/kms. A change needs a new collection, so the plan stops for a collection that exists."
   type        = string
-  nullable    = false
+  default     = null
 
-  # V3: standard 03 section 3.3 pattern, ARN branch only.
   validation {
-    condition     = can(regex("^arn:aws[a-z-]*:kms:[a-z0-9-]+:[0-9]{12}:key/(mrk-)?[0-9a-f-]+$", var.kms_key_arn))
-    error_message = "kms_key_arn is \"${var.kms_key_arn}\". Allowed: a KMS key ARN matching ^arn:aws[a-z-]*:kms:<region>:<12-digit account>:key/(mrk-)?<key id>$. Key IDs, aliases and AWS managed keys are not accepted."
+    condition     = var.kms_key_arn == null ? true : can(regex("^arn:aws[a-z-]*:kms:[a-z0-9-]+:[0-9]{12}:key/(mrk-[0-9a-f]{32}|[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12})$", var.kms_key_arn))
+    error_message = "kms_key_arn must be the ARN of a KMS key, not an alias. Got \"${coalesce(var.kms_key_arn, "null")}\"."
+  }
+
+  validation {
+    condition     = (var.encryption == "customer_key") == (var.kms_key_arn != null)
+    error_message = "kms_key_arn is needed with encryption customer_key, and must be left out with aws_key."
   }
 }
 
-variable "collection" {
-  description = "The collection. type (required, ForceNew): SEARCH, TIMESERIES or VECTORSEARCH. description: at most 1000 characters. vector_acceleration: ENABLED, DISABLED or ALLOWED, only with type = VECTORSEARCH; null leaves the service default."
+variable "capacity" {
+  description = "Limits of the compute units (OCU) of the group, for writing (indexing) and for searching. AWS scales between them and bills each unit by the hour. min 0 (default) costs nothing without load, but the first request then waits. max is 8 each (default). Values: 0, 2, 4, 8, 16 or a multiple of 16 up to 1696; max needs 2 or more. Not with existing_group."
   type = object({
-    type                = string
-    description         = optional(string)
-    vector_acceleration = optional(string)
-  })
-  nullable = false
-
-  # V4
-  validation {
-    condition     = try(contains(["SEARCH", "TIMESERIES", "VECTORSEARCH"], var.collection.type), false)
-    error_message = "collection.type is \"${coalesce(var.collection.type, "null")}\". Allowed values: SEARCH, TIMESERIES, VECTORSEARCH."
-  }
-
-  # V4
-  validation {
-    condition     = var.collection.description == null ? true : length(var.collection.description) <= 1000
-    error_message = "collection.description has ${var.collection.description == null ? 0 : length(var.collection.description)} characters. Allowed: at most 1000."
-  }
-
-  # X5
-  validation {
-    condition = var.collection.vector_acceleration == null ? true : (
-      contains(["ENABLED", "DISABLED", "ALLOWED"], var.collection.vector_acceleration) &&
-      var.collection.type == "VECTORSEARCH"
-    )
-    error_message = "collection.vector_acceleration is \"${coalesce(var.collection.vector_acceleration, "null")}\" with type \"${coalesce(var.collection.type, "null")}\". Allowed: null, or ENABLED, DISABLED or ALLOWED with type = VECTORSEARCH."
-  }
-}
-
-variable "collection_group" {
-  description = "NextGen collection group. create = true (default) owns a group named <application>-<environment>-<name> with standby replicas on; capacity sets its OCU limits (each 0, 2, 4, 8, 16 or a multiple of 16 up to 1696; null sends the AWS defaults min 0, max 96). create = false joins the existing NextGen group existing_name instead; description and capacity are then not allowed. A group holds one collection type only."
-  type = object({
-    create        = optional(bool, true)
-    existing_name = optional(string)
-    description   = optional(string)
-    capacity = optional(object({
-      min_indexing_ocu = optional(number, 0)
-      max_indexing_ocu = optional(number, 96)
-      min_search_ocu   = optional(number, 0)
-      max_search_ocu   = optional(number, 96)
-    }))
+    min_indexing = optional(number, 0)
+    max_indexing = optional(number, 8)
+    min_search   = optional(number, 0)
+    max_search   = optional(number, 8)
   })
   default  = {}
   nullable = false
 
-  # X6
   validation {
-    condition = var.collection_group.create ? var.collection_group.existing_name == null : (
-      try(length(trimspace(var.collection_group.existing_name)) > 0, false) &&
-      var.collection_group.description == null &&
-      var.collection_group.capacity == null
-    )
-    error_message = "collection_group: create = ${var.collection_group.create}, existing_name = ${jsonencode(var.collection_group.existing_name)}, description set = ${var.collection_group.description != null}, capacity set = ${var.collection_group.capacity != null}. Allowed: create = true without existing_name, or create = false with existing_name and without description and capacity."
+    condition     = alltrue([for value in values(var.capacity) : contains([0, 2, 4, 8, 16], value) || (value > 16 && value <= 1696 && value % 16 == 0)]) && var.capacity.max_indexing >= 2 && var.capacity.max_search >= 2
+    error_message = "capacity takes 0, 2, 4, 8, 16 or a multiple of 16 up to 1696, and max_indexing and max_search at least 2. Got ${jsonencode(var.capacity)}."
   }
 
   validation {
-    condition     = var.collection_group.description == null ? true : length(var.collection_group.description) <= 1000
-    error_message = "collection_group.description has ${var.collection_group.description == null ? 0 : length(var.collection_group.description)} characters. Allowed: at most 1000."
+    condition     = var.capacity.min_indexing <= var.capacity.max_indexing && var.capacity.min_search <= var.capacity.max_search
+    error_message = "capacity: min must not be above max. Got ${jsonencode(var.capacity)}."
   }
 
-  # X7
   validation {
-    condition = var.collection_group.capacity == null ? true : try(
-      alltrue([
-        for value in values(var.collection_group.capacity) :
-        contains([0, 2, 4, 8, 16], value) || (value >= 16 && value <= 1696 && value % 16 == 0)
-      ]) &&
-      var.collection_group.capacity.min_indexing_ocu <= var.collection_group.capacity.max_indexing_ocu &&
-      var.collection_group.capacity.min_search_ocu <= var.collection_group.capacity.max_search_ocu,
-      false
-    )
-    error_message = "collection_group.capacity is ${jsonencode(var.collection_group.capacity)}. Allowed: each value 0, 2, 4, 8, 16 or a multiple of 16 up to 1696, with min_indexing_ocu <= max_indexing_ocu and min_search_ocu <= max_search_ocu."
+    condition     = var.existing_group == null || var.capacity == { min_indexing = 0, max_indexing = 8, min_search = 0, max_search = 8 }
+    error_message = "capacity belongs to the group. With existing_group set it in the call that made the group."
+  }
+}
+
+variable "existing_group" {
+  description = "Put the collection into the group of another call, as { name = module.<other>.group_name }, so that both share compute units. The group must have the same type and be NextGen. Null (default) makes an own group. A change needs a new collection, so the plan stops for a collection that exists."
+  type        = object({ name = string })
+  default     = null
+
+  validation {
+    condition     = var.existing_group == null ? true : can(regex("^[a-z][a-z0-9-]{2,31}$", var.existing_group.name))
+    error_message = "existing_group.name must be the name of a collection group, 3 to 32 lowercase letters, digits and -."
   }
 }
 
 variable "network" {
-  description = "Network access policy. Private by default: allow_public = false needs vpc_endpoint_ids (aoss-data PrivateLink endpoints, vpce-...) or source_services (only bedrock.amazonaws.com). allow_public = true opens the collection to the internet and forbids both lists. dashboards = true also exposes OpenSearch Dashboards (through vpc_endpoint_ids when private) and needs at least one principal."
+  description = "Who reaches the collection. vpc_endpoint_ids are VPC endpoints of the service aoss-data, from network/vpc-endpoint, also of other accounts. bedrock = true lets Amazon Bedrock in, for knowledge bases. dashboards = true also opens OpenSearch Dashboards to the VPC endpoints. public = true (default false) opens all to the internet; a request then still needs a signature and a role in reader_arns, writer_arns or admin_arns."
   type = object({
-    allow_public     = optional(bool, false)
+    vpc_endpoint_ids = optional(list(string), [])
+    bedrock          = optional(bool, false)
     dashboards       = optional(bool, false)
-    vpc_endpoint_ids = optional(set(string), [])
-    source_services  = optional(set(string), [])
+    public           = optional(bool, false)
   })
+  default  = {}
   nullable = false
 
-  # X1: AWS ignores source lists on a public rule.
   validation {
-    condition     = !var.network.allow_public || (length(var.network.vpc_endpoint_ids) == 0 && length(var.network.source_services) == 0)
-    error_message = "network.allow_public = true with vpc_endpoint_ids ${jsonencode(var.network.vpc_endpoint_ids)} and source_services ${jsonencode(var.network.source_services)}. Allowed: allow_public = true with both lists empty (AWS ignores them on a public rule)."
+    condition     = var.network.public || var.network.bedrock || length(var.network.vpc_endpoint_ids) > 0
+    error_message = "Nobody can reach the collection. Set network.vpc_endpoint_ids, network.bedrock = true or network.public = true."
   }
 
-  # X2
   validation {
-    condition     = var.network.allow_public || length(var.network.vpc_endpoint_ids) + length(var.network.source_services) > 0
-    error_message = "network.allow_public = false with no vpc_endpoint_ids and no source_services leaves the collection unreachable. Allowed: at least one vpc_endpoint_ids or source_services entry, or allow_public = true."
+    condition     = !var.network.public || (length(var.network.vpc_endpoint_ids) == 0 && !var.network.bedrock)
+    error_message = "With network.public = true AWS ignores vpc_endpoint_ids and bedrock. Leave them out."
   }
 
-  # X3
   validation {
-    condition     = !var.network.dashboards || var.network.allow_public || length(var.network.vpc_endpoint_ids) > 0
-    error_message = "network.dashboards = true on a private collection needs vpc_endpoint_ids; source_services cannot reach Dashboards. Got vpc_endpoint_ids ${jsonencode(var.network.vpc_endpoint_ids)}."
+    condition     = !var.network.dashboards || var.network.public || length(var.network.vpc_endpoint_ids) > 0
+    error_message = "network.dashboards needs vpc_endpoint_ids or public = true. Bedrock cannot open Dashboards."
   }
 
-  # X4
-  validation {
-    condition     = alltrue([for service in var.network.source_services : service == "bedrock.amazonaws.com"])
-    error_message = "network.source_services is ${jsonencode(var.network.source_services)}. Allowed values: bedrock.amazonaws.com."
-  }
-
-  # X4: pattern only; existence is not checked (endpoints from other accounts are valid).
   validation {
     condition     = alltrue([for id in var.network.vpc_endpoint_ids : can(regex("^vpce-[0-9a-f]{8,17}$", id))])
-    error_message = "network.vpc_endpoint_ids is ${jsonencode(var.network.vpc_endpoint_ids)}. Allowed: VPC endpoint IDs matching ^vpce-[0-9a-f]{8,17}$."
-  }
-
-  # X8: a data access policy is required to reach Dashboards.
-  validation {
-    condition     = !var.network.dashboards || length(var.reader_arns) + length(var.writer_arns) + length(var.admin_arns) > 0
-    error_message = "network.dashboards = true needs at least one principal in reader_arns, writer_arns or admin_arns. Got none."
+    error_message = "network.vpc_endpoint_ids must be IDs of VPC endpoints, vpce-... Got ${jsonencode(var.network.vpc_endpoint_ids)}."
   }
 }
 
 variable "reader_arns" {
-  description = "Same-account IAM role ARNs granted read access in the data access policy (collection DescribeCollectionItems; index DescribeIndex, ReadDocument). Map key is a stable label. Each role also needs data_plane_policy_json in its identity policy."
+  description = "Who may read, by label. A role of this account, or a person or group of the login as saml/<account>/<provider>/group/<name> or iamidentitycenter/<instance>/group/<id>. A role also needs user_policy_json in its own rights. Roles of other accounts are not supported by AWS."
   type        = map(string)
   default     = {}
   nullable    = false
 
-  # X10: IAM's path and name character set. RE2 \w is ASCII only, so every accepted ARN is ASCII
-  # and the L3 policy size check (length() counts characters) equals the byte count.
   validation {
-    condition     = alltrue([for arn in values(var.reader_arns) : can(regex("^arn:aws[a-z-]*:iam::[0-9]{12}:role/[\\w+=,.@/-]+$", arn))])
-    error_message = "reader_arns has invalid entries: ${jsonencode({ for key, arn in var.reader_arns : key => arn if !can(regex("^arn:aws[a-z-]*:iam::[0-9]{12}:role/[\\w+=,.@/-]+$", arn)) })}. Allowed: IAM role ARNs matching ^arn:aws[a-z-]*:iam::<12-digit account>:role/[\\w+=,.@/-]+$ (IAM path and name characters, ASCII only)."
+    condition     = alltrue([for principal in values(var.reader_arns) : can(regex("^(arn:aws[a-z-]*:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]+|saml/[0-9]{12}/[^/]+/(user|group)/.+|iamidentitycenter/[^/]+/(user|group)/.+)$", principal))])
+    error_message = "reader_arns must be ARNs of IAM roles, saml/... or iamidentitycenter/... Wrong labels: ${join(", ", [for label, principal in var.reader_arns : label if !can(regex("^(arn:aws[a-z-]*:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]+|saml/[0-9]{12}/[^/]+/(user|group)/.+|iamidentitycenter/[^/]+/(user|group)/.+)$", principal))])}."
   }
 }
 
 variable "writer_arns" {
-  description = "Same-account IAM role ARNs granted read and write access (reader permissions plus collection CreateCollectionItems, UpdateCollectionItems; index CreateIndex, UpdateIndex, WriteDocument). Map key is a stable label. Each role also needs data_plane_policy_json in its identity policy."
+  description = "Who may read and write, also create and change indexes, by label. The same values as reader_arns."
   type        = map(string)
   default     = {}
   nullable    = false
 
-  # X10
   validation {
-    condition     = alltrue([for arn in values(var.writer_arns) : can(regex("^arn:aws[a-z-]*:iam::[0-9]{12}:role/[\\w+=,.@/-]+$", arn))])
-    error_message = "writer_arns has invalid entries: ${jsonencode({ for key, arn in var.writer_arns : key => arn if !can(regex("^arn:aws[a-z-]*:iam::[0-9]{12}:role/[\\w+=,.@/-]+$", arn)) })}. Allowed: IAM role ARNs matching ^arn:aws[a-z-]*:iam::<12-digit account>:role/[\\w+=,.@/-]+$ (IAM path and name characters, ASCII only)."
+    condition     = alltrue([for principal in values(var.writer_arns) : can(regex("^(arn:aws[a-z-]*:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]+|saml/[0-9]{12}/[^/]+/(user|group)/.+|iamidentitycenter/[^/]+/(user|group)/.+)$", principal))])
+    error_message = "writer_arns must be ARNs of IAM roles, saml/... or iamidentitycenter/... Wrong labels: ${join(", ", [for label, principal in var.writer_arns : label if !can(regex("^(arn:aws[a-z-]*:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]+|saml/[0-9]{12}/[^/]+/(user|group)/.+|iamidentitycenter/[^/]+/(user|group)/.+)$", principal))])}."
   }
 }
 
 variable "admin_arns" {
-  description = "Same-account IAM role ARNs granted administrative access (writer permissions plus collection DeleteCollectionItems, DescribeSnapshot, RestoreSnapshot; index DeleteIndex). Map key is a stable label. Each role also needs data_plane_policy_json in its identity policy."
+  description = "Who may do everything with the data, also delete indexes and restore snapshots, by label. The same values as reader_arns."
   type        = map(string)
   default     = {}
   nullable    = false
 
-  # X10
   validation {
-    condition     = alltrue([for arn in values(var.admin_arns) : can(regex("^arn:aws[a-z-]*:iam::[0-9]{12}:role/[\\w+=,.@/-]+$", arn))])
-    error_message = "admin_arns has invalid entries: ${jsonencode({ for key, arn in var.admin_arns : key => arn if !can(regex("^arn:aws[a-z-]*:iam::[0-9]{12}:role/[\\w+=,.@/-]+$", arn)) })}. Allowed: IAM role ARNs matching ^arn:aws[a-z-]*:iam::<12-digit account>:role/[\\w+=,.@/-]+$ (IAM path and name characters, ASCII only)."
+    condition     = alltrue([for principal in values(var.admin_arns) : can(regex("^(arn:aws[a-z-]*:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]+|saml/[0-9]{12}/[^/]+/(user|group)/.+|iamidentitycenter/[^/]+/(user|group)/.+)$", principal))])
+    error_message = "admin_arns must be ARNs of IAM roles, saml/... or iamidentitycenter/... Wrong labels: ${join(", ", [for label, principal in var.admin_arns : label if !can(regex("^(arn:aws[a-z-]*:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]+|saml/[0-9]{12}/[^/]+/(user|group)/.+|iamidentitycenter/[^/]+/(user|group)/.+)$", principal))])}."
   }
 }
 
 variable "alarms" {
-  description = "CloudWatch alarms, off by default. Set create = true to create them. disabled skips single alarm keys. thresholds overrides a default by key. Keys: server_errors, search_request_errors, ingestion_request_errors, search_latency, ingestion_latency, search_ocu, indexing_ocu."
+  description = "CloudWatch alarms, off by default: set create = true. Keys: server_errors, search_errors and write_errors (1 in each of 5 minutes), search_capacity and indexing_capacity (80 percent of the max of the group), and, only with an entry in thresholds, search_slow and write_slow (milliseconds)."
   type = object({
     create        = optional(bool, false)
     sns_topic_arn = optional(string, null)
@@ -245,24 +231,18 @@ variable "alarms" {
   default  = {}
   nullable = false
 
-  # X9
   validation {
-    condition     = alltrue([for key in setunion(var.alarms.disabled, keys(var.alarms.thresholds)) : contains(local.alarm_keys, key)])
-    error_message = "alarms has unknown keys: ${jsonencode([for key in setunion(var.alarms.disabled, keys(var.alarms.thresholds)) : key if !contains(local.alarm_keys, key)])}. Allowed keys: ${join(", ", local.alarm_keys)}."
+    condition     = var.alarms.sns_topic_arn == null ? true : can(regex("^arn:aws[a-z-]*:sns:[a-z0-9-]+:[0-9]{12}:[A-Za-z0-9_-]{1,256}(\\.fifo)?$", var.alarms.sns_topic_arn))
+    error_message = "alarms.sns_topic_arn must be null or the ARN of an SNS topic. Got \"${coalesce(var.alarms.sns_topic_arn, "null")}\"."
   }
 
   validation {
-    condition     = alltrue([for value in values(var.alarms.thresholds) : value >= 0])
-    error_message = "alarms.thresholds has negative values: ${jsonencode({ for key, value in var.alarms.thresholds : key => value if value < 0 })}. Allowed: numbers >= 0."
+    condition     = length(setsubtract(setunion(var.alarms.disabled, keys(var.alarms.thresholds)), local.alarm_keys)) == 0
+    error_message = "alarms.disabled and alarms.thresholds have unknown keys: ${join(", ", setsubtract(setunion(var.alarms.disabled, keys(var.alarms.thresholds)), local.alarm_keys))}. Allowed: ${join(", ", local.alarm_keys)}."
   }
 
-  # X9: an OCU alarm fires at 80% of the group maximum. A maximum of 0 (valid per X7) gives
-  # threshold 0, which every datapoint meets. The existing-group case is checked on the data source.
   validation {
-    condition = !var.alarms.create || !var.collection_group.create || var.collection_group.capacity == null ? true : (
-      (contains(var.alarms.disabled, "search_ocu") || var.collection_group.capacity.max_search_ocu > 0) &&
-      (contains(var.alarms.disabled, "indexing_ocu") || var.collection_group.capacity.max_indexing_ocu > 0)
-    )
-    error_message = "alarms.create = true with collection_group.capacity max_search_ocu = ${try(var.collection_group.capacity.max_search_ocu, "null")} and max_indexing_ocu = ${try(var.collection_group.capacity.max_indexing_ocu, "null")}: an OCU alarm on a maximum of 0 has threshold 0 and is always in ALARM. Allowed: a maximum above 0, or the matching key (search_ocu, indexing_ocu) in alarms.disabled."
+    condition     = length([for key, value in var.alarms.thresholds : key if try(value <= 0, true)]) == 0
+    error_message = "alarms.thresholds must be above 0. Invalid keys: ${join(", ", [for key, value in var.alarms.thresholds : key if try(value <= 0, true)])}."
   }
 }
