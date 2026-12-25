@@ -1,195 +1,466 @@
-# AWS OpenSearch Service Domain Module
+# Amazon OpenSearch Service Module
 
-Creates one Amazon OpenSearch Service domain (OpenSearch engine only), encrypted at rest with the caller's KMS key. Node-to-node encryption and HTTPS are always on, and fine-grained access control uses an IAM master user. By default the domain sits in a VPC behind a default-deny security group. The module also creates the domain access policy, CloudWatch log groups for log publishing, optional alarms, and the Cognito access role. It is the search and analytics store of a stack; clients reach it with signed HTTPS requests.
+A search engine for texts, logs and vectors, on servers that you choose, with dashboards.
 
-Validated against `hashicorp/aws` 6.75.0. Unit tests run on Terraform 1.16.0.
+With only the required inputs you get a private, encrypted domain with one small server in each of your zones. Nobody gets in but your admin role, and there is no password.
 
 ### Architecture & Managed Resources
 
-The table lists every resource and when it is created; the flow is described below it.
+```mermaid
+flowchart LR
+  vpc[network/vpc] -->|subnets| domain["aws_opensearch_domain.this"]
+  group[network/security-group] -->|security_group_ids| domain
+  key[security/kms] -->|kms_key_arn| domain
+  admin[security/iam/role] -->|admin_role_arn, clients| domain
+  saml["aws_opensearch_domain_saml_options.this"] --> domain
+  packages["aws_opensearch_package.this[label]"] --> domain
+  domain --> logs["module.logs[type]"]
+  domain --> alarms[module.alarms]
+  domain -->|arn| firehose[analytics/firehose]
+  domain -->|arn, endpoint| kb[ai/knowledge-base]
+  domain -->|writer_policy_json| apps[security/iam/role of an app]
+  endpoint["aws_opensearch_vpc_endpoint.this[label]"] --> domain
+  domain --> other["aws_opensearch_outbound_connection.this[label]"]
+```
 
-| Resource | Owned or referenced | Created when |
+| Resource | Created | Controlled by |
 | --- | --- | --- |
-| `aws_opensearch_domain.this` | Owned | Always |
-| `aws_opensearch_domain_saml_options.this` | Owned | `saml` is set |
-| `aws_security_group.this` (no inline rules, no egress) | Owned | `network` is set |
-| `aws_vpc_security_group_ingress_rule.this` (TCP 443, one per source security group) | Owned | One per `network.ingress_security_group_ids` entry |
-| `module.log_group` (`observability/cloudwatch/log-group`): log group `/aws/opensearch/domains/<domain>/<type>`, encrypted with `kms_key_arn`, plus a log-group-scoped resource policy for `es.amazonaws.com` | Owned | One per `logging.log_types` entry |
-| `module.alarms` (`observability/cloudwatch/alarm`) | Owned | `alarms.create = true` |
-| `module.cognito_role` (`security/iam/role`): trust `opensearchservice.amazonaws.com`, managed policy `AmazonOpenSearchServiceCognitoAccess` | Owned | `cognito` is set |
-| KMS key | Referenced (`kms_key_arn`) | Created by the caller with `security/kms` |
-| VPC, subnets, client security groups | Referenced (`network`) | Caller |
-| Cognito user and identity pools, SAML IdP, JWT issuer | Referenced | Caller |
-| ACM certificate and DNS record of a custom endpoint | Referenced (`endpoint.custom`) | Caller |
-| Service-linked role `AWSServiceRoleForAmazonOpenSearchService` | Prerequisite | Caller, once per account |
-| Manual snapshot bucket and role | Not managed | Caller |
+| `aws_opensearch_domain.this` | Always | The inputs below |
+| `terraform_data.fixed`, `terraform_data.region` | Always | Stop a change that would delete the domain, and keep the name of the role |
+| `aws_opensearch_domain_saml_options.this` | Off | `saml` |
+| `module.cognito_role` ([`security/iam/role`](../../../security/iam/role/README.md)) | Off | `cognito` |
+| `aws_opensearch_package.this["<label>"]`, `aws_opensearch_package_association.this["<label>"]` | Off | `packages` |
+| `aws_opensearch_vpc_endpoint.this["<label>"]` | Off | `vpc_endpoints` |
+| `aws_opensearch_authorize_vpc_endpoint_access.this["<account>"]` | Off | `vpc_endpoint_accounts` |
+| `aws_opensearch_outbound_connection.this["<label>"]` | Off | `connections` |
+| `aws_opensearch_inbound_connection_accepter.this["<label>"]` | Off | `accept_connections` |
+| `module.logs["<type>"]` ([`log-group`](../../../observability/cloudwatch/log-group/README.md)) | Off | `logs` |
+| `module.alarms` ([`alarm`](../../../observability/cloudwatch/alarm/README.md)) | Off | `alarms.create` |
+| `aws_cloudwatch_event_rule.alert["<label>"]`, `aws_cloudwatch_event_target.alert["<label>"]` | Off | `alerts` |
 
-Flow: clients in `network.ingress_security_group_ids` call the domain endpoint on 443. The domain access policy allows `es:ESHttp*` on `<domain-arn>/*` to `access.principal_arns` (default: the account root, which delegates to IAM). Clients attach `client_policy_json` to their roles. Fine-grained access control then maps the IAM identity to OpenSearch roles. The domain publishes logs to its log groups and emits `AWS/ES` metrics that the alarms watch.
+#### Which one?
 
-Not created: KMS keys, key policies, aliases or grants; VPC resources; ACM certificates or DNS records; Cognito pools or IdPs; the service-linked role; packages, cross-cluster connections, OpenSearch UI applications, managed VPC endpoints; AWS Backup resources. Legacy Elasticsearch engines and the `aws_elasticsearch_*` resources are not supported.
+| You want | Use |
+| --- | --- |
+| The same load all day, plugins, SAML inside the domain, old data in cheap storage | This module |
+| No servers to choose, load that comes and goes | [`analytics/opensearch/serverless`](../serverless) |
+| Collect, change and load data into either of them, without own code | [`analytics/opensearch/ingestion`](../ingestion), next to this module |
+| Only vectors for AI, at the lowest price | [`storage/s3/vector`](../../../storage/s3/vector/README.md) |
 
-Switches (no top-level `create`): `network` (VPC or public), `cognito`, `saml`, `endpoint.custom`, `cluster.dedicated_master.enabled`, `cluster.warm`, `cluster.coordinator`, `fine_grained_access.jwt`, `alarms.create`, and the `logging.log_types` set (empty publishes nothing). The domain itself is always created.
+#### One for many, or one each?
+
+A domain has a fixed price per hour for its servers, also when nobody searches. Several small apps can share one: each gets its own indexes, and roles inside OpenSearch keep them apart. They then share the load, the version and the restarts. Take another domain for much load, or for data that another team must never reach.
+
+#### Before the first domain
+
+A private domain needs the role `AWSServiceRoleForAmazonOpenSearchService`, once per account. The console makes it by itself, Terraform does not. If it is missing, run once:
+
+```bash
+aws iam create-service-linked-role --aws-service-name opensearchservice.amazonaws.com
+```
+
+#### Servers
+
+| You need | Set |
+| --- | --- |
+| To try it out | `data_nodes = { type = "t3.small.search", count = 1, disk_gib = 10 }` with one subnet |
+| Production | Three subnets, `master_nodes = {}`, and data nodes from `large` |
+| No break when a zone is lost | `standby = true` as well. It pays for a zone that waits |
+| Very many writes, such as logs | Data nodes of the types `or2` or `om2`. They keep a copy in S3 |
+| Fast local disks | The types `i8g`, `i7i`, `r8gd` and similar. They take no disk settings |
+| Heavy searches that sum up much | `coordinator_nodes` |
+| Months of old logs | `warm_nodes`, with `cold = true` for the oldest |
+
+- **Two zones without `master_nodes`** stop when the wrong zone is lost. Take one zone, or three.
+- Copies protect the data only when the index has them: at least one for each index, and two with `standby`.
+- Data moves to `warm_nodes` through a policy inside OpenSearch (Index State Management), not by itself.
+- For disks above 3 TiB, AWS allows and includes more speed. Set `iops` and `mib_per_second` yourself there.
+
+#### Who gets in
+
+A request passes three doors: the network, the policy of the domain, and the roles inside OpenSearch.
+
+| Who | Policy of the domain | Inside OpenSearch |
+| --- | --- | --- |
+| `admin_role_arn` | Yes | All rights |
+| A role of this account | `reader_policy_json` or `writer_policy_json` in the role, or `clients` | Map the role |
+| A role of another account | `clients` | Map the role |
+| People with a company login | `saml`: the policy then lets everybody reach the login | `admin_group` has all rights, map the other groups |
+| Apps with a signed token | `jwt`: the same | Map the values of `roles_claim` |
+| People of a user pool | `cognito`, and the role of the identity pool in `clients` | Map that role |
+| People of IAM Identity Center | `identity_center`, through an OpenSearch UI application and its role in `clients` | Map the groups |
+
+**Terraform cannot map roles inside OpenSearch.** The admin does it once, in the dashboards under Security, or with a signed request:
+
+```bash
+PUT _plugins/_security/api/rolesmapping/readall
+{ "backend_roles": ["arn:aws:iam::111122223333:role/shop-prod-catalog"] }
+```
+
+Do the same for the role of `analytics/firehose` and `ai/knowledge-base`, with a role that may write their index. Until then they get "403".
+
+- `access = "read"` may read everything and use the search paths. `write` may call every path. Rights for a single index belong inside OpenSearch.
+- With `saml` or `jwt` the policy of the domain is open, as AWS asks for it. OpenSearch still checks every request, and in a VPC the security groups do too.
+
+#### Dictionaries and plugins
+
+`packages` takes a text file or a zip file from a bucket of this Region. For a new version upload it under a new key: the same key is not seen. `package_paths` is what you name in the settings of an index. A plugin must be built for the exact `engine_version`: before an upgrade remove it, and add the new one after.
+
+#### Other VPCs, accounts and domains
+
+- **Another VPC of this account:** `vpc_endpoints`, or a connection of the networks.
+- **Another account:** it calls `aws_opensearch_vpc_endpoint` in its own VPC with this `arn`. Here you set `vpc_endpoint_accounts` and `clients`.
+- **Search in several domains:** `connections`. This domain asks, the other one answers. With another account or Region its owner sets `accept_connections` with the ID from `connection_ids`, and must also allow the role in its policy.
+
+#### Logs
+
+Each type has its log group `/aws/opensearch/<domain>/<type>`. The slow logs and `audit` stay empty until you also turn them on inside OpenSearch: [limits for slow searches](https://docs.aws.amazon.com/opensearch-service/latest/developerguide/createdomain-configure-slow-logs.html), and Security, Audit logs in the dashboards.
+
+#### Accounts and Regions
+
+| Need | How |
+| --- | --- |
+| Create it in another account | `providers = { aws = aws.<alias> }` |
+| Use it from another account | `clients` with `vpc_endpoint_accounts`, or `connections` between domains |
+| Create it in another Region | `providers = { aws = aws.<alias> }`. Key, certificate and network must be there |
+| Copy it to other Regions | `connections` to a domain in the other Region, then turn on the copy inside OpenSearch (cross-cluster replication) |
+
+#### What this module cannot set
+
+Checked with provider 6.75.0 on 2026-12-26.
+
+| Setting | How to set it | Recommendation |
+| --- | --- | --- |
+| Roles, index policies, slow log limits, alerts inside OpenSearch | Dashboards or the API of OpenSearch | Map the roles right after the first apply |
+| Managed copy for disasters (from 3.7), pause of the hourly snapshots, the engine mode `OPTIMIZED`, outgoing traffic through your VPC | Console or AWS CLI | - |
+
+#### Not covered
+
+| Left out | Reason |
+| --- | --- |
+| A master user with a password | The provider keeps the password in the state. An IAM role is safer |
+| OpenSearch 1.x and 2.x, Elasticsearch, old server types | AWS ends their standard support in 2027 or before, or calls them previous generation |
+| `gp2`, `io1` and magnetic disks | `gp3` is newer and enough for all current types |
+| `snapshot_options`, windows for Auto-Tune | Deprecated. AWS makes a snapshot every hour, and uses the quiet hours |
+| OpenSearch UI applications | They serve many domains, so they are not part of one |
+| Packages with a license or settings | Only for plugins of other companies |
+
+#### Lifecycle and recreation
+
+| Change | Result |
+| --- | --- |
+| The name, the key, or a move between a VPC and the internet | **Refused at plan.** AWS would need a new domain, and the data would be gone |
+| A lower `engine_version`, from `dualstack` to `ipv4` | The plan shows a replacement. **The apply fails and the old domain stays**, because the new one is made first and the name is taken |
+| Another VPC | AWS refuses it |
+| Servers, disks, zones, most settings | AWS copies the data to new servers (blue/green). It takes from minutes to hours, without downtime. Disks can be changed again only after 6 hours |
+| A higher `engine_version` | Upgrade in place. Read [the changes](https://docs.aws.amazon.com/opensearch-service/latest/developerguide/version-migration.html) first, and take a manual snapshot |
+| `clients`, `alarms`, `alerts`, `tags` | Changed in place |
+| `packages[*]`, `connections[*]` | Made again |
 
 ### Security & Compliance Guardrails
 
-- **Encryption at rest** with the caller's customer managed key, always. The module passes the key ARN read back from KMS, so an ID or ARN input gives the same plan. Encryption cannot be turned off after creation, and changing the key replaces the domain.
-- **Encryption in transit**: node-to-node encryption on, HTTPS enforced, and TLS policy `Policy-Min-TLS-1-2-PFS-2023-10` by default. `Policy-Min-TLS-1-0-2019-07` is rejected.
-- **Fine-grained access control** on by default, with an IAM master user (`fine_grained_access.master_user_arn`). The internal user database is fixed to off and there is no password input. The provider has no write-only password argument, so a master password would be stored in state, which standard 06 forbids. Using internal users as the master user is **pending the owner's explicit confirmation against standard 06** and is not implemented. Turning FGAC off needs `enabled = false` explicitly; turning it off later replaces the domain.
-- **Network**: VPC placement is the default. The security group has no egress rule and allows only TCP 443 from the listed security groups. A public endpoint needs both `network = null` and `access.public_endpoint_allowed = true`. Security Hub control Opensearch.2 rates a public domain Critical. On a public domain, `access.source_cidrs` adds an `aws:SourceIp` condition. A domain cannot switch between VPC and public without being replaced.
-- **Access policy**: written by the module. It has one statement, `es:ESHttp*` on `<domain-arn>/*`, for `access.principal_arns` or the account root. The trailing `/*` covers subresources only. Wildcards and why they are needed:
-  - `es:ESHttp*` is the AWS-documented action family for HTTP access, in the access policy and in `client_policy_json`.
-  - `Principal: {"AWS": ["*"]}` is written only with `access.open_to_all_principals = true`. That setting requires FGAC (X4), and SAML requires it (X7). AWS documents access-denied errors for SAML users without it.
-- **IAM**: the Cognito role trusts `opensearchservice.amazonaws.com` and carries only the AWS managed `AmazonOpenSearchServiceCognitoAccess` policy. `permissions_boundary_arn` is applied to it. No guardrails (SCP, deny policies) are added.
-- **Logging**: application and audit logs by default (Security Hub Opensearch.4 and Opensearch.5). Log groups are encrypted with `kms_key_arn` and kept 365 days by default. Audit logs also need to be turned on in OpenSearch Dashboards; slow logs need thresholds set on the indexes. The module only publishes.
-- **Software updates**: automatic, in the off-peak window, by default (Security Hub Opensearch.10).
-- **No secrets** in variables, defaults or state. The SAML `master_user_name` is an identity, not a secret. The JWT public key is public. Do not put secrets in tags, names or `advanced_options`.
-- AWS security guidance used: [Security in Amazon OpenSearch Service](https://docs.aws.amazon.com/opensearch-service/latest/developerguide/security.html) and the [Security Hub OpenSearch controls](https://docs.aws.amazon.com/securityhub/latest/userguide/opensearch-controls.html). No separate security best practices page was found for the service.
+- HTTPS with TLS 1.2 or newer, encryption between the servers and encryption at rest cannot be turned off.
+- Fine-grained access is always on, without a password and without anonymous access.
+- A domain is private unless you set `public_access`. Security groups are yours; the module opens no port.
+- The policy names your roles. It is open to everybody only with `saml` or `jwt`, which need it.
+- The scanner rule AWS-0042 (audit logs) is skipped on the domain: all logs are off by default in this repository. Turn them on with `logs`, and `audit` in its `types`.
+- The role for Cognito has the policy `AmazonOpenSearchServiceCognitoAccess` of AWS, which works on all pools of the account. AWS asks for it.
 
-#### KMS key requirements and caller key policy statements
+#### Key policy
 
-The module checks the key inline (`data.tf`): enabled, customer managed, `key_spec` in **`["SYMMETRIC_DEFAULT"]`**, `key_usage` **`ENCRYPT_DECRYPT`**, and in the caller's account. OpenSearch supports only symmetric encryption keys ([encryption at rest](https://docs.aws.amazon.com/opensearch-service/latest/developerguide/encryption-at-rest.html)). Aliases are rejected. Multi-Region (`mrk-`) keys pass the check; whether OpenSearch accepts them is to be confirmed in the sandbox. The key must be in the domain's Region.
+A key of `security/kms` needs nothing more for the data: whoever runs Terraform gives AWS a grant and needs `kms:CreateGrant` and `kms:DescribeKey`. For `logs` it must allow `logs.<region>.amazonaws.com`, and for an encrypted SNS topic `cloudwatch.amazonaws.com` and `events.amazonaws.com`, as the complete example shows. **If the key is deleted, the data is lost.**
 
-The module creates no key policy. Add these statements when you create the key with `security/kms`. The table states what each `security/kms` field really grants, which can be more than OpenSearch needs:
+#### Baseline features
 
-| # | Principal | Actions | Conditions | `security/kms` field |
-| --- | --- | --- | --- | --- |
-| K1 | The IAM role that runs Terraform (calls CreateDomain and UpdateDomainConfig) | OpenSearch needs `kms:CreateGrant`. `grant_user_arns` grants `kms:CreateGrant`, `kms:ListGrants` and `kms:RevokeGrant` together; AWS does not document whether `ListGrants` and `RevokeGrant` are needed for OpenSearch (OQ11). | `Bool kms:GrantIsForAWSResource = true` on all three actions. AWS also shows an optional `kms:ViaService = es.<region>.amazonaws.com`, which `grant_user_arns` cannot add. | `grant_user_arns` (broader than the documented need: adds `ListGrants` and `RevokeGrant`, no `ViaService`) |
-| K2 | The same role | `kms:DescribeKey` only (the module's key check, CreateDomain, and the log groups' key association) | None | None. Grant `kms:DescribeKey` on the key ARN in the deployer's IAM identity policy; the key policy's root statement (`kms:*` for the account root, always written by `security/kms`) lets IAM policies grant it. Do not use `key_user_arns` for this: it grants the full key-user set (`kms:Encrypt`, `kms:Decrypt`, `kms:ReEncryptFrom`, `kms:ReEncryptTo`, `kms:GenerateDataKey`, `kms:GenerateDataKeyWithoutPlaintext`, `kms:DescribeKey`), which the deployer does not need. |
-| K3 | `logs.<region>.amazonaws.com`, one statement per enabled log type | `kms:Encrypt`, `kms:Decrypt`, `kms:ReEncryptFrom`, `kms:ReEncryptTo`, `kms:GenerateDataKey`, `kms:GenerateDataKeyWithoutPlaintext`, `kms:DescribeKey` | `kms:EncryptionContext:aws:logs:arn = arn:<partition>:logs:<region>:<account>:log-group:/aws/opensearch/domains/<domain>/<suffix>`, where suffix is `application-logs`, `audit-logs`, `search-slow-logs` or `index-slow-logs` | `service_principals.<label>` with `encryption_context` |
-| K4 | OpenSearch service | None documented; the service uses the grant from K1 | n/a | None |
-| K5 | The module's Cognito role | None | n/a | None |
+| Feature | Behaviour |
+| --- | --- |
+| Deletion protection | **Not offered by AWS: a destroy deletes the domain with its data.** The automatic snapshots restore only this domain. Changes that would replace it are refused. Take a manual snapshot to your own bucket before a destroy. |
+| Backup | AWS makes a snapshot every hour and keeps them for 14 days, for free. They restore only this domain. AWS Backup does not support it. |
+| Encryption | Your key by default. `encryption = "aws_key"` uses the key of AWS. |
+| Encryption in transit | Always, also between the servers. |
+| Logging | Off. `logs.create = true` keeps them for 3 days. |
+| Alarms | Off. See [Alarms](#alarms). |
+| IAM | A role only for `cognito`, with your boundary and policies. |
+| Public access | None. `public_access` puts the domain on the internet. |
+| High availability | One server in each subnet, so three zones with three subnets. `standby` for 99.99 percent. |
+| Secrets | None. |
+| Cost | By server, hour and disk, always: [prices](https://aws.amazon.com/opensearch-service/pricing/). |
 
-`examples/complete` builds K1 and K3 in the key policy; K2 is the deployer's IAM policy, outside the example. The spec maps K2 to `key_user_arns`; this README narrows it to the identity policy for least privilege. Operational notes: disabling or deleting the key makes the domain inaccessible, and AWS cannot recover it. Automatic key rotation is supported. The `kms_key_error` and `kms_key_inaccessible` alarms cover key problems.
+#### Alarms
 
-If the key policy names a role created in the same apply (for example the deployer role), the first apply can fail with an invalid-principal error because of IAM eventual consistency. Re-run the apply. The domain create also retries policy and role propagation errors.
+| Alarm | Fires at | What to do |
+| --- | --- | --- |
+| `cluster_red` | Red for 1 minute | A main shard has no server. Look for a full disk or a failed server |
+| `cluster_yellow` | Yellow for 5 minutes | Copies have no server. Add data nodes, or keep fewer copies |
+| `writes_blocked` | 1 | Mostly a full disk. Delete old indexes or raise `disk_gib` |
+| `disk_space` | 25 percent of a disk left, 20 GiB with own disks (MiB) | The same, before writes stop |
+| `snapshot_failed` | 1 | Repair the cluster first |
+| `node_missing` | One server less within an hour | AWS replaces it by itself |
+| `cpu`, `warm_cpu`, `coordinator_cpu` | 80 percent for 45 minutes | Bigger or more servers |
+| `memory` | 80 percent for 3 minutes | A bigger type, or fewer shards |
+| `master_cpu`, `master_memory` | 50 and 80 percent | A bigger `master_nodes.type` |
+| `search_queue`, `write_queue` | 500 and 100 waiting | More data nodes, or bigger and fewer bulk requests |
+| `server_errors` | 10 percent of the requests for 15 minutes | Look at the load and the log `errors` |
+| `key_disabled`, `key_lost` | 1 | Turn the key on again, or cancel its deletion, at once |
 
-#### Deployer permissions
-
-The role that applies the module needs:
-- The `es:` configuration actions (`es:CreateDomain`, `es:UpdateDomainConfig`, `es:DeleteDomain`, `es:DescribeDomain`, `es:DescribeDomainConfig`, `es:ListTags`, `es:AddTags`, `es:RemoveTags`, `es:GetCompatibleVersions`). The SAML options also use `es:UpdateDomainConfig`.
-- `ec2:Describe*` for the subnet and security group reads, plus the security group create and rule actions.
-- `iam:PassRole` for the Cognito role, and `iam:CreateServiceLinkedRole` if the service-linked role is not pre-created.
-- The `logs:` and `iam:` actions listed by the log-group and role child modules.
-- K1 through the key policy, and `kms:DescribeKey` on the key ARN in its own IAM policy (K2).
+An alarm for servers or a key that you do not have does not exist.
 
 ## Requirements & Providers
 
 | Name | Version |
 | --- | --- |
-| terraform | >= 1.17.0 |
-| aws (`hashicorp/aws`) | >= 6.75.0 |
+| terraform | `>= 1.17.0` |
+| aws (`hashicorp/aws`) | `>= 6.75.0` |
 
-| Child module | Source |
-| --- | --- |
-| `log_group` | `../../../observability/cloudwatch/log-group` |
-| `alarms` | `../../../observability/cloudwatch/alarm` |
-| `cognito_role` | `../../../security/iam/role` |
-
-No `region` input and no provider block: the calling stack's provider sets the Region. Prerequisite: the service-linked role `AWSServiceRoleForAmazonOpenSearchService` must exist in the account before a VPC domain is created. If your stack creates it with `aws_iam_service_linked_role`, add `depends_on` from this module to it.
+Checked on 2026-12-26: OpenSearch Service is on none of the AWS lists of ending services. OpenSearch 3.1 and later have no end date yet. The sandbox test has not run in AWS yet.
 
 ## Usage Examples
 
 ### Minimal Working Example
 
-A single-AZ dev domain. The six inputs are the identity, the key, the network and the FGAC master user (FGAC is on by default and needs an IAM master user). Standard 07 asks for three to five inputs; this example deviates by one and needs the owner's sign-off (see Open decisions).
-
 ```hcl
+provider "aws" {
+  region = "eu-west-1"
+}
+
 module "search" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/analytics/opensearch/domain?ref=<version>"
 
-  application = "shop"
-  environment = "dev"
-  name        = "search"
-  kms_key_arn = "arn:aws:kms:eu-west-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
+  application        = "shop"
+  environment        = "dev"
+  name               = "search"
+  kms_key_arn        = "arn:aws:kms:eu-west-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
+  admin_role_arn     = "arn:aws:iam::111122223333:role/search-admin"
+  security_group_ids = ["sg-0123456789abcdef0"]
 
-  network = {
-    vpc_id     = "vpc-0a1b2c3d4e5f60718"
-    subnet_ids = ["subnet-0a1b2c3d4e5f60711"]
-  }
-
-  fine_grained_access = {
-    master_user_arn = "arn:aws:iam::111122223333:role/search-admin"
+  subnets = {
+    eu-west-1a = "subnet-0123456789abcdef0"
+    eu-west-1b = "subnet-0123456789abcdef1"
+    eu-west-1c = "subnet-0123456789abcdef2"
   }
 }
 ```
 
 ### Complete Production Example
 
-A production domain with Multi-AZ standby, dedicated masters, UltraWarm and cold storage, every log type, alarms and a custom endpoint. `examples/complete/main.tf` also creates the key with the K1 and K3 statements.
+A domain that survives the loss of a zone, with warm and cold storage, three kinds of login, an app and a partner, a dictionary, a connection to another domain, logs and alarms.
+
+These cannot be combined: `subnets` and `public_access`; `saml` and `cognito`; `warm_nodes` of the type `oi2` and `cold`; own disks and disk settings. `cognito` and `public_access` are therefore not in the example.
 
 ```hcl
-module "search" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/analytics/opensearch/domain?ref=<version>"
+provider "aws" {
+  region = "eu-west-1"
+}
+
+module "kms" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
+
+  application = "shop"
+  environment = "prod"
+  name        = "search"
+
+  key_policy_statements = {
+    logs = {
+      principals = { Service = ["logs.eu-west-1.amazonaws.com"] }
+      actions    = ["kms:Decrypt", "kms:DescribeKey", "kms:Encrypt", "kms:GenerateDataKey", "kms:GenerateDataKeyWithoutPlaintext", "kms:ReEncryptFrom", "kms:ReEncryptTo"]
+      conditions = [
+        { test = "ArnLike", variable = "kms:EncryptionContext:aws:logs:arn", values = ["arn:aws:logs:eu-west-1:111122223333:log-group:/aws/opensearch/shop-prod-search/*"] },
+      ]
+    }
+
+    messages = {
+      principals = { Service = ["cloudwatch.amazonaws.com", "events.amazonaws.com"] }
+      actions    = ["kms:Decrypt", "kms:GenerateDataKey"]
+      conditions = [
+        { test = "ArnLike", variable = "kms:EncryptionContext:aws:sns:topicArn", values = ["arn:aws:sns:eu-west-1:111122223333:shop-prod-search"] },
+      ]
+    }
+  }
+}
+
+module "vpc" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/vpc?ref=<version>"
+
+  application = "shop"
+  environment = "prod"
+  name        = "search"
+  cidr_block  = "10.0.0.0/16"
+  encryption  = "aws_key"
+
+  subnets = {
+    private = {
+      type        = "private"
+      cidr_blocks = { "eu-west-1a" = "10.0.10.0/24", "eu-west-1b" = "10.0.11.0/24", "eu-west-1c" = "10.0.12.0/24" }
+    }
+  }
+}
+
+module "security_group" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/security-group?ref=<version>"
+
+  application = "shop"
+  environment = "prod"
+  name        = "search"
+  vpc_id      = module.vpc.id
+
+  ingress = {
+    https = { cidr_ipv4 = "10.0.0.0/16", from_port = 443, to_port = 443, description = "HTTPS from the VPC" }
+  }
+}
+
+module "admin_role" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
+
+  application = "shop"
+  environment = "prod"
+  name        = "search-admin"
+
+  trusted_principals = {
+    platform = { arns = ["arn:aws:iam::111122223333:role/platform-engineer"] }
+  }
+}
+
+module "app_role" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
+
+  application      = "shop"
+  environment      = "prod"
+  name             = "catalog"
+  trusted_services = ["ecs-tasks.amazonaws.com"]
+
+  inline_policies = {
+    search = { json = module.search.writer_policy_json }
+  }
+}
+
+module "files" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/s3/standard?ref=<version>"
+
+  application = "shop"
+  environment = "prod"
+  name        = "search-files"
+  encryption  = "aws_key"
+}
+
+module "topic" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
 
   application = "shop"
   environment = "prod"
   name        = "search"
   kms_key_arn = module.kms.arn
+  publishers  = { alarms = "arn:aws:cloudwatch:eu-west-1:111122223333:alarm:*" }
 
-  ha = {
-    availability_zone_count = 3
-    standby                 = true
-  }
-
-  cluster = {
-    instance_type  = "r7g.large.search"
-    instance_count = 3
-    dedicated_master = {
-      enabled = true
-      type    = "m7g.large.search"
-      count   = 3
-    }
-    warm = {
-      count                = 3
-      type                 = "ultrawarm1.medium.search"
-      cold_storage_enabled = true
+  policy_statements = {
+    EventBridge = {
+      actions            = ["SNS:Publish"]
+      service_principals = ["events.amazonaws.com"]
+      conditions = [
+        { test = "ArnLike", variable = "aws:SourceArn", values = ["arn:aws:events:eu-west-1:111122223333:rule/shop-prod-search-opensearch-*"] },
+      ]
     }
   }
+}
 
-  storage = {
-    volume_type = "gp3"
-    volume_size = 500
-    iops        = 6000
-    throughput  = 250
+module "search" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/analytics/opensearch/domain?ref=<version>"
+
+  application    = "shop"
+  environment    = "prod"
+  name           = "search"
+  tags           = { Team = "catalog" }
+  domain_name    = "shop-prod-search"
+  engine_version = "3.9"
+
+  data_nodes        = { type = "or2.large.search", count = 3, disk_gib = 200, iops = 3000, mib_per_second = 125 }
+  master_nodes      = { type = "m7g.large.search", count = 3 }
+  coordinator_nodes = { type = "m7g.large.search", count = 3 }
+  warm_nodes        = { type = "ultrawarm1.medium.search", count = 3, cold = true }
+  standby           = true
+
+  subnets            = module.vpc.subnet_ids_by_zone["private"]
+  security_group_ids = [module.security_group.id]
+  ip_type            = "ipv4"
+  tls_policy         = "Policy-Min-TLS-1-2-PFS-2023-10"
+  encryption         = "customer_key"
+  kms_key_arn        = module.kms.arn
+
+  custom_domain = {
+    name            = "search.example.com"
+    certificate_arn = "arn:aws:acm:eu-west-1:111122223333:certificate/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
   }
 
-  network = {
-    vpc_id                     = "vpc-0a1b2c3d4e5f60718"
-    subnet_ids                 = ["subnet-0a1b2c3d4e5f60711", "subnet-0a1b2c3d4e5f60712", "subnet-0a1b2c3d4e5f60713"]
-    ingress_security_group_ids = ["sg-0123456789abcdef0"]
+  admin_role_arn = module.admin_role.arn
+
+  clients = {
+    catalog = { principal_arns = [module.app_role.arn], access = "write" }
+    partner = { principal_arns = ["arn:aws:iam::444455556666:role/search"], access = "read" }
   }
 
-  access = {
-    principal_arns = [
-      "arn:aws:iam::111122223333:role/search-writer",
-      "arn:aws:iam::111122223333:role/search-reader",
-    ]
+  saml = {
+    entity_id       = "https://login.example.com/saml"
+    metadata_xml    = "<EntityDescriptor entityID=\"https://login.example.com/saml\"></EntityDescriptor>"
+    admin_group     = "search-admins"
+    group_attribute = "groups"
+    user_attribute  = "email"
+    session_minutes = 480
   }
 
-  fine_grained_access = {
-    master_user_arn = "arn:aws:iam::111122223333:role/search-admin"
+  jwt = {
+    jwks_url    = "https://login.example.com/.well-known/jwks.json"
+    user_claim  = "sub"
+    roles_claim = "roles"
   }
 
-  endpoint = {
-    custom = {
-      domain_name     = "search.example.com"
-      certificate_arn = "arn:aws:acm:eu-west-1:111122223333:certificate/0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
-    }
+  identity_center = {
+    instance_arn    = "arn:aws:sso:::instance/ssoins-1234567890abcdef"
+    user_name_from  = "UserName"
+    group_name_from = "GroupName"
   }
+
+  ai = { natural_language = false, s3_vectors = true, gpu_vectors = false }
 
   maintenance = {
-    off_peak_start      = "02:00"
-    deployment_strategy = "CapacityOptimized"
+    start_hour       = 22
+    start_minute     = 0
+    software_updates = true
+    auto_tune        = true
+    save_capacity    = false
   }
 
-  logging = {
-    log_types         = ["ES_APPLICATION_LOGS", "AUDIT_LOGS", "SEARCH_SLOW_LOGS", "INDEX_SLOW_LOGS"]
-    retention_in_days = 365
+  advanced_options = { "indices.query.bool.max_clause_count" = "2048" }
+
+  packages = {
+    synonyms = { bucket = module.files.name, key = "synonyms-1.txt", type = "dictionary" }
+  }
+
+  vpc_endpoints = {
+    office = { subnet_ids = ["subnet-0fedcba9876543210"], security_group_ids = ["sg-0fedcba9876543210"] }
+  }
+
+  vpc_endpoint_accounts = ["444455556666"]
+
+  connections = {
+    logs = { domain_arn = "arn:aws:es:eu-west-1:444455556666:domain/shop-prod-logs", skip_when_down = true }
+  }
+
+  accept_connections = { reports = "a1b2c3d4-5678-90ab-cdef-111122223333" }
+
+  logs = {
+    create            = true
+    types             = ["errors", "slow_searches", "slow_writes", "audit"]
+    retention_in_days = 3
   }
 
   alarms = {
     create        = true
-    sns_topic_arn = "arn:aws:sns:eu-west-1:111122223333:search-alerts"
+    sns_topic_arn = module.topic.arn
+    disabled      = ["cluster_yellow"]
+    thresholds    = { cpu = 70 }
+  }
+
+  alerts = {
+    team = { sns_topic_arn = module.topic.arn, events = ["cluster", "domain", "software", "warnings"], enabled = true }
   }
 }
 ```
@@ -198,204 +469,91 @@ module "search" {
 
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | --- |
-| `application` | Application label; first part of the rendered name. `^[a-z][a-z0-9]*(-[a-z0-9]+)*$`, not `sg`. | `string` | **Required** | Yes |
-| `environment` | `dev`, `staging` or `prod`. A label only. | `string` | **Required** | Yes |
-| `name` | Component name; last part of the rendered name. `^[a-z0-9]+(-[a-z0-9]+)*$`. | `string` | **Required** | Yes |
-| `kms_key_arn` | Customer managed symmetric key ARN or key ID in this account and Region. Aliases rejected. | `string` | **Required** | Yes |
-| `tags` | Additional tags (at most 46) for every taggable resource, including child modules. Governance tags win. | `map(string)` | `{}` | No |
-| `permissions_boundary_arn` | IAM policy ARN set as the Cognito role's permissions boundary. | `string` | `null` | No |
-| `engine` | `version` (`OpenSearch_X.Y`) and `advanced_options` (string map, passed through). | `object({...})` | `{ version = "OpenSearch_3.9", advanced_options = {} }` | No |
-| `cluster` | `instance_type`, `instance_count`, `dedicated_master { enabled, type, count }`, `warm { count, type, cold_storage_enabled }`, `coordinator { count, type }`. | `object({...})` | `{ instance_type = "r7g.large.search", instance_count = 2, dedicated_master = { enabled = false, type = "m7g.large.search", count = 3 }, warm = null, coordinator = null }` | No |
-| `ha` | `availability_zone_count` (1 to 3) and `standby` (Multi-AZ with Standby). | `object({...})` | `{ availability_zone_count = 1, standby = false }` | No |
-| `storage` | EBS `ebs_enabled`, `volume_type`, `volume_size` (GiB), `iops`, `throughput` (gp3 only; 125 when null). | `object({...})` | `{ ebs_enabled = true, volume_type = "gp3", volume_size = 100, iops = null, throughput = null }` | No |
-| `network` | `vpc_id`, `subnet_ids` (one per zone), `ingress_security_group_ids`. `null` makes a public domain. | `object({...})` | `null` | No (needed unless public) |
-| `access` | `principal_arns`, `open_to_all_principals`, `public_endpoint_allowed`, `source_cidrs`. | `object({...})` | `{ principal_arns = [], open_to_all_principals = false, public_endpoint_allowed = false, source_cidrs = [] }` | No |
-| `fine_grained_access` | `enabled`, `master_user_arn` (IAM role or user), `jwt { jwks_url, public_key, roles_key, subject_key }`. | `object({...})` | `{ enabled = true, master_user_arn = null, jwt = null }` | No (`master_user_arn` needed while `enabled`) |
-| `cognito` | `user_pool_id`, `identity_pool_id` for Dashboards login. Creates the Cognito role. | `object({...})` | `null` | No |
-| `saml` | `idp_entity_id`, `idp_metadata_content`, `master_backend_role`, `master_user_name`, `roles_key`, `subject_key`, `session_timeout_minutes`. | `object({...})` | `null` | No |
-| `endpoint` | `tls_security_policy`, `ip_address_type` (`ipv4` or `dualstack`), `custom { domain_name, certificate_arn }`. | `object({...})` | `{ tls_security_policy = "Policy-Min-TLS-1-2-PFS-2023-10", ip_address_type = "ipv4", custom = null }` | No |
-| `maintenance` | `auto_software_update`, `deployment_strategy`, `off_peak_start` (`HH:MM` UTC), `auto_tune { enabled, rollback_on_disable }`. | `object({...})` | `{ auto_software_update = true, deployment_strategy = null, off_peak_start = null, auto_tune = { enabled = true, rollback_on_disable = null } }` | No |
-| `logging` | `log_types` (subset of `ES_APPLICATION_LOGS`, `AUDIT_LOGS`, `SEARCH_SLOW_LOGS`, `INDEX_SLOW_LOGS`) and `retention_in_days`. | `object({...})` | `{ log_types = ["ES_APPLICATION_LOGS", "AUDIT_LOGS"], retention_in_days = 365 }` | No |
-| `alarms` | `create`, `sns_topic_arn`, `disabled` (keys), `thresholds` (key to number). | `object({...})` | `{ create = false, sns_topic_arn = null, disabled = [], thresholds = {} }` | No |
+| `application` | First part of every name <application>-<environment>-<name>. Letters, digits, _ and -. Without domain_name a change is refused at plan, because it would delete the domain. | `string` | `**Required**` | Yes |
+| `environment` | Environment label: dev, staging or prod. No default depends on it. | `string` | `**Required**` | Yes |
+| `name` | Last part of every name <application>-<environment>-<name>. Letters, digits, _ and -. Without domain_name a change is refused at plan, because it would delete the domain. | `string` | `**Required**` | Yes |
+| `tags` | Additional tags. At most 46. The governance tags Application, Environment, Name and ManagedBy always win. | `map(string)` | `{}` | No |
+| `domain_name` | Own name of the domain, 3 to 28 lowercase letters, digits and -. Null (default) is <application>-<environment>-<name>, which must then fit. A change is refused at plan, because it would delete the domain with its data. | `string` | `null` | No |
+| `engine_version` | Version of OpenSearch, such as 3.9 (default). Only 3.x: for 2.x and Elasticsearch AWS ends the standard support in 2027 and then charges more. A higher version upgrades in place. A lower one is not possible: the apply fails and the domain stays. | `string` | `"3.9"` | No |
+| `data_nodes` | Servers that hold the data: type (m7g.medium.search), count (one for each zone) and disk_gib for each one (50). iops (3000) and mib_per_second (125) are the speed of the disk; more costs more. Types with own disks (i4i, i7i, i8g, i8ge, im4gn, oi2, r7gd, r8gd) take no disk settings. A change moves the data to new servers without downtime. | `object({...})` | `{}` | No |
+| `master_nodes` | Own servers that lead the domain and hold no data: type (m7g.medium.search) and count, 3 (default) or 5. Null (default) lets the data nodes do it. Take them for production, and for standby, coordinator_nodes and warm_nodes, which need them. | `object({...})` | `null` | No |
+| `coordinator_nodes` | Own servers that take the requests and join the answers, for heavy searches: type (m7g.large.search) and count (2). Null (default) lets the data nodes do it. Needs master_nodes. | `object({...})` | `null` | No |
+| `warm_nodes` | Cheaper servers for old data, which lies in S3: type (ultrawarm1.medium.search) and count (2). ultrawarm1 types hold data that is only read, and allow cold = true, the cheapest place for data that nobody searches. oi2 types up to 8xlarge can also write, and need data nodes of the types or1, or2, om2 or oi2. Null (default) is off. Needs master_nodes. Your index policies move the data. | `object({...})` | `null` | No |
+| `standby` | Keep one of three zones ready but idle, so that the loss of a zone is not felt: 99.99 percent in place of 99.9. Needs three subnets, master_nodes and data nodes in multiples of three. Each index then needs two copies. | `bool` | `false` | No |
+| `subnets` | Private subnets by zone name, one for each zone, 1 to 3, such as { eu-west-1a = subnet-... }. subnet_ids_by_zone of network/vpc fits. Each needs three free addresses for each data node in it. Leave it out only with public_access. A domain cannot move between a VPC and the internet, or to another VPC. | `map(string)` | `{}` | No |
+| `security_group_ids` | Security groups of the domain, 1 to 5. They must allow port 443 from your apps and people. Needed with subnets. Make them with network/security-group. | `list(string)` | `[]` | No |
+| `public_access` | Put the domain on the internet in place of a VPC, in this number of zones (3). Everybody can then reach the address, and only the login protects the data. Null (default) keeps it private. It cannot be changed later. | `object({...})` | `null` | No |
+| `ip_type` | Addresses of the domain: ipv4 (default) or dualstack, which adds IPv6. There is no way back from dualstack: the apply then fails and the domain stays. | `string` | `"ipv4"` | No |
+| `tls_policy` | Oldest TLS that clients may use. The default takes TLS 1.2 with forward secrecy and TLS 1.3. | `string` | `"Policy-Min-TLS-1-2-PFS-2023-10"` | No |
+| `custom_domain` | Own name for the domain, such as search.example.com, with the ARN of its certificate from security/acm in this Region. Point a CNAME record at the output endpoint. | `object({...})` | `null` | No |
+| `encryption` | Encryption of the data: customer_key uses kms_key_arn, aws_key uses the key of AWS for OpenSearch. A change is refused at plan, because AWS would need a new domain. | `string` | `"customer_key"` | No |
+| `kms_key_arn` | ARN of your KMS key for the data and the logs. Needed with encryption customer_key. Create it with security/kms. A change is refused at plan, because AWS would need a new domain. | `string` | `null` | With `customer_key` |
+| `admin_role_arn` | ARN of the IAM role that may do everything in the domain and gives rights to others there. Use a role that only few people can take, not the role of an app. | `string` | `**Required**` | Yes |
+| `clients` | IAM roles and users that the policy of the domain lets in, by a label: principal_arns and access, read (default) or write. Needed for other accounts; roles of this account can also use reader_policy_json or writer_policy_json. This opens only the outer door: map the role inside OpenSearch too, or it sees nothing. | `map(object({...}))` | `{}` | No |
+| `saml` | Login to the dashboards with your company login (SAML): entity_id and metadata_xml of the identity provider, admin_group (gets all rights), group_attribute, user_attribute, and session_minutes (60). The policy of the domain then lets requests without an IAM role reach the login. | `object({...})` | `null` | No |
+| `cognito` | Login to the dashboards with a user pool of security/cognito: user_pool_id and identity_pool_id. Name the role of the identity pool in clients. The module makes the role that OpenSearch needs, with managed_policy_arns and permissions_boundary_arn, or takes role = { arn }. | `object({...})` | `null` | No |
+| `jwt` | Login of apps with a signed token (JWT): jwks_url, where the public keys are, or public_key as PEM. user_claim (sub) and roles_claim (roles) say where the name and the roles are in the token. The policy of the domain then lets requests without an IAM role reach the login. | `object({...})` | `null` | No |
+| `identity_center` | Let people of IAM Identity Center use the domain through an OpenSearch UI application: instance_arn, user_name_from (UserId, UserName or Email) and group_name_from (GroupId or GroupName). It does not change the login of the dashboards of the domain. | `object({...})` | `null` | No |
+| `ai` | Features for AI. natural_language lets people ask in plain words, which AWS answers with a model; AWS turns it on by itself for new domains. s3_vectors keeps vectors in S3 for less money. gpu_vectors builds vector indexes on GPUs, paid by use. Null (default) leaves them as they are. To turn one off, set it to false and do not remove ai. | `object({...})` | `null` | No |
+| `maintenance` | Work of AWS on the domain, always in the ten quiet hours after start_hour and start_minute in UTC (0:00). software_updates (true) installs new service software. auto_tune (true) adjusts memory and queues, not on T3. save_capacity = true changes nodes in small groups, for big domains where AWS has too few free servers. | `object({...})` | `{}` | No |
+| `advanced_options` | Settings of OpenSearch that AWS lets you change, as strings: rest.action.multi.allow_explicit_index, indices.fielddata.cache.size, indices.query.bool.max_clause_count and override_main_response_version. Empty (default) keeps the values of AWS. | `map(string)` | `{}` | No |
+| `packages` | Own dictionaries and plugins from S3, by a label: bucket, key, and type dictionary (default, a text file) or plugin (a zip file for this engine_version). A new file at the same key is not seen: use a new key. At most 32 characters for <domain>-<label>. | `map(object({...}))` | `{}` | No |
+| `vpc_endpoints` | Entrances to the domain in other VPCs of this account, by a label: subnet_ids, one for each zone, and security_group_ids that allow port 443. Each one is paid by the hour. Only for a domain in a VPC. | `map(object({...}))` | `{}` | No |
+| `vpc_endpoint_accounts` | Other accounts that may make an entrance to this domain in their own VPC. Their roles also need an entry in clients. | `set(string)` | `[]` | No |
+| `connections` | Other domains that this one may search or copy from, by a label that you use in the query as <label>:<index>: domain_arn, and skip_when_down = true to answer without it when it cannot be reached. A domain of this account and Region is accepted here; the owner of any other one accepts it with accept_connections. | `map(object({...}))` | `{}` | No |
+| `accept_connections` | Connections that a domain of another account or Region asked for, by a label: the ID from its output connection_ids. | `map(string)` | `{}` | No |
+| `logs` | Logs of the domain in CloudWatch, off by default: set create = true. types: errors, slow_searches and slow_writes (default), and audit, which says who did what. Each has its own log group for retention_in_days (3). Slow logs and audit also need a setting inside OpenSearch, see the README. | `object({...})` | `{}` | No |
+| `alarms` | CloudWatch alarms, off by default: set create = true. Keys and defaults are in the README, such as cluster_red, disk_space (25 percent of the disk left), cpu (80 percent) and node_missing. nodes that you do not have get no alarm. | `object({...})` | `{}` | No |
+| `alerts` | Messages to an SNS topic about events that have no metric, by your own label, off by default. events: cluster (red cluster repaired from a backup), warnings (disk, shards, memory, a server that is replaced), software (updates of AWS), auto_tune, domain (key or change problems) and vpc_endpoints. Default: cluster, warnings, software and domain. enabled = false pauses it. The topic and its key must allow events.amazonaws.com. | `map(object({...}))` | `{}` | No |
 
 ## Outputs Specification
 
 | Name | Description | Sensitive |
 | --- | --- | --- |
-| `id` | Domain ID (`domain_id`). | No |
-| `arn` | Domain ARN. | No |
-| `name` | Domain name (possibly truncated). | No |
-| `kms_key_arn` | The caller's key ARN, read back from KMS. Never null. | No |
-| `endpoint` | Domain endpoint (VPC endpoint for a VPC domain). | No |
-| `endpoint_v2` | Dual-stack endpoint. Null unless `endpoint.ip_address_type = "dualstack"`. | No |
-| `dashboard_endpoint` | `<endpoint>/_dashboards`. | No |
-| `dashboard_endpoint_v2` | Dual-stack Dashboards endpoint. Null unless dual stack. | No |
-| `security_group_id` | The module's security group. Null for a public domain. | No |
-| `role_arn` | Cognito access role ARN. Null when `cognito = null`. | No |
-| `log_group_arns` | Map of log type to log group ARN. `{}` when no log types. | No |
-| `client_policy_json` | IAM identity policy (`es:ESHttp*` on `<domain-arn>/*`) for client roles. | No |
-| `alarm_arns` | Map of alarm key to alarm ARN. `{}` when alarms are off. | No |
+| `id` | ID of the domain, <account>/<name>. | No |
+| `arn` | ARN of the domain, for destination.opensearch.domain_arn of analytics/firehose, store.opensearch of ai/knowledge-base, data_sources of integration/appsync and connections of another domain. | No |
+| `name` | Name of the domain. | No |
+| `endpoint` | Host name of the domain without https://, for the settings of apps, store.opensearch.endpoint of ai/knowledge-base, and the CNAME record of custom_domain. | No |
+| `dashboard_url` | Address of the dashboards. In a VPC it opens only from networks that the security groups let in. | No |
+| `reader_policy_json` | IAM policy for a role of this account that reads and searches. Attach it with inline_policies of security/iam/role, and map the role inside OpenSearch. | No |
+| `writer_policy_json` | IAM policy for a role of this account that reads and writes. Attach it with inline_policies of security/iam/role, and map the role inside OpenSearch. | No |
+| `vpc_endpoint_addresses` | Label of each entry of vpc_endpoints to its host name, for the apps in that VPC. | No |
+| `connection_ids` | Label of each connection to its ID, for accept_connections of the other domain. | No |
+| `package_paths` | Label of each package to the path that you name in the settings of an index, such as analyzers/F111111111. | No |
+| `log_group_arns` | Type of each log to the ARN of its log group, for subscriptions. Empty when logs are off. | No |
+| `alarm_arns` | Alarm key to alarm ARN, for a composite alarm. Empty when alarms are off. | No |
+| `alert_rule_arns` | Label of each alert to the ARN of its EventBridge rule. Use it in the policy of the SNS topic. | No |
 
-## Defaults and their sources
+## Known caveats
 
-Defaults are the same in every environment; nothing depends on `environment`.
-
-| Setting | Default | Source or reason |
+| What you see | Why | Do |
 | --- | --- | --- |
-| Engine | `OpenSearch_3.9` | Highest version on the supported versions page at design time (OQ5). Confirm Multi-AZ with Standby on it in the sandbox before release. |
-| Shape | Single AZ, 2 x `r7g.large.search`, no dedicated master | Owner decision (OQ4): single-AZ default. Two nodes keep the default index replica allocatable (green status). `r7g` is in the standby family list, so moving to standby only changes counts. |
-| HA | `availability_zone_count = 1`, `standby = false` | Owner decision (OQ4). See High availability below. |
-| Storage | gp3, 100 GiB, 125 MiB/s | Graviton3 types support only gp3. |
-| TLS | `Policy-Min-TLS-1-2-PFS-2023-10` | Compliant with Security Hub Opensearch.8. |
-| FGAC | On, IAM master user | Security Hub Opensearch.7 (owner decision OQ3; OQ2 internal users pending). |
-| Network | VPC; public only by explicit opt-in | Standard 08 section 8.3; owner decision OQ1. |
-| Access policy principal | Account root | OQ10; signed requests, no wildcard. |
-| Logging | Application and audit logs, 365 days | Security Hub Opensearch.4 and Opensearch.5. |
-| Software update | Automatic (`true`, provider default `false`) | Security Hub Opensearch.10 (OQ21). |
-| Off-peak window | On; AWS default start unless `off_peak_start` | AWS off-peak guidance. |
-| Auto-Tune | On, in the off-peak window | Required by standby. |
-| IP address type | `ipv4` | Dual stack cannot be reverted (OQ22). |
-| Alarms | Off | Standard 03 section 3.1. |
+| "Before you can proceed, you must enable a service-linked role" | The role for private domains is missing | [Before the first domain](#before-the-first-domain) |
+| "The Resource Access Policy specified for the CloudWatch Logs log group does not grant sufficient permissions" | The policy of a new log group needs some seconds | Apply again |
+| 403 with `security_exception` | The role is not mapped inside OpenSearch | [Who gets in](#who-gets-in) |
+| 403 "User ... is not authorized to perform: es:ESHttp..." | The policy of the domain or of the role is missing | `clients`, or the policy outputs |
+| An apply takes an hour | AWS copies the data to new servers | Wait. Do not start a second change |
+| A feature of `ai` stays on after `ai` is removed | The provider leaves it as it is | Set the feature to `false` |
+| `ValidationException` about a server type | Not every Region has every type | Another type, see the [prices](https://aws.amazon.com/opensearch-service/pricing/) of your Region |
 
-## High availability
+[Quotas](https://docs.aws.amazon.com/opensearch-service/latest/developerguide/limits.html): 80 servers in a domain by default (can be raised), 1,000 shards on a server by default, and a size of the disk that depends on the type. The module checks only the biggest size.
 
-The default is a **single-AZ domain without standby, which suits dev only**. Defaults are the same in every environment, so **production stacks must set `ha` explicitly**:
+### Sandbox test
 
-```hcl
-ha      = { availability_zone_count = 3, standby = true }
-cluster = { instance_count = 3, dedicated_master = { enabled = true } }  # data nodes a multiple of 3
-network = { vpc_id = "vpc-...", subnet_ids = ["subnet-a...", "subnet-b...", "subnet-c..."] } # one per zone
-```
+`tests/sandbox` makes a key and a domain with one server, two logs and alarms, then changes disk, logs and policy. How to run it: [module standard, file 07](../../../../../docs/module-standard/07-verification-and-rollout.md#run-the-sandbox-test).
 
-AWS recommends Multi-AZ with Standby for production (99.99% availability): three zones, three dedicated masters, a multiple of three data nodes, and Auto-Tune on ([Multi-AZ](https://docs.aws.amazon.com/opensearch-service/latest/developerguide/managedomains-multiaz.html)). Security Hub Opensearch.6 and Opensearch.11 expect at least three data nodes and three dedicated masters. A domain needs one subnet per zone. Changing zone count or standby is a blue/green change, not a replacement.
+- Pass `-var` for `sandbox_region`, `sandbox_zone`, `sandbox_subnet_id`, `sandbox_security_group_id` and `sandbox_principal_arn`, an IAM role.
+- It takes about an hour, and needs the service-linked role.
+- The key stays in "Pending deletion" for 7 days.
+- It does not test logins, more zones, packages or connections.
 
-## Alarms
+## AWS References
 
-Namespace `AWS/ES`, dimensions `ClientId` (the account ID, to be confirmed in the sandbox, OQ8) and `DomainName` (the real, possibly truncated name). `treat_missing_data = notBreaching` for every alarm. Thresholds come from the AWS [recommended CloudWatch alarms](https://docs.aws.amazon.com/opensearch-service/latest/developerguide/cloudwatch-alarms.html) unless noted. Override a threshold with `alarms.thresholds.<key>` and skip one with `alarms.disabled`. Unknown keys fail. An alarm whose feature is off is not created.
-
-If `alarms.create = true` and `alarms.sns_topic_arn = null`, the alarms are created with no actions and nobody is notified. Set a topic for every stack that needs paging.
-
-| Key | Metric (statistic, period, periods) | Default threshold | Created when |
-| --- | --- | --- | --- |
-| `cluster_status_red` | `ClusterStatus.red` (Maximum, 60 s, 1) | `>= 1` | Always |
-| `cluster_status_yellow` | `ClusterStatus.yellow` (Maximum, 60 s, 5) | `>= 1` | Always |
-| `free_storage_space` | `FreeStorageSpace` (Minimum, 60 s, 1) | `<= 20480` MiB (AWS suggests 25% of per-node storage) | `storage.ebs_enabled` |
-| `index_writes_blocked` | `ClusterIndexWritesBlocked` (Maximum, 300 s, 1) | `>= 1` | Always |
-| `nodes_minimum` | `Nodes` (Minimum, 86400 s, 1) | `<` data + dedicated master + warm nodes | Always |
-| `automated_snapshot_failure` | `AutomatedSnapshotFailure` (Maximum, 60 s, 1) | `>= 1` | Always |
-| `cpu_utilization` | `CPUUtilization` (Maximum, 900 s, 3) | `>= 80` | Always |
-| `jvm_memory_pressure` | `JVMMemoryPressure` (Maximum, 60 s, 3) | `>= 95` | Always |
-| `old_gen_jvm_memory_pressure` | `OldGenJVMMemoryPressure` (Maximum, 60 s, 3) | `>= 80` | Always |
-| `master_cpu_utilization` | `MasterCPUUtilization` (Maximum, 900 s, 3) | `>= 50` | Dedicated master on |
-| `master_jvm_memory_pressure` | `MasterJVMMemoryPressure` (Maximum, 60 s, 3) | `>= 95` | Dedicated master on |
-| `master_old_gen_jvm_memory_pressure` | `MasterOldGenJVMMemoryPressure` (Maximum, 60 s, 3) | `>= 80` | Dedicated master on |
-| `kms_key_error` | `KMSKeyError` (Maximum, 60 s, 1) | `>= 1` | Always (the metric exists only after a key problem) |
-| `kms_key_inaccessible` | `KMSKeyInaccessible` (Maximum, 60 s, 1) | `>= 1` | Always (same) |
-| `http_5xx_rate` | `100 * 5xx / OpenSearchRequests` (Sum, 300 s, 1; period is a module choice) | `>= 10` (%) | Always |
-| `master_reachable_from_node` | `MasterReachableFromNode` (Maximum, 300 s, 1) | `< 1` | Always |
-| `threadpool_write_queue` | `ThreadpoolWriteQueue` (Average, 60 s, 1) | `>= 100` | Always |
-| `threadpool_search_queue` | `ThreadpoolSearchQueue` (Average, 60 s, 1) | `>= 500` | Always |
-| `threadpool_search_rejected` | `DIFF(ThreadpoolSearchRejected)` (Sum, 60 s, 1) | `>= 1` | Always |
-| `threadpool_write_rejected` | `DIFF(ThreadpoolWriteRejected)` (Sum, 60 s, 1) | `>= 1` | Always |
-| `warm_cpu_utilization` | `WarmCPUUtilization` (Maximum, 900 s, 3) | `>= 80` | Warm on |
-| `warm_jvm_memory_pressure` | `WarmJVMMemoryPressure` (Maximum, 60 s, 3) | `>= 95` | Warm on |
-| `warm_old_gen_jvm_memory_pressure` | `WarmOldGenJVMMemoryPressure` (Maximum, 60 s, 3) | `>= 80` | Warm on |
-| `hot_to_warm_migration_failure_count` | `HotToWarmMigrationFailureCount` (Maximum, 60 s, 1) | `>= 1` | Warm on |
-| `warm_to_cold_migration_failure_count` | `WarmToColdMigrationFailureCount` (Maximum, 60 s, 1) | `>= 1` | Cold storage on |
-
-Not alarmed on purpose (OQ17): `Shards.active` (heap per instance type is not documented), the AWS `ThreadpoolSearchQueue` maximum `>= 5000` alarm (the metrics page caps the queue at 1,000), plugin metrics and `WarmFreeStorageSpace`.
-
-## Plan-time validation
-
-Each rule fails at plan with a message naming the values given and the values allowed. Each has a negative unit test.
-
-| # | Rule | Checked on |
-| --- | --- | --- |
-| X1 | No `t2`, `m3` or `r3` data, master or coordinator nodes (no encryption at rest) | `cluster` |
-| X2 | `t3`: no Auto-Tune, no UltraWarm or cold storage, at most 10 data nodes; no standby (via X12) | `cluster`, `ha` |
-| X3 | FGAC on needs `master_user_arn` (no internal user database) | `fine_grained_access` |
-| X4 | FGAC off excludes `master_user_arn`, `jwt`, `saml`, `AUDIT_LOGS` and `open_to_all_principals` | `fine_grained_access` |
-| X5 | JWT needs `jwks_url` or `public_key` and OpenSearch 2.11 or later; `jwks_url` needs 3.3 or later | `fine_grained_access` |
-| X6 | Not both `saml` and `cognito` | `saml` |
-| X7 | `saml` needs `access.open_to_all_principals = true` | `saml` |
-| X8 | `network = null` exactly when `public_endpoint_allowed = true` | `access` |
-| X9 | `source_cidrs` only on a public domain | `access` |
-| X10 | `open_to_all_principals` excludes `principal_arns` | `access` |
-| X11 | One subnet per zone; subnets in `vpc_id` (data source postcondition) and in different zones (domain precondition) | `network`, `data.aws_subnet.this`, domain |
-| X12 | Standby needs 3 zones, 3 dedicated masters, standby-capable families (`m5`, `c5`, `r5`, `r6g`, `c6g`, `m6g`, `r6gd`, `r7g`, `c7g`, `m7g`, `r7gd`, `i3`, `or1`, `or2`, `om2`, `oi2`), gp3 or io1 (or instance storage), Auto-Tune, warm count a multiple of 3, OpenSearch 1.3 or later | `ha` |
-| X13 | Standby needs a multiple of 3 data nodes | `ha` |
-| X14 | Dedicated master count at least 3 and not 4 | `cluster` |
-| X15 | More than 10 data nodes, UltraWarm or coordinators need a dedicated master | `cluster` |
-| X16 | At least one data node per zone | `ha` |
-| X17 | EBS: whole size of at least 1; throughput only with gp3 and at least 125; iops only with gp3 or io1; io1 needs iops; no EBS on instance-store families (`i4i`, `i7i`, `i8g`, `i8ge`, `im4gn`, `i4g`, `r6gd`, `r8gd`); gp3 only on `c7g`, `m7g`, `r7g`, `r7gd`, `c7i`, `m7i`, `r7i`, `c8g`, `m8g`, `r8g` | `storage` |
-| X18 | Custom endpoint certificate in the caller's account | domain precondition |
-| X19 | No TLS 1.0 policy | `endpoint` |
-| X20 | `rollback_on_disable` only with Auto-Tune off, and only `NO_ROLLBACK` | `maintenance` |
-| X21 | Log types from the four AWS values | `logging` |
-| X22 | Identity pool ID is `<region>:<uuid>`, with any lowercase Region prefix (for example `us-gov-west-1`, `eusc-de-east-1`) | `cognito` |
-| X23 | Access policy at most 100 KiB | domain precondition |
-
-Format checks cover IDs (`vpc-`, `subnet-`, `sg-`), ARNs (KMS, IAM, ACM, SNS), CIDRs, the custom domain, `HH:MM`, enums and counts. The KMS key check is in `data.tf` (see above). "Cold storage without warm" and "ingress security groups without a network" cannot be expressed, because those fields live inside `cluster.warm` and `network`.
-
-## Backup and recovery
-
-AWS Backup does not support OpenSearch Service ([feature availability](https://docs.aws.amazon.com/aws-backup/latest/devguide/backup-feature-availability.html)), so the module is exempt (standard 03 section 3.2) and creates no plan or vault. The recovery control is native snapshots:
-
-- OpenSearch takes hourly automated snapshots and keeps up to 336 of them for 14 days, at no charge. Retention is not configurable, and the provider cannot pause snapshots.
-- Automated snapshots fail while the cluster is red; after two weeks of red status data can be lost. The `cluster_status_red` and `automated_snapshot_failure` alarms cover this.
-- Manual snapshots go to a caller-owned S3 bucket through a caller-owned role that trusts `es.amazonaws.com` (AWS does not support `aws:SourceArn` or `aws:SourceAccount` on that trust policy).
-- Restore: register the snapshot repository (`PUT _snapshot/<repo>` signed by a role with `iam:PassRole` on the snapshot role), list snapshots (`GET _snapshot/<repo>/_all`, or `cs-automated-enc` for automated ones), close or delete conflicting indexes, then `POST _snapshot/<repo>/<snapshot>/_restore`. See [snapshots](https://docs.aws.amazon.com/opensearch-service/latest/developerguide/managedomains-snapshots.html). Schedule a restore test.
-
-## Ownership, lifecycle and caveats
-
-- **Replacement (data loss) on change of:** `kms_key_arn`, the domain name (`application`, `environment`, `name`), adding or removing `network` (VPC versus public), turning FGAC off, an incompatible `engine.version`, and dual stack back to `ipv4`. To change the key, take a snapshot, create a new domain and restore.
-- **Engine upgrades**: the provider calls `GetCompatibleVersions` during plan, so plan needs AWS access. A compatible upgrade is a blue/green change that cannot be paused or rolled back. Read the upgrade notes in `CHANGELOG.md` before changing `engine.version`.
-- **No deletion protection** exists in the API. `terraform destroy` deletes the domain and its automated snapshots. Take a manual snapshot first, and add `lifecycle { prevent_destroy = true }` in your stack if you need a guard.
-- **Long operations**: create can take up to 120 minutes, update 180 and delete 120. A change in progress blocks the next one ("A change/update is in progress"), so do not stack applies.
-- **Ordering**: the domain depends on the log group modules, so the log resource policies exist before log publishing is enabled.
-- `advanced_options` keys and values are not validated. Setting `rest.action.multi.allow_explicit_index` to `false` breaks Dashboards.
-- Cost: the single-AZ default runs two `r7g.large.search` nodes. The production standby shape runs at least three data and three master nodes. Old engine versions incur extended-support charges.
-
-## Quotas and limits
-
-The domain name is 3 to 28 characters (truncated with a hash above 28). An access policy is at most 100 KiB. CloudWatch Logs allows 10 account-scoped resource policies per Region; the module writes log-group-scoped ones instead. Domains per account and instances per domain are in [OpenSearch Service quotas](https://docs.aws.amazon.com/opensearch-service/latest/developerguide/limits.html) and Service Quotas; they are not checked at plan.
-
-## Known test gaps
-
-- **Child module wiring**: `tests/unit.tftest.hcl` cannot read resources inside a child module, only its outputs. `security/iam/role` has no permissions boundary output, so the `cognito_creates_role` run sets `permissions_boundary_arn` but cannot assert that it reaches the Cognito role. The wiring is a direct pass-through in `iam.tf`. No test covers it, including the sandbox test; check `permissions_boundary` on `module.cognito_role[0]` in a plan review. The child modules are not changed to close this gap.
-
-## Open decisions
-
-- **Minimal example size (standard 07)**: `examples/minimal` has six inputs; standard 07 asks for three to five. FGAC on by default needs `fine_grained_access.master_user_arn`, and the VPC default needs `network`, so neither can be dropped without changing a default. Kept as is, **pending the owner's sign-off on the standard 07 deviation**.
-- **Internal user database (OQ2 and OQ3)**: the owner asked to allow internal users. That needs a master password in state, which standard 06 forbids, and the provider has no write-only password argument. Only the IAM master user is implemented. Internal users are **pending the owner's explicit confirmation against standard 06**.
-- Recommended defaults adopted for the other open questions:
-  - OQ5: OpenSearch only.
-  - OQ6: no service-linked role.
-  - OQ7: log-group-scoped resource policy.
-  - OQ8: `ClientId` is the account ID.
-  - OQ9: Cognito role trusts `opensearchservice.amazonaws.com` with no source conditions.
-  - OQ10: inline access policy, account root by default.
-  - OQ11: K1 to K5 as above. K2 moves from `key_user_arns` (spec) to the deployer's IAM policy, because `key_user_arns` grants more than `kms:DescribeKey`.
-  - OQ12: no deletion protection.
-  - OQ13: AWS Backup exemption.
-  - OQ14 and OQ15: API gaps and sibling resources are out of scope (`aiml_options`, `identity_center_options`, packages, connections, VPC endpoints, `domain_endpoint_v2_hosted_zone_id`).
-  - OQ16: the 28-character truncation rule, pending a standard 12 row.
-  - OQ17: alarms as above.
-  - OQ18: only documented instance families are checked.
-  - OQ19: one data node is allowed, and standby needs multiples of three.
-  - OQ20: no security group egress.
-  - OQ21: automatic software updates.
-  - OQ22: `ipv4`.
-  - OQ25: `advanced_options` are passed through.
-- The sandbox test (`tests/sandbox/integration.tftest.hcl`) checks OQ6, OQ7, OQ8, OQ9 and OQ20. It has not been run yet.
-
-## AWS references
-
-Developer guide pages under `https://docs.aws.amazon.com/opensearch-service/latest/developerguide/`:
-- Security, encryption and access: `encryption-at-rest.html`, `ntn.html`, `fgac.html`, `ac.html`, `vpc.html`, `cognito-auth.html`, `saml.html`, `customendpoint.html`, `slr-aos.html`, `cross-service-confused-deputy-prevention.html`.
-- Domain shape and lifecycle: `createupdatedomains.html`, `managedomains-multiaz.html`, `supported-instance-types.html`, `ultrawarm.html`, `version-migration.html`.
-- Operations: `off-peak.html`, `auto-tune.html`, `service-software.html`, `createdomain-configure-slow-logs.html`, `audit-logs.html`, `managedomains-cloudwatchmetrics.html`, `cloudwatch-alarms.html`, `managedomains-snapshots.html`, `limits.html`.
-
-API reference pages: `ClusterConfig`, `DomainEndpointOptions`, `EBSOptions`, `EncryptionAtRestOptions`, `OffPeakWindow`, `CreateDomain`.
-
-Security Hub OpenSearch controls: `https://docs.aws.amazon.com/securityhub/latest/userguide/opensearch-controls.html`.
+- Versions and their end: https://docs.aws.amazon.com/opensearch-service/latest/developerguide/what-is.html#choosing-version
+- Server types: https://docs.aws.amazon.com/opensearch-service/latest/developerguide/supported-instance-types.html
+- Zones and standby: https://docs.aws.amazon.com/opensearch-service/latest/developerguide/managedomains-multiaz.html
+- Rights inside OpenSearch: https://docs.aws.amazon.com/opensearch-service/latest/developerguide/fgac.html
+- SAML: https://docs.aws.amazon.com/opensearch-service/latest/developerguide/saml.html
+- Alarms: https://docs.aws.amazon.com/opensearch-service/latest/developerguide/cloudwatch-alarms.html
+- Events: https://docs.aws.amazon.com/opensearch-service/latest/developerguide/monitoring-events.html
+- Snapshots: https://docs.aws.amazon.com/opensearch-service/latest/developerguide/managedomains-snapshots.html

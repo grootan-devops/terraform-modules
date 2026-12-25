@@ -85,6 +85,7 @@ These have a fixed price, also without traffic, and one can serve many. Look for
 | `database/elasticache/cluster`, `database/memorydb` | Many apps, each with its own user and keys | Much memory or load, or Memcached |
 | `database/neptune` | Several apps on the same graph | Another graph |
 | `database/documentdb` | Several databases of small apps, each with its own user | Much load, or another version or restore |
+| `analytics/opensearch/domain` | Several small apps, each with own indexes and roles | Much load, another version, or data that must stay apart |
 | `network/vpc` with `nat` | Many VPCs, through `network/transit-gateway/hub` | Much traffic: the transit gateway also charges each GB |
 | `network/vpc-endpoint` | Many VPCs, see "Central endpoints" in its README | The VPCs are not connected |
 | `network/transit-gateway/hub`, `network/client-vpn`, `network/vpn`, `network/vpc-lattice` | Many VPCs and accounts | Networks that must never meet |
@@ -105,7 +106,7 @@ Not shareable: `database/rds/proxy` (one for each database, turn it on there wit
 
 ## 2. All modules
 
-125 modules. All of them follow the current standard, with a full example and the same README layout, except 3 modules in
+125 modules. All of them follow the current standard, with a full example and the same README layout, except 2 modules in
 [Data and analytics](#data-and-analytics).
 
 ### Organization
@@ -270,7 +271,7 @@ Settings that exist once for a whole account, or once for each Region of it.
 
 ### Data and analytics
 
-`analytics/pipeline`, `glue`, `athena`, `lake-formation`, `kinesis` and `firehose` are finished. The others wait for their rework: their inputs may still change, and the tests
+`analytics/pipeline`, `glue`, `athena`, `lake-formation`, `kinesis`, `firehose` and `opensearch/domain` are finished. The others wait for their rework: their inputs may still change, and the tests
 of some fail. Run `make verify MODULE=<path>` before you use one of them for the first time.
 
 | Module | Service | What it does |
@@ -282,7 +283,7 @@ of some fail. Run `make verify MODULE=<path>` before you use one of them for the
 | [`analytics/athena`](analytics/athena) | Athena | SQL on files in S3, Glue tables and S3 Tables, with a limit for each query, saved queries and policies for users |
 | [`analytics/lake-formation`](analytics/lake-formation) | Lake Formation | Who may see which table, column or row of a data lake, by name or by tag, also for other accounts |
 | [`analytics/redshift`](analytics/redshift) | Redshift Serverless | A data warehouse. Not with nodes that you choose |
-| [`analytics/opensearch/domain`](analytics/opensearch/domain) | OpenSearch Service | Search and log analysis, with nodes that you choose |
+| [`analytics/opensearch/domain`](analytics/opensearch/domain) | OpenSearch Service | Search, logs and vectors on servers that you choose, with dashboards. **Has a fixed price per hour** |
 | [`analytics/opensearch/serverless`](analytics/opensearch/serverless) | OpenSearch Serverless | The same without nodes, also for vectors |
 
 ### AI

@@ -91,6 +91,7 @@ Only open work. What is built is in the README of each module, in the table "Bas
 - [ ] `account-settings/data-catalog`: the encryption role with a table that a user without key rights opens, if Glue sends `aws:SourceAccount` for it, a second plan with `aws_key` that shows no change, a change of `default_access` both ways, `cross_account_version = 5` and then a destroy, a role of another account through `catalog_access`, and the alerts
 - [ ] `analytics/pipeline`: a run of every block, two runs at the same time with `wait` and `skip` (the format of `StartDate` in `ListExecutions`), a failure stage, `for_each` with `continue`, an approval by mail, an `athena` step that writes to S3 Tables, a crawler that already works, each trigger, and the names of the errors that are repeated by themselves
 - [ ] `analytics/glue`: a job that reads bronze and writes silver in S3 Tables and is refused for gold, `lake_formation`, bookmarks, a JDBC connection with a secret ARN and a network, a Kinesis stream, the two log groups of a job, a crawler, `optimize`, each alert, and a second plan that shows no change after a job wrote to an Iceberg table
+- [ ] `analytics/opensearch/domain`: the policy of the log groups, which AWS checks when logs are turned on, a second plan that shows no change, a lower `engine_version`, which must fail and keep the domain, each login, `standby` with warm and cold nodes, a dictionary, `vpc_endpoints`, a connection to another account, and `ai` on and off
 - [ ] `analytics/firehose`: records into S3 Tables with the role limited to one namespace, in IAM mode and with Lake Formation, `route` with a fixed name and with a field, a Glue table in a normal bucket, `partition_by` with `split_json`, `add_newline`, a function, `vpc` with rights on single subnets and security groups, Kafka, Redshift Serverless with a secret, each alarm, if the trust can name the account, and a second plan that shows no change
 - [ ] `analytics/kinesis`: a second plan that shows no change, also with `warm_mib_per_second` in an account with On-demand Advantage and after it is removed, more than 5 consumers in one apply, a writer and a reader of another account with your key, and a change of key while records are read
 - [ ] `analytics/lake-formation`: a second plan that shows no change for each kind of grant (all six rights on a table may come back as `ALL`), a query by a role with `without_columns` and with `rows`, a grant and a tag on S3 Tables, `opt_in` in a hybrid location, a group of IAM Identity Center, another account, and if a removed grant is really gone
@@ -155,6 +156,7 @@ Check again after an upgrade. Not possible in 6.75.0:
 - [ ] `security/macie`: automated discovery, and lists of allowed texts
 - [ ] `account-settings/data-catalog`: other accounts and apps for the connection to IAM Identity Center, `IdpSettings`, and auto-discovery of the catalog
 - [ ] `analytics/glue`: worker types with `.GRAVITON`, connections with `INSTANCE_URL` (Salesforce, Zendesk and more), zero-ETL integrations, and schedules for quality rules
+- [ ] `analytics/opensearch/domain`: managed disaster recovery, the engine mode `OPTIMIZED`, pausing of snapshots, outgoing traffic through the VPC, and a write-only password
 - [ ] `analytics/firehose`: tables and columns that Firehose makes by itself, when they are no longer a preview
 - [ ] `analytics/kinesis`: queues, streaming tables and delivery to S3
 - [ ] `analytics/lake-formation`: single users of IAM Identity Center, saved LF-Tag expressions in grants, and rights on a whole catalog
@@ -164,6 +166,7 @@ Check again after an upgrade. Not possible in 6.75.0:
 - [ ] `storage/s3/files`: `forceDelete`, when the provider has it
 - [ ] `storage/efs`: more than one copy
 - [ ] `analytics/glue`: retention and key of the shared log groups `/aws-glue/crawlers` and `/aws-glue/iceberg-...`, best once per account and Region
+- [ ] The service-linked role `AWSServiceRoleForAmazonOpenSearchService`, once per account, best in an account-settings module
 - [ ] `aws_kinesis_account_settings` (On-demand Advantage) in an account-settings module. It commits the account to a minimum price
 - [ ] `storage/s3/express`: a limit to the account for `lifecycle.s3.amazonaws.com`, when AWS documents one
 - [ ] `network/waf`: payments by bots, hiding data in samples, and the answer check of the login sets are in the provider, but not in the module yet

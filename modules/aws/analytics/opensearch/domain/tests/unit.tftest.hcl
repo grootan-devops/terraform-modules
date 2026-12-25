@@ -1,789 +1,528 @@
-# Every run uses the mock provider; nothing reaches AWS. Plan runs come first; values the provider
-# computes (ARNs, endpoints) are unknown at plan, so the command = apply run at the end reads them
-# from the mock. The three child modules stay real so their inputs are validated; their data sources
-# take the same mock_data defaults. Targets the latest Terraform release.
+variables {
+  application        = "shop"
+  environment        = "dev"
+  name               = "main"
+  kms_key_arn        = "arn:aws:kms:eu-west-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
+  admin_role_arn     = "arn:aws:iam::111122223333:role/admin"
+  subnets            = { eu-west-1a = "subnet-0123456789abcdef0", eu-west-1b = "subnet-0123456789abcdef1", eu-west-1c = "subnet-0123456789abcdef2" }
+  security_group_ids = ["sg-0123456789abcdef0"]
+}
 
 mock_provider "aws" {
+  mock_data "aws_kms_key" {
+    defaults = { arn = "arn:aws:kms:eu-west-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e", key_state = "Enabled", enabled = true, key_usage = "ENCRYPT_DECRYPT", key_spec = "SYMMETRIC_DEFAULT", key_manager = "CUSTOMER", aws_account_id = "111122223333" }
+  }
+
   mock_data "aws_caller_identity" {
-    defaults = {
-      account_id = "111122223333"
-    }
+    defaults = { account_id = "111122223333" }
   }
 
   mock_data "aws_partition" {
-    defaults = {
-      partition = "aws"
-    }
+    defaults = { partition = "aws", dns_suffix = "amazonaws.com" }
   }
 
   mock_data "aws_region" {
-    defaults = {
-      region = "us-east-1"
-    }
-  }
-
-  mock_data "aws_kms_key" {
-    defaults = {
-      arn            = "arn:aws:kms:us-east-1:111122223333:key/6f1c2b3a-4d5e-4f60-8a1b-2c3d4e5f6a7b"
-      key_state      = "Enabled"
-      enabled        = true
-      key_manager    = "CUSTOMER"
-      key_spec       = "SYMMETRIC_DEFAULT"
-      key_usage      = "ENCRYPT_DECRYPT"
-      aws_account_id = "111122223333"
-    }
-  }
-
-  mock_data "aws_subnet" {
-    defaults = {
-      vpc_id            = "vpc-0a1b2c3d4e5f60718"
-      availability_zone = "us-east-1a"
-    }
-  }
-
-  mock_resource "aws_opensearch_domain" {
-    defaults = {
-      arn                   = "arn:aws:es:us-east-1:111122223333:domain/shop-dev-search"
-      domain_id             = "111122223333/shop-dev-search"
-      endpoint              = "vpc-shop-dev-search-abc123.us-east-1.es.amazonaws.com"
-      endpoint_v2           = "vpc-shop-dev-search-abc123.us-east-1.on.aws"
-      dashboard_endpoint    = "vpc-shop-dev-search-abc123.us-east-1.es.amazonaws.com/_dashboards"
-      dashboard_endpoint_v2 = "vpc-shop-dev-search-abc123.us-east-1.on.aws/_dashboards"
-    }
-  }
-
-  mock_resource "aws_security_group" {
-    defaults = {
-      id = "sg-0f0e0d0c0b0a09080"
-    }
-  }
-
-  mock_resource "aws_cloudwatch_log_group" {
-    defaults = {
-      arn = "arn:aws:logs:us-east-1:111122223333:log-group:/aws/opensearch/domains/shop-dev-search/x"
-    }
-  }
-
-  mock_resource "aws_iam_role" {
-    defaults = {
-      arn = "arn:aws:iam::111122223333:role/shop-dev-search-cognito"
-    }
+    defaults = { region = "eu-west-1" }
   }
 
   mock_resource "aws_cloudwatch_metric_alarm" {
-    defaults = {
-      arn = "arn:aws:cloudwatch:us-east-1:111122223333:alarm:shop-dev-search"
+    defaults = { arn = "arn:aws:cloudwatch:eu-west-1:111122223333:alarm:mocked" }
+  }
+
+  mock_resource "aws_cloudwatch_event_rule" {
+    defaults = { arn = "arn:aws:events:eu-west-1:111122223333:rule/mocked" }
+  }
+
+  mock_resource "aws_cloudwatch_log_group" {
+    defaults = { arn = "arn:aws:logs:eu-west-1:111122223333:log-group:mocked" }
+  }
+
+  mock_resource "aws_iam_role" {
+    defaults = { arn = "arn:aws:iam::111122223333:role/mocked" }
+  }
+
+  mock_resource "aws_opensearch_domain" {
+    defaults = { arn = "arn:aws:es:eu-west-1:111122223333:domain/shop-dev-main", domain_id = "111122223333/shop-dev-main", endpoint = "vpc-main.eu-west-1.es.amazonaws.com", endpoint_v2 = "vpc-main.aos.eu-west-1.on.aws", dashboard_endpoint = "vpc-main.eu-west-1.es.amazonaws.com/_dashboards", dashboard_endpoint_v2 = "vpc-main.aos.eu-west-1.on.aws/_dashboards" }
+  }
+
+  mock_resource "aws_opensearch_package" {
+    defaults = { id = "F111111111" }
+  }
+
+  mock_resource "aws_opensearch_package_association" {
+    defaults = { reference_path = "analyzers/F111111111" }
+  }
+
+  mock_resource "aws_opensearch_vpc_endpoint" {
+    defaults = { endpoint = "vpce-main.eu-west-1.es.amazonaws.com" }
+  }
+
+  mock_resource "aws_opensearch_outbound_connection" {
+    defaults = { id = "a1b2c3d4-5678-90ab-cdef-111122223333" }
+  }
+}
+
+run "defaults" {
+  command   = apply
+  state_key = "all"
+
+  assert {
+    condition     = aws_opensearch_domain.this.domain_name == "shop-dev-main" && aws_opensearch_domain.this.engine_version == "OpenSearch_3.9" && aws_opensearch_domain.this.ip_address_type == "ipv4"
+    error_message = "The newest version, with the name of the inputs."
+  }
+
+  assert {
+    condition     = jsonencode(aws_opensearch_domain.this.tags) == jsonencode({ Application = "shop", Environment = "dev", ManagedBy = "Terraform", Name = "shop-dev-main" })
+    error_message = "The four tags must be there."
+  }
+
+  assert {
+    condition     = aws_opensearch_domain.this.cluster_config[0].instance_type == "m7g.medium.search" && aws_opensearch_domain.this.cluster_config[0].instance_count == 3 && aws_opensearch_domain.this.cluster_config[0].zone_awareness_config[0].availability_zone_count == 3 && !aws_opensearch_domain.this.cluster_config[0].dedicated_master_enabled && !aws_opensearch_domain.this.cluster_config[0].warm_enabled && !aws_opensearch_domain.this.cluster_config[0].multi_az_with_standby_enabled && length(aws_opensearch_domain.this.cluster_config[0].node_options) == 0
+    error_message = "One small server in each zone."
+  }
+
+  assert {
+    condition     = aws_opensearch_domain.this.ebs_options[0].ebs_enabled && aws_opensearch_domain.this.ebs_options[0].volume_type == "gp3" && aws_opensearch_domain.this.ebs_options[0].volume_size == 50 && aws_opensearch_domain.this.ebs_options[0].iops == 3000 && aws_opensearch_domain.this.ebs_options[0].throughput == 125
+    error_message = "A gp3 disk with the free speed."
+  }
+
+  assert {
+    condition     = aws_opensearch_domain.this.encrypt_at_rest[0].enabled && aws_opensearch_domain.this.encrypt_at_rest[0].kms_key_id == var.kms_key_arn && aws_opensearch_domain.this.node_to_node_encryption[0].enabled && aws_opensearch_domain.this.domain_endpoint_options[0].enforce_https && aws_opensearch_domain.this.domain_endpoint_options[0].tls_security_policy == "Policy-Min-TLS-1-2-PFS-2023-10" && !aws_opensearch_domain.this.domain_endpoint_options[0].custom_endpoint_enabled
+    error_message = "Everything is encrypted."
+  }
+
+  assert {
+    condition     = aws_opensearch_domain.this.advanced_security_options[0].enabled && !aws_opensearch_domain.this.advanced_security_options[0].internal_user_database_enabled && aws_opensearch_domain.this.advanced_security_options[0].master_user_options[0].master_user_arn == "arn:aws:iam::111122223333:role/admin" && length(aws_opensearch_domain.this.advanced_security_options[0].jwt_options) == 0
+    error_message = "Only the admin role has rights inside, and there is no password."
+  }
+
+  assert {
+    condition     = length(aws_opensearch_domain.this.vpc_options[0].subnet_ids) == 3 && jsonencode(aws_opensearch_domain.this.vpc_options[0].security_group_ids) == jsonencode(["sg-0123456789abcdef0"])
+    error_message = "The domain is private."
+  }
+
+  assert {
+    condition     = jsonencode(jsondecode(local.access_policy).Statement) == jsonencode([{ Action = ["es:ESHttpDelete", "es:ESHttpGet", "es:ESHttpHead", "es:ESHttpPatch", "es:ESHttpPost", "es:ESHttpPut"], Effect = "Allow", Principal = { AWS = ["arn:aws:iam::111122223333:role/admin"] }, Resource = ["arn:aws:es:eu-west-1:111122223333:domain/shop-dev-main/*"], Sid = "Admin" }])
+    error_message = "Only the admin role gets in."
+  }
+
+  assert {
+    condition     = aws_opensearch_domain.this.auto_tune_options[0].desired_state == "ENABLED" && aws_opensearch_domain.this.auto_tune_options[0].use_off_peak_window && aws_opensearch_domain.this.off_peak_window_options[0].off_peak_window[0].window_start_time[0].hours == 0 && aws_opensearch_domain.this.software_update_options[0].auto_software_update_enabled && aws_opensearch_domain.this.deployment_strategy_options[0].deployment_strategy == "Default"
+    error_message = "AWS cares for the domain in the quiet hours."
+  }
+
+  assert {
+    condition     = length(aws_opensearch_domain.this.log_publishing_options) + length(aws_opensearch_domain.this.cognito_options) + length(aws_opensearch_domain.this.identity_center_options) + length(aws_opensearch_domain_saml_options.this) + length(module.cognito_role) + length(aws_opensearch_package.this) + length(aws_opensearch_vpc_endpoint.this) + length(aws_opensearch_authorize_vpc_endpoint_access.this) + length(aws_opensearch_outbound_connection.this) + length(aws_opensearch_inbound_connection_accepter.this) + length(output.alarm_arns) + length(output.alert_rule_arns) + length(output.log_group_arns) == 0
+    error_message = "Everything else is off."
+  }
+
+  assert {
+    condition     = output.id == "111122223333/shop-dev-main" && output.arn == "arn:aws:es:eu-west-1:111122223333:domain/shop-dev-main" && output.name == "shop-dev-main" && output.endpoint == "vpc-main.eu-west-1.es.amazonaws.com" && output.dashboard_url == "https://vpc-main.eu-west-1.es.amazonaws.com/_dashboards"
+    error_message = "The outputs must be there."
+  }
+}
+
+run "every_feature" {
+  command   = apply
+  state_key = "all"
+
+  variables {
+    tags                  = { Team = "x", Name = "y" }
+    data_nodes            = { type = "or2.large.search", count = 6, disk_gib = 100, iops = 4000, mib_per_second = 250 }
+    master_nodes          = { type = "m7g.large.search", count = 5 }
+    coordinator_nodes     = { type = "c7g.large.search", count = 4 }
+    warm_nodes            = { count = 3, cold = true }
+    standby               = true
+    ip_type               = "dualstack"
+    tls_policy            = "Policy-Min-TLS-1-2-RFC9151-FIPS-2024-08"
+    custom_domain         = { name = "search.example.com", certificate_arn = "arn:aws:acm:eu-west-1:111122223333:certificate/x" }
+    clients               = { app = { principal_arns = ["arn:aws:iam::111122223333:role/app"], access = "write" }, partner-job = { principal_arns = ["arn:aws:iam::444455556666:role/job"] } }
+    saml                  = { entity_id = "https://login.example.com", metadata_xml = "<EntityDescriptor/>", admin_group = "admins", group_attribute = "groups", user_attribute = "mail", session_minutes = 5 }
+    jwt                   = { jwks_url = "https://login.example.com/jwks.json", user_claim = "name", roles_claim = "groups" }
+    identity_center       = { instance_arn = "arn:aws:sso:::instance/ssoins-1234567890abcdef", user_name_from = "Email" }
+    ai                    = { s3_vectors = true }
+    maintenance           = { start_hour = 23, start_minute = 59, software_updates = false, save_capacity = true }
+    advanced_options      = { "indices.fielddata.cache.size" = "20" }
+    packages              = { words = { bucket = "files", key = "words.txt" }, tool = { bucket = "files", key = "tool.zip", type = "plugin" } }
+    vpc_endpoints         = { office = { subnet_ids = ["subnet-0123456789abcdef9"], security_group_ids = ["sg-0123456789abcdef9"] } }
+    vpc_endpoint_accounts = ["444455556666"]
+    accept_connections    = { reports = "a1b2c3d4-5678" }
+    logs                  = { create = true, types = ["errors", "slow_searches", "slow_writes", "audit"], retention_in_days = 7 }
+    alarms                = { create = true, disabled = ["cpu"], thresholds = { memory = 90 } }
+
+    connections = {
+      near      = { domain_arn = "arn:aws:es:eu-west-1:111122223333:domain/near" }
+      neighbour = { domain_arn = "arn:aws:es:eu-west-1:444455556666:domain/neighbour" }
+      far       = { domain_arn = "arn:aws:es:eu-central-1:444455556666:domain/far", skip_when_down = true }
+    }
+
+    alerts = {
+      one = { sns_topic_arn = "arn:aws:sns:eu-west-1:111122223333:team", events = ["cluster"] }
+      all = { sns_topic_arn = "arn:aws:sns:eu-west-1:111122223333:team", enabled = false }
     }
   }
-}
-
-# Second and third subnets sit in their own zones; the first takes the mock_data default zone.
-override_data {
-  target = data.aws_subnet.this["subnet-0a1b2c3d4e5f60712"]
-  values = {
-    vpc_id            = "vpc-0a1b2c3d4e5f60718"
-    availability_zone = "us-east-1b"
-  }
-}
-
-override_data {
-  target = data.aws_subnet.this["subnet-0a1b2c3d4e5f60713"]
-  values = {
-    vpc_id            = "vpc-0a1b2c3d4e5f60718"
-    availability_zone = "us-east-1c"
-  }
-}
-
-variables {
-  application = "shop"
-  environment = "dev"
-  name        = "search"
-  kms_key_arn = "arn:aws:kms:us-east-1:111122223333:key/6f1c2b3a-4d5e-4f60-8a1b-2c3d4e5f6a7b"
-  network = {
-    vpc_id     = "vpc-0a1b2c3d4e5f60718"
-    subnet_ids = ["subnet-0a1b2c3d4e5f60711"]
-  }
-  fine_grained_access = {
-    master_user_arn = "arn:aws:iam::111122223333:role/search-admin"
-  }
-}
-
-# ---------------------------------------------------------------------------
-# Baseline
-# ---------------------------------------------------------------------------
-
-run "defaults_single_az_vpc_domain" {
-  command = plan
 
   assert {
-    condition     = aws_opensearch_domain.this.domain_name == "shop-dev-search" && aws_opensearch_domain.this.engine_version == "OpenSearch_3.9"
-    error_message = "The domain must be named shop-dev-search on OpenSearch_3.9."
+    condition     = aws_opensearch_domain.this.cluster_config[0].instance_type == "or2.large.search" && aws_opensearch_domain.this.cluster_config[0].instance_count == 6 && aws_opensearch_domain.this.cluster_config[0].dedicated_master_enabled && aws_opensearch_domain.this.cluster_config[0].dedicated_master_type == "m7g.large.search" && aws_opensearch_domain.this.cluster_config[0].dedicated_master_count == 5 && aws_opensearch_domain.this.cluster_config[0].multi_az_with_standby_enabled
+    error_message = "The servers must reach AWS."
   }
 
   assert {
-    condition = (
-      aws_opensearch_domain.this.cluster_config[0].instance_type == "r7g.large.search" &&
-      aws_opensearch_domain.this.cluster_config[0].instance_count == 2 &&
-      aws_opensearch_domain.this.cluster_config[0].dedicated_master_enabled == false &&
-      aws_opensearch_domain.this.cluster_config[0].dedicated_master_count == null &&
-      aws_opensearch_domain.this.cluster_config[0].multi_az_with_standby_enabled == false &&
-      aws_opensearch_domain.this.cluster_config[0].zone_awareness_enabled == false &&
-      length(aws_opensearch_domain.this.cluster_config[0].zone_awareness_config) == 0 &&
-      aws_opensearch_domain.this.cluster_config[0].warm_enabled == false
-    )
-    error_message = "Defaults must be single-AZ: two r7g.large.search data nodes, no dedicated master, no standby, no zone awareness, no warm."
+    condition     = aws_opensearch_domain.this.cluster_config[0].warm_enabled && aws_opensearch_domain.this.cluster_config[0].warm_type == "ultrawarm1.medium.search" && aws_opensearch_domain.this.cluster_config[0].warm_count == 3 && aws_opensearch_domain.this.cluster_config[0].cold_storage_options[0].enabled && aws_opensearch_domain.this.cluster_config[0].node_options[0].node_type == "coordinator" && aws_opensearch_domain.this.cluster_config[0].node_options[0].node_config[0].count == 4 && aws_opensearch_domain.this.cluster_config[0].node_options[0].node_config[0].type == "c7g.large.search"
+    error_message = "Warm, cold and coordinator nodes must reach AWS."
   }
 
   assert {
-    condition     = aws_opensearch_domain.this.encrypt_at_rest[0].enabled && aws_opensearch_domain.this.encrypt_at_rest[0].kms_key_id == "arn:aws:kms:us-east-1:111122223333:key/6f1c2b3a-4d5e-4f60-8a1b-2c3d4e5f6a7b"
-    error_message = "Encryption at rest must use the caller's key ARN."
+    condition     = aws_opensearch_domain.this.ebs_options[0].volume_size == 100 && aws_opensearch_domain.this.ebs_options[0].iops == 4000 && aws_opensearch_domain.this.ebs_options[0].throughput == 250 && aws_opensearch_domain.this.tags["Team"] == "x" && aws_opensearch_domain.this.tags["Name"] == "shop-dev-main" && aws_opensearch_domain.this.advanced_options["indices.fielddata.cache.size"] == "20"
+    error_message = "Disks, tags and options must reach AWS."
   }
 
   assert {
-    condition = (
-      aws_opensearch_domain.this.node_to_node_encryption[0].enabled &&
-      aws_opensearch_domain.this.domain_endpoint_options[0].enforce_https &&
-      aws_opensearch_domain.this.domain_endpoint_options[0].tls_security_policy == "Policy-Min-TLS-1-2-PFS-2023-10" &&
-      aws_opensearch_domain.this.domain_endpoint_options[0].custom_endpoint_enabled == false
-    )
-    error_message = "Node-to-node encryption, HTTPS and the TLS 1.2 PFS policy must be on by default."
+    condition     = aws_opensearch_domain.this.domain_endpoint_options[0].custom_endpoint == "search.example.com" && aws_opensearch_domain.this.domain_endpoint_options[0].custom_endpoint_enabled && aws_opensearch_domain.this.domain_endpoint_options[0].tls_security_policy == "Policy-Min-TLS-1-2-RFC9151-FIPS-2024-08" && aws_opensearch_domain.this.ip_address_type == "dualstack" && output.endpoint == "vpc-main.aos.eu-west-1.on.aws" && output.dashboard_url == "https://search.example.com/_dashboards"
+    error_message = "The own name and IPv6 must be used."
   }
 
   assert {
-    condition = (
-      aws_opensearch_domain.this.advanced_security_options[0].enabled &&
-      aws_opensearch_domain.this.advanced_security_options[0].internal_user_database_enabled == false &&
-      aws_opensearch_domain.this.advanced_security_options[0].master_user_options[0].master_user_arn == "arn:aws:iam::111122223333:role/search-admin" &&
-      aws_opensearch_domain.this.advanced_security_options[0].master_user_options[0].master_user_password == null &&
-      length(aws_opensearch_domain.this.advanced_security_options[0].jwt_options) == 0
-    )
-    error_message = "FGAC must be on with an IAM master user and no internal user database or password."
+    condition     = jsonencode([for statement in jsondecode(local.access_policy).Statement : statement.Sid]) == jsonencode(["Admin", "WriteApp", "ReadPartnerJob", "SearchPartnerJob", "LoginInsideOpenSearch"]) && jsonencode(jsondecode(local.access_policy).Statement[2].Action) == jsonencode(["es:ESHttpGet", "es:ESHttpHead"]) && jsonencode(jsondecode(local.access_policy).Statement[2].Principal.AWS) == jsonencode(["arn:aws:iam::444455556666:role/job"]) && jsondecode(local.access_policy).Statement[3].Action[0] == "es:ESHttpPost" && contains(jsondecode(local.access_policy).Statement[3].Resource, "arn:aws:es:eu-west-1:111122223333:domain/shop-dev-main/*/_search") && !contains(jsondecode(local.access_policy).Statement[3].Resource, "arn:aws:es:eu-west-1:111122223333:domain/shop-dev-main/*") && jsonencode(jsondecode(local.access_policy).Statement[4].Principal.AWS) == jsonencode(["*"])
+    error_message = "Each client has its rights, and SAML and JWT reach the login."
   }
 
   assert {
-    condition = (
-      aws_opensearch_domain.this.ebs_options[0].ebs_enabled &&
-      aws_opensearch_domain.this.ebs_options[0].volume_type == "gp3" &&
-      aws_opensearch_domain.this.ebs_options[0].volume_size == 100 &&
-      aws_opensearch_domain.this.ebs_options[0].throughput == 125
-    )
-    error_message = "Default storage must be 100 GiB gp3 at 125 MiB/s."
+    condition     = aws_opensearch_domain_saml_options.this[0].saml_options[0].master_backend_role == "admins" && aws_opensearch_domain_saml_options.this[0].saml_options[0].roles_key == "groups" && aws_opensearch_domain_saml_options.this[0].saml_options[0].subject_key == "mail" && aws_opensearch_domain_saml_options.this[0].saml_options[0].session_timeout_minutes == 5 && aws_opensearch_domain_saml_options.this[0].saml_options[0].idp[0].entity_id == "https://login.example.com" && aws_opensearch_domain_saml_options.this[0].saml_options[0].idp[0].metadata_content == "<EntityDescriptor/>"
+    error_message = "SAML must reach AWS."
   }
 
   assert {
-    condition = (
-      aws_opensearch_domain.this.auto_tune_options[0].desired_state == "ENABLED" &&
-      aws_opensearch_domain.this.auto_tune_options[0].use_off_peak_window &&
-      aws_opensearch_domain.this.off_peak_window_options[0].enabled &&
-      aws_opensearch_domain.this.software_update_options[0].auto_software_update_enabled &&
-      length(aws_opensearch_domain.this.deployment_strategy_options) == 0
-    )
-    error_message = "Auto-Tune, the off-peak window and automatic software updates must be on by default."
+    condition     = aws_opensearch_domain.this.advanced_security_options[0].jwt_options[0].enabled && aws_opensearch_domain.this.advanced_security_options[0].jwt_options[0].jwks_url == "https://login.example.com/jwks.json" && aws_opensearch_domain.this.advanced_security_options[0].jwt_options[0].subject_key == "name" && aws_opensearch_domain.this.advanced_security_options[0].jwt_options[0].roles_key == "groups" && aws_opensearch_domain.this.identity_center_options[0].enabled_api_access && aws_opensearch_domain.this.identity_center_options[0].subject_key == "Email" && aws_opensearch_domain.this.identity_center_options[0].roles_key == "GroupId" && aws_opensearch_domain.this.identity_center_options[0].identity_center_instance_arn == "arn:aws:sso:::instance/ssoins-1234567890abcdef"
+    error_message = "JWT and Identity Center must reach AWS."
   }
 
   assert {
-    condition     = toset([for option in aws_opensearch_domain.this.log_publishing_options : option.log_type]) == toset(["ES_APPLICATION_LOGS", "AUDIT_LOGS"]) && alltrue([for option in aws_opensearch_domain.this.log_publishing_options : option.enabled])
-    error_message = "Application and audit logs must be published by default."
+    condition     = aws_opensearch_domain.this.aiml_options[0].natural_language_query_generation_options[0].desired_state == "DISABLED" && aws_opensearch_domain.this.aiml_options[0].s3_vectors_engine[0].enabled && !aws_opensearch_domain.this.aiml_options[0].serverless_vector_acceleration[0].enabled
+    error_message = "Each feature for AI is sent."
   }
 
   assert {
-    condition     = toset(keys(module.log_group)) == toset(["ES_APPLICATION_LOGS", "AUDIT_LOGS"]) && module.log_group["AUDIT_LOGS"].name == "/aws/opensearch/domains/shop-dev-search/audit-logs" && module.log_group["ES_APPLICATION_LOGS"].name == "/aws/opensearch/domains/shop-dev-search/application-logs"
-    error_message = "One log group per default log type, named /aws/opensearch/domains/<domain>/<type>."
+    condition     = aws_opensearch_domain.this.off_peak_window_options[0].off_peak_window[0].window_start_time[0].hours == 23 && aws_opensearch_domain.this.off_peak_window_options[0].off_peak_window[0].window_start_time[0].minutes == 59 && !aws_opensearch_domain.this.software_update_options[0].auto_software_update_enabled && aws_opensearch_domain.this.deployment_strategy_options[0].deployment_strategy == "CapacityOptimized"
+    error_message = "The maintenance must reach AWS."
   }
 
   assert {
-    condition     = toset(aws_opensearch_domain.this.vpc_options[0].subnet_ids) == toset(["subnet-0a1b2c3d4e5f60711"]) && length(aws_security_group.this) == 1 && aws_security_group.this[0].vpc_id == "vpc-0a1b2c3d4e5f60718"
-    error_message = "The domain must sit in the given subnet with the module's security group."
+    condition     = aws_opensearch_package.this["words"].package_name == "shop-dev-main-words" && aws_opensearch_package.this["words"].package_type == "TXT-DICTIONARY" && aws_opensearch_package.this["words"].engine_version == null && aws_opensearch_package.this["words"].package_source[0].s3_key == "words.txt" && aws_opensearch_package.this["tool"].package_type == "ZIP-PLUGIN" && aws_opensearch_package.this["tool"].engine_version == "OpenSearch_3.9" && aws_opensearch_package_association.this["words"].package_id == "F111111111" && output.package_paths["words"] == "analyzers/F111111111"
+    error_message = "Dictionary and plugin must be joined with the domain."
   }
 
   assert {
-    condition     = length(aws_vpc_security_group_ingress_rule.this) == 0
-    error_message = "No ingress rule without ingress_security_group_ids."
+    condition     = jsonencode(aws_opensearch_vpc_endpoint.this["office"].vpc_options[0].subnet_ids) == jsonencode(["subnet-0123456789abcdef9"]) && jsonencode(aws_opensearch_vpc_endpoint.this["office"].vpc_options[0].security_group_ids) == jsonencode(["sg-0123456789abcdef9"]) && aws_opensearch_authorize_vpc_endpoint_access.this["444455556666"].account == "444455556666" && output.vpc_endpoint_addresses["office"] == "vpce-main.eu-west-1.es.amazonaws.com"
+    error_message = "Other VPCs and accounts get their entrance."
   }
 
   assert {
-    condition     = length(module.cognito_role) == 0 && length(aws_opensearch_domain_saml_options.this) == 0 && length(aws_opensearch_domain.this.cognito_options) == 0
-    error_message = "No Cognito role, Cognito options or SAML options by default."
+    condition     = aws_opensearch_outbound_connection.this["near"].accept_connection && !aws_opensearch_outbound_connection.this["far"].accept_connection && !aws_opensearch_outbound_connection.this["neighbour"].accept_connection && aws_opensearch_outbound_connection.this["far"].remote_domain_info[0].region == "eu-central-1" && aws_opensearch_outbound_connection.this["far"].remote_domain_info[0].owner_id == "444455556666" && aws_opensearch_outbound_connection.this["far"].remote_domain_info[0].domain_name == "far" && aws_opensearch_outbound_connection.this["far"].connection_properties[0].cross_cluster_search[0].skip_unavailable == "ENABLED" && aws_opensearch_outbound_connection.this["near"].connection_properties[0].cross_cluster_search[0].skip_unavailable == "DISABLED" && aws_opensearch_inbound_connection_accepter.this["reports"].connection_id == "a1b2c3d4-5678" && length(output.connection_ids) == 3
+    error_message = "Only near domains are accepted here."
   }
 
   assert {
-    condition     = output.alarm_arns == {} && output.role_arn == null && output.endpoint_v2 == null && output.dashboard_endpoint_v2 == null
-    error_message = "alarm_arns must be empty and role_arn, endpoint_v2 and dashboard_endpoint_v2 null by default."
+    condition     = jsonencode(sort([for log in aws_opensearch_domain.this.log_publishing_options : log.log_type])) == jsonencode(["AUDIT_LOGS", "ES_APPLICATION_LOGS", "INDEX_SLOW_LOGS", "SEARCH_SLOW_LOGS"]) && jsonencode(keys(output.log_group_arns)) == jsonencode(["audit", "errors", "slow_searches", "slow_writes"])
+    error_message = "Each log has its own group."
+  }
+
+  assert {
+    condition     = jsonencode(keys(output.alarm_arns)) == jsonencode(["cluster_red", "cluster_yellow", "coordinator_cpu", "disk_space", "key_disabled", "key_lost", "master_cpu", "master_memory", "memory", "node_missing", "search_queue", "server_errors", "snapshot_failed", "warm_cpu", "write_queue", "writes_blocked"]) && local.alarms["memory"].threshold == 90 && local.alarms["disk_space"].threshold == 25600 && local.alarms["disk_space"].comparison_operator == "LessThanOrEqualToThreshold" && local.alarms["node_missing"].threshold == 17 && local.alarms["cluster_red"].comparison_operator == "GreaterThanOrEqualToThreshold" && jsonencode(local.alarms["cluster_red"].dimensions) == jsonencode({ ClientId = "111122223333", DomainName = "shop-dev-main" }) && local.alarms["server_errors"].metric_queries.percent.return_data
+    error_message = "Alarms must fit the servers."
+  }
+
+  assert {
+    condition     = jsonencode(jsondecode(aws_cloudwatch_event_rule.alert["one"].event_pattern)) == jsonencode({ "detail-type" = ["Amazon OpenSearch Service Cluster Status Notification"], resources = ["arn:aws:es:eu-west-1:111122223333:domain/shop-dev-main"], source = ["aws.es"] }) && length(jsondecode(aws_cloudwatch_event_rule.alert["all"].event_pattern)["detail-type"]) == 5 && aws_cloudwatch_event_rule.alert["all"].state == "DISABLED" && aws_cloudwatch_event_rule.alert["one"].state == "ENABLED" && aws_cloudwatch_event_target.alert["one"].arn == "arn:aws:sns:eu-west-1:111122223333:team" && length(output.alert_rule_arns) == 2
+    error_message = "Alerts name only this domain."
   }
 }
 
-run "tags_merge_and_governance_win" {
+run "back_to_defaults" {
+  command   = apply
+  state_key = "all"
+
+  assert {
+    condition     = aws_opensearch_domain.this.domain_name == "shop-dev-main" && aws_opensearch_domain.this.engine_version == "OpenSearch_3.9" && aws_opensearch_domain.this.ip_address_type == "ipv4"
+    error_message = "The newest version, with the name of the inputs."
+  }
+
+  assert {
+    condition     = jsonencode(aws_opensearch_domain.this.tags) == jsonencode({ Application = "shop", Environment = "dev", ManagedBy = "Terraform", Name = "shop-dev-main" })
+    error_message = "The four tags must be there."
+  }
+
+  assert {
+    condition     = aws_opensearch_domain.this.cluster_config[0].instance_type == "m7g.medium.search" && aws_opensearch_domain.this.cluster_config[0].instance_count == 3 && aws_opensearch_domain.this.cluster_config[0].zone_awareness_config[0].availability_zone_count == 3 && !aws_opensearch_domain.this.cluster_config[0].dedicated_master_enabled && !aws_opensearch_domain.this.cluster_config[0].warm_enabled && !aws_opensearch_domain.this.cluster_config[0].multi_az_with_standby_enabled && length(aws_opensearch_domain.this.cluster_config[0].node_options) == 0
+    error_message = "One small server in each zone."
+  }
+
+  assert {
+    condition     = aws_opensearch_domain.this.ebs_options[0].ebs_enabled && aws_opensearch_domain.this.ebs_options[0].volume_type == "gp3" && aws_opensearch_domain.this.ebs_options[0].volume_size == 50 && aws_opensearch_domain.this.ebs_options[0].iops == 3000 && aws_opensearch_domain.this.ebs_options[0].throughput == 125
+    error_message = "A gp3 disk with the free speed."
+  }
+
+  assert {
+    condition     = aws_opensearch_domain.this.encrypt_at_rest[0].enabled && aws_opensearch_domain.this.encrypt_at_rest[0].kms_key_id == var.kms_key_arn && aws_opensearch_domain.this.node_to_node_encryption[0].enabled && aws_opensearch_domain.this.domain_endpoint_options[0].enforce_https && aws_opensearch_domain.this.domain_endpoint_options[0].tls_security_policy == "Policy-Min-TLS-1-2-PFS-2023-10" && !aws_opensearch_domain.this.domain_endpoint_options[0].custom_endpoint_enabled
+    error_message = "Everything is encrypted."
+  }
+
+  assert {
+    condition     = aws_opensearch_domain.this.advanced_security_options[0].enabled && !aws_opensearch_domain.this.advanced_security_options[0].internal_user_database_enabled && aws_opensearch_domain.this.advanced_security_options[0].master_user_options[0].master_user_arn == "arn:aws:iam::111122223333:role/admin" && length(aws_opensearch_domain.this.advanced_security_options[0].jwt_options) == 0
+    error_message = "Only the admin role has rights inside, and there is no password."
+  }
+
+  assert {
+    condition     = length(aws_opensearch_domain.this.vpc_options[0].subnet_ids) == 3 && jsonencode(aws_opensearch_domain.this.vpc_options[0].security_group_ids) == jsonencode(["sg-0123456789abcdef0"])
+    error_message = "The domain is private."
+  }
+
+  assert {
+    condition     = jsonencode(jsondecode(local.access_policy).Statement) == jsonencode([{ Action = ["es:ESHttpDelete", "es:ESHttpGet", "es:ESHttpHead", "es:ESHttpPatch", "es:ESHttpPost", "es:ESHttpPut"], Effect = "Allow", Principal = { AWS = ["arn:aws:iam::111122223333:role/admin"] }, Resource = ["arn:aws:es:eu-west-1:111122223333:domain/shop-dev-main/*"], Sid = "Admin" }])
+    error_message = "Only the admin role gets in."
+  }
+
+  assert {
+    condition     = aws_opensearch_domain.this.auto_tune_options[0].desired_state == "ENABLED" && aws_opensearch_domain.this.auto_tune_options[0].use_off_peak_window && aws_opensearch_domain.this.off_peak_window_options[0].off_peak_window[0].window_start_time[0].hours == 0 && aws_opensearch_domain.this.software_update_options[0].auto_software_update_enabled && aws_opensearch_domain.this.deployment_strategy_options[0].deployment_strategy == "Default"
+    error_message = "AWS cares for the domain in the quiet hours."
+  }
+
+  assert {
+    condition     = length(aws_opensearch_domain.this.log_publishing_options) + length(aws_opensearch_domain.this.cognito_options) + length(aws_opensearch_domain.this.identity_center_options) + length(aws_opensearch_domain_saml_options.this) + length(module.cognito_role) + length(aws_opensearch_package.this) + length(aws_opensearch_vpc_endpoint.this) + length(aws_opensearch_authorize_vpc_endpoint_access.this) + length(aws_opensearch_outbound_connection.this) + length(aws_opensearch_inbound_connection_accepter.this) + length(output.alarm_arns) + length(output.alert_rule_arns) + length(output.log_group_arns) == 0
+    error_message = "Everything else is off."
+  }
+
+  assert {
+    condition     = output.id == "111122223333/shop-dev-main" && output.arn == "arn:aws:es:eu-west-1:111122223333:domain/shop-dev-main" && output.name == "shop-dev-main" && output.endpoint == "vpc-main.eu-west-1.es.amazonaws.com" && output.dashboard_url == "https://vpc-main.eu-west-1.es.amazonaws.com/_dashboards"
+    error_message = "The outputs must be there."
+  }
+
+  assert {
+    condition     = output.id == run.defaults.id
+    error_message = "The domain must stay."
+  }
+}
+
+run "policies_for_roles" {
+  command   = apply
+  state_key = "all"
+
+  assert {
+    condition     = jsonencode(jsondecode(output.reader_policy_json).Statement[0]) == jsonencode({ Action = ["es:ESHttpGet", "es:ESHttpHead"], Effect = "Allow", Resource = ["arn:aws:es:eu-west-1:111122223333:domain/shop-dev-main/*"], Sid = "Read" }) && jsondecode(output.reader_policy_json).Statement[1].Resource[0] == "arn:aws:es:eu-west-1:111122223333:domain/shop-dev-main/_search" && length(jsondecode(output.reader_policy_json).Statement) == 2 && length(jsondecode(output.writer_policy_json).Statement[0].Action) == 6
+    error_message = "A reader only reads and searches."
+  }
+}
+
+run "public_with_own_disks" {
+  command   = apply
+  state_key = "public"
+
+  variables {
+    subnets            = {}
+    security_group_ids = []
+    public_access      = { zones = 2 }
+    encryption         = "aws_key"
+    kms_key_arn        = null
+    data_nodes         = { type = "i8g.large.search" }
+    cognito            = { user_pool_id = "eu-west-1_AbCdEf123", identity_pool_id = "eu-west-1:0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e", permissions_boundary_arn = "arn:aws:iam::111122223333:policy/b" }
+    alarms             = { create = true }
+    jwt                = { public_key = "-----BEGIN PUBLIC KEY-----" }
+  }
+
+  assert {
+    condition     = length(aws_opensearch_domain.this.vpc_options) == 0 && aws_opensearch_domain.this.cluster_config[0].instance_count == 2 && aws_opensearch_domain.this.cluster_config[0].zone_awareness_config[0].availability_zone_count == 2 && !aws_opensearch_domain.this.ebs_options[0].ebs_enabled && aws_opensearch_domain.this.ebs_options[0].volume_size == null && length(data.aws_kms_key.this) == 0
+    error_message = "A public domain in two zones with its own disks."
+  }
+
+  assert {
+    condition     = aws_opensearch_domain.this.cognito_options[0].enabled && aws_opensearch_domain.this.cognito_options[0].user_pool_id == "eu-west-1_AbCdEf123" && aws_opensearch_domain.this.cognito_options[0].role_arn == "arn:aws:iam::111122223333:role/mocked" && length(module.cognito_role) == 1 && aws_opensearch_domain.this.advanced_security_options[0].jwt_options[0].public_key == "-----BEGIN PUBLIC KEY-----"
+    error_message = "Cognito must get its role."
+  }
+
+  assert {
+    condition     = local.alarms["disk_space"].threshold == 20480 && !contains(keys(local.alarms), "key_lost") && !contains(keys(local.alarms), "master_cpu") && local.alarms["node_missing"].threshold == 1
+    error_message = "Alarms must fit."
+  }
+}
+
+run "one_zone_t3" {
+  command   = apply
+  state_key = "t3"
+
+  variables {
+    subnets    = { eu-west-1a = "subnet-0123456789abcdef0" }
+    data_nodes = { type = "t3.small.search", disk_gib = 10 }
+    cognito    = { user_pool_id = "eu-west-1_AbCdEf123", identity_pool_id = "eu-west-1:0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e", role = { arn = "arn:aws:iam::111122223333:role/own" } }
+  }
+
+  assert {
+    condition     = !aws_opensearch_domain.this.cluster_config[0].zone_awareness_enabled && length(aws_opensearch_domain.this.cluster_config[0].zone_awareness_config) == 0 && aws_opensearch_domain.this.cluster_config[0].instance_count == 1 && aws_opensearch_domain.this.auto_tune_options[0].desired_state == "DISABLED" && !aws_opensearch_domain.this.auto_tune_options[0].use_off_peak_window && aws_opensearch_domain.this.cognito_options[0].role_arn == "arn:aws:iam::111122223333:role/own" && length(module.cognito_role) == 0
+    error_message = "T3 has no Auto-Tune, and an own role is used."
+  }
+}
+
+run "warm_that_writes" {
   command = plan
 
   variables {
-    tags = {
-      CostCentre = "cc-42"
-      Name       = "caller-name"
-      ManagedBy  = "someone"
-    }
-    network = {
-      vpc_id                     = "vpc-0a1b2c3d4e5f60718"
-      subnet_ids                 = ["subnet-0a1b2c3d4e5f60711"]
-      ingress_security_group_ids = ["sg-0123456789abcdef0"]
-    }
+    data_nodes   = { type = "oi2.large.search" }
+    master_nodes = {}
+    warm_nodes   = { type = "oi2.8xlarge.search", count = 3 }
   }
 
   assert {
-    condition = alltrue([
-      for tags in [aws_opensearch_domain.this.tags, aws_security_group.this[0].tags] :
-      tags == tomap({ Application = "shop", Environment = "dev", Name = "shop-dev-search", ManagedBy = "Terraform", CostCentre = "cc-42" })
-    ])
-    error_message = "Domain and security group must carry the four governance tags (which win) plus caller tags."
-  }
-
-  assert {
-    condition     = aws_vpc_security_group_ingress_rule.this["sg-0123456789abcdef0"].tags["Name"] == "shop-dev-search-https-sg-0123456789abcdef0" && aws_vpc_security_group_ingress_rule.this["sg-0123456789abcdef0"].tags["ManagedBy"] == "Terraform" && aws_vpc_security_group_ingress_rule.this["sg-0123456789abcdef0"].tags["CostCentre"] == "cc-42"
-    error_message = "The ingress rule overrides only Name."
+    condition     = aws_opensearch_domain.this.cluster_config[0].warm_type == "oi2.8xlarge.search" && !aws_opensearch_domain.this.cluster_config[0].cold_storage_options[0].enabled && aws_opensearch_domain.this.cluster_config[0].dedicated_master_count == 3
+    error_message = "oi2 can be warm."
   }
 }
 
-run "name_truncates_to_28_with_stable_hash" {
+run "nulls_are_defaults" {
+  command   = apply
+  state_key = "nulls"
+
+  variables {
+    data_nodes  = { type = null, count = null, disk_gib = null, iops = null, mib_per_second = null }
+    maintenance = { start_hour = null, start_minute = null, software_updates = null, auto_tune = null, save_capacity = null }
+    logs        = { create = null, types = null, retention_in_days = null }
+    alarms      = { create = null, sns_topic_arn = null, disabled = null, thresholds = null }
+    clients     = { app = { principal_arns = ["arn:aws:iam::111122223333:role/app"], access = null } }
+  }
+
+  assert {
+    condition     = aws_opensearch_domain.this.cluster_config[0].instance_count == 3 && aws_opensearch_domain.this.auto_tune_options[0].desired_state == "ENABLED" && jsondecode(local.access_policy).Statement[1].Sid == "ReadApp" && length(output.alarm_arns) + length(output.log_group_arns) == 0
+    error_message = "Null must be the same as not set."
+  }
+}
+
+run "china" {
+  command = plan
+
+  override_data {
+    target = data.aws_partition.current
+    values = { partition = "aws-cn", dns_suffix = "amazonaws.com.cn" }
+  }
+
+  override_data {
+    target = data.aws_region.current
+    values = { region = "cn-north-1" }
+  }
+
+  variables {
+    kms_key_arn    = "arn:aws-cn:kms:cn-north-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
+    admin_role_arn = "arn:aws-cn:iam::111122223333:role/admin"
+  }
+
+  assert {
+    condition     = jsondecode(local.access_policy).Statement[0].Resource[0] == "arn:aws-cn:es:cn-north-1:111122223333:domain/shop-dev-main/*"
+    error_message = "ARNs must have the right partition."
+  }
+}
+
+run "new_name_fails" {
+  command   = plan
+  state_key = "all"
+
+  variables {
+    name = "other"
+  }
+
+  expect_failures = [terraform_data.fixed]
+}
+
+run "new_key_fails" {
+  command   = plan
+  state_key = "all"
+
+  variables {
+    kms_key_arn = "arn:aws:kms:eu-west-1:111122223333:key/1e5c4d8f-9a2b-4c3d-8e4f-6a7b8c9d0e1f"
+  }
+
+  expect_failures = [terraform_data.fixed]
+}
+
+run "aws_key_later_fails" {
+  command   = plan
+  state_key = "all"
+
+  variables {
+    encryption  = "aws_key"
+    kms_key_arn = null
+  }
+
+  expect_failures = [terraform_data.fixed]
+}
+
+run "public_later_fails" {
+  command   = plan
+  state_key = "all"
+
+  variables {
+    subnets            = {}
+    security_group_ids = []
+    public_access      = {}
+  }
+
+  expect_failures = [terraform_data.fixed]
+}
+
+run "own_name_keeps_domain" {
+  command   = apply
+  state_key = "all"
+
+  variables {
+    name        = "other"
+    domain_name = "shop-dev-main"
+  }
+
+  assert {
+    condition     = aws_opensearch_domain.this.domain_name == "shop-dev-main" && aws_opensearch_domain.this.tags["Name"] == "shop-dev-other"
+    error_message = "domain_name keeps the domain."
+  }
+}
+
+run "policy_too_long_fails" {
   command = plan
 
   variables {
-    name = "catalogue-search-primary"
+    clients = { for index in range(400) : "c${index}" => { principal_arns = ["arn:aws:iam::111122223333:role/${join("", [for step in range(60) : "a"])}"] } }
   }
 
-  assert {
-    condition     = aws_opensearch_domain.this.domain_name == "${substr("shop-dev-catalogue-search-primary", 0, 23)}-${substr(md5("shop-dev-catalogue-search-primary"), 0, 4)}" && length(aws_opensearch_domain.this.domain_name) == 28
-    error_message = "A rendered name over 28 characters must become the first 23 characters, -, and 4 MD5 characters."
-  }
-
-  assert {
-    condition     = aws_security_group.this[0].name == "shop-dev-catalogue-search-primary" && aws_opensearch_domain.this.tags["Name"] == "shop-dev-catalogue-search-primary"
-    error_message = "Other names and the Name tag keep the full rendered name."
-  }
-
-  assert {
-    condition     = module.log_group["AUDIT_LOGS"].name == "/aws/opensearch/domains/${aws_opensearch_domain.this.domain_name}/audit-logs"
-    error_message = "Log group names use the truncated domain name."
-  }
+  expect_failures = [aws_opensearch_domain.this]
 }
 
-run "kms_key_id_form_is_normalised_to_arn" {
+run "disabled_key_fails" {
+  command = plan
+
+  override_data {
+    target = data.aws_kms_key.this[0]
+    values = { arn = "arn:aws:kms:eu-west-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e", key_state = "PendingDeletion", enabled = false, key_usage = "ENCRYPT_DECRYPT", key_spec = "SYMMETRIC_DEFAULT", key_manager = "CUSTOMER" }
+  }
+
+  expect_failures = [data.aws_kms_key.this]
+}
+
+run "signing_key_fails" {
+  command = plan
+
+  override_data {
+    target = data.aws_kms_key.this[0]
+    values = { arn = "arn:aws:kms:eu-west-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e", key_state = "Enabled", enabled = true, key_usage = "SIGN_VERIFY", key_spec = "RSA_2048", key_manager = "CUSTOMER" }
+  }
+
+  expect_failures = [data.aws_kms_key.this]
+}
+
+run "application_fails" {
   command = plan
 
   variables {
-    kms_key_arn = "6f1c2b3a-4d5e-4f60-8a1b-2c3d4e5f6a7b"
+    application = "a b"
   }
 
-  assert {
-    condition     = aws_opensearch_domain.this.encrypt_at_rest[0].kms_key_id == "arn:aws:kms:us-east-1:111122223333:key/6f1c2b3a-4d5e-4f60-8a1b-2c3d4e5f6a7b"
-    error_message = "A key ID must be passed to the domain as the key ARN read back from KMS."
-  }
+  expect_failures = [var.application]
 }
 
-run "access_and_client_policies_least_privilege" {
-  command = plan
-
-  assert {
-    condition = (
-      jsondecode(aws_opensearch_domain.this.access_policies).Statement[0].Principal.AWS == ["arn:aws:iam::111122223333:root"] &&
-      jsondecode(aws_opensearch_domain.this.access_policies).Statement[0].Action == "es:ESHttp*" &&
-      jsondecode(aws_opensearch_domain.this.access_policies).Statement[0].Resource == "arn:aws:es:us-east-1:111122223333:domain/shop-dev-search/*" &&
-      !can(jsondecode(aws_opensearch_domain.this.access_policies).Statement[0].Condition)
-    )
-    error_message = "The default access policy must grant es:ESHttp* on the domain's subresources to the account root only."
-  }
-
-  assert {
-    condition = (
-      jsondecode(output.client_policy_json).Statement[0].Action == "es:ESHttp*" &&
-      jsondecode(output.client_policy_json).Statement[0].Resource == "arn:aws:es:us-east-1:111122223333:domain/shop-dev-search/*" &&
-      length(jsondecode(output.client_policy_json).Statement) == 1
-    )
-    error_message = "client_policy_json must grant only es:ESHttp* on the domain's subresources."
-  }
-
-  assert {
-    condition = alltrue(flatten([
-      for policy in [aws_opensearch_domain.this.access_policies, output.client_policy_json] : [
-        for statement in jsondecode(policy).Statement : statement.Action != "*" && statement.Resource != "*" && statement.Action == "es:ESHttp*"
-      ]
-    ]))
-    error_message = "No policy may use a * action or resource; es:ESHttp* is the only wildcard."
-  }
-}
-
-run "access_principals_listed" {
-  command = plan
-
-  variables {
-    access = {
-      principal_arns = ["arn:aws:iam::111122223333:role/search-writer", "arn:aws:iam::111122223333:role/search-reader"]
-    }
-  }
-
-  assert {
-    condition     = jsondecode(aws_opensearch_domain.this.access_policies).Statement[0].Principal.AWS == ["arn:aws:iam::111122223333:role/search-reader", "arn:aws:iam::111122223333:role/search-writer"]
-    error_message = "principal_arns must replace the account root in the access policy."
-  }
-}
-
-# ---------------------------------------------------------------------------
-# Alarms
-# ---------------------------------------------------------------------------
-
-run "alarms_on_default_shape" {
-  command = plan
-
-  variables {
-    alarms = {
-      create        = true
-      sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:ops"
-    }
-  }
-
-  assert {
-    condition = toset(keys(output.alarm_arns)) == toset([
-      "cluster_status_red", "cluster_status_yellow", "free_storage_space", "index_writes_blocked", "nodes_minimum",
-      "automated_snapshot_failure", "cpu_utilization", "jvm_memory_pressure", "old_gen_jvm_memory_pressure",
-      "kms_key_error", "kms_key_inaccessible", "http_5xx_rate", "master_reachable_from_node",
-      "threadpool_write_queue", "threadpool_search_queue", "threadpool_search_rejected", "threadpool_write_rejected",
-    ])
-    error_message = "With create = true the always-created keys and free_storage_space must exist, and no master, warm or cold keys."
-  }
-
-  assert {
-    condition     = local.alarms["nodes_minimum"].threshold == 2 && local.alarms["cpu_utilization"].dimensions == { ClientId = "111122223333", DomainName = "shop-dev-search" }
-    error_message = "nodes_minimum must equal the configured node count; dimensions are ClientId and DomainName."
-  }
-
-  assert {
-    condition     = local.alarms["http_5xx_rate"].metric_queries["rate"].expression == "100 * m5xx / mreq" && local.alarms["threadpool_search_rejected"].metric_queries["delta"].expression == "DIFF(rejected)"
-    error_message = "Metric math alarms must use the documented expressions."
-  }
-}
-
-run "alarms_all_features_on" {
-  command = plan
-
-  variables {
-    alarms = {
-      create = true
-    }
-    cluster = {
-      dedicated_master = {
-        enabled = true
-      }
-      warm = {
-        count                = 2
-        type                 = "ultrawarm1.medium.search"
-        cold_storage_enabled = true
-      }
-    }
-  }
-
-  assert {
-    condition     = toset(keys(output.alarm_arns)) == toset(local.alarm_keys) && toset(keys(local.alarm_definitions)) == toset(local.alarm_keys)
-    error_message = "With master, warm and cold on, every documented alarm key must be created, and the key list must match the definitions."
-  }
-
-  assert {
-    condition     = local.alarms["nodes_minimum"].threshold == 7
-    error_message = "nodes_minimum must count data, master and warm nodes (2 + 3 + 2)."
-  }
-
-  assert {
-    condition = (
-      aws_opensearch_domain.this.cluster_config[0].warm_enabled &&
-      aws_opensearch_domain.this.cluster_config[0].warm_count == 2 &&
-      aws_opensearch_domain.this.cluster_config[0].warm_type == "ultrawarm1.medium.search" &&
-      aws_opensearch_domain.this.cluster_config[0].cold_storage_options[0].enabled &&
-      aws_opensearch_domain.this.cluster_config[0].dedicated_master_type == "m7g.large.search" &&
-      aws_opensearch_domain.this.cluster_config[0].dedicated_master_count == 3
-    )
-    error_message = "Warm, cold storage and the dedicated master must be passed to the domain."
-  }
-}
-
-run "alarms_disabled_and_thresholds" {
-  command = plan
-
-  variables {
-    alarms = {
-      create     = true
-      disabled   = ["cpu_utilization"]
-      thresholds = { free_storage_space = 10240 }
-    }
-  }
-
-  assert {
-    condition     = !contains(keys(output.alarm_arns), "cpu_utilization") && local.alarms["free_storage_space"].threshold == 10240
-    error_message = "disabled must skip cpu_utilization and thresholds must override free_storage_space."
-  }
-}
-
-run "alarms_unknown_disabled_key_fails" {
-  command = plan
-
-  variables {
-    alarms = {
-      create   = true
-      disabled = ["cpu"]
-    }
-  }
-
-  expect_failures = [var.alarms]
-}
-
-run "alarms_unknown_threshold_key_fails" {
-  command = plan
-
-  variables {
-    alarms = {
-      thresholds = { disk = 1 }
-    }
-  }
-
-  expect_failures = [var.alarms]
-}
-
-run "alarms_sns_topic_not_sns_fails" {
-  command = plan
-
-  variables {
-    alarms = {
-      create        = true
-      sns_topic_arn = "arn:aws:sqs:us-east-1:111122223333:ops"
-    }
-  }
-
-  expect_failures = [var.alarms]
-}
-
-# ---------------------------------------------------------------------------
-# Positive shapes
-# ---------------------------------------------------------------------------
-
-run "dev_shape_t3_single_node" {
-  command = plan
-
-  variables {
-    cluster = {
-      instance_type  = "t3.small.search"
-      instance_count = 1
-    }
-    storage = {
-      volume_type = "gp2"
-      volume_size = 10
-    }
-    maintenance = {
-      auto_tune = {
-        enabled = false
-      }
-    }
-  }
-
-  assert {
-    condition = (
-      aws_opensearch_domain.this.cluster_config[0].instance_type == "t3.small.search" &&
-      aws_opensearch_domain.this.cluster_config[0].instance_count == 1 &&
-      aws_opensearch_domain.this.ebs_options[0].volume_type == "gp2" &&
-      aws_opensearch_domain.this.auto_tune_options[0].desired_state == "DISABLED"
-    )
-    error_message = "A t3 single-node gp2 dev shape must plan with Auto-Tune disabled."
-  }
-}
-
-run "production_standby_shape" {
-  command = plan
-
-  variables {
-    ha = {
-      availability_zone_count = 3
-      standby                 = true
-    }
-    cluster = {
-      instance_count = 3
-      dedicated_master = {
-        enabled = true
-      }
-    }
-    network = {
-      vpc_id     = "vpc-0a1b2c3d4e5f60718"
-      subnet_ids = ["subnet-0a1b2c3d4e5f60711", "subnet-0a1b2c3d4e5f60712", "subnet-0a1b2c3d4e5f60713"]
-    }
-  }
-
-  assert {
-    condition = (
-      aws_opensearch_domain.this.cluster_config[0].multi_az_with_standby_enabled &&
-      aws_opensearch_domain.this.cluster_config[0].zone_awareness_enabled &&
-      aws_opensearch_domain.this.cluster_config[0].zone_awareness_config[0].availability_zone_count == 3 &&
-      aws_opensearch_domain.this.cluster_config[0].dedicated_master_enabled &&
-      aws_opensearch_domain.this.cluster_config[0].dedicated_master_count == 3 &&
-      length(aws_opensearch_domain.this.vpc_options[0].subnet_ids) == 3
-    )
-    error_message = "The standby shape must set standby, three zones and three dedicated masters."
-  }
-}
-
-run "public_endpoint_opt_in_with_source_cidrs" {
-  command = plan
-
-  variables {
-    network = null
-    access = {
-      public_endpoint_allowed = true
-      source_cidrs            = ["203.0.113.0/24", "2001:db8::/32"]
-    }
-  }
-
-  assert {
-    condition     = length(aws_opensearch_domain.this.vpc_options) == 0 && length(aws_security_group.this) == 0 && output.security_group_id == null
-    error_message = "A public domain has no VPC options and no security group."
-  }
-
-  assert {
-    condition     = jsondecode(aws_opensearch_domain.this.access_policies).Statement[0].Condition.IpAddress["aws:SourceIp"] == ["2001:db8::/32", "203.0.113.0/24"]
-    error_message = "source_cidrs must become an aws:SourceIp condition."
-  }
-}
-
-# Known test gap: permissions_boundary_arn is set but not asserted on the role. A run cannot read
-# resources inside a child module (module.cognito_role exposes only its outputs, and the role
-# module has no permissions boundary output), so no run asserts the boundary wiring in iam.tf.
-# Recorded as a known test gap in the README and CHANGELOG.
-run "cognito_creates_role" {
-  command = plan
-
-  variables {
-    cognito = {
-      user_pool_id     = "us-east-1_AbCdEf123"
-      identity_pool_id = "us-east-1:0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
-    }
-    permissions_boundary_arn = "arn:aws:iam::111122223333:policy/boundary"
-  }
-
-  assert {
-    condition     = length(module.cognito_role) == 1 && module.cognito_role[0].name == "shop-dev-search-cognito"
-    error_message = "Cognito must create the role shop-dev-search-cognito."
-  }
-
-  assert {
-    condition = (
-      aws_opensearch_domain.this.cognito_options[0].enabled &&
-      aws_opensearch_domain.this.cognito_options[0].user_pool_id == "us-east-1_AbCdEf123" &&
-      aws_opensearch_domain.this.cognito_options[0].identity_pool_id == "us-east-1:0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
-    )
-    error_message = "Cognito options must be set on the domain."
-  }
-}
-
-run "saml_with_open_policy" {
-  command = plan
-
-  variables {
-    access = {
-      open_to_all_principals = true
-    }
-    saml = {
-      idp_entity_id        = "https://idp.example.com/saml"
-      idp_metadata_content = "<EntityDescriptor/>"
-      master_backend_role  = "search-admins"
-    }
-  }
-
-  assert {
-    condition     = length(aws_opensearch_domain_saml_options.this) == 1 && aws_opensearch_domain_saml_options.this[0].saml_options[0].enabled && aws_opensearch_domain_saml_options.this[0].saml_options[0].idp[0].entity_id == "https://idp.example.com/saml" && aws_opensearch_domain_saml_options.this[0].saml_options[0].session_timeout_minutes == 60
-    error_message = "SAML options must be created with the IdP settings."
-  }
-
-  assert {
-    condition     = jsondecode(aws_opensearch_domain.this.access_policies).Statement[0].Principal.AWS == ["*"] && jsondecode(aws_opensearch_domain.this.access_policies).Statement[0].Action == "es:ESHttp*"
-    error_message = "open_to_all_principals must write Principal AWS * with es:ESHttp* only."
-  }
-}
-
-run "jwt_on_opensearch_3_3" {
-  command = plan
-
-  variables {
-    engine = {
-      version = "OpenSearch_3.3"
-    }
-    fine_grained_access = {
-      master_user_arn = "arn:aws:iam::111122223333:role/search-admin"
-      jwt = {
-        jwks_url  = "https://idp.example.com/.well-known/jwks.json"
-        roles_key = "roles"
-      }
-    }
-  }
-
-  assert {
-    condition     = aws_opensearch_domain.this.advanced_security_options[0].jwt_options[0].enabled && aws_opensearch_domain.this.advanced_security_options[0].jwt_options[0].jwks_url == "https://idp.example.com/.well-known/jwks.json"
-    error_message = "JWT options must be enabled with the JWKS URL."
-  }
-}
-
-run "coordinator_nodes" {
-  command = plan
-
-  variables {
-    cluster = {
-      dedicated_master = {
-        enabled = true
-      }
-      coordinator = {
-        count = 2
-        type  = "m7g.large.search"
-      }
-    }
-  }
-
-  assert {
-    condition     = aws_opensearch_domain.this.cluster_config[0].node_options[0].node_type == "coordinator" && aws_opensearch_domain.this.cluster_config[0].node_options[0].node_config[0].count == 2 && aws_opensearch_domain.this.cluster_config[0].node_options[0].node_config[0].enabled
-    error_message = "Coordinator nodes must be set through node_options."
-  }
-}
-
-run "custom_endpoint_and_dualstack" {
-  command = plan
-
-  variables {
-    endpoint = {
-      ip_address_type = "dualstack"
-      custom = {
-        domain_name     = "search.example.com"
-        certificate_arn = "arn:aws:acm:us-east-1:111122223333:certificate/0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
-      }
-    }
-  }
-
-  assert {
-    condition = (
-      aws_opensearch_domain.this.ip_address_type == "dualstack" &&
-      aws_opensearch_domain.this.domain_endpoint_options[0].custom_endpoint_enabled &&
-      aws_opensearch_domain.this.domain_endpoint_options[0].custom_endpoint == "search.example.com" &&
-      aws_opensearch_domain.this.domain_endpoint_options[0].custom_endpoint_certificate_arn == "arn:aws:acm:us-east-1:111122223333:certificate/0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
-    )
-    error_message = "Dual stack and the custom endpoint must be passed to the domain."
-  }
-}
-
-run "logging_off" {
-  command = plan
-
-  variables {
-    logging = {
-      log_types = []
-    }
-  }
-
-  assert {
-    condition     = length(aws_opensearch_domain.this.log_publishing_options) == 0 && output.log_group_arns == {} && length(module.log_group) == 0
-    error_message = "An empty log_types set must create no log groups and publish nothing."
-  }
-}
-
-run "security_group_rule_per_ingress_id" {
-  command = plan
-
-  variables {
-    network = {
-      vpc_id                     = "vpc-0a1b2c3d4e5f60718"
-      subnet_ids                 = ["subnet-0a1b2c3d4e5f60711"]
-      ingress_security_group_ids = ["sg-0123456789abcdef0", "sg-0fedcba9876543210"]
-    }
-  }
-
-  assert {
-    condition = length(aws_vpc_security_group_ingress_rule.this) == 2 && alltrue([
-      for id, rule in aws_vpc_security_group_ingress_rule.this :
-      rule.referenced_security_group_id == id && rule.ip_protocol == "tcp" && rule.from_port == 443 && rule.to_port == 443 && rule.cidr_ipv4 == null
-    ])
-    error_message = "Each ingress security group must get one TCP 443 rule and no CIDR."
-  }
-}
-
-run "log_group_producers_scoped_to_domain" {
-  command = plan
-
-  assert {
-    condition = local.log_producers == {
-      opensearch = {
-        service         = "es.amazonaws.com"
-        source_accounts = ["111122223333"]
-        source_arns     = ["arn:aws:es:us-east-1:111122223333:domain/shop-dev-search"]
-      }
-    }
-    error_message = "Log group producers must name es.amazonaws.com scoped to the account and the domain ARN."
-  }
-}
-
-run "fgac_disabled_explicitly" {
-  command = plan
-
-  variables {
-    fine_grained_access = {
-      enabled = false
-    }
-    logging = {
-      log_types = ["ES_APPLICATION_LOGS"]
-    }
-  }
-
-  assert {
-    condition     = aws_opensearch_domain.this.advanced_security_options[0].enabled == false && length(aws_opensearch_domain.this.advanced_security_options[0].master_user_options) == 0
-    error_message = "FGAC can be turned off explicitly, with no master user."
-  }
-}
-
-run "maintenance_options" {
-  command = plan
-
-  variables {
-    maintenance = {
-      off_peak_start      = "03:30"
-      deployment_strategy = "CapacityOptimized"
-      auto_tune = {
-        enabled             = false
-        rollback_on_disable = "NO_ROLLBACK"
-      }
-    }
-  }
-
-  assert {
-    condition = (
-      aws_opensearch_domain.this.off_peak_window_options[0].off_peak_window[0].window_start_time[0].hours == 3 &&
-      aws_opensearch_domain.this.off_peak_window_options[0].off_peak_window[0].window_start_time[0].minutes == 30 &&
-      aws_opensearch_domain.this.deployment_strategy_options[0].deployment_strategy == "CapacityOptimized" &&
-      aws_opensearch_domain.this.auto_tune_options[0].rollback_on_disable == "NO_ROLLBACK"
-    )
-    error_message = "Off-peak start, deployment strategy and Auto-Tune rollback must be passed to the domain."
-  }
-}
-
-run "instance_store_without_ebs" {
-  command = plan
-
-  variables {
-    cluster = {
-      instance_type = "r6gd.large.search"
-    }
-    storage = {
-      ebs_enabled = false
-    }
-  }
-
-  assert {
-    condition     = aws_opensearch_domain.this.ebs_options[0].ebs_enabled == false && aws_opensearch_domain.this.ebs_options[0].volume_size == null && local.alarm_definitions["free_storage_space"].enabled == false
-    error_message = "An instance-store family must plan without EBS and without the free storage alarm."
-  }
-}
-
-# ---------------------------------------------------------------------------
-# Negative: identity, tags, KMS
-# ---------------------------------------------------------------------------
-
-run "environment_qa_fails" {
+run "environment_fails" {
   command = plan
 
   variables {
@@ -793,1446 +532,725 @@ run "environment_qa_fails" {
   expect_failures = [var.environment]
 }
 
-run "application_uppercase_fails" {
+run "name_characters_fails" {
   command = plan
 
   variables {
-    application = "Shop"
-  }
-
-  expect_failures = [var.application]
-}
-
-run "application_sg_fails" {
-  command = plan
-
-  variables {
-    application = "sg"
-  }
-
-  expect_failures = [var.application]
-}
-
-run "name_underscore_fails" {
-  command = plan
-
-  variables {
-    name = "search_1"
+    name        = "a b"
+    domain_name = "x-main"
   }
 
   expect_failures = [var.name]
 }
 
-run "tags_over_46_fails" {
+run "name_length_fails" {
   command = plan
 
   variables {
-    tags = { for index in range(47) : "Key${index}" => "value" }
+    name        = join("", [for index in range(200) : "a"])
+    domain_name = "x-main"
+  }
+
+  expect_failures = [var.name]
+}
+
+run "tags_count_fails" {
+  command = plan
+
+  variables {
+    tags = { for index in range(47) : "k${index}" => "v" }
   }
 
   expect_failures = [var.tags]
 }
 
-run "tags_aws_prefix_fails" {
+run "tags_aws_fails" {
   command = plan
 
   variables {
-    tags = { "AWS:owner" = "x" }
+    tags = { "aws:x" = "v" }
   }
 
   expect_failures = [var.tags]
 }
 
-run "tags_bad_characters_fails" {
+run "domain_name_long_fails" {
   command = plan
 
   variables {
-    tags = { "Owner" = "a<b" }
+    name = "a-name-that-is-much-too-long"
   }
 
-  expect_failures = [var.tags]
+  expect_failures = [var.domain_name]
 }
 
-run "tags_governance_case_variant_fails" {
+run "domain_name_capital_fails" {
   command = plan
 
   variables {
-    tags = { "name" = "x" }
+    domain_name = "Main"
   }
 
-  expect_failures = [var.tags]
+  expect_failures = [var.domain_name]
 }
 
-run "kms_key_alias_fails" {
+run "engine_old_fails" {
   command = plan
 
   variables {
-    kms_key_arn = "alias/search"
+    engine_version = "2.19"
+  }
+
+  expect_failures = [var.engine_version]
+}
+
+run "engine_zero_fails" {
+  command = plan
+
+  variables {
+    engine_version = "3.0"
+  }
+
+  expect_failures = [var.engine_version]
+}
+
+run "data_type_old_fails" {
+  command = plan
+
+  variables {
+    data_nodes = { type = "m5.large.search" }
+  }
+
+  expect_failures = [var.data_nodes]
+}
+
+run "data_count_zones_fails" {
+  command = plan
+
+  variables {
+    data_nodes = { count = 2 }
+  }
+
+  expect_failures = [var.data_nodes]
+}
+
+run "data_t3_count_fails" {
+  command = plan
+
+  variables {
+    data_nodes = { type = "t3.small.search", count = 11 }
+  }
+
+  expect_failures = [var.data_nodes]
+}
+
+run "data_own_disk_fails" {
+  command = plan
+
+  variables {
+    data_nodes = { type = "i8g.large.search", disk_gib = 10 }
+  }
+
+  expect_failures = [var.data_nodes]
+}
+
+run "data_disk_small_fails" {
+  command = plan
+
+  variables {
+    data_nodes = { type = "or2.large.search", disk_gib = 19 }
+  }
+
+  expect_failures = [var.data_nodes]
+}
+
+run "data_disk_big_fails" {
+  command = plan
+
+  variables {
+    data_nodes = { disk_gib = 36865 }
+  }
+
+  expect_failures = [var.data_nodes]
+}
+
+run "data_iops_fails" {
+  command = plan
+
+  variables {
+    data_nodes = { iops = 2999 }
+  }
+
+  expect_failures = [var.data_nodes]
+}
+
+run "data_speed_fails" {
+  command = plan
+
+  variables {
+    data_nodes = { mib_per_second = 2001 }
+  }
+
+  expect_failures = [var.data_nodes]
+}
+
+run "master_two_fails" {
+  command = plan
+
+  variables {
+    master_nodes = { count = 2 }
+  }
+
+  expect_failures = [var.master_nodes]
+}
+
+run "master_intel_fails" {
+  command = plan
+
+  variables {
+    data_nodes   = { type = "or2.large.search" }
+    master_nodes = { type = "m7i.large.search" }
+  }
+
+  expect_failures = [var.master_nodes]
+}
+
+run "coordinator_alone_fails" {
+  command = plan
+
+  variables {
+    coordinator_nodes = {}
+  }
+
+  expect_failures = [var.coordinator_nodes]
+}
+
+run "coordinator_one_fails" {
+  command = plan
+
+  variables {
+    master_nodes      = {}
+    coordinator_nodes = { count = 1 }
+  }
+
+  expect_failures = [var.coordinator_nodes]
+}
+
+run "warm_alone_fails" {
+  command = plan
+
+  variables {
+    warm_nodes = {}
+  }
+
+  expect_failures = [var.warm_nodes]
+}
+
+run "warm_type_fails" {
+  command = plan
+
+  variables {
+    master_nodes = {}
+    warm_nodes   = { type = "m7g.large.search" }
+  }
+
+  expect_failures = [var.warm_nodes]
+}
+
+run "warm_one_fails" {
+  command = plan
+
+  variables {
+    master_nodes = {}
+    warm_nodes   = { count = 1 }
+  }
+
+  expect_failures = [var.warm_nodes]
+}
+
+run "warm_oi2_data_fails" {
+  command = plan
+
+  variables {
+    master_nodes = {}
+    warm_nodes   = { type = "oi2.large.search" }
+  }
+
+  expect_failures = [var.warm_nodes]
+}
+
+run "warm_oi2_cold_fails" {
+  command = plan
+
+  variables {
+    data_nodes   = { type = "or2.large.search" }
+    master_nodes = {}
+    warm_nodes   = { type = "oi2.large.search", cold = true }
+  }
+
+  expect_failures = [var.warm_nodes]
+}
+
+run "standby_masters_fails" {
+  command = plan
+
+  variables {
+    standby = true
+  }
+
+  expect_failures = [var.standby]
+}
+
+run "standby_count_fails" {
+  command = plan
+
+  variables {
+    master_nodes = {}
+    standby      = true
+    data_nodes   = { count = 4 }
+  }
+
+  expect_failures = [var.standby]
+}
+
+run "standby_type_fails" {
+  command = plan
+
+  variables {
+    master_nodes = {}
+    standby      = true
+    data_nodes   = { type = "m8g.large.search" }
+  }
+
+  expect_failures = [var.standby]
+}
+
+run "subnets_wrong_fails" {
+  command = plan
+
+  variables {
+    subnets = { a = "x" }
+  }
+
+  expect_failures = [var.subnets]
+}
+
+run "subnets_missing_fails" {
+  command = plan
+
+  variables {
+    subnets            = {}
+    security_group_ids = []
+  }
+
+  expect_failures = [var.subnets]
+}
+
+run "subnets_and_public_fails" {
+  command = plan
+
+  variables {
+    public_access = {}
+  }
+
+  expect_failures = [var.subnets]
+}
+
+run "security_group_wrong_fails" {
+  command = plan
+
+  variables {
+    security_group_ids = ["x"]
+  }
+
+  expect_failures = [var.security_group_ids]
+}
+
+run "security_group_missing_fails" {
+  command = plan
+
+  variables {
+    security_group_ids = []
+  }
+
+  expect_failures = [var.security_group_ids]
+}
+
+run "public_zones_fails" {
+  command = plan
+
+  variables {
+    subnets            = {}
+    security_group_ids = []
+    public_access      = { zones = 4 }
+  }
+
+  expect_failures = [var.public_access]
+}
+
+run "ip_type_fails" {
+  command = plan
+
+  variables {
+    ip_type = "ipv6"
+  }
+
+  expect_failures = [var.ip_type]
+}
+
+run "tls_policy_fails" {
+  command = plan
+
+  variables {
+    tls_policy = "Policy-Min-TLS-1-0-2019-07"
+  }
+
+  expect_failures = [var.tls_policy]
+}
+
+run "custom_domain_fails" {
+  command = plan
+
+  variables {
+    custom_domain = { name = "search", certificate_arn = "x" }
+  }
+
+  expect_failures = [var.custom_domain]
+}
+
+run "encryption_fails" {
+  command = plan
+
+  variables {
+    encryption = "off"
+  }
+
+  expect_failures = [var.encryption]
+}
+
+run "kms_key_arn_fails" {
+  command = plan
+
+  variables {
+    kms_key_arn = "alias/x"
   }
 
   expect_failures = [var.kms_key_arn]
 }
 
-# kms_key_arn = null is rejected by nullable = false before any validation runs ("required
-# variable may not be set to null"). Terraform reports that as a hard error, not a checkable
-# failure, so expect_failures cannot catch it and a null run would abort this file. The empty
-# string is the checkable form of a missing key.
-run "kms_key_empty_fails" {
+run "kms_key_missing_fails" {
   command = plan
 
   variables {
-    kms_key_arn = ""
+    kms_key_arn = null
   }
 
   expect_failures = [var.kms_key_arn]
 }
 
-run "kms_key_disabled_fails" {
-  command = plan
-
-  override_data {
-    target = data.aws_kms_key.this
-    values = {
-      arn            = "arn:aws:kms:us-east-1:111122223333:key/6f1c2b3a-4d5e-4f60-8a1b-2c3d4e5f6a7b"
-      key_state      = "Disabled"
-      enabled        = false
-      key_manager    = "CUSTOMER"
-      key_spec       = "SYMMETRIC_DEFAULT"
-      key_usage      = "ENCRYPT_DECRYPT"
-      aws_account_id = "111122223333"
-    }
-  }
-
-  expect_failures = [data.aws_kms_key.this]
-}
-
-run "kms_key_aws_managed_fails" {
-  command = plan
-
-  override_data {
-    target = data.aws_kms_key.this
-    values = {
-      arn            = "arn:aws:kms:us-east-1:111122223333:key/6f1c2b3a-4d5e-4f60-8a1b-2c3d4e5f6a7b"
-      key_state      = "Enabled"
-      enabled        = true
-      key_manager    = "AWS"
-      key_spec       = "SYMMETRIC_DEFAULT"
-      key_usage      = "ENCRYPT_DECRYPT"
-      aws_account_id = "111122223333"
-    }
-  }
-
-  expect_failures = [data.aws_kms_key.this]
-}
-
-run "kms_key_asymmetric_fails" {
-  command = plan
-
-  override_data {
-    target = data.aws_kms_key.this
-    values = {
-      arn            = "arn:aws:kms:us-east-1:111122223333:key/6f1c2b3a-4d5e-4f60-8a1b-2c3d4e5f6a7b"
-      key_state      = "Enabled"
-      enabled        = true
-      key_manager    = "CUSTOMER"
-      key_spec       = "RSA_2048"
-      key_usage      = "ENCRYPT_DECRYPT"
-      aws_account_id = "111122223333"
-    }
-  }
-
-  expect_failures = [data.aws_kms_key.this]
-}
-
-run "kms_key_wrong_usage_fails" {
-  command = plan
-
-  override_data {
-    target = data.aws_kms_key.this
-    values = {
-      arn            = "arn:aws:kms:us-east-1:111122223333:key/6f1c2b3a-4d5e-4f60-8a1b-2c3d4e5f6a7b"
-      key_state      = "Enabled"
-      enabled        = true
-      key_manager    = "CUSTOMER"
-      key_spec       = "SYMMETRIC_DEFAULT"
-      key_usage      = "GENERATE_VERIFY_MAC"
-      aws_account_id = "111122223333"
-    }
-  }
-
-  expect_failures = [data.aws_kms_key.this]
-}
-
-run "kms_key_other_account_fails" {
-  command = plan
-
-  override_data {
-    target = data.aws_kms_key.this
-    values = {
-      arn            = "arn:aws:kms:us-east-1:444455556666:key/6f1c2b3a-4d5e-4f60-8a1b-2c3d4e5f6a7b"
-      key_state      = "Enabled"
-      enabled        = true
-      key_manager    = "CUSTOMER"
-      key_spec       = "SYMMETRIC_DEFAULT"
-      key_usage      = "ENCRYPT_DECRYPT"
-      aws_account_id = "444455556666"
-    }
-  }
-
-  expect_failures = [data.aws_kms_key.this]
-}
-
-run "permissions_boundary_not_policy_fails" {
+run "admin_role_arn_fails" {
   command = plan
 
   variables {
-    permissions_boundary_arn = "arn:aws:iam::111122223333:role/boundary"
+    admin_role_arn = "admin"
   }
 
-  expect_failures = [var.permissions_boundary_arn]
+  expect_failures = [var.admin_role_arn]
 }
 
-run "engine_elasticsearch_fails" {
+run "clients_arn_fails" {
   command = plan
 
   variables {
-    engine = {
-      version = "Elasticsearch_7.10"
-    }
+    clients = { a = { principal_arns = ["*"] } }
   }
 
-  expect_failures = [var.engine]
+  expect_failures = [var.clients]
 }
 
-# ---------------------------------------------------------------------------
-# Negative: spec section 3.2 rows X1 to X23
-# ---------------------------------------------------------------------------
-
-run "x1_m3_data_node_fails" {
+run "clients_access_fails" {
   command = plan
 
   variables {
-    cluster = {
-      instance_type = "m3.medium.search"
-    }
-    storage = {
-      volume_type = "gp2"
-    }
+    clients = { a = { principal_arns = ["arn:aws:iam::111122223333:role/a"], access = "admin" } }
   }
 
-  expect_failures = [var.cluster]
+  expect_failures = [var.clients]
 }
 
-run "x1_r3_master_fails" {
+run "saml_xml_fails" {
   command = plan
 
   variables {
-    cluster = {
-      dedicated_master = {
-        enabled = true
-        type    = "r3.large.search"
-      }
-    }
-  }
-
-  expect_failures = [var.cluster]
-}
-
-run "x2_t3_with_auto_tune_fails" {
-  command = plan
-
-  variables {
-    cluster = {
-      instance_type = "t3.small.search"
-    }
-    storage = {
-      volume_type = "gp2"
-    }
-  }
-
-  expect_failures = [var.cluster]
-}
-
-run "x2_t3_with_standby_fails" {
-  command = plan
-
-  variables {
-    ha = {
-      availability_zone_count = 3
-      standby                 = true
-    }
-    cluster = {
-      instance_type  = "t3.medium.search"
-      instance_count = 3
-      dedicated_master = {
-        enabled = true
-      }
-    }
-    maintenance = {
-      auto_tune = {
-        enabled = false
-      }
-    }
-    network = {
-      vpc_id     = "vpc-0a1b2c3d4e5f60718"
-      subnet_ids = ["subnet-0a1b2c3d4e5f60711", "subnet-0a1b2c3d4e5f60712", "subnet-0a1b2c3d4e5f60713"]
-    }
-  }
-
-  expect_failures = [var.ha]
-}
-
-# Dedicated master on so X15 passes; only the t3 warm restriction fails.
-run "x2_t3_with_warm_fails" {
-  command = plan
-
-  variables {
-    cluster = {
-      instance_type = "t3.medium.search"
-      dedicated_master = {
-        enabled = true
-      }
-      warm = {
-        count = 2
-        type  = "ultrawarm1.medium.search"
-      }
-    }
-    maintenance = {
-      auto_tune = {
-        enabled = false
-      }
-    }
-  }
-
-  expect_failures = [var.cluster]
-}
-
-# Dedicated master on so X15 passes; only the t3 limit of 10 data nodes fails.
-run "x2_t3_with_eleven_data_nodes_fails" {
-  command = plan
-
-  variables {
-    cluster = {
-      instance_type  = "t3.medium.search"
-      instance_count = 11
-      dedicated_master = {
-        enabled = true
-      }
-    }
-    maintenance = {
-      auto_tune = {
-        enabled = false
-      }
-    }
-  }
-
-  expect_failures = [var.cluster]
-}
-
-run "x3_fgac_without_master_user_fails" {
-  command = plan
-
-  variables {
-    fine_grained_access = {}
-  }
-
-  expect_failures = [var.fine_grained_access]
-}
-
-run "x4_fgac_off_with_audit_logs_fails" {
-  command = plan
-
-  variables {
-    fine_grained_access = {
-      enabled = false
-    }
-  }
-
-  expect_failures = [var.fine_grained_access]
-}
-
-run "x4_fgac_off_with_master_user_fails" {
-  command = plan
-
-  variables {
-    fine_grained_access = {
-      enabled         = false
-      master_user_arn = "arn:aws:iam::111122223333:role/search-admin"
-    }
-    logging = {
-      log_types = ["ES_APPLICATION_LOGS"]
-    }
-  }
-
-  expect_failures = [var.fine_grained_access]
-}
-
-run "x5_jwt_without_key_fails" {
-  command = plan
-
-  variables {
-    fine_grained_access = {
-      master_user_arn = "arn:aws:iam::111122223333:role/search-admin"
-      jwt             = {}
-    }
-  }
-
-  expect_failures = [var.fine_grained_access]
-}
-
-run "x5_jwks_url_below_3_3_fails" {
-  command = plan
-
-  variables {
-    engine = {
-      version = "OpenSearch_3.1"
-    }
-    fine_grained_access = {
-      master_user_arn = "arn:aws:iam::111122223333:role/search-admin"
-      jwt = {
-        jwks_url = "https://idp.example.com/.well-known/jwks.json"
-      }
-    }
-  }
-
-  expect_failures = [var.fine_grained_access]
-}
-
-run "x5_jwt_below_2_11_fails" {
-  command = plan
-
-  variables {
-    engine = {
-      version = "OpenSearch_2.9"
-    }
-    fine_grained_access = {
-      master_user_arn = "arn:aws:iam::111122223333:role/search-admin"
-      jwt = {
-        public_key = "-----BEGIN PUBLIC KEY-----\nMIIB\n-----END PUBLIC KEY-----"
-      }
-    }
-  }
-
-  expect_failures = [var.fine_grained_access]
-}
-
-run "x6_saml_with_cognito_fails" {
-  command = plan
-
-  variables {
-    access = {
-      open_to_all_principals = true
-    }
-    cognito = {
-      user_pool_id     = "us-east-1_AbCdEf123"
-      identity_pool_id = "us-east-1:0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
-    }
-    saml = {
-      idp_entity_id        = "https://idp.example.com/saml"
-      idp_metadata_content = "<EntityDescriptor/>"
-    }
+    saml = { entity_id = "https://x.example.com", metadata_xml = "x" }
   }
 
   expect_failures = [var.saml]
 }
 
-run "x7_saml_without_open_policy_fails" {
+run "saml_and_cognito_fails" {
   command = plan
 
   variables {
-    saml = {
-      idp_entity_id        = "https://idp.example.com/saml"
-      idp_metadata_content = "<EntityDescriptor/>"
-    }
+    saml    = { entity_id = "https://x.example.com", metadata_xml = "EntityDescriptor" }
+    cognito = { user_pool_id = "eu-west-1_A", identity_pool_id = "eu-west-1:0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e" }
   }
 
   expect_failures = [var.saml]
 }
 
-run "x8_no_network_without_public_opt_in_fails" {
+run "cognito_pool_fails" {
   command = plan
 
   variables {
-    network = null
-  }
-
-  expect_failures = [var.access]
-}
-
-run "x8_public_opt_in_with_network_fails" {
-  command = plan
-
-  variables {
-    access = {
-      public_endpoint_allowed = true
-    }
-  }
-
-  expect_failures = [var.access]
-}
-
-run "x9_source_cidrs_on_vpc_domain_fails" {
-  command = plan
-
-  variables {
-    access = {
-      source_cidrs = ["10.0.0.0/8"]
-    }
-  }
-
-  expect_failures = [var.access]
-}
-
-run "x10_open_policy_with_principals_fails" {
-  command = plan
-
-  variables {
-    access = {
-      open_to_all_principals = true
-      principal_arns         = ["arn:aws:iam::111122223333:role/search-reader"]
-    }
-  }
-
-  expect_failures = [var.access]
-}
-
-run "x11_subnet_count_not_zone_count_fails" {
-  command = plan
-
-  variables {
-    network = {
-      vpc_id     = "vpc-0a1b2c3d4e5f60718"
-      subnet_ids = ["subnet-0a1b2c3d4e5f60711", "subnet-0a1b2c3d4e5f60712"]
-    }
-  }
-
-  expect_failures = [var.network]
-}
-
-run "x11_subnet_in_other_vpc_fails" {
-  command = plan
-
-  override_data {
-    target = data.aws_subnet.this["subnet-0a1b2c3d4e5f60711"]
-    values = {
-      vpc_id            = "vpc-0ffffffffffffffff"
-      availability_zone = "us-east-1a"
-    }
-  }
-
-  expect_failures = [data.aws_subnet.this]
-}
-
-run "x11_subnets_in_one_zone_fails" {
-  command = plan
-
-  variables {
-    ha = {
-      availability_zone_count = 2
-    }
-    network = {
-      vpc_id     = "vpc-0a1b2c3d4e5f60718"
-      subnet_ids = ["subnet-0a1b2c3d4e5f60711", "subnet-0a1b2c3d4e5f60714"]
-    }
-  }
-
-  expect_failures = [aws_opensearch_domain.this]
-}
-
-run "x12_standby_two_zones_fails" {
-  command = plan
-
-  variables {
-    ha = {
-      availability_zone_count = 2
-      standby                 = true
-    }
-    cluster = {
-      instance_count = 3
-      dedicated_master = {
-        enabled = true
-      }
-    }
-    network = {
-      vpc_id     = "vpc-0a1b2c3d4e5f60718"
-      subnet_ids = ["subnet-0a1b2c3d4e5f60711", "subnet-0a1b2c3d4e5f60712"]
-    }
-  }
-
-  expect_failures = [var.ha]
-}
-
-run "x12_standby_without_master_fails" {
-  command = plan
-
-  variables {
-    ha = {
-      availability_zone_count = 3
-      standby                 = true
-    }
-    cluster = {
-      instance_count = 3
-    }
-    network = {
-      vpc_id     = "vpc-0a1b2c3d4e5f60718"
-      subnet_ids = ["subnet-0a1b2c3d4e5f60711", "subnet-0a1b2c3d4e5f60712", "subnet-0a1b2c3d4e5f60713"]
-    }
-  }
-
-  expect_failures = [var.ha]
-}
-
-# Five dedicated masters pass X14 (at least 3, not 4) but standby needs exactly 3.
-run "x12_standby_with_five_masters_fails" {
-  command = plan
-
-  variables {
-    ha = {
-      availability_zone_count = 3
-      standby                 = true
-    }
-    cluster = {
-      instance_count = 3
-      dedicated_master = {
-        enabled = true
-        count   = 5
-      }
-    }
-    network = {
-      vpc_id     = "vpc-0a1b2c3d4e5f60718"
-      subnet_ids = ["subnet-0a1b2c3d4e5f60711", "subnet-0a1b2c3d4e5f60712", "subnet-0a1b2c3d4e5f60713"]
-    }
-  }
-
-  expect_failures = [var.ha]
-}
-
-run "x12_standby_with_gp2_fails" {
-  command = plan
-
-  variables {
-    ha = {
-      availability_zone_count = 3
-      standby                 = true
-    }
-    cluster = {
-      instance_type  = "r6g.large.search"
-      instance_count = 3
-      dedicated_master = {
-        enabled = true
-        type    = "m6g.large.search"
-      }
-    }
-    storage = {
-      volume_type = "gp2"
-    }
-    network = {
-      vpc_id     = "vpc-0a1b2c3d4e5f60718"
-      subnet_ids = ["subnet-0a1b2c3d4e5f60711", "subnet-0a1b2c3d4e5f60712", "subnet-0a1b2c3d4e5f60713"]
-    }
-  }
-
-  expect_failures = [var.ha]
-}
-
-run "x12_standby_with_auto_tune_off_fails" {
-  command = plan
-
-  variables {
-    ha = {
-      availability_zone_count = 3
-      standby                 = true
-    }
-    cluster = {
-      instance_count = 3
-      dedicated_master = {
-        enabled = true
-      }
-    }
-    maintenance = {
-      auto_tune = {
-        enabled = false
-      }
-    }
-    network = {
-      vpc_id     = "vpc-0a1b2c3d4e5f60718"
-      subnet_ids = ["subnet-0a1b2c3d4e5f60711", "subnet-0a1b2c3d4e5f60712", "subnet-0a1b2c3d4e5f60713"]
-    }
-  }
-
-  expect_failures = [var.ha]
-}
-
-run "x12_standby_warm_not_multiple_of_3_fails" {
-  command = plan
-
-  variables {
-    ha = {
-      availability_zone_count = 3
-      standby                 = true
-    }
-    cluster = {
-      instance_count = 3
-      dedicated_master = {
-        enabled = true
-      }
-      warm = {
-        count = 2
-        type  = "ultrawarm1.medium.search"
-      }
-    }
-    network = {
-      vpc_id     = "vpc-0a1b2c3d4e5f60718"
-      subnet_ids = ["subnet-0a1b2c3d4e5f60711", "subnet-0a1b2c3d4e5f60712", "subnet-0a1b2c3d4e5f60713"]
-    }
-  }
-
-  expect_failures = [var.ha]
-}
-
-run "x13_standby_data_nodes_not_multiple_of_3_fails" {
-  command = plan
-
-  variables {
-    ha = {
-      availability_zone_count = 3
-      standby                 = true
-    }
-    cluster = {
-      instance_count = 4
-      dedicated_master = {
-        enabled = true
-      }
-    }
-    network = {
-      vpc_id     = "vpc-0a1b2c3d4e5f60718"
-      subnet_ids = ["subnet-0a1b2c3d4e5f60711", "subnet-0a1b2c3d4e5f60712", "subnet-0a1b2c3d4e5f60713"]
-    }
-  }
-
-  expect_failures = [var.ha]
-}
-
-run "x14_master_count_4_fails" {
-  command = plan
-
-  variables {
-    cluster = {
-      dedicated_master = {
-        enabled = true
-        count   = 4
-      }
-    }
-  }
-
-  expect_failures = [var.cluster]
-}
-
-run "x14_master_count_2_fails" {
-  command = plan
-
-  variables {
-    cluster = {
-      dedicated_master = {
-        enabled = true
-        count   = 2
-      }
-    }
-  }
-
-  expect_failures = [var.cluster]
-}
-
-run "x15_warm_without_master_fails" {
-  command = plan
-
-  variables {
-    cluster = {
-      warm = {
-        count = 2
-        type  = "ultrawarm1.medium.search"
-      }
-    }
-  }
-
-  expect_failures = [var.cluster]
-}
-
-run "x15_coordinator_without_master_fails" {
-  command = plan
-
-  variables {
-    cluster = {
-      coordinator = {
-        count = 1
-        type  = "m7g.large.search"
-      }
-    }
-  }
-
-  expect_failures = [var.cluster]
-}
-
-run "x15_eleven_data_nodes_without_master_fails" {
-  command = plan
-
-  variables {
-    cluster = {
-      instance_count = 11
-    }
-  }
-
-  expect_failures = [var.cluster]
-}
-
-run "x16_fewer_nodes_than_zones_fails" {
-  command = plan
-
-  variables {
-    ha = {
-      availability_zone_count = 3
-    }
-    cluster = {
-      instance_count = 2
-    }
-    network = {
-      vpc_id     = "vpc-0a1b2c3d4e5f60718"
-      subnet_ids = ["subnet-0a1b2c3d4e5f60711", "subnet-0a1b2c3d4e5f60712", "subnet-0a1b2c3d4e5f60713"]
-    }
-  }
-
-  expect_failures = [var.ha]
-}
-
-run "x17_gp3_throughput_below_125_fails" {
-  command = plan
-
-  variables {
-    storage = {
-      throughput = 100
-    }
-  }
-
-  expect_failures = [var.storage]
-}
-
-run "x17_iops_with_gp2_fails" {
-  command = plan
-
-  variables {
-    cluster = {
-      instance_type = "r6g.large.search"
-    }
-    storage = {
-      volume_type = "gp2"
-      iops        = 3000
-    }
-  }
-
-  expect_failures = [var.storage]
-}
-
-run "x17_io1_without_iops_fails" {
-  command = plan
-
-  variables {
-    cluster = {
-      instance_type = "r6g.large.search"
-    }
-    storage = {
-      volume_type = "io1"
-    }
-  }
-
-  expect_failures = [var.storage]
-}
-
-run "x17_throughput_with_gp2_fails" {
-  command = plan
-
-  variables {
-    cluster = {
-      instance_type = "r6g.large.search"
-    }
-    storage = {
-      volume_type = "gp2"
-      throughput  = 250
-    }
-  }
-
-  expect_failures = [var.storage]
-}
-
-run "x17_ebs_volume_size_zero_fails" {
-  command = plan
-
-  variables {
-    storage = {
-      volume_size = 0
-    }
-  }
-
-  expect_failures = [var.storage]
-}
-
-run "x17_ebs_on_instance_store_family_fails" {
-  command = plan
-
-  variables {
-    cluster = {
-      instance_type = "i4i.large.search"
-    }
-  }
-
-  expect_failures = [var.storage]
-}
-
-run "x17_gp2_on_gp3_only_family_fails" {
-  command = plan
-
-  variables {
-    storage = {
-      volume_type = "gp2"
-    }
-  }
-
-  expect_failures = [var.storage]
-}
-
-# r7gd is Graviton3 and listed as gp3-only on the supported instance types page.
-run "x17_gp2_on_r7gd_fails" {
-  command = plan
-
-  variables {
-    cluster = {
-      instance_type = "r7gd.large.search"
-    }
-    storage = {
-      volume_type = "gp2"
-    }
-  }
-
-  expect_failures = [var.storage]
-}
-
-run "x18_certificate_in_other_account_fails" {
-  command = plan
-
-  variables {
-    endpoint = {
-      custom = {
-        domain_name     = "search.example.com"
-        certificate_arn = "arn:aws:acm:us-east-1:444455556666:certificate/0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
-      }
-    }
-  }
-
-  expect_failures = [aws_opensearch_domain.this]
-}
-
-run "x19_tls_1_0_policy_fails" {
-  command = plan
-
-  variables {
-    endpoint = {
-      tls_security_policy = "Policy-Min-TLS-1-0-2019-07"
-    }
-  }
-
-  expect_failures = [var.endpoint]
-}
-
-run "x20_rollback_while_auto_tune_enabled_fails" {
-  command = plan
-
-  variables {
-    maintenance = {
-      auto_tune = {
-        rollback_on_disable = "NO_ROLLBACK"
-      }
-    }
-  }
-
-  expect_failures = [var.maintenance]
-}
-
-run "x20_default_rollback_fails" {
-  command = plan
-
-  variables {
-    maintenance = {
-      auto_tune = {
-        enabled             = false
-        rollback_on_disable = "DEFAULT_ROLLBACK"
-      }
-    }
-  }
-
-  expect_failures = [var.maintenance]
-}
-
-run "x21_invalid_log_type_fails" {
-  command = plan
-
-  variables {
-    logging = {
-      log_types = ["ES_APPLICATION_LOGS", "SLOW_LOGS"]
-    }
-  }
-
-  expect_failures = [var.logging]
-}
-
-run "x22_identity_pool_id_without_region_fails" {
-  command = plan
-
-  variables {
-    cognito = {
-      user_pool_id     = "us-east-1_AbCdEf123"
-      identity_pool_id = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
-    }
+    cognito = { user_pool_id = "x", identity_pool_id = "y" }
   }
 
   expect_failures = [var.cognito]
 }
 
-# X22 positive: four-letter Region prefixes (eusc-de-east-1) and multi-part ones (us-gov-west-1).
-run "x22_identity_pool_id_eusc_region_accepted" {
+run "cognito_role_fails" {
   command = plan
 
   variables {
-    cognito = {
-      user_pool_id     = "eusc-de-east-1_AbCdEf123"
-      identity_pool_id = "eusc-de-east-1:0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
-    }
-  }
-
-  assert {
-    condition     = aws_opensearch_domain.this.cognito_options[0].identity_pool_id == "eusc-de-east-1:0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
-    error_message = "An identity pool ID with the eusc-de-east-1 Region prefix must be accepted and passed to the domain."
-  }
-}
-
-run "x22_identity_pool_id_us_gov_region_accepted" {
-  command = plan
-
-  variables {
-    cognito = {
-      user_pool_id     = "us-gov-west-1_AbCdEf123"
-      identity_pool_id = "us-gov-west-1:0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
-    }
-  }
-
-  assert {
-    condition     = aws_opensearch_domain.this.cognito_options[0].identity_pool_id == "us-gov-west-1:0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
-    error_message = "An identity pool ID with the us-gov-west-1 Region prefix must be accepted and passed to the domain."
-  }
-}
-
-run "x23_access_policy_over_100_kib_fails" {
-  command = plan
-
-  variables {
-    access = {
-      principal_arns = [for index in range(1000) : format("arn:aws:iam::111122223333:role/search-client-%04d-with-a-long-descriptive-name-for-the-policy-size-test", index)]
-    }
-  }
-
-  expect_failures = [aws_opensearch_domain.this]
-}
-
-# ---------------------------------------------------------------------------
-# Negative: input formats
-# ---------------------------------------------------------------------------
-
-run "cluster_bad_instance_type_fails" {
-  command = plan
-
-  variables {
-    cluster = {
-      instance_type = "r7g.large"
-    }
-  }
-
-  expect_failures = [var.cluster]
-}
-
-run "cluster_bad_warm_type_fails" {
-  command = plan
-
-  variables {
-    cluster = {
-      dedicated_master = {
-        enabled = true
-      }
-      warm = {
-        count = 2
-        type  = "r7g.large.search"
-      }
-    }
-  }
-
-  expect_failures = [var.cluster]
-}
-
-run "cluster_warm_count_1_fails" {
-  command = plan
-
-  variables {
-    cluster = {
-      dedicated_master = {
-        enabled = true
-      }
-      warm = {
-        count = 1
-        type  = "ultrawarm1.medium.search"
-      }
-    }
-  }
-
-  expect_failures = [var.cluster]
-}
-
-run "cluster_coordinator_count_0_fails" {
-  command = plan
-
-  variables {
-    cluster = {
-      dedicated_master = {
-        enabled = true
-      }
-      coordinator = {
-        count = 0
-        type  = "m7g.large.search"
-      }
-    }
-  }
-
-  expect_failures = [var.cluster]
-}
-
-run "cluster_fractional_instance_count_fails" {
-  command = plan
-
-  variables {
-    cluster = {
-      instance_count = 1.5
-    }
-  }
-
-  expect_failures = [var.cluster]
-}
-
-run "ha_four_zones_fails" {
-  command = plan
-
-  variables {
-    ha = {
-      availability_zone_count = 4
-    }
-    cluster = {
-      instance_count = 4
-    }
-    network = null
-    access = {
-      public_endpoint_allowed = true
-    }
-  }
-
-  expect_failures = [var.ha]
-}
-
-run "storage_bad_volume_type_fails" {
-  command = plan
-
-  variables {
-    storage = {
-      volume_type = "st1"
-    }
-  }
-
-  expect_failures = [var.storage]
-}
-
-run "network_bad_vpc_id_fails" {
-  command = plan
-
-  variables {
-    network = {
-      vpc_id     = "vpc-123"
-      subnet_ids = ["subnet-0a1b2c3d4e5f60711"]
-    }
-  }
-
-  expect_failures = [var.network]
-}
-
-run "network_bad_subnet_id_fails" {
-  command = plan
-
-  variables {
-    network = {
-      vpc_id     = "vpc-0a1b2c3d4e5f60718"
-      subnet_ids = ["subnet-xyz"]
-    }
-  }
-
-  expect_failures = [var.network]
-}
-
-run "network_duplicate_subnets_fails" {
-  command = plan
-
-  variables {
-    ha = {
-      availability_zone_count = 2
-    }
-    network = {
-      vpc_id     = "vpc-0a1b2c3d4e5f60718"
-      subnet_ids = ["subnet-0a1b2c3d4e5f60711", "subnet-0a1b2c3d4e5f60711"]
-    }
-  }
-
-  expect_failures = [var.network]
-}
-
-run "network_bad_security_group_id_fails" {
-  command = plan
-
-  variables {
-    network = {
-      vpc_id                     = "vpc-0a1b2c3d4e5f60718"
-      subnet_ids                 = ["subnet-0a1b2c3d4e5f60711"]
-      ingress_security_group_ids = ["sg-12"]
-    }
-  }
-
-  expect_failures = [var.network]
-}
-
-run "access_bad_principal_fails" {
-  command = plan
-
-  variables {
-    access = {
-      principal_arns = ["arn:aws:sts::111122223333:assumed-role/x/y"]
-    }
-  }
-
-  expect_failures = [var.access]
-}
-
-run "access_bad_cidr_fails" {
-  command = plan
-
-  variables {
-    network = null
-    access = {
-      public_endpoint_allowed = true
-      source_cidrs            = ["203.0.113.0/33"]
-    }
-  }
-
-  expect_failures = [var.access]
-}
-
-run "fgac_bad_master_user_arn_fails" {
-  command = plan
-
-  variables {
-    fine_grained_access = {
-      master_user_arn = "arn:aws:iam::111122223333:group/admins"
-    }
-  }
-
-  expect_failures = [var.fine_grained_access]
-}
-
-run "fgac_jwt_roles_key_too_long_fails" {
-  command = plan
-
-  variables {
-    engine = {
-      version = "OpenSearch_3.3"
-    }
-    fine_grained_access = {
-      master_user_arn = "arn:aws:iam::111122223333:role/search-admin"
-      jwt = {
-        public_key = "-----BEGIN PUBLIC KEY-----\nMIIB\n-----END PUBLIC KEY-----"
-        roles_key  = "r${join("", [for index in range(64) : "x"])}"
-      }
-    }
-  }
-
-  expect_failures = [var.fine_grained_access]
-}
-
-run "cognito_bad_user_pool_fails" {
-  command = plan
-
-  variables {
-    cognito = {
-      user_pool_id     = "pool"
-      identity_pool_id = "us-east-1:0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
-    }
+    cognito = { user_pool_id = "eu-west-1_A", identity_pool_id = "eu-west-1:0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e", role = { arn = "x" } }
   }
 
   expect_failures = [var.cognito]
 }
 
-run "saml_entity_id_not_url_fails" {
+run "jwt_none_fails" {
   command = plan
 
   variables {
-    access = {
-      open_to_all_principals = true
-    }
-    saml = {
-      idp_entity_id        = "idp-entity"
-      idp_metadata_content = "<EntityDescriptor/>"
-    }
+    jwt = {}
   }
 
-  expect_failures = [var.saml]
+  expect_failures = [var.jwt]
 }
 
-run "saml_session_timeout_out_of_range_fails" {
+run "jwt_http_fails" {
   command = plan
 
   variables {
-    access = {
-      open_to_all_principals = true
-    }
-    saml = {
-      idp_entity_id           = "https://idp.example.com/saml"
-      idp_metadata_content    = "<EntityDescriptor/>"
-      session_timeout_minutes = 1441
-    }
+    jwt = { jwks_url = "http://x" }
   }
 
-  expect_failures = [var.saml]
+  expect_failures = [var.jwt]
 }
 
-run "endpoint_bad_ip_address_type_fails" {
+run "jwt_version_fails" {
   command = plan
 
   variables {
-    endpoint = {
-      ip_address_type = "ipv6"
-    }
+    engine_version = "3.1"
+    jwt            = { jwks_url = "https://x.example.com" }
   }
 
-  expect_failures = [var.endpoint]
+  expect_failures = [var.jwt]
 }
 
-run "endpoint_bad_custom_domain_fails" {
+run "identity_center_fails" {
   command = plan
 
   variables {
-    endpoint = {
-      custom = {
-        domain_name     = "-search.example.com"
-        certificate_arn = "arn:aws:acm:us-east-1:111122223333:certificate/0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
-      }
-    }
+    identity_center = { instance_arn = "x" }
   }
 
-  expect_failures = [var.endpoint]
+  expect_failures = [var.identity_center]
 }
 
-run "maintenance_bad_off_peak_start_fails" {
+run "maintenance_hour_fails" {
   command = plan
 
   variables {
-    maintenance = {
-      off_peak_start = "24:00"
-    }
+    maintenance = { start_hour = 24 }
   }
 
   expect_failures = [var.maintenance]
 }
 
-run "maintenance_bad_deployment_strategy_fails" {
+run "maintenance_standby_fails" {
   command = plan
 
   variables {
-    maintenance = {
-      deployment_strategy = "BlueGreen"
-    }
+    master_nodes = {}
+    standby      = true
+    maintenance  = { auto_tune = false }
   }
 
   expect_failures = [var.maintenance]
 }
 
-run "logging_bad_retention_fails" {
+run "advanced_options_fails" {
   command = plan
 
   variables {
-    logging = {
-      retention_in_days = 10
-    }
+    advanced_options = { x = "y" }
   }
 
-  expect_failures = [var.logging]
+  expect_failures = [var.advanced_options]
 }
 
-# ---------------------------------------------------------------------------
-# Apply under the mock: outputs
-# ---------------------------------------------------------------------------
-
-run "apply_outputs" {
-  command = apply
+run "packages_type_fails" {
+  command = plan
 
   variables {
-    endpoint = {
-      ip_address_type = "dualstack"
-    }
-    cognito = {
-      user_pool_id     = "us-east-1_AbCdEf123"
-      identity_pool_id = "us-east-1:0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
-    }
-    alarms = {
-      create = true
-    }
+    packages = { a = { bucket = "files", key = "a.txt", type = "x" } }
   }
 
-  assert {
-    condition = (
-      output.id == "111122223333/shop-dev-search" &&
-      output.arn == "arn:aws:es:us-east-1:111122223333:domain/shop-dev-search" &&
-      output.name == "shop-dev-search" &&
-      output.kms_key_arn == "arn:aws:kms:us-east-1:111122223333:key/6f1c2b3a-4d5e-4f60-8a1b-2c3d4e5f6a7b"
-    )
-    error_message = "id, arn, name and kms_key_arn must come from the domain and the key."
+  expect_failures = [var.packages]
+}
+
+run "packages_name_fails" {
+  command = plan
+
+  variables {
+    packages = { this-label-is-too-long-here = { bucket = "files", key = "a.txt" } }
   }
 
-  assert {
-    condition = (
-      output.endpoint == "vpc-shop-dev-search-abc123.us-east-1.es.amazonaws.com" &&
-      output.endpoint_v2 == "vpc-shop-dev-search-abc123.us-east-1.on.aws" &&
-      output.dashboard_endpoint == "vpc-shop-dev-search-abc123.us-east-1.es.amazonaws.com/_dashboards" &&
-      output.dashboard_endpoint_v2 == "vpc-shop-dev-search-abc123.us-east-1.on.aws/_dashboards"
-    )
-    error_message = "Endpoints must be exported; v2 endpoints with dualstack."
+  expect_failures = [var.packages]
+}
+
+run "packages_key_fails" {
+  command = plan
+
+  variables {
+    packages = { a = { bucket = "files", key = "a.zip" } }
   }
 
-  assert {
-    condition     = output.security_group_id == "sg-0f0e0d0c0b0a09080" && output.role_arn == "arn:aws:iam::111122223333:role/shop-dev-search-cognito"
-    error_message = "security_group_id and role_arn must be set for a VPC domain with Cognito."
+  expect_failures = [var.packages]
+}
+
+run "vpc_endpoints_empty_fails" {
+  command = plan
+
+  variables {
+    vpc_endpoints = { a = { subnet_ids = [], security_group_ids = [] } }
   }
 
-  assert {
-    condition     = length(aws_security_group.this[0].ingress) == 0 && length(aws_security_group.this[0].egress) == 0
-    error_message = "The security group must have no inline ingress or egress rules."
+  expect_failures = [var.vpc_endpoints]
+}
+
+run "vpc_endpoints_public_fails" {
+  command = plan
+
+  variables {
+    subnets            = {}
+    security_group_ids = []
+    public_access      = {}
+    vpc_endpoints      = { a = { subnet_ids = ["subnet-0123456789abcdef0"], security_group_ids = ["sg-0123456789abcdef0"] } }
   }
 
-  assert {
-    condition     = toset(keys(output.log_group_arns)) == toset(["ES_APPLICATION_LOGS", "AUDIT_LOGS"]) && alltrue([for arn in values(output.log_group_arns) : startswith(arn, "arn:aws:logs:")])
-    error_message = "log_group_arns must map each log type to its log group ARN."
+  expect_failures = [var.vpc_endpoints]
+}
+
+run "vpc_endpoint_accounts_fails" {
+  command = plan
+
+  variables {
+    vpc_endpoint_accounts = ["1"]
   }
 
-  assert {
-    condition     = length(output.alarm_arns) == 17 && alltrue([for arn in values(output.alarm_arns) : startswith(arn, "arn:aws:cloudwatch:")])
-    error_message = "alarm_arns must map each created alarm key to its ARN."
+  expect_failures = [var.vpc_endpoint_accounts]
+}
+
+run "connections_fails" {
+  command = plan
+
+  variables {
+    connections = { a = { domain_arn = "x" } }
   }
+
+  expect_failures = [var.connections]
+}
+
+run "accept_connections_fails" {
+  command = plan
+
+  variables {
+    accept_connections = { a = "x" }
+  }
+
+  expect_failures = [var.accept_connections]
+}
+
+run "logs_type_fails" {
+  command = plan
+
+  variables {
+    logs = { types = ["x"] }
+  }
+
+  expect_failures = [var.logs]
+}
+
+run "logs_days_fails" {
+  command = plan
+
+  variables {
+    logs = { retention_in_days = 2 }
+  }
+
+  expect_failures = [var.logs]
+}
+
+run "alarms_topic_fails" {
+  command = plan
+
+  variables {
+    alarms = { sns_topic_arn = "x" }
+  }
+
+  expect_failures = [var.alarms]
+}
+
+run "alarms_key_fails" {
+  command = plan
+
+  variables {
+    alarms = { disabled = ["master_cpu"] }
+  }
+
+  expect_failures = [var.alarms]
+}
+
+run "alarms_threshold_fails" {
+  command = plan
+
+  variables {
+    alarms = { thresholds = { cpu = 0 } }
+  }
+
+  expect_failures = [var.alarms]
+}
+
+run "alerts_label_fails" {
+  command = plan
+
+  variables {
+    alerts = { A = { sns_topic_arn = "arn:aws:sns:eu-west-1:111122223333:x" } }
+  }
+
+  expect_failures = [var.alerts]
+}
+
+run "alerts_topic_fails" {
+  command = plan
+
+  variables {
+    alerts = { a = { sns_topic_arn = "x" } }
+  }
+
+  expect_failures = [var.alerts]
+}
+
+run "alerts_event_fails" {
+  command = plan
+
+  variables {
+    alerts = { a = { sns_topic_arn = "arn:aws:sns:eu-west-1:111122223333:x", events = ["x"] } }
+  }
+
+  expect_failures = [var.alerts]
 }

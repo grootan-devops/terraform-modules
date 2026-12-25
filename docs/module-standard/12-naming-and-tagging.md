@@ -28,7 +28,7 @@ modules with the same base name never use the same name:
 | Dashboard | `<application>-<environment>-<name>-<label>` | `shop-prod-orders-overview` |
 
 - The Region is in the name of a role because IAM is the same for all Regions. `security/iam/role` shortens a name above 64 characters.
-- `transit-gateway/hub` uses `transit-gateway`, `ses/sending` uses `ses-sending` and `ses/receiving` uses `ses-receiving`, `storage/s3/files` uses `s3-files`, `storage/s3/express` uses `s3-express`, `ai/agentcore/gateway` uses `agentcore-gateway`, and `account-settings/bedrock` uses `bedrock-account`: the folder name alone would say too little. `security/iam/role` and `observability/cloudwatch/alarm` take the name as the caller gives it.
+- `transit-gateway/hub` uses `transit-gateway`, `ses/sending` uses `ses-sending` and `ses/receiving` uses `ses-receiving`, `storage/s3/files` uses `s3-files`, `analytics/opensearch/domain` uses `opensearch`, `storage/s3/express` uses `s3-express`, `ai/agentcore/gateway` uses `agentcore-gateway`, and `account-settings/bedrock` uses `bedrock-account`: the folder name alone would say too little. `security/iam/role` and `observability/cloudwatch/alarm` take the name as the caller gives it.
 
 ### Log groups
 
@@ -62,6 +62,7 @@ validate the length of the full name at plan.
 | `aws_route53profiles_profile` | 1–64 | starts with a letter in the module; letters, digits, `_` and `-` | No truncation: a longer name fails at plan. Names of its connections are cut to 58 characters, then `-`, then a 5-character MD5 |
 | `aws_kinesis_stream`, `aws_kinesis_stream_consumer` | 1–128 | letters, digits, `.`, `_`, `-` | No truncation: a longer name fails at plan |
 | `aws_kinesis_firehose_delivery_stream` | 1–64 | letters, digits, `_`, `.`, `-` | No truncation: a longer name fails at plan, and the caller sets `stream_name` |
+| `aws_opensearch_domain` | 3–28 | starts with a letter; lowercase, digits, `-` | No truncation: the name is in the address. The plan fails above 28, and the caller sets `domain_name` |
 | `aws_athena_workgroup` | 1–128 | letters, digits, `.`, `_`, `-` | No truncation: a longer name fails at plan |
 | Pipeline of `analytics/pipeline` | 1–45 for the base name | lowercase, digits, `-` | No truncation: a longer name fails at plan, so that the names of triggers and roles fit |
 | `aws_glue_catalog_database` | 1–255 | lowercase, digits, `_` | `<application>_<environment>_<name>_<label>`, with each `-` as `_`. The caller can set `databases[*].name` |

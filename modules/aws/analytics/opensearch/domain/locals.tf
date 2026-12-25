@@ -1,8 +1,6 @@
 locals {
   rendered_name = "${var.application}-${var.environment}-${var.name}"
-
-  # The domain name allows 3 to 28 characters; longer rendered names keep a readable prefix plus a stable hash.
-  domain_name = length(local.rendered_name) > 28 ? "${substr(local.rendered_name, 0, 23)}-${substr(md5(local.rendered_name), 0, 4)}" : local.rendered_name
+  domain_name   = coalesce(var.domain_name, local.rendered_name)
 
   governance_tags = {
     Application = var.application
@@ -13,167 +11,149 @@ locals {
 
   tags = merge(var.tags, local.governance_tags)
 
-  # OpenSearch_<major>.<minor> as major * 100 + minor, for version gates (2.11 -> 211, 3.3 -> 303).
-  engine_version_number = try(tonumber(regex("^OpenSearch_([0-9]+)\\.([0-9]+)$", var.engine.version)[0]) * 100 + tonumber(regex("^OpenSearch_([0-9]+)\\.([0-9]+)$", var.engine.version)[1]), 0)
-
-  account_id = data.aws_caller_identity.current.account_id
   partition  = data.aws_partition.current.partition
+  region     = data.aws_region.current.region
+  account_id = data.aws_caller_identity.current.account_id
+  domain_arn = "arn:${local.partition}:es:${local.region}:${local.account_id}:domain/${local.domain_name}"
 
-  # Built from the name so log group policies and the access policy exist before the domain (no cycle).
-  domain_arn = "arn:${local.partition}:es:${data.aws_region.current.region}:${local.account_id}:domain/${local.domain_name}"
+  type_pattern     = "^((c7g|m7g|r7g|r7gd|c8g|m8g|r8g|r8gd|or1|or2|om2|oi2|im4gn|i4i|i7i|i8g|i8ge|c7i|m7i|r7i)\\.(medium|large|([0-9]+)?xlarge)|t3\\.(small|medium))\\.search$"
+  own_disk_pattern = "^(i4i|i7i|i8g|i8ge|im4gn|oi2|r7gd|r8gd)\\."
 
-  log_group_names = {
-    for type in var.logging.log_types : type => "/aws/opensearch/domains/${local.domain_name}/${lookup({
-      ES_APPLICATION_LOGS = "application-logs"
-      AUDIT_LOGS          = "audit-logs"
-      SEARCH_SLOW_LOGS    = "search-slow-logs"
-      INDEX_SLOW_LOGS     = "index-slow-logs"
-    }, type)}"
+  zone_count = var.public_access == null ? max(length(var.subnets), 1) : var.public_access.zones
+  data_count = coalesce(var.data_nodes.count, local.zone_count)
+  own_disks  = can(regex(local.own_disk_pattern, var.data_nodes.type))
+  disk_gib   = coalesce(var.data_nodes.disk_gib, 50)
+
+  is_t3 = startswith(var.data_nodes.type, "t3.") || startswith(try(var.master_nodes.type, "none"), "t3.")
+
+  node_count = local.data_count + try(var.master_nodes.count, 0) + try(var.coordinator_nodes.count, 0) + try(var.warm_nodes.count, 0)
+
+  log_types = {
+    errors        = "ES_APPLICATION_LOGS"
+    slow_searches = "SEARCH_SLOW_LOGS"
+    slow_writes   = "INDEX_SLOW_LOGS"
+    audit         = "AUDIT_LOGS"
   }
 
-  # OpenSearch publishes with the es.amazonaws.com principal, scoped to this account and domain.
-  log_producers = {
-    opensearch = {
-      service         = "es.amazonaws.com"
-      source_accounts = [local.account_id]
-      source_arns     = [local.domain_arn]
-    }
-  }
+  logs = { for type in var.logs.types : type => local.log_types[type] if var.logs.create }
 
-  access_policy_json = jsonencode({
-    Version = "2012-10-17"
-    Statement = [
-      merge(
-        {
-          Sid    = "DomainHttpAccess"
-          Effect = "Allow"
-          Principal = {
-            AWS = var.access.open_to_all_principals ? ["*"] : (length(var.access.principal_arns) > 0 ? sort(var.access.principal_arns) : ["arn:${local.partition}:iam::${local.account_id}:root"])
-          }
-          Action   = "es:ESHttp*"
-          Resource = "${local.domain_arn}/*"
-        },
-        length(var.access.source_cidrs) > 0 ? { Condition = { IpAddress = { "aws:SourceIp" = sort(var.access.source_cidrs) } } } : {},
-      )
+  every_action = ["es:ESHttpDelete", "es:ESHttpGet", "es:ESHttpHead", "es:ESHttpPatch", "es:ESHttpPost", "es:ESHttpPut"]
+  search_paths = ["_search", "_msearch", "_count", "_mget", "*/_search", "*/_msearch", "*/_count", "*/_mget"]
+
+  access_statements = {
+    read = [
+      { name = "Read", actions = ["es:ESHttpGet", "es:ESHttpHead"], resources = ["${local.domain_arn}/*"] },
+      { name = "Search", actions = ["es:ESHttpPost"], resources = [for path in local.search_paths : "${local.domain_arn}/${path}"] },
     ]
+    write = [
+      { name = "Write", actions = local.every_action, resources = ["${local.domain_arn}/*"] },
+    ]
+  }
+
+  login_without_iam = var.saml != null || var.jwt != null
+
+  access_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = concat(
+      [{
+        Sid       = "Admin"
+        Effect    = "Allow"
+        Principal = { AWS = [var.admin_role_arn] }
+        Action    = local.every_action
+        Resource  = ["${local.domain_arn}/*"]
+      }],
+      flatten([for label, client in var.clients : [for statement in local.access_statements[client.access] : {
+        Sid       = "${statement.name}${replace(title(replace(label, "-", " ")), " ", "")}"
+        Effect    = "Allow"
+        Principal = { AWS = sort(client.principal_arns) }
+        Action    = statement.actions
+        Resource  = statement.resources
+      }]]),
+      [for open in [local.login_without_iam] : {
+        Sid       = "LoginInsideOpenSearch"
+        Effect    = "Allow"
+        Principal = { AWS = ["*"] }
+        Action    = local.every_action
+        Resource  = ["${local.domain_arn}/*"]
+      } if open],
+    )
   })
 
-  client_policy_json = jsonencode({
-    Version = "2012-10-17"
-    Statement = [
-      {
-        Sid      = "OpenSearchHttpAccess"
+  access_policy_json = {
+    for access, statements in local.access_statements : access => jsonencode({
+      Version = "2012-10-17"
+      Statement = [for statement in statements : {
+        Sid      = statement.name
         Effect   = "Allow"
-        Action   = "es:ESHttp*"
-        Resource = "${local.domain_arn}/*"
-      }
-    ]
-  })
-
-  alarm_keys = [
-    "cluster_status_red", "cluster_status_yellow", "free_storage_space", "index_writes_blocked", "nodes_minimum",
-    "automated_snapshot_failure", "cpu_utilization", "jvm_memory_pressure", "old_gen_jvm_memory_pressure",
-    "master_cpu_utilization", "master_jvm_memory_pressure", "master_old_gen_jvm_memory_pressure",
-    "kms_key_error", "kms_key_inaccessible", "http_5xx_rate", "master_reachable_from_node",
-    "threadpool_write_queue", "threadpool_search_queue", "threadpool_search_rejected", "threadpool_write_rejected",
-    "warm_cpu_utilization", "warm_jvm_memory_pressure", "warm_old_gen_jvm_memory_pressure",
-    "hot_to_warm_migration_failure_count", "warm_to_cold_migration_failure_count",
-  ]
-
-  alarm_dimensions = {
-    ClientId   = local.account_id
-    DomainName = local.domain_name
+        Action   = statement.actions
+        Resource = statement.resources
+      }]
+    })
   }
 
-  # Thresholds from the AWS "Recommended CloudWatch alarms" page unless noted in the README.
-  simple_alarms = {
-    cluster_status_red                   = { enabled = true, metric_name = "ClusterStatus.red", statistic = "Maximum", period = 60, evaluation_periods = 1, comparison_operator = "GreaterThanOrEqualToThreshold", threshold = 1, description = "At least one primary shard and its replicas are unassigned. Check cluster health and free storage; automated snapshots stop while the cluster is red." }
-    cluster_status_yellow                = { enabled = true, metric_name = "ClusterStatus.yellow", statistic = "Maximum", period = 60, evaluation_periods = 5, comparison_operator = "GreaterThanOrEqualToThreshold", threshold = 1, description = "Replica shards are unassigned. Check node count against index replica settings, and disk and JVM pressure." }
-    free_storage_space                   = { enabled = var.storage.ebs_enabled, metric_name = "FreeStorageSpace", statistic = "Minimum", period = 60, evaluation_periods = 1, comparison_operator = "LessThanOrEqualToThreshold", threshold = 20480, description = "A data node has 20 GiB (default) or less free storage. Delete old indexes or raise storage.volume_size; writes block when storage runs out." }
-    index_writes_blocked                 = { enabled = true, metric_name = "ClusterIndexWritesBlocked", statistic = "Maximum", period = 300, evaluation_periods = 1, comparison_operator = "GreaterThanOrEqualToThreshold", threshold = 1, description = "The cluster is blocking writes. Check FreeStorageSpace, JVMMemoryPressure and CPU; free storage or scale the domain." }
-    nodes_minimum                        = { enabled = true, metric_name = "Nodes", statistic = "Minimum", period = 86400, evaluation_periods = 1, comparison_operator = "LessThanThreshold", threshold = var.cluster.instance_count + (var.cluster.dedicated_master.enabled ? var.cluster.dedicated_master.count : 0) + (var.cluster.warm == null ? 0 : var.cluster.warm.count), description = "Fewer nodes than configured were in the cluster in the last day. Check the domain's health and any blue/green change in progress." }
-    automated_snapshot_failure           = { enabled = true, metric_name = "AutomatedSnapshotFailure", statistic = "Maximum", period = 60, evaluation_periods = 1, comparison_operator = "GreaterThanOrEqualToThreshold", threshold = 1, description = "An automated snapshot failed. Check cluster status (red blocks snapshots) and take a manual snapshot if needed." }
-    cpu_utilization                      = { enabled = true, metric_name = "CPUUtilization", statistic = "Maximum", period = 900, evaluation_periods = 3, comparison_operator = "GreaterThanOrEqualToThreshold", threshold = 80, description = "Data node CPU stayed at 80% or more for 45 minutes. Scale the instance type or count, or reduce load." }
-    jvm_memory_pressure                  = { enabled = true, metric_name = "JVMMemoryPressure", statistic = "Maximum", period = 60, evaluation_periods = 3, comparison_operator = "GreaterThanOrEqualToThreshold", threshold = 95, description = "Data node JVM memory pressure is 95% or more; out-of-memory errors are likely. Scale to larger instances or reduce shard count and query load." }
-    old_gen_jvm_memory_pressure          = { enabled = true, metric_name = "OldGenJVMMemoryPressure", statistic = "Maximum", period = 60, evaluation_periods = 3, comparison_operator = "GreaterThanOrEqualToThreshold", threshold = 80, description = "Data node old-generation heap is 80% or more full. Review heavy aggregations and field data usage, or scale the domain." }
-    master_cpu_utilization               = { enabled = var.cluster.dedicated_master.enabled, metric_name = "MasterCPUUtilization", statistic = "Maximum", period = 900, evaluation_periods = 3, comparison_operator = "GreaterThanOrEqualToThreshold", threshold = 50, description = "Dedicated master CPU stayed at 50% or more for 45 minutes. Use a larger dedicated master instance type." }
-    master_jvm_memory_pressure           = { enabled = var.cluster.dedicated_master.enabled, metric_name = "MasterJVMMemoryPressure", statistic = "Maximum", period = 60, evaluation_periods = 3, comparison_operator = "GreaterThanOrEqualToThreshold", threshold = 95, description = "Dedicated master JVM memory pressure is 95% or more. Use a larger dedicated master instance type or reduce shard count." }
-    master_old_gen_jvm_memory_pressure   = { enabled = var.cluster.dedicated_master.enabled, metric_name = "MasterOldGenJVMMemoryPressure", statistic = "Maximum", period = 60, evaluation_periods = 3, comparison_operator = "GreaterThanOrEqualToThreshold", threshold = 80, description = "Dedicated master old-generation heap is 80% or more full. Use a larger dedicated master instance type or reduce shard count." }
-    kms_key_error                        = { enabled = true, metric_name = "KMSKeyError", statistic = "Maximum", period = 60, evaluation_periods = 1, comparison_operator = "GreaterThanOrEqualToThreshold", threshold = 1, description = "The KMS key that encrypts the domain is disabled. Re-enable the key at once; the domain cannot read its data without it." }
-    kms_key_inaccessible                 = { enabled = true, metric_name = "KMSKeyInaccessible", statistic = "Maximum", period = 60, evaluation_periods = 1, comparison_operator = "GreaterThanOrEqualToThreshold", threshold = 1, description = "The KMS key is deleted or its grants were revoked. Restore access to the key at once; a deleted key makes the domain unrecoverable." }
-    master_reachable_from_node           = { enabled = true, metric_name = "MasterReachableFromNode", statistic = "Maximum", period = 300, evaluation_periods = 1, comparison_operator = "LessThanThreshold", threshold = 1, description = "The master node is unreachable from a data node. Check master CPU and JVM pressure and the domain's health." }
-    threadpool_write_queue               = { enabled = true, metric_name = "ThreadpoolWriteQueue", statistic = "Average", period = 60, evaluation_periods = 1, comparison_operator = "GreaterThanOrEqualToThreshold", threshold = 100, description = "The write thread pool queue is 100 or more on average. Reduce indexing rate or batch size, or scale the domain." }
-    threadpool_search_queue              = { enabled = true, metric_name = "ThreadpoolSearchQueue", statistic = "Average", period = 60, evaluation_periods = 1, comparison_operator = "GreaterThanOrEqualToThreshold", threshold = 500, description = "The search thread pool queue is 500 or more on average. Reduce query load or scale the domain." }
-    warm_cpu_utilization                 = { enabled = var.cluster.warm != null, metric_name = "WarmCPUUtilization", statistic = "Maximum", period = 900, evaluation_periods = 3, comparison_operator = "GreaterThanOrEqualToThreshold", threshold = 80, description = "UltraWarm node CPU stayed at 80% or more for 45 minutes. Add warm nodes or reduce warm queries." }
-    warm_jvm_memory_pressure             = { enabled = var.cluster.warm != null, metric_name = "WarmJVMMemoryPressure", statistic = "Maximum", period = 60, evaluation_periods = 3, comparison_operator = "GreaterThanOrEqualToThreshold", threshold = 95, description = "UltraWarm node JVM memory pressure is 95% or more. Add warm nodes or use a larger warm type." }
-    warm_old_gen_jvm_memory_pressure     = { enabled = var.cluster.warm != null, metric_name = "WarmOldGenJVMMemoryPressure", statistic = "Maximum", period = 60, evaluation_periods = 3, comparison_operator = "GreaterThanOrEqualToThreshold", threshold = 80, description = "UltraWarm old-generation heap is 80% or more full. Add warm nodes or use a larger warm type." }
-    hot_to_warm_migration_failure_count  = { enabled = var.cluster.warm != null, metric_name = "HotToWarmMigrationFailureCount", statistic = "Maximum", period = 60, evaluation_periods = 1, comparison_operator = "GreaterThanOrEqualToThreshold", threshold = 1, description = "A hot-to-warm index migration failed. Check the migration status API and warm storage, then retry the migration." }
-    warm_to_cold_migration_failure_count = { enabled = try(var.cluster.warm.cold_storage_enabled, false), metric_name = "WarmToColdMigrationFailureCount", statistic = "Maximum", period = 60, evaluation_periods = 1, comparison_operator = "GreaterThanOrEqualToThreshold", threshold = 1, description = "A warm-to-cold index migration failed. Check the migration status API, then retry the migration." }
-  }
-
-  math_alarms = {
-    http_5xx_rate = {
-      description = "10% (default) or more of requests returned HTTP 5xx in 5 minutes. Check cluster status, JVM pressure and thread pool rejections."
-      threshold   = 10
-      metric_queries = {
-        m5xx = { metric_name = "5xx", namespace = "AWS/ES", stat = "Sum", period = 300, dimensions = local.alarm_dimensions }
-        mreq = { metric_name = "OpenSearchRequests", namespace = "AWS/ES", stat = "Sum", period = 300, dimensions = local.alarm_dimensions }
-        rate = { expression = "100 * m5xx / mreq", label = "5xx rate (%)", return_data = true }
-      }
-    }
-    threadpool_search_rejected = {
-      description = "Search requests were rejected because the search thread pool was full. Reduce query load or scale the domain."
-      threshold   = 1
-      metric_queries = {
-        rejected = { metric_name = "ThreadpoolSearchRejected", namespace = "AWS/ES", stat = "Sum", period = 60, dimensions = local.alarm_dimensions }
-        delta    = { expression = "DIFF(rejected)", label = "New search rejections", return_data = true }
-      }
-    }
-    threadpool_write_rejected = {
-      description = "Write requests were rejected because the write thread pool was full. Reduce indexing rate or scale the domain."
-      threshold   = 1
-      metric_queries = {
-        rejected = { metric_name = "ThreadpoolWriteRejected", namespace = "AWS/ES", stat = "Sum", period = 60, dimensions = local.alarm_dimensions }
-        delta    = { expression = "DIFF(rejected)", label = "New write rejections", return_data = true }
-      }
+  remote_domains = {
+    for label, connection in var.connections : label => {
+      region     = split(":", connection.domain_arn)[3]
+      account_id = split(":", connection.domain_arn)[4]
+      name       = split("/", connection.domain_arn)[1]
     }
   }
 
-  alarm_definitions = merge(
-    {
-      for key, alarm in local.simple_alarms : key => {
-        enabled = alarm.enabled
-        alarm = {
-          description         = alarm.description
-          comparison_operator = alarm.comparison_operator
-          threshold           = lookup(var.alarms.thresholds, key, alarm.threshold)
-          evaluation_periods  = alarm.evaluation_periods
-          namespace           = "AWS/ES"
-          metric_name         = alarm.metric_name
-          dimensions          = local.alarm_dimensions
-          statistic           = alarm.statistic
-          period              = alarm.period
-          treat_missing_data  = "notBreaching"
-        }
-      }
-    },
-    {
-      for key, alarm in local.math_alarms : key => {
-        enabled = true
-        alarm = {
-          description         = alarm.description
-          comparison_operator = "GreaterThanOrEqualToThreshold"
-          threshold           = lookup(var.alarms.thresholds, key, alarm.threshold)
-          evaluation_periods  = 1
-          treat_missing_data  = "notBreaching"
-          metric_queries      = alarm.metric_queries
-        }
-      }
-    },
-  )
+  alert_types = {
+    auto_tune     = ["Amazon OpenSearch Service Auto-Tune Notification"]
+    cluster       = ["Amazon OpenSearch Service Cluster Status Notification"]
+    domain        = ["Amazon OpenSearch Service Domain Update Notification", "Domain Error Notification"]
+    software      = ["Amazon OpenSearch Service Software Update Notification"]
+    vpc_endpoints = ["Amazon OpenSearch Service VPC Endpoint Notification"]
+    warnings      = ["Amazon OpenSearch Service Notification"]
+  }
+
+  possible_alarms = {
+    cluster_red     = { on = true, metric = "ClusterStatus.red", statistic = "Maximum", threshold = 1, period = 60, periods = 1, text = "Some data of ${local.domain_name} cannot be reached: a main shard has no server. Look for a full disk or a failed server, and restore the index from a snapshot when it does not come back." }
+    cluster_yellow  = { on = true, metric = "ClusterStatus.yellow", statistic = "Maximum", threshold = 1, period = 60, periods = 5, text = "Some copies of data of ${local.domain_name} have no server. Add data nodes, or lower the number of copies of the index." }
+    writes_blocked  = { on = true, metric = "ClusterIndexWritesBlocked", statistic = "Maximum", threshold = 1, period = 300, periods = 1, text = "${local.domain_name} refuses writes, mostly because a disk is full. Delete old indexes or raise data_nodes.disk_gib." }
+    snapshot_failed = { on = true, metric = "AutomatedSnapshotFailure", statistic = "Maximum", threshold = 1, period = 60, periods = 1, text = "AWS made no backup of ${local.domain_name} for 36 hours. Look at the state of the cluster first." }
+    cpu             = { on = true, metric = "CPUUtilization", statistic = "Maximum", threshold = 80, period = 900, periods = 3, text = "The data nodes of ${local.domain_name} are busy all the time. Take bigger or more data_nodes, or look at slow searches." }
+    memory          = { on = true, metric = "OldGenJVMMemoryPressure", statistic = "Maximum", threshold = 80, period = 60, periods = 3, text = "The data nodes of ${local.domain_name} run out of memory. Take a bigger type, or keep fewer shards." }
+    search_queue    = { on = true, metric = "ThreadpoolSearchQueue", statistic = "Average", threshold = 500, period = 60, periods = 1, text = "Searches wait in ${local.domain_name}. Take more data_nodes, or look at slow searches." }
+    write_queue     = { on = true, metric = "ThreadpoolWriteQueue", statistic = "Average", threshold = 100, period = 60, periods = 1, text = "Writes wait in ${local.domain_name}. Send bigger and fewer bulk requests, or take more data_nodes." }
+    master_cpu      = { on = var.master_nodes != null, metric = "MasterCPUUtilization", statistic = "Maximum", threshold = 50, period = 900, periods = 3, text = "The master nodes of ${local.domain_name} are too small. Take a bigger master_nodes.type." }
+    master_memory   = { on = var.master_nodes != null, metric = "MasterOldGenJVMMemoryPressure", statistic = "Maximum", threshold = 80, period = 60, periods = 3, text = "The master nodes of ${local.domain_name} run out of memory. Take a bigger master_nodes.type, or keep fewer shards." }
+    coordinator_cpu = { on = var.coordinator_nodes != null, metric = "CoordinatorCPUUtilization", statistic = "Maximum", threshold = 80, period = 900, periods = 3, text = "The coordinator nodes of ${local.domain_name} are busy all the time. Take bigger or more coordinator_nodes." }
+    warm_cpu        = { on = var.warm_nodes != null, metric = "WarmCPUUtilization", statistic = "Maximum", threshold = 80, period = 900, periods = 3, text = "The warm nodes of ${local.domain_name} are busy all the time. Take more warm_nodes, or keep data that is searched often on the data nodes." }
+    key_disabled    = { on = var.encryption == "customer_key", metric = "KMSKeyError", statistic = "Maximum", threshold = 1, period = 60, periods = 1, text = "The key of ${local.domain_name} is disabled, and the domain stops soon. Turn the key on again at once." }
+    key_lost        = { on = var.encryption == "customer_key", metric = "KMSKeyInaccessible", statistic = "Maximum", threshold = 1, period = 60, periods = 1, text = "The key of ${local.domain_name} is deleted or refuses OpenSearch. The data is lost if the key does not come back. Cancel its deletion at once." }
+    disk_space      = { on = true, metric = "FreeStorageSpace", statistic = "Minimum", threshold = local.own_disks ? 20480 : local.disk_gib * 256, period = 60, periods = 1, text = "A disk of ${local.domain_name} is nearly full. Delete old indexes, raise data_nodes.disk_gib or take more data_nodes, before writes are refused." }
+    node_missing    = { on = true, metric = "Nodes", statistic = "Minimum", threshold = local.node_count - 1, period = 3600, periods = 1, text = "A server of ${local.domain_name} was gone in the last hour. AWS replaces it by itself. Look if the cluster is green again." }
+    server_errors   = { on = true, metric = null, statistic = null, threshold = 10, period = 300, periods = 3, text = "Many requests to ${local.domain_name} fail in OpenSearch (percent). Look at the load of the data nodes and at the log errors." }
+  }
+
+  falling_alarms = ["disk_space", "node_missing"]
+  alarm_keys     = [for key, alarm in local.possible_alarms : key if alarm.on]
+  dimensions     = { DomainName = local.domain_name, ClientId = local.account_id }
 
   alarms = {
-    for key, definition in local.alarm_definitions : key => definition.alarm
-    if var.alarms.create && definition.enabled && !contains(var.alarms.disabled, key)
+    for key in local.alarm_keys : key => merge(
+      {
+        description         = local.possible_alarms[key].text
+        evaluation_periods  = local.possible_alarms[key].periods
+        datapoints_to_alarm = local.possible_alarms[key].periods
+        comparison_operator = contains(local.falling_alarms, key) ? "LessThanOrEqualToThreshold" : "GreaterThanOrEqualToThreshold"
+        threshold           = lookup(var.alarms.thresholds, key, local.possible_alarms[key].threshold)
+        treat_missing_data  = "notBreaching"
+      },
+      { for name, value in {
+        namespace   = "AWS/ES"
+        metric_name = local.possible_alarms[key].metric
+        dimensions  = local.dimensions
+        statistic   = local.possible_alarms[key].statistic
+        period      = local.possible_alarms[key].period
+      } : name => value if key != "server_errors" },
+      { for name in ["metric_queries"] : name => {
+        errors   = { namespace = "AWS/ES", metric_name = "5xx", stat = "Sum", period = 300, dimensions = local.dimensions }
+        requests = { namespace = "AWS/ES", metric_name = "OpenSearchRequests", stat = "Sum", period = 300, dimensions = local.dimensions }
+        percent  = { expression = "IF(requests > 0, 100 * errors / requests, 0)", label = "Failed requests in percent", return_data = true }
+      } if key == "server_errors" },
+    ) if var.alarms.create && !contains(var.alarms.disabled, key)
   }
 }

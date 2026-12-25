@@ -1,64 +1,77 @@
 output "id" {
-  description = "Domain ID (domain_id, <account>/<domain name>)."
+  description = "ID of the domain, <account>/<name>."
+  type        = string
   value       = aws_opensearch_domain.this.domain_id
 }
 
 output "arn" {
-  description = "Domain ARN."
+  description = "ARN of the domain, for destination.opensearch.domain_arn of analytics/firehose, store.opensearch of ai/knowledge-base, data_sources of integration/appsync and connections of another domain."
+  type        = string
   value       = aws_opensearch_domain.this.arn
 }
 
 output "name" {
-  description = "Domain name: <application>-<environment>-<name>, truncated to 23 characters plus - and a 4-character MD5 when longer than 28."
+  description = "Name of the domain."
+  type        = string
   value       = aws_opensearch_domain.this.domain_name
 }
 
-output "kms_key_arn" {
-  description = "ARN of the caller's KMS key that encrypts the domain and log groups, read back from the key."
-  value       = data.aws_kms_key.this.arn
-}
-
 output "endpoint" {
-  description = "Domain endpoint for signed HTTPS requests (the VPC endpoint for a VPC domain)."
-  value       = aws_opensearch_domain.this.endpoint
+  description = "Host name of the domain without https://, for the settings of apps, store.opensearch.endpoint of ai/knowledge-base, and the CNAME record of custom_domain."
+  type        = string
+  value       = var.ip_type == "dualstack" ? aws_opensearch_domain.this.endpoint_v2 : aws_opensearch_domain.this.endpoint
 }
 
-output "endpoint_v2" {
-  description = "Dual-stack domain endpoint. Null unless endpoint.ip_address_type = dualstack."
-  value       = var.endpoint.ip_address_type == "dualstack" ? aws_opensearch_domain.this.endpoint_v2 : null
+output "dashboard_url" {
+  description = "Address of the dashboards. In a VPC it opens only from networks that the security groups let in."
+  type        = string
+  value       = "https://${var.custom_domain != null ? "${var.custom_domain.name}/_dashboards" : var.ip_type == "dualstack" ? aws_opensearch_domain.this.dashboard_endpoint_v2 : aws_opensearch_domain.this.dashboard_endpoint}"
 }
 
-output "dashboard_endpoint" {
-  description = "OpenSearch Dashboards endpoint (<endpoint>/_dashboards)."
-  value       = aws_opensearch_domain.this.dashboard_endpoint
+output "reader_policy_json" {
+  description = "IAM policy for a role of this account that reads and searches. Attach it with inline_policies of security/iam/role, and map the role inside OpenSearch."
+  type        = string
+  value       = local.access_policy_json.read
 }
 
-output "dashboard_endpoint_v2" {
-  description = "Dual-stack OpenSearch Dashboards endpoint. Null unless endpoint.ip_address_type = dualstack."
-  value       = var.endpoint.ip_address_type == "dualstack" ? aws_opensearch_domain.this.dashboard_endpoint_v2 : null
+output "writer_policy_json" {
+  description = "IAM policy for a role of this account that reads and writes. Attach it with inline_policies of security/iam/role, and map the role inside OpenSearch."
+  type        = string
+  value       = local.access_policy_json.write
 }
 
-output "security_group_id" {
-  description = "ID of the domain's security group. Null for a public domain."
-  value       = one(aws_security_group.this[*].id)
+output "vpc_endpoint_addresses" {
+  description = "Label of each entry of vpc_endpoints to its host name, for the apps in that VPC."
+  type        = map(string)
+  value       = { for label, endpoint in aws_opensearch_vpc_endpoint.this : label => endpoint.endpoint }
 }
 
-output "role_arn" {
-  description = "ARN of the Cognito access role. Null when cognito is null."
-  value       = one(module.cognito_role[*].arn)
+output "connection_ids" {
+  description = "Label of each connection to its ID, for accept_connections of the other domain."
+  type        = map(string)
+  value       = { for label, connection in aws_opensearch_outbound_connection.this : label => connection.id }
+}
+
+output "package_paths" {
+  description = "Label of each package to the path that you name in the settings of an index, such as analyzers/F111111111."
+  type        = map(string)
+  value       = { for label, package in aws_opensearch_package_association.this : label => package.reference_path }
 }
 
 output "log_group_arns" {
-  description = "Map of log type (for example AUDIT_LOGS) to log group ARN. Empty when logging.log_types is empty."
-  value       = { for type, log_group in module.log_group : type => log_group.arn }
-}
-
-output "client_policy_json" {
-  description = "Least-privilege IAM identity policy (es:ESHttp* on the domain's subresources) to attach to client roles."
-  value       = local.client_policy_json
+  description = "Type of each log to the ARN of its log group, for subscriptions. Empty when logs are off."
+  type        = map(string)
+  value       = { for type, group in module.logs : type => group.arn }
 }
 
 output "alarm_arns" {
-  description = "Map of alarm key to alarm ARN. Empty when alarms.create is false."
+  description = "Alarm key to alarm ARN, for a composite alarm. Empty when alarms are off."
+  type        = map(string)
   value       = module.alarms.alarm_arns
+}
+
+output "alert_rule_arns" {
+  description = "Label of each alert to the ARN of its EventBridge rule. Use it in the policy of the SNS topic."
+  type        = map(string)
+  value       = { for label, rule in aws_cloudwatch_event_rule.alert : label => rule.arn }
 }
