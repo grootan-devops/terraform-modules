@@ -10,11 +10,13 @@ resource "aws_cloudwatch_event_rule" "alert" {
   event_pattern = jsonencode({
     source        = ["aws.memorydb"]
     "detail-type" = ["AWS API Call via CloudTrail"]
-    detail = {
-      eventSource = ["memorydb.amazonaws.com"]
-      errorCode   = [{ exists = false }]
-      "$or"       = flatten([for event in sort(each.value.events) : local.alert_patterns[event]])
-    }
+    detail = one([
+      for patterns in [flatten([for event in sort(each.value.events) : local.alert_patterns[event]])] : merge(concat(
+        [{ eventSource = ["memorydb.amazonaws.com"], errorCode = [{ exists = false }] }],
+        [for pattern in patterns : pattern if length(patterns) == 1],
+        [for list in [patterns] : { "$or" = list } if length(list) != 1],
+      )...)
+    ])
   })
 }
 

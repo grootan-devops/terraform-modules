@@ -75,7 +75,7 @@ run "every_feature" {
   }
 
   assert {
-    condition     = length(aws_ecr_pull_time_update_exclusion.this) == 1 && length(jsondecode(aws_cloudwatch_event_rule.alert["cache"].event_pattern)["$or"]) == 1 && length(jsondecode(aws_cloudwatch_event_rule.alert["all"].event_pattern)["$or"]) == 3 && aws_cloudwatch_event_rule.alert["all"].state == "DISABLED"
+    condition     = length(aws_ecr_pull_time_update_exclusion.this) == 1 && !can(jsondecode(aws_cloudwatch_event_rule.alert["cache"].event_pattern)["$or"]) && jsondecode(aws_cloudwatch_event_rule.alert["cache"].event_pattern)["detail-type"][0] == "ECR Pull Through Cache Action" && length(jsondecode(aws_cloudwatch_event_rule.alert["all"].event_pattern)["$or"]) == 3 && aws_cloudwatch_event_rule.alert["all"].state == "DISABLED"
     error_message = "Exclusions and alerts must exist."
   }
 }

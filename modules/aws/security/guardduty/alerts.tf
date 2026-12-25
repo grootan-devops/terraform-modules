@@ -7,10 +7,13 @@ resource "aws_cloudwatch_event_rule" "alert" {
   state          = each.value.enabled ? "ENABLED" : "DISABLED"
   tags           = merge(local.tags, { Name = "${local.rendered_name}-guardduty-${each.key}" })
 
-  event_pattern = jsonencode({
-    source = ["aws.guardduty"]
-    "$or"  = [for event in sort(each.value.events) : local.alert_patterns[event]]
-  })
+  event_pattern = one([
+    for patterns in [[for event in sort(each.value.events) : local.alert_patterns[event]]] : jsonencode(merge(concat(
+      [{ source = ["aws.guardduty"] }],
+      [for pattern in patterns : pattern if length(patterns) == 1],
+      [for list in [patterns] : { "$or" = list } if length(list) != 1]
+    )...))
+  ])
 }
 
 resource "aws_cloudwatch_event_target" "alert" {

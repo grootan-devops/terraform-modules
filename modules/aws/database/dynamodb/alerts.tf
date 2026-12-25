@@ -10,11 +10,13 @@ resource "aws_cloudwatch_event_rule" "alert" {
   event_pattern = jsonencode({
     source        = ["aws.dynamodb"]
     "detail-type" = ["AWS API Call via CloudTrail"]
-    detail = {
-      eventSource = ["dynamodb.amazonaws.com"]
-      errorCode   = [{ exists = false }]
-      "$or"       = [for event in sort(each.value.events) : local.alert_patterns[event]]
-    }
+    detail = one([
+      for patterns in [[for event in sort(each.value.events) : local.alert_patterns[event]]] : merge(concat(
+        [{ eventSource = ["dynamodb.amazonaws.com"], errorCode = [{ exists = false }] }],
+        [for pattern in patterns : pattern if length(patterns) == 1],
+        [for list in [patterns] : { "$or" = list } if length(list) != 1],
+      )...)
+    ])
   })
 }
 

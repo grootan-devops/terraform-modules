@@ -1924,3 +1924,16 @@ run "wrong_schedule_low" {
 
   expect_failures = [var.capacity]
 }
+
+run "alert_with_one_event" {
+  command = plan
+
+  variables {
+    alerts = { one = { sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:alerts", events = ["deleted"] } }
+  }
+
+  assert {
+    condition     = !can(jsondecode(aws_cloudwatch_event_rule.alert["one"].event_pattern).detail["$or"]) && jsondecode(aws_cloudwatch_event_rule.alert["one"].event_pattern).detail.eventName[0] == "DeleteTable" && jsondecode(aws_cloudwatch_event_rule.alert["one"].event_pattern).detail.eventSource[0] == "dynamodb.amazonaws.com"
+    error_message = "EventBridge ignores $or with one entry, so one event stands alone."
+  }
+}

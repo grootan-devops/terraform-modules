@@ -615,7 +615,7 @@ run "alerts" {
   }
 
   assert {
-    condition     = jsondecode(aws_cloudwatch_event_rule.alert["deletes"].event_pattern) == { "detail-type" = ["AWS API Call via CloudTrail"], detail = { eventSource = ["cassandra.amazonaws.com"], "$or" = [{ eventName = ["DropTable"], requestParameters = { keyspaceName = ["shop_dev_web_orders"], tableName = ["orders"] } }] } }
+    condition     = jsondecode(aws_cloudwatch_event_rule.alert["deletes"].event_pattern) == { "detail-type" = ["AWS API Call via CloudTrail"], detail = { eventSource = ["cassandra.amazonaws.com"], eventName = ["DropTable"], requestParameters = { keyspaceName = ["shop_dev_web_orders"], tableName = ["orders"] } } }
     error_message = "Only the chosen events."
   }
 

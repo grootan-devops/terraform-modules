@@ -318,7 +318,7 @@ run "windows" {
   }
 
   assert {
-    condition     = jsondecode(aws_cloudwatch_event_rule.alert["team"].event_pattern) == { source = ["aws.ssm"], "$or" = [{ "detail-type" = ["Maintenance Window Execution State-change Notification"], detail = { "window-id" = ["mw-0123456789abcdef0", "mw-0123456789abcdef0"], status = ["FAILED", "SKIPPED_OVERLAPPING", "TIMED_OUT"] } }] } && aws_cloudwatch_event_rule.alert["team"].name == "shop-dev-servers-node-management-team" && aws_cloudwatch_event_rule.alert["team"].event_bus_name == "default" && aws_cloudwatch_event_rule.alert["off"].state == "DISABLED"
+    condition     = jsondecode(aws_cloudwatch_event_rule.alert["team"].event_pattern) == { source = ["aws.ssm"], "detail-type" = ["Maintenance Window Execution State-change Notification"], detail = { "window-id" = ["mw-0123456789abcdef0", "mw-0123456789abcdef0"], status = ["FAILED", "SKIPPED_OVERLAPPING", "TIMED_OUT"] } } && aws_cloudwatch_event_rule.alert["team"].name == "shop-dev-servers-node-management-team" && aws_cloudwatch_event_rule.alert["team"].event_bus_name == "default" && aws_cloudwatch_event_rule.alert["off"].state == "DISABLED"
     error_message = "The alert must watch only the windows of this module."
   }
 
@@ -366,7 +366,7 @@ run "alert_associations" {
   }
 
   assert {
-    condition     = jsondecode(aws_cloudwatch_event_rule.alert["team"].event_pattern)["$or"] == [{ "detail-type" = ["EC2 State Manager Association State Change"], detail = { "association-id" = ["11111111-2222-4333-8444-555555555555"], status = ["Failed"] } }]
+    condition     = jsondecode(aws_cloudwatch_event_rule.alert["team"].event_pattern) == { source = ["aws.ssm"], "detail-type" = ["EC2 State Manager Association State Change"], detail = { "association-id" = ["11111111-2222-4333-8444-555555555555"], status = ["Failed"] } }
     error_message = "The alert must watch only the associations of this module."
   }
 }

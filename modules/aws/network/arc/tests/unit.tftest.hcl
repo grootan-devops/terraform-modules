@@ -336,7 +336,7 @@ run "alerts" {
   }
 
   assert {
-    condition     = jsondecode(aws_cloudwatch_event_rule.alert["zones"].event_pattern)["$or"][0]["detail-type"] == ["Autoshift In Progress", "Autoshift Completed", "Practice Run Interrupted", "Practice Run Failed"] && length(jsondecode(aws_cloudwatch_event_rule.alert["zones"].event_pattern)["$or"]) == 1 && aws_cloudwatch_event_rule.alert["zones"].state == "ENABLED"
+    condition     = jsondecode(aws_cloudwatch_event_rule.alert["zones"].event_pattern)["detail-type"] == ["Autoshift In Progress", "Autoshift Completed", "Practice Run Interrupted", "Practice Run Failed"] && !can(jsondecode(aws_cloudwatch_event_rule.alert["zones"].event_pattern)["$or"]) && aws_cloudwatch_event_rule.alert["zones"].state == "ENABLED"
     error_message = "The default covers autoshifts and failed tests."
   }
 

@@ -115,9 +115,8 @@ locals {
   }
 
   alert_patterns = {
-    for label, alert in var.alerts : label => jsonencode({
-      source = ["aws.ssm"]
-      "$or" = concat(
+    for label, alert in var.alerts : label => one([
+      for patterns in [concat(
         [
           for operations in [[for event, operation in local.change_events : operation if contains(alert.events, event)]] : {
             "detail-type" = ["Parameter Store Change"]
@@ -130,7 +129,11 @@ locals {
             detail        = { "parameter-name" = local.alert_names[label], "policy-type" = types }
           } if length(types) > 0
         ],
-      )
-    })
+        )] : jsonencode(merge(concat(
+          [{ source = ["aws.ssm"] }],
+          [for pattern in patterns : pattern if length(patterns) == 1],
+          [for list in [patterns] : { "$or" = list } if length(list) != 1],
+      )...))
+    ])
   }
 }

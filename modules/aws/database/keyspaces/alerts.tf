@@ -9,10 +9,13 @@ resource "aws_cloudwatch_event_rule" "alert" {
 
   event_pattern = jsonencode({
     "detail-type" = ["AWS API Call via CloudTrail"]
-    detail = {
-      eventSource = ["cassandra.amazonaws.com"]
-      "$or"       = [for event in sort(each.value.events) : local.alert_patterns[event] if startswith(event, "keyspace_") || length(var.tables) > 0]
-    }
+    detail = one([
+      for patterns in [[for event in sort(each.value.events) : local.alert_patterns[event] if startswith(event, "keyspace_") || length(var.tables) > 0]] : merge(concat(
+        [{ eventSource = ["cassandra.amazonaws.com"] }],
+        [for pattern in patterns : pattern if length(patterns) == 1],
+        [for list in [patterns] : { "$or" = list } if length(list) != 1],
+      )...)
+    ])
   })
 }
 

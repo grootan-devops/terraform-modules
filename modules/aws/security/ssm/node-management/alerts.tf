@@ -7,9 +7,8 @@ resource "aws_cloudwatch_event_rule" "alert" {
   state          = each.value.enabled ? "ENABLED" : "DISABLED"
   tags           = merge(local.tags, { Name = "${local.rendered_name}-node-management-${each.key}" })
 
-  event_pattern = jsonencode({
-    source = ["aws.ssm"]
-    "$or" = concat(
+  event_pattern = one([
+    for patterns in [concat(
       [
         for ids in [[for association in values(aws_ssm_association.this) : association.association_id]] : {
           "detail-type" = ["EC2 State Manager Association State Change"]
@@ -22,8 +21,12 @@ resource "aws_cloudwatch_event_rule" "alert" {
           detail        = { "window-id" = ids, status = ["FAILED", "SKIPPED_OVERLAPPING", "TIMED_OUT"] }
         } if contains(each.value.events, "window_failed") && length(var.maintenance_windows) > 0
       ],
-    )
-  })
+      )] : jsonencode(merge(concat(
+        [{ source = ["aws.ssm"] }],
+        [for pattern in patterns : pattern if length(patterns) == 1],
+        [for list in [patterns] : { "$or" = list } if length(list) != 1]
+    )...))
+  ])
 
   lifecycle {
     precondition {

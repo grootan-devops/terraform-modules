@@ -412,3 +412,16 @@ run "delegated_admin_account_id_fails" {
 
   expect_failures = [var.delegated_admin_account_id]
 }
+
+run "alert_with_one_event" {
+  command = plan
+
+  variables {
+    alerts = { one = { sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:alerts", events = ["root_used"] } }
+  }
+
+  assert {
+    condition     = !can(jsondecode(aws_cloudwatch_event_rule.alert["one"].event_pattern)["$or"]) && jsondecode(aws_cloudwatch_event_rule.alert["one"].event_pattern)["detail-type"][0] == "AWS API Call via CloudTrail"
+    error_message = "EventBridge ignores $or with one entry, so one event stands alone."
+  }
+}

@@ -368,12 +368,12 @@ run "alerts" {
   }
 
   assert {
-    condition     = jsondecode(aws_cloudwatch_event_rule.alert["one"].event_pattern) == { source = ["aws.ssm"], "$or" = [{ "detail-type" = ["Parameter Store Change"], detail = { name = ["/shop/dev/api/token"], operation = ["Update", "Create", "LabelParameterVersion"] } }] }
+    condition     = jsondecode(aws_cloudwatch_event_rule.alert["one"].event_pattern) == { source = ["aws.ssm"], "detail-type" = ["Parameter Store Change"], detail = { name = ["/shop/dev/api/token"], operation = ["Update", "Create", "LabelParameterVersion"] } }
     error_message = "keys and events must limit the rule."
   }
 
   assert {
-    condition     = jsondecode(aws_cloudwatch_event_rule.alert["expiry"].event_pattern)["$or"][0].detail["policy-type"] == ["ExpirationNotification"]
+    condition     = jsondecode(aws_cloudwatch_event_rule.alert["expiry"].event_pattern).detail["policy-type"] == ["ExpirationNotification"]
     error_message = "A rule can have only policy events."
   }
 

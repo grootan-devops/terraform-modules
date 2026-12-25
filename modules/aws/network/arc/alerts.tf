@@ -7,8 +7,8 @@ resource "aws_cloudwatch_event_rule" "alert" {
   state          = each.value.enabled ? "ENABLED" : "DISABLED"
   tags           = merge(local.tags, { Name = "${local.rendered_name}-arc-${each.key}" })
 
-  event_pattern = jsonencode({
-    "$or" = concat(
+  event_pattern = one([
+    for patterns in [concat(
       [for detail_types in [distinct(flatten([for event in sort(each.value.events) : lookup(local.zone_events, event, [])]))] : {
         source        = ["aws.arc-zonal-shift"]
         "detail-type" = detail_types
@@ -19,8 +19,11 @@ resource "aws_cloudwatch_event_rule" "alert" {
         resources     = [for plan in aws_arcregionswitch_plan.this : plan.arn]
         detail        = local.plan_events[event].detail
       } if contains(keys(local.plan_events), event)],
-    )
-  })
+      )] : jsonencode(merge(concat(
+        [for pattern in patterns : pattern if length(patterns) == 1],
+        [for list in [patterns] : { "$or" = list } if length(list) != 1]
+    )...))
+  ])
 }
 
 resource "aws_cloudwatch_event_target" "alert" {

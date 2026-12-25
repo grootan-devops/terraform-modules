@@ -476,7 +476,7 @@ run "alerts" {
   }
 
   assert {
-    condition     = aws_cloudwatch_event_rule.alert["changes"].state == "DISABLED" && jsonencode(jsondecode(aws_cloudwatch_event_rule.alert["changes"].event_pattern)) == jsonencode({ source = ["aws.secretsmanager"], "$or" = [{ "detail-type" = ["Secret Label Updated"], resources = ["arn:aws:secretsmanager:us-east-1:111122223333:secret:shop-dev-api-AbCdEf"], detail = { labelUpdated = ["AWSCURRENT"] } }] })
+    condition     = aws_cloudwatch_event_rule.alert["changes"].state == "DISABLED" && jsonencode(jsondecode(aws_cloudwatch_event_rule.alert["changes"].event_pattern)) == jsonencode({ source = ["aws.secretsmanager"], "detail-type" = ["Secret Label Updated"], resources = ["arn:aws:secretsmanager:us-east-1:111122223333:secret:shop-dev-api-AbCdEf"], detail = { labelUpdated = ["AWSCURRENT"] } })
     error_message = "A single alert can be paused, and can report new values."
   }
 

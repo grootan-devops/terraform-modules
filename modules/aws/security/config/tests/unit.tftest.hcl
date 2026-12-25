@@ -774,3 +774,16 @@ run "azure_connectors_fails" {
 
   expect_failures = [var.azure_connectors]
 }
+
+run "alert_with_one_event" {
+  command = plan
+
+  variables {
+    alerts = { one = { sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:alerts", events = ["delivery_failed"] } }
+  }
+
+  assert {
+    condition     = !can(jsondecode(aws_cloudwatch_event_rule.alert["one"].event_pattern)["$or"]) && jsondecode(aws_cloudwatch_event_rule.alert["one"].event_pattern).source[0] == "aws.config" && jsondecode(aws_cloudwatch_event_rule.alert["one"].event_pattern)["detail-type"][0] == "Config Configuration Snapshot Delivery Status"
+    error_message = "EventBridge ignores $or with one entry, so one event stands alone."
+  }
+}

@@ -202,7 +202,7 @@ run "cache_and_alerts" {
   }
 
   assert {
-    condition     = length(jsondecode(aws_cloudwatch_event_rule.alert["findings"].event_pattern)["$or"]) == 1 && jsondecode(aws_cloudwatch_event_rule.alert["findings"].event_pattern)["$or"][0].detail["repository-name"] == ["shop-dev-images/api"] && aws_cloudwatch_event_rule.alert["all"].state == "DISABLED" && length(jsondecode(aws_cloudwatch_event_rule.alert["all"].event_pattern)["$or"]) == 4
+    condition     = !can(jsondecode(aws_cloudwatch_event_rule.alert["findings"].event_pattern)["$or"]) && jsondecode(aws_cloudwatch_event_rule.alert["findings"].event_pattern).detail["repository-name"] == ["shop-dev-images/api"] && aws_cloudwatch_event_rule.alert["all"].state == "DISABLED" && length(jsondecode(aws_cloudwatch_event_rule.alert["all"].event_pattern)["$or"]) == 4
     error_message = "Alerts must cover only the repositories of this call."
   }
 }
