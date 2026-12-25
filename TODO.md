@@ -59,6 +59,10 @@ Only open work. What is built is in the README of each module, in the table "Bas
   graph with the commands of the README, and try its endpoint, policies and alarms
 - [ ] `database/documentdb`: a second plan that shows no change, a joined Region with `aws_key` and its destroy, a new `password_version`, a clone, IAM login in 8.0, and if `capacity` and `low_memory` get data
 - [ ] `compute/ec2`: a second plan that shows no change, a new image with data disks and termination protection, start and stop by schedule with an own key, a group with an own key, hooks on the first servers, and a rolling update that goes back
+- [ ] `compute/eks`: a second plan that shows no change, all add-ons with their own role, a mount of S3 and EFS, the disk driver with an own key, the autoscaler, an upgrade by one version, `newest_image`, a capability, and if the metrics have the dimension `ClusterName`
+- [ ] `compute/lambda`: a second plan that shows no change, a release by the deployer role, each event source, `capacity_provider` with an own key and without an alias, S3 Files, durable runs with an own key, and if the spillover metric has the dimension `FunctionName` alone
+- [ ] `compute/batch`: servers with a key of yours, access to an EKS cluster, and the account condition in the trust of the execution role
+- [ ] `compute/lambda-web`, `compute/lambda-microvm`: `lambda:PassNetworkConnector` limited to one connector
 - [ ] `integration/ses/sending`: look if the DKIM records come back in the first apply
 - [ ] `integration/ses/receiving`: store a mail in the archive with your own key and find it again, change the key, and try a relay without login
 - [ ] `management/appconfig`: look if a rollback works after the old version was deleted, and if the message of a rollback arrives
@@ -126,6 +130,13 @@ Check again after an upgrade. Not possible in 6.75.0:
 - [ ] `storage/efs`: more than one copy
 - [ ] `network/waf`: payments by bots, hiding data in samples, and the answer check of the login sets are in the provider, but not in the module yet
 - [ ] `compute/ec2`: keep a server when its terminate hook fails (`instance_lifecycle_policy`), IPv6, Linux users for Session Manager, and hibernation
+- [ ] `compute/eks`: S3 Files with the add-on `efs`, `control_plane_egress_mode`, placement groups, capacity reservations and network cards for machine learning (EFA) on nodes, and moving a cluster from `aws_key` to a key of yours
+- [ ] `security/iam/role`: `sts:TagSession` for `capabilities.eks.amazonaws.com`, so that `compute/eks` needs no own role for capabilities
+- [ ] `compute/lambda`: schema registries for Kafka, Kinesis consumers, and `S3ObjectStorageMode`, `ConsumptionMode`, `DirectS3Read` and `PropagateTags`, when the provider has them
+- [ ] `compute/batch`: ECS Managed Instances (`managedInstancesProvider`), `updateToLatestImageVersion`, the ordered instance strategies, and `accessEntry` for EKS clusters that are not in `API` mode, when the provider has them
+- [ ] `compute/lambda-microvm`: KMS key, size, hooks, build logs and x86, when the provider has them
+- [ ] `compute/lambda-web`, `compute/lambda-microvm`: tags and fixed public addresses of the network connector, when the provider has them
+- [ ] `network/cloudfront`: an origin for Lambda web functions with `signing_behavior = "always-amz-auth"`
 - [ ] `compute/ecr`: signing of images. `account-settings/ecr`: copies of images that exist already, and of deletions
 - [ ] `storage/backup`: the index for search in backups. `account-settings/backup`: incremental backups of DynamoDB
 - [ ] `integration/ses`: email templates, the pricing plan, address lists, and storing sent mail in the archive

@@ -45,6 +45,12 @@ changed, and AWS builds many resources again.** Read the README of a module befo
 - **Breaking:** `storage/efs` is new from scratch. Give it your security groups. Access without TLS is refused, and root of a client counts as nobody until you allow it.
 - **Breaking:** `compute/ec2` is new from scratch: `single` is one server without a template, with a fixed address, data disks that stay and a schedule, and `group` is an Auto Scaling group
   with scaling, forecast, lifecycle hooks and rolling updates. Give it your security groups. Backups come from an existing plan. AWS makes the servers again.
+- **Breaking:** `compute/eks` is new from scratch and replaces `compute/eks/cluster` and `compute/eks/node_group`. One call makes the cluster, the node groups, the add-ons and the access. The API is private,
+- **Breaking:** `compute/lambda` is new from scratch. Your pipeline releases the code and moves the alias, or Terraform does with `code.managed_by = "terraform"`. The role gets only the rights that the inputs need. New: Kafka, MQ and DocumentDB as sources, durable runs, layers, S3 Files, managed servers, a role for the pipeline and alarms. `arm64` is the default. Security groups are only taken by ID.
+- **Breaking:** `compute/batch` is new from scratch. All inputs and outputs changed. It runs jobs on Fargate, EC2 or an EKS cluster, with schedules, events, fair sharing, alarms and alerts. Every resource is made again and waiting jobs are lost, so let the queues run empty first.
+- `compute/lambda-web`: new module for web apps and APIs on Lambda Web Functions, with releases, split traffic, IAM or public endpoints, a way into the VPC, logs and alarms.
+- `compute/lambda-microvm`: new module with the image, roles, network connector and limited policy for apps that start Lambda MicroVMs on demand.
+  each add-on and app has its own role, and nobody gets hidden admin rights. **A running cluster cannot move to it.**
 - **Breaking:** `network/waf` is new from scratch. Three free rule sets of AWS block by default. `association_arns` is a map, and your own rules are in one rule group. The web ACL is made again.
 - **Breaking:** `database/documentdb` is new from scratch: serverless, copies in other Regions, restore, clones and alerts. The password comes from a secret of yours. The default is two instances, not three.
 - **Breaking:** the database modules create no security group any more. Give them yours in `security_group_ids`.

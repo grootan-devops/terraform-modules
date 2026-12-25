@@ -43,7 +43,7 @@ module "logs_key" {
 | Sign-in for the users of your app | `security/cognito` |
 | A serverless API | `integration/api-gateway/http`, `compute/lambda`, `database/dynamodb` |
 | A container app | `network/vpc`, `network/load-balancer`, `compute/ecr`, `compute/ecs` |
-| Kubernetes | `network/vpc`, `compute/eks/cluster`, `compute/eks/node_group` |
+| Kubernetes | `network/vpc`, `compute/eks`, and `network/client-vpn` to reach it |
 | A website with files in S3 | `storage/s3/standard`, `network/cloudfront`, `network/waf`, `security/acm`, `network/route53/zone` |
 | Backups of many resources, with copies elsewhere | `account-settings/backup`, `storage/backup` |
 | Work in the background | `integration/sqs`, `compute/lambda` |
@@ -101,7 +101,7 @@ Not shareable: `database/rds/proxy` (one for each database, turn it on there wit
 
 ## 2. All modules
 
-115 modules. **New** means that the module follows the current standard, with a full example and the same README layout. **Older**
+116 modules. **New** means that the module follows the current standard, with a full example and the same README layout. **Older**
 modules wait for their rework: their inputs may still change, and the tests of some fail. Run `make verify MODULE=<path>` before you
 use one for the first time.
 
@@ -173,13 +173,14 @@ Settings that exist once for a whole account, or once for each Region of it.
 
 | Module | Service | What it does | Standard |
 | --- | --- | --- | --- |
-| [`compute/lambda`](compute/lambda) | Lambda | One function with role, log group, alias and event sources | Older |
+| [`compute/lambda`](compute/lambda) | Lambda | One function with role, logs, alias, event sources, layers and a role for your pipeline | New |
+| [`compute/lambda-web`](compute/lambda-web) | Lambda Web Functions | Web app or API in Node.js with an HTTPS address, releases and split traffic | New |
+| [`compute/lambda-microvm`](compute/lambda-microvm) | Lambda MicroVMs | Image, roles and policy for an app that starts one small computer per user or job | New |
 | [`compute/ecs`](compute/ecs) | ECS | Containers on Fargate: cluster and services. Not on EC2 | Older |
-| [`compute/eks/cluster`](compute/eks/cluster) | EKS | A Kubernetes control plane | Older |
-| [`compute/eks/node_group`](compute/eks/node_group) | EKS | Worker nodes for that cluster | Older |
+| [`compute/eks`](compute/eks) | EKS | A private Kubernetes cluster with node groups, add-ons that each have their own rights, access for people, and rights for apps. Fargate and Argo CD as options | New |
 | [`compute/ecr`](compute/ecr) | ECR | Many private and public container repositories, with defaults that each one can override, and a cache for other registries | New |
 | [`compute/ec2`](compute/ec2) | EC2 | Servers: one that keeps its address and disks, or a group that scales and replaces its servers by itself. Login without SSH keys | New |
-| [`compute/batch`](compute/batch) | Batch | Batch jobs on Fargate. Not on EC2 | Older |
+| [`compute/batch`](compute/batch) | Batch | Container jobs that start, work and end, on Fargate, EC2 or EKS, by schedule or event | New |
 | [`compute/auto-scaling`](compute/auto-scaling) | Application Auto Scaling | Scaling for ECS, DynamoDB, Lambda, Aurora and more. EC2 scaling is in `compute/ec2` | Older |
 
 ### Storage
