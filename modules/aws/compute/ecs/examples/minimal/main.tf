@@ -10,40 +10,27 @@ terraform {
 }
 
 provider "aws" {
-  region = "us-east-1"
+  region = "eu-west-1"
 }
 
-# The key comes from security/kms at the root of the stack. Placeholder IDs are shown here.
 module "ecs" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/compute/ecs?ref=<version>"
 
   application = "shop"
   environment = "dev"
-  name        = "platform"
-  kms_key_arn = "arn:aws:kms:us-east-1:111122223333:key/1234abcd-12ab-34cd-86ef-1234567890ab"
+  name        = "main"
+  kms_key_arn = "arn:aws:kms:eu-west-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
+
+  network = {
+    subnet_ids         = ["subnet-0123456789abcdef0", "subnet-0123456789abcdef1"]
+    security_group_ids = ["sg-0123456789abcdef0"]
+  }
 
   services = {
-    api = {
-      task = {
-        containers = {
-          app = {
-            image = "111122223333.dkr.ecr.us-east-1.amazonaws.com/shop/api:1.4.0"
-            ports = [8080]
-          }
-        }
-      }
-      network = {
-        vpc_id     = "vpc-0123456789abcdef0"
-        subnet_ids = ["subnet-0123456789abcdef0", "subnet-0fedcba9876543210"]
-        egress = [{
-          port                         = 443
-          referenced_security_group_id = "sg-0fedcba9876543210"
-        }]
-      }
+    web = {
+      image          = "111122223333.dkr.ecr.eu-west-1.amazonaws.com/shop/web:1.4.0"
+      port           = 8080
+      load_balancers = { main = { target_group_arn = "arn:aws:elasticloadbalancing:eu-west-1:111122223333:targetgroup/web/0123456789abcdef" } }
     }
   }
-}
-
-output "service_names" {
-  value = module.ecs.service_names
 }

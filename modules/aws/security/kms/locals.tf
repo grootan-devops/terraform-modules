@@ -210,11 +210,11 @@ locals {
             }
             Action   = ["kms:CreateGrant"]
             Resource = "*"
-            Condition = merge(local.service_conditions[scope][key], {
-              Bool = {
-                "kms:GrantIsForAWSResource" = "true"
-              }
-            })
+            Condition = merge(
+              local.service_conditions[scope][key],
+              { for operations in [sp.grant_operations] : "ForAllValues:StringEquals" => { "kms:GrantOperations" = operations } if length(operations) > 0 },
+              { for test in ["Bool"] : test => { "kms:GrantIsForAWSResource" = "true" } if length(sp.grant_operations) == 0 },
+            )
           },
         ] : [],
       )

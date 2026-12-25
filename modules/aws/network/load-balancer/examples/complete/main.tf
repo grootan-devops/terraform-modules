@@ -188,6 +188,8 @@ module "load_balancer" {
       algorithm          = "weighted_random"
       anomaly_mitigation = true
     }
+    orders_a = { port = 8080, health_path = "/health" }
+    orders_b = { port = 8080, health_path = "/health" }
     reports = {
       target_type = "lambda"
       targets     = { live = { id = "arn:aws:lambda:eu-west-1:111122223333:function:shop-prod-reports:live" } }
@@ -222,6 +224,12 @@ module "load_balancer" {
         reports = { priority = 30, paths = ["/reports/*"], methods = ["GET"], forward_to = "reports" }
         old     = { priority = 40, hosts = ["old.example.com"], redirect = { host = "shop.example.com" } }
         closed  = { priority = 50, path_patterns = ["^/internal"], response = { status = 404, body = "Not found" } }
+        orders = {
+          priority        = 60
+          hosts           = ["orders.example.com"]
+          forward_weights = { orders_a = 100, orders_b = 0 }
+          ecs_release     = true
+        }
       }
     }
     partners = {

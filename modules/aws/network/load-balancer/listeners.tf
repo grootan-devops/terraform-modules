@@ -1,5 +1,5 @@
 resource "aws_lb_listener" "this" {
-  for_each = var.listeners
+  for_each = { for key, listener in var.listeners : key => listener if !listener.ecs_release }
 
   load_balancer_arn        = aws_lb.this[0].arn
   port                     = each.value.port
@@ -156,14 +156,14 @@ resource "aws_lb_listener" "redirect_http" {
 resource "aws_lb_listener_certificate" "this" {
   for_each = local.listener_certificates
 
-  listener_arn    = aws_lb_listener.this[each.value.listener].arn
+  listener_arn    = local.listener_arns[each.value.listener]
   certificate_arn = each.value.certificate_arn
 }
 
 resource "aws_lb_listener_rule" "this" {
-  for_each = local.rules
+  for_each = { for key, rule in local.rules : key => rule if !rule.ecs_release }
 
-  listener_arn = aws_lb_listener.this[each.value.listener].arn
+  listener_arn = local.listener_arns[each.value.listener]
   priority     = each.value.priority
   tags         = merge(local.tags, { Name = "${local.rendered_name}-${replace(each.key, "/", "-")}" })
 

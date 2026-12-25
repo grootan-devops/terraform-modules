@@ -218,6 +218,88 @@ run "network" {
   }
 }
 
+run "ecs_release_application" {
+  command   = apply
+  state_key = "ecs_app"
+
+  variables {
+    target_groups = { blue = { port = 8080 }, green = { port = 8080 } }
+    listeners = {
+      https = {
+        port     = 443
+        response = { status = 404 }
+        rules = {
+          same = { priority = 10, hosts = ["a.example.com"], paths = ["/v1/*"], methods = ["GET"], headers = { X-A = ["1"] }, query = [{ key = "a", value = "1" }], source_cidr_blocks = ["10.0.0.0/8"], rewrite_path = { pattern = "^/v1/(.*)", replacement = "/$1" }, rewrite_host = { pattern = ".*", replacement = "api.internal" }, login = { user_pool_arn = "arn:aws:cognito-idp:eu-west-1:111122223333:userpool/staff", client_id = "abc", domain = "staff" }, forward_weights = { blue = 100, green = 0 }, sticky_seconds = 60 }
+          live = { priority = 20, hosts = ["a.example.com"], paths = ["/v1/*"], methods = ["GET"], headers = { X-A = ["1"] }, query = [{ key = "a", value = "1" }], source_cidr_blocks = ["10.0.0.0/8"], rewrite_path = { pattern = "^/v1/(.*)", replacement = "/$1" }, rewrite_host = { pattern = ".*", replacement = "api.internal" }, login = { user_pool_arn = "arn:aws:cognito-idp:eu-west-1:111122223333:userpool/staff", client_id = "abc", domain = "staff" }, forward_weights = { blue = 100, green = 0 }, sticky_seconds = 60, ecs_release = true }
+          test = { priority = 5, headers = { X-Test = ["1"] }, forward_to = "green", jwt = { issuer = "https://login.example.com", jwks_url = "https://login.example.com/keys", claims = { aud = { values = ["shop"] } } }, ecs_release = true }
+        }
+      }
+    }
+  }
+
+  assert {
+    condition     = jsonencode(aws_lb_listener_rule.ecs_release["https/live"].action) == jsonencode(aws_lb_listener_rule.this["https/same"].action) && jsonencode(aws_lb_listener_rule.ecs_release["https/live"].condition) == jsonencode(aws_lb_listener_rule.this["https/same"].condition) && jsonencode(aws_lb_listener_rule.ecs_release["https/live"].transform) == jsonencode(aws_lb_listener_rule.this["https/same"].transform)
+    error_message = "A rule for ECS must be the same as a normal rule."
+  }
+
+  assert {
+    condition     = join(",", keys(output.listener_rule_arns)) == "https/live,https/same,https/test" && length(aws_lb_listener_rule.this) == 1 && aws_lb_listener_rule.ecs_release["https/test"].action[1].target_group_arn == output.target_group_arns["green"] && aws_lb_listener_rule.ecs_release["https/live"].priority == 20 && aws_lb_listener_rule.ecs_release["https/live"].tags["Name"] == "shop-dev-web-https-live" && aws_lb_listener_rule.ecs_release["https/live"].listener_arn == output.listener_arns["https"]
+    error_message = "Every rule is made once and its ARN is an output."
+  }
+}
+
+run "ecs_release_is_not_set_back" {
+  command   = apply
+  state_key = "ecs_app"
+
+  variables {
+    target_groups = { blue = { port = 8080 }, green = { port = 8080 } }
+    listeners = {
+      https = {
+        port     = 443
+        response = { status = 404 }
+        rules    = { live = { priority = 30, hosts = ["a.example.com"], forward_weights = { blue = 0, green = 100 }, ecs_release = true } }
+      }
+    }
+  }
+
+  assert {
+    condition     = length([for group in aws_lb_listener_rule.ecs_release["https/live"].action[1].forward[0].target_group : group if group.weight == 100]) == 1 && length(aws_lb_listener_rule.ecs_release["https/live"].action) == 2 && aws_lb_listener_rule.ecs_release["https/live"].priority == 30
+    error_message = "Terraform must leave the action to ECS and still change the rest."
+  }
+}
+
+run "ecs_release_network" {
+  command   = apply
+  state_key = "ecs_network"
+
+  variables {
+    type          = "network"
+    target_groups = { blue = { port = 443, protocol = "TLS" }, green = { port = 443, protocol = "TLS" } }
+    listeners = {
+      live  = { port = 443, protocol = "TLS", alpn_policy = "HTTP2Preferred", forward_weights = { blue = 100, green = 0 }, sticky_seconds = 60, more_certificate_arns = { shop = "arn:aws:acm:eu-west-1:111122223333:certificate/shop" }, ecs_release = true }
+      same  = { port = 444, protocol = "TLS", alpn_policy = "HTTP2Preferred", forward_weights = { blue = 100, green = 0 }, sticky_seconds = 60 }
+      test  = { port = 8443, forward_to = "green", tcp_idle_seconds = 600, ecs_release = true }
+      plain = { port = 8080, forward_to = "blue" }
+    }
+  }
+
+  assert {
+    condition     = join(",", keys(output.listener_arns)) == "live,plain,same,test" && length(aws_lb_listener.this) == 2 && jsonencode(aws_lb_listener.ecs_release["live"].default_action) == jsonencode(aws_lb_listener.this["same"].default_action) && length(aws_lb_listener.ecs_release["live"].default_action[0].forward[0].target_group) == 2
+    error_message = "A listener for ECS must forward like a normal one."
+  }
+
+  assert {
+    condition     = aws_lb_listener.ecs_release["live"].certificate_arn == var.certificate_arn && aws_lb_listener.ecs_release["live"].ssl_policy == aws_lb_listener.this["same"].ssl_policy && aws_lb_listener.ecs_release["live"].alpn_policy == "HTTP2Preferred" && aws_lb_listener.ecs_release["live"].protocol == "TLS" && aws_lb_listener.ecs_release["live"].port == 443 && aws_lb_listener.ecs_release["live"].load_balancer_arn == output.arn && aws_lb_listener.ecs_release["live"].tags["Name"] == "shop-dev-web-live" && length(aws_lb_listener_certificate.this) == 1
+    error_message = "A TLS listener for ECS must keep its settings."
+  }
+
+  assert {
+    condition     = aws_lb_listener.ecs_release["test"].protocol == "TCP" && aws_lb_listener.ecs_release["test"].certificate_arn == null && aws_lb_listener.ecs_release["test"].tcp_idle_timeout_seconds == 600 && aws_lb_listener.ecs_release["test"].default_action[0].target_group_arn == output.target_group_arns["green"]
+    error_message = "A TCP listener for ECS has no certificate."
+  }
+}
+
 run "gateway" {
   command = apply
 
@@ -1215,4 +1297,38 @@ run "alarms_threshold_fails" {
   }
 
   expect_failures = [var.alarms]
+}
+
+run "ecs_release_listener_type_fails" {
+  command = plan
+
+  variables {
+    target_groups = { a = { port = 80 } }
+    listeners     = { l = { port = 443, forward_to = "a", ecs_release = true } }
+  }
+
+  expect_failures = [var.listeners]
+}
+
+run "ecs_release_rule_type_fails" {
+  command = plan
+
+  variables {
+    type          = "network"
+    target_groups = { a = { port = 80 } }
+    listeners     = { l = { port = 80, forward_to = "a", rules = { six = { priority = 1, ip_version = "ipv6", forward_to = "a", ecs_release = true } } } }
+  }
+
+  expect_failures = [var.listeners]
+}
+
+run "ecs_release_without_group_fails" {
+  command = plan
+
+  variables {
+    target_groups = { a = { port = 80 } }
+    listeners     = { l = { port = 443, forward_to = "a", rules = { x = { priority = 1, hosts = ["a.example.com"], response = { status = 404 }, ecs_release = true } } } }
+  }
+
+  expect_failures = [var.listeners]
 }

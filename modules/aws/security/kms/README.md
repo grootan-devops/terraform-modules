@@ -222,7 +222,7 @@ Statements appear in this order. `Resource = "*"` in a key policy means this key
 | `DecryptOnly` | `decrypt_only_arns` | `kms:Decrypt` |
 | `GrantUsers` | `grant_user_arns` | Create, list and revoke grants, only for AWS resources |
 | `Service-<label>` | `service_principals` | The listed actions, under the source or encryption context conditions |
-| `Service-<label>-CreateGrant` | `service_principals` with `kms:CreateGrant` | `kms:CreateGrant`, only for AWS resources |
+| `Service-<label>-CreateGrant` | `service_principals` with `kms:CreateGrant` | `kms:CreateGrant`, only for AWS resources, or only for `grant_operations` when given |
 | `Custom-<label>` | `key_policy_statements` | What you write |
 
 The account root statement keeps the key manageable. It also means that any principal in the account
@@ -529,7 +529,7 @@ module "dnssec_key" {
 | `key_user_arns` | Label to role ARN: use the key. | `map(string)` | `{}` | No |
 | `decrypt_only_arns` | Label to role ARN: decrypt only. | `map(string)` | `{}` | No |
 | `grant_user_arns` | Label to role ARN: manage grants for AWS resources. | `map(string)` | `{}` | No |
-| `service_principals` | Label to `{ service, actions, source_accounts, source_arns, encryption_context }`. At least one of the last three. | `map(object({...}))` | `{}` | No |
+| `service_principals` | Label to `{ service, actions, source_accounts, source_arns, encryption_context, grant_operations }`. At least one of the three before the last. `grant_operations` is for Fargate, see `compute/ecs`. | `map(object({...}))` | `{}` | No |
 | `key_policy_statements` | Label to `{ effect = "Allow", principals, actions, conditions = [], include_replicas = true }`. `principals` is `{ AWS = [...], Service = [...] }`; a condition is `{ test, variable, values }`. | `map(object({...}))` | `{}` | No |
 | `grants` | Grant name to `{ grantee_principal, operations, constraints = null, retiring_principal = null, retire_on_delete = false, grant_creation_tokens = null, replica = null }`. `constraints` is `{ encryption_context_equals }` or `{ encryption_context_subset }`. | `map(object({...}))` | `{}` | No |
 | `replicas` | Label to `{ region, description = null, enabled = true, deletion_window_in_days = 30, bypass_policy_lockout_safety_check = false, tags = {}, service_principals = null }`. Null `service_principals` reuses the primary's. | `map(object({...}))` | `{}` | No |

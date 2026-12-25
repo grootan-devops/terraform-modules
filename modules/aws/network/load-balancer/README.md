@@ -17,6 +17,7 @@ flowchart LR
   listener -->|forward_to| group["aws_lb_target_group.this[key]"]
   rule -->|forward_to| group
   group -->|target_group_arns| apps[compute/ecs, compute/ec2, EKS]
+  rule -->|listener_rule_arns| apps
   lb -->|dns_name, zone_id| dns[network/route53/zone]
   lb -->|arn| more[network/waf, network/arc, network/global-accelerator, network/vpc-endpoint-service]
 ```
@@ -30,6 +31,7 @@ flowchart LR
 | `aws_lb_listener.this["<key>"]`, `aws_lb_listener_certificate.this` | One per entry | `listeners` |
 | `aws_lb_listener.redirect_http` | With an HTTPS listener | `redirect_http` |
 | `aws_lb_listener_rule.this["<listener>/<rule>"]` | One per entry | `listeners[*].rules` |
+| `aws_lb_listener_rule.ecs_release["<listener>/<rule>"]`, `aws_lb_listener.ecs_release["<key>"]` | In place of the two above | `ecs_release = true` |
 | `aws_lb_trust_store.this`, `aws_lb_trust_store_revocation.this` | One per entry | `trust_stores` |
 | Alarms, by [`alarm`](../../observability/cloudwatch/alarm/README.md) | Off | `alarms` |
 
@@ -80,6 +82,19 @@ Before the action, `login` asks for a sign-in with [Cognito](../../security/cogn
 **An HTTP listener that forwards is refused**, because nothing is encrypted. If you need it, for example behind CloudFront inside your VPC, set `allow_plain_http = true`.
 
 More fields of a listener: `certificate_arn`, `more_certificate_arns`, `tls_policy`, `client_certificates`, `response_headers`, `request_header_names`, `alpn_policy` and `tcp_idle_seconds`.
+
+#### Blue/green, canary and linear releases of ECS
+
+`compute/ecs` moves the traffic between two target groups. Terraform must not set it back, so say `ecs_release = true`:
+
+| `type` | Where | Give to `compute/ecs` |
+| --- | --- | --- |
+| `application` | On a rule: `forward_weights = { orders_a = 100, orders_b = 0 }` | `listener_rule_arns["https/orders"]` |
+| `network` | On the listener itself, with the same weights | `listener_arns["<listener>"]` |
+| Test traffic, optional | One more rule or listener with `forward_to = "orders_b"` | The same output |
+
+Terraform then changes everything except the action: also a later change of `login`, `jwt`, `sticky_seconds` or the weights is ignored. For a rule or listener that exists already, move it first, or it is
+deleted and made again: `terraform state mv '<module>.aws_lb_listener_rule.this["https/orders"]' '<module>.aws_lb_listener_rule.ecs_release["https/orders"]'`.
 
 #### Logs
 
@@ -359,6 +374,8 @@ module "load_balancer" {
       algorithm          = "weighted_random"
       anomaly_mitigation = true
     }
+    orders_a = { port = 8080, health_path = "/health" }
+    orders_b = { port = 8080, health_path = "/health" }
     reports = {
       target_type = "lambda"
       targets     = { live = { id = "arn:aws:lambda:eu-west-1:111122223333:function:shop-prod-reports:live" } }
@@ -393,6 +410,12 @@ module "load_balancer" {
         reports = { priority = 30, paths = ["/reports/*"], methods = ["GET"], forward_to = "reports" }
         old     = { priority = 40, hosts = ["old.example.com"], redirect = { host = "shop.example.com" } }
         closed  = { priority = 50, path_patterns = ["^/internal"], response = { status = 404, body = "Not found" } }
+        orders = {
+          priority        = 60
+          hosts           = ["orders.example.com"]
+          forward_weights = { orders_a = 100, orders_b = 0 }
+          ecs_release     = true
+        }
       }
     }
     partners = {
@@ -499,7 +522,8 @@ module "firewall_service" {
 | `arn_suffix` | For dashboards and scaling by requests. | No |
 | `target_group_arns` | Key to ARN. For `compute/ecs` and `compute/ec2`. | No |
 | `target_group_arn_suffixes` | Key to ARN suffix. For dashboards and scaling. | No |
-| `listener_arns` | Key to ARN. For rules of other stacks and VPC links of `integration/api-gateway/http`. | No |
+| `listener_arns` | Key to ARN. For rules of other stacks, VPC links of `integration/api-gateway/http`, and `compute/ecs` with type `network`. | No |
+| `listener_rule_arns` | `"<listener>/<rule>"` to ARN. For blue/green, canary and linear releases of `compute/ecs`. | No |
 | `trust_store_arns` | Key to ARN. For `trust_store_arn` of another call. | No |
 | `alarm_arns` | Alarm key to ARN. For a composite alarm. | No |
 
@@ -510,6 +534,7 @@ module "firewall_service" {
 | `type`, `public`, `application`, `environment`, `name` | **A new load balancer with a new address.** Deletion protection stops it until you turn it off |
 | Removing a subnet, or adding the first or removing the last security group, with `network` | The same |
 | `port`, `protocol`, `target_type` or `vpc_id` of a target group | A new group is made first, then the old one goes. ECS services must be deployed again |
+| The same for a group of a rule or listener with `ecs_release` | **The apply fails**, because the rule still sends to the old group and Terraform leaves it alone. Add two new groups and a new rule, move the service, then remove the old ones |
 | `port` of a listener, rules, weights, certificates | In place |
 
 A name above 32 characters is shortened and gets a hash.

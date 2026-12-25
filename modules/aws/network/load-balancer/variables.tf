@@ -459,7 +459,7 @@ variable "target_groups" {
 }
 
 variable "listeners" {
-  description = "What the load balancer listens to, by a key. port and protocol: HTTPS by default with application, TCP with network. gateway has one listener without them. Exactly one action: forward_to, a key of target_groups or an ARN; forward_weights, several with a weight; redirect; or response. login (Cognito) or jwt comes before it. rules send some requests elsewhere, by priority, hosts, paths, methods, headers, query and source_cidr_blocks. An HTTP listener may only redirect or respond, unless allow_plain_http = true. The README has every field."
+  description = "What the load balancer listens to, by a key. port and protocol: HTTPS by default with application, TCP with network. gateway has one listener without them. Exactly one action: forward_to, a key of target_groups or an ARN; forward_weights, several with a weight; redirect; or response. login (Cognito) or jwt comes before it. rules send some requests elsewhere, by priority, hosts, paths, methods, headers, query and source_cidr_blocks. An HTTP listener may only redirect or respond, unless allow_plain_http = true. ecs_release = true: ECS moves the traffic between two target groups, and Terraform never sets it back. The README has every field."
   type = map(object({
     port                  = optional(number, null)
     protocol              = optional(string, null)
@@ -492,6 +492,7 @@ variable "listeners" {
     request_header_names = optional(map(string), {})
     forward_to           = optional(string, null)
     forward_weights      = optional(map(number), null)
+    ecs_release          = optional(bool, false)
     sticky_seconds       = optional(number, null)
     redirect = optional(object({
       host      = optional(string, "#{host}")
@@ -539,6 +540,7 @@ variable "listeners" {
       rewrite_host       = optional(object({ pattern = string, replacement = string }), null)
       forward_to         = optional(string, null)
       forward_weights    = optional(map(number), null)
+      ecs_release        = optional(bool, false)
       sticky_seconds     = optional(number, null)
       redirect = optional(object({
         host      = optional(string, "#{host}")
@@ -704,6 +706,11 @@ variable "listeners" {
   validation {
     condition     = length([for key, value in var.listeners : key if var.type == "gateway" && length(value.rules) > 0]) == 0
     error_message = "rules do not work with gateway. Invalid keys: ${join(", ", [for key, value in var.listeners : key if var.type == "gateway" && length(value.rules) > 0])}."
+  }
+
+  validation {
+    condition     = length([for key, value in var.listeners : key if value.ecs_release && (var.type != "network" || value.forward_to == null && value.forward_weights == null) || length([for rule in values(value.rules) : rule if rule.ecs_release && (var.type != "application" || rule.forward_to == null && rule.forward_weights == null)]) > 0]) == 0
+    error_message = "ecs_release needs forward_to or forward_weights, on a rule with application and on the listener itself with network. Invalid keys: ${join(", ", [for key, value in var.listeners : key if value.ecs_release && (var.type != "network" || value.forward_to == null && value.forward_weights == null) || length([for rule in values(value.rules) : rule if rule.ecs_release && (var.type != "application" || rule.forward_to == null && rule.forward_weights == null)]) > 0])}."
   }
 
   validation {

@@ -73,6 +73,8 @@ locals {
   listener_certificates = merge([for key, listener in var.listeners : { for label, arn in listener.more_certificate_arns : "${key}/${label}" => { listener = key, certificate_arn = arn } }]...)
   response_headers      = { for key, listener in var.listeners : key => listener.response_headers }
 
+  listener_arns = { for key, listener in merge(aws_lb_listener.this, aws_lb_listener.ecs_release) : key => listener.arn }
+
   rules = merge([
     for listener_key, listener in var.listeners : {
       for key, rule in listener.rules : "${listener_key}/${key}" => merge(rule, { listener = listener_key })

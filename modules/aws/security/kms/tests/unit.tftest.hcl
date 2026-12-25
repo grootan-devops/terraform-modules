@@ -1497,6 +1497,80 @@ run "wrong_partition_arn_fails" {
   expect_failures = [aws_kms_key_policy.this]
 }
 
+run "service_principal_grant_operations" {
+  command = apply
+
+  variables {
+    multi_region = true
+    service_principals = {
+      fargate = {
+        service            = "fargate.amazonaws.com"
+        actions            = ["kms:GenerateDataKeyWithoutPlaintext", "kms:CreateGrant"]
+        encryption_context = { "aws:ecs:clusterAccount" = "111122223333", "aws:ecs:clusterName" = "orders-dev-main" }
+        grant_operations   = ["Decrypt"]
+      }
+    }
+    replicas = {
+      dr = { region = "us-west-2" }
+    }
+  }
+
+  assert {
+    condition = [for s in jsondecode(aws_kms_key_policy.this.policy).Statement : jsonencode(s.Condition) if s.Sid == "Service-fargate-CreateGrant"][0] == jsonencode({
+      "ForAllValues:StringEquals" = { "kms:GrantOperations" = ["Decrypt"] }
+      StringEquals                = { "kms:EncryptionContext:aws:ecs:clusterAccount" = ["111122223333"], "kms:EncryptionContext:aws:ecs:clusterName" = ["orders-dev-main"] }
+    })
+    error_message = "grant_operations must limit the grant like the AWS policy for Fargate, without kms:GrantIsForAWSResource."
+  }
+
+  assert {
+    condition     = [for s in jsondecode(aws_kms_replica_key.this["dr"].policy).Statement : s if s.Sid == "Service-fargate-CreateGrant"] == [for s in jsondecode(aws_kms_key_policy.this.policy).Statement : s if s.Sid == "Service-fargate-CreateGrant"]
+    error_message = "A replica takes the same statement."
+  }
+}
+
+run "service_principal_grant_operations_without_grant_fails" {
+  command = plan
+
+  variables {
+    service_principals = {
+      fargate = { service = "fargate.amazonaws.com", actions = ["kms:Decrypt"], source_accounts = ["111122223333"], grant_operations = ["Decrypt"] }
+    }
+  }
+
+  expect_failures = [var.service_principals]
+}
+
+run "service_principal_grant_operations_value_fails" {
+  command = plan
+
+  variables {
+    service_principals = {
+      fargate = { service = "fargate.amazonaws.com", actions = ["kms:CreateGrant"], source_accounts = ["111122223333"], grant_operations = ["CreateGrant"] }
+    }
+  }
+
+  expect_failures = [var.service_principals]
+}
+
+run "replica_grant_operations_fails" {
+  command = plan
+
+  variables {
+    multi_region = true
+    replicas = {
+      dr = {
+        region = "us-west-2"
+        service_principals = {
+          fargate = { service = "fargate.amazonaws.com", actions = ["kms:CreateGrant"], source_accounts = ["111122223333"], grant_operations = ["*"] }
+        }
+      }
+    }
+  }
+
+  expect_failures = [var.replicas]
+}
+
 run "service_principal_no_condition_fails" {
   command = plan
 

@@ -313,13 +313,14 @@ variable "grant_user_arns" {
 }
 
 variable "service_principals" {
-  description = "Map of stable label to AWS service principal statement. Actions are exact kms: names; wildcards are rejected. Each entry needs at least one of source_accounts, source_arns or encryption_context. kms:CreateGrant is split into its own statement with kms:GrantIsForAWSResource = true."
+  description = "Map of stable label to AWS service principal statement. Actions are exact kms: names; wildcards are rejected. Each entry needs at least one of source_accounts, source_arns or encryption_context. kms:CreateGrant is split into its own statement with kms:GrantIsForAWSResource = true. grant_operations limits it to these operations in place of that condition, as AWS documents for Fargate."
   type = map(object({
     service            = string
     actions            = list(string)
     source_accounts    = optional(list(string), [])
     source_arns        = optional(list(string), [])
     encryption_context = optional(map(string), {})
+    grant_operations   = optional(list(string), [])
   }))
   default  = {}
   nullable = false
@@ -361,6 +362,11 @@ variable "service_principals" {
   validation {
     condition     = (var.key_spec == "SYMMETRIC_DEFAULT" && var.key_usage == "ENCRYPT_DECRYPT") || alltrue([for sp in values(var.service_principals) : length(sp.encryption_context) == 0])
     error_message = "service_principals[*].encryption_context requires key_spec = SYMMETRIC_DEFAULT and key_usage = ENCRYPT_DECRYPT. Set in: ${join(", ", [for key, sp in var.service_principals : key if length(sp.encryption_context) > 0])}."
+  }
+
+  validation {
+    condition     = alltrue([for sp in values(var.service_principals) : length(sp.grant_operations) == 0 || contains(sp.actions, "kms:CreateGrant") && length(setsubtract(sp.grant_operations, ["Decrypt", "DescribeKey", "Encrypt", "GenerateDataKey", "GenerateDataKeyWithoutPlaintext", "ReEncryptFrom", "ReEncryptTo", "RetireGrant"])) == 0])
+    error_message = "service_principals[*].grant_operations needs kms:CreateGrant in actions, and only Decrypt, DescribeKey, Encrypt, GenerateDataKey, GenerateDataKeyWithoutPlaintext, ReEncryptFrom, ReEncryptTo and RetireGrant. Invalid keys: ${join(", ", [for key, sp in var.service_principals : key if !(length(sp.grant_operations) == 0 || contains(sp.actions, "kms:CreateGrant") && length(setsubtract(sp.grant_operations, ["Decrypt", "DescribeKey", "Encrypt", "GenerateDataKey", "GenerateDataKeyWithoutPlaintext", "ReEncryptFrom", "ReEncryptTo", "RetireGrant"])) == 0)])}."
   }
 }
 
@@ -540,6 +546,7 @@ variable "replicas" {
       source_accounts    = optional(list(string), [])
       source_arns        = optional(list(string), [])
       encryption_context = optional(map(string), {})
+      grant_operations   = optional(list(string), [])
     })), null)
   }))
   default  = {}
@@ -597,7 +604,8 @@ variable "replicas" {
       alltrue([for account in sp.source_accounts : can(regex("^[0-9]{12}$", account))]) &&
       alltrue([for arn in sp.source_arns : can(regex("^arn:aws[a-z-]*:[a-z0-9-]+:[a-z0-9-]*:[0-9]*:.+$", arn))]) &&
       length(sp.source_accounts) + length(sp.source_arns) + length(sp.encryption_context) > 0 &&
-      (length(sp.encryption_context) == 0 || (var.key_spec == "SYMMETRIC_DEFAULT" && var.key_usage == "ENCRYPT_DECRYPT"))
+      (length(sp.encryption_context) == 0 || (var.key_spec == "SYMMETRIC_DEFAULT" && var.key_usage == "ENCRYPT_DECRYPT")) &&
+      (length(sp.grant_operations) == 0 || contains(sp.actions, "kms:CreateGrant") && length(setsubtract(sp.grant_operations, ["Decrypt", "DescribeKey", "Encrypt", "GenerateDataKey", "GenerateDataKeyWithoutPlaintext", "ReEncryptFrom", "ReEncryptTo", "RetireGrant"])) == 0)
     )]]))
     error_message = "replicas[*].service_principals must follow the service_principals rules: a valid service, exact non-administrator kms: actions, and at least one valid source_accounts, source_arns or encryption_context (symmetric encryption keys only). Invalid keys: ${join(", ", flatten([for replica_key, replica in var.replicas : [for key, sp in(replica.service_principals == null ? {} : replica.service_principals) : "${replica_key}/${key}" if !(
       can(regex("^[a-z0-9.-]+\\.amazonaws\\.com(\\.cn)?$", sp.service)) &&
@@ -607,7 +615,8 @@ variable "replicas" {
       alltrue([for account in sp.source_accounts : can(regex("^[0-9]{12}$", account))]) &&
       alltrue([for arn in sp.source_arns : can(regex("^arn:aws[a-z-]*:[a-z0-9-]+:[a-z0-9-]*:[0-9]*:.+$", arn))]) &&
       length(sp.source_accounts) + length(sp.source_arns) + length(sp.encryption_context) > 0 &&
-      (length(sp.encryption_context) == 0 || (var.key_spec == "SYMMETRIC_DEFAULT" && var.key_usage == "ENCRYPT_DECRYPT"))
+      (length(sp.encryption_context) == 0 || (var.key_spec == "SYMMETRIC_DEFAULT" && var.key_usage == "ENCRYPT_DECRYPT")) &&
+      (length(sp.grant_operations) == 0 || contains(sp.actions, "kms:CreateGrant") && length(setsubtract(sp.grant_operations, ["Decrypt", "DescribeKey", "Encrypt", "GenerateDataKey", "GenerateDataKeyWithoutPlaintext", "ReEncryptFrom", "ReEncryptTo", "RetireGrant"])) == 0)
     )]]))}."
   }
 }

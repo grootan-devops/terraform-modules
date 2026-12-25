@@ -32,7 +32,7 @@ output "target_group_arns" {
   description = "Key of target_groups to its ARN, for compute/ecs and target_group_arns of compute/ec2. Ready only when the listeners exist, because ECS refuses a group without a load balancer."
   type        = map(string)
   value       = { for key, group in aws_lb_target_group.this : key => group.arn }
-  depends_on  = [aws_lb_listener.this, aws_lb_listener_rule.this]
+  depends_on  = [aws_lb_listener.this, aws_lb_listener.ecs_release, aws_lb_listener_rule.this, aws_lb_listener_rule.ecs_release]
 }
 
 output "target_group_arn_suffixes" {
@@ -42,9 +42,15 @@ output "target_group_arn_suffixes" {
 }
 
 output "listener_arns" {
-  description = "Key of listeners to its ARN, for rules of other stacks and VPC links of integration/api-gateway/http."
+  description = "Key of listeners to its ARN, for rules of other stacks, VPC links of integration/api-gateway/http, and with type network for listener_rule_arn of compute/ecs."
   type        = map(string)
-  value       = { for key, listener in aws_lb_listener.this : key => listener.arn }
+  value       = local.listener_arns
+}
+
+output "listener_rule_arns" {
+  description = "\"<listener>/<rule>\" to the ARN of the rule, for listener_rule_arn and test_listener_rule_arn of compute/ecs."
+  type        = map(string)
+  value       = { for key, rule in merge(aws_lb_listener_rule.this, aws_lb_listener_rule.ecs_release) : key => rule.arn }
 }
 
 output "trust_store_arns" {

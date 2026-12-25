@@ -100,7 +100,7 @@ allow only domains whose traffic belongs to Lattice.
 | Your app runs on | Target group |
 | --- | --- |
 | Lambda | `{ type = "LAMBDA", targets = { live = { id = module.fn.alias_arn } } }`. Use an alias, so that a new version needs no change here |
-| ECS | `{ type = "IP", vpc_id = ... }` without targets. Give `target_group_arns["<service>/<group>"]` to the ECS service (`vpc_lattice_configurations`), which registers its tasks. `compute/ecs` has no input for it yet |
+| ECS | `{ type = "IP", vpc_id = ... }` without targets. Give `target_group_arns["<service>/<group>"]` to `vpc_lattice` of the app in `compute/ecs`, which registers its containers |
 | EC2 with Auto Scaling | `{ type = "INSTANCE", vpc_id = ... }` without targets. Give the ARN to the Auto Scaling group as traffic source |
 | Single servers | `{ type = "INSTANCE", vpc_id = ..., targets = { first = { id = "i-..." } } }` |
 | Fixed addresses in a VPC | `{ type = "IP", vpc_id = ..., targets = { first = { id = "10.0.0.10" } } }` |
