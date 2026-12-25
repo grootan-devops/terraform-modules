@@ -37,7 +37,7 @@ changed, and AWS builds many resources again.** Read the README of a module befo
 - **Breaking:** `database/rds/postgres` is now `database/rds/instance`, new from scratch, for every engine of RDS. The password comes from a secret of yours and is no
   longer in the state. See "Move from 3.1.0" in its README for how a running database stays.
 - **Breaking:** `database/rds/proxy` is new from scratch, also for MySQL, MariaDB, SQL Server and Aurora. Login with IAM is on by default. The proxy itself stays.
-- **Breaking:** `database/elasticache/valkey` is now `database/elasticache/cluster`, with Redis OSS and Memcached, users, auto scaling and copies in other Regions.
+- **Breaking:** `database/elasticache/valkey` is now `database/elasticache` with `type = "cluster"`, with Redis OSS and Memcached, users, auto scaling and copies in other Regions.
   Apps must log in now. A running cache can stay, see its README.
 - **Breaking:** `network/alb` is now `network/load-balancer`, new from scratch. One module makes every kind: `type` is `application`, `network` or `gateway`. It is private and
   protected against deletion by default. **AWS makes a new load balancer with a new DNS name.** Build the new one first, then change DNS.
@@ -62,6 +62,9 @@ changed, and AWS builds many resources again.** Read the README of a module befo
   `storage/backup`. EventBridge ignores `$or` with one entry, so these alerts never came.
 - **Breaking:** `compute/lambda` is new from scratch. Your pipeline releases the code and moves the alias, or Terraform does with `code.managed_by = "terraform"`. The role gets only the rights that the inputs need. New: Kafka, MQ and DocumentDB as sources, durable runs, layers, S3 Files, managed servers, warm copies that scale by load or time, a role for the pipeline and alarms. `arm64` is the default. Security groups are only taken by ID.
 - **Breaking:** `analytics/glue` is new from scratch. Every job and crawler has its own role with only the data that you name, also for bronze, silver and gold in S3 Tables. New: tables with clean-up, quality rules, triggers, workflows, schemas, streaming jobs, alarms and alerts. Encryption of the catalog moved to `account-settings/data-catalog`. Jobs, crawlers and connections are made again. **Databases are made again too, unless you set `databases[*].name` to the old name and import them.**
+- **Breaking:** `analytics/redshift` is new from scratch. One module makes both kinds: `type` is `serverless` (default) or `cluster`, with nodes that you choose. The main password comes from a secret of yours. New: usage limits, a role with only the data that you name, zero-ETL, datashares, private entrances, snapshots, pause and resume, alarms and alerts. All inputs and outputs have new names. **Make a snapshot before you move a running warehouse, or Terraform deletes it with its data.**
+- **Breaking:** `analytics/opensearch/serverless` is new from scratch. `collection.type` is now `type` with `search`, `time_series` or `vector`, `collection_group` is `capacity` and `existing_group`, `network` has `public` and `bedrock`, and `data_plane_policy_json` is `user_policy_json`. The limit is 8 compute units each by default, not 96. A changed name, type, key or group stops the plan. Moving a collection that exists was not tested: copy its data first.
+- `analytics/opensearch/ingestion`: new module that collects records from apps, OpenTelemetry, S3, Kinesis, DynamoDB and Kafka, changes them and loads them into OpenSearch and S3. It costs money by the hour, also without records.
 - **Breaking:** `analytics/opensearch/domain` is new from scratch, only for OpenSearch 3.x. All inputs and outputs have new names. Give it your security groups and `admin_role_arn`; a master user with a password is gone. New: coordinator, warm and cold nodes, JWT, IAM Identity Center, dictionaries and plugins, entrances for other VPCs and accounts, connections between domains, alarms and alerts. A new name, key or network is refused at plan, because AWS would delete the data. To keep a running domain, set `domain_name` to its name and keep its key and network.
 - **Breaking:** `analytics/firehose` is new from scratch. `bucket` is always needed, and `destination` takes one of `s3`, `iceberg`, `redshift`, `opensearch`, `opensearch_serverless`, `splunk` and `https`. New: Iceberg tables in S3 Tables and Glue, Kafka as the source, folders by a field, own stream names and a copy of the original records. The error log is off by default. The name of the role changes, so streams to OpenSearch are made again: stop the senders and let the buffer empty first.
 - **Breaking:** `analytics/kinesis` is new from scratch. `producer_role_arns` and `consumer_role_arns` are now `allow`, also for other accounts, and `consumers[*].role_arns` is `principal_arns`. `consumer_policy_json` is now `reader_policy_json`, and `consumer_efo_policy_json` is `consumer_policy_jsons`; `stream_arn` and `kms_key_arn` are gone. New: longer retention, warm throughput, the key of AWS and alarms for full shards. A stream with the same name stays; a new name stops the plan.
@@ -78,12 +81,12 @@ changed, and AWS builds many resources again.** Read the README of a module befo
 - **Breaking:** the database modules create no security group any more. Give them yours in `security_group_ids`.
 - Logs are off by default and kept for 3 days. Only VPC flow logs are on, and logs that AWS always writes.
 - Alarms and alerts are optional and off by default.
-- Scaling by time: `schedules` in `database/rds/aurora`, `database/neptune`, `database/elasticache/cluster`, `database/dynamodb`, `database/keyspaces` and `compute/lambda`, off by default.
+- Scaling by time: `schedules` in `database/rds/aurora`, `database/neptune`, `database/elasticache`, `database/dynamodb`, `database/keyspaces` and `compute/lambda`, off by default.
 
 ### Added
 
 - Database: `dax`, a cache in front of DynamoDB tables, with its role, encryption, alarms and policies for the apps, `keyspaces`, a keyspace with
-  its tables for Apache Cassandra clients, `rds/aurora`, `dsql`, `elasticache/serverless`, `memorydb` and `neptune`.
+  its tables for Apache Cassandra clients, `rds/aurora`, `dsql`, `elasticache` (`type = "serverless"`, its default), `memorydb` and `neptune`.
 - Network: `security-group`, `ipam`, `vpc-endpoint`, `vpc-endpoint-service`, `vpc-lattice`, `vpc-peering`, `transit-gateway/hub`,
   `transit-gateway/vpc-attachment`, `vpn`, `client-vpn`, `global-accelerator`, `traffic-mirror`, `route53/dns-firewall`, `route53/resolver`,
   `route53/zone` and `arc`. `route53/zone` holds records, each with a description that says why it exists, health checks, every

@@ -59,7 +59,7 @@ module "logs_key" {
 | A server, or a group of servers | `compute/ec2`, with `network/vpc`, `network/security-group` and `security/kms` |
 | Servers with the newest patches | `security/ssm/patching`. For your own rules on every server: `account-settings/ssm` |
 | A relational database | `database/rds/aurora` for PostgreSQL or MySQL, or `database/rds/instance` for one server, also with MariaDB, Oracle, SQL Server or Db2 |
-| A cache | `database/elasticache/serverless` |
+| A cache | `database/elasticache` |
 | Logs and alarms | `observability/cloudwatch/log-group`, `observability/cloudwatch/alarm`, `integration/sns` |
 | Logs and metrics of all accounts in one place | `observability/cloudwatch/cross-account-observability` |
 | To test if an app survives a failure | `observability/resilience-hub` |
@@ -82,10 +82,12 @@ These have a fixed price, also without traffic, and one can serve many. Look for
 | --- | --- | --- |
 | `database/dax` | Many DynamoDB tables | Apps must not reach the tables of each other |
 | `database/rds/instance`, `database/rds/aurora` | Several databases of small apps | Much load, or another version or restore |
-| `database/elasticache/cluster`, `database/memorydb` | Many apps, each with its own user and keys | Much memory or load, or Memcached |
+| `database/elasticache` with `type = "cluster"`, `database/memorydb` | Many apps, each with its own user and keys | Much memory or load, or Memcached |
 | `database/neptune` | Several apps on the same graph | Another graph |
 | `database/documentdb` | Several databases of small apps, each with its own user | Much load, or another version or restore |
 | `analytics/opensearch/domain` | Several small apps, each with own indexes and roles | Much load, another version, or data that must stay apart |
+| `analytics/opensearch/serverless` | Many collections of one type, through `existing_group` | An app that needs its own limit of cost or speed |
+| `analytics/redshift` with `type = "cluster"` | Reports of several teams, each with its own database | Teams that must not slow each other down, or another restore |
 | `network/vpc` with `nat` | Many VPCs, through `network/transit-gateway/hub` | Much traffic: the transit gateway also charges each GB |
 | `network/vpc-endpoint` | Many VPCs, see "Central endpoints" in its README | The VPCs are not connected |
 | `network/transit-gateway/hub`, `network/client-vpn`, `network/vpn`, `network/vpc-lattice` | Many VPCs and accounts | Networks that must never meet |
@@ -102,12 +104,11 @@ These have a fixed price, also without traffic, and one can serve many. Look for
 
 Not shareable: `database/rds/proxy` (one for each database, turn it on there with `proxy`), the caches of `integration/api-gateway/rest` and
 `integration/appsync/graphql`, `network/transit-gateway/vpc-attachment`, and the paid parts of `network/traffic-mirror` and
-`observability/resilience-hub`. The other modules are free or mostly cost by use. The analytics modules were not checked for this yet.
+`observability/resilience-hub`. The other modules are free or mostly cost by use.
 
 ## 2. All modules
 
-125 modules. All of them follow the current standard, with a full example and the same README layout, except 2 modules in
-[Data and analytics](#data-and-analytics).
+125 modules. All of them follow the current standard, with a full example and the same README layout.
 
 ### Organization
 
@@ -218,8 +219,7 @@ Settings that exist once for a whole account, or once for each Region of it.
 | [`database/dsql`](database/dsql) | Aurora DSQL | Serverless SQL database for PostgreSQL apps, in one Region or in two that both write, closed for the internet by default |
 | [`database/dynamodb`](database/dynamodb) | DynamoDB | One key-value table with indexes, copies in other Regions, streams, access for other accounts, and filling from S3 or a backup |
 | [`database/dax`](database/dax) | DynamoDB Accelerator | A cache in front of DynamoDB tables, for very fast reads. You pay for each node, also without traffic |
-| [`database/elasticache/serverless`](database/elasticache/serverless) | ElastiCache | A cache that grows by itself, without nodes: Valkey, Redis OSS or Memcached |
-| [`database/elasticache/cluster`](database/elasticache/cluster) | ElastiCache | A cache with nodes that you choose: Valkey, Redis OSS or Memcached, also over several Regions |
+| [`database/elasticache`](database/elasticache) | ElastiCache | A cache with Valkey, Redis OSS or Memcached: it grows by itself (`serverless`), or has nodes that you choose (`cluster`), also over several Regions |
 | [`database/memorydb`](database/memorydb) | MemoryDB | A durable database in memory with Valkey or Redis OSS, in one Region or several. You pay for each node, also without traffic |
 | [`database/documentdb`](database/documentdb) | DocumentDB | Documents for MongoDB clients, serverless or with fixed instances, with restore, clones and copies in other Regions. You pay for each instance, also without traffic |
 | [`database/neptune`](database/neptune) | Neptune | A graph database, serverless or with fixed instances, with IAM login, auto scaling and copies in other Regions. Also private access, policies and alarms for graphs of Neptune Analytics |
@@ -271,9 +271,6 @@ Settings that exist once for a whole account, or once for each Region of it.
 
 ### Data and analytics
 
-`analytics/pipeline`, `glue`, `athena`, `lake-formation`, `kinesis`, `firehose` and `opensearch/domain` are finished. The others wait for their rework: their inputs may still change, and the tests
-of some fail. Run `make verify MODULE=<path>` before you use one of them for the first time.
-
 | Module | Service | What it does |
 | --- | --- | --- |
 | [`analytics/kinesis`](analytics/kinesis) | Kinesis | A stream of live data that several apps read, each at its own pace, also from other accounts |
@@ -282,9 +279,10 @@ of some fail. Run `make verify MODULE=<path>` before you use one of them for the
 | [`analytics/glue`](analytics/glue) | Glue | Spark jobs that extract, clean and join data, crawlers, connections, the list of tables, quality rules, triggers and schemas |
 | [`analytics/athena`](analytics/athena) | Athena | SQL on files in S3, Glue tables and S3 Tables, with a limit for each query, saved queries and policies for users |
 | [`analytics/lake-formation`](analytics/lake-formation) | Lake Formation | Who may see which table, column or row of a data lake, by name or by tag, also for other accounts |
-| [`analytics/redshift`](analytics/redshift) | Redshift Serverless | A data warehouse. Not with nodes that you choose |
+| [`analytics/redshift`](analytics/redshift) | Redshift | A data warehouse for reports, serverless or with nodes that you choose |
 | [`analytics/opensearch/domain`](analytics/opensearch/domain) | OpenSearch Service | Search, logs and vectors on servers that you choose, with dashboards. **Has a fixed price per hour** |
-| [`analytics/opensearch/serverless`](analytics/opensearch/serverless) | OpenSearch Serverless | The same without nodes, also for vectors |
+| [`analytics/opensearch/serverless`](analytics/opensearch/serverless) | OpenSearch Serverless | Search, logs and vectors without servers. No compute cost without load |
+| [`analytics/opensearch/ingestion`](analytics/opensearch/ingestion) | OpenSearch Ingestion | Collects, changes and loads records into OpenSearch and S3. **Has a price by the hour, also without records** |
 
 ### AI
 
@@ -306,14 +304,7 @@ of some fail. Run `make verify MODULE=<path>` before you use one of them for the
 
 ## 3. Supported, but no module yet
 
-**Planned with the rework of the analytics modules.** They do not exist yet:
-
-| Planned module | What it will do |
-| --- | --- |
-| `analytics/redshift/cluster` | Redshift with nodes. Today's `analytics/redshift` becomes `analytics/redshift/serverless` |
-| `analytics/opensearch/ingestion` | Collects, changes and loads data into OpenSearch |
-
-**Later.** These are not part of the current rework. We would build them when a project needs them:
+We would build these when a project needs them.
 
 | Service | What it is | Until then |
 | --- | --- | --- |
@@ -344,7 +335,6 @@ Parts of a service that the modules do not cover:
 | EKS | Control plane, managed node groups, add-ons, access, Pod Identity, Fargate profiles, Argo CD, ACK and kro | Auto Mode |
 | ElastiCache | Valkey, Redis OSS and Memcached, with and without nodes | Reserved nodes, Outposts |
 | Neptune | Neptune Database, and what a graph of Neptune Analytics needs around it | Making the graph itself: you do it with one AWS CLI command, because the provider has only the deprecated size setting |
-| Redshift | Serverless | Clusters with nodes: planned, see above |
 | Systems Manager | Parameters, patching, documents, State Manager, maintenance windows, sessions, inventory | OpsCenter, Automation runs, hybrid activations (their code would be in the state) |
 | Transit Gateway | VPCs, VPN, peering, metering | Multicast, Connect (GRE), policy tables |
 | Global Accelerator | Standard accelerators | Custom routing: it blocks all traffic until allowed, and Terraform cannot allow it. A load balancer in another account needs one plain resource there |
@@ -433,5 +423,4 @@ list. If a project needs one, decide first and then move it to section 3.
 ## Keep this page up to date
 
 - **New, renamed or removed module:** change section 2, and section 1 if it is the best answer for a task.
-- **Reworked analytics module:** when all are done, remove the notes about the rework from section 2 and "Data and analytics".
 - **Decision for or against a service:** move it to section 3, 4 or 5, with the reason.

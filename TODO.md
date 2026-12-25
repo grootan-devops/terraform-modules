@@ -52,7 +52,7 @@ Only open work. What is built is in the README of each module, in the table "Bas
 - [ ] `database/rds/proxy`: look if `availability` gets data and which value `TargetRole` has, then use it for `connections` and `pinned`, which now add writer and
   readers. Look if the CLI can empty the pinning filter
 - [ ] `database/dsql`: look if alerts arrive, above all `policy_changed`, if the alarm `connections` gets data, and change a setting while the cluster is idle
-- [ ] `database/elasticache/cluster` and `serverless`: look if a second plan is empty with users, and try the move from 3.1.0
+- [ ] `database/elasticache`: look if a second plan is empty with users, for both types, and try the move from 3.1.0
 - [ ] `database/memorydb`: log in with IAM, look if `memory` and `global_lag` get data, if an alert for a changed access list arrives, and how a destroy ends with a final
   snapshot and with two Regions
 - [ ] `database/neptune`: a joined Region with `aws_key`, the parameter group of readers made by auto scaling, and an empty plan after a planned failover. Also make a
@@ -63,7 +63,7 @@ Only open work. What is built is in the README of each module, in the table "Bas
 - [ ] `compute/lambda`: a second plan that shows no change, a release by the deployer role, each event source, `capacity_provider` with an own key and without an alias, S3 Files, durable runs with an own key, and if the spillover metric has the dimension `FunctionName` alone
 - [ ] `compute/lambda`: `provisioned_scaling` by load and by schedule, a second plan after AWS changed the number, and a higher `provisioned_concurrency` with only schedules
 - [ ] `compute/lambda`: `release` with the deployer role: canary, linear, a test function, an alarm that takes the old version back, and a release together with `provisioned_concurrency`
-- [ ] Scaling with `schedules` in `database/{rds/aurora,neptune,elasticache/cluster,dynamodb,keyspaces}`: a schedule that runs, and a second plan after it that shows no change
+- [ ] Scaling with `schedules` in `database/{rds/aurora,neptune,elasticache,dynamodb,keyspaces}`: a schedule that runs, and a second plan after it that shows no change
 - [ ] `compute/ecs`: an app on Fargate with an own key, a second plan after a canary and linear release, a queue that starts the first copy from 0, a schedule that runs, taking away the last hook or Service Connect, moving an app between Fargate and servers, `terraform state mv` for `managed_by`, and for managed servers the key of their disks and the dimensions of `<label>_full`
 - [ ] `account-settings/ecs`: a destroy with `fargate_update_windows`, and `ipv6_addresses`
 - [ ] `compute/batch`: servers with a key of yours, access to an EKS cluster, and the account condition in the trust of the execution role
@@ -91,6 +91,9 @@ Only open work. What is built is in the README of each module, in the table "Bas
 - [ ] `account-settings/data-catalog`: the encryption role with a table that a user without key rights opens, if Glue sends `aws:SourceAccount` for it, a second plan with `aws_key` that shows no change, a change of `default_access` both ways, `cross_account_version = 5` and then a destroy, a role of another account through `catalog_access`, and the alerts
 - [ ] `analytics/pipeline`: a run of every block, two runs at the same time with `wait` and `skip` (the format of `StartDate` in `ListExecutions`), a failure stage, `for_each` with `continue`, an approval by mail, an `athena` step that writes to S3 Tables, a crawler that already works, each trigger, and the names of the errors that are repeated by themselves
 - [ ] `analytics/glue`: a job that reads bronze and writes silver in S3 Tables and is refused for gold, `lake_formation`, bookmarks, a JDBC connection with a secret ARN and a network, a Kinesis stream, the two log groups of a job, a crawler, `optimize`, each alert, and a second plan that shows no change after a job wrote to an Iceberg table
+- [ ] `analytics/redshift`: both types, a login and a query by a role with `client_policy_json`, `COPY` with `data_access`, S3 Tables, zero-ETL from DynamoDB and Aurora, `price_performance` on and off again, the principal of `alerts`, `backup_copy` with a key, a paused cluster, and a second plan that shows no change
+- [ ] `analytics/opensearch/serverless`: a second plan that shows no change, also with `aws_key`, a request through a VPC endpoint `aoss-data`, a knowledge base of Bedrock and Firehose with a NextGen collection, a role that does not exist yet in `writer_arns`, and the alarms of the group
+- [ ] `analytics/opensearch/ingestion`: each source and sink, a private NextGen collection with the network policy that AWS makes, a second plan that shows no change, Kafka without `AlterCluster`, the names of the metrics, and if the trust can name the account
 - [ ] `analytics/opensearch/domain`: the policy of the log groups, which AWS checks when logs are turned on, a second plan that shows no change, a lower `engine_version`, which must fail and keep the domain, each login, `standby` with warm and cold nodes, a dictionary, `vpc_endpoints`, a connection to another account, and `ai` on and off
 - [ ] `analytics/firehose`: records into S3 Tables with the role limited to one namespace, in IAM mode and with Lake Formation, `route` with a fixed name and with a field, a Glue table in a normal bucket, `partition_by` with `split_json`, `add_newline`, a function, `vpc` with rights on single subnets and security groups, Kafka, Redshift Serverless with a secret, each alarm, if the trust can name the account, and a second plan that shows no change
 - [ ] `analytics/kinesis`: a second plan that shows no change, also with `warm_mib_per_second` in an account with On-demand Advantage and after it is removed, more than 5 consumers in one apply, a writer and a reader of another account with your key, and a change of key while records are read
@@ -156,6 +159,9 @@ Check again after an upgrade. Not possible in 6.75.0:
 - [ ] `security/macie`: automated discovery, and lists of allowed texts
 - [ ] `account-settings/data-catalog`: other accounts and apps for the connection to IAM Identity Center, `IdpSettings`, and auto-discovery of the catalog
 - [ ] `analytics/glue`: worker types with `.GRAVITON`, connections with `INSTANCE_URL` (Salesforce, Zendesk and more), zero-ETL integrations, and schedules for quality rules
+- [ ] `analytics/redshift`: a final snapshot, restore and copies to another Region for serverless, IAM Identity Center, IPv6, and an own host name for a cluster
+- [ ] `analytics/opensearch/serverless`: deletion protection, and a new key for a collection that exists
+- [ ] `analytics/opensearch/ingestion`: "Attach to VPC", for DocumentDB and own servers as a source
 - [ ] `analytics/opensearch/domain`: managed disaster recovery, the engine mode `OPTIMIZED`, pausing of snapshots, outgoing traffic through the VPC, and a write-only password
 - [ ] `analytics/firehose`: tables and columns that Firehose makes by itself, when they are no longer a preview
 - [ ] `analytics/kinesis`: queues, streaming tables and delivery to S3
@@ -166,6 +172,7 @@ Check again after an upgrade. Not possible in 6.75.0:
 - [ ] `storage/s3/files`: `forceDelete`, when the provider has it
 - [ ] `storage/efs`: more than one copy
 - [ ] `analytics/glue`: retention and key of the shared log groups `/aws-glue/crawlers` and `/aws-glue/iceberg-...`, best once per account and Region
+- [ ] SAML and IAM Identity Center for OpenSearch Serverless (`aws_opensearchserverless_security_config`) in an account-settings module
 - [ ] The service-linked role `AWSServiceRoleForAmazonOpenSearchService`, once per account, best in an account-settings module
 - [ ] `aws_kinesis_account_settings` (On-demand Advantage) in an account-settings module. It commits the account to a minimum price
 - [ ] `storage/s3/express`: a limit to the account for `lifecycle.s3.amazonaws.com`, when AWS documents one
