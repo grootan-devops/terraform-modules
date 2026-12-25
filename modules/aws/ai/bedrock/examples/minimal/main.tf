@@ -10,19 +10,14 @@ terraform {
 }
 
 provider "aws" {
-  region = "us-east-1"
+  region = "eu-central-1"
 }
 
-# The key comes from security/kms at the root of the stack.
-module "bedrock" {
+module "assistant" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/ai/bedrock?ref=<version>"
 
   application = "shop"
-  environment = "dev"
+  environment = "prod"
   name        = "assistant"
-  kms_key_arn = "arn:aws:kms:us-east-1:111122223333:key/1234abcd-12ab-34cd-86ef-1234567890ab"
-}
-
-output "guardrail_arn" {
-  value = module.bedrock.arn
+  kms_key_arn = "arn:aws:kms:eu-central-1:111122223333:key/11111111-1111-4111-8111-111111111111"
 }

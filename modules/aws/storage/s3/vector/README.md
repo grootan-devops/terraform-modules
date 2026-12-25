@@ -66,74 +66,38 @@ A Bedrock knowledge base keeps the text of each chunk and its own data in the me
 `AMAZON_BEDROCK_METADATA`. Both must be non-filterable, and they cannot be added after the index exists.
 `for_bedrock = true` adds them, so 8 of the 10 keys are left for you. Use one index for each knowledge base.
 
-`ai/bedrock` of this repository cannot use S3 Vectors yet. Create the knowledge base with
-`aws_bedrockagent_knowledge_base` and `type = "S3_VECTORS"`, or in the console, and give it
-`index_arns["<name>"]`.
-
-The service role of the knowledge base, for the `documents` index of the
-[complete example](#complete-production-example):
+[`ai/knowledge-base`](../../../ai/knowledge-base/README.md) takes the ARN of the index, and makes the role with the rights for it:
 
 ```hcl
-module "bedrock_role" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
+module "knowledge_base" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/ai/knowledge-base?ref=<version>"
 
-  application      = "shop"
-  environment      = "prod"
-  name             = "knowledge-bedrock"
-  trusted_services = ["bedrock.amazonaws.com"]
+  application = "shop"
+  environment = "prod"
+  name        = "products"
+  type        = "vector"
+  kms_key_arn = module.kms.arn
 
-  trust_conditions = {
-    "bedrock.amazonaws.com" = {
-      source_accounts = ["111122223333"]
-      source_arns     = ["arn:aws:bedrock:us-east-1:111122223333:knowledge-base/*"]
+  embedding = {
+    model_arn  = "arn:aws:bedrock:us-east-1::foundation-model/amazon.titan-embed-text-v2:0"
+    dimensions = 1024
+  }
+
+  store = {
+    s3_vectors = {
+      index_arn   = module.vectors.index_arns["documents"]
+      kms_key_arn = module.kms.arn
     }
   }
 
-  inline_policies = {
-    vectors = {
-      statements = {
-        Vectors = {
-          actions = [
-            "s3vectors:DeleteVectors", "s3vectors:GetIndex", "s3vectors:GetVectors", "s3vectors:PutVectors",
-            "s3vectors:QueryVectors",
-          ]
-          resources = [module.vectors.index_arns["documents"]]
-        }
-
-        Key = {
-          actions   = ["kms:Decrypt"]
-          resources = [module.kms.arn]
-        }
-      }
-    }
-
-    sources = {
-      statements = {
-        Embed = {
-          actions   = ["bedrock:InvokeModel"]
-          resources = ["arn:aws:bedrock:us-east-1::foundation-model/amazon.titan-embed-text-v2:0"]
-        }
-
-        ListSources = {
-          actions   = ["s3:ListBucket"]
-          resources = ["arn:aws:s3:::shop-prod-documents"]
-        }
-
-        ReadSources = {
-          actions   = ["s3:GetObject"]
-          resources = ["arn:aws:s3:::shop-prod-documents/*"]
-        }
-      }
-    }
+  data_sources = {
+    files = { s3 = { bucket_arn = "arn:aws:s3:::shop-prod-documents" } }
   }
 }
 ```
 
-- The `vectors` statements are the ones that AWS lists for this role. Instead of them, a role for every index of the
-  bucket can take `reader_policy_json` and `writer_policy_json`.
-- The role is in the same account as the key, so its IAM policy is enough: the key policy needs no statement for
-  Bedrock. It still needs the one for `indexing.s3vectors.amazonaws.com`.
-- A customer managed key on the source bucket needs `kms:Decrypt` on that key too.
+- `dimensions` must be the `dimension` of the index.
+- The key policy still needs the statement for `indexing.s3vectors.amazonaws.com`.
 - Limits of Bedrock with S3 Vectors: semantic search only, `float32` only, and at most 1 KB of your own metadata and
   35 metadata keys for each vector. Large or hierarchical chunks can reach the metadata limit.
 - Not tested with a real knowledge base.

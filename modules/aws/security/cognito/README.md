@@ -799,7 +799,7 @@ module "search_login" {
 | --- | --- | --- |
 | `id` | ID of the user pool. For `integration/appsync/graphql` and `analytics/opensearch/domain` | No |
 | `arn` | ARN of the user pool. For `network/load-balancer`, `network/waf` and `security/verified-permissions` | No |
-| `issuer_url` | Address that signs the tokens. For `integration/api-gateway/http`, and with `/.well-known/openid-configuration` for `ai/bedrock-agentcore` | No |
+| `issuer_url` | Address that signs the tokens. For `integration/api-gateway/http`, and with `/.well-known/openid-configuration` for `ai/agentcore/agent` | No |
 | `client_ids` | Label to client ID. For `network/load-balancer` and `integration/api-gateway/http` | No |
 | `sign_in_domain` | Your own domain, or else the prefix. For `network/load-balancer`. `null` without `domain` | No |
 | `custom_domain_target` | `name` and `zone_id` for the alias record in Route 53. `null` without `domain.custom` | No |

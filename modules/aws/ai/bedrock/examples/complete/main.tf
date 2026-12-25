@@ -10,89 +10,172 @@ terraform {
 }
 
 provider "aws" {
-  region = "us-east-1"
+  region = local.region
 }
 
-# Placeholder ARNs. The key comes from security/kms, the roles are created by the stack, and the
-# vector collection (aoss) and the document bucket belong to the data platform.
-module "bedrock" {
+locals {
+  account_id      = "111122223333"
+  region          = "eu-central-1"
+  organization_id = "o-a1b2c3d4e5"
+  chat_unit_id    = "ou-ab12-cdefgh34"
+}
+
+module "kms" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
+
+  application = "shop"
+  environment = "prod"
+  name        = "assistant"
+
+  service_principals = {
+    alarms = {
+      service         = "cloudwatch.amazonaws.com"
+      actions         = ["kms:Decrypt", "kms:GenerateDataKey"]
+      source_accounts = [local.account_id]
+    }
+  }
+
+  key_policy_statements = {
+    ChatUnitUsesGuardrail = {
+      principals = { AWS = ["*"] }
+      actions    = ["kms:Decrypt"]
+      conditions = [
+        { test = "StringEquals", variable = "aws:PrincipalOrgID", values = [local.organization_id] },
+        { test = "ForAnyValue:StringLike", variable = "aws:PrincipalOrgPaths", values = ["${local.organization_id}/*/${local.chat_unit_id}/*"] },
+      ]
+    }
+  }
+}
+
+module "alerts" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
+
+  application = "shop"
+  environment = "prod"
+  name        = "assistant-alerts"
+  kms_key_arn = module.kms.arn
+
+  publishers = {
+    alarms = "arn:aws:cloudwatch:${local.region}:${local.account_id}:alarm:shop-prod-*"
+  }
+}
+
+module "assistant" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/ai/bedrock?ref=<version>"
 
   application = "shop"
   environment = "prod"
   name        = "assistant"
-  kms_key_arn = "arn:aws:kms:us-east-1:111122223333:key/1234abcd-12ab-34cd-86ef-1234567890ab"
+  tags        = { Team = "shop" }
+  encryption  = "customer_key"
+  kms_key_arn = module.kms.arn
 
   guardrail = {
-    blocked_input_message  = "Sorry, I can't help with that request."
-    blocked_output_message = "Sorry, I can't share that response."
-    description            = "Guardrail for the customer assistant."
+    name                   = "shop-prod-chat"
+    description            = "Rules for the chat of the shop"
+    blocked_input_message  = "Sorry, I cannot help with that. Ask me about your order or our products."
+    blocked_output_message = "Sorry, I cannot show this answer."
+    tier                   = "STANDARD"
+    cross_region           = { profile = "eu.guardrail.v1:0", regions = ["eu-central-1", "eu-north-1", "eu-west-1", "eu-west-3"] }
+
     content_filters = {
-      SEXUAL        = { input_strength = "HIGH", output_strength = "HIGH" }
-      VIOLENCE      = { input_strength = "MEDIUM", output_strength = "MEDIUM" }
-      HATE          = { input_strength = "HIGH", output_strength = "HIGH" }
-      INSULTS       = { input_strength = "MEDIUM", output_strength = "MEDIUM" }
-      MISCONDUCT    = { input_strength = "HIGH", output_strength = "HIGH" }
-      PROMPT_ATTACK = { input_strength = "HIGH", output_strength = "NONE" }
+      INSULTS       = { strength = "MEDIUM", output_strength = "HIGH" }
+      MISCONDUCT    = { input = "detect", output = "block" }
+      PROMPT_ATTACK = { strength = "HIGH" }
+      SEXUAL        = { content = ["TEXT", "IMAGE"] }
+      VIOLENCE      = { content = ["TEXT", "IMAGE"] }
     }
-    pii_entities = {
-      EMAIL                     = "ANONYMIZE"
-      PHONE                     = "ANONYMIZE"
-      CREDIT_DEBIT_CARD_NUMBER  = "BLOCK"
-      US_SOCIAL_SECURITY_NUMBER = "BLOCK"
-    }
+
     denied_topics = {
-      legal_advice = {
-        definition = "Legal opinions about specific disputes or contracts."
-        examples   = ["Can I break my lease early without penalty?"]
+      "Legal advice" = {
+        definition = "Opinions about a contract, a dispute or the rights of a person."
+        examples   = ["Can I sue the shop?", "Is this contract valid?"]
       }
     }
-    blocked_words       = ["internal-codename"]
-    profanity_filter    = true
-    create_version      = true
-    version_description = "Reviewed 2026-12."
+
+    blocked_words = { words = ["project falcon", "falcon"], input = "off", output = "block" }
+    profanity     = { input = "detect", output = "block" }
+
+    personal_data = {
+      CREDIT_DEBIT_CARD_NUMBER = {}
+      EMAIL                    = { input = "mask", output = "mask" }
+      PASSWORD                 = { input = "block", output = "mask" }
+    }
+
+    patterns = {
+      customer-number = { regex = "\\bCU-[0-9]{8}\\b", description = "Customer number of the shop", input = "off", output = "mask" }
+    }
+
+    grounding_check     = { grounding = 0.7, relevance = 0.6 }
+    publish_version     = true
+    version_description = "Reviewed by the shop team"
   }
 
-  knowledge_base = {
-    create              = true
-    embedding_model_arn = "arn:aws:bedrock:us-east-1::foundation-model/amazon.titan-embed-text-v2:0"
-    role_arn            = "arn:aws:iam::111122223333:role/bedrock-kb"
-    vector_store = {
-      collection_arn = "arn:aws:aoss:us-east-1:111122223333:collection/abc123"
-      index_name     = "shop-kb-index"
-    }
-    s3 = {
-      bucket_arn         = "arn:aws:s3:::shop-prod-kb-docs"
-      inclusion_prefixes = ["handbook/"]
-    }
-    chunking = {
-      max_tokens         = 300
-      overlap_percentage = 20
-    }
-  }
-
-  invocation_logging = {
-    create            = true
-    role_arn          = "arn:aws:iam::111122223333:role/bedrock-logging"
-    retention_in_days = 90
-  }
-
-  inference_profiles = {
+  models = {
     chat = {
-      model_arn   = "arn:aws:bedrock:us-east-1::foundation-model/amazon.nova-pro-v1:0"
-      description = "Customer assistant chat model."
+      model_arn   = "arn:aws:bedrock:${local.region}:${local.account_id}:inference-profile/eu.amazon.nova-2-lite-v1:0"
+      description = "Answers in the chat"
+      tags        = { CostCenter = "chat" }
+    }
+
+    search = {
+      model_arn = "arn:aws:bedrock:${local.region}::foundation-model/amazon.titan-embed-text-v2:0"
     }
   }
 
-  tags = {
-    Team = "customer-platform"
+  shared_with              = { organization_id = local.organization_id, unit_ids = [local.chat_unit_id] }
+  share_guardrail_profiles = true
+
+  alarms = {
+    create        = true
+    sns_topic_arn = module.alerts.arn
+    disabled      = ["client_errors"]
+    thresholds    = { interventions = 100, latency = 2000 }
   }
 }
 
-output "inference_profile_arns" {
-  value = module.bedrock.inference_profile_arns
+module "chat_role" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
+
+  application      = "shop"
+  environment      = "prod"
+  name             = "chat"
+  trusted_services = ["lambda.amazonaws.com"]
+
+  inline_policies = {
+    use-guardrail = { json = module.assistant.guardrail_policy_json }
+
+    use-model = {
+      json = jsonencode({
+        Version = "2012-10-17"
+        Statement = [{
+          Effect   = "Allow"
+          Action   = ["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"]
+          Resource = module.assistant.model_invoke_arns["chat"]
+        }]
+      })
+    }
+  }
 }
 
-output "guardrail_version" {
-  value = module.bedrock.guardrail_version
+module "reports" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/ai/bedrock?ref=<version>"
+
+  application = "shop"
+  environment = "prod"
+  name        = "reports"
+  guardrail   = null
+
+  models = {
+    summary = { model_arn = "arn:aws:bedrock:${local.region}:${local.account_id}:inference-profile/eu.amazon.nova-2-lite-v1:0" }
+  }
+}
+
+output "chat_settings" {
+  description = "Give them to the app: the model ID and the guardrail for the Converse API."
+  value = {
+    model_id          = module.assistant.model_arns["chat"]
+    guardrail_id      = module.assistant.id
+    guardrail_version = module.assistant.guardrail_version
+  }
 }

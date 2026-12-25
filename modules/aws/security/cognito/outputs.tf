@@ -11,7 +11,7 @@ output "arn" {
 }
 
 output "issuer_url" {
-  description = "Address that signs the tokens. For the JWT authorizer of integration/api-gateway/http, and with /.well-known/openid-configuration for ai/bedrock-agentcore."
+  description = "Address that signs the tokens. For the JWT authorizer of integration/api-gateway/http, and with /.well-known/openid-configuration for ai/agentcore/agent."
   type        = string
   value       = "https://${aws_cognito_user_pool.this.endpoint}"
 }
