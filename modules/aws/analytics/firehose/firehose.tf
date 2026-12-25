@@ -1,131 +1,88 @@
 resource "aws_kinesis_firehose_delivery_stream" "this" {
   name        = local.stream_name
-  destination = local.destination_type
+  destination = { s3 = "extended_s3", iceberg = "iceberg", redshift = "redshift", opensearch = "opensearch", opensearch_serverless = "opensearchserverless", splunk = "splunk", https = "http_endpoint" }[local.kind]
   tags        = local.tags
 
-  dynamic "kinesis_source_configuration" {
-    for_each = local.kinesis_source == null ? [] : [local.kinesis_source]
-
-    content {
-      kinesis_stream_arn = kinesis_source_configuration.value.stream_arn
-      role_arn           = module.role.arn
-    }
-  }
-
-  # The provider rejects server-side encryption together with a Kinesis source.
   dynamic "server_side_encryption" {
-    for_each = local.direct_put ? [var.kms_key_arn] : []
+    for_each = local.direct_put ? [var.encryption] : []
 
     content {
       enabled  = true
-      key_type = "CUSTOMER_MANAGED_CMK"
-      key_arn  = server_side_encryption.value
+      key_type = server_side_encryption.value == "customer_key" ? "CUSTOMER_MANAGED_CMK" : "AWS_OWNED_CMK"
+      key_arn  = server_side_encryption.value == "customer_key" ? data.aws_kms_key.this[0].arn : null
+    }
+  }
+
+  dynamic "kinesis_source_configuration" {
+    for_each = var.stream_source.kinesis == null ? [] : [var.stream_source.kinesis]
+
+    content {
+      kinesis_stream_arn = kinesis_source_configuration.value.stream_arn
+      role_arn           = local.delivery_role_arn
+    }
+  }
+
+  dynamic "msk_source_configuration" {
+    for_each = var.stream_source.msk == null ? [] : [var.stream_source.msk]
+
+    content {
+      msk_cluster_arn     = msk_source_configuration.value.cluster_arn
+      topic_name          = msk_source_configuration.value.topic
+      read_from_timestamp = msk_source_configuration.value.start_at
+
+      authentication_configuration {
+        connectivity = msk_source_configuration.value.public ? "PUBLIC" : "PRIVATE"
+        role_arn     = local.delivery_role_arn
+      }
     }
   }
 
   dynamic "extended_s3_configuration" {
-    for_each = var.destination.extended_s3 == null ? [] : [var.destination.extended_s3]
-    iterator = config
+    for_each = local.kind == "s3" ? [local.s3] : []
 
     content {
-      role_arn            = module.role.arn
-      bucket_arn          = config.value.s3.bucket_arn
-      prefix              = config.value.s3.prefix
-      error_output_prefix = config.value.s3.error_output_prefix
-      buffering_size      = config.value.s3.buffering_size
-      buffering_interval  = config.value.s3.buffering_interval
-      compression_format  = config.value.s3.compression_format
-      kms_key_arn         = var.kms_key_arn
-      custom_time_zone    = config.value.custom_time_zone
-      file_extension      = config.value.file_extension
-      s3_backup_mode      = config.value.s3_backup_mode
-
-      cloudwatch_logging_options {
-        enabled         = true
-        log_group_name  = module.log_group.name
-        log_stream_name = local.log_stream_destination
-      }
-
-      dynamic "processing_configuration" {
-        for_each = length(local.processors) > 0 ? [local.processors] : []
-
-        content {
-          enabled = true
-
-          dynamic "processors" {
-            for_each = processing_configuration.value
-
-            content {
-              type = processors.value.type
-
-              dynamic "parameters" {
-                for_each = processors.value.parameters
-
-                content {
-                  parameter_name  = parameters.value.parameter_name
-                  parameter_value = parameters.value.parameter_value
-                }
-              }
-            }
-          }
-        }
-      }
+      role_arn            = local.delivery_role_arn
+      bucket_arn          = var.bucket.arn
+      prefix              = extended_s3_configuration.value.path == "" ? null : extended_s3_configuration.value.path
+      error_output_prefix = var.bucket.error_path
+      kms_key_arn         = local.bucket_key
+      compression_format  = extended_s3_configuration.value.compression
+      custom_time_zone    = extended_s3_configuration.value.time_zone
+      file_extension      = extended_s3_configuration.value.file_extension
+      buffering_interval  = local.buffer.seconds
+      buffering_size      = local.buffer.megabytes
+      s3_backup_mode      = var.keep_original == null ? "Disabled" : "Enabled"
 
       dynamic "dynamic_partitioning_configuration" {
-        for_each = config.value.dynamic_partitioning == null ? [] : [config.value.dynamic_partitioning]
+        for_each = local.partitions ? [extended_s3_configuration.value] : []
 
         content {
           enabled        = true
-          retry_duration = dynamic_partitioning_configuration.value.retry_duration
-        }
-      }
-
-      dynamic "s3_backup_configuration" {
-        for_each = config.value.s3_backup == null ? [] : [config.value.s3_backup]
-        iterator = backup
-
-        content {
-          role_arn            = module.role.arn
-          bucket_arn          = backup.value.bucket_arn
-          prefix              = backup.value.prefix
-          error_output_prefix = backup.value.error_output_prefix
-          buffering_size      = backup.value.buffering_size
-          buffering_interval  = backup.value.buffering_interval
-          compression_format  = backup.value.compression_format
-          kms_key_arn         = var.kms_key_arn
-
-          cloudwatch_logging_options {
-            enabled         = true
-            log_group_name  = module.log_group.name
-            log_stream_name = local.log_stream_backup
-          }
+          retry_duration = dynamic_partitioning_configuration.value.partition_retry_seconds
         }
       }
 
       dynamic "data_format_conversion_configuration" {
-        for_each = config.value.format_conversion == null ? [] : [config.value.format_conversion]
-        iterator = conversion
+        for_each = local.converts ? [var.destination.s3.format] : []
 
         content {
-          enabled = conversion.value.enabled
+          enabled = true
 
           input_format_configuration {
             deserializer {
               dynamic "open_x_json_ser_de" {
-                for_each = conversion.value.deserializer.open_x_json == null ? [] : [conversion.value.deserializer.open_x_json]
+                for_each = length(data_format_conversion_configuration.value.timestamp_formats) == 0 ? [data_format_conversion_configuration.value.key_mappings] : []
 
                 content {
-                  case_insensitive                         = open_x_json_ser_de.value.case_insensitive
-                  column_to_json_key_mappings              = length(open_x_json_ser_de.value.column_to_json_key_mappings) > 0 ? open_x_json_ser_de.value.column_to_json_key_mappings : null
-                  convert_dots_in_json_keys_to_underscores = open_x_json_ser_de.value.convert_dots_in_json_keys_to_underscores
+                  column_to_json_key_mappings = length(open_x_json_ser_de.value) == 0 ? null : open_x_json_ser_de.value
                 }
               }
 
               dynamic "hive_json_ser_de" {
-                for_each = conversion.value.deserializer.hive_json == null ? [] : [conversion.value.deserializer.hive_json]
+                for_each = length(data_format_conversion_configuration.value.timestamp_formats) == 0 ? [] : [data_format_conversion_configuration.value.timestamp_formats]
 
                 content {
-                  timestamp_formats = length(hive_json_ser_de.value.timestamp_formats) > 0 ? hive_json_ser_de.value.timestamp_formats : null
+                  timestamp_formats = hive_json_ser_de.value
                 }
               }
             }
@@ -134,102 +91,194 @@ resource "aws_kinesis_firehose_delivery_stream" "this" {
           output_format_configuration {
             serializer {
               dynamic "parquet_ser_de" {
-                for_each = conversion.value.serializer.parquet == null ? [] : [conversion.value.serializer.parquet]
+                for_each = data_format_conversion_configuration.value.type == "parquet" ? ["SNAPPY"] : []
 
                 content {
-                  compression    = parquet_ser_de.value.compression
-                  writer_version = parquet_ser_de.value.writer_version
+                  compression = parquet_ser_de.value
                 }
               }
 
               dynamic "orc_ser_de" {
-                for_each = conversion.value.serializer.orc == null ? [] : [conversion.value.serializer.orc]
+                for_each = data_format_conversion_configuration.value.type == "orc" ? ["SNAPPY"] : []
 
                 content {
-                  compression    = orc_ser_de.value.compression
-                  format_version = orc_ser_de.value.format_version
+                  compression = orc_ser_de.value
                 }
               }
             }
           }
 
           schema_configuration {
-            role_arn      = module.role.arn
-            catalog_id    = local.glue_catalog_id
-            database_name = conversion.value.schema.database_name
-            table_name    = conversion.value.schema.table_name
-            version_id    = conversion.value.schema.version_id
+            role_arn      = local.delivery_role_arn
+            catalog_id    = data_format_conversion_configuration.value.catalog_id
+            database_name = data_format_conversion_configuration.value.database
+            table_name    = data_format_conversion_configuration.value.table
           }
+        }
+      }
+
+      dynamic "processing_configuration" {
+        for_each = local.processing
+
+        content {
+          enabled = true
+
+          dynamic "processors" {
+            for_each = processing_configuration.value
+
+            content {
+              type = processors.value.type
+
+              dynamic "parameters" {
+                for_each = processors.value.parameters
+
+                content {
+                  parameter_name  = parameters.key
+                  parameter_value = parameters.value
+                }
+              }
+            }
+          }
+        }
+      }
+
+      dynamic "s3_backup_configuration" {
+        for_each = var.keep_original == null ? [] : [var.keep_original]
+
+        content {
+          role_arn            = local.delivery_role_arn
+          bucket_arn          = local.original_bucket.arn
+          prefix              = s3_backup_configuration.value.path
+          error_output_prefix = null
+          kms_key_arn         = local.original_bucket.kms_key_arn
+          compression_format  = "GZIP"
+          buffering_interval  = 300
+          buffering_size      = 64
+
+          dynamic "cloudwatch_logging_options" {
+            for_each = local.backup_logging
+
+            content {
+              enabled         = true
+              log_group_name  = cloudwatch_logging_options.value.group
+              log_stream_name = cloudwatch_logging_options.value.stream
+            }
+          }
+        }
+      }
+
+      dynamic "cloudwatch_logging_options" {
+        for_each = local.logging
+
+        content {
+          enabled         = true
+          log_group_name  = cloudwatch_logging_options.value.group
+          log_stream_name = cloudwatch_logging_options.value.stream
+        }
+      }
+    }
+  }
+
+  dynamic "iceberg_configuration" {
+    for_each = local.kind == "iceberg" ? [var.destination.iceberg] : []
+
+    content {
+      role_arn           = local.delivery_role_arn
+      catalog_arn        = local.iceberg_catalog
+      append_only        = iceberg_configuration.value.append_only
+      buffering_interval = local.buffer.seconds
+      buffering_size     = local.buffer.megabytes
+      retry_duration     = local.retry_seconds
+      s3_backup_mode     = "FailedDataOnly"
+
+      dynamic "destination_table_configuration" {
+        for_each = iceberg_configuration.value.tables
+
+        content {
+          database_name = destination_table_configuration.value.database
+          table_name    = destination_table_configuration.value.table
+          unique_keys   = length(destination_table_configuration.value.unique_keys) == 0 ? null : destination_table_configuration.value.unique_keys
+        }
+      }
+
+      dynamic "processing_configuration" {
+        for_each = local.processing
+
+        content {
+          enabled = true
+
+          dynamic "processors" {
+            for_each = processing_configuration.value
+
+            content {
+              type = processors.value.type
+
+              dynamic "parameters" {
+                for_each = processors.value.parameters
+
+                content {
+                  parameter_name  = parameters.key
+                  parameter_value = parameters.value
+                }
+              }
+            }
+          }
+        }
+      }
+
+      s3_configuration {
+        role_arn            = local.delivery_role_arn
+        bucket_arn          = var.bucket.arn
+        prefix              = var.keep_original == null ? null : var.keep_original.path
+        error_output_prefix = var.bucket.error_path
+        kms_key_arn         = local.bucket_key
+        compression_format  = "GZIP"
+        buffering_interval  = 300
+        buffering_size      = 64
+
+        dynamic "cloudwatch_logging_options" {
+          for_each = local.backup_logging
+
+          content {
+            enabled         = true
+            log_group_name  = cloudwatch_logging_options.value.group
+            log_stream_name = cloudwatch_logging_options.value.stream
+          }
+        }
+      }
+
+      dynamic "cloudwatch_logging_options" {
+        for_each = local.logging
+
+        content {
+          enabled         = true
+          log_group_name  = cloudwatch_logging_options.value.group
+          log_stream_name = cloudwatch_logging_options.value.stream
         }
       }
     }
   }
 
   dynamic "redshift_configuration" {
-    for_each = var.destination.redshift == null ? [] : [var.destination.redshift]
-    iterator = config
+    for_each = local.kind == "redshift" ? [var.destination.redshift] : []
 
     content {
-      role_arn           = module.role.arn
-      cluster_jdbcurl    = config.value.cluster_jdbcurl
-      data_table_name    = config.value.data_table_name
-      data_table_columns = config.value.data_table_columns
-      copy_options       = config.value.copy_options
-      retry_duration     = config.value.retry_duration
-      s3_backup_mode     = config.value.s3_backup_mode
-
-      cloudwatch_logging_options {
-        enabled         = true
-        log_group_name  = module.log_group.name
-        log_stream_name = local.log_stream_destination
-      }
+      role_arn           = local.delivery_role_arn
+      cluster_jdbcurl    = redshift_configuration.value.jdbc_url
+      data_table_name    = redshift_configuration.value.table
+      data_table_columns = length(redshift_configuration.value.columns) == 0 ? null : join(",", redshift_configuration.value.columns)
+      copy_options       = trimspace("${redshift_configuration.value.copy_options} GZIP")
+      retry_duration     = local.retry_seconds
+      s3_backup_mode     = var.keep_original == null ? "Disabled" : "Enabled"
 
       secrets_manager_configuration {
         enabled    = true
-        secret_arn = config.value.secret_arn
-        role_arn   = module.role.arn
-      }
-
-      s3_configuration {
-        role_arn           = module.role.arn
-        bucket_arn         = config.value.s3.bucket_arn
-        prefix             = config.value.s3.prefix
-        buffering_size     = config.value.s3.buffering_size
-        buffering_interval = config.value.s3.buffering_interval
-        compression_format = config.value.s3.compression_format
-        kms_key_arn        = var.kms_key_arn
-
-        cloudwatch_logging_options {
-          enabled         = true
-          log_group_name  = module.log_group.name
-          log_stream_name = local.log_stream_backup
-        }
-      }
-
-      dynamic "s3_backup_configuration" {
-        for_each = config.value.s3_backup == null ? [] : [config.value.s3_backup]
-        iterator = backup
-
-        content {
-          role_arn            = module.role.arn
-          bucket_arn          = backup.value.bucket_arn
-          prefix              = backup.value.prefix
-          error_output_prefix = backup.value.error_output_prefix
-          buffering_size      = backup.value.buffering_size
-          buffering_interval  = backup.value.buffering_interval
-          compression_format  = backup.value.compression_format
-          kms_key_arn         = var.kms_key_arn
-
-          cloudwatch_logging_options {
-            enabled         = true
-            log_group_name  = module.log_group.name
-            log_stream_name = local.log_stream_backup
-          }
-        }
+        role_arn   = local.delivery_role_arn
+        secret_arn = redshift_configuration.value.secret.arn
       }
 
       dynamic "processing_configuration" {
-        for_each = length(local.processors) > 0 ? [local.processors] : []
+        for_each = local.processing
 
         content {
           enabled = true
@@ -244,67 +293,102 @@ resource "aws_kinesis_firehose_delivery_stream" "this" {
                 for_each = processors.value.parameters
 
                 content {
-                  parameter_name  = parameters.value.parameter_name
-                  parameter_value = parameters.value.parameter_value
+                  parameter_name  = parameters.key
+                  parameter_value = parameters.value
                 }
               }
             }
           }
+        }
+      }
+
+      s3_configuration {
+        role_arn            = local.delivery_role_arn
+        bucket_arn          = var.bucket.arn
+        prefix              = "staging/"
+        error_output_prefix = null
+        kms_key_arn         = local.bucket_key
+        compression_format  = "GZIP"
+        buffering_interval  = local.buffer.seconds
+        buffering_size      = local.buffer.megabytes
+
+        dynamic "cloudwatch_logging_options" {
+          for_each = local.backup_logging
+
+          content {
+            enabled         = true
+            log_group_name  = cloudwatch_logging_options.value.group
+            log_stream_name = cloudwatch_logging_options.value.stream
+          }
+        }
+      }
+
+      dynamic "s3_backup_configuration" {
+        for_each = var.keep_original == null ? [] : [var.keep_original]
+
+        content {
+          role_arn            = local.delivery_role_arn
+          bucket_arn          = local.original_bucket.arn
+          prefix              = s3_backup_configuration.value.path
+          error_output_prefix = null
+          kms_key_arn         = local.original_bucket.kms_key_arn
+          compression_format  = "GZIP"
+          buffering_interval  = 300
+          buffering_size      = 64
+
+          dynamic "cloudwatch_logging_options" {
+            for_each = local.backup_logging
+
+            content {
+              enabled         = true
+              log_group_name  = cloudwatch_logging_options.value.group
+              log_stream_name = cloudwatch_logging_options.value.stream
+            }
+          }
+        }
+      }
+
+      dynamic "cloudwatch_logging_options" {
+        for_each = local.logging
+
+        content {
+          enabled         = true
+          log_group_name  = cloudwatch_logging_options.value.group
+          log_stream_name = cloudwatch_logging_options.value.stream
         }
       }
     }
   }
 
   dynamic "opensearch_configuration" {
-    for_each = var.destination.opensearch == null ? [] : [var.destination.opensearch]
-    iterator = config
+    for_each = local.kind == "opensearch" ? [var.destination.opensearch] : []
 
     content {
-      role_arn              = module.role.arn
-      domain_arn            = config.value.domain_arn
-      cluster_endpoint      = config.value.cluster_endpoint
-      index_name            = config.value.index_name
-      index_rotation_period = config.value.index_rotation_period
-      buffering_size        = config.value.buffering_size
-      buffering_interval    = config.value.buffering_interval
-      retry_duration        = config.value.retry_duration
-      s3_backup_mode        = config.value.s3_backup_mode
+      role_arn              = local.delivery_role_arn
+      domain_arn            = opensearch_configuration.value.domain_arn
+      index_name            = opensearch_configuration.value.index
+      index_rotation_period = { none = "NoRotation", hour = "OneHour", day = "OneDay", week = "OneWeek", month = "OneMonth" }[opensearch_configuration.value.rotate_index]
+      buffering_interval    = local.buffer.seconds
+      buffering_size        = local.buffer.megabytes
+      retry_duration        = local.retry_seconds
+      s3_backup_mode        = var.keep_original == null ? "FailedDocumentsOnly" : "AllDocuments"
 
-      cloudwatch_logging_options {
-        enabled         = true
-        log_group_name  = module.log_group.name
-        log_stream_name = local.log_stream_destination
-      }
-
-      s3_configuration {
-        role_arn            = module.role.arn
-        bucket_arn          = config.value.s3.bucket_arn
-        prefix              = config.value.s3.prefix
-        error_output_prefix = config.value.s3.error_output_prefix
-        buffering_size      = config.value.s3.buffering_size
-        buffering_interval  = config.value.s3.buffering_interval
-        compression_format  = config.value.s3.compression_format
-        kms_key_arn         = var.kms_key_arn
-
-        cloudwatch_logging_options {
-          enabled         = true
-          log_group_name  = module.log_group.name
-          log_stream_name = local.log_stream_backup
-        }
+      document_id_options {
+        default_document_id_format = opensearch_configuration.value.document_ids == "firehose" ? "FIREHOSE_DEFAULT" : "NO_DOCUMENT_ID"
       }
 
       dynamic "vpc_config" {
-        for_each = var.network == null ? [] : [var.network]
+        for_each = opensearch_configuration.value.vpc == null ? [] : [opensearch_configuration.value.vpc]
 
         content {
-          role_arn           = module.role.arn
+          role_arn           = local.delivery_role_arn
           subnet_ids         = vpc_config.value.subnet_ids
           security_group_ids = vpc_config.value.security_group_ids
         }
       }
 
       dynamic "processing_configuration" {
-        for_each = length(local.processors) > 0 ? [local.processors] : []
+        for_each = local.processing
 
         content {
           enabled = true
@@ -319,65 +403,72 @@ resource "aws_kinesis_firehose_delivery_stream" "this" {
                 for_each = processors.value.parameters
 
                 content {
-                  parameter_name  = parameters.value.parameter_name
-                  parameter_value = parameters.value.parameter_value
+                  parameter_name  = parameters.key
+                  parameter_value = parameters.value
                 }
               }
             }
           }
+        }
+      }
+
+      s3_configuration {
+        role_arn            = local.delivery_role_arn
+        bucket_arn          = var.bucket.arn
+        prefix              = var.keep_original == null ? null : var.keep_original.path
+        error_output_prefix = var.bucket.error_path
+        kms_key_arn         = local.bucket_key
+        compression_format  = "GZIP"
+        buffering_interval  = 300
+        buffering_size      = 64
+
+        dynamic "cloudwatch_logging_options" {
+          for_each = local.backup_logging
+
+          content {
+            enabled         = true
+            log_group_name  = cloudwatch_logging_options.value.group
+            log_stream_name = cloudwatch_logging_options.value.stream
+          }
+        }
+      }
+
+      dynamic "cloudwatch_logging_options" {
+        for_each = local.logging
+
+        content {
+          enabled         = true
+          log_group_name  = cloudwatch_logging_options.value.group
+          log_stream_name = cloudwatch_logging_options.value.stream
         }
       }
     }
   }
 
   dynamic "opensearchserverless_configuration" {
-    for_each = var.destination.opensearchserverless == null ? [] : [var.destination.opensearchserverless]
-    iterator = config
+    for_each = local.kind == "opensearch_serverless" ? [var.destination.opensearch_serverless] : []
 
     content {
-      role_arn            = module.role.arn
-      collection_endpoint = config.value.collection_endpoint
-      index_name          = config.value.index_name
-      buffering_size      = config.value.buffering_size
-      buffering_interval  = config.value.buffering_interval
-      retry_duration      = config.value.retry_duration
-      s3_backup_mode      = config.value.s3_backup_mode
-
-      cloudwatch_logging_options {
-        enabled         = true
-        log_group_name  = module.log_group.name
-        log_stream_name = local.log_stream_destination
-      }
-
-      s3_configuration {
-        role_arn            = module.role.arn
-        bucket_arn          = config.value.s3.bucket_arn
-        prefix              = config.value.s3.prefix
-        error_output_prefix = config.value.s3.error_output_prefix
-        buffering_size      = config.value.s3.buffering_size
-        buffering_interval  = config.value.s3.buffering_interval
-        compression_format  = config.value.s3.compression_format
-        kms_key_arn         = var.kms_key_arn
-
-        cloudwatch_logging_options {
-          enabled         = true
-          log_group_name  = module.log_group.name
-          log_stream_name = local.log_stream_backup
-        }
-      }
+      role_arn            = local.delivery_role_arn
+      collection_endpoint = opensearchserverless_configuration.value.endpoint
+      index_name          = opensearchserverless_configuration.value.index
+      buffering_interval  = local.buffer.seconds
+      buffering_size      = local.buffer.megabytes
+      retry_duration      = local.retry_seconds
+      s3_backup_mode      = var.keep_original == null ? "FailedDocumentsOnly" : "AllDocuments"
 
       dynamic "vpc_config" {
-        for_each = var.network == null ? [] : [var.network]
+        for_each = opensearchserverless_configuration.value.vpc == null ? [] : [opensearchserverless_configuration.value.vpc]
 
         content {
-          role_arn           = module.role.arn
+          role_arn           = local.delivery_role_arn
           subnet_ids         = vpc_config.value.subnet_ids
           security_group_ids = vpc_config.value.security_group_ids
         }
       }
 
       dynamic "processing_configuration" {
-        for_each = length(local.processors) > 0 ? [local.processors] : []
+        for_each = local.processing
 
         content {
           enabled = true
@@ -392,41 +483,141 @@ resource "aws_kinesis_firehose_delivery_stream" "this" {
                 for_each = processors.value.parameters
 
                 content {
-                  parameter_name  = parameters.value.parameter_name
-                  parameter_value = parameters.value.parameter_value
+                  parameter_name  = parameters.key
+                  parameter_value = parameters.value
                 }
               }
             }
           }
         }
       }
+
+      s3_configuration {
+        role_arn            = local.delivery_role_arn
+        bucket_arn          = var.bucket.arn
+        prefix              = var.keep_original == null ? null : var.keep_original.path
+        error_output_prefix = var.bucket.error_path
+        kms_key_arn         = local.bucket_key
+        compression_format  = "GZIP"
+        buffering_interval  = 300
+        buffering_size      = 64
+
+        dynamic "cloudwatch_logging_options" {
+          for_each = local.backup_logging
+
+          content {
+            enabled         = true
+            log_group_name  = cloudwatch_logging_options.value.group
+            log_stream_name = cloudwatch_logging_options.value.stream
+          }
+        }
+      }
+
+      dynamic "cloudwatch_logging_options" {
+        for_each = local.logging
+
+        content {
+          enabled         = true
+          log_group_name  = cloudwatch_logging_options.value.group
+          log_stream_name = cloudwatch_logging_options.value.stream
+        }
+      }
+    }
+  }
+
+  dynamic "splunk_configuration" {
+    for_each = local.kind == "splunk" ? [var.destination.splunk] : []
+
+    content {
+      hec_endpoint               = splunk_configuration.value.url
+      hec_endpoint_type          = title(splunk_configuration.value.type)
+      hec_acknowledgment_timeout = splunk_configuration.value.wait_seconds
+      buffering_interval         = local.buffer.seconds
+      buffering_size             = local.buffer.megabytes
+      retry_duration             = local.retry_seconds
+      s3_backup_mode             = var.keep_original == null ? "FailedEventsOnly" : "AllEvents"
+
+      secrets_manager_configuration {
+        enabled    = true
+        role_arn   = local.delivery_role_arn
+        secret_arn = splunk_configuration.value.secret.arn
+      }
+
+      dynamic "processing_configuration" {
+        for_each = local.processing
+
+        content {
+          enabled = true
+
+          dynamic "processors" {
+            for_each = processing_configuration.value
+
+            content {
+              type = processors.value.type
+
+              dynamic "parameters" {
+                for_each = processors.value.parameters
+
+                content {
+                  parameter_name  = parameters.key
+                  parameter_value = parameters.value
+                }
+              }
+            }
+          }
+        }
+      }
+
+      s3_configuration {
+        role_arn            = local.delivery_role_arn
+        bucket_arn          = var.bucket.arn
+        prefix              = var.keep_original == null ? null : var.keep_original.path
+        error_output_prefix = var.bucket.error_path
+        kms_key_arn         = local.bucket_key
+        compression_format  = "GZIP"
+        buffering_interval  = 300
+        buffering_size      = 64
+
+        dynamic "cloudwatch_logging_options" {
+          for_each = local.backup_logging
+
+          content {
+            enabled         = true
+            log_group_name  = cloudwatch_logging_options.value.group
+            log_stream_name = cloudwatch_logging_options.value.stream
+          }
+        }
+      }
+
+      dynamic "cloudwatch_logging_options" {
+        for_each = local.logging
+
+        content {
+          enabled         = true
+          log_group_name  = cloudwatch_logging_options.value.group
+          log_stream_name = cloudwatch_logging_options.value.stream
+        }
+      }
     }
   }
 
   dynamic "http_endpoint_configuration" {
-    for_each = var.destination.http_endpoint == null ? [] : [var.destination.http_endpoint]
-    iterator = config
+    for_each = local.kind == "https" ? [var.destination.https] : []
 
     content {
-      role_arn           = module.role.arn
-      url                = config.value.url
-      name               = config.value.name
-      buffering_size     = config.value.buffering_size
-      buffering_interval = config.value.buffering_interval
-      retry_duration     = config.value.retry_duration
-      s3_backup_mode     = config.value.s3_backup_mode
-
-      cloudwatch_logging_options {
-        enabled         = true
-        log_group_name  = module.log_group.name
-        log_stream_name = local.log_stream_destination
-      }
+      role_arn           = local.delivery_role_arn
+      url                = http_endpoint_configuration.value.url
+      name               = coalesce(http_endpoint_configuration.value.name, local.stream_name)
+      buffering_interval = local.buffer.seconds
+      buffering_size     = local.buffer.megabytes
+      retry_duration     = local.retry_seconds
+      s3_backup_mode     = var.keep_original == null ? "FailedDataOnly" : "AllData"
 
       request_configuration {
-        content_encoding = config.value.content_encoding
+        content_encoding = http_endpoint_configuration.value.gzip ? "GZIP" : "NONE"
 
         dynamic "common_attributes" {
-          for_each = config.value.common_attributes
+          for_each = http_endpoint_configuration.value.attributes
 
           content {
             name  = common_attributes.key
@@ -436,34 +627,17 @@ resource "aws_kinesis_firehose_delivery_stream" "this" {
       }
 
       dynamic "secrets_manager_configuration" {
-        for_each = config.value.secret_arn == null ? [] : [config.value.secret_arn]
+        for_each = http_endpoint_configuration.value.secret == null ? [] : [http_endpoint_configuration.value.secret]
 
         content {
           enabled    = true
-          secret_arn = secrets_manager_configuration.value
-          role_arn   = module.role.arn
-        }
-      }
-
-      s3_configuration {
-        role_arn            = module.role.arn
-        bucket_arn          = config.value.s3.bucket_arn
-        prefix              = config.value.s3.prefix
-        error_output_prefix = config.value.s3.error_output_prefix
-        buffering_size      = config.value.s3.buffering_size
-        buffering_interval  = config.value.s3.buffering_interval
-        compression_format  = config.value.s3.compression_format
-        kms_key_arn         = var.kms_key_arn
-
-        cloudwatch_logging_options {
-          enabled         = true
-          log_group_name  = module.log_group.name
-          log_stream_name = local.log_stream_backup
+          role_arn   = local.delivery_role_arn
+          secret_arn = secrets_manager_configuration.value.arn
         }
       }
 
       dynamic "processing_configuration" {
-        for_each = length(local.processors) > 0 ? [local.processors] : []
+        for_each = local.processing
 
         content {
           enabled = true
@@ -478,88 +652,54 @@ resource "aws_kinesis_firehose_delivery_stream" "this" {
                 for_each = processors.value.parameters
 
                 content {
-                  parameter_name  = parameters.value.parameter_name
-                  parameter_value = parameters.value.parameter_value
+                  parameter_name  = parameters.key
+                  parameter_value = parameters.value
                 }
               }
             }
           }
         }
-      }
-    }
-  }
-
-  dynamic "splunk_configuration" {
-    for_each = var.destination.splunk == null ? [] : [var.destination.splunk]
-    iterator = config
-
-    content {
-      hec_endpoint               = config.value.hec_endpoint
-      hec_endpoint_type          = config.value.hec_endpoint_type
-      hec_acknowledgment_timeout = config.value.hec_acknowledgment_timeout
-      buffering_size             = config.value.buffering_size
-      buffering_interval         = config.value.buffering_interval
-      retry_duration             = config.value.retry_duration
-      s3_backup_mode             = config.value.s3_backup_mode
-
-      cloudwatch_logging_options {
-        enabled         = true
-        log_group_name  = module.log_group.name
-        log_stream_name = local.log_stream_destination
-      }
-
-      secrets_manager_configuration {
-        enabled    = true
-        secret_arn = config.value.secret_arn
-        role_arn   = module.role.arn
       }
 
       s3_configuration {
-        role_arn            = module.role.arn
-        bucket_arn          = config.value.s3.bucket_arn
-        prefix              = config.value.s3.prefix
-        error_output_prefix = config.value.s3.error_output_prefix
-        buffering_size      = config.value.s3.buffering_size
-        buffering_interval  = config.value.s3.buffering_interval
-        compression_format  = config.value.s3.compression_format
-        kms_key_arn         = var.kms_key_arn
+        role_arn            = local.delivery_role_arn
+        bucket_arn          = var.bucket.arn
+        prefix              = var.keep_original == null ? null : var.keep_original.path
+        error_output_prefix = var.bucket.error_path
+        kms_key_arn         = local.bucket_key
+        compression_format  = "GZIP"
+        buffering_interval  = 300
+        buffering_size      = 64
 
-        cloudwatch_logging_options {
-          enabled         = true
-          log_group_name  = module.log_group.name
-          log_stream_name = local.log_stream_backup
+        dynamic "cloudwatch_logging_options" {
+          for_each = local.backup_logging
+
+          content {
+            enabled         = true
+            log_group_name  = cloudwatch_logging_options.value.group
+            log_stream_name = cloudwatch_logging_options.value.stream
+          }
         }
       }
 
-      dynamic "processing_configuration" {
-        for_each = length(local.processors) > 0 ? [local.processors] : []
+      dynamic "cloudwatch_logging_options" {
+        for_each = local.logging
 
         content {
-          enabled = true
-
-          dynamic "processors" {
-            for_each = processing_configuration.value
-
-            content {
-              type = processors.value.type
-
-              dynamic "parameters" {
-                for_each = processors.value.parameters
-
-                content {
-                  parameter_name  = parameters.value.parameter_name
-                  parameter_value = parameters.value.parameter_value
-                }
-              }
-            }
-          }
+          enabled         = true
+          log_group_name  = cloudwatch_logging_options.value.group
+          log_stream_name = cloudwatch_logging_options.value.stream
         }
       }
     }
   }
 
-  # Firehose checks the role's access when the stream is created, so the inline policy must exist
-  # first. The log group reference above orders the group only; depends_on also waits for the
-  # DestinationDelivery and BackupDelivery streams the child creates.
-  depends_on = [module.role, module.log_group]
+  lifecycle {
+    precondition {
+      condition     = local.kind != "iceberg" || local.partition == "aws"
+      error_message = "Firehose writes Iceberg tables only in the partition aws, not in ${local.partition}."
+    }
+  }
+
+  depends_on = [module.delivery_role, module.error_logs]
 }

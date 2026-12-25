@@ -9,114 +9,192 @@ terraform {
   }
 }
 
-variable "kms_key_arn" {
-  description = "ARN of the customer managed key from security/kms. Its key policy must hold the statements in the module README."
-  type        = string
+provider "aws" {
+  region = "eu-west-1"
 }
 
-variable "bucket_arn" {
-  description = "ARN of the data lake bucket that receives the Parquet files."
-  type        = string
-}
+module "kms" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
 
-variable "backup_bucket_arn" {
-  description = "ARN of the bucket that receives a copy of every raw record."
-  type        = string
-}
-
-variable "transform_function_arn" {
-  description = "Qualified ARN (version or alias) of the transform function, for example the qualified_arn output of compute/lambda."
-  type        = string
-}
-
-variable "alarm_topic_arn" {
-  description = "SNS topic that receives alarm notifications."
-  type        = string
-}
-
-variable "permissions_boundary_arn" {
-  description = "Permissions boundary required for roles in this account."
-  type        = string
-}
-
-module "firehose" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/analytics/firehose?ref=<version>"
-
-  application = "orders"
+  application = "shop"
   environment = "prod"
   name        = "events"
-  kms_key_arn = var.kms_key_arn
 
-  permissions_boundary_arn = var.permissions_boundary_arn
+  key_policy_statements = {
+    logs = {
+      principals = { Service = ["logs.eu-west-1.amazonaws.com"] }
+      actions    = ["kms:Decrypt", "kms:DescribeKey", "kms:Encrypt", "kms:GenerateDataKey", "kms:GenerateDataKeyWithoutPlaintext", "kms:ReEncryptFrom", "kms:ReEncryptTo"]
+      conditions = [{ test = "ArnLike", variable = "kms:EncryptionContext:aws:logs:arn", values = ["arn:aws:logs:eu-west-1:111122223333:log-group:/aws/kinesisfirehose/shop-prod-events"] }]
+    }
 
-  tags = {
-    DataClassification = "internal"
+    s3tables-maintenance = {
+      principals = { Service = ["maintenance.s3tables.amazonaws.com"] }
+      actions    = ["kms:Decrypt", "kms:GenerateDataKey"]
+      conditions = [{ test = "StringLike", variable = "kms:EncryptionContext:aws:s3:arn", values = ["arn:aws:s3tables:eu-west-1:111122223333:bucket/shop-prod-lake/*"] }]
+    }
+
+    alarms = {
+      principals = { Service = ["cloudwatch.amazonaws.com"] }
+      actions    = ["kms:Decrypt", "kms:GenerateDataKey"]
+      conditions = [{ test = "StringEquals", variable = "aws:SourceAccount", values = ["111122223333"] }]
+    }
+  }
+}
+
+module "failed" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/s3/standard?ref=<version>"
+
+  application = "shop"
+  environment = "prod"
+  name        = "events-failed"
+  kms_key_arn = module.kms.arn
+  retention   = { delete_after_days = 90 }
+}
+
+module "lake" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/s3/table?ref=<version>"
+
+  application = "shop"
+  environment = "prod"
+  name        = "lake"
+  kms_key_arn = module.kms.arn
+  namespaces  = { bronze = {} }
+
+  tables = {
+    events = {
+      namespace = "bronze"
+      schema = [
+        { name = "id", type = "string", required = true },
+        { name = "kind", type = "string" },
+        { name = "happened_at", type = "timestamp" },
+      ]
+    }
+    clicks = {
+      namespace = "bronze"
+      schema    = [{ name = "id", type = "string", required = true }, { name = "page", type = "string" }]
+    }
+  }
+}
+
+module "alerts" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
+
+  application = "shop"
+  environment = "prod"
+  name        = "events"
+  kms_key_arn = module.kms.arn
+  publishers  = { alarms = "arn:aws:cloudwatch:eu-west-1:111122223333:alarm:*" }
+}
+
+module "events" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/analytics/firehose?ref=<version>"
+
+  application = "shop"
+  environment = "prod"
+  name        = "events"
+  tags        = { Team = "data" }
+  encryption  = "customer_key"
+  kms_key_arn = module.kms.arn
+
+  bucket = {
+    arn         = module.failed.arn
+    kms_key_arn = module.kms.arn
+    error_path  = "events/!{firehose:error-output-type}/!{timestamp:yyyy/MM/dd}/"
   }
 
   destination = {
-    extended_s3 = {
-      s3 = {
-        bucket_arn          = var.bucket_arn
-        prefix              = "events/customer=!{partitionKeyFromQuery:customer}/!{timestamp:yyyy/MM/dd}/"
-        error_output_prefix = "errors/!{firehose:error-output-type}/!{timestamp:yyyy/MM/dd}/"
-        buffering_size      = 128
-        buffering_interval  = 300
+    iceberg = {
+      table_bucket_arn = module.lake.arn
+      kms_key_arn      = module.kms.arn
+      append_only      = true
+      tables = {
+        events = { database = "bronze", table = "events" }
+        clicks = { database = "bronze", table = "clicks" }
       }
-      file_extension       = ".parquet"
-      dynamic_partitioning = { retry_duration = 600 }
-      s3_backup_mode       = "Enabled"
-      s3_backup = {
-        bucket_arn         = var.backup_bucket_arn
-        prefix             = "raw/"
-        compression_format = "GZIP"
-      }
-      format_conversion = {
-        deserializer = { open_x_json = {} }
-        serializer   = { parquet = { compression = "SNAPPY" } }
-        schema       = { database_name = "orders", table_name = "events" }
-      }
+      route = { database = "\"bronze\"", table = "if .kind == \"click\" then \"clicks\" else \"events\" end" }
     }
   }
+
+  buffer        = { seconds = 60, megabytes = 64 }
+  retry_seconds = 600
 
   processing = {
-    lambda = {
-      function_arn            = var.transform_function_arn
-      buffer_interval_seconds = 120
-    }
-    processors = [
-      {
-        type = "MetadataExtraction"
-        parameters = {
-          MetadataExtractionQuery = "{customer:.customer_id}"
-          JsonParsingEngine       = "JQ-1.6"
-        }
-      },
-    ]
+    lambda = { arn = "arn:aws:lambda:eu-west-1:111122223333:function:shop-prod-clean-events:live", megabytes = 2, seconds = 30, retries = 2 }
   }
 
-  logging = {
-    retention_in_days = 30
+  error_logs = { create = true, retention_in_days = 7 }
+
+  delivery_role = {
+    managed_policy_arns      = []
+    permissions_boundary_arn = "arn:aws:iam::111122223333:policy/platform-boundary"
   }
 
   alarms = {
     create        = true
-    sns_topic_arn = var.alarm_topic_arn
-    thresholds    = { delivery_data_freshness = 600 }
+    sns_topic_arn = module.alerts.arn
+    disabled      = ["throttled"]
+    thresholds    = { delivery_late = 1200 }
   }
 }
 
-output "stream_arn" {
-  value = module.firehose.arn
+module "app_role" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
+
+  application      = "shop"
+  environment      = "prod"
+  name             = "app"
+  trusted_services = ["ecs-tasks.amazonaws.com"]
+
+  inline_policies = {
+    send-events = { json = module.events.producer_policy_json }
+  }
 }
 
-output "role_arn" {
-  value = module.firehose.role_arn
+module "orders" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/analytics/firehose?ref=<version>"
+
+  application = "shop"
+  environment = "prod"
+  name        = "orders"
+  kms_key_arn = module.kms.arn
+  bucket      = { arn = module.failed.arn }
+
+  stream_source = {
+    kinesis = {
+      stream_arn  = "arn:aws:kinesis:eu-west-1:111122223333:stream/shop-prod-orders"
+      kms_key_arn = "arn:aws:kms:eu-west-1:111122223333:key/1e5c4d8f-9a2b-4c3d-8e4f-6a7b8c9d0e1f"
+    }
+  }
+
+  destination = {
+    s3 = {
+      path         = "orders/country=!{partitionKeyFromQuery:country}/day=!{timestamp:yyyy-MM-dd}/"
+      time_zone    = "Europe/Berlin"
+      partition_by = { country = ".country" }
+      format       = { type = "parquet", database = "shop", table = "orders" }
+    }
+  }
+
+  processing    = { split_json = true }
+  keep_original = { path = "orders-original/" }
 }
 
-output "producer_policy_json" {
-  value = module.firehose.producer_policy_json
-}
+module "waf_logs" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/analytics/firehose?ref=<version>"
 
-output "alarm_arns" {
-  value = module.firehose.alarm_arns
+  application = "shop"
+  environment = "prod"
+  name        = "waf-logs"
+  stream_name = "aws-waf-logs-shop-prod"
+  encryption  = "aws_key"
+  bucket      = { arn = module.failed.arn, kms_key_arn = module.kms.arn }
+
+  destination = {
+    https = {
+      url        = "https://aws-kinesis-http-intake.logs.datadoghq.eu/v1/input"
+      name       = "Datadog"
+      secret     = { arn = "arn:aws:secretsmanager:eu-west-1:111122223333:secret:shop/datadog-AbCdEf", kms_key_arn = module.kms.arn }
+      attributes = { env = "prod" }
+    }
+  }
 }

@@ -67,12 +67,7 @@ run "setup_firehose" {
 
   variables {
     kms_key_arn = run.setup_kms.arn
-
-    destination = {
-      extended_s3 = {
-        s3 = { bucket_arn = run.setup_bucket.arn }
-      }
-    }
+    bucket      = { arn = run.setup_bucket.arn }
   }
 }
 

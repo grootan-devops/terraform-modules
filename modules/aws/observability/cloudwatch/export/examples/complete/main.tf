@@ -130,15 +130,8 @@ module "firehose" {
   kms_key_arn = module.kms.arn
   tags        = each.value
 
-  destination = {
-    extended_s3 = {
-      s3 = {
-        bucket_arn          = module.bucket.arn
-        prefix              = "firehose/${each.key}/"
-        error_output_prefix = "firehose-errors/${each.key}/"
-      }
-    }
-  }
+  bucket      = { arn = module.bucket.arn, error_path = "firehose-errors/${each.key}/!{firehose:error-output-type}/" }
+  destination = { s3 = { path = "firehose/${each.key}/" } }
 }
 
 module "alerts" {

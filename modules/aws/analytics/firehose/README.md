@@ -1,416 +1,471 @@
-# AWS Kinesis Data Firehose Module
+# Amazon Data Firehose Module
 
-Creates one Amazon Data Firehose stream (`aws_kinesis_firehose_delivery_stream`) that delivers to
-exactly one destination (Amazon S3, Amazon Redshift, Amazon OpenSearch Service, OpenSearch
-Serverless, an HTTPS endpoint or Splunk), together with its own delivery role, its error log group
-and optional CloudWatch alarms. Records arrive by Direct PUT or from a Kinesis data stream. The
-stream, every S3 object it writes and its log group are encrypted with the caller's customer
-managed KMS key.
+One stream that collects records and delivers them by itself: to S3, Iceberg tables, Redshift, OpenSearch, Splunk or an HTTPS address. There are no servers and no code to run.
+
+With only the required inputs you get an encrypted stream that apps send to. It writes compressed files into your bucket every 5 minutes or 64 MB, with a role that may only write there.
 
 ### Architecture & Managed Resources
 
-```text
- producers (PutRecord)          Kinesis data stream (by ARN)
-          \                         /
-           v                       v
-      +-------------------------------------+      Lambda transform (qualified ARN, optional)
-      |  aws_kinesis_firehose_delivery_stream| ---> Glue table (format conversion, optional)
-      |  SSE: CUSTOMER_MANAGED_CMK (Direct PUT)
-      +-------------------------------------+
-           |  assumes                 | errors
-           v                          v
-   delivery role (security/iam/role)  /aws/kinesisfirehose/<stream> (observability/cloudwatch/log-group)
-           |                          streams DestinationDelivery, BackupDelivery
-           v
-   one destination: S3 | Redshift (+ S3 staging) | OpenSearch | OpenSearch Serverless | HTTPS | Splunk
-                    every non-S3 destination also writes failed (or all) records to its S3 target
+```mermaid
+flowchart LR
+  apps[Apps, SNS, SES, WAF, EventBridge, logs] -->|arn, producer_policy_json| stream["aws_kinesis_firehose_delivery_stream.this"]
+  source[Kinesis or MSK] -->|stream_source| stream
+  key[security/kms] -->|kms_key_arn| stream
+  role["module.delivery_role"] -->|role_arn| stream
+  fn[compute/lambda] -->|processing.lambda| stream
+  stream -->|destination| target[S3, Iceberg, Redshift, OpenSearch, Splunk, HTTPS]
+  stream -->|failed records| bucket[bucket]
+  stream --> logs["module.error_logs"]
+  stream --> alarms["module.alarms"]
 ```
 
-Owned (created and destroyed with the module):
-
-| Resource | Created by | When |
+| Resource | Created | Controlled by |
 | --- | --- | --- |
-| `aws_kinesis_firehose_delivery_stream` | `firehose.tf` | Always |
-| Delivery role and its inline policy `delivery` | `security/iam/role` child (`iam.tf`) | Always, one role per stream, never shared |
-| Error log group `/aws/kinesisfirehose/<stream name>` and log streams `DestinationDelivery`, `BackupDelivery` | `observability/cloudwatch/log-group` child (`log_group.tf`) | Always (error logging has no switch) |
-| CloudWatch metric alarms | `observability/cloudwatch/alarm` child (`alarms.tf`) | `alarms.create = true` (off by default) |
+| `aws_kinesis_firehose_delivery_stream.this` | Always | The inputs below |
+| `module.delivery_role[0]` ([`security/iam/role`](../../security/iam/role/README.md)) | On | `delivery_role` |
+| `module.error_logs[0]` ([`log-group`](../../observability/cloudwatch/log-group/README.md)) | Off | `error_logs` |
+| `module.alarms` ([`observability/cloudwatch/alarm`](../../observability/cloudwatch/alarm/README.md)) | Off | `alarms.create` |
+| `terraform_data.region` | Always | Keeps the name of the role |
 
-Referenced (passed in as ARNs or IDs, never created): the KMS key, S3 buckets, Redshift cluster,
-OpenSearch domain or Serverless collection, HTTPS endpoint, Splunk HEC endpoint, Kinesis source
-stream and its key, Lambda transform function, Glue database and table, Secrets Manager secrets and
-their keys, subnets and security groups. The module does not create a KMS key, alias, key policy or
-grant, any destination, any source, or a VPC endpoint.
+#### Choosing inputs
 
-The stream name is `<application>-<environment>-<name>` (at most 64 characters, checked at plan).
-With `waf_logs_prefix = true` it is `aws-waf-logs-<application>-<environment>-<name>`, which AWS
-WAF requires of a logging destination; the `Name` tag keeps the rendered name.
+| You need | Use |
+| --- | --- |
+| Raw files in S3, for landing | Nothing: this is the default |
+| JSON files that Athena can read | `processing = { add_newline = true }`. Without it all records are on one line |
+| Tables for bronze, without own code | `destination = { iceberg = {...} }` |
+| Parquet files with the columns of a Glue table | `destination.s3.format` |
+| A folder for each customer or country | `destination.s3.partition_by` |
+| Many readers of the same live data | `analytics/kinesis`, with this stream as one reader (`stream_source.kinesis`) |
+| Change or drop records on the way | `processing.lambda` |
+| Logs of a CloudWatch Logs subscription | `processing = { unzip_logs = true }`, or `destination = { s3 = { compression = "UNCOMPRESSED" } }`, because they arrive zipped |
+| Logs of WAF | `stream_name = "aws-waf-logs-..."` |
+| Logs of a REST API | `stream_name = "amazon-apigateway-..."` |
+| Logs that AWS services deliver themselves | `tags = { LogDeliveryEnabled = "true" }` |
+| One file, such as a scraped page | Not this module: write it straight to `storage/s3/standard` |
 
-Sources:
+**`bucket` is always needed.** It is the target for `s3`, the place in between for `redshift`, and the place for failed records for all others.
 
-- Direct PUT (default, `stream_source = {}`): producers call `PutRecord` and `PutRecordBatch`. The
-  stream uses server-side encryption with `kms_key_arn` (`CUSTOMER_MANAGED_CMK`). The module
-  exports `producer_policy_json` for producer roles.
-- Kinesis data stream (`stream_source.kinesis_stream`): Firehose reads the stream. The provider and
-  the API reject Firehose server-side encryption with a Kinesis source, so data at rest is
-  protected by the source stream's key and by SSE-KMS on S3. `producer_policy_json` is null.
+#### Destinations
 
-Switches: `alarms.create` is the only switch. The delivery role and the error log group are always
-created; there is no top-level `create`.
+| Kind | Fields | Good to know |
+| --- | --- | --- |
+| `s3` | `path`, `time_zone`, `compression` (`GZIP`), `file_extension`, `partition_by`, `partition_retry_seconds`, `lambda_partitions`, `format` | Without a date in `path`, AWS adds `yyyy/MM/dd/HH/` |
+| `iceberg` | `tables`, `table_bucket_arn` or `data_bucket`, `route`, `append_only`, `kms_key_arn`, `lake_formation` | See [Iceberg tables](#iceberg-tables) |
+| `redshift` | `jdbc_url`, `secret`, `table`, `columns`, `copy_options` | **Redshift must have a public address and let the [addresses of Firehose](https://docs.aws.amazon.com/firehose/latest/dev/controlling-access.html#using-iam-rs-vpc) in**, without enhanced VPC routing. For a private one load the files from S3 instead |
+| `opensearch` | `domain_arn`, `index`, `rotate_index` (`day`), `document_ids` (`firehose`), `vpc` | Map the role in OpenSearch, see [After the first apply](#after-the-first-apply) |
+| `opensearch_serverless` | `endpoint`, `collection_arn`, `index`, `vpc` | The role needs a data access policy of the collection |
+| `splunk` | `url`, `secret`, `type` (`raw`), `wait_seconds` (180) | Set `only_message = true` for logs |
+| `https` | `url`, `name`, `secret`, `gzip` (`true`), `attributes` | Datadog, New Relic, Dynatrace, Elastic and others give you the address. Not for an address in a VPC |
 
-High availability: Firehose is a Regional, serverless service with no AZ setting, so the module has
-no `ha` object. The failure path is the S3 target that receives failed records (or every record).
+**Secrets:** only `secret = { arn, kms_key_arn }`, a secret of `security/secrets-manager`. Its JSON is `{"username", "password"}` for Redshift, `{"hec_token"}` for Splunk and `{"api_key"}` for HTTPS.
 
-Recovery: AWS Backup does not support Firehose streams, so the module creates no backup plan or
-vault. Firehose buffers records for at most 24 hours while a destination is unavailable (Direct
-PUT; a Kinesis source keeps records for its own retention). The recovery path is the S3 target:
-failed records land under `error_output_prefix` (or the backup bucket), and the operator re-drives
-them from S3 after the cause is fixed. Test that re-drive in the sandbox on a schedule.
+#### Iceberg tables
+
+| Tables in | Set |
+| --- | --- |
+| S3 Tables (`storage/s3/table`) | `table_bucket_arn`, and `kms_key_arn` when the tables use your key. `database` is the namespace. It needs `s3_tables_catalog` in [`account-settings/s3`](../../account-settings/s3/README.md#s3-tables-catalog) |
+| S3 Tables with Lake Formation | The same with `lake_formation = true`, and a grant for `role_arn` in `analytics/lake-formation` |
+| A normal bucket (`tables` of `analytics/glue`) | `data_bucket = { arn, prefix }`, where the files of the tables are. `bucket` by default |
+
+- **One table:** every record goes there. **Several tables:** `route` names the table of each record, or your function does.
+- `route` has [jq](https://jqlang.github.io/jq/manual/v1.6/) expressions: `table = ".kind"` takes a field, and a fixed text needs quotes inside: `database = "\"bronze\""`.
+- **Only new rows by default** (`append_only = true`), and AWS then raises the speed by itself. To change or delete rows set `append_only = false`, `unique_keys` and `route.operation`. A change of `append_only` makes a new stream.
+- The table must exist, in format version 2, with the names and types of the JSON fields. Unknown fields are dropped, and wrong types go to the errors. Send one JSON object in each record.
+- Use only one stream for a table. Not in China, GovCloud and a few [other Regions](https://docs.aws.amazon.com/firehose/latest/dev/apache-iceberg-considerations.html).
+- S3 Tables compact small files by themselves. For normal buckets use `optimize` of `analytics/glue`.
+
+#### Speed and cost
+
+| Destination | `buffer` by default | Allowed |
+| --- | --- | --- |
+| `s3`, `iceberg`, `redshift` | 300 s, 64 MB | 0 to 900 s, 1 to 128 MB |
+| `opensearch`, `opensearch_serverless` | 60 s, 5 MB | 0 to 900 s, 1 to 100 MB |
+| `https` | 60 s, 5 MB | 0 to 900 s, 1 to 64 MB |
+| `splunk` | 60 s, 5 MB | 0 to 60 s, 1 to 5 MB |
+
+- `partition_by` and `format` need 64 MB or more, and `partition_by` 60 s or more.
+- **AWS counts each record of an app as at least 5 KB.** Many tiny records cost much more than their size: put several into one record where the destination allows it.
+- No fixed price, except the network interfaces of `vpc`, which cost money per hour and zone.
+
+#### After the first apply
+
+- **OpenSearch domain with fine-grained access:** map `role_arn` to a role of OpenSearch that may write the index. Until then `opensearch_refused` fires.
+- **OpenSearch Serverless:** add `role_arn` to the data access policy of the collection.
+- **Private MSK cluster:** turn on multi-VPC connectivity with IAM, and let `firehose.amazonaws.com` call `kafka:CreateVpcConnection` in the policy of the cluster.
+
+#### Accounts and Regions
+
+| Need | How |
+| --- | --- |
+| Create it in another account | `providers = { aws = aws.<alias> }` |
+| Use it from another account | A stream has no policy of its own. Senders take a role of this account. For a bucket of another account set `bucket.other_account = true`, and let `role_arn` in there |
+| Create it in another Region | `providers = { aws = aws.<alias> }` |
+| Copy it to other Regions | Not supported by AWS. Copy the bucket with `replication` of `storage/s3/standard` |
+
+#### What this module cannot set
+
+Checked with provider 6.75.0 on 2026-12-26.
+
+| Setting | How to set it | Recommendation |
+| --- | --- | --- |
+| Tables and columns that Firehose makes by itself | AWS CLI | A preview of AWS. Make the tables in code |
+| A fixed higher speed for direct senders | [Service Quotas](https://docs.aws.amazon.com/firehose/latest/dev/limits.html) | AWS raises it by itself when it is needed |
+
+#### Not covered
+
+| Left out | Reason |
+| --- | --- |
+| Snowflake | AWS closes it for new customers on 2027-01-14 and ends it on 2027-12-15 |
+| Elasticsearch | The old name. Use `opensearch` |
+| A database as the source | The preview of AWS ended |
+| User names, passwords and keys as inputs | They would be in the state |
+| Iceberg tables of another account | Use a stream there |
+
+#### Lifecycle and recreation
+
+**A new stream has a new, empty buffer. Records that wait in the old one can be lost**, so stop the senders and wait for the buffer first.
+
+| Change | Result |
+| --- | --- |
+| `application`, `environment`, `name`, `stream_name`, `stream_source`, another kind of `destination` | A new stream |
+| Turning `partition_by` or `lambda_partitions` on or off, `append_only`, `vpc`, another role for OpenSearch | A new stream |
+| Everything else | In place, within some minutes |
 
 ### Security & Compliance Guardrails
 
-Encryption at rest is mandatory. `kms_key_arn` is required and accepts a key ARN only; key IDs
-and aliases are rejected at plan. `data.tf` checks the key inline (standard 03 section 3.3):
+- The role may use only what the inputs name: this bucket, table, function, secret or index.
+- `*` as the resource is only in `ec2:Describe...` with `vpc`, and in `lakeformation:GetDataAccess`. AWS has no smaller choice there.
+- The role trusts `firehose.amazonaws.com`, as AWS documents it. AWS names no condition for the account.
+- Logins come only from Secrets Manager.
+- Network interfaces of `vpc` use your security groups. They must allow port 443 to OpenSearch.
 
-| Check | Required value |
+#### Key policy
+
+- **Senders** need `kms:GenerateDataKey` and `kms:Decrypt`: `producer_policy_json` has both. AWS services that send, such as SNS, need them in the key policy or in their role.
+- With `error_logs` the key must allow `logs.<region>.amazonaws.com`, as in the complete example.
+- **With `customer_key` files are written with `kms_key_arn`, also into a bucket with another key by default.** Set `bucket.kms_key_arn` to the key of the bucket when they differ.
+
+#### Baseline features
+
+| Feature | Behaviour |
 | --- | --- |
-| State | `Enabled` and `enabled = true` |
-| Manager | `CUSTOMER` |
-| Key spec (allowed list) | `SYMMETRIC_DEFAULT` (Firehose documents symmetric keys only) |
-| Key usage | `ENCRYPT_DECRYPT` |
-| Account | the caller's account |
-| Region | the stack's Region (checked by the `observability/cloudwatch/log-group` child's key check, which reads the same `kms_key_arn`) |
+| Deletion protection | Not offered by AWS. A destroy loses only records that still wait. Files and tables stay. |
+| Backup | Failed records always go to `bucket.error_path`. `keep_original` also keeps every record as it came in. Records wait at most 24 hours. |
+| Encryption | Your key by default. `encryption = "aws_key"` uses the key of AWS and the default of the bucket. |
+| Encryption in transit | Always. `https` and `splunk` accept only `https://`. |
+| Logging | Off. `error_logs` writes why a delivery failed, for 3 days. |
+| Alarms | Off. See [Alarms](#alarms). |
+| IAM | The role of the module, with your boundary and policies in `delivery_role`, or your own role. |
+| Public access | None: every sender needs IAM rights. |
+| High availability | Managed by AWS over several zones. For `vpc` give a subnet in more than one zone. |
+| Secrets | Only the ARN. |
+| Cost | By GB, with at least 5 KB for each record, more for `format`, `partition_by`, `unzip_logs` and `vpc`: [prices](https://aws.amazon.com/firehose/pricing/). Give the bucket `retention`. |
 
-The key encrypts the stream (Direct PUT), every S3 block (`kms_key_arn` is set on the destination,
-staging and backup S3 blocks), and the error log group. The module never creates or changes a key,
-key policy, alias or grant. Multi-Region key ARNs (`mrk-`) pass the pattern, but Firehose does not
-document them; use a single-Region key in the stream's Region.
+#### Alarms
 
-Key policy statements the caller adds when it creates the key with `security/kms`:
+| Alarm | Exists for | Fires at |
+| --- | --- | --- |
+| `delivery_late` | All | The oldest record waits 900 s, or 600 s more than `buffer`, for 15 minutes |
+| `delivery_failed` | All but `iceberg` | A delivery failed in 5 minutes |
+| `throttled` | Direct senders | 1 refused record |
+| `key_problem` | Direct senders with `customer_key` | 1 error of the key |
+| `source_late` | Kinesis | 15 minutes behind |
+| `lambda_failed` | `processing.lambda` | A call failed |
+| `conversion_failed` | `format` | 1 record |
+| `too_many_partitions` | `partition_by`, `lambda_partitions` | Over the quota of folders at once, 500 by default |
+| `opensearch_refused` | OpenSearch | The role is refused |
 
-| # | Principal | Actions | Conditions |
-| --- | --- | --- | --- |
-| K1 | Direct PUT producer roles (`key_user_arns`) | `kms:GenerateDataKey`, `kms:Decrypt` | none required; the module's `producer_policy_json` limits use to `kms:ViaService = firehose.<region>.amazonaws.com` |
-| K2 | Terraform apply role | `kms:CreateGrant`, `kms:DescribeKey` | Firehose creates a grant when encryption starts; `kms:GrantIsForAWSResource = true` is expected but not confirmed |
-| K3 | Delivery role `role_arn` (optional) | `kms:Decrypt`, `kms:GenerateDataKey` | Optional: the account-root statement delegates to IAM, and the role's inline policy already allows S3 use. Naming the role in the key policy in the same apply risks the IAM consistency race (see Known caveats) |
-| K4 | `logs.<region>.amazonaws.com` | `kms:Encrypt*`, `kms:Decrypt*`, `kms:ReEncrypt*`, `kms:GenerateDataKey*`, `kms:Describe*` | `ArnEquals kms:EncryptionContext:aws:logs:arn = arn:<partition>:logs:<region>:<account>:log-group:/aws/kinesisfirehose/<stream name>` |
-| K5 | Delivery role, on the secret's key | `kms:Decrypt` | when the secret uses a customer managed key; `secret_kms_key_arn` defaults to `kms_key_arn` |
-| K6 | Delivery role, on the Kinesis source stream's key | `kms:Decrypt` | when `stream_source.kinesis_stream` is set |
-
-Delivery role trust: `firehose.amazonaws.com` with `sts:AssumeRole` and no `Condition`. This
-matches the trust policy example under "Allow Firehose to assume an IAM role" on
-<https://docs.aws.amazon.com/firehose/latest/dev/controlling-access.html> (read 2026-12-18), which
-has no `sts:ExternalId`, `aws:SourceAccount` or `aws:SourceArn` condition. Older versions of that
-page added `sts:ExternalId` = the account ID; the current example does not, although the text above
-it still says to replace `account-id`. The `security/iam/role` child supports `aws:SourceAccount` and
-`aws:SourceArn` trust conditions, not `sts:ExternalId`; whether Firehose sends the source keys is
-recorded for the sandbox. Inline statements, each present only when its feature is set:
-
-| Sid | Actions | Resource | Present when |
-| --- | --- | --- | --- |
-| `S3Bucket` | `s3:GetBucketLocation`, `s3:ListBucket`, `s3:ListBucketMultipartUploads` | each bucket ARN | always |
-| `S3Object` | `s3:AbortMultipartUpload`, `s3:GetObject`, `s3:PutObject` | `<bucket>/*` (**wildcard**: the prefix can be an expression evaluated at delivery) | always |
-| `S3ObjectAcl` | `s3:PutObjectAcl` | `<bucket>/*` of cross-account buckets (**wildcard**, same reason) | an S3 target sets `cross_account = true` |
-| `S3Kms` | `kms:Decrypt`, `kms:GenerateDataKey` | `kms_key_arn` | always; `kms:ViaService = s3.<region>.amazonaws.com` and `kms:EncryptionContext:aws:s3:arn` like the bucket ARN or `<bucket>/*` (the bucket ARN covers S3 Bucket Keys) |
-| `Logs` | `logs:PutLogEvents` | the two log stream ARNs | always; the log-group child creates both streams before the stream, so the role needs no `logs:CreateLogStream` |
-| `KinesisSource` | `kinesis:DescribeStream`, `kinesis:GetRecords`, `kinesis:GetShardIterator`, `kinesis:ListShards` | source stream ARN | Kinesis source |
-| `KinesisSourceKms` | `kms:Decrypt` | source stream key | Kinesis source; `kms:ViaService = kinesis.<region>.amazonaws.com`, encryption context `aws:kinesis:arn` = the stream |
-| `Lambda` | `lambda:GetFunctionConfiguration`, `lambda:InvokeFunction` | the qualified function ARN | `processing.lambda` |
-| `Glue` | `glue:GetTable`, `glue:GetTableVersion`, `glue:GetTableVersions` | catalog, database and table ARNs | `format_conversion` |
-| `Secret` | `secretsmanager:GetSecretValue` | the secret ARN | a destination sets `secret_arn` |
-| `SecretKms` | `kms:Decrypt` | `secret_kms_key_arn`, else `kms_key_arn` | a destination sets `secret_arn`; `kms:ViaService = secretsmanager.<region>.amazonaws.com` |
-| `OpenSearch` | `es:DescribeDomain`, `es:DescribeDomainConfig`, `es:DescribeDomains` (**unconfirmed**: not shown on the AWS access page; open item O6) | the domain ARN | `opensearch.domain_arn` |
-| `OpenSearchServerless` | `aoss:APIAccessAll` | the collection ARN | `opensearchserverless` |
-| `VpcDelivery` | `ec2:CreateNetworkInterface`, `ec2:CreateNetworkInterfacePermission`, `ec2:DeleteNetworkInterface`, `ec2:DescribeNetworkInterfaces`, `ec2:DescribeSecurityGroups`, `ec2:DescribeSubnets`, `ec2:DescribeVpcAttribute`, `ec2:DescribeVpcs` | `*` (**wildcard**: AWS documents no narrower resource for these actions) | `network` is set |
-
-Do not remove the VPC statement from a running stream: Firehose keeps using the network interfaces
-it created. `permissions_boundary_arn` is passed to the role. The module adds no SCP, RCP or deny
-guardrail.
-
-Data access on the destination side is caller-owned: the OpenSearch domain access policy (and the
-fine-grained access role mapping, including `es:ESHttp*` access for `role_arn`), the OpenSearch
-Serverless data access policy, and cross-account bucket policies. The delivery role has no
-`es:ESHttp*` statement: the policy example under "Grant Firehose access to a public OpenSearch
-Service destination" on the access control page does not render (HTML and PDF guide, read
-2026-12-18), so the actions and resources are not confirmed. Grant them in the domain access policy
-until they are.
-
-Secrets: the provider stores `password`, `hec_token`, `access_key` and similar arguments in state
-with no write-only form, so the module has no such fields. Redshift and Splunk require `secret_arn`
-(checked at plan); an HTTPS endpoint takes an optional `secret_arn`. Secret formats:
-`{"username","password"}` for Redshift, `{"hec_token"}` for Splunk, `{"api_key"}` for HTTPS
-endpoints. Terraform's object type conversion silently drops input fields the type does not
-declare, so a caller who passes `password` gets no error, and the value is never sent or stored. The
-unit tests assert that.
-
-Deployer IAM (the role that runs `terraform apply`): `firehose:CreateDeliveryStream`,
-`firehose:DeleteDeliveryStream`, `firehose:DescribeDeliveryStream`, `firehose:UpdateDestination`,
-`firehose:StartDeliveryStreamEncryption`, `firehose:StopDeliveryStreamEncryption`,
-`firehose:TagDeliveryStream`, `firehose:UntagDeliveryStream`, `firehose:ListTagsForDeliveryStream`,
-`iam:PassRole` on the delivery role (`iam:PassedToService = firehose.amazonaws.com`),
-`kms:CreateGrant` and `kms:DescribeKey` on `kms_key_arn`, plus the actions of the three child
-modules.
-
-Exposure and transport: HTTP endpoints must be `https://` (checked at plan); OpenSearch cluster and
-collection endpoints must be `https://`. Redshift and Splunk endpoints outside a VPC must accept
-Firehose's published CIDR ranges for the Region; the module cannot enforce that and creates no
-security group rules. HTTP endpoints in a VPC are not supported by Firehose.
-
-AWS security best practices:
-<https://docs.aws.amazon.com/firehose/latest/dev/security-best-practices.html>.
+AWS documents no metric for failed deliveries to `iceberg`. Look for files below `error_path`.
 
 ## Requirements & Providers
 
 | Name | Version |
 | --- | --- |
-| Terraform | `>= 1.17.0` (validated and tested on 1.16.0) |
-| `hashicorp/aws` | `>= 6.75.0` (validated against 6.75.0) |
+| terraform | `>= 1.17.0` |
+| aws (`hashicorp/aws`) | `>= 6.75.0` |
 
-Child modules: `security/iam/role`, `observability/cloudwatch/log-group`,
-`observability/cloudwatch/alarm`. No provider block and no `region` input: the calling stack owns
-the Region.
+Checked on 2026-12-26: on the AWS lists of ending services is only Snowflake, which is not here, and no used argument is deprecated in provider 6.75.0. The sandbox test has not run in AWS yet.
 
 ## Usage Examples
 
 ### Minimal Working Example
 
 ```hcl
-module "firehose" {
+provider "aws" {
+  region = "eu-west-1"
+}
+
+module "events" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/analytics/firehose?ref=<version>"
 
-  application = "orders"
+  application = "shop"
   environment = "dev"
   name        = "events"
-  kms_key_arn = module.kms.arn
-
-  destination = {
-    extended_s3 = {
-      s3 = { bucket_arn = module.bucket.arn }
-    }
-  }
+  kms_key_arn = "arn:aws:kms:eu-west-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
+  bucket      = { arn = "arn:aws:s3:::shop-dev-events" }
 }
 ```
 
 ### Complete Production Example
 
+Three streams: app events into two bronze tables of S3 Tables, orders from Kinesis as Parquet with a folder for each country, and WAF logs to Datadog.
+
+These cannot be combined: two kinds of `destination`; `kinesis` and `msk`; `msk` and anything but `s3` and `iceberg`; `table_bucket_arn` and `data_bucket`; `append_only` and `unique_keys`; `format` and `add_newline`; `keep_original` and `iceberg`; `delivery_role.role` and its other fields.
+
 ```hcl
-module "firehose" {
+provider "aws" {
+  region = "eu-west-1"
+}
+
+module "kms" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
+
+  application = "shop"
+  environment = "prod"
+  name        = "events"
+
+  key_policy_statements = {
+    logs = {
+      principals = { Service = ["logs.eu-west-1.amazonaws.com"] }
+      actions    = ["kms:Decrypt", "kms:DescribeKey", "kms:Encrypt", "kms:GenerateDataKey", "kms:GenerateDataKeyWithoutPlaintext", "kms:ReEncryptFrom", "kms:ReEncryptTo"]
+      conditions = [{ test = "ArnLike", variable = "kms:EncryptionContext:aws:logs:arn", values = ["arn:aws:logs:eu-west-1:111122223333:log-group:/aws/kinesisfirehose/shop-prod-events"] }]
+    }
+
+    s3tables-maintenance = {
+      principals = { Service = ["maintenance.s3tables.amazonaws.com"] }
+      actions    = ["kms:Decrypt", "kms:GenerateDataKey"]
+      conditions = [{ test = "StringLike", variable = "kms:EncryptionContext:aws:s3:arn", values = ["arn:aws:s3tables:eu-west-1:111122223333:bucket/shop-prod-lake/*"] }]
+    }
+
+    alarms = {
+      principals = { Service = ["cloudwatch.amazonaws.com"] }
+      actions    = ["kms:Decrypt", "kms:GenerateDataKey"]
+      conditions = [{ test = "StringEquals", variable = "aws:SourceAccount", values = ["111122223333"] }]
+    }
+  }
+}
+
+module "failed" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/s3/standard?ref=<version>"
+
+  application = "shop"
+  environment = "prod"
+  name        = "events-failed"
+  kms_key_arn = module.kms.arn
+  retention   = { delete_after_days = 90 }
+}
+
+module "lake" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/s3/table?ref=<version>"
+
+  application = "shop"
+  environment = "prod"
+  name        = "lake"
+  kms_key_arn = module.kms.arn
+  namespaces  = { bronze = {} }
+
+  tables = {
+    events = {
+      namespace = "bronze"
+      schema = [
+        { name = "id", type = "string", required = true },
+        { name = "kind", type = "string" },
+        { name = "happened_at", type = "timestamp" },
+      ]
+    }
+    clicks = {
+      namespace = "bronze"
+      schema    = [{ name = "id", type = "string", required = true }, { name = "page", type = "string" }]
+    }
+  }
+}
+
+module "alerts" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
+
+  application = "shop"
+  environment = "prod"
+  name        = "events"
+  kms_key_arn = module.kms.arn
+  publishers  = { alarms = "arn:aws:cloudwatch:eu-west-1:111122223333:alarm:*" }
+}
+
+module "events" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/analytics/firehose?ref=<version>"
 
-  application              = "orders"
-  environment              = "prod"
-  name                     = "events"
-  kms_key_arn              = module.kms.arn
-  permissions_boundary_arn = "arn:aws:iam::111122223333:policy/platform-boundary"
+  application = "shop"
+  environment = "prod"
+  name        = "events"
+  tags        = { Team = "data" }
+  encryption  = "customer_key"
+  kms_key_arn = module.kms.arn
+
+  bucket = {
+    arn         = module.failed.arn
+    kms_key_arn = module.kms.arn
+    error_path  = "events/!{firehose:error-output-type}/!{timestamp:yyyy/MM/dd}/"
+  }
 
   destination = {
-    extended_s3 = {
-      s3 = {
-        bucket_arn          = module.lake.arn
-        prefix              = "events/customer=!{partitionKeyFromQuery:customer}/!{timestamp:yyyy/MM/dd}/"
-        error_output_prefix = "errors/!{firehose:error-output-type}/!{timestamp:yyyy/MM/dd}/"
-        buffering_size      = 128
+    iceberg = {
+      table_bucket_arn = module.lake.arn
+      kms_key_arn      = module.kms.arn
+      append_only      = true
+      tables = {
+        events = { database = "bronze", table = "events" }
+        clicks = { database = "bronze", table = "clicks" }
       }
-      file_extension       = ".parquet"
-      dynamic_partitioning = { retry_duration = 600 }
-      s3_backup_mode       = "Enabled"
-      s3_backup            = { bucket_arn = module.raw.arn, prefix = "raw/", compression_format = "GZIP" }
-      format_conversion = {
-        deserializer = { open_x_json = {} }
-        serializer   = { parquet = { compression = "SNAPPY" } }
-        schema       = { database_name = "orders", table_name = "events" }
-      }
+      route = { database = "\"bronze\"", table = "if .kind == \"click\" then \"clicks\" else \"events\" end" }
     }
   }
 
+  buffer        = { seconds = 60, megabytes = 64 }
+  retry_seconds = 600
+
   processing = {
-    lambda = { function_arn = module.transform.qualified_arn, buffer_interval_seconds = 120 }
-    processors = [{
-      type       = "MetadataExtraction"
-      parameters = { MetadataExtractionQuery = "{customer:.customer_id}", JsonParsingEngine = "JQ-1.6" }
-    }]
+    lambda = { arn = "arn:aws:lambda:eu-west-1:111122223333:function:shop-prod-clean-events:live", megabytes = 2, seconds = 30, retries = 2 }
   }
 
-  logging = { retention_in_days = 30 }
+  error_logs = { create = true, retention_in_days = 7 }
+
+  delivery_role = {
+    managed_policy_arns      = []
+    permissions_boundary_arn = "arn:aws:iam::111122223333:policy/platform-boundary"
+  }
 
   alarms = {
     create        = true
     sns_topic_arn = module.alerts.arn
-    thresholds    = { delivery_data_freshness = 600 }
+    disabled      = ["throttled"]
+    thresholds    = { delivery_late = 1200 }
+  }
+}
+
+module "app_role" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
+
+  application      = "shop"
+  environment      = "prod"
+  name             = "app"
+  trusted_services = ["ecs-tasks.amazonaws.com"]
+
+  inline_policies = {
+    send-events = { json = module.events.producer_policy_json }
+  }
+}
+
+module "orders" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/analytics/firehose?ref=<version>"
+
+  application = "shop"
+  environment = "prod"
+  name        = "orders"
+  kms_key_arn = module.kms.arn
+  bucket      = { arn = module.failed.arn }
+
+  stream_source = {
+    kinesis = {
+      stream_arn  = "arn:aws:kinesis:eu-west-1:111122223333:stream/shop-prod-orders"
+      kms_key_arn = "arn:aws:kms:eu-west-1:111122223333:key/1e5c4d8f-9a2b-4c3d-8e4f-6a7b8c9d0e1f"
+    }
+  }
+
+  destination = {
+    s3 = {
+      path         = "orders/country=!{partitionKeyFromQuery:country}/day=!{timestamp:yyyy-MM-dd}/"
+      time_zone    = "Europe/Berlin"
+      partition_by = { country = ".country" }
+      format       = { type = "parquet", database = "shop", table = "orders" }
+    }
+  }
+
+  processing    = { split_json = true }
+  keep_original = { path = "orders-original/" }
+}
+
+module "waf_logs" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/analytics/firehose?ref=<version>"
+
+  application = "shop"
+  environment = "prod"
+  name        = "waf-logs"
+  stream_name = "aws-waf-logs-shop-prod"
+  encryption  = "aws_key"
+  bucket      = { arn = module.failed.arn, kms_key_arn = module.kms.arn }
+
+  destination = {
+    https = {
+      url        = "https://aws-kinesis-http-intake.logs.datadoghq.eu/v1/input"
+      name       = "Datadog"
+      secret     = { arn = "arn:aws:secretsmanager:eu-west-1:111122223333:secret:shop/datadog-AbCdEf", kms_key_arn = module.kms.arn }
+      attributes = { env = "prod" }
+    }
   }
 }
 ```
-
-Composition `ingest` (Kinesis data stream to S3): pass the stream's `arn` as
-`stream_source.kinesis_stream.stream_arn`, its key as `stream_source.kinesis_stream.kms_key_arn`,
-and the bucket's `arn` as `destination.extended_s3.s3.bucket_arn`. The runnable examples are in
-`examples/minimal` and `examples/complete`.
 
 ## Inputs Specification
 
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | --- |
-| `application` | Application label; first part of the stream name. `^[A-Za-z0-9_.-]+$` | `string` | **Required** | Yes |
-| `environment` | `dev`, `staging` or `prod`. A label only | `string` | **Required** | Yes |
-| `name` | Component name. `^[A-Za-z0-9_.-]+$`; the stream name (with any WAF prefix) is at most 64 characters | `string` | **Required** | Yes |
-| `kms_key_arn` | Customer managed symmetric key ARN (not an ID or alias) for the stream, S3 objects and the log group | `string` | **Required** | Yes |
-| `destination` | Exactly one destination object; see Destination fields | `object({...})` | **Required** | Yes |
-| `stream_source` | `kinesis_stream = { stream_arn, kms_key_arn }` for a Kinesis source; `{}` is Direct PUT | `object({...})` | `{}` | No |
-| `processing` | `lambda` transform (qualified ARN) and built-in `processors` | `object({...})` | `{}` | No |
-| `network` | `subnet_ids` and `security_group_ids` for VPC delivery to OpenSearch or OpenSearch Serverless | `object({...})` | `null` | No |
-| `logging` | `retention_in_days` of the error log group | `object({...})` | `{ retention_in_days = 7 }` | No |
-| `alarms` | `create`, `sns_topic_arn`, `disabled`, `thresholds` (standard 03 section 3.1) | `object({...})` | `{ create = false }` | No |
-| `waf_logs_prefix` | Prefix the stream name with `aws-waf-logs-` for AWS WAF logging; Direct PUT only | `bool` | `false` | No |
-| `permissions_boundary_arn` | IAM policy ARN set as the delivery role's permissions boundary | `string` | `null` | No |
-| `tags` | Caller tags (at most 46); governance tags win | `map(string)` | `{}` | No |
-
-### Destination fields
-
-Every destination has an `s3` target object: `bucket_arn` (required), `prefix`,
-`error_output_prefix`, `buffering_size` (1 to 128 MB, default 5; at least 64 on
-`extended_s3.s3` while format conversion is enabled), `buffering_interval` (60 to
-900 s, default 300), `compression_format` (`UNCOMPRESSED` default, `GZIP`, `ZIP`, `Snappy`,
-`HADOOP_SNAPPY`; must stay `UNCOMPRESSED` on `extended_s3.s3` while format conversion is enabled, X16) and `cross_account` (default `false`; adds `s3:PutObjectAcl`).
-
-| Destination | Fields (default) |
-| --- | --- |
-| `extended_s3` | `s3` (the delivery bucket), `custom_time_zone` (`UTC`), `file_extension`, `dynamic_partitioning = { retry_duration (300) }` (presence enables it), `s3_backup_mode` (`Disabled` or `Enabled`), `s3_backup` (S3 target), `format_conversion = { enabled (true), deserializer = { open_x_json or hive_json }, serializer = { parquet or orc }, schema = { database_name, table_name, catalog_id (caller account), version_id (LATEST) } }` |
-| `redshift` | `cluster_jdbcurl`, `data_table_name`, `data_table_columns`, `copy_options`, `retry_duration` (3600), `secret_arn` (required), `secret_kms_key_arn`, `s3` (staging bucket), `s3_backup_mode` (`Disabled` or `Enabled`), `s3_backup` |
-| `opensearch` | exactly one of `domain_arn` or `cluster_endpoint`, `index_name`, `index_rotation_period` (`OneDay`), `buffering_size` (5, 1 to 100), `buffering_interval` (300, 0 to 900), `retry_duration` (300), `s3_backup_mode` (`FailedDocumentsOnly` or `AllDocuments`), `s3` |
-| `opensearchserverless` | `collection_arn`, `collection_endpoint`, `index_name`, `buffering_size` (5, 1 to 100), `buffering_interval` (300, 0 to 900), `retry_duration` (300), `s3_backup_mode` (`FailedDocumentsOnly` or `AllDocuments`), `s3` |
-| `http_endpoint` | `url` (`https://` only), `name`, `content_encoding` (`NONE` or `GZIP`), `common_attributes` (map), `buffering_size` (5, 1 to 64), `buffering_interval` (300, 0 to 900), `retry_duration` (300), `s3_backup_mode` (`FailedDataOnly` or `AllData`), `secret_arn` (optional), `secret_kms_key_arn`, `s3` |
-| `splunk` | `hec_endpoint`, `hec_endpoint_type` (`Raw` or `Event`), `hec_acknowledgment_timeout` (180, 180 to 600), `buffering_size` (5, 1 to 5), `buffering_interval` (60, 0 to 60), `retry_duration` (3600), `s3_backup_mode` (`FailedEventsOnly` or `AllEvents`), `secret_arn` (required), `secret_kms_key_arn`, `s3` |
-
-`retry_duration` is 0 to 7200 s everywhere. `secret_kms_key_arn` falls back to `kms_key_arn`.
-
-`processing.lambda`: `function_arn` (qualified: version, alias or `$LATEST`), `buffer_size_mb`
-(0.2 to 3), `buffer_interval_seconds` (0 to 900), `number_of_retries` (whole number >= 0). Each is
-sent only when set and different from the AWS default (1 MB, 256 KB for Splunk; 60 s; 3 retries):
-the provider does not store default-valued processor parameters, so sending one would cause a
-permanent diff. `processing.processors` is a list of `{ type, parameters }` with `type` one of
-`RecordDeAggregation`, `Decompression`, `CloudWatchLogProcessing`, `MetadataExtraction`,
-`AppendDelimiterToRecord` and parameter names `SubRecordType`, `Delimiter`, `CompressionFormat`,
-`DataMessageExtraction`, `MetadataExtractionQuery`, `JsonParsingEngine`. Built-in processors are
-sent in list order, followed by the Lambda processor.
-
-### Plan-time validation
-
-Each rule has an `expect_failures` test in `tests/unit.tftest.hcl`. Values unknown at plan are
-checked by AWS at apply.
-
-| Rule | Check |
-| --- | --- |
-| X1 | exactly one destination object |
-| X3 | dynamic partitioning needs `!{partitionKeyFromQuery:...}` or `!{partitionKeyFromLambda:...}` in `prefix` and a non-empty `error_output_prefix` |
-| X4 | Redshift staging `prefix` has no `!{` expression, no `error_output_prefix`, compression `UNCOMPRESSED` or `GZIP` |
-| X5 | an `error_output_prefix` with expressions contains `!{firehose:error-output-type}` |
-| X6 | OpenSearch sets exactly one of `domain_arn` or `cluster_endpoint` |
-| X7 | `network` only with `opensearch` or `opensearchserverless` |
-| X8 | Redshift and Splunk set `secret_arn` |
-| X9 | `s3_backup_mode = "Enabled"` if and only if `s3_backup` is set (extended_s3, redshift) |
-| X10 | format conversion has exactly one deserializer and one serializer |
-| X11 | a Kinesis source sets its key ARN |
-| X12 | the Lambda ARN is qualified |
-| X13 | the HTTP endpoint URL is `https://` |
-| X14 | `waf_logs_prefix` is not combined with a Kinesis source |
-| X15 | with format conversion enabled, `extended_s3.s3.buffering_size` is at least 64 ([AWS](https://docs.aws.amazon.com/firehose/latest/dev/enable-record-format-conversion.html); AWS documents no such minimum for dynamic partitioning) |
-| X16 | with format conversion enabled, `extended_s3.s3.compression_format` is `UNCOMPRESSED` (same AWS page) |
-| Other | name pattern and 64-character stream name; key ARN form; ARN, subnet and security group ID patterns; buffering, retry and timeout ranges; enum values; tag count and characters; alarm keys |
+| `application` | First part of every name <application>-<environment>-<name>. Letters, digits, _ and -. A change makes a new stream, and records that wait in the old one can be lost. | `string` | `**Required**` | Yes |
+| `environment` | Environment label: dev, staging or prod. No default depends on it. | `string` | `**Required**` | Yes |
+| `name` | Last part of every name <application>-<environment>-<name>. Letters, digits, _ and -. A change makes a new stream. | `string` | `**Required**` | Yes |
+| `tags` | Additional tags. For logs that AWS services deliver themselves add LogDeliveryEnabled = "true". At most 46. The governance tags Application, Environment, Name and ManagedBy always win. | `map(string)` | `{}` | No |
+| `stream_name` | Own full name of the stream, for services that accept only a fixed start: aws-waf-logs-... for WAF, amazon-apigateway-... for API Gateway. Null (default) is <application>-<environment>-<name>. A change makes a new stream. | `string` | `null` | No |
+| `encryption` | Encryption of records that wait in the stream, of the files it writes and of its log: customer_key uses kms_key_arn, aws_key uses the key of AWS and the default of each bucket. A stream that reads from Kinesis or Kafka stores no records itself. | `string` | `"customer_key"` | No |
+| `kms_key_arn` | ARN of your KMS key, in the same Region. Needed with encryption customer_key. Create it with security/kms. | `string` | `null` | With `customer_key` |
+| `stream_source` | Where records come from. Empty (default): apps and AWS services send them. kinesis reads a Kinesis stream: stream_arn, and kms_key_arn when it has your key. msk reads a Kafka topic, only for s3 and iceberg: cluster_arn, topic, public = true for public brokers, and start_at, a time such as 1970-01-01T00:00:00Z for everything (now by default). A change makes a new stream. | `object({...})` | `{}` | No |
+| `bucket` | S3 bucket that every stream needs: the files for the destination s3, the files in between for redshift, and failed records for all others. arn, kms_key_arn (kms_key_arn of the module, or the default of the bucket with aws_key), error_path for failed records, and other_account = true for a bucket of another account. | `object({...})` | `**Required**` | Yes |
+| `destination` | Where records go, exactly one. Empty (default) is s3 with its defaults. s3: files, also as Parquet or ORC and in folders by a field. iceberg: tables in S3 Tables or Glue. redshift, opensearch, opensearch_serverless, splunk and https. Logins are only the ARN of a secret. The README lists the fields of each. Another kind of destination makes a new stream. | `object({...})` | `{}` | No |
+| `buffer` | How long records are collected before delivery: after seconds or at megabytes, whichever comes first. More makes fewer and bigger files, less is faster. Null takes the default of the destination: 300 s and 64 MB for s3, iceberg and redshift, 60 s and 5 MB for the others. | `object({...})` | `{}` | No |
+| `retry_seconds` | How long AWS tries again when the destination refuses records, 0 to 7200, before they go to error_path. Null takes 300, and 3600 for redshift. Not for s3, which AWS tries for 24 hours. | `number` | `null` | No |
+| `processing` | Changes on the way, in this order. unzip_logs = true opens records of a CloudWatch Logs subscription, and only_message keeps only the text of each log line. split_json splits several JSON objects in one record, with partition_by. lambda is your function: arn with a version or alias, megabytes (1, and 0.25 for splunk), seconds (60) and retries (3). add_newline puts each record on its own line, which Athena needs for JSON. | `object({...})` | `{}` | No |
+| `keep_original` | Also keep every record as it came in, at path (original/) of bucket. Null (default) is off; failed records are always kept. another_bucket = { arn, kms_key_arn } takes another bucket, only for s3 and redshift. Not for iceberg, which AWS does not support. | `object({...})` | `null` | No |
+| `error_logs` | Log of failed deliveries, off by default: set create = true. It keeps retention_in_days (3) and uses the encryption of the module. | `object({...})` | `{}` | No |
+| `delivery_role` | Role with which Firehose reads and writes. The module creates one with only the rights that the inputs need. role = { arn } uses your own. managed_policy_arns and permissions_boundary_arn are for the created role. | `object({...})` | `{}` | No |
+| `alarms` | CloudWatch alarms, off by default: set create = true. Keys: delivery_late (900 seconds, or 600 more than the buffer), delivery_failed, throttled, key_problem, source_late, lambda_failed, conversion_failed, too_many_partitions, opensearch_refused. Only those that fit your source and destination exist. | `object({...})` | `{}` | No |
 
 ## Outputs Specification
 
 | Name | Description | Sensitive |
 | --- | --- | --- |
-| `id` | Stream ID (the stream ARN) | No |
-| `arn` | Stream ARN | No |
-| `name` | Stream name | No |
-| `role_arn` | Delivery role ARN | No |
-| `kms_key_arn` | The caller's key, read back from the key check; never null | No |
-| `log_group_name` | Error log group name | No |
-| `log_group_arn` | Error log group ARN | No |
-| `producer_policy_json` | IAM policy JSON for Direct PUT producers; null with a Kinesis source | No |
-| `alarm_arns` | Map of alarm key to ARN; empty when alarms are off | No |
-
-Not exported: `endpoint` (Firehose has none), a backup plan ARN (no backup plan), the whole stream,
-`tags_all`.
-
-## Alarm keys
-
-Namespace `AWS/Firehose`, dimension `DeliveryStreamName`, period 300 s, 1 evaluation period,
-missing data `notBreaching`. `<dest>` is `S3`, `Redshift`, `AmazonOpenSearchService`,
-`AmazonOpenSearchServerless`, `HttpEndpoint` or `Splunk`. Only the 900 s data freshness threshold
-is AWS guidance; the others are module choices pending sandbox data.
-
-| Key | Metric (statistic) | Default | Present when |
-| --- | --- | --- | --- |
-| `delivery_data_freshness` | `DeliveryTo<dest>.DataFreshness` (Maximum) | >= 900 s | always |
-| `delivery_success` | `DeliveryTo<dest>.Success` (Average; Minimum for HTTP endpoints) | < 1 | always |
-| `destination_auth_failure` | `DeliveryTo<dest>.AuthFailure` (Sum) | >= 1 | OpenSearch or OpenSearch Serverless |
-| `destination_delivery_rejected` | `DeliveryTo<dest>.DeliveryRejected` (Sum) | >= 1 | OpenSearch or OpenSearch Serverless |
-| `throttled_records` | `ThrottledRecords` (Sum) | >= 1 | Direct PUT |
-| `kms_key_access_denied` | `KMSKeyAccessDenied` (Sum) | >= 1 | Direct PUT |
-| `kms_key_disabled` | `KMSKeyDisabled` (Sum) | >= 1 | Direct PUT |
-| `kms_key_invalid_state` | `KMSKeyInvalidState` (Sum) | >= 1 | Direct PUT |
-| `kms_key_not_found` | `KMSKeyNotFound` (Sum) | >= 1 | Direct PUT |
-| `kms_dry_run_key_access_denied` | `KMSDryRunKeyAccessDenied` (Sum) | >= 1 | Direct PUT |
-| `source_millis_behind_latest` | `KinesisMillisBehindLatest` (Maximum) | >= 900000 ms | Kinesis source |
-| `processing_lambda_failures` | `ExecuteProcessing.Success` (Average) | < 1 | `processing.lambda` |
-| `format_conversion_failed_records` | `FailedConversion.Records` (Sum) | >= 1 | `format_conversion` |
-| `partition_count_exceeded` | `PartitionCountExceeded` (Maximum) | >= 1 | `dynamic_partitioning` |
-| `backup_success` | `BackupToS3.Success` (Average) | < 1 | `s3_backup_mode` is `Enabled`, `AllDocuments`, `AllData` or `AllEvents` |
-
-Keys in `alarms.disabled` and `alarms.thresholds` must come from this table. A key whose condition
-is false creates no alarm. Each alarm's description says what to do when it fires.
-
-## Quotas and limits
-
-- One customer managed key can encrypt at most 500 streams; revoking or disabling it stops
-  delivery, and Firehose drops records after 24 hours.
-- `CreateDeliveryStream` and `UpdateDestination` are limited to 5 calls per second per account;
-  run `terraform apply -parallelism=5` or lower in stacks with many streams.
-- Streams per account and Region, Direct PUT throughput, and the dynamic partitioning active
-  partition count are account quotas. They are not checked at plan. See
-  <https://docs.aws.amazon.com/firehose/latest/dev/limits.html>.
+| `id` | ID of the stream. AWS uses the ARN for it. | No |
+| `arn` | ARN of the stream, for the services that send to it: integration/sns, integration/ses/sending, integration/eventbridge/pipe and rules, integration/api-gateway/rest, network/waf, network/vpc and observability/cloudwatch. | No |
+| `name` | Name of the stream, for an app that calls PutRecord. | No |
+| `role_arn` | ARN of the role that delivers. A bucket, key, domain or Lake Formation grant that names roles must allow it. | No |
+| `producer_policy_json` | IAM policy for a role that sends records. Attach it with inline_policies of security/iam/role. Null when the stream reads from Kinesis or Kafka. | No |
+| `log_group_name` | Name of the log group with failed deliveries, for example to leave it out of an account-wide subscription. Null while error_logs is off. | No |
+| `alarm_arns` | Alarm key to alarm ARN, for a composite alarm. Empty when alarms are off. | No |
 
 ## Known caveats
 
-- Replacement (R1): `name`, `waf_logs_prefix`, the destination type, `stream_source`, `network`,
-  enabling or disabling dynamic partitioning and the OpenSearch backup mode replace the stream.
-  Replacement changes the ARN, which breaks WAF logging configurations and log subscriptions that
-  reference it, and records still buffered in the old stream are lost. No `moved` block is
-  provided; plan for it in `CHANGELOG.md`.
-- Format conversion cannot be removed without replacing the stream; set
-  `format_conversion.enabled = false` to stop it. Dynamic partitioning cannot be disabled in place.
-- Partial create (R4): server-side encryption is applied by a second API call after the stream is
-  created. If it fails, the stream is tainted and replaced on the next apply.
-- IAM eventual consistency (R5): the delivery role and its policy are created in the same apply as
-  the stream. If AWS rejects the role on first create, run `terraform apply` again. If the stack's
-  key policy names `role_arn` (K3), create the stream first and add the role to the key policy in
-  a later apply.
-- Prefixes: the evaluated S3 error prefix is limited to 512 characters by AWS; only the 1024
-  character configured limit is checked at plan. Of the AWS prerequisites of dynamic partitioning
-  and format conversion, the format conversion buffer minimum (X15) and the `UNCOMPRESSED` rule (X16)
-  are checked at plan; the processors are not, and AWS rejects a wrong combination at apply.
-- `kms:GrantIsForAWSResource` (K2), source conditions on the role trust, the log stream each S3
-  block writes to, the S3 Bucket Key encryption context and the alarm thresholds are recorded in
-  `tests/sandbox/integration.tftest.hcl` for verification.
-- CloudWatch Logs subscriptions to this stream need a caller-owned role and are not supported for
-  OpenSearch destinations.
-- Tag keys: Firehose allows `%` in tag keys, but the child modules do not, so `tags` accepts the
-  intersection of both character sets.
+| What you see | Why | Do |
+| --- | --- | --- |
+| The apply waits for minutes | IAM needs some time, and the provider tries again | Wait |
+| Athena reads only the first record of a file | The records have no line breaks | `processing.add_newline` |
+| Zipped files that contain zipped logs | CloudWatch Logs sends them zipped | `processing.unzip_logs`, or `compression = "UNCOMPRESSED"` |
+| `AccessDenied` for SNS or another service that sends | The key does not allow it | [Key policy](#key-policy) |
+| Nothing in the Iceberg table, files below `errors/` | Names, types or the format version do not fit, or Lake Formation refuses | Open a file below `errors/`: it has the reason |
+| Status 413 of an HTTPS address | The requests are too big | Lower `buffer.megabytes` |
 
-## AWS references
+[Quotas](https://docs.aws.amazon.com/firehose/latest/dev/limits.html): 1,000 KB for each record, 1 or 5 MB a second for direct senders by Region at the start, and 500 folders at once.
 
-- Developer guide: <https://docs.aws.amazon.com/firehose/latest/dev/what-is-this-service.html>
-- Encryption: <https://docs.aws.amazon.com/firehose/latest/dev/encryption.html>
-- Access control: <https://docs.aws.amazon.com/firehose/latest/dev/controlling-access.html>
-- Secrets Manager: <https://docs.aws.amazon.com/firehose/latest/dev/using-secrets-manager.html>
-- Monitoring metrics: <https://docs.aws.amazon.com/firehose/latest/dev/monitoring-with-cloudwatch-metrics.html>
-- Error logging: <https://docs.aws.amazon.com/firehose/latest/dev/monitoring-with-cloudwatch-logs.html>
-- S3 prefixes: <https://docs.aws.amazon.com/firehose/latest/dev/s3-prefixes.html>
-- Dynamic partitioning: <https://docs.aws.amazon.com/firehose/latest/dev/dynamic-partitioning.html>
-- Data transformation: <https://docs.aws.amazon.com/firehose/latest/dev/data-transformation.html>
-- Retries and failure handling: <https://docs.aws.amazon.com/firehose/latest/dev/retry.html>
-- VPC delivery: <https://docs.aws.amazon.com/firehose/latest/dev/vpc.html>
-- Quotas: <https://docs.aws.amazon.com/firehose/latest/dev/limits.html>
-- Security best practices: <https://docs.aws.amazon.com/firehose/latest/dev/security-best-practices.html>
-- Well-Architected security and reliability pillars: <https://docs.aws.amazon.com/wellarchitected/latest/framework/welcome.html>
+### Sandbox test
+
+`tests/sandbox` makes a key, a bucket and a table bucket, then a stream with folders by a field, one to S3 Tables and one to an HTTPS address. How to run it: [module standard, file 07](../../../../docs/module-standard/07-verification-and-rollout.md#run-the-sandbox-test).
+
+- `s3_tables_catalog` of `account-settings/s3` must be on in the Region, in IAM mode.
+- The key stays in "Pending deletion" for 7 days.
+- It sends no records.
+
+## AWS References
+
+- Rights of the role: https://docs.aws.amazon.com/firehose/latest/dev/controlling-access.html
+- Folders and dates in S3: https://docs.aws.amazon.com/firehose/latest/dev/s3-prefixes.html
+- Folders by a field: https://docs.aws.amazon.com/firehose/latest/dev/dynamic-partitioning.html
+- Iceberg tables: https://docs.aws.amazon.com/firehose/latest/dev/apache-iceberg-destination.html
+- S3 Tables: https://docs.aws.amazon.com/AmazonS3/latest/userguide/s3-tables-integrating-firehose.html
+- Secrets: https://docs.aws.amazon.com/firehose/latest/dev/secrets-manager-whats-secret.html
+- Metrics: https://docs.aws.amazon.com/firehose/latest/dev/monitoring-with-cloudwatch-metrics.html

@@ -10,113 +10,101 @@ terraform {
 }
 
 provider "aws" {
-  region = "us-east-1"
+  region = "eu-west-1"
 }
 
-variable "alarm_topic_arn" {
-  description = "SNS topic that receives the stream alarms, for example arn:aws:sns:us-east-1:111122223333:orders-prod-alerts."
-  type        = string
-}
-
-# The stream key. Same-account roles need no key-policy statement: the key policy's account root
-# statement lets IAM policies grant key use, and each role below gets the module's policy JSON.
 module "kms" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
 
-  application = "orders"
+  application = "shop"
   environment = "prod"
   name        = "events"
+
+  service_principals = {
+    alarms = {
+      service         = "cloudwatch.amazonaws.com"
+      actions         = ["kms:GenerateDataKey", "kms:Decrypt"]
+      source_accounts = ["111122223333"]
+    }
+  }
+
+  key_policy_statements = {
+    partner = {
+      actions    = ["kms:Decrypt"]
+      principals = { AWS = ["arn:aws:iam::444455556666:role/partner"] }
+      conditions = [{ test = "StringEquals", variable = "kms:EncryptionContext:aws:kinesis:arn", values = ["arn:aws:kinesis:eu-west-1:111122223333:stream/shop-prod-events"] }]
+    }
+  }
 }
 
-module "producer_role" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
+module "alerts" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
 
-  application      = "orders"
-  environment      = "prod"
-  name             = "events-producer"
-  trusted_services = ["ecs-tasks.amazonaws.com"]
-  inline_policies  = { kinesis-producer = { json = module.kinesis.producer_policy_json } }
-}
-
-module "reader_role" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
-
-  application      = "orders"
-  environment      = "prod"
-  name             = "events-reader"
-  trusted_services = ["lambda.amazonaws.com"]
-  inline_policies  = { kinesis-reader = { json = module.kinesis.consumer_policy_json } }
-}
-
-module "analytics_role" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
-
-  application      = "orders"
-  environment      = "prod"
-  name             = "events-analytics"
-  trusted_services = ["ecs-tasks.amazonaws.com"]
-  inline_policies  = { kinesis-analytics = { json = module.kinesis.consumer_efo_policy_json["analytics"] } }
-}
-
-module "kinesis" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/analytics/kinesis?ref=<version>"
-
-  application = "orders"
+  application = "shop"
   environment = "prod"
   name        = "events"
   kms_key_arn = module.kms.arn
+  publishers  = { alarms = "arn:aws:cloudwatch:eu-west-1:111122223333:alarm:*" }
+}
 
-  tags = {
-    DataClassification = "internal"
-  }
+module "app_role" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
 
-  capacity = {
-    mode        = "provisioned"
-    shard_count = 4
-  }
+  application      = "shop"
+  environment      = "prod"
+  name             = "app"
+  trusted_services = ["ecs-tasks.amazonaws.com"]
+  inline_policies  = { write-events = { json = module.events.producer_policy_json } }
+}
 
-  stream = {
-    max_record_size_in_kib    = 2048
-    shard_level_metrics       = ["IncomingBytes", "OutgoingBytes", "IteratorAgeMilliseconds"]
-    enforce_consumer_deletion = false
-  }
+module "report_role" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
 
-  producer_role_arns = {
-    api = module.producer_role.arn
-  }
+  application      = "shop"
+  environment      = "prod"
+  name             = "reports"
+  trusted_services = ["ecs-tasks.amazonaws.com"]
+  inline_policies  = { read-events = { json = module.events.reader_policy_json } }
+}
 
-  consumer_role_arns = {
-    reader = module.reader_role.arn
-  }
+module "fraud_role" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
+
+  application      = "shop"
+  environment      = "prod"
+  name             = "fraud"
+  trusted_services = ["ecs-tasks.amazonaws.com"]
+  inline_policies  = { read-events = { json = module.events.consumer_policy_jsons["fraud"] } }
+}
+
+module "events" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/analytics/kinesis?ref=<version>"
+
+  application           = "shop"
+  environment           = "prod"
+  name                  = "events"
+  tags                  = { Team = "data" }
+  encryption            = "customer_key"
+  kms_key_arn           = module.kms.arn
+  capacity              = { mode = "provisioned", shards = 4 }
+  retention_hours       = 72
+  max_record_kib        = 2048
+  delete_with_consumers = false
+  shard_metrics         = ["IncomingBytes", "WriteProvisionedThroughputExceeded"]
 
   consumers = {
-    analytics = {
-      role_arns = { analytics = module.analytics_role.arn }
-    }
+    fraud   = {}
+    partner = { principal_arns = ["arn:aws:iam::444455556666:role/partner"] }
+  }
+
+  allow = {
+    partner = { principal_arns = ["arn:aws:iam::444455556666:role/partner"], access = "read" }
   }
 
   alarms = {
     create        = true
-    sns_topic_arn = var.alarm_topic_arn
-    disabled      = ["put_record_success"]
-    thresholds = {
-      iterator_age                   = 3600000
-      analytics_millis_behind_latest = 600000
-    }
+    sns_topic_arn = module.alerts.arn
+    disabled      = ["get_success"]
+    thresholds    = { write_capacity = 70, iterator_age = 3600000 }
   }
-}
-
-output "stream_arn" {
-  description = "ARN of the stream, for a Lambda event source mapping or a Firehose source."
-  value       = module.kinesis.arn
-}
-
-output "consumer_arns" {
-  description = "Map of consumers key to enhanced fan-out consumer ARN."
-  value       = module.kinesis.consumer_arns
-}
-
-output "alarm_arns" {
-  description = "Map of alarm key to alarm ARN."
-  value       = module.kinesis.alarm_arns
 }

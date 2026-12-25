@@ -10,226 +10,115 @@ locals {
 
   tags = merge(var.tags, local.governance_tags)
 
-  stream_mode = var.capacity.mode == "provisioned" ? "PROVISIONED" : "ON_DEMAND"
-
-  # Sub-resource names (standard 12): the stream name plus the consumers key as suffix.
-  consumer_names = { for key in keys(var.consumers) : key => "${local.rendered_name}-${key}" }
-
-  producer_actions     = ["kinesis:DescribeStreamSummary", "kinesis:ListShards", "kinesis:PutRecord", "kinesis:PutRecords"]
-  consumer_actions     = ["kinesis:DescribeStreamSummary", "kinesis:GetRecords", "kinesis:GetShardIterator", "kinesis:ListShards"]
-  efo_stream_actions   = ["kinesis:DescribeStreamSummary", "kinesis:ListShards"]
-  efo_consumer_actions = ["kinesis:DescribeStreamConsumer", "kinesis:SubscribeToShard"]
-
-  # Counts come from the map lengths, which are known at plan even when a role ARN is not.
-  efo_role_count       = sum(concat([0], [for consumer in values(var.consumers) : length(consumer.role_arns)]))
-  stream_policy_needed = length(var.producer_role_arns) + length(var.consumer_role_arns) + local.efo_role_count > 0
-
-  role_arns = distinct(concat(
-    values(var.producer_role_arns),
-    values(var.consumer_role_arns),
-    flatten([for consumer in values(var.consumers) : values(consumer.role_arns)]),
-  ))
-
-  stream_policy_candidates = [
-    {
-      sid        = "Producers"
-      role_count = length(var.producer_role_arns)
-      principals = sort(distinct(values(var.producer_role_arns)))
-      actions    = local.producer_actions
-    },
-    {
-      sid        = "Consumers"
-      role_count = length(var.consumer_role_arns)
-      principals = sort(distinct(values(var.consumer_role_arns)))
-      actions    = local.consumer_actions
-    },
-    {
-      sid        = "EnhancedFanOutConsumers"
-      role_count = local.efo_role_count
-      principals = sort(distinct(flatten([for consumer in values(var.consumers) : values(consumer.role_arns)])))
-      actions    = local.efo_stream_actions
-    },
-  ]
-
-  stream_policy_json = jsonencode({
-    Version = "2012-10-17"
-    Statement = [
-      for statement in local.stream_policy_candidates : {
-        Sid       = statement.sid
-        Effect    = "Allow"
-        Principal = { AWS = statement.principals }
-        Action    = statement.actions
-        Resource  = aws_kinesis_stream.this.arn
-      } if statement.role_count > 0
-    ]
-  })
-
-  consumer_resource_policy_json = {
-    for name, consumer in var.consumers : name => jsonencode({
-      Version = "2012-10-17"
-      Statement = [{
-        Sid       = "EnhancedFanOutConsumer"
-        Effect    = "Allow"
-        Principal = { AWS = sort(distinct(values(consumer.role_arns))) }
-        Action    = local.efo_consumer_actions
-        Resource  = aws_kinesis_stream_consumer.this[name].arn
-      }]
-    }) if length(consumer.role_arns) > 0
+  actions = {
+    describe = ["kinesis:DescribeStream", "kinesis:DescribeStreamSummary", "kinesis:ListShards"]
+    read     = ["kinesis:DescribeStream", "kinesis:DescribeStreamSummary", "kinesis:GetRecords", "kinesis:GetShardIterator", "kinesis:ListShards"]
+    write    = ["kinesis:DescribeStreamSummary", "kinesis:ListShards", "kinesis:PutRecord", "kinesis:PutRecords"]
+    consumer = ["kinesis:DescribeStreamConsumer", "kinesis:SubscribeToShard"]
   }
 
-  # Kinesis calls KMS with the stream ARN as encryption context, so key access is scoped to this stream.
-  kms_stream_condition = {
-    StringEquals = {
-      "kms:EncryptionContext:aws:kinesis:arn" = aws_kinesis_stream.this.arn
-    }
+  access_actions = {
+    read       = local.actions.read
+    write      = local.actions.write
+    read_write = distinct(concat(local.actions.read, local.actions.write))
+  }
+
+  shared_consumers = { for label, consumer in var.consumers : label => consumer if length(consumer.principal_arns) > 0 }
+
+  stream_statements = concat(
+    [for label, allow in var.allow : {
+      Sid       = "Allow${replace(title(replace(label, "-", " ")), " ", "")}"
+      Effect    = "Allow"
+      Principal = { AWS = sort(allow.principal_arns) }
+      Action    = local.access_actions[allow.access]
+      Resource  = aws_kinesis_stream.this.arn
+    }],
+    [for label, consumer in local.shared_consumers : {
+      Sid       = "Consumer${replace(title(replace(label, "-", " ")), " ", "")}"
+      Effect    = "Allow"
+      Principal = { AWS = sort(consumer.principal_arns) }
+      Action    = local.actions.describe
+      Resource  = aws_kinesis_stream.this.arn
+    }],
+  )
+
+  principal_accounts = [for arn in concat(flatten(values(var.allow)[*].principal_arns), flatten(values(var.consumers)[*].principal_arns)) : split(":", arn)[4]]
+  other_accounts     = setsubtract(local.principal_accounts, [data.aws_caller_identity.current.account_id])
+
+  key_statements = {
+    for use, action in { read = "kms:Decrypt", write = "kms:GenerateDataKey" } : use => [for key in data.aws_kms_key.this : {
+      Sid       = "UseKey"
+      Effect    = "Allow"
+      Action    = [action]
+      Resource  = [key.arn]
+      Condition = { StringEquals = { "kms:EncryptionContext:aws:kinesis:arn" = aws_kinesis_stream.this.arn } }
+    }]
   }
 
   producer_policy_json = jsonencode({
     Version = "2012-10-17"
-    Statement = [
-      {
-        Sid      = "StreamWrite"
-        Effect   = "Allow"
-        Action   = local.producer_actions
-        Resource = aws_kinesis_stream.this.arn
-      },
-      {
-        Sid       = "KeyGenerateDataKey"
-        Effect    = "Allow"
-        Action    = ["kms:GenerateDataKey"]
-        Resource  = data.aws_kms_key.this.arn
-        Condition = local.kms_stream_condition
-      },
-    ]
+    Statement = concat(
+      [{ Sid = "WriteStream", Effect = "Allow", Action = local.actions.write, Resource = [aws_kinesis_stream.this.arn] }],
+      local.key_statements.write,
+    )
   })
 
-  consumer_policy_json = jsonencode({
+  reader_policy_json = jsonencode({
     Version = "2012-10-17"
-    Statement = [
-      {
-        Sid      = "StreamRead"
-        Effect   = "Allow"
-        Action   = local.consumer_actions
-        Resource = aws_kinesis_stream.this.arn
-      },
-      {
-        Sid       = "KeyDecrypt"
-        Effect    = "Allow"
-        Action    = ["kms:Decrypt"]
-        Resource  = data.aws_kms_key.this.arn
-        Condition = local.kms_stream_condition
-      },
-    ]
+    Statement = concat(
+      [{ Sid = "ReadStream", Effect = "Allow", Action = local.actions.read, Resource = [aws_kinesis_stream.this.arn] }],
+      local.key_statements.read,
+    )
   })
 
-  consumer_efo_policy_json = {
-    for name, consumer in aws_kinesis_stream_consumer.this : name => jsonencode({
+  consumer_policy_jsons = {
+    for label, consumer in aws_kinesis_stream_consumer.this : label => jsonencode({
       Version = "2012-10-17"
-      Statement = [
-        {
-          Sid      = "StreamDescribe"
-          Effect   = "Allow"
-          Action   = local.efo_stream_actions
-          Resource = aws_kinesis_stream.this.arn
-        },
-        {
-          Sid      = "ConsumerSubscribe"
-          Effect   = "Allow"
-          Action   = local.efo_consumer_actions
-          Resource = consumer.arn
-        },
-        {
-          Sid       = "KeyDecrypt"
-          Effect    = "Allow"
-          Action    = ["kms:Decrypt"]
-          Resource  = data.aws_kms_key.this.arn
-          Condition = local.kms_stream_condition
-        },
-      ]
+      Statement = concat(
+        [
+          { Sid = "LookAtStream", Effect = "Allow", Action = local.actions.describe, Resource = [aws_kinesis_stream.this.arn] },
+          { Sid = "ReadAsConsumer", Effect = "Allow", Action = local.actions.consumer, Resource = [consumer.arn] },
+        ],
+        local.key_statements.read,
+      )
     })
   }
 
-  # Half the fixed 24-hour retention, in milliseconds: the default lag threshold before records expire.
-  alarm_lag_threshold_ms = 43200000
+  half_retention_ms = var.retention_hours * 60 * 60 * 1000 / 2
+  shards            = coalesce(var.capacity.shards, 1)
+  provisioned       = var.capacity.mode == "provisioned"
 
-  stream_alarm_catalog = {
-    iterator_age = {
-      metric_name         = "GetRecords.IteratorAgeMilliseconds"
-      statistic           = "Maximum"
-      comparison_operator = "GreaterThanOrEqualToThreshold"
-      threshold           = local.alarm_lag_threshold_ms
-      dimensions          = tomap({ StreamName = local.rendered_name })
-      description         = "Shared-throughput readers of stream ${local.rendered_name} are behind: the oldest record returned by GetRecords is older than the threshold (milliseconds). Records expire after 24 hours. Check reader errors and throughput, scale the readers, move busy readers to enhanced fan-out consumers, or add shards in provisioned mode."
-    }
-    write_throttled = {
-      metric_name         = "WriteProvisionedThroughputExceeded"
-      statistic           = "Sum"
-      comparison_operator = "GreaterThanOrEqualToThreshold"
-      threshold           = 1
-      dimensions          = tomap({ StreamName = local.rendered_name })
-      description         = "Writes to stream ${local.rendered_name} are throttled. Check for hot partition keys, make producers retry with backoff, and in provisioned mode raise capacity.shard_count."
-    }
-    read_throttled = {
-      metric_name         = "ReadProvisionedThroughputExceeded"
-      statistic           = "Sum"
-      comparison_operator = "GreaterThanOrEqualToThreshold"
-      threshold           = 1
-      dimensions          = tomap({ StreamName = local.rendered_name })
-      description         = "GetRecords calls on stream ${local.rendered_name} are throttled. Reduce the number of shared-throughput readers, move readers to enhanced fan-out consumers, or raise capacity.shard_count in provisioned mode."
-    }
-    put_record_success = {
-      metric_name         = "PutRecord.Success"
-      statistic           = "Average"
-      comparison_operator = "LessThanThreshold"
-      threshold           = 0.99
-      dimensions          = tomap({ StreamName = local.rendered_name })
-      description         = "PutRecord calls to stream ${local.rendered_name} are failing. Check producer errors for throttling, KMS access (kms:GenerateDataKey on the stream key, key enabled) and the stream status."
-    }
-    put_records_success = {
-      metric_name         = "PutRecords.Success"
-      statistic           = "Average"
-      comparison_operator = "LessThanThreshold"
-      threshold           = 0.99
-      dimensions          = tomap({ StreamName = local.rendered_name })
-      description         = "PutRecords calls to stream ${local.rendered_name} are failing. Check producer errors for throttling, KMS access (kms:GenerateDataKey on the stream key, key enabled) and the stream status."
-    }
-    get_records_success = {
-      metric_name         = "GetRecords.Success"
-      statistic           = "Average"
-      comparison_operator = "LessThanThreshold"
-      threshold           = 0.99
-      dimensions          = tomap({ StreamName = local.rendered_name })
-      description         = "GetRecords calls on stream ${local.rendered_name} are failing. Check reader errors for throttling, expired shard iterators, KMS access (kms:Decrypt on the stream key, key enabled) and the stream status."
-    }
+  stream_alarms = {
+    iterator_age    = { on = true, metric = "GetRecords.IteratorAgeMilliseconds", statistic = "Maximum", low = false, threshold = local.half_retention_ms, factor = 1, text = "A reader of ${local.rendered_name} is late. Records are deleted after ${var.retention_hours} hours, also when nobody read them. Look at the errors of the reader, or raise retention_hours until it has caught up." }
+    write_throttles = { on = true, metric = "WriteProvisionedThroughputExceeded", statistic = "Sum", low = false, threshold = 1, factor = 1, text = "${local.rendered_name} refuses records, because a shard is full. Spread the partition keys, let writers try again later, or add shards." }
+    read_throttles  = { on = true, metric = "ReadProvisionedThroughputExceeded", statistic = "Sum", low = false, threshold = 1, factor = 1, text = "Readers of ${local.rendered_name} read too much or too often. Give one of them an entry in consumers, or add shards." }
+    failed_records  = { on = true, metric = "PutRecords.FailedRecords", statistic = "Sum", low = false, threshold = 1, factor = 1, text = "${local.rendered_name} did not take some records because of an error in AWS. Look if the writers send FailedRecordCount again, and at the AWS Health Dashboard." }
+    put_success     = { on = true, metric = "PutRecord.Success", statistic = "Average", low = true, threshold = 0.99, factor = 1, text = "Writes to ${local.rendered_name} fail. Look at the errors of the writers: rights, the KMS key or full shards." }
+    get_success     = { on = true, metric = "GetRecords.Success", statistic = "Average", low = true, threshold = 0.99, factor = 1, text = "Reads from ${local.rendered_name} fail. Look at the errors of the readers: rights, the KMS key or an old iterator." }
+    write_capacity  = { on = local.provisioned, metric = "IncomingBytes", statistic = "Sum", low = false, threshold = 80, factor = local.shards * 1048576 * 60, text = "Writers use most of the ${local.shards} shards of ${local.rendered_name}. Raise capacity.shards before records are refused, or change to on_demand." }
+    read_capacity   = { on = local.provisioned, metric = "GetRecords.Bytes", statistic = "Sum", low = false, threshold = 80, factor = local.shards * 2097152 * 60, text = "Readers use most of the ${local.shards} shards of ${local.rendered_name}. Give one of them an entry in consumers, or raise capacity.shards." }
   }
 
-  consumer_alarm_catalog = {
-    for name in keys(var.consumers) : "${name}_millis_behind_latest" => {
-      metric_name         = "SubscribeToShardEvent.MillisBehindLatest"
-      statistic           = "Maximum"
-      comparison_operator = "GreaterThanOrEqualToThreshold"
-      threshold           = local.alarm_lag_threshold_ms
-      dimensions          = tomap({ StreamName = local.rendered_name, ConsumerName = local.consumer_names[name] })
-      description         = "Enhanced fan-out consumer ${local.consumer_names[name]} of stream ${local.rendered_name} is behind the tip of the stream by more than the threshold (milliseconds). Records expire after 24 hours. Check the consumer application for errors and processing time, and scale it."
-    }
+  consumer_alarms = {
+    for label in keys(var.consumers) : "${label}_behind" => { on = true, metric = "SubscribeToShardEvent.MillisBehindLatest", statistic = "Maximum", low = false, threshold = local.half_retention_ms, factor = 1, text = "The consumer ${label} of ${local.rendered_name} is late. Records are deleted after ${var.retention_hours} hours, also when nobody read them. Look at the errors of the reader." }
   }
 
-  alarm_catalog = merge(local.stream_alarm_catalog, local.consumer_alarm_catalog)
+  alarm_catalog = { for key, alarm in merge(local.stream_alarms, local.consumer_alarms) : key => alarm if alarm.on }
   alarm_keys    = keys(local.alarm_catalog)
 
-  alarms = var.alarms.create ? {
+  alarms = {
     for key, alarm in local.alarm_catalog : key => {
-      description         = alarm.description
+      description         = alarm.text
       namespace           = "AWS/Kinesis"
-      metric_name         = alarm.metric_name
-      dimensions          = alarm.dimensions
+      metric_name         = alarm.metric
+      dimensions          = merge({ StreamName = aws_kinesis_stream.this.name }, { for label in keys(var.consumers) : "ConsumerName" => aws_kinesis_stream_consumer.this[label].name if key == "${label}_behind" })
       statistic           = alarm.statistic
-      comparison_operator = alarm.comparison_operator
-      threshold           = lookup(var.alarms.thresholds, key, alarm.threshold)
       period              = 60
       evaluation_periods  = 5
       datapoints_to_alarm = 5
+      comparison_operator = alarm.low ? "LessThanThreshold" : "GreaterThanOrEqualToThreshold"
+      threshold           = lookup(var.alarms.thresholds, key, alarm.threshold) * alarm.factor / (alarm.factor == 1 ? 1 : 100)
       treat_missing_data  = "notBreaching"
-    } if !contains(var.alarms.disabled, key)
-  } : {}
+    } if var.alarms.create && !contains(var.alarms.disabled, key)
+  }
 }

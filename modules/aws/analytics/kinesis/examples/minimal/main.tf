@@ -10,29 +10,14 @@ terraform {
 }
 
 provider "aws" {
-  region = "us-east-1"
+  region = "eu-west-1"
 }
 
-# The stream key.
-module "kms" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-
-  application = "orders"
-  environment = "dev"
-  name        = "events"
-}
-
-# On-demand stream, 24-hour retention, encrypted with the key above, alarms off.
-module "kinesis" {
+module "events" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/analytics/kinesis?ref=<version>"
 
-  application = "orders"
+  application = "shop"
   environment = "dev"
   name        = "events"
-  kms_key_arn = module.kms.arn
-}
-
-output "stream_arn" {
-  description = "ARN of the stream."
-  value       = module.kinesis.arn
+  kms_key_arn = "arn:aws:kms:eu-west-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
 }

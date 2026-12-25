@@ -1,49 +1,47 @@
 output "id" {
-  description = "Stream ID. Equals the stream ARN."
+  description = "ID of the stream, which is its ARN."
+  type        = string
   value       = aws_kinesis_stream.this.id
 }
 
 output "arn" {
-  description = "Stream ARN. Use it as a Lambda event source or a Firehose source stream."
-  value       = aws_kinesis_stream.this.arn
-}
-
-output "stream_arn" {
-  description = "Stream ARN, the same value as arn, for callers that wire a stream_arn contract."
+  description = "ARN of the stream, for event_sources of compute/lambda, integration/eventbridge/pipe, the source of analytics/firehose, access.stream_arns of analytics/glue and kinesis_stream of database/dynamodb. It is ready before the policy, so that the policy can name roles that use this ARN."
+  type        = string
   value       = aws_kinesis_stream.this.arn
 }
 
 output "name" {
-  description = "Stream name, <application>-<environment>-<name>."
+  description = "Name of the stream, for writers that take a name and not an ARN."
+  type        = string
   value       = aws_kinesis_stream.this.name
 }
 
-output "kms_key_arn" {
-  description = "ARN of the caller's KMS key that encrypts the stream, read back from the key check (an ARN even when a key ID was given)."
-  value       = data.aws_kms_key.this.arn
-}
-
 output "consumer_arns" {
-  description = "Map of consumers key to enhanced fan-out consumer ARN. The consumer itself is named <application>-<environment>-<name>-<key>. Empty when consumers is empty."
-  value       = { for name, consumer in aws_kinesis_stream_consumer.this : name => consumer.arn }
+  description = "Label of each consumer to its ARN. A reader takes it in place of the ARN of the stream. Empty without consumers."
+  type        = map(string)
+  value       = { for label, consumer in aws_kinesis_stream_consumer.this : label => consumer.arn }
 }
 
 output "producer_policy_json" {
-  description = "Identity policy JSON for producer roles: put records on this stream and kms:GenerateDataKey on the key, scoped by the kms:EncryptionContext:aws:kinesis:arn condition. Attach it to each producer role; the module attaches nothing."
+  description = "IAM policy for a role that writes records, with the key. Attach it with inline_policies of security/iam/role."
+  type        = string
   value       = local.producer_policy_json
 }
 
-output "consumer_policy_json" {
-  description = "Identity policy JSON for shared-throughput reader roles: read records from this stream and kms:Decrypt on the key, scoped by the kms:EncryptionContext:aws:kinesis:arn condition. Attach it to each reader role; the module attaches nothing."
-  value       = local.consumer_policy_json
+output "reader_policy_json" {
+  description = "IAM policy for a role that reads records and shares the speed with other readers, with the key. Attach it with inline_policies of security/iam/role."
+  type        = string
+  value       = local.reader_policy_json
 }
 
-output "consumer_efo_policy_json" {
-  description = "Map of consumers key to identity policy JSON for that enhanced fan-out consumer's roles: describe the stream, subscribe to shards through the consumer, and kms:Decrypt on the key with the stream encryption context. Empty when consumers is empty."
-  value       = local.consumer_efo_policy_json
+output "consumer_policy_jsons" {
+  description = "Label of each consumer to the IAM policy of the role that reads with it, with the key. Attach it with inline_policies of security/iam/role."
+  type        = map(string)
+  value       = local.consumer_policy_jsons
 }
 
 output "alarm_arns" {
-  description = "Map of alarm key to alarm ARN. Empty when alarms.create is false."
+  description = "Alarm key to alarm ARN, for a composite alarm. Empty when alarms are off."
+  type        = map(string)
   value       = module.alarms.alarm_arns
 }

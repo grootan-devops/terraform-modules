@@ -284,14 +284,8 @@ module "archive" {
   name        = "log-archive"
   kms_key_arn = module.kms.arn
 
-  destination = {
-    extended_s3 = {
-      s3 = {
-        bucket_arn = module.archive_bucket.arn
-        prefix     = "api/"
-      }
-    }
-  }
+  bucket      = { arn = module.archive_bucket.arn }
+  destination = { s3 = { path = "api/", compression = "UNCOMPRESSED" } }
 }
 
 module "live" {

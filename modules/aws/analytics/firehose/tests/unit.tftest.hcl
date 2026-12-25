@@ -1,1983 +1,1297 @@
-# Every run uses the mock provider; nothing reaches AWS. Account 111122223333, Region eu-west-1.
-# Plan runs assert on values known at plan (names, blocks, policy JSON built in locals). Apply runs
-# read values the provider computes (ARNs), which the mock fills from the defaults below.
-
 variables {
-  application = "orders"
+  application = "shop"
   environment = "dev"
   name        = "events"
   kms_key_arn = "arn:aws:kms:eu-west-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
-  destination = {
-    extended_s3 = {
-      s3 = { bucket_arn = "arn:aws:s3:::orders-dev-landing" }
-    }
-  }
+  bucket      = { arn = "arn:aws:s3:::shop-events" }
 }
 
 mock_provider "aws" {
+  mock_data "aws_kms_key" {
+    defaults = { arn = "arn:aws:kms:eu-west-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e", key_state = "Enabled", enabled = true, key_usage = "ENCRYPT_DECRYPT", key_spec = "SYMMETRIC_DEFAULT", key_manager = "CUSTOMER", aws_account_id = "111122223333" }
+  }
+
   mock_data "aws_caller_identity" {
-    defaults = {
-      account_id = "111122223333"
-      arn        = "arn:aws:iam::111122223333:role/terraform"
-    }
+    defaults = { account_id = "111122223333" }
   }
 
   mock_data "aws_partition" {
-    defaults = {
-      partition  = "aws"
-      dns_suffix = "amazonaws.com"
-    }
+    defaults = { partition = "aws", dns_suffix = "amazonaws.com" }
   }
 
   mock_data "aws_region" {
-    defaults = {
-      region = "eu-west-1"
-    }
-  }
-
-  mock_data "aws_kms_key" {
-    defaults = {
-      arn            = "arn:aws:kms:eu-west-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
-      key_state      = "Enabled"
-      enabled        = true
-      key_manager    = "CUSTOMER"
-      key_spec       = "SYMMETRIC_DEFAULT"
-      key_usage      = "ENCRYPT_DECRYPT"
-      aws_account_id = "111122223333"
-      multi_region   = false
-    }
-  }
-
-  mock_resource "aws_kinesis_firehose_delivery_stream" {
-    defaults = {
-      id  = "arn:aws:firehose:eu-west-1:111122223333:deliverystream/orders-dev-events"
-      arn = "arn:aws:firehose:eu-west-1:111122223333:deliverystream/orders-dev-events"
-    }
-  }
-
-  mock_resource "aws_iam_role" {
-    defaults = {
-      arn       = "arn:aws:iam::111122223333:role/orders-dev-events-delivery"
-      unique_id = "AROAEXAMPLEEXAMPLE001"
-    }
-  }
-
-  mock_resource "aws_cloudwatch_log_group" {
-    defaults = {
-      arn = "arn:aws:logs:eu-west-1:111122223333:log-group:/aws/kinesisfirehose/orders-dev-events"
-    }
-  }
-
-  mock_resource "aws_cloudwatch_log_stream" {
-    defaults = {
-      arn = "arn:aws:logs:eu-west-1:111122223333:log-group:/aws/kinesisfirehose/orders-dev-events:log-stream:DestinationDelivery"
-    }
+    defaults = { region = "eu-west-1" }
   }
 
   mock_resource "aws_cloudwatch_metric_alarm" {
-    defaults = {
-      arn = "arn:aws:cloudwatch:eu-west-1:111122223333:alarm:orders-dev-events"
+    defaults = { arn = "arn:aws:cloudwatch:eu-west-1:111122223333:alarm:mocked" }
+  }
+
+  mock_resource "aws_cloudwatch_log_group" {
+    defaults = { arn = "arn:aws:logs:eu-west-1:111122223333:log-group:mocked" }
+  }
+
+  mock_resource "aws_iam_role" {
+    defaults = { arn = "arn:aws:iam::111122223333:role/deliver" }
+  }
+
+  mock_resource "aws_kinesis_firehose_delivery_stream" {
+    defaults = { arn = "arn:aws:firehose:eu-west-1:111122223333:deliverystream/shop-dev-events" }
+  }
+}
+
+run "defaults" {
+  command   = apply
+  state_key = "all"
+
+  assert {
+    condition     = aws_kinesis_firehose_delivery_stream.this.name == "shop-dev-events" && aws_kinesis_firehose_delivery_stream.this.destination == "extended_s3" && aws_kinesis_firehose_delivery_stream.this.server_side_encryption[0].enabled && aws_kinesis_firehose_delivery_stream.this.server_side_encryption[0].key_type == "CUSTOMER_MANAGED_CMK" && aws_kinesis_firehose_delivery_stream.this.server_side_encryption[0].key_arn == var.kms_key_arn && length(aws_kinesis_firehose_delivery_stream.this.kinesis_source_configuration) + length(aws_kinesis_firehose_delivery_stream.this.msk_source_configuration) == 0
+    error_message = "Apps send to an encrypted stream."
+  }
+
+  assert {
+    condition     = jsonencode(aws_kinesis_firehose_delivery_stream.this.tags) == jsonencode({ Application = "shop", Environment = "dev", ManagedBy = "Terraform", Name = "shop-dev-events" })
+    error_message = "The four tags must be there."
+  }
+
+  assert {
+    condition     = aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].bucket_arn == "arn:aws:s3:::shop-events" && aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].kms_key_arn == var.kms_key_arn && aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].compression_format == "GZIP" && aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].custom_time_zone == "UTC" && aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].buffering_interval == 300 && aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].buffering_size == 64 && aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].prefix == null && aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].error_output_prefix == "errors/!{firehose:error-output-type}/!{timestamp:yyyy/MM/dd}/" && aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].s3_backup_mode == "Disabled" && aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].role_arn == "arn:aws:iam::111122223333:role/deliver"
+    error_message = "Compressed and encrypted files in the bucket."
+  }
+
+  assert {
+    condition     = length(aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].dynamic_partitioning_configuration) + length(aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].data_format_conversion_configuration) + length(aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].processing_configuration) + length(aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].s3_backup_configuration) + length(aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].cloudwatch_logging_options) + length(module.error_logs) + length(output.alarm_arns) == 0 && output.log_group_name == null
+    error_message = "Everything else is off."
+  }
+
+  assert {
+    condition     = jsonencode(keys(local.delivery_statements)) == jsonencode(["LookAtBuckets", "UseKeyOfBucket", "WriteFiles"]) && jsonencode(local.delivery_statements.WriteFiles) == jsonencode({ actions = ["s3:AbortMultipartUpload", "s3:GetObject", "s3:PutObject"], conditions = [], resources = ["arn:aws:s3:::shop-events/*"] }) && jsonencode(local.delivery_statements.UseKeyOfBucket.conditions) == jsonencode([{ test = "StringEquals", values = ["s3.eu-west-1.amazonaws.com"], variable = "kms:ViaService" }, { test = "StringLike", values = ["arn:aws:s3:::shop-events", "arn:aws:s3:::shop-events/*"], variable = "kms:EncryptionContext:aws:s3:arn" }])
+    error_message = "The role may only write to the bucket."
+  }
+
+  assert {
+    condition     = output.arn == "arn:aws:firehose:eu-west-1:111122223333:deliverystream/shop-dev-events" && output.id == output.arn && output.name == "shop-dev-events" && output.role_arn == "arn:aws:iam::111122223333:role/deliver"
+    error_message = "The outputs must be there."
+  }
+
+  assert {
+    condition     = jsonencode(jsondecode(output.producer_policy_json).Statement) == jsonencode([{ Action = ["firehose:PutRecord", "firehose:PutRecordBatch"], Effect = "Allow", Resource = ["arn:aws:firehose:eu-west-1:111122223333:deliverystream/shop-dev-events"], Sid = "SendRecords" }, { Action = ["kms:Decrypt", "kms:GenerateDataKey"], Condition = { StringEquals = { "kms:ViaService" = "firehose.eu-west-1.amazonaws.com" } }, Effect = "Allow", Resource = [var.kms_key_arn], Sid = "UseKey" }])
+    error_message = "Senders may only send."
+  }
+}
+
+run "every_feature_of_s3" {
+  command   = apply
+  state_key = "all"
+
+  variables {
+    tags        = { Team = "data", Name = "x" }
+    stream_name = "aws-waf-logs-shop"
+    bucket      = { arn = "arn:aws:s3:::shop-events", kms_key_arn = "arn:aws:kms:eu-west-1:111122223333:key/1e5c4d8f-9a2b-4c3d-8e4f-6a7b8c9d0e1f", error_path = "bad/!{firehose:error-output-type}/", other_account = true }
+    destination = {
+      s3 = {
+        path                    = "kind=!{partitionKeyFromQuery:kind}/shop=!{partitionKeyFromQuery:shop}/tier=!{partitionKeyFromLambda:tier}/"
+        time_zone               = "Asia/Kolkata"
+        file_extension          = ".parquet"
+        partition_by            = { kind = ".type.kind", shop = ".shop" }
+        partition_retry_seconds = 60
+        lambda_partitions       = true
+        format                  = { database = "shop", table = "events", key_mappings = { ts = "timestamp" } }
+      }
     }
+    buffer = { seconds = 900, megabytes = 128 }
+    processing = {
+      unzip_logs   = true
+      only_message = true
+      split_json   = true
+      lambda       = { arn = "arn:aws:lambda:eu-west-1:111122223333:function:clean:live", megabytes = 0.2, seconds = 0, retries = 0 }
+    }
+    keep_original = { path = "raw/", another_bucket = { arn = "arn:aws:s3:::shop-raw" } }
+    error_logs    = { create = true, retention_in_days = 7 }
+    delivery_role = { managed_policy_arns = ["arn:aws:iam::aws:policy/ReadOnlyAccess"], permissions_boundary_arn = "arn:aws:iam::111122223333:policy/boundary" }
+    alarms        = { create = true, disabled = ["throttled"], thresholds = { delivery_late = 2000 } }
+  }
+
+  assert {
+    condition     = aws_kinesis_firehose_delivery_stream.this.name == "aws-waf-logs-shop" && aws_kinesis_firehose_delivery_stream.this.tags["Name"] == "shop-dev-events" && aws_kinesis_firehose_delivery_stream.this.tags["Team"] == "data" && aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].kms_key_arn == "arn:aws:kms:eu-west-1:111122223333:key/1e5c4d8f-9a2b-4c3d-8e4f-6a7b8c9d0e1f" && aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].error_output_prefix == "bad/!{firehose:error-output-type}/" && aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].custom_time_zone == "Asia/Kolkata" && aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].file_extension == ".parquet" && aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].buffering_interval == 900 && aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].buffering_size == 128
+    error_message = "The settings must reach AWS."
+  }
+
+  assert {
+    condition     = aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].dynamic_partitioning_configuration[0].enabled && aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].dynamic_partitioning_configuration[0].retry_duration == 60 && startswith(aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].prefix, "kind=!{partitionKeyFromQuery:kind}")
+    error_message = "Folders by a field must be on."
+  }
+
+  assert {
+    condition     = aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].compression_format == "UNCOMPRESSED" && aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].data_format_conversion_configuration[0].output_format_configuration[0].serializer[0].parquet_ser_de[0].compression == "SNAPPY" && length(aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].data_format_conversion_configuration[0].output_format_configuration[0].serializer[0].orc_ser_de) == 0 && aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].data_format_conversion_configuration[0].input_format_configuration[0].deserializer[0].open_x_json_ser_de[0].column_to_json_key_mappings["ts"] == "timestamp" && aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].data_format_conversion_configuration[0].schema_configuration[0].database_name == "shop" && aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].data_format_conversion_configuration[0].schema_configuration[0].table_name == "events"
+    error_message = "Parquet compresses by itself."
+  }
+
+  assert {
+    condition     = jsonencode([for processor in aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].processing_configuration[0].processors : [processor.type, { for parameter in processor.parameters : parameter.parameter_name => parameter.parameter_value }]]) == jsonencode([["Decompression", { CompressionFormat = "GZIP" }], ["CloudWatchLogProcessing", { DataMessageExtraction = "true" }], ["RecordDeAggregation", { SubRecordType = "JSON" }], ["Lambda", { BufferIntervalInSeconds = "0", BufferSizeInMBs = "0.2", LambdaArn = "arn:aws:lambda:eu-west-1:111122223333:function:clean:live", NumberOfRetries = "0" }], ["MetadataExtraction", { JsonParsingEngine = "JQ-1.6", MetadataExtractionQuery = "{kind:.type.kind,shop:.shop}" }]])
+    error_message = "The steps must be in the order of AWS."
+  }
+
+  assert {
+    condition     = aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].s3_backup_mode == "Enabled" && aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].s3_backup_configuration[0].bucket_arn == "arn:aws:s3:::shop-raw" && aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].s3_backup_configuration[0].prefix == "raw/" && aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].s3_backup_configuration[0].kms_key_arn == var.kms_key_arn && aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].s3_backup_configuration[0].cloudwatch_logging_options[0].log_stream_name == "BackupDelivery"
+    error_message = "The original must be kept in the other bucket."
+  }
+
+  assert {
+    condition     = aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].cloudwatch_logging_options[0].enabled && aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].cloudwatch_logging_options[0].log_group_name == "/aws/kinesisfirehose/aws-waf-logs-shop" && aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].cloudwatch_logging_options[0].log_stream_name == "DestinationDelivery" && output.log_group_name == "/aws/kinesisfirehose/aws-waf-logs-shop" && length(module.error_logs) == 1
+    error_message = "Failures must be in the log."
+  }
+
+  assert {
+    condition     = jsonencode(keys(local.delivery_statements)) == jsonencode(["LookAtBuckets", "ReadSchema", "RunFunction", "UseKeyOfBucket", "UseKeyOfOriginal", "WriteFiles", "WriteLogs"]) && contains(local.delivery_statements.WriteFiles.actions, "s3:PutObjectAcl") && jsonencode(local.delivery_statements.WriteFiles.resources) == jsonencode(["arn:aws:s3:::shop-events/*", "arn:aws:s3:::shop-raw/*"]) && jsonencode(local.delivery_statements.UseKeyOfBucket.resources) == jsonencode(["arn:aws:kms:eu-west-1:111122223333:key/1e5c4d8f-9a2b-4c3d-8e4f-6a7b8c9d0e1f"]) && jsonencode(local.delivery_statements.ReadSchema.resources) == jsonencode(["arn:aws:glue:eu-west-1:111122223333:catalog", "arn:aws:glue:eu-west-1:111122223333:database/shop", "arn:aws:glue:eu-west-1:111122223333:table/shop/events"]) && jsonencode(local.delivery_statements.WriteLogs.resources) == jsonencode(["arn:aws:logs:eu-west-1:111122223333:log-group:/aws/kinesisfirehose/aws-waf-logs-shop:log-stream:BackupDelivery", "arn:aws:logs:eu-west-1:111122223333:log-group:/aws/kinesisfirehose/aws-waf-logs-shop:log-stream:DestinationDelivery"])
+    error_message = "One right for each input."
+  }
+
+  assert {
+    condition     = jsonencode(keys(output.alarm_arns)) == jsonencode(["conversion_failed", "delivery_failed", "delivery_late", "key_problem", "lambda_failed", "too_many_partitions"]) && local.alarms["delivery_late"].threshold == 2000 && local.alarms["delivery_late"].metric_name == "DeliveryToS3.DataFreshness" && local.alarms["delivery_failed"].comparison_operator == "LessThanThreshold" && length(local.alarms["key_problem"].metric_queries) == 5 && local.alarms["lambda_failed"].dimensions["DeliveryStreamName"] == "aws-waf-logs-shop"
+    error_message = "Only alarms that fit."
   }
 }
 
-# ---------------------------------------------------------------------------------------------
-# Baseline B1 to B9
-# ---------------------------------------------------------------------------------------------
+run "back_to_defaults" {
+  command   = apply
+  state_key = "all"
 
-run "b1_defaults_and_rendered_name" {
+  assert {
+    condition     = aws_kinesis_firehose_delivery_stream.this.name == "shop-dev-events" && aws_kinesis_firehose_delivery_stream.this.destination == "extended_s3" && aws_kinesis_firehose_delivery_stream.this.server_side_encryption[0].enabled && aws_kinesis_firehose_delivery_stream.this.server_side_encryption[0].key_type == "CUSTOMER_MANAGED_CMK" && aws_kinesis_firehose_delivery_stream.this.server_side_encryption[0].key_arn == var.kms_key_arn && length(aws_kinesis_firehose_delivery_stream.this.kinesis_source_configuration) + length(aws_kinesis_firehose_delivery_stream.this.msk_source_configuration) == 0
+    error_message = "Apps send to an encrypted stream."
+  }
+
+  assert {
+    condition     = jsonencode(aws_kinesis_firehose_delivery_stream.this.tags) == jsonencode({ Application = "shop", Environment = "dev", ManagedBy = "Terraform", Name = "shop-dev-events" })
+    error_message = "The four tags must be there."
+  }
+
+  assert {
+    condition     = aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].bucket_arn == "arn:aws:s3:::shop-events" && aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].kms_key_arn == var.kms_key_arn && aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].compression_format == "GZIP" && aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].custom_time_zone == "UTC" && aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].buffering_interval == 300 && aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].buffering_size == 64 && aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].prefix == null && aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].error_output_prefix == "errors/!{firehose:error-output-type}/!{timestamp:yyyy/MM/dd}/" && aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].s3_backup_mode == "Disabled" && aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].role_arn == "arn:aws:iam::111122223333:role/deliver"
+    error_message = "Compressed and encrypted files in the bucket."
+  }
+
+  assert {
+    condition     = length(aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].dynamic_partitioning_configuration) + length(aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].data_format_conversion_configuration) + length(aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].processing_configuration) + length(aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].s3_backup_configuration) + length(aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].cloudwatch_logging_options) + length(module.error_logs) + length(output.alarm_arns) == 0 && output.log_group_name == null
+    error_message = "Everything else is off."
+  }
+
+  assert {
+    condition     = jsonencode(keys(local.delivery_statements)) == jsonencode(["LookAtBuckets", "UseKeyOfBucket", "WriteFiles"]) && jsonencode(local.delivery_statements.WriteFiles) == jsonencode({ actions = ["s3:AbortMultipartUpload", "s3:GetObject", "s3:PutObject"], conditions = [], resources = ["arn:aws:s3:::shop-events/*"] }) && jsonencode(local.delivery_statements.UseKeyOfBucket.conditions) == jsonencode([{ test = "StringEquals", values = ["s3.eu-west-1.amazonaws.com"], variable = "kms:ViaService" }, { test = "StringLike", values = ["arn:aws:s3:::shop-events", "arn:aws:s3:::shop-events/*"], variable = "kms:EncryptionContext:aws:s3:arn" }])
+    error_message = "The role may only write to the bucket."
+  }
+
+  assert {
+    condition     = output.arn == "arn:aws:firehose:eu-west-1:111122223333:deliverystream/shop-dev-events" && output.id == output.arn && output.name == "shop-dev-events" && output.role_arn == "arn:aws:iam::111122223333:role/deliver"
+    error_message = "The outputs must be there."
+  }
+
+  assert {
+    condition     = jsonencode(jsondecode(output.producer_policy_json).Statement) == jsonencode([{ Action = ["firehose:PutRecord", "firehose:PutRecordBatch"], Effect = "Allow", Resource = ["arn:aws:firehose:eu-west-1:111122223333:deliverystream/shop-dev-events"], Sid = "SendRecords" }, { Action = ["kms:Decrypt", "kms:GenerateDataKey"], Condition = { StringEquals = { "kms:ViaService" = "firehose.eu-west-1.amazonaws.com" } }, Effect = "Allow", Resource = [var.kms_key_arn], Sid = "UseKey" }])
+    error_message = "Senders may only send."
+  }
+}
+
+run "files_as_they_are" {
+  command   = apply
+  state_key = "plain"
+
+  variables {
+    encryption  = "aws_key"
+    kms_key_arn = null
+    destination = { s3 = { path = "app/", compression = "UNCOMPRESSED" } }
+    buffer      = { seconds = 0, megabytes = 1 }
+    processing  = { add_newline = true, lambda = { arn = "arn:aws:lambda:eu-west-1:111122223333:function:clean:1" } }
+  }
+
+  assert {
+    condition     = aws_kinesis_firehose_delivery_stream.this.server_side_encryption[0].key_type == "AWS_OWNED_CMK" && aws_kinesis_firehose_delivery_stream.this.server_side_encryption[0].key_arn == null && aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].kms_key_arn == null && aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].compression_format == "UNCOMPRESSED" && aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].prefix == "app/" && aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].buffering_interval == 0 && aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].buffering_size == 1 && length(data.aws_kms_key.this) == 0
+    error_message = "The key of AWS and no change of the files."
+  }
+
+  assert {
+    condition     = jsonencode([for processor in aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].processing_configuration[0].processors : [processor.type, { for parameter in processor.parameters : parameter.parameter_name => parameter.parameter_value }]]) == jsonencode([["Lambda", { LambdaArn = "arn:aws:lambda:eu-west-1:111122223333:function:clean:1" }], ["AppendDelimiterToRecord", {}]])
+    error_message = "Defaults of the function are not sent, or every plan shows a change."
+  }
+
+  assert {
+    condition     = jsonencode(keys(local.delivery_statements)) == jsonencode(["LookAtBuckets", "RunFunction", "WriteFiles"]) && length(jsondecode(output.producer_policy_json).Statement) == 1
+    error_message = "No key, no rights for keys."
+  }
+}
+
+run "orc_with_own_times" {
+  command   = apply
+  state_key = "orc"
+
+  variables {
+    destination = { s3 = { format = { type = "orc", database = "a", table = "b", catalog_id = "444455556666", timestamp_formats = ["millis"] } } }
+  }
+
+  assert {
+    condition     = aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].data_format_conversion_configuration[0].output_format_configuration[0].serializer[0].orc_ser_de[0].compression == "SNAPPY" && jsonencode(aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].data_format_conversion_configuration[0].input_format_configuration[0].deserializer[0].hive_json_ser_de[0].timestamp_formats) == jsonencode(["millis"]) && local.delivery_statements.ReadSchema.resources[1] == "arn:aws:glue:eu-west-1:444455556666:database/a"
+    error_message = "Own time formats need the Hive reader."
+  }
+}
+
+run "from_kinesis" {
+  command   = apply
+  state_key = "kinesis"
+
+  variables {
+    stream_source = { kinesis = { stream_arn = "arn:aws:kinesis:eu-west-1:111122223333:stream/orders", kms_key_arn = "arn:aws:kms:eu-west-1:111122223333:key/1e5c4d8f-9a2b-4c3d-8e4f-6a7b8c9d0e1f" } }
+    alarms        = { create = true }
+  }
+
+  assert {
+    condition     = aws_kinesis_firehose_delivery_stream.this.kinesis_source_configuration[0].kinesis_stream_arn == "arn:aws:kinesis:eu-west-1:111122223333:stream/orders" && aws_kinesis_firehose_delivery_stream.this.kinesis_source_configuration[0].role_arn == output.role_arn && length(aws_kinesis_firehose_delivery_stream.this.server_side_encryption) == 0 && output.producer_policy_json == null
+    error_message = "Kinesis encrypts, and nobody sends directly."
+  }
+
+  assert {
+    condition     = jsonencode(local.delivery_statements.ReadKinesis) == jsonencode({ actions = ["kinesis:DescribeStream", "kinesis:GetRecords", "kinesis:GetShardIterator", "kinesis:ListShards"], conditions = [], resources = ["arn:aws:kinesis:eu-west-1:111122223333:stream/orders"] }) && local.delivery_statements.UseKinesisKey.conditions[0].values[0] == "kinesis.eu-west-1.amazonaws.com" && jsonencode(local.delivery_statements.UseKinesisKey.resources) == jsonencode(["arn:aws:kms:eu-west-1:111122223333:key/1e5c4d8f-9a2b-4c3d-8e4f-6a7b8c9d0e1f"])
+    error_message = "The role may only read this stream."
+  }
+
+  assert {
+    condition     = jsonencode(keys(output.alarm_arns)) == jsonencode(["delivery_failed", "delivery_late", "source_late"])
+    error_message = "Alarms for the source."
+  }
+}
+
+run "from_kafka" {
+  command   = apply
+  state_key = "kafka"
+
+  variables {
+    stream_source = { msk = { cluster_arn = "arn:aws:kafka:eu-west-1:111122223333:cluster/shop/0a1b-2", topic = "orders", public = true, start_at = "1970-01-01T00:00:00Z" } }
+  }
+
+  assert {
+    condition     = aws_kinesis_firehose_delivery_stream.this.msk_source_configuration[0].topic_name == "orders" && aws_kinesis_firehose_delivery_stream.this.msk_source_configuration[0].read_from_timestamp == "1970-01-01T00:00:00Z" && aws_kinesis_firehose_delivery_stream.this.msk_source_configuration[0].authentication_configuration[0].connectivity == "PUBLIC" && length(aws_kinesis_firehose_delivery_stream.this.server_side_encryption) == 0
+    error_message = "The topic must reach AWS."
+  }
+
+  assert {
+    condition     = jsonencode(local.delivery_statements.ConnectToKafka.resources) == jsonencode(["arn:aws:kafka:eu-west-1:111122223333:cluster/shop/0a1b-2"]) && jsonencode(local.delivery_statements.ReadKafkaTopic.resources) == jsonencode(["arn:aws:kafka:eu-west-1:111122223333:topic/shop/0a1b-2/orders"]) && jsonencode(local.delivery_statements.LookAtKafkaGroups.resources) == jsonencode(["arn:aws:kafka:eu-west-1:111122223333:group/shop/0a1b-2/*"])
+    error_message = "Only one topic of the cluster."
+  }
+}
+
+run "s3_tables" {
+  command   = apply
+  state_key = "s3tables"
+
+  variables {
+    destination = {
+      iceberg = {
+        table_bucket_arn = "arn:aws:s3tables:eu-west-1:111122223333:bucket/lake"
+        kms_key_arn      = "arn:aws:kms:eu-west-1:111122223333:key/1e5c4d8f-9a2b-4c3d-8e4f-6a7b8c9d0e1f"
+        append_only      = false
+        tables = {
+          events = { database = "bronze", table = "events", unique_keys = ["id"] }
+          clicks = { database = "bronze", table = "clicks" }
+        }
+        route = { database = "\"bronze\"", table = ".kind", operation = ".op" }
+      }
+    }
+    alarms = { create = true }
+  }
+
+  assert {
+    condition     = aws_kinesis_firehose_delivery_stream.this.destination == "iceberg" && aws_kinesis_firehose_delivery_stream.this.iceberg_configuration[0].catalog_arn == "arn:aws:glue:eu-west-1:111122223333:catalog/s3tablescatalog/lake" && aws_kinesis_firehose_delivery_stream.this.iceberg_configuration[0].append_only == false && aws_kinesis_firehose_delivery_stream.this.iceberg_configuration[0].buffering_interval == 300 && aws_kinesis_firehose_delivery_stream.this.iceberg_configuration[0].buffering_size == 64 && aws_kinesis_firehose_delivery_stream.this.iceberg_configuration[0].retry_duration == 300 && aws_kinesis_firehose_delivery_stream.this.iceberg_configuration[0].s3_backup_mode == "FailedDataOnly" && aws_kinesis_firehose_delivery_stream.this.iceberg_configuration[0].s3_configuration[0].bucket_arn == "arn:aws:s3:::shop-events" && startswith(aws_kinesis_firehose_delivery_stream.this.iceberg_configuration[0].s3_configuration[0].error_output_prefix, "errors/")
+    error_message = "Tables in S3 Tables, failed records in the bucket."
+  }
+
+  assert {
+    condition     = jsonencode([for table in aws_kinesis_firehose_delivery_stream.this.iceberg_configuration[0].destination_table_configuration : [table.database_name, table.table_name, table.unique_keys]]) == jsonencode([["bronze", "clicks", null], ["bronze", "events", ["id"]]]) && jsonencode([for processor in aws_kinesis_firehose_delivery_stream.this.iceberg_configuration[0].processing_configuration[0].processors : [processor.type, { for parameter in processor.parameters : parameter.parameter_name => parameter.parameter_value }]]) == jsonencode([["MetadataExtraction", { JsonParsingEngine = "JQ-1.6", MetadataExtractionQuery = "{destinationDatabaseName:\"bronze\",destinationTableName:.kind,operation:.op}" }]])
+    error_message = "Each record finds its table."
+  }
+
+  assert {
+    condition     = jsonencode(local.delivery_statements.CommitTables.resources) == jsonencode(["arn:aws:glue:eu-west-1:111122223333:catalog", "arn:aws:glue:eu-west-1:111122223333:catalog/s3tablescatalog", "arn:aws:glue:eu-west-1:111122223333:catalog/s3tablescatalog/lake", "arn:aws:glue:eu-west-1:111122223333:database/s3tablescatalog/lake/bronze", "arn:aws:glue:eu-west-1:111122223333:table/s3tablescatalog/lake/bronze/clicks", "arn:aws:glue:eu-west-1:111122223333:table/s3tablescatalog/lake/bronze/events"]) && jsonencode(local.delivery_statements.WriteTables.conditions) == jsonencode([{ test = "StringEquals", values = ["bronze"], variable = "s3tables:namespace" }]) && jsonencode(local.delivery_statements.UseTableKey.conditions[1].values) == jsonencode(["arn:aws:s3tables:eu-west-1:111122223333:bucket/lake/table/*"]) && !contains(keys(local.delivery_statements), "WriteTableFiles") && !contains(keys(local.delivery_statements), "UseLakeFormation")
+    error_message = "Only this namespace."
+  }
+
+  assert {
+    condition     = jsonencode(keys(output.alarm_arns)) == jsonencode(["delivery_late", "key_problem", "throttled"]) && local.alarms["delivery_late"].metric_name == "DeliveryToIceberg.DataFreshness"
+    error_message = "AWS documents no success metric for tables."
+  }
+}
+
+run "s3_tables_with_lake_formation" {
+  command   = apply
+  state_key = "lake"
+
+  variables {
+    destination = { iceberg = { table_bucket_arn = "arn:aws:s3tables:eu-west-1:111122223333:bucket/lake", lake_formation = true, tables = { events = { database = "bronze", table = "events" } } } }
+  }
+
+  assert {
+    condition     = jsonencode(local.delivery_statements.UseLakeFormation) == jsonencode({ actions = ["lakeformation:GetDataAccess"], conditions = [], resources = ["*"] }) && !contains(keys(local.delivery_statements), "WriteTables") && contains(keys(local.delivery_statements), "CommitTables") && aws_kinesis_firehose_delivery_stream.this.iceberg_configuration[0].append_only
+    error_message = "Lake Formation gives the access to the files."
+  }
+}
+
+run "glue_tables" {
+  command   = apply
+  state_key = "glue"
+
+  variables {
+    destination = { iceberg = { data_bucket = { arn = "arn:aws:s3:::shop-lake", prefix = "bronze/" }, kms_key_arn = "arn:aws:kms:eu-west-1:111122223333:key/1e5c4d8f-9a2b-4c3d-8e4f-6a7b8c9d0e1f", tables = { events = { database = "bronze", table = "events" } } } }
+  }
+
+  assert {
+    condition     = aws_kinesis_firehose_delivery_stream.this.iceberg_configuration[0].catalog_arn == "arn:aws:glue:eu-west-1:111122223333:catalog" && jsonencode(local.delivery_statements.WriteTableFiles) == jsonencode({ actions = ["s3:AbortMultipartUpload", "s3:GetObject", "s3:PutObject", "s3:DeleteObject"], conditions = [], resources = ["arn:aws:s3:::shop-lake/bronze/*"] }) && jsonencode(local.delivery_statements.CommitTables.resources) == jsonencode(["arn:aws:glue:eu-west-1:111122223333:catalog", "arn:aws:glue:eu-west-1:111122223333:database/bronze", "arn:aws:glue:eu-west-1:111122223333:table/bronze/events"]) && jsonencode(local.delivery_statements.UseTableKey.conditions[1].values) == jsonencode(["arn:aws:s3:::shop-lake", "arn:aws:s3:::shop-lake/*"])
+    error_message = "Tables in a normal bucket need rights on their files."
+  }
+}
+
+run "redshift" {
+  command   = apply
+  state_key = "redshift"
+
+  variables {
+    destination   = { redshift = { jdbc_url = "jdbc:redshift://shop.111122223333.eu-west-1.redshift-serverless.amazonaws.com:5439/dw", secret = { arn = "arn:aws:secretsmanager:eu-west-1:111122223333:secret:shop/dw-AbCdEf", kms_key_arn = "arn:aws:kms:eu-west-1:111122223333:key/1e5c4d8f-9a2b-4c3d-8e4f-6a7b8c9d0e1f" }, table = "events", columns = ["id", "kind"] } }
+    keep_original = {}
+  }
+
+  assert {
+    condition     = aws_kinesis_firehose_delivery_stream.this.redshift_configuration[0].data_table_columns == "id,kind" && aws_kinesis_firehose_delivery_stream.this.redshift_configuration[0].copy_options == "JSON 'auto' GZIP" && aws_kinesis_firehose_delivery_stream.this.redshift_configuration[0].retry_duration == 3600 && aws_kinesis_firehose_delivery_stream.this.redshift_configuration[0].secrets_manager_configuration[0].enabled && aws_kinesis_firehose_delivery_stream.this.redshift_configuration[0].secrets_manager_configuration[0].secret_arn == "arn:aws:secretsmanager:eu-west-1:111122223333:secret:shop/dw-AbCdEf" && aws_kinesis_firehose_delivery_stream.this.redshift_configuration[0].username == null && aws_kinesis_firehose_delivery_stream.this.redshift_configuration[0].s3_configuration[0].compression_format == "GZIP" && aws_kinesis_firehose_delivery_stream.this.redshift_configuration[0].s3_configuration[0].prefix == "staging/" && aws_kinesis_firehose_delivery_stream.this.redshift_configuration[0].s3_configuration[0].error_output_prefix == null && aws_kinesis_firehose_delivery_stream.this.redshift_configuration[0].s3_configuration[0].buffering_interval == 300
+    error_message = "The login comes only from the secret."
+  }
+
+  assert {
+    condition     = aws_kinesis_firehose_delivery_stream.this.redshift_configuration[0].s3_backup_mode == "Enabled" && aws_kinesis_firehose_delivery_stream.this.redshift_configuration[0].s3_backup_configuration[0].bucket_arn == "arn:aws:s3:::shop-events" && aws_kinesis_firehose_delivery_stream.this.redshift_configuration[0].s3_backup_configuration[0].prefix == "original/" && jsonencode(local.delivery_statements.ReadSecret.resources) == jsonencode(["arn:aws:secretsmanager:eu-west-1:111122223333:secret:shop/dw-AbCdEf"]) && local.delivery_statements.UseSecretKey.conditions[0].values[0] == "secretsmanager.eu-west-1.amazonaws.com"
+    error_message = "The original is kept, and only one secret is open."
+  }
+}
+
+run "opensearch" {
+  command   = apply
+  state_key = "opensearch"
+
+  variables {
+    destination   = { opensearch = { domain_arn = "arn:aws:es:eu-west-1:111122223333:domain/search", index = "events", rotate_index = "month", document_ids = "opensearch", vpc = { subnet_ids = ["subnet-0123456789abcdef0"], security_group_ids = ["sg-0123456789abcdef0"] } } }
+    keep_original = {}
+    retry_seconds = 0
+    alarms        = { create = true }
+  }
+
+  assert {
+    condition     = aws_kinesis_firehose_delivery_stream.this.opensearch_configuration[0].domain_arn == "arn:aws:es:eu-west-1:111122223333:domain/search" && aws_kinesis_firehose_delivery_stream.this.opensearch_configuration[0].index_name == "events" && aws_kinesis_firehose_delivery_stream.this.opensearch_configuration[0].index_rotation_period == "OneMonth" && aws_kinesis_firehose_delivery_stream.this.opensearch_configuration[0].document_id_options[0].default_document_id_format == "NO_DOCUMENT_ID" && aws_kinesis_firehose_delivery_stream.this.opensearch_configuration[0].retry_duration == 0 && aws_kinesis_firehose_delivery_stream.this.opensearch_configuration[0].buffering_interval == 60 && aws_kinesis_firehose_delivery_stream.this.opensearch_configuration[0].buffering_size == 5 && aws_kinesis_firehose_delivery_stream.this.opensearch_configuration[0].s3_backup_mode == "AllDocuments" && aws_kinesis_firehose_delivery_stream.this.opensearch_configuration[0].s3_configuration[0].prefix == "original/" && jsonencode(aws_kinesis_firehose_delivery_stream.this.opensearch_configuration[0].vpc_config[0].security_group_ids) == jsonencode(["sg-0123456789abcdef0"]) && jsonencode(aws_kinesis_firehose_delivery_stream.this.opensearch_configuration[0].vpc_config[0].subnet_ids) == jsonencode(["subnet-0123456789abcdef0"])
+    error_message = "The settings of the index must reach AWS."
+  }
+
+  assert {
+    condition     = jsonencode(local.delivery_statements.WriteDocuments) == jsonencode({ actions = ["es:ESHttpGet", "es:ESHttpPost", "es:ESHttpPut"], conditions = [], resources = ["arn:aws:es:eu-west-1:111122223333:domain/search", "arn:aws:es:eu-west-1:111122223333:domain/search/*"] }) && jsonencode(local.delivery_statements.UseNetwork.resources) == jsonencode(["arn:aws:ec2:eu-west-1:111122223333:network-interface/*", "arn:aws:ec2:eu-west-1:111122223333:subnet/subnet-0123456789abcdef0", "arn:aws:ec2:eu-west-1:111122223333:security-group/sg-0123456789abcdef0"]) && jsonencode(local.delivery_statements.LookAtNetwork.resources) == jsonencode(["*"]) && jsonencode(local.delivery_statements.LookAtDomain.resources) == jsonencode(["arn:aws:es:eu-west-1:111122223333:domain/search"])
+    error_message = "Only this domain and network."
+  }
+
+  assert {
+    condition     = contains(keys(output.alarm_arns), "opensearch_refused") && local.alarms["opensearch_refused"].metric_name == "DeliveryToAmazonOpenSearchService.AuthFailure"
+    error_message = "A refused role must be seen."
+  }
+}
+
+run "opensearch_serverless" {
+  command   = apply
+  state_key = "aoss"
+
+  variables {
+    destination = { opensearch_serverless = { endpoint = "https://abc123.eu-west-1.aoss.amazonaws.com", collection_arn = "arn:aws:aoss:eu-west-1:111122223333:collection/abc123", index = "events", vpc = { subnet_ids = ["subnet-0123456789abcdef0"], security_group_ids = ["sg-0123456789abcdef0"] } } }
+  }
+
+  assert {
+    condition     = aws_kinesis_firehose_delivery_stream.this.destination == "opensearchserverless" && aws_kinesis_firehose_delivery_stream.this.opensearchserverless_configuration[0].collection_endpoint == "https://abc123.eu-west-1.aoss.amazonaws.com" && aws_kinesis_firehose_delivery_stream.this.opensearchserverless_configuration[0].index_name == "events" && aws_kinesis_firehose_delivery_stream.this.opensearchserverless_configuration[0].s3_backup_mode == "FailedDocumentsOnly" && aws_kinesis_firehose_delivery_stream.this.opensearchserverless_configuration[0].s3_configuration[0].prefix == null && aws_kinesis_firehose_delivery_stream.this.opensearchserverless_configuration[0].retry_duration == 300 && length(aws_kinesis_firehose_delivery_stream.this.opensearchserverless_configuration[0].vpc_config) == 1 && jsonencode(local.delivery_statements.WriteCollection) == jsonencode({ actions = ["aoss:APIAccessAll"], conditions = [], resources = ["arn:aws:aoss:eu-west-1:111122223333:collection/abc123"] })
+    error_message = "Only this collection."
+  }
+}
+
+run "splunk" {
+  command   = apply
+  state_key = "splunk"
+
+  variables {
+    destination   = { splunk = { url = "https://http-inputs-firehose-shop.splunkcloud.com:443", secret = { arn = "arn:aws:secretsmanager:eu-west-1:111122223333:secret:shop/dw-AbCdEf" }, type = "event", wait_seconds = 300 } }
+    processing    = { lambda = { arn = "arn:aws:lambda:eu-west-1:111122223333:function:clean:live", megabytes = 0.25 } }
+    keep_original = {}
+  }
+
+  assert {
+    condition     = aws_kinesis_firehose_delivery_stream.this.splunk_configuration[0].hec_endpoint_type == "Event" && aws_kinesis_firehose_delivery_stream.this.splunk_configuration[0].hec_acknowledgment_timeout == 300 && aws_kinesis_firehose_delivery_stream.this.splunk_configuration[0].hec_token == null && aws_kinesis_firehose_delivery_stream.this.splunk_configuration[0].secrets_manager_configuration[0].secret_arn == "arn:aws:secretsmanager:eu-west-1:111122223333:secret:shop/dw-AbCdEf" && aws_kinesis_firehose_delivery_stream.this.splunk_configuration[0].buffering_interval == 60 && aws_kinesis_firehose_delivery_stream.this.splunk_configuration[0].buffering_size == 5 && aws_kinesis_firehose_delivery_stream.this.splunk_configuration[0].s3_backup_mode == "AllEvents" && jsonencode([for processor in aws_kinesis_firehose_delivery_stream.this.splunk_configuration[0].processing_configuration[0].processors : [processor.type, { for parameter in processor.parameters : parameter.parameter_name => parameter.parameter_value }]]) == jsonencode([["Lambda", { LambdaArn = "arn:aws:lambda:eu-west-1:111122223333:function:clean:live" }]]) && !contains(keys(local.delivery_statements), "UseSecretKey")
+    error_message = "The token comes only from the secret."
+  }
+}
+
+run "https" {
+  command   = apply
+  state_key = "https"
+
+  variables {
+    destination   = { https = { url = "https://example.com/in", name = "Tool", secret = { arn = "arn:aws:secretsmanager:eu-west-1:111122223333:secret:shop/dw-AbCdEf" }, gzip = false, attributes = { env = "dev" } } }
+    keep_original = {}
+  }
+
+  assert {
+    condition     = aws_kinesis_firehose_delivery_stream.this.http_endpoint_configuration[0].url == "https://example.com/in" && aws_kinesis_firehose_delivery_stream.this.http_endpoint_configuration[0].name == "Tool" && aws_kinesis_firehose_delivery_stream.this.http_endpoint_configuration[0].access_key == null && aws_kinesis_firehose_delivery_stream.this.http_endpoint_configuration[0].secrets_manager_configuration[0].secret_arn == "arn:aws:secretsmanager:eu-west-1:111122223333:secret:shop/dw-AbCdEf" && aws_kinesis_firehose_delivery_stream.this.http_endpoint_configuration[0].request_configuration[0].content_encoding == "NONE" && aws_kinesis_firehose_delivery_stream.this.http_endpoint_configuration[0].request_configuration[0].common_attributes[0].name == "env" && aws_kinesis_firehose_delivery_stream.this.http_endpoint_configuration[0].s3_backup_mode == "AllData"
+    error_message = "The key comes only from the secret."
+  }
+}
+
+run "https_without_secret" {
+  command   = apply
+  state_key = "https2"
+
+  variables {
+    destination = { https = { url = "https://example.com/in" } }
+  }
+
+  assert {
+    condition     = length(aws_kinesis_firehose_delivery_stream.this.http_endpoint_configuration[0].secrets_manager_configuration) == 0 && aws_kinesis_firehose_delivery_stream.this.http_endpoint_configuration[0].name == "shop-dev-events" && aws_kinesis_firehose_delivery_stream.this.http_endpoint_configuration[0].request_configuration[0].content_encoding == "GZIP" && aws_kinesis_firehose_delivery_stream.this.http_endpoint_configuration[0].s3_backup_mode == "FailedDataOnly" && !contains(keys(local.delivery_statements), "ReadSecret")
+    error_message = "A secret is a choice."
+  }
+}
+
+run "own_role" {
+  command   = apply
+  state_key = "own"
+
+  variables {
+    delivery_role = { role = { arn = "arn:aws:iam::111122223333:role/own" } }
+  }
+
+  assert {
+    condition     = length(module.delivery_role) == 0 && aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].role_arn == "arn:aws:iam::111122223333:role/own" && output.role_arn == "arn:aws:iam::111122223333:role/own"
+    error_message = "The own role must be used."
+  }
+}
+
+run "nulls_are_defaults" {
+  command   = apply
+  state_key = "nulls"
+
+  variables {
+    stream_source = { kinesis = null, msk = null }
+    bucket        = { arn = "arn:aws:s3:::shop-events", kms_key_arn = null, error_path = null, other_account = null }
+    destination   = { s3 = { path = null, time_zone = null, compression = null, file_extension = null, partition_by = null, partition_retry_seconds = null, lambda_partitions = null, format = null } }
+    buffer        = { seconds = null, megabytes = null }
+    processing    = { unzip_logs = null, only_message = null, split_json = null, add_newline = null, lambda = null }
+    error_logs    = { create = null, retention_in_days = null }
+    delivery_role = { role = null, managed_policy_arns = null, permissions_boundary_arn = null }
+    alarms        = { create = null, sns_topic_arn = null, disabled = null, thresholds = null }
+  }
+
+  assert {
+    condition     = aws_kinesis_firehose_delivery_stream.this.name == "shop-dev-events" && aws_kinesis_firehose_delivery_stream.this.destination == "extended_s3" && aws_kinesis_firehose_delivery_stream.this.server_side_encryption[0].enabled && aws_kinesis_firehose_delivery_stream.this.server_side_encryption[0].key_type == "CUSTOMER_MANAGED_CMK" && aws_kinesis_firehose_delivery_stream.this.server_side_encryption[0].key_arn == var.kms_key_arn && length(aws_kinesis_firehose_delivery_stream.this.kinesis_source_configuration) + length(aws_kinesis_firehose_delivery_stream.this.msk_source_configuration) == 0
+    error_message = "Apps send to an encrypted stream."
+  }
+
+  assert {
+    condition     = jsonencode(aws_kinesis_firehose_delivery_stream.this.tags) == jsonencode({ Application = "shop", Environment = "dev", ManagedBy = "Terraform", Name = "shop-dev-events" })
+    error_message = "The four tags must be there."
+  }
+
+  assert {
+    condition     = aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].bucket_arn == "arn:aws:s3:::shop-events" && aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].kms_key_arn == var.kms_key_arn && aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].compression_format == "GZIP" && aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].custom_time_zone == "UTC" && aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].buffering_interval == 300 && aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].buffering_size == 64 && aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].prefix == null && aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].error_output_prefix == "errors/!{firehose:error-output-type}/!{timestamp:yyyy/MM/dd}/" && aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].s3_backup_mode == "Disabled" && aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].role_arn == "arn:aws:iam::111122223333:role/deliver"
+    error_message = "Compressed and encrypted files in the bucket."
+  }
+
+  assert {
+    condition     = length(aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].dynamic_partitioning_configuration) + length(aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].data_format_conversion_configuration) + length(aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].processing_configuration) + length(aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].s3_backup_configuration) + length(aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].cloudwatch_logging_options) + length(module.error_logs) + length(output.alarm_arns) == 0 && output.log_group_name == null
+    error_message = "Everything else is off."
+  }
+
+  assert {
+    condition     = jsonencode(keys(local.delivery_statements)) == jsonencode(["LookAtBuckets", "UseKeyOfBucket", "WriteFiles"]) && jsonencode(local.delivery_statements.WriteFiles) == jsonencode({ actions = ["s3:AbortMultipartUpload", "s3:GetObject", "s3:PutObject"], conditions = [], resources = ["arn:aws:s3:::shop-events/*"] }) && jsonencode(local.delivery_statements.UseKeyOfBucket.conditions) == jsonencode([{ test = "StringEquals", values = ["s3.eu-west-1.amazonaws.com"], variable = "kms:ViaService" }, { test = "StringLike", values = ["arn:aws:s3:::shop-events", "arn:aws:s3:::shop-events/*"], variable = "kms:EncryptionContext:aws:s3:arn" }])
+    error_message = "The role may only write to the bucket."
+  }
+
+  assert {
+    condition     = output.arn == "arn:aws:firehose:eu-west-1:111122223333:deliverystream/shop-dev-events" && output.id == output.arn && output.name == "shop-dev-events" && output.role_arn == "arn:aws:iam::111122223333:role/deliver"
+    error_message = "The outputs must be there."
+  }
+
+  assert {
+    condition     = jsonencode(jsondecode(output.producer_policy_json).Statement) == jsonencode([{ Action = ["firehose:PutRecord", "firehose:PutRecordBatch"], Effect = "Allow", Resource = ["arn:aws:firehose:eu-west-1:111122223333:deliverystream/shop-dev-events"], Sid = "SendRecords" }, { Action = ["kms:Decrypt", "kms:GenerateDataKey"], Condition = { StringEquals = { "kms:ViaService" = "firehose.eu-west-1.amazonaws.com" } }, Effect = "Allow", Resource = [var.kms_key_arn], Sid = "UseKey" }])
+    error_message = "Senders may only send."
+  }
+}
+
+run "china" {
+  command   = apply
+  state_key = "cn"
+
+  override_data {
+    target = data.aws_partition.current
+    values = { partition = "aws-cn", dns_suffix = "amazonaws.com.cn" }
+  }
+
+  override_data {
+    target = module.delivery_role[0].data.aws_partition.current
+    values = { partition = "aws-cn", dns_suffix = "amazonaws.com.cn" }
+  }
+
+  override_data {
+    target = data.aws_region.current
+    values = { region = "cn-north-1" }
+  }
+
+  variables {
+    kms_key_arn = "arn:aws-cn:kms:cn-north-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
+    bucket      = { arn = "arn:aws-cn:s3:::shop-events" }
+  }
+
+  assert {
+    condition     = local.delivery_statements.UseKeyOfBucket.conditions[0].values[0] == "s3.cn-north-1.amazonaws.com.cn" && jsondecode(output.producer_policy_json).Statement[0].Resource[0] == "arn:aws-cn:firehose:cn-north-1:111122223333:deliverystream/shop-dev-events"
+    error_message = "ARNs must have the right partition."
+  }
+}
+
+run "iceberg_in_china_fails" {
   command = plan
 
-  assert {
-    condition     = aws_kinesis_firehose_delivery_stream.this.name == "orders-dev-events"
-    error_message = "The stream name must be <application>-<environment>-<name>."
+  override_data {
+    target = data.aws_partition.current
+    values = { partition = "aws-cn", dns_suffix = "amazonaws.com.cn" }
   }
 
-  assert {
-    condition     = aws_kinesis_firehose_delivery_stream.this.destination == "extended_s3"
-    error_message = "The destination type must follow the one destination object set."
+  override_data {
+    target = module.delivery_role[0].data.aws_partition.current
+    values = { partition = "aws-cn", dns_suffix = "amazonaws.com.cn" }
   }
 
-  assert {
-    condition = alltrue([
-      aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].buffering_size == 5,
-      aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].buffering_interval == 300,
-      aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].compression_format == "UNCOMPRESSED",
-      aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].custom_time_zone == "UTC",
-      aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].s3_backup_mode == "Disabled",
-      length(aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].processing_configuration) == 0,
-      length(aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].dynamic_partitioning_configuration) == 0,
-    ])
-    error_message = "extended_s3 defaults must be 5 MB, 300 s, UNCOMPRESSED, UTC, backup Disabled, no processing and no dynamic partitioning."
+  override_data {
+    target = data.aws_region.current
+    values = { region = "cn-north-1" }
   }
 
-  assert {
-    condition = alltrue([
-      aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].cloudwatch_logging_options[0].enabled,
-      aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].cloudwatch_logging_options[0].log_group_name == "/aws/kinesisfirehose/orders-dev-events",
-      aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].cloudwatch_logging_options[0].log_stream_name == "DestinationDelivery",
-    ])
-    error_message = "Error logging must always be on, to /aws/kinesisfirehose/<stream> stream DestinationDelivery."
+  variables {
+    kms_key_arn = "arn:aws-cn:kms:cn-north-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
+    bucket      = { arn = "arn:aws-cn:s3:::shop-events" }
+    destination = { iceberg = { tables = { a = { database = "a", table = "b" } } } }
   }
 
-  assert {
-    condition     = local.log_group_name == "/aws/kinesisfirehose/orders-dev-events" && var.logging.retention_in_days == 7
-    error_message = "The error log group must be /aws/kinesisfirehose/<stream> with 7-day retention by default."
-  }
-
-  assert {
-    condition     = length(local.alarms) == 0
-    error_message = "Alarms must be off by default."
-  }
-
-  assert {
-    condition     = local.producer_policy_json != null
-    error_message = "A Direct PUT stream must expose producer_policy_json."
-  }
+  expect_failures = [aws_kinesis_firehose_delivery_stream.this]
 }
 
-run "b2_caller_tags_kept" {
+run "disabled_key_fails" {
+  command = plan
+
+  override_data {
+    target = data.aws_kms_key.this[0]
+    values = { arn = "arn:aws:kms:eu-west-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e", key_state = "PendingDeletion", enabled = false, key_usage = "ENCRYPT_DECRYPT", key_spec = "SYMMETRIC_DEFAULT", key_manager = "CUSTOMER" }
+  }
+
+  expect_failures = [data.aws_kms_key.this]
+}
+
+run "signing_key_fails" {
+  command = plan
+
+  override_data {
+    target = data.aws_kms_key.this[0]
+    values = { arn = "arn:aws:kms:eu-west-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e", key_state = "Enabled", enabled = true, key_usage = "SIGN_VERIFY", key_spec = "RSA_2048", key_manager = "CUSTOMER" }
+  }
+
+  expect_failures = [data.aws_kms_key.this]
+}
+
+run "application_fails" {
   command = plan
 
   variables {
-    tags = { CostCentre = "1234", Team = "data" }
-  }
-
-  assert {
-    condition     = aws_kinesis_firehose_delivery_stream.this.tags["CostCentre"] == "1234" && aws_kinesis_firehose_delivery_stream.this.tags["Team"] == "data"
-    error_message = "Caller tags must reach the stream."
-  }
-
-  assert {
-    condition     = length(aws_kinesis_firehose_delivery_stream.this.tags) == 6
-    error_message = "The stream must carry the two caller tags and the four governance tags."
-  }
-}
-
-run "b3_governance_tags_win" {
-  command = plan
-
-  variables {
-    tags = { Name = "spoof", ManagedBy = "hand", Application = "other", Environment = "other" }
-  }
-
-  assert {
-    condition = aws_kinesis_firehose_delivery_stream.this.tags == tomap({
-      Application = "orders"
-      Environment = "dev"
-      Name        = "orders-dev-events"
-      ManagedBy   = "Terraform"
-    })
-    error_message = "Governance tags must override caller tags with the same key."
-  }
-}
-
-run "b4_environment_is_a_label" {
-  command = plan
-
-  variables {
-    environment = "prod"
-  }
-
-  assert {
-    condition = alltrue([
-      aws_kinesis_firehose_delivery_stream.this.name == "orders-prod-events",
-      aws_kinesis_firehose_delivery_stream.this.tags["Environment"] == "prod",
-      aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].buffering_size == 5,
-      aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].buffering_interval == 300,
-      var.logging.retention_in_days == 7,
-      length(local.alarms) == 0,
-    ])
-    error_message = "prod must change only the name and the Environment tag; every default stays the same."
-  }
-}
-
-run "b4_environment_rejected" {
-  command = plan
-
-  variables {
-    environment = "production"
-  }
-
-  expect_failures = [var.environment]
-}
-
-run "b5_name_length_64_allowed" {
-  command = plan
-
-  variables {
-    application = "a"
-    environment = "staging"
-    name        = join("", [for index in range(54) : "n"])
-  }
-
-  assert {
-    condition     = length(aws_kinesis_firehose_delivery_stream.this.name) == 64
-    error_message = "A 64-character stream name must be accepted."
-  }
-}
-
-run "b5_name_length_65_rejected" {
-  command = plan
-
-  variables {
-    application = "a"
-    environment = "staging"
-    name        = join("", [for index in range(55) : "n"])
-  }
-
-  expect_failures = [var.name]
-}
-
-run "b5_name_length_with_waf_prefix_rejected" {
-  command = plan
-
-  variables {
-    application     = "orders"
-    environment     = "dev"
-    name            = join("", [for index in range(43) : "n"])
-    waf_logs_prefix = true
-  }
-
-  expect_failures = [var.name]
-}
-
-run "b5_name_pattern_rejected" {
-  command = plan
-
-  variables {
-    name = "events/stream"
-  }
-
-  expect_failures = [var.name]
-}
-
-run "b5_application_pattern_rejected" {
-  command = plan
-
-  variables {
-    application = "orders app"
+    application = "a b"
   }
 
   expect_failures = [var.application]
 }
 
-run "b6_key_contract" {
+run "environment_fails" {
   command = plan
 
   variables {
-    destination = {
-      extended_s3 = {
-        s3             = { bucket_arn = "arn:aws:s3:::orders-dev-landing" }
-        s3_backup_mode = "Enabled"
-        s3_backup      = { bucket_arn = "arn:aws:s3:::orders-dev-backup" }
-      }
-    }
+    environment = "qa"
   }
 
-  assert {
-    condition = alltrue([
-      aws_kinesis_firehose_delivery_stream.this.server_side_encryption[0].enabled,
-      aws_kinesis_firehose_delivery_stream.this.server_side_encryption[0].key_type == "CUSTOMER_MANAGED_CMK",
-      aws_kinesis_firehose_delivery_stream.this.server_side_encryption[0].key_arn == var.kms_key_arn,
-    ])
-    error_message = "Direct PUT must encrypt the stream with the caller's CMK."
-  }
-
-  assert {
-    condition = alltrue([
-      aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].kms_key_arn == var.kms_key_arn,
-      aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].s3_backup_configuration[0].kms_key_arn == var.kms_key_arn,
-    ])
-    error_message = "Every S3 block must set kms_key_arn to the caller's key."
-  }
-
-  assert {
-    condition     = aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].s3_backup_configuration[0].cloudwatch_logging_options[0].log_stream_name == "BackupDelivery"
-    error_message = "The S3 backup block must log to BackupDelivery."
-  }
-
-  assert {
-    condition     = data.aws_kms_key.this.key_id == var.kms_key_arn
-    error_message = "The inline key check must read the caller's key."
-  }
+  expect_failures = [var.environment]
 }
 
-run "b6_kms_key_output_read_back" {
-  assert {
-    condition     = output.kms_key_arn == var.kms_key_arn
-    error_message = "kms_key_arn output must be the caller's key, read back."
-  }
-
-  assert {
-    condition = alltrue([
-      output.id == "arn:aws:firehose:eu-west-1:111122223333:deliverystream/orders-dev-events",
-      output.arn == "arn:aws:firehose:eu-west-1:111122223333:deliverystream/orders-dev-events",
-      output.name == "orders-dev-events",
-      output.role_arn == "arn:aws:iam::111122223333:role/orders-dev-events-delivery",
-      output.log_group_name == "/aws/kinesisfirehose/orders-dev-events",
-      output.log_group_arn == "arn:aws:logs:eu-west-1:111122223333:log-group:/aws/kinesisfirehose/orders-dev-events",
-      output.alarm_arns == {},
-    ])
-    error_message = "Baseline outputs must be set from the stream, role and log group."
-  }
-}
-
-run "b6_key_alias_rejected" {
+run "name_characters_fails" {
   command = plan
 
   variables {
-    kms_key_arn = "arn:aws:kms:eu-west-1:111122223333:alias/orders"
+    name = "a b"
+  }
+
+  expect_failures = [var.name]
+}
+
+run "name_length_fails" {
+  command = plan
+
+  variables {
+    name = join("", [for index in range(60) : "a"])
+  }
+
+  expect_failures = [var.name]
+}
+
+run "tags_count_fails" {
+  command = plan
+
+  variables {
+    tags = { for index in range(47) : "k${index}" => "v" }
+  }
+
+  expect_failures = [var.tags]
+}
+
+run "tags_aws_fails" {
+  command = plan
+
+  variables {
+    tags = { "aws:x" = "v" }
+  }
+
+  expect_failures = [var.tags]
+}
+
+run "stream_name_fails" {
+  command = plan
+
+  variables {
+    stream_name = "a b"
+  }
+
+  expect_failures = [var.stream_name]
+}
+
+run "encryption_fails" {
+  command = plan
+
+  variables {
+    encryption = "none"
+  }
+
+  expect_failures = [var.encryption]
+}
+
+run "kms_key_arn_fails" {
+  command = plan
+
+  variables {
+    kms_key_arn = "alias/x"
   }
 
   expect_failures = [var.kms_key_arn]
 }
 
-run "b6_key_id_rejected" {
+run "kms_key_missing_fails" {
   command = plan
 
   variables {
-    kms_key_arn = "0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
+    kms_key_arn = null
   }
 
   expect_failures = [var.kms_key_arn]
 }
 
-# kms_key_arn = null is rejected by nullable = false before any validation runs ("required
-# variable may not be set to null"). Terraform reports that as a hard error, not a checkable
-# failure, so expect_failures cannot catch it and a null run would abort this file. The empty
-# string is the checkable form of a missing key.
-run "kms_key_empty" {
+run "two_sources_fails" {
   command = plan
 
   variables {
-    kms_key_arn = ""
-  }
-
-  expect_failures = [var.kms_key_arn]
-}
-
-# The firehose key check (data.tf) does not read the Region; the log-group child's key check does,
-# with the same kms_key_arn. expect_failures cannot name a data source inside a child module
-# ("You cannot expect failures from module.log_group.data"), so this run plans the child directly
-# with the log group inputs firehose passes and a key ARN in another Region.
-run "log_group_key_other_region_rejected" {
-  command = plan
-
-  module {
-    source = "../../observability/cloudwatch/log-group"
-  }
-
-  variables {
-    log_group_name = "/aws/kinesisfirehose/orders-dev-events"
-    kms_key_arn    = "arn:aws:kms:us-east-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
-    log_streams    = ["DestinationDelivery", "BackupDelivery"]
-  }
-
-  override_data {
-    target = data.aws_kms_key.this
-    values = {
-      arn            = "arn:aws:kms:us-east-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
-      key_state      = "Enabled"
-      enabled        = true
-      key_manager    = "CUSTOMER"
-      key_spec       = "SYMMETRIC_DEFAULT"
-      key_usage      = "ENCRYPT_DECRYPT"
-      aws_account_id = "111122223333"
-    }
-  }
-
-  expect_failures = [data.aws_kms_key.this]
-}
-
-run "b6_key_disabled_rejected" {
-  command = plan
-
-  override_data {
-    target = data.aws_kms_key.this
-    values = {
-      arn            = "arn:aws:kms:eu-west-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
-      key_state      = "Disabled"
-      enabled        = false
-      key_manager    = "CUSTOMER"
-      key_spec       = "SYMMETRIC_DEFAULT"
-      key_usage      = "ENCRYPT_DECRYPT"
-      aws_account_id = "111122223333"
-    }
-  }
-
-  expect_failures = [data.aws_kms_key.this]
-}
-
-run "b6_key_aws_managed_rejected" {
-  command = plan
-
-  override_data {
-    target = data.aws_kms_key.this
-    values = {
-      arn            = "arn:aws:kms:eu-west-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
-      key_state      = "Enabled"
-      enabled        = true
-      key_manager    = "AWS"
-      key_spec       = "SYMMETRIC_DEFAULT"
-      key_usage      = "ENCRYPT_DECRYPT"
-      aws_account_id = "111122223333"
-    }
-  }
-
-  expect_failures = [data.aws_kms_key.this]
-}
-
-run "b6_key_rsa_rejected" {
-  command = plan
-
-  override_data {
-    target = data.aws_kms_key.this
-    values = {
-      arn            = "arn:aws:kms:eu-west-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
-      key_state      = "Enabled"
-      enabled        = true
-      key_manager    = "CUSTOMER"
-      key_spec       = "RSA_2048"
-      key_usage      = "ENCRYPT_DECRYPT"
-      aws_account_id = "111122223333"
-    }
-  }
-
-  expect_failures = [data.aws_kms_key.this]
-}
-
-run "b6_key_wrong_usage_rejected" {
-  command = plan
-
-  override_data {
-    target = data.aws_kms_key.this
-    values = {
-      arn            = "arn:aws:kms:eu-west-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
-      key_state      = "Enabled"
-      enabled        = true
-      key_manager    = "CUSTOMER"
-      key_spec       = "SYMMETRIC_DEFAULT"
-      key_usage      = "GENERATE_VERIFY_MAC"
-      aws_account_id = "111122223333"
-    }
-  }
-
-  expect_failures = [data.aws_kms_key.this]
-}
-
-run "b6_key_other_account_rejected" {
-  command = plan
-
-  override_data {
-    target = data.aws_kms_key.this
-    values = {
-      arn            = "arn:aws:kms:eu-west-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
-      key_state      = "Enabled"
-      enabled        = true
-      key_manager    = "CUSTOMER"
-      key_spec       = "SYMMETRIC_DEFAULT"
-      key_usage      = "ENCRYPT_DECRYPT"
-      aws_account_id = "000000000000"
-    }
-  }
-
-  expect_failures = [data.aws_kms_key.this]
-}
-
-run "b7_integration_contract_wildcards" {
-  command = plan
-
-  variables {
-    destination = {
-      opensearch = {
-        domain_arn = "arn:aws:es:eu-west-1:111122223333:domain/orders-search"
-        index_name = "events"
-        s3         = { bucket_arn = "arn:aws:s3:::orders-dev-failed", cross_account = true }
-      }
-    }
-    network = {
-      subnet_ids         = ["subnet-0a1b2c3d4e5f60718", "subnet-1a2b3c4d"]
-      security_group_ids = ["sg-0a1b2c3d4e5f60718"]
-    }
-    processing = {
-      lambda = { function_arn = "arn:aws:lambda:eu-west-1:111122223333:function:orders-dev-transform:3" }
-    }
-  }
-
-  assert {
-    condition = alltrue(flatten([
-      for statement in jsondecode(local.delivery_policy_json).Statement : [
-        for resource in statement.Resource : !strcontains(resource, "*") || contains(["S3Object", "S3ObjectAcl", "VpcDelivery"], statement.Sid)
-      ]
-    ]))
-    error_message = "Only the S3 object statements and the VPC delivery statement may use a wildcard resource."
-  }
-
-  assert {
-    condition = alltrue(flatten([
-      for statement in jsondecode(local.delivery_policy_json).Statement : [for action in statement.Action : !strcontains(action, "*")]
-    ]))
-    error_message = "No delivery role action may use a wildcard."
-  }
-
-  assert {
-    condition     = jsondecode(local.delivery_policy_json).Version == "2012-10-17"
-    error_message = "The delivery policy must set Version 2012-10-17."
-  }
-
-  assert {
-    condition = [for statement in jsondecode(local.delivery_policy_json).Statement : statement.Resource if statement.Sid == "VpcDelivery"][0] == ["*"] && [
-      for statement in jsondecode(local.delivery_policy_json).Statement : statement.Resource if statement.Sid == "S3ObjectAcl"
-    ][0] == ["arn:aws:s3:::orders-dev-failed/*"]
-    error_message = "VPC delivery must use * (AWS requirement) and the cross-account ACL statement only bucket/*."
-  }
-}
-
-run "b8_alarms_on" {
-  variables {
-    alarms = {
-      create        = true
-      sns_topic_arn = "arn:aws:sns:eu-west-1:111122223333:alerts"
-    }
-  }
-
-  assert {
-    condition = sort(keys(local.alarms)) == sort([
-      "delivery_data_freshness", "delivery_success", "throttled_records", "kms_key_access_denied", "kms_key_disabled",
-      "kms_key_invalid_state", "kms_key_not_found", "kms_dry_run_key_access_denied",
-    ])
-    error_message = "A Direct PUT S3 stream must create the delivery, throttling and KMS alarms only."
-  }
-
-  assert {
-    condition     = length(output.alarm_arns) == 8
-    error_message = "alarm_arns must hold one ARN per created alarm."
-  }
-
-  assert {
-    condition = alltrue([
-      local.alarms.delivery_data_freshness.metric_name == "DeliveryToS3.DataFreshness",
-      local.alarms.delivery_data_freshness.statistic == "Maximum",
-      local.alarms.delivery_data_freshness.threshold == 900,
-      local.alarms.delivery_success.metric_name == "DeliveryToS3.Success",
-      local.alarms.delivery_success.statistic == "Average",
-      local.alarms.kms_dry_run_key_access_denied.metric_name == "KMSDryRunKeyAccessDenied",
-      local.alarms.throttled_records.dimensions == { DeliveryStreamName = "orders-dev-events" },
-      local.alarms.throttled_records.namespace == "AWS/Firehose",
-      local.alarms.throttled_records.treat_missing_data == "notBreaching",
-    ])
-    error_message = "Alarm metrics, statistics, dimensions and missing-data handling must match the README."
-  }
-}
-
-run "b8_alarms_disabled_and_threshold" {
-  command = plan
-
-  variables {
-    alarms = {
-      create     = true
-      disabled   = ["throttled_records", "kms_key_not_found"]
-      thresholds = { delivery_data_freshness = 600 }
-    }
-  }
-
-  assert {
-    condition     = length(local.alarms) == 6 && !contains(keys(local.alarms), "throttled_records") && !contains(keys(local.alarms), "kms_key_not_found")
-    error_message = "disabled must skip single alarm keys."
-  }
-
-  assert {
-    condition     = local.alarms.delivery_data_freshness.threshold == 600
-    error_message = "thresholds must override a default threshold by key."
-  }
-}
-
-run "b8_alarms_unknown_disabled_key_rejected" {
-  command = plan
-
-  variables {
-    alarms = { create = true, disabled = ["queue_depth"] }
-  }
-
-  expect_failures = [var.alarms]
-}
-
-run "b8_alarms_unknown_threshold_key_rejected" {
-  command = plan
-
-  variables {
-    alarms = { create = true, thresholds = { queue_depth = 1 } }
-  }
-
-  expect_failures = [var.alarms]
-}
-
-run "b8_alarms_bad_sns_rejected" {
-  command = plan
-
-  variables {
-    alarms = { create = true, sns_topic_arn = "alerts" }
-  }
-
-  expect_failures = [var.alarms]
-}
-
-# The boundary on the role cannot be asserted from here: security/iam/role exports only arn, name,
-# id and unique_id, and a run cannot read a child module's resources ("module.role is object with
-# 4 attributes"). This run shows a valid boundary plans; the next shows an invalid one is rejected.
-run "b9_permissions_boundary_accepted" {
-  command = plan
-
-  variables {
-    permissions_boundary_arn = "arn:aws:iam::111122223333:policy/platform-boundary"
-  }
-}
-
-run "b9_permissions_boundary_rejected" {
-  command = plan
-
-  variables {
-    permissions_boundary_arn = "platform-boundary"
-  }
-
-  expect_failures = [var.permissions_boundary_arn]
-}
-
-# ---------------------------------------------------------------------------------------------
-# Sources, destinations, processing, role statements
-# ---------------------------------------------------------------------------------------------
-
-run "direct_put_producer_policy" {
-  command = plan
-
-  assert {
-    condition = jsondecode(local.producer_policy_json).Statement[0].Resource == ["arn:aws:firehose:eu-west-1:111122223333:deliverystream/orders-dev-events"] && jsondecode(local.producer_policy_json).Statement[0].Action == [
-      "firehose:PutRecord", "firehose:PutRecordBatch",
-    ]
-    error_message = "producer_policy_json must allow PutRecord and PutRecordBatch on this stream only."
-  }
-
-  assert {
-    condition = jsondecode(local.producer_policy_json).Statement[1].Resource == [var.kms_key_arn] && jsondecode(local.producer_policy_json).Statement[1].Condition == {
-      StringEquals = { "kms:ViaService" = "firehose.eu-west-1.amazonaws.com" }
-    }
-    error_message = "producer_policy_json must allow the stream key through Firehose only."
-  }
-
-  assert {
-    condition     = length(aws_kinesis_firehose_delivery_stream.this.kinesis_source_configuration) == 0
-    error_message = "Direct PUT must not set a Kinesis source."
-  }
-}
-
-run "kinesis_source" {
-  command = plan
-
-  variables {
-    stream_source = {
-      kinesis_stream = {
-        stream_arn  = "arn:aws:kinesis:eu-west-1:111122223333:stream/orders-dev-ingest"
-        kms_key_arn = "arn:aws:kms:eu-west-1:111122223333:key/5e6f7a8b-9c0d-4e1f-8a2b-3c4d5e6f7a8b"
-      }
-    }
-    alarms = { create = true }
-  }
-
-  assert {
-    condition     = length(aws_kinesis_firehose_delivery_stream.this.server_side_encryption) == 0
-    error_message = "A Kinesis-sourced stream must not set server-side encryption (provider conflict)."
-  }
-
-  assert {
-    condition     = aws_kinesis_firehose_delivery_stream.this.kinesis_source_configuration[0].kinesis_stream_arn == "arn:aws:kinesis:eu-west-1:111122223333:stream/orders-dev-ingest"
-    error_message = "The Kinesis source must be the given stream."
-  }
-
-  assert {
-    condition     = local.producer_policy_json == null
-    error_message = "producer_policy_json must be null with a Kinesis source."
-  }
-
-  assert {
-    condition = [for statement in jsondecode(local.delivery_policy_json).Statement : statement if statement.Sid == "KinesisSourceKms"][0] == {
-      Sid      = "KinesisSourceKms"
-      Effect   = "Allow"
-      Action   = ["kms:Decrypt"]
-      Resource = ["arn:aws:kms:eu-west-1:111122223333:key/5e6f7a8b-9c0d-4e1f-8a2b-3c4d5e6f7a8b"]
-      Condition = {
-        StringEquals = { "kms:ViaService" = "kinesis.eu-west-1.amazonaws.com" }
-        StringLike   = { "kms:EncryptionContext:aws:kinesis:arn" = "arn:aws:kinesis:eu-west-1:111122223333:stream/orders-dev-ingest" }
-      }
-    }
-    error_message = "The delivery role must decrypt with the source stream's key through Kinesis only."
-  }
-
-  assert {
-    condition     = contains([for statement in jsondecode(local.delivery_policy_json).Statement : statement.Sid], "KinesisSource")
-    error_message = "The delivery role must read the source stream."
-  }
-
-  assert {
-    condition     = sort(keys(local.alarms)) == sort(["delivery_data_freshness", "delivery_success", "source_millis_behind_latest"]) && local.alarms.source_millis_behind_latest.threshold == 900000
-    error_message = "A Kinesis source must alarm on KinesisMillisBehindLatest and not on Direct PUT or KMS metrics."
-  }
-}
-
-run "role_statements_default" {
-  command = plan
-
-  assert {
-    condition     = [for statement in jsondecode(local.delivery_policy_json).Statement : statement.Sid] == ["Logs", "S3Bucket", "S3Kms", "S3Object"]
-    error_message = "A plain S3 stream must grant only the S3, S3 key and log statements."
-  }
-
-  assert {
-    condition = [for statement in jsondecode(local.delivery_policy_json).Statement : statement.Resource if statement.Sid == "Logs"][0] == [
-      "arn:aws:logs:eu-west-1:111122223333:log-group:/aws/kinesisfirehose/orders-dev-events:log-stream:DestinationDelivery",
-      "arn:aws:logs:eu-west-1:111122223333:log-group:/aws/kinesisfirehose/orders-dev-events:log-stream:BackupDelivery",
-    ]
-    error_message = "logs:PutLogEvents must be scoped to the two log streams."
-  }
-
-  assert {
-    condition = [for statement in jsondecode(local.delivery_policy_json).Statement : statement.Condition if statement.Sid == "S3Kms"][0] == {
-      StringEquals = { "kms:ViaService" = "s3.eu-west-1.amazonaws.com" }
-      StringLike   = { "kms:EncryptionContext:aws:s3:arn" = ["arn:aws:s3:::orders-dev-landing", "arn:aws:s3:::orders-dev-landing/*"] }
-    }
-    error_message = "S3 key use must be limited to S3 and the destination bucket's encryption context."
-  }
-}
-
-run "extended_s3_full" {
-  command = plan
-
-  variables {
-    destination = {
-      extended_s3 = {
-        s3 = {
-          bucket_arn          = "arn:aws:s3:::orders-dev-landing"
-          prefix              = "data/!{partitionKeyFromQuery:customer}/"
-          error_output_prefix = "errors/!{firehose:error-output-type}/"
-          buffering_size      = 64
-          buffering_interval  = 60
-          compression_format  = "UNCOMPRESSED"
-        }
-        file_extension       = ".parquet"
-        dynamic_partitioning = {}
-        format_conversion = {
-          deserializer = { open_x_json = {} }
-          serializer   = { parquet = {} }
-          schema       = { database_name = "orders", table_name = "events" }
-        }
-      }
-    }
-    processing = {
-      processors = [
-        { type = "MetadataExtraction", parameters = { MetadataExtractionQuery = "{customer:.customer_id}", JsonParsingEngine = "JQ-1.6" } },
-      ]
-    }
-    alarms = { create = true }
-  }
-
-  assert {
-    condition     = aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].dynamic_partitioning_configuration[0].enabled && aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].dynamic_partitioning_configuration[0].retry_duration == 300
-    error_message = "Dynamic partitioning must be enabled with the default 300 s retry."
-  }
-
-  assert {
-    condition = alltrue([
-      aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].data_format_conversion_configuration[0].enabled,
-      aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].data_format_conversion_configuration[0].schema_configuration[0].catalog_id == "111122223333",
-      aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].data_format_conversion_configuration[0].schema_configuration[0].version_id == "LATEST",
-      length(aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].data_format_conversion_configuration[0].input_format_configuration[0].deserializer[0].open_x_json_ser_de) == 1,
-      length(aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].data_format_conversion_configuration[0].output_format_configuration[0].serializer[0].parquet_ser_de) == 1,
-    ])
-    error_message = "Format conversion must use the caller's account catalog, LATEST, one deserializer and one serializer."
-  }
-
-  assert {
-    condition = [for statement in jsondecode(local.delivery_policy_json).Statement : statement.Resource if statement.Sid == "Glue"][0] == [
-      "arn:aws:glue:eu-west-1:111122223333:catalog",
-      "arn:aws:glue:eu-west-1:111122223333:database/orders",
-      "arn:aws:glue:eu-west-1:111122223333:table/orders/events",
-    ]
-    error_message = "Glue access must be scoped to the catalog, database and table."
-  }
-
-  assert {
-    condition = alltrue([
-      aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].processing_configuration[0].processors[0].type == "MetadataExtraction",
-      length(aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].processing_configuration[0].processors[0].parameters) == 2,
-    ])
-    error_message = "Built-in processors must be passed through with their parameters."
-  }
-
-  assert {
-    condition     = contains(keys(local.alarms), "format_conversion_failed_records") && contains(keys(local.alarms), "partition_count_exceeded")
-    error_message = "Format conversion and dynamic partitioning must add their alarms."
-  }
-}
-
-run "lambda_default_parameters_omitted" {
-  command = plan
-
-  variables {
-    processing = {
-      lambda = {
-        function_arn            = "arn:aws:lambda:eu-west-1:111122223333:function:orders-dev-transform:3"
-        buffer_size_mb          = 1
-        buffer_interval_seconds = 60
-        number_of_retries       = 3
-      }
-    }
-    alarms = { create = true }
-  }
-
-  assert {
-    condition     = jsonencode(local.processors) == jsonencode([{ type = "Lambda", parameters = [{ parameter_name = "LambdaArn", parameter_value = "arn:aws:lambda:eu-west-1:111122223333:function:orders-dev-transform:3" }] }])
-    error_message = "Processor parameters equal to the AWS default must be omitted (provider permanent diff)."
-  }
-
-  assert {
-    condition     = [for statement in jsondecode(local.delivery_policy_json).Statement : statement if statement.Sid == "Lambda"][0].Resource == ["arn:aws:lambda:eu-west-1:111122223333:function:orders-dev-transform:3"]
-    error_message = "lambda:InvokeFunction must be scoped to the qualified function ARN."
-  }
-
-  assert {
-    condition     = local.alarms.processing_lambda_failures.metric_name == "ExecuteProcessing.Success"
-    error_message = "A Lambda transform must add the processing failure alarm."
-  }
-}
-
-run "lambda_non_default_parameters_sent" {
-  command = plan
-
-  variables {
-    processing = {
-      lambda = {
-        function_arn            = "arn:aws:lambda:eu-west-1:111122223333:function:orders-dev-transform:live"
-        buffer_size_mb          = 0.5
-        buffer_interval_seconds = 120
-        number_of_retries       = 5
-      }
-      processors = [{ type = "RecordDeAggregation", parameters = { SubRecordType = "JSON" } }]
-    }
-  }
-
-  assert {
-    condition     = [for processor in local.processors : processor.type] == ["RecordDeAggregation", "Lambda"]
-    error_message = "Built-in processors must come first, then the Lambda processor."
-  }
-
-  assert {
-    condition = sort([for parameter in local.processors[1].parameters : "${parameter.parameter_name}=${parameter.parameter_value}"]) == sort([
-      "LambdaArn=arn:aws:lambda:eu-west-1:111122223333:function:orders-dev-transform:live",
-      "NumberOfRetries=5", "BufferSizeInMBs=0.5", "BufferIntervalInSeconds=120",
-    ])
-    error_message = "Non-default Lambda parameters must be sent."
-  }
-}
-
-run "redshift_secret_only" {
-  command = plan
-
-  variables {
-    destination = {
-      redshift = {
-        cluster_jdbcurl = "jdbc:redshift://orders.abc123.eu-west-1.redshift.amazonaws.com:5439/orders"
-        data_table_name = "events"
-        secret_arn      = "arn:aws:secretsmanager:eu-west-1:111122223333:secret:orders/redshift-AbCdEf"
-        password        = "must-be-dropped"
-        username        = "must-be-dropped"
-        s3              = { bucket_arn = "arn:aws:s3:::orders-dev-staging", compression_format = "GZIP" }
-      }
-    }
-  }
-
-  assert {
-    condition = alltrue([
-      aws_kinesis_firehose_delivery_stream.this.destination == "redshift",
-      aws_kinesis_firehose_delivery_stream.this.redshift_configuration[0].secrets_manager_configuration[0].enabled,
-      aws_kinesis_firehose_delivery_stream.this.redshift_configuration[0].secrets_manager_configuration[0].secret_arn == "arn:aws:secretsmanager:eu-west-1:111122223333:secret:orders/redshift-AbCdEf",
-      aws_kinesis_firehose_delivery_stream.this.redshift_configuration[0].retry_duration == 3600,
-    ])
-    error_message = "Redshift must read credentials from the secret."
-  }
-
-  assert {
-    condition     = aws_kinesis_firehose_delivery_stream.this.redshift_configuration[0].password == null && aws_kinesis_firehose_delivery_stream.this.redshift_configuration[0].username == null
-    error_message = "No plain credential argument may be set; unknown input fields are dropped by the object type."
-  }
-
-  assert {
-    condition     = aws_kinesis_firehose_delivery_stream.this.redshift_configuration[0].s3_configuration[0].kms_key_arn == var.kms_key_arn
-    error_message = "The Redshift staging bucket must be encrypted with the caller's key."
-  }
-
-  assert {
-    condition = [for statement in jsondecode(local.delivery_policy_json).Statement : statement if statement.Sid == "SecretKms"][0] == {
-      Sid       = "SecretKms"
-      Effect    = "Allow"
-      Action    = ["kms:Decrypt"]
-      Resource  = [var.kms_key_arn]
-      Condition = { StringEquals = { "kms:ViaService" = "secretsmanager.eu-west-1.amazonaws.com" } }
-    }
-    error_message = "Without secret_kms_key_arn the secret key must fall back to kms_key_arn, used through Secrets Manager only."
-  }
-
-  assert {
-    condition     = [for statement in jsondecode(local.delivery_policy_json).Statement : statement.Resource if statement.Sid == "Secret"][0] == ["arn:aws:secretsmanager:eu-west-1:111122223333:secret:orders/redshift-AbCdEf"]
-    error_message = "GetSecretValue must be scoped to the one secret."
-  }
-}
-
-run "opensearch_domain" {
-  command = plan
-
-  variables {
-    destination = {
-      opensearch = {
-        domain_arn = "arn:aws:es:eu-west-1:111122223333:domain/orders-search"
-        index_name = "events"
-        s3         = { bucket_arn = "arn:aws:s3:::orders-dev-failed" }
-      }
-    }
-    network = {
-      subnet_ids         = ["subnet-0a1b2c3d4e5f60718"]
-      security_group_ids = ["sg-0a1b2c3d4e5f60718"]
-    }
-    alarms = { create = true }
-  }
-
-  assert {
-    condition = alltrue([
-      aws_kinesis_firehose_delivery_stream.this.opensearch_configuration[0].index_rotation_period == "OneDay",
-      aws_kinesis_firehose_delivery_stream.this.opensearch_configuration[0].s3_backup_mode == "FailedDocumentsOnly",
-      aws_kinesis_firehose_delivery_stream.this.opensearch_configuration[0].s3_configuration[0].kms_key_arn == var.kms_key_arn,
-      length(aws_kinesis_firehose_delivery_stream.this.opensearch_configuration[0].vpc_config) == 1,
-    ])
-    error_message = "OpenSearch must use the defaults, the caller's key on S3 and the VPC config."
-  }
-
-  assert {
-    condition     = [for statement in jsondecode(local.delivery_policy_json).Statement : statement.Resource if statement.Sid == "OpenSearch"][0] == ["arn:aws:es:eu-west-1:111122223333:domain/orders-search"]
-    error_message = "OpenSearch describe actions must be scoped to the domain."
-  }
-
-  assert {
-    condition = alltrue([
-      local.alarms.destination_auth_failure.metric_name == "DeliveryToAmazonOpenSearchService.AuthFailure",
-      local.alarms.destination_delivery_rejected.metric_name == "DeliveryToAmazonOpenSearchService.DeliveryRejected",
-      local.alarms.delivery_data_freshness.metric_name == "DeliveryToAmazonOpenSearchService.DataFreshness",
-    ])
-    error_message = "OpenSearch must add the auth-failure and delivery-rejected alarms."
-  }
-}
-
-run "opensearch_cluster_endpoint_no_describe_statement" {
-  command = plan
-
-  variables {
-    destination = {
-      opensearch = {
-        cluster_endpoint = "https://search-orders.eu-west-1.es.amazonaws.com"
-        index_name       = "events"
-        s3               = { bucket_arn = "arn:aws:s3:::orders-dev-failed" }
-      }
-    }
-  }
-
-  assert {
-    condition     = !contains([for statement in jsondecode(local.delivery_policy_json).Statement : statement.Sid], "OpenSearch")
-    error_message = "With a cluster endpoint there is no domain ARN to grant describe actions on."
-  }
-}
-
-run "opensearchserverless_collection" {
-  command = plan
-
-  variables {
-    destination = {
-      opensearchserverless = {
-        collection_arn      = "arn:aws:aoss:eu-west-1:111122223333:collection/abc123def456"
-        collection_endpoint = "https://abc123def456.eu-west-1.aoss.amazonaws.com"
-        index_name          = "events"
-        s3_backup_mode      = "AllDocuments"
-        s3                  = { bucket_arn = "arn:aws:s3:::orders-dev-failed" }
-      }
-    }
-    alarms = { create = true }
-  }
-
-  assert {
-    condition     = aws_kinesis_firehose_delivery_stream.this.opensearchserverless_configuration[0].s3_configuration[0].kms_key_arn == var.kms_key_arn
-    error_message = "The Serverless backup bucket must be encrypted with the caller's key."
-  }
-
-  assert {
-    condition     = [for statement in jsondecode(local.delivery_policy_json).Statement : statement if statement.Sid == "OpenSearchServerless"][0].Resource == ["arn:aws:aoss:eu-west-1:111122223333:collection/abc123def456"]
-    error_message = "aoss:APIAccessAll must be scoped to the collection."
-  }
-
-  assert {
-    condition     = local.alarms.destination_auth_failure.metric_name == "DeliveryToAmazonOpenSearchServerless.AuthFailure" && contains(keys(local.alarms), "backup_success")
-    error_message = "Serverless must add the auth-failure alarm, and AllDocuments must add the backup alarm."
-  }
-}
-
-run "http_endpoint_with_secret" {
-  command = plan
-
-  variables {
-    destination = {
-      http_endpoint = {
-        url                = "https://intake.example.com/firehose"
-        name               = "intake"
-        content_encoding   = "GZIP"
-        common_attributes  = { env = "dev" }
-        secret_arn         = "arn:aws:secretsmanager:eu-west-1:111122223333:secret:orders/intake-AbCdEf"
-        secret_kms_key_arn = "arn:aws:kms:eu-west-1:111122223333:key/7a8b9c0d-1e2f-4a3b-9c4d-5e6f7a8b9c0d"
-        access_key         = "must-be-dropped"
-        s3                 = { bucket_arn = "arn:aws:s3:::orders-dev-failed" }
-      }
-    }
-    alarms = { create = true }
-  }
-
-  assert {
-    condition = alltrue([
-      aws_kinesis_firehose_delivery_stream.this.http_endpoint_configuration[0].access_key == null,
-      aws_kinesis_firehose_delivery_stream.this.http_endpoint_configuration[0].secrets_manager_configuration[0].enabled,
-      aws_kinesis_firehose_delivery_stream.this.http_endpoint_configuration[0].request_configuration[0].content_encoding == "GZIP",
-      aws_kinesis_firehose_delivery_stream.this.http_endpoint_configuration[0].s3_configuration[0].kms_key_arn == var.kms_key_arn,
-    ])
-    error_message = "HTTP endpoints must use the secret, never access_key, and encrypt the backup bucket."
-  }
-
-  assert {
-    condition     = [for statement in jsondecode(local.delivery_policy_json).Statement : statement.Resource if statement.Sid == "SecretKms"][0] == ["arn:aws:kms:eu-west-1:111122223333:key/7a8b9c0d-1e2f-4a3b-9c4d-5e6f7a8b9c0d"]
-    error_message = "An explicit secret_kms_key_arn must be used for the secret's key."
-  }
-
-  assert {
-    condition     = local.alarms.delivery_success.statistic == "Minimum" && local.alarms.delivery_success.metric_name == "DeliveryToHttpEndpoint.Success"
-    error_message = "HTTP endpoint delivery success uses the Minimum statistic."
-  }
-}
-
-run "http_endpoint_without_secret" {
-  command = plan
-
-  variables {
-    destination = {
-      http_endpoint = {
-        url = "https://intake.example.com/firehose"
-        s3  = { bucket_arn = "arn:aws:s3:::orders-dev-failed" }
-      }
-    }
-  }
-
-  assert {
-    condition     = length(aws_kinesis_firehose_delivery_stream.this.http_endpoint_configuration[0].secrets_manager_configuration) == 0 && !contains([for statement in jsondecode(local.delivery_policy_json).Statement : statement.Sid], "Secret")
-    error_message = "Without secret_arn there must be no secret block and no secret statement."
-  }
-}
-
-run "splunk_secret_only" {
-  command = plan
-
-  variables {
-    destination = {
-      splunk = {
-        hec_endpoint = "https://splunk.example.com:8088"
-        secret_arn   = "arn:aws:secretsmanager:eu-west-1:111122223333:secret:orders/splunk-AbCdEf"
-        hec_token    = "must-be-dropped"
-        s3           = { bucket_arn = "arn:aws:s3:::orders-dev-failed" }
-      }
-    }
-  }
-
-  assert {
-    condition = alltrue([
-      aws_kinesis_firehose_delivery_stream.this.splunk_configuration[0].hec_token == null,
-      aws_kinesis_firehose_delivery_stream.this.splunk_configuration[0].secrets_manager_configuration[0].enabled,
-      aws_kinesis_firehose_delivery_stream.this.splunk_configuration[0].hec_endpoint_type == "Raw",
-      aws_kinesis_firehose_delivery_stream.this.splunk_configuration[0].hec_acknowledgment_timeout == 180,
-      aws_kinesis_firehose_delivery_stream.this.splunk_configuration[0].buffering_interval == 60,
-      aws_kinesis_firehose_delivery_stream.this.splunk_configuration[0].s3_configuration[0].kms_key_arn == var.kms_key_arn,
-    ])
-    error_message = "Splunk must use the secret, never hec_token, with the provider defaults and the caller's key on S3."
-  }
-}
-
-run "waf_logs_prefix" {
-  command = plan
-
-  variables {
-    waf_logs_prefix = true
-  }
-
-  assert {
-    condition     = aws_kinesis_firehose_delivery_stream.this.name == "aws-waf-logs-orders-dev-events" && aws_kinesis_firehose_delivery_stream.this.tags["Name"] == "orders-dev-events"
-    error_message = "waf_logs_prefix must prefix the stream name only; the Name tag keeps the rendered name."
-  }
-
-  assert {
-    condition     = local.log_group_name == "/aws/kinesisfirehose/aws-waf-logs-orders-dev-events"
-    error_message = "The error log group must follow the stream name."
-  }
-}
-
-# ---------------------------------------------------------------------------------------------
-# Negative: cross-input rules X1 to X15
-# ---------------------------------------------------------------------------------------------
-
-run "x1_no_destination_rejected" {
-  command = plan
-
-  variables {
-    destination = {}
-  }
-
-  expect_failures = [var.destination]
-}
-
-run "x1_two_destinations_rejected" {
-  command = plan
-
-  variables {
-    destination = {
-      extended_s3 = { s3 = { bucket_arn = "arn:aws:s3:::orders-dev-landing" } }
-      http_endpoint = {
-        url = "https://intake.example.com/firehose"
-        s3  = { bucket_arn = "arn:aws:s3:::orders-dev-failed" }
-      }
-    }
-  }
-
-  expect_failures = [var.destination]
-}
-
-run "x3_dynamic_partitioning_without_expression_rejected" {
-  command = plan
-
-  variables {
-    destination = {
-      extended_s3 = {
-        s3                   = { bucket_arn = "arn:aws:s3:::orders-dev-landing", prefix = "data/", error_output_prefix = "errors/" }
-        dynamic_partitioning = {}
-      }
-    }
-  }
-
-  expect_failures = [var.destination]
-}
-
-run "x3_dynamic_partitioning_without_error_prefix_rejected" {
-  command = plan
-
-  variables {
-    destination = {
-      extended_s3 = {
-        s3                   = { bucket_arn = "arn:aws:s3:::orders-dev-landing", prefix = "data/!{partitionKeyFromQuery:customer}/" }
-        dynamic_partitioning = {}
-      }
-    }
-  }
-
-  expect_failures = [var.destination]
-}
-
-run "x4_redshift_staging_expression_rejected" {
-  command = plan
-
-  variables {
-    destination = {
-      redshift = {
-        cluster_jdbcurl = "jdbc:redshift://orders.abc123.eu-west-1.redshift.amazonaws.com:5439/orders"
-        data_table_name = "events"
-        secret_arn      = "arn:aws:secretsmanager:eu-west-1:111122223333:secret:orders/redshift-AbCdEf"
-        s3              = { bucket_arn = "arn:aws:s3:::orders-dev-staging", prefix = "!{timestamp:yyyy}/" }
-      }
-    }
-  }
-
-  expect_failures = [var.destination]
-}
-
-run "x4_redshift_staging_error_prefix_rejected" {
-  command = plan
-
-  variables {
-    destination = {
-      redshift = {
-        cluster_jdbcurl = "jdbc:redshift://orders.abc123.eu-west-1.redshift.amazonaws.com:5439/orders"
-        data_table_name = "events"
-        secret_arn      = "arn:aws:secretsmanager:eu-west-1:111122223333:secret:orders/redshift-AbCdEf"
-        s3              = { bucket_arn = "arn:aws:s3:::orders-dev-staging", error_output_prefix = "errors/" }
-      }
-    }
-  }
-
-  expect_failures = [var.destination]
-}
-
-run "x4_redshift_staging_compression_rejected" {
-  command = plan
-
-  variables {
-    destination = {
-      redshift = {
-        cluster_jdbcurl = "jdbc:redshift://orders.abc123.eu-west-1.redshift.amazonaws.com:5439/orders"
-        data_table_name = "events"
-        secret_arn      = "arn:aws:secretsmanager:eu-west-1:111122223333:secret:orders/redshift-AbCdEf"
-        s3              = { bucket_arn = "arn:aws:s3:::orders-dev-staging", compression_format = "Snappy" }
-      }
-    }
-  }
-
-  expect_failures = [var.destination]
-}
-
-run "x5_error_prefix_without_error_output_type_rejected" {
-  command = plan
-
-  variables {
-    destination = {
-      extended_s3 = {
-        s3 = { bucket_arn = "arn:aws:s3:::orders-dev-landing", error_output_prefix = "errors/!{timestamp:yyyy}/" }
-      }
-    }
-  }
-
-  expect_failures = [var.destination]
-}
-
-run "x6_opensearch_both_targets_rejected" {
-  command = plan
-
-  variables {
-    destination = {
-      opensearch = {
-        domain_arn       = "arn:aws:es:eu-west-1:111122223333:domain/orders-search"
-        cluster_endpoint = "https://search-orders.eu-west-1.es.amazonaws.com"
-        index_name       = "events"
-        s3               = { bucket_arn = "arn:aws:s3:::orders-dev-failed" }
-      }
-    }
-  }
-
-  expect_failures = [var.destination]
-}
-
-run "x6_opensearch_no_target_rejected" {
-  command = plan
-
-  variables {
-    destination = {
-      opensearch = {
-        index_name = "events"
-        s3         = { bucket_arn = "arn:aws:s3:::orders-dev-failed" }
-      }
-    }
-  }
-
-  expect_failures = [var.destination]
-}
-
-run "x7_network_with_s3_rejected" {
-  command = plan
-
-  variables {
-    network = {
-      subnet_ids         = ["subnet-0a1b2c3d4e5f60718"]
-      security_group_ids = ["sg-0a1b2c3d4e5f60718"]
-    }
-  }
-
-  expect_failures = [var.network]
-}
-
-run "x7_network_with_http_endpoint_rejected" {
-  command = plan
-
-  variables {
-    destination = {
-      http_endpoint = {
-        url = "https://intake.example.com/firehose"
-        s3  = { bucket_arn = "arn:aws:s3:::orders-dev-failed" }
-      }
-    }
-    network = {
-      subnet_ids         = ["subnet-0a1b2c3d4e5f60718"]
-      security_group_ids = ["sg-0a1b2c3d4e5f60718"]
-    }
-  }
-
-  expect_failures = [var.network]
-}
-
-run "x8_redshift_without_secret_rejected" {
-  command = plan
-
-  variables {
-    destination = {
-      redshift = {
-        cluster_jdbcurl = "jdbc:redshift://orders.abc123.eu-west-1.redshift.amazonaws.com:5439/orders"
-        data_table_name = "events"
-        s3              = { bucket_arn = "arn:aws:s3:::orders-dev-staging" }
-      }
-    }
-  }
-
-  expect_failures = [var.destination]
-}
-
-run "x8_splunk_without_secret_rejected" {
-  command = plan
-
-  variables {
-    destination = {
-      splunk = {
-        hec_endpoint = "https://splunk.example.com:8088"
-        s3           = { bucket_arn = "arn:aws:s3:::orders-dev-failed" }
-      }
-    }
-  }
-
-  expect_failures = [var.destination]
-}
-
-run "x9_backup_enabled_without_target_rejected" {
-  command = plan
-
-  variables {
-    destination = {
-      extended_s3 = {
-        s3             = { bucket_arn = "arn:aws:s3:::orders-dev-landing" }
-        s3_backup_mode = "Enabled"
-      }
-    }
-  }
-
-  expect_failures = [var.destination]
-}
-
-run "x9_backup_target_without_enabled_rejected" {
-  command = plan
-
-  variables {
-    destination = {
-      extended_s3 = {
-        s3        = { bucket_arn = "arn:aws:s3:::orders-dev-landing" }
-        s3_backup = { bucket_arn = "arn:aws:s3:::orders-dev-backup" }
-      }
-    }
-  }
-
-  expect_failures = [var.destination]
-}
-
-run "x10_two_deserializers_rejected" {
-  command = plan
-
-  variables {
-    destination = {
-      extended_s3 = {
-        s3 = { bucket_arn = "arn:aws:s3:::orders-dev-landing", buffering_size = 64 }
-        format_conversion = {
-          deserializer = { open_x_json = {}, hive_json = {} }
-          serializer   = { parquet = {} }
-          schema       = { database_name = "orders", table_name = "events" }
-        }
-      }
-    }
-  }
-
-  expect_failures = [var.destination]
-}
-
-run "x10_no_serializer_rejected" {
-  command = plan
-
-  variables {
-    destination = {
-      extended_s3 = {
-        s3 = { bucket_arn = "arn:aws:s3:::orders-dev-landing", buffering_size = 64 }
-        format_conversion = {
-          deserializer = { hive_json = {} }
-          serializer   = {}
-          schema       = { database_name = "orders", table_name = "events" }
-        }
-      }
-    }
-  }
-
-  expect_failures = [var.destination]
-}
-
-run "x11_kinesis_source_without_key_rejected" {
-  command = plan
-
-  variables {
-    stream_source = {
-      kinesis_stream = { stream_arn = "arn:aws:kinesis:eu-west-1:111122223333:stream/orders-dev-ingest" }
-    }
+    stream_source = { kinesis = { stream_arn = "arn:aws:kinesis:eu-west-1:111122223333:stream/a" }, msk = { cluster_arn = "arn:aws:kafka:eu-west-1:111122223333:cluster/shop/1", topic = "a" } }
   }
 
   expect_failures = [var.stream_source]
 }
 
-run "x12_unqualified_lambda_rejected" {
+run "kinesis_fails" {
   command = plan
 
   variables {
-    processing = {
-      lambda = { function_arn = "arn:aws:lambda:eu-west-1:111122223333:function:orders-dev-transform" }
-    }
-  }
-
-  expect_failures = [var.processing]
-}
-
-run "x13_http_url_rejected" {
-  command = plan
-
-  variables {
-    destination = {
-      http_endpoint = {
-        url = "http://intake.example.com/firehose"
-        s3  = { bucket_arn = "arn:aws:s3:::orders-dev-failed" }
-      }
-    }
-  }
-
-  expect_failures = [var.destination]
-}
-
-run "x14_waf_prefix_with_kinesis_rejected" {
-  command = plan
-
-  variables {
-    waf_logs_prefix = true
-    stream_source = {
-      kinesis_stream = {
-        stream_arn  = "arn:aws:kinesis:eu-west-1:111122223333:stream/orders-dev-ingest"
-        kms_key_arn = "arn:aws:kms:eu-west-1:111122223333:key/5e6f7a8b-9c0d-4e1f-8a2b-3c4d5e6f7a8b"
-      }
-    }
-  }
-
-  expect_failures = [var.waf_logs_prefix]
-}
-
-run "x15_format_conversion_buffer_below_64_rejected" {
-  command = plan
-
-  variables {
-    destination = {
-      extended_s3 = {
-        s3 = { bucket_arn = "arn:aws:s3:::orders-dev-landing", buffering_size = 63 }
-        format_conversion = {
-          deserializer = { open_x_json = {} }
-          serializer   = { parquet = {} }
-          schema       = { database_name = "orders", table_name = "events" }
-        }
-      }
-    }
-  }
-
-  expect_failures = [var.destination]
-}
-
-run "x15_format_conversion_disabled_small_buffer_allowed" {
-  command = plan
-
-  variables {
-    destination = {
-      extended_s3 = {
-        s3 = { bucket_arn = "arn:aws:s3:::orders-dev-landing" }
-        format_conversion = {
-          enabled      = false
-          deserializer = { open_x_json = {} }
-          serializer   = { parquet = {} }
-          schema       = { database_name = "orders", table_name = "events" }
-        }
-      }
-    }
-  }
-
-  assert {
-    condition = alltrue([
-      aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].buffering_size == 5,
-      !aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].data_format_conversion_configuration[0].enabled,
-    ])
-    error_message = "The 64 MB minimum applies only while format conversion is enabled."
-  }
-}
-
-run "x16_format_conversion_compression_rejected" {
-  command = plan
-
-  variables {
-    destination = {
-      extended_s3 = {
-        s3 = { bucket_arn = "arn:aws:s3:::orders-dev-landing", buffering_size = 64, compression_format = "GZIP" }
-        format_conversion = {
-          deserializer = { open_x_json = {} }
-          serializer   = { parquet = {} }
-          schema       = { database_name = "orders", table_name = "events" }
-        }
-      }
-    }
-  }
-
-  expect_failures = [var.destination]
-}
-
-run "http_endpoint_buffer_above_64_rejected" {
-  command = plan
-
-  variables {
-    destination = {
-      http_endpoint = {
-        url            = "https://example.com/ingest"
-        name           = "ingest"
-        buffering_size = 65
-        s3             = { bucket_arn = "arn:aws:s3:::orders-dev-landing" }
-      }
-    }
-  }
-
-  expect_failures = [var.destination]
-}
-
-# ---------------------------------------------------------------------------------------------
-# Negative: ranges, formats and other field checks
-# ---------------------------------------------------------------------------------------------
-
-run "s3_buffering_size_rejected" {
-  command = plan
-
-  variables {
-    destination = {
-      extended_s3 = { s3 = { bucket_arn = "arn:aws:s3:::orders-dev-landing", buffering_size = 129 } }
-    }
-  }
-
-  expect_failures = [var.destination]
-}
-
-run "s3_buffering_interval_rejected" {
-  command = plan
-
-  variables {
-    destination = {
-      extended_s3 = { s3 = { bucket_arn = "arn:aws:s3:::orders-dev-landing", buffering_interval = 30 } }
-    }
-  }
-
-  expect_failures = [var.destination]
-}
-
-run "s3_bucket_arn_rejected" {
-  command = plan
-
-  variables {
-    destination = {
-      extended_s3 = { s3 = { bucket_arn = "orders-dev-landing" } }
-    }
-  }
-
-  expect_failures = [var.destination]
-}
-
-run "s3_compression_rejected" {
-  command = plan
-
-  variables {
-    destination = {
-      extended_s3 = { s3 = { bucket_arn = "arn:aws:s3:::orders-dev-landing", compression_format = "BZIP2" } }
-    }
-  }
-
-  expect_failures = [var.destination]
-}
-
-run "s3_prefix_length_rejected" {
-  command = plan
-
-  variables {
-    destination = {
-      extended_s3 = {
-        s3 = {
-          bucket_arn = "arn:aws:s3:::orders-dev-landing"
-          prefix     = "${join("", [for index in range(1024) : "p"])}p"
-        }
-      }
-    }
-  }
-
-  expect_failures = [var.destination]
-}
-
-run "extended_s3_file_extension_rejected" {
-  command = plan
-
-  variables {
-    destination = {
-      extended_s3 = {
-        s3             = { bucket_arn = "arn:aws:s3:::orders-dev-landing" }
-        file_extension = "json"
-      }
-    }
-  }
-
-  expect_failures = [var.destination]
-}
-
-run "format_conversion_values_rejected" {
-  command = plan
-
-  variables {
-    destination = {
-      extended_s3 = {
-        s3 = { bucket_arn = "arn:aws:s3:::orders-dev-landing", buffering_size = 64 }
-        format_conversion = {
-          deserializer = { open_x_json = {} }
-          serializer   = { orc = { compression = "LZO" } }
-          schema       = { database_name = "orders", table_name = "events" }
-        }
-      }
-    }
-  }
-
-  expect_failures = [var.destination]
-}
-
-run "redshift_jdbc_rejected" {
-  command = plan
-
-  variables {
-    destination = {
-      redshift = {
-        cluster_jdbcurl = "postgres://orders:5439/orders"
-        data_table_name = "events"
-        secret_arn      = "arn:aws:secretsmanager:eu-west-1:111122223333:secret:orders/redshift-AbCdEf"
-        s3              = { bucket_arn = "arn:aws:s3:::orders-dev-staging" }
-      }
-    }
-  }
-
-  expect_failures = [var.destination]
-}
-
-run "opensearch_fields_rejected" {
-  command = plan
-
-  variables {
-    destination = {
-      opensearch = {
-        domain_arn            = "arn:aws:es:eu-west-1:111122223333:domain/orders-search"
-        index_name            = "events"
-        index_rotation_period = "OneYear"
-        s3                    = { bucket_arn = "arn:aws:s3:::orders-dev-failed" }
-      }
-    }
-  }
-
-  expect_failures = [var.destination]
-}
-
-run "opensearchserverless_fields_rejected" {
-  command = plan
-
-  variables {
-    destination = {
-      opensearchserverless = {
-        collection_arn      = "arn:aws:es:eu-west-1:111122223333:domain/orders-search"
-        collection_endpoint = "https://abc123def456.eu-west-1.aoss.amazonaws.com"
-        index_name          = "events"
-        s3                  = { bucket_arn = "arn:aws:s3:::orders-dev-failed" }
-      }
-    }
-  }
-
-  expect_failures = [var.destination]
-}
-
-run "splunk_ack_timeout_rejected" {
-  command = plan
-
-  variables {
-    destination = {
-      splunk = {
-        hec_endpoint               = "https://splunk.example.com:8088"
-        hec_acknowledgment_timeout = 120
-        secret_arn                 = "arn:aws:secretsmanager:eu-west-1:111122223333:secret:orders/splunk-AbCdEf"
-        s3                         = { bucket_arn = "arn:aws:s3:::orders-dev-failed" }
-      }
-    }
-  }
-
-  expect_failures = [var.destination]
-}
-
-run "secret_arn_rejected" {
-  command = plan
-
-  variables {
-    destination = {
-      splunk = {
-        hec_endpoint = "https://splunk.example.com:8088"
-        secret_arn   = "orders/splunk"
-        s3           = { bucket_arn = "arn:aws:s3:::orders-dev-failed" }
-      }
-    }
-  }
-
-  expect_failures = [var.destination]
-}
-
-run "s3_backup_mode_rejected" {
-  command = plan
-
-  variables {
-    destination = {
-      opensearchserverless = {
-        collection_arn      = "arn:aws:aoss:eu-west-1:111122223333:collection/abc123def456"
-        collection_endpoint = "https://abc123def456.eu-west-1.aoss.amazonaws.com"
-        index_name          = "events"
-        s3_backup_mode      = "Enabled"
-        s3                  = { bucket_arn = "arn:aws:s3:::orders-dev-failed" }
-      }
-    }
-  }
-
-  expect_failures = [var.destination]
-}
-
-run "opensearch_buffering_size_rejected" {
-  command = plan
-
-  variables {
-    destination = {
-      opensearch = {
-        domain_arn     = "arn:aws:es:eu-west-1:111122223333:domain/orders-search"
-        index_name     = "events"
-        buffering_size = 101
-        s3             = { bucket_arn = "arn:aws:s3:::orders-dev-failed" }
-      }
-    }
-  }
-
-  expect_failures = [var.destination]
-}
-
-run "splunk_buffering_interval_rejected" {
-  command = plan
-
-  variables {
-    destination = {
-      splunk = {
-        hec_endpoint       = "https://splunk.example.com:8088"
-        buffering_interval = 61
-        secret_arn         = "arn:aws:secretsmanager:eu-west-1:111122223333:secret:orders/splunk-AbCdEf"
-        s3                 = { bucket_arn = "arn:aws:s3:::orders-dev-failed" }
-      }
-    }
-  }
-
-  expect_failures = [var.destination]
-}
-
-run "retry_duration_rejected" {
-  command = plan
-
-  variables {
-    destination = {
-      http_endpoint = {
-        url            = "https://intake.example.com/firehose"
-        retry_duration = 7201
-        s3             = { bucket_arn = "arn:aws:s3:::orders-dev-failed" }
-      }
-    }
-  }
-
-  expect_failures = [var.destination]
-}
-
-run "lambda_buffer_size_rejected" {
-  command = plan
-
-  variables {
-    processing = {
-      lambda = {
-        function_arn   = "arn:aws:lambda:eu-west-1:111122223333:function:orders-dev-transform:3"
-        buffer_size_mb = 4
-      }
-    }
-  }
-
-  expect_failures = [var.processing]
-}
-
-run "lambda_buffer_interval_rejected" {
-  command = plan
-
-  variables {
-    processing = {
-      lambda = {
-        function_arn            = "arn:aws:lambda:eu-west-1:111122223333:function:orders-dev-transform:3"
-        buffer_interval_seconds = 901
-      }
-    }
-  }
-
-  expect_failures = [var.processing]
-}
-
-run "processor_lambda_type_rejected" {
-  command = plan
-
-  variables {
-    processing = {
-      processors = [{ type = "Lambda" }]
-    }
-  }
-
-  expect_failures = [var.processing]
-}
-
-run "processor_parameter_rejected" {
-  command = plan
-
-  variables {
-    processing = {
-      processors = [{ type = "RecordDeAggregation", parameters = { RoleArn = "arn:aws:iam::111122223333:role/other" } }]
-    }
-  }
-
-  expect_failures = [var.processing]
-}
-
-run "kinesis_stream_arn_rejected" {
-  command = plan
-
-  variables {
-    stream_source = {
-      kinesis_stream = {
-        stream_arn  = "orders-dev-ingest"
-        kms_key_arn = "arn:aws:kms:eu-west-1:111122223333:key/5e6f7a8b-9c0d-4e1f-8a2b-3c4d5e6f7a8b"
-      }
-    }
+    stream_source = { kinesis = { stream_arn = "a" } }
   }
 
   expect_failures = [var.stream_source]
 }
 
-run "kinesis_key_alias_rejected" {
+run "kafka_fails" {
   command = plan
 
   variables {
-    stream_source = {
-      kinesis_stream = {
-        stream_arn  = "arn:aws:kinesis:eu-west-1:111122223333:stream/orders-dev-ingest"
-        kms_key_arn = "arn:aws:kms:eu-west-1:111122223333:alias/aws/kinesis"
-      }
-    }
+    stream_source = { msk = { cluster_arn = "a", topic = "a" } }
   }
 
   expect_failures = [var.stream_source]
 }
 
-run "network_bad_subnet_rejected" {
+run "kafka_start_fails" {
   command = plan
 
   variables {
-    destination = {
-      opensearch = {
-        domain_arn = "arn:aws:es:eu-west-1:111122223333:domain/orders-search"
-        index_name = "events"
-        s3         = { bucket_arn = "arn:aws:s3:::orders-dev-failed" }
-      }
-    }
-    network = {
-      subnet_ids         = ["subnet-xyz"]
-      security_group_ids = ["sg-0a1b2c3d4e5f60718"]
-    }
+    stream_source = { msk = { cluster_arn = "arn:aws:kafka:eu-west-1:111122223333:cluster/shop/1", topic = "a", start_at = "now" } }
   }
 
-  expect_failures = [var.network]
+  expect_failures = [var.stream_source]
 }
 
-run "network_bad_security_group_rejected" {
+run "kafka_to_https_fails" {
   command = plan
 
   variables {
-    destination = {
-      opensearch = {
-        domain_arn = "arn:aws:es:eu-west-1:111122223333:domain/orders-search"
-        index_name = "events"
-        s3         = { bucket_arn = "arn:aws:s3:::orders-dev-failed" }
-      }
-    }
-    network = {
-      subnet_ids         = ["subnet-0a1b2c3d4e5f60718"]
-      security_group_ids = []
-    }
+    stream_source = { msk = { cluster_arn = "arn:aws:kafka:eu-west-1:111122223333:cluster/shop/1", topic = "a" } }
+    destination   = { https = { url = "https://a.b" } }
   }
 
-  expect_failures = [var.network]
+  expect_failures = [var.stream_source]
 }
 
-run "logging_retention_rejected" {
+run "bucket_fails" {
   command = plan
 
   variables {
-    logging = { retention_in_days = 10 }
+    bucket = { arn = "x" }
   }
 
-  expect_failures = [var.logging]
+  expect_failures = [var.bucket]
 }
 
-run "tags_over_46_rejected" {
+run "bucket_error_path_fails" {
   command = plan
 
   variables {
-    tags = { for index in range(47) : "key${index}" => "value" }
+    bucket = { arn = "arn:aws:s3:::shop-events", error_path = "errors/" }
   }
 
-  expect_failures = [var.tags]
+  expect_failures = [var.bucket]
 }
 
-run "tags_bad_characters_rejected" {
+run "two_destinations_fails" {
   command = plan
 
   variables {
-    tags = { "Cost%Centre" = "1234" }
+    destination = { s3 = {}, https = { url = "https://a.b" } }
   }
 
-  expect_failures = [var.tags]
+  expect_failures = [var.destination]
 }
 
-run "tags_aws_prefix_rejected" {
+run "compression_fails" {
   command = plan
 
   variables {
-    tags = { "AWS:Owner" = "me" }
+    destination = { s3 = { compression = "BZIP" } }
   }
 
-  expect_failures = [var.tags]
+  expect_failures = [var.destination]
 }
 
-run "tags_governance_case_variant_rejected" {
+run "file_extension_fails" {
   command = plan
 
   variables {
-    tags = { managedby = "hand" }
+    destination = { s3 = { file_extension = "gz" } }
   }
 
-  expect_failures = [var.tags]
+  expect_failures = [var.destination]
+}
+
+run "time_zone_fails" {
+  command = plan
+
+  variables {
+    destination = { s3 = { time_zone = "GMT+1" } }
+  }
+
+  expect_failures = [var.destination]
+}
+
+run "path_start_fails" {
+  command = plan
+
+  variables {
+    destination = { s3 = { path = "/a/" } }
+  }
+
+  expect_failures = [var.destination]
+}
+
+run "path_error_type_fails" {
+  command = plan
+
+  variables {
+    destination = { s3 = { path = "!{firehose:error-output-type}/" } }
+  }
+
+  expect_failures = [var.destination]
+}
+
+run "partition_unused_fails" {
+  command = plan
+
+  variables {
+    destination = { s3 = { path = "a/", partition_by = { kind = ".kind" } } }
+  }
+
+  expect_failures = [var.destination]
+}
+
+run "partition_unknown_fails" {
+  command = plan
+
+  variables {
+    destination = { s3 = { path = "!{partitionKeyFromQuery:kind}/" } }
+  }
+
+  expect_failures = [var.destination]
+}
+
+run "partition_retry_fails" {
+  command = plan
+
+  variables {
+    destination = { s3 = { partition_retry_seconds = 7201 } }
+  }
+
+  expect_failures = [var.destination]
+}
+
+run "lambda_partitions_fails" {
+  command = plan
+
+  variables {
+    destination = { s3 = { lambda_partitions = true } }
+  }
+
+  expect_failures = [var.destination]
+}
+
+run "lambda_partitions_without_function_fails" {
+  command = plan
+
+  variables {
+    destination = { s3 = { path = "!{partitionKeyFromLambda:a}/", lambda_partitions = true } }
+  }
+
+  expect_failures = [var.processing]
+}
+
+run "format_fails" {
+  command = plan
+
+  variables {
+    destination = { s3 = { format = { type = "csv", database = "a", table = "b" } } }
+  }
+
+  expect_failures = [var.destination]
+}
+
+run "format_two_readers_fails" {
+  command = plan
+
+  variables {
+    destination = { s3 = { format = { database = "a", table = "b", timestamp_formats = ["millis"], key_mappings = { a = "b" } } } }
+  }
+
+  expect_failures = [var.destination]
+}
+
+run "iceberg_empty_fails" {
+  command = plan
+
+  variables {
+    destination = { iceberg = { tables = {} } }
+  }
+
+  expect_failures = [var.destination]
+}
+
+run "iceberg_hyphen_fails" {
+  command = plan
+
+  variables {
+    destination = { iceberg = { tables = { a = { database = "a-b", table = "b" } } } }
+  }
+
+  expect_failures = [var.destination]
+}
+
+run "iceberg_without_route_fails" {
+  command = plan
+
+  variables {
+    destination = { iceberg = { tables = { a = { database = "a", table = "b" }, c = { database = "a", table = "c" } } } }
+  }
+
+  expect_failures = [var.processing]
+}
+
+run "iceberg_update_fails" {
+  command = plan
+
+  variables {
+    destination = { iceberg = { tables = { a = { database = "a", table = "b", unique_keys = ["id"] } } } }
+  }
+
+  expect_failures = [var.destination]
+}
+
+run "iceberg_operation_fails" {
+  command = plan
+
+  variables {
+    destination = { iceberg = { route = { database = ".a", table = ".b", operation = ".c" }, tables = { a = { database = "a", table = "b" } } } }
+  }
+
+  expect_failures = [var.destination]
+}
+
+run "iceberg_table_bucket_fails" {
+  command = plan
+
+  variables {
+    destination = { iceberg = { table_bucket_arn = "x", tables = { a = { database = "a", table = "b" } } } }
+  }
+
+  expect_failures = [var.destination]
+}
+
+run "iceberg_lake_formation_fails" {
+  command = plan
+
+  variables {
+    destination = { iceberg = { lake_formation = true, tables = { a = { database = "a", table = "b" } } } }
+  }
+
+  expect_failures = [var.destination]
+}
+
+run "iceberg_data_bucket_fails" {
+  command = plan
+
+  variables {
+    destination = { iceberg = { data_bucket = { arn = "x" }, tables = { a = { database = "a", table = "b" } } } }
+  }
+
+  expect_failures = [var.destination]
+}
+
+run "iceberg_key_fails" {
+  command = plan
+
+  variables {
+    destination = { iceberg = { kms_key_arn = "x", tables = { a = { database = "a", table = "b" } } } }
+  }
+
+  expect_failures = [var.destination]
+}
+
+run "redshift_url_fails" {
+  command = plan
+
+  variables {
+    destination = { redshift = { jdbc_url = "a", secret = { arn = "arn:aws:secretsmanager:eu-west-1:111122223333:secret:shop/dw-AbCdEf" }, table = "a" } }
+  }
+
+  expect_failures = [var.destination]
+}
+
+run "redshift_gzip_fails" {
+  command = plan
+
+  variables {
+    destination = { redshift = { jdbc_url = "jdbc:redshift://a:5439/b", secret = { arn = "arn:aws:secretsmanager:eu-west-1:111122223333:secret:shop/dw-AbCdEf" }, table = "a", copy_options = "gzip" } }
+  }
+
+  expect_failures = [var.destination]
+}
+
+run "secret_fails" {
+  command = plan
+
+  variables {
+    destination = { https = { url = "https://a.b", secret = { arn = "x" } } }
+  }
+
+  expect_failures = [var.destination]
+}
+
+run "opensearch_domain_fails" {
+  command = plan
+
+  variables {
+    destination = { opensearch = { domain_arn = "x", index = "a" } }
+  }
+
+  expect_failures = [var.destination]
+}
+
+run "opensearch_index_fails" {
+  command = plan
+
+  variables {
+    destination = { opensearch = { domain_arn = "arn:aws:es:eu-west-1:111122223333:domain/search", index = "A" } }
+  }
+
+  expect_failures = [var.destination]
+}
+
+run "opensearch_rotation_fails" {
+  command = plan
+
+  variables {
+    destination = { opensearch = { domain_arn = "arn:aws:es:eu-west-1:111122223333:domain/search", index = "a", rotate_index = "year" } }
+  }
+
+  expect_failures = [var.destination]
+}
+
+run "serverless_endpoint_fails" {
+  command = plan
+
+  variables {
+    destination = { opensearch_serverless = { collection_arn = "arn:aws:aoss:eu-west-1:111122223333:collection/abc123", endpoint = "a", index = "a" } }
+  }
+
+  expect_failures = [var.destination]
+}
+
+run "vpc_fails" {
+  command = plan
+
+  variables {
+    destination = { opensearch = { domain_arn = "arn:aws:es:eu-west-1:111122223333:domain/search", index = "a", vpc = { subnet_ids = [], security_group_ids = [] } } }
+  }
+
+  expect_failures = [var.destination]
+}
+
+run "splunk_fails" {
+  command = plan
+
+  variables {
+    destination = { splunk = { url = "https://a.b", secret = { arn = "arn:aws:secretsmanager:eu-west-1:111122223333:secret:shop/dw-AbCdEf" }, wait_seconds = 10 } }
+  }
+
+  expect_failures = [var.destination]
+}
+
+run "https_plain_fails" {
+  command = plan
+
+  variables {
+    destination = { https = { url = "http://a.b" } }
+  }
+
+  expect_failures = [var.destination]
+}
+
+run "buffer_seconds_fails" {
+  command = plan
+
+  variables {
+    buffer = { seconds = 901 }
+  }
+
+  expect_failures = [var.buffer]
+}
+
+run "buffer_splunk_fails" {
+  command = plan
+
+  variables {
+    buffer      = { megabytes = 6 }
+    destination = { splunk = { url = "https://a.b", secret = { arn = "arn:aws:secretsmanager:eu-west-1:111122223333:secret:shop/dw-AbCdEf" } } }
+  }
+
+  expect_failures = [var.buffer]
+}
+
+run "buffer_format_fails" {
+  command = plan
+
+  variables {
+    buffer      = { megabytes = 63 }
+    destination = { s3 = { format = { database = "a", table = "b" } } }
+  }
+
+  expect_failures = [var.buffer]
+}
+
+run "buffer_partitions_fails" {
+  command = plan
+
+  variables {
+    buffer      = { seconds = 59 }
+    destination = { s3 = { path = "!{partitionKeyFromQuery:a}/", partition_by = { a = ".a" } } }
+  }
+
+  expect_failures = [var.buffer]
+}
+
+run "retry_s3_fails" {
+  command = plan
+
+  variables {
+    retry_seconds = 10
+  }
+
+  expect_failures = [var.retry_seconds]
+}
+
+run "retry_high_fails" {
+  command = plan
+
+  variables {
+    retry_seconds = 7201
+    destination   = { https = { url = "https://a.b" } }
+  }
+
+  expect_failures = [var.retry_seconds]
+}
+
+run "only_message_fails" {
+  command = plan
+
+  variables {
+    processing = { only_message = true }
+  }
+
+  expect_failures = [var.processing]
+}
+
+run "split_json_fails" {
+  command = plan
+
+  variables {
+    processing = { split_json = true }
+  }
+
+  expect_failures = [var.processing]
+}
+
+run "newline_fails" {
+  command = plan
+
+  variables {
+    processing  = { add_newline = true }
+    destination = { https = { url = "https://a.b" } }
+  }
+
+  expect_failures = [var.processing]
+}
+
+run "lambda_fails" {
+  command = plan
+
+  variables {
+    processing = { lambda = { arn = "arn:aws:lambda:eu-west-1:111122223333:function:clean" } }
+  }
+
+  expect_failures = [var.processing]
+}
+
+run "original_iceberg_fails" {
+  command = plan
+
+  variables {
+    keep_original = {}
+    destination   = { iceberg = { tables = { a = { database = "a", table = "b" } } } }
+  }
+
+  expect_failures = [var.keep_original]
+}
+
+run "original_bucket_fails" {
+  command = plan
+
+  variables {
+    keep_original = { another_bucket = { arn = "arn:aws:s3:::x-y-z" } }
+    destination   = { https = { url = "https://a.b" } }
+  }
+
+  expect_failures = [var.keep_original]
+}
+
+run "original_path_fails" {
+  command = plan
+
+  variables {
+    keep_original = { path = "!{timestamp:yyyy}/" }
+  }
+
+  expect_failures = [var.keep_original]
+}
+
+run "error_logs_fails" {
+  command = plan
+
+  variables {
+    error_logs = { retention_in_days = 2 }
+  }
+
+  expect_failures = [var.error_logs]
+}
+
+run "role_fails" {
+  command = plan
+
+  variables {
+    delivery_role = { role = { arn = "x" } }
+  }
+
+  expect_failures = [var.delivery_role]
+}
+
+run "role_two_fails" {
+  command = plan
+
+  variables {
+    delivery_role = { role = { arn = "arn:aws:iam::111122223333:role/a" }, permissions_boundary_arn = "arn:aws:iam::111122223333:policy/b" }
+  }
+
+  expect_failures = [var.delivery_role]
+}
+
+run "role_policy_fails" {
+  command = plan
+
+  variables {
+    delivery_role = { managed_policy_arns = ["x"] }
+  }
+
+  expect_failures = [var.delivery_role]
+}
+
+run "alarms_topic_fails" {
+  command = plan
+
+  variables {
+    alarms = { sns_topic_arn = "x" }
+  }
+
+  expect_failures = [var.alarms]
+}
+
+run "alarms_key_fails" {
+  command = plan
+
+  variables {
+    alarms = { disabled = ["conversion_failed"] }
+  }
+
+  expect_failures = [var.alarms]
+}
+
+run "alarms_threshold_fails" {
+  command = plan
+
+  variables {
+    alarms = { thresholds = { delivery_late = 0 } }
+  }
+
+  expect_failures = [var.alarms]
 }

@@ -68,7 +68,8 @@ module "logs_key" {
 | AWS services without the internet | `gateway_endpoints` of `network/vpc` for S3 and DynamoDB (free), `network/vpc-endpoint` for the others |
 | Many AWS accounts | `organization`, `security/iam/identity-center`, `security/ram` |
 | Basic security for an account | `account-settings/s3`, `account-settings/ec2`, `account-settings/ssm`, `security/cloudtrail`, `security/config`, `security/guardduty`, `security/inspector`, `security/security-hub` |
-| A data lake | `storage/s3/standard`, `analytics/glue`, `analytics/lake-formation`, `analytics/athena` |
+| A data lake | `storage/s3/standard` and `storage/s3/table`, `analytics/glue`, `analytics/pipeline`, `analytics/athena`, `analytics/lake-formation`, and once per account `account-settings/data-catalog` |
+| Data steps that run one after the other, on a schedule or when a file arrives | `analytics/pipeline` |
 | AI answers from your own documents | `ai/knowledge-base`. For vectors in your own store also `storage/s3/vector` |
 | An AI agent with tools and memory | `ai/agentcore/agent`, `ai/bedrock` for the guardrail, and `account-settings/bedrock` once |
 | One place for the tools of many AI agents | `ai/agentcore/gateway` |
@@ -104,7 +105,7 @@ Not shareable: `database/rds/proxy` (one for each database, turn it on there wit
 
 ## 2. All modules
 
-124 modules. All of them follow the current standard, with a full example and the same README layout, except 5 modules in
+125 modules. All of them follow the current standard, with a full example and the same README layout, except 3 modules in
 [Data and analytics](#data-and-analytics).
 
 ### Organization
@@ -269,13 +270,14 @@ Settings that exist once for a whole account, or once for each Region of it.
 
 ### Data and analytics
 
-`analytics/glue`, `analytics/athena` and `analytics/lake-formation` are finished. The others wait for their rework: their inputs may still change, and the tests
+`analytics/pipeline`, `glue`, `athena`, `lake-formation`, `kinesis` and `firehose` are finished. The others wait for their rework: their inputs may still change, and the tests
 of some fail. Run `make verify MODULE=<path>` before you use one of them for the first time.
 
 | Module | Service | What it does |
 | --- | --- | --- |
-| [`analytics/kinesis`](analytics/kinesis) | Kinesis | A data stream that several apps can read |
-| [`analytics/firehose`](analytics/firehose) | Data Firehose | Delivers data to S3, Redshift, OpenSearch, Splunk or an HTTPS address |
+| [`analytics/kinesis`](analytics/kinesis) | Kinesis | A stream of live data that several apps read, each at its own pace, also from other accounts |
+| [`analytics/firehose`](analytics/firehose) | Data Firehose | Collects live records and delivers them to S3, Iceberg tables, Redshift, OpenSearch, Splunk or an HTTPS address, without own code |
+| [`analytics/pipeline`](analytics/pipeline) | Step Functions, EventBridge, Athena | Connects functions, jobs and SQL to one pipeline with stages, triggers and a query section |
 | [`analytics/glue`](analytics/glue) | Glue | Spark jobs that extract, clean and join data, crawlers, connections, the list of tables, quality rules, triggers and schemas |
 | [`analytics/athena`](analytics/athena) | Athena | SQL on files in S3, Glue tables and S3 Tables, with a limit for each query, saved queries and policies for users |
 | [`analytics/lake-formation`](analytics/lake-formation) | Lake Formation | Who may see which table, column or row of a data lake, by name or by tag, also for other accounts |
@@ -307,7 +309,6 @@ of some fail. Run `make verify MODULE=<path>` before you use one of them for the
 
 | Planned module | What it will do |
 | --- | --- |
-| `analytics/pipeline` | Connects Lambda, Glue, Batch, ECS and other steps to one pipeline, with triggers, stages and a query section |
 | `analytics/redshift/cluster` | Redshift with nodes. Today's `analytics/redshift` becomes `analytics/redshift/serverless` |
 | `analytics/opensearch/ingestion` | Collects, changes and loads data into OpenSearch |
 
