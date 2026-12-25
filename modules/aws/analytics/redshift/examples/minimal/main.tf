@@ -10,23 +10,21 @@ terraform {
 }
 
 provider "aws" {
-  region = "us-east-1"
+  region = "eu-west-1"
 }
 
-# The key comes from security/kms and the subnets from the network stack. Placeholder IDs are shown.
 module "warehouse" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/analytics/redshift?ref=<version>"
 
-  application = "shop"
-  environment = "dev"
-  name        = "warehouse"
-  kms_key_arn = "arn:aws:kms:us-east-1:111122223333:key/1234abcd-12ab-34cd-86ef-1234567890ab"
+  application        = "shop"
+  environment        = "dev"
+  name               = "reports"
+  kms_key_arn        = "arn:aws:kms:eu-west-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
+  security_group_ids = ["sg-0123456789abcdef0"]
+  subnet_ids         = ["subnet-0123456789abcdef0", "subnet-0123456789abcdef1", "subnet-0123456789abcdef2"]
 
-  workgroup = {
-    subnet_ids = ["subnet-0aaa1111", "subnet-0bbb2222", "subnet-0ccc3333"]
+  master_user = {
+    name       = "warehouse_admin"
+    secret_arn = "arn:aws:secretsmanager:eu-west-1:111122223333:secret:shop-dev-warehouse-AbCdEf"
   }
-}
-
-output "workgroup_name" {
-  value = module.warehouse.workgroup_name
 }
