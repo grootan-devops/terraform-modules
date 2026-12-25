@@ -1,34 +1,35 @@
-output "compute_environment_arns" {
-  description = "Map of compute environment key to ARN."
-  value       = { for key, environment in aws_batch_compute_environment.this : key => environment.arn }
-}
-
 output "job_queue_arns" {
-  description = "Map of job queue key to ARN."
-  value       = { for key, queue in aws_batch_job_queue.this : key => queue.arn }
+  description = "Label of each queue to its ARN, for the app or state machine that starts jobs. Ready when the environments are."
+  type        = map(string)
+  value       = { for label, queue in aws_batch_job_queue.this : label => queue.arn }
 }
 
 output "job_definition_arns" {
-  description = "Map of job definition key to ARN (includes the revision)."
-  value       = { for key, definition in aws_batch_job_definition.this : key => definition.arn }
+  description = "Label of each job definition to its ARN without the revision, which always means the newest one. For the app or state machine that starts jobs."
+  type        = map(string)
+  value       = { for label, definition in aws_batch_job_definition.this : label => definition.arn_prefix }
 }
 
-output "scheduling_policy_arns" {
-  description = "Map of scheduling policy key to ARN."
-  value       = { for key, policy in aws_batch_scheduling_policy.this : key => policy.arn }
+output "job_role_arns" {
+  description = "Label of each job on fargate or ec2 to the role of its code, for policies of buckets, queues and keys."
+  type        = map(string)
+  value       = local.job_role_arns
 }
 
 output "execution_role_arn" {
-  description = "ARN of the module-created ECS task execution role used by every job definition."
-  value       = aws_iam_role.execution.arn
+  description = "ARN of the role that starts the containers, for policies of image repositories in other accounts. Null without jobs on fargate or ec2."
+  type        = string
+  value       = local.execution_role_arn
 }
 
-output "log_group_name" {
-  description = "Name of the job log group."
-  value       = aws_cloudwatch_log_group.this["this"].name
+output "submit_policy_json" {
+  description = "IAM policy that starts the jobs of this module and reads their state. For inline_policies of compute/lambda, compute/ec2 and security/iam/role. Null without a queue and a job definition."
+  type        = string
+  value       = length(var.job_queues) > 0 && length(var.job_definitions) > 0 ? jsonencode({ Version = "2012-10-17", Statement = local.submit_statements }) : null
 }
 
-output "kms_key_arn" {
-  description = "ARN of the customer managed KMS key, read back from the key data source."
-  value       = data.aws_kms_key.this.arn
+output "alarm_arns" {
+  description = "Alarm key to alarm ARN, for a composite alarm. Empty when alarms are off."
+  type        = map(string)
+  value       = module.alarms.alarm_arns
 }

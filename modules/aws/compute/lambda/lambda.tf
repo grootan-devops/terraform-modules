@@ -1,38 +1,70 @@
-resource "aws_lambda_function" "this" {
-  function_name = local.function_name
-  description   = var.function.description
-  role          = module.role.arn
-  package_type  = local.package_type
-  publish       = true
-  publish_to    = var.capacity_provider == null ? null : "LATEST_PUBLISHED"
+module "log_group" {
+  source = "../../observability/cloudwatch/log-group"
 
-  image_uri               = var.package.image_uri
-  filename                = var.package.filename
-  source_code_hash        = var.package.source_code_hash
-  s3_bucket               = var.package.s3_bucket
-  s3_key                  = var.package.s3_key
-  s3_object_version       = var.package.s3_object_version
-  runtime                 = var.package.runtime
-  handler                 = var.package.handler
+  application       = var.application
+  environment       = var.environment
+  name              = "${var.name}-lambda"
+  tags              = var.tags
+  log_group_name    = "/aws/lambda/${local.name}"
+  encryption        = var.encryption
+  kms_key_arn       = local.kms_key_arn
+  retention_in_days = var.logs.retention_in_days
+  log_group_class   = var.logs.infrequent ? "INFREQUENT_ACCESS" : "STANDARD"
+}
+
+#trivy:ignore:AWS-0066
+resource "aws_lambda_function" "pipeline" {
+  count = local.pipeline ? 1 : 0
+
+  function_name           = local.name
+  description             = coalesce(var.description, local.name)
+  role                    = module.role.arn
+  package_type            = local.zip ? "Zip" : "Image"
+  image_uri               = try(var.code.image.uri, null)
+  filename                = local.file
+  s3_bucket               = try(var.code.s3.bucket, null)
+  s3_key                  = try(var.code.s3.key, null)
+  s3_object_version       = try(var.code.s3.version, null)
   code_signing_config_arn = var.code_signing_config_arn
+  runtime                 = var.runtime
+  handler                 = local.handler
+  layers                  = local.layers
+  publish                 = true
+  publish_to              = local.managed ? "LATEST_PUBLISHED" : null
 
-  architectures                  = [var.function.architecture]
-  memory_size                    = var.function.memory_size
-  timeout                        = var.function.timeout
-  reserved_concurrent_executions = var.function.reserved_concurrent_executions
-  layers                         = var.function.layers
+  architectures                  = [var.architecture]
+  memory_size                    = var.memory_size
+  timeout                        = var.timeout
+  reserved_concurrent_executions = coalesce(var.reserved_concurrency, -1)
+  kms_key_arn                    = local.kms_key_arn
+  source_kms_key_arn             = local.zip ? local.kms_key_arn : null
+  tags                           = local.tags
 
-  kms_key_arn        = local.kms_key_arn
-  source_kms_key_arn = local.package_type == "Zip" ? local.kms_key_arn : null
+  ephemeral_storage {
+    size = var.ephemeral_storage
+  }
 
-  replace_security_groups_on_destroy = try(length(var.network.replacement_security_group_ids) > 0, false)
-  replacement_security_group_ids     = try(length(var.network.replacement_security_group_ids) > 0, false) ? var.network.replacement_security_group_ids : null
-  skip_destroy                       = false
+  logging_config {
+    log_group             = module.log_group.name
+    log_format            = var.logs.format
+    application_log_level = var.logs.app_level
+    system_log_level      = var.logs.system_level
+  }
 
-  tags = local.tags
+  tracing_config {
+    mode = var.tracing ? "Active" : "PassThrough"
+  }
+
+  dynamic "environment" {
+    for_each = length(local.environment_variables) == 0 ? [] : [local.environment_variables]
+
+    content {
+      variables = environment.value
+    }
+  }
 
   dynamic "image_config" {
-    for_each = var.package.image_config == null ? [] : [var.package.image_config]
+    for_each = [for image in var.code.image[*] : image if length(image.command) > 0 || length(image.entry_point) > 0 || image.working_directory != null]
 
     content {
       command           = image_config.value.command
@@ -41,52 +73,27 @@ resource "aws_lambda_function" "this" {
     }
   }
 
-  dynamic "environment" {
-    for_each = length(var.function.environment_variables) == 0 ? [] : [var.function.environment_variables]
-
-    content {
-      variables = environment.value
-    }
-  }
-
-  ephemeral_storage {
-    size = var.function.ephemeral_storage_mb
-  }
-
-  tracing_config {
-    mode = var.function.tracing_mode
-  }
-
-  # Referencing the log group child orders the function after its log group, so Lambda never
-  # creates an unencrypted group with no retention.
-  logging_config {
-    log_format            = var.logging.log_format
-    application_log_level = var.logging.application_log_level
-    system_log_level      = var.logging.system_log_level
-    log_group             = module.log_group.name
-  }
-
   dynamic "vpc_config" {
-    for_each = var.network == null ? [] : [var.network]
+    for_each = var.network[*]
 
     content {
       subnet_ids                  = vpc_config.value.subnet_ids
-      security_group_ids          = concat([aws_security_group.this[0].id], vpc_config.value.additional_security_group_ids)
-      ipv6_allowed_for_dual_stack = vpc_config.value.ipv6_allowed_for_dual_stack
+      security_group_ids          = vpc_config.value.security_group_ids
+      ipv6_allowed_for_dual_stack = vpc_config.value.ipv6
     }
   }
 
   dynamic "file_system_config" {
-    for_each = var.function.file_system == null ? [] : [var.function.file_system]
+    for_each = var.file_system[*]
 
     content {
-      arn              = file_system_config.value.access_point_arn
-      local_mount_path = file_system_config.value.local_mount_path
+      arn              = file_system_config.value.arn
+      local_mount_path = file_system_config.value.path
     }
   }
 
   dynamic "snap_start" {
-    for_each = var.function.snap_start ? ["PublishedVersions"] : []
+    for_each = var.snap_start ? ["PublishedVersions"] : []
 
     content {
       apply_on = snap_start.value
@@ -94,82 +101,259 @@ resource "aws_lambda_function" "this" {
   }
 
   dynamic "durable_config" {
-    for_each = var.function.durable == null ? [] : [var.function.durable]
+    for_each = var.durable[*]
 
     content {
       execution_timeout = durable_config.value.execution_timeout
-      retention_period  = durable_config.value.retention_period
+      retention_period  = durable_config.value.retention_days
       kms_key_arn       = local.kms_key_arn
     }
   }
 
+  dynamic "tenancy_config" {
+    for_each = var.tenant_isolation ? ["PER_TENANT"] : []
+
+    content {
+      tenant_isolation_mode = tenancy_config.value
+    }
+  }
+
   dynamic "capacity_provider_config" {
-    for_each = var.capacity_provider == null ? [] : [var.capacity_provider]
+    for_each = var.capacity_provider[*]
 
     content {
       lambda_managed_instances_capacity_provider_config {
-        capacity_provider_arn                     = capacity_provider_config.value.arn
-        execution_environment_memory_gib_per_vcpu = capacity_provider_config.value.execution_environment_memory_gib_per_vcpu
-        per_execution_environment_max_concurrency = capacity_provider_config.value.per_execution_environment_max_concurrency
+        capacity_provider_arn                     = local.capacity_provider_arn
+        execution_environment_memory_gib_per_vcpu = capacity_provider_config.value.memory_per_vcpu
+        per_execution_environment_max_concurrency = capacity_provider_config.value.max_concurrency
       }
     }
   }
 
-  timeouts {
-    delete = "60m"
+  dynamic "accelerator_config" {
+    for_each = [for provider in var.capacity_provider[*] : provider.gpu_memory if provider.gpu_memory != null]
+
+    content {
+      accelerator_memory_size = accelerator_config.value
+    }
   }
 
-  # The inline policies must exist before Lambda checks the role (VPC network interfaces).
   depends_on = [module.role]
 
   lifecycle {
-    # A re-created execution role invalidates the KMS grant Lambda made for the old role.
-    replace_triggered_by = [terraform_data.role_identity]
+    ignore_changes = [filename, image_uri, s3_bucket, s3_key, s3_object_version, source_code_hash]
 
     precondition {
-      condition     = local.image == null ? true : local.image.region == local.region
-      error_message = "package.image_uri ${coalesce(var.package.image_uri, "null")} is in Region ${try(local.image.region, "null")}. Allowed: an ECR repository in the function's Region ${local.region}."
+      condition     = var.network == null ? true : !var.network.multi_az || length(distinct(data.aws_subnet.this[*].availability_zone)) >= 2
+      error_message = "network.subnet_ids are in one zone only. Take subnets in at least two zones, or set network.multi_az = false."
     }
 
     precondition {
-      condition     = var.network == null || !var.ha.multi_az || length(distinct([for subnet in data.aws_subnet.network : subnet.availability_zone])) >= 2
-      error_message = "ha.multi_az is true but network.subnet_ids span ${length(distinct([for subnet in data.aws_subnet.network : subnet.availability_zone]))} Availability Zone(s) (${join(", ", distinct([for subnet in data.aws_subnet.network : subnet.availability_zone]))}). Allowed: subnets in at least two AZs, or ha.multi_az = false."
+      condition     = var.code.image == null ? true : strcontains(var.code.image.uri, ".ecr.${local.region}.")
+      error_message = "code.image.uri must be in ${local.region}, the Region of the function."
+    }
+  }
+}
+
+#trivy:ignore:AWS-0066
+resource "aws_lambda_function" "terraform" {
+  count = local.pipeline ? 0 : 1
+
+  function_name           = local.name
+  description             = coalesce(var.description, local.name)
+  role                    = module.role.arn
+  package_type            = local.zip ? "Zip" : "Image"
+  image_uri               = try(var.code.image.uri, null)
+  filename                = local.file
+  source_code_hash        = var.code.file == null ? null : filebase64sha256(var.code.file)
+  s3_bucket               = try(var.code.s3.bucket, null)
+  s3_key                  = try(var.code.s3.key, null)
+  s3_object_version       = try(var.code.s3.version, null)
+  code_signing_config_arn = var.code_signing_config_arn
+  runtime                 = var.runtime
+  handler                 = local.handler
+  layers                  = local.layers
+  publish                 = true
+  publish_to              = local.managed ? "LATEST_PUBLISHED" : null
+
+  architectures                  = [var.architecture]
+  memory_size                    = var.memory_size
+  timeout                        = var.timeout
+  reserved_concurrent_executions = coalesce(var.reserved_concurrency, -1)
+  kms_key_arn                    = local.kms_key_arn
+  source_kms_key_arn             = local.zip ? local.kms_key_arn : null
+  tags                           = local.tags
+
+  ephemeral_storage {
+    size = var.ephemeral_storage
+  }
+
+  logging_config {
+    log_group             = module.log_group.name
+    log_format            = var.logs.format
+    application_log_level = var.logs.app_level
+    system_log_level      = var.logs.system_level
+  }
+
+  tracing_config {
+    mode = var.tracing ? "Active" : "PassThrough"
+  }
+
+  dynamic "environment" {
+    for_each = length(local.environment_variables) == 0 ? [] : [local.environment_variables]
+
+    content {
+      variables = environment.value
+    }
+  }
+
+  dynamic "image_config" {
+    for_each = [for image in var.code.image[*] : image if length(image.command) > 0 || length(image.entry_point) > 0 || image.working_directory != null]
+
+    content {
+      command           = image_config.value.command
+      entry_point       = image_config.value.entry_point
+      working_directory = image_config.value.working_directory
+    }
+  }
+
+  dynamic "vpc_config" {
+    for_each = var.network[*]
+
+    content {
+      subnet_ids                  = vpc_config.value.subnet_ids
+      security_group_ids          = vpc_config.value.security_group_ids
+      ipv6_allowed_for_dual_stack = vpc_config.value.ipv6
+    }
+  }
+
+  dynamic "file_system_config" {
+    for_each = var.file_system[*]
+
+    content {
+      arn              = file_system_config.value.arn
+      local_mount_path = file_system_config.value.path
+    }
+  }
+
+  dynamic "snap_start" {
+    for_each = var.snap_start ? ["PublishedVersions"] : []
+
+    content {
+      apply_on = snap_start.value
+    }
+  }
+
+  dynamic "durable_config" {
+    for_each = var.durable[*]
+
+    content {
+      execution_timeout = durable_config.value.execution_timeout
+      retention_period  = durable_config.value.retention_days
+      kms_key_arn       = local.kms_key_arn
+    }
+  }
+
+  dynamic "tenancy_config" {
+    for_each = var.tenant_isolation ? ["PER_TENANT"] : []
+
+    content {
+      tenant_isolation_mode = tenancy_config.value
+    }
+  }
+
+  dynamic "capacity_provider_config" {
+    for_each = var.capacity_provider[*]
+
+    content {
+      lambda_managed_instances_capacity_provider_config {
+        capacity_provider_arn                     = local.capacity_provider_arn
+        execution_environment_memory_gib_per_vcpu = capacity_provider_config.value.memory_per_vcpu
+        per_execution_environment_max_concurrency = capacity_provider_config.value.max_concurrency
+      }
+    }
+  }
+
+  dynamic "accelerator_config" {
+    for_each = [for provider in var.capacity_provider[*] : provider.gpu_memory if provider.gpu_memory != null]
+
+    content {
+      accelerator_memory_size = accelerator_config.value
+    }
+  }
+
+  depends_on = [module.role]
+
+  lifecycle {
+    precondition {
+      condition     = var.network == null ? true : !var.network.multi_az || length(distinct(data.aws_subnet.this[*].availability_zone)) >= 2
+      error_message = "network.subnet_ids are in one zone only. Take subnets in at least two zones, or set network.multi_az = false."
     }
 
     precondition {
-      condition     = alltrue([for arn in local.arn_inputs : try(split(":", arn)[1], "") == local.partition])
-      error_message = "ARN inputs in another partition than ${local.partition}: ${join(", ", [for arn in local.arn_inputs : arn if try(split(":", arn)[1], "") != local.partition])}. Allowed: ARNs in the current partition."
+      condition     = var.code.image == null ? true : strcontains(var.code.image.uri, ".ecr.${local.region}.")
+      error_message = "code.image.uri must be in ${local.region}, the Region of the function."
     }
+  }
+}
 
-    precondition {
-      condition     = var.async_invoke.on_success_arn == null ? true : var.async_invoke.on_success_arn != local.function_arn && !startswith(var.async_invoke.on_success_arn, "${local.function_arn}:")
-      error_message = "async_invoke.on_success_arn ${coalesce(var.async_invoke.on_success_arn, "null")} is this function (${local.function_arn}). Allowed: a destination other than the function itself (a loop otherwise)."
+resource "aws_lambda_alias" "pipeline" {
+  count = local.pipeline && !local.managed ? 1 : 0
+
+  name             = var.alias.name
+  description      = var.alias.description
+  function_name    = local.function.function_name
+  function_version = local.function.version
+
+  lifecycle {
+    ignore_changes = [function_version, routing_config]
+  }
+}
+
+resource "aws_lambda_alias" "terraform" {
+  count = local.pipeline || local.managed ? 0 : 1
+
+  name             = var.alias.name
+  description      = var.alias.description
+  function_name    = local.function.function_name
+  function_version = local.function.version
+
+  dynamic "routing_config" {
+    for_each = length(var.alias.other_versions) == 0 ? [] : [var.alias.other_versions]
+
+    content {
+      additional_version_weights = routing_config.value
     }
   }
 }
 
 resource "aws_lambda_function_recursion_config" "this" {
-  function_name  = aws_lambda_function.this.function_name
-  recursive_loop = var.function.recursive_loop
+  function_name  = local.function.function_name
+  recursive_loop = var.allow_recursion ? "Allow" : "Terminate"
 }
 
 resource "aws_lambda_runtime_management_config" "this" {
-  count = var.function.runtime_management == null ? 0 : 1
+  count = var.runtime_updates == null ? 0 : 1
 
-  function_name       = aws_lambda_function.this.function_name
-  update_runtime_on   = var.function.runtime_management.update_runtime_on
-  runtime_version_arn = var.function.runtime_management.runtime_version_arn
+  function_name       = local.function.function_name
+  update_runtime_on   = var.runtime_updates.mode
+  runtime_version_arn = var.runtime_updates.version_arn
 }
 
-# Managed Instances publish to $LATEST.PUBLISHED; scaling applies to that qualifier.
-resource "aws_lambda_function_scaling_config" "this" {
-  count = try(var.capacity_provider.scaling, null) == null ? 0 : 1
+resource "aws_lambda_provisioned_concurrency_config" "this" {
+  count = var.provisioned_concurrency == null ? 0 : 1
 
-  function_name = aws_lambda_function.this.function_name
-  qualifier     = "$LATEST.PUBLISHED"
+  function_name                     = local.function.function_name
+  qualifier                         = local.qualifier
+  provisioned_concurrent_executions = var.provisioned_concurrency
+}
 
-  function_scaling_config {
-    min_execution_environments = var.capacity_provider.scaling.min_execution_environments
-    max_execution_environments = var.capacity_provider.scaling.max_execution_environments
-  }
+resource "aws_lambda_invocation" "this" {
+  count = var.invocation == null ? 0 : 1
+
+  function_name   = local.function.function_name
+  qualifier       = local.qualifier
+  input           = var.invocation.input
+  triggers        = var.invocation.triggers
+  lifecycle_scope = var.invocation.every_change ? "CRUD" : "CREATE_ONLY"
 }

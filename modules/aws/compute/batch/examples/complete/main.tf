@@ -10,84 +10,272 @@ terraform {
 }
 
 provider "aws" {
-  region = "us-east-1"
+  region = "eu-west-1"
 }
 
-# Placeholders for resources created elsewhere: the key (security/kms), the network
-# (VPC module), the security groups, the secrets, and the job role (IAM).
-locals {
-  kms_key_arn       = "arn:aws:kms:us-east-1:111122223333:key/1234abcd-12ab-34cd-86ef-1234567890ab"
-  subnet_ids        = ["subnet-0123456789abcdef0", "subnet-0fedcba9876543210"]
-  security_group_id = "sg-0123456789abcdef0"
-  db_secret_arn     = "arn:aws:secretsmanager:us-east-1:111122223333:secret:shop/prod/db-AbCdEf"
-  job_role_arn      = "arn:aws:iam::111122223333:role/shop-prod-batch-job"
+module "kms" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
+
+  application = "shop"
+  environment = "prod"
+  name        = "reports"
+
+  key_user_arns   = { scaling = "arn:aws:iam::111122223333:role/aws-service-role/autoscaling.amazonaws.com/AWSServiceRoleForAutoScaling" }
+  grant_user_arns = { scaling = "arn:aws:iam::111122223333:role/aws-service-role/autoscaling.amazonaws.com/AWSServiceRoleForAutoScaling" }
+
+  service_principals = {
+    logs = {
+      service            = "logs.eu-west-1.amazonaws.com"
+      actions            = ["kms:Encrypt", "kms:Decrypt", "kms:ReEncryptFrom", "kms:ReEncryptTo", "kms:GenerateDataKey", "kms:GenerateDataKeyWithoutPlaintext", "kms:DescribeKey"]
+      encryption_context = { "aws:logs:arn" = "arn:aws:logs:eu-west-1:111122223333:log-group:/aws/batch/shop-prod-reports/jobs" }
+    }
+    alarms = {
+      service         = "cloudwatch.amazonaws.com"
+      actions         = ["kms:GenerateDataKey", "kms:Decrypt"]
+      source_accounts = ["111122223333"]
+    }
+    alerts = {
+      service            = "events.amazonaws.com"
+      actions            = ["kms:GenerateDataKey", "kms:Decrypt"]
+      encryption_context = { "aws:sns:topicArn" = "arn:aws:sns:eu-west-1:111122223333:shop-prod-reports" }
+    }
+    failedstarts = {
+      service            = "events.amazonaws.com"
+      actions            = ["kms:GenerateDataKey", "kms:Decrypt"]
+      encryption_context = { "aws:sqs:arn" = "arn:aws:sqs:eu-west-1:111122223333:shop-prod-failed-starts" }
+    }
+  }
 }
 
-module "batch" {
+module "vpc" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/vpc?ref=<version>"
+
+  application = "shop"
+  environment = "prod"
+  name        = "reports"
+  cidr_block  = "10.0.0.0/16"
+  encryption  = "aws_key"
+
+  subnets = {
+    public = {
+      type        = "public"
+      cidr_blocks = { "eu-west-1a" = "10.0.0.0/24", "eu-west-1b" = "10.0.1.0/24" }
+    }
+    private = {
+      type        = "private"
+      cidr_blocks = { "eu-west-1a" = "10.0.10.0/24", "eu-west-1b" = "10.0.11.0/24" }
+    }
+  }
+}
+
+#trivy:ignore:AWS-0104
+module "security_group" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/security-group?ref=<version>"
+
+  application = "shop"
+  environment = "prod"
+  name        = "reports"
+  vpc_id      = module.vpc.id
+
+  egress = {
+    https = { cidr_ipv4 = "0.0.0.0/0", from_port = 443, to_port = 443, description = "Images, logs and AWS APIs" }
+    files = { cidr_ipv4 = "10.0.10.0/23", from_port = 2049, to_port = 2049, description = "EFS" }
+  }
+}
+
+module "files_security_group" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/security-group?ref=<version>"
+
+  application = "shop"
+  environment = "prod"
+  name        = "reports-files"
+  vpc_id      = module.vpc.id
+  ingress     = { jobs = { security_group_id = module.security_group.id, from_port = 2049, to_port = 2049 } }
+}
+
+module "files" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/efs?ref=<version>"
+
+  application = "shop"
+  environment = "prod"
+  name        = "reports"
+  kms_key_arn = module.kms.arn
+
+  subnets            = { "eu-west-1a" = module.vpc.subnet_ids["private"][0], "eu-west-1b" = module.vpc.subnet_ids["private"][1] }
+  security_group_ids = [module.files_security_group.id]
+  access_points      = { reports = {} }
+}
+
+module "alerts" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
+
+  application = "shop"
+  environment = "prod"
+  name        = "reports"
+  kms_key_arn = module.kms.arn
+  publishers  = { alarms = "arn:aws:cloudwatch:eu-west-1:111122223333:alarm:*" }
+
+  policy_statements = {
+    EventBridge = {
+      actions            = ["SNS:Publish"]
+      service_principals = ["events.amazonaws.com"]
+      conditions         = [{ test = "StringEquals", variable = "aws:SourceAccount", values = ["111122223333"] }]
+    }
+  }
+}
+
+module "failed_starts" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sqs?ref=<version>"
+
+  application       = "shop"
+  environment       = "prod"
+  name              = "failed-starts"
+  kms_key_arn       = module.kms.arn
+  dead_letter_queue = { create = false }
+  producers         = { events = "arn:aws:events:eu-west-1:111122223333:rule/shop-prod-reports-batch-start-*" }
+}
+
+module "jobs" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/compute/batch?ref=<version>"
 
   application = "shop"
   environment = "prod"
-  name        = "batch"
-  kms_key_arn = local.kms_key_arn
-  tags        = { Team = "data" }
-
-  logs = {
-    retention_in_days = 90
-  }
+  name        = "reports"
+  tags        = { Team = "reports" }
+  kms_key_arn = module.kms.arn
 
   compute_environments = {
-    standard = {
-      subnets            = local.subnet_ids
-      security_group_ids = [local.security_group_id]
+    main = {
+      subnet_ids         = module.vpc.subnet_ids["private"]
+      security_group_ids = [module.security_group.id]
+      max_vcpus          = 32
+    }
+    cheap = {
+      subnet_ids         = module.vpc.subnet_ids["private"]
+      security_group_ids = [module.security_group.id]
       max_vcpus          = 64
+      spot               = true
     }
-    spot = {
-      subnets            = local.subnet_ids
-      security_group_ids = [local.security_group_id]
+    servers = {
+      runs_on            = "ec2"
+      subnet_ids         = module.vpc.subnet_ids["private"]
+      security_group_ids = [module.security_group.id]
       max_vcpus          = 128
-      fargate_spot       = true
+      instance_types     = ["c7i", "m7i"]
+      root_disk          = { size = 100, iops = 4000, throughput = 250 }
+      update             = { wait_minutes = 120 }
     }
+    cluster = {
+      runs_on            = "eks"
+      subnet_ids         = module.vpc.subnet_ids["private"]
+      security_group_ids = ["sg-0123456789abcdef0"]
+      instance_types     = ["m7i"]
+    }
+  }
+
+  eks_cluster = {
+    arn           = "arn:aws:eks:eu-west-1:111122223333:cluster/shop-prod-main"
+    namespace     = "batch-jobs"
+    node_role_arn = "arn:aws:iam::111122223333:role/shop-prod-main-eks-nodes-eu-west-1"
   }
 
   scheduling_policies = {
-    fair = {
-      share_decay_seconds = 3600
-      share_distribution = [
-        { share_identifier = "reports", weight_factor = 2 },
-        { share_identifier = "imports", weight_factor = 1 },
-      ]
-    }
+    teams = { weights = { finance = 0.5, "test*" = 4 }, reserve_percent = 10 }
   }
 
   job_queues = {
-    priority = {
-      priority                 = 100
-      compute_environment_keys = ["standard", "spot"]
-      scheduling_policy_key    = "fair"
+    reports = {
+      compute_environments = ["cheap", "main"]
+      priority             = 10
+      cancel_stuck_after   = { too_big = 600, wrong_requirements = 600 }
     }
+    heavy   = { compute_environments = ["servers"], scheduling_policy = "teams" }
+    cluster = { compute_environments = ["cluster"] }
   }
 
   job_definitions = {
-    report = {
-      image                 = "111122223333.dkr.ecr.us-east-1.amazonaws.com/shop/report:2.0.0"
-      command               = ["python", "run.py"]
-      vcpu                  = 2
-      memory_mib            = 8192
-      ephemeral_storage_gib = 50
-      environment           = { REPORT_FORMAT = "parquet" }
-      secrets               = { DB_PASSWORD = local.db_secret_arn }
-      job_role_arn          = local.job_role_arn
-      retry_attempts        = 3
-      timeout_seconds       = 7200
+    daily = {
+      image       = "111122223333.dkr.ecr.eu-west-1.amazonaws.com/shop/reports:1.4.0"
+      command     = ["python", "report.py", "--day", "Ref::day"]
+      parameters  = { day = "yesterday" }
+      vcpus       = 2
+      memory_mib  = 4096
+      environment = { LOG_LEVEL = "info" }
+      secrets     = { DATABASE_LOGIN = "arn:aws:secretsmanager:eu-west-1:111122223333:secret:shop-prod-reports-AbCdEf" }
+
+      volumes = {
+        scratch = { path = "/tmp" }
+        files   = { path = "/files", efs = { file_system_arn = module.files.arn, access_point_arn = module.files.access_point_arns["reports"] } }
+      }
+
+      attempts    = 3
+      retry_rules = [{ action = "exit", exit_code = "1" }]
+
+      inline_policies = {
+        write-reports = jsonencode({
+          Version   = "2012-10-17"
+          Statement = [{ Effect = "Allow", Action = ["s3:PutObject"], Resource = ["arn:aws:s3:::shop-prod-reports/daily/*"] }]
+        })
+      }
+    }
+
+    import = {
+      image      = "111122223333.dkr.ecr.eu-west-1.amazonaws.com/shop/import:2.0.1"
+      vcpus      = 0.75
+      memory_mib = 1536
+      sidecars = {
+        proxy = { image = "111122223333.dkr.ecr.eu-west-1.amazonaws.com/shop/proxy:1.0.0", vcpus = 0.25, memory_mib = 512 }
+      }
+      parameters = { file = "none" }
+      command    = ["import", "Ref::file"]
+    }
+
+    simulation = {
+      image               = "111122223333.dkr.ecr.eu-west-1.amazonaws.com/shop/simulation:3.2.0"
+      runs_on             = "ec2"
+      nodes               = 4
+      vcpus               = 8
+      memory_mib          = 30000
+      timeout_seconds     = 21600
+      scheduling_priority = 10
+    }
+
+    training = {
+      image           = "111122223333.dkr.ecr.eu-west-1.amazonaws.com/shop/training:1.1.0"
+      runs_on         = "eks"
+      service_account = "training"
+      user            = "1000"
     }
   }
-}
 
-output "job_queue_arns" {
-  value = module.batch.job_queue_arns
-}
+  schedules = {
+    every-night = {
+      expression     = "cron(0 2 * * ? *)"
+      timezone       = "Europe/Dublin"
+      job_queue      = "reports"
+      job_definition = "daily"
+      environment    = { LOG_LEVEL = "debug" }
+    }
+    simulation = {
+      expression       = "rate(1 day)"
+      job_queue        = "heavy"
+      job_definition   = "simulation"
+      share_identifier = "finance"
+    }
+  }
 
-output "job_definition_arns" {
-  value = module.batch.job_definition_arns
+  events = {
+    new-file = {
+      pattern               = jsonencode({ source = ["aws.s3"], detail-type = ["Object Created"], detail = { bucket = { name = ["shop-prod-uploads"] } } })
+      job_queue             = "reports"
+      job_definition        = "import"
+      parameters_from_event = { file = "$.detail.object.key" }
+    }
+  }
+
+  dead_letter_queue = { arn = module.failed_starts.arn, kms_key_arn = module.kms.arn }
+  logs              = { retention_in_days = 30 }
+
+  alarms = { create = true, sns_topic_arn = module.alerts.arn, thresholds = { reports_long_jobs = 3600000 } }
+  alerts = { failed = { sns_topic_arn = module.alerts.arn, job_queues = ["reports", "heavy"] } }
 }

@@ -65,31 +65,26 @@ module "query_knowledge_base" {
   name        = "query-knowledge-base"
   kms_key_arn = local.kms_key_arn
 
-  package = {
-    s3_bucket = "shop-artifacts"
-    s3_key    = "query-knowledge-base/1.0.0.zip"
-    runtime   = "python3.13"
-    handler   = "query_knowledge_base.handler"
+  runtime               = "python3.14"
+  handler               = "query_knowledge_base.handler"
+  environment_variables = { KNOWLEDGE_BASE_ID = module.bedrock.knowledge_base_id }
+
+  code = {
+    managed_by = "terraform"
+    s3         = { bucket = "shop-artifacts", key = "query-knowledge-base/1.0.0.zip" }
   }
 
-  function = {
-    timeout               = 30
-    environment_variables = { KNOWLEDGE_BASE_ID = module.bedrock.knowledge_base_id }
-  }
-
-  role = {
-    inline_policies = {
-      retrieve = jsonencode({
-        Version = "2012-10-17"
-        Statement = [
-          {
-            Effect   = "Allow"
-            Action   = "bedrock:Retrieve"
-            Resource = module.bedrock.knowledge_base_arn
-          },
-        ]
-      })
-    }
+  inline_policies = {
+    retrieve = jsonencode({
+      Version = "2012-10-17"
+      Statement = [
+        {
+          Effect   = "Allow"
+          Action   = "bedrock:Retrieve"
+          Resource = module.bedrock.knowledge_base_arn
+        },
+      ]
+    })
   }
 }
 
@@ -121,7 +116,7 @@ module "agent" {
     description = "Tools of the shop assistant."
     lambda_targets = {
       handbook = {
-        lambda_arn  = module.query_knowledge_base.arn
+        lambda_arn  = module.query_knowledge_base.alias_arn
         description = "Company handbook."
         tools = {
           search = {

@@ -1,79 +1,60 @@
 output "id" {
-  description = "Function ID (the function name)."
-  value       = aws_lambda_function.this.id
+  description = "Name of the function."
+  type        = string
+  value       = local.function.function_name
 }
 
 output "arn" {
-  description = "Unqualified function ARN."
-  value       = aws_lambda_function.this.arn
-}
-
-output "name" {
-  description = "Function name <application>-<environment>-<name>."
-  value       = aws_lambda_function.this.function_name
-}
-
-output "role_arn" {
-  description = "Execution role ARN. Pass it to integration/sqs producers or consumers, security/secrets-manager reader_arns, compute/ecr pull_principal_arns and storage/efs client_role_arns."
-  value       = module.role.arn
-}
-
-output "role_name" {
-  description = "Execution role name <application>-<environment>-<name>-exec (hash-truncated above 64 characters)."
-  value       = module.role.name
-}
-
-output "invoke_arn" {
-  description = "API Gateway invoke ARN of the stable target: the alias when alias.create, else the function. The invokers permissions use the same qualifier."
-  value       = var.alias.create ? one(aws_lambda_alias.this[*].invoke_arn) : aws_lambda_function.this.invoke_arn
-}
-
-output "qualified_arn" {
-  description = "ARN of the latest published version. Changes on every code or configuration change; use alias_arn for stable references."
-  value       = aws_lambda_function.this.qualified_arn
+  description = "ARN of the function without a version, for policies. To call it, use alias_arn."
+  type        = string
+  value       = local.function.arn
 }
 
 output "alias_arn" {
-  description = "Alias ARN. Null when alias.create = false."
-  value       = one(aws_lambda_alias.this[*].arn)
+  description = "ARN that callers use, for integration/eventbridge/rules, integration/sns, storage/s3 and all other modules that call a function. It is the ARN of the alias, or of the function with capacity_provider."
+  type        = string
+  value       = local.target
+  depends_on  = [aws_lambda_provisioned_concurrency_config.this, aws_lambda_function_scaling_config.this]
 }
 
-output "version" {
-  description = "Latest published version number."
-  value       = aws_lambda_function.this.version
+output "invoke_arn" {
+  description = "Address of the alias for API Gateway, for integration/api-gateway/rest and http."
+  type        = string
+  value       = local.managed ? local.function.invoke_arn : local.alias.invoke_arn
 }
 
 output "function_url" {
-  description = "HTTPS function URL. Null when function_url.create = false."
+  description = "HTTPS address of the function, for network/cloudfront. Null without function_url."
+  type        = string
   value       = one(aws_lambda_function_url.this[*].function_url)
 }
 
-output "log_group_name" {
-  description = "Log group name /aws/lambda/<function name>."
-  value       = module.log_group.name
+output "role_arn" {
+  description = "ARN of the role of the function, for policies of buckets, queues, keys and secrets."
+  type        = string
+  value       = module.role.arn
 }
 
-output "log_group_arn" {
-  description = "Log group ARN without the :* suffix."
-  value       = module.log_group.arn
+output "deployer_role_arn" {
+  description = "ARN of the role for your pipeline. Null without deployer."
+  type        = string
+  value       = one(module.deployer_role[*].arn)
 }
 
-output "security_group_id" {
-  description = "ID of the module-owned security group. Null without network."
-  value       = one(aws_security_group.this[*].id)
+output "capacity_provider_arn" {
+  description = "ARN of the capacity provider that the module made, for capacity_provider.arn of other functions. Null without one."
+  type        = string
+  value       = one(aws_lambda_capacity_provider.this[*].arn)
 }
 
-output "event_source_mapping_arns" {
-  description = "Map of event_sources key to event source mapping ARN. Empty when there are none."
-  value       = { for key, mapping in aws_lambda_event_source_mapping.this : key => mapping.arn }
-}
-
-output "kms_key_arn" {
-  description = "The caller's KMS key ARN, read back by the inline key check."
-  value       = data.aws_kms_key.this.arn
+output "layer_arns" {
+  description = "Label to ARN of the layers that the module made, for layer_arns of other functions."
+  type        = map(string)
+  value       = { for label, layer in aws_lambda_layer_version.this : label => layer.arn }
 }
 
 output "alarm_arns" {
-  description = "Map of alarm key to alarm ARN. Empty when alarms are off."
-  value       = var.alarms.create ? module.alarms[0].alarm_arns : {}
+  description = "Alarm key to ARN, for a composite alarm."
+  type        = map(string)
+  value       = module.alarms.alarm_arns
 }

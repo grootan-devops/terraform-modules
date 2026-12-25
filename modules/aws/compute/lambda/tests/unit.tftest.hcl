@@ -1,2758 +1,3279 @@
-# Unit tests for compute/lambda. Mock provider only: no AWS calls, account 111122223333, Region
-# us-east-1. Positive runs B1 to B9 and T1 to T9, then one negative run per rule (V01 to V52 and the
-# inline key check), each with expect_failures on the variable, data source or resource that owns
-# the rule. Runs that read computed attributes use command = apply under the mock.
+variables {
+  application = "shop"
+  environment = "prod"
+  name        = "orders"
+  runtime     = "nodejs24.x"
+  kms_key_arn = "arn:aws:kms:us-east-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
+}
 
 mock_provider "aws" {
   mock_data "aws_caller_identity" {
-    defaults = {
-      account_id = "111122223333"
-      arn        = "arn:aws:iam::111122223333:role/terraform"
-      user_id    = "AROAEXAMPLEID:terraform"
-    }
+    defaults = { account_id = "111122223333" }
   }
 
   mock_data "aws_partition" {
-    defaults = {
-      partition          = "aws"
-      dns_suffix         = "amazonaws.com"
-      reverse_dns_prefix = "com.amazonaws"
-    }
+    defaults = { partition = "aws", dns_suffix = "amazonaws.com" }
   }
 
   mock_data "aws_region" {
-    defaults = {
-      region      = "us-east-1"
-      name        = "us-east-1"
-      description = "US East (N. Virginia)"
-      endpoint    = "ec2.us-east-1.amazonaws.com"
-    }
+    defaults = { region = "us-east-1" }
   }
 
-  # Read by this module's inline key check and by the log-group child's own check.
   mock_data "aws_kms_key" {
-    defaults = {
-      arn            = "arn:aws:kms:us-east-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
-      key_state      = "Enabled"
-      enabled        = true
-      key_manager    = "CUSTOMER"
-      key_spec       = "SYMMETRIC_DEFAULT"
-      key_usage      = "ENCRYPT_DECRYPT"
-      aws_account_id = "111122223333"
-    }
-  }
-
-  mock_data "aws_subnet" {
-    defaults = {
-      vpc_id            = "vpc-0123456789abcdef0"
-      availability_zone = "us-east-1a"
-      ipv6_cidr_block   = ""
-      ipv6_native       = false
-    }
-  }
-
-  mock_resource "aws_lambda_function" {
-    defaults = {
-      arn           = "arn:aws:lambda:us-east-1:111122223333:function:shop-dev-worker"
-      invoke_arn    = "arn:aws:apigateway:us-east-1:lambda:path/2015-03-31/functions/arn:aws:lambda:us-east-1:111122223333:function:shop-dev-worker/invocations"
-      qualified_arn = "arn:aws:lambda:us-east-1:111122223333:function:shop-dev-worker:1"
-      version       = "1"
-    }
-  }
-
-  mock_resource "aws_lambda_alias" {
-    defaults = {
-      arn        = "arn:aws:lambda:us-east-1:111122223333:function:shop-dev-worker:live"
-      invoke_arn = "arn:aws:apigateway:us-east-1:lambda:path/2015-03-31/functions/arn:aws:lambda:us-east-1:111122223333:function:shop-dev-worker:live/invocations"
-    }
+    defaults = { enabled = true, key_state = "Enabled", key_manager = "CUSTOMER", key_spec = "SYMMETRIC_DEFAULT", key_usage = "ENCRYPT_DECRYPT", arn = "arn:aws:kms:us-east-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e", aws_account_id = "111122223333" }
   }
 
   mock_resource "aws_iam_role" {
-    defaults = {
-      arn       = "arn:aws:iam::111122223333:role/shop-dev-worker-exec"
-      unique_id = "AROAEXAMPLEROLEID0001"
-    }
+    defaults = { arn = "arn:aws:iam::111122223333:role/mocked" }
   }
 
   mock_resource "aws_cloudwatch_log_group" {
-    defaults = {
-      arn = "arn:aws:logs:us-east-1:111122223333:log-group:/aws/lambda/shop-dev-worker"
-    }
+    defaults = { arn = "arn:aws:logs:us-east-1:111122223333:log-group:/aws/lambda/shop-prod-orders" }
+  }
+
+  mock_resource "aws_lambda_function" {
+    defaults = { arn = "arn:aws:lambda:us-east-1:111122223333:function:shop-prod-orders", version = "1", invoke_arn = "invoke-function" }
+  }
+
+  mock_resource "aws_lambda_alias" {
+    defaults = { arn = "arn:aws:lambda:us-east-1:111122223333:function:shop-prod-orders:live", invoke_arn = "invoke-alias" }
   }
 
   mock_resource "aws_cloudwatch_metric_alarm" {
-    defaults = {
-      arn = "arn:aws:cloudwatch:us-east-1:111122223333:alarm:shop-dev-worker"
-    }
+    defaults = { arn = "arn:aws:cloudwatch:us-east-1:111122223333:alarm:mocked" }
   }
 
-  mock_resource "aws_lambda_event_source_mapping" {
-    defaults = {
-      arn = "arn:aws:lambda:us-east-1:111122223333:event-source-mapping:00000000-0000-0000-0000-000000000000"
-    }
+  mock_resource "aws_cloudwatch_event_rule" {
+    defaults = { arn = "arn:aws:events:us-east-1:111122223333:rule/mocked" }
   }
 
-  mock_resource "aws_lambda_function_url" {
-    defaults = {
-      function_url = "https://example.lambda-url.us-east-1.on.aws/"
-    }
+  mock_resource "aws_lambda_capacity_provider" {
+    defaults = { arn = "arn:aws:lambda:us-east-1:111122223333:capacity-provider:shop-prod-orders" }
   }
 
-  mock_resource "aws_security_group" {
-    defaults = {
-      id      = "sg-0123456789abcdef0"
-      ingress = []
-      egress  = []
-    }
+  mock_resource "aws_lambda_layer_version" {
+    defaults = { arn = "arn:aws:lambda:us-east-1:111122223333:layer:shop-prod-orders-shared:3", layer_arn = "arn:aws:lambda:us-east-1:111122223333:layer:shop-prod-orders-shared", version = "3" }
   }
 }
 
-# The second subnet sits in another AZ so ha.multi_az passes by default.
-override_data {
-  target = data.aws_subnet.network["1"]
-  values = {
-    vpc_id            = "vpc-0123456789abcdef0"
-    availability_zone = "us-east-1b"
-    ipv6_cidr_block   = ""
-    ipv6_native       = false
+mock_provider "aws" {
+  alias = "china"
+
+  mock_data "aws_caller_identity" {
+    defaults = { account_id = "111122223333" }
+  }
+
+  mock_data "aws_partition" {
+    defaults = { partition = "aws-cn", dns_suffix = "amazonaws.com.cn" }
+  }
+
+  mock_data "aws_region" {
+    defaults = { region = "cn-north-1" }
+  }
+
+  mock_data "aws_kms_key" {
+    defaults = { enabled = true, key_state = "Enabled", key_manager = "CUSTOMER", key_spec = "SYMMETRIC_DEFAULT", key_usage = "ENCRYPT_DECRYPT", arn = "arn:aws-cn:kms:cn-north-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e", aws_account_id = "111122223333" }
+  }
+
+  mock_resource "aws_iam_role" {
+    defaults = { arn = "arn:aws-cn:iam::111122223333:role/mocked" }
+  }
+
+  mock_resource "aws_cloudwatch_log_group" {
+    defaults = { arn = "arn:aws-cn:logs:cn-north-1:111122223333:log-group:/aws/lambda/shop-prod-orders" }
+  }
+
+  mock_resource "aws_lambda_function" {
+    defaults = { arn = "arn:aws-cn:lambda:cn-north-1:111122223333:function:shop-prod-orders", version = "1", invoke_arn = "invoke-function" }
+  }
+
+  mock_resource "aws_lambda_alias" {
+    defaults = { arn = "arn:aws-cn:lambda:cn-north-1:111122223333:function:shop-prod-orders:live", invoke_arn = "invoke-alias" }
+  }
+
+  mock_resource "aws_cloudwatch_metric_alarm" {
+    defaults = { arn = "arn:aws-cn:cloudwatch:cn-north-1:111122223333:alarm:mocked" }
+  }
+
+  mock_resource "aws_cloudwatch_event_rule" {
+    defaults = { arn = "arn:aws-cn:events:cn-north-1:111122223333:rule/mocked" }
+  }
+
+  mock_resource "aws_lambda_capacity_provider" {
+    defaults = { arn = "arn:aws-cn:lambda:cn-north-1:111122223333:capacity-provider:shop-prod-orders" }
+  }
+
+  mock_resource "aws_lambda_layer_version" {
+    defaults = { arn = "arn:aws-cn:lambda:cn-north-1:111122223333:layer:shop-prod-orders-shared:3", layer_arn = "arn:aws-cn:lambda:cn-north-1:111122223333:layer:shop-prod-orders-shared", version = "3" }
   }
 }
 
-variables {
-  application = "shop"
-  environment = "dev"
-  name        = "worker"
-  kms_key_arn = "arn:aws:kms:us-east-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
-  package = {
-    s3_bucket = "shop-artifacts"
-    s3_key    = "worker.zip"
-    runtime   = "python3.13"
-    handler   = "app.handler"
+mock_provider "aws" {
+  alias = "disabled"
+
+  mock_data "aws_caller_identity" {
+    defaults = { account_id = "111122223333" }
+  }
+
+  mock_data "aws_partition" {
+    defaults = { partition = "aws", dns_suffix = "amazonaws.com" }
+  }
+
+  mock_data "aws_region" {
+    defaults = { region = "us-east-1" }
+  }
+
+  mock_data "aws_kms_key" {
+    defaults = { enabled = true, key_state = "Disabled", key_manager = "CUSTOMER", key_spec = "SYMMETRIC_DEFAULT", key_usage = "ENCRYPT_DECRYPT", arn = "arn:aws:kms:us-east-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e", aws_account_id = "111122223333" }
+  }
+
+  mock_resource "aws_iam_role" {
+    defaults = { arn = "arn:aws:iam::111122223333:role/mocked" }
+  }
+
+  mock_resource "aws_cloudwatch_log_group" {
+    defaults = { arn = "arn:aws:logs:us-east-1:111122223333:log-group:/aws/lambda/shop-prod-orders" }
+  }
+
+  mock_resource "aws_lambda_function" {
+    defaults = { arn = "arn:aws:lambda:us-east-1:111122223333:function:shop-prod-orders", version = "1", invoke_arn = "invoke-function" }
+  }
+
+  mock_resource "aws_lambda_alias" {
+    defaults = { arn = "arn:aws:lambda:us-east-1:111122223333:function:shop-prod-orders:live", invoke_arn = "invoke-alias" }
+  }
+
+  mock_resource "aws_cloudwatch_metric_alarm" {
+    defaults = { arn = "arn:aws:cloudwatch:us-east-1:111122223333:alarm:mocked" }
+  }
+
+  mock_resource "aws_cloudwatch_event_rule" {
+    defaults = { arn = "arn:aws:events:us-east-1:111122223333:rule/mocked" }
+  }
+
+  mock_resource "aws_lambda_capacity_provider" {
+    defaults = { arn = "arn:aws:lambda:us-east-1:111122223333:capacity-provider:shop-prod-orders" }
+  }
+
+  mock_resource "aws_lambda_layer_version" {
+    defaults = { arn = "arn:aws:lambda:us-east-1:111122223333:layer:shop-prod-orders-shared:3", layer_arn = "arn:aws:lambda:us-east-1:111122223333:layer:shop-prod-orders-shared", version = "3" }
   }
 }
 
-# ---------------------------------------------------------------------------------------------
-# B1 to B9
-# ---------------------------------------------------------------------------------------------
+mock_provider "aws" {
+  alias = "rsa"
 
-run "b1_defaults" {
-  command = apply
+  mock_data "aws_caller_identity" {
+    defaults = { account_id = "111122223333" }
+  }
+
+  mock_data "aws_partition" {
+    defaults = { partition = "aws", dns_suffix = "amazonaws.com" }
+  }
+
+  mock_data "aws_region" {
+    defaults = { region = "us-east-1" }
+  }
+
+  mock_data "aws_kms_key" {
+    defaults = { enabled = true, key_state = "Enabled", key_manager = "CUSTOMER", key_spec = "RSA_2048", key_usage = "ENCRYPT_DECRYPT", arn = "arn:aws:kms:us-east-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e", aws_account_id = "111122223333" }
+  }
+
+  mock_resource "aws_iam_role" {
+    defaults = { arn = "arn:aws:iam::111122223333:role/mocked" }
+  }
+
+  mock_resource "aws_cloudwatch_log_group" {
+    defaults = { arn = "arn:aws:logs:us-east-1:111122223333:log-group:/aws/lambda/shop-prod-orders" }
+  }
+
+  mock_resource "aws_lambda_function" {
+    defaults = { arn = "arn:aws:lambda:us-east-1:111122223333:function:shop-prod-orders", version = "1", invoke_arn = "invoke-function" }
+  }
+
+  mock_resource "aws_lambda_alias" {
+    defaults = { arn = "arn:aws:lambda:us-east-1:111122223333:function:shop-prod-orders:live", invoke_arn = "invoke-alias" }
+  }
+
+  mock_resource "aws_cloudwatch_metric_alarm" {
+    defaults = { arn = "arn:aws:cloudwatch:us-east-1:111122223333:alarm:mocked" }
+  }
+
+  mock_resource "aws_cloudwatch_event_rule" {
+    defaults = { arn = "arn:aws:events:us-east-1:111122223333:rule/mocked" }
+  }
+
+  mock_resource "aws_lambda_capacity_provider" {
+    defaults = { arn = "arn:aws:lambda:us-east-1:111122223333:capacity-provider:shop-prod-orders" }
+  }
+
+  mock_resource "aws_lambda_layer_version" {
+    defaults = { arn = "arn:aws:lambda:us-east-1:111122223333:layer:shop-prod-orders-shared:3", layer_arn = "arn:aws:lambda:us-east-1:111122223333:layer:shop-prod-orders-shared", version = "3" }
+  }
+}
+
+mock_provider "aws" {
+  alias = "elsewhere"
+
+  mock_data "aws_caller_identity" {
+    defaults = { account_id = "111122223333" }
+  }
+
+  mock_data "aws_partition" {
+    defaults = { partition = "aws", dns_suffix = "amazonaws.com" }
+  }
+
+  mock_data "aws_region" {
+    defaults = { region = "us-east-1" }
+  }
+
+  mock_data "aws_kms_key" {
+    defaults = { enabled = true, key_state = "Enabled", key_manager = "CUSTOMER", key_spec = "SYMMETRIC_DEFAULT", key_usage = "ENCRYPT_DECRYPT", arn = "arn:aws:kms:eu-west-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e", aws_account_id = "111122223333" }
+  }
+
+  mock_resource "aws_iam_role" {
+    defaults = { arn = "arn:aws:iam::111122223333:role/mocked" }
+  }
+
+  mock_resource "aws_cloudwatch_log_group" {
+    defaults = { arn = "arn:aws:logs:us-east-1:111122223333:log-group:/aws/lambda/shop-prod-orders" }
+  }
+
+  mock_resource "aws_lambda_function" {
+    defaults = { arn = "arn:aws:lambda:us-east-1:111122223333:function:shop-prod-orders", version = "1", invoke_arn = "invoke-function" }
+  }
+
+  mock_resource "aws_lambda_alias" {
+    defaults = { arn = "arn:aws:lambda:us-east-1:111122223333:function:shop-prod-orders:live", invoke_arn = "invoke-alias" }
+  }
+
+  mock_resource "aws_cloudwatch_metric_alarm" {
+    defaults = { arn = "arn:aws:cloudwatch:us-east-1:111122223333:alarm:mocked" }
+  }
+
+  mock_resource "aws_cloudwatch_event_rule" {
+    defaults = { arn = "arn:aws:events:us-east-1:111122223333:rule/mocked" }
+  }
+
+  mock_resource "aws_lambda_capacity_provider" {
+    defaults = { arn = "arn:aws:lambda:us-east-1:111122223333:capacity-provider:shop-prod-orders" }
+  }
+
+  mock_resource "aws_lambda_layer_version" {
+    defaults = { arn = "arn:aws:lambda:us-east-1:111122223333:layer:shop-prod-orders-shared:3", layer_arn = "arn:aws:lambda:us-east-1:111122223333:layer:shop-prod-orders-shared", version = "3" }
+  }
+}
+
+mock_provider "aws" {
+  alias = "one_zone"
+
+  mock_data "aws_caller_identity" {
+    defaults = { account_id = "111122223333" }
+  }
+
+  mock_data "aws_partition" {
+    defaults = { partition = "aws", dns_suffix = "amazonaws.com" }
+  }
+
+  mock_data "aws_region" {
+    defaults = { region = "us-east-1" }
+  }
+
+  mock_data "aws_kms_key" {
+    defaults = { enabled = true, key_state = "Enabled", key_manager = "CUSTOMER", key_spec = "SYMMETRIC_DEFAULT", key_usage = "ENCRYPT_DECRYPT", arn = "arn:aws:kms:us-east-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e", aws_account_id = "111122223333" }
+  }
+
+  mock_data "aws_subnet" {
+    defaults = { availability_zone = "us-east-1a" }
+  }
+
+  mock_resource "aws_iam_role" {
+    defaults = { arn = "arn:aws:iam::111122223333:role/mocked" }
+  }
+
+  mock_resource "aws_cloudwatch_log_group" {
+    defaults = { arn = "arn:aws:logs:us-east-1:111122223333:log-group:/aws/lambda/shop-prod-orders" }
+  }
+
+  mock_resource "aws_lambda_function" {
+    defaults = { arn = "arn:aws:lambda:us-east-1:111122223333:function:shop-prod-orders", version = "1", invoke_arn = "invoke-function" }
+  }
+
+  mock_resource "aws_lambda_alias" {
+    defaults = { arn = "arn:aws:lambda:us-east-1:111122223333:function:shop-prod-orders:live", invoke_arn = "invoke-alias" }
+  }
+
+  mock_resource "aws_cloudwatch_metric_alarm" {
+    defaults = { arn = "arn:aws:cloudwatch:us-east-1:111122223333:alarm:mocked" }
+  }
+
+  mock_resource "aws_cloudwatch_event_rule" {
+    defaults = { arn = "arn:aws:events:us-east-1:111122223333:rule/mocked" }
+  }
+
+  mock_resource "aws_lambda_capacity_provider" {
+    defaults = { arn = "arn:aws:lambda:us-east-1:111122223333:capacity-provider:shop-prod-orders" }
+  }
+
+  mock_resource "aws_lambda_layer_version" {
+    defaults = { arn = "arn:aws:lambda:us-east-1:111122223333:layer:shop-prod-orders-shared:3", layer_arn = "arn:aws:lambda:us-east-1:111122223333:layer:shop-prod-orders-shared", version = "3" }
+  }
+}
+
+mock_provider "archive" {
+  mock_data "archive_file" {
+    defaults = { output_path = "./starter.zip" }
+  }
+}
+
+run "defaults" {
+  command   = apply
+  state_key = "main"
 
   assert {
-    condition     = aws_lambda_function.this.function_name == "shop-dev-worker" && output.name == "shop-dev-worker"
-    error_message = "The function name is <application>-<environment>-<name>."
+    condition     = aws_lambda_function.pipeline[0].function_name == "shop-prod-orders" && aws_lambda_function.pipeline[0].package_type == "Zip" && aws_lambda_function.pipeline[0].runtime == "nodejs24.x" && aws_lambda_function.pipeline[0].handler == "index.handler" && endswith(aws_lambda_function.pipeline[0].filename, "/.terraform/shop-prod-orders-starter.zip") && aws_lambda_function.pipeline[0].description == "shop-prod-orders"
+    error_message = "The starter function is wrong."
   }
 
   assert {
-    condition     = aws_lambda_function.this.publish && aws_lambda_function.this.package_type == "Zip"
-    error_message = "publish is always true and an S3 package is a Zip package."
+    condition     = aws_lambda_function.pipeline[0].architectures[0] == "arm64" && aws_lambda_function.pipeline[0].memory_size == 128 && aws_lambda_function.pipeline[0].timeout == 30 && aws_lambda_function.pipeline[0].ephemeral_storage[0].size == 512 && aws_lambda_function.pipeline[0].reserved_concurrent_executions == -1 && aws_lambda_function.pipeline[0].publish == true && aws_lambda_function.pipeline[0].publish_to == null
+    error_message = "The sizes are wrong."
   }
 
   assert {
-    condition     = aws_lambda_function.this.kms_key_arn == var.kms_key_arn && aws_lambda_function.this.source_kms_key_arn == var.kms_key_arn
-    error_message = "The function and its Zip source package are encrypted with kms_key_arn."
+    condition     = aws_lambda_function.pipeline[0].kms_key_arn == "arn:aws:kms:us-east-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e" && aws_lambda_function.pipeline[0].source_kms_key_arn == "arn:aws:kms:us-east-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
+    error_message = "The key is not used."
   }
 
   assert {
-    condition     = output.log_group_name == "/aws/lambda/shop-dev-worker" && aws_lambda_function.this.logging_config[0].log_group == "/aws/lambda/shop-dev-worker"
-    error_message = "The log group is /aws/lambda/<function name> and the function logs to it."
+    condition     = aws_lambda_function.pipeline[0].logging_config[0].log_format == "JSON" && aws_lambda_function.pipeline[0].logging_config[0].log_group == "/aws/lambda/shop-prod-orders" && aws_lambda_function.pipeline[0].tracing_config[0].mode == "PassThrough"
+    error_message = "Logs or traces are wrong."
   }
 
   assert {
-    condition     = aws_lambda_function.this.tags == tomap({ Application = "shop", Environment = "dev", Name = "shop-dev-worker", ManagedBy = "Terraform" })
-    error_message = "The function carries exactly the four mandatory tags."
+    condition     = length(aws_lambda_function.pipeline[0].environment) == 0 && length(aws_lambda_function.pipeline[0].vpc_config) == 0 && length(aws_lambda_function.pipeline[0].file_system_config) == 0 && length(aws_lambda_function.pipeline[0].snap_start) == 0 && length(aws_lambda_function.pipeline[0].durable_config) == 0 && length(aws_lambda_function.pipeline[0].tenancy_config) == 0 && length(aws_lambda_function.pipeline[0].capacity_provider_config) == 0 && length(aws_lambda_function.pipeline[0].accelerator_config) == 0 && length(aws_lambda_function.pipeline[0].image_config) == 0 && length(aws_lambda_function.pipeline[0].layers) == 0
+    error_message = "An optional block is on."
+  }
+
+  assert {
+    condition     = jsonencode([for key in ["Application", "Environment", "ManagedBy", "Name"] : aws_lambda_function.pipeline[0].tags[key]]) == jsonencode(["shop", "prod", "Terraform", "shop-prod-orders"])
+    error_message = "The tags are wrong."
+  }
+
+  assert {
+    condition     = length(aws_lambda_function.terraform) == 0 && length(aws_lambda_alias.terraform) == 0 && aws_lambda_alias.pipeline[0].name == "live"
+    error_message = "The alias is wrong."
   }
 
   assert {
     condition     = aws_lambda_function_recursion_config.this.recursive_loop == "Terminate"
-    error_message = "Recursion detection is pinned to Terminate."
+    error_message = "Loops are not stopped."
   }
 
   assert {
-    condition     = length(aws_lambda_alias.this) == 1 && aws_lambda_alias.this[0].name == "live" && output.alias_arn == aws_lambda_alias.this[0].arn
-    error_message = "The alias live is created by default."
+    condition     = length(aws_lambda_function_url.this) + length(aws_lambda_permission.invoke) + length(aws_lambda_permission.url) + length(aws_lambda_resource_policy.this) == 0
+    error_message = "Somebody may call the function."
   }
 
   assert {
-    condition     = output.invoke_arn == aws_lambda_alias.this[0].invoke_arn
-    error_message = "invoke_arn is the alias invoke ARN when the alias exists."
+    condition     = length(aws_lambda_event_source_mapping.this) + length(aws_lambda_function_event_invoke_config.this) + length(aws_lambda_provisioned_concurrency_config.this) + length(aws_lambda_invocation.this) + length(aws_lambda_layer_version.this) + length(aws_lambda_capacity_provider.this) + length(aws_lambda_function_scaling_config.this) + length(aws_lambda_runtime_management_config.this) + length(module.deployer_role) + length(module.operator_role) + length(local.alarms) + length(aws_cloudwatch_event_rule.alert) == 0
+    error_message = "An optional resource is on."
   }
 
   assert {
-    condition     = length(aws_lambda_function_url.this) == 0 && output.function_url == null
-    error_message = "No function URL by default."
-  }
-
-  assert {
-    condition     = length(aws_security_group.this) == 0 && output.security_group_id == null && length(aws_lambda_function.this.vpc_config) == 0
-    error_message = "No security group and no VPC attachment by default."
-  }
-
-  assert {
-    condition     = output.alarm_arns == {} && length(module.alarms) == 0
-    error_message = "Alarms are off by default."
-  }
-
-  assert {
-    condition     = output.event_source_mapping_arns == {} && length(aws_lambda_permission.invoker) == 0 && length(aws_lambda_permission.function_url) == 0
-    error_message = "No mappings and no permissions by default."
-  }
-
-  assert {
-    condition     = toset(keys(aws_lambda_function_event_invoke_config.this)) == toset(["alias", "latest"]) && aws_lambda_function_event_invoke_config.this["alias"].qualifier == "live" && aws_lambda_function_event_invoke_config.this["latest"].maximum_retry_attempts == 2 && aws_lambda_function_event_invoke_config.this["latest"].maximum_event_age_in_seconds == 21600 && length(aws_lambda_function_event_invoke_config.this["latest"].destination_config) == 0
-    error_message = "Async invoke configs exist for the function and the alias with the defaults and no destination."
-  }
-
-  assert {
-    condition     = toset(keys(local.inline_policies)) == toset(["logs"]) && jsondecode(local.inline_policies["logs"]).Statement[0].Resource == "arn:aws:logs:us-east-1:111122223333:log-group:/aws/lambda/shop-dev-worker:*"
-    error_message = "Only the logs policy is generated by default, scoped to the function's log group streams."
-  }
-
-  assert {
-    condition     = output.role_arn == "arn:aws:iam::111122223333:role/shop-dev-worker-exec" && output.kms_key_arn == var.kms_key_arn
-    error_message = "role_arn comes from the role child and kms_key_arn is read back."
-  }
-
-  assert {
-    condition     = aws_lambda_function.this.memory_size == 128 && aws_lambda_function.this.timeout == 30 && aws_lambda_function.this.ephemeral_storage[0].size == 512 && aws_lambda_function.this.architectures == tolist(["x86_64"]) && aws_lambda_function.this.tracing_config[0].mode == "PassThrough" && aws_lambda_function.this.reserved_concurrent_executions == -1
-    error_message = "Function defaults: 128 MB, 30 s, 512 MB storage, x86_64, PassThrough, unreserved."
-  }
-
-  assert {
-    condition     = aws_lambda_function.this.logging_config[0].log_format == "JSON" && aws_lambda_function.this.timeouts.delete == "60m" && aws_lambda_function.this.skip_destroy == false
-    error_message = "JSON logs, a 60 minute delete timeout and skip_destroy = false."
+    condition     = jsonencode([for item in local.statements : try(item.Sid, "-")]) == jsonencode(["WriteLogs"]) && one([for item in local.statements : item if try(item.Sid, "-") == "WriteLogs"]).Resource == "${module.log_group.arn}:*"
+    error_message = "The role may do more than write logs."
   }
 }
 
-run "b1_mandatory_tags_on_every_resource" {
-  command = apply
+run "outputs" {
+  command   = apply
+  state_key = "main"
+
+  assert {
+    condition     = output.id == "shop-prod-orders" && output.arn == "arn:aws:lambda:us-east-1:111122223333:function:shop-prod-orders" && output.alias_arn == "arn:aws:lambda:us-east-1:111122223333:function:shop-prod-orders:live" && output.invoke_arn == "invoke-alias" && output.role_arn == "arn:aws:iam::111122223333:role/mocked"
+    error_message = "The main outputs are wrong."
+  }
+
+  assert {
+    condition     = output.function_url == null && output.deployer_role_arn == null && output.capacity_provider_arn == null && length(output.layer_arns) == 0 && length(output.alarm_arns) == 0
+    error_message = "The optional outputs are not empty."
+  }
+}
+
+run "starter_python" {
+  command   = apply
+  state_key = "starter_python"
 
   variables {
-    network = {
-      vpc_id       = "vpc-0123456789abcdef0"
-      subnet_ids   = ["subnet-0aaaaaaaaaaaaaaaa", "subnet-0bbbbbbbbbbbbbbbb"]
-      egress_rules = { https = { from_port = 443, to_port = 443, cidr_ipv4 = "10.0.0.0/16" } }
+    runtime = "python3.14"
+    handler = "src/app.main"
+  }
+
+  assert {
+    condition     = data.archive_file.starter[0].source != null && local.starter_file == "src/app" && local.starter_function == "main"
+    error_message = "The starter does not fit the handler."
+  }
+
+  assert {
+    condition     = one(data.archive_file.starter[0].source).filename == "src/app.py" && strcontains(one(data.archive_file.starter[0].source).content, "def main(event, context)")
+    error_message = "The starter file is wrong."
+  }
+}
+
+run "starter_python_default" {
+  command   = apply
+  state_key = "starter_python_default"
+
+  variables {
+    runtime = "python3.14"
+  }
+
+  assert {
+    condition     = aws_lambda_function.pipeline[0].handler == "lambda_function.handler" && one(data.archive_file.starter[0].source).filename == "lambda_function.py"
+    error_message = "The default handler is wrong."
+  }
+}
+
+run "starter_node" {
+  command   = apply
+  state_key = "starter_node"
+
+  assert {
+    condition     = one(data.archive_file.starter[0].source).filename == "index.js" && strcontains(one(data.archive_file.starter[0].source).content, "exports.handler")
+    error_message = "The starter file is wrong."
+  }
+}
+
+run "nulls" {
+  command   = apply
+  state_key = "nulls"
+
+  variables {
+    description              = null
+    handler                  = null
+    tags                     = {}
+    reserved_concurrency     = null
+    provisioned_concurrency  = null
+    network                  = null
+    file_system              = null
+    async                    = null
+    function_url             = null
+    deployer                 = null
+    durable                  = null
+    capacity_provider        = null
+    invocation               = null
+    resource_policy          = null
+    permissions_boundary_arn = null
+    code                     = { managed_by = null, file = null, s3 = null, image = null }
+    logs                     = { retention_in_days = null, app_level = null }
+    alarms                   = { sns_topic_arn = null, disabled = null }
+  }
+
+  assert {
+    condition     = aws_lambda_function.pipeline[0].handler == "index.handler"
+    error_message = "Null changes the result."
+  }
+}
+
+run "from_s3" {
+  command   = apply
+  state_key = "terraform"
+
+  variables {
+    code = { managed_by = "terraform", s3 = { bucket = "shop-code", key = "orders/1.zip", version = "v1" } }
+  }
+
+  assert {
+    condition     = aws_lambda_function.terraform[0].s3_bucket == "shop-code" && aws_lambda_function.terraform[0].s3_key == "orders/1.zip" && aws_lambda_function.terraform[0].s3_object_version == "v1" && aws_lambda_function.terraform[0].filename == null && length(aws_lambda_function.pipeline) == 0 && length(data.archive_file.starter) == 0
+    error_message = "The code in S3 is wrong."
+  }
+
+  assert {
+    condition     = aws_lambda_function.terraform[0].handler == "index.handler" && aws_lambda_function.terraform[0].runtime == "nodejs24.x" && aws_lambda_function.terraform[0].kms_key_arn == "arn:aws:kms:us-east-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e" && aws_lambda_function.terraform[0].source_kms_key_arn == "arn:aws:kms:us-east-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e" && aws_lambda_function.terraform[0].publish == true && aws_lambda_function.terraform[0].publish_to == null && aws_lambda_function.terraform[0].package_type == "Zip" && aws_lambda_function.terraform[0].logging_config[0].log_group == "/aws/lambda/shop-prod-orders"
+    error_message = "The settings are wrong."
+  }
+
+  assert {
+    condition     = length(aws_lambda_alias.terraform) == 1 && length(aws_lambda_alias.pipeline) == 0 && aws_lambda_alias.terraform[0].function_version == "1"
+    error_message = "The alias does not follow the version."
+  }
+}
+
+run "from_file" {
+  command   = apply
+  state_key = "from_file"
+
+  variables {
+    code = { managed_by = "terraform", file = "tests/code.zip" }
+  }
+
+  assert {
+    condition     = aws_lambda_function.terraform[0].filename == "tests/code.zip" && aws_lambda_function.terraform[0].source_code_hash == filebase64sha256("tests/code.zip")
+    error_message = "The zip file is wrong."
+  }
+}
+
+run "canary" {
+  command   = apply
+  state_key = "canary"
+
+  variables {
+    code  = { managed_by = "terraform", s3 = { bucket = "shop-code", key = "orders/1.zip", version = "v1" } }
+    alias = { name = "stable", description = "For all callers", other_versions = { "4" = 0.1 } }
+  }
+
+  assert {
+    condition     = aws_lambda_alias.terraform[0].name == "stable" && aws_lambda_alias.terraform[0].description == "For all callers" && aws_lambda_alias.terraform[0].routing_config[0].additional_version_weights["4"] == 0.1
+    error_message = "The share of the other version is wrong."
+  }
+}
+
+run "pipeline_keeps_code_first" {
+  command   = apply
+  state_key = "keep"
+
+  variables {
+    code = { s3 = { bucket = "shop-code", key = "orders/1.zip", version = "v7" } }
+  }
+
+  assert {
+    condition     = aws_lambda_function.pipeline[0].s3_key == "orders/1.zip" && aws_lambda_function.pipeline[0].s3_object_version == "v7"
+    error_message = "The first code is wrong."
+  }
+}
+
+run "pipeline_keeps_code_second" {
+  command   = apply
+  state_key = "keep"
+
+  variables {
+    code        = { s3 = { bucket = "shop-code", key = "orders/2.zip" } }
+    memory_size = 256
+  }
+
+  assert {
+    condition     = aws_lambda_function.pipeline[0].s3_key == "orders/1.zip" && aws_lambda_function.pipeline[0].memory_size == 256
+    error_message = "Terraform changes the code of the pipeline."
+  }
+}
+
+run "terraform_releases_first" {
+  command   = apply
+  state_key = "release"
+
+  variables {
+    code = { managed_by = "terraform", s3 = { bucket = "shop-code", key = "orders/1.zip", version = "v1" } }
+  }
+
+  assert {
+    condition     = aws_lambda_function.terraform[0].s3_key == "orders/1.zip"
+    error_message = "The first code is wrong."
+  }
+}
+
+run "terraform_releases_second" {
+  command   = apply
+  state_key = "release"
+
+  variables {
+    code = { managed_by = "terraform", s3 = { bucket = "shop-code", key = "orders/2.zip", version = "v1" } }
+  }
+
+  assert {
+    condition     = aws_lambda_function.terraform[0].s3_key == "orders/2.zip"
+    error_message = "Terraform does not release."
+  }
+}
+
+run "image" {
+  command   = apply
+  state_key = "image"
+
+  variables {
+    runtime = null
+    code    = { image = { uri = "111122223333.dkr.ecr.us-east-1.amazonaws.com/shop/orders:1.0", command = ["app.handler"], entry_point = ["/run"], working_directory = "/app" } }
+  }
+
+  assert {
+    condition     = aws_lambda_function.pipeline[0].package_type == "Image" && aws_lambda_function.pipeline[0].image_uri == "111122223333.dkr.ecr.us-east-1.amazonaws.com/shop/orders:1.0" && aws_lambda_function.pipeline[0].runtime == null && aws_lambda_function.pipeline[0].handler == null && aws_lambda_function.pipeline[0].source_kms_key_arn == null && aws_lambda_function.pipeline[0].filename == null
+    error_message = "The image is wrong."
+  }
+
+  assert {
+    condition     = aws_lambda_function.pipeline[0].image_config[0].command[0] == "app.handler" && aws_lambda_function.pipeline[0].image_config[0].entry_point[0] == "/run" && aws_lambda_function.pipeline[0].image_config[0].working_directory == "/app"
+    error_message = "The start of the image is wrong."
+  }
+
+  assert {
+    condition     = one([for item in local.statements : item if try(item.Sid, "-") == "PullImage"]).Resource == "arn:aws:ecr:us-east-1:111122223333:repository/shop/orders"
+    error_message = "The role may read other images."
+  }
+}
+
+run "settings" {
+  command   = apply
+  state_key = "settings"
+
+  variables {
+    description             = "Books orders"
+    architecture            = "x86_64"
+    memory_size             = 10240
+    timeout                 = 1800
+    ephemeral_storage       = 10240
+    environment_variables   = { LOG_LEVEL = "info" }
+    reserved_concurrency    = 0
+    tracing                 = true
+    allow_recursion         = true
+    runtime_updates         = { mode = "Manual", version_arn = "arn:aws:lambda:us-east-1::runtime:abc" }
+    code_signing_config_arn = "arn:aws:lambda:us-east-1:111122223333:code-signing-config:csc-0123456789abcdef0"
+    logs                    = { retention_in_days = 30, infrequent = true, app_level = "DEBUG", system_level = "WARN" }
+    tags                    = { Team = "orders", Name = "other" }
+  }
+
+  assert {
+    condition     = aws_lambda_function.pipeline[0].description == "Books orders" && aws_lambda_function.pipeline[0].architectures[0] == "x86_64" && aws_lambda_function.pipeline[0].memory_size == 10240 && aws_lambda_function.pipeline[0].timeout == 1800 && aws_lambda_function.pipeline[0].ephemeral_storage[0].size == 10240 && aws_lambda_function.pipeline[0].environment[0].variables["LOG_LEVEL"] == "info" && aws_lambda_function.pipeline[0].reserved_concurrent_executions == 0 && aws_lambda_function.pipeline[0].tracing_config[0].mode == "Active"
+    error_message = "A setting is lost."
+  }
+
+  assert {
+    condition     = aws_lambda_function.pipeline[0].logging_config[0].application_log_level == "DEBUG" && aws_lambda_function.pipeline[0].logging_config[0].system_log_level == "WARN" && aws_lambda_function.pipeline[0].code_signing_config_arn != null
+    error_message = "A log level or the signing is lost."
+  }
+
+  assert {
+    condition     = aws_lambda_function_recursion_config.this.recursive_loop == "Allow" && aws_lambda_runtime_management_config.this[0].update_runtime_on == "Manual" && aws_lambda_runtime_management_config.this[0].runtime_version_arn == "arn:aws:lambda:us-east-1::runtime:abc"
+    error_message = "Recursion or the runtime updates are wrong."
+  }
+
+  assert {
+    condition     = aws_lambda_function.pipeline[0].tags["Team"] == "orders" && aws_lambda_function.pipeline[0].tags["Name"] == "shop-prod-orders"
+    error_message = "The tags are wrong."
+  }
+
+  assert {
+    condition     = jsonencode([for item in local.statements : try(item.Sid, "-")]) == jsonencode(["WriteLogs", "WriteTraces"])
+    error_message = "The rights for traces are wrong."
+  }
+}
+
+run "text_logs" {
+  command   = apply
+  state_key = "text_logs"
+
+  variables {
+    logs = { format = "Text" }
+  }
+
+  assert {
+    condition     = aws_lambda_function.pipeline[0].logging_config[0].log_format == "Text"
+    error_message = "The format is wrong."
+  }
+}
+
+run "aws_key" {
+  command   = apply
+  state_key = "aws_key"
+
+  variables {
+    encryption  = "aws_key"
+    kms_key_arn = null
+    durable     = { execution_timeout = 60 }
+    secrets     = { db = { arn = "arn:aws:secretsmanager:us-east-1:111122223333:secret:db-a1b2c3" } }
+  }
+
+  assert {
+    condition     = aws_lambda_function.pipeline[0].kms_key_arn == null && aws_lambda_function.pipeline[0].source_kms_key_arn == null && length(data.aws_kms_key.this) == 0 && !strcontains(jsonencode(local.statements), "kms:")
+    error_message = "A key is still used."
+  }
+}
+
+run "secrets" {
+  command   = apply
+  state_key = "secrets"
+
+  variables {
+    secrets = { db = { arn = "arn:aws:secretsmanager:us-east-1:111122223333:secret:db-a1b2c3", kms_key_arn = "arn:aws:kms:us-east-1:111122223333:key/22222222-2222-4222-8222-222222222222" }, flag = { arn = "arn:aws:ssm:us-east-1:111122223333:parameter/shop/flag" } }
+  }
+
+  assert {
+    condition     = jsonencode([for item in local.statements : try(item.Sid, "-")]) == jsonencode(["WriteLogs", "ReadSecrets", "ReadParameters", "UseKeys"])
+    error_message = "The statements are wrong."
+  }
+
+  assert {
+    condition     = jsonencode(one([for item in local.statements : item if try(item.Sid, "-") == "ReadSecrets"]).Resource) == jsonencode(["arn:aws:secretsmanager:us-east-1:111122223333:secret:db-a1b2c3"]) && jsonencode(one([for item in local.statements : item if try(item.Sid, "-") == "ReadParameters"]).Resource) == jsonencode(["arn:aws:ssm:us-east-1:111122223333:parameter/shop/flag"]) && jsonencode(one([for item in local.statements : item if try(item.Sid, "-") == "UseKeys"]).Resource) == jsonencode(["arn:aws:kms:us-east-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e", "arn:aws:kms:us-east-1:111122223333:key/22222222-2222-4222-8222-222222222222"])
+    error_message = "The role reads more or less than the secrets."
+  }
+}
+
+run "concurrency" {
+  command   = apply
+  state_key = "concurrency"
+
+  variables {
+    reserved_concurrency    = 10
+    provisioned_concurrency = 10
+  }
+
+  assert {
+    condition     = aws_lambda_provisioned_concurrency_config.this[0].provisioned_concurrent_executions == 10 && aws_lambda_provisioned_concurrency_config.this[0].qualifier == "live"
+    error_message = "The warm copies are wrong."
+  }
+}
+
+run "snap_start" {
+  command   = apply
+  state_key = "snap_start"
+
+  variables {
+    runtime    = "java25"
+    handler    = "shop.Handler::run"
+    snap_start = true
+    code       = { managed_by = "terraform", s3 = { bucket = "shop-code", key = "orders/1.zip", version = "v1" } }
+  }
+
+  assert {
+    condition     = aws_lambda_function.terraform[0].snap_start[0].apply_on == "PublishedVersions"
+    error_message = "SnapStart is off."
+  }
+}
+
+run "durable" {
+  command   = apply
+  state_key = "durable"
+
+  variables {
+    durable = { execution_timeout = 31622400, retention_days = 90 }
+    alerts  = { failed = { sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:on-call" }, all = { sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:on-call", events = ["RUNNING"], enabled = false } }
+  }
+
+  assert {
+    condition     = aws_lambda_function.pipeline[0].durable_config[0].execution_timeout == 31622400 && aws_lambda_function.pipeline[0].durable_config[0].retention_period == 90 && aws_lambda_function.pipeline[0].durable_config[0].kms_key_arn == "arn:aws:kms:us-east-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
+    error_message = "The durable settings are wrong."
+  }
+
+  assert {
+    condition     = one([for item in local.statements : item if try(item.Sid, "-") == "SaveProgress"]).Resource == "arn:aws:lambda:us-east-1:111122223333:function:shop-prod-orders:*" && jsonencode(one([for item in local.statements : item if try(item.Sid, "-") == "UseKeys"]).Resource) == jsonencode(["arn:aws:kms:us-east-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"])
+    error_message = "The rights for durable runs are wrong."
+  }
+
+  assert {
+    condition     = aws_cloudwatch_event_rule.alert["failed"].event_pattern == jsonencode({ source = ["aws.lambda"], detail-type = ["Durable Execution Status Change"], detail = { functionArn = ["arn:aws:lambda:us-east-1:111122223333:function:shop-prod-orders", { prefix = "arn:aws:lambda:us-east-1:111122223333:function:shop-prod-orders:" }], status = ["FAILED", "TIMED_OUT"] } })
+    error_message = "The alert takes events of other functions."
+  }
+
+  assert {
+    condition     = aws_cloudwatch_event_rule.alert["failed"].state == "ENABLED" && aws_cloudwatch_event_rule.alert["all"].state == "DISABLED" && aws_cloudwatch_event_target.alert["failed"].arn == "arn:aws:sns:us-east-1:111122223333:on-call"
+    error_message = "The alert goes to the wrong place."
+  }
+}
+
+run "tenant_isolation" {
+  command   = apply
+  state_key = "tenant_isolation"
+
+  variables {
+    tenant_isolation = true
+  }
+
+  assert {
+    condition     = aws_lambda_function.pipeline[0].tenancy_config[0].tenant_isolation_mode == "PER_TENANT"
+    error_message = "Tenants are not kept apart."
+  }
+}
+
+run "layers" {
+  command   = apply
+  state_key = "layers"
+
+  variables {
+    layer_arns                    = ["arn:aws:lambda:us-east-1:444455556666:layer:tools:7"]
+    insights_layer_arn            = "arn:aws:lambda:us-east-1:580247275435:layer:LambdaInsightsExtension-Arm64:31"
+    application_signals_layer_arn = "arn:aws:lambda:us-east-1:444455556666:layer:Otel:5"
+    layers                        = { shared = { s3 = { bucket = "shop-code", key = "shared.zip", version = "v2" }, description = "Shared", license = "MIT", accounts = ["444455556666"], organization_id = "o-a1b2c3d4e5" }, more = { file = "tests/code.zip", runtimes = ["nodejs22.x", "nodejs24.x"] } }
+  }
+
+  assert {
+    condition     = length(aws_lambda_function.pipeline[0].layers) == 5 && aws_lambda_function.pipeline[0].layers[2] == "arn:aws:lambda:us-east-1:444455556666:layer:tools:7" && aws_lambda_function.pipeline[0].environment[0].variables["AWS_LAMBDA_EXEC_WRAPPER"] == "/opt/otel-instrument"
+    error_message = "The layers are wrong."
+  }
+
+  assert {
+    condition     = aws_lambda_layer_version.this["shared"].layer_name == "shop-prod-orders-shared" && aws_lambda_layer_version.this["shared"].s3_bucket == "shop-code" && aws_lambda_layer_version.this["shared"].s3_key == "shared.zip" && aws_lambda_layer_version.this["shared"].s3_object_version == "v2" && aws_lambda_layer_version.this["shared"].license_info == "MIT" && aws_lambda_layer_version.this["shared"].description == "Shared" && jsonencode(aws_lambda_layer_version.this["shared"].compatible_runtimes) == jsonencode(["nodejs24.x"])
+    error_message = "The layer from S3 is wrong."
+  }
+
+  assert {
+    condition     = aws_lambda_layer_version.this["more"].source_code_hash == filebase64sha256("tests/code.zip") && aws_lambda_layer_version.this["more"].filename == "tests/code.zip" && length(aws_lambda_layer_version.this["more"].compatible_runtimes) == 2 && jsonencode(aws_lambda_layer_version.this["more"].compatible_architectures) == jsonencode(["arm64"])
+    error_message = "The layer from a file is wrong."
+  }
+
+  assert {
+    condition     = length(aws_lambda_layer_version_permission.this) == 2 && aws_lambda_layer_version_permission.this["shared/444455556666"].principal == "444455556666" && aws_lambda_layer_version_permission.this["shared/444455556666"].organization_id == null && aws_lambda_layer_version_permission.this["shared/organization"].principal == "*" && aws_lambda_layer_version_permission.this["shared/organization"].organization_id == "o-a1b2c3d4e5"
+    error_message = "The layer is shared with the wrong accounts."
+  }
+
+  assert {
+    condition     = length(output.layer_arns) == 2
+    error_message = "The layer ARNs are missing."
+  }
+
+  assert {
+    condition     = length(module.role.policy_arns) == 0 && contains([for item in local.statements : try(item.Sid, "-")], "WriteTraces")
+    error_message = "The rights for Application Signals are missing."
+  }
+}
+
+run "network" {
+  command   = apply
+  state_key = "network"
+
+  variables {
+    network     = { subnet_ids = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"], security_group_ids = ["sg-0a1b2c3d4e5f60001"] }
+    file_system = { arn = "arn:aws:elasticfilesystem:us-east-1:111122223333:access-point/fsap-0123456789abcdef0", path = "/mnt/data" }
+  }
+
+  assert {
+    condition     = length(aws_lambda_function.pipeline[0].vpc_config[0].subnet_ids) == 2 && length(aws_lambda_function.pipeline[0].vpc_config[0].security_group_ids) == 1 && aws_lambda_function.pipeline[0].vpc_config[0].ipv6_allowed_for_dual_stack == false
+    error_message = "The network is wrong."
+  }
+
+  assert {
+    condition     = aws_lambda_function.pipeline[0].file_system_config[0].local_mount_path == "/mnt/data" && aws_lambda_function.pipeline[0].file_system_config[0].arn == "arn:aws:elasticfilesystem:us-east-1:111122223333:access-point/fsap-0123456789abcdef0"
+    error_message = "The file system is wrong."
+  }
+
+  assert {
+    condition     = jsonencode([for item in local.statements : try(item.Sid, "-")]) == jsonencode(["WriteLogs", "UseNetwork", "MountFiles"])
+    error_message = "The statements are wrong."
+  }
+
+  assert {
+    condition     = jsonencode(one([for item in local.statements : item if try(item.Sid, "-") == "MountFiles"]).Action) == jsonencode(["elasticfilesystem:ClientMount", "elasticfilesystem:ClientWrite"]) && one([for item in local.statements : item if try(item.Sid, "-") == "MountFiles"]).Condition.StringEquals["elasticfilesystem:AccessPointArn"] == "arn:aws:elasticfilesystem:us-east-1:111122223333:access-point/fsap-0123456789abcdef0"
+    error_message = "The role mounts more than the access point."
+  }
+}
+
+run "network_one_zone_allowed" {
+  command   = apply
+  state_key = "network_one_zone_allowed"
+
+  providers = {
+    aws     = aws.one_zone
+    archive = archive
+  }
+
+  variables {
+    network = { subnet_ids = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"], security_group_ids = ["sg-0a1b2c3d4e5f60001"], multi_az = false, ipv6 = true }
+  }
+
+  assert {
+    condition     = aws_lambda_function.pipeline[0].vpc_config[0].ipv6_allowed_for_dual_stack == true
+    error_message = "IPv6 is off."
+  }
+}
+
+run "s3_files" {
+  command   = apply
+  state_key = "s3_files"
+
+  variables {
+    network     = { subnet_ids = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"], security_group_ids = ["sg-0a1b2c3d4e5f60001"] }
+    file_system = { arn = "arn:aws:s3files:us-east-1:111122223333:file-system/fs-0123456789abcdef0/access-point/fsap-0123456789abcdef0", path = "/mnt/data", read_only = true, bucket_arn = "arn:aws:s3:::shop-files" }
+  }
+
+  assert {
+    condition     = jsonencode(one([for item in local.statements : item if try(item.Sid, "-") == "MountS3Files"]).Action) == jsonencode(["s3files:ClientMount"]) && one([for item in local.statements : item if try(item.Sid, "-") == "MountS3Files"]).Resource == "arn:aws:s3files:us-east-1:111122223333:file-system/fs-0123456789abcdef0" && one([for item in local.statements : item if try(item.Sid, "-") == "ReadBucket"]).Resource == "arn:aws:s3:::shop-files/*"
+    error_message = "The rights for S3 Files are wrong."
+  }
+}
+
+run "capacity_own" {
+  command   = apply
+  state_key = "capacity"
+
+  variables {
+    memory_size       = 4096
+    capacity_provider = { create = { subnet_ids = ["subnet-0a1b2c3d4e5f60001"], security_group_ids = ["sg-0a1b2c3d4e5f60001"], max_vcpus = 16, instance_types = ["m8g.*"], cpu_target = 60 }, min_copies = 1, max_copies = 5, memory_per_vcpu = 4, max_concurrency = 20, gpu_memory = 6 }
+  }
+
+  assert {
+    condition     = aws_lambda_function.pipeline[0].publish_to == "LATEST_PUBLISHED" && aws_lambda_function.pipeline[0].capacity_provider_config[0].lambda_managed_instances_capacity_provider_config[0].capacity_provider_arn == "arn:aws:lambda:us-east-1:111122223333:capacity-provider:shop-prod-orders" && aws_lambda_function.pipeline[0].capacity_provider_config[0].lambda_managed_instances_capacity_provider_config[0].per_execution_environment_max_concurrency == 20 && aws_lambda_function.pipeline[0].capacity_provider_config[0].lambda_managed_instances_capacity_provider_config[0].execution_environment_memory_gib_per_vcpu == 4 && aws_lambda_function.pipeline[0].accelerator_config[0].accelerator_memory_size == 6
+    error_message = "The function does not use the servers."
+  }
+
+  assert {
+    condition     = aws_lambda_capacity_provider.this[0].name == "shop-prod-orders" && aws_lambda_capacity_provider.this[0].kms_key_arn == "arn:aws:kms:us-east-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e" && aws_lambda_capacity_provider.this[0].instance_requirements[0].architectures[0] == "arm64" && aws_lambda_capacity_provider.this[0].instance_requirements[0].allowed_instance_types[0] == "m8g.*" && aws_lambda_capacity_provider.this[0].capacity_provider_scaling_config[0].max_vcpu_count == 16 && aws_lambda_capacity_provider.this[0].capacity_provider_scaling_config[0].scaling_mode == "Manual" && aws_lambda_capacity_provider.this[0].capacity_provider_scaling_config[0].scaling_policies[0].target_value == 60
+    error_message = "The capacity provider is wrong."
+  }
+
+  assert {
+    condition     = aws_lambda_function_scaling_config.this[0].qualifier == "$LATEST.PUBLISHED" && aws_lambda_function_scaling_config.this[0].function_scaling_config[0].min_execution_environments == 1 && aws_lambda_function_scaling_config.this[0].function_scaling_config[0].max_execution_environments == 5
+    error_message = "The copies are wrong."
+  }
+
+  assert {
+    condition     = length(aws_lambda_alias.pipeline) == 0 && output.alias_arn == "arn:aws:lambda:us-east-1:111122223333:function:shop-prod-orders" && output.invoke_arn == "invoke-function" && output.capacity_provider_arn != null
+    error_message = "The callers use the wrong ARN."
+  }
+}
+
+run "capacity_auto" {
+  command   = apply
+  state_key = "capacity_auto"
+
+  variables {
+    memory_size       = 4096
+    capacity_provider = { create = { subnet_ids = ["subnet-0a1b2c3d4e5f60001"], security_group_ids = ["sg-0a1b2c3d4e5f60001"], max_vcpus = 16 } }
+  }
+
+  assert {
+    condition     = aws_lambda_capacity_provider.this[0].capacity_provider_scaling_config[0].scaling_mode == "Auto"
+    error_message = "The scaling is wrong."
+  }
+}
+
+run "capacity_existing" {
+  command   = apply
+  state_key = "capacity_existing"
+
+  variables {
+    memory_size       = 32768
+    timeout           = 5400
+    async             = {}
+    capacity_provider = { arn = "arn:aws:lambda:us-east-1:111122223333:capacity-provider:shared" }
+  }
+
+  assert {
+    condition     = length(aws_lambda_capacity_provider.this) == 0 && length(module.operator_role) == 0 && local.capacity_provider_arn == "arn:aws:lambda:us-east-1:111122223333:capacity-provider:shared" && length(aws_lambda_function_event_invoke_config.this) == 1
+    error_message = "The existing capacity provider is not used."
+  }
+}
+
+run "source_sqs" {
+  command   = apply
+  state_key = "sqs"
+
+  variables {
+    event_sources = { orders = { type = "sqs", arn = "arn:aws:sqs:us-east-1:111122223333:orders", batch_size = 100, window_seconds = 5, max_concurrency = 5, metrics = ["EventCount"], filters = [jsonencode({ body = { kind = ["order"] } })] } }
+  }
+
+  assert {
+    condition     = aws_lambda_event_source_mapping.this["orders"].function_name == "arn:aws:lambda:us-east-1:111122223333:function:shop-prod-orders:live" && aws_lambda_event_source_mapping.this["orders"].event_source_arn == "arn:aws:sqs:us-east-1:111122223333:orders" && aws_lambda_event_source_mapping.this["orders"].batch_size == 100 && aws_lambda_event_source_mapping.this["orders"].maximum_batching_window_in_seconds == 5 && aws_lambda_event_source_mapping.this["orders"].scaling_config[0].maximum_concurrency == 5 && aws_lambda_event_source_mapping.this["orders"].kms_key_arn == "arn:aws:kms:us-east-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e" && aws_lambda_event_source_mapping.this["orders"].enabled == true
+    error_message = "The queue is wrong."
+  }
+
+  assert {
+    condition     = jsonencode(aws_lambda_event_source_mapping.this["orders"].function_response_types) == jsonencode(["ReportBatchItemFailures"]) && one(aws_lambda_event_source_mapping.this["orders"].filter_criteria[0].filter).pattern == jsonencode({ body = { kind = ["order"] } }) && length(aws_lambda_event_source_mapping.this["orders"].metrics_config) == 1 && aws_lambda_event_source_mapping.this["orders"].starting_position == null
+    error_message = "The queue options are wrong."
+  }
+
+  assert {
+    condition     = jsonencode([for item in local.statements : try(item.Sid, "-")]) == jsonencode(["WriteLogs", "ReadSqs", "UseKeys"]) && jsonencode(one([for item in local.statements : item if try(item.Sid, "-") == "ReadSqs"]).Resource) == jsonencode(["arn:aws:sqs:us-east-1:111122223333:orders"])
+    error_message = "The role reads other queues."
+  }
+}
+
+run "source_removed" {
+  command   = apply
+  state_key = "sqs"
+
+  assert {
+    condition     = length(aws_lambda_event_source_mapping.this) == 0 && jsonencode([for item in local.statements : try(item.Sid, "-")]) == jsonencode(["WriteLogs"])
+    error_message = "The queue or its rights stay."
+  }
+}
+
+run "source_sqs_pollers" {
+  command   = apply
+  state_key = "source_sqs_pollers"
+
+  variables {
+    event_sources = { orders = { type = "sqs", arn = "arn:aws:sqs:us-east-1:111122223333:orders.fifo", batch_size = 100, window_seconds = 1, partial_failures = false, enabled = false, pollers = { min = 2, max = 2000 } } }
+  }
+
+  assert {
+    condition     = aws_lambda_event_source_mapping.this["orders"].provisioned_poller_config[0].minimum_pollers == 2 && aws_lambda_event_source_mapping.this["orders"].provisioned_poller_config[0].maximum_pollers == 2000 && aws_lambda_event_source_mapping.this["orders"].function_response_types == null && aws_lambda_event_source_mapping.this["orders"].enabled == false && aws_lambda_event_source_mapping.this["orders"].kms_key_arn == null
+    error_message = "The pollers are wrong."
+  }
+}
+
+run "source_streams" {
+  command   = apply
+  state_key = "source_streams"
+
+  variables {
+    event_sources = {
+      table  = { type = "dynamodb", arn = "arn:aws:dynamodb:us-east-1:111122223333:table/orders/stream/2026" }
+      clicks = { type = "kinesis", arn = "arn:aws:kinesis:us-east-1:111122223333:stream/clicks", kms_key_arn = "arn:aws:kms:us-east-1:111122223333:key/22222222-2222-4222-8222-222222222222", start = "AT_TIMESTAMP", start_time = "2026-01-31T08:00:00Z", split_on_error = false, retries = 2, max_age_seconds = 60, parallel = 10, tumbling_window_seconds = 900, on_failure = { arn = "arn:aws:sqs:us-east-1:111122223333:failed" } }
     }
-    event_sources = { orders = { arn = "arn:aws:sqs:us-east-1:111122223333:shop-dev-orders" } }
   }
 
   assert {
-    condition     = aws_security_group.this[0].tags == tomap({ Application = "shop", Environment = "dev", Name = "shop-dev-worker", ManagedBy = "Terraform" })
-    error_message = "The security group carries the four mandatory tags."
+    condition     = aws_lambda_event_source_mapping.this["table"].starting_position == "TRIM_HORIZON" && aws_lambda_event_source_mapping.this["table"].bisect_batch_on_function_error == true && aws_lambda_event_source_mapping.this["table"].maximum_retry_attempts == -1 && aws_lambda_event_source_mapping.this["table"].maximum_record_age_in_seconds == -1
+    error_message = "Records could get lost without a target for failures."
   }
 
   assert {
-    condition     = aws_lambda_event_source_mapping.this["orders"].tags == tomap({ Application = "shop", Environment = "dev", Name = "shop-dev-worker", ManagedBy = "Terraform" })
-    error_message = "The event source mapping carries the four mandatory tags."
+    condition     = aws_lambda_event_source_mapping.this["clicks"].starting_position == "AT_TIMESTAMP" && aws_lambda_event_source_mapping.this["clicks"].starting_position_timestamp == "2026-01-31T08:00:00Z" && aws_lambda_event_source_mapping.this["clicks"].bisect_batch_on_function_error == false && aws_lambda_event_source_mapping.this["clicks"].maximum_retry_attempts == 2 && aws_lambda_event_source_mapping.this["clicks"].maximum_record_age_in_seconds == 60 && aws_lambda_event_source_mapping.this["clicks"].parallelization_factor == 10 && aws_lambda_event_source_mapping.this["clicks"].tumbling_window_in_seconds == 900 && aws_lambda_event_source_mapping.this["clicks"].destination_config[0].on_failure[0].destination_arn == "arn:aws:sqs:us-east-1:111122223333:failed"
+    error_message = "The stream options are wrong."
   }
 
   assert {
-    condition     = aws_vpc_security_group_egress_rule.this["https"].tags == tomap({ Application = "shop", Environment = "dev", Name = "shop-dev-worker-https", ManagedBy = "Terraform" })
-    error_message = "Each egress rule carries the mandatory tags with its own Name."
+    condition     = jsonencode([for item in local.statements : try(item.Sid, "-")]) == jsonencode(["WriteLogs", "ReadDynamodb", "ReadKinesis", "FindStreams", "SendSqs", "UseKeys", "UseTargetKeys"])
+    error_message = "The statements are wrong."
+  }
+
+  assert {
+    condition     = jsonencode(one([for item in local.statements : item if try(item.Sid, "-") == "UseKeys"]).Resource) == jsonencode(["arn:aws:kms:us-east-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e", "arn:aws:kms:us-east-1:111122223333:key/22222222-2222-4222-8222-222222222222"]) && jsonencode(one([for item in local.statements : item if try(item.Sid, "-") == "UseTargetKeys"]).Resource) == jsonencode(["arn:aws:kms:us-east-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"])
+    error_message = "The keys are wrong."
   }
 }
 
-run "b2_caller_tags" {
-  command = apply
+run "stream_retries_with_target" {
+  command   = apply
+  state_key = "stream_retries_with_target"
 
   variables {
-    tags = { Team = "payments", CostCentre = "cc-42" }
-    network = {
-      vpc_id       = "vpc-0123456789abcdef0"
-      subnet_ids   = ["subnet-0aaaaaaaaaaaaaaaa", "subnet-0bbbbbbbbbbbbbbbb"]
-      egress_rules = { https = { from_port = 443, to_port = 443, prefix_list_id = "pl-0123456789abcdef0" } }
+    event_sources = { table = { type = "dynamodb", arn = "arn:aws:dynamodb:us-east-1:111122223333:table/orders/stream/2026", on_failure = { arn = "arn:aws:sns:us-east-1:111122223333:failed" } } }
+  }
+
+  assert {
+    condition     = aws_lambda_event_source_mapping.this["table"].maximum_retry_attempts == 5
+    error_message = "The retries are wrong."
+  }
+}
+
+run "source_msk" {
+  command   = apply
+  state_key = "source_msk"
+
+  variables {
+    event_sources = {
+      iam   = { type = "msk", arn = "arn:aws:kafka:us-east-1:111122223333:cluster/shop/abc-1", topic = "orders", consumer_group_id = "shop", metrics = ["KafkaMetrics"], pollers = { min = 1, max = 5, group = "shared" }, on_failure = { arn = "arn:aws:s3:::shop-failed" } }
+      scram = { type = "msk", arn = "arn:aws:kafka:us-east-1:111122223333:cluster/shop/abc-1", topic = "orders", login = "SASL_SCRAM_512_AUTH", secret_arn = "arn:aws:secretsmanager:us-east-1:111122223333:secret:AmazonMSK_a-a1b2c3", secret_kms_key_arn = "arn:aws:kms:us-east-1:111122223333:key/22222222-2222-4222-8222-222222222222" }
     }
-    event_sources = { orders = { arn = "arn:aws:sqs:us-east-1:111122223333:shop-dev-orders" } }
   }
 
   assert {
-    condition = alltrue([
-      for tags in [aws_lambda_function.this.tags, aws_security_group.this[0].tags, aws_lambda_event_source_mapping.this["orders"].tags, aws_vpc_security_group_egress_rule.this["https"].tags] :
-      tags["Team"] == "payments" && tags["CostCentre"] == "cc-42" && tags["ManagedBy"] == "Terraform"
-    ])
-    error_message = "Caller tags reach every taggable resource next to the mandatory tags."
+    condition     = jsonencode(aws_lambda_event_source_mapping.this["iam"].topics) == jsonencode(["orders"]) && aws_lambda_event_source_mapping.this["iam"].amazon_managed_kafka_event_source_config[0].consumer_group_id == "shop" && length(aws_lambda_event_source_mapping.this["iam"].source_access_configuration) == 0 && aws_lambda_event_source_mapping.this["iam"].provisioned_poller_config[0].poller_group_name == "shared"
+    error_message = "MSK with IAM is wrong."
+  }
+
+  assert {
+    condition     = one(aws_lambda_event_source_mapping.this["scram"].source_access_configuration).type == "SASL_SCRAM_512_AUTH" && one(aws_lambda_event_source_mapping.this["scram"].source_access_configuration).uri == "arn:aws:secretsmanager:us-east-1:111122223333:secret:AmazonMSK_a-a1b2c3"
+    error_message = "MSK with a password is wrong."
+  }
+
+  assert {
+    condition     = jsonencode([for item in local.statements : item.Resource if item.Action[0] == "kafka-cluster:ReadData"]) == jsonencode(["arn:aws:kafka:us-east-1:111122223333:topic/shop/abc-1/orders"]) && jsonencode([for item in local.statements : item.Resource if item.Action[0] == "kafka-cluster:AlterGroup"]) == jsonencode(["arn:aws:kafka:us-east-1:111122223333:group/shop/abc-1/shop"])
+    error_message = "The role reads other topics."
+  }
+
+  assert {
+    condition     = one([for item in local.statements : item if try(item.Sid, "-") == "FindLoginScram"]).Resource == "arn:aws:kafka:us-east-1:111122223333:cluster/shop/abc-1" && one([for item in local.statements : item if try(item.Sid, "-") == "ReachSources"]).Resource == "*" && one([for item in local.statements : item if try(item.Sid, "-") == "SendS3"]).Condition.StringEquals["s3:ResourceAccount"] == "111122223333" && jsonencode(one([for item in local.statements : item if try(item.Sid, "-") == "SendS3"]).Resource) == jsonencode(["arn:aws:s3:::shop-failed", "arn:aws:s3:::shop-failed/*"])
+    error_message = "The rights for MSK are wrong."
   }
 }
 
-run "b3_tag_precedence" {
-  command = apply
+run "source_kafka" {
+  command   = apply
+  state_key = "source_kafka"
 
   variables {
-    tags = { Name = "mine", ManagedBy = "Console", Application = "other", Environment = "prod", Team = "payments" }
-    network = {
-      vpc_id       = "vpc-0123456789abcdef0"
-      subnet_ids   = ["subnet-0aaaaaaaaaaaaaaaa", "subnet-0bbbbbbbbbbbbbbbb"]
-      egress_rules = { https = { from_port = 443, to_port = 443, cidr_ipv4 = "10.0.0.0/16" } }
+    event_sources = { own = { type = "kafka", topic = "orders", brokers = ["b1.example.com:9096", "b2.example.com:9096"], login = "SASL_SCRAM_256_AUTH", secret_arn = "arn:aws:secretsmanager:us-east-1:111122223333:secret:kafka-a1b2c3", root_ca_secret_arn = "arn:aws:secretsmanager:us-east-1:111122223333:secret:ca-a1b2c3", subnet_ids = ["subnet-0a1b2c3d4e5f60001"], security_group_ids = ["sg-0a1b2c3d4e5f60001"], consumer_group_id = "shop" } }
+  }
+
+  assert {
+    condition     = aws_lambda_event_source_mapping.this["own"].self_managed_event_source[0].endpoints["KAFKA_BOOTSTRAP_SERVERS"] == "b1.example.com:9096,b2.example.com:9096" && length(aws_lambda_event_source_mapping.this["own"].source_access_configuration) == 4 && aws_lambda_event_source_mapping.this["own"].self_managed_kafka_event_source_config[0].consumer_group_id == "shop" && aws_lambda_event_source_mapping.this["own"].event_source_arn == null
+    error_message = "Own Kafka is wrong."
+  }
+
+  assert {
+    condition     = contains([for item in aws_lambda_event_source_mapping.this["own"].source_access_configuration : item.uri], "subnet:subnet-0a1b2c3d4e5f60001") && contains([for item in aws_lambda_event_source_mapping.this["own"].source_access_configuration : item.uri], "security_group:sg-0a1b2c3d4e5f60001")
+    error_message = "The network of Kafka is wrong."
+  }
+
+  assert {
+    condition     = jsonencode([for item in local.statements : try(item.Sid, "-")]) == jsonencode(["WriteLogs", "ReachSources", "ReadSecrets", "UseKeys"]) && length(one([for item in local.statements : item if try(item.Sid, "-") == "ReadSecrets"]).Resource) == 2
+    error_message = "The rights for Kafka are wrong."
+  }
+}
+
+run "source_mq_documentdb" {
+  command   = apply
+  state_key = "source_mq_documentdb"
+
+  variables {
+    timeout = 840
+    event_sources = {
+      rabbit = { type = "mq", arn = "arn:aws:mq:us-east-1:111122223333:broker:shop:b-1", queue = "orders", virtual_host = "/shop", secret_arn = "arn:aws:secretsmanager:us-east-1:111122223333:secret:mq-a1b2c3" }
+      docs   = { type = "documentdb", arn = "arn:aws:rds:us-east-1:111122223333:cluster:shop", database = "shop", collection = "orders", full_document = true, secret_arn = "arn:aws:secretsmanager:us-east-1:111122223333:secret:docs-a1b2c3" }
     }
-    event_sources = { orders = { arn = "arn:aws:sqs:us-east-1:111122223333:shop-dev-orders" } }
   }
 
   assert {
-    condition = alltrue([
-      for tags in [aws_lambda_function.this.tags, aws_security_group.this[0].tags, aws_lambda_event_source_mapping.this["orders"].tags] :
-      tags == tomap({ Application = "shop", Environment = "dev", Name = "shop-dev-worker", ManagedBy = "Terraform", Team = "payments" })
-    ])
-    error_message = "Name, ManagedBy, Application and Environment from the caller lose to the governance tags."
+    condition     = jsonencode(aws_lambda_event_source_mapping.this["rabbit"].queues) == jsonencode(["orders"]) && length(aws_lambda_event_source_mapping.this["rabbit"].source_access_configuration) == 2 && aws_lambda_event_source_mapping.this["rabbit"].starting_position == null
+    error_message = "The broker is wrong."
   }
 
   assert {
-    condition     = aws_vpc_security_group_egress_rule.this["https"].tags["Name"] == "shop-dev-worker-https" && aws_vpc_security_group_egress_rule.this["https"].tags["Application"] == "shop"
-    error_message = "Sub-resources override only Name."
+    condition     = aws_lambda_event_source_mapping.this["docs"].document_db_event_source_config[0].database_name == "shop" && aws_lambda_event_source_mapping.this["docs"].document_db_event_source_config[0].collection_name == "orders" && aws_lambda_event_source_mapping.this["docs"].document_db_event_source_config[0].full_document == "UpdateLookup" && aws_lambda_event_source_mapping.this["docs"].starting_position == "TRIM_HORIZON" && one(aws_lambda_event_source_mapping.this["docs"].source_access_configuration).type == "BASIC_AUTH"
+    error_message = "DocumentDB is wrong."
+  }
+
+  assert {
+    condition     = jsonencode([for item in local.statements : try(item.Sid, "-")]) == jsonencode(["WriteLogs", "ReadMq", "FindClusters", "ReachSources", "ReadSecrets", "UseKeys"])
+    error_message = "The statements are wrong."
   }
 }
 
-run "b4_environment_dev" {
-  command = plan
-
-  assert {
-    condition     = aws_lambda_function.this.memory_size == 128 && aws_lambda_function.this.timeout == 30 && local.alarm_default_thresholds["duration"] == 24000 && toset(keys(local.inline_policies)) == toset(["logs"]) && aws_lambda_function_recursion_config.this.recursive_loop == "Terminate" && aws_lambda_alias.this[0].name == "live"
-    error_message = "dev uses the module defaults."
-  }
-}
-
-run "b4_environment_prod" {
-  command = plan
+run "async" {
+  command   = apply
+  state_key = "async"
 
   variables {
-    environment = "prod"
+    async = { max_age_seconds = 60, retries = 0, on_failure = { arn = "arn:aws:s3:::shop-failed", kms_key_arn = "arn:aws:kms:us-east-1:111122223333:key/22222222-2222-4222-8222-222222222222" }, on_success = { arn = "arn:aws:events:us-east-1:111122223333:event-bus/shop" } }
   }
 
   assert {
-    condition     = aws_lambda_function.this.memory_size == 128 && aws_lambda_function.this.timeout == 30 && local.alarm_default_thresholds["duration"] == 24000 && toset(keys(local.inline_policies)) == toset(["logs"]) && aws_lambda_function_recursion_config.this.recursive_loop == "Terminate" && aws_lambda_alias.this[0].name == "live"
-    error_message = "prod uses the same defaults as dev; environment is a label only."
+    condition     = length(aws_lambda_function_event_invoke_config.this) == 2 && aws_lambda_function_event_invoke_config.this["alias"].qualifier == "live" && aws_lambda_function_event_invoke_config.this["function"].qualifier == null
+    error_message = "The function without the alias has other settings."
   }
 
   assert {
-    condition     = aws_lambda_function.this.function_name == "shop-prod-worker" && aws_lambda_function.this.tags["Environment"] == "prod"
-    error_message = "Only the labels differ between dev and prod."
+    condition     = aws_lambda_function_event_invoke_config.this["alias"].maximum_event_age_in_seconds == 60 && aws_lambda_function_event_invoke_config.this["alias"].maximum_retry_attempts == 0 && aws_lambda_function_event_invoke_config.this["alias"].destination_config[0].on_failure[0].destination == "arn:aws:s3:::shop-failed" && aws_lambda_function_event_invoke_config.this["alias"].destination_config[0].on_success[0].destination == "arn:aws:events:us-east-1:111122223333:event-bus/shop"
+    error_message = "The settings are wrong."
+  }
+
+  assert {
+    condition     = jsonencode([for item in local.statements : try(item.Sid, "-")]) == jsonencode(["WriteLogs", "SendEvents", "SendS3", "UseKeys", "UseTargetKeys"]) && jsonencode(one([for item in local.statements : item if try(item.Sid, "-") == "UseTargetKeys"]).Resource) == jsonencode(["arn:aws:kms:us-east-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e", "arn:aws:kms:us-east-1:111122223333:key/22222222-2222-4222-8222-222222222222"])
+    error_message = "The rights are wrong."
   }
 }
 
-run "b5_rendered_name_64" {
-  command = plan
+run "async_function_and_topic" {
+  command   = apply
+  state_key = "async_function_and_topic"
 
   variables {
-    name = "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn"
+    async = { on_failure = { arn = "arn:aws:sns:us-east-1:111122223333:failed" }, on_success = { arn = "arn:aws:lambda:us-east-1:111122223333:function:next:live" } }
   }
 
   assert {
-    condition     = length(aws_lambda_function.this.function_name) == 64
-    error_message = "A rendered name of exactly 64 characters is accepted."
+    condition     = jsonencode([for item in local.statements : try(item.Sid, "-")]) == jsonencode(["WriteLogs", "SendLambda", "SendSns", "UseKeys", "UseTargetKeys"])
+    error_message = "The rights are wrong."
   }
 }
 
-run "b6_key_used_everywhere" {
-  command = apply
+run "async_plain" {
+  command   = apply
+  state_key = "async_plain"
+
+  variables {
+    async = {}
+  }
+
+  assert {
+    condition     = length(aws_lambda_function_event_invoke_config.this["alias"].destination_config) == 0 && aws_lambda_function_event_invoke_config.this["alias"].maximum_event_age_in_seconds == 21600 && aws_lambda_function_event_invoke_config.this["alias"].maximum_retry_attempts == 2
+    error_message = "The defaults are wrong."
+  }
+}
+
+run "permissions" {
+  command   = apply
+  state_key = "permissions"
+
+  variables {
+    invoke_permissions = {
+      rule    = { principal = "events.amazonaws.com", source_arn = "arn:aws:events:us-east-1:111122223333:rule/new" }
+      bucket  = { principal = "s3.amazonaws.com", source_arn = "arn:aws:s3:::shop", source_account = "111122223333" }
+      partner = { principal = "444455556666" }
+      company = { principal = "*", organization_id = "o-a1b2c3d4e5" }
+    }
+  }
+
+  assert {
+    condition     = length(aws_lambda_permission.invoke) == 4 && aws_lambda_permission.invoke["rule"].action == "lambda:InvokeFunction" && aws_lambda_permission.invoke["rule"].qualifier == "live" && aws_lambda_permission.invoke["rule"].principal == "events.amazonaws.com" && aws_lambda_permission.invoke["rule"].source_arn == "arn:aws:events:us-east-1:111122223333:rule/new" && aws_lambda_permission.invoke["rule"].statement_id == "rule"
+    error_message = "The rule may not call the alias."
+  }
+
+  assert {
+    condition     = aws_lambda_permission.invoke["bucket"].source_account == "111122223333" && aws_lambda_permission.invoke["partner"].principal == "444455556666" && aws_lambda_permission.invoke["company"].principal == "*" && aws_lambda_permission.invoke["company"].principal_org_id == "o-a1b2c3d4e5"
+    error_message = "The other callers are wrong."
+  }
+}
+
+run "resource_policy" {
+  command   = apply
+  state_key = "policy"
+
+  variables {
+    resource_policy = jsonencode({ Version = "2012-10-17", Statement = [] })
+  }
+
+  assert {
+    condition     = aws_lambda_resource_policy.this[0].resource_arn == "arn:aws:lambda:us-east-1:111122223333:function:shop-prod-orders:live" && length(aws_lambda_permission.invoke) == 0
+    error_message = "The policy is on the wrong resource."
+  }
+}
+
+run "url_private" {
+  command   = apply
+  state_key = "url_private"
+
+  variables {
+    function_url = { principals = { web = "arn:aws:iam::111122223333:role/web" }, stream = true, cors = { allow_origins = ["https://shop.example.com"], allow_methods = ["GET"], allow_headers = ["x-a"], expose_headers = ["x-b"], allow_credentials = true, max_age = 86400 } }
+  }
+
+  assert {
+    condition     = aws_lambda_function_url.this[0].authorization_type == "AWS_IAM" && aws_lambda_function_url.this[0].invoke_mode == "RESPONSE_STREAM" && aws_lambda_function_url.this[0].qualifier == "live" && aws_lambda_function_url.this[0].cors[0].allow_credentials == true && aws_lambda_function_url.this[0].cors[0].max_age == 86400 && length(aws_lambda_function_url.this[0].cors[0].allow_origins) == 1 && length(aws_lambda_function_url.this[0].cors[0].allow_methods) == 1 && length(aws_lambda_function_url.this[0].cors[0].allow_headers) == 1 && length(aws_lambda_function_url.this[0].cors[0].expose_headers) == 1
+    error_message = "The address is wrong."
+  }
+
+  assert {
+    condition     = aws_lambda_permission.url["web"].qualifier == "live" && aws_lambda_permission.url_invoke["web"].qualifier == "live" && aws_lambda_permission.url["web"].action == "lambda:InvokeFunctionUrl" && aws_lambda_permission.url["web"].function_url_auth_type == "AWS_IAM" && aws_lambda_permission.url["web"].principal == "arn:aws:iam::111122223333:role/web" && aws_lambda_permission.url_invoke["web"].action == "lambda:InvokeFunction" && aws_lambda_permission.url_invoke["web"].invoked_via_function_url == true
+    error_message = "The caller needs both permissions."
+  }
+}
+
+run "url_default" {
+  command   = apply
+  state_key = "url_default"
+
+  variables {
+    function_url = {}
+  }
+
+  assert {
+    condition     = aws_lambda_function_url.this[0].authorization_type == "AWS_IAM" && aws_lambda_function_url.this[0].invoke_mode == "BUFFERED" && length(aws_lambda_function_url.this[0].cors) == 0 && length(aws_lambda_permission.url) == 0
+    error_message = "The address is open."
+  }
+}
+
+run "url_public" {
+  command   = apply
+  state_key = "url_public"
+
+  variables {
+    function_url = { public = true }
+  }
+
+  assert {
+    condition     = aws_lambda_function_url.this[0].authorization_type == "NONE"
+    error_message = "The address is not public."
+  }
+}
+
+run "invocation" {
+  command   = apply
+  state_key = "invocation"
+
+  variables {
+    invocation = { input = jsonencode({ job = "seed" }), triggers = { version = "1" } }
+  }
+
+  assert {
+    condition     = aws_lambda_invocation.this[0].lifecycle_scope == "CREATE_ONLY" && aws_lambda_invocation.this[0].qualifier == "live" && aws_lambda_invocation.this[0].triggers["version"] == "1" && aws_lambda_invocation.this[0].input == jsonencode({ job = "seed" })
+    error_message = "The call is wrong."
+  }
+}
+
+run "invocation_every_change" {
+  command   = apply
+  state_key = "invocation_every_change"
+
+  variables {
+    invocation = { every_change = true }
+  }
+
+  assert {
+    condition     = aws_lambda_invocation.this[0].lifecycle_scope == "CRUD" && aws_lambda_invocation.this[0].input == "{}"
+    error_message = "The call is wrong."
+  }
+}
+
+run "deployer" {
+  command   = apply
+  state_key = "deployer"
+
+  variables {
+    deployer = { principal_arns = { ci = "arn:aws:iam::111122223333:role/ci" }, artifacts = { bucket_arn = "arn:aws:s3:::shop-code", kms_key_arn = "arn:aws:kms:us-east-1:111122223333:key/22222222-2222-4222-8222-222222222222" }, repository_arn = { arn = "arn:aws:ecr:us-east-1:111122223333:repository/shop/orders" } }
+  }
+
+  assert {
+    condition     = jsonencode(one([for item in local.deployer_statements : item if item.Sid == "ReleaseCode"]).Resource) == jsonencode(["arn:aws:lambda:us-east-1:111122223333:function:shop-prod-orders", "arn:aws:lambda:us-east-1:111122223333:function:shop-prod-orders:*"]) && jsonencode(one([for item in local.deployer_statements : item if item.Sid == "DeleteOldVersions"]).Resource) == jsonencode(["arn:aws:lambda:us-east-1:111122223333:function:shop-prod-orders:*"]) && !contains(one([for item in local.deployer_statements : item if item.Sid == "ReleaseCode"]).Action, "lambda:DeleteFunction") && !contains(one([for item in local.deployer_statements : item if item.Sid == "ReleaseCode"]).Action, "lambda:UpdateFunctionConfiguration")
+    error_message = "The pipeline may do too much."
+  }
+
+  assert {
+    condition     = one([for item in local.deployer_statements : item if item.Sid == "StoreZips"]).Resource == "arn:aws:s3:::shop-code/shop-prod-orders/*" && jsonencode(one([for item in local.deployer_statements : item if item.Sid == "FindZips"]).Condition.StringLike["s3:prefix"]) == jsonencode(["shop-prod-orders/*"]) && one([for item in local.deployer_statements : item if item.Sid == "PushImages"]).Resource == "arn:aws:ecr:us-east-1:111122223333:repository/shop/orders"
+    error_message = "The pipeline reaches other files or images."
+  }
+
+  assert {
+    condition     = jsonencode(one([for item in local.deployer_statements : item if item.Sid == "UseKeys"]).Resource) == jsonencode(["arn:aws:kms:us-east-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e", "arn:aws:kms:us-east-1:111122223333:key/22222222-2222-4222-8222-222222222222"]) && jsonencode(one([for item in local.deployer_statements : item if item.Sid == "UseKeys"]).Condition.StringEquals["kms:ViaService"]) == jsonencode(["lambda.us-east-1.amazonaws.com", "s3.us-east-1.amazonaws.com"])
+    error_message = "The keys are wrong."
+  }
+
+  assert {
+    condition     = output.deployer_role_arn == "arn:aws:iam::111122223333:role/mocked"
+    error_message = "The role is missing."
+  }
+}
+
+run "deployer_small" {
+  command   = apply
+  state_key = "deployer_small"
+
+  variables {
+    encryption  = "aws_key"
+    kms_key_arn = null
+    deployer    = { principal_arns = { ci = "arn:aws:iam::111122223333:role/ci" } }
+  }
+
+  assert {
+    condition     = jsonencode(local.deployer_statements[*].Sid) == jsonencode(["ReleaseCode", "DeleteOldVersions"])
+    error_message = "The pipeline may do too much."
+  }
+}
+
+run "deployer_prefix" {
+  command   = apply
+  state_key = "deployer_prefix"
+
+  variables {
+    deployer = { principal_arns = { ci = "arn:aws:iam::111122223333:role/ci" }, artifacts = { bucket_arn = "arn:aws:s3:::shop-code", prefix = "apps/orders" } }
+  }
+
+  assert {
+    condition     = one([for item in local.deployer_statements : item if item.Sid == "StoreZips"]).Resource == "arn:aws:s3:::shop-code/apps/orders/*"
+    error_message = "The folder is wrong."
+  }
+}
+
+run "own_policies" {
+  command   = apply
+  state_key = "own_policies"
+
+  variables {
+    managed_policy_arns      = ["arn:aws:iam::aws:policy/ReadOnlyAccess"]
+    inline_policies          = { read = jsonencode({ Version = "2012-10-17", Statement = [] }) }
+    permissions_boundary_arn = "arn:aws:iam::111122223333:policy/limit"
+  }
+
+  assert {
+    condition     = aws_lambda_function.pipeline[0].function_name == "shop-prod-orders"
+    error_message = "The function is not made."
+  }
+}
+
+run "alarms_all" {
+  command   = apply
+  state_key = "alarms"
+
+  variables {
+    timeout                 = 100
+    reserved_concurrency    = 10
+    provisioned_concurrency = 1
+    function_url            = {}
+    async                   = { on_failure = { arn = "arn:aws:sqs:us-east-1:111122223333:failed" } }
+    event_sources           = { s = { type = "kinesis", arn = "arn:aws:kinesis:us-east-1:111122223333:stream/clicks" } }
+    alarms                  = { create = true, sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:on-call", thresholds = { errors = 7 } }
+  }
+
+  assert {
+    condition     = length(output.alarm_arns) == 10 && length(setsubtract(keys(local.alarm_catalog), local.alarm_keys)) == 0 && length(local.alarm_keys) == 10
+    error_message = "An alarm is missing."
+  }
+
+  assert {
+    condition     = local.alarms["errors"].threshold == 7 && local.alarms["duration"].threshold == 80000 && local.alarms["concurrency"].threshold == 8 && local.alarms["errors"].dimensions["FunctionName"] == "shop-prod-orders"
+    error_message = "A threshold is wrong."
+  }
+}
+
+run "alarms_disabled" {
+  command   = apply
+  state_key = "alarms_disabled"
+
+  variables {
+    allow_recursion = true
+    alarms          = { create = true, disabled = ["errors"], thresholds = { errors = 7 } }
+  }
+
+  assert {
+    condition     = jsonencode(keys(local.alarms)) == jsonencode(["async_dropped", "duration", "throttles"])
+    error_message = "The wrong alarms are on."
+  }
+}
+
+run "alarms_off" {
+  command   = apply
+  state_key = "alarms"
+
+  assert {
+    condition     = length(output.alarm_arns) == 0
+    error_message = "The alarms stay."
+  }
+}
+
+run "china" {
+  command   = apply
+  state_key = "china"
 
   variables {
     kms_key_arn = "0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
-    function    = { durable = { execution_timeout = 3600 } }
-    event_sources = {
-      orders = { arn = "arn:aws:sqs:us-east-1:111122223333:shop-dev-orders" }
-    }
+  }
+
+  providers = {
+    aws     = aws.china
+    archive = archive
   }
 
   assert {
-    condition     = output.kms_key_arn == "arn:aws:kms:us-east-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
-    error_message = "A key ID input is read back as the key ARN."
-  }
-
-  assert {
-    condition     = aws_lambda_function.this.kms_key_arn == output.kms_key_arn && aws_lambda_function.this.source_kms_key_arn == output.kms_key_arn && aws_lambda_function.this.durable_config[0].kms_key_arn == output.kms_key_arn
-    error_message = "The function, its source package and its durable state use the key."
-  }
-
-  assert {
-    condition     = aws_lambda_event_source_mapping.this["orders"].kms_key_arn == output.kms_key_arn
-    error_message = "Every event source mapping uses the key."
-  }
-
-  assert {
-    condition     = module.log_group.kms_key_arn == output.kms_key_arn
-    error_message = "The log group child uses the key ARN."
+    condition     = local.function_arn == "arn:aws-cn:lambda:cn-north-1:111122223333:function:shop-prod-orders" && local.aws_policy == "arn:aws-cn:iam::aws:policy"
+    error_message = "The partition is wrong."
   }
 }
 
-run "b6_image_has_no_source_key" {
+run "key_by_id" {
+  command   = apply
+  state_key = "key_by_id"
+
+  variables {
+    kms_key_arn = "0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
+  }
+
+  assert {
+    condition     = aws_lambda_function.pipeline[0].kms_key_arn == "arn:aws:kms:us-east-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
+    error_message = "The ARN of the key is not used."
+  }
+}
+
+run "key_disabled" {
+  command = plan
+
+  providers = {
+    aws     = aws.disabled
+    archive = archive
+  }
+
+  expect_failures = [data.aws_kms_key.this]
+}
+
+run "key_rsa" {
+  command = plan
+
+  providers = {
+    aws     = aws.rsa
+    archive = archive
+  }
+
+  expect_failures = [data.aws_kms_key.this]
+}
+
+run "key_elsewhere" {
+  command = plan
+
+  providers = {
+    aws     = aws.elsewhere
+    archive = archive
+  }
+
+  expect_failures = [data.aws_kms_key.this]
+}
+
+run "network_one_zone" {
+  command = plan
+
+  providers = {
+    aws     = aws.one_zone
+    archive = archive
+  }
+
+  variables {
+    network = { subnet_ids = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"], security_group_ids = ["sg-0a1b2c3d4e5f60001"] }
+  }
+
+  expect_failures = [aws_lambda_function.pipeline]
+}
+
+run "network_one_zone_terraform" {
+  command = plan
+
+  providers = {
+    aws     = aws.one_zone
+    archive = archive
+  }
+
+  variables {
+    network = { subnet_ids = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"], security_group_ids = ["sg-0a1b2c3d4e5f60001"] }
+    code    = { managed_by = "terraform", s3 = { bucket = "shop-code", key = "orders/1.zip", version = "v1" } }
+  }
+
+  expect_failures = [aws_lambda_function.terraform]
+}
+
+run "image_elsewhere" {
   command = plan
 
   variables {
-    package = { image_uri = "111122223333.dkr.ecr.us-east-1.amazonaws.com/shop/worker:1.0" }
+    runtime = null
+    code    = { image = { uri = "111122223333.dkr.ecr.eu-west-1.amazonaws.com/shop/orders:1.0" } }
   }
 
-  assert {
-    condition     = aws_lambda_function.this.source_kms_key_arn == null && aws_lambda_function.this.kms_key_arn == var.kms_key_arn
-    error_message = "source_kms_key_arn is for Zip packages only; the function itself still uses the key."
-  }
+  expect_failures = [aws_lambda_function.pipeline]
 }
 
-run "b7_wildcards_only_where_aws_requires" {
+run "image_elsewhere_terraform" {
   command = plan
 
   variables {
-    function = { tracing_mode = "Active", durable = { execution_timeout = 3600 } }
-    package  = { image_uri = "111122223333.dkr.ecr.us-east-1.amazonaws.com/shop/worker:1.0" }
-    network = {
-      vpc_id     = "vpc-0123456789abcdef0"
-      subnet_ids = ["subnet-0aaaaaaaaaaaaaaaa", "subnet-0bbbbbbbbbbbbbbbb"]
-    }
-    event_sources = {
-      orders = { arn = "arn:aws:sqs:us-east-1:111122223333:shop-dev-orders" }
-      stream = { arn = "arn:aws:dynamodb:us-east-1:111122223333:table/shop-dev-orders/stream/2026-12-01T00:00:00.000" }
-      clicks = { arn = "arn:aws:kinesis:us-east-1:111122223333:stream/shop-dev-clicks" }
-    }
-    failure_destination = { arn = "arn:aws:sqs:us-east-1:111122223333:shop-dev-worker-dlq" }
-    async_invoke        = { on_success_arn = "arn:aws:events:us-east-1:111122223333:event-bus/shop-dev" }
+    runtime = null
+    code    = { managed_by = "terraform", image = { uri = "111122223333.dkr.ecr.eu-west-1.amazonaws.com/shop/orders:1.0" } }
   }
 
-  assert {
-    condition     = toset(keys(local.generated_policies)) == toset(["async_success", "durable", "ecr_pull", "event_sources", "failure_destination", "logs", "tracing", "vpc"])
-    error_message = "Every generated policy is present when its feature is on."
-  }
-
-  assert {
-    condition = alltrue(flatten([
-      for policy in values(local.generated_policies) : [
-        for statement in jsondecode(policy).Statement :
-        !contains(flatten([statement.Resource]), "*") || contains(["VpcNetworkInterfaces", "XRayWrite", "DynamodbListStreams"], statement.Sid)
-      ]
-    ]))
-    error_message = "Resource * appears only in the vpc, tracing and DynamoDB ListStreams statements (README, Resources with *)."
-  }
-
-  assert {
-    condition = alltrue(flatten([
-      for policy in values(local.generated_policies) : [
-        for statement in jsondecode(policy).Statement : [for action in flatten([statement.Action]) : !strcontains(action, "*")]
-      ]
-    ]))
-    error_message = "No generated action contains a wildcard."
-  }
+  expect_failures = [aws_lambda_function.terraform]
 }
 
-run "b8_alarms_default_set" {
-  command = apply
+run "image_terraform" {
+  command   = apply
+  state_key = "image_terraform"
 
   variables {
-    alarms = { create = true, sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:shop-dev-alerts" }
+    runtime = null
+    code    = { managed_by = "terraform", image = { uri = "111122223333.dkr.ecr.us-east-1.amazonaws.com/shop/orders:1.0", command = ["app.handler"], entry_point = ["/run"], working_directory = "/app" } }
   }
 
   assert {
-    condition     = toset(keys(output.alarm_arns)) == toset(["async_events_dropped", "duration", "errors", "recursive_invocations_dropped", "throttles"])
-    error_message = "With default settings the always-present keys and recursive_invocations_dropped exist."
+    condition     = aws_lambda_function.terraform[0].package_type == "Image" && aws_lambda_function.terraform[0].image_uri == "111122223333.dkr.ecr.us-east-1.amazonaws.com/shop/orders:1.0" && aws_lambda_function.terraform[0].runtime == null && aws_lambda_function.terraform[0].handler == null && aws_lambda_function.terraform[0].source_kms_key_arn == null && aws_lambda_function.terraform[0].filename == null
+    error_message = "The image is wrong."
   }
 
   assert {
-    condition     = local.alarms["duration"].threshold == 24000 && local.alarms["duration"].extended_statistic == "p95" && local.alarms["errors"].threshold == 1 && local.alarms["errors"].dimensions == { FunctionName = "shop-dev-worker" }
-    error_message = "duration defaults to 80 percent of the timeout in ms (p95); counts default to 1; the dimension is the function name."
-  }
-
-  assert {
-    condition     = alltrue([for alarm in values(local.alarms) : alarm.period == 300 && alarm.evaluation_periods == 1 && alarm.treat_missing_data == "notBreaching" && alarm.comparison_operator == "GreaterThanOrEqualToThreshold"])
-    error_message = "Fixed alarm settings: period 300, one evaluation period, notBreaching, GreaterThanOrEqualToThreshold."
+    condition     = aws_lambda_function.terraform[0].image_config[0].command[0] == "app.handler" && aws_lambda_function.terraform[0].image_config[0].entry_point[0] == "/run" && aws_lambda_function.terraform[0].image_config[0].working_directory == "/app"
+    error_message = "The start of the image is wrong."
   }
 }
 
-run "b8_alarms_every_key" {
-  command = apply
+run "settings_terraform" {
+  command   = apply
+  state_key = "settings_terraform"
 
   variables {
-    function            = { timeout = 60, reserved_concurrent_executions = 10 }
-    event_sources       = { clicks = { arn = "arn:aws:kinesis:us-east-1:111122223333:stream/shop-dev-clicks" } }
-    failure_destination = { arn = "arn:aws:sqs:us-east-1:111122223333:shop-dev-worker-dlq" }
-    alarms = {
-      create     = true
-      thresholds = { errors = 5 }
-    }
+    description             = "Books orders"
+    architecture            = "x86_64"
+    memory_size             = 10240
+    timeout                 = 1800
+    ephemeral_storage       = 10240
+    environment_variables   = { LOG_LEVEL = "info" }
+    reserved_concurrency    = 0
+    tracing                 = true
+    allow_recursion         = true
+    runtime_updates         = { mode = "Manual", version_arn = "arn:aws:lambda:us-east-1::runtime:abc" }
+    code_signing_config_arn = "arn:aws:lambda:us-east-1:111122223333:code-signing-config:csc-0123456789abcdef0"
+    logs                    = { retention_in_days = 30, infrequent = true, app_level = "DEBUG", system_level = "WARN" }
+    tags                    = { Team = "orders", Name = "other" }
+    code                    = { managed_by = "terraform", s3 = { bucket = "shop-code", key = "orders/1.zip", version = "v1" } }
   }
 
   assert {
-    condition     = toset(keys(output.alarm_arns)) == toset(["async_events_dropped", "concurrent_executions", "destination_delivery_failures", "duration", "errors", "iterator_age", "recursive_invocations_dropped", "throttles"])
-    error_message = "Every conditional key exists when its condition holds."
+    condition     = aws_lambda_function.terraform[0].description == "Books orders" && aws_lambda_function.terraform[0].architectures[0] == "x86_64" && aws_lambda_function.terraform[0].memory_size == 10240 && aws_lambda_function.terraform[0].timeout == 1800 && aws_lambda_function.terraform[0].ephemeral_storage[0].size == 10240 && aws_lambda_function.terraform[0].environment[0].variables["LOG_LEVEL"] == "info" && aws_lambda_function.terraform[0].reserved_concurrent_executions == 0 && aws_lambda_function.terraform[0].tracing_config[0].mode == "Active"
+    error_message = "A setting is lost."
   }
 
   assert {
-    condition     = local.alarms["duration"].threshold == 48000 && local.alarms["concurrent_executions"].threshold == 8 && local.alarms["iterator_age"].threshold == 300000 && local.alarms["errors"].threshold == 5
-    error_message = "Thresholds: duration 80 percent of 60 s, concurrent_executions 80 percent of 10, iterator_age 300000, errors overridden to 5."
+    condition     = aws_lambda_function.terraform[0].logging_config[0].application_log_level == "DEBUG" && aws_lambda_function.terraform[0].logging_config[0].system_log_level == "WARN" && aws_lambda_function.terraform[0].code_signing_config_arn != null
+    error_message = "A log level or the signing is lost."
+  }
+
+  assert {
+    condition     = aws_lambda_function.terraform[0].tags["Team"] == "orders" && aws_lambda_function.terraform[0].tags["Name"] == "shop-prod-orders"
+    error_message = "The tags are wrong."
   }
 }
 
-run "b8_alarms_disabled_key" {
-  command = apply
+run "text_logs_terraform" {
+  command   = apply
+  state_key = "text_logs_terraform"
 
   variables {
-    alarms = { create = true, disabled = ["throttles"] }
+    logs = { format = "Text" }
+    code = { managed_by = "terraform", s3 = { bucket = "shop-code", key = "orders/1.zip", version = "v1" } }
   }
 
   assert {
-    condition     = !contains(keys(output.alarm_arns), "throttles") && contains(keys(output.alarm_arns), "errors")
-    error_message = "disabled skips a single key."
+    condition     = aws_lambda_function.terraform[0].logging_config[0].log_format == "Text"
+    error_message = "The format is wrong."
   }
 }
 
-run "b9_role" {
-  command = apply
+run "concurrency_terraform" {
+  command   = apply
+  state_key = "concurrency_terraform"
 
   variables {
-    permissions_boundary_arn = "arn:aws:iam::111122223333:policy/boundary"
-    role = {
-      inline_policies     = { extra = "{\"Version\":\"2012-10-17\",\"Statement\":[]}" }
-      managed_policy_arns = { insights = "arn:aws:iam::aws:policy/CloudWatchLambdaInsightsExecutionRolePolicy" }
-    }
-  }
-
-  assert {
-    condition     = local.role_trusted_services == ["lambda.amazonaws.com"]
-    error_message = "The execution role trusts lambda.amazonaws.com only."
-  }
-
-  assert {
-    condition     = toset(keys(local.inline_policies)) == toset(["extra", "logs"])
-    error_message = "Caller inline policies pass through next to the generated ones."
-  }
-
-  assert {
-    condition     = output.role_name == "shop-dev-worker-exec" || output.role_arn == "arn:aws:iam::111122223333:role/shop-dev-worker-exec"
-    error_message = "The role is <application>-<environment>-<name>-exec."
+    reserved_concurrency    = 10
+    provisioned_concurrency = 10
+    code                    = { managed_by = "terraform", s3 = { bucket = "shop-code", key = "orders/1.zip", version = "v1" } }
   }
 }
 
-# ---------------------------------------------------------------------------------------------
-# T1 to T9
-# ---------------------------------------------------------------------------------------------
+run "durable_terraform" {
+  command   = apply
+  state_key = "durable_terraform"
 
-run "t1_zip_local" {
+  variables {
+    durable = { execution_timeout = 31622400, retention_days = 90 }
+    alerts  = { failed = { sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:on-call" }, all = { sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:on-call", events = ["RUNNING"], enabled = false } }
+    code    = { managed_by = "terraform", s3 = { bucket = "shop-code", key = "orders/1.zip", version = "v1" } }
+  }
+
+  assert {
+    condition     = aws_lambda_function.terraform[0].durable_config[0].execution_timeout == 31622400 && aws_lambda_function.terraform[0].durable_config[0].retention_period == 90 && aws_lambda_function.terraform[0].durable_config[0].kms_key_arn == "arn:aws:kms:us-east-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
+    error_message = "The durable settings are wrong."
+  }
+}
+
+run "tenant_isolation_terraform" {
+  command   = apply
+  state_key = "tenant_isolation_terraform"
+
+  variables {
+    tenant_isolation = true
+    code             = { managed_by = "terraform", s3 = { bucket = "shop-code", key = "orders/1.zip", version = "v1" } }
+  }
+
+  assert {
+    condition     = aws_lambda_function.terraform[0].tenancy_config[0].tenant_isolation_mode == "PER_TENANT"
+    error_message = "Tenants are not kept apart."
+  }
+}
+
+run "layers_terraform" {
+  command   = apply
+  state_key = "layers_terraform"
+
+  variables {
+    layer_arns                    = ["arn:aws:lambda:us-east-1:444455556666:layer:tools:7"]
+    insights_layer_arn            = "arn:aws:lambda:us-east-1:580247275435:layer:LambdaInsightsExtension-Arm64:31"
+    application_signals_layer_arn = "arn:aws:lambda:us-east-1:444455556666:layer:Otel:5"
+    layers                        = { shared = { s3 = { bucket = "shop-code", key = "shared.zip", version = "v2" }, description = "Shared", license = "MIT", accounts = ["444455556666"], organization_id = "o-a1b2c3d4e5" }, more = { file = "tests/code.zip", runtimes = ["nodejs22.x", "nodejs24.x"] } }
+    code                          = { managed_by = "terraform", s3 = { bucket = "shop-code", key = "orders/1.zip", version = "v1" } }
+  }
+
+  assert {
+    condition     = length(aws_lambda_function.terraform[0].layers) == 5 && aws_lambda_function.terraform[0].layers[2] == "arn:aws:lambda:us-east-1:444455556666:layer:tools:7" && aws_lambda_function.terraform[0].environment[0].variables["AWS_LAMBDA_EXEC_WRAPPER"] == "/opt/otel-instrument"
+    error_message = "The layers are wrong."
+  }
+}
+
+run "network_terraform" {
+  command   = apply
+  state_key = "network_terraform"
+
+  variables {
+    network     = { subnet_ids = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"], security_group_ids = ["sg-0a1b2c3d4e5f60001"] }
+    file_system = { arn = "arn:aws:elasticfilesystem:us-east-1:111122223333:access-point/fsap-0123456789abcdef0", path = "/mnt/data" }
+    code        = { managed_by = "terraform", s3 = { bucket = "shop-code", key = "orders/1.zip", version = "v1" } }
+  }
+
+  assert {
+    condition     = length(aws_lambda_function.terraform[0].vpc_config[0].subnet_ids) == 2 && length(aws_lambda_function.terraform[0].vpc_config[0].security_group_ids) == 1 && aws_lambda_function.terraform[0].vpc_config[0].ipv6_allowed_for_dual_stack == false
+    error_message = "The network is wrong."
+  }
+
+  assert {
+    condition     = aws_lambda_function.terraform[0].file_system_config[0].local_mount_path == "/mnt/data" && aws_lambda_function.terraform[0].file_system_config[0].arn == "arn:aws:elasticfilesystem:us-east-1:111122223333:access-point/fsap-0123456789abcdef0"
+    error_message = "The file system is wrong."
+  }
+}
+
+run "network_one_zone_allowed_terraform" {
+  command   = apply
+  state_key = "network_one_zone_allowed_terraform"
+
+  providers = {
+    aws     = aws.one_zone
+    archive = archive
+  }
+
+  variables {
+    network = { subnet_ids = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"], security_group_ids = ["sg-0a1b2c3d4e5f60001"], multi_az = false, ipv6 = true }
+    code    = { managed_by = "terraform", s3 = { bucket = "shop-code", key = "orders/1.zip", version = "v1" } }
+  }
+
+  assert {
+    condition     = aws_lambda_function.terraform[0].vpc_config[0].ipv6_allowed_for_dual_stack == true
+    error_message = "IPv6 is off."
+  }
+}
+
+run "capacity_own_terraform" {
+  command   = apply
+  state_key = "capacity_own_terraform"
+
+  variables {
+    memory_size       = 4096
+    capacity_provider = { create = { subnet_ids = ["subnet-0a1b2c3d4e5f60001"], security_group_ids = ["sg-0a1b2c3d4e5f60001"], max_vcpus = 16, instance_types = ["m8g.*"], cpu_target = 60 }, min_copies = 1, max_copies = 5, memory_per_vcpu = 4, max_concurrency = 20, gpu_memory = 6 }
+    code              = { managed_by = "terraform", s3 = { bucket = "shop-code", key = "orders/1.zip", version = "v1" } }
+  }
+
+  assert {
+    condition     = aws_lambda_function.terraform[0].publish_to == "LATEST_PUBLISHED" && aws_lambda_function.terraform[0].capacity_provider_config[0].lambda_managed_instances_capacity_provider_config[0].capacity_provider_arn == "arn:aws:lambda:us-east-1:111122223333:capacity-provider:shop-prod-orders" && aws_lambda_function.terraform[0].capacity_provider_config[0].lambda_managed_instances_capacity_provider_config[0].per_execution_environment_max_concurrency == 20 && aws_lambda_function.terraform[0].capacity_provider_config[0].lambda_managed_instances_capacity_provider_config[0].execution_environment_memory_gib_per_vcpu == 4 && aws_lambda_function.terraform[0].accelerator_config[0].accelerator_memory_size == 6
+    error_message = "The function does not use the servers."
+  }
+}
+
+run "wrong_application_1" {
   command = plan
 
   variables {
-    package = { filename = "build/worker.zip", source_code_hash = "c2hhMjU2LWV4YW1wbGU=", runtime = "python3.13", handler = "app.handler" }
-  }
-
-  assert {
-    condition     = aws_lambda_function.this.filename == "build/worker.zip" && aws_lambda_function.this.package_type == "Zip" && aws_lambda_function.this.s3_bucket == null && aws_lambda_function.this.source_kms_key_arn == var.kms_key_arn
-    error_message = "A local zip plans as a Zip package with the source key."
-  }
-}
-
-run "t1_zip_s3" {
-  command = plan
-
-  variables {
-    package = { s3_bucket = "shop-artifacts", s3_key = "worker.zip", s3_object_version = "3", runtime = "java21", handler = "shop.Handler::handleRequest" }
-  }
-
-  assert {
-    condition     = aws_lambda_function.this.s3_bucket == "shop-artifacts" && aws_lambda_function.this.s3_object_version == "3" && aws_lambda_function.this.runtime == "java21"
-    error_message = "An S3 object version plans as a Zip package."
-  }
-}
-
-run "t1_image" {
-  command = plan
-
-  variables {
-    package = {
-      image_uri    = "111122223333.dkr.ecr.us-east-1.amazonaws.com/shop/worker@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-      image_config = { command = ["app.handler"] }
-    }
-  }
-
-  assert {
-    condition     = aws_lambda_function.this.package_type == "Image" && aws_lambda_function.this.runtime == null && aws_lambda_function.this.handler == null && aws_lambda_function.this.source_kms_key_arn == null
-    error_message = "An image sets no runtime, handler or source key."
-  }
-
-  assert {
-    condition     = jsondecode(local.inline_policies["ecr_pull"]).Statement[0].Resource == "arn:aws:ecr:us-east-1:111122223333:repository/shop/worker" && jsondecode(local.inline_policies["ecr_pull"]).Statement[0].Action == ["ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer"]
-    error_message = "ecr_pull names the repository ARN built from the image URI."
-  }
-
-  assert {
-    condition     = aws_lambda_function.this.image_config[0].command == tolist(["app.handler"])
-    error_message = "image_config is passed through."
-  }
-}
-
-# V18: AWS supports SnapStart for container images; the base image runtime is not checked at plan.
-run "t1_image_snap_start" {
-  command = plan
-
-  variables {
-    package = {
-      image_uri = "111122223333.dkr.ecr.us-east-1.amazonaws.com/shop/worker@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-    }
-    function = { snap_start = true }
-  }
-
-  assert {
-    condition     = aws_lambda_function.this.package_type == "Image" && aws_lambda_function.this.snap_start[0].apply_on == "PublishedVersions"
-    error_message = "A container image function plans with SnapStart on published versions."
-  }
-}
-
-run "t2_vpc" {
-  command = apply
-
-  variables {
-    network = {
-      vpc_id                        = "vpc-0123456789abcdef0"
-      subnet_ids                    = ["subnet-0aaaaaaaaaaaaaaaa", "subnet-0bbbbbbbbbbbbbbbb"]
-      additional_security_group_ids = ["sg-0aaaaaaaaaaaaaaaa"]
-    }
-  }
-
-  assert {
-    condition     = length(aws_security_group.this) == 1 && aws_security_group.this[0].name == "shop-dev-worker" && aws_security_group.this[0].vpc_id == "vpc-0123456789abcdef0" && output.security_group_id == aws_security_group.this[0].id
-    error_message = "The module owns one security group in the VPC."
-  }
-
-  assert {
-    condition     = length(aws_security_group.this[0].ingress) == 0 && length(aws_vpc_security_group_egress_rule.this) == 0
-    error_message = "The group has no ingress rule and, by default, no egress rule."
-  }
-
-  assert {
-    condition     = toset(aws_lambda_function.this.vpc_config[0].security_group_ids) == toset([aws_security_group.this[0].id, "sg-0aaaaaaaaaaaaaaaa"]) && toset(aws_lambda_function.this.vpc_config[0].subnet_ids) == toset(var.network.subnet_ids)
-    error_message = "The function uses the owned group, the additional groups and the subnets."
-  }
-
-  assert {
-    condition     = contains(keys(local.inline_policies), "vpc") && jsondecode(local.inline_policies["vpc"]).Statement[0].Resource == "*"
-    error_message = "The vpc policy is generated with the AWS-required * resource."
-  }
-
-  assert {
-    condition     = aws_lambda_function.this.replace_security_groups_on_destroy == false && aws_lambda_function.this.replacement_security_group_ids == null
-    error_message = "No replacement groups by default."
-  }
-}
-
-run "t2_vpc_replacement_groups_and_egress" {
-  command = apply
-
-  variables {
-    network = {
-      vpc_id                         = "vpc-0123456789abcdef0"
-      subnet_ids                     = ["subnet-0aaaaaaaaaaaaaaaa", "subnet-0bbbbbbbbbbbbbbbb"]
-      replacement_security_group_ids = ["sg-0bbbbbbbbbbbbbbbb"]
-      egress_rules = {
-        https = { from_port = 443, to_port = 443, prefix_list_id = "pl-0123456789abcdef0", description = "AWS APIs through endpoints" }
-        all   = { ip_protocol = "-1", cidr_ipv6 = "2001:db8::/56" }
-      }
-    }
-  }
-
-  assert {
-    condition     = aws_lambda_function.this.replace_security_groups_on_destroy == true && aws_lambda_function.this.replacement_security_group_ids == toset(["sg-0bbbbbbbbbbbbbbbb"])
-    error_message = "Replacement groups switch replace_security_groups_on_destroy on."
-  }
-
-  assert {
-    condition     = aws_vpc_security_group_egress_rule.this["https"].prefix_list_id == "pl-0123456789abcdef0" && aws_vpc_security_group_egress_rule.this["https"].from_port == 443 && aws_vpc_security_group_egress_rule.this["all"].ip_protocol == "-1" && aws_vpc_security_group_egress_rule.this["all"].from_port == null
-    error_message = "Egress rules are separate resources with the given destination and ports."
-  }
-}
-
-run "t3_event_sources_each_type" {
-  command = plan
-
-  variables {
-    event_sources = {
-      orders  = { arn = "arn:aws:sqs:us-east-1:111122223333:shop-dev-orders", report_batch_item_failures = true, maximum_concurrency = 5, batch_size = 20, maximum_batching_window_in_seconds = 2, filter_patterns = ["{\"body\":{\"kind\":[\"order\"]}}"], metrics = ["EventCount"] }
-      refunds = { arn = "arn:aws:sqs:us-east-1:111122223333:shop-dev-refunds", kms_key_arn = "arn:aws:kms:us-east-1:111122223333:key/9b8a7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d" }
-      stream  = { arn = "arn:aws:dynamodb:us-east-1:111122223333:table/shop-dev-orders/stream/2026-12-01T00:00:00.000" }
-      clicks  = { arn = "arn:aws:kinesis:us-east-1:111122223333:stream/shop-dev-clicks", starting_position = "AT_TIMESTAMP", starting_position_timestamp = "2026-12-01T00:00:00Z", parallelization_factor = 2 }
-    }
-    failure_destination = { arn = "arn:aws:sqs:us-east-1:111122223333:shop-dev-worker-dlq" }
-  }
-
-  assert {
-    condition     = { for key, source in local.event_sources : key => source.type } == { orders = "sqs", refunds = "sqs", stream = "dynamodb", clicks = "kinesis" }
-    error_message = "The source type is derived from the ARN."
-  }
-
-  assert {
-    condition = { for statement in jsondecode(local.inline_policies["event_sources"]).Statement : statement.Sid => statement.Resource } == {
-      Sourceorders        = "arn:aws:sqs:us-east-1:111122223333:shop-dev-orders"
-      SourceordersKey     = "arn:aws:kms:us-east-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
-      Sourcerefunds       = "arn:aws:sqs:us-east-1:111122223333:shop-dev-refunds"
-      SourcerefundsKey    = "arn:aws:kms:us-east-1:111122223333:key/9b8a7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d"
-      Sourcestream        = "arn:aws:dynamodb:us-east-1:111122223333:table/shop-dev-orders/stream/2026-12-01T00:00:00.000"
-      Sourceclicks        = "arn:aws:kinesis:us-east-1:111122223333:stream/shop-dev-clicks"
-      SourceclicksKey     = "arn:aws:kms:us-east-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
-      DynamodbListStreams = "*"
-    }
-    error_message = "Each statement names exactly its source ARN; SQS and Kinesis get kms:Decrypt on the default or override key; DynamoDB gets no key statement and ListStreams on *."
-  }
-
-  assert {
-    condition     = { for statement in jsondecode(local.inline_policies["event_sources"]).Statement : statement.Sid => statement.Action if statement.Sid == "Sourceorders" } == { Sourceorders = ["sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:GetQueueAttributes"] }
-    error_message = "SQS sources get ReceiveMessage, DeleteMessage and GetQueueAttributes."
-  }
-
-  assert {
-    condition     = aws_lambda_event_source_mapping.this["stream"].maximum_retry_attempts == 5 && aws_lambda_event_source_mapping.this["stream"].maximum_record_age_in_seconds == 86400 && aws_lambda_event_source_mapping.this["stream"].bisect_batch_on_function_error == true && aws_lambda_event_source_mapping.this["stream"].starting_position == "TRIM_HORIZON"
-    error_message = "Stream defaults: 5 retries, 86400 s, bisect on, TRIM_HORIZON."
-  }
-
-  assert {
-    condition     = aws_lambda_event_source_mapping.this["stream"].destination_config[0].on_failure[0].destination_arn == "arn:aws:sqs:us-east-1:111122223333:shop-dev-worker-dlq" && aws_lambda_event_source_mapping.this["clicks"].destination_config[0].on_failure[0].destination_arn == "arn:aws:sqs:us-east-1:111122223333:shop-dev-worker-dlq"
-    error_message = "Stream mappings send failed batches to failure_destination."
-  }
-
-  assert {
-    condition     = length(aws_lambda_event_source_mapping.this["orders"].destination_config) == 0 && aws_lambda_event_source_mapping.this["orders"].starting_position == null && local.event_sources["orders"].maximum_retry_attempts == null && local.event_sources["orders"].bisect_batch_on_function_error == null
-    error_message = "SQS mappings carry no destination and no stream settings."
-  }
-
-  assert {
-    condition     = aws_lambda_event_source_mapping.this["orders"].scaling_config[0].maximum_concurrency == 5 && aws_lambda_event_source_mapping.this["orders"].function_response_types == toset(["ReportBatchItemFailures"]) && length(aws_lambda_event_source_mapping.this["orders"].filter_criteria[0].filter) == 1 && aws_lambda_event_source_mapping.this["orders"].metrics_config[0].metrics == toset(["EventCount"])
-    error_message = "SQS settings: maximum concurrency, partial batch responses, filters and metrics."
-  }
-
-  assert {
-    condition     = aws_lambda_event_source_mapping.this["clicks"].starting_position == "AT_TIMESTAMP" && aws_lambda_event_source_mapping.this["clicks"].starting_position_timestamp == "2026-12-01T00:00:00Z" && aws_lambda_event_source_mapping.this["clicks"].parallelization_factor == 2
-    error_message = "Kinesis AT_TIMESTAMP and parallelization are passed through."
-  }
-
-  assert {
-    condition     = alltrue([for mapping in values(aws_lambda_event_source_mapping.this) : mapping.kms_key_arn == var.kms_key_arn])
-    error_message = "Every mapping encrypts its filter criteria with kms_key_arn."
-  }
-}
-
-run "t3_dynamodb_source_key_when_set" {
-  command = plan
-
-  variables {
-    event_sources = {
-      stream = { arn = "arn:aws:dynamodb:us-east-1:111122223333:table/shop-dev-orders/stream/2026-12-01T00:00:00.000", kms_key_arn = "arn:aws:kms:us-east-1:111122223333:key/9b8a7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d", on_failure_destination_arn = "arn:aws:sns:us-east-1:111122223333:shop-dev-stream-failures" }
-    }
-  }
-
-  assert {
-    condition     = contains([for statement in jsondecode(local.inline_policies["event_sources"]).Statement : statement.Sid], "SourcestreamKey")
-    error_message = "A DynamoDB source gets kms:Decrypt only when its kms_key_arn is set."
-  }
-
-  assert {
-    condition     = jsondecode(local.inline_policies["failure_destination"]).Statement[0].Sid == "FailureTopics" && jsondecode(local.inline_policies["failure_destination"]).Statement[0].Resource == ["arn:aws:sns:us-east-1:111122223333:shop-dev-stream-failures"]
-    error_message = "A stream on_failure_destination_arn override gets publish permission."
-  }
-}
-
-run "t4_failure_destination_sqs" {
-  command = plan
-
-  variables {
-    failure_destination = { arn = "arn:aws:sqs:us-east-1:111122223333:shop-dev-worker-dlq" }
-  }
-
-  assert {
-    condition = { for statement in jsondecode(local.inline_policies["failure_destination"]).Statement : statement.Sid => [statement.Action, statement.Resource] } == {
-      FailureQueues         = [["sqs:SendMessage"], ["arn:aws:sqs:us-east-1:111122223333:shop-dev-worker-dlq"]]
-      FailureDestinationKey = [["kms:GenerateDataKey", "kms:Decrypt"], "arn:aws:kms:us-east-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"]
-    }
-    error_message = "An SQS failure destination gets sqs:SendMessage and the key actions."
-  }
-
-  assert {
-    condition     = alltrue([for config in values(aws_lambda_function_event_invoke_config.this) : config.destination_config[0].on_failure[0].destination == "arn:aws:sqs:us-east-1:111122223333:shop-dev-worker-dlq" && length(config.destination_config[0].on_success) == 0])
-    error_message = "Both invoke configs (latest and alias) send failures to the destination."
-  }
-}
-
-run "t4_failure_destination_sns" {
-  command = plan
-
-  variables {
-    failure_destination = { arn = "arn:aws:sns:us-east-1:111122223333:shop-dev-failures", kms_key_arn = "arn:aws:kms:us-east-1:111122223333:key/9b8a7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d" }
-  }
-
-  assert {
-    condition = { for statement in jsondecode(local.inline_policies["failure_destination"]).Statement : statement.Sid => [statement.Action, statement.Resource] } == {
-      FailureTopics         = [["sns:Publish"], ["arn:aws:sns:us-east-1:111122223333:shop-dev-failures"]]
-      FailureDestinationKey = [["kms:GenerateDataKey", "kms:Decrypt"], "arn:aws:kms:us-east-1:111122223333:key/9b8a7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d"]
-    }
-    error_message = "An SNS failure destination gets sns:Publish and the key actions on its own key."
-  }
-}
-
-run "t4_success_destination_sqs" {
-  command = plan
-
-  variables {
-    async_invoke = { on_success_arn = "arn:aws:sqs:us-east-1:111122223333:shop-dev-results" }
-  }
-
-  assert {
-    condition     = jsondecode(local.inline_policies["async_success"]).Statement[0].Action == ["sqs:SendMessage"] && jsondecode(local.inline_policies["async_success"]).Statement[1].Sid == "SuccessDestinationKey"
-    error_message = "An SQS success destination gets sqs:SendMessage and the key actions."
-  }
-
-  assert {
-    condition     = aws_lambda_function_event_invoke_config.this["alias"].destination_config[0].on_success[0].destination == "arn:aws:sqs:us-east-1:111122223333:shop-dev-results" && length(aws_lambda_function_event_invoke_config.this["alias"].destination_config[0].on_failure) == 0
-    error_message = "The success destination is set without a failure destination."
-  }
-}
-
-run "t4_success_destination_sns" {
-  command = plan
-
-  variables {
-    async_invoke = { on_success_arn = "arn:aws:sns:us-east-1:111122223333:shop-dev-results" }
-  }
-
-  assert {
-    condition     = jsondecode(local.inline_policies["async_success"]).Statement[0].Action == ["sns:Publish"]
-    error_message = "An SNS success destination gets sns:Publish."
-  }
-}
-
-run "t4_success_destination_lambda" {
-  command = plan
-
-  variables {
-    async_invoke = { on_success_arn = "arn:aws:lambda:us-east-1:111122223333:function:shop-dev-audit" }
-  }
-
-  assert {
-    condition     = jsondecode(local.inline_policies["async_success"]).Statement[0].Action == ["lambda:InvokeFunction"] && length(jsondecode(local.inline_policies["async_success"]).Statement) == 1
-    error_message = "A Lambda success destination gets lambda:InvokeFunction and no key statement."
-  }
-}
-
-run "t4_success_destination_event_bus" {
-  command = plan
-
-  variables {
-    async_invoke = { on_success_arn = "arn:aws:events:us-east-1:111122223333:event-bus/shop-dev" }
-  }
-
-  assert {
-    condition     = jsondecode(local.inline_policies["async_success"]).Statement[0].Action == ["events:PutEvents"] && jsondecode(local.inline_policies["async_success"]).Statement[0].Resource == "arn:aws:events:us-east-1:111122223333:event-bus/shop-dev"
-    error_message = "An EventBridge bus success destination gets events:PutEvents on the bus."
-  }
-}
-
-run "t4_no_alias" {
-  command = apply
-
-  variables {
-    alias         = { create = false }
-    event_sources = { orders = { arn = "arn:aws:sqs:us-east-1:111122223333:shop-dev-orders" } }
-    invokers      = { topic = { principal = "sns.amazonaws.com", source_arn = "arn:aws:sns:us-east-1:111122223333:shop-dev-alerts" } }
-  }
-
-  assert {
-    condition     = toset(keys(aws_lambda_function_event_invoke_config.this)) == toset(["latest"]) && output.alias_arn == null && output.invoke_arn == aws_lambda_function.this.invoke_arn
-    error_message = "Without an alias there is one invoke config, alias_arn is null and invoke_arn is the function's."
-  }
-
-  assert {
-    condition     = aws_lambda_event_source_mapping.this["orders"].function_name == aws_lambda_function.this.arn && aws_lambda_permission.invoker["topic"].qualifier == null
-    error_message = "Without an alias the mapping and permissions target the function."
-  }
-}
-
-run "t5_alias_provisioned_concurrency" {
-  command = plan
-
-  variables {
-    function                = { reserved_concurrent_executions = 10 }
-    provisioned_concurrency = { executions = 5 }
-    alias                   = { description = "Stable target", additional_version_weights = { "1" = 0.1 } }
-  }
-
-  assert {
-    condition     = length(aws_lambda_provisioned_concurrency_config.this) == 1 && aws_lambda_provisioned_concurrency_config.this[0].provisioned_concurrent_executions == 5 && aws_lambda_provisioned_concurrency_config.this[0].qualifier == "live"
-    error_message = "Fixed provisioned concurrency is configured on the alias."
-  }
-
-  assert {
-    condition     = aws_lambda_alias.this[0].routing_config[0].additional_version_weights == tomap({ "1" = 0.1 }) && aws_lambda_alias.this[0].description == "Stable target"
-    error_message = "Alias routing weights and description are passed through."
-  }
-}
-
-run "t6_function_url_aws_iam" {
-  command = plan
-
-  variables {
-    function_url = {
-      create       = true
-      invoker_arns = ["111122223333", "arn:aws:iam::111122223333:role/shop-dev-frontend"]
-      cors         = { allow_origins = ["https://shop.example.com"], allow_methods = ["GET", "POST"], max_age = 600 }
-    }
-  }
-
-  assert {
-    condition     = length(aws_lambda_function_url.this) == 1 && aws_lambda_function_url.this[0].authorization_type == "AWS_IAM" && aws_lambda_function_url.this[0].qualifier == "live" && aws_lambda_function_url.this[0].invoke_mode == "BUFFERED" && aws_lambda_function_url.this[0].cors[0].max_age == 600
-    error_message = "The URL uses AWS_IAM on the alias."
-  }
-
-  assert {
-    condition     = length(aws_lambda_permission.function_url) == 4 && length([for permission in values(aws_lambda_permission.function_url) : permission if permission.action == "lambda:InvokeFunctionUrl" && permission.function_url_auth_type == "AWS_IAM" && permission.invoked_via_function_url == null]) == 2 && length([for permission in values(aws_lambda_permission.function_url) : permission if permission.action == "lambda:InvokeFunction" && permission.invoked_via_function_url == true && permission.function_url_auth_type == null]) == 2
-    error_message = "Each invoker gets lambda:InvokeFunctionUrl (auth type AWS_IAM) and lambda:InvokeFunction through the URL."
-  }
-
-  assert {
-    condition     = toset([for permission in values(aws_lambda_permission.function_url) : permission.principal]) == toset(["111122223333", "arn:aws:iam::111122223333:role/shop-dev-frontend"]) && alltrue([for permission in values(aws_lambda_permission.function_url) : permission.qualifier == "live"])
-    error_message = "The URL permissions name the invokers on the alias."
-  }
-}
-
-run "t6_function_url_public" {
-  command = plan
-
-  variables {
-    function_url = { create = true, authorization_type = "NONE", invoke_mode = "RESPONSE_STREAM" }
-  }
-
-  assert {
-    condition     = aws_lambda_function_url.this[0].authorization_type == "NONE" && toset(keys(aws_lambda_permission.function_url)) == toset(["invoke-public", "url-public"])
-    error_message = "NONE creates the two public statements."
-  }
-
-  assert {
-    condition     = aws_lambda_permission.function_url["url-public"].principal == "*" && aws_lambda_permission.function_url["url-public"].function_url_auth_type == "NONE" && aws_lambda_permission.function_url["invoke-public"].invoked_via_function_url == true
-    error_message = "The public statements allow * through the URL only."
-  }
-}
-
-run "t7_invokers" {
-  command = plan
-
-  variables {
-    invokers = {
-      topic   = { principal = "sns.amazonaws.com", source_arn = "arn:aws:sns:us-east-1:111122223333:shop-dev-alerts" }
-      rule    = { principal = "events.amazonaws.com", source_arn = "arn:aws:events:us-east-1:111122223333:rule/shop-dev-nightly" }
-      uploads = { principal = "s3.amazonaws.com", source_arn = "arn:aws:s3:::shop-dev-uploads", source_account = "111122223333" }
-      logs    = { principal = "logs.us-east-1.amazonaws.com", source_arn = "arn:aws:logs:us-east-1:111122223333:log-group:/shop/dev/app:*" }
-      partner = { principal = "arn:aws:iam::111122223333:role/shop-dev-partner" }
-    }
-  }
-
-  assert {
-    condition     = alltrue([for permission in values(aws_lambda_permission.invoker) : permission.action == "lambda:InvokeFunction" && permission.qualifier == "live"])
-    error_message = "Invoker permissions allow lambda:InvokeFunction on the alias."
-  }
-
-  assert {
-    condition     = aws_lambda_permission.invoker["uploads"].source_account == "111122223333" && aws_lambda_permission.invoker["uploads"].source_arn == "arn:aws:s3:::shop-dev-uploads" && aws_lambda_permission.invoker["logs"].principal == "logs.us-east-1.amazonaws.com" && aws_lambda_permission.invoker["topic"].statement_id == "topic"
-    error_message = "Principals, sources and statement IDs are passed through."
-  }
-}
-
-run "t8_durable" {
-  command = plan
-
-  variables {
-    function = { durable = { execution_timeout = 86400 } }
-  }
-
-  assert {
-    condition     = aws_lambda_function.this.durable_config[0].kms_key_arn == var.kms_key_arn && aws_lambda_function.this.durable_config[0].retention_period == 14 && aws_lambda_function.this.durable_config[0].execution_timeout == 86400
-    error_message = "Durable state is encrypted with kms_key_arn; retention defaults to 14 days."
-  }
-
-  assert {
-    condition     = jsondecode(local.inline_policies["durable"]).Statement[0].Resource == "arn:aws:lambda:us-east-1:111122223333:function:shop-dev-worker:*"
-    error_message = "The durable policy is scoped to <function ARN>:*."
-  }
-}
-
-run "t8_capacity_provider" {
-  command = plan
-
-  variables {
-    function = { memory_size = 4096, timeout = 3600 }
-    capacity_provider = {
-      arn                                       = "arn:aws:lambda:us-east-1:111122223333:capacity-provider:shop-dev-fleet"
-      execution_environment_memory_gib_per_vcpu = 4
-      scaling                                   = { min_execution_environments = 1, max_execution_environments = 4 }
-    }
-  }
-
-  assert {
-    condition     = aws_lambda_function.this.capacity_provider_config[0].lambda_managed_instances_capacity_provider_config[0].capacity_provider_arn == "arn:aws:lambda:us-east-1:111122223333:capacity-provider:shop-dev-fleet" && length(aws_lambda_function.this.vpc_config) == 0 && aws_lambda_function.this.publish_to == "LATEST_PUBLISHED"
-    error_message = "A capacity provider sets capacity_provider_config and publish_to, and no vpc_config."
-  }
-
-  assert {
-    condition     = length(aws_lambda_function_scaling_config.this) == 1 && aws_lambda_function_scaling_config.this[0].qualifier == "$LATEST.PUBLISHED" && aws_lambda_function_scaling_config.this[0].function_scaling_config[0].max_execution_environments == 4
-    error_message = "capacity_provider.scaling creates the scaling config on $LATEST.PUBLISHED."
-  }
-}
-
-run "t8_runtime_management_manual" {
-  command = plan
-
-  variables {
-    function = { runtime_management = { update_runtime_on = "Manual", runtime_version_arn = "arn:aws:lambda:us-east-1::runtime:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" } }
-  }
-
-  assert {
-    condition     = aws_lambda_runtime_management_config.this[0].update_runtime_on == "Manual" && aws_lambda_runtime_management_config.this[0].runtime_version_arn != null
-    error_message = "Runtime management is passed through."
-  }
-}
-
-run "t9_role_identity" {
-  command = apply
-
-  assert {
-    condition     = terraform_data.role_identity.input == module.role.unique_id && terraform_data.role_identity.input == "AROAEXAMPLEROLEID0001"
-    error_message = "terraform_data.role_identity follows the role child's unique_id, which re-creates the function when the role is re-created."
-  }
-}
-
-# ---------------------------------------------------------------------------------------------
-# Negative runs (each rule fails on its owner; "# expect:" is the error text the rule prints)
-# ---------------------------------------------------------------------------------------------
-
-# V01
-# expect: application is "shop app"
-run "v01_application_characters" {
-  command = plan
-
-  variables {
-    application = "shop app"
+    application = "a b"
   }
 
   expect_failures = [var.application]
 }
 
-# V01
-# expect: name is "work.er"
-run "v01_name_characters" {
+run "wrong_environment_1" {
   command = plan
 
   variables {
-    name = "work.er"
-  }
-
-  expect_failures = [var.name]
-}
-
-# V01 B4
-# expect: environment is "qa"
-run "v01_environment_qa" {
-  command = plan
-
-  variables {
-    environment = "qa"
+    environment = "test"
   }
 
   expect_failures = [var.environment]
 }
 
-# V02 B5
-# expect: is 65 characters
-run "v02_rendered_name_65" {
+run "wrong_name_1" {
   command = plan
 
   variables {
-    name = "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn"
+    name = "a.b"
   }
 
   expect_failures = [var.name]
 }
 
-# V03
-# expect: tags has 47 entries
-run "v03_tags_47" {
+run "wrong_name_2" {
   command = plan
 
   variables {
-    tags = { for index in range(47) : "key${index}" => "value" }
+    name = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  }
+
+  expect_failures = [var.name]
+}
+
+run "wrong_tags_1" {
+  command = plan
+
+  variables {
+    tags = { for i in range(47) : "k${i}" => "v" }
   }
 
   expect_failures = [var.tags]
 }
 
-# V04
-# expect: sets 0 sources
-run "v04_no_package_source" {
+run "wrong_tags_2" {
   command = plan
 
   variables {
-    package = { runtime = "python3.13", handler = "app.handler" }
+    tags = { "aws:x" = "v" }
   }
 
-  expect_failures = [var.package]
+  expect_failures = [var.tags]
 }
 
-# V04
-# expect: sets 2 sources
-run "v04_two_package_sources" {
+run "wrong_description_1" {
   command = plan
 
   variables {
-    package = { filename = "worker.zip", s3_bucket = "shop-artifacts", s3_key = "worker.zip", runtime = "python3.13", handler = "app.handler" }
+    description = join("", [for i in range(257) : "a"])
   }
 
-  expect_failures = [var.package]
+  expect_failures = [var.description]
 }
 
-# V05
-# expect: s3_bucket and s3_key together
-run "v05_key_without_bucket" {
+run "wrong_code_1" {
   command = plan
 
   variables {
-    package = { filename = "worker.zip", s3_key = "worker.zip", runtime = "python3.13", handler = "app.handler" }
+    code = { managed_by = "me", s3 = { bucket = "b", key = "k" } }
   }
 
-  expect_failures = [var.package]
+  expect_failures = [var.code]
 }
 
-# V05
-# expect: s3_object_version only with s3_bucket
-run "v05_version_without_bucket" {
+run "wrong_code_2" {
   command = plan
 
   variables {
-    package = { filename = "worker.zip", s3_object_version = "3", runtime = "python3.13", handler = "app.handler" }
+    code = { file = "a.zip", s3 = { bucket = "b", key = "k" } }
   }
 
-  expect_failures = [var.package]
+  expect_failures = [var.code]
 }
 
-# V06
-# expect: is a Zip package with runtime
-run "v06_zip_without_handler" {
+run "wrong_code_3" {
   command = plan
 
   variables {
-    package = { s3_bucket = "shop-artifacts", s3_key = "worker.zip", runtime = "python3.13" }
+    code = { managed_by = "terraform" }
   }
 
-  expect_failures = [var.package]
+  expect_failures = [var.code]
 }
 
-# V06
-# expect: is a Image package with runtime
-run "v06_image_with_runtime" {
+run "wrong_code_4" {
   command = plan
 
   variables {
-    package = { image_uri = "111122223333.dkr.ecr.us-east-1.amazonaws.com/shop/worker@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", runtime = "python3.13" }
+    code = { file = "a.tar" }
   }
 
-  expect_failures = [var.package]
+  expect_failures = [var.code]
 }
 
-# V07
-# expect: image_config without image_uri
-run "v07_image_config_on_zip" {
+run "wrong_code_5" {
   command = plan
 
   variables {
-    package = { s3_bucket = "shop-artifacts", s3_key = "worker.zip", runtime = "python3.13", handler = "app.handler", image_config = { command = ["app.handler"] } }
+    runtime = null
+    code    = { image = { uri = "docker.io/x:1" } }
   }
 
-  expect_failures = [var.package]
+  expect_failures = [var.code]
 }
 
-# V07
-# expect: source_code_hash with image_uri
-run "v07_source_code_hash_on_image" {
+run "wrong_runtime_1" {
   command = plan
 
   variables {
-    package = { image_uri = "111122223333.dkr.ecr.us-east-1.amazonaws.com/shop/worker@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", source_code_hash = "abc=" }
+    runtime = null
   }
 
-  expect_failures = [var.package]
+  expect_failures = [var.runtime]
 }
 
-# V08
-# expect: private Amazon ECR image URI
-run "v08_non_ecr_image" {
+run "wrong_runtime_2" {
   command = plan
 
   variables {
-    package = { image_uri = "docker.io/library/python:3.13" }
+    runtime = "python3.10"
   }
 
-  expect_failures = [var.package]
+  expect_failures = [var.runtime]
 }
 
-# V09
-# expect: is in Region eu-west-1
-run "v09_image_other_region" {
+run "wrong_runtime_3" {
   command = plan
 
   variables {
-    package = { image_uri = "111122223333.dkr.ecr.eu-west-1.amazonaws.com/shop/worker:1.0" }
+    runtime = "nodejs20.x"
   }
 
-  expect_failures = [aws_lambda_function.this]
+  expect_failures = [var.runtime]
 }
 
-# V10
-# expect: function.memory_size is 127
-run "v10_memory_127" {
+run "wrong_runtime_4" {
   command = plan
 
   variables {
-    function = { memory_size = 127 }
+    runtime = "provided.al2"
   }
 
-  expect_failures = [var.function]
+  expect_failures = [var.runtime]
 }
 
-# V10
-# expect: function.memory_size is 10241
-run "v10_memory_10241_without_provider" {
+run "wrong_runtime_5" {
   command = plan
 
   variables {
-    function = { memory_size = 10241 }
+    runtime = "dotnet8"
+    handler = "a.b"
+    code    = { managed_by = "terraform", s3 = { bucket = "shop-code", key = "orders/1.zip", version = "v1" } }
   }
 
-  expect_failures = [var.function]
+  expect_failures = [var.runtime]
 }
 
-# V10
-# expect: 2048 to 32768 (with capacity_provider)
-run "v10_memory_2047_with_provider" {
+run "wrong_runtime_6" {
   command = plan
 
   variables {
-    function          = { memory_size = 2047 }
-    capacity_provider = { arn = "arn:aws:lambda:us-east-1:111122223333:capacity-provider:shop-dev-fleet" }
+    runtime = "nodejs24.x"
+    code    = { image = { uri = "111122223333.dkr.ecr.us-east-1.amazonaws.com/shop/orders:1.0" } }
   }
 
-  expect_failures = [var.function]
+  expect_failures = [var.runtime]
 }
 
-# V11
-# expect: function.timeout is 0
-run "v11_timeout_0" {
+run "wrong_runtime_7" {
   command = plan
 
   variables {
-    function = { timeout = 0 }
+    runtime = "java25"
+    handler = "a.b"
   }
 
-  expect_failures = [var.function]
+  expect_failures = [var.runtime]
 }
 
-# V11
-# expect: function.timeout is 1801
-run "v11_timeout_1801_without_provider" {
+run "wrong_handler_1" {
   command = plan
 
   variables {
-    function = { timeout = 1801 }
+    runtime = "java25"
+    code    = { managed_by = "terraform", s3 = { bucket = "shop-code", key = "orders/1.zip", version = "v1" } }
   }
 
-  expect_failures = [var.function]
+  expect_failures = [var.handler]
 }
 
-# V12
-# expect: function.ephemeral_storage_mb is 511
-run "v12_ephemeral_storage_511" {
+run "wrong_handler_2" {
   command = plan
 
   variables {
-    function = { ephemeral_storage_mb = 511 }
+    runtime = null
+    code    = { image = { uri = "111122223333.dkr.ecr.us-east-1.amazonaws.com/shop/orders:1.0" } }
+    handler = "a.b"
   }
 
-  expect_failures = [var.function]
+  expect_failures = [var.handler]
 }
 
-# V12
-# expect: function.ephemeral_storage_mb is 10241
-run "v12_ephemeral_storage_10241" {
+run "wrong_architecture_1" {
   command = plan
 
   variables {
-    function = { ephemeral_storage_mb = 10241 }
+    architecture = "arm"
   }
 
-  expect_failures = [var.function]
+  expect_failures = [var.architecture]
 }
 
-# V13
-# expect: function.architecture is "arm"
-run "v13_architecture" {
+run "wrong_memory_size_1" {
   command = plan
 
   variables {
-    function = { architecture = "arm" }
+    memory_size = 127
   }
 
-  expect_failures = [var.function]
+  expect_failures = [var.memory_size]
 }
 
-# V14
-# expect: function.layers has 6 entries
-run "v14_six_layers" {
+run "wrong_memory_size_2" {
   command = plan
 
   variables {
-    function = { layers = [for index in range(6) : "arn:aws:lambda:us-east-1:111122223333:layer:shared:${index + 1}"] }
+    memory_size = 10241
   }
 
-  expect_failures = [var.function]
+  expect_failures = [var.memory_size]
 }
 
-# V14 B7
-# expect: function.layers has 1 entries
-run "v14_layer_not_version_arn" {
+run "wrong_memory_size_3" {
   command = plan
 
   variables {
-    function = { layers = ["arn:aws:lambda:us-east-1:111122223333:function:shop-dev-audit"] }
+    capacity_provider = { arn = "arn:aws:lambda:us-east-1:111122223333:capacity-provider:x" }
   }
 
-  expect_failures = [var.function]
+  expect_failures = [var.memory_size]
 }
 
-# V15
-# expect: ["AWS_REGION"] are invalid
-run "v15_reserved_environment_key" {
+run "wrong_timeout_1" {
   command = plan
 
   variables {
-    function = { environment_variables = { AWS_REGION = "us-east-1" } }
+    timeout = 0
   }
 
-  expect_failures = [var.function]
+  expect_failures = [var.timeout]
 }
 
-# V15
-# expect: ["A"] are invalid
-run "v15_one_character_key" {
+run "wrong_timeout_2" {
   command = plan
 
   variables {
-    function = { environment_variables = { A = "x" } }
+    timeout = 1801
   }
 
-  expect_failures = [var.function]
+  expect_failures = [var.timeout]
 }
 
-# V15
-# expect: total 4107 characters
-run "v15_over_4096" {
+run "wrong_timeout_3" {
   command = plan
 
   variables {
-    function = { environment_variables = { PAYLOAD = format("%04100d", 0) } }
+    memory_size       = 4096
+    capacity_provider = { arn = "arn:aws:lambda:us-east-1:111122223333:capacity-provider:x" }
+    timeout           = 5401
   }
 
-  expect_failures = [var.function]
+  expect_failures = [var.timeout]
 }
 
-# V16
-# expect: reserved_concurrent_executions is -2
-run "v16_reserved_concurrency" {
+run "wrong_ephemeral_storage_1" {
   command = plan
 
   variables {
-    function = { reserved_concurrent_executions = -2 }
+    ephemeral_storage = 511
   }
 
-  expect_failures = [var.function]
+  expect_failures = [var.ephemeral_storage]
 }
 
-# V17
-# expect: tracing_mode is "On"
-run "v17_tracing_mode" {
+run "wrong_ephemeral_storage_2" {
   command = plan
 
   variables {
-    function = { tracing_mode = "On" }
+    ephemeral_storage = 10241
   }
 
-  expect_failures = [var.function]
+  expect_failures = [var.ephemeral_storage]
 }
 
-# V17
-# expect: recursive_loop is "Deny"
-run "v17_recursive_loop" {
+run "wrong_environment_variables_1" {
   command = plan
 
   variables {
-    function = { recursive_loop = "Deny" }
+    environment_variables = { "1A" = "x" }
   }
 
-  expect_failures = [var.function]
+  expect_failures = [var.environment_variables]
 }
 
-# V18
-# expect: snap_start = true with runtime = nodejs22.x
-run "v18_snap_start_node_runtime" {
+run "wrong_environment_variables_2" {
   command = plan
 
   variables {
-    package  = { s3_bucket = "shop-artifacts", s3_key = "worker.zip", runtime = "nodejs22.x", handler = "index.handler" }
-    function = { snap_start = true }
+    environment_variables = { AWS_REGION = "x" }
   }
 
-  expect_failures = [var.function]
+  expect_failures = [var.environment_variables]
 }
 
-# V18 V44
-# expect: with function.snap_start = true
-run "v18_snap_start_provisioned_concurrency" {
+run "wrong_secrets_1" {
   command = plan
 
   variables {
-    function                = { snap_start = true }
-    provisioned_concurrency = { executions = 2 }
+    secrets = { a = { arn = "my-secret" } }
   }
 
-  expect_failures = [var.provisioned_concurrency]
+  expect_failures = [var.secrets]
 }
 
-# V18
-# expect: ephemeral_storage_mb = 1024
-run "v18_snap_start_ephemeral_storage" {
+run "wrong_secrets_2" {
   command = plan
 
   variables {
-    function = { snap_start = true, ephemeral_storage_mb = 1024 }
+    secrets = { a = { arn = "arn:aws:secretsmanager:us-east-1:111122223333:secret:x-a1b2c3", kms_key_arn = "alias/x" } }
   }
 
-  expect_failures = [var.function]
+  expect_failures = [var.secrets]
 }
 
-# V18
-# expect: ephemeral_storage_mb = 1024
-run "v18_snap_start_image_ephemeral_storage" {
+run "wrong_reserved_concurrency_1" {
   command = plan
 
   variables {
-    package  = { image_uri = "111122223333.dkr.ecr.us-east-1.amazonaws.com/shop/worker@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }
-    function = { snap_start = true, ephemeral_storage_mb = 1024 }
+    reserved_concurrency = -1
   }
 
-  expect_failures = [var.function]
+  expect_failures = [var.reserved_concurrency]
 }
 
-# V18 V21
-# expect: file_system = set
-run "v18_snap_start_file_system" {
+run "wrong_alias_1" {
   command = plan
 
   variables {
-    function = { snap_start = true, file_system = { access_point_arn = "arn:aws:elasticfilesystem:us-east-1:111122223333:access-point/fsap-0123456789abcdef0", local_mount_path = "/mnt/data" } }
-    network  = { vpc_id = "vpc-0123456789abcdef0", subnet_ids = ["subnet-0aaaaaaaaaaaaaaaa", "subnet-0bbbbbbbbbbbbbbbb"] }
-  }
-
-  expect_failures = [var.function]
-}
-
-# V19
-# expect: function.durable is
-run "v19_durable_execution_timeout" {
-  command = plan
-
-  variables {
-    function = { durable = { execution_timeout = 0 } }
-  }
-
-  expect_failures = [var.function]
-}
-
-# V19
-# expect: "retention_period":91
-run "v19_durable_retention" {
-  command = plan
-
-  variables {
-    function = { durable = { execution_timeout = 3600, retention_period = 91 } }
-  }
-
-  expect_failures = [var.function]
-}
-
-# V20
-# expect: "update_runtime_on":"Never"
-run "v20_update_runtime_on" {
-  command = plan
-
-  variables {
-    function = { runtime_management = { update_runtime_on = "Never" } }
-  }
-
-  expect_failures = [var.function]
-}
-
-# V20
-# expect: runtime_version_arn set exactly when update_runtime_on = Manual
-run "v20_manual_without_version" {
-  command = plan
-
-  variables {
-    function = { runtime_management = { update_runtime_on = "Manual" } }
-  }
-
-  expect_failures = [var.function]
-}
-
-# V20
-# expect: runtime_version_arn set exactly when update_runtime_on = Manual
-run "v20_version_without_manual" {
-  command = plan
-
-  variables {
-    function = { runtime_management = { runtime_version_arn = "arn:aws:lambda:us-east-1::runtime:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" } }
-  }
-
-  expect_failures = [var.function]
-}
-
-# V20
-# expect: for a Image package
-run "v20_runtime_management_on_image" {
-  command = plan
-
-  variables {
-    package  = { image_uri = "111122223333.dkr.ecr.us-east-1.amazonaws.com/shop/worker@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }
-    function = { runtime_management = { update_runtime_on = "FunctionUpdate" } }
-  }
-
-  expect_failures = [var.function]
-}
-
-# V20 B7
-# expect: a runtime version ARN
-run "v20_runtime_version_arn_shape" {
-  command = plan
-
-  variables {
-    function = { runtime_management = { update_runtime_on = "Manual", runtime_version_arn = "arn:aws:lambda:us-east-1:111122223333:layer:shared:1" } }
-  }
-
-  expect_failures = [var.function]
-}
-
-# V21
-# expect: local_mount_path matching
-run "v21_mount_path" {
-  command = plan
-
-  variables {
-    function = { file_system = { access_point_arn = "arn:aws:elasticfilesystem:us-east-1:111122223333:access-point/fsap-0123456789abcdef0", local_mount_path = "/data" } }
-    network  = { vpc_id = "vpc-0123456789abcdef0", subnet_ids = ["subnet-0aaaaaaaaaaaaaaaa", "subnet-0bbbbbbbbbbbbbbbb"] }
-  }
-
-  expect_failures = [var.function]
-}
-
-# V21
-# expect: with network null
-run "v21_file_system_without_network" {
-  command = plan
-
-  variables {
-    function = { file_system = { access_point_arn = "arn:aws:elasticfilesystem:us-east-1:111122223333:access-point/fsap-0123456789abcdef0", local_mount_path = "/mnt/data" } }
-  }
-
-  expect_failures = [var.function]
-}
-
-# V21 B7
-# expect: an EFS access point ARN
-run "v21_access_point_arn_shape" {
-  command = plan
-
-  variables {
-    function = { file_system = { access_point_arn = "arn:aws:elasticfilesystem:us-east-1:111122223333:file-system/fs-0123456789abcdef0", local_mount_path = "/mnt/data" } }
-    network  = { vpc_id = "vpc-0123456789abcdef0", subnet_ids = ["subnet-0aaaaaaaaaaaaaaaa", "subnet-0bbbbbbbbbbbbbbbb"] }
-  }
-
-  expect_failures = [var.function]
-}
-
-# V22
-# expect: network.vpc_id is "vpc1"
-run "v22_vpc_id" {
-  command = plan
-
-  variables {
-    network = { vpc_id = "vpc1", subnet_ids = ["subnet-0aaaaaaaaaaaaaaaa", "subnet-0bbbbbbbbbbbbbbbb"] }
-  }
-
-  expect_failures = [var.network]
-}
-
-# V22
-# expect: 1 to 16 distinct subnet IDs
-run "v22_no_subnets" {
-  command = plan
-
-  variables {
-    network = { vpc_id = "vpc-0123456789abcdef0", subnet_ids = [] }
-  }
-
-  expect_failures = [var.network]
-}
-
-# V22
-# expect: 1 to 16 distinct subnet IDs
-run "v22_subnet_id" {
-  command = plan
-
-  variables {
-    network = { vpc_id = "vpc-0123456789abcdef0", subnet_ids = ["sn-1", "subnet-0bbbbbbbbbbbbbbbb"] }
-  }
-
-  expect_failures = [var.network]
-}
-
-# V22
-# expect: network.additional_security_group_ids is ["group"]
-run "v22_security_group_id" {
-  command = plan
-
-  variables {
-    network = { vpc_id = "vpc-0123456789abcdef0", subnet_ids = ["subnet-0aaaaaaaaaaaaaaaa", "subnet-0bbbbbbbbbbbbbbbb"], additional_security_group_ids = ["group"] }
-  }
-
-  expect_failures = [var.network]
-}
-
-# V22
-# expect: do not set exactly one destination
-run "v22_two_destinations" {
-  command = plan
-
-  variables {
-    network = { vpc_id = "vpc-0123456789abcdef0", subnet_ids = ["subnet-0aaaaaaaaaaaaaaaa", "subnet-0bbbbbbbbbbbbbbbb"], egress_rules = { https = { from_port = 443, to_port = 443, cidr_ipv4 = "10.0.0.0/16", prefix_list_id = "pl-0123456789abcdef0" } } }
-  }
-
-  expect_failures = [var.network]
-}
-
-# V22
-# expect: have invalid ports
-run "v22_missing_ports" {
-  command = plan
-
-  variables {
-    network = { vpc_id = "vpc-0123456789abcdef0", subnet_ids = ["subnet-0aaaaaaaaaaaaaaaa", "subnet-0bbbbbbbbbbbbbbbb"], egress_rules = { https = { cidr_ipv4 = "10.0.0.0/16" } } }
-  }
-
-  expect_failures = [var.network]
-}
-
-# V22
-# expect: have an invalid destination
-run "v22_invalid_cidr" {
-  command = plan
-
-  variables {
-    network = { vpc_id = "vpc-0123456789abcdef0", subnet_ids = ["subnet-0aaaaaaaaaaaaaaaa", "subnet-0bbbbbbbbbbbbbbbb"], egress_rules = { https = { from_port = 443, to_port = 443, cidr_ipv4 = "10.0.0.300/16" } } }
-  }
-
-  expect_failures = [var.network]
-}
-
-# V23
-# expect: not in network.vpc_id
-run "v23_subnet_other_vpc" {
-  command = plan
-
-  variables {
-    network = { vpc_id = "vpc-0123456789abcdef0", subnet_ids = ["subnet-0aaaaaaaaaaaaaaaa", "subnet-0bbbbbbbbbbbbbbbb"] }
-  }
-
-  override_data {
-    target = data.aws_subnet.network["0"]
-    values = {
-      vpc_id            = "vpc-0fedcba9876543210"
-      availability_zone = "us-east-1a"
-      ipv6_cidr_block   = ""
-      ipv6_native       = false
-    }
-  }
-
-  expect_failures = [data.aws_subnet.network]
-}
-
-# V24
-# expect: span 1 Availability Zone(s)
-run "v24_one_availability_zone" {
-  command = plan
-
-  variables {
-    network = { vpc_id = "vpc-0123456789abcdef0", subnet_ids = ["subnet-0aaaaaaaaaaaaaaaa", "subnet-0bbbbbbbbbbbbbbbb"] }
-  }
-
-  override_data {
-    target = data.aws_subnet.network["1"]
-    values = {
-      vpc_id            = "vpc-0123456789abcdef0"
-      availability_zone = "us-east-1a"
-      ipv6_cidr_block   = ""
-      ipv6_native       = false
-    }
-  }
-
-  expect_failures = [aws_lambda_function.this]
-}
-
-# V25
-# expect: is not dual-stack
-run "v25_ipv6_not_dual_stack" {
-  command = plan
-
-  variables {
-    network = { vpc_id = "vpc-0123456789abcdef0", subnet_ids = ["subnet-0aaaaaaaaaaaaaaaa", "subnet-0bbbbbbbbbbbbbbbb"], ipv6_allowed_for_dual_stack = true }
-  }
-
-  expect_failures = [data.aws_subnet.network]
-}
-
-# V26
-# expect: capacity_provider and network are both set
-run "v26_network_and_capacity_provider" {
-  command = plan
-
-  variables {
-    function          = { memory_size = 2048 }
-    network           = { vpc_id = "vpc-0123456789abcdef0", subnet_ids = ["subnet-0aaaaaaaaaaaaaaaa", "subnet-0bbbbbbbbbbbbbbbb"] }
-    capacity_provider = { arn = "arn:aws:lambda:us-east-1:111122223333:capacity-provider:shop-dev-fleet" }
-  }
-
-  expect_failures = [var.capacity_provider]
-}
-
-# V27
-# expect: would start with sg-
-run "v27_security_group_name_sg_prefix" {
-  command = plan
-
-  variables {
-    application = "sg-shop"
-    network     = { vpc_id = "vpc-0123456789abcdef0", subnet_ids = ["subnet-0aaaaaaaaaaaaaaaa", "subnet-0bbbbbbbbbbbbbbbb"] }
-  }
-
-  expect_failures = [var.application]
-}
-
-# V28 B7
-# expect: a Lambda capacity provider ARN
-run "v28_capacity_provider_arn" {
-  command = plan
-
-  variables {
-    function          = { memory_size = 2048 }
-    capacity_provider = { arn = "arn:aws:lambda:us-east-1:111122223333:function:shop-dev-fleet" }
-  }
-
-  expect_failures = [var.capacity_provider]
-}
-
-# V28
-# expect: 0 <= min_execution_environments <= max_execution_environments
-run "v28_capacity_provider_scaling" {
-  command = plan
-
-  variables {
-    function          = { memory_size = 2048 }
-    capacity_provider = { arn = "arn:aws:lambda:us-east-1:111122223333:capacity-provider:shop-dev-fleet", scaling = { min_execution_environments = 5, max_execution_environments = 2 } }
-  }
-
-  expect_failures = [var.capacity_provider]
-}
-
-# V29
-# expect: logging.retention_in_days is 8
-run "v29_retention_8" {
-  command = plan
-
-  variables {
-    logging = { retention_in_days = 8 }
-  }
-
-  expect_failures = [var.logging]
-}
-
-# V29
-# expect: levels only with JSON
-run "v29_levels_with_text" {
-  command = plan
-
-  variables {
-    logging = { log_format = "Text", application_log_level = "INFO" }
-  }
-
-  expect_failures = [var.logging]
-}
-
-# V29
-# expect: logging.log_group_class is "DELIVERY"
-run "v29_log_group_class" {
-  command = plan
-
-  variables {
-    logging = { log_group_class = "DELIVERY" }
-  }
-
-  expect_failures = [var.logging]
-}
-
-# V29
-# expect: system_log_level DEBUG, INFO or WARN
-run "v29_system_log_level" {
-  command = plan
-
-  variables {
-    logging = { system_log_level = "ERROR" }
-  }
-
-  expect_failures = [var.logging]
-}
-
-# V30 B7
-# expect: {"alerts":"arn:aws:sns:us-east-1:111122223333:shop-dev-alerts"}
-run "v30_wrong_arn_names_key" {
-  command = plan
-
-  variables {
-    event_sources = { alerts = { arn = "arn:aws:sns:us-east-1:111122223333:shop-dev-alerts" } }
-  }
-
-  expect_failures = [var.event_sources]
-}
-
-# V30
-# expect: ["Orders_1"] are invalid
-run "v30_invalid_key" {
-  command = plan
-
-  variables {
-    event_sources = { Orders_1 = { arn = "arn:aws:sqs:us-east-1:111122223333:shop-dev-orders" } }
-  }
-
-  expect_failures = [var.event_sources]
-}
-
-# V31
-# expect: set fields of another source type
-run "v31_stream_field_on_sqs" {
-  command = plan
-
-  variables {
-    event_sources = { orders = { arn = "arn:aws:sqs:us-east-1:111122223333:shop-dev-orders", starting_position = "LATEST" } }
-  }
-
-  expect_failures = [var.event_sources]
-}
-
-# V31
-# expect: set fields of another source type
-run "v31_on_failure_destination_on_sqs" {
-  command = plan
-
-  variables {
-    event_sources = { orders = { arn = "arn:aws:sqs:us-east-1:111122223333:shop-dev-orders", on_failure_destination_arn = "arn:aws:sqs:us-east-1:111122223333:shop-dev-worker-dlq" } }
-  }
-
-  expect_failures = [var.event_sources]
-}
-
-# V31
-# expect: set fields of another source type
-run "v31_maximum_concurrency_on_stream" {
-  command = plan
-
-  variables {
-    event_sources = { clicks = { arn = "arn:aws:kinesis:us-east-1:111122223333:stream/shop-dev-clicks", maximum_concurrency = 5 } }
-  }
-
-  expect_failures = [var.event_sources]
-}
-
-# V32
-# expect: SQS event_sources
-run "v32_fifo_batch_11" {
-  command = plan
-
-  variables {
-    event_sources = { orders = { arn = "arn:aws:sqs:us-east-1:111122223333:shop-dev-orders.fifo", batch_size = 11 } }
-  }
-
-  expect_failures = [var.event_sources]
-}
-
-# V32
-# expect: SQS event_sources
-run "v32_fifo_window_5" {
-  command = plan
-
-  variables {
-    event_sources = { orders = { arn = "arn:aws:sqs:us-east-1:111122223333:shop-dev-orders.fifo", maximum_batching_window_in_seconds = 5 } }
-  }
-
-  expect_failures = [var.event_sources]
-}
-
-# V32
-# expect: SQS event_sources
-run "v32_standard_batch_10001" {
-  command = plan
-
-  variables {
-    event_sources = { orders = { arn = "arn:aws:sqs:us-east-1:111122223333:shop-dev-orders", batch_size = 10001, maximum_batching_window_in_seconds = 1 } }
-  }
-
-  expect_failures = [var.event_sources]
-}
-
-# V32
-# expect: SQS event_sources
-run "v32_batch_11_window_0" {
-  command = plan
-
-  variables {
-    event_sources = { orders = { arn = "arn:aws:sqs:us-east-1:111122223333:shop-dev-orders", batch_size = 11, maximum_batching_window_in_seconds = 0 } }
-  }
-
-  expect_failures = [var.event_sources]
-}
-
-# V33
-# expect: Stream event_sources
-run "v33_stream_batch_10001" {
-  command = plan
-
-  variables {
-    event_sources = { clicks = { arn = "arn:aws:kinesis:us-east-1:111122223333:stream/shop-dev-clicks", batch_size = 10001 } }
-  }
-
-  expect_failures = [var.event_sources]
-}
-
-# V33
-# expect: Stream event_sources
-run "v33_stream_window_301" {
-  command = plan
-
-  variables {
-    event_sources = { orders = { arn = "arn:aws:dynamodb:us-east-1:111122223333:table/shop-dev-orders/stream/2026-12-01T00:00:00.000", maximum_batching_window_in_seconds = 301 } }
-  }
-
-  expect_failures = [var.event_sources]
-}
-
-# V34
-# expect: have invalid filter_patterns
-run "v34_six_filters" {
-  command = plan
-
-  variables {
-    event_sources = { orders = { arn = "arn:aws:sqs:us-east-1:111122223333:shop-dev-orders", filter_patterns = [for index in range(6) : jsonencode({ body = { kind = ["k${index}"] } })] } }
-  }
-
-  expect_failures = [var.event_sources]
-}
-
-# V34
-# expect: have invalid filter_patterns
-run "v34_invalid_json" {
-  command = plan
-
-  variables {
-    event_sources = { orders = { arn = "arn:aws:sqs:us-east-1:111122223333:shop-dev-orders", filter_patterns = ["{body"] } }
-  }
-
-  expect_failures = [var.event_sources]
-}
-
-# V35
-# expect: set maximum_concurrency
-run "v35_maximum_concurrency_1" {
-  command = plan
-
-  variables {
-    event_sources = { orders = { arn = "arn:aws:sqs:us-east-1:111122223333:shop-dev-orders", maximum_concurrency = 1 } }
-  }
-
-  expect_failures = [var.event_sources]
-}
-
-# V36
-# expect: have out-of-range stream settings
-run "v36_parallelization_factor_11" {
-  command = plan
-
-  variables {
-    event_sources = { clicks = { arn = "arn:aws:kinesis:us-east-1:111122223333:stream/shop-dev-clicks", parallelization_factor = 11 } }
-  }
-
-  expect_failures = [var.event_sources]
-}
-
-# V36
-# expect: have out-of-range stream settings
-run "v36_tumbling_window_901" {
-  command = plan
-
-  variables {
-    event_sources = { clicks = { arn = "arn:aws:kinesis:us-east-1:111122223333:stream/shop-dev-clicks", tumbling_window_in_seconds = 901 } }
-  }
-
-  expect_failures = [var.event_sources]
-}
-
-# V36
-# expect: have out-of-range stream settings
-run "v36_retry_attempts_minus_2" {
-  command = plan
-
-  variables {
-    event_sources = { clicks = { arn = "arn:aws:kinesis:us-east-1:111122223333:stream/shop-dev-clicks", maximum_retry_attempts = -2 } }
-  }
-
-  expect_failures = [var.event_sources]
-}
-
-# V36
-# expect: have out-of-range stream settings
-run "v36_record_age_59" {
-  command = plan
-
-  variables {
-    event_sources = { clicks = { arn = "arn:aws:kinesis:us-east-1:111122223333:stream/shop-dev-clicks", maximum_record_age_in_seconds = 59 } }
-  }
-
-  expect_failures = [var.event_sources]
-}
-
-# V37
-# expect: have an invalid starting position
-run "v37_starting_position_value" {
-  command = plan
-
-  variables {
-    event_sources = { clicks = { arn = "arn:aws:kinesis:us-east-1:111122223333:stream/shop-dev-clicks", starting_position = "EARLIEST" } }
-  }
-
-  expect_failures = [var.event_sources]
-}
-
-# V37
-# expect: have an invalid starting position
-run "v37_at_timestamp_on_dynamodb" {
-  command = plan
-
-  variables {
-    event_sources = { orders = { arn = "arn:aws:dynamodb:us-east-1:111122223333:table/shop-dev-orders/stream/2026-12-01T00:00:00.000", starting_position = "AT_TIMESTAMP", starting_position_timestamp = "2026-12-01T00:00:00Z" } }
-  }
-
-  expect_failures = [var.event_sources]
-}
-
-# V37
-# expect: have an invalid starting position
-run "v37_at_timestamp_without_timestamp" {
-  command = plan
-
-  variables {
-    event_sources = { clicks = { arn = "arn:aws:kinesis:us-east-1:111122223333:stream/shop-dev-clicks", starting_position = "AT_TIMESTAMP" } }
-  }
-
-  expect_failures = [var.event_sources]
-}
-
-# V37
-# expect: have an invalid starting position
-run "v37_timestamp_without_at_timestamp" {
-  command = plan
-
-  variables {
-    event_sources = { clicks = { arn = "arn:aws:kinesis:us-east-1:111122223333:stream/shop-dev-clicks", starting_position_timestamp = "2026-12-01T00:00:00Z" } }
-  }
-
-  expect_failures = [var.event_sources]
-}
-
-# V38
-# expect: request unsupported metrics
-run "v38_kafka_metrics" {
-  command = plan
-
-  variables {
-    event_sources = { orders = { arn = "arn:aws:sqs:us-east-1:111122223333:shop-dev-orders", metrics = ["KafkaMetrics"] } }
-  }
-
-  expect_failures = [var.event_sources]
-}
-
-# V39
-# expect: FIFO destinations are not supported for failure records
-run "v39_fifo_failure_destination" {
-  command = plan
-
-  variables {
-    failure_destination = { arn = "arn:aws:sqs:us-east-1:111122223333:shop-dev-orders.fifo" }
-  }
-
-  expect_failures = [var.failure_destination]
-}
-
-# V39 B7
-# expect: a standard SQS queue ARN or a standard SNS topic ARN
-run "v39_failure_destination_wrong_type" {
-  command = plan
-
-  variables {
-    failure_destination = { arn = "arn:aws:lambda:us-east-1:111122223333:function:shop-dev-audit" }
-  }
-
-  expect_failures = [var.failure_destination]
-}
-
-# V39
-# expect: set on_failure_destination_arn
-run "v39_fifo_stream_on_failure_destination" {
-  command = plan
-
-  variables {
-    event_sources = { clicks = { arn = "arn:aws:kinesis:us-east-1:111122223333:stream/shop-dev-clicks", on_failure_destination_arn = "arn:aws:sqs:us-east-1:111122223333:shop-dev-orders.fifo" } }
-  }
-
-  expect_failures = [var.event_sources]
-}
-
-# V40
-# expect: is also an event source of this function
-run "v40_failure_destination_is_source" {
-  command = plan
-
-  variables {
-    event_sources       = { orders = { arn = "arn:aws:sqs:us-east-1:111122223333:shop-dev-orders" } }
-    failure_destination = { arn = "arn:aws:sqs:us-east-1:111122223333:shop-dev-orders" }
-  }
-
-  expect_failures = [var.failure_destination]
-}
-
-# V40
-# expect: is also an event source of this function
-run "v40_success_destination_is_source" {
-  command = plan
-
-  variables {
-    event_sources = { orders = { arn = "arn:aws:sqs:us-east-1:111122223333:shop-dev-orders" } }
-    async_invoke  = { on_success_arn = "arn:aws:sqs:us-east-1:111122223333:shop-dev-orders" }
-  }
-
-  expect_failures = [var.async_invoke]
-}
-
-# V40
-# expect: is this function
-run "v40_success_destination_is_self" {
-  command = plan
-
-  variables {
-    async_invoke = { on_success_arn = "arn:aws:lambda:us-east-1:111122223333:function:shop-dev-worker:live" }
-  }
-
-  expect_failures = [aws_lambda_function.this]
-}
-
-# V41 B7
-# expect: S3 buckets are failure-only destinations
-run "v41_success_destination_s3" {
-  command = plan
-
-  variables {
-    async_invoke = { on_success_arn = "arn:aws:s3:::shop-dev-results" }
-  }
-
-  expect_failures = [var.async_invoke]
-}
-
-# V42
-# expect: maximum_event_age_in_seconds = 59
-run "v42_event_age_59" {
-  command = plan
-
-  variables {
-    async_invoke = { maximum_event_age_in_seconds = 59 }
-  }
-
-  expect_failures = [var.async_invoke]
-}
-
-# V42
-# expect: maximum_retry_attempts = 3
-run "v42_retry_attempts_3" {
-  command = plan
-
-  variables {
-    async_invoke = { maximum_retry_attempts = 3 }
-  }
-
-  expect_failures = [var.async_invoke]
-}
-
-# V43
-# expect: alias.name is "123"
-run "v43_alias_all_digits" {
-  command = plan
-
-  variables {
-    alias = { name = "123" }
+    alias = { name = "1" }
   }
 
   expect_failures = [var.alias]
 }
 
-# V43
-# expect: alias.additional_version_weights is
-run "v43_version_weight_key" {
+run "wrong_alias_2" {
   command = plan
 
   variables {
-    alias = { additional_version_weights = { v1 = 0.1 } }
+    code  = { managed_by = "terraform", s3 = { bucket = "shop-code", key = "orders/1.zip", version = "v1" } }
+    alias = { other_versions = { "1" = 0.1, "2" = 0.1 } }
   }
 
   expect_failures = [var.alias]
 }
 
-# V43
-# expect: alias.additional_version_weights is
-run "v43_version_weight_value" {
+run "wrong_alias_3" {
   command = plan
 
   variables {
-    alias = { additional_version_weights = { "3" = 1.5 } }
+    code  = { managed_by = "terraform", s3 = { bucket = "shop-code", key = "orders/1.zip", version = "v1" } }
+    alias = { other_versions = { "1" = 2 } }
   }
 
   expect_failures = [var.alias]
 }
 
-# V44
-# expect: alias.create = false
-run "v44_without_alias" {
+run "wrong_alias_4" {
   command = plan
 
   variables {
-    alias                   = { create = false }
-    provisioned_concurrency = { executions = 5 }
+    alias = { other_versions = { "1" = 0.1 } }
+  }
+
+  expect_failures = [var.alias]
+}
+
+run "wrong_provisioned_concurrency_1" {
+  command = plan
+
+  variables {
+    provisioned_concurrency = 0
   }
 
   expect_failures = [var.provisioned_concurrency]
 }
 
-# V44
-# expect: reserved_concurrent_executions = 4
-run "v44_above_reserved" {
+run "wrong_provisioned_concurrency_2" {
   command = plan
 
   variables {
-    function                = { reserved_concurrent_executions = 4 }
-    provisioned_concurrency = { executions = 5 }
+    provisioned_concurrency = 5
+    reserved_concurrency    = 4
   }
 
   expect_failures = [var.provisioned_concurrency]
 }
 
-# V44
-# expect: provisioned_concurrency.executions is 0
-run "v44_executions_0" {
+run "wrong_provisioned_concurrency_3" {
   command = plan
 
   variables {
-    provisioned_concurrency = { executions = 0 }
+    provisioned_concurrency = 1
+    memory_size             = 4096
+    capacity_provider       = { arn = "arn:aws:lambda:us-east-1:111122223333:capacity-provider:x" }
   }
 
   expect_failures = [var.provisioned_concurrency]
 }
 
-# V45
-# expect: authorization_type = PUBLIC
-run "v45_authorization_type" {
+run "wrong_provisioned_concurrency_4" {
   command = plan
 
   variables {
-    function_url = { create = true, authorization_type = "PUBLIC" }
+    provisioned_concurrency = 1
+    runtime                 = "python3.14"
+    snap_start              = true
   }
 
-  expect_failures = [var.function_url]
+  expect_failures = [var.provisioned_concurrency]
 }
 
-# V45
-# expect: invoke_mode = STREAM
-run "v45_invoke_mode" {
+run "wrong_snap_start_1" {
   command = plan
 
   variables {
-    function_url = { create = true, invoke_mode = "STREAM" }
+    snap_start = true
   }
 
-  expect_failures = [var.function_url]
+  expect_failures = [var.snap_start]
 }
 
-# V45
-# expect: with authorization_type = NONE
-run "v45_invokers_with_none" {
+run "wrong_snap_start_2" {
   command = plan
 
   variables {
-    function_url = { create = true, authorization_type = "NONE", invoker_arns = ["111122223333"] }
+    runtime           = "python3.14"
+    snap_start        = true
+    ephemeral_storage = 600
   }
 
-  expect_failures = [var.function_url]
+  expect_failures = [var.snap_start]
 }
 
-# V45 B7
-# expect: 12-digit account IDs or IAM role ARNs
-run "v45_invoker_not_role" {
+run "wrong_snap_start_3" {
   command = plan
 
   variables {
-    function_url = { create = true, invoker_arns = ["arn:aws:iam::111122223333:user/ops"] }
+    runtime           = "python3.14"
+    snap_start        = true
+    memory_size       = 4096
+    capacity_provider = { arn = "arn:aws:lambda:us-east-1:111122223333:capacity-provider:x" }
   }
 
-  expect_failures = [var.function_url]
+  expect_failures = [var.snap_start]
 }
 
-# V45
-# expect: allow_methods at most 6
-run "v45_cors_seven_methods" {
+run "wrong_durable_1" {
   command = plan
 
   variables {
-    function_url = { create = true, cors = { allow_origins = ["https://shop.example.com"], allow_methods = ["GET", "PUT", "POST", "DELETE", "PATCH", "HEAD", "OPTIONS"] } }
+    durable = { execution_timeout = 0 }
   }
 
-  expect_failures = [var.function_url]
+  expect_failures = [var.durable]
 }
 
-# V45
-# expect: max_age a whole number from 0 to 86400
-run "v45_cors_max_age" {
+run "wrong_durable_2" {
   command = plan
 
   variables {
-    function_url = { create = true, cors = { allow_origins = ["https://shop.example.com"], max_age = 86401 } }
+    durable = { execution_timeout = 60, retention_days = 91 }
   }
 
-  expect_failures = [var.function_url]
+  expect_failures = [var.durable]
 }
 
-# V45
-# expect: allow_origins 1 to 100
-run "v45_cors_no_origins" {
+run "wrong_tenant_isolation_1" {
   command = plan
 
   variables {
-    function_url = { create = true, cors = { allow_origins = [] } }
+    tenant_isolation = true
+    function_url     = {}
   }
 
-  expect_failures = [var.function_url]
+  expect_failures = [var.tenant_isolation]
 }
 
-# V46
-# expect: * is never accepted
-run "v46_principal_wildcard" {
+run "wrong_tenant_isolation_2" {
   command = plan
 
   variables {
-    invokers = { anyone = { principal = "*" } }
+    tenant_isolation        = true
+    provisioned_concurrency = 1
   }
 
-  expect_failures = [var.invokers]
+  expect_failures = [var.tenant_isolation]
 }
 
-# V46 B7
-# expect: have an unsupported principal
-run "v46_principal_user" {
+run "wrong_tenant_isolation_3" {
   command = plan
 
   variables {
-    invokers = { ops = { principal = "arn:aws:iam::111122223333:user/ops" } }
+    tenant_isolation = true
+    event_sources    = { s = { type = "sqs", arn = "arn:aws:sqs:us-east-1:111122223333:q" } }
   }
 
-  expect_failures = [var.invokers]
+  expect_failures = [var.tenant_isolation]
 }
 
-# V46
-# expect: lack a confused-deputy condition
-run "v46_service_without_source" {
+run "wrong_runtime_updates_1" {
   command = plan
 
   variables {
-    invokers = { events = { principal = "events.amazonaws.com" } }
+    runtime_updates = { mode = "Never" }
   }
 
-  expect_failures = [var.invokers]
+  expect_failures = [var.runtime_updates]
 }
 
-# V46
-# expect: lack a confused-deputy condition
-run "v46_s3_without_account" {
+run "wrong_runtime_updates_2" {
   command = plan
 
   variables {
-    invokers = { uploads = { principal = "s3.amazonaws.com", source_arn = "arn:aws:s3:::shop-dev-uploads" } }
+    runtime_updates = { mode = "Manual" }
   }
 
-  expect_failures = [var.invokers]
+  expect_failures = [var.runtime_updates]
 }
 
-# V46 B7
-# expect: have an invalid source
-run "v46_source_arn_shape" {
+run "wrong_runtime_updates_3" {
   command = plan
 
   variables {
-    invokers = { events = { principal = "events.amazonaws.com", source_arn = "rule/shop" } }
+    runtime         = null
+    code            = { image = { uri = "111122223333.dkr.ecr.us-east-1.amazonaws.com/shop/orders:1.0" } }
+    runtime_updates = { mode = "Auto" }
   }
 
-  expect_failures = [var.invokers]
+  expect_failures = [var.runtime_updates]
 }
 
-# V46
-# expect: ["Sns_Topic"] are invalid
-run "v46_invalid_key" {
+run "wrong_code_signing_config_arn_1" {
   command = plan
 
   variables {
-    invokers = { Sns_Topic = { principal = "sns.amazonaws.com", source_arn = "arn:aws:sns:us-east-1:111122223333:shop-dev-alerts" } }
-  }
-
-  expect_failures = [var.invokers]
-}
-
-# V47 B7
-# expect: code-signing-config:csc-
-run "v47_code_signing_pattern" {
-  command = plan
-
-  variables {
-    code_signing_config_arn = "arn:aws:signer:us-east-1:111122223333:/signing-profiles/shop"
+    code_signing_config_arn = "csc-1"
   }
 
   expect_failures = [var.code_signing_config_arn]
 }
 
-# V47
-# expect: is set for an Image package
-run "v47_code_signing_with_image" {
+run "wrong_layers_1" {
   command = plan
 
   variables {
-    package                 = { image_uri = "111122223333.dkr.ecr.us-east-1.amazonaws.com/shop/worker@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }
-    code_signing_config_arn = "arn:aws:lambda:us-east-1:111122223333:code-signing-config:csc-0123456789abcdefg"
+    layers = { "A B" = { file = "tests/code.zip" } }
   }
 
-  expect_failures = [var.code_signing_config_arn]
+  expect_failures = [var.layers]
 }
 
-# V48
-# expect: are reserved for the policies the module generates
-run "v48_reserved_policy_name" {
+run "wrong_layers_2" {
   command = plan
 
   variables {
-    role = { inline_policies = { logs = jsonencode({ Version = "2012-10-17", Statement = [] }) } }
+    layers = { a = {} }
   }
 
-  expect_failures = [var.role]
+  expect_failures = [var.layers]
 }
 
-# V48
-# expect: are not JSON objects
-run "v48_policy_not_json" {
+run "wrong_layers_3" {
   command = plan
 
   variables {
-    role = { inline_policies = { extra = "allow everything" } }
+    layers = { a = { file = "tests/code.zip", runtimes = [for i in range(16) : "r${i}"] } }
   }
 
-  expect_failures = [var.role]
+  expect_failures = [var.layers]
 }
 
-# V48 B7
-# expect: are not IAM policy ARNs
-run "v48_managed_policy_arn" {
+run "wrong_layers_4" {
   command = plan
 
   variables {
-    role = { managed_policy_arns = { extra = "arn:aws:iam::111122223333:role/shop" } }
+    layers = { a = { file = "tests/code.zip", accounts = ["1"] } }
   }
 
-  expect_failures = [var.role]
+  expect_failures = [var.layers]
 }
 
-# V49 B7
-# expect: permissions_boundary_arn is
-run "v49_permissions_boundary" {
+run "wrong_layers_5" {
   command = plan
 
   variables {
-    permissions_boundary_arn = "arn:aws:iam::111122223333:role/boundary"
+    layers = { a = { file = "tests/code.zip", organization_id = "x" } }
+  }
+
+  expect_failures = [var.layers]
+}
+
+run "wrong_layer_arns_1" {
+  command = plan
+
+  variables {
+    layer_arns = ["arn:aws:lambda:us-east-1:444455556666:layer:tools"]
+  }
+
+  expect_failures = [var.layer_arns]
+}
+
+run "wrong_layer_arns_2" {
+  command = plan
+
+  variables {
+    layer_arns = [for i in range(6) : "arn:aws:lambda:us-east-1:444455556666:layer:tools:${i}"]
+  }
+
+  expect_failures = [var.layer_arns]
+}
+
+run "wrong_layer_arns_3" {
+  command = plan
+
+  variables {
+    runtime    = null
+    code       = { image = { uri = "111122223333.dkr.ecr.us-east-1.amazonaws.com/shop/orders:1.0" } }
+    layer_arns = ["arn:aws:lambda:us-east-1:444455556666:layer:tools:1"]
+  }
+
+  expect_failures = [var.layer_arns]
+}
+
+run "wrong_insights_layer_arn_1" {
+  command = plan
+
+  variables {
+    architecture       = "x86_64"
+    insights_layer_arn = "arn:aws:lambda:us-east-1:580247275435:layer:Other:1"
+  }
+
+  expect_failures = [var.insights_layer_arn]
+}
+
+run "wrong_insights_layer_arn_2" {
+  command = plan
+
+  variables {
+    insights_layer_arn = "arn:aws:lambda:us-east-1:580247275435:layer:LambdaInsightsExtension:66"
+  }
+
+  expect_failures = [var.insights_layer_arn]
+}
+
+run "wrong_application_signals_layer_arn_1" {
+  command = plan
+
+  variables {
+    application_signals_layer_arn = "x"
+  }
+
+  expect_failures = [var.application_signals_layer_arn]
+}
+
+run "wrong_network_1" {
+  command = plan
+
+  variables {
+    network = { subnet_ids = [], security_group_ids = ["sg-0a1b2c3d4e5f60001"] }
+  }
+
+  expect_failures = [var.network]
+}
+
+run "wrong_network_2" {
+  command = plan
+
+  variables {
+    network = { subnet_ids = ["subnet-0a1b2c3d4e5f60001"], security_group_ids = [] }
+  }
+
+  expect_failures = [var.network]
+}
+
+run "wrong_network_3" {
+  command = plan
+
+  variables {
+    memory_size       = 4096
+    capacity_provider = { arn = "arn:aws:lambda:us-east-1:111122223333:capacity-provider:x" }
+    network           = { subnet_ids = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"], security_group_ids = ["sg-0a1b2c3d4e5f60001"] }
+  }
+
+  expect_failures = [var.network]
+}
+
+run "wrong_file_system_1" {
+  command = plan
+
+  variables {
+    network     = { subnet_ids = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"], security_group_ids = ["sg-0a1b2c3d4e5f60001"] }
+    file_system = { arn = "fs-1", path = "/mnt/a" }
+  }
+
+  expect_failures = [var.file_system]
+}
+
+run "wrong_file_system_2" {
+  command = plan
+
+  variables {
+    network     = { subnet_ids = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"], security_group_ids = ["sg-0a1b2c3d4e5f60001"] }
+    file_system = { arn = "arn:aws:elasticfilesystem:us-east-1:111122223333:access-point/fsap-0123456789abcdef0", path = "/data" }
+  }
+
+  expect_failures = [var.file_system]
+}
+
+run "wrong_file_system_3" {
+  command = plan
+
+  variables {
+    network     = { subnet_ids = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"], security_group_ids = ["sg-0a1b2c3d4e5f60001"] }
+    file_system = { arn = "arn:aws:elasticfilesystem:us-east-1:111122223333:access-point/fsap-0123456789abcdef0", path = "/mnt/a", bucket_arn = "arn:aws:s3:::b" }
+  }
+
+  expect_failures = [var.file_system]
+}
+
+run "wrong_file_system_4" {
+  command = plan
+
+  variables {
+    file_system = { arn = "arn:aws:elasticfilesystem:us-east-1:111122223333:access-point/fsap-0123456789abcdef0", path = "/mnt/a" }
+  }
+
+  expect_failures = [var.file_system]
+}
+
+run "wrong_capacity_provider_1" {
+  command = plan
+
+  variables {
+    memory_size       = 4096
+    capacity_provider = {}
+  }
+
+  expect_failures = [var.capacity_provider]
+}
+
+run "wrong_capacity_provider_2" {
+  command = plan
+
+  variables {
+    memory_size       = 4096
+    capacity_provider = { arn = "x" }
+  }
+
+  expect_failures = [var.capacity_provider]
+}
+
+run "wrong_capacity_provider_3" {
+  command = plan
+
+  variables {
+    memory_size       = 4096
+    capacity_provider = { create = { subnet_ids = [], security_group_ids = ["sg-0a1b2c3d4e5f60001"], max_vcpus = 4 } }
+  }
+
+  expect_failures = [var.capacity_provider]
+}
+
+run "wrong_capacity_provider_4" {
+  command = plan
+
+  variables {
+    memory_size       = 4096
+    capacity_provider = { create = { subnet_ids = ["subnet-0a1b2c3d4e5f60001"], security_group_ids = ["sg-0a1b2c3d4e5f60001"], max_vcpus = 1 } }
+  }
+
+  expect_failures = [var.capacity_provider]
+}
+
+run "wrong_capacity_provider_5" {
+  command = plan
+
+  variables {
+    memory_size       = 4096
+    capacity_provider = { create = { subnet_ids = ["subnet-0a1b2c3d4e5f60001"], security_group_ids = ["sg-0a1b2c3d4e5f60001"], max_vcpus = 4, cpu_target = 0 } }
+  }
+
+  expect_failures = [var.capacity_provider]
+}
+
+run "wrong_capacity_provider_6" {
+  command = plan
+
+  variables {
+    memory_size       = 4096
+    capacity_provider = { arn = "arn:aws:lambda:us-east-1:111122223333:capacity-provider:x", memory_per_vcpu = 9 }
+  }
+
+  expect_failures = [var.capacity_provider]
+}
+
+run "wrong_capacity_provider_7" {
+  command = plan
+
+  variables {
+    memory_size       = 4096
+    capacity_provider = { arn = "arn:aws:lambda:us-east-1:111122223333:capacity-provider:x", min_copies = 1 }
+  }
+
+  expect_failures = [var.capacity_provider]
+}
+
+run "wrong_capacity_provider_8" {
+  command = plan
+
+  variables {
+    memory_size       = 4096
+    capacity_provider = { arn = "arn:aws:lambda:us-east-1:111122223333:capacity-provider:x", gpu_memory = 5 }
+  }
+
+  expect_failures = [var.capacity_provider]
+}
+
+run "wrong_event_sources_1" {
+  command = plan
+
+  variables {
+    event_sources = { "A B" = { type = "sqs", arn = "arn:aws:sqs:us-east-1:111122223333:q" } }
+  }
+
+  expect_failures = [var.event_sources]
+}
+
+run "wrong_event_sources_2" {
+  command = plan
+
+  variables {
+    event_sources = { s = { type = "sns", arn = "arn:aws:sqs:us-east-1:111122223333:q" } }
+  }
+
+  expect_failures = [var.event_sources]
+}
+
+run "wrong_event_sources_3" {
+  command = plan
+
+  variables {
+    event_sources = { s = { type = "sqs", arn = "arn:aws:sns:us-east-1:111122223333:q" } }
+  }
+
+  expect_failures = [var.event_sources]
+}
+
+run "wrong_event_sources_4" {
+  command = plan
+
+  variables {
+    event_sources = { s = { type = "sqs", batch_size = 0, arn = "arn:aws:sqs:us-east-1:111122223333:q" } }
+  }
+
+  expect_failures = [var.event_sources]
+}
+
+run "wrong_event_sources_5" {
+  command = plan
+
+  variables {
+    event_sources = { s = { type = "sqs", window_seconds = 301, arn = "arn:aws:sqs:us-east-1:111122223333:q" } }
+  }
+
+  expect_failures = [var.event_sources]
+}
+
+run "wrong_event_sources_6" {
+  command = plan
+
+  variables {
+    event_sources = { s = { type = "sqs", batch_size = 11, arn = "arn:aws:sqs:us-east-1:111122223333:q" } }
+  }
+
+  expect_failures = [var.event_sources]
+}
+
+run "wrong_event_sources_7" {
+  command = plan
+
+  variables {
+    event_sources = { s = { type = "sqs", filters = ["x"], arn = "arn:aws:sqs:us-east-1:111122223333:q" } }
+  }
+
+  expect_failures = [var.event_sources]
+}
+
+run "wrong_event_sources_8" {
+  command = plan
+
+  variables {
+    event_sources = { s = { type = "sqs", metrics = ["ErrorCount"], arn = "arn:aws:sqs:us-east-1:111122223333:q" } }
+  }
+
+  expect_failures = [var.event_sources]
+}
+
+run "wrong_event_sources_9" {
+  command = plan
+
+  variables {
+    event_sources = { s = { type = "sqs", max_concurrency = 1, arn = "arn:aws:sqs:us-east-1:111122223333:q" } }
+  }
+
+  expect_failures = [var.event_sources]
+}
+
+run "wrong_event_sources_10" {
+  command = plan
+
+  variables {
+    event_sources = { s = { type = "sqs", pollers = { min = 1, max = 5 }, arn = "arn:aws:sqs:us-east-1:111122223333:q" } }
+  }
+
+  expect_failures = [var.event_sources]
+}
+
+run "wrong_event_sources_11" {
+  command = plan
+
+  variables {
+    event_sources = { s = { type = "sqs", start = "LATEST", arn = "arn:aws:sqs:us-east-1:111122223333:q" } }
+  }
+
+  expect_failures = [var.event_sources]
+}
+
+run "wrong_event_sources_12" {
+  command = plan
+
+  variables {
+    event_sources = { s = { type = "dynamodb", arn = "arn:aws:dynamodb:us-east-1:111122223333:table/o/stream/1", start = "AT_TIMESTAMP", start_time = "2026-01-31T08:00:00Z" } }
+  }
+
+  expect_failures = [var.event_sources]
+}
+
+run "wrong_event_sources_13" {
+  command = plan
+
+  variables {
+    event_sources = { s = { type = "msk", arn = "arn:aws:kafka:us-east-1:111122223333:cluster/shop/abc-1", topic = "t", start = "AT_TIMESTAMP" } }
+  }
+
+  expect_failures = [var.event_sources]
+}
+
+run "wrong_event_sources_14" {
+  command = plan
+
+  variables {
+    event_sources = { s = { type = "sqs", retries = 1, arn = "arn:aws:sqs:us-east-1:111122223333:q" } }
+  }
+
+  expect_failures = [var.event_sources]
+}
+
+run "wrong_event_sources_15" {
+  command = plan
+
+  variables {
+    event_sources = { s = { type = "dynamodb", arn = "arn:aws:dynamodb:us-east-1:111122223333:table/o/stream/1", parallel = 11 } }
+  }
+
+  expect_failures = [var.event_sources]
+}
+
+run "wrong_event_sources_16" {
+  command = plan
+
+  variables {
+    event_sources = { s = { type = "msk", arn = "arn:aws:kafka:us-east-1:111122223333:cluster/shop/abc-1", topic = "t", partial_failures = true } }
+  }
+
+  expect_failures = [var.event_sources]
+}
+
+run "wrong_event_sources_17" {
+  command = plan
+
+  variables {
+    event_sources = { s = { type = "sqs", on_failure = { arn = "arn:aws:sqs:us-east-1:111122223333:f" }, arn = "arn:aws:sqs:us-east-1:111122223333:q" } }
+  }
+
+  expect_failures = [var.event_sources]
+}
+
+run "wrong_event_sources_18" {
+  command = plan
+
+  variables {
+    event_sources = { s = { type = "dynamodb", arn = "arn:aws:dynamodb:us-east-1:111122223333:table/o/stream/1", on_failure = { arn = "arn:aws:s3:::b" } } }
+  }
+
+  expect_failures = [var.event_sources]
+}
+
+run "wrong_event_sources_19" {
+  command = plan
+
+  variables {
+    event_sources = { s = { type = "msk", arn = "arn:aws:kafka:us-east-1:111122223333:cluster/shop/abc-1" } }
+  }
+
+  expect_failures = [var.event_sources]
+}
+
+run "wrong_event_sources_20" {
+  command = plan
+
+  variables {
+    event_sources = { s = { type = "kafka", topic = "t", login = "BASIC_AUTH", secret_arn = "arn:aws:secretsmanager:us-east-1:111122223333:secret:x-a1b2c3" } }
+  }
+
+  expect_failures = [var.event_sources]
+}
+
+run "wrong_event_sources_21" {
+  command = plan
+
+  variables {
+    event_sources = { s = { type = "kafka", topic = "t", brokers = ["b"], login = "BASIC_AUTH", secret_arn = "arn:aws:secretsmanager:us-east-1:111122223333:secret:x-a1b2c3" } }
+  }
+
+  expect_failures = [var.event_sources]
+}
+
+run "wrong_event_sources_22" {
+  command = plan
+
+  variables {
+    event_sources = { s = { type = "kafka", topic = "t", brokers = ["b:9096"], login = "BASIC_AUTH", secret_arn = "arn:aws:secretsmanager:us-east-1:111122223333:secret:x-a1b2c3", subnet_ids = ["subnet-0a1b2c3d4e5f60001"] } }
+  }
+
+  expect_failures = [var.event_sources]
+}
+
+run "wrong_event_sources_23" {
+  command = plan
+
+  variables {
+    event_sources = { s = { type = "kafka", topic = "t", brokers = ["b:9096"], login = null, secret_arn = "arn:aws:secretsmanager:us-east-1:111122223333:secret:x-a1b2c3" } }
+  }
+
+  expect_failures = [var.event_sources]
+}
+
+run "wrong_event_sources_24" {
+  command = plan
+
+  variables {
+    event_sources = { s = { type = "kafka", topic = "t", brokers = ["b:9096"], login = "BASIC_AUTH" } }
+  }
+
+  expect_failures = [var.event_sources]
+}
+
+run "wrong_event_sources_25" {
+  command = plan
+
+  variables {
+    event_sources = { s = { type = "kafka", topic = "t", brokers = ["b:9096"], login = "BASIC_AUTH", secret_arn = "x" } }
+  }
+
+  expect_failures = [var.event_sources]
+}
+
+run "wrong_event_sources_26" {
+  command = plan
+
+  variables {
+    event_sources = { s = { type = "mq", arn = "arn:aws:mq:us-east-1:111122223333:broker:shop:b-1", secret_arn = "arn:aws:secretsmanager:us-east-1:111122223333:secret:x-a1b2c3" } }
+  }
+
+  expect_failures = [var.event_sources]
+}
+
+run "wrong_event_sources_27" {
+  command = plan
+
+  variables {
+    event_sources = { s = { type = "documentdb", arn = "arn:aws:rds:us-east-1:111122223333:cluster:shop", secret_arn = "arn:aws:secretsmanager:us-east-1:111122223333:secret:x-a1b2c3" } }
+  }
+
+  expect_failures = [var.event_sources]
+}
+
+run "wrong_event_sources_28" {
+  command = plan
+
+  variables {
+    event_sources = { s = { type = "sqs", database = "x", arn = "arn:aws:sqs:us-east-1:111122223333:q" } }
+  }
+
+  expect_failures = [var.event_sources]
+}
+
+run "wrong_event_sources_29" {
+  command = plan
+
+  variables {
+    timeout       = 841
+    event_sources = { s = { type = "documentdb", arn = "arn:aws:rds:us-east-1:111122223333:cluster:shop", secret_arn = "arn:aws:secretsmanager:us-east-1:111122223333:secret:x-a1b2c3", database = "x" } }
+  }
+
+  expect_failures = [var.event_sources]
+}
+
+run "wrong_async_1" {
+  command = plan
+
+  variables {
+    async = { max_age_seconds = 59 }
+  }
+
+  expect_failures = [var.async]
+}
+
+run "wrong_async_2" {
+  command = plan
+
+  variables {
+    async = { retries = 3 }
+  }
+
+  expect_failures = [var.async]
+}
+
+run "wrong_async_3" {
+  command = plan
+
+  variables {
+    async = { on_failure = { arn = "arn:aws:sqs:us-east-1:111122223333:q.fifo" } }
+  }
+
+  expect_failures = [var.async]
+}
+
+run "wrong_async_4" {
+  command = plan
+
+  variables {
+    async = { on_success = { arn = "arn:aws:s3:::b" } }
+  }
+
+  expect_failures = [var.async]
+}
+
+run "wrong_invoke_permissions_1" {
+  command = plan
+
+  variables {
+    invoke_permissions = { "A B" = { principal = "111122223333" } }
+  }
+
+  expect_failures = [var.invoke_permissions]
+}
+
+run "wrong_invoke_permissions_2" {
+  command = plan
+
+  variables {
+    invoke_permissions = { a = { principal = "me" } }
+  }
+
+  expect_failures = [var.invoke_permissions]
+}
+
+run "wrong_invoke_permissions_3" {
+  command = plan
+
+  variables {
+    invoke_permissions = { a = { principal = "*" } }
+  }
+
+  expect_failures = [var.invoke_permissions]
+}
+
+run "wrong_invoke_permissions_4" {
+  command = plan
+
+  variables {
+    invoke_permissions = { a = { principal = "events.amazonaws.com" } }
+  }
+
+  expect_failures = [var.invoke_permissions]
+}
+
+run "wrong_invoke_permissions_5" {
+  command = plan
+
+  variables {
+    invoke_permissions = { a = { principal = "s3.amazonaws.com", source_arn = "arn:aws:s3:::b" } }
+  }
+
+  expect_failures = [var.invoke_permissions]
+}
+
+run "wrong_invoke_permissions_6" {
+  command = plan
+
+  variables {
+    invoke_permissions = { a = { principal = "events.amazonaws.com", source_account = "1" } }
+  }
+
+  expect_failures = [var.invoke_permissions]
+}
+
+run "wrong_resource_policy_1" {
+  command = plan
+
+  variables {
+    resource_policy = "x"
+  }
+
+  expect_failures = [var.resource_policy]
+}
+
+run "wrong_resource_policy_2" {
+  command = plan
+
+  variables {
+    resource_policy    = jsonencode({ Statement = [] })
+    invoke_permissions = { a = { principal = "111122223333" } }
+  }
+
+  expect_failures = [var.resource_policy]
+}
+
+run "wrong_resource_policy_3" {
+  command = plan
+
+  variables {
+    resource_policy = jsonencode({ Statement = [] })
+    function_url    = { public = true }
+  }
+
+  expect_failures = [var.resource_policy]
+}
+
+run "wrong_function_url_1" {
+  command = plan
+
+  variables {
+    function_url = { principals = { a = "*" } }
+  }
+
+  expect_failures = [var.function_url]
+}
+
+run "wrong_function_url_2" {
+  command = plan
+
+  variables {
+    function_url = { public = true, principals = { a = "111122223333" } }
+  }
+
+  expect_failures = [var.function_url]
+}
+
+run "wrong_function_url_3" {
+  command = plan
+
+  variables {
+    function_url = { cors = { allow_origins = [] } }
+  }
+
+  expect_failures = [var.function_url]
+}
+
+run "wrong_function_url_4" {
+  command = plan
+
+  variables {
+    function_url = { cors = { allow_origins = ["*"], allow_credentials = true } }
+  }
+
+  expect_failures = [var.function_url]
+}
+
+run "wrong_invocation_1" {
+  command = plan
+
+  variables {
+    invocation = { input = "x{" }
+  }
+
+  expect_failures = [var.invocation]
+}
+
+run "wrong_invocation_2" {
+  command = plan
+
+  variables {
+    invocation       = {}
+    tenant_isolation = true
+  }
+
+  expect_failures = [var.invocation]
+}
+
+run "wrong_deployer_1" {
+  command = plan
+
+  variables {
+    deployer = { principal_arns = {} }
+  }
+
+  expect_failures = [var.deployer]
+}
+
+run "wrong_deployer_2" {
+  command = plan
+
+  variables {
+    deployer = { principal_arns = { a = "arn:aws:iam::111122223333:role/*" } }
+  }
+
+  expect_failures = [var.deployer]
+}
+
+run "wrong_deployer_3" {
+  command = plan
+
+  variables {
+    deployer = { principal_arns = { a = "arn:aws:iam::111122223333:role/ci" }, artifacts = { bucket_arn = "arn:aws:s3:::b", prefix = "a/*" } }
+  }
+
+  expect_failures = [var.deployer]
+}
+
+run "wrong_managed_policy_arns_1" {
+  command = plan
+
+  variables {
+    managed_policy_arns = ["x"]
+  }
+
+  expect_failures = [var.managed_policy_arns]
+}
+
+run "wrong_inline_policies_1" {
+  command = plan
+
+  variables {
+    inline_policies = { lambda = "{}" }
+  }
+
+  expect_failures = [var.inline_policies]
+}
+
+run "wrong_inline_policies_2" {
+  command = plan
+
+  variables {
+    inline_policies = { a = "x" }
+  }
+
+  expect_failures = [var.inline_policies]
+}
+
+run "wrong_permissions_boundary_arn_1" {
+  command = plan
+
+  variables {
+    permissions_boundary_arn = "x"
   }
 
   expect_failures = [var.permissions_boundary_arn]
 }
 
-# V50 B8
-# expect: thresholds ["latency"]
-run "v50_unknown_threshold_key" {
+run "wrong_encryption_1" {
   command = plan
 
   variables {
-    alarms = { create = true, thresholds = { latency = 5 } }
+    encryption  = "off"
+    kms_key_arn = null
+  }
+
+  expect_failures = [var.encryption]
+}
+
+run "wrong_kms_key_arn_1" {
+  command = plan
+
+  variables {
+    kms_key_arn = "alias/x"
+  }
+
+  expect_failures = [var.kms_key_arn]
+}
+
+run "wrong_kms_key_arn_2" {
+  command = plan
+
+  variables {
+    kms_key_arn = null
+  }
+
+  expect_failures = [var.kms_key_arn]
+}
+
+run "wrong_kms_key_arn_3" {
+  command = plan
+
+  variables {
+    encryption = "aws_key"
+  }
+
+  expect_failures = [var.kms_key_arn]
+}
+
+run "wrong_logs_1" {
+  command = plan
+
+  variables {
+    logs = { retention_in_days = 2 }
+  }
+
+  expect_failures = [var.logs]
+}
+
+run "wrong_logs_2" {
+  command = plan
+
+  variables {
+    logs = { format = "Text", app_level = "INFO" }
+  }
+
+  expect_failures = [var.logs]
+}
+
+run "wrong_logs_3" {
+  command = plan
+
+  variables {
+    logs = { app_level = "ALL" }
+  }
+
+  expect_failures = [var.logs]
+}
+
+run "wrong_alarms_1" {
+  command = plan
+
+  variables {
+    alarms = { sns_topic_arn = "x" }
   }
 
   expect_failures = [var.alarms]
 }
 
-# V50 B8
-# expect: disabled ["latency"]
-run "v50_unknown_disabled_key" {
+run "wrong_alarms_2" {
   command = plan
 
   variables {
-    alarms = { create = true, disabled = ["latency"] }
+    alarms = { disabled = ["x"] }
   }
 
   expect_failures = [var.alarms]
 }
 
-# V51 B6
-# expect: must be a KMS key ARN or key ID
-run "v51_alias_arn" {
+run "wrong_alarms_3" {
   command = plan
 
   variables {
-    kms_key_arn = "arn:aws:kms:us-east-1:111122223333:alias/shop"
+    alarms = { thresholds = { errors = 0 } }
   }
 
-  expect_failures = [var.kms_key_arn]
+  expect_failures = [var.alarms]
 }
 
-# V51 B6
-# expect: must be a KMS key ARN or key ID
-run "v51_aws_managed_alias" {
+run "wrong_alerts_1" {
   command = plan
 
   variables {
-    kms_key_arn = "alias/aws/lambda"
+    durable = { execution_timeout = 60 }
+    alerts  = { "A" = { sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:t" } }
   }
 
-  expect_failures = [var.kms_key_arn]
+  expect_failures = [var.alerts]
 }
 
-# V51 B6
-# expect: must be a KMS key ARN or key ID
-run "v51_empty_key" {
+run "wrong_alerts_2" {
   command = plan
 
   variables {
-    kms_key_arn = ""
+    durable = { execution_timeout = 60 }
+    alerts  = { a = { sns_topic_arn = "x" } }
   }
 
-  expect_failures = [var.kms_key_arn]
+  expect_failures = [var.alerts]
 }
 
-# V51 B7
-# expect: set kms_key_arn to something other than a key ARN
-run "v51_event_source_key_alias" {
+run "wrong_alerts_3" {
   command = plan
 
   variables {
-    event_sources = { orders = { arn = "arn:aws:sqs:us-east-1:111122223333:shop-dev-orders", kms_key_arn = "arn:aws:kms:us-east-1:111122223333:alias/shop" } }
+    durable = { execution_timeout = 60 }
+    alerts  = { a = { sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:t", events = ["X"] } }
   }
 
-  expect_failures = [var.event_sources]
+  expect_failures = [var.alerts]
 }
 
-# V51 B7
-# expect: failure_destination.kms_key_arn is
-run "v51_failure_destination_key_alias" {
+run "wrong_alerts_4" {
   command = plan
 
   variables {
-    failure_destination = { arn = "arn:aws:sqs:us-east-1:111122223333:shop-dev-worker-dlq", kms_key_arn = "alias/shop" }
+    alerts = { a = { sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:t" } }
   }
 
-  expect_failures = [var.failure_destination]
+  expect_failures = [var.alerts]
 }
-
-# V52
-# expect: ARN inputs in another partition than aws
-run "v52_layer_other_partition" {
-  command = plan
-
-  variables {
-    function = { layers = ["arn:aws-cn:lambda:cn-north-1:111122223333:layer:shared:1"] }
-  }
-
-  expect_failures = [aws_lambda_function.this]
-}
-
-# V52 OQ-10
-# expect: is in Region eu-west-1
-run "v52_sqs_source_other_region" {
-  command = plan
-
-  variables {
-    event_sources = { orders = { arn = "arn:aws:sqs:eu-west-1:111122223333:shop-dev-orders" } }
-  }
-
-  expect_failures = [aws_lambda_event_source_mapping.this]
-}
-
-# B6
-# expect: must name an enabled key
-run "b6_key_disabled" {
-  command = plan
-
-  override_data {
-    target = data.aws_kms_key.this
-    values = {
-      arn            = "arn:aws:kms:us-east-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
-      key_state      = "Disabled"
-      enabled        = false
-      key_manager    = "CUSTOMER"
-      key_spec       = "SYMMETRIC_DEFAULT"
-      key_usage      = "ENCRYPT_DECRYPT"
-      aws_account_id = "111122223333"
-    }
-  }
-
-  expect_failures = [data.aws_kms_key.this]
-}
-
-# B6
-# expect: must name a customer managed key
-run "b6_key_aws_managed" {
-  command = plan
-
-  override_data {
-    target = data.aws_kms_key.this
-    values = {
-      arn            = "arn:aws:kms:us-east-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
-      key_state      = "Enabled"
-      enabled        = true
-      key_manager    = "AWS"
-      key_spec       = "SYMMETRIC_DEFAULT"
-      key_usage      = "ENCRYPT_DECRYPT"
-      aws_account_id = "111122223333"
-    }
-  }
-
-  expect_failures = [data.aws_kms_key.this]
-}
-
-# B6
-# expect: must name a key with spec SYMMETRIC_DEFAULT
-run "b6_key_wrong_spec" {
-  command = plan
-
-  override_data {
-    target = data.aws_kms_key.this
-    values = {
-      arn            = "arn:aws:kms:us-east-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
-      key_state      = "Enabled"
-      enabled        = true
-      key_manager    = "CUSTOMER"
-      key_spec       = "RSA_2048"
-      key_usage      = "ENCRYPT_DECRYPT"
-      aws_account_id = "111122223333"
-    }
-  }
-
-  expect_failures = [data.aws_kms_key.this]
-}
-
-# B6
-# expect: must name a key with usage ENCRYPT_DECRYPT
-run "b6_key_wrong_usage" {
-  command = plan
-
-  override_data {
-    target = data.aws_kms_key.this
-    values = {
-      arn            = "arn:aws:kms:us-east-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
-      key_state      = "Enabled"
-      enabled        = true
-      key_manager    = "CUSTOMER"
-      key_spec       = "SYMMETRIC_DEFAULT"
-      key_usage      = "SIGN_VERIFY"
-      aws_account_id = "111122223333"
-    }
-  }
-
-  expect_failures = [data.aws_kms_key.this]
-}
-
-# B6
-# expect: must name a key in the caller's account
-run "b6_key_other_account" {
-  command = plan
-
-  override_data {
-    target = data.aws_kms_key.this
-    values = {
-      arn            = "arn:aws:kms:us-east-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
-      key_state      = "Enabled"
-      enabled        = true
-      key_manager    = "CUSTOMER"
-      key_spec       = "SYMMETRIC_DEFAULT"
-      key_usage      = "ENCRYPT_DECRYPT"
-      aws_account_id = "not-the-caller"
-    }
-  }
-
-  expect_failures = [data.aws_kms_key.this]
-}
-
-# B6
-# expect: and Region us-east-1
-run "b6_key_other_region" {
-  command = plan
-
-  override_data {
-    target = data.aws_kms_key.this
-    values = {
-      arn            = "arn:aws:kms:eu-west-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
-      key_state      = "Enabled"
-      enabled        = true
-      key_manager    = "CUSTOMER"
-      key_spec       = "SYMMETRIC_DEFAULT"
-      key_usage      = "ENCRYPT_DECRYPT"
-      aws_account_id = "111122223333"
-    }
-  }
-
-  expect_failures = [data.aws_kms_key.this]
-}
-
-# B6
-# expect: must name a key in partition aws
-run "b6_key_other_partition" {
-  command = plan
-
-  override_data {
-    target = data.aws_kms_key.this
-    values = {
-      arn            = "arn:aws-us-gov:kms:us-east-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
-      key_state      = "Enabled"
-      enabled        = true
-      key_manager    = "CUSTOMER"
-      key_spec       = "SYMMETRIC_DEFAULT"
-      key_usage      = "ENCRYPT_DECRYPT"
-      aws_account_id = "111122223333"
-    }
-  }
-
-  expect_failures = [data.aws_kms_key.this]
-}
-
