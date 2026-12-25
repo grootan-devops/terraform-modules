@@ -61,6 +61,8 @@ Only open work. What is built is in the README of each module, in the table "Bas
 - [ ] `compute/ec2`: a second plan that shows no change, a new image with data disks and termination protection, start and stop by schedule with an own key, a group with an own key, hooks on the first servers, and a rolling update that goes back
 - [ ] `compute/eks`: a second plan that shows no change, all add-ons with their own role, a mount of S3 and EFS, the disk driver with an own key, the autoscaler, an upgrade by one version, `newest_image`, a capability, and if the metrics have the dimension `ClusterName`
 - [ ] `compute/lambda`: a second plan that shows no change, a release by the deployer role, each event source, `capacity_provider` with an own key and without an alias, S3 Files, durable runs with an own key, and if the spillover metric has the dimension `FunctionName` alone
+- [ ] `compute/lambda`: `provisioned_scaling` by load and by schedule, a second plan after AWS changed the number, and a higher `provisioned_concurrency` with only schedules
+- [ ] Scaling with `schedules` in `database/{rds/aurora,neptune,elasticache/cluster,dynamodb,keyspaces}`: a schedule that runs, and a second plan after it that shows no change
 - [ ] `compute/batch`: servers with a key of yours, access to an EKS cluster, and the account condition in the trust of the execution role
 - [ ] `compute/lambda-web`, `compute/lambda-microvm`: `lambda:PassNetworkConnector` limited to one connector
 - [ ] `integration/ses/sending`: look if the DKIM records come back in the first apply
@@ -89,6 +91,15 @@ Only open work. What is built is in the README of each module, in the table "Bas
 - [ ] `network/waf`: change a managed rule set twice and look if the web ACL shows no change, and try the paid sets for one hour
 - [ ] `compute/ecr` and `account-settings/ecr`: an image through the cache, a copy in another account, and the alerts
 - [ ] `security/acm`: a certificate by email, and the alerts
+- [ ] `account-settings/bedrock`: a second plan that shows no change, a call with a text above 100 KB and an image, and an agent that reads a login with the vault on your
+  key. By hand: terms of a model that is subscribed already, and a second enforced guardrail next to one from the console
+- [ ] `account-settings/cloudwatch`: turn `transaction_search` on and off, and look for a trace in `aws/spans`
+- [ ] `ai/bedrock`: a second plan that shows no change (the order of the lists), the change to `aws_key`, and a call from another account with a key of yours. Needs an organization
+- [ ] `ai/knowledge-base`: one sync and one search with each type, a second plan with a connector, and a search from another account
+- [ ] `ai/agentcore/gateway`: one call for each kind of target and login, new policies while `ENFORCE` is on, removing a target that a policy names, the alarms, a rate limit, and a
+  caller in another account
+- [ ] `ai/agentcore/agent`: a second plan that shows no change with all parts, a harness with a memory and gateway of another account, a caller in another account, removing the last tool,
+  turning memory on later, online evaluation of a new agent, and if the alarms get data
 
 ## Wait for the Terraform provider
 
@@ -139,6 +150,15 @@ Check again after an upgrade. Not possible in 6.75.0:
 - [ ] `network/cloudfront`: an origin for Lambda web functions with `signing_behavior = "always-amz-auth"`
 - [ ] `compute/ecr`: signing of images. `account-settings/ecr`: copies of images that exist already, and of deletions
 - [ ] `storage/backup`: the index for search in backups. `account-settings/backup`: incremental backups of DynamoDB
+- [ ] `account-settings/bedrock`: audio in the logs, reset of the token vault key, and the form for Claude without the state
+- [ ] `ai/bedrock`: tier, action and switch of the grounding check, input and output actions of topics, and Automated Reasoning
+- [ ] `ai/knowledge-base`: an own resource for the policy in place of Cloud Control, a model and storage for `managed`, and stores in a VPC
+- [ ] `ai/agentcore/gateway`: guardrails and time rules in policies (Dogwood), own resources for rate limits in place of Cloud Control, WAF, and private certificates
+- [ ] `ai/agentcore/agent`: errors of the provider. A harness can search only one memory strategy (issue 49594): when it is fixed, remove `memory.search`. A change of only the tags fails once
+  (issue 51711). The last tool, all skills or the image of a harness cannot be removed (issue 51009)
+- [ ] `account-settings/bedrock`: every plan shows a change in Regions without video (issue 49569). `ai/bedrock`: a destroy with your own key can stop once (issue 51871)
+- [ ] `ai/agentcore/agent`: hooks, IAM login for MCP servers by address, own resource for harness endpoints in place of Cloud Control, size and x86 of a
+  runtime. The log group that AWS makes for an agent has no end date and no key
 - [ ] `integration/ses`: email templates, the pricing plan, address lists, and storing sent mail in the archive
 - [ ] `integration/api-gateway/rest`: portals, and routing rules for private domains
 - [ ] `management/appconfig`: deletion protection of the account

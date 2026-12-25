@@ -69,7 +69,9 @@ module "logs_key" {
 | Many AWS accounts | `organization`, `security/iam/identity-center`, `security/ram` |
 | Basic security for an account | `account-settings/s3`, `account-settings/ec2`, `account-settings/ssm`, `security/cloudtrail`, `security/config`, `security/guardduty`, `security/inspector`, `security/security-hub` |
 | A data lake | `storage/s3/standard`, `analytics/glue`, `analytics/lake-formation`, `analytics/athena` |
-| AI answers from your own documents | `ai/bedrock`, `analytics/opensearch/serverless` |
+| AI answers from your own documents | `ai/knowledge-base`. For vectors in your own store also `storage/s3/vector` |
+| An AI agent with tools and memory | `ai/agentcore/agent`, `ai/bedrock` for the guardrail, and `account-settings/bedrock` once |
+| One place for the tools of many AI agents | `ai/agentcore/gateway` |
 
 ### What to create only once
 
@@ -101,7 +103,7 @@ Not shareable: `database/rds/proxy` (one for each database, turn it on there wit
 
 ## 2. All modules
 
-116 modules. **New** means that the module follows the current standard, with a full example and the same README layout. **Older**
+119 modules. **New** means that the module follows the current standard, with a full example and the same README layout. **Older**
 modules wait for their rework: their inputs may still change, and the tests of some fail. Run `make verify MODULE=<path>` before you
 use one for the first time.
 
@@ -120,7 +122,7 @@ Settings that exist once for a whole account, or once for each Region of it.
 | [`account-settings/iam`](account-settings/iam) | IAM | Settings of one account: alias, password policy, STS tokens | Once per account: IAM is global | New |
 | [`account-settings/s3`](account-settings/s3) | S3 | Once per account: no public buckets, dashboards of the usage, and S3 Tables for Athena | Once per account. The S3 Tables catalog and the alerts are per Region | New |
 | [`account-settings/ec2`](account-settings/ec2) | EC2, EBS, VPC | Settings for a whole account and Region: disk encryption, no public snapshots and images, IMDSv2, no public access to VPCs | Once per account and Region | New |
-| [`account-settings/cloudwatch`](account-settings/cloudwatch) | CloudWatch | Log and metric settings for a whole account | Once per account and Region | New |
+| [`account-settings/cloudwatch`](account-settings/cloudwatch) | CloudWatch | Log, metric and trace settings for a whole account | Once per account and Region | New |
 | [`account-settings/resilience`](account-settings/resilience) | ARC, FIS | A message for every autoshift of AWS, and the emergency stop for failure tests | Once per account and Region | New |
 | [`account-settings/ssm`](account-settings/ssm) | Systems Manager | No public documents, manage every EC2 instance, tier and speed of Parameter Store, sessions on servers without SSH and who may start them | Once per account and Region | New |
 | [`account-settings/ses`](account-settings/ses) | SES | Suppression list, paid delivery dashboard (off), alarms for bounces and complaints | Once per account and Region | New |
@@ -128,6 +130,7 @@ Settings that exist once for a whole account, or once for each Region of it.
 | [`account-settings/backup`](account-settings/backup) | AWS Backup | Which services may be backed up, and copies between accounts | Once per account and Region | New |
 | [`account-settings/ecr`](account-settings/ecr) | ECR | Scan every image, copy images to other Regions and accounts | Once per account and Region | New |
 | [`account-settings/api-gateway`](account-settings/api-gateway) | API Gateway | Lets REST and WebSocket APIs write logs | Once per account and Region | New |
+| [`account-settings/bedrock`](account-settings/bedrock) | Bedrock, AgentCore | Form and terms of models, logs of all model calls, one guardrail for every call, key of the token vault | Once per account and Region. Form and terms once per account | New |
 
 ### Security and access
 
@@ -276,8 +279,10 @@ Settings that exist once for a whole account, or once for each Region of it.
 
 | Module | Service | What it does | Standard |
 | --- | --- | --- | --- |
-| [`ai/bedrock`](ai/bedrock) | Bedrock | Guardrail, knowledge base, cost per app and logs of model calls | Older |
-| [`ai/bedrock-agentcore`](ai/bedrock-agentcore) | Bedrock AgentCore | An AI agent that AWS runs, with tools and memory | Older |
+| [`ai/bedrock`](ai/bedrock) | Bedrock | A guardrail that checks what goes in and out of AI models, and model profiles that show the cost of each app | New |
+| [`ai/knowledge-base`](ai/knowledge-base) | Bedrock Knowledge Bases | Lets an app or AI agent find answers in your own documents: files in S3, SharePoint, Confluence, websites and others | New |
+| [`ai/agentcore/gateway`](ai/agentcore/gateway) | Bedrock AgentCore | One address for all tools of your AI agents: functions, APIs, MCP servers, knowledge bases and web search, with rules for who may use what | New |
+| [`ai/agentcore/agent`](ai/agentcore/agent) | Bedrock AgentCore | One AI agent, run by AWS or with your own code, with memory, a browser, a code sandbox, tools and scores for its answers | New |
 
 ### Management
 
@@ -352,7 +357,7 @@ AWS still offers these, but we decided against a module.
 | Elastic Disaster Recovery | For servers outside AWS or in another Region. No project needs it | `storage/backup` |
 | Device Farm, Location Service | Niche. No project needs them | - |
 | Personalize, Polly, Rekognition, Textract, Transcribe | Ready-made AI services that an app calls directly | `security/iam/role` for the permission, or `ai/bedrock` |
-| AWS Agent Registry, Amazon Nova Act | Niche AI services. No project needs them | `ai/bedrock-agentcore` |
+| AWS Agent Registry, Amazon Nova Act | Niche AI services. No project needs them | `ai/agentcore/agent` |
 | Amazon Quick (QuickSight), AWS Context | Niche. No project needs them | - |
 
 Already shut down or closed, so never use them: **CloudWatch Evidently** (use `management/appconfig`), **App Mesh**,

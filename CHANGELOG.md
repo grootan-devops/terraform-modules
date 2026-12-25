@@ -46,16 +46,17 @@ changed, and AWS builds many resources again.** Read the README of a module befo
 - **Breaking:** `compute/ec2` is new from scratch: `single` is one server without a template, with a fixed address, data disks that stay and a schedule, and `group` is an Auto Scaling group
   with scaling, forecast, lifecycle hooks and rolling updates. Give it your security groups. Backups come from an existing plan. AWS makes the servers again.
 - **Breaking:** `compute/eks` is new from scratch and replaces `compute/eks/cluster` and `compute/eks/node_group`. One call makes the cluster, the node groups, the add-ons and the access. The API is private,
-- **Breaking:** `compute/lambda` is new from scratch. Your pipeline releases the code and moves the alias, or Terraform does with `code.managed_by = "terraform"`. The role gets only the rights that the inputs need. New: Kafka, MQ and DocumentDB as sources, durable runs, layers, S3 Files, managed servers, a role for the pipeline and alarms. `arm64` is the default. Security groups are only taken by ID.
+  each add-on and app has its own role, and nobody gets hidden admin rights. **A running cluster cannot move to it.**
+- **Breaking:** `compute/lambda` is new from scratch. Your pipeline releases the code and moves the alias, or Terraform does with `code.managed_by = "terraform"`. The role gets only the rights that the inputs need. New: Kafka, MQ and DocumentDB as sources, durable runs, layers, S3 Files, managed servers, warm copies that scale by load or time, a role for the pipeline and alarms. `arm64` is the default. Security groups are only taken by ID.
 - **Breaking:** `compute/batch` is new from scratch. All inputs and outputs changed. It runs jobs on Fargate, EC2 or an EKS cluster, with schedules, events, fair sharing, alarms and alerts. Every resource is made again and waiting jobs are lost, so let the queues run empty first.
 - `compute/lambda-web`: new module for web apps and APIs on Lambda Web Functions, with releases, split traffic, IAM or public endpoints, a way into the VPC, logs and alarms.
 - `compute/lambda-microvm`: new module with the image, roles, network connector and limited policy for apps that start Lambda MicroVMs on demand.
-  each add-on and app has its own role, and nobody gets hidden admin rights. **A running cluster cannot move to it.**
 - **Breaking:** `network/waf` is new from scratch. Three free rule sets of AWS block by default. `association_arns` is a map, and your own rules are in one rule group. The web ACL is made again.
 - **Breaking:** `database/documentdb` is new from scratch: serverless, copies in other Regions, restore, clones and alerts. The password comes from a secret of yours. The default is two instances, not three.
 - **Breaking:** the database modules create no security group any more. Give them yours in `security_group_ids`.
 - Logs are off by default and kept for 3 days. Only VPC flow logs are on, and logs that AWS always writes.
 - Alarms and alerts are optional and off by default.
+- Scaling by time: `schedules` in `database/rds/aurora`, `database/neptune`, `database/elasticache/cluster`, `database/dynamodb`, `database/keyspaces` and `compute/lambda`, off by default.
 
 ### Added
 
@@ -70,8 +71,12 @@ changed, and AWS builds many resources again.** Read the README of a module befo
 - CloudWatch: `log-group`, `alarm`, `dashboard`, `export`, `cross-account-observability`, `website-monitoring` and
   `network-monitoring`.
 - Organization: `organization`.
-- Account settings, in `account-settings`: `iam`, `s3`, `ec2`, `cloudwatch`, `ssm`, `ses`, `sns`, `api-gateway`, `ecr`, `backup` and `resilience`. The default patch baseline is in `account-settings/ssm`.
+- Account settings, in `account-settings`: `iam`, `s3`, `ec2`, `cloudwatch`, `ssm`, `ses`, `sns`, `api-gateway`, `ecr`, `backup`, `resilience` and `bedrock`. The default patch baseline is in `account-settings/ssm`.
 - Messages and APIs: `integration/sns`, `integration/appsync/graphql` and `events`, `integration/ses/sending` and `receiving`.
+- AI: `ai/bedrock` (guardrail and the cost of each app), `ai/knowledge-base` (answers from your documents, with AWS or with your own vector store),
+  `ai/agentcore/gateway` (tools for agents, saved logins, policies, rate limits) and `ai/agentcore/agent` (an agent run by AWS or with your own code, with
+  memory, browser, code sandbox, evaluation and other accounts). `account-settings/bedrock` holds the settings for a whole account.
+- `account-settings/cloudwatch`: `transaction_search` shows the traces of agents and other apps in CloudWatch.
 - Resilience: `observability/resilience-hub` with failure tests.
 - Management: `license-manager`, `resource-explorer`, `resource-group` and `appconfig`.
 - Compute: `auto-scaling`, `ec2`, and `ecr` for many private and public repositories with defaults that each one can override.
