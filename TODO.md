@@ -88,6 +88,7 @@ Only open work. What is built is in the README of each module, in the table "Bas
 - [ ] `security/cloudtrail`: an organization trail, network events, and if `root_used` arrives in us-east-1
 - [ ] `security/guardduty`: the extras that AWS turns on by itself, a scan of a file with a test virus, and `ai_protection` in a Region that has it
 - [ ] `security/macie`: a job with `sample_percent = 1`, and if automated discovery is on after the first apply
+- [ ] `storage/s3/files`: the role with only the rights below `prefix` (the status must be `AVAILABLE`), a rule for a folder below `prefix`, a mount through an access point and one that is refused, a change in both directions, `allow_outside_vpc`, and a destroy right after a change
 - [ ] `storage/efs`: a copy in another Region, its alarm `replica_late`, and a mount without TLS, which must fail
 - [ ] `network/cloudfront`: each kind of origin, a function URL, `multi_tenant` with a certificate of AWS, `rollout`, and a second plan that shows no change
 - [ ] `network/load-balancer`: one of each `type`, a target group first and its load balancer later, and mutual TLS
@@ -141,6 +142,7 @@ Check again after an upgrade. Not possible in 6.75.0:
 - [ ] `security/acm`: ACME endpoints
 - [ ] `security/guardduty`: entity lists with domain names, in place of the old IP lists
 - [ ] `security/macie`: automated discovery, and lists of allowed texts
+- [ ] `storage/s3/files`: `forceDelete`, when the provider has it
 - [ ] `storage/efs`: more than one copy
 - [ ] `network/waf`: payments by bots, hiding data in samples, and the answer check of the login sets are in the provider, but not in the module yet
 - [ ] `compute/ec2`: keep a server when its terminate hook fails (`instance_lifecycle_policy`), IPv6, Linux users for Session Manager, and hibernation

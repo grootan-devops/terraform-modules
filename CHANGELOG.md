@@ -9,7 +9,7 @@ this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 All AWS modules are written again to the [module standard](docs/module-standard/README.md). **Almost every input and output has
 changed, and AWS builds many resources again.** Read the README of a module before you move to this version. The
-[module index](modules/aws/README.md) lists all modules, and the column "Standard" says which ones are finished.
+[module index](modules/aws/README.md) lists all modules and says which ones still wait for their rework.
 
 ### Changed
 
@@ -49,6 +49,7 @@ changed, and AWS builds many resources again.** Read the README of a module befo
   each add-on and app has its own role, and nobody gets hidden admin rights. **A running cluster cannot move to it.**
 - **Breaking:** `compute/ecs` is new from scratch. One call makes the cluster and all apps in `services`, on Fargate, Spot, managed servers or own EC2 servers. Each app has its own roles, scaling by CPU, memory, requests, queue, forecast
   and schedule, and rolling, blue/green, canary or linear releases. The module makes no security group any more. **Build the new cluster beside the old one** and move the users.
+- `storage/s3/files`: new module for S3 Files, a bucket as a file system, with its role, entrances, access points, rights and alarms. `compute/lambda` can mount it.
 - `account-settings/ecs`: new module for the ECS defaults of an account and Region. Nothing changes until an input is set.
 - `network/load-balancer`: `ecs_release` on a rule or listener, so that Terraform leaves the traffic to a release of ECS, and the output `listener_rule_arns`.
 - `security/kms`: `grant_operations` in `service_principals`, for the key policy that Fargate needs.

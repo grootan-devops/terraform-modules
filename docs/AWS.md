@@ -121,6 +121,7 @@ All AWS modules are organized into functional domain categories under `modules/a
 | | [`modules/aws/security/ssm/node-management`](../modules/aws/security/ssm/node-management) | `aws_ssm_document`, `aws_ssm_association`, `aws_ssm_maintenance_window`, `aws_ssm_resource_data_sync` | Commands Without SSH |
 | | [`modules/aws/security/verified-permissions`](../modules/aws/security/verified-permissions) | `aws_verifiedpermissions_policy_store`, `aws_verifiedpermissions_policy`, `aws_verifiedpermissions_identity_source` | Application Authorization |
 | **Storage** | [`modules/aws/storage/efs`](../modules/aws/storage/efs) | `aws_efs_file_system`, `aws_efs_mount_target`, `aws_efs_access_point`, `aws_efs_replication_configuration` | CIS EFS 1.1 |
+| | [`modules/aws/storage/s3/files`](../modules/aws/storage/s3/files) | `aws_s3files_file_system`, `aws_s3files_mount_target`, `aws_s3files_access_point`, `aws_s3files_file_system_policy` | Encrypted Files |
 | | [`modules/aws/storage/s3/standard`](../modules/aws/storage/s3/standard) | `aws_s3_bucket`, `aws_s3_bucket_policy`, `aws_s3_bucket_lifecycle_configuration`, `aws_s3_bucket_replication_configuration`, `aws_s3_access_point` | CIS S3 2.1 |
 | | [`modules/aws/storage/s3/table`](../modules/aws/storage/s3/table) | `aws_s3tables_table_bucket`, `aws_s3tables_namespace`, `aws_s3tables_table`, `aws_s3tables_table_bucket_replication` | Encrypted Tables |
 | | [`modules/aws/storage/s3/vector`](../modules/aws/storage/s3/vector) | `aws_s3vectors_vector_bucket`, `aws_s3vectors_index` | Encrypted Vectors |

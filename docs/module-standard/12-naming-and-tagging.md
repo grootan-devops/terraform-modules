@@ -28,7 +28,7 @@ modules with the same base name never use the same name:
 | Dashboard | `<application>-<environment>-<name>-<label>` | `shop-prod-orders-overview` |
 
 - The Region is in the name of a role because IAM is the same for all Regions. `security/iam/role` shortens a name above 64 characters.
-- `transit-gateway/hub` uses `transit-gateway`, `ses/sending` uses `ses-sending` and `ses/receiving` uses `ses-receiving`, `ai/agentcore/gateway` uses `agentcore-gateway`, and `account-settings/bedrock` uses `bedrock-account`: the folder name alone would say too little. `security/iam/role` and `observability/cloudwatch/alarm` take the name as the caller gives it.
+- `transit-gateway/hub` uses `transit-gateway`, `ses/sending` uses `ses-sending` and `ses/receiving` uses `ses-receiving`, `storage/s3/files` uses `s3-files`, `ai/agentcore/gateway` uses `agentcore-gateway`, and `account-settings/bedrock` uses `bedrock-account`: the folder name alone would say too little. `security/iam/role` and `observability/cloudwatch/alarm` take the name as the caller gives it.
 
 ### Log groups
 
