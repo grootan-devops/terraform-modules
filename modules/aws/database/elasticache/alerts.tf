@@ -1,11 +1,11 @@
 resource "aws_cloudwatch_event_rule" "alert" {
   for_each = var.alerts
 
-  name           = "${local.rendered_name}-elasticache-serverless-${each.key}"
+  name           = "${local.rendered_name}-elasticache-${each.key}"
   description    = "Events of the cache ${local.cluster_name} to ${each.value.sns_topic_arn}."
   event_bus_name = "default"
   state          = each.value.enabled ? "ENABLED" : "DISABLED"
-  tags           = merge(local.tags, { Name = "${local.rendered_name}-elasticache-serverless-${each.key}" })
+  tags           = merge(local.tags, { Name = "${local.rendered_name}-elasticache-${each.key}" })
 
   event_pattern = jsonencode({
     source        = ["aws.elasticache"]

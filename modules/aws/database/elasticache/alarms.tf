@@ -1,5 +1,5 @@
 module "alarms" {
-  source = "../../../observability/cloudwatch/alarm"
+  source = "../../observability/cloudwatch/alarm"
 
   application   = var.application
   environment   = var.environment

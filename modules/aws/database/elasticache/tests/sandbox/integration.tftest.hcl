@@ -13,7 +13,7 @@ run "setup_vpc" {
   state_key = "vpc"
 
   module {
-    source = "../../../network/vpc"
+    source = "../../network/vpc"
   }
 
   variables {
@@ -29,7 +29,7 @@ run "setup_security_group" {
   state_key = "security-group"
 
   module {
-    source = "../../../network/security-group"
+    source = "../../network/security-group"
   }
 
   variables {
@@ -44,7 +44,7 @@ run "setup_kms" {
   state_key = "kms"
 
   module {
-    source = "../../../security/kms"
+    source = "../../security/kms"
   }
 
   variables {
@@ -72,7 +72,7 @@ run "valkey" {
   }
 
   assert {
-    condition     = aws_elasticache_serverless_cache.this.endpoint[0].port == output.port && aws_elasticache_serverless_cache.this.reader_endpoint[0].port == output.reader_port
+    condition     = aws_elasticache_serverless_cache.this[0].endpoint[0].port == output.port && aws_elasticache_serverless_cache.this[0].reader_endpoint[0].port == output.reader_port
     error_message = "AWS must use the ports of the outputs."
   }
 
@@ -99,8 +99,8 @@ run "valkey_changes" {
   }
 
   assert {
-    condition     = output.endpoint == run.valkey.endpoint && startswith(aws_elasticache_serverless_cache.this.full_engine_version, "9") && length(output.alarm_arns) == 12
-    error_message = "AWS must change everything in place. Got ${aws_elasticache_serverless_cache.this.full_engine_version}."
+    condition     = output.endpoint == run.valkey.endpoint && startswith(aws_elasticache_serverless_cache.this[0].full_engine_version, "9") && length(output.alarm_arns) == 12
+    error_message = "AWS must change everything in place. Got ${aws_elasticache_serverless_cache.this[0].full_engine_version}."
   }
 }
 
@@ -154,7 +154,7 @@ run "memcached" {
   }
 
   assert {
-    condition     = aws_elasticache_serverless_cache.this.endpoint[0].port == 11211 && aws_elasticache_serverless_cache.this.snapshot_retention_limit == 1
+    condition     = aws_elasticache_serverless_cache.this[0].endpoint[0].port == 11211 && aws_elasticache_serverless_cache.this[0].snapshot_retention_limit == 1
     error_message = "AWS must make backups of Memcached."
   }
 }
@@ -172,7 +172,7 @@ run "public" {
   }
 
   assert {
-    condition     = strcontains(output.endpoint, ".public.") && aws_elasticache_serverless_cache.this.connection_type == "public"
+    condition     = strcontains(output.endpoint, ".public.") && aws_elasticache_serverless_cache.this[0].connection_type == "public"
     error_message = "AWS must give the cache an address on the internet. Got ${output.endpoint}."
   }
 }

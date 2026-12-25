@@ -1,6 +1,8 @@
 resource "aws_elasticache_serverless_cache" "this" {
+  count = local.serverless ? 1 : 0
+
   name                     = local.cluster_name
-  description              = coalesce(var.description, "Cache ${local.cluster_name}")
+  description              = local.description
   engine                   = var.engine
   major_engine_version     = var.engine_version
   connection_type          = var.public_access ? "public" : "vpc"
@@ -9,7 +11,7 @@ resource "aws_elasticache_serverless_cache" "this" {
   security_group_ids       = var.public_access ? null : var.security_group_ids
   kms_key_id               = var.kms_key_arn
   user_group_id            = local.create_user_group ? aws_elasticache_user_group.this[0].user_group_id : var.user_group_id
-  snapshot_retention_limit = var.backup_retention_days
+  snapshot_retention_limit = coalesce(var.backup_retention_days, 1)
   daily_snapshot_time      = var.backup_window
   snapshot_arns_to_restore = try(var.restore.snapshot_arns, null)
   tags                     = local.tags

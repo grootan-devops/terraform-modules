@@ -1,5 +1,5 @@
 module "log_group" {
-  source   = "../../../observability/cloudwatch/log-group"
+  source   = "../../observability/cloudwatch/log-group"
   for_each = local.log_types
 
   application       = var.application

@@ -399,27 +399,27 @@ run "defaults" {
   state_key = "defaults"
 
   assert {
-    condition     = aws_elasticache_serverless_cache.this.name == "shop-prod-orders" && aws_elasticache_serverless_cache.this.engine == "valkey" && aws_elasticache_serverless_cache.this.major_engine_version == "9" && aws_elasticache_serverless_cache.this.description == "Cache shop-prod-orders"
+    condition     = aws_elasticache_serverless_cache.this[0].name == "shop-prod-orders" && aws_elasticache_serverless_cache.this[0].engine == "valkey" && aws_elasticache_serverless_cache.this[0].major_engine_version == "9" && aws_elasticache_serverless_cache.this[0].description == "Cache shop-prod-orders"
     error_message = "The cache must run Valkey 9 with the full name."
   }
 
   assert {
-    condition     = aws_elasticache_serverless_cache.this.connection_type == "vpc" && aws_elasticache_serverless_cache.this.network_type == "ipv4" && length(aws_elasticache_serverless_cache.this.subnet_ids) == 3 && aws_elasticache_serverless_cache.this.security_group_ids == toset(["sg-0a1b2c3d4e5f60001"])
+    condition     = aws_elasticache_serverless_cache.this[0].connection_type == "vpc" && aws_elasticache_serverless_cache.this[0].network_type == "ipv4" && length(aws_elasticache_serverless_cache.this[0].subnet_ids) == 3 && aws_elasticache_serverless_cache.this[0].security_group_ids == toset(["sg-0a1b2c3d4e5f60001"])
     error_message = "The cache must be private, in all subnets and with the group of the caller."
   }
 
   assert {
-    condition     = aws_elasticache_serverless_cache.this.kms_key_id == "arn:aws:kms:us-east-1:111122223333:key/11111111-1111-4111-8111-111111111111"
+    condition     = aws_elasticache_serverless_cache.this[0].kms_key_id == "arn:aws:kms:us-east-1:111122223333:key/11111111-1111-4111-8111-111111111111"
     error_message = "The cache must use the key of the caller."
   }
 
   assert {
-    condition     = aws_elasticache_serverless_cache.this.snapshot_retention_limit == 1 && length(aws_elasticache_serverless_cache.this.cache_usage_limits) == 0 && aws_elasticache_serverless_cache.this.snapshot_arns_to_restore == null
+    condition     = aws_elasticache_serverless_cache.this[0].snapshot_retention_limit == 1 && length(aws_elasticache_serverless_cache.this[0].cache_usage_limits) == 0 && aws_elasticache_serverless_cache.this[0].snapshot_arns_to_restore == null
     error_message = "One day of backups, no limits and no restore by default."
   }
 
   assert {
-    condition     = aws_elasticache_serverless_cache.this.tags == tomap({ Application = "shop", Environment = "prod", Name = "shop-prod-orders", ManagedBy = "Terraform" })
+    condition     = aws_elasticache_serverless_cache.this[0].tags == tomap({ Application = "shop", Environment = "prod", Name = "shop-prod-orders", ManagedBy = "Terraform" })
     error_message = "The cache must have the governance tags."
   }
 
@@ -429,7 +429,7 @@ run "defaults" {
   }
 
   assert {
-    condition     = aws_elasticache_user_group.this[0].user_group_id == "shop-prod-orders" && aws_elasticache_user_group.this[0].engine == "valkey" && aws_elasticache_user_group.this[0].user_ids == toset(["shop-prod-orders-app"]) && length(aws_elasticache_user.default) == 0 && aws_elasticache_serverless_cache.this.user_group_id == "shop-prod-orders"
+    condition     = aws_elasticache_user_group.this[0].user_group_id == "shop-prod-orders" && aws_elasticache_user_group.this[0].engine == "valkey" && aws_elasticache_user_group.this[0].user_ids == toset(["shop-prod-orders-app"]) && length(aws_elasticache_user.default) == 0 && aws_elasticache_serverless_cache.this[0].user_group_id == "shop-prod-orders"
     error_message = "Only the users of the caller may be in the group, and the cache must use it."
   }
 
@@ -479,7 +479,7 @@ run "nulls" {
   }
 
   assert {
-    condition     = aws_elasticache_serverless_cache.this.name == "shop-prod-orders" && aws_elasticache_serverless_cache.this.engine == "valkey" && aws_elasticache_serverless_cache.this.connection_type == "vpc" && aws_elasticache_serverless_cache.this.snapshot_retention_limit == 1 && length(output.alarm_arns) == 0 && length(aws_cloudwatch_event_rule.alert) == 0
+    condition     = aws_elasticache_serverless_cache.this[0].name == "shop-prod-orders" && aws_elasticache_serverless_cache.this[0].engine == "valkey" && aws_elasticache_serverless_cache.this[0].connection_type == "vpc" && aws_elasticache_serverless_cache.this[0].snapshot_retention_limit == 1 && length(output.alarm_arns) == 0 && length(aws_cloudwatch_event_rule.alert) == 0
     error_message = "null must be the same as not set."
   }
 }
@@ -496,7 +496,7 @@ run "null_fields" {
   }
 
   assert {
-    condition     = aws_elasticache_user.this["reports"].passwords_wo_version == 1 && aws_elasticache_serverless_cache.this.cache_usage_limits[0].data_storage[0].maximum == 10 && length(aws_elasticache_serverless_cache.this.cache_usage_limits[0].ecpu_per_second) == 0 && aws_cloudwatch_event_rule.alert["ops"].state == "ENABLED" && length(output.alarm_arns) == 0
+    condition     = aws_elasticache_user.this["reports"].passwords_wo_version == 1 && aws_elasticache_serverless_cache.this[0].cache_usage_limits[0].data_storage[0].maximum == 10 && length(aws_elasticache_serverless_cache.this[0].cache_usage_limits[0].ecpu_per_second) == 0 && aws_cloudwatch_event_rule.alert["ops"].state == "ENABLED" && length(output.alarm_arns) == 0
     error_message = "null fields must use the defaults."
   }
 }
@@ -515,12 +515,12 @@ run "names" {
   }
 
   assert {
-    condition     = aws_elasticache_serverless_cache.this.name == "a234567890123456789012345678901234567890" && aws_elasticache_serverless_cache.this.description == "Cache of the orders app" && aws_elasticache_serverless_cache.this.tags["Team"] == "orders" && aws_elasticache_serverless_cache.this.tags["Name"] == "shop-prod-orders-of-all-shops-in-every-country"
+    condition     = aws_elasticache_serverless_cache.this[0].name == "a234567890123456789012345678901234567890" && aws_elasticache_serverless_cache.this[0].description == "Cache of the orders app" && aws_elasticache_serverless_cache.this[0].tags["Team"] == "orders" && aws_elasticache_serverless_cache.this[0].tags["Name"] == "shop-prod-orders-of-all-shops-in-every-country"
     error_message = "cluster_name with 40 characters must be the name, and the tag keeps the full name."
   }
 
   assert {
-    condition     = aws_elasticache_serverless_cache.this.user_group_id == "company-readers" && length(aws_elasticache_user.this) == 0 && length(aws_elasticache_user_group.this) == 0 && length(output.user_names) == 0 && length(output.connect_policy_json) == 0
+    condition     = aws_elasticache_serverless_cache.this[0].user_group_id == "company-readers" && length(aws_elasticache_user.this) == 0 && length(aws_elasticache_user_group.this) == 0 && length(output.user_names) == 0 && length(output.connect_policy_json) == 0
     error_message = "With a group of the caller the module makes no user and no group."
   }
 }
@@ -536,7 +536,7 @@ run "redis" {
   }
 
   assert {
-    condition     = aws_elasticache_serverless_cache.this.engine == "redis" && aws_elasticache_serverless_cache.this.major_engine_version == "7" && aws_elasticache_user_group.this[0].engine == "redis" && aws_elasticache_user.this["app"].engine == "redis"
+    condition     = aws_elasticache_serverless_cache.this[0].engine == "redis" && aws_elasticache_serverless_cache.this[0].major_engine_version == "7" && aws_elasticache_user_group.this[0].engine == "redis" && aws_elasticache_user.this["app"].engine == "redis"
     error_message = "Redis OSS needs a user group for Redis OSS."
   }
 
@@ -558,12 +558,12 @@ run "memcached" {
   }
 
   assert {
-    condition     = aws_elasticache_serverless_cache.this.engine == "memcached" && aws_elasticache_serverless_cache.this.major_engine_version == "1.6" && aws_elasticache_serverless_cache.this.user_group_id == null && aws_elasticache_serverless_cache.this.kms_key_id == "arn:aws:kms:us-east-1:111122223333:key/11111111-1111-4111-8111-111111111111" && length(aws_elasticache_user_group.this) == 0
+    condition     = aws_elasticache_serverless_cache.this[0].engine == "memcached" && aws_elasticache_serverless_cache.this[0].major_engine_version == "1.6" && aws_elasticache_serverless_cache.this[0].user_group_id == null && aws_elasticache_serverless_cache.this[0].kms_key_id == "arn:aws:kms:us-east-1:111122223333:key/11111111-1111-4111-8111-111111111111" && length(aws_elasticache_user_group.this) == 0
     error_message = "Memcached has no users, and is encrypted with the key."
   }
 
   assert {
-    condition     = aws_elasticache_serverless_cache.this.snapshot_retention_limit == 1 && output.port == 11211 && output.reader_port == 11212
+    condition     = aws_elasticache_serverless_cache.this[0].snapshot_retention_limit == 1 && output.port == 11211 && output.reader_port == 11212
     error_message = "Memcached has other ports, and a backup each day too."
   }
 
@@ -586,7 +586,7 @@ run "memcached_backup" {
   }
 
   assert {
-    condition     = aws_elasticache_serverless_cache.this.snapshot_retention_limit == 35 && aws_elasticache_serverless_cache.this.daily_snapshot_time == "23:59"
+    condition     = aws_elasticache_serverless_cache.this[0].snapshot_retention_limit == 35 && aws_elasticache_serverless_cache.this[0].daily_snapshot_time == "23:59"
     error_message = "Memcached backups are possible."
   }
 }
@@ -670,7 +670,7 @@ run "public" {
   }
 
   assert {
-    condition     = aws_elasticache_serverless_cache.this.connection_type == "public" && aws_elasticache_serverless_cache.this.network_type == "dual_stack" && aws_elasticache_serverless_cache.this.user_group_id == "shop-prod-orders"
+    condition     = aws_elasticache_serverless_cache.this[0].connection_type == "public" && aws_elasticache_serverless_cache.this[0].network_type == "dual_stack" && aws_elasticache_serverless_cache.this[0].user_group_id == "shop-prod-orders"
     error_message = "A public cache has an address on the internet and still needs the login."
   }
 }
@@ -686,7 +686,7 @@ run "aws_key" {
   }
 
   assert {
-    condition     = aws_elasticache_serverless_cache.this.kms_key_id == null && length(data.aws_kms_key.this) == 0 && length(aws_elasticache_serverless_cache.this.subnet_ids) == 2
+    condition     = aws_elasticache_serverless_cache.this[0].kms_key_id == null && length(data.aws_kms_key.this) == 0 && length(aws_elasticache_serverless_cache.this[0].subnet_ids) == 2
     error_message = "With the key of AWS no key is sent or checked."
   }
 }
@@ -700,7 +700,7 @@ run "oldest_valkey" {
   }
 
   assert {
-    condition     = aws_elasticache_serverless_cache.this.major_engine_version == "7"
+    condition     = aws_elasticache_serverless_cache.this[0].major_engine_version == "7"
     error_message = "Valkey 7 works."
   }
 }
@@ -717,7 +717,7 @@ run "newer_valkey" {
   }
 
   assert {
-    condition     = aws_elasticache_serverless_cache.this.major_engine_version == "10"
+    condition     = aws_elasticache_serverless_cache.this[0].major_engine_version == "10"
     error_message = "A later major version works, also for a public cache."
   }
 }
@@ -732,7 +732,7 @@ run "lowest_limits" {
   }
 
   assert {
-    condition     = aws_elasticache_serverless_cache.this.cache_usage_limits[0].data_storage[0].minimum == 1 && aws_elasticache_serverless_cache.this.cache_usage_limits[0].data_storage[0].maximum == 1 && aws_elasticache_serverless_cache.this.cache_usage_limits[0].data_storage[0].unit == "GB" && aws_elasticache_serverless_cache.this.cache_usage_limits[0].ecpu_per_second[0].minimum == 1000 && aws_elasticache_serverless_cache.this.cache_usage_limits[0].ecpu_per_second[0].maximum == 1000 && aws_elasticache_serverless_cache.this.snapshot_retention_limit == 0
+    condition     = aws_elasticache_serverless_cache.this[0].cache_usage_limits[0].data_storage[0].minimum == 1 && aws_elasticache_serverless_cache.this[0].cache_usage_limits[0].data_storage[0].maximum == 1 && aws_elasticache_serverless_cache.this[0].cache_usage_limits[0].data_storage[0].unit == "GB" && aws_elasticache_serverless_cache.this[0].cache_usage_limits[0].ecpu_per_second[0].minimum == 1000 && aws_elasticache_serverless_cache.this[0].cache_usage_limits[0].ecpu_per_second[0].maximum == 1000 && aws_elasticache_serverless_cache.this[0].snapshot_retention_limit == 0
     error_message = "The lowest limits work, and 0 turns the backups off."
   }
 }
@@ -746,7 +746,7 @@ run "highest_limits" {
   }
 
   assert {
-    condition     = aws_elasticache_serverless_cache.this.cache_usage_limits[0].data_storage[0].maximum == 5000 && aws_elasticache_serverless_cache.this.cache_usage_limits[0].ecpu_per_second[0].minimum == 15000000
+    condition     = aws_elasticache_serverless_cache.this[0].cache_usage_limits[0].data_storage[0].maximum == 5000 && aws_elasticache_serverless_cache.this[0].cache_usage_limits[0].ecpu_per_second[0].minimum == 15000000
     error_message = "The highest limits work."
   }
 }
@@ -760,7 +760,7 @@ run "restore" {
   }
 
   assert {
-    condition     = length(aws_elasticache_serverless_cache.this.snapshot_arns_to_restore) == 3
+    condition     = length(aws_elasticache_serverless_cache.this[0].snapshot_arns_to_restore) == 3
     error_message = "The new cache must be filled from the backups."
   }
 }
@@ -822,7 +822,7 @@ run "options_on" {
   }
 
   assert {
-    condition     = aws_cloudwatch_event_rule.alert["ops"].name == "shop-prod-orders-elasticache-serverless-ops" && aws_cloudwatch_event_rule.alert["ops"].state == "ENABLED" && aws_cloudwatch_event_rule.alert["changes"].state == "DISABLED" && aws_cloudwatch_event_target.alert["ops"].arn == "arn:aws:sns:us-east-1:111122223333:shop-prod-alerts" && aws_cloudwatch_event_target.alert["ops"].rule == "shop-prod-orders-elasticache-serverless-ops"
+    condition     = aws_cloudwatch_event_rule.alert["ops"].name == "shop-prod-orders-elasticache-ops" && aws_cloudwatch_event_rule.alert["ops"].state == "ENABLED" && aws_cloudwatch_event_rule.alert["changes"].state == "DISABLED" && aws_cloudwatch_event_target.alert["ops"].arn == "arn:aws:sns:us-east-1:111122223333:shop-prod-alerts" && aws_cloudwatch_event_target.alert["ops"].rule == "shop-prod-orders-elasticache-ops"
     error_message = "Each alert needs its rule and target."
   }
 
@@ -853,7 +853,7 @@ run "options_off" {
   state_key = "options"
 
   assert {
-    condition     = length(output.alarm_arns) == 0 && length(aws_cloudwatch_event_rule.alert) == 0 && length(aws_cloudwatch_event_target.alert) == 0 && length(aws_elasticache_serverless_cache.this.cache_usage_limits) == 0 && aws_elasticache_serverless_cache.this.name == "shop-prod-orders"
+    condition     = length(output.alarm_arns) == 0 && length(aws_cloudwatch_event_rule.alert) == 0 && length(aws_cloudwatch_event_target.alert) == 0 && length(aws_elasticache_serverless_cache.this[0].cache_usage_limits) == 0 && aws_elasticache_serverless_cache.this[0].name == "shop-prod-orders"
     error_message = "Without the options only the cache stays."
   }
 }
@@ -877,9 +877,22 @@ run "keep_first" {
   state_key = "keep"
 
   assert {
-    condition     = terraform_data.created.output == { memcached = false, region = "us-east-1" }
-    error_message = "The module must remember the engine and the Region."
+    condition     = !terraform_data.created.output.memcached && !terraform_data.created.output.joined && terraform_data.created.output.region == "us-east-1" && terraform_data.created.output.type == "serverless"
+    error_message = "The module must remember the engine, the Region and the type."
   }
+}
+
+run "keep_refuses_type" {
+  command   = plan
+  state_key = "keep"
+
+  variables {
+    type           = "cluster"
+    engine_version = "9.1"
+    node_type      = "cache.r7g.large"
+  }
+
+  expect_failures = [terraform_data.created]
 }
 
 run "keep_refuses_kms_key" {
@@ -1004,7 +1017,7 @@ run "keep_afterwards" {
   }
 
   assert {
-    condition     = aws_elasticache_serverless_cache.this.security_group_ids == toset(["sg-0a1b2c3d4e5f60002"])
+    condition     = aws_elasticache_serverless_cache.this[0].security_group_ids == toset(["sg-0a1b2c3d4e5f60002"])
     error_message = "A refused change must change nothing, and the order of the subnets does not count."
   }
 }
@@ -1019,7 +1032,7 @@ run "upgrade_redis" {
   }
 
   assert {
-    condition     = aws_elasticache_serverless_cache.this.engine == "redis" && length(aws_elasticache_user.default) == 1
+    condition     = aws_elasticache_serverless_cache.this[0].engine == "redis" && length(aws_elasticache_user.default) == 1
     error_message = "Start with Redis OSS."
   }
 }
@@ -1033,7 +1046,7 @@ run "upgrade_to_valkey" {
   }
 
   assert {
-    condition     = aws_elasticache_serverless_cache.this.engine == "valkey" && aws_elasticache_serverless_cache.this.major_engine_version == "8" && aws_elasticache_user_group.this[0].engine == "valkey" && length(aws_elasticache_user.default) == 0 && aws_elasticache_user.this["app"].engine == "redis"
+    condition     = aws_elasticache_serverless_cache.this[0].engine == "valkey" && aws_elasticache_serverless_cache.this[0].major_engine_version == "8" && aws_elasticache_user_group.this[0].engine == "valkey" && length(aws_elasticache_user.default) == 0 && aws_elasticache_user.this["app"].engine == "redis"
     error_message = "The users stay as they are, and the group changes and loses the default user."
   }
 }
@@ -1957,4 +1970,236 @@ run "wrong_alert_no_event" {
   }
 
   expect_failures = [var.alerts]
+}
+
+run "type_is_serverless" {
+  command   = apply
+  state_key = "type"
+
+  assert {
+    condition     = length(aws_elasticache_serverless_cache.this) == 1 && length(aws_elasticache_replication_group.this) + length(aws_elasticache_cluster.this) + length(aws_elasticache_subnet_group.this) + length(aws_elasticache_parameter_group.this) + length(aws_elasticache_global_replication_group.this) + length(aws_appautoscaling_target.this) + length(module.log_group) == 0
+    error_message = "Without type the module makes only a serverless cache, and nothing of a cluster."
+  }
+
+  assert {
+    condition     = output.reader_port == 6380 && output.global_id == null
+    error_message = "Outputs of a cluster must be null."
+  }
+}
+
+run "wrong_type_unknown" {
+  command = plan
+
+  variables {
+    type = "nodes"
+  }
+
+  expect_failures = [var.type]
+}
+
+run "wrong_type_node_type" {
+  command = plan
+
+  variables {
+    node_type = "cache.r7g.large"
+  }
+
+  expect_failures = [var.node_type]
+}
+
+run "wrong_type_cluster_mode" {
+  command = plan
+
+  variables {
+    cluster_mode = "enabled"
+  }
+
+  expect_failures = [var.cluster_mode]
+}
+
+run "wrong_type_replicas" {
+  command = plan
+
+  variables {
+    replicas = 1
+  }
+
+  expect_failures = [var.replicas]
+}
+
+run "wrong_type_shards" {
+  command = plan
+
+  variables {
+    shards = 2
+  }
+
+  expect_failures = [var.shards]
+}
+
+run "wrong_type_memcached" {
+  command = plan
+
+  variables {
+    engine         = "memcached"
+    engine_version = "1.6"
+    users          = {}
+    memcached      = { nodes = 2 }
+  }
+
+  expect_failures = [var.memcached]
+}
+
+run "wrong_type_port" {
+  command = plan
+
+  variables {
+    port = 7000
+  }
+
+  expect_failures = [var.port]
+}
+
+run "wrong_type_parameters" {
+  command = plan
+
+  variables {
+    parameters = { maxmemory-policy = "noeviction" }
+  }
+
+  expect_failures = [var.parameters]
+}
+
+run "wrong_type_durability" {
+  command = plan
+
+  variables {
+    durability = "disabled"
+  }
+
+  expect_failures = [var.durability]
+}
+
+run "wrong_type_auto_scaling" {
+  command = plan
+
+  variables {
+    auto_scaling = { shards = { min = 1, max = 2 } }
+  }
+
+  expect_failures = [var.auto_scaling]
+}
+
+run "wrong_type_global" {
+  command = plan
+
+  variables {
+    global = { create = true }
+  }
+
+  expect_failures = [var.global]
+}
+
+run "wrong_type_final_snapshot" {
+  command = plan
+
+  variables {
+    final_snapshot = true
+  }
+
+  expect_failures = [var.final_snapshot]
+}
+
+run "wrong_type_maintenance_window" {
+  command = plan
+
+  variables {
+    maintenance_window = "sun:03:00-sun:04:00"
+  }
+
+  expect_failures = [var.maintenance_window]
+}
+
+run "wrong_type_apply_immediately" {
+  command = plan
+
+  variables {
+    apply_immediately = true
+  }
+
+  expect_failures = [var.apply_immediately]
+}
+
+run "wrong_type_logs" {
+  command = plan
+
+  variables {
+    logs = { create = true }
+  }
+
+  expect_failures = [var.logs]
+}
+
+run "wrong_type_notification_topic" {
+  command = plan
+
+  variables {
+    notification_topic_arn = "arn:aws:sns:us-east-1:111122223333:cache"
+  }
+
+  expect_failures = [var.notification_topic_arn]
+}
+
+run "wrong_type_restore" {
+  command = plan
+
+  variables {
+    restore = { snapshot_name = "old" }
+  }
+
+  expect_failures = [var.restore]
+}
+
+run "wrong_type_backup_window" {
+  command = plan
+
+  variables {
+    backup_window = "03:00-04:00"
+  }
+
+  expect_failures = [var.backup_window]
+}
+
+run "wrong_type_version_missing" {
+  command = plan
+
+  variables {
+    engine_version = null
+  }
+
+  expect_failures = [var.engine_version]
+}
+
+run "wrong_type_encryption_off" {
+  command = plan
+
+  variables {
+    engine         = "memcached"
+    engine_version = "1.6"
+    users          = {}
+    encryption     = "off"
+    kms_key_arn    = null
+  }
+
+  expect_failures = [var.encryption]
+}
+
+run "wrong_type_alarm_of_nodes" {
+  command = plan
+
+  variables {
+    alarms = { thresholds = { engine_cpu = 50 } }
+  }
+
+  expect_failures = [var.alarms]
 }

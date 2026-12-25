@@ -8,6 +8,7 @@ provider "aws" {
 }
 
 variables {
+  type              = "cluster"
   application       = "ecc-sbx"
   environment       = "dev"
   name              = "it"
@@ -22,7 +23,7 @@ run "setup_vpc" {
   state_key = "vpc"
 
   module {
-    source = "../../../network/vpc"
+    source = "../../network/vpc"
   }
 
   variables {
@@ -42,7 +43,7 @@ run "setup_vpc_ireland" {
   }
 
   module {
-    source = "../../../network/vpc"
+    source = "../../network/vpc"
   }
 
   variables {
@@ -58,7 +59,7 @@ run "setup_security_group" {
   state_key = "security-group"
 
   module {
-    source = "../../../network/security-group"
+    source = "../../network/security-group"
   }
 
   variables {
@@ -77,7 +78,7 @@ run "setup_security_group_ireland" {
   }
 
   module {
-    source = "../../../network/security-group"
+    source = "../../network/security-group"
   }
 
   variables {

@@ -1,4 +1,5 @@
 variables {
+  type               = "cluster"
   application        = "shop"
   environment        = "prod"
   name               = "orders"
@@ -476,7 +477,7 @@ run "defaults" {
   }
 
   assert {
-    condition     = aws_elasticache_replication_group.this[0].security_group_ids == toset(["sg-0a1b2c3d4e5f60001"]) && aws_elasticache_replication_group.this[0].subnet_group_name == "shop-prod-orders-sng" && length(aws_elasticache_subnet_group.this.subnet_ids) == 3
+    condition     = aws_elasticache_replication_group.this[0].security_group_ids == toset(["sg-0a1b2c3d4e5f60001"]) && aws_elasticache_replication_group.this[0].subnet_group_name == "shop-prod-orders-sng" && length(aws_elasticache_subnet_group.this[0].subnet_ids) == 3
     error_message = "The cache must use the network of the caller."
   }
 
@@ -486,7 +487,7 @@ run "defaults" {
   }
 
   assert {
-    condition     = aws_elasticache_replication_group.this[0].tags == tomap({ Application = "shop", Environment = "prod", Name = "shop-prod-orders", ManagedBy = "Terraform" }) && aws_elasticache_subnet_group.this.tags == aws_elasticache_replication_group.this[0].tags && aws_elasticache_parameter_group.this[0].tags == aws_elasticache_replication_group.this[0].tags
+    condition     = aws_elasticache_replication_group.this[0].tags == tomap({ Application = "shop", Environment = "prod", Name = "shop-prod-orders", ManagedBy = "Terraform" }) && aws_elasticache_subnet_group.this[0].tags == aws_elasticache_replication_group.this[0].tags && aws_elasticache_parameter_group.this[0].tags == aws_elasticache_replication_group.this[0].tags
     error_message = "Everything must have the governance tags."
   }
 
@@ -1315,6 +1316,19 @@ run "keep_first" {
     condition     = terraform_data.created.output.joined == false && terraform_data.created.output.memcached == false && terraform_data.created.output.region == "us-east-1"
     error_message = "The module must remember what makes another resource."
   }
+}
+
+run "keep_refuses_type" {
+  command   = plan
+  state_key = "keep"
+
+  variables {
+    type           = "serverless"
+    engine_version = "9"
+    node_type      = null
+  }
+
+  expect_failures = [terraform_data.created]
 }
 
 run "keep_refuses_kms_key" {
@@ -3395,4 +3409,84 @@ run "wrong_schedule_replicas" {
   }
 
   expect_failures = [var.auto_scaling]
+}
+
+run "wrong_type_public_access" {
+  command = plan
+
+  variables {
+    public_access = true
+  }
+
+  expect_failures = [var.public_access]
+}
+
+run "wrong_type_usage_limits" {
+  command = plan
+
+  variables {
+    usage_limits = { storage_gb = { max = 1 } }
+  }
+
+  expect_failures = [var.usage_limits]
+}
+
+run "wrong_type_alerts" {
+  command = plan
+
+  variables {
+    alerts = { ops = { sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:cache" } }
+  }
+
+  expect_failures = [var.alerts]
+}
+
+run "wrong_type_restore" {
+  command = plan
+
+  variables {
+    restore = { snapshot_arns = ["arn:aws:elasticache:us-east-1:111122223333:snapshot:old"] }
+  }
+
+  expect_failures = [var.restore]
+}
+
+run "wrong_type_backup_window" {
+  command = plan
+
+  variables {
+    backup_window = "03:00"
+  }
+
+  expect_failures = [var.backup_window]
+}
+
+run "wrong_type_version" {
+  command = plan
+
+  variables {
+    engine_version = "9"
+  }
+
+  expect_failures = [var.engine_version]
+}
+
+run "wrong_type_alarm_of_serverless" {
+  command = plan
+
+  variables {
+    alarms = { thresholds = { ecpu = 50 } }
+  }
+
+  expect_failures = [var.alarms]
+}
+
+run "type_cluster_makes_no_serverless" {
+  command   = apply
+  state_key = "type"
+
+  assert {
+    condition     = length(aws_elasticache_serverless_cache.this) == 0 && length(aws_cloudwatch_event_rule.alert) == 0 && output.reader_port == output.port
+    error_message = "A cluster has nothing of a serverless cache, and one port."
+  }
 }

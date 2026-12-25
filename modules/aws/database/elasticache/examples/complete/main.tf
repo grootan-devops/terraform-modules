@@ -65,8 +65,10 @@ module "app_security_group" {
   vpc_id      = module.vpc.id
 
   egress = {
-    valkey    = { security_group_id = module.cache_security_group.id, from_port = 6379 }
-    memcached = { security_group_id = module.cache_security_group.id, from_port = 11211 }
+    valkey     = { security_group_id = module.cache_security_group.id, from_port = 6379 }
+    reads      = { security_group_id = module.cache_security_group.id, from_port = 6380 }
+    memcached  = { security_group_id = module.cache_security_group.id, from_port = 11211 }
+    more-reads = { security_group_id = module.cache_security_group.id, from_port = 11212 }
   }
 }
 
@@ -80,8 +82,10 @@ module "cache_security_group" {
   vpc_id      = module.vpc.id
 
   ingress = {
-    valkey    = { security_group_id = module.app_security_group.id, from_port = 6379 }
-    memcached = { security_group_id = module.app_security_group.id, from_port = 11211 }
+    valkey     = { security_group_id = module.app_security_group.id, from_port = 6379 }
+    reads      = { security_group_id = module.app_security_group.id, from_port = 6380 }
+    memcached  = { security_group_id = module.app_security_group.id, from_port = 11211 }
+    more-reads = { security_group_id = module.app_security_group.id, from_port = 11212 }
   }
 }
 
@@ -126,6 +130,12 @@ module "kms" {
       actions            = ["kms:GenerateDataKey", "kms:Decrypt"]
       encryption_context = { "aws:sns:topicArn" = local.topic_arn }
     }
+
+    events = {
+      service            = "events.amazonaws.com"
+      actions            = ["kms:GenerateDataKey", "kms:Decrypt"]
+      encryption_context = { "aws:sns:topicArn" = local.topic_arn }
+    }
   }
 }
 
@@ -146,14 +156,19 @@ module "alerts" {
   name        = "cache-alerts"
   kms_key_arn = module.kms.arn
 
-  publishers = {
-    alarms = "arn:aws:cloudwatch:${local.region}:${local.account_id}:alarm:shop-prod-*"
+  policy_statements = {
+    AlarmsAndEvents = {
+      actions            = ["SNS:Publish"]
+      service_principals = ["cloudwatch.amazonaws.com", "events.amazonaws.com"]
+      conditions         = [{ test = "StringEquals", variable = "aws:SourceAccount", values = [local.account_id] }]
+    }
   }
 }
 
 module "orders_cache" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/elasticache/cluster?ref=<version>"
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/elasticache?ref=<version>"
 
+  type                   = "cluster"
   application            = "shop"
   environment            = "prod"
   name                   = "orders"
@@ -211,9 +226,10 @@ module "orders_cache" {
 }
 
 module "orders_cache_ireland" {
-  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/elasticache/cluster?ref=<version>"
+  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/elasticache?ref=<version>"
   providers = { aws = aws.ireland }
 
+  type               = "cluster"
   application        = "shop"
   environment        = "prod"
   name               = "orders"
@@ -233,6 +249,60 @@ module "orders_cache_ireland" {
   }
 }
 
+module "search_cache" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/elasticache?ref=<version>"
+
+  type                  = "serverless"
+  application           = "shop"
+  environment           = "prod"
+  name                  = "search"
+  cluster_name          = "shop-prod-search"
+  description           = "Cache of the search"
+  tags                  = { Team = "search" }
+  engine                = "valkey"
+  engine_version        = "9"
+  encryption            = "customer_key"
+  kms_key_arn           = module.kms.arn
+  network_type          = "ipv4"
+  subnet_ids            = module.vpc.subnet_ids["cache"]
+  security_group_ids    = [module.cache_security_group.id]
+  backup_retention_days = 7
+  backup_window         = "03:00"
+  restore               = { snapshot_arns = ["arn:aws:elasticache:${local.region}:${local.account_id}:serverlesscachesnapshot:shop-prod-search-before-move"] }
+
+  users = {
+    app     = { access_string = "on ~* +@all" }
+    partner = { access_string = "on ~search:* -@all +@read +@connection +cluster|slots +cluster|shards" }
+
+    old-reports = {
+      access_string = "on ~reports:* -@all +@read +@write +@connection"
+
+      password = {
+        secret_arn        = "arn:aws:secretsmanager:${local.region}:${local.account_id}:secret:shop-prod-old-reports-AbCdEf"
+        secret_version_id = "11111111-1111-4111-8111-111111111111"
+        password_version  = 1
+      }
+    }
+  }
+
+  usage_limits = {
+    storage_gb      = { min = 1, max = 100 }
+    ecpu_per_second = { min = 1000, max = 50000 }
+  }
+
+  alarms = {
+    create        = true
+    sns_topic_arn = module.alerts.arn
+    disabled      = ["iam_throttled"]
+    thresholds    = { connections = 5000, evictions = 0, hit_rate = 60 }
+  }
+
+  alerts = {
+    problems = { sns_topic_arn = module.alerts.arn }
+    changes  = { sns_topic_arn = module.alerts.arn, events = ["changed"], enabled = false }
+  }
+}
+
 module "orders_app_role" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
 
@@ -243,7 +313,8 @@ module "orders_app_role" {
   managed_policy_arns = ["arn:aws:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole"]
 
   inline_policies = {
-    connect-to-cache = { json = module.orders_cache.connect_policy_json["app"] }
+    connect-to-cache  = { json = module.orders_cache.connect_policy_json["app"] }
+    connect-to-search = { json = module.search_cache.connect_policy_json["app"] }
   }
 }
 
@@ -259,13 +330,15 @@ module "partner_role" {
   }
 
   inline_policies = {
-    connect-to-cache = { json = module.orders_cache.connect_policy_json["partner"] }
+    connect-to-cache  = { json = module.orders_cache.connect_policy_json["partner"] }
+    connect-to-search = { json = module.search_cache.connect_policy_json["partner"] }
   }
 }
 
 module "sessions_cache" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/elasticache/cluster?ref=<version>"
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/elasticache?ref=<version>"
 
+  type               = "cluster"
   application        = "shop"
   environment        = "prod"
   name               = "sessions"
@@ -297,8 +370,9 @@ module "sessions_cache" {
 }
 
 module "carts_cache" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/elasticache/cluster?ref=<version>"
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/elasticache?ref=<version>"
 
+  type               = "cluster"
   application        = "shop"
   environment        = "prod"
   name               = "carts"
@@ -317,8 +391,9 @@ module "carts_cache" {
 }
 
 module "pages_cache" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/elasticache/cluster?ref=<version>"
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/elasticache?ref=<version>"
 
+  type               = "cluster"
   application        = "shop"
   environment        = "prod"
   name               = "pages"
@@ -331,6 +406,53 @@ module "pages_cache" {
   security_group_ids = [module.cache_security_group.id]
 }
 
+module "tokens_cache" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/elasticache?ref=<version>"
+
+  application        = "shop"
+  environment        = "prod"
+  name               = "tokens"
+  engine             = "redis"
+  engine_version     = "7"
+  encryption         = "aws_key"
+  subnet_ids         = module.vpc.subnet_ids["cache"]
+  security_group_ids = [module.cache_security_group.id]
+  user_group_id      = "company-redis-users"
+}
+
+module "snippets_cache" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/elasticache?ref=<version>"
+
+  application        = "shop"
+  environment        = "prod"
+  name               = "snippets"
+  engine             = "memcached"
+  engine_version     = "1.6"
+  kms_key_arn        = module.kms.arn
+  subnet_ids         = module.vpc.subnet_ids["cache"]
+  security_group_ids = [module.cache_security_group.id]
+}
+
+module "demo_cache" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/elasticache?ref=<version>"
+
+  application    = "shop"
+  environment    = "dev"
+  name           = "demo"
+  engine_version = "9"
+  kms_key_arn    = module.kms.arn
+  public_access  = true
+
+  users = {
+    laptop = { access_string = "on ~* +@all" }
+  }
+
+  usage_limits = {
+    storage_gb      = { max = 1 }
+    ecpu_per_second = { max = 1000 }
+  }
+}
+
 output "orders_cache" {
   description = "What the orders app needs to connect."
   value = {
@@ -339,5 +461,16 @@ output "orders_cache" {
     reader_endpoint = module.orders_cache.reader_endpoint
     port            = module.orders_cache.port
     user_name       = module.orders_cache.user_names["app"]
+  }
+}
+
+output "search_cache" {
+  description = "What the search needs to connect."
+  value = {
+    name        = module.search_cache.id
+    endpoint    = module.search_cache.endpoint
+    port        = module.search_cache.port
+    reader_port = module.search_cache.reader_port
+    user_name   = module.search_cache.user_names["app"]
   }
 }

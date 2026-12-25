@@ -1,4 +1,6 @@
 resource "aws_elasticache_subnet_group" "this" {
+  count = local.serverless ? 0 : 1
+
   name        = "${local.cluster_name}-sng"
   description = "Subnets of the cache ${local.cluster_name}"
   subnet_ids  = var.subnet_ids
@@ -6,7 +8,7 @@ resource "aws_elasticache_subnet_group" "this" {
 }
 
 resource "aws_elasticache_parameter_group" "this" {
-  count = local.joined ? 0 : 1
+  count = local.serverless || local.joined ? 0 : 1
 
   name        = "${local.cluster_name}-${replace(local.family, ".", "-")}${local.sharded_engine ? "-cluster" : ""}"
   family      = local.family
@@ -30,7 +32,7 @@ resource "aws_elasticache_parameter_group" "this" {
 #trivy:ignore:AWS-0045
 #trivy:ignore:AWS-0051
 resource "aws_elasticache_replication_group" "this" {
-  count = local.memcached ? 0 : 1
+  count = local.serverless || local.memcached ? 0 : 1
 
   replication_group_id        = local.cluster_name
   description                 = local.description
@@ -48,7 +50,7 @@ resource "aws_elasticache_replication_group" "this" {
   replicas_per_node_group     = !local.sharded || local.replicas_managed && !local.first_apply ? null : local.replicas
   automatic_failover_enabled  = local.sharded || local.replicas > 0
   multi_az_enabled            = local.replicas > 0
-  subnet_group_name           = aws_elasticache_subnet_group.this.name
+  subnet_group_name           = aws_elasticache_subnet_group.this[0].name
   security_group_ids          = var.security_group_ids
   network_type                = var.network_type
   ip_discovery                = local.ip_discovery
@@ -134,7 +136,7 @@ resource "aws_elasticache_replication_group" "this" {
 }
 
 resource "aws_elasticache_cluster" "this" {
-  count = local.memcached ? 1 : 0
+  count = !local.serverless && local.memcached ? 1 : 0
 
   cluster_id                 = local.cluster_name
   engine                     = "memcached"
@@ -144,7 +146,7 @@ resource "aws_elasticache_cluster" "this" {
   az_mode                    = local.memcached_settings.nodes > 1 ? "cross-az" : "single-az"
   port                       = local.port
   parameter_group_name       = one(aws_elasticache_parameter_group.this[*].name)
-  subnet_group_name          = aws_elasticache_subnet_group.this.name
+  subnet_group_name          = aws_elasticache_subnet_group.this[0].name
   security_group_ids         = var.security_group_ids
   network_type               = var.network_type
   ip_discovery               = local.ip_discovery

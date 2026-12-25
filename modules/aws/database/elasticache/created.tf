@@ -4,10 +4,16 @@ resource "terraform_data" "created" {
     joined    = local.joined
     memcached = local.memcached
     region    = data.aws_region.current.region
+    type      = var.type
   }
 
   lifecycle {
     ignore_changes = [input]
+
+    postcondition {
+      condition     = self.output.type == var.type
+      error_message = "This cache was made with type ${self.output.type}. Another type would delete it with its data. Set type = \"${self.output.type}\", or make a second cache with another name from a backup. If the first apply failed and there is no cache, see What can fail in the README."
+    }
 
     postcondition {
       condition     = self.output.memcached == local.memcached
