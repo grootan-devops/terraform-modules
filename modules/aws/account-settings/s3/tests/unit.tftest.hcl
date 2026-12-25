@@ -33,6 +33,10 @@ mock_provider "aws" {
     defaults = { arn = "arn:aws:s3:us-east-1:111122223333:storage-lens/mocked" }
   }
 
+  mock_resource "aws_s3control_access_grants_instance" {
+    defaults = { access_grants_instance_arn = "arn:aws:s3:us-east-1:111122223333:access-grants/default" }
+  }
+
   mock_resource "aws_glue_catalog" {
     defaults = { arn = "arn:aws:glue:us-east-1:111122223333:catalog/s3tablescatalog" }
   }
@@ -55,12 +59,12 @@ run "defaults" {
   }
 
   assert {
-    condition     = length(aws_s3control_storage_lens_configuration.this) + length(aws_glue_catalog.s3_tables) + length(aws_lakeformation_resource.s3_tables) + length(module.lake_formation_role) + length(aws_cloudwatch_event_rule.alert) + length(aws_cloudwatch_event_target.alert) + length(data.aws_kms_key.this) == 0
+    condition     = length(aws_s3control_access_grants_instance.this) + length(aws_s3control_access_grants_instance_resource_policy.this) + length(aws_s3control_storage_lens_configuration.this) + length(aws_glue_catalog.s3_tables) + length(aws_lakeformation_resource.s3_tables) + length(module.lake_formation_role) + length(aws_cloudwatch_event_rule.alert) + length(aws_cloudwatch_event_target.alert) + length(data.aws_kms_key.this) == 0
     error_message = "Only the public access block may be created by default."
   }
 
   assert {
-    condition     = length(output.storage_lens_arns) == 0 && output.s3_tables_catalog_arn == null && output.lake_formation_role_arn == null && length(output.alert_rule_arns) == 0
+    condition     = output.access_grants_instance_arn == null && output.access_grants_user_policy_json == null && length(output.storage_lens_arns) == 0 && output.s3_tables_catalog_arn == null && output.lake_formation_role_arn == null && length(output.alert_rule_arns) == 0
     error_message = "Every output must be empty by default."
   }
 }
@@ -1108,4 +1112,82 @@ run "alert_unknown_event" {
   }
 
   expect_failures = [var.alerts]
+}
+
+run "access_grants" {
+  command   = apply
+  state_key = "access_grants"
+
+  variables {
+    access_grants = { create = true, identity_center_arn = "arn:aws:sso:::instance/ssoins-1234567890abcdef", account_ids = ["444455556666", "777788889999"] }
+  }
+
+  assert {
+    condition     = aws_s3control_access_grants_instance.this[0].identity_center_arn == "arn:aws:sso:::instance/ssoins-1234567890abcdef" && aws_s3control_access_grants_instance.this[0].tags["ManagedBy"] == "Terraform" && output.access_grants_instance_arn == "arn:aws:s3:us-east-1:111122223333:access-grants/default"
+    error_message = "The instance must have its settings."
+  }
+
+  assert {
+    condition     = jsonencode(jsondecode(aws_s3control_access_grants_instance_resource_policy.this[0].policy).Statement) == jsonencode([{ Action = ["s3:GetAccessGrantsInstanceForPrefix", "s3:GetDataAccess", "s3:ListAccessGrants", "s3:ListAccessGrantsLocations", "s3:ListCallerAccessGrants"], Effect = "Allow", Principal = { AWS = ["arn:aws:iam::444455556666:root", "arn:aws:iam::777788889999:root"] }, Resource = "arn:aws:s3:us-east-1:111122223333:access-grants/default", Sid = "UseGrantsFromOtherAccounts" }])
+    error_message = "Only the named accounts may ask."
+  }
+
+  assert {
+    condition     = jsonencode(jsondecode(output.access_grants_user_policy_json).Statement) == jsonencode([{ Action = ["s3:GetAccessGrantsInstanceForPrefix", "s3:GetDataAccess", "s3:ListCallerAccessGrants"], Effect = "Allow", Resource = ["arn:aws:s3:us-east-1:111122223333:access-grants/default"], Sid = "AskForAccess" }])
+    error_message = "A role may only ask for access."
+  }
+}
+
+run "access_grants_only_this_account" {
+  command   = apply
+  state_key = "access_grants"
+
+  variables {
+    access_grants = { create = true, identity_center_arn = null, account_ids = null }
+  }
+
+  assert {
+    condition     = length(aws_s3control_access_grants_instance.this) == 1 && length(aws_s3control_access_grants_instance_resource_policy.this) == 0
+    error_message = "Without account_ids no other account has access."
+  }
+}
+
+run "access_grants_off_again" {
+  command   = apply
+  state_key = "access_grants"
+
+  assert {
+    condition     = length(aws_s3control_access_grants_instance.this) == 0 && length(aws_s3_account_public_access_block.this) == 1
+    error_message = "Only the instance must go."
+  }
+}
+
+run "access_grants_not_created" {
+  command = plan
+
+  variables {
+    access_grants = { account_ids = ["444455556666"] }
+  }
+
+  expect_failures = [var.access_grants]
+}
+
+run "access_grants_wrong_identity_center" {
+  command = plan
+
+  variables {
+    access_grants = { create = true, identity_center_arn = "ssoins-1" }
+  }
+
+  expect_failures = [var.access_grants]
+}
+
+run "access_grants_wrong_account" {
+  command = plan
+
+  variables {
+    access_grants = { create = true, account_ids = ["1"] }
+  }
+
+  expect_failures = [var.access_grants]
 }

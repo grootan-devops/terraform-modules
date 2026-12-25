@@ -2629,3 +2629,16 @@ run "instance_profile_ec2_listed" {
     error_message = "EC2 must not be trusted twice."
   }
 }
+
+run "access_grants_service" {
+  command = plan
+
+  variables {
+    trusted_services = ["access-grants.s3.amazonaws.com"]
+  }
+
+  assert {
+    condition     = jsonencode(jsondecode(aws_iam_role.this.assume_role_policy).Statement[0].Action) == jsonencode(["sts:AssumeRole", "sts:SetSourceIdentity"]) && jsonencode(jsondecode(aws_iam_role.this.assume_role_policy).Statement[0].Principal) == jsonencode({ Service = ["access-grants.s3.amazonaws.com"] })
+    error_message = "S3 Access Grants also sets the source identity."
+  }
+}

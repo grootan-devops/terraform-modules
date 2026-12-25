@@ -226,6 +226,19 @@ module "uploads" {
     }
   }
 
+  access_grants = {
+    instance_arn = "arn:aws:s3:us-east-1:111122223333:access-grants/default"
+
+    grants = {
+      finance    = { directory_group = "finance-analysts", path = "reports/", access = "read" }
+      nightly    = { principal_arn = "arn:aws:iam::111122223333:role/nightly", path = "exports/", access = "read_write" }
+      price-list = { directory_user = "ana@example.com", path = "shared/prices.csv", one_file = true }
+    }
+
+    managed_policy_arns      = []
+    permissions_boundary_arn = "arn:aws:iam::111122223333:policy/platform-boundary"
+  }
+
   access_point_accounts = {
     science = { account_id = "777788889999", access = "read", prefix = "science/" }
   }

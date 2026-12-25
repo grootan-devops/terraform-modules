@@ -38,6 +38,8 @@ flowchart LR
 | `aws_s3_bucket_notification.this[0]`, `aws_lambda_permission.this["<label>"]` | When asked | `notifications`, `alerts`, `backup` |
 | `module.access_log_group[0]`, `aws_cloudwatch_log_delivery*.access_logs[0]` | When asked | `access_logs.create` |
 | `aws_s3_bucket_logging.this[0]` | When asked | `access_logs.bucket` |
+| `aws_s3control_access_grants_location.this[0]`, `aws_s3control_access_grant.this["<label>"]` | When asked | `access_grants` |
+| `module.access_grants_role[0]` ([`security/iam/role`](../../../security/iam/role/README.md)) | With `access_grants`, without its `role` | `access_grants` |
 | `aws_s3_access_point.this["<label>"]`, `aws_s3control_access_point_policy.this["<label>"]` | When asked | `access_points` |
 | `aws_s3_bucket_cors_configuration.this[0]` | When asked | `cors_rules` |
 | `aws_s3_bucket_inventory.this["<label>"]` | When asked | `inventories` |
@@ -55,6 +57,7 @@ flowchart LR
 | A website | A private bucket and `network/cloudfront`, or `hosting/amplify` |
 | Access for another account, an organization or CloudFront | [`policy_statements`](#who-gets-in) |
 | Several teams in one bucket, each with own rules | [`access_points`](#access-points) |
+| Folders for people and groups of the company directory | [`access_grants`](#access-grants) |
 | A copy in another Region or account | [`replication`](#copies-replication) |
 | Something happens when a file arrives | [`notifications`](#notifications) |
 | Uploads from a web page | `cors_rules` |
@@ -233,6 +236,27 @@ access_points = {
 - `access_point_accounts` lets another account create an access point for your bucket, with `aws_s3_access_point` and
   `bucket_account_id`. That account decides who uses it.
 
+#### Access Grants
+
+With S3 Access Grants you give a folder to a role, or to a **person or group of your company directory**, without a long bucket policy. The app asks AWS for access and gets keys for a short time that open only that folder.
+
+| You need | Use |
+| --- | --- |
+| One or a few apps of yours | A policy in `security/iam/role`. It is simpler |
+| Several teams or accounts, each with own rules | [`access_points`](#access-points) |
+| People and groups of the company directory, or very many roles | `access_grants` |
+
+1. Turn it on once per account and Region: `access_grants = { create = true }` in [`account-settings/s3`](../../../account-settings/s3/README.md#s3-access-grants).
+2. Pass its `access_grants_instance_arn` as `instance_arn` here, and list the `grants`.
+3. Give each role that asks the policy `access_grants_user_policy_json` of `account-settings/s3`.
+
+- **The app must support it**: it calls `s3:GetDataAccess` first. A plain `s3:GetObject` with the own role does not use a grant.
+- **AWS does not check names.** A wrong `directory_user` or `directory_group` is saved without an error and gives nobody access. Capital letters count.
+- A grant allows, it never refuses. A role with rights in its own policy still gets in.
+- `path` is only the start of the name: `reports` also opens `reports-old/`. End a folder with `/`.
+- Each bucket has one location, `s3://<bucket>/`. A location that somebody made by hand for the same bucket stops the apply.
+- Other accounts also need `account_ids` in `account-settings/s3`.
+
 #### Copies (replication)
 
 `replication` copies new files to another bucket. Call the module once for each bucket.
@@ -343,7 +367,7 @@ Both are off by default. Alarms watch a number, alerts report a single file.
 | Need | How |
 | --- | --- |
 | Create it in another account | One call for each account: `providers = { aws = aws.<alias> }` |
-| Use it from another account | `policy_statements`, `access_points` or `access_point_accounts`. For logs `log_source_accounts`, for copies `replication_sources` |
+| Use it from another account | `policy_statements`, `access_points`, `access_point_accounts` or `access_grants`. For logs `log_source_accounts`, for copies `replication_sources` |
 | Create it in another Region | One call for each Region, with its provider and a key of that Region. The name has the Region, so the same inputs work |
 | Copy it to other Regions | `replication`, to a second call of this module |
 
@@ -353,6 +377,7 @@ The Terraform provider has no argument for these settings (checked with 6.75.0 o
 
 | Setting | How to set it |
 | --- | --- |
+| Access Grants for an attribute of the login, such as `department=Finance`, or for one app of IAM Identity Center | `aws s3control create-access-grant`. Or use `directory_group` |
 | [Default storage class](https://docs.aws.amazon.com/AmazonS3/latest/userguide/bucket-default-storage-class.html) of a bucket | Console. Or `lifecycle_rules` with `move_after_days = { INTELLIGENT_TIERING = 0 }` |
 | Exclusions in a replication rule | Console. Or several rules with `prefix` |
 | The matching key of a multi-Region KMS key in a replication rule | Console. Or name the key with `kms_key_arn` |
@@ -368,7 +393,7 @@ The Terraform provider has no argument for these settings (checked with 6.75.0 o
 | Requester pays | For selling data. It breaks log delivery and anonymous reading |
 | Storage class analysis | `INTELLIGENT_TIERING` or Storage Lens in `account-settings/s3` does more |
 | Metadata tables | They live in a bucket that AWS manages, and stay when you remove them |
-| Directory buckets (S3 Express One Zone) | Other rules for almost everything. No module yet |
+| Directory buckets (S3 Express One Zone) | Other rules for almost everything. Use [`storage/s3/express`](../express/README.md) |
 | Object Lambda | Closed to new customers |
 | MFA delete | Only the root user can set it, and lifecycle rules then do not work |
 
@@ -686,6 +711,19 @@ module "uploads" {
     }
   }
 
+  access_grants = {
+    instance_arn = "arn:aws:s3:us-east-1:111122223333:access-grants/default"
+
+    grants = {
+      finance    = { directory_group = "finance-analysts", path = "reports/", access = "read" }
+      nightly    = { principal_arn = "arn:aws:iam::111122223333:role/nightly", path = "exports/", access = "read_write" }
+      price-list = { directory_user = "ana@example.com", path = "shared/prices.csv", one_file = true }
+    }
+
+    managed_policy_arns      = []
+    permissions_boundary_arn = "arn:aws:iam::111122223333:policy/platform-boundary"
+  }
+
   access_point_accounts = {
     science = { account_id = "777788889999", access = "read", prefix = "science/" }
   }
@@ -884,6 +922,7 @@ output "uploads_bucket" {
 | `log_source_accounts` | Other accounts whose services may write logs. | `set(string)` | `[]` | No |
 | `policy_statements` | Label to `{ effect = "Allow", actions, resource_suffixes = ["", "/*"], principals = [{ type, identifiers }], conditions = [{ test, variable, values }] }`. See [Who gets in](#who-gets-in). | `map(object({...}))` | `{}` | No |
 | `access_points` | Label to `{ vpc = { id }, allow = { <label> = { principal_arns, access = "read", prefix = "" } }, policy_statements = {} }`. See [Access points](#access-points). | `map(object({...}))` | `{}` | No |
+| `access_grants` | `{ instance_arn, grants = { <label> = { principal_arn, directory_user, directory_group, path = "", one_file = false, access = "read" } }, role = { arn }, managed_policy_arns = [], permissions_boundary_arn }`. See [Access Grants](#access-grants). | `object({...})` | `null` | No |
 | `access_point_accounts` | Label to `{ account_id, access = "read", prefix = "" }`. | `map(object({...}))` | `{}` | No |
 | `cors_rules` | Label to `{ origins, methods, headers = [], expose_headers = [], max_age_seconds = 3000 }`. Gives no access by itself. | `map(object({...}))` | `{}` | No |
 | `replication` | Label to a copy. See the [fields](#copies-replication). | `map(object({...}))` | `{}` | No |
@@ -951,6 +990,7 @@ feature. How to run it:
 - It works only in the normal `aws` partition, and not in Bahrain and UAE.
 - Not covered: `public_read`, because the account may block it; `object_lock`, because it stays; another account; queues, functions
   and `backup`.
+- It makes the instance of S3 Access Grants, so the Region must not have one yet. Pass `-var sandbox_principal_arn=<ARN of an IAM role>`.
 - The KMS key stays in "Pending deletion" for 7 days.
 
 ## AWS References

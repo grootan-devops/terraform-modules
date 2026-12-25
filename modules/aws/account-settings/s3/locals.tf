@@ -71,6 +71,14 @@ locals {
     },
   )
 
+  access_grants_actions = [
+    "s3:GetAccessGrantsInstanceForPrefix",
+    "s3:GetDataAccess",
+    "s3:ListAccessGrants",
+    "s3:ListAccessGrantsLocations",
+    "s3:ListCallerAccessGrants",
+  ]
+
   alert_event_names = {
     changed = "PutAccountPublicAccessBlock"
     removed = "DeleteAccountPublicAccessBlock"

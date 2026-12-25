@@ -34,6 +34,10 @@ mock_provider "aws" {
     defaults = { arn = "arn:aws:s3:::mock-bucket", bucket_regional_domain_name = "mock-bucket.s3.eu-west-1.amazonaws.com" }
   }
 
+  mock_resource "aws_s3control_access_grants_location" {
+    defaults = { access_grants_location_id = "0a1b2c3d-1111-2222-3333-444455556666" }
+  }
+
   mock_resource "aws_s3_access_point" {
     defaults = { arn = "arn:aws:s3:eu-west-1:111122223333:accesspoint/mocked" }
   }
@@ -2328,4 +2332,286 @@ run "name_after" {
     condition     = strcontains(aws_s3_bucket.this.bucket, "-before-") && aws_s3_bucket.this.arn == run.name_before.arn
     error_message = "A new name must never replace a bucket with files."
   }
+}
+
+run "access_grants_off" {
+  command   = apply
+  state_key = "access_grants"
+
+  assert {
+    condition     = length(aws_s3control_access_grants_location.this) + length(aws_s3control_access_grant.this) + length(module.access_grants_role) == 0
+    error_message = "S3 Access Grants is off by default."
+  }
+}
+
+run "access_grants_on" {
+  command   = apply
+  state_key = "access_grants"
+
+  variables {
+    access_grants = {
+      instance_arn = "arn:aws:s3:eu-west-1:111122223333:access-grants/default"
+      grants = {
+        job      = { principal_arn = "arn:aws:iam::111122223333:role/job", path = "reports/", access = "read_write" }
+        person   = { directory_user = "ana@example.com", path = "reports/2026.csv", one_file = true }
+        analysts = { directory_group = "Finance (EU)", access = "write" }
+        nulls    = { principal_arn = "arn:aws:iam::111122223333:user/x", path = null, one_file = null, access = null }
+      }
+      managed_policy_arns      = ["arn:aws:iam::aws:policy/ReadOnlyAccess"]
+      permissions_boundary_arn = "arn:aws:iam::111122223333:policy/boundary"
+    }
+  }
+
+  assert {
+    condition     = aws_s3control_access_grants_location.this[0].location_scope == "s3://${aws_s3_bucket.this.bucket}/" && aws_s3control_access_grants_location.this[0].iam_role_arn == "arn:aws:iam::111122223333:role/mocked" && aws_s3control_access_grants_location.this[0].tags["ManagedBy"] == "Terraform"
+    error_message = "The whole bucket is the location, with the role of the module."
+  }
+
+  assert {
+    condition     = jsonencode({ for label, grant in aws_s3control_access_grant.this : label => [grant.permission, grant.grantee[0].grantee_type, grant.grantee[0].grantee_identifier, grant.access_grants_location_configuration[0].s3_sub_prefix] }) == jsonencode({ analysts = ["WRITE", "DIRECTORY_GROUP", "Finance (EU)", "*"], job = ["READWRITE", "IAM", "arn:aws:iam::111122223333:role/job", "reports/*"], nulls = ["READ", "IAM", "arn:aws:iam::111122223333:user/x", "*"], person = ["READ", "DIRECTORY_USER", "ana@example.com", "reports/2026.csv"] })
+    error_message = "Each grant must have its person, path and right."
+  }
+
+  assert {
+    condition     = aws_s3control_access_grant.this["person"].s3_prefix_type == "Object" && aws_s3control_access_grant.this["job"].s3_prefix_type == null && aws_s3control_access_grant.this["job"].access_grants_location_id == "0a1b2c3d-1111-2222-3333-444455556666" && endswith(aws_s3control_access_grant.this["job"].tags["Name"], "-job")
+    error_message = "Only one file is an object."
+  }
+
+  assert {
+    condition     = jsonencode(sort(keys(local.access_grants_statements))) == jsonencode(["ListFiles", "ReadFiles", "UseKey", "WriteFiles"]) && jsonencode(local.access_grants_statements.ReadFiles.resources) == jsonencode(["arn:aws:s3:::mock-bucket/*"]) && jsonencode(local.access_grants_statements.WriteFiles.conditions) == jsonencode([{ test = "StringEquals", values = ["111122223333"], variable = "aws:ResourceAccount" }, { test = "ArnEquals", values = ["arn:aws:s3:eu-west-1:111122223333:access-grants/default"], variable = "s3:AccessGrantsInstanceArn" }]) && jsonencode(local.access_grants_statements.UseKey.resources) == jsonencode([var.kms_key_arn]) && local.access_grants_statements.UseKey.conditions[0].values[0] == "s3.eu-west-1.amazonaws.com"
+    error_message = "The role may use only this bucket and key, and only through S3 Access Grants."
+  }
+}
+
+run "access_grants_read_only_with_own_role" {
+  command   = apply
+  state_key = "access_grants"
+
+  variables {
+    encryption  = "aws_key"
+    kms_key_arn = null
+    access_grants = {
+      instance_arn = "arn:aws:s3:eu-west-1:111122223333:access-grants/default"
+      grants       = { job = { principal_arn = "arn:aws:iam::444455556666:role/job" } }
+      role         = { arn = "arn:aws:iam::111122223333:role/own" }
+    }
+  }
+
+  assert {
+    condition     = aws_s3control_access_grants_location.this[0].iam_role_arn == "arn:aws:iam::111122223333:role/own" && length(module.access_grants_role) == 0 && jsonencode(keys(aws_s3control_access_grant.this)) == jsonencode(["job"]) && jsonencode(sort(keys(local.access_grants_statements))) == jsonencode(["ListFiles", "ReadFiles"])
+    error_message = "With an own role the module makes none, and only reading needs only reading."
+  }
+}
+
+run "access_grants_off_again" {
+  command   = apply
+  state_key = "access_grants"
+
+  assert {
+    condition     = length(aws_s3control_access_grants_location.this) + length(aws_s3control_access_grant.this) == 0 && aws_s3_bucket.this.arn == run.access_grants_off.arn
+    error_message = "The grants must go, and the bucket must stay."
+  }
+}
+
+run "access_grants_other_region" {
+  command = plan
+
+  variables {
+    access_grants = { instance_arn = "arn:aws:s3:eu-central-1:111122223333:access-grants/default" }
+  }
+
+  expect_failures = [aws_s3control_access_grants_location.this]
+}
+
+run "access_grants_wrong_instance" {
+  command = plan
+
+  variables {
+    access_grants = { instance_arn = "default" }
+  }
+
+  expect_failures = [var.access_grants]
+}
+
+run "access_grants_nobody" {
+  command = plan
+
+  variables {
+    access_grants = {
+      instance_arn = "arn:aws:s3:eu-west-1:111122223333:access-grants/default"
+
+      grants = { a = {} }
+    }
+  }
+
+  expect_failures = [var.access_grants]
+}
+
+run "access_grants_two_people" {
+  command = plan
+
+  variables {
+    access_grants = {
+      instance_arn = "arn:aws:s3:eu-west-1:111122223333:access-grants/default"
+
+      grants = { a = { principal_arn = "arn:aws:iam::111122223333:role/job", directory_user = "x" } }
+    }
+  }
+
+  expect_failures = [var.access_grants]
+}
+
+run "access_grants_wrong_label" {
+  command = plan
+
+  variables {
+    access_grants = {
+      instance_arn = "arn:aws:s3:eu-west-1:111122223333:access-grants/default"
+
+      grants = { A = { principal_arn = "arn:aws:iam::111122223333:role/job" } }
+    }
+  }
+
+  expect_failures = [var.access_grants]
+}
+
+run "access_grants_wrong_principal" {
+  command = plan
+
+  variables {
+    access_grants = {
+      instance_arn = "arn:aws:s3:eu-west-1:111122223333:access-grants/default"
+
+      grants = { a = { principal_arn = "job" } }
+    }
+  }
+
+  expect_failures = [var.access_grants]
+}
+
+run "access_grants_long_user" {
+  command = plan
+
+  variables {
+    access_grants = {
+      instance_arn = "arn:aws:s3:eu-west-1:111122223333:access-grants/default"
+
+      grants = { a = { directory_user = join("", [for index in range(129) : "a"]) } }
+    }
+  }
+
+  expect_failures = [var.access_grants]
+}
+
+run "access_grants_path_start" {
+  command = plan
+
+  variables {
+    access_grants = {
+      instance_arn = "arn:aws:s3:eu-west-1:111122223333:access-grants/default"
+
+      grants = { a = { principal_arn = "arn:aws:iam::111122223333:role/job", path = "/x/" } }
+    }
+  }
+
+  expect_failures = [var.access_grants]
+}
+
+run "access_grants_path_star" {
+  command = plan
+
+  variables {
+    access_grants = {
+      instance_arn = "arn:aws:s3:eu-west-1:111122223333:access-grants/default"
+
+      grants = { a = { principal_arn = "arn:aws:iam::111122223333:role/job", path = "x/*" } }
+    }
+  }
+
+  expect_failures = [var.access_grants]
+}
+
+run "access_grants_one_file_is_folder" {
+  command = plan
+
+  variables {
+    access_grants = {
+      instance_arn = "arn:aws:s3:eu-west-1:111122223333:access-grants/default"
+
+      grants = { a = { principal_arn = "arn:aws:iam::111122223333:role/job", path = "x/", one_file = true } }
+    }
+  }
+
+  expect_failures = [var.access_grants]
+}
+
+run "access_grants_one_file_without_path" {
+  command = plan
+
+  variables {
+    access_grants = {
+      instance_arn = "arn:aws:s3:eu-west-1:111122223333:access-grants/default"
+
+      grants = { a = { principal_arn = "arn:aws:iam::111122223333:role/job", one_file = true } }
+    }
+  }
+
+  expect_failures = [var.access_grants]
+}
+
+run "access_grants_wrong_access" {
+  command = plan
+
+  variables {
+    access_grants = {
+      instance_arn = "arn:aws:s3:eu-west-1:111122223333:access-grants/default"
+
+      grants = { a = { principal_arn = "arn:aws:iam::111122223333:role/job", access = "all" } }
+    }
+  }
+
+  expect_failures = [var.access_grants]
+}
+
+run "access_grants_wrong_role" {
+  command = plan
+
+  variables {
+    access_grants = {
+      instance_arn = "arn:aws:s3:eu-west-1:111122223333:access-grants/default"
+      role         = { arn = "x" }
+      grants       = {}
+    }
+  }
+
+  expect_failures = [var.access_grants]
+}
+
+run "access_grants_role_and_boundary" {
+  command = plan
+
+  variables {
+    access_grants = {
+      instance_arn             = "arn:aws:s3:eu-west-1:111122223333:access-grants/default"
+      role                     = { arn = "arn:aws:iam::111122223333:role/own" }
+      permissions_boundary_arn = "arn:aws:iam::111122223333:policy/b"
+      grants                   = {}
+    }
+  }
+
+  expect_failures = [var.access_grants]
+}
+
+run "access_grants_wrong_policy" {
+  command = plan
+
+  variables {
+    access_grants = {
+      instance_arn        = "arn:aws:s3:eu-west-1:111122223333:access-grants/default"
+      managed_policy_arns = ["x"]
+      grants              = {}
+    }
+  }
+
+  expect_failures = [var.access_grants]
 }

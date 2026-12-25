@@ -187,3 +187,37 @@ run "every_feature" {
     error_message = "AWS must accept the replication, the access logs in CloudWatch Logs, the access point, the alarms and the alert."
   }
 }
+
+run "setup_access_grants" {
+  state_key = "access_grants_instance"
+
+  module {
+    source = "../../../account-settings/s3"
+  }
+
+  variables {
+    block_public_access = null
+    access_grants       = { create = true }
+  }
+}
+
+run "bucket_with_access_grants" {
+  state_key = "access_grants_bucket"
+
+  variables {
+    name          = "grants"
+    encryption    = "customer_key"
+    kms_key_arn   = run.setup_kms.arn
+    force_destroy = true
+
+    access_grants = {
+      instance_arn = run.setup_access_grants.access_grants_instance_arn
+      grants       = { all = { principal_arn = var.sandbox_principal_arn, path = "reports/", access = "read_write" } }
+    }
+  }
+
+  assert {
+    condition     = endswith(aws_s3control_access_grant.this["all"].grant_scope, "/reports/*")
+    error_message = "AWS must join the bucket and the path to s3://<bucket>/reports/*."
+  }
+}

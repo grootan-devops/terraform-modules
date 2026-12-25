@@ -134,6 +134,7 @@ Every argument of the five resources in `hashicorp/aws` v6.75.0, and the input t
 | `trusted_services` | `sts:AssumeRole` | `aws:SourceAccount` and `aws:SourceArn` from `trust_conditions` |
 | `trusted_services` with `pods.eks.amazonaws.com` | `sts:AssumeRole`, `sts:TagSession` | The same |
 | `trusted_services` with `lakeformation.amazonaws.com` | `sts:AssumeRole`, `sts:SetSourceIdentity`, `sts:SetContext` | The same |
+| `trusted_services` with `access-grants.s3.amazonaws.com` | `sts:AssumeRole`, `sts:SetSourceIdentity` | The same |
 | `trusted_principals` | `sts:AssumeRole` | `aws:PrincipalOrgID`, `sts:ExternalId`, `aws:MultiFactorAuthPresent`, when set |
 | `trusted_oidc` | `sts:AssumeRoleWithWebIdentity` | `aud` equals one of `audiences`, and `sub` is like one of `subjects` |
 | `trusted_saml` | `sts:AssumeRoleWithSAML` | `SAML:aud` equals one of `audiences` |

@@ -162,6 +162,12 @@ module "s3_account_settings" {
     external_engine_access = false
   }
 
+  access_grants = {
+    create              = true
+    identity_center_arn = "arn:aws:sso:::instance/ssoins-1234567890abcdef"
+    account_ids         = ["444455556666"]
+  }
+
   alerts = {
     public-access = {
       sns_topic_arn = module.alerts_topic.arn

@@ -120,7 +120,7 @@ A disabled health check counts as healthy. After you change an alarm, change `tr
 - A VPC of another account: name it in `authorized_vpcs`, then call this module in that account with `existing_zone` and `vpcs`, as in the
   complete example. Then you can remove the entry in `authorized_vpcs`; the VPC stays, and nobody can join it again without you.
 - A rule of `network/route53/resolver` for the same domain wins over the private zone.
-- For more than 300 VPCs AWS recommends Route 53 Profiles, which this repository does not have yet.
+- For more than 300 VPCs AWS recommends Route 53 Profiles: [`network/route53/profile`](../profile/README.md). It has a high fixed price.
 
 #### DNSSEC
 

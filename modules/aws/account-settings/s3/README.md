@@ -30,6 +30,8 @@ flowchart LR
 | --- | --- | --- |
 | `aws_s3_account_public_access_block.this[0]` | By default | `block_public_access` |
 | `aws_s3control_storage_lens_configuration.this["<label>"]` | One for each entry | `storage_lens` |
+| `aws_s3control_access_grants_instance.this[0]` | When asked | `access_grants.create` |
+| `aws_s3control_access_grants_instance_resource_policy.this[0]` | With other accounts | `access_grants.account_ids` |
 | `aws_glue_catalog.s3_tables[0]` | When asked | `s3_tables_catalog.create` |
 | `aws_lakeformation_resource.s3_tables[0]` | When asked | `s3_tables_catalog.lake_formation.create` |
 | `module.lake_formation_role[0]` (`security/iam/role`) | With Lake Formation, without `role` | `s3_tables_catalog.lake_formation` |
@@ -45,6 +47,7 @@ Get this right before you call the module a second time.
 | `block_public_access` | The whole account, **all Regions** | **Exactly one call of the account** |
 | `storage_lens` | The data of all Regions of the account or the organization. The dashboard is stored in the Region of the provider | One call for each dashboard |
 | `s3_tables_catalog` | One Region | One call for each Region |
+| `access_grants` | One Region | One call for each Region |
 | `alerts` | The rule of one Region | One call for each Region that you watch |
 
 **Two Regions:** the first call keeps the default. Every other call of the same account sets
@@ -231,6 +234,16 @@ table buckets of the account and Region, also old ones, then appear in Athena, R
   `terraform import 'module.s3_account_settings.aws_glue_catalog.s3_tables[0]' s3tablescatalog`.
 - The Terraform role also needs `glue:CreateCatalog` and `glue:PassConnection`.
 
+#### S3 Access Grants
+
+`access_grants = { create = true }` makes the instance of S3 Access Grants, which exists **once per account and Region**. It gives nobody access: the grants are `access_grants` of [`storage/s3/standard`](../../storage/s3/standard/README.md#access-grants), next to their bucket. The instance has no fixed price; AWS charges [each request for access](https://aws.amazon.com/s3/pricing/).
+
+- Pass `access_grants_instance_arn` to each bucket, and `access_grants_user_policy_json` to each role that asks for access.
+- `identity_center_arn` is needed only when your IAM Identity Center uses the [legacy experience](https://docs.aws.amazon.com/singlesignon/latest/userguide/simplified-tip-overview.html). New ones start with it until you turn on the simplified one.
+- `account_ids` lets other accounts ask. For a whole organization share the ARN with `security/ram` instead, and leave `account_ids` empty.
+- An instance that exists already stops the apply. Import it: `terraform import 'module.<name>.aws_s3control_access_grants_instance.this[0]' <account ID>`.
+- AWS deletes the instance only when no bucket has a location in it. Remove `access_grants` from the buckets first.
+
 #### Alerts
 
 A rule on the default event bus sends a message when the Block Public Access of the account is changed or removed.
@@ -263,7 +276,7 @@ Checked with provider 6.75.0 on 2026-12-24.
 | Publishing to AWS Billing and Cost Management | Console or AWS CLI | None |
 | Intelligent-Tiering access tier metrics | AWS CLI (`IntAccessTiers`) | None |
 
-**Not covered:** the expanded prefixes report of Storage Lens, S3 Access Grants, and permissions of Lake Formation.
+**Not covered:** the expanded prefixes report of Storage Lens, and permissions of Lake Formation.
 
 #### What Terraform does not show
 
@@ -515,6 +528,12 @@ module "s3_account_settings" {
     external_engine_access = false
   }
 
+  access_grants = {
+    create              = true
+    identity_center_arn = "arn:aws:sso:::instance/ssoins-1234567890abcdef"
+    account_ids         = ["444455556666"]
+  }
+
   alerts = {
     public-access = {
       sns_topic_arn = module.alerts_topic.arn
@@ -561,6 +580,7 @@ module "s3_account_settings_europe" {
 | `encryption` | Encryption of the exports: `customer_key` or `aws_key`. | `string` | `"customer_key"` | No |
 | `kms_key_arn` | Key ARN. Needed while a dashboard exports to a bucket or a table with `customer_key`, not allowed otherwise. | `string` | `null` | No |
 | `s3_tables_catalog` | `create` (`false`), `external_engine_access` (`false`), `lake_formation` (`create`, `role`, `kms_key_arns`, `managed_policy_arns`, `permissions_boundary_arn`). | `object({...})` | `{}` | No |
+| `access_grants` | `create` (`false`), `identity_center_arn`, `account_ids` (`[]`). See [S3 Access Grants](#s3-access-grants). | `object({...})` | `{}` | No |
 | `alerts` | By label: `sns_topic_arn`, `events` (`changed`, `removed`), `enabled` (`true`). | `map(object({...}))` | `{}` | No |
 
 ## Outputs Specification
@@ -572,6 +592,8 @@ The module has several main resources and some calls create none of them, so the
 | `storage_lens_arns` | Label to dashboard ARN. Used by the policy of the export bucket and by `security/kms`. | No |
 | `s3_tables_catalog_arn` | ARN of `s3tablescatalog`, or `null`. Used by `security/iam/role` for query roles. | No |
 | `lake_formation_role_arn` | Role of the Lake Formation registration, or `null`. Used by `security/kms` of table buckets. | No |
+| `access_grants_instance_arn` | ARN of the S3 Access Grants instance, or `null`. Used by `storage/s3/standard` and `security/ram`. | No |
+| `access_grants_user_policy_json` | Policy for a role that asks for access, or `null`. Used by `security/iam/role`. | No |
 | `alert_rule_arns` | Label to EventBridge rule ARN. Used by the policy of `integration/sns`. | No |
 
 ## Lifecycle and Recreation

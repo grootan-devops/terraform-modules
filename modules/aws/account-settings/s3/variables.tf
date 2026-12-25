@@ -224,6 +224,32 @@ variable "s3_tables_catalog" {
   }
 }
 
+variable "access_grants" {
+  description = "S3 Access Grants of this Region, off by default: create makes the instance, which exists only once per account and Region. The grants themselves are access_grants of storage/s3/standard. identity_center_arn is needed only for an IAM Identity Center that uses the legacy experience. account_ids are other accounts that may ask for access; each one still needs a grant."
+  type = object({
+    create              = optional(bool, false)
+    identity_center_arn = optional(string, null)
+    account_ids         = optional(set(string), [])
+  })
+  default  = {}
+  nullable = false
+
+  validation {
+    condition     = var.access_grants.create || (var.access_grants.identity_center_arn == null && length(var.access_grants.account_ids) == 0)
+    error_message = "access_grants.identity_center_arn and account_ids need create = true."
+  }
+
+  validation {
+    condition     = var.access_grants.identity_center_arn == null ? true : can(regex("^arn:aws[a-z-]*:sso:::instance/(sso)?ins-[A-Za-z0-9.-]{16}$", var.access_grants.identity_center_arn))
+    error_message = "access_grants.identity_center_arn must be the ARN of an instance, arn:aws:sso:::instance/ssoins-... Got \"${coalesce(var.access_grants.identity_center_arn, "null")}\"."
+  }
+
+  validation {
+    condition     = alltrue([for id in var.access_grants.account_ids : can(regex("^[0-9]{12}$", id))])
+    error_message = "access_grants.account_ids must be account IDs with 12 digits. Got ${join(", ", var.access_grants.account_ids)}."
+  }
+}
+
 variable "alerts" {
   description = "Messages to an SNS topic when somebody changes or removes the Block Public Access of the account, by your own label, off by default. events chooses changed, removed or both (default). The rule sees only calls that AWS records in the Region of the provider. enabled = false pauses it. The topic and its key must allow events.amazonaws.com."
   type = map(object({

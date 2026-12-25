@@ -549,4 +549,38 @@ locals {
       } if rule.metrics || rule.time_control
     },
   )
+
+  access_grants_service  = "access-grants.s3.${data.aws_partition.current.dns_suffix}"
+  access_grants_accesses = distinct(try([for grant in values(var.access_grants.grants) : grant.access], []))
+  access_grants_instance = try(var.access_grants.instance_arn, "")
+
+  access_grants_limits = [
+    { test = "StringEquals", variable = "aws:ResourceAccount", values = [local.account_id] },
+    { test = "ArnEquals", variable = "s3:AccessGrantsInstanceArn", values = [local.access_grants_instance] },
+  ]
+
+  access_grants_statements = merge(
+    {
+      ListFiles = {
+        actions    = ["s3:ListBucket"]
+        resources  = [aws_s3_bucket.this.arn]
+        conditions = local.access_grants_limits
+      }
+    },
+    { for sid in ["ReadFiles"] : sid => {
+      actions    = ["s3:GetObject", "s3:GetObjectVersion", "s3:ListMultipartUploadParts"]
+      resources  = ["${aws_s3_bucket.this.arn}/*"]
+      conditions = local.access_grants_limits
+    } if length(setintersection(local.access_grants_accesses, ["read", "read_write"])) > 0 },
+    { for sid in ["WriteFiles"] : sid => {
+      actions    = ["s3:AbortMultipartUpload", "s3:DeleteObject", "s3:DeleteObjectVersion", "s3:PutObject"]
+      resources  = ["${aws_s3_bucket.this.arn}/*"]
+      conditions = local.access_grants_limits
+    } if length(setintersection(local.access_grants_accesses, ["write", "read_write"])) > 0 },
+    { for sid in ["UseKey"] : sid => {
+      actions    = ["kms:Decrypt", "kms:GenerateDataKey"]
+      resources  = [var.kms_key_arn]
+      conditions = [{ test = "StringEquals", variable = "kms:ViaService", values = ["s3.${data.aws_region.current.region}.${data.aws_partition.current.dns_suffix}"] }]
+    } if var.encryption == "customer_key" },
+  )
 }

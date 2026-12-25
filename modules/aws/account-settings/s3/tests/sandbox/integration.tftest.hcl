@@ -73,10 +73,16 @@ run "advanced_dashboard_and_lake_formation" {
     }
 
     s3_tables_catalog = { create = true, lake_formation = { create = true } }
+    access_grants     = { create = true }
   }
 
   assert {
     condition     = can(regex(":role/", output.lake_formation_role_arn))
     error_message = "Lake Formation must accept the role of the module."
+  }
+
+  assert {
+    condition     = endswith(output.access_grants_instance_arn, ":access-grants/default")
+    error_message = "AWS must make the instance of S3 Access Grants."
   }
 }

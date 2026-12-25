@@ -475,6 +475,60 @@ variable "access_point_accounts" {
   }
 }
 
+variable "access_grants" {
+  description = "Access to folders for roles, and for people and groups of a company directory, with S3 Access Grants. Null (default) is off. instance_arn is access_grants_instance_arn of account-settings/s3. grants, by label: exactly one of principal_arn (role or user), directory_user and directory_group, path (all files), such as reports/, one_file = true when path is one file, and access: read (default), write or read_write. The module makes the role that AWS uses; role = { arn } takes yours."
+  type = object({
+    instance_arn = string
+    grants = optional(map(object({
+      principal_arn   = optional(string, null)
+      directory_user  = optional(string, null)
+      directory_group = optional(string, null)
+      path            = optional(string, "")
+      one_file        = optional(bool, false)
+      access          = optional(string, "read")
+    })), {})
+    role                     = optional(object({ arn = string }), null)
+    managed_policy_arns      = optional(list(string), [])
+    permissions_boundary_arn = optional(string, null)
+  })
+  default = null
+
+  validation {
+    condition     = var.access_grants == null ? true : can(regex("^arn:aws[a-z-]*:s3:[a-z0-9-]+:[0-9]{12}:access-grants/default$", var.access_grants.instance_arn))
+    error_message = "access_grants.instance_arn must be the ARN of an instance, arn:aws:s3:<region>:<account>:access-grants/default. Got ${jsonencode(try(var.access_grants.instance_arn, null))}."
+  }
+
+  validation {
+    condition     = var.access_grants == null ? true : alltrue([for label, grant in var.access_grants.grants : can(regex("^[a-z][a-z0-9-]*$", label)) && length([for grantee in [grant.principal_arn != null, grant.directory_user != null, grant.directory_group != null] : grantee if grantee]) == 1])
+    error_message = "access_grants.grants need exactly one of principal_arn, directory_user and directory_group, and labels with lowercase letters, digits and -. Got ${jsonencode(try(var.access_grants.grants, null))}."
+  }
+
+  validation {
+    condition     = var.access_grants == null ? true : alltrue([for grant in values(var.access_grants.grants) : grant.principal_arn == null ? length(try(coalesce(grant.directory_user, grant.directory_group), "")) <= 128 : can(regex("^arn:aws[a-z-]*:iam::[0-9]{12}:(role|user)/.+$", grant.principal_arn))])
+    error_message = "access_grants.grants[*].principal_arn must be the ARN of an IAM role or user, and directory_user and directory_group have at most 128 characters."
+  }
+
+  validation {
+    condition     = var.access_grants == null ? true : alltrue([for grant in values(var.access_grants.grants) : !startswith(grant.path, "/") && !strcontains(grant.path, "*") && (!grant.one_file || (grant.path != "" && !endswith(grant.path, "/")))])
+    error_message = "access_grants.grants[*].path is the start of the file names, such as reports/, without / at the start and without *. With one_file it is the whole name of one file."
+  }
+
+  validation {
+    condition     = var.access_grants == null ? true : alltrue([for grant in values(var.access_grants.grants) : contains(["read", "write", "read_write"], grant.access)])
+    error_message = "access_grants.grants[*].access must be read, write or read_write."
+  }
+
+  validation {
+    condition     = var.access_grants == null ? true : var.access_grants.role == null || (can(regex("^arn:aws[a-z-]*:iam::[0-9]{12}:role/.+$", var.access_grants.role.arn)) && length(var.access_grants.managed_policy_arns) == 0 && var.access_grants.permissions_boundary_arn == null)
+    error_message = "access_grants.role.arn must be the ARN of an IAM role, without managed_policy_arns and permissions_boundary_arn, which are for the role of the module."
+  }
+
+  validation {
+    condition     = var.access_grants == null ? true : alltrue([for arn in concat(var.access_grants.managed_policy_arns, compact([var.access_grants.permissions_boundary_arn])) : can(regex("^arn:aws[a-z-]*:iam::(aws|[0-9]{12}):policy/.+$", arn))])
+    error_message = "access_grants.managed_policy_arns and permissions_boundary_arn must be ARNs of IAM policies."
+  }
+}
+
 variable "cors_rules" {
   description = "Websites whose scripts may use this bucket from a browser, by label: origins such as https://www.example.com, methods, headers, expose_headers and max_age_seconds. This gives no access: the request still needs a signed link or a role."
   type = map(object({
