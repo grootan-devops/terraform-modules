@@ -4,7 +4,7 @@ Private paths from your VPC to AWS services, partner services and resources of o
 It creates the endpoints that have a network interface and, for most types, an hourly price: `Interface`,
 `GatewayLoadBalancer`, `Resource` and `ServiceNetwork`. It can also create the EC2 Instance Connect endpoint.
 
-The free gateway endpoints for S3 and DynamoDB are not here: `network/vpc` creates them (`gateway_endpoints`).
+The free gateway endpoints for S3, S3 Express and DynamoDB are not here: `network/vpc` creates them (`gateway_endpoints`).
 
 With only the required inputs it creates nothing. Add entries to `endpoints`. Each endpoint then has private DNS where
 the service has a private name, and a policy that allows only your own account.

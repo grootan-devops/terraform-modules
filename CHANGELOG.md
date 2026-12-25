@@ -49,6 +49,7 @@ changed, and AWS builds many resources again.** Read the README of a module befo
   each add-on and app has its own role, and nobody gets hidden admin rights. **A running cluster cannot move to it.**
 - **Breaking:** `compute/ecs` is new from scratch. One call makes the cluster and all apps in `services`, on Fargate, Spot, managed servers or own EC2 servers. Each app has its own roles, scaling by CPU, memory, requests, queue, forecast
   and schedule, and rolling, blue/green, canary or linear releases. The module makes no security group any more. **Build the new cluster beside the old one** and move the users.
+- `network/vpc`: `gateway_endpoints.s3express`, the free path to S3 Express buckets. Off by default.
 - `storage/s3/express`: new module for S3 Express One Zone, a very fast bucket in one zone, with access points, clean-up, lists and alarms. A new name, zone or key fails at plan, because the files would be lost.
 - `storage/s3/multi-region-access-point`: new module for one address over buckets in several Regions, with failover, rights for other accounts and access only from your VPCs. The copies come from `replication` of `storage/s3/standard`.
 - `network/route53/profile`: new module for Route 53 Profiles, one set of DNS settings (private zones, Resolver rules, DNS Firewall, endpoints, query logs) for many VPCs and accounts. It has a high fixed price per hour.

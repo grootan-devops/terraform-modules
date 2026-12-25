@@ -67,15 +67,7 @@ flowchart LR
 
 #### From a VPC
 
-Use a free gateway endpoint for `com.amazonaws.<region>.s3express`. No module makes it yet: `gateway_endpoints` of `network/vpc` has only S3 and DynamoDB, and the endpoint for S3 does not carry this traffic. Until then:
-
-```hcl
-resource "aws_vpc_endpoint" "express" {
-  vpc_id          = "vpc-0123456789abcdef0"
-  service_name    = "com.amazonaws.eu-west-1.s3express"
-  route_table_ids = ["rtb-0123456789abcdef0"]
-}
-```
+Turn on the free gateway endpoint in [`network/vpc`](../../../network/vpc/README.md): `gateway_endpoints = { s3express = { enabled = true } }`. The endpoint for S3 does not carry this traffic. Without it, servers in a private subnet need a NAT gateway.
 
 #### Inventory
 

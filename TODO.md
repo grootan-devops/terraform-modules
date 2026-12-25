@@ -150,7 +150,6 @@ Check again after an upgrade. Not possible in 6.75.0:
 - [ ] `storage/s3/standard`: `access_grants` for an attribute of the login and for one app of IAM Identity Center
 - [ ] `storage/s3/files`: `forceDelete`, when the provider has it
 - [ ] `storage/efs`: more than one copy
-- [ ] `network/vpc`: `gateway_endpoints` for S3 Express (`s3express`), so that `storage/s3/express` needs no plain resource
 - [ ] `storage/s3/express`: a limit to the account for `lifecycle.s3.amazonaws.com`, when AWS documents one
 - [ ] `network/waf`: payments by bots, hiding data in samples, and the answer check of the login sets are in the provider, but not in the module yet
 - [ ] `compute/ec2`: keep a server when its terminate hook fails (`instance_lifecycle_policy`), IPv6, Linux users for Session Manager, and hibernation

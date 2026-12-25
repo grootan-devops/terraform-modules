@@ -439,9 +439,14 @@ variable "network_acls" {
 }
 
 variable "gateway_endpoints" {
-  description = "Free direct paths to S3 and DynamoDB for every tier, off by default. They save NAT cost and also work for isolated tiers. policy is a JSON policy that limits what can be reached; its Principal must be \"*\", with a condition on aws:PrincipalArn. ip_address_type dualstack adds IPv6 and needs IPv6 in every tier. Switching one on or off can cut open connections to the service."
+  description = "Free direct paths to S3, S3 Express (s3express, for storage/s3/express) and DynamoDB for every tier, off by default. They save NAT cost and also work for isolated tiers. policy is a JSON policy that limits what can be reached; its Principal must be \"*\", with a condition on aws:PrincipalArn. ip_address_type dualstack adds IPv6 and needs IPv6 in every tier. Switching one on or off can cut open connections to the service."
   type = object({
     s3 = optional(object({
+      enabled         = optional(bool, false)
+      policy          = optional(string, null)
+      ip_address_type = optional(string, "ipv4")
+    }), {})
+    s3express = optional(object({
       enabled         = optional(bool, false)
       policy          = optional(string, null)
       ip_address_type = optional(string, "ipv4")
@@ -470,7 +475,7 @@ variable "gateway_endpoints" {
 
   validation {
     condition     = alltrue([for endpoint in values(var.gateway_endpoints) : endpoint.ip_address_type == "ipv4" || (endpoint.ip_address_type == "dualstack" && alltrue([for subnet in values(var.subnets) : try(length(subnet.ipv6_subnet_numbers) > 0, true)]))])
-    error_message = "gateway_endpoints ip_address_type must be ipv4, or dualstack when every tier has ipv6_subnet_numbers. Got s3 \"${var.gateway_endpoints.s3.ip_address_type}\" and dynamodb \"${var.gateway_endpoints.dynamodb.ip_address_type}\"."
+    error_message = "gateway_endpoints ip_address_type must be ipv4, or dualstack when every tier has ipv6_subnet_numbers. Got ${jsonencode({ for service, endpoint in var.gateway_endpoints : service => endpoint.ip_address_type })}."
   }
 }
 

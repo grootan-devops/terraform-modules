@@ -150,7 +150,8 @@ module "vpc" {
       })
     }
 
-    dynamodb = { enabled = true }
+    s3express = { enabled = true }
+    dynamodb  = { enabled = true }
   }
 
   flow_logs = {

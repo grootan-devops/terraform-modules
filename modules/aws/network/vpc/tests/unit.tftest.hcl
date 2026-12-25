@@ -736,6 +736,34 @@ run "gateway_endpoint_one_only" {
   }
 }
 
+run "gateway_endpoint_s3express" {
+  command = plan
+
+  variables {
+    ipv6    = { enabled = true }
+    subnets = { app = { type = "private", cidr_blocks = { us-east-1a = "10.20.16.0/20" }, ipv6_subnet_numbers = { us-east-1a = 0 } } }
+
+    gateway_endpoints = {
+      s3express = { enabled = true, ip_address_type = "dualstack", policy = "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":\"*\",\"Action\":\"s3express:CreateSession\",\"Resource\":\"*\"}]}" }
+    }
+  }
+
+  assert {
+    condition     = toset(keys(aws_vpc_endpoint.gateway)) == toset(["s3express"]) && data.aws_vpc_endpoint_service.gateway["s3express"].service == "s3express" && aws_vpc_endpoint.gateway["s3express"].ip_address_type == "dualstack" && jsondecode(aws_vpc_endpoint.gateway["s3express"].policy).Statement[0].Action == "s3express:CreateSession"
+    error_message = "S3 Express has its own endpoint, apart from S3."
+  }
+}
+
+run "gateway_endpoint_s3express_off_with_policy" {
+  command = plan
+
+  variables {
+    gateway_endpoints = { s3express = { policy = "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":\"*\",\"Action\":\"*\",\"Resource\":\"*\"}]}" } }
+  }
+
+  expect_failures = [var.gateway_endpoints]
+}
+
 run "gateway_endpoint_dualstack" {
   command = plan
 
@@ -1125,7 +1153,7 @@ run "null_fields" {
     ipv6              = { enabled = null, ipam_pool_id = null, cidr_block = null, egress_only_gateway = null }
     nat               = { mode = null, elastic_ips_per_zone = null, allocation_ids = null, zone = null, public_tier = null }
     network_acls      = { app = { ingress = null, egress = null } }
-    gateway_endpoints = { s3 = null, dynamodb = { enabled = null, policy = null, ip_address_type = null } }
+    gateway_endpoints = { s3 = null, s3express = null, dynamodb = { enabled = null, policy = null, ip_address_type = null } }
     flow_logs         = { traffic_type = null, max_aggregation_interval = null, log_format = null, include_regional_nat_gateway = null, cloudwatch = null, s3 = null, firehose = null }
     alarms            = { create = null, sns_topic_arn = null, disabled = null, thresholds = null }
 

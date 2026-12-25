@@ -84,7 +84,8 @@ run "every_feature_on_the_same_vpc" {
     }
 
     gateway_endpoints = {
-      dynamodb = { enabled = true }
+      dynamodb  = { enabled = true }
+      s3express = { enabled = true }
 
       s3 = {
         enabled         = true

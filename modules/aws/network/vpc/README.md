@@ -18,7 +18,7 @@ flowchart LR
   private -->|"::/0"| eigw[aws_egress_only_internet_gateway.this]
   eigw --> internet
   isolated["isolated tiers"]
-  public & private & isolated -->|route_table_ids| endpoints["aws_vpc_endpoint.gateway: S3, DynamoDB"]
+  public & private & isolated -->|route_table_ids| endpoints["aws_vpc_endpoint.gateway: S3, S3 Express, DynamoDB"]
   vpc[aws_vpc.this] -->|vpc_id| logs["aws_flow_log.this"]
   logs --> group[module.flow_log_group]
   logs --> other[S3 or Firehose, any account]
@@ -39,7 +39,7 @@ flowchart LR
 | `aws_egress_only_internet_gateway.this[0]`, `aws_route.egress_only_ipv6` | With IPv6 in a private tier | `ipv6` |
 | `aws_vpc_ipv4_cidr_block_association.this["<range>"]` | One per entry | `secondary_cidr_blocks` |
 | `aws_ec2_subnet_cidr_reservation.this["<tier>/<key>"]` | One per entry | `subnets[*].cidr_reservations` |
-| `aws_vpc_endpoint.gateway["s3"]`, `["dynamodb"]` | When asked | `gateway_endpoints` |
+| `aws_vpc_endpoint.gateway["s3"]`, `["s3express"]`, `["dynamodb"]` | When asked | `gateway_endpoints` |
 | `aws_flow_log.this["cloudwatch"]`, `["s3"]`, `["firehose"]` | `cloudwatch` by default | `flow_logs` |
 | `aws_flow_log.nat["<destination>"]` | With `nat.mode = "regional"` | `flow_logs.include_regional_nat_gateway` |
 | `module.flow_log_group[0]`, `module.flow_log_role[0]` | By default | `flow_logs.cloudwatch` |
@@ -60,7 +60,7 @@ flowchart LR
 | One more zone | One more line in `cidr_blocks`. No other subnet changes |
 | More addresses in a full VPC | `secondary_cidr_blocks`, such as `100.64.0.0/16`, and a tier in it |
 | Fixed addresses for the allowlist of a partner | `nat`, and the output `nat_public_ips` |
-| S3 and DynamoDB without NAT cost | `gateway_endpoints` |
+| S3, S3 Express and DynamoDB without NAT cost | `gateway_endpoints` |
 | Own firewall rules for a tier | `network_acls` |
 | A firewall endpoint in each zone | `route_table_per_zone = true`, and the output `route_table_ids` |
 | Logs in a central account | `flow_logs.s3` or `flow_logs.firehose` |
@@ -182,11 +182,13 @@ internet. Write rules for the tier if you need that control to pass.
 For an own range set `ipam_pool_id` and `cidr_block`. **To turn IPv6 off, use two applies:** first remove
 `ipv6_subnet_numbers`, then `ipv6`. AWS does not take the range away while a subnet uses it.
 
-#### S3 and DynamoDB endpoints
+#### S3, S3 Express and DynamoDB endpoints
 
 Each one has its own switch. They are free, all tiers use them, and traffic to S3 or DynamoDB in the same Region no longer
 goes through NAT.
 
+- **S3 Express has its own endpoint**, `s3express`: the one for S3 does not carry its traffic. It is for buckets of
+  `storage/s3/express`, and exists only in [Regions with S3 Express](https://docs.aws.amazon.com/AmazonS3/latest/userguide/directory-bucket-az-networking.html).
 - `policy` limits what can be reached. AWS wants `Principal = "*"` here; name roles with a condition on
   `aws:PrincipalArn`. The module refuses anything else.
 - If you allow only your own buckets, keep `prod-<region>-starport-layer-bucket`: Amazon ECR stores image layers there.
@@ -512,7 +514,8 @@ module "vpc" {
       })
     }
 
-    dynamodb = { enabled = true }
+    s3express = { enabled = true }
+    dynamodb  = { enabled = true }
   }
 
   flow_logs = {
@@ -632,7 +635,7 @@ The NAT kinds create one alarm for each zone of the gateway, named `<kind>_<zone
 | `ipv6` | `enabled` (`false`), `ipam_pool_id` and `cidr_block` for an own range, `egress_only_gateway` (`true`). | `object({...})` | `{}` | No |
 | `nat` | `mode` (`none`), `elastic_ips_per_zone` (`1`), `allocation_ids`, `zone`, `public_tier`. See [NAT](#nat-and-fixed-addresses). | `object({...})` | `{}` | No |
 | `network_acls` | Tier to `ingress` and `egress`, each a map of rules: `rule_number`, `action` (`allow`), `protocol` (`tcp`), `cidr_block` or `ipv6_cidr_block`, `from_port`, `to_port`, `icmp_type`, `icmp_code`. The lowest number wins. | `map(object({...}))` | `{}` | No |
-| `gateway_endpoints` | `s3` and `dynamodb`, each with `enabled` (`false`), `policy`, and `ip_address_type` (`ipv4`, or `dualstack` when every tier has IPv6). | `object({...})` | `{}` | No |
+| `gateway_endpoints` | `s3`, `s3express` and `dynamodb`, each with `enabled` (`false`), `policy`, and `ip_address_type` (`ipv4`, or `dualstack` when every tier has IPv6). | `object({...})` | `{}` | No |
 | `flow_logs` | `traffic_type` (`ALL`), `max_aggregation_interval` (`600`), `log_format`, `include_regional_nat_gateway` (`true`), `cloudwatch`, `s3`, `firehose`. Fields under [Flow logs](#flow-logs). | `object({...})` | `{}` | No |
 | `dhcp_options` | `domain_name`, `domain_name_servers` (`["AmazonProvidedDNS"]`), `ntp_servers`, `ipv6_address_preferred_lease_time`. | `object({...})` | `null` | No |
 | `encryption_control` | `mode` (`monitor` or `enforce`), `exclusions`. | `object({...})` | `null` | No |
@@ -666,7 +669,7 @@ routes, network ACLs and endpoints exist, so that a server does not start withou
 
 | Part | You pay |
 | --- | --- |
-| VPC, subnets, route tables, network ACLs, internet gateways, S3 and DynamoDB endpoints | Nothing |
+| VPC, subnets, route tables, network ACLs, internet gateways, S3, S3 Express and DynamoDB endpoints | Nothing |
 | `nat` | Each hour **for each zone**, also without traffic, and each GB. Three zones cost three times as much as `single_zone` |
 | Elastic IPs | Each hour for each address, in use or not |
 | Flow logs | Each GB that is written, and its storage. `REJECT` only, or S3, costs less |
