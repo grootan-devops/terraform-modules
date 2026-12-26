@@ -41,6 +41,8 @@ Each item names the file that owns the rule. The checklist states no rule of its
 ## Finish
 
 - [ ] The unit test covers every case in the table: file 07
+- [ ] Taking each optional setting away turns it off in AWS, or the README says that it does not: file 08
+- [ ] Metric names, dimensions, statistics and event fields are read from the AWS page, and its link is in the README: file 03
 - [ ] The sandbox test exists, and a person ran it before the first release: file 07
 - [ ] `make verify MODULE=<path>` passes, and every skipped scanner rule has a reason: file 07
 - [ ] Inputs for another account or Region are tested, on and off: file 07

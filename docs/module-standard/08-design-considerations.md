@@ -19,6 +19,13 @@ Work through these before writing code. Service names here are only examples.
   an ARN or ID as the key.
 - **Never let `count` or `for_each` depend on whether an ARN or ID is null.** An ARN of something that is created in the same run is
   unknown at plan, and the plan fails. Take an object such as `role = { arn = ... }`: the object is known, even if the ARN is not.
+  **`try()` and `can()` are unknown too, as soon as one value inside is:** write `var.x == null ? {} : var.x.y`, and not
+  `try(var.x.y, {})`. The gate runs each example with all IDs and ARNs unknown.
+- **Taking a setting away must turn it off.** Where an argument of the provider is optional and computed, `null` or a missing
+  block keeps what AWS has, and the plan shows nothing. Send the value that means off, such as `enabled = false`, `""` or `[]`. If there is
+  none, say so under Lifecycle in the README.
+- **What another resource uses must go last:** `create_before_destroy = true` on a policy, key, address or trust store. AWS refuses to
+  delete what is still in use, and then every later apply fails too.
   Test it once in the complete example, with a key and a role from the same run.
 - Outputs: file 04.
 

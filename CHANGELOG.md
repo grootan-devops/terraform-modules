@@ -21,20 +21,37 @@ changed, and AWS builds many resources again.** Read the README of a module befo
   `load-balancer` lets a Global Accelerator of another account in, `detective` accepts an invitation, and `iam/role` limits a service to organizations.
 - **Breaking:** `organization_id` is now `organization_ids` in `vpc-endpoint`, `vpc-lattice` (`access`) and `api-gateway/rest` (`access`), and `pull_from_organization_ids` in `ecr`.
 - `aws-ai-skill/`: a skill for AI tools that makes a project from "I am building this" and looks after it. It updates itself, works with the Agent Toolkit for AWS, finds the module
-  of an AWS service, compares rights with the code of an app, prepares the first start, explains a plan and finds errors. It uses only modules of this repository.
+  of an AWS service, compares rights with the code of an app, prepares the first start, explains a plan and finds errors. It uses only modules of this repository. For each module it takes the wiring from a blueprint, and features from the
+  example of the module: `catalog.py code` names both.
 - `blueprints/blank`: an empty start with keys, alarms, states and environments, for a system that no blueprint fits. `catalog.py fit` of the skill names the nearest start for a need.
-- `blueprints/online-shop`: a whole company in AWS as one example, with 67 modules in 12 layers and small code: a shop on EKS behind CloudFront, events, functions, APIs, an
+- `blueprints/online-shop`: a whole company in AWS as one example, with 67 modules in 12 layers: a shop on EKS behind CloudFront, events, functions, APIs, an
   assistant, search, nightly reports with Lake Formation and Redshift, a VPN and DNS to a warehouse, and monitoring. Each layer can be taken away.
 - `blueprints/many-accounts`: five accounts and two Regions that work together, with all 14 modules that connect accounts, networks and Regions. A folder in `envs/` is one account in one
   Region with its own `layers`. `blueprints/new.py` takes `--second-region` for it.
 - `blueprints/project/root.hcl`: `deploy_role_arn` in `env.hcl` takes a role in another account, and `second_region` in `project.hcl` gives each stack the provider `aws.second`.
 - The checks take every AWS login out of their environment and send calls to a closed door on the own computer, so that a missing mock can never reach an account.
 - `blueprints/account`: `watch` also takes `detective` and `macie`, `uses` turns on Resource Explorer and the settings for SES, CloudWatch traces, Bedrock and zone shifts, and
-  `lake_admin_arns` lets Lake Formation guard the tables. `blueprints/new.py` also copies `code/` and `tests/` of a blueprint, and lists roles, images and the model to look at.
+  `lake_admin_arns` lets Lake Formation guard the tables. `blueprints/new.py` also lists roles, images and the model to look at.
 - `tests/verify_blueprints.py` also finds a role that sends or reads encrypted data without a key, and an encrypted log group that the key of its layer does not allow. It works on layers
   side by side, and names settings and invented outputs that no layer uses any more.
+- A blueprint has only Terraform, its wiring and its values, and no programs and no tests. Its README says what your programs get and must do. The answers of AWS for the check are in
+  `tests/blueprints/`.
 - `blueprints/new.py add` adds an environment to a project. `tests/verify_blueprints.py --project` refuses resources that are not from our modules, and `--report` writes what each
   environment gets and what each role may do.
+- **An audit of all 125 modules**, each against the AWS documentation: every connection between modules, every right in 6,600 policy statements, every alarm and alert, and what happens when a setting goes. What it found is fixed:
+  - **A new project can be planned in one go.** 25 modules asked for an ARN or ID that did not exist yet. New forms: `compute/ecs` `existing_cluster = { arn }` in place of `cluster_arn`, `network/cloudfront` `logs.bucket = { arn, prefix }`,
+    `origins[*].vpc_origin = { id, account_id }`, `client_certificates.trust_store = { id }` and `static_ips.existing = { id }`, `compute/ec2` `single.elastic_ip.existing = { allocation_id }`, `security/detective` `accept_invitation_from = { graph_arn }`,
+    `security/security-lake` `notification = { https = { endpoint, method } }`, `analytics/pipeline` `redshift.secret = { arn }`, `observability/cloudwatch/network-monitoring` `flow_scope.existing = { arn }`, `account-settings/ecr` `ignore_pulls_by` with labels, and `network/vpc-endpoint` `opensearch_endpoints[*].kind`.
+    The gate now tests each example with IDs and ARNs that are made in the same apply.
+  - **Settings that did not turn off again:** `network/cloudfront` (`rollout`, `key_groups`, `grpc`, own policies and keys), `network/load-balancer` (mutual TLS, `sticky`, `minimum_healthy`), `network/vpc` (exclusions, endpoint policies, addresses of
+    the NAT gateway), `analytics/opensearch/domain` (`coordinator_nodes.enabled`).
+  - **Rights:** `security/iam/role` for S3 Access Grants with people of the directory, `integration/appsync/*` for tables and guardrails with your key (`dynamodb.kms_key_arn`, `bedrock.guardrail_kms_key_arn`), `compute/lambda` (`file_system.bucket_kms_key_arn`),
+    `observability/cloudwatch/log-group` lets CloudWatch call a function (`subscription_filters[*].function`), `security/config` for rules of the organization, `security/cloudtrail` for a trail of the delegated administrator, `analytics/glue` for crawlers with a queue.
+  - **Alarms and alerts that never came:** `security/cloudtrail` hears a sign-in as root in the three Regions where AWS records it (`alert_regions`), `analytics/glue` (`batch_time`), `analytics/opensearch/ingestion` (`refused_senders`), `compute/eks` (`waiting_pods`),
+    `network/load-balancer` (`no_healthy_target` without any target), `security/guardduty` (new event `scan_stopped`), `integration/sns` takes the configuration set of SES as a publisher.
+  - **Backups:** `storage/backup` `air_gapped` makes a real second backup, and `reports_role_arn` lets the reports into a bucket.
+  - `compute/lambda`: a release by a pipeline no longer brings the first code back. `network/waf` protects Amplify apps with `scope = "cloudfront"`. `network/client-vpn` `allow_single_zone` for dev. `observability/cloudwatch/cross-account-observability` takes a stream in another Region.
+  - **READMEs that led to an error:** who calls a function gets `alias_arn`, zero-ETL from Aurora and RDS, proxies with secrets of your own key, log buckets with `ready`, and names for CloudFront origins.
 - `modules/aws/catalog.json` also has the AWS service and the resources of each module, and the services that have no module on purpose.
 - `storage/s3/standard`: new outputs `reader_policy_json` and `writer_policy_json`.
 - `network/waf`: `upload_paths` names the paths that may take files and bodies above 8 KB. They stay blocked everywhere else.

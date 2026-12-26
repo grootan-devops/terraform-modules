@@ -4,8 +4,15 @@ Only open work. What is built is in the README of each module, in the table "Bas
 
 ## Needs a sandbox run first
 
-- [ ] Each blueprint once in a sandbox account, as in [blueprints/SANDBOX.md](blueprints/SANDBOX.md). Start with `serverless-api`, then `worker`, `web-app`, `account`, `data-lake`, `ai-agent`, and last `online-shop` and `many-accounts`
+- [ ] Each blueprint once in a sandbox account, as in [tests/blueprints/SANDBOX.md](tests/blueprints/SANDBOX.md). Start with `serverless-api`, then `worker`, `web-app`, `account`, `data-lake`, `ai-agent`, and last `online-shop` and `many-accounts`
 - [ ] Run the sandbox test of every module once in a test account, before the first release. None has run in AWS yet
+- [ ] EventBridge and an encrypted queue: AWS shows no condition for the key. The examples use `aws:PrincipalIsAWSService`. Look if a message arrives, in `integration/sqs`, `integration/eventbridge/*` and `compute/batch`
+- [ ] `network/cloudfront`: take away `rollout`, a cache policy, a key group and gRPC, and look that a second plan is empty. `network/load-balancer`: take away mutual TLS and the trust store
+- [ ] `ai/agentcore/agent`: a harness may write a log policy for the whole account, because the AWS guide shows it so. Look if its own log group is enough for the stream `spans`
+- [ ] `storage/backup`: the daily report arrives in the bucket, and a copy reaches the air-gapped vault
+- [ ] `security/guardduty`: does the scan of a bucket go on after an apply of `storage/s3/standard` with `notifications`?
+- [ ] `database/rds/instance`: a Db2 `database_name` with more than 8 letters. Two AWS pages say 8, one says 64
+- [ ] `network/arc`: `rds_create_replica` for a database with your own key
 - [ ] `website-monitoring`: AWS creates the log group of a canary with a random name, without our key and end date. Set 3 days by hand after
   the first apply, see its README
 - [ ] `network-monitoring`: confirm that Internet Monitor uses the log groups that the module creates first
@@ -19,7 +26,7 @@ Only open work. What is built is in the README of each module, in the table "Bas
   WAN and the concentrator, which CloudFormation allows but describes only in its schema
 - [ ] `storage/s3/standard`: try the logs of Global Accelerator, `min_tls_version = "1.3"` with log services, and a copy to another account
 - [ ] `storage/s3/table`: try a copy to another Region in two applies, and `force_destroy` with copied tables
-- [ ] `account-settings/s3`: try the Lake Formation role, and the message when somebody changes the account block
+- [ ] `account-settings/s3`: try the Lake Formation role
 - [ ] `security/secrets-manager`: look if the messages of a failed rotation and a failed copy arrive (the field `additionalEventData.SecretId` is a
   guess), if AWS takes a rotation on an empty secret, and `*` with `aws:PrincipalOrgID`
 - [ ] `integration/ses/sending`: in the SES sandbox AWS may also check a right on the receiver. Look if `sender_policy_json` is enough there
@@ -36,7 +43,7 @@ Only open work. What is built is in the README of each module, in the table "Bas
 - [ ] `integration/sqs`: try `redrive_sources` with a queue that does not exist yet, and the change from `aws_key` to your own key
 - [ ] `integration/eventbridge/rules`: look if the bus loses its old key after a change to `aws_key`, if the replication role works, and which form of
   `input` Run Command takes
-- [ ] `integration/eventbridge/event-bus`: several subscribers in one apply, the dimension of the publish metrics, and `kms:Decrypt` for publishers
+- [ ] `integration/eventbridge/event-bus`: several subscribers in one apply, `kms:Decrypt` for publishers, the statement for encrypted subscriber logs, and if the call of ECS takes field names with a capital letter
 - [ ] `integration/eventbridge/scheduler`: does the dead-letter queue work without `scheduler.amazonaws.com` in its key policy?
 - [ ] `integration/eventbridge/pipe`: a second plan while the log is `OFF`, the rights for each target, and the log group of Kafka and MQ sources
 - [ ] `integration/step-functions`: the source ARN for distributed Maps, and logs that are turned on right after the role changed
@@ -93,7 +100,7 @@ Only open work. What is built is in the README of each module, in the table "Bas
 - [ ] `account-settings/resilience`: stop the failure tests and allow them again
 - [ ] `account-settings/backup`: a second plan that shows no change, also in a Region that lacks a service
 - [ ] `security/config`: turn on all services once in a test account. Look which rules AWS refuses without a value, and if the apply of several hundred rules is too fast for AWS
-- [ ] `security/cloudtrail`: an organization trail, network events, and if `root_used` arrives in us-east-1
+- [ ] `security/cloudtrail`: an organization trail, also from the delegated administrator with `logs`, network events, and a sign-in as root that reaches the topic from another Region
 - [ ] `security/guardduty`: the extras that AWS turns on by itself, a scan of a file with a test virus, and `ai_protection` in a Region that has it
 - [ ] `security/macie`: a job with `sample_percent = 1`, and if automated discovery is on after the first apply
 - [ ] `account-settings/data-catalog`: the encryption role with a table that a user without key rights opens, if Glue sends `aws:SourceAccount` for it, a second plan with `aws_key` that shows no change, a change of `default_access` both ways, `cross_account_version = 5` and then a destroy, a role of another account through `catalog_access`, and the alerts

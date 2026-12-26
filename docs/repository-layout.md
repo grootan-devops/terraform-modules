@@ -17,8 +17,17 @@ terraform-modules/
 │   ├── terragrunt.md                   # The Terragrunt live-repository layout
 │   └── testing.md                      # make verify, the gate, test levels and test shapes
 ├── aws-ai-skill/                       # Skill for AI tools: makes a project from "I am building this", and looks after it
-├── blueprints/                         # Whole projects for common systems, and new.py, which makes a project from one
+├── blueprints/                         # Whole projects for common systems, for developers and AI tools. No programs, no tests
+│   ├── new.py                          # Makes a project from one of them
+│   ├── project/                        # What every project gets: root.hcl, rules for AI tools
+│   └── <name>/                         # Such as web-app
+│       ├── README.md                   # What it is for, the steps, what your programs get and must do
+│       ├── project.hcl                 # What is the same in every environment
+│       ├── envs/<environment>/env.hcl  # What differs: account, Region, sizes
+│       ├── stacks/<layer>/             # Terraform: the modules of one layer, with a state of its own
+│       └── layers/<layer>.hcl          # What a layer gets from the settings and from other layers
 ├── tests/                              # The gate, the catalog of contracts, and mock answers of AWS
+│   └── blueprints/                     # Answers that only one blueprint needs, and the guide for a sandbox account
 └── modules/
     ├── aws/                            # AWS infrastructure modules. README.md lists all, catalog.json has their contracts
     │   ├── <group>/                    # Such as network, security, database. README.md says what each module does

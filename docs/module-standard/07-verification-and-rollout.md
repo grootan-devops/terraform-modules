@@ -19,10 +19,26 @@ not tested.
 | Contract | "Connects to" or "Values by environment" names an input, output or module that does not exist, or the catalog is old |
 | Values | The module refuses the values of one level: the gate plans the module once for each level |
 | Example | `examples/main.tf` cannot be applied with the mock answers in `tests/mocks/aws.tfmock.hcl` |
+| New project | The example does not work when its IDs and ARNs are made in the same apply: a `count` or `for_each` asks for a value that nobody knows yet. Ask if an object is null, such as `role = { arn }`, and not if its ARN is. `try()` and `can()` do not help |
 
 - It needs `terraform`, `tflint`, `trivy` and `terraform-docs`, and fails if one is missing.
 - Terraform runs in a scratch copy with mock providers. The gate never calls AWS.
 - The sandbox test is not part of the gate, because it creates real resources.
+
+## The check of the blueprints
+
+`make blueprints` runs it, and `make verify` without `MODULE` too. It makes a project from each blueprint, as a developer does, and never calls AWS:
+
+| Step | Fails when |
+| --- | --- |
+| Shape | Environments have different settings, a setting makes security a choice, an output that a layer wants does not exist, or nobody uses a setting or an invented output |
+| Only our modules | There is a `resource` block, a provisioner, or a module that is not ours, or modules of several releases. `central-firewall` alone may have resources, because there is no module for the firewall |
+| `fmt`, `tflint`, `trivy` | As for a module |
+| Apply with mock answers | A layer of an environment does not take the outputs of the layers before, or a module refuses a value. Settings of `second_step` are tried off and on |
+| Names | Two environments in one account make a resource with the same name |
+| Keys | A role sends or reads encrypted data without a right to the key, or a key does not allow an encrypted log group |
+
+It does not find any other missing right, and not what only AWS knows. For that a person [tries it in a sandbox account](../../tests/blueprints/SANDBOX.md).
 
 ## Scanner rules
 

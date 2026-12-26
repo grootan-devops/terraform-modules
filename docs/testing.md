@@ -4,14 +4,27 @@
 
 ```bash
 make verify MODULE=modules/aws/security/kms   # everything, for one module
-make verify                                   # everything, for every module
+make verify                                   # everything, for every module and every blueprint
 make contracts                                # contract checks only, no tools required
+make blueprints                               # only the blueprints
 ```
 
 `make verify` needs `terraform`, `tflint`, `trivy` and `terraform-docs`, and `terragrunt` for the blueprints. What each step checks is in
 [file 07 of the module standard](module-standard/07-verification-and-rollout.md). Terraform runs in a
 scratch copy, so nothing is written to the working tree. `JOBS=8` checks eight modules at a time, and `PART=2/6` only a part of all
 modules, as the pipeline does.
+
+### Check a blueprint or a project
+
+```bash
+python3 tests/verify_blueprints.py --blueprint web-app --blueprint worker   # only these
+python3 tests/verify_blueprints.py --static-only                            # no tools, some seconds
+python3 tests/verify_blueprints.py --project ../shop-infra                  # a project that blueprints/new.py made
+```
+
+Run it after a change in `blueprints/`, and after a change of a module that a blueprint uses: `make verify MODULE=...` leaves the blueprints out. What it checks is
+in [file 07](module-standard/07-verification-and-rollout.md#the-check-of-the-blueprints). A blueprint has no tests in its folder: the answers of AWS that it needs, and the guide for
+[a try in a sandbox account](../tests/blueprints/SANDBOX.md), are in `tests/blueprints/`.
 
 The rules of the gate for AWS modules are only there. For OneUptime (`modules/oneuptime`) these differ:
 
