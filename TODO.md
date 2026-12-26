@@ -4,7 +4,7 @@ Only open work. What is built is in the README of each module, in the table "Bas
 
 ## Needs a sandbox run first
 
-- [ ] Each pattern once in a sandbox account, as in [patterns/SANDBOX.md](patterns/SANDBOX.md). Start with `serverless-api`, then `worker`, `web-app`, `account`, `data-lake`, `ai-agent`
+- [ ] Each pattern once in a sandbox account, as in [patterns/SANDBOX.md](patterns/SANDBOX.md). Start with `serverless-api`, then `worker`, `web-app`, `account`, `data-lake`, `ai-agent`, and last `online-shop` and `many-accounts`
 - [ ] Run the sandbox test of every module once in a test account, before the first release. None has run in AWS yet
 - [ ] `website-monitoring`: AWS creates the log group of a canary with a random name, without our key and end date. Set 3 days by hand after
   the first apply, see its README

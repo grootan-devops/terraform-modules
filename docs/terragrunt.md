@@ -59,6 +59,19 @@ config = {
 | One account, each environment in its own Region | `--envs dev@eu-west-1,prod@eu-central-1 --accounts 111122223333` |
 | One environment in two Regions | `--envs dev,prod@eu-west-1,prod@us-east-1`. The second one gets the folder `envs/prod-us-east-1` and its own domain name |
 | An account for each group of environments | `--accounts dev=111122223333,prod=444455556666` |
+| Accounts and Regions **that work together**: a shared network, one place for logs and backups, the same data in two Regions | The pattern [`many-accounts`](../patterns/many-accounts/README.md), with `--second-region` |
+
+The first four are separate copies: they share no network and no data.
+
+**How you log in:**
+
+| You have | Do |
+| --- | --- |
+| One account, or a profile for each | `AWS_PROFILE=shop-prod terragrunt apply`. Make the profiles once with `aws configure sso` |
+| One login for several accounts | `deploy_role_arn = "arn:aws:iam::<account>:role/<role>"` in `env.hcl`. Terragrunt takes this role first, also to read outputs of a folder in another account. The role must trust your login |
+| A pipeline | A role without keys: `pipelines` of the pattern [`account`](../patterns/account/README.md) |
+
+Never write an access key into a file: it never expires, and the file is in Git.
 
 **Names never collide**, because each one has the application, the environment and, for global things such as IAM roles, the Region in it. The
 gate proves it: it puts all environments into one account and prod into two Regions, and compares all names.

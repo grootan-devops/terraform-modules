@@ -20,6 +20,22 @@ changed, and AWS builds many resources again.** Read the README of a module befo
   organization (`central_logs`), `cloudwatch/export` delivers logs between accounts, `vpc-endpoint` reaches OpenSearch and Redshift of other accounts,
   `load-balancer` lets a Global Accelerator of another account in, `detective` accepts an invitation, and `iam/role` limits a service to organizations.
 - **Breaking:** `organization_id` is now `organization_ids` in `vpc-endpoint`, `vpc-lattice` (`access`) and `api-gateway/rest` (`access`), and `pull_from_organization_ids` in `ecr`.
+- `aws-ai-skill/`: a skill for AI tools that makes a project from "I am building this" and looks after it. It updates itself, works with the Agent Toolkit for AWS, finds the module
+  of an AWS service, compares rights with the code of an app, prepares the first start, explains a plan and finds errors. It uses only modules of this repository.
+- `patterns/blank`: an empty start with keys, alarms, states and environments, for a system that no pattern fits. `catalog.py fit` of the skill names the nearest start for a need.
+- `patterns/online-shop`: a whole company in AWS as one example, with 67 modules in 12 layers and small code: a shop on EKS behind CloudFront, events, functions, APIs, an
+  assistant, search, nightly reports with Lake Formation and Redshift, a VPN and DNS to a warehouse, and monitoring. Each layer can be taken away.
+- `patterns/many-accounts`: five accounts and two Regions that work together, with all 14 modules that connect accounts, networks and Regions. A folder in `envs/` is one account in one
+  Region with its own `layers`. `patterns/new.py` takes `--second-region` for it.
+- `patterns/project/root.hcl`: `deploy_role_arn` in `env.hcl` takes a role in another account, and `second_region` in `project.hcl` gives each stack the provider `aws.second`.
+- The checks take every AWS login out of their environment and send calls to a closed door on the own computer, so that a missing mock can never reach an account.
+- `patterns/account`: `watch` also takes `detective` and `macie`, `uses` turns on Resource Explorer and the settings for SES, CloudWatch traces, Bedrock and zone shifts, and
+  `lake_admin_arns` lets Lake Formation guard the tables. `patterns/new.py` also copies `code/` and `tests/` of a pattern, and lists roles, images and the model to look at.
+- `tests/verify_patterns.py` also finds a role that sends or reads encrypted data without a key, and an encrypted log group that the key of its layer does not allow. It works on layers
+  side by side, and names settings and invented outputs that no layer uses any more.
+- `patterns/new.py add` adds an environment to a project. `tests/verify_patterns.py --project` refuses resources that are not from our modules, and `--report` writes what each
+  environment gets and what each role may do.
+- `modules/aws/catalog.json` also has the AWS service and the resources of each module, and the services that have no module on purpose.
 - `storage/s3/standard`: new outputs `reader_policy_json` and `writer_policy_json`.
 - `network/waf`: `upload_paths` names the paths that may take files and bodies above 8 KB. They stay blocked everywhere else.
 - `analytics/glue`: `linked_databases` makes tables of another account or Region usable like your own.
