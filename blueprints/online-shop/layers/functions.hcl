@@ -77,7 +77,6 @@ inputs = {
   pipeline_role_arns    = local.env.pipeline_role_arns
   functions             = local.env.functions
   purchasing_email      = local.env.purchasing_email
-  sample_stock          = local.env.sample_stock
   tax_export_image      = local.env.tax_export_image
   spot                  = local.env.spot
   tracing               = local.env.tracing

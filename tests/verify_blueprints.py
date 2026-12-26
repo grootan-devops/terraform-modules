@@ -209,11 +209,17 @@ def scan(directory):
     )
 
 
+def answers_of(blueprint, layer):
+    """Answers of AWS that only this layer needs: a project has them in tests/, a blueprint in tests/blueprints/ of this repository."""
+    folder = verify.ROOT / "tests/blueprints" / blueprint.name if blueprint.parent == BLUEPRINTS else blueprint / "tests"
+    return folder / f"{layer}.auto.hcl"
+
+
 def single_checks(blueprint, scratch):
     directory = scratch / "blueprints" / blueprint.name
     scan(directory)
     answers = verify.mock_answers(directory, scratch, (directory / "main.tf").read_text())
-    extra = directory / "tests/main.auto.hcl"
+    extra = answers_of(blueprint, "main")
     if extra.is_file():
         answers.append(extra.read_text())
     (directory / "blueprint.tftest.hcl").write_text("\n".join([*answers, 'run "blueprint" {\n  command = apply\n}\n']))
@@ -436,7 +442,8 @@ def without_key(state, text):
     for role in roles_in(state):
         allowed = [str(action).lower() for item in role["statements"] if item.get("Effect") == "Allow" for action in as_list(item.get("Action"))]
         uses = [action for action in KEYED if any(fnmatch.fnmatchcase(action.lower(), pattern) for pattern in allowed)]
-        call = role["module"].split(".")[1].partition("[")[0]
+        # A role outside of a module has no address of one.
+        call = role["module"].partition("module.")[2].partition(".")[0].partition("[")[0] or "main"
         if uses and not any(action.startswith("kms:") or action == "*" for action in allowed) and f"# no key needed: {call}" not in text:
             found.append(
                 f"the role {role['name']} of module.{call} may use {', '.join(uses)}, and no key. Give the module the key of the other side, such as"
@@ -528,6 +535,12 @@ def report_of(project, chain):
     return re.sub(rf"\b{stand_in(application)}\b", application, report) + "\n"
 
 
+def at_home(text, home, first_region):
+    """Invented ARNs in the account and Region of one environment. They are in the first Region of the project, or still in the one of the blueprint."""
+    account, region = home
+    return text.replace(first_region, region).replace(verify.MOCKS_REGION, region).replace(verify.MOCKS_ACCOUNT, account)
+
+
 def zones_in(value, name=""):
     """Zones of an input named zones, also inside another one, such as network = { zones = [...] }."""
     if isinstance(value, dict):
@@ -552,11 +565,9 @@ def stack_checks(blueprint, scratch, layer, chain=None):
         home = tuple(re.search(rf'{key}\s*=\s*\[?"([^"]+)"', providers).group(1) for key in ("allowed_account_ids", "region"))
         homes[name] = home
         # The mock outputs of the layers before are all in one place. Move them to the place of this environment.
-        first = next(iter(homes.values()))
-        # In a project of another Region they are still in the one of the blueprint.
         moved = json.dumps(config["inputs"])
         if not placed:
-            moved = moved.replace(first[1], home[1]).replace(verify.MOCKS_REGION, home[1]).replace(verify.MOCKS_ACCOUNT, home[0])
+            moved = at_home(moved, home, next(iter(homes.values()))[1])
         before = {}
         # A place reads outputs of other places. Its own layers win.
         for place in [*(chain or {}).values(), (chain or {}).get(name, {})] if placed else [(chain or {}).get(name, {})]:
@@ -579,7 +590,7 @@ def stack_checks(blueprint, scratch, layer, chain=None):
         )
     # The answers need the values of all environments, such as the names of their certificates.
     known = "\n".join(f'variable "{key}" {{\n  default = {" ".join(found)}\n}}\n' for key, found in texts.items())
-    extra = blueprint / "tests" / f"{layer}.auto.hcl"
+    extra = answers_of(blueprint, layer)
     scan(stack)
     # Each account and Region answers for itself, so it has a test file of its own.
     for (account, region), (providers, runs) in groups.items():
@@ -590,7 +601,8 @@ def stack_checks(blueprint, scratch, layer, chain=None):
         if wanted != made:
             raise AssertionError(f"root.hcl makes {wanted} providers, and {made} of them have a mock. Terraform does not start like this")
         if extra.is_file():
-            answers.append(extra.read_text())
+            text = extra.read_text()
+            answers.append(text if placed else at_home(text, (account, region), next(iter(homes.values()))[1]))
         (stack / "providers.tf").write_text(providers)
         (stack / f"{account}-{region}.tftest.hcl").write_text("\n".join([*answers, *runs]))
     verify.run(["terraform", "init", "-backend=false", "-input=false"], stack)

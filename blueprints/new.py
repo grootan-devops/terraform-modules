@@ -215,10 +215,10 @@ def write_project(blueprint, target, values, application, region, version, accou
     target.mkdir(parents=True, exist_ok=True)
     for folder in ("stacks", "layers"):
         shutil.copytree(blueprint / folder, target / folder, ignore=shutil.ignore_patterns(".terra*"))
-    # Code of functions and jobs, and the answers that the check needs for some layers.
-    for folder in ("code", "tests"):
-        if (blueprint / folder).is_dir():
-            shutil.copytree(blueprint / folder, target / folder, ignore=shutil.ignore_patterns("__pycache__"))
+    # Answers of AWS that the check needs for some layers. A blueprint has nothing for tests itself.
+    answers = BLUEPRINTS.parent / "tests/blueprints" / blueprint.name
+    if answers.is_dir():
+        shutil.copytree(answers, target / "tests")
     shutil.copy(blueprint / "project.hcl", target / "project.hcl")
     shutil.copy(BLUEPRINTS / "project/root.hcl", target / "root.hcl")
     shutil.copy(BLUEPRINTS / "project/gitignore", target / ".gitignore")

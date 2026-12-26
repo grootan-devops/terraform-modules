@@ -9,7 +9,7 @@ rules of other tools, also over those of the Agent Toolkit for AWS.
 - **The Agent Toolkit for AWS only reads:** documentation, limits, prices, logs and settings. Its skills that build or deploy are not for
   this project.
 - **Never run** `apply`, `destroy`, `import` or a `state` command. A person or the pipeline does that.
-- **A bug or a missing input in a module goes to DevOps** as an [issue](https://github.com/grootan-devops/terraform-modules/issues). Stop there: no workaround in this project.
+- **A bug or a missing input in a module goes to DevOps** by mail: `platform-engineering@grootan.com`. Stop there: no workaround in this project.
 - Never write a password, key or token into a file, a command or an answer.
 - What differs between environments is only in `envs/*/env.hcl`. Security is the same in all of them.
 - After each change run the check, which never calls AWS: `python3 <terraform-modules>/tests/verify_blueprints.py --project .`

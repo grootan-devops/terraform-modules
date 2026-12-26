@@ -26,7 +26,7 @@ cd /tmp/sbx-api/envs/dev/data && terragrunt apply --backend-bootstrap
 cd ../app && terragrunt apply
 ```
 
-Read each plan before you say yes. **An error here is a result:** copy it into [`TODO.md`](../TODO.md) with the module and the message.
+Read each plan before you say yes. **An error here is a result:** copy it into [`TODO.md`](../../TODO.md) with the module and the message.
 
 ## 3. Check
 
@@ -39,12 +39,12 @@ Read each plan before you say yes. **An error here is a result:** copy it into [
 
 | Blueprint | Checks |
 | --- | --- |
-| `serverless-api` | `curl -i https://<domain>/health` answers 500: the starter fails on purpose. Any other path answers 401. Release a small function as in [`compute/lambda`](../modules/aws/compute/lambda/README.md), then `/health` answers 200. The function writes an item to `TABLE_NAME`. With a token of a test user another path answers 200 |
+| `serverless-api` | `curl -i https://<domain>/health` answers 500: the starter fails on purpose. Any other path answers 401. Release a small function as in [`compute/lambda`](../../modules/aws/compute/lambda/README.md), then `/health` answers 200. The function writes an item to `TABLE_NAME`. With a token of a test user another path answers 200 |
 | `worker` | Release a function, set `take_jobs = true`. A file in the bucket `incoming` starts it, and a result is in `results`. A job that fails five times is in the dead-letter queue, and the alarm arrives |
 | `data-lake` | First the blueprint `account` with `data_lake = true`. A file in `landing/` and one run: rows are in `gold`, and `SELECT` works in Athena with the workgroup of the blueprint |
 | `ai-agent` | First access to the model. A document, one sync, one question: the answer comes from the document. A question that breaks a rule is refused |
 | `web-app` | Steps 1 to 5 of its README. `https://<domain>` answers 200, `http://` leads to HTTPS, the app logs in to the database with IAM and writes a file. A new `image` replaces the copies without an error for users |
-| `online-shop` | **Only for some hours: it costs money by the hour.** First `account`, as in its README. Then with `envs dev` steps 1 to 7: an `OrderPaid` event on the bus sends a mail with the invoice and writes a file into `invoices/`, a price list with key and token changes a product, the assistant answers from a manual, `nightly` ends without an error, and `terragrunt output` of `reports` names the workgroup for analysts, where `SELECT email` fails. With `envs prod` try a VPN device in place of a warehouse |
+| `online-shop` | **Only for some hours: it costs money by the hour.** First `account`, as in its README. Then with `envs dev` steps 1 to 7, with small functions of your own for `payment`, `invoice` and `prices`: an `OrderPaid` event on the bus sends a mail with the invoice and writes a file into `invoices/`, a price list with key and token changes a product, the assistant answers from a manual, `nightly` ends without an error, and `terragrunt output` of `reports` names the workgroup for analysts, where `SELECT email` fails. With `envs prod` try a VPN device in place of a warehouse |
 | `many-accounts` | **Needs an account that has no organization yet, and new accounts cannot be closed at once.** Steps 1 to 8 of its README with `dev` only: a server in dev reaches the shared endpoints and finds no way to prod, a network with a wrong range is refused, and the trail writes files into the security account. Then prod for some hours: a cart written in Europe is there in America, and with `home_traffic = 0` the shop still answers |
 | `account` | **Only in an empty account:** it changes settings of the whole account. Log in as root: a message arrives. Upload an image: the scan result arrives |
 
@@ -66,7 +66,7 @@ The last command must show only KMS keys: they are deleted after 7 days. Delete 
 
 ## 6. Write it down
 
-In [`TODO.md`](../TODO.md): the blueprint, the commit, the Region, the date, and what differed from the table. Then the blueprint may say "ran in
+In [`TODO.md`](../../TODO.md): the blueprint, the commit, the Region, the date, and what differed from the table. Then the blueprint may say "ran in
 AWS" in its README in place of "Nothing of this has run in AWS yet".
 
-[Blueprints](README.md)
+[Blueprints](../../blueprints/README.md)

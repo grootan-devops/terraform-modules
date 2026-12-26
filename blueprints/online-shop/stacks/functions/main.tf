@@ -79,7 +79,23 @@ module "live" {
   subscribe_with = ["cognito"]
 
   # Each customer hears only news about the own orders: /orders/<id of the customer>.
-  channels = { orders = { code = file("${path.module}/handlers/orders.js") } }
+  channels = {
+    orders = {
+      code = <<-JS
+        import { util } from '@aws-appsync/utils';
+
+        export function onPublish(ctx) {
+          return ctx.events;
+        }
+
+        export function onSubscribe(ctx) {
+          if (ctx.info.channel.path !== `/orders/$${ctx.identity.sub}`) {
+            util.unauthorized();
+          }
+        }
+      JS
+    }
+  }
 
   kms_key_arn = module.key.arn
   api_logs    = merge({ create = true }, local.logs)
@@ -198,10 +214,10 @@ module "stock" {
   timeout     = var.function_timeout
   network     = local.network
 
-  # Without a warehouse only an environment with sample_stock gets numbers, and they are invented.
+  # Without a warehouse the function gets no address, and nothing starts it.
   environment_variables = merge(
     { STOCK_TABLE = var.tables["stock"].name, LOW_BELOW = tostring(var.low_stock_below) },
-    local.warehouse == null ? (var.sample_stock ? { SAMPLE_STOCK = "yes" } : {}) : { STOCK_URL = local.warehouse.stock_url, STOCK_SECRET_ARN = var.secret_arns["stock"] },
+    local.warehouse == null ? {} : { STOCK_URL = local.warehouse.stock_url, STOCK_SECRET_ARN = var.secret_arns["stock"] },
   )
   secrets         = local.warehouse == null ? {} : { login = { arn = var.secret_arns["stock"], kms_key_arn = var.secrets_key_arn } }
   inline_policies = { stock = var.tables["stock"].writer_policy_json }
@@ -261,7 +277,7 @@ module "schedules" {
       description = "Ask the warehouse for the stock."
       expression  = var.stock_schedule
       timezone    = var.timezone
-      enabled     = var.code_released && (local.warehouse != null || var.sample_stock)
+      enabled     = var.code_released && local.warehouse != null
       target      = { type = "lambda", arn = module.stock.alias_arn }
     }
   }

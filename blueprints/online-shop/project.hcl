@@ -2,8 +2,8 @@ locals {
   application = "shop"
 
   # Off at the first apply. Turn them on in env.hcl later, each when it is ready: mail_ready when AWS has verified the domain and lets you
-  # write to real addresses, connect_warehouse when the keys of the VPN are stored, and code_released when your pipeline has released the
-  # code of code/. The check tries them together.
+  # write to real addresses, connect_warehouse when the keys of the VPN are stored, and code_released when your pipeline has released your
+  # code. The check tries them together.
   second_step = {
     mail_ready        = true
     connect_warehouse = true
@@ -43,13 +43,24 @@ locals {
   # Port of the old label program on its server.
   label_port = 9100
 
-  # When this server installs patches, and when it takes the newest label program, in UTC.
-  patch_schedule         = "cron(0 2 ? * SUN *)"
-  label_restart_schedule = "cron(0 4 ? * MON *)"
+  # When this server installs patches, in UTC.
+  patch_schedule = "cron(0 2 ? * SUN *)"
 
   # The VPN for the team: its addresses, and the groups of the company login that may use it.
   team_cidr_block = "172.16.0.0/22"
   team_groups     = ["shop-engineers"]
+
+  # SAML metadata of the VPN app in your company login, such as Entra ID or Okta. They are public. This is a placeholder: put yours here.
+  company_login = <<-XML
+    <EntityDescriptor xmlns="urn:oasis:names:tc:SAML:2.0:metadata" entityID="https://login.example.com/vpn">
+      <IDPSSODescriptor protocolSupportEnumeration="urn:oasis:names:tc:SAML:2.0:protocol">
+        <KeyDescriptor use="signing"><KeyInfo xmlns="http://www.w3.org/2000/09/xmldsig#"><X509Data>
+          <X509Certificate>${join("", formatlist("PLACEHOLDER%03d", range(60)))}</X509Certificate>
+        </X509Data></KeyInfo></KeyDescriptor>
+        <SingleSignOnService Binding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-Redirect" Location="https://login.example.com/vpn"/>
+      </IDPSSODescriptor>
+    </EntityDescriptor>
+  XML
 
   # Domains that nothing in the network may ask for, besides those that AWS finds by their behavior.
   blocked_domains = []

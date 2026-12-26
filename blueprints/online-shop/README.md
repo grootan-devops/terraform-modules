@@ -67,52 +67,65 @@ You need: a domain in Route 53, a company login that speaks SAML, an image of yo
 
 1. **The account**, once: the project [`account`](../account/README.md) with `data_lake = true` and `uses` with `inventory`, `mail`, `traces`, `zone-shifts` and `ai`
    in `project.hcl`. In `env.hcl` name the role that runs Terraform in `lake_admin_arns`, and add `macie` and `detective` to `watch` if you want them.
-2. **The project:** make it with [`new.py`](../new.py), and set the values that it lists. Replace `code/company-login.xml` with the file of your company login.
+2. **The project:** make it with [`new.py`](../new.py), and set the values that it lists. `company_login` in `project.hcl` takes the SAML metadata of your company login.
 3. `cd envs/dev/network && terragrunt apply --backend-bootstrap`. The option makes the bucket for the state, once for each account. Click the link in the mail,
    if there is an `alarm_email`. Then `cd ../access && terragrunt apply`.
 4. **Fill the secrets** that `access` made. They are in the output `secret_arns`, and the description of each one says what belongs in it.
 5. `cd ../data && terragrunt apply`. Add its output `key_arn` to `lake_key_arns` in the project `account`, and apply that one again.
-   Then run [`code/database.sql`](code/database.sql) once in the query editor of RDS.
+   Then make the [database user](#your-code) once in the query editor of RDS.
 6. `terragrunt apply` in the other layers, in this order: `dns`, `search`, `functions`, `assistant`, `api`, `reports`, `platform`, `servers`, `monitoring`.
-7. **Release your code:** see [the next part](#the-code).
+7. **Release your code:** see [the next part](#your-code).
 8. **Turn on the second steps** in `env.hcl`, each when it is ready, and apply all layers again in the same order:
 
    | Setting | Ready when |
    | --- | --- |
-   | `code_released` | The functions, the jobs and the label program are released |
+   | `code_released` | Your functions and jobs are released |
    | `mail_ready` | AWS verified the domain and [let you write to real addresses](../../modules/aws/integration/ses/sending/README.md#leave-the-sandbox) |
    | `connect_warehouse` | The secret `warehouse` has the two keys of the VPN, and the people there know about it. They enter the same keys in their device, and the output `inbound_addresses` of `dns` in their DNS server |
 
-9. **Load the first products** into the table `products`, and the pictures and manuals into their buckets.
+9. **Load the first products** into the table `products`, the pictures into their bucket, and the manuals into the output `manuals_bucket` of `assistant`.
 
-## The code
+## Your code
 
-[`code/`](code) is small, so that the example is real. The shop itself is your app.
+This blueprint has no programs, only what they run on. Your team writes and releases them: [functions](../../modules/aws/compute/lambda/README.md#who-releases-the-code), with a role for your
+pipeline in `pipeline_role_arns`. Until then each function has a starter that fails on purpose.
 
-| Folder | What | Goes to |
+| Program | It gets | It must |
 | --- | --- | --- |
-| `functions/` | `invoice`, `payment`, `order_status`, `stock`, `prices`, `best_sellers`, and what they share in `common` | `build.sh` packs each one into `dist/`. Then [release it](../../modules/aws/compute/lambda/README.md#who-releases-the-code). With `pipeline_role_arns` your pipeline has a role for exactly that |
-| `glue/` | The two Spark jobs | `s3://<files bucket>/code/glue/` |
-| `servers/labels.py` | Stand-in for the old label program | `s3://<files bucket>/code/servers/` |
-| `canaries/` | Opens the home page every five minutes | `dist/home.zip` to `s3://<files bucket>/code/canaries/` |
-| `tax_export/` | Container for the monthly file | An image in ECR: `tax_export_image` in `env.hcl` |
-| `manuals/` | Two short manuals to try the assistant | The output `manuals_bucket` of `assistant` |
-| `kubernetes/` | [`shop.yaml`](code/kubernetes/shop.yaml) for your app, and [what the cluster needs once](code/kubernetes/controllers.md) | `kubectl`, over the VPN |
+| Function `payment` | A message of the payment company over the API, and `{"action": "refund", "order": "<number>"}` from the workflow of the returns | **Check the signature with the key in `PAYMENT_SECRET_ARN` before it reads anything.** Change the order, then send `OrderPaid` or `OrderRefunded`. The same message may come twice |
+| Function `invoice` | Messages of a queue, each with an event `OrderPaid` in `detail` | Write the invoice into `INVOICES_BUCKET`, mail a link to the shop and never to the bucket, tell the browser. Return `batchItemFailures`, so that one bad order does not stop the others |
+| Function `order_status` | A call of the phone app with the token of the customer, or `order_id` and `postcode` from the assistant | **Ask Verified Permissions for the app, and compare the postcode for the assistant.** Give the same answer for "wrong" and "not found" |
+| Function `stock` | A start by the schedule | Ask `STOCK_URL` with the login in `STOCK_SECRET_ARN`, and write `id`, `pieces` and `level` into `STOCK_TABLE`. `level` is `low` below `LOW_BELOW`, else `ok`: a change to `low` sends the mail |
+| Function `prices` | Messages of a queue, each a list of `id` and `price` | Change the price in `PRODUCTS_TABLE`, and never add a product |
+| Function `best_sellers` | A start at the end of the nightly pipeline | Read `gold.best_sellers` with Athena, and write the item `today` into `BEST_SELLERS_TABLE` |
+| Spark jobs `bronze.py`, `silver.py` in `code/glue/` of the files bucket | `--landing` and `--quarantine` | Keep each record in `bronze.events` and `bronze.clicks`. Fill the tables `silver` of `project.hcl` with yesterday, and put wrong rows into quarantine. A second run makes no copies |
+| Website check, `code/canaries/home.zip` in the files bucket | The address of the shop | Open the home page |
+| Image `tax_export_image` | `EXPORT_BUCKET`, `EXPORT_PATH` | Write the paid orders of last month into one file |
+| Label program, on the server `labels` | The folder `/labels` | Listen on `label_port` |
 
-The values for `shop.yaml` are outputs: `SETTINGS_PATH` is `settings_path` and `TARGET_GROUP_ARN` is `load_balancer.shop_target_group_arn` of `platform`,
-`SEARCH_ENDPOINT` and `VECTORS_BUCKET` are in `search` of `search`, and `LABELS_VOLUME` is `<id>::<access_point_id>` of `labels` of `data`.
+- **An event** has in `detail`: `type`, `order_id`, `customer_id`, `email`, `lines` (`product_id`, `name`, `pieces`, `price`), `total` and `day`.
+- **The live channel** is `/orders/<ID of the customer>` at `LIVE_HOST`. Only roles of AWS publish, and each customer hears only the own channel.
+- **The database:** run once as main user `CREATE USER shop; GRANT rds_iam TO shop;` and give it rights on your tables. All programs log in as `shop` with a token of IAM.
 
-What your app does:
+What the shop itself does:
 
 | It must | How |
 | --- | --- |
-| Know the addresses | Read all parameters below `SETTINGS_PATH` when it starts. No address is in an image or in the files for Kubernetes |
+| Know the addresses | Read all parameters below the output `settings_path` of `platform` when it starts. No address is in an image or in the files for Kubernetes |
 | Answer `GET /health` | On port 8080. Both are in `project.hcl` |
-| Log in to the database and the cache | As `shop`, with a token of IAM |
-| Send what happens | To the event bus, with `type` in `detail`: `OrderPlaced`. The payment function sends `OrderPaid` and `OrderRefunded`. The fields are in [`payment`](code/functions/payment/lambda_function.py) |
+| Send what happens | To the event bus, with `type` in `detail`: `OrderPlaced` |
 | Send clicks | To the stream: `click_id`, `session_id`, `product_id`, `time` |
 | Count orders | The metric `OrdersPlaced` in the namespace `Shop`, with the dimension `Environment`. An alarm rings when nobody orders any more |
 | Take back a parcel | Read order and token from `returns-queue`. When the warehouse scans the parcel on `/warehouse`, send the token back with `SendTaskSuccess` |
+
+**In Kubernetes**, all in the namespace `shop`:
+
+- The service account `shop` for the app, and `search` for the only pods that reach OpenSearch. Pod Identity gives them their rights: `apps` in [`platform`](stacks/platform/main.tf).
+- A `TargetGroupBinding` with `load_balancer.shop_target_group_arn` of `platform`. For it your pipeline installs the
+  [AWS Load Balancer Controller](https://kubernetes-sigs.github.io/aws-load-balancer-controller/latest/deploy/installation/) once, with `region` and `vpcId` as settings. Its role may only enter
+  pods into this target group, so an `Ingress` makes no new load balancer. That is on purpose.
+- The [Cluster Autoscaler](https://github.com/kubernetes/autoscaler/tree/master/charts/cluster-autoscaler), and a `HorizontalPodAutoscaler` for the app. The servers have ARM processors.
+- For the labels a volume with the driver `efs.csi.aws.com` and the handle `<id>::<access_point_id>` of `labels` of `data`, read only.
 
 ## Take away what you do not need
 
@@ -123,15 +136,15 @@ file in `layers/`, and their settings in `project.hcl` and `env.hcl`.
 
 | You have no | Turned off | Gone |
 | --- | --- | --- |
-| Warehouse | `warehouse = null` in `project.hcl` | The layer `servers`. In `network` the groups `servers` and `files` with their rules, in `dns` both endpoints and the rule, in `access` the VPN and two secrets, in `data` the files `labels`, in `platform` the add-on `efs`, `labels-url` and the rule `warehouse`. In `monitoring` the probes. In `code/` `servers/` and the volume in `shop.yaml` |
-| Assistant | The switch `assistant` stays off. While nobody asks, it costs nearly nothing | The layer `assistant`. In `platform.hcl` its dependency and input, in `platform` the variable, the setting and the policy. In `project.hcl` `system_prompt` and the switch, in `env.hcl` `model` and `assistant_limits`. In `code/` `manuals/`, and the second caller of `order_status` |
-| Search | - | The layer `search`, and the same places in `platform`, with its entry in `apps`. In `code/` its pods in `shop.yaml` |
-| VPN for the team | `team_vpn = false` in `env.hcl`. People then reach the network with Session Manager over a server of the cluster | In `access` the three modules of it, in `network` the group `team`, and `code/company-login.xml` |
+| Warehouse | `warehouse = null` in `project.hcl` | The layer `servers`. In `network` the groups `servers` and `files` with their rules, in `dns` both endpoints and the rule, in `access` the VPN and two secrets, in `data` the files `labels`, in `platform` the add-on `efs`, `labels-url` and the rule `warehouse`. In `monitoring` the probes |
+| Assistant | The switch `assistant` stays off. While nobody asks, it costs nearly nothing | The layer `assistant`. In `platform.hcl` its dependency and input, in `platform` the variable, the setting and the policy. In `project.hcl` `system_prompt` and the switch, in `env.hcl` `model` and `assistant_limits`. |
+| Search | - | The layer `search`, and the same places in `platform`, with its entry in `apps`. |
+| VPN for the team | `team_vpn = false` in `env.hcl`. People then reach the network with Session Manager over a server of the cluster | In `access` the three modules of it, in `network` the group `team`, and `company_login` in `project.hcl` |
 
 - **The load balancer keeps the rule `only-warehouse`** until your app has no path `/warehouse` any more. Without the rule everybody on the internet could confirm a parcel.
-- **Without a warehouse nobody tells how many pieces are left.** `sample_stock = true` writes invented numbers, only to try the shop. In prod let the function `stock` ask your own system.
+- **Without a warehouse nobody tells how many pieces are left.** Let the function `stock` ask your own system, and turn on its schedule in `functions`.
 - The check `python3 <terraform-modules>/tests/verify_blueprints.py --project .` finds variables, settings and invented outputs that nobody uses, and wires that lead to nothing. **It does not find** a
-  security group, an output, a file system or code that nobody needs: search for those by name.
+  security group, an output or a file system that nobody needs: search for those by name.
 
 **Or take another part in its place:**
 
@@ -148,7 +161,7 @@ file in `layers/`, and their settings in `project.hcl` and `env.hcl`.
 
 | What | When | Limit in `env.hcl` |
 | --- | --- | --- |
-| Pods, then servers | CPU above 60 percent, then pods without room | `nodes.max`, and `maxReplicas` in `shop.yaml` |
+| Pods, then servers | CPU above 60 percent, then pods without room | `nodes.max`, and `maxReplicas` in Kubernetes |
 | Database, cache, search, data warehouse | Load | `database.max_capacity`, `cache`, `search.max_units`, `finance.max_capacity` |
 | Functions | Messages in the queue | `functions.max_copies` |
 | Tables, stream, event bus | Requests | `table_limits` |
@@ -182,7 +195,7 @@ By the hour, the big ones first. Look up the prices of your Region in the [calcu
 - After the first start `terragrunt run --all plan` in `envs/dev` shows what changes in all layers. **`run --all apply` asks nobody before it changes something:** add
   `--no-auto-approve`, or apply one layer after the other.
 - **Policies written by hand** are only where no module has one: the pods of the load balancer controller enter only our target group, the shop asks only our store of
-  rights, the token of a return, one model for the search, and the folder of the label program.
+  rights, the token of a return, and one model for the search.
 - **Security groups let apps talk to every address on port 443** (`trivy:ignore` `AWS-0104` in `network`), for partners and AWS. The filter for names stops the bad ones.
 - **Lake Formation decides who sees a table**, also for jobs: a new job needs a grant in `reports`. `personal_columns` in `project.hcl` is what analysts do not see.
 - **The assistant asks for the postcode** before it says where an order is, because a model must never decide who may see something.
@@ -203,7 +216,7 @@ Ask [`aws-ai-skill`](../../aws-ai-skill/README.md) in this project:
 
 - **A second Region or a second account.** All parts are ready for it: see
   [one account or several](../../docs/terragrunt.md#one-account-or-several-one-region-or-several).
-- The app of the shop, and the pipeline that releases all code.
+- Programs and files for Kubernetes, and the pipeline that releases them: see [your code](#your-code).
 - What nobody in this story needs, such as [`network/transit-gateway`](../../modules/aws/network/transit-gateway/hub/README.md) for many networks. The
   [module index](../../modules/aws/README.md) has all modules.
 

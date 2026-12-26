@@ -101,6 +101,5 @@ module "office" {
   security_group_ids = [module.office_group.id]
   kms_key_arn        = module.key.arn
   single             = { subnet_id = module.vpc.subnet_ids["office"][0], termination_protection = var.protect }
-  user_data          = templatefile("${path.module}/start.sh", { port = var.office_port, program = file("${path.module}/office.py") })
   alarms             = { create = var.alarms, sns_topic_arn = var.alarm_topic_arn }
 }

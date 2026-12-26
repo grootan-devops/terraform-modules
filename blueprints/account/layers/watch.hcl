@@ -13,5 +13,6 @@ inputs = {
   watch                = local.env.watch
   record_changes_every = local.env.record_changes_every
   history_days         = local.env.history_days
+  alert_regions        = local.project.alert_regions
   main_region          = local.env.main_region
 }

@@ -50,3 +50,9 @@ variable "main_region" {
   type        = bool
   nullable    = false
 }
+
+variable "alert_regions" {
+  description = "Regions whose events reach the alerts of the trail too. Null is us-east-1, us-east-2 and us-west-2, where AWS records a sign-in as root."
+  type        = set(string)
+  default     = null
+}

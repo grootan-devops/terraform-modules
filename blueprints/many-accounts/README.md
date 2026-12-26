@@ -105,6 +105,14 @@ You need: an AWS account that becomes the company account and has nothing else i
 
 In each new database run once: `CREATE USER shop; GRANT rds_iam TO shop;` and give it rights on your tables.
 
+**This blueprint has no programs.** Your team writes and releases them:
+
+| Program | Where it runs | What it does |
+| --- | --- | --- |
+| The shop | ECS in `app`, from the image `shop/web` | Listens on the port in `project.hcl` |
+| Back office | The server in [`office`](stacks/office/main.tf). Start it with `user_data`, or with an image of your own | Takes orders of the shop on `office_port` |
+| Check of addresses | The function `check_address` in [`services`](stacks/services/main.tf) | Answers calls of all accounts over VPC Lattice. Until you release it, a starter fails on purpose |
+
 ## Which connection when?
 
 | You want to | Take | Why |
@@ -164,7 +172,7 @@ A new account: add it in `organization`, `hub` (its table and who it meets) and 
 
 ## What is not here
 
-- Settings that every account needs, and services such as GuardDuty: [`account`](../account/README.md), once for each of the five accounts.
+- Settings that every account needs, and services such as GuardDuty: [`account`](../account/README.md), once for each of the five accounts. The rules here close `us-east-2`, so set `alert_regions = ["us-east-1", "us-west-2"]` there.
 - One firewall for all traffic: [`central-firewall`](../central-firewall/README.md) goes in front of the hub.
 - A move of the database to the other Region without a person: [`network/arc`](../../modules/aws/network/arc/README.md) with a Region switch plan.
 

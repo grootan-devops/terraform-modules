@@ -28,12 +28,6 @@ variable "alarm_topic_arn" {
   nullable    = false
 }
 
-variable "data_key_arn" {
-  description = "Key of the queue, the buckets and the tables."
-  type        = string
-  nullable    = false
-}
-
 variable "backup" {
   description = "Plan that keeps a backup of each day."
   type        = object({ plan_id = string, role_arn = string })
@@ -82,18 +76,6 @@ variable "labels" {
   nullable    = false
 }
 
-variable "files_bucket" {
-  description = "Bucket with the program, in code/servers/."
-  type        = object({ name = string, arn = string })
-  nullable    = false
-}
-
-variable "label_port" {
-  description = "Port of the label program."
-  type        = number
-  nullable    = false
-}
-
 variable "label_server_type" {
   description = "Size of the server, with an ARM processor, such as t4g.small."
   type        = string
@@ -102,12 +84,6 @@ variable "label_server_type" {
 
 variable "patch_schedule" {
   description = "When the server installs patches and restarts, in UTC."
-  type        = string
-  nullable    = false
-}
-
-variable "label_restart_schedule" {
-  description = "When the label program starts again and takes its newest version, in UTC."
   type        = string
   nullable    = false
 }

@@ -213,9 +213,3 @@ variable "spot" {
   type        = bool
   nullable    = false
 }
-
-variable "sample_stock" {
-  description = "Without a warehouse write invented numbers into the stock, to try the shop. Never where customers buy."
-  type        = bool
-  nullable    = false
-}

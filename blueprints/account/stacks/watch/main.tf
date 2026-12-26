@@ -78,6 +78,8 @@ module "trail" {
   bucket_name = module.history.ready.name
   kms_key_arn = module.key.arn
   alerts      = { security = { sns_topic_arn = module.security_topic.arn } }
+
+  alert_regions = var.alert_regions
 }
 
 module "config" {

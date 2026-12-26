@@ -144,7 +144,7 @@ module "load_balancer" {
   deletion_protection = var.protect
   logs                = { access = { bucket = module.access_logs.ready.name } }
 
-  # The pods enter themselves here: see code/kubernetes.
+  # The pods enter themselves here, with a TargetGroupBinding in Kubernetes.
   target_groups = { shop = { port = var.app_port, health_path = var.health_path, draining_seconds = 30 } }
 
   listeners = {

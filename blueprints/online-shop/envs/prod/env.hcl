@@ -32,7 +32,6 @@ locals {
   backup_days            = 35
   test_restores          = true
   check_resilience       = true
-  sample_stock           = false
   hours_without_orders   = 3
   log_retention_in_days  = 90
   old_file_versions_days = 90

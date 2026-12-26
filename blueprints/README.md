@@ -20,7 +20,7 @@ as the account and the domain. Then follow the `README.md` in the new project. H
 | Tables and reports from files, every night | [`data-lake`](data-lake/README.md) | S3, S3 Tables, Glue, Athena, a pipeline, alarms |
 | An AI assistant that answers from your documents and uses your functions | [`ai-agent`](ai-agent/README.md) | Bedrock guardrail and knowledge base, AgentCore, S3, alarms |
 | A web app or API in containers with a SQL database and file uploads | [`web-app`](web-app/README.md) | VPC, load balancer with HTTPS and WAF, ECS on Fargate, Aurora PostgreSQL, S3, secrets, alarms |
-| **A whole company in AWS**, or parts of it: a shop with EKS, events, AI, search, reports, a VPN to a warehouse and all the security around it | [`online-shop`](online-shop/README.md) | 67 modules in 12 layers, with code. Big and expensive: take it as an example, or take layers away |
+| **A whole company in AWS**, or parts of it: a shop with EKS, events, AI, search, reports, a VPN to a warehouse and all the security around it | [`online-shop`](online-shop/README.md) | 67 modules in 12 layers. Big and expensive: take it as an example, or take layers away |
 | Something that none of them fits | [`blank`](blank/README.md) | Only keys, a topic for alarms, states and environments. You add the modules |
 
 **A blueprint is a head start and no limit.** What you need decides: take away the modules that you do not need, and add the ones that are missing.
@@ -43,13 +43,13 @@ with it. What one gives to the other is an output, such as the queue of `worker`
 - **Security is the same in every environment.** A stack has no input that turns it off, and the gate refuses one.
 - Environments differ only in `env.hcl`, and all of them have the same settings. What belongs to the code is in `project.hcl`.
 - Each layer has its own state, and gets what it needs from the outputs of the layers before.
-- A blueprint has only what is special about it. What every project has is in [`project/`](project).
+- A blueprint has only what is special about it: Terraform, its wiring and its values. **It has no programs and no tests.** Its README says what your programs get and must do. What every project has is in [`project/`](project).
 - `python3 tests/verify_blueprints.py` makes a project from each blueprint, and applies every layer of every environment with mock answers. It never calls AWS. **It finds a role that sends
   or reads encrypted data without a key, and a log group that the key does not allow, but no other missing right:** read "Key policy" in the README of each module that you add, and give each role the `_policy_json` that its code needs.
 - After you changed your own project, `python3 tests/verify_blueprints.py --project <folder>` does the same for it. It also refuses a `resource` block and any module that is not ours, and
   gives each layer the real rights of the layers before. `--report <file>` writes what each environment gets and what each role may do.
 - An environment that comes later: `python3 blueprints/new.py add <folder> --envs uat`.
 - Each project has an `AGENTS.md` with rules for AI tools: only our modules, and the AWS toolkit only reads.
-- What AWS itself says about a blueprint shows only [a try in a sandbox account](SANDBOX.md). No blueprint had one yet.
+- What AWS itself says about a blueprint shows only [a try in a sandbox account](../tests/blueprints/SANDBOX.md). No blueprint had one yet.
 
 [Documentation index](../README.md#documentation)

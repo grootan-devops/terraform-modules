@@ -11,7 +11,7 @@ output "private_url" {
 }
 
 output "load_balancer" {
-  description = "The private load balancer. shop_target_group_arn goes into code/kubernetes, the rest to alarms and pictures."
+  description = "The private load balancer. shop_target_group_arn goes into the TargetGroupBinding of your app, the rest to alarms and pictures."
   type        = object({ arn = string, arn_suffix = string, shop_target_group_arn = string, alarm_arns = map(string) })
   value = {
     arn                   = module.load_balancer.arn

@@ -1,7 +1,4 @@
-data "aws_region" "current" {}
-
 locals {
-  region    = data.aws_region.current.region
   base_name = "${var.application}-${var.environment}"
 
   # The label program belongs to the warehouse. Without one nothing is made here but the key.
@@ -34,23 +31,15 @@ module "labels" {
   single             = { subnet_id = var.subnet_ids["app"][0], termination_protection = var.protect }
   backup             = var.backup
 
-  user_data = templatefile("${path.module}/start.sh", {
-    file_system  = var.labels.id
-    access_point = var.labels.access_point_id
-    bucket       = var.files_bucket.name
-    region       = local.region
-    port         = var.label_port
-  })
-
-  inline_policies = {
-    program = jsonencode({
-      Version = "2012-10-17"
-      Statement = [
-        { Effect = "Allow", Action = ["s3:GetObject"], Resource = ["${var.files_bucket.arn}/code/servers/*"] },
-        { Effect = "Allow", Action = ["kms:Decrypt"], Resource = [var.data_key_arn], Condition = { StringEquals = { "kms:ViaService" = "s3.${local.region}.amazonaws.com" } } },
-      ]
-    })
-  }
+  # The folder for the labels, which the pods read too. The program itself comes from your own release.
+  user_data = <<-EOT
+    #!/bin/bash
+    set -euo pipefail
+    dnf install -y amazon-efs-utils
+    mkdir -p /labels
+    echo "${var.labels.id}:/ /labels efs _netdev,tls,accesspoint=${var.labels.access_point_id} 0 0" >> /etc/fstab
+    mount /labels
+  EOT
 
   alarms = { create = var.alarms, sns_topic_arn = var.alarm_topic_arn }
   alerts = { state = { sns_topic_arn = var.alarm_topic_arn, events = ["terminated"] } }
@@ -105,27 +94,11 @@ module "care" {
   name        = "servers"
   kms_key_arn = module.key.arn
 
-  documents = {
-    restart-labels = {
-      content = yamlencode({
-        schemaVersion = "2.2"
-        description   = "Start the label program again. It then takes its newest version from the bucket."
-        mainSteps     = [{ action = "aws:runShellScript", name = "restart", inputs = { runCommand = ["systemctl restart labels"] } }]
-      })
-    }
-  }
-
   associations = {
     agent = {
       document = "AWS-UpdateSSMAgent"
       targets  = { tags = { for name, value in local.care : name => [value] } }
       schedule = "rate(14 days)"
-    }
-    restart-labels = {
-      document = "restart-labels"
-      targets  = { tags = { for name, value in local.care : name => [value] } }
-      schedule = var.label_restart_schedule
-      run_now  = false
     }
   }
 

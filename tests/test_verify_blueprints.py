@@ -221,6 +221,9 @@ class BlueprintTests(BlueprintBase):
         self.assertEqual(verify_blueprints.without_key(state("sqs:SendMessage", "kms:GenerateDataKey"), ""), [])
         self.assertEqual(verify_blueprints.without_key(state("logs:PutLogEvents"), ""), [])
         self.assertEqual(verify_blueprints.without_key(state("sqs:SendMessage"), "# no key needed: bus"), [])
+        outside = state("sqs:SendMessage")
+        outside["resources"] = outside.pop("child_modules")[0]["child_modules"][0]["resources"]
+        self.assertIn("of module.main may use", verify_blueprints.without_key(outside, "")[0])
 
     def test_the_key_must_allow_each_log_group(self):
         def state(name, *arns):
@@ -270,7 +273,7 @@ class PlacesTests(BlueprintBase):
             ),
             "stacks/hub/outputs.tf": 'output "id" {}\n',
             "stacks/app/outputs.tf": 'output "policy_json" {}\n',
-            "tests/app.auto.hcl": "# eu-west-1\n",
+            "../../tests/blueprints/company/app.auto.hcl": "# eu-west-1\n",
         }
         for folder, account, region, layers, own in (
             ("network", "222233334444", "eu-west-1", ["hub"], "size = 1"), ("prod", "333344445555", "eu-west-1", ["app"], "copy = false"),
@@ -389,14 +392,21 @@ class NewProjectTests(BlueprintBase):
         verify_blueprints.new.create("web", self.target, ["dev"], region="ap-south-1")
         self.assertIn("# ap-south-1", (self.target / "layers/app.hcl").read_text())
 
-    def test_code_and_answers_of_the_check_come_along(self):
-        for name in ("code/functions/pay/lambda_function.py", "code/functions/pay/__pycache__/x.pyc", "tests/app.auto.hcl"):
-            (self.blueprint / name).parent.mkdir(parents=True, exist_ok=True)
-            (self.blueprint / name).write_text("x")
+    def test_a_project_gets_the_answers_for_the_check(self):
+        answers = verify_blueprints.verify.ROOT / "tests/blueprints/web/app.auto.hcl"
+        answers.parent.mkdir(parents=True)
+        answers.write_text("x")
         verify_blueprints.new.create("web", self.target, ["dev"])
-        self.assertTrue((self.target / "code/functions/pay/lambda_function.py").is_file())
+        self.assertEqual(verify_blueprints.answers_of(self.target, "app"), self.target / "tests/app.auto.hcl")
         self.assertTrue((self.target / "tests/app.auto.hcl").is_file())
-        self.assertFalse(list(self.target.rglob("__pycache__")))
+
+    def test_invented_answers_move_to_the_account_of_the_project(self):
+        text = verify_blueprints.at_home("arn:aws:events:eu-central-1:111122223333:x", ("444455556666", "ap-south-1"), "eu-central-1")
+        self.assertEqual(text, "arn:aws:events:ap-south-1:444455556666:x")
+
+    def test_the_answers_for_a_blueprint_are_not_in_its_folder(self):
+        found = verify_blueprints.answers_of(verify_blueprints.BLUEPRINTS / "web", "app")
+        self.assertEqual(found, verify_blueprints.verify.ROOT / "tests/blueprints/web/app.auto.hcl")
 
     def test_roles_images_and_people_need_a_look(self):
         path = self.blueprint / "envs/dev/env.hcl"

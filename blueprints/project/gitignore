@@ -5,5 +5,4 @@
 *.tfplan
 password.json
 settings.json
-dist/
 report.json
