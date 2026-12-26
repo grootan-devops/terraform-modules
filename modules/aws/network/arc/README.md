@@ -5,7 +5,40 @@ Moves the traffic of an app away from a problem. Three tools of Amazon Applicati
 
 With only the required inputs it creates nothing and costs nothing.
 
-### Architecture & Managed Resources
+## At a glance
+
+| Fact | Value |
+| --- | --- |
+| Layer | `app` |
+| Create it | One for each app that must leave a broken zone or Region by itself |
+| Price while idle | Region switch plans by the month, a cluster of routing controls by the hour. Zonal autoshift is free |
+
+## Connects to
+
+| Input | From | What for |
+| --- | --- | --- |
+| `zonal_autoshift[*].resource_arn` | `network/load-balancer` `arn` | The load balancer that leaves a broken zone. It can also be an Auto Scaling group or an EKS cluster |
+| `region_switch_plans[*].workflows[*].steps.approval.role_arn` | `security/iam/role` `arn` | Who approves a step |
+| `region_switch_plans[*].workflows[*].steps.health_check.zone_id` | `network/route53/zone` `id` | Moves the DNS names to the other Region |
+| `region_switch_plans[*].report.bucket_name` | `storage/s3/standard` `name` | A report of each run, for an audit |
+| `zonal_autoshift[*].outcome_alarm_arns` | `observability/cloudwatch/alarm` `alarm_arns`, `network/load-balancer` `alarm_arns` | A practice run fails when one of them rings |
+| `zonal_autoshift[*].blocking_alarm_arns` | `observability/cloudwatch/alarm` `alarm_arns` | No practice run while one of them rings |
+| `routing_control_cluster.arn` | `network/arc` `cluster_arn` | One cluster for all apps |
+| `alerts[*].sns_topic_arn` | `integration/sns` `arn` | Who hears of a shift |
+
+## Used by
+
+| Output | Goes to |
+| --- | --- |
+| `cluster_arn` | `network/arc` `routing_control_cluster.arn` |
+| `health_check_ids` | `network/route53/zone` `records[*].health_check_id` |
+| `routing_control_arns` | `network/route53/zone` `health_checks[*].routing_control.arn` |
+
+## Values by environment
+
+Only for apps that run in more than one zone or Region: `zonal_autoshift` in preprod and prod, because its practice runs find mistakes. Leave the module out in dev and uat. Region switch plans and `routing_control_cluster` only for prod, when the business needs a second Region.
+
+## Architecture & Managed Resources
 
 ```mermaid
 flowchart LR
@@ -30,7 +63,7 @@ flowchart LR
 | `aws_route53recoverycontrolconfig_control_panel.this`, `_routing_control.this`, `_safety_rule.this` | One per entry | `control_panels` |
 | `aws_cloudwatch_event_rule.alert`, `aws_cloudwatch_event_target.alert` | One per entry | `alerts` |
 
-#### Which one do I need?
+### Which one do I need?
 
 | Problem | Use | Who decides | Price |
 | --- | --- | --- | --- |
@@ -42,7 +75,7 @@ flowchart LR
 Start with `zonal_autoshift`. Add a plan when the app really runs in two Regions. AWS recommends the `health_check` step of a plan for most apps, and routing controls only
 for the most critical ones.
 
-#### Zonal autoshift
+### Zonal autoshift
 
 1. The app needs enough servers in every zone to live without one of them.
 2. Allow zonal shift at the resource: `zonal_shift = true` in `network/load-balancer`, `zonal_shift = true` in `compute/eks`. An Auto Scaling group must
@@ -52,7 +85,7 @@ for the most critical ones.
 **AWS tests it every week for about 30 minutes**, by moving real traffic out of one zone. If an outcome alarm fires, the test ends as failed. Say when it may run with `allowed_windows`
 or `blocked_windows`, in UTC. `enabled = false` keeps the tests and turns only the automatic shift off.
 
-#### Region switch: the steps
+### Region switch: the steps
 
 Each step has a `name` and exactly one of these. `parallel` holds up to 20 of them that run together.
 
@@ -76,7 +109,7 @@ Each step has a `name` and exactly one of these. `parallel` holds up to 20 of th
 - **Triggers:** the alarm needs `type = "trigger"`. Put it in another Region than the one that it watches.
 - **Test it.** Run the plan on a normal day. A plan that nobody has run is not a plan.
 
-#### Connect the DNS records
+### Connect the DNS records
 
 AWS makes two health checks for each `health_check` step, one for each Region, and you put them on your records.
 
@@ -87,7 +120,7 @@ AWS makes two health checks for each `health_check` step, one for each Region, a
 **In a new stack the first apply can fail at the records with "Invalid index"**, because the health checks are not there yet. Wait some minutes and apply again.
 A change of `zone_id` or `record_name` makes new health checks.
 
-#### Routing controls
+### Routing controls
 
 - A new control is `Off`, so its health check is unhealthy. **Turn the right ones on before you put the health checks on your records**, or the name has no healthy answer.
 - Terraform makes the switches and never changes their state. In an emergency use an address of `cluster_endpoints`, not the console:
@@ -101,12 +134,12 @@ aws route53-recovery-cluster update-routing-control-state \
 - Keep the ARNs and all five endpoints in a place that you can reach when AWS is down.
 - `safety_rules` refuse a change that would turn everything off. With `gating_controls`, one switch protects the others.
 
-#### One for many, or one each?
+### One for many, or one each?
 
 **One cluster serves all apps**: up to 300 controls in 50 panels. Create it once with `create = true`, and pass its `cluster_arn` as `routing_control_cluster.arn` in every other call. An account can
 have two. A Region switch plan belongs to one app; a parent plan can run several.
 
-#### Plans
+### Plans
 
 | Feature | Input | Price |
 | --- | --- | --- |
@@ -117,7 +150,7 @@ have two. A Region switch plan belongs to one app; a parent plan can run several
 The default costs nothing. To go back, remove the entry: the payment stops when the resource is deleted. Prices:
 [ARC pricing](https://aws.amazon.com/application-recovery-controller/pricing/).
 
-#### Accounts and Regions
+### Accounts and Regions
 
 | Need | How |
 | --- | --- |
@@ -126,7 +159,7 @@ The default costs nothing. To go back, remove the entry: the payment stops when 
 | Create it in another Region | `zonal_autoshift` and `alerts` are Regional: one call for each Region. Plans and routing controls are global: only one call |
 | Copy it to other Regions | Not needed: AWS keeps a plan in both of its Regions, and a cluster in five |
 
-#### What this module cannot set
+### What this module cannot set
 
 Checked with provider 6.75.0 on 2026-12-24.
 
@@ -138,12 +171,12 @@ Checked with provider 6.75.0 on 2026-12-24.
 
 Not covered: the readiness check of ARC. AWS closed it to new customers.
 
-#### What Terraform does not show
+### What Terraform does not show
 
 - The state of routing controls, and which Region is active.
 - Warnings of a plan. Turn on the alert `plan_warning`: AWS checks each plan at least every 30 minutes.
 
-### Security & Compliance Guardrails
+## Security & Compliance Guardrails
 
 - **The role of a plan has only the rights that its steps need**, for the ARNs that you name. `*` is used only for actions where AWS asks for it: reading Auto Scaling groups, targets,
   metrics, tasks and databases, ECS scaling targets, quotas, and making a read replica. Alarms need `alarm:*` in their Region, because AWS reads composite alarms that way.
@@ -152,7 +185,7 @@ Not covered: the readiness check of ARC. AWS closed it to new customers.
 - EKS needs one more step: add `role_arns` to the access entries of both clusters, with the policy `AmazonArcRegionSwitchScalingPolicy`.
 - A report bucket in another account, or with your own key, must allow the role too.
 
-#### Baseline features
+### Baseline features
 
 | Feature | Behaviour |
 | --- | --- |
@@ -168,7 +201,7 @@ Not covered: the readiness check of ARC. AWS closed it to new customers.
 | Secrets | None. A `payload` of `lambda` is in the state: put no secret in it. |
 | Cost | Free by default. See [Plans](#plans). |
 
-#### Alerts
+### Alerts
 
 | Event | You get a message when |
 | --- | --- |
@@ -191,32 +224,9 @@ resource. [`account-settings/resilience`](../../account-settings/resilience/READ
 Checked on 2026-12-24: no resource or argument used here is deprecated in provider 6.75.0. AWS writes that Region switch, routing controls, zonal shift and zonal autoshift do not change; only the readiness check is
 in maintenance. The sandbox test has not run in AWS yet.
 
-## Usage Examples
+## Usage Example
 
-### Minimal Working Example
-
-```hcl
-provider "aws" {
-  region = "eu-west-1"
-}
-
-module "recovery" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/arc?ref=<version>"
-
-  application = "shop"
-  environment = "dev"
-  name        = "recovery"
-
-  zonal_autoshift = {
-    web = {
-      resource_arn       = "arn:aws:elasticloadbalancing:eu-west-1:111122223333:loadbalancer/app/shop-dev-web/0123456789abcdef"
-      outcome_alarm_arns = ["arn:aws:cloudwatch:eu-west-1:111122223333:alarm:shop-dev-web-errors"]
-    }
-  }
-}
-```
-
-### Complete Production Example
+The code: [`examples/main.tf`](examples/main.tf).
 
 A shop in Ireland and Virginia: autoshift for its load balancer, a plan with approval, database, containers, a test and DNS, and routing controls for payments. The ARNs of the app are placeholders.
 **This example costs money by the hour, because it creates a cluster.**
@@ -224,273 +234,12 @@ A shop in Ireland and Virginia: autoshift for its load balancer, a plan with app
 These cannot be combined: `routing_control_cluster.create` and `.arn`; `allowed_windows` and `blocked_windows`; two kinds in one step; `parallel` inside `parallel`; `asserted_controls` and
 `gating_controls` in one rule.
 
-```hcl
-provider "aws" {
-  region = "eu-west-1"
-}
-
-provider "aws" {
-  alias  = "us_east_1"
-  region = "us-east-1"
-}
-
-module "kms" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "recovery"
-
-  service_principals = {
-    alarms = {
-      service         = "cloudwatch.amazonaws.com"
-      actions         = ["kms:GenerateDataKey", "kms:Decrypt"]
-      source_accounts = ["111122223333"]
-    }
-
-    events = {
-      service            = "events.amazonaws.com"
-      actions            = ["kms:GenerateDataKey", "kms:Decrypt"]
-      encryption_context = { "aws:sns:topicArn" = "arn:aws:sns:eu-west-1:111122223333:shop-prod-recovery-alerts" }
-    }
-  }
-
-}
-
-module "alerts" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "recovery-alerts"
-  kms_key_arn = module.kms.arn
-  publishers  = { alarms = "arn:aws:cloudwatch:eu-west-1:111122223333:alarm:*" }
-
-  policy_statements = {
-    EventBridge = {
-      actions            = ["SNS:Publish"]
-      service_principals = ["events.amazonaws.com"]
-      conditions         = [{ test = "StringEquals", variable = "aws:SourceAccount", values = ["111122223333"] }]
-    }
-  }
-}
-
-module "on_call_role" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "on-call"
-
-  trusted_principals = {
-    on_call = { account_ids = ["111122223333"], require_mfa = true }
-  }
-
-  inline_policies = {
-    approve-recovery = {
-      statements = {
-        Approve = {
-          actions   = ["arc-region-switch:ApprovePlanExecutionStep"]
-          resources = ["arn:aws:arc-region-switch::111122223333:plan/shop-prod-recovery-shop:*"]
-        }
-      }
-    }
-  }
-}
-
-module "zone" {
-  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/route53/zone?ref=<version>"
-  providers = { aws = aws, aws.us_east_1 = aws.us_east_1 }
-
-  application = "shop"
-  environment = "prod"
-  name        = "public"
-  domain_name = "example.com"
-  type        = "public"
-}
-
-module "recovery" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/arc?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "recovery"
-  tags        = { Team = "platform" }
-  zonal_autoshift = {
-    web = {
-      resource_arn        = "arn:aws:elasticloadbalancing:eu-west-1:111122223333:loadbalancer/app/shop-prod-web/0123456789abcdef"
-      outcome_alarm_arns  = ["arn:aws:cloudwatch:eu-west-1:111122223333:alarm:shop-prod-web-errors"]
-      blocking_alarm_arns = ["arn:aws:cloudwatch:eu-west-1:111122223333:alarm:shop-prod-release-running"]
-      allowed_windows     = ["Tue:09:00-Tue:15:00", "Thu:09:00-Thu:15:00"]
-      blocked_dates       = ["2027-11-26"]
-    }
-  }
-
-  region_switch_plans = {
-    shop = {
-      description           = "Moves the shop between Ireland and Virginia"
-      regions               = ["eu-west-1", "us-east-1"]
-      primary_region        = "eu-west-1"
-      recovery_time_minutes = 30
-      quota_checks          = "warn"
-
-      alarms = {
-        ireland = { arn = "arn:aws:cloudwatch:eu-west-1:111122223333:alarm:shop-prod-web-errors" }
-        outage  = { arn = "arn:aws:cloudwatch:us-east-1:111122223333:alarm:shop-prod-website-down", type = "trigger" }
-      }
-
-      triggers = {
-        outage = {
-          description           = "The website does not answer, seen from Virginia"
-          action                = "activate"
-          target_region         = "us-east-1"
-          conditions            = { outage = "red" }
-          minimum_delay_minutes = 120
-        }
-      }
-
-      report = { bucket_name = "shop-prod-recovery-reports", prefix = "region-switch" }
-
-      workflows = {
-        failover = {
-          description = "The same steps for both Regions"
-          action      = "activate"
-          steps = [
-            {
-              name            = "ask"
-              description     = "A person of the on-call team says yes"
-              timeout_minutes = 30
-              approval        = { role_arn = module.on_call_role.arn }
-            },
-            {
-              name = "prepare"
-              parallel = [
-                {
-                  name = "database"
-                  aurora_global = {
-                    global_cluster_id  = "shop-prod-orders"
-                    failover_unplanned = true
-                    cluster_arns = {
-                      "eu-west-1" = "arn:aws:rds:eu-west-1:111122223333:cluster:shop-prod-orders"
-                      "us-east-1" = "arn:aws:rds:us-east-1:111122223333:cluster:shop-prod-orders"
-                    }
-                  }
-                },
-                {
-                  name = "containers"
-                  ecs = {
-                    wait_for_healthy_targets = true
-                    services = [
-                      { cluster_arn = "arn:aws:ecs:eu-west-1:111122223333:cluster/shop-prod", service_arn = "arn:aws:ecs:eu-west-1:111122223333:service/shop-prod/web" },
-                      { cluster_arn = "arn:aws:ecs:us-east-1:111122223333:cluster/shop-prod", service_arn = "arn:aws:ecs:us-east-1:111122223333:service/shop-prod/web" },
-                    ]
-                  }
-                },
-              ]
-            },
-            {
-              name = "smoke-test"
-              lambda = {
-                skip_unplanned = true
-                functions = [
-                  { arn = "arn:aws:lambda:eu-west-1:111122223333:function:shop-prod-smoke-test" },
-                  { arn = "arn:aws:lambda:us-east-1:111122223333:function:shop-prod-smoke-test" },
-                ]
-              }
-            },
-            {
-              name         = "traffic"
-              health_check = { zone_id = module.zone.id, record_name = "shop.example.com", record_sets = { "eu-west-1" = "ireland", "us-east-1" = "virginia" } }
-            },
-          ]
-        }
-      }
-    }
-  }
-
-  routing_control_cluster = { create = true, network_type = "IPV4" }
-
-  control_panels = {
-    payments = {
-      controls = ["ireland", "virginia", "maintenance"]
-      safety_rules = {
-        one-region-on = { threshold = 1, asserted_controls = ["ireland", "virginia"] }
-        maintenance   = { type = "OR", gating_controls = ["maintenance"], target_controls = ["ireland", "virginia"] }
-      }
-    }
-  }
-
-  alerts = {
-    zones = { sns_topic_arn = module.alerts.arn, events = ["autoshift", "practice_run_failed", "manual_shift"] }
-    plans = { sns_topic_arn = module.alerts.arn, events = ["plan_execution", "plan_warning"] }
-  }
-}
-
-module "records" {
-  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/route53/zone?ref=<version>"
-  providers = { aws = aws, aws.us_east_1 = aws.us_east_1 }
-
-  application   = "shop"
-  environment   = "prod"
-  name          = "shop"
-  domain_name   = "example.com"
-  type          = "public"
-  existing_zone = { id = module.zone.id }
-
-  health_checks = {
-    payments_ireland  = { routing_control = { arn = module.recovery.routing_control_arns["payments/ireland"] } }
-    payments_virginia = { routing_control = { arn = module.recovery.routing_control_arns["payments/virginia"] } }
-  }
-
-  records = {
-    shop_ireland = {
-      description     = "Shop in Ireland, moved by the Region switch plan"
-      name            = "shop"
-      type            = "A"
-      ttl             = 60
-      values          = ["203.0.113.10"]
-      set_identifier  = "ireland"
-      routing         = { failover = "PRIMARY" }
-      health_check_id = module.recovery.health_check_ids["shop"]["shop.example.com/eu-west-1"]
-    }
-    shop_virginia = {
-      description     = "Shop in Virginia, moved by the Region switch plan"
-      name            = "shop"
-      type            = "A"
-      ttl             = 60
-      values          = ["203.0.113.20"]
-      set_identifier  = "virginia"
-      routing         = { failover = "SECONDARY" }
-      health_check_id = module.recovery.health_check_ids["shop"]["shop.example.com/us-east-1"]
-    }
-    payments_ireland = {
-      description  = "Payments in Ireland, on while the routing control is On"
-      name         = "payments"
-      type         = "A"
-      ttl          = 60
-      values       = ["203.0.113.30"]
-      routing      = { failover = "PRIMARY" }
-      health_check = "payments_ireland"
-    }
-    payments_virginia = {
-      description  = "Payments in Virginia, on while the routing control is On"
-      name         = "payments"
-      type         = "A"
-      ttl          = 60
-      values       = ["203.0.113.40"]
-      routing      = { failover = "SECONDARY" }
-      health_check = "payments_virginia"
-    }
-  }
-}
-```
-
 ## Inputs Specification
 
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | --- |
 | `application` | First part of every name. | `string` | `**Required**` | Yes |
-| `environment` | `dev`, `staging` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
+| `environment` | `sandbox`, `dev`, `test`, `qa`, `uat`, `staging`, `preprod` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
 | `name` | Last part of every name. | `string` | `**Required**` | Yes |
 | `tags` | Extra tags, at most 46. | `map(string)` | `{}` | No |
 | `zonal_autoshift` | Key to `{ resource_arn, outcome_alarm_arns, blocking_alarm_arns = [], allowed_windows = [], blocked_windows = [], blocked_dates = [], enabled = true }`. | `map(object({...}))` | `{}` | No |
@@ -546,10 +295,10 @@ AWS quotas: 10 plans for each account and 100 steps for each plan, 2 clusters, 5
 
 ## AWS References
 
-- What fits: https://docs.aws.amazon.com/r53recovery/latest/dg/compare-capabilities.html
-- Zonal autoshift: https://docs.aws.amazon.com/r53recovery/latest/dg/arc-zonal-autoshift.how-it-works.html
-- Region switch: https://docs.aws.amazon.com/r53recovery/latest/dg/region-switch-plans.html
-- DNS step: https://docs.aws.amazon.com/r53recovery/latest/dg/route53-health-check-block.html
-- Rights for each step: https://docs.aws.amazon.com/r53recovery/latest/dg/security_iam_region_switch_execution_blocks.html
-- Routing controls: https://docs.aws.amazon.com/r53recovery/latest/dg/routing-control.html
-- Readiness check, closed: https://docs.aws.amazon.com/r53recovery/latest/dg/arc-readiness-availability-change.html
+- What fits: <https://docs.aws.amazon.com/r53recovery/latest/dg/compare-capabilities.html>
+- Zonal autoshift: <https://docs.aws.amazon.com/r53recovery/latest/dg/arc-zonal-autoshift.how-it-works.html>
+- Region switch: <https://docs.aws.amazon.com/r53recovery/latest/dg/region-switch-plans.html>
+- DNS step: <https://docs.aws.amazon.com/r53recovery/latest/dg/route53-health-check-block.html>
+- Rights for each step: <https://docs.aws.amazon.com/r53recovery/latest/dg/security_iam_region_switch_execution_blocks.html>
+- Routing controls: <https://docs.aws.amazon.com/r53recovery/latest/dg/routing-control.html>
+- Readiness check, closed: <https://docs.aws.amazon.com/r53recovery/latest/dg/arc-readiness-availability-change.html>

@@ -679,7 +679,7 @@ run "anomaly_detector_name_at_limit" {
 run "environment_invalid" {
   command = plan
   variables {
-    environment = "qa"
+    environment = "production"
   }
   expect_failures = [var.environment]
 }
@@ -1246,7 +1246,10 @@ run "subscription_filters_logs_destination_with_role" {
       }
     }
   }
-  expect_failures = [var.subscription_filters]
+  assert {
+    condition     = aws_cloudwatch_log_subscription_filter.this[one(keys(var.subscription_filters))].role_arn == values(var.subscription_filters)[0].role_arn
+    error_message = "A destination that allows a whole organization needs the role of the sender."
+  }
 }
 
 run "subscription_filters_foreign_account" {

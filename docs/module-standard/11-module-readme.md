@@ -1,21 +1,23 @@
-## 11. Module README
+# 11. Module README
 
 A person or an AI assistant must be able to use the module from its README alone. Every module has these
-sections, in this order. `tests/verify_modules.py` checks the headings from `###` Architecture down.
+sections, in this order. `tests/verify_modules.py` checks the headings.
 
 | Section | Contains |
 | --- | --- |
 | `# <Provider> <Resource> Module` | What it creates and what you get with only the required inputs. No marketing, no project names. |
-| `### Architecture & Managed Resources` | A diagram, then a table of each resource and the input that controls it |
-| `### Security & Compliance Guardrails` | The secure defaults, and `#### Baseline features` with one line for each of the eleven points, also when the service does not support it (file 03 section 3.0) |
+| `## At a glance` | Layer, how often to create it, and its price while idle. See [Contract](#contract) |
+| `## Connects to` | Where the inputs come from |
+| `## Used by` | Written by `tests/catalog.py`: where the outputs go |
+| `## Values by environment` | Good values for each level |
+| `## Architecture & Managed Resources` | A diagram, then a table of each resource and the input that controls it |
+| `## Security & Compliance Guardrails` | The secure defaults, and `### Baseline features` with one line for each of the eleven points, also when the service does not support it (file 03 section 3.0) |
 | `## Requirements & Providers` | Versions from `versions.tf` |
-| `## Usage Examples` | Heading for the two below |
-| `### Minimal Working Example` | Required inputs only |
-| `### Complete Production Example` | Every main feature, the same code as `examples/complete` |
+| `## Usage Example` | A link to `examples/main.tf`, and in words what it shows and what cannot be combined |
 | `## Inputs Specification` | Every variable |
 | `## Outputs Specification` | Every output |
 
-Add more when it helps, after these or as `####` parts inside them. Useful ones are:
+Add more when it helps, after these or as `###` parts inside them. Useful ones are:
 
 - **Choosing inputs**: a "you need to / use" table and the rules that prevent mistakes. Add it when the
   module has more than one way to do something.
@@ -30,12 +32,49 @@ Some of these parts have their own rules:
 
 [`security/kms`](../../modules/aws/security/kms/README.md) is a full example.
 
-### Accounts and Regions
+## Contract
+
+The first four sections let a person or an AI wire the module without reading the rest. `tests/catalog.py` reads them, checks every name
+against the code, and writes `modules/aws/catalog.json`, one file with the contracts of all modules.
+
+| Section | Rule |
+| --- | --- |
+| At a glance | Three rows: `Layer` (`account`, `network`, `data`, `app` or `any`, see file 01), `Create it`, `Price while idle` |
+| Connects to | One row for each input that another module can fill: the input, pairs of a module and its output, each in backticks, and what for. Paths into objects and maps look like `services[*].image` |
+| Used by | Never by hand. It follows from "Connects to" of the other modules, so both ends always agree |
+| Values by environment | The columns `dev`, `uat`, `preprod`, `prod`, each cell a value in backticks or `default`. `"<zone>"` stands for a zone of the Region. Below the table one or two sentences on what a value cannot say |
+
+- Only direct neighbours that make sense, not every module that has a matching ARN.
+- The validation of the input must accept what the output gives. The gate checks only that both exist. When AWS wants a fixed start of the
+  name, say in the row which input of the other module sets it, such as `stream_name`.
+- If nothing differs between environments, there is no table, only the sentence that says so.
+- After a change run `python3 tests/catalog.py --write`.
+
+## README of a group
+
+Each folder below `modules/aws` has a README of at most 150 lines: what the group is for, what each module does or which need it meets, one
+diagram of how the modules and their neighbours connect, the order to create them, and what they share. It repeats no inputs. The gate checks
+that it names every module of the folder.
+
+## Say it once
+
+Every fact has one place, and all others link to it. An AI that finds two versions cannot know which one is right.
+
+| Fact | Its place |
+| --- | --- |
+| Type, default and check of an input | `variables.tf`. The table in the README is the summary, and the gate compares the names |
+| How to call the module with its neighbours | `examples/main.tf` |
+| Where an input comes from | "Connects to" of the module that takes it. The other direction is written by `tests/catalog.py` |
+| What a module does, in one line | The README of its group |
+| Which modules belong together, what to create only once, alternatives to a missing service | [`docs/aws-module-guide.md`](../aws-module-guide.md) |
+| A whole project | [`patterns/`](../../patterns/README.md) |
+
+## Accounts and Regions
 
 Every README says how the module works across accounts and across Regions. If one does not apply, it says why, so
 that nobody has to search for it.
 
-Add `#### Accounts and Regions` under `### Architecture & Managed Resources`, with this table. All four rows are
+Add `### Accounts and Regions` under `## Architecture & Managed Resources`, with this table. All four rows are
 always there:
 
 | Row | Say |
@@ -61,9 +100,9 @@ For example, in a module for an IAM role:
 
 What the module must support: file 08 section 8.12. What to test: file 07.
 
-### Plans
+## Plans
 
-If the service has more than one plan, tier or edition, add `#### Plans` under `### Architecture & Managed Resources`:
+If the service has more than one plan, tier or edition, add `### Plans` under `## Architecture & Managed Resources`:
 
 - A table with one row for each feature, the input that uses it, and one column for each plan: `Yes`, `No`, or
   `Fails at plan`.
@@ -72,13 +111,13 @@ If the service has more than one plan, tier or edition, add `#### Plans` under `
 
 Which plan is the default, and how the inputs behave: file 08 section 8.10.
 
-### What this module cannot set
+## What this module cannot set
 
 AWS often has a setting before the Terraform provider does, and some settings exist only in the console. If you
 know of one that belongs to the service, list it in the README, so that nobody searches for it or thinks it was
 forgotten.
 
-Add `#### What this module cannot set` under `### Architecture & Managed Resources`, with one line that names the
+Add `### What this module cannot set` under `## Architecture & Managed Resources`, with one line that names the
 provider version and date of the check, and this table:
 
 | Column | Contains |
@@ -91,27 +130,27 @@ provider version and date of the check, and this table:
 - If the provider has an open issue for it, link the issue.
 - List only what the **provider** cannot do. What the provider can do and the module leaves out belongs in "Not
   covered", with the reason.
-- If somebody can change something by hand and `terraform plan` does not show it, say so under `#### What Terraform
-  does not show`.
+- If somebody can change something by hand and `terraform plan` does not show it, say so under
+  `### What Terraform does not show`.
 - Never add an input that only pretends to control such a setting.
 
 [`security/iam/identity-center`](../../modules/aws/security/iam/identity-center/README.md#what-this-module-cannot-set)
 is an example. File 06 says when to check the list again.
 
-### Diagram
+## Diagram
 
 Use a Mermaid flowchart in the README: GitHub renders it and an AI assistant can read it. Show inputs,
 resources, outputs and the modules that use them, and label each arrow with the argument that makes the
 connection. No image files: they get old and nobody notices.
 
-### Tables
+## Tables
 
 - **Inputs**: name, description, type, default, required. A required input shows `**Required**` as its
   default and `Yes`. Write object types compactly, such as `object({...})`, and list their fields in the
   description.
 - **Outputs**: name, description, and `Yes` or `No` for sensitive. File 04 says what else to name.
 
-### Example source
+## Example source
 
 Every example uses the public Git source with `?ref=<version>`, never a relative path, a branch or a
 pre-release.

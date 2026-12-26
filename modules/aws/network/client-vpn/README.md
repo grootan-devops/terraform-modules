@@ -4,7 +4,47 @@ A VPN for people, run by AWS. A person signs in on their device and reaches netw
 transit gateway. With only the required inputs you get an endpoint that people can sign in to, with **no access to any
 network**: you add one authorization rule for each network and group. Connection logs and alarms are off.
 
-### Architecture & Managed Resources
+## At a glance
+
+| Fact | Value |
+| --- | --- |
+| Layer | `network` |
+| Create it | One for all people and all networks of an account. Rules decide who reaches what |
+| Price while idle | Each network connection by the hour, also without users |
+
+## Connects to
+
+| Input | From | What for |
+| --- | --- | --- |
+| `server_certificate_arn` | `security/acm` `arn` | The name that the devices trust |
+| `authentication.saml.provider_arn` | `security/iam/identity-provider` `saml_provider_arns` | Login with the accounts of your company |
+| `authentication.saml.self_service_provider_arn` | `security/iam/identity-provider` `saml_provider_arns` | Login to the page where people download the client |
+| `vpc.id` | `network/vpc` `id` | The network behind the VPN |
+| `vpc.subnet_ids` | `network/vpc` `subnet_ids_by_zone` | One subnet for each zone that must work |
+| `vpc.security_group_ids` | `network/security-group` `id` | What connected people may reach |
+| `transit_gateway.id` | `network/transit-gateway/hub` `id` | In place of one VPC: everything behind the hub |
+| `client_connect.lambda_arn` | `compute/lambda` `arn` | Your own check at each connection. Set `function_name = "AWSClientVPN-..."` there: AWS wants this start |
+| `authentication.certificate.root_certificate_chain_arn` | `security/acm` `arn` | People log in with a certificate |
+| `kms_key_arn` | `security/kms` `arn` | Encrypts the connection logs |
+| `alarms.sns_topic_arn` | `integration/sns` `arn` | Who gets the alarms |
+
+## Used by
+
+| Output | Goes to |
+| --- | --- |
+| `transit_gateway_attachment_id` | `network/transit-gateway/hub` `attachments[*].id` |
+
+## Values by environment
+
+| Input | dev | uat | preprod | prod |
+| --- | --- | --- | --- | --- |
+| `connection_logs.create` | `true` | `true` | `true` | `true` |
+| `connection_logs.retention_in_days` | `3` | `14` | `30` | `90` |
+| `alarms.create` | `false` | `true` | `true` | `true` |
+
+Often one VPN for dev, uat and preprod is enough, with an authorization rule for each group and network, and an own one for prod. Give `vpc.subnet_ids` one zone in dev and two in prod: each has a price by the hour.
+
+## Architecture & Managed Resources
 
 ```mermaid
 flowchart LR
@@ -33,7 +73,7 @@ flowchart LR
 | Log group, through `observability/cloudwatch/log-group` | When asked | `connection_logs`, `encryption`, `kms_key_arn` |
 | Alarms, through `observability/cloudwatch/alarm` | When asked | `alarms` |
 
-#### Choosing inputs
+### Choosing inputs
 
 | You need | Use |
 | --- | --- |
@@ -54,7 +94,7 @@ What AWS does **not** allow, so the module stops at plan:
 - `self_service_portal` with `certificate`.
 - `group_id` when people sign in with certificates only: there are no groups.
 
-#### Login providers
+### Login providers
 
 Every SAML 2.0 provider needs the same values
 ([AWS](https://docs.aws.amazon.com/vpn/latest/clientvpn-admin/federated-authentication.html)):
@@ -93,7 +133,7 @@ reaches Terraform ([AWS](https://docs.aws.amazon.com/vpn/latest/clientvpn-admin/
 AWS takes RSA keys of 1024 or 2048 bits only; use 2048. Never use a public certificate authority for the client
 certificates: everybody who gets a certificate from it could connect.
 
-#### With a transit gateway
+### With a transit gateway
 
 1. The hub needs `cidr_blocks`, and `encryption_support` must be off.
 2. This module creates the endpoint. AWS creates an attachment of the type `client-vpn`.
@@ -106,7 +146,7 @@ No security group and no address translation here: the networks see the address 
 their security groups. For private names, use a Route 53 Resolver inbound endpoint as `dns_servers`; the resolver
 address of a VPC is not reachable through a transit gateway (not confirmed for Client VPN by AWS).
 
-#### Get the client file
+### Get the client file
 
 People need the AWS client and a client file. With `self_service_portal = true` they download both from
 `self_service_portal_url`. Otherwise export the file and send it:
@@ -117,7 +157,7 @@ aws ec2 export-client-vpn-client-configuration --client-vpn-endpoint-id <id> --o
 
 With certificates, add `<cert>` and `<key>` of the person to the file.
 
-#### Accounts and Regions
+### Accounts and Regions
 
 | Need | How |
 | --- | --- |
@@ -129,7 +169,7 @@ With certificates, add `<cert>` and `<key>` of the person to the file.
 A transit gateway of another account: share it first. Without automatic acceptance the network team must accept the
 attachment in the console **while the apply waits for it**. The hub module cannot accept this type.
 
-#### What this module cannot set
+### What this module cannot set
 
 Checked with provider 6.75.0 on 2026-12-23.
 
@@ -144,7 +184,7 @@ Checked with provider 6.75.0 on 2026-12-23.
 Not covered by this module: IPv6 and dual-stack endpoints, traffic between two connected people, a log stream name of
 your own (AWS makes one), and certificates and keys of people.
 
-### Security & Compliance Guardrails
+## Security & Compliance Guardrails
 
 - Nobody reaches a network without a rule that you wrote. A rule for everybody exists only with `all_users = true`.
 - Split tunnel on: only the networks in the route table go through the VPN.
@@ -163,7 +203,7 @@ The KMS key policy of `kms_key_arn` must let CloudWatch Logs use the key:
 | Actions | `kms:Encrypt`, `kms:Decrypt`, `kms:ReEncrypt*`, `kms:GenerateDataKey*`, `kms:DescribeKey` |
 | Condition | `ArnLike kms:EncryptionContext:aws:logs:arn` = `arn:aws:logs:<region>:<account>:log-group:/aws/client-vpn/*` |
 
-#### Baseline features
+### Baseline features
 
 | Point | This module |
 | --- | --- |
@@ -179,7 +219,7 @@ The KMS key policy of `kms_key_arn` must let CloudWatch Logs use the key:
 | Secrets | None in the state. Keys stay in ACM; SAML metadata is public |
 | Cost | Logs keep 3 days. The endpoint costs money for each hour, see [Cost](#cost) |
 
-#### Alarms
+### Alarms
 
 Namespace `AWS/ClientVPN`, dimension `Endpoint`. AWS publishes the metrics every five minutes
 ([AWS](https://docs.aws.amazon.com/vpn/latest/clientvpn-admin/monitoring-cloudwatch.html)).
@@ -194,7 +234,7 @@ Namespace `AWS/ClientVPN`, dimension `Endpoint`. AWS publishes the metrics every
 
 `alarms.disabled` turns single ones off.
 
-#### Cost
+### Cost
 
 AWS charges ([prices](https://aws.amazon.com/vpn/pricing/)):
 
@@ -212,374 +252,20 @@ AWS charges ([prices](https://aws.amazon.com/vpn/pricing/)):
 | Terraform | >= 1.17.0 |
 | hashicorp/aws | >= 6.75.0 |
 
-## Usage Examples
+## Usage Example
 
-### Minimal Working Example
-
-People can sign in and reach nothing until you add `authorization_rules`.
-
-```hcl
-terraform {
-  required_version = ">= 1.17.0"
-
-  required_providers {
-    aws = {
-      source  = "hashicorp/aws"
-      version = ">= 6.75.0"
-    }
-  }
-}
-
-provider "aws" {
-  region = "eu-central-1"
-}
-
-module "client_vpn" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/client-vpn?ref=<version>"
-
-  application            = "platform"
-  environment            = "prod"
-  name                   = "remote-access"
-  server_certificate_arn = "arn:aws:acm:eu-central-1:111122223333:certificate/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
-  client_cidr            = "172.16.0.0/22"
-
-  authentication = {
-    saml = { provider_arn = "arn:aws:iam::111122223333:saml-provider/platform-prod-login-vpn" }
-  }
-
-  vpc = {
-    id                 = "vpc-0123456789abcdef0"
-    subnet_ids         = { eu-central-1a = "subnet-0123456789abcdef0", eu-central-1b = "subnet-0123456789abcdef1" }
-    security_group_ids = ["sg-0123456789abcdef0"]
-  }
-}
-```
-
-### Complete Production Example
+The code: [`examples/main.tf`](examples/main.tf). Without `authorization_rules` people can sign in and reach nothing.
 
 Two endpoints, so that every input appears: one in a VPC with SAML and the self-service portal, and one on a transit
 gateway with a certificate and Active Directory. The inputs of the two cannot be combined in one call, see
 [Choosing inputs](#choosing-inputs). A real stack needs only one of them.
-
-```hcl
-terraform {
-  required_version = ">= 1.17.0"
-
-  required_providers {
-    aws = {
-      source  = "hashicorp/aws"
-      version = ">= 6.75.0"
-    }
-  }
-}
-
-provider "aws" {
-  region = "eu-central-1"
-}
-
-variable "zone_id" {
-  description = "ID of the public Route 53 hosted zone for example.com."
-  type        = string
-}
-
-variable "saml_metadata" {
-  description = "SAML metadata XML of the VPN app in your login provider."
-  type        = string
-}
-
-variable "self_service_saml_metadata" {
-  description = "SAML metadata XML of the self-service portal app. Needed only if your login provider takes one reply URL per app."
-  type        = string
-}
-
-variable "client_connect_lambda_arn" {
-  description = "ARN of a Lambda function whose name starts with AWSClientVPN-."
-  type        = string
-}
-
-variable "directory_id" {
-  description = "ID of the directory in Directory Service."
-  type        = string
-}
-
-variable "client_certificate_chain_arn" {
-  description = "ARN of a certificate from your own certificate authority, imported into ACM by hand."
-  type        = string
-}
-
-module "kms" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-
-  application = "platform"
-  environment = "prod"
-  name        = "network"
-
-  key_policy_statements = {
-    logs = {
-      principals = { Service = ["logs.eu-central-1.amazonaws.com"] }
-      actions = [
-        "kms:Encrypt", "kms:Decrypt", "kms:ReEncryptFrom", "kms:ReEncryptTo", "kms:GenerateDataKey",
-        "kms:GenerateDataKeyWithoutPlaintext", "kms:DescribeKey",
-      ]
-      conditions = [
-        { test = "ArnLike", variable = "kms:EncryptionContext:aws:logs:arn", values = ["arn:aws:logs:eu-central-1:111122223333:*"] },
-      ]
-    }
-  }
-
-  service_principals = {
-    sns = {
-      service            = "sns.amazonaws.com"
-      actions            = ["kms:GenerateDataKey", "kms:Decrypt"]
-      source_accounts    = ["111122223333"]
-      encryption_context = { "aws:sns:topicArn" = "arn:aws:sns:eu-central-1:111122223333:platform-prod-network-alarms" }
-    }
-
-    alarms = {
-      service         = "cloudwatch.amazonaws.com"
-      actions         = ["kms:GenerateDataKey", "kms:Decrypt"]
-      source_accounts = ["111122223333"]
-    }
-  }
-}
-
-module "alarm_topic" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
-
-  application = "platform"
-  environment = "prod"
-  name        = "network-alarms"
-  kms_key_arn = module.kms.arn
-  publishers  = { alarms = "arn:aws:cloudwatch:eu-central-1:111122223333:alarm:*" }
-}
-
-module "login" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/identity-provider?ref=<version>"
-
-  application = "platform"
-  environment = "prod"
-  name        = "login"
-
-  saml_providers = {
-    vpn    = { metadata_document = var.saml_metadata }
-    portal = { metadata_document = var.self_service_saml_metadata }
-  }
-}
-
-module "server_certificate" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/acm?ref=<version>"
-
-  application = "platform"
-  environment = "prod"
-  name        = "vpn"
-  certificate = { domain_name = "vpn.example.com" }
-  validation  = { zone_id = var.zone_id }
-}
-
-module "vpc" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/vpc?ref=<version>"
-
-  application = "platform"
-  environment = "prod"
-  name        = "main"
-  cidr_block  = "10.20.0.0/16"
-  kms_key_arn = module.kms.arn
-
-  subnets = {
-    vpn = {
-      type        = "isolated"
-      cidr_blocks = { eu-central-1a = "10.20.0.0/27", eu-central-1b = "10.20.0.32/27" }
-    }
-    app = {
-      type        = "isolated"
-      cidr_blocks = { eu-central-1a = "10.20.1.0/24", eu-central-1b = "10.20.2.0/24" }
-    }
-    hub = {
-      type        = "isolated"
-      cidr_blocks = { eu-central-1a = "10.20.3.0/28", eu-central-1b = "10.20.3.16/28" }
-    }
-  }
-}
-
-module "vpn_security_group" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/security-group?ref=<version>"
-
-  application = "platform"
-  environment = "prod"
-  name        = "vpn"
-  vpc_id      = module.vpc.id
-
-  egress = {
-    app    = { security_group_id = module.app_security_group.id, from_port = 443 }
-    dns    = { cidr_ipv4 = "10.20.0.2/32", protocol = "udp", from_port = 53 }
-    office = { cidr_ipv4 = "10.30.0.0/16", from_port = 443 }
-  }
-}
-
-module "app_security_group" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/security-group?ref=<version>"
-
-  application = "platform"
-  environment = "prod"
-  name        = "app"
-  vpc_id      = module.vpc.id
-
-  ingress = {
-    vpn = { security_group_id = module.vpn_security_group.id, from_port = 443 }
-    hub = { cidr_ipv4 = "172.17.0.0/22", from_port = 443 }
-  }
-}
-
-module "client_vpn" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/client-vpn?ref=<version>"
-
-  application            = "platform"
-  environment            = "prod"
-  name                   = "remote-access"
-  tags                   = { CostCentre = "platform" }
-  server_certificate_arn = module.server_certificate.arn
-  client_cidr            = "172.16.0.0/22"
-
-  authentication = {
-    saml = {
-      provider_arn              = module.login.saml_provider_arns["vpn"]
-      self_service_provider_arn = module.login.saml_provider_arns["portal"]
-    }
-  }
-
-  vpc = {
-    id                 = module.vpc.id
-    subnet_ids         = module.vpc.subnet_ids_by_zone["vpn"]
-    security_group_ids = [module.vpn_security_group.id]
-  }
-
-  authorization_rules = {
-    engineers = { cidr = "10.20.0.0/16", group_id = "engineers", description = "Engineers reach the VPC" }
-    support   = { cidr = "10.30.0.0/16", group_id = "support", description = "Support reaches the office" }
-    dns       = { cidr = "10.20.0.2/32", all_users = true, description = "Everybody may ask for names" }
-  }
-
-  routes = {
-    office = { cidr = "10.30.0.0/16", description = "Office, behind the transit gateway" }
-  }
-
-  split_tunnel                  = true
-  session_timeout_hours         = 10
-  disconnect_on_session_timeout = true
-  client_route_enforcement      = true
-  login_banner                  = "Company systems. Your connection is logged."
-  dns_servers                   = ["10.20.0.2"]
-  transport_protocol            = "udp"
-  vpn_port                      = 443
-  self_service_portal           = true
-  client_connect                = { lambda_arn = var.client_connect_lambda_arn }
-
-  connection_logs = { create = true, retention_in_days = 30 }
-  encryption      = "customer_key"
-  kms_key_arn     = module.kms.arn
-
-  alarms = {
-    create        = true
-    sns_topic_arn = module.alarm_topic.arn
-    thresholds    = { authentication_failures = 20, active_connections = 200 }
-  }
-}
-
-module "hub" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/transit-gateway/hub?ref=<version>"
-
-  application  = "platform"
-  environment  = "prod"
-  name         = "hub"
-  cidr_blocks  = ["10.255.0.0/24"]
-  route_tables = ["shared"]
-
-  attachments = {
-    main = {
-      id           = module.vpc_attachment.id
-      route_table  = "shared"
-      propagate_to = ["shared"]
-    }
-    remote-access = {
-      id           = module.client_vpn_hub.transit_gateway_attachment_id
-      type         = "client-vpn"
-      route_table  = "shared"
-      propagate_to = ["shared"]
-    }
-  }
-}
-
-module "vpc_attachment" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/transit-gateway/vpc-attachment?ref=<version>"
-
-  application        = "platform"
-  environment        = "prod"
-  name               = "main"
-  transit_gateway_id = module.hub.id
-  vpc_id             = module.vpc.id
-  subnet_ids         = module.vpc.subnet_ids_by_zone["hub"]
-
-  routes = {
-    route_table_ids         = { app = module.vpc.route_table_ids["app"], vpn = module.vpc.route_table_ids["vpn"] }
-    destination_cidr_blocks = ["172.17.0.0/22", "10.30.0.0/16"]
-  }
-}
-
-module "client_vpn_hub" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/client-vpn?ref=<version>"
-
-  application            = "platform"
-  environment            = "prod"
-  name                   = "admin-access"
-  server_certificate_arn = module.server_certificate.arn
-  client_cidr            = "172.17.0.0/22"
-
-  authentication = {
-    certificate      = { root_certificate_chain_arn = var.client_certificate_chain_arn }
-    active_directory = { directory_id = var.directory_id }
-  }
-
-  transit_gateway = {
-    id                 = module.hub.id
-    availability_zones = ["eu-central-1a", "eu-central-1b"]
-  }
-
-  authorization_rules = {
-    admins = { cidr = "10.20.0.0/16", group_id = "S-1-5-21-1111111111-2222222222-3333333333-1104" }
-  }
-
-  routes = {
-    main = { cidr = "10.20.0.0/16" }
-  }
-
-  connection_logs = { create = true }
-  encryption      = "aws_key"
-
-  alarms = {
-    create        = true
-    sns_topic_arn = module.alarm_topic.arn
-    disabled      = ["crl_expiry"]
-    thresholds    = { authentication_failures = 5 }
-  }
-}
-
-output "client_vpn_endpoint_id" {
-  description = "ID of the endpoint, to export the client file."
-  value       = module.client_vpn.id
-}
-
-output "self_service_portal_url" {
-  description = "Web page where people download the client and their client file."
-  value       = module.client_vpn.self_service_portal_url
-}
-```
 
 ## Inputs Specification
 
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | --- |
 | `application` | First part of the name. | `string` | **Required** | Yes |
-| `environment` | `dev`, `staging` or `prod`. A label only. | `string` | **Required** | Yes |
+| `environment` | `sandbox`, `dev`, `test`, `qa`, `uat`, `staging`, `preprod` or `prod`. A label only. | `string` | **Required** | Yes |
 | `name` | Last part of the name. | `string` | **Required** | Yes |
 | `tags` | Additional tags, at most 46. | `map(string)` | `{}` | No |
 | `server_certificate_arn` | ACM certificate of the endpoint, RSA 2048, same account and Region. | `string` | **Required** | Yes |

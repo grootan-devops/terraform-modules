@@ -10,13 +10,13 @@ variable "application" {
 }
 
 variable "environment" {
-  description = "Environment label: dev, staging or prod. No default depends on it."
+  description = "Environment label: sandbox, dev, test, qa, uat, staging, preprod or prod. No default depends on it."
   type        = string
   nullable    = false
 
   validation {
-    condition     = contains(["dev", "staging", "prod"], var.environment)
-    error_message = "environment must be one of dev, staging or prod. Got \"${var.environment}\"."
+    condition     = contains(["sandbox", "dev", "test", "qa", "uat", "staging", "preprod", "prod"], var.environment)
+    error_message = "environment must be sandbox, dev, test, qa, uat, staging, preprod or prod. Got \"${var.environment}\"."
   }
 }
 
@@ -125,5 +125,16 @@ variable "auto_enable_new_accounts" {
   validation {
     condition     = var.auto_enable_new_accounts == null || var.enabled
     error_message = "auto_enable_new_accounts needs enabled = true."
+  }
+}
+
+variable "accept_invitation_from" {
+  description = "In a member account outside the organization: ARN of the graph whose invitation this account accepts, from the output arn there. It may then see the activity of this account."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.accept_invitation_from == null ? true : can(regex("^arn:aws[a-z-]*:detective:[a-z0-9-]+:[0-9]{12}:graph:[0-9a-f]{32}$", var.accept_invitation_from))
+    error_message = "accept_invitation_from must be the ARN of a Detective graph. Got \"${coalesce(var.accept_invitation_from, "null")}\"."
   }
 }

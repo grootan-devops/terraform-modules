@@ -11,7 +11,44 @@ needs, and a log group with your key that keeps 3 days. Alarms, alerts and more 
 > two, or for each capacity unit (ACU) of a serverless instance, at least eight. So an Aurora cluster that pauses still costs money for the
 > proxy. Each entry in `endpoints` costs extra. See [prices](https://aws.amazon.com/rds/proxy/pricing/).
 
-### Architecture & Managed Resources
+## At a glance
+
+| Fact | Value |
+| --- | --- |
+| Layer | `data` |
+| Create it | One for each database with many short connections, such as from Lambda. Easier: `proxy` of `database/rds/aurora` or `rds/instance` |
+| Price while idle | The proxy by the hour |
+
+## Connects to
+
+| Input | From | What for |
+| --- | --- | --- |
+| `target.id` | `database/rds/aurora` `id`, `database/rds/instance` `id` | The database behind the proxy |
+| `target.resource_id` | `database/rds/aurora` `resource_id`, `database/rds/instance` `resource_id` | The same, for the login with IAM |
+| `secrets[*].arn` | `security/secrets-manager` `arn` | Logins of database users |
+| `secrets[*].kms_key_arn` | `security/kms` `arn` | Reads these encrypted secrets |
+| `subnet_ids` | `network/vpc` `subnet_ids` | The same tier as the database |
+| `security_group_ids` | `network/security-group` `id` | Only the group of the app may connect |
+| `endpoints[*].subnet_ids` | `network/vpc` `subnet_ids` | A second address, such as only for reading |
+| `endpoints[*].security_group_ids` | `network/security-group` `id` | Who may use that address |
+| `kms_key_arn` | `security/kms` `arn` | Encrypts the logs |
+| `alarms.sns_topic_arn` | `integration/sns` `arn` | Who gets the alarms |
+| `alerts[*].sns_topic_arn` | `integration/sns` `arn` | Who hears when the proxy cannot reach the database |
+
+## Used by
+
+No other module takes an output of this one yet.
+
+## Values by environment
+
+| Input | dev | uat | preprod | prod |
+| --- | --- | --- | --- | --- |
+| `logs.retention_days` | `3` | `14` | `30` | `90` |
+| `alarms.create` | `false` | `true` | `true` | `true` |
+
+An app that needs the proxy in prod gets it in preprod too, so that you test the same way. Dev and uat usually work without it.
+
+## Architecture & Managed Resources
 
 ```mermaid
 flowchart LR
@@ -42,7 +79,7 @@ flowchart LR
   Terraform would not see it.
 - The module looks nothing up in AWS about the database, the subnets or the secrets. So all of them can be made in the same run.
 
-#### Choosing inputs
+### Choosing inputs
 
 | You need | Use |
 | --- | --- |
@@ -53,7 +90,7 @@ flowchart LR
 | Apps in another VPC of the same Region | An entry in `endpoints` with `subnet_ids` and `security_group_ids` of that VPC |
 | Several proxies for one database | One call for each, and `pool.max_connections_percent` together at most 100 |
 
-#### Engines
+### Engines
 
 | | `mysql`, `aurora-mysql` | `mariadb` | `postgres`, `aurora-postgresql` | `sqlserver`, also `sqlserver-ee`, `-se`, `-ex`, `-web` |
 | --- | --- | --- | --- | --- |
@@ -74,7 +111,7 @@ flowchart LR
 - **MariaDB:** users with the `ed25519` plugin do not work.
 - AWS does not limit the editions of SQL Server in its list.
 
-#### How users log in
+### How users log in
 
 | | `iam_users` | `secrets` | `secrets` with `iam_login = false` |
 | --- | --- | --- | --- |
@@ -93,7 +130,7 @@ flowchart LR
 - The kind of password login follows the engine, see [Engines](#engines). The older `POSTGRES_MD5`, and `MYSQL_NATIVE_PASSWORD` for MySQL, are not offered.
 - The name of the proxy does not work in a policy: AWS wants its ID, which starts with `prx-`. The outputs already have it.
 
-#### Connect an app
+### Connect an app
 
 1. **Security groups.** The group of the proxy lets the app in on the output `port` (see [Engines](#engines), always, also when the database has another
    port), and lets the proxy out to the port of the database. The group of the database lets the proxy in.
@@ -104,7 +141,7 @@ flowchart LR
 The certificate of the proxy is from AWS Certificate Manager. A client that checks it needs the
 [Amazon root certificates](https://www.amazontrust.com/repository/), not the ones of RDS.
 
-#### Database in the same run
+### Database in the same run
 
 Pass the outputs of the database module:
 
@@ -118,7 +155,7 @@ target = { type = "cluster", id = module.orders_database.id, resource_id = modul
 - **Aurora:** a cluster exists before its instances. AWS needs a running instance to connect, and a reader for a `read_only` endpoint. The output `id` of
   [`database/rds/aurora`](../aurora) waits for the instances. With another module or resource, add `depends_on` to the call of this module.
 
-#### Pool and pinning
+### Pool and pinning
 
 - `pool.max_connections_percent` is the part of `max_connections` of the database that the proxy may use. Leave some for people and jobs that
   connect directly. AWS wants it at least 30 percent above what you use. SQL Server allows very many connections, so AWS starts there with 10 percent.
@@ -129,7 +166,7 @@ target = { type = "cluster", id = module.orders_database.id, resource_id = modul
   when you know that they do not matter.
 - `pool.init_query` can be read by everybody who may look at the proxy, and it is in the Terraform state. Never write a password in it.
 
-#### Remove a pool setting
+### Remove a pool setting
 
 The provider sends no empty value, so AWS keeps the old one ([issue](https://github.com/hashicorp/terraform-provider-aws/issues/49875)). The apply works, but it shows a warning, and
 every plan shows the change again.
@@ -147,7 +184,7 @@ aws rds modify-db-proxy-target-group --db-proxy-name shop-prod-orders --target-g
 
 If the command does not help, a new proxy does: `terraform apply -replace='module.orders_proxy.aws_db_proxy.this'`, with an outage.
 
-#### Accounts and Regions
+### Accounts and Regions
 
 | Need | How |
 | --- | --- |
@@ -162,7 +199,7 @@ If the command does not help, a new proxy does: `terraform apply -replace='modul
 - `us-east-1` has no RDS Proxy in the zone `use1-az3`, and `us-west-1` none in `usw1-az2`. Do not use subnets there. The zone IDs are different from the
   names such as `us-east-1a`: see `aws ec2 describe-availability-zones`.
 
-#### Lifecycle and recreation
+### Lifecycle and recreation
 
 The proxy stores no data. A new proxy means an outage of some minutes: Terraform deletes the old one first, because both have the same name.
 
@@ -178,7 +215,7 @@ The proxy stores no data. A new proxy means an outage of some minutes: Terraform
 
 To change the subnets without an outage, add a second call with another `name`, move the apps to its `endpoint`, and then remove the first call.
 
-#### Move from 3.1.0
+### Move from 3.1.0
 
 A proxy has no data, so nothing can be lost. The proxy itself keeps its address in the state, and stays when its name stays the same.
 
@@ -207,9 +244,9 @@ import {
 }
 ```
 
-3. Look at the plan: `aws_db_proxy.this` must be changed and not replaced. The old role and groups are deleted, and a role with a new name is made.
+1. Look at the plan: `aws_db_proxy.this` must be changed and not replaced. The old role and groups are deleted, and a role with a new name is made.
 
-#### Argument coverage
+### Argument coverage
 
 Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that sets it.
 
@@ -235,7 +272,7 @@ Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that s
 | | `target_role`, `vpc_subnet_ids`, `vpc_security_group_ids` | `endpoints` |
 | All | `region`, `timeouts` | Not inputs: the Region of the provider, and its waiting times |
 
-#### Not covered
+### Not covered
 
 | Left out | Reason |
 | --- | --- |
@@ -246,7 +283,7 @@ Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that s
 | Connections without TLS | Tokens and passwords would be readable |
 | `*` in `iam_users` | The role would get every user of the database, also the main one |
 
-#### What this module cannot set
+### What this module cannot set
 
 Checked with provider 6.75.0 on 2026-12-24.
 
@@ -255,13 +292,13 @@ Checked with provider 6.75.0 on 2026-12-24.
 | Activate enhanced logging (`DebugLogging`) | `aws rds modify-db-proxy --db-proxy-name <name> --debug-logging`. The provider has it, but **AWS turns it off after 24 hours**, and Terraform would turn it on again and again. The next apply turns it off | Only to find an error. The log then has the text of the SQL statements, with the values in them |
 | IP version of an entry in `endpoints` (`EndpointNetworkType`) | The provider has no argument. `aws rds create-db-proxy-endpoint --endpoint-network-type` | IPv4 |
 
-#### What Terraform does not show
+### What Terraform does not show
 
 - If the proxy can log in: `aws rds describe-db-proxy-targets --db-proxy-name <name>`, field `TargetHealth`.
 - The users in the database and the values of the secrets.
 - The user `rdsproxyadmin`, which AWS makes in your database. Never change or delete it.
 
-#### What can fail
+### What can fail
 
 | What | How you notice it | What to do |
 | --- | --- | --- |
@@ -279,7 +316,7 @@ Checked with provider 6.75.0 on 2026-12-24.
 | The database was replaced by one with the same name | Alert `target_removed`, no connection | Apply once more. AWS removed the old one from the proxy, and the next plan adds the new one |
 | The `postgres` database was deleted | No connection at all | AWS needs it: `CREATE DATABASE postgres;` and `GRANT CONNECT ON DATABASE postgres TO rdsproxyadmin;` |
 
-#### Quotas
+### Quotas
 
 | Quota | Value | Can be raised |
 | --- | --- | --- |
@@ -292,7 +329,7 @@ Checked with provider 6.75.0 on 2026-12-24.
 
 See [quotas and limits](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/rds-proxy.html#rds-proxy.limitations).
 
-### Security & Compliance Guardrails
+## Security & Compliance Guardrails
 
 - **TLS cannot be off**, from the app to the proxy. AWS says that the proxy uses the same setting for its connection to the database.
 - **Only these secrets, these keys and these users.** No `*` in any policy. The key can be used only through Secrets Manager.
@@ -301,7 +338,7 @@ See [quotas and limits](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/r
 - The scanner `trivy` has no skipped finding in the module. The helper of the sandbox test skips three, with the reasons in its README.
 - **No secret is read, made or stored** by this module, and the log never has SQL text unless somebody turns that on by hand.
 
-#### Encryption
+### Encryption
 
 - The proxy stores no data. `encryption` and `kms_key_arn` are only for its log group.
 - The key policy must allow CloudWatch Logs, as in the complete example: principal `logs.<Region>.amazonaws.com`, limited with
@@ -311,7 +348,7 @@ See [quotas and limits](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/r
 - A secret with a KMS key of yours needs `kms_key_arn` in `secrets`. Its key policy must let IAM policies of the account decide, as `security/kms`
   does. A secret with the key of AWS needs nothing.
 
-#### Baseline features
+### Baseline features
 
 | Feature | Behaviour |
 | --- | --- |
@@ -327,7 +364,7 @@ See [quotas and limits](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/r
 | Secrets | Only ARNs. Never read, never in the state |
 | Cost | A price for each hour, also without traffic, by the size of the database |
 
-#### Alarms
+### Alarms
 
 Off by default. `create = true` turns on every alarm with a default.
 
@@ -347,7 +384,7 @@ Off by default. `create = true` turns on every alarm with a default.
 - **Aurora with readers:** `connections` and `pinned` add the connections of all instances. A full writer alone does not reach 90 percent: with one writer and two readers of the same size it is
   33 percent. Set `borrow_latency` too, or a lower threshold.
 
-#### Alerts
+### Alerts
 
 Events of RDS on the `default` bus of EventBridge. They need no CloudTrail.
 
@@ -363,7 +400,7 @@ Events of RDS on the `default` bus of EventBridge. They need no CloudTrail.
   ARN has the ID, so the rule takes both.
 - The topic and its key must allow `events.amazonaws.com`, as in the complete example.
 
-#### Sandbox test
+### Sandbox test
 
 - Needs `us-east-1` with the zones `a` and `b`. If `us-east-1a` is `use1-az3` in your account, change the zones.
 - It creates a VPC, a secret and an Aurora PostgreSQL cluster with two small serverless instances, then a proxy with IAM login and a reader endpoint, changes
@@ -373,7 +410,7 @@ Events of RDS on the `default` bus of EventBridge. They need no CloudTrail.
   VPC. The proxy cannot log in either: the test makes no user for IAM.
 - Nothing stays behind, except perhaps the log group, when the proxy writes a last line while it is deleted.
 
-#### AWS references
+### AWS references
 
 - [RDS Proxy](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/rds-proxy.html), for [Aurora](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/rds-proxy.html), [IAM setup](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/rds-proxy-iam-setup.html), [move to IAM all the way](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/rds-proxy-iam-migration.html)
 - [Endpoints](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/rds-proxy-endpoints.html), [global databases](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/rds-proxy-gdb.html), [configuration](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/rds-proxy-best-practices.configuration.html)
@@ -390,27 +427,9 @@ Events of RDS on the `default` bus of EventBridge. They need no CloudTrail.
 Tested with Terraform 1.17.3 and provider 6.75.0, without AWS: the sandbox test has not run yet. On 2026-12-24 RDS Proxy was in none of the AWS
 lists of retired services, and none of the arguments in use was deprecated in the provider.
 
-## Usage Examples
+## Usage Example
 
-### Minimal Working Example
-
-```hcl
-module "orders_proxy" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/rds/proxy?ref=<version>"
-
-  application        = "shop"
-  environment        = "dev"
-  name               = "orders"
-  engine             = "postgres"
-  target             = { type = "instance", id = "shop-dev-orders", resource_id = "db-ABCDEFGHIJKLMNOPQRSTUVWXYZ" }
-  iam_users          = ["orders_app"]
-  subnet_ids         = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"]
-  security_group_ids = ["sg-0a1b2c3d4e5f60001"]
-  kms_key_arn        = "arn:aws:kms:us-east-1:111122223333:key/11111111-1111-4111-8111-111111111111"
-}
-```
-
-### Complete Production Example
+The code: [`examples/main.tf`](examples/main.tf).
 
 1. `orders_proxy` uses every input except `role`, for an Aurora PostgreSQL cluster. The app logs in with IAM all the way, `reports` with IAM and a secret,
    and `batch` with a password.
@@ -425,277 +444,12 @@ and of the products and billing apps, and the security groups for MySQL and SQL 
 These cannot be combined: `role` with `managed_policy_arns` or `permissions_boundary_arn`, `endpoints` with an RDS instance, `engine` of Aurora with `type = "instance"`, `pool.ignore_set_statements`
 with PostgreSQL and SQL Server, `iam_users` with SQL Server, `kms_key_arn` with `encryption = "aws_key"`, `target.resource_id` with `role`.
 
-```hcl
-terraform {
-  required_version = ">= 1.17.0"
-
-  required_providers {
-    aws = {
-      source  = "hashicorp/aws"
-      version = ">= 6.75.0"
-    }
-  }
-}
-
-provider "aws" {
-  region = local.region
-}
-
-locals {
-  account_id = "111122223333"
-  region     = "us-east-1"
-  topic_arn  = "arn:aws:sns:${local.region}:${local.account_id}:shop-prod-proxy-alerts"
-}
-
-module "vpc" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/vpc?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "main"
-  cidr_block  = "10.20.0.0/16"
-  encryption  = "aws_key"
-
-  subnets = {
-    app      = { type = "isolated", cidr_blocks = { us-east-1a = "10.20.16.0/20", us-east-1b = "10.20.32.0/20" } }
-    database = { type = "isolated", cidr_blocks = { us-east-1a = "10.20.64.0/24", us-east-1b = "10.20.65.0/24" } }
-  }
-}
-
-module "reports_vpc" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/vpc?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "reports"
-  cidr_block  = "10.30.0.0/16"
-  encryption  = "aws_key"
-  subnets     = { app = { type = "isolated", cidr_blocks = { us-east-1a = "10.30.16.0/20", us-east-1b = "10.30.32.0/20" } } }
-}
-
-module "app_security_group" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/security-group?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "orders-app"
-  description = "Functions of the orders app"
-  vpc_id      = module.vpc.id
-  egress      = { proxy = { security_group_id = module.proxy_security_group.id, from_port = 5432 } }
-}
-
-module "proxy_security_group" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/security-group?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "orders-proxy"
-  description = "Proxy of the orders database"
-  vpc_id      = module.vpc.id
-  ingress     = { app = { security_group_id = module.app_security_group.id, from_port = 5432 } }
-  egress      = { database = { security_group_id = module.database_security_group.id, from_port = 5432 } }
-}
-
-module "database_security_group" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/security-group?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "orders-database"
-  description = "Orders database"
-  vpc_id      = module.vpc.id
-  ingress     = { proxy = { security_group_id = module.proxy_security_group.id, from_port = 5432 } }
-}
-
-module "reports_security_group" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/security-group?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "reports-proxy"
-  description = "Endpoint of the orders proxy in the VPC of the reports"
-  vpc_id      = module.reports_vpc.id
-  ingress     = { app = { cidr_ipv4 = "10.30.0.0/16", from_port = 5432 } }
-}
-
-module "kms" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "orders-proxy"
-
-  key_policy_statements = {
-    logs = {
-      principals = { Service = ["logs.${local.region}.amazonaws.com"] }
-      actions    = ["kms:Decrypt", "kms:DescribeKey", "kms:Encrypt", "kms:GenerateDataKey", "kms:ReEncryptFrom", "kms:ReEncryptTo"]
-
-      conditions = [
-        { test = "ArnLike", variable = "kms:EncryptionContext:aws:logs:arn", values = ["arn:aws:logs:${local.region}:${local.account_id}:log-group:/aws/rds/proxy/shop-prod-*"] },
-      ]
-    }
-  }
-
-  service_principals = {
-    cloudwatch = {
-      service            = "cloudwatch.amazonaws.com"
-      actions            = ["kms:GenerateDataKey", "kms:Decrypt"]
-      encryption_context = { "aws:sns:topicArn" = local.topic_arn }
-    }
-
-    events = {
-      service            = "events.amazonaws.com"
-      actions            = ["kms:GenerateDataKey", "kms:Decrypt"]
-      encryption_context = { "aws:sns:topicArn" = local.topic_arn }
-    }
-  }
-}
-
-module "alerts" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "proxy-alerts"
-  kms_key_arn = module.kms.arn
-
-  policy_statements = {
-    AlarmsAndEvents = {
-      actions            = ["SNS:Publish"]
-      service_principals = ["cloudwatch.amazonaws.com", "events.amazonaws.com"]
-      conditions         = [{ test = "StringEquals", variable = "aws:SourceAccount", values = [local.account_id] }]
-    }
-  }
-}
-
-module "reports_secret" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/secrets-manager?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "orders-reports-user"
-  kms_key_arn = module.kms.arn
-}
-
-module "orders_proxy" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/rds/proxy?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "orders-and-customers"
-  proxy_name  = "shop-prod-orders"
-  tags        = { Team = "orders" }
-  engine      = "aurora-postgresql"
-  target      = { type = "cluster", id = "shop-prod-orders", resource_id = "cluster-ABCDEFGHIJKLMNOPQRSTUVWXYZ" }
-  iam_users   = ["orders_app"]
-
-  secrets = {
-    reports = { arn = module.reports_secret.arn, kms_key_arn = module.kms.arn }
-    batch   = { arn = "arn:aws:secretsmanager:${local.region}:${local.account_id}:secret:shop-prod-orders-batch-user-AbCdEf", iam_login = false }
-  }
-
-  managed_policy_arns      = ["arn:aws:iam::${local.account_id}:policy/company-baseline"]
-  permissions_boundary_arn = "arn:aws:iam::${local.account_id}:policy/company-boundary"
-  subnet_ids               = module.vpc.subnet_ids["database"]
-  security_group_ids       = [module.proxy_security_group.id]
-  network_type             = { endpoint = "ipv4", database = "ipv4" }
-
-  endpoints = {
-    reader = {}
-    reports = {
-      role               = "read_only"
-      subnet_ids         = module.reports_vpc.subnet_ids["app"]
-      security_group_ids = [module.reports_security_group.id]
-    }
-  }
-
-  pool = {
-    max_connections_percent      = 90
-    max_idle_connections_percent = 30
-    borrow_timeout_seconds       = 30
-    init_query                   = "SET statement_timeout = '30s'"
-    ignore_set_statements        = false
-  }
-
-  idle_client_timeout_seconds = 900
-  logs                        = { retention_days = 7 }
-  encryption                  = "customer_key"
-  kms_key_arn                 = module.kms.arn
-
-  alarms = {
-    create        = true
-    sns_topic_arn = module.alerts.arn
-    disabled      = ["login_failures"]
-    thresholds    = { connections = 80, borrow_latency = 500, client_connections = 5000, pinned = 50 }
-  }
-
-  alerts = {
-    team = {
-      sns_topic_arn = module.alerts.arn
-      events        = ["deleted", "no_addresses", "target_removed", "throttled"]
-      enabled       = true
-    }
-  }
-}
-
-module "orders_app_role" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
-
-  application         = "shop"
-  environment         = "prod"
-  name                = "orders-app"
-  trusted_services    = ["lambda.amazonaws.com"]
-  managed_policy_arns = ["arn:aws:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole"]
-  inline_policies     = { log-in = { json = module.orders_proxy.user_connect_policy_json["orders_app"] } }
-}
-
-module "products_proxy" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/rds/proxy?ref=<version>"
-
-  application        = "shop"
-  environment        = "prod"
-  name               = "products"
-  engine             = "mysql"
-  target             = { type = "instance", id = "shop-prod-products" }
-  secrets            = { products_app = { arn = "arn:aws:secretsmanager:${local.region}:${local.account_id}:secret:shop-prod-products-user-AbCdEf" } }
-  role               = { arn = "arn:aws:iam::${local.account_id}:role/products-proxy" }
-  subnet_ids         = module.vpc.subnet_ids["database"]
-  security_group_ids = ["sg-0a1b2c3d4e5f60009"]
-  pool               = { ignore_set_statements = true }
-  encryption         = "aws_key"
-}
-
-module "billing_proxy" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/rds/proxy?ref=<version>"
-
-  application        = "shop"
-  environment        = "prod"
-  name               = "billing"
-  engine             = "sqlserver"
-  target             = { type = "instance", id = "shop-prod-billing" }
-  secrets            = { billing_app = { arn = "arn:aws:secretsmanager:${local.region}:${local.account_id}:secret:shop-prod-billing-user-AbCdEf" } }
-  subnet_ids         = module.vpc.subnet_ids["database"]
-  security_group_ids = ["sg-0a1b2c3d4e5f60010"]
-  encryption         = "aws_key"
-}
-
-output "orders_endpoint" {
-  description = "Host name of the proxy for the orders app."
-  value       = module.orders_proxy.endpoint
-}
-
-output "orders_reader_endpoint" {
-  description = "Host name that reads from the readers of the cluster."
-  value       = module.orders_proxy.endpoints["reader"]
-}
-```
-
 ## Inputs Specification
 
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | :---: |
 | `application` | First part of the name. Lowercase letters, digits and `-`. | `string` | `**Required**` | Yes |
-| `environment` | `dev`, `staging` or `prod`. A label only. | `string` | `**Required**` | Yes |
+| `environment` | `sandbox`, `dev`, `test`, `qa`, `uat`, `staging`, `preprod` or `prod`. A label only. | `string` | `**Required**` | Yes |
 | `name` | Last part of the name. | `string` | `**Required**` | Yes |
 | `engine` | `mysql`, `mariadb`, `postgres`, `sqlserver` (also with its edition), `aurora-mysql` or `aurora-postgresql`, see [Engines](#engines). | `string` | `**Required**` | Yes |
 | `target` | The database: `{ type, id, resource_id }`. `type` is `instance` or `cluster`. `resource_id` is needed with `iam_users`, not with an own `role`. | `object({...})` | `**Required**` | Yes |

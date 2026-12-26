@@ -46,7 +46,7 @@ resource "aws_cloudwatch_log_delivery" "this" {
   for_each = var.log_deliveries
 
   delivery_source_name     = aws_cloudwatch_log_delivery_source.this[each.value.source].name
-  delivery_destination_arn = aws_cloudwatch_log_delivery_destination.this[each.value.destination].arn
+  delivery_destination_arn = each.value.destination_arn != null ? each.value.destination_arn : aws_cloudwatch_log_delivery_destination.this[each.value.destination].arn
   record_fields            = length(each.value.record_fields) > 0 ? each.value.record_fields : null
   field_delimiter          = each.value.field_delimiter
   tags                     = local.tags
@@ -55,4 +55,20 @@ resource "aws_cloudwatch_log_delivery" "this" {
     enable_hive_compatible_path = each.value.s3.hive_compatible_path
     suffix_path                 = each.value.s3.suffix_path
   }]
+}
+
+resource "aws_cloudwatch_log_delivery_destination_policy" "this" {
+  for_each = { for label, destination in var.log_destinations : label => sort(destination.allowed_account_ids) if length(destination.allowed_account_ids) > 0 }
+
+  delivery_destination_name = aws_cloudwatch_log_delivery_destination.this[each.key].name
+  delivery_destination_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Sid       = "AllowCreateDelivery"
+      Effect    = "Allow"
+      Principal = { AWS = each.value }
+      Action    = ["logs:CreateDelivery"]
+      Resource  = aws_cloudwatch_log_delivery_destination.this[each.key].arn
+    }]
+  })
 }

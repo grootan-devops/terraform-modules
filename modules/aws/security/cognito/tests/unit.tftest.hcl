@@ -69,8 +69,8 @@ run "defaults" {
   command = apply
 
   assert {
-    condition     = aws_cognito_user_pool.this.name == "shop-dev-login" && aws_cognito_user_pool.this.user_pool_tier == "ESSENTIALS" && aws_cognito_user_pool.this.deletion_protection == "ACTIVE" && aws_cognito_user_pool.this.mfa_configuration == "ON"
-    error_message = "The pool must have the free plan, deletion protection and MFA."
+    condition     = aws_cognito_user_pool.this.name == "shop-dev-login" && aws_cognito_user_pool.this.user_pool_tier == "ESSENTIALS" && aws_cognito_user_pool.this.deletion_protection == "ACTIVE" && aws_cognito_user_pool.this.mfa_configuration == "OPTIONAL"
+    error_message = "The pool must have the free plan and deletion protection, and a second factor that each user may turn on."
   }
 
   assert {
@@ -80,7 +80,7 @@ run "defaults" {
 
   assert {
     condition     = aws_cognito_user_pool.this.sign_in_policy[0].allowed_first_auth_factors == toset(["PASSWORD"]) && aws_cognito_user_pool.this.software_token_mfa_configuration[0].enabled && length(aws_cognito_user_pool.this.email_mfa_configuration) == 0 && length(aws_cognito_user_pool.this.web_authn_configuration) == 0 && length(aws_cognito_user_pool.this.device_configuration) == 0
-    error_message = "Password and authenticator app only."
+    error_message = "Only a password, and the authenticator app for who wants it."
   }
 
   assert {
@@ -156,7 +156,7 @@ run "nulls" {
   }
 
   assert {
-    condition     = aws_cognito_user_pool.this.user_pool_tier == "ESSENTIALS" && aws_cognito_user_pool.this.deletion_protection == "ACTIVE" && aws_cognito_user_pool.this.mfa_configuration == "ON"
+    condition     = aws_cognito_user_pool.this.user_pool_tier == "ESSENTIALS" && aws_cognito_user_pool.this.deletion_protection == "ACTIVE" && aws_cognito_user_pool.this.mfa_configuration == "OPTIONAL"
     error_message = "null must mean the default."
   }
 }
@@ -174,7 +174,7 @@ run "null_fields" {
   }
 
   assert {
-    condition     = aws_cognito_user_pool.this.mfa_configuration == "ON" && aws_cognito_user_pool.this.password_policy[0].minimum_length == 12 && aws_cognito_user_pool_client.this["web"].access_token_validity == 60
+    condition     = aws_cognito_user_pool.this.mfa_configuration == "OPTIONAL" && aws_cognito_user_pool.this.password_policy[0].minimum_length == 12 && aws_cognito_user_pool_client.this["web"].access_token_validity == 60
     error_message = "null in a field must mean its default."
   }
 }
@@ -219,6 +219,34 @@ run "sign_in_options" {
   assert {
     condition     = aws_cognito_user_pool.this.verification_message_template[0].email_subject == "V" && aws_cognito_user_pool.this.verification_message_template[0].email_message == "W {####}" && aws_cognito_user_pool.this.admin_create_user_config[0].invite_message_template[0].email_subject == "I" && aws_cognito_user_pool.this.admin_create_user_config[0].invite_message_template[0].email_message == "{username} {####}"
     error_message = "The messages must reach the pool."
+  }
+}
+
+run "mfa_required" {
+  command   = apply
+  state_key = "mfa_required"
+
+  variables {
+    sign_in = { mfa = "required" }
+  }
+
+  assert {
+    condition     = aws_cognito_user_pool.this.mfa_configuration == "ON" && aws_cognito_user_pool.this.software_token_mfa_configuration[0].enabled
+    error_message = "Everybody must need the authenticator app."
+  }
+}
+
+run "passkey_with_defaults" {
+  command   = plan
+  state_key = "passkey_with_defaults"
+
+  variables {
+    sign_in = { first_factors = ["password", "passkey"] }
+  }
+
+  assert {
+    condition     = aws_cognito_user_pool.this.sign_in_policy[0].allowed_first_auth_factors == toset(["PASSWORD", "WEB_AUTHN"])
+    error_message = "Passkeys work without another setting."
   }
 }
 
@@ -521,7 +549,7 @@ run "plan_plus" {
   }
 
   assert {
-    condition     = toset(keys(module.alarms.alarm_arns)) == toset(["sign_in_throttles", "sign_up_throttles", "token_refresh_throttles", "stolen_passwords", "account_takeover"])
+    condition     = toset(keys(output.alarm_arns)) == toset(["sign_in_throttles", "sign_up_throttles", "token_refresh_throttles", "stolen_passwords", "account_takeover"])
     error_message = "plus must add the alarms of threat protection."
   }
 }
@@ -545,7 +573,7 @@ run "alarms" {
   }
 
   assert {
-    condition     = toset(keys(module.alarms.alarm_arns)) == toset(["sign_in_throttles", "token_refresh_throttles", "federation_throttles", "sign_ups", "sign_in_success_percent"])
+    condition     = toset(keys(output.alarm_arns)) == toset(["sign_in_throttles", "token_refresh_throttles", "federation_throttles", "sign_ups", "sign_in_success_percent"])
     error_message = "The alarms must follow thresholds and disabled."
   }
 
@@ -596,7 +624,7 @@ run "wrong_environment" {
   command = plan
 
   variables {
-    environment = "test"
+    environment = "production"
   }
 
   expect_failures = [var.environment]
@@ -768,7 +796,7 @@ run "wrong_mfa_and_passkey" {
   command = plan
 
   variables {
-    sign_in = { first_factors = ["password", "passkey"] }
+    sign_in = { first_factors = ["password", "passkey"], mfa = "required" }
   }
 
   expect_failures = [var.sign_in]

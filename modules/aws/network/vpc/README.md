@@ -7,7 +7,52 @@ You group subnets into **tiers**, such as `public`, `app` and `database`, and wr
 the required inputs you get the subnets, an internet gateway for public tiers, and flow logs for 3 days. Nothing goes out
 of a private tier until you turn on [NAT](#nat-and-fixed-addresses).
 
-### Architecture & Managed Resources
+## At a glance
+
+| Fact | Value |
+| --- | --- |
+| Layer | `network` |
+| Create it | Once for each environment. Lower environments may share one, and preprod and prod may share another. Never lower with higher |
+| Price while idle | `nat`, for each zone and address. All else is free |
+
+## Connects to
+
+| Input | From | What for |
+| --- | --- | --- |
+| `flow_logs.s3.bucket_arn` | `storage/s3/standard` `arn` | Flow logs in a bucket |
+| `flow_logs.firehose.stream_arn` | `analytics/firehose` `arn` | Flow logs to other systems |
+| `kms_key_arn` | `security/kms` `arn` | Encrypts the flow logs |
+| `ipam.pool_id` | `network/ipam` `pool_ids` | Address ranges that never overlap |
+| `flow_logs.s3.bucket_arn` | `storage/s3/standard` `arn` | A second copy of the flow logs |
+| `flow_logs.firehose.stream_arn` | `analytics/firehose` `arn` | Flow logs to another tool |
+| `alarms.sns_topic_arn` | `integration/sns` `arn` | Who gets the alarms |
+
+## Used by
+
+| Output | Goes to |
+| --- | --- |
+| `arn` | `observability/cloudwatch/network-monitoring` `internet_monitors[*].resource_arns` |
+| `cidr_block` | `network/vpc-endpoint` `security_group.allowed_cidr_blocks[*]` |
+| `cidr_blocks` | `network/vpc-peering` `accepter.cidr_blocks`, `network/vpc-peering` `requester.cidr_blocks` |
+| `id` | 26 inputs of other modules, such as `database/dsql` `vpc_ids`, `network/client-vpn` `vpc.id`, `network/load-balancer` `vpc_id`, `network/route53/dns-firewall` `associations[*].vpc_id`, `network/route53/dns-firewall` `fail_mode[*].vpc_id`, `network/route53/profile` `vpcs[*]`, `network/route53/resolver` `query_logs.vpc_ids[*]`, `network/route53/resolver` `rules[*].vpc_ids[*]`. All are in `catalog.json` |
+| `ipv6_cidr_block` | `network/vpc-peering` `accepter.ipv6_cidr_blocks`, `network/vpc-peering` `requester.ipv6_cidr_blocks` |
+| `route_table_ids` | `network/transit-gateway/vpc-attachment` `routes.route_table_ids`, `network/vpc-peering` `accepter.routes.route_table_ids`, `network/vpc-peering` `requester.routes.route_table_ids`, `network/vpn` `routes.route_table_ids` |
+| `subnet_ids` | 30 inputs of other modules, such as `ai/agentcore/agent` `network.subnet_ids`, `analytics/glue` `connections[*].network.subnet_id`, `analytics/opensearch/ingestion` `network.subnet_ids`, `compute/batch` `compute_environments[*].subnet_ids`, `compute/ec2` `group.subnet_ids`, `compute/ec2` `single.subnet_id`, `compute/ecs` `network.subnet_ids`, `compute/eks` `subnet_ids`. All are in `catalog.json` |
+| `subnet_ids_by_zone` | `analytics/opensearch/domain` `subnets`, `analytics/redshift` `subnet_ids`, `network/client-vpn` `vpc.subnet_ids`, `network/transit-gateway/vpc-attachment` `subnet_ids`, `network/vpc-endpoint` `endpoints[*].fixed_ips[*].subnet_id`, `storage/efs` `subnets`, `storage/s3/files` `subnets` |
+
+## Values by environment
+
+| Input | dev | uat | preprod | prod |
+| --- | --- | --- | --- | --- |
+| `nat.mode` | `"single_zone"` | `"single_zone"` | `"regional"` | `"regional"` |
+| `nat.zone` | `"<zone>"` | `"<zone>"` | default | default |
+| `gateway_endpoints.s3.enabled` | `true` | `true` | `true` | `true` |
+| `flow_logs.cloudwatch.retention_in_days` | `3` | `14` | `30` | `90` |
+| `alarms.create` | `false` | `true` | `true` | `true` |
+
+`subnets` needs two zones in dev and uat, and three in preprod and prod. `nat.mode = "single_zone"` needs a public tier in `nat.zone`. Flow logs are on everywhere. Give each environment its own /16, so that networks can be connected later, and each tier at least a /24 for each zone.
+
+## Architecture & Managed Resources
 
 ```mermaid
 flowchart LR
@@ -50,7 +95,7 @@ flowchart LR
 | `aws_vpc_block_public_access_exclusion.vpc[0]`, `.subnet["<tier>/<zone>"]` | When asked | `block_public_access_exclusion` |
 | `module.alarms` | When asked | `alarms` |
 
-#### Choosing inputs
+### Choosing inputs
 
 | You need | Use |
 | --- | --- |
@@ -94,7 +139,7 @@ in this Region. AWS keeps 5 addresses of each subnet for itself.
 `network/transit-gateway/vpc-attachment`, also creates the route. Give it `route_table_ids`. A module cannot route to a
 connection that does not exist yet.
 
-#### NAT and fixed addresses
+### NAT and fixed addresses
 
 NAT gives private tiers a way out. The internet, and your partners, see its Elastic IPs. They are always fixed.
 
@@ -102,7 +147,7 @@ NAT gives private tiers a way out. The internet, and your partners, see its Elas
 | --- | --- | --- |
 | `none` (default) | No way out over IPv4 | Networks with a central exit, or without internet |
 | `regional` | One gateway for all zones, with own addresses in each zone that has a private tier. It needs **no subnet**, not even a public tier | Production |
-| `single_zone` | One gateway in a public subnet of `nat.zone`. If that zone fails, no private tier has internet | Dev |
+| `single_zone` | One gateway in a public subnet of `nat.zone`. If that zone fails, no private tier has internet. With more than one public tier in the zone, name it in `nat.public_tier` | Dev and uat |
 
 **How many addresses?** One address carries 55,000 connections to the same destination at the same time. If the alarm
 `nat_port_errors` fires, raise `elastic_ips_per_zone`: up to 32 for each zone with `regional`, up to 8 with `single_zone`.
@@ -150,7 +195,7 @@ in the same change.
 - With `single_zone`, a new first ID in the list replaces the gateway. Add IDs at the end.
 - AWS allows 5 Elastic IPs for each Region, and 2 for each gateway in one zone. Ask for more before you need them.
 
-#### Network ACLs
+### Network ACLs
 
 A network ACL is a firewall around a whole subnet. **By default every tier allows everything in and out, like AWS**, and
 security groups do the work. Security Hub control EC2.21 reports this, because it wants ports 22 and 3389 closed for the
@@ -172,7 +217,7 @@ internet. Write rules for the tier if you need that control to pass.
 | `icmpv6` | `ipv6_cidr_block` | `icmp_type`, `icmp_code`; all when left out |
 | `all` | | No ports |
 
-#### IPv6
+### IPv6
 
 1. `ipv6 = { enabled = true }` takes a /56 from Amazon. It has room for 256 subnets.
 2. Give each tier `ipv6_subnet_numbers`: a number from 0 to 255 for each zone. Number 16 is the 17th /64 of the range.
@@ -182,7 +227,7 @@ internet. Write rules for the tier if you need that control to pass.
 For an own range set `ipam_pool_id` and `cidr_block`. **To turn IPv6 off, use two applies:** first remove
 `ipv6_subnet_numbers`, then `ipv6`. AWS does not take the range away while a subnet uses it.
 
-#### S3, S3 Express and DynamoDB endpoints
+### S3, S3 Express and DynamoDB endpoints
 
 Each one has its own switch. They are free, all tiers use them, and traffic to S3 or DynamoDB in the same Region no longer
 goes through NAT.
@@ -196,7 +241,7 @@ goes through NAT.
   `aws:SourceVpc` there first.
 - Switching an endpoint on or off can cut open connections to the service.
 
-#### Flow logs
+### Flow logs
 
 | Destination | Set | The other side needs |
 | --- | --- | --- |
@@ -228,7 +273,7 @@ The fields of each destination:
   `<application>-<environment>-<name>-vpc-flow-logs-firehose-<region>` (shortened above 64 characters). Create the other role
   first: trust the account, with a condition on `aws:PrincipalArn`.
 - `log_format` takes any [AWS field](https://docs.aws.amazon.com/vpc/latest/userguide/flow-log-records.html). Write `$$` in
-  Terraform, as in the [complete example](#complete-production-example). With `encryption_control` add `encryption-status`.
+  Terraform, as in the [complete example](examples/main.tf). With `encryption_control` add `encryption-status`.
 - A regional NAT gateway gets a flow log of its own, to the same destinations, because it has no network interface in your
   subnets. Turn it off with `include_regional_nat_gateway = false`. If AWS also writes this traffic in the log of the VPC, you
   see it twice.
@@ -239,7 +284,7 @@ The fields of each destination:
 | --- | --- | --- |
 | `logs.<region>.amazonaws.com` | `kms:Encrypt`, `kms:Decrypt`, `kms:ReEncryptFrom`, `kms:ReEncryptTo`, `kms:GenerateDataKey`, `kms:GenerateDataKeyWithoutPlaintext`, `kms:DescribeKey` | `ArnLike` `kms:EncryptionContext:aws:logs:arn` = `arn:aws:logs:<region>:<account>:*` |
 
-#### Encryption control
+### Encryption control
 
 `encryption_control` checks that traffic inside the VPC is encrypted.
 
@@ -248,7 +293,7 @@ The fields of each destination:
   Local Zones, TLS listeners of a Network Load Balancer, and each gateway without an entry in `exclusions`.
 - The plan fails when `enforce` misses the exclusion for a gateway that this module creates.
 
-#### Accounts and Regions
+### Accounts and Regions
 
 | Need | How |
 | --- | --- |
@@ -262,7 +307,7 @@ The fields of each destination:
 - Accounts that use shared subnets do not see the tags. The owner pays for NAT.
 - An IPAM pool of another account must be shared with `security/ram` first.
 
-#### Argument coverage
+### Argument coverage
 
 What is not an input, in `hashicorp/aws` v6.75.0, and why. All other arguments have an input.
 
@@ -283,7 +328,7 @@ What is not an input, in `hashicorp/aws` v6.75.0, and why. All other arguments h
 | | `tag_field_specification` | Not covered: only for tags inside log lines |
 | `aws_vpc_dhcp_options` | `netbios_*` | Only for very old Windows networks |
 
-#### What this module cannot set
+### What this module cannot set
 
 The Terraform provider has no argument for these settings (checked with 6.75.0 on 2026-12-23).
 
@@ -291,7 +336,7 @@ The Terraform provider has no argument for these settings (checked with 6.75.0 o
 | --- | --- |
 | Encryption control exclusions for Global Accelerator and API Gateway V2 | Console or `aws ec2 modify-vpc-encryption-control` |
 
-### Security & Compliance Guardrails
+## Security & Compliance Guardrails
 
 - **Nothing is reachable from the internet by default.** It takes a public tier, a public address and a security group rule.
 - **No subnet gives public addresses by itself**, not even a public one, unless `assign_public_ipv4 = true`.
@@ -302,7 +347,7 @@ The Terraform provider has no argument for these settings (checked with 6.75.0 o
   actions of the Firehose role have no resource type, so they need `*`. The AWS example gives `logs:CreateLogGroup` too. The
   module leaves it out, so that a late log cannot bring back a deleted log group without its key.
 
-#### Baseline features
+### Baseline features
 
 | Feature | Behaviour |
 | --- | --- |
@@ -318,6 +363,26 @@ The Terraform provider has no argument for these settings (checked with 6.75.0 o
 | High availability | You choose the zones of each tier: use at least two. `nat.mode = "regional"` works in every zone. |
 | Cost | Free by default, except the flow logs. See [Cost](#cost). |
 
+### Alarms
+
+Off by default: `alarms = { create = true, sns_topic_arn = module.alerts.arn }`. `disabled` and `thresholds` take the kind.
+The NAT kinds create one alarm for each zone of the gateway, named `<kind>_<zone>`.
+
+| Kind | Fires when | Default threshold | Do |
+| --- | --- | --- | --- |
+| `nat_port_errors` | Connections failed in 5 minutes, because no port was free | 1 | Raise `elastic_ips_per_zone`, or reuse connections in the app |
+| `nat_packet_drops` | More than this percent of all packets is dropped, for 15 minutes | 0.01 | Look at the AWS Health Dashboard, and for packets above 8500 bytes |
+| `nat_connections` | This many connections are open, for 15 minutes | None: set one, such as 80 percent of 55,000 for each address | Add addresses in time |
+| `nat_bytes_out` | This many bytes go to the internet in an hour | None: set one | Look for the source in the flow logs |
+| `address_usage` | The network address units of the VPC reach this number | 51200, 80 percent of the quota | Ask AWS for a higher quota |
+| `peered_address_usage` | The same for the VPC and its peers | 102400, 80 percent of the quota | Ask AWS for a higher quota |
+| `flow_log_bytes` | The log group gets this many bytes in an hour | None: set one | Look for unusual traffic, or log only `REJECT` |
+
+- An alarm without a default exists only with an entry in `thresholds`.
+- AWS sends the address numbers once a day. If the quota was raised, raise the threshold too.
+- **AWS has no metric for the free addresses of one subnet.** Watch `AvailableIpAddressCount` of the subnet yourself.
+- For a topic with a KMS key, the key and the topic must allow `cloudwatch.amazonaws.com`, as in the example.
+
 ## Requirements & Providers
 
 | Name | Version |
@@ -328,31 +393,9 @@ The Terraform provider has no argument for these settings (checked with 6.75.0 o
 Tested with Terraform 1.17.3 and provider 6.75.0, without AWS: the sandbox test has not run yet. On 2026-12-23
 nothing in this module was on the AWS maintenance, sunset or shutdown lists.
 
-## Usage Examples
+## Usage Example
 
-### Minimal Working Example
-
-A public and a private tier in two zones, with flow logs. Private servers have no internet yet: add
-`nat = { mode = "single_zone", zone = "us-east-1a" }` for that.
-
-```hcl
-module "vpc" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/vpc?ref=<version>"
-
-  application = "shop"
-  environment = "dev"
-  name        = "main"
-  cidr_block  = "10.20.0.0/16"
-  encryption  = "aws_key"
-
-  subnets = {
-    public = { type = "public", cidr_blocks = { us-east-1a = "10.20.0.0/24", us-east-1b = "10.20.1.0/24" } }
-    app    = { type = "private", cidr_blocks = { us-east-1a = "10.20.16.0/20", us-east-1b = "10.20.32.0/20" } }
-  }
-}
-```
-
-### Complete Production Example
+The code: [`examples/main.tf`](examples/main.tf).
 
 A production network in three zones, with every main input:
 
@@ -376,254 +419,12 @@ These cannot be combined, so the example shows only one of them:
 | `encryption_control` with `monitor` | `encryption_control.exclusions` |
 | `flow_logs.cloudwatch.managed_policy_arns` | `flow_logs.cloudwatch.role` |
 
-```hcl
-locals {
-  app_ranges = { us-east-1a = "10.20.16.0/20", us-east-1b = "10.20.32.0/20", us-east-1c = "10.20.48.0/20" }
-}
-
-module "kms" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "network"
-
-  key_policy_statements = {
-    logs = {
-      principals = { Service = ["logs.us-east-1.amazonaws.com"] }
-      actions = [
-        "kms:Encrypt", "kms:Decrypt", "kms:ReEncryptFrom", "kms:ReEncryptTo", "kms:GenerateDataKey",
-        "kms:GenerateDataKeyWithoutPlaintext", "kms:DescribeKey",
-      ]
-      conditions = [
-        { test = "ArnLike", variable = "kms:EncryptionContext:aws:logs:arn", values = ["arn:aws:logs:us-east-1:111122223333:*"] },
-      ]
-    }
-  }
-
-  service_principals = {
-    alarms = {
-      service         = "cloudwatch.amazonaws.com"
-      actions         = ["kms:Decrypt", "kms:GenerateDataKey"]
-      source_accounts = ["111122223333"]
-      source_arns     = ["arn:aws:cloudwatch:us-east-1:111122223333:alarm:*"]
-    }
-  }
-}
-
-module "network_alerts" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "network-alerts"
-  kms_key_arn = module.kms.arn
-  publishers  = { alarms = "arn:aws:cloudwatch:us-east-1:111122223333:alarm:*" }
-}
-
-module "vpc" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/vpc?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "main"
-  tags        = { Team = "network" }
-
-  cidr_block            = "10.20.0.0/16"
-  secondary_cidr_blocks = ["100.64.0.0/16"]
-  ipam                  = { pool_id = "ipam-pool-0123456789abcdef0", secondary_pool_id = "ipam-pool-0123456789abcdef1" }
-  ipv6                  = { enabled = true }
-
-  subnets = {
-    public = {
-      type                = "public"
-      cidr_blocks         = { us-east-1a = "10.20.0.0/24", us-east-1b = "10.20.1.0/24", us-east-1c = "10.20.2.0/24" }
-      ipv6_subnet_numbers = { us-east-1a = 0, us-east-1b = 1, us-east-1c = 2 }
-      tags                = { "kubernetes.io/role/elb" = "1" }
-    }
-
-    app = {
-      type                 = "private"
-      cidr_blocks          = local.app_ranges
-      ipv6_subnet_numbers  = { us-east-1a = 16, us-east-1b = 17, us-east-1c = 18 }
-      assign_ipv6          = true
-      route_table_per_zone = true
-      tags                 = { "kubernetes.io/role/internal-elb" = "1" }
-    }
-
-    pods = {
-      type                = "private"
-      cidr_blocks         = { us-east-1a = "100.64.0.0/18", us-east-1b = "100.64.64.0/18", us-east-1c = "100.64.128.0/18" }
-      ipv6_subnet_numbers = { us-east-1a = 32, us-east-1b = 33, us-east-1c = 34 }
-
-      cidr_reservations = {
-        prefixes-a = { zone = "us-east-1a", cidr_block = "100.64.32.0/19", description = "Prefixes for pods" }
-        prefixes-b = { zone = "us-east-1b", cidr_block = "100.64.96.0/19", description = "Prefixes for pods" }
-        prefixes-c = { zone = "us-east-1c", cidr_block = "100.64.160.0/19", description = "Prefixes for pods" }
-      }
-    }
-
-    database = {
-      type                = "isolated"
-      cidr_blocks         = { us-east-1a = "10.20.64.0/24", us-east-1b = "10.20.65.0/24", us-east-1c = "10.20.66.0/24" }
-      ipv6_subnet_numbers = { us-east-1a = 48, us-east-1b = 49, us-east-1c = 50 }
-    }
-  }
-
-  nat = {
-    mode                 = "regional"
-    elastic_ips_per_zone = 2
-  }
-
-  network_acls = {
-    database = {
-      ingress = {
-        for index, zone in keys(local.app_ranges) : "postgres-from-app-${zone}" => { rule_number = 100 + index, from_port = 5432, cidr_block = local.app_ranges[zone] }
-      }
-
-      egress = {
-        for index, zone in keys(local.app_ranges) : "answers-to-app-${zone}" => { rule_number = 100 + index, from_port = 1024, to_port = 65535, cidr_block = local.app_ranges[zone] }
-      }
-    }
-  }
-
-  gateway_endpoints = {
-    s3 = {
-      enabled         = true
-      ip_address_type = "dualstack"
-
-      policy = jsonencode({
-        Version = "2012-10-17"
-        Statement = [
-          {
-            Sid       = "OwnAccountOnly"
-            Effect    = "Allow"
-            Principal = "*"
-            Action    = "s3:*"
-            Resource  = "*"
-            Condition = { ArnLike = { "aws:PrincipalArn" = "arn:aws:iam::111122223333:role/*" } }
-          },
-          {
-            Sid       = "ContainerImageLayers"
-            Effect    = "Allow"
-            Principal = "*"
-            Action    = "s3:GetObject"
-            Resource  = "arn:aws:s3:::prod-us-east-1-starport-layer-bucket/*"
-          },
-        ]
-      })
-    }
-
-    s3express = { enabled = true }
-    dynamodb  = { enabled = true }
-  }
-
-  flow_logs = {
-    traffic_type                 = "ALL"
-    max_aggregation_interval     = 60
-    include_regional_nat_gateway = true
-
-    log_format = join(" ", [
-      "$${version}", "$${account-id}", "$${interface-id}", "$${srcaddr}", "$${dstaddr}", "$${srcport}", "$${dstport}",
-      "$${protocol}", "$${packets}", "$${bytes}", "$${start}", "$${end}", "$${action}", "$${log-status}",
-      "$${flow-direction}", "$${traffic-path}", "$${encryption-status}",
-    ])
-
-    cloudwatch = {
-      retention_in_days        = 3
-      managed_policy_arns      = ["arn:aws:iam::111122223333:policy/audit"]
-      permissions_boundary_arn = "arn:aws:iam::111122223333:policy/boundary"
-    }
-
-    s3 = {
-      bucket_arn                 = "arn:aws:s3:::central-network-logs/shop/"
-      file_format                = "parquet"
-      hive_compatible_partitions = true
-      per_hour_partition         = true
-    }
-
-    firehose = {
-      stream_arn = "arn:aws:firehose:us-east-1:444455556666:deliverystream/network-logs"
-
-      cross_account = {
-        role_arn                 = "arn:aws:iam::444455556666:role/AWSLogDeliveryFirehoseCrossAccountRole"
-        permissions_boundary_arn = "arn:aws:iam::111122223333:policy/boundary"
-      }
-    }
-  }
-
-  encryption  = "customer_key"
-  kms_key_arn = module.kms.arn
-
-  dhcp_options = {
-    domain_name                       = "corp.example.com"
-    domain_name_servers               = ["AmazonProvidedDNS"]
-    ntp_servers                       = ["169.254.169.123"]
-    ipv6_address_preferred_lease_time = 3600
-  }
-
-  encryption_control            = { mode = "monitor" }
-  block_public_access_exclusion = { mode = "allow-bidirectional" }
-
-  alarms = {
-    create        = true
-    sns_topic_arn = module.network_alerts.arn
-    disabled      = ["peered_address_usage"]
-
-    thresholds = {
-      nat_packet_drops = 0.05
-      nat_connections  = 80000
-      nat_bytes_out    = 107374182400
-      flow_log_bytes   = 5368709120
-    }
-  }
-}
-
-module "database_security_group" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/security-group?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "database"
-  vpc_id      = module.vpc.id
-
-  ingress = {
-    for zone, range in local.app_ranges : "postgres-from-app-${zone}" => { from_port = 5432, cidr_ipv4 = range }
-  }
-}
-
-output "addresses_for_partners" {
-  description = "Public addresses that partners must allow."
-  value       = module.vpc.nat_public_ips
-}
-```
-
-#### Alarms
-
-Off by default: `alarms = { create = true, sns_topic_arn = module.alerts.arn }`. `disabled` and `thresholds` take the kind.
-The NAT kinds create one alarm for each zone of the gateway, named `<kind>_<zone>`.
-
-| Kind | Fires when | Default threshold | Do |
-| --- | --- | --- | --- |
-| `nat_port_errors` | Connections failed in 5 minutes, because no port was free | 1 | Raise `elastic_ips_per_zone`, or reuse connections in the app |
-| `nat_packet_drops` | More than this percent of all packets is dropped, for 15 minutes | 0.01 | Look at the AWS Health Dashboard, and for packets above 8500 bytes |
-| `nat_connections` | This many connections are open, for 15 minutes | None: set one, such as 80 percent of 55,000 for each address | Add addresses in time |
-| `nat_bytes_out` | This many bytes go to the internet in an hour | None: set one | Look for the source in the flow logs |
-| `address_usage` | The network address units of the VPC reach this number | 51200, 80 percent of the quota | Ask AWS for a higher quota |
-| `peered_address_usage` | The same for the VPC and its peers | 102400, 80 percent of the quota | Ask AWS for a higher quota |
-| `flow_log_bytes` | The log group gets this many bytes in an hour | None: set one | Look for unusual traffic, or log only `REJECT` |
-
-- An alarm without a default exists only with an entry in `thresholds`.
-- AWS sends the address numbers once a day. If the quota was raised, raise the threshold too.
-- **AWS has no metric for the free addresses of one subnet.** Watch `AvailableIpAddressCount` of the subnet yourself.
-- For a topic with a KMS key, the key and the topic must allow `cloudwatch.amazonaws.com`, as in the example.
-
 ## Inputs Specification
 
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | --- |
 | `application` | First part of the name. | `string` | `**Required**` | Yes |
-| `environment` | `dev`, `staging` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
+| `environment` | `sandbox`, `dev`, `test`, `qa`, `uat`, `staging`, `preprod` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
 | `name` | Last part of the name. Letters, digits and `_ . -`. | `string` | `**Required**` | Yes |
 | `cidr_block` | Main IPv4 range, /16 to /28. A change replaces the VPC. | `string` | `**Required**` | Yes |
 | `subnets` | The tiers. Fields under [Choosing inputs](#choosing-inputs). | `map(object({...}))` | `**Required**` | Yes |
@@ -727,13 +528,13 @@ one zone. It checks that the VPC, the first subnet and the address stay. How to 
 
 ## AWS References
 
-- Subnet ranges: https://docs.aws.amazon.com/vpc/latest/userguide/subnet-sizing.html
-- Extra ranges: https://docs.aws.amazon.com/vpc/latest/userguide/vpc-cidr-blocks.html
-- Regional NAT gateway: https://docs.aws.amazon.com/vpc/latest/userguide/nat-gateways-regional.html
-- NAT metrics: https://docs.aws.amazon.com/vpc/latest/userguide/metrics-dimensions-nat-gateway.html
-- Policies of gateway endpoints: https://docs.aws.amazon.com/vpc/latest/privatelink/vpc-endpoints-access.html
-- Flow logs to S3: https://docs.aws.amazon.com/vpc/latest/userguide/flow-logs-s3-permissions.html
-- Flow logs to Firehose in another account: https://docs.aws.amazon.com/vpc/latest/userguide/firehose-cross-account-delivery.html
-- Encryption control: https://docs.aws.amazon.com/vpc/latest/userguide/vpc-encryption-controls.html
-- Blocked public access: https://docs.aws.amazon.com/vpc/latest/userguide/security-vpc-bpa-basics.html
-- Network address units: https://docs.aws.amazon.com/vpc/latest/userguide/network-address-usage.html
+- Subnet ranges: <https://docs.aws.amazon.com/vpc/latest/userguide/subnet-sizing.html>
+- Extra ranges: <https://docs.aws.amazon.com/vpc/latest/userguide/vpc-cidr-blocks.html>
+- Regional NAT gateway: <https://docs.aws.amazon.com/vpc/latest/userguide/nat-gateways-regional.html>
+- NAT metrics: <https://docs.aws.amazon.com/vpc/latest/userguide/metrics-dimensions-nat-gateway.html>
+- Policies of gateway endpoints: <https://docs.aws.amazon.com/vpc/latest/privatelink/vpc-endpoints-access.html>
+- Flow logs to S3: <https://docs.aws.amazon.com/vpc/latest/userguide/flow-logs-s3-permissions.html>
+- Flow logs to Firehose in another account: <https://docs.aws.amazon.com/vpc/latest/userguide/firehose-cross-account-delivery.html>
+- Encryption control: <https://docs.aws.amazon.com/vpc/latest/userguide/vpc-encryption-controls.html>
+- Blocked public access: <https://docs.aws.amazon.com/vpc/latest/userguide/security-vpc-bpa-basics.html>
+- Network address units: <https://docs.aws.amazon.com/vpc/latest/userguide/network-address-usage.html>

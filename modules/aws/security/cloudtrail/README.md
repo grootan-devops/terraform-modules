@@ -4,7 +4,32 @@ One trail that records who did what in the account, in all Regions. The files go
 
 With only the required inputs it records every change and read of settings in every Region. AWS does not charge for the first copy of these events; you pay for storage and the key.
 
-### Architecture & Managed Resources
+## At a glance
+
+| Fact | Value |
+| --- | --- |
+| Layer | `account` |
+| Create it | Once for each account, or once for the whole organization with `organization = true` |
+| Price while idle | None for the first trail. You pay for storage and extra events |
+
+## Connects to
+
+| Input | From | What for |
+| --- | --- | --- |
+| `bucket_name` | `storage/s3/standard` `ready` | The bucket for the files. `ready` waits for its policy. Best in an own account for logs |
+| `files_topic_arn` | `integration/sns` `arn` | A message for each new file, for tools |
+| `kms_key_arn` | `security/kms` `arn` | Encrypts the files. Its policy must allow CloudTrail |
+| `alerts[*].sns_topic_arn` | `integration/sns` `arn` | Who hears of a login as root or a stopped trail |
+
+## Used by
+
+No other module takes an output of this one yet.
+
+## Values by environment
+
+It records every environment of the account and knows no dev or prod. Turn on `data_events` only for buckets, tables and functions with sensitive data: they are paid.
+
+## Architecture & Managed Resources
 
 ```mermaid
 flowchart LR
@@ -28,7 +53,7 @@ flowchart LR
 
 One trail for each account is enough. **A second trail with the same management events is paid.**
 
-#### What is recorded
+### What is recorded
 
 | Events | Input | Default | Cost |
 | --- | --- | --- | --- |
@@ -39,7 +64,7 @@ One trail for each account is enough. **A second trail with the same management 
 
 To search the files use [`analytics/athena`](../../analytics/athena/README.md). **CloudTrail Lake (`aws_cloudtrail_event_data_store`) is not in this module:** AWS closed it for new customers on 2026-05-31.
 
-#### Accounts and Regions
+### Accounts and Regions
 
 | Need | How |
 | --- | --- |
@@ -50,7 +75,7 @@ To search the files use [`analytics/athena`](../../analytics/athena/README.md). 
 
 For `organization = true` the bucket needs one more statement in `policy_statements` of `storage/s3/standard`: `cloudtrail.amazonaws.com` may `s3:PutObject` to `AWSLogs/<organization ID>/*`.
 
-#### What this module cannot set
+### What this module cannot set
 
 Checked with provider 6.75.0 on 2026-12-25.
 
@@ -59,17 +84,17 @@ Checked with provider 6.75.0 on 2026-12-25.
 | Insights for data events | Console or CLI | |
 | Tags of resources in the events | Console or CLI | |
 
-### Security & Compliance Guardrails
+## Security & Compliance Guardrails
 
 - **Proof of changes is always on** (`enable_log_file_validation`): AWS signs the files, and `aws cloudtrail validate-logs` finds a changed or deleted one.
 - Put the bucket into another account, so that nobody here can delete the files.
 - `trail_changed` tells you when somebody stops the trail, which attackers do first.
 
-#### Key policy
+### Key policy
 
 The key needs `cloudtrail.amazonaws.com` with `kms:GenerateDataKey`, `kms:Decrypt` and `kms:DescribeKey`, limited to the ARN of the trail. With `logs` it also needs `logs.<region>.amazonaws.com`. Both are in the complete example.
 
-#### Baseline features
+### Baseline features
 
 | Feature | Behaviour |
 | --- | --- |
@@ -85,7 +110,7 @@ The key needs `cloudtrail.amazonaws.com` with `kms:GenerateDataKey`, `kms:Decryp
 | Secrets | None. Values of passwords and secrets are not in the events. |
 | Cost | Storage, and each paid event: [prices](https://aws.amazon.com/cloudtrail/pricing/). |
 
-#### Alerts
+### Alerts
 
 | Event | You get a message when |
 | --- | --- |
@@ -106,124 +131,20 @@ EventBridge sees only calls in its own Region. **Calls of IAM and root arrive in
 
 Checked on 2026-12-25: no resource is deprecated in provider 6.75.0. The sandbox test has not run in AWS yet.
 
-## Usage Examples
+## Usage Example
 
-### Minimal Working Example
-
-```hcl
-provider "aws" {
-  region = "eu-west-1"
-}
-
-module "trail" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/cloudtrail?ref=<version>"
-
-  application = "shop"
-  environment = "dev"
-  name        = "main"
-  bucket_name = "shop-dev-trail-files"
-  kms_key_arn = "arn:aws:kms:eu-west-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
-}
-```
-
-### Complete Production Example
+The code: [`examples/main.tf`](examples/main.tf).
 
 All settings, two kinds of data events, calls through the S3 endpoint, a copy in CloudWatch Logs and alerts.
 
 These cannot be combined: `organization` and `all_regions = false`; `call_rate` and `record = "read"`; `role` and `managed_policy_arns` or `permissions_boundary_arn`.
-
-```hcl
-provider "aws" {
-  region = "eu-west-1"
-}
-
-module "kms" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "trail"
-  service_principals = {
-    trail = {
-      service     = "cloudtrail.amazonaws.com"
-      actions     = ["kms:GenerateDataKey", "kms:Decrypt", "kms:DescribeKey"]
-      source_arns = ["arn:aws:cloudtrail:eu-west-1:111122223333:trail/shop-prod-main"]
-    }
-
-    events = {
-      service            = "events.amazonaws.com"
-      actions            = ["kms:GenerateDataKey", "kms:Decrypt"]
-      encryption_context = { "aws:sns:topicArn" = "arn:aws:sns:eu-west-1:111122223333:shop-prod-trail-alerts" }
-    }
-  }
-
-  key_policy_statements = {
-    logs = {
-      principals = { Service = ["logs.eu-west-1.amazonaws.com"] }
-      actions    = ["kms:Encrypt", "kms:Decrypt", "kms:ReEncryptFrom", "kms:ReEncryptTo", "kms:GenerateDataKey", "kms:GenerateDataKeyWithoutPlaintext", "kms:DescribeKey"]
-      conditions = [{ test = "ArnLike", variable = "kms:EncryptionContext:aws:logs:arn", values = ["arn:aws:logs:eu-west-1:111122223333:log-group:/aws/cloudtrail/shop-prod-*"] }]
-    }
-  }
-}
-
-module "files" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/s3/standard?ref=<version>"
-
-  application  = "shop"
-  environment  = "prod"
-  name         = "trail-files"
-  kms_key_arn  = module.kms.arn
-  log_delivery = ["cloudtrail"]
-}
-
-module "alerts" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "trail-alerts"
-  kms_key_arn = module.kms.arn
-
-  policy_statements = {
-    EventBridge = {
-      actions            = ["SNS:Publish"]
-      service_principals = ["events.amazonaws.com"]
-      conditions         = [{ test = "StringEquals", variable = "aws:SourceAccount", values = ["111122223333"] }]
-    }
-  }
-}
-
-module "trail" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/cloudtrail?ref=<version>"
-
-  application       = "shop"
-  environment       = "prod"
-  name              = "main"
-  bucket_name       = module.files.ready.name
-  kms_key_arn       = module.kms.arn
-  management_events = { exclude = ["rds_data"] }
-  insights          = ["error_rate"]
-
-  data_events = {
-    customer-files = { type = "AWS::S3::Object", arns = ["arn:aws:s3:::shop-prod-customer-files/"] }
-    order-changes  = { type = "AWS::DynamoDB::Table", arns = ["arn:aws:dynamodb:eu-west-1:111122223333:table/orders"], only = "write" }
-  }
-
-  network_events = {
-    s3 = { service = "s3.amazonaws.com" }
-  }
-
-  logs   = { create = true, retention_in_days = 3 }
-  alerts = { security = { sns_topic_arn = module.alerts.arn, events = ["trail_changed", "root_used", "login_without_mfa", "key_deletion"] } }
-}
-```
 
 ## Inputs Specification
 
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | --- |
 | `application` | First part of every name. | `string` | `**Required**` | Yes |
-| `environment` | `dev`, `staging` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
+| `environment` | `sandbox`, `dev`, `test`, `qa`, `uat`, `staging`, `preprod` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
 | `name` | Last part of every name. | `string` | `**Required**` | Yes |
 | `tags` | Extra tags, at most 46. | `map(string)` | `{}` | No |
 | `bucket_name` | Bucket for the files. | `string` | `**Required**` | Yes |

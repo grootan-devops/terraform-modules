@@ -579,7 +579,7 @@ run "bad_environment" {
   state_key = "bad"
 
   variables {
-    environment = "test"
+    environment = "production"
   }
 
   expect_failures = [var.environment]

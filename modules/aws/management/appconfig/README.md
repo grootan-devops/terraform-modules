@@ -5,7 +5,37 @@ a new release of the app. New content rolls out by itself, step by step, and Clo
 
 With only the required inputs you get an empty application. Add `environments` (who gets it) and `profiles` (what they get).
 
-### Architecture & Managed Resources
+## At a glance
+
+| Fact | Value |
+| --- | --- |
+| Layer | `app` |
+| Create it | One for each app, in each environment |
+| Price while idle | None. You pay for each request and each configuration |
+
+## Connects to
+
+| Input | From | What for |
+| --- | --- | --- |
+| `environments[*].rollback_alarm_arns` | `observability/cloudwatch/alarm` `alarm_arns` | Takes a change back when the alarm rings |
+| `profiles[*].s3.bucket_arn` | `storage/s3/standard` `arn` | Settings in a file |
+| `profiles[*].parameter.arn` | `security/ssm/parameter-store` `arns` | Settings in a parameter |
+| `profiles[*].secret.arn` | `security/secrets-manager` `arn` | Settings with secrets |
+| `profiles[*].validator_function.arn` | `compute/lambda` `arn` | Your own check before a rollout |
+| `extensions[*].notify[*]` | `integration/sns` `arn` | Who hears of a rollout |
+| `roles.retrieval.kms_key_arns` | `security/kms` `arn` | Reads the encrypted sources |
+| `kms_key_arn` | `security/kms` `arn` | Encrypts the content |
+| `alerts[*].sns_topic_arn` | `integration/sns` `arn` | Who hears of a rollout that was taken back |
+
+## Used by
+
+No other module takes an output of this one yet.
+
+## Values by environment
+
+In dev and uat roll out at once, with the strategy `AppConfig.AllAtOnce`. In preprod and prod step by step, with your own strategy and `rollback_alarm_arns`. The flags have the same names everywhere.
+
+## Architecture & Managed Resources
 
 ```mermaid
 flowchart LR
@@ -41,12 +71,12 @@ flowchart LR
 
 A deployment waits for the extensions, so that they also see the first one.
 
-#### Environments are not `environment`
+### Environments are not `environment`
 
 `environment` is `dev`, `staging` or `prod`, and part of the name. `environments` are the groups inside AppConfig that get a
 deployment together, such as `web` and `workers`. One is enough for most applications: `{ prod = {} }`.
 
-#### Where the content is
+### Where the content is
 
 Each profile has exactly one source.
 
@@ -62,7 +92,7 @@ Each profile has exactly one source.
 - `parameter`, `s3` and `secret` work only for `freeform`, never for flags.
 - A secret must be in this account and Region, because AppConfig finds it by its name.
 
-#### New content
+### New content
 
 1. You change `content` and apply.
 2. Terraform makes a new version and starts a deployment to every environment in `deploy_to`. Then it deletes the old version.
@@ -86,7 +116,7 @@ Each profile has exactly one source.
 
 For production choose a slow strategy with `rollback_alarm_arns`.
 
-#### Flags that people change in the console
+### Flags that people change in the console
 
 Set `changed_by_hand = true` in `hosted`. Terraform then makes only the **first** version and its deployment. After that people change
 and deploy flags in the console, and Terraform never overwrites them.
@@ -96,7 +126,7 @@ and deploy flags in the console, and Terraform never overwrites them.
 - Switching from `true` to `false`, or back, deploys the `content` of your code once. Copy the current flags into the code before.
 - Give people the right to change only this profile: `appconfig:CreateHostedConfigurationVersion` and `appconfig:StartDeployment`.
 
-#### Rollback
+### Rollback
 
 AppConfig goes back to the last content when one of `rollback_alarm_arns` fires during a deployment or the time after it.
 
@@ -105,7 +135,7 @@ AppConfig goes back to the last content when one of `rollback_alarm_arns` fires 
 - **Terraform does not see a rollback.** The plan shows no change, but the apps have the old content. Use `alerts`, correct the content and apply.
 - Go back by hand within 72 hours: `aws appconfig stop-deployment --allow-revert` with the IDs of the outputs.
 
-#### How an app reads it
+### How an app reads it
 
 1. Give its role `reader_policy_json["<environment>"]`. It reads all profiles of this one environment.
 2. Run the [AppConfig agent](https://docs.aws.amazon.com/appconfig/latest/userguide/appconfig-agent.html): a layer for Lambda, a
@@ -114,7 +144,7 @@ AppConfig goes back to the last content when one of `rollback_alarm_arns` fires 
 
 The first name is `<application>-<environment>-<name>`, such as `shop-prod-settings`.
 
-#### Checks before a deployment
+### Checks before a deployment
 
 | Input | Checks |
 | --- | --- |
@@ -123,7 +153,7 @@ The first name is `<application>-<environment>-<name>`, such as `shop-prod-setti
 
 AWS checks feature flags by itself. A failed check stops the apply, and the apps keep the old content.
 
-#### Extensions
+### Extensions
 
 An extension runs at a point of the workflow, for example to save a copy or to tell a team.
 
@@ -137,7 +167,7 @@ An extension runs at a point of the workflow, for example to save a copy or to t
   can roll it back. `ON_DEPLOYMENT_START`, `_STEP`, `_BAKING`, `_COMPLETE` and `_ROLLED_BACK` only tell. `notify` takes only the last five.
 - A changed extension gets a new name with a new ending, and its associations follow in the same apply.
 
-#### Key policy
+### Key policy
 
 AppConfig uses the key with the rights of the caller, so the normal policy of `security/kms` is enough.
 
@@ -147,7 +177,7 @@ AppConfig uses the key with the rights of the caller, so the normal policy of `s
 | An app | `kms:Decrypt`. It is in `reader_policy_json` |
 | The role that reads `s3`, `parameter` and `secret` | `kms:Decrypt` on the key of the source. Put this key into `roles.retrieval.kms_key_arns` when it is another one |
 
-#### A new key
+### A new key
 
 Content that is live stays encrypted with the key of its deployment. So in one change:
 
@@ -157,7 +187,7 @@ Content that is live stays encrypted with the key of its deployment. So in one c
 
 Without `old_kms_key_arns` the apps get `AccessDeniedException` until the new deployment is done.
 
-#### Accounts and Regions
+### Accounts and Regions
 
 | Need | How |
 | --- | --- |
@@ -166,7 +196,7 @@ Without `old_kms_key_arns` the apps get `AccessDeniedException` until the new de
 | Create it in another Region | One call for each Region: `providers = { aws = aws.<alias> }`, with a key of that Region |
 | Copy it to other Regions | Not supported by AWS. Call the module once more there with the same `profiles` |
 
-#### Argument coverage
+### Argument coverage
 
 Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that sets it.
 
@@ -188,7 +218,7 @@ Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that s
 | All | `tags` | `tags` plus the governance tags. Versions and associations have no tags |
 | | `region` | Not an input: the Region of the provider |
 
-#### Not covered
+### Not covered
 
 | Left out | Reason |
 | --- | --- |
@@ -198,7 +228,7 @@ Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that s
 | `description` of a version and a deployment | A new text would deploy again. Use `version_label` |
 | `description` and `required` of an extension parameter | Every parameter of an own extension gets its value here |
 
-#### What this module cannot set
+### What this module cannot set
 
 The Terraform provider has no argument for these (checked with 6.75.0 on 2026-12-24).
 
@@ -210,12 +240,12 @@ The Terraform provider has no argument for these (checked with 6.75.0 on 2026-12
 | Experiments (A/B tests) | Console, AWS CLI or CloudFormation | They need a flag, which this module can make |
 | Values for `PRE_START_DEPLOYMENT` that differ for each deployment (`DynamicExtensionParameters`) | `aws appconfig start-deployment` | Use `parameters` of the extension |
 
-#### What Terraform does not show
+### What Terraform does not show
 
 - A deployment that is still running, rolled back or reverted, and new versions of a profile with `changed_by_hand`. Look in the console,
   or use `alerts`.
 
-### Security & Compliance Guardrails
+## Security & Compliance Guardrails
 
 - **Secrets stay out of the state** when you use `secret`. The module never reads the value.
 - **Least privilege.** An app reads only its environment. The role for sources reads only the files, parameters and secrets that you name.
@@ -228,7 +258,7 @@ The Terraform provider has no argument for these (checked with 6.75.0 on 2026-12
   has an ARN, and AWS does not say which ARN it sends. The permission is limited to this account.
 - **The key is checked before anything is created:** enabled, yours, symmetric, and in the same account and Region.
 
-#### Baseline features
+### Baseline features
 
 | Feature | Behaviour |
 | --- | --- |
@@ -244,7 +274,7 @@ The Terraform provider has no argument for these (checked with 6.75.0 on 2026-12
 | Secrets | Only by ARN |
 | Cost | Nothing while idle. AWS charges for each request and each new content that an app gets. The agent keeps this low. See [prices](https://aws.amazon.com/systems-manager/pricing/) |
 
-#### Alerts
+### Alerts
 
 Off by default. Each entry sends its events to one SNS topic. `environments` limits it, `enabled = false` pauses it.
 
@@ -266,48 +296,9 @@ AppConfig sends events only with an extension of AWS, which the module attaches 
 Tested with Terraform 1.17.3 and provider 6.75.0, without AWS: the sandbox test has not run yet. On 2026-12-24 none of the arguments
 in use was deprecated in the provider, and AppConfig was in no AWS list of retired services.
 
-## Usage Examples
+## Usage Example
 
-### Minimal Working Example
-
-```hcl
-terraform {
-  required_version = ">= 1.17.0"
-
-  required_providers {
-    aws = {
-      source  = "hashicorp/aws"
-      version = ">= 6.75.0"
-    }
-  }
-}
-
-provider "aws" {
-  region = "us-east-1"
-}
-
-module "settings" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/management/appconfig?ref=<version>"
-
-  application = "shop"
-  environment = "dev"
-  name        = "settings"
-  kms_key_arn = "arn:aws:kms:us-east-1:111122223333:key/1a2b3c4d-1a2b-4c3d-8e4f-1a2b3c4d5e6f"
-
-  environments = {
-    dev = {}
-  }
-
-  profiles = {
-    limits = {
-      hosted    = { content = jsonencode({ max_items = 50 }) }
-      deploy_to = { dev = {} }
-    }
-  }
-}
-```
-
-### Complete Production Example
+The code: [`examples/main.tf`](examples/main.tf).
 
 1. `settings` has two environments and every kind of source: `limits` in the code with both checks, `flags` that people change in the
    console, `prices` from S3, `opening-hours` from Parameter Store and `partner-login` from Secrets Manager.
@@ -320,264 +311,12 @@ and apply again. The bucket, parameter, alarms, functions, policies and the role
 `old_kms_key_arns` is only there to show it: a new application has no old key. These cannot be combined: `kms_key_arn` with `encryption = "aws_key"`; `version` with `hosted`; `json_schema` with `feature_flags`; `arn`
 with `functions` or `notify` in one extension; `role` with other settings of the same role.
 
-```hcl
-terraform {
-  required_version = ">= 1.17.0"
-
-  required_providers {
-    aws = {
-      source  = "hashicorp/aws"
-      version = ">= 6.75.0"
-    }
-  }
-}
-
-provider "aws" {
-  region = local.region
-}
-
-variable "partner_login_version" {
-  description = "Version ID of the secret partner-login. null until you stored its value, so nothing is deployed before."
-  type        = string
-  default     = null
-}
-
-variable "prices_version" {
-  description = "Version ID of the file prices.json. null until you uploaded it, so nothing is deployed before."
-  type        = string
-  default     = null
-}
-
-locals {
-  account_id      = "111122223333"
-  region          = "us-east-1"
-  topic_arn       = "arn:aws:sns:${local.region}:${local.account_id}:shop-prod-settings-alerts"
-  alarm_prefix    = "arn:aws:cloudwatch:${local.region}:${local.account_id}:alarm"
-  function_prefix = "arn:aws:lambda:${local.region}:${local.account_id}:function"
-}
-
-module "kms" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "settings"
-
-  service_principals = {
-    events = {
-      service            = "events.amazonaws.com"
-      actions            = ["kms:GenerateDataKey", "kms:Decrypt"]
-      encryption_context = { "aws:sns:topicArn" = local.topic_arn }
-    }
-
-    appconfig = {
-      service            = "appconfig.amazonaws.com"
-      actions            = ["kms:GenerateDataKey", "kms:Decrypt"]
-      encryption_context = { "aws:sns:topicArn" = local.topic_arn }
-    }
-  }
-}
-
-module "source_kms" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "settings-sources"
-}
-
-module "alerts" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "settings-alerts"
-  kms_key_arn = module.kms.arn
-
-  policy_statements = {
-    Deployments = {
-      actions            = ["SNS:Publish"]
-      service_principals = ["appconfig.amazonaws.com", "events.amazonaws.com"]
-      conditions         = [{ test = "StringEquals", variable = "aws:SourceAccount", values = [local.account_id] }]
-    }
-  }
-}
-
-module "partner_login" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/secrets-manager?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "partner-login"
-  kms_key_arn = module.source_kms.arn
-}
-
-module "settings" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/management/appconfig?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "settings"
-  description = "Feature flags and settings of the shop."
-  tags        = { Team = "orders" }
-  encryption  = "customer_key"
-  kms_key_arn = module.kms.arn
-
-  old_kms_key_arns = ["arn:aws:kms:${local.region}:${local.account_id}:key/1a2b3c4d-1a2b-4c3d-8e4f-1a2b3c4d5e6f"]
-
-  environments = {
-    web = {
-      description = "The website."
-      rollback_alarm_arns = [
-        "${local.alarm_prefix}:shop-prod-web-errors",
-        "${local.alarm_prefix}:shop-prod-web-latency",
-      ]
-    }
-
-    workers = {}
-  }
-
-  strategies = {
-    careful = {
-      description      = "20 percent every 2 minutes, then 10 minutes to look."
-      duration_minutes = 10
-      growth_type      = "LINEAR"
-      growth_percent   = 20
-      bake_minutes     = 10
-    }
-  }
-
-  profiles = {
-    limits = {
-      description = "Limits of the basket."
-      type        = "freeform"
-
-      hosted = {
-        content       = jsonencode({ max_items = 50, currencies = ["EUR", "USD"] })
-        content_type  = "application/json"
-        version_label = "2026-12-a"
-      }
-
-      json_schema = jsonencode({
-        "$schema"  = "http://json-schema.org/draft-04/schema#"
-        type       = "object"
-        required   = ["max_items"]
-        properties = { max_items = { type = "integer", minimum = 1 }, currencies = { type = "array" } }
-      })
-
-      validator_function = { arn = "${local.function_prefix}:check-settings:live" }
-
-      deploy_to = {
-        web     = { strategy = "careful" }
-        workers = { strategy = "AppConfig.AllAtOnce" }
-      }
-    }
-
-    flags = {
-      description = "Flags that the product team changes in the console."
-      type        = "feature_flags"
-
-      hosted = {
-        content = jsonencode({
-          version = "1"
-          flags   = { new-checkout = { name = "New checkout" } }
-          values  = { new-checkout = { enabled = false } }
-        })
-        changed_by_hand = true
-      }
-
-      deploy_to = {
-        web = {}
-      }
-    }
-
-    prices = {
-      s3        = { bucket_arn = "arn:aws:s3:::shop-prod-settings", key = "prices.json" }
-      deploy_to = { for environment in ["web"] : environment => { strategy = "careful", version = var.prices_version } if var.prices_version != null }
-    }
-
-    opening-hours = {
-      parameter = { arn = "arn:aws:ssm:${local.region}:${local.account_id}:parameter/shop/prod/opening-hours" }
-      deploy_to = { workers = { version = "1" } }
-    }
-
-    partner-login = {
-      secret    = { arn = module.partner_login.arn }
-      deploy_to = { for environment in ["workers"] : environment => { version = var.partner_login_version } if var.partner_login_version != null }
-    }
-  }
-
-  extensions = {
-    backup = {
-      description = "Saves each new version in a bucket and tells the team when it is live."
-      functions   = { PRE_START_DEPLOYMENT = "${local.function_prefix}:save-settings" }
-      notify      = { ON_DEPLOYMENT_COMPLETE = module.alerts.arn }
-      parameters  = { bucket = "shop-prod-settings-backup" }
-      attach_to   = ["environment/web", "profile/limits"]
-    }
-
-    jobs = {
-      arn        = "arn:aws:appconfig:${local.region}::extension/AWS.AppConfig.DeploymentNotificationsToSns/1"
-      parameters = { topicArn = module.alerts.arn }
-      attach_to  = ["environment/workers"]
-    }
-  }
-
-  roles = {
-    retrieval = {
-      kms_key_arns             = [module.source_kms.arn]
-      managed_policy_arns      = ["arn:aws:iam::${local.account_id}:policy/read-more-settings"]
-      permissions_boundary_arn = "arn:aws:iam::${local.account_id}:policy/workload-boundary"
-    }
-
-    monitor   = { role = { arn = "arn:aws:iam::${local.account_id}:role/appconfig-alarms" } }
-    extension = { permissions_boundary_arn = "arn:aws:iam::${local.account_id}:policy/workload-boundary" }
-  }
-
-  alerts = {
-    rollbacks = {
-      sns_topic_arn = module.alerts.arn
-      events        = ["rolled_back"]
-      enabled       = true
-    }
-
-    web = {
-      sns_topic_arn = module.alerts.arn
-      events        = ["completed", "started"]
-      environments  = ["web"]
-    }
-  }
-}
-
-module "web_role" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
-
-  application      = "shop"
-  environment      = "prod"
-  name             = "web"
-  trusted_services = ["ecs-tasks.amazonaws.com"]
-
-  inline_policies = {
-    read-settings = { json = module.settings.reader_policy_json["web"] }
-  }
-}
-
-output "ids" {
-  description = "For the AppConfig agent and the AWS CLI. Names work too."
-  value = {
-    application  = module.settings.id
-    environments = module.settings.environment_ids
-    profiles     = module.settings.profile_ids
-  }
-}
-```
-
 ## Inputs Specification
 
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | --- |
 | `application` | First part of the name. Lowercase letters, digits and `-` | `string` | `**Required**` | Yes |
-| `environment` | `dev`, `staging` or `prod`. Changes no default | `string` | `**Required**` | Yes |
+| `environment` | `sandbox`, `dev`, `test`, `qa`, `uat`, `staging`, `preprod` or `prod`. Changes no default | `string` | `**Required**` | Yes |
 | `name` | Last part of the name. All three together have at most 64 characters | `string` | `**Required**` | Yes |
 | `tags` | Extra tags, at most 46. `Application`, `Environment`, `Name` and `ManagedBy` always win | `map(string)` | `{}` | No |
 | `description` | What the application is for | `string` | `null` | No |
@@ -615,7 +354,7 @@ output "ids" {
 | A key of `environments` or `profiles` | A new environment or profile. **Apps that still read the old one get an error** |
 | An entry of `deploy_to` removed | Nothing in AWS: the last content stays live |
 
-#### What can fail
+### What can fail
 
 | You see | Cause | Do |
 | --- | --- | --- |
@@ -626,13 +365,13 @@ output "ids" {
 | `AccessDeniedException` with KMS in the text | The role of the app lacks the right on the key | Use `reader_policy_json` |
 | Delete of an environment fails | A deployment still runs, or deletion protection is on | Wait, or stop the deployment |
 
-#### Quotas
+### Quotas
 
 100 applications, 100 profiles and 20 environments for each application, 20 strategies in the Region, 2 MB for hosted content (up to 4 MB
 on request), 1 MB for a file in S3 (another page of AWS says 2 MB), 5 alarms for each environment. AWS can raise most of them. See
 [the quotas](https://docs.aws.amazon.com/general/latest/gr/appconfig.html).
 
-#### Not confirmed
+### Not confirmed
 
 - That a rollback still works after Terraform deleted the old version. Apps get the old content back, as a user reports in the
   [provider issue 20273](https://github.com/hashicorp/terraform-provider-aws/issues/20273), but AWS does not say it. Your code in Git always has the old content.
@@ -640,7 +379,7 @@ on request), 1 MB for a file in S3 (another page of AWS says 2 MB), 5 alarms for
 - That AppConfig sends the account ID when it calls a `validator_function`. If not, the check fails with an access error.
 - That AWS gives an SSM parameter ARN back unchanged as the address of a profile. If not, each plan replaces the profile.
 
-#### Sandbox test
+### Sandbox test
 
 `tests/sandbox` creates an application with your key, three profiles, deployments and an alert, then applies the same again, which must change
 nothing, then changes the content and adds an extension, then makes a profile with a parameter as its source. How to run it:
@@ -652,12 +391,12 @@ nothing, then changes the content and adds an extension, then makes a profile wi
 
 ## AWS References
 
-- AppConfig: https://docs.aws.amazon.com/appconfig/latest/userguide/what-is-appconfig.html
-- Sources: https://docs.aws.amazon.com/appconfig/latest/userguide/appconfig-creating-configuration-profile.html
-- Format of flags: https://docs.aws.amazon.com/appconfig/latest/userguide/appconfig-type-reference-feature-flags.html
-- Checks: https://docs.aws.amazon.com/appconfig/latest/userguide/appconfig-creating-configuration-and-profile-validators.html
-- Strategies: https://docs.aws.amazon.com/appconfig/latest/userguide/appconfig-creating-deployment-strategy.html
-- Rollback: https://docs.aws.amazon.com/appconfig/latest/userguide/monitoring-deployments.html
-- Encryption: https://docs.aws.amazon.com/appconfig/latest/userguide/appconfig-security.html
-- Extensions: https://docs.aws.amazon.com/appconfig/latest/userguide/working-with-appconfig-extensions.html
-- Deletion protection: https://docs.aws.amazon.com/appconfig/latest/userguide/deletion-protection.html
+- AppConfig: <https://docs.aws.amazon.com/appconfig/latest/userguide/what-is-appconfig.html>
+- Sources: <https://docs.aws.amazon.com/appconfig/latest/userguide/appconfig-creating-configuration-profile.html>
+- Format of flags: <https://docs.aws.amazon.com/appconfig/latest/userguide/appconfig-type-reference-feature-flags.html>
+- Checks: <https://docs.aws.amazon.com/appconfig/latest/userguide/appconfig-creating-configuration-and-profile-validators.html>
+- Strategies: <https://docs.aws.amazon.com/appconfig/latest/userguide/appconfig-creating-deployment-strategy.html>
+- Rollback: <https://docs.aws.amazon.com/appconfig/latest/userguide/monitoring-deployments.html>
+- Encryption: <https://docs.aws.amazon.com/appconfig/latest/userguide/appconfig-security.html>
+- Extensions: <https://docs.aws.amazon.com/appconfig/latest/userguide/working-with-appconfig-extensions.html>
+- Deletion protection: <https://docs.aws.amazon.com/appconfig/latest/userguide/deletion-protection.html>

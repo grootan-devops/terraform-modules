@@ -1,9 +1,11 @@
-## 1. Layers
+# 1. Layers
 
 | Layer | Location | Audience | Purpose |
 | --- | --- | --- | --- |
 | 1. Service module | `modules/aws/<category>/<service>` | Platform and power users | One resource family, typed `object()` inputs with `optional(type, default)`. |
-| 2. Pattern | `patterns/<name>` | Product developers | Golden-path composition of Layer 1 modules, for example `patterns/async-worker` = SQS + DLQ + Lambda + KMS + alarms. The pattern is the caller that supplies the key (section 3.3). |
+| 2. Pattern | `patterns/<name>` | Product developers, and the AI skill that writes projects | A tested project for one kind of system, such as `patterns/web-app`: layers with their own state, wired from Layer 1 modules, with values for each environment. The pattern is the caller that supplies the keys (section 3.3). |
+
+Modules meet only through outputs and inputs (file 11, Connects to). The wiring is in patterns and projects, never inside a module.
 
 Developers use Layer 2 by default and drop to Layer 1 only for options a pattern does not expose.
 A Layer 1 module never creates a stateful resource owned by another module. Integrations are
@@ -14,7 +16,23 @@ creates no database and no load balancer.
 Nesting stays at most two levels deep below `modules/aws/<category>/`.
 The one module without a category is `modules/aws/organization`, because it covers all accounts.
 
-### When to split or remove a module
+## Layers of a project
+
+A project is split so that a change in one part cannot reach another. Each layer has its own state:
+
+| Layer | Holds | Changes |
+| --- | --- | --- |
+| `account` | What exists once for an account or Region: `account-settings/*`, GuardDuty, Config, CloudTrail, Security Hub | Seldom, by the platform team |
+| `network` | VPC, security groups, private endpoints | Seldom |
+| `data` | Databases, buckets, queues with data, secrets, and their keys | With care: a mistake loses data |
+| `app` | Load balancers, containers, functions, WAF, alarms of the app | Every day |
+
+- Each environment has its own `network`, `data` and `app`. `account` has no environment: it serves all that live in the account.
+- Lower environments (`dev`, `qa`) may share a network or cluster, and so may the higher ones (`preprod`, `prod`). **Never lower with
+  higher.** What shares is held apart by security groups and roles.
+- "At a glance" in the README of a module names its layer. `any` is for helpers such as `security/kms`.
+
+## When to split or remove a module
 
 - **One owner per resource.** A resource type that callers create on its own has one module. Before you add
   a module, check that no existing one already creates that resource.

@@ -10,13 +10,13 @@ variable "application" {
 }
 
 variable "environment" {
-  description = "Environment label: dev, staging or prod. No default depends on it. A change would need a new, empty table, so the plan stops: keep the old name with table_name."
+  description = "Environment label: sandbox, dev, test, qa, uat, staging, preprod or prod. No default depends on it. A change would need a new, empty table, so the plan stops: keep the old name with table_name."
   type        = string
   nullable    = false
 
   validation {
-    condition     = contains(["dev", "staging", "prod"], var.environment)
-    error_message = "environment must be one of dev, staging or prod. Got \"${var.environment}\"."
+    condition     = contains(["sandbox", "dev", "test", "qa", "uat", "staging", "preprod", "prod"], var.environment)
+    error_message = "environment must be sandbox, dev, test, qa, uat, staging, preprod or prod. Got \"${var.environment}\"."
   }
 }
 

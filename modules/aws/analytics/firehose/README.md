@@ -4,7 +4,52 @@ One stream that collects records and delivers them by itself: to S3, Iceberg tab
 
 With only the required inputs you get an encrypted stream that apps send to. It writes compressed files into your bucket every 5 minutes or 64 MB, with a role that may only write there.
 
-### Architecture & Managed Resources
+## At a glance
+
+| Fact | Value |
+| --- | --- |
+| Layer | `data` |
+| Create it | One for each kind of record and destination |
+| Price while idle | None. You pay for each GB |
+
+## Connects to
+
+| Input | From | What for |
+| --- | --- | --- |
+| `bucket.arn` | `storage/s3/standard` `arn` | The destination, or the place for records that failed |
+| `bucket.kms_key_arn` | `security/kms` `arn` | Writes to the encrypted bucket |
+| `stream_source.kinesis.stream_arn` | `analytics/kinesis` `arn` | Reads a stream in place of records from apps |
+| `stream_source.kinesis.kms_key_arn` | `security/kms` `arn` | Reads the encrypted stream |
+| `destination.iceberg.table_bucket_arn` | `storage/s3/table` `arn` | Writes into S3 Tables |
+| `destination.iceberg.kms_key_arn` | `security/kms` `arn` | Writes to these encrypted tables |
+| `destination.https.secret.kms_key_arn` | `security/kms` `arn` | Reads the key of the other tool |
+| `processing.lambda.arn` | `compute/lambda` `alias_arn` | Changes each record |
+| `destination.s3.format.database` | `analytics/glue` `database_names` | Columns for files in Parquet or ORC |
+| `destination.opensearch.domain_arn` | `analytics/opensearch/domain` `arn` | Search in the data |
+| `destination.opensearch_serverless.collection_arn` | `analytics/opensearch/serverless` `arn` | The same without servers |
+| `destination.opensearch_serverless.endpoint` | `analytics/opensearch/serverless` `endpoint` | Its address |
+| `destination.redshift.jdbc_url` | `analytics/redshift` `jdbc_url` | Tables of a warehouse |
+| `destination.redshift.secret.arn` | `security/secrets-manager` `arn` | Login to the warehouse |
+| `kms_key_arn` | `security/kms` `arn` | Encrypts the records on their way |
+| `alarms.sns_topic_arn` | `integration/sns` `arn` | Who gets the alarms |
+
+## Used by
+
+| Output | Goes to |
+| --- | --- |
+| `arn` | 13 inputs of other modules, such as `account-settings/cloudwatch` `log_policies[*].document`, `integration/api-gateway/rest` `access_logs.firehose.arn`, `integration/eventbridge/pipe` `target.arn`, `integration/ses/sending` `event_destinations[*].firehose.stream_arn`, `integration/sns` `subscriptions[*].endpoint_arn`, `network/route53/resolver` `query_logs.destination.arn`, `network/vpc` `flow_logs.firehose.stream_arn`, `network/vpc-lattice` `access_logs.firehose.stream_arn`. All are in `catalog.json` |
+
+## Values by environment
+
+| Input | dev | uat | preprod | prod |
+| --- | --- | --- | --- | --- |
+| `error_logs.create` | `true` | `true` | `true` | `true` |
+| `error_logs.retention_in_days` | `3` | `14` | `30` | `90` |
+| `alarms.create` | `false` | `true` | `true` | `true` |
+
+Format and folders are the same in every environment. A short `buffer.seconds`, such as 60, shows results sooner in dev; a long one makes fewer and cheaper files in prod.
+
+## Architecture & Managed Resources
 
 ```mermaid
 flowchart LR
@@ -27,7 +72,7 @@ flowchart LR
 | `module.alarms` ([`observability/cloudwatch/alarm`](../../observability/cloudwatch/alarm/README.md)) | Off | `alarms.create` |
 | `terraform_data.region` | Always | Keeps the name of the role |
 
-#### Choosing inputs
+### Choosing inputs
 
 | You need | Use |
 | --- | --- |
@@ -46,7 +91,7 @@ flowchart LR
 
 **`bucket` is always needed.** It is the target for `s3`, the place in between for `redshift`, and the place for failed records for all others.
 
-#### Destinations
+### Destinations
 
 | Kind | Fields | Good to know |
 | --- | --- | --- |
@@ -60,7 +105,7 @@ flowchart LR
 
 **Secrets:** only `secret = { arn, kms_key_arn }`, a secret of `security/secrets-manager`. Its JSON is `{"username", "password"}` for Redshift, `{"hec_token"}` for Splunk and `{"api_key"}` for HTTPS.
 
-#### Iceberg tables
+### Iceberg tables
 
 | Tables in | Set |
 | --- | --- |
@@ -75,7 +120,7 @@ flowchart LR
 - Use only one stream for a table. Not in China, GovCloud and a few [other Regions](https://docs.aws.amazon.com/firehose/latest/dev/apache-iceberg-considerations.html).
 - S3 Tables compact small files by themselves. For normal buckets use `optimize` of `analytics/glue`.
 
-#### Speed and cost
+### Speed and cost
 
 | Destination | `buffer` by default | Allowed |
 | --- | --- | --- |
@@ -88,13 +133,13 @@ flowchart LR
 - **AWS counts each record of an app as at least 5 KB.** Many tiny records cost much more than their size: put several into one record where the destination allows it.
 - No fixed price, except the network interfaces of `vpc`, which cost money per hour and zone.
 
-#### After the first apply
+### After the first apply
 
 - **OpenSearch domain with fine-grained access:** map `role_arn` to a role of OpenSearch that may write the index. Until then `opensearch_refused` fires.
 - **OpenSearch Serverless:** add `role_arn` to the data access policy of the collection.
 - **Private MSK cluster:** turn on multi-VPC connectivity with IAM, and let `firehose.amazonaws.com` call `kafka:CreateVpcConnection` in the policy of the cluster.
 
-#### Accounts and Regions
+### Accounts and Regions
 
 | Need | How |
 | --- | --- |
@@ -103,7 +148,7 @@ flowchart LR
 | Create it in another Region | `providers = { aws = aws.<alias> }` |
 | Copy it to other Regions | Not supported by AWS. Copy the bucket with `replication` of `storage/s3/standard` |
 
-#### What this module cannot set
+### What this module cannot set
 
 Checked with provider 6.75.0 on 2026-12-26.
 
@@ -112,7 +157,7 @@ Checked with provider 6.75.0 on 2026-12-26.
 | Tables and columns that Firehose makes by itself | AWS CLI | A preview of AWS. Make the tables in code |
 | A fixed higher speed for direct senders | [Service Quotas](https://docs.aws.amazon.com/firehose/latest/dev/limits.html) | AWS raises it by itself when it is needed |
 
-#### Not covered
+### Not covered
 
 | Left out | Reason |
 | --- | --- |
@@ -122,7 +167,7 @@ Checked with provider 6.75.0 on 2026-12-26.
 | User names, passwords and keys as inputs | They would be in the state |
 | Iceberg tables of another account | Use a stream there |
 
-#### Lifecycle and recreation
+### Lifecycle and recreation
 
 **A new stream has a new, empty buffer. Records that wait in the old one can be lost**, so stop the senders and wait for the buffer first.
 
@@ -132,7 +177,7 @@ Checked with provider 6.75.0 on 2026-12-26.
 | Turning `partition_by` or `lambda_partitions` on or off, `append_only`, `vpc`, another role for OpenSearch | A new stream |
 | Everything else | In place, within some minutes |
 
-### Security & Compliance Guardrails
+## Security & Compliance Guardrails
 
 - The role may use only what the inputs name: this bucket, table, function, secret or index.
 - `*` as the resource is only in `ec2:Describe...` with `vpc`, and in `lakeformation:GetDataAccess`. AWS has no smaller choice there.
@@ -140,13 +185,13 @@ Checked with provider 6.75.0 on 2026-12-26.
 - Logins come only from Secrets Manager.
 - Network interfaces of `vpc` use your security groups. They must allow port 443 to OpenSearch.
 
-#### Key policy
+### Key policy
 
 - **Senders** need `kms:GenerateDataKey` and `kms:Decrypt`: `producer_policy_json` has both. AWS services that send, such as SNS, need them in the key policy or in their role.
 - With `error_logs` the key must allow `logs.<region>.amazonaws.com`, as in the complete example.
 - **With `customer_key` files are written with `kms_key_arn`, also into a bucket with another key by default.** Set `bucket.kms_key_arn` to the key of the bucket when they differ.
 
-#### Baseline features
+### Baseline features
 
 | Feature | Behaviour |
 | --- | --- |
@@ -162,7 +207,7 @@ Checked with provider 6.75.0 on 2026-12-26.
 | Secrets | Only the ARN. |
 | Cost | By GB, with at least 5 KB for each record, more for `format`, `partition_by`, `unzip_logs` and `vpc`: [prices](https://aws.amazon.com/firehose/pricing/). Give the bucket `retention`. |
 
-#### Alarms
+### Alarms
 
 | Alarm | Exists for | Fires at |
 | --- | --- | --- |
@@ -187,233 +232,23 @@ AWS documents no metric for failed deliveries to `iceberg`. Look for files below
 
 Checked on 2026-12-26: on the AWS lists of ending services is only Snowflake, which is not here, and no used argument is deprecated in provider 6.75.0. The sandbox test has not run in AWS yet.
 
-## Usage Examples
+## Usage Example
 
-### Minimal Working Example
-
-```hcl
-provider "aws" {
-  region = "eu-west-1"
-}
-
-module "events" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/analytics/firehose?ref=<version>"
-
-  application = "shop"
-  environment = "dev"
-  name        = "events"
-  kms_key_arn = "arn:aws:kms:eu-west-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
-  bucket      = { arn = "arn:aws:s3:::shop-dev-events" }
-}
-```
-
-### Complete Production Example
+The code: [`examples/main.tf`](examples/main.tf).
 
 Three streams: app events into two bronze tables of S3 Tables, orders from Kinesis as Parquet with a folder for each country, and WAF logs to Datadog.
 
 These cannot be combined: two kinds of `destination`; `kinesis` and `msk`; `msk` and anything but `s3` and `iceberg`; `table_bucket_arn` and `data_bucket`; `append_only` and `unique_keys`; `format` and `add_newline`; `keep_original` and `iceberg`; `delivery_role.role` and its other fields.
 
-```hcl
-provider "aws" {
-  region = "eu-west-1"
-}
-
-module "kms" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "events"
-
-  key_policy_statements = {
-    logs = {
-      principals = { Service = ["logs.eu-west-1.amazonaws.com"] }
-      actions    = ["kms:Decrypt", "kms:DescribeKey", "kms:Encrypt", "kms:GenerateDataKey", "kms:GenerateDataKeyWithoutPlaintext", "kms:ReEncryptFrom", "kms:ReEncryptTo"]
-      conditions = [{ test = "ArnLike", variable = "kms:EncryptionContext:aws:logs:arn", values = ["arn:aws:logs:eu-west-1:111122223333:log-group:/aws/kinesisfirehose/shop-prod-events"] }]
-    }
-
-    s3tables-maintenance = {
-      principals = { Service = ["maintenance.s3tables.amazonaws.com"] }
-      actions    = ["kms:Decrypt", "kms:GenerateDataKey"]
-      conditions = [{ test = "StringLike", variable = "kms:EncryptionContext:aws:s3:arn", values = ["arn:aws:s3tables:eu-west-1:111122223333:bucket/shop-prod-lake/*"] }]
-    }
-
-    alarms = {
-      principals = { Service = ["cloudwatch.amazonaws.com"] }
-      actions    = ["kms:Decrypt", "kms:GenerateDataKey"]
-      conditions = [{ test = "StringEquals", variable = "aws:SourceAccount", values = ["111122223333"] }]
-    }
-  }
-}
-
-module "failed" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/s3/standard?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "events-failed"
-  kms_key_arn = module.kms.arn
-  retention   = { delete_after_days = 90 }
-}
-
-module "lake" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/s3/table?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "lake"
-  kms_key_arn = module.kms.arn
-  namespaces  = { bronze = {} }
-
-  tables = {
-    events = {
-      namespace = "bronze"
-      schema = [
-        { name = "id", type = "string", required = true },
-        { name = "kind", type = "string" },
-        { name = "happened_at", type = "timestamp" },
-      ]
-    }
-    clicks = {
-      namespace = "bronze"
-      schema    = [{ name = "id", type = "string", required = true }, { name = "page", type = "string" }]
-    }
-  }
-}
-
-module "alerts" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "events"
-  kms_key_arn = module.kms.arn
-  publishers  = { alarms = "arn:aws:cloudwatch:eu-west-1:111122223333:alarm:*" }
-}
-
-module "events" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/analytics/firehose?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "events"
-  tags        = { Team = "data" }
-  encryption  = "customer_key"
-  kms_key_arn = module.kms.arn
-
-  bucket = {
-    arn         = module.failed.arn
-    kms_key_arn = module.kms.arn
-    error_path  = "events/!{firehose:error-output-type}/!{timestamp:yyyy/MM/dd}/"
-  }
-
-  destination = {
-    iceberg = {
-      table_bucket_arn = module.lake.arn
-      kms_key_arn      = module.kms.arn
-      append_only      = true
-      tables = {
-        events = { database = "bronze", table = "events" }
-        clicks = { database = "bronze", table = "clicks" }
-      }
-      route = { database = "\"bronze\"", table = "if .kind == \"click\" then \"clicks\" else \"events\" end" }
-    }
-  }
-
-  buffer        = { seconds = 60, megabytes = 64 }
-  retry_seconds = 600
-
-  processing = {
-    lambda = { arn = "arn:aws:lambda:eu-west-1:111122223333:function:shop-prod-clean-events:live", megabytes = 2, seconds = 30, retries = 2 }
-  }
-
-  error_logs = { create = true, retention_in_days = 7 }
-
-  delivery_role = {
-    managed_policy_arns      = []
-    permissions_boundary_arn = "arn:aws:iam::111122223333:policy/platform-boundary"
-  }
-
-  alarms = {
-    create        = true
-    sns_topic_arn = module.alerts.arn
-    disabled      = ["throttled"]
-    thresholds    = { delivery_late = 1200 }
-  }
-}
-
-module "app_role" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
-
-  application      = "shop"
-  environment      = "prod"
-  name             = "app"
-  trusted_services = ["ecs-tasks.amazonaws.com"]
-
-  inline_policies = {
-    send-events = { json = module.events.producer_policy_json }
-  }
-}
-
-module "orders" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/analytics/firehose?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "orders"
-  kms_key_arn = module.kms.arn
-  bucket      = { arn = module.failed.arn }
-
-  stream_source = {
-    kinesis = {
-      stream_arn  = "arn:aws:kinesis:eu-west-1:111122223333:stream/shop-prod-orders"
-      kms_key_arn = "arn:aws:kms:eu-west-1:111122223333:key/1e5c4d8f-9a2b-4c3d-8e4f-6a7b8c9d0e1f"
-    }
-  }
-
-  destination = {
-    s3 = {
-      path         = "orders/country=!{partitionKeyFromQuery:country}/day=!{timestamp:yyyy-MM-dd}/"
-      time_zone    = "Europe/Berlin"
-      partition_by = { country = ".country" }
-      format       = { type = "parquet", database = "shop", table = "orders" }
-    }
-  }
-
-  processing    = { split_json = true }
-  keep_original = { path = "orders-original/" }
-}
-
-module "waf_logs" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/analytics/firehose?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "waf-logs"
-  stream_name = "aws-waf-logs-shop-prod"
-  encryption  = "aws_key"
-  bucket      = { arn = module.failed.arn, kms_key_arn = module.kms.arn }
-
-  destination = {
-    https = {
-      url        = "https://aws-kinesis-http-intake.logs.datadoghq.eu/v1/input"
-      name       = "Datadog"
-      secret     = { arn = "arn:aws:secretsmanager:eu-west-1:111122223333:secret:shop/datadog-AbCdEf", kms_key_arn = module.kms.arn }
-      attributes = { env = "prod" }
-    }
-  }
-}
-```
-
 ## Inputs Specification
 
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | --- |
-| `application` | First part of every name <application>-<environment>-<name>. Letters, digits, _ and -. A change makes a new stream, and records that wait in the old one can be lost. | `string` | `**Required**` | Yes |
-| `environment` | Environment label: dev, staging or prod. No default depends on it. | `string` | `**Required**` | Yes |
-| `name` | Last part of every name <application>-<environment>-<name>. Letters, digits, _ and -. A change makes a new stream. | `string` | `**Required**` | Yes |
+| `application` | First part of every name `<application>-<environment>-<name>`. Letters, digits, _ and -. A change makes a new stream, and records that wait in the old one can be lost. | `string` | `**Required**` | Yes |
+| `environment` | Environment label: sandbox, dev, test, qa, uat, staging, preprod or prod. No default depends on it. | `string` | `**Required**` | Yes |
+| `name` | Last part of every name `<application>-<environment>-<name>`. Letters, digits, _ and -. A change makes a new stream. | `string` | `**Required**` | Yes |
 | `tags` | Additional tags. For logs that AWS services deliver themselves add LogDeliveryEnabled = "true". At most 46. The governance tags Application, Environment, Name and ManagedBy always win. | `map(string)` | `{}` | No |
-| `stream_name` | Own full name of the stream, for services that accept only a fixed start: aws-waf-logs-... for WAF, amazon-apigateway-... for API Gateway. Null (default) is <application>-<environment>-<name>. A change makes a new stream. | `string` | `null` | No |
+| `stream_name` | Own full name of the stream, for services that accept only a fixed start: aws-waf-logs-... for WAF, amazon-apigateway-... for API Gateway. Null (default) is `<application>-<environment>-<name>`. A change makes a new stream. | `string` | `null` | No |
 | `encryption` | Encryption of records that wait in the stream, of the files it writes and of its log: customer_key uses kms_key_arn, aws_key uses the key of AWS and the default of each bucket. A stream that reads from Kinesis or Kafka stores no records itself. | `string` | `"customer_key"` | No |
 | `kms_key_arn` | ARN of your KMS key, in the same Region. Needed with encryption customer_key. Create it with security/kms. | `string` | `null` | With `customer_key` |
 | `stream_source` | Where records come from. Empty (default): apps and AWS services send them. kinesis reads a Kinesis stream: stream_arn, and kms_key_arn when it has your key. msk reads a Kafka topic, only for s3 and iceberg: cluster_arn, topic, public = true for public brokers, and start_at, a time such as 1970-01-01T00:00:00Z for everything (now by default). A change makes a new stream. | `object({...})` | `{}` | No |
@@ -462,10 +297,10 @@ module "waf_logs" {
 
 ## AWS References
 
-- Rights of the role: https://docs.aws.amazon.com/firehose/latest/dev/controlling-access.html
-- Folders and dates in S3: https://docs.aws.amazon.com/firehose/latest/dev/s3-prefixes.html
-- Folders by a field: https://docs.aws.amazon.com/firehose/latest/dev/dynamic-partitioning.html
-- Iceberg tables: https://docs.aws.amazon.com/firehose/latest/dev/apache-iceberg-destination.html
-- S3 Tables: https://docs.aws.amazon.com/AmazonS3/latest/userguide/s3-tables-integrating-firehose.html
-- Secrets: https://docs.aws.amazon.com/firehose/latest/dev/secrets-manager-whats-secret.html
-- Metrics: https://docs.aws.amazon.com/firehose/latest/dev/monitoring-with-cloudwatch-metrics.html
+- Rights of the role: <https://docs.aws.amazon.com/firehose/latest/dev/controlling-access.html>
+- Folders and dates in S3: <https://docs.aws.amazon.com/firehose/latest/dev/s3-prefixes.html>
+- Folders by a field: <https://docs.aws.amazon.com/firehose/latest/dev/dynamic-partitioning.html>
+- Iceberg tables: <https://docs.aws.amazon.com/firehose/latest/dev/apache-iceberg-destination.html>
+- S3 Tables: <https://docs.aws.amazon.com/AmazonS3/latest/userguide/s3-tables-integrating-firehose.html>
+- Secrets: <https://docs.aws.amazon.com/firehose/latest/dev/secrets-manager-whats-secret.html>
+- Metrics: <https://docs.aws.amazon.com/firehose/latest/dev/monitoring-with-cloudwatch-metrics.html>

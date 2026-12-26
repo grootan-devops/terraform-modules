@@ -105,7 +105,7 @@ run "interface_defaults" {
   }
 
   assert {
-    condition     = jsondecode(aws_vpc_endpoint.this["ssm"].policy).Statement[0].Condition.StringEquals["aws:PrincipalAccount"] == "111122223333"
+    condition     = jsondecode(aws_vpc_endpoint.this["ssm"].policy).Statement[0].Condition.StringEquals["aws:PrincipalAccount"] == ["111122223333"]
     error_message = "The default policy allows only this account."
   }
 
@@ -164,7 +164,7 @@ run "organization_policy" {
   command = plan
 
   variables {
-    organization_id = "o-exampleorgid"
+    organization_ids = ["o-secondorgid", "o-exampleorgid"]
     endpoints = {
       ssm = { service = "ssm" }
       sts = { service = "sts" }
@@ -172,12 +172,12 @@ run "organization_policy" {
   }
 
   assert {
-    condition     = jsondecode(local.policies["ssm"]).Statement[0].Condition.StringEquals["aws:PrincipalOrgID"] == "o-exampleorgid"
+    condition     = jsondecode(local.policies["ssm"]).Statement[0].Condition.StringEquals["aws:PrincipalOrgID"] == ["o-exampleorgid", "o-secondorgid"]
     error_message = "With an organization ID the policy allows the organization."
   }
 
   assert {
-    condition     = jsondecode(local.policies["sts"]).Statement[1].Condition.StringEquals["aws:ResourceOrgID"] == "o-exampleorgid"
+    condition     = jsondecode(local.policies["sts"]).Statement[1].Condition.StringEquals["aws:ResourceOrgID"] == ["o-exampleorgid", "o-secondorgid"]
     error_message = "Federated callers are limited to roles of the organization."
   }
 }
@@ -202,7 +202,7 @@ run "sts_keeps_federation" {
   }
 
   assert {
-    condition     = jsondecode(local.policies["sts"]).Statement[1].Condition.StringEquals["aws:ResourceAccount"] == "111122223333"
+    condition     = jsondecode(local.policies["sts"]).Statement[1].Condition.StringEquals["aws:ResourceAccount"] == ["111122223333"]
     error_message = "Federated callers are limited to roles of this account."
   }
 }
@@ -683,7 +683,7 @@ run "null_inputs" {
   variables {
     tags             = null
     subnet_ids       = ["subnet-0123456789abcdef0"]
-    organization_id  = null
+    organization_ids = null
     instance_connect = null
     notifications    = null
     alarms           = null
@@ -757,7 +757,7 @@ run "wrong_environment" {
   command = plan
 
   variables {
-    environment = "test"
+    environment = "production"
   }
 
   expect_failures = [var.environment]
@@ -821,10 +821,10 @@ run "wrong_organization" {
   command = plan
 
   variables {
-    organization_id = "example"
+    organization_ids = ["example"]
   }
 
-  expect_failures = [var.organization_id]
+  expect_failures = [var.organization_ids]
 }
 
 run "wrong_endpoint_key" {
@@ -1374,4 +1374,107 @@ run "negative_threshold" {
   }
 
   expect_failures = [var.alarms]
+}
+
+run "data_endpoints_of_other_accounts" {
+  command   = apply
+  state_key = "data"
+
+  variables {
+    endpoints = {}
+    tags      = { Team = "data" }
+
+    opensearch_endpoints = {
+      search = { arn = "arn:aws:es:us-east-1:444455556666:domain/shop-prod-search" }
+      ingest = { arn = "arn:aws:osis:us-east-1:444455556666:pipeline/shop-prod-logs", subnet_ids = ["subnet-0123456789abcdef9"], security_group_ids = { own = "sg-0123456789abcdef9" } }
+    }
+    redshift_endpoints = {
+      reports-of-the-whole-company = { account_id = "444455556666", cluster_name = "shop-prod-reports", security_group_ids = { reports = "sg-0123456789abcdef8" } }
+    }
+  }
+
+  override_resource {
+    target = aws_opensearch_vpc_endpoint.this
+    values = { endpoint = "vpc-search.us-east-1.es.amazonaws.com" }
+  }
+
+  override_resource {
+    target = aws_redshift_endpoint_access.this
+    values = { address = "reports.us-east-1.redshift.amazonaws.com" }
+  }
+
+  assert {
+    condition     = aws_opensearch_vpc_endpoint.this["search"].domain_arn == "arn:aws:es:us-east-1:444455556666:domain/shop-prod-search" && toset(aws_opensearch_vpc_endpoint.this["search"].vpc_options[0].subnet_ids) == toset(var.subnet_ids) && toset(aws_opensearch_vpc_endpoint.this["search"].vpc_options[0].security_group_ids) == toset([module.security_group[0].id]) && keys(aws_opensearch_vpc_endpoint.this) == ["search"]
+    error_message = "A domain gets the subnets and the group of the module."
+  }
+
+  assert {
+    condition     = aws_osis_pipeline_endpoint.this["ingest"].pipeline_arn == "arn:aws:osis:us-east-1:444455556666:pipeline/shop-prod-logs" && toset(aws_osis_pipeline_endpoint.this["ingest"].vpc_options[0].subnet_ids) == toset(["subnet-0123456789abcdef9"]) && toset(aws_osis_pipeline_endpoint.this["ingest"].vpc_options[0].security_group_ids) == toset(["sg-0123456789abcdef9"]) && keys(aws_osis_pipeline_endpoint.this) == ["ingest"]
+    error_message = "A pipeline may have its own subnets and group."
+  }
+
+  assert {
+    condition     = aws_redshift_endpoint_access.this["reports-of-the-whole-company"].resource_owner == "444455556666" && aws_redshift_endpoint_access.this["reports-of-the-whole-company"].cluster_identifier == "shop-prod-reports" && length(aws_redshift_endpoint_access.this["reports-of-the-whole-company"].endpoint_name) <= 30 && aws_redshift_subnet_group.this["reports-of-the-whole-company"].name == "shop-dev-network-reports-of-the-whole-company" && aws_redshift_subnet_group.this["reports-of-the-whole-company"].tags["Team"] == "data"
+    error_message = "The cluster of the owner, a name that AWS takes, and an own subnet group."
+  }
+
+  assert {
+    condition     = output.data_endpoint_addresses == tomap({ search = "vpc-search.us-east-1.es.amazonaws.com", reports-of-the-whole-company = "reports.us-east-1.redshift.amazonaws.com" })
+    error_message = "Your apps need the addresses."
+  }
+}
+
+run "no_data_endpoints" {
+  command   = apply
+  state_key = "data"
+
+  assert {
+    condition     = length(aws_opensearch_vpc_endpoint.this) + length(aws_osis_pipeline_endpoint.this) + length(aws_redshift_endpoint_access.this) + length(aws_redshift_subnet_group.this) == 0
+    error_message = "They are off by default."
+  }
+}
+
+run "rejects_opensearch_serverless" {
+  command = plan
+
+  variables {
+    opensearch_endpoints = { search = { arn = "arn:aws:aoss:us-east-1:444455556666:collection/abc" } }
+  }
+
+  expect_failures = [var.opensearch_endpoints]
+}
+
+run "rejects_opensearch_without_subnets" {
+  command = plan
+
+  variables {
+    endpoints            = {}
+    subnet_ids           = []
+    opensearch_endpoints = { search = { arn = "arn:aws:es:us-east-1:444455556666:domain/x" } }
+  }
+
+  expect_failures = [var.opensearch_endpoints]
+}
+
+run "rejects_redshift_account" {
+  command = plan
+
+  variables {
+    redshift_endpoints = { reports = { account_id = "1", cluster_name = "reports", security_group_ids = { a = "sg-0123456789abcdef8" } } }
+  }
+
+  expect_failures = [var.redshift_endpoints]
+}
+
+run "rejects_redshift_without_subnets" {
+  command = plan
+
+  variables {
+    endpoints          = {}
+    subnet_ids         = []
+    security_group     = {}
+    redshift_endpoints = { reports = { account_id = "444455556666", cluster_name = "reports", security_group_ids = { a = "sg-0123456789abcdef8" } } }
+  }
+
+  expect_failures = [var.redshift_endpoints]
 }

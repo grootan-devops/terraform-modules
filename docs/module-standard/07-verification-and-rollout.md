@@ -1,9 +1,9 @@
-## 7. Verification gate
+# 7. Verification gate
 
 Modules are written and validated against the latest stable Terraform release. Older releases are
 not tested.
 
-### What the gate runs
+## What the gate runs
 
 `make verify` runs all of this. `make verify MODULE=modules/aws/security/kms` runs it for one module.
 
@@ -16,12 +16,15 @@ not tested.
 | `terraform-docs` | The README tables miss an input or output, list one that does not exist, or are wrong about what is required |
 | `terraform validate` | The module or an example is not valid |
 | `terraform test` | A unit test fails |
+| Contract | "Connects to" or "Values by environment" names an input, output or module that does not exist, or the catalog is old |
+| Values | The module refuses the values of one level: the gate plans the module once for each level |
+| Example | `examples/main.tf` cannot be applied with the mock answers in `tests/mocks/aws.tfmock.hcl` |
 
 - It needs `terraform`, `tflint`, `trivy` and `terraform-docs`, and fails if one is missing.
 - Terraform runs in a scratch copy with mock providers. The gate never calls AWS.
 - The sandbox test is not part of the gate, because it creates real resources.
 
-### Scanner rules
+## Scanner rules
 
 - `trivy` is the only security scanner. `tflint` checks code quality and invalid AWS values.
 - `.tflint.hcl` in the repository root holds the `tflint` rules for every module. A module has no
@@ -38,7 +41,7 @@ not tested.
 
 - Never skip a rule for a whole module, and never lower the severity to make a finding go away.
 
-### Test files
+## Test files
 
 Every module has these two:
 
@@ -47,10 +50,13 @@ Every module has these two:
 | `tests/unit.tftest.hcl` | Is the module's logic right? | No, mock providers |
 | `tests/sandbox/integration.tftest.hcl` | Does AWS accept what the module creates? | Yes, real resources that cost money |
 
+Two more are only for the gate, when it needs help: `tests/levels.auto.hcl` has inputs that the values of a level need, such as a key,
+and `tests/example.auto.hcl` has answers of AWS that only this example needs.
+
 They stay in separate folders. A plain `terraform test` reads only `tests/`, so it can never start the
 sandbox test by accident. The examples need no test file: the gate validates them.
 
-### What the unit test must cover
+## What the unit test must cover
 
 | Case | What to check |
 | --- | --- |
@@ -74,7 +80,7 @@ that a test fails. If none does, a test is missing.
 
 [`security/kms`](../../modules/aws/security/kms/tests/) is a full example.
 
-### What the sandbox test must cover
+## What the sandbox test must cover
 
 Only what a mock cannot show. Do not repeat the unit tests here.
 
@@ -94,7 +100,7 @@ Rules for the file:
 - Create what the module needs, such as an IAM role or a VPC, in a `setup_` run. Do not rely on resources
   that already exist in the account.
 
-### Run the sandbox test
+## Run the sandbox test
 
 A person runs it by hand, in a sandbox account only. Agents and CI never run it. Run it before the first
 release of a module, and after a change to a policy or to anything else in the list above.
@@ -111,7 +117,16 @@ terraform test -test-directory=tests/sandbox
 Terraform removes the resources at the end, also when a check fails. If the run is interrupted, delete what
 it lists, and search for the `-sbx` tag. Write in the pull request that you ran it, and the result.
 
-### Examples
+## Examples
 
-Each module ships `examples/minimal` (three to five inputs) and `examples/complete`, using the
-external caller `source` syntax so they can be copied as-is.
+Each module has **one example, `examples/main.tf`**. It is complete: every main feature, together with the modules that it needs, in the
+external caller `source` syntax so that it can be copied as it is. The gate applies it with mock answers.
+
+**The README links to it and never repeats it**, and the gate refuses a copy: two copies differ sooner or later, and a reader does not
+know which one is right. Short snippets that explain one feature are fine. There is no minimal example: the table of inputs marks what is
+required. Files that the example needs, such as a schema, may stand next to it.
+
+## What makes the tests complete
+
+The table above, and: a run for each `validation` and `precondition`, each output, each value of the four levels, the example, and one run
+that turns every optional part off again. A test says in its name what must be true.

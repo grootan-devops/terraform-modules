@@ -4,7 +4,33 @@ Finds threats, such as a stolen key in use or a server that mines coins. It read
 
 With only the required inputs GuardDuty is on, and **all paid extras are off**, also those that AWS turns on by itself in a new account.
 
-### Architecture & Managed Resources
+## At a glance
+
+| Fact | Value |
+| --- | --- |
+| Layer | `account` |
+| Create it | Once for each account and Region, best for the whole organization from one account |
+| Price while idle | None. You pay for the events and logs that it reads |
+
+## Connects to
+
+| Input | From | What for |
+| --- | --- | --- |
+| `findings_export.bucket_name` | `storage/s3/standard` `ready` | Keeps findings for longer than 90 days |
+| `findings_export.kms_key_arn` | `security/kms` `arn` | Encrypts them |
+| `malware_scans[*].bucket_name` | `storage/s3/standard` `name` | Scans new files of users |
+| `malware_scans[*].kms_key_arn` | `security/kms` `arn` | Reads and tags the encrypted files |
+| `alerts[*].sns_topic_arn` | `integration/sns` `arn` | Who hears of a finding |
+
+## Used by
+
+No other module takes an output of this one yet.
+
+## Values by environment
+
+It watches every environment of the account. In a shared account no single environment can be left out, only features, such as `lambda_network`. With own accounts turn on the same features in all of them, except what costs too much for a small account.
+
+## Architecture & Managed Resources
 
 ```mermaid
 flowchart LR
@@ -35,7 +61,7 @@ flowchart LR
 
 **Call it once for each account and Region.** AWS allows one detector there. AWS recommends all Regions, also those that you do not use.
 
-#### Plans
+### Plans
 
 | Extra in `features` | What it finds |
 | --- | --- |
@@ -49,7 +75,7 @@ flowchart LR
 
 Each one has 30 free days, then you pay by use: [prices](https://aws.amazon.com/guardduty/pricing/). To go back set it to `false`: it stops at once. **Taking the module out does not turn an extra off in accounts of the organization.**
 
-#### An organization
+### An organization
 
 1. In the management account: `delegated_admin_account_id = "<security account>"`, in each Region.
 2. In the security account: `organization = { auto_enable = "ALL" }`. All accounts are on, also new ones.
@@ -57,11 +83,11 @@ Each one has 30 free days, then you pay by use: [prices](https://aws.amazon.com/
 
 `organization` and `members` belong into the security account. `members` is for accounts outside of the organization (`invite = true`), or for one account with other `features`.
 
-#### Lists of addresses
+### Lists of addresses
 
 AWS calls the plain IP lists of `trusted_ip_lists` and `threat_lists` old, and recommends entity lists, which also know domain names. The provider cannot make those yet. GuardDuty still supports the IP lists.
 
-#### Accounts and Regions
+### Accounts and Regions
 
 | Need | How |
 | --- | --- |
@@ -70,7 +96,7 @@ AWS calls the plain IP lists of `trusted_ip_lists` and `threat_lists` old, and r
 | Create it in another Region | One call for each Region |
 | Copy it to other Regions | Not supported by AWS. Collect the findings with `security/security-hub` |
 
-#### What this module cannot set
+### What this module cannot set
 
 Checked with provider 6.75.0 on 2026-12-25.
 
@@ -79,16 +105,16 @@ Checked with provider 6.75.0 on 2026-12-25.
 | Entity lists with domain names | Console or CLI | Better than the IP lists |
 | Malware scan of backups | `malware_scan` of `storage/backup` | |
 
-### Security & Compliance Guardrails
+## Security & Compliance Guardrails
 
 - The role of a scan reaches only its bucket, and the key only through S3.
 - An archived finding sends no message. Make `filters` with `archive = true` as narrow as possible.
 
-#### Key policy
+### Key policy
 
 The key of `findings_export` needs `guardduty.amazonaws.com` with `kms:GenerateDataKey`. The key of a scanned bucket must allow the role in `scan_role_arns`.
 
-#### Baseline features
+### Baseline features
 
 | Feature | Behaviour |
 | --- | --- |
@@ -104,7 +130,7 @@ The key of `findings_export` needs `guardduty.amazonaws.com` with `kms:GenerateD
 | Secrets | None. |
 | Cost | By the number of events. Paid extras are off. |
 
-#### Alerts
+### Alerts
 
 | Event | You get a message when |
 | --- | --- |
@@ -121,134 +147,20 @@ The key of `findings_export` needs `guardduty.amazonaws.com` with `kms:GenerateD
 
 Checked on 2026-12-25: no resource is deprecated in provider 6.75.0. The old `datasources` block is not used. The sandbox test has not run in AWS yet.
 
-## Usage Examples
+## Usage Example
 
-### Minimal Working Example
-
-```hcl
-provider "aws" {
-  region = "eu-west-1"
-}
-
-module "guardduty" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/guardduty?ref=<version>"
-
-  application = "shop"
-  environment = "dev"
-  name        = "main"
-}
-```
-
-### Complete Production Example
+The code: [`examples/main.tf`](examples/main.tf).
 
 The security account of an organization, with extras, an export, a filter, a list, a scan of uploads and alerts.
 
 These cannot be combined: `create_detector` and `existing_detector_id`; `runtime_agents` without `runtime_monitoring`.
-
-```hcl
-provider "aws" {
-  region = "eu-west-1"
-}
-
-module "kms" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "threats"
-  service_principals = {
-    guardduty = {
-      service         = "guardduty.amazonaws.com"
-      actions         = ["kms:GenerateDataKey"]
-      source_accounts = ["111122223333"]
-    }
-
-    events = {
-      service            = "events.amazonaws.com"
-      actions            = ["kms:GenerateDataKey", "kms:Decrypt"]
-      encryption_context = { "aws:sns:topicArn" = "arn:aws:sns:eu-west-1:111122223333:shop-prod-threats" }
-    }
-  }
-}
-
-module "findings" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/s3/standard?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "findings"
-  kms_key_arn = module.kms.arn
-
-  policy_statements = module.guardduty.bucket_policy_statements
-}
-
-module "alerts" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "threats"
-  kms_key_arn = module.kms.arn
-
-  policy_statements = {
-    EventBridge = {
-      actions            = ["SNS:Publish"]
-      service_principals = ["events.amazonaws.com"]
-      conditions         = [{ test = "StringEquals", variable = "aws:SourceAccount", values = ["111122223333"] }]
-    }
-  }
-}
-
-module "guardduty" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/guardduty?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "main"
-  features = {
-    s3_events          = true
-    ec2_malware        = true
-    rds_logins         = true
-    runtime_monitoring = true
-    runtime_agents     = ["ec2", "ecs"]
-  }
-
-  findings_export = { bucket_name = module.findings.ready.name, kms_key_arn = module.kms.arn }
-
-  filters = {
-    office-scanner = {
-      description = "Our own scanner looks for open ports every night"
-      archive     = true
-      criteria = {
-        type                                                                 = { equals = ["Recon:EC2/Portscan"] }
-        "service.action.networkConnectionAction.remoteIpDetails.ipAddressV4" = { equals = ["203.0.113.10"] }
-      }
-    }
-  }
-
-  threat_lists = {
-    partner = { location = "s3://shop-prod-lists/bad-addresses.txt" }
-  }
-
-  malware_scans = {
-    uploads = { bucket_name = "shop-prod-uploads", prefixes = ["incoming/"], kms_key_arn = module.kms.arn }
-  }
-
-  organization = {
-    auto_enable = "ALL"
-    features    = { s3_events = true }
-  }
-
-  alerts = { security = { sns_topic_arn = module.alerts.arn } }
-}
-```
 
 ## Inputs Specification
 
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | --- |
 | `application` | First part of every name. | `string` | `**Required**` | Yes |
-| `environment` | `dev`, `staging` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
+| `environment` | `sandbox`, `dev`, `test`, `qa`, `uat`, `staging`, `preprod` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
 | `name` | Last part of every name. | `string` | `**Required**` | Yes |
 | `tags` | Extra tags, at most 46. | `map(string)` | `{}` | No |
 | `create_detector` | Turn GuardDuty on. | `bool` | `true` | No |

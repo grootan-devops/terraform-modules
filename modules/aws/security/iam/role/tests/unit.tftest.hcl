@@ -258,7 +258,7 @@ run "environment_qa" {
   command = plan
 
   variables {
-    environment = "qa"
+    environment = "production"
   }
 
   expect_failures = [var.environment]
@@ -891,6 +891,31 @@ run "trust_conditions_empty_entry" {
     trust_conditions = {
       "lambda.amazonaws.com" = {}
     }
+  }
+
+  expect_failures = [var.trust_conditions]
+}
+
+run "trust_conditions_organizations" {
+  command = plan
+
+  variables {
+    trusted_services = ["logs.amazonaws.com"]
+    trust_conditions = { "logs.amazonaws.com" = { source_organization_ids = ["o-a1b2c3d4e5", "o-f6g7h8i9j0"] } }
+  }
+
+  assert {
+    condition     = jsondecode(aws_iam_role.this.assume_role_policy).Statement[0].Condition == { StringEquals = { "aws:SourceOrgID" = ["o-a1b2c3d4e5", "o-f6g7h8i9j0"] } }
+    error_message = "A service may be limited to resources of several organizations."
+  }
+}
+
+run "trust_conditions_bad_organization" {
+  command = plan
+
+  variables {
+    trusted_services = ["logs.amazonaws.com"]
+    trust_conditions = { "logs.amazonaws.com" = { source_organization_ids = ["444455556666"] } }
   }
 
   expect_failures = [var.trust_conditions]

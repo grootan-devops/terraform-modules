@@ -6,7 +6,34 @@ standalone policies, attached existing policies, and an instance profile for EC2
 With only `application`, `environment`, `name` and one trust input set, you get a role with no
 permissions and one-hour sessions.
 
-### Architecture & Managed Resources
+## At a glance
+
+| Fact | Value |
+| --- | --- |
+| Layer | `any` |
+| Create it | One for each app, function or person that needs its own rights. Most compute modules make their role themselves: look there first |
+| Price while idle | None |
+
+## Connects to
+
+| Input | From | What for |
+| --- | --- | --- |
+| `trusted_oidc[*].provider_arn` | `security/iam/identity-provider` `oidc_provider_arns` | Pipelines of GitHub or GitLab, without keys |
+| `trusted_saml[*].provider_arn` | `security/iam/identity-provider` `saml_provider_arns` | People from your login provider |
+| `trusted_principals[*].arns` | `security/iam/role` `arn` | A role of another account that may take this one |
+| `inline_policies[*].json` | `database/dynamodb` `writer_policy_json`, `integration/sqs` `producer_policy_json`, `integration/sns` `publisher_policy_json`, `security/secrets-manager` `reader_policy_json`, `storage/s3/standard` `writer_policy_json` | What it may do. Any output that ends with `_policy_json` fits |
+
+## Used by
+
+| Output | Goes to |
+| --- | --- |
+| `arn` | 40 inputs of other modules, such as `account-settings/cloudwatch` `log_policies[*].document`, `account-settings/data-catalog` `lake_formation.admins`, `ai/agentcore/gateway` `role.arn`, `analytics/athena` `identity_center.role.arn`, `analytics/kinesis` `allow[*].principal_arns`, `analytics/kinesis` `consumers[*].principal_arns`, `analytics/lake-formation` `grants[*].to[*]`, `analytics/lake-formation` `locations[*].creators[*]`. All are in `catalog.json` |
+
+## Values by environment
+
+The rights are the same in every environment, so that a missing one shows up in dev. Only the ARNs in them differ. Never one role for two environments.
+
+## Architecture & Managed Resources
 
 ```mermaid
 flowchart LR
@@ -59,7 +86,7 @@ Not covered: service-linked roles, guest roles of a Cognito identity pool, users
 providers themselves, which
 `security/iam/identity-provider` creates.
 
-#### Choosing inputs
+### Choosing inputs
 
 Follow these rules when you write a call to this module, by hand or with an AI assistant.
 
@@ -93,16 +120,16 @@ What the role may do:
    one.
 4. Pass `module.<label>.arn` to the service that uses the role. EC2 takes `instance_profile_name` instead.
 
-#### Accounts and Regions
+### Accounts and Regions
 
 | Need | How |
 | --- | --- |
 | Create it in another account | One call for each account: `providers = { aws = aws.<alias> }` |
 | Use it from another account | `trusted_principals`. The other account must also allow its own role or user to call `sts:AssumeRole` on this role |
-| Create it in another Region | Global: one call covers every Region |
+| Create it in another Region | Global: one role works in every Region. **When you call the module once for each Region, put the Region in `name`**, such as `orders-eu-west-1`, or the second call finds the name taken. The modules that make a role themselves do this already |
 | Copy it to other Regions | Not needed: IAM is global |
 
-#### Argument coverage
+### Argument coverage
 
 Every argument of the five resources in `hashicorp/aws` v6.75.0, and the input that sets it.
 
@@ -125,13 +152,13 @@ Every argument of the five resources in `hashicorp/aws` v6.75.0, and the input t
 
 `role` and `role_name` are always set by the module.
 
-### Security & Compliance Guardrails
+## Security & Compliance Guardrails
 
-#### Trust policy
+### Trust policy
 
 | From | Action | Conditions |
 | --- | --- | --- |
-| `trusted_services` | `sts:AssumeRole` | `aws:SourceAccount` and `aws:SourceArn` from `trust_conditions` |
+| `trusted_services` | `sts:AssumeRole` | `aws:SourceAccount`, `aws:SourceOrgID` and `aws:SourceArn` from `trust_conditions` |
 | `trusted_services` with `pods.eks.amazonaws.com` | `sts:AssumeRole`, `sts:TagSession` | The same |
 | `trusted_services` with `lakeformation.amazonaws.com` | `sts:AssumeRole`, `sts:SetSourceIdentity`, `sts:SetContext` | The same |
 | `trusted_services` with `access-grants.s3.amazonaws.com` | `sts:AssumeRole`, `sts:SetSourceIdentity` | The same |
@@ -147,7 +174,7 @@ Every argument of the five resources in `hashicorp/aws` v6.75.0, and the input t
 - The only `*` principal the module writes is for `organization_id` alone, limited to that organization by
   its condition.
 
-#### Checks at plan
+### Checks at plan
 
 - At least one trust input is set, so there is never a role that nobody can use.
 - An OIDC subject must name its owner. `*`, `repo:*` and `repo:my-org*/app:*` are refused, because
@@ -159,11 +186,11 @@ Every argument of the five resources in `hashicorp/aws` v6.75.0, and the input t
   space.
 - Every ARN is in the partition of the provider.
 
-#### Changes made outside Terraform
+### Changes made outside Terraform
 
 A policy that someone adds by hand, for example in the console, stays, and `terraform plan` does not show it.
 
-#### Baseline features
+### Baseline features
 
 | Feature | Behaviour |
 | --- | --- |
@@ -192,128 +219,14 @@ Tested with Terraform 1.17.3 and provider 6.75.0, without AWS: the sandbox test 
 the five resources was deprecated in the provider, the module used none of their deprecated arguments, and IAM was on
 none of the AWS maintenance, sunset or shutdown lists.
 
-## Usage Examples
+## Usage Example
 
-### Minimal Working Example
-
-```hcl
-module "role" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
-
-  application      = "orders"
-  environment      = "dev"
-  name             = "worker"
-  trusted_services = ["lambda.amazonaws.com"]
-}
-```
-
-### Complete Production Example
+The code: [`examples/main.tf`](examples/main.tf).
 
 Every input but `role_name`. The partner account, external ID, GitHub repository, bucket and policy names are placeholders;
 the OIDC and SAML providers and the boundary policy must exist.
 
-```hcl
-provider "aws" {
-  region = "us-east-1"
-}
-
-data "aws_caller_identity" "current" {}
-
-locals {
-  account_id = data.aws_caller_identity.current.account_id
-}
-
-module "role" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
-
-  application = "orders"
-  environment = "prod"
-  name        = "worker"
-  description = "Orders worker on EC2."
-  tags        = { Team = "payments" }
-
-  path                     = "/orders/"
-  max_session_duration     = 7200
-  permissions_boundary_arn = "arn:aws:iam::${local.account_id}:policy/workload-boundary"
-  force_detach_policies    = false
-
-  trusted_services = ["scheduler.amazonaws.com"]
-  trust_conditions = {
-    "scheduler.amazonaws.com" = {
-      source_accounts = [local.account_id]
-      source_arns     = ["arn:aws:scheduler:us-east-1:${local.account_id}:schedule-group/orders"]
-    }
-  }
-
-  trusted_principals = {
-    operators = {
-      account_ids = [local.account_id]
-      require_mfa = true
-    }
-
-    partner = {
-      account_ids = ["444455556666"]
-      third_party = true
-      external_id = "orders-7f3a9c"
-    }
-  }
-
-  trusted_oidc = {
-    github = {
-      provider_arn = "arn:aws:iam::${local.account_id}:oidc-provider/token.actions.githubusercontent.com"
-      subjects     = ["repo:my-org/orders:ref:refs/heads/main"]
-    }
-  }
-
-  trusted_saml = {
-    okta = {
-      provider_arn = "arn:aws:iam::${local.account_id}:saml-provider/okta"
-    }
-  }
-
-  inline_policies = {
-    consume-queue = {
-      statements = {
-        ConsumeQueue = {
-          actions   = ["sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:GetQueueAttributes"]
-          resources = ["arn:aws:sqs:us-east-1:${local.account_id}:orders"]
-        }
-      }
-    }
-  }
-
-  managed_policies = {
-    read-files = {
-      description = "Read the files of the orders bucket."
-
-      statements = {
-        ReadFiles = {
-          actions   = ["s3:GetObject"]
-          resources = ["arn:aws:s3:::my-orders-bucket/*"]
-          conditions = [
-            { test = "StringEquals", variable = "aws:ResourceAccount", values = [local.account_id] },
-          ]
-        }
-
-        DenyPlainHttp = {
-          effect    = "Deny"
-          actions   = ["s3:*"]
-          resources = ["*"]
-          conditions = [
-            { test = "Bool", variable = "aws:SecureTransport", values = ["false"] },
-          ]
-        }
-      }
-    }
-  }
-
-  managed_policy_arns = ["arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore"]
-
-  create_instance_profile = true
-}
-```
-
-#### Use the instance profile
+### Use the instance profile
 
 ```hcl
 resource "aws_instance" "worker" {
@@ -323,7 +236,7 @@ resource "aws_instance" "worker" {
 }
 ```
 
-#### Use a policy from another module
+### Use a policy from another module
 
 ```hcl
 module "consumer_role" {
@@ -337,7 +250,7 @@ module "consumer_role" {
 }
 ```
 
-#### Share a created policy with a second role
+### Share a created policy with a second role
 
 ```hcl
 managed_policy_arns = [module.role.policy_arns["read-files"]]
@@ -348,7 +261,7 @@ managed_policy_arns = [module.role.policy_arns["read-files"]]
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | --- |
 | `application` | First part of the name. | `string` | `**Required**` | Yes |
-| `environment` | `dev`, `staging` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
+| `environment` | `sandbox`, `dev`, `test`, `qa`, `uat`, `staging`, `preprod` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
 | `name` | Last part of the name. Letters, digits and `_ + = . @ -`. | `string` | `**Required**` | Yes |
 | `role_name` | Own full name of the role, 1 to 64 characters, for services that accept only a fixed name, such as Security Lake. | `string` | `null` | No |
 | `tags` | Extra tags, at most 46. `Application`, `Environment`, `Name` and `ManagedBy` always win. | `map(string)` | `{}` | No |
@@ -358,7 +271,7 @@ managed_policy_arns = [module.role.policy_arns["read-files"]]
 | `permissions_boundary_arn` | Policy that caps what the role can do. | `string` | `null` | No |
 | `force_detach_policies` | Detach policies from outside when the role is destroyed, instead of failing. | `bool` | `false` | No |
 | `trusted_services` | AWS services that may assume the role. | `set(string)` | `[]` | No |
-| `trust_conditions` | Service to `{ source_accounts = [], source_arns = [] }`. At least one; both must match. | `map(object({...}))` | `{}` | No |
+| `trust_conditions` | Service to `{ source_accounts = [], source_organization_ids = [], source_arns = [] }`. At least one; all that are set must match. | `map(object({...}))` | `{}` | No |
 | `trusted_principals` | Label to `{ account_ids = [], arns = [], organization_id = null, external_id = null, third_party = false, require_mfa = false }`. At least one of the first three. | `map(object({...}))` | `{}` | No |
 | `trusted_oidc` | Label to `{ provider_arn, audiences = ["sts.amazonaws.com"], subjects }`. | `map(object({...}))` | `{}` | No |
 | `trusted_saml` | Label to `{ provider_arn, audiences = [] }`. Empty uses the global sign-in URL; China needs its own. | `map(object({...}))` | `{}` | No |
@@ -428,9 +341,9 @@ to. They cost nothing. How to run it:
 
 ## AWS References
 
-- Trust policies: https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_elements_principal.html
-- Confused deputy: https://docs.aws.amazon.com/IAM/latest/UserGuide/confused-deputy.html
-- GitHub Actions: https://docs.aws.amazon.com/IAM/latest/UserGuide/id_roles_create_for-idp_oidc.html
-- Inline or managed policies: https://docs.aws.amazon.com/IAM/latest/UserGuide/access_policies_managed-vs-inline.html
-- Permissions boundaries: https://docs.aws.amazon.com/IAM/latest/UserGuide/access_policies_boundaries.html
-- Instance profiles: https://docs.aws.amazon.com/IAM/latest/UserGuide/id_roles_use_switch-role-ec2_instance-profiles.html
+- Trust policies: <https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_elements_principal.html>
+- Confused deputy: <https://docs.aws.amazon.com/IAM/latest/UserGuide/confused-deputy.html>
+- GitHub Actions: <https://docs.aws.amazon.com/IAM/latest/UserGuide/id_roles_create_for-idp_oidc.html>
+- Inline or managed policies: <https://docs.aws.amazon.com/IAM/latest/UserGuide/access_policies_managed-vs-inline.html>
+- Permissions boundaries: <https://docs.aws.amazon.com/IAM/latest/UserGuide/access_policies_boundaries.html>
+- Instance profiles: <https://docs.aws.amazon.com/IAM/latest/UserGuide/id_roles_use_switch-role-ec2_instance-profiles.html>

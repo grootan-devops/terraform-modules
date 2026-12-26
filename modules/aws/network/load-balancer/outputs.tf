@@ -64,3 +64,9 @@ output "alarm_arns" {
   type        = map(string)
   value       = module.alarms.alarm_arns
 }
+
+output "global_accelerator_attachment_arn" {
+  description = "For attachment_arn of network/global-accelerator in the accounts of global_accelerator_account_ids. Null without them."
+  type        = string
+  value       = one(aws_globalaccelerator_cross_account_attachment.this[*].arn)
+}

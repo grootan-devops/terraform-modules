@@ -6,7 +6,27 @@ the organization, and save filters or hide findings that you accept.
 
 It uses only `aws_inspector2_*`. The older Inspector Classic (`aws_inspector_*`) is not used.
 
-### Architecture & Managed Resources
+## At a glance
+
+| Fact | Value |
+| --- | --- |
+| Layer | `account` |
+| Create it | Once for each account and Region, best for the whole organization from one account |
+| Price while idle | None. You pay for each server, image and function that it scans |
+
+## Connects to
+
+Nothing: it takes no output of another module.
+
+## Used by
+
+No other module takes an output of this one yet.
+
+## Values by environment
+
+It scans every environment of the account. To leave out servers or functions of dev, tag them with `InspectorEc2Exclusion` or `InspectorExclusion`. Better scan them all: dev finds a weak spot first.
+
+## Architecture & Managed Resources
 
 ```mermaid
 flowchart LR
@@ -35,7 +55,7 @@ A filter is named `<application>-<environment>-<name>-<label>`. The module turns
 adds members and filters, and takes them away in the opposite order, because Inspector deletes the filters of an account
 when its last scan type goes off.
 
-#### Choosing inputs
+### Choosing inputs
 
 | You need | Use |
 | --- | --- |
@@ -50,7 +70,7 @@ when its last scan type goes off.
 `LAMBDA_CODE` needs `LAMBDA`. Do not use `members` or `new_account_scan_types` for a scan type that an organization
 policy sets: AWS refuses the call.
 
-#### Filter fields
+### Filter fields
 
 `match` maps a field to a list of rules. Rules of one field are combined with OR, fields with AND.
 
@@ -64,7 +84,7 @@ policy sets: AWS refuses the call.
 `packages` matches vulnerable packages: `name`, `version`, `release`, `epoch`, `architecture`, `file_path`,
 `source_lambda_layer_arn` and `source_layer_hash`. Each one that you set must be equal.
 
-#### Accounts and Regions
+### Accounts and Regions
 
 | Need | How |
 | --- | --- |
@@ -73,7 +93,7 @@ policy sets: AWS refuses the call.
 | Create it in another Region | One call for each Region: `providers = { aws = aws.<alias> }`. That includes naming the administrator |
 | Copy it to other Regions | Not supported by AWS. To see findings of all Regions together, use `aggregation` of `security/security-hub` |
 
-#### Argument coverage
+### Argument coverage
 
 Every argument of the five resources in `hashicorp/aws` v6.75.0, and the input that sets it.
 
@@ -90,7 +110,7 @@ Every argument of the five resources in `hashicorp/aws` v6.75.0, and the input t
 | | `filter_criteria` | `filters[*].match` and `.packages` |
 | All | `region`, `timeouts` | Not an input: the provider's Region and the defaults |
 
-#### What this module cannot set
+### What this module cannot set
 
 The Terraform provider has no resource or argument for these settings (checked with 6.75.0 on 2026-12-23).
 
@@ -104,19 +124,19 @@ The Terraform provider has no resource or argument for these settings (checked w
 | Your own KMS key for code findings | `aws inspector2 update-encryption-key` | |
 | Filter fields for other clouds (`cloud*` in the API) | `aws inspector2 create-filter` | |
 
-#### What Terraform does not show
+### What Terraform does not show
 
 - Scanning that another account, the console or an organization policy turned on is not in the plan.
 - The module does not know whether an instance is really scanned. An EC2 instance without the SSM agent may be missing:
   look at "Account management" and "Resources coverage" in the console.
 
-### Security & Compliance Guardrails
+## Security & Compliance Guardrails
 
 - **Hiding needs a reason.** `suppress = true` without `reason` fails at plan.
 - Nothing here is secret, and the module creates no role. Inspector uses its own service-linked role.
 - **It costs money.** AWS charges for each scanned resource. `LAMBDA_CODE` costs extra and is off by default.
 
-#### Baseline features
+### Baseline features
 
 | Feature | Behaviour |
 | --- | --- |
@@ -143,97 +163,15 @@ Tested with Terraform 1.17.3 and provider 6.75.0, without AWS: the sandbox test 
 the resources or arguments was deprecated in the provider, and Amazon Inspector was on none of the AWS maintenance,
 sunset or shutdown lists.
 
-## Usage Examples
+## Usage Example
 
-### Minimal Working Example
-
-```hcl
-module "inspector" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/inspector?ref=<version>"
-
-  application = "security"
-  environment = "prod"
-  name        = "scan"
-}
-```
-
-### Complete Production Example
+The code: [`examples/main.tf`](examples/main.tf).
 
 The management account names the security account, and the security account scans everybody. All IDs are placeholders.
 
-```hcl
-provider "aws" {
-  region = "us-east-1"
-}
-
-provider "aws" {
-  alias  = "management"
-  region = "us-east-1"
-
-  assume_role {
-    role_arn = "arn:aws:iam::111122223333:role/terraform"
-  }
-}
-
-module "inspector_admin" {
-  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/inspector?ref=<version>"
-  providers = { aws = aws.management }
-
-  application = "security"
-  environment = "prod"
-  name        = "scan"
-
-  scan_types                 = []
-  delegated_admin_account_id = "444455556666"
-}
-
-module "inspector" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/inspector?ref=<version>"
-
-  application = "security"
-  environment = "prod"
-  name        = "scan"
-  tags        = { Team = "security" }
-
-  scan_types             = ["EC2", "ECR", "LAMBDA", "LAMBDA_CODE"]
-  new_account_scan_types = ["EC2", "ECR", "LAMBDA"]
-
-  members = {
-    "777788889999" = ["EC2", "ECR", "LAMBDA"]
-    "123456789012" = ["ECR"]
-  }
-
-  filters = {
-    critical = {
-      description = "Critical, with a fix and a known exploit."
-      match = {
-        severity          = [{ value = "CRITICAL" }]
-        fix_available     = [{ value = "YES" }]
-        exploit_available = [{ value = "YES" }]
-      }
-    }
-
-    sandbox-low = {
-      suppress = true
-      reason   = "Low findings in the sandbox are accepted."
-      match = {
-        aws_account_id = [{ value = "123456789012" }]
-        severity       = [{ value = "LOW" }, { value = "INFORMATIONAL" }]
-      }
-    }
-
-    old-openssl = {
-      packages = [{ name = "openssl", version = "1.1.1" }]
-    }
-  }
-
-  depends_on = [module.inspector_admin]
-}
-```
-
 `depends_on` is needed here: AWS accepts members only after the administrator is named.
 
-#### Force scanning with an organization policy
+### Force scanning with an organization policy
 
 This replaces `members` and `new_account_scan_types`. New accounts get it by themselves, and nobody can turn it off.
 Add it to your `organization` module call, and keep `delegated_admin_account_id` in this module:
@@ -259,7 +197,7 @@ policies = {
 }
 ```
 
-#### Send findings to Security Hub
+### Send findings to Security Hub
 
 There is nothing to connect. When Inspector and `security/security-hub` are both on in an account and Region, findings
 go there by themselves.
@@ -269,7 +207,7 @@ go there by themselves.
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | --- |
 | `application` | First part of the name. | `string` | `**Required**` | Yes |
-| `environment` | `dev`, `staging` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
+| `environment` | `sandbox`, `dev`, `test`, `qa`, `uat`, `staging`, `preprod` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
 | `name` | Last part of the name. Letters, digits and `_ . -`. | `string` | `**Required**` | Yes |
 | `tags` | Extra tags, at most 46. `Application`, `Environment`, `Name` and `ManagedBy` always win. | `map(string)` | `{}` | No |
 | `delegated_admin_account_id` | Account that manages Inspector for the organization. Only in a call for the management account. | `string` | `null` | No |
@@ -319,6 +257,6 @@ There is no `id` or `arn` output: turning Inspector on creates nothing that has 
 
 ## AWS References
 
-- Several accounts: https://docs.aws.amazon.com/inspector/latest/user/managing-multiple-accounts.html
-- Suppression rules: https://docs.aws.amazon.com/inspector/latest/user/findings-managing-supression-rules.html
-- Inspector policies: https://docs.aws.amazon.com/organizations/latest/userguide/orgs_manage_policies_inspector.html
+- Several accounts: <https://docs.aws.amazon.com/inspector/latest/user/managing-multiple-accounts.html>
+- Suppression rules: <https://docs.aws.amazon.com/inspector/latest/user/findings-managing-supression-rules.html>
+- Inspector policies: <https://docs.aws.amazon.com/organizations/latest/userguide/orgs_manage_policies_inspector.html>

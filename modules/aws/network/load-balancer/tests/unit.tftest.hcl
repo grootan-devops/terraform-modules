@@ -361,7 +361,7 @@ run "environment_fails" {
   command = plan
 
   variables {
-    environment = "qa"
+    environment = "production"
   }
 
   expect_failures = [var.environment]
@@ -1331,4 +1331,49 @@ run "ecs_release_without_group_fails" {
   }
 
   expect_failures = [var.listeners]
+}
+
+run "global_accelerator_of_other_accounts" {
+  command   = apply
+  state_key = "accelerator"
+
+  variables {
+    tags                           = { Team = "web" }
+    global_accelerator_account_ids = ["777788889999", "444455556666"]
+  }
+
+  override_resource {
+    target = aws_globalaccelerator_cross_account_attachment.this
+    values = { arn = "arn:aws:globalaccelerator::111122223333:attachment/0a1b2c3d" }
+  }
+
+  assert {
+    condition     = aws_globalaccelerator_cross_account_attachment.this[0].name == "shop-dev-web-eu-west-1" && aws_globalaccelerator_cross_account_attachment.this[0].principals == toset(["444455556666", "777788889999"]) && one(aws_globalaccelerator_cross_account_attachment.this[0].resource).endpoint_id == aws_lb.this[0].arn && one(aws_globalaccelerator_cross_account_attachment.this[0].resource).region == "eu-west-1" && aws_globalaccelerator_cross_account_attachment.this[0].tags["Team"] == "web"
+    error_message = "Only the named accounts may use only this load balancer."
+  }
+
+  assert {
+    condition     = output.global_accelerator_attachment_arn == "arn:aws:globalaccelerator::111122223333:attachment/0a1b2c3d"
+    error_message = "The other accounts need the ARN."
+  }
+}
+
+run "no_other_accelerator" {
+  command   = apply
+  state_key = "accelerator"
+
+  assert {
+    condition     = length(aws_globalaccelerator_cross_account_attachment.this) == 0 && output.global_accelerator_attachment_arn == null
+    error_message = "By default no other account may use the load balancer."
+  }
+}
+
+run "rejects_accelerator_account" {
+  command = plan
+
+  variables {
+    global_accelerator_account_ids = ["*"]
+  }
+
+  expect_failures = [var.global_accelerator_account_ids]
 }

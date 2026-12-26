@@ -10,13 +10,13 @@ variable "application" {
 }
 
 variable "environment" {
-  description = "Environment label: dev, staging or prod. No default depends on it."
+  description = "Environment label: sandbox, dev, test, qa, uat, staging, preprod or prod. No default depends on it."
   type        = string
   nullable    = false
 
   validation {
-    condition     = contains(["dev", "staging", "prod"], var.environment)
-    error_message = "environment must be one of dev, staging or prod. Got \"${var.environment}\"."
+    condition     = contains(["sandbox", "dev", "test", "qa", "uat", "staging", "preprod", "prod"], var.environment)
+    error_message = "environment must be sandbox, dev, test, qa, uat, staging, preprod or prod. Got \"${var.environment}\"."
   }
 }
 
@@ -76,14 +76,15 @@ variable "subnet_ids" {
   }
 }
 
-variable "organization_id" {
-  description = "Organization ID. When set, the default endpoint policy allows principals of the organization. Without it, only principals of this account."
-  type        = string
-  default     = null
+variable "organization_ids" {
+  description = "Organization IDs. When set, the default endpoint policy allows principals of these organizations. Without them, only principals of this account."
+  type        = set(string)
+  default     = []
+  nullable    = false
 
   validation {
-    condition     = var.organization_id == null ? true : can(regex("^o-[a-z0-9]{10,32}$", var.organization_id))
-    error_message = "organization_id is \"${coalesce(var.organization_id, "null")}\". Allowed: an organization ID such as o-exampleorgid."
+    condition     = alltrue([for id in var.organization_ids : can(regex("^o-[a-z0-9]{10,32}$", id))])
+    error_message = "organization_ids are ${join(", ", var.organization_ids)}. Allowed: organization IDs such as o-exampleorgid."
   }
 }
 
@@ -306,7 +307,7 @@ variable "security_group" {
 
   validation {
     condition = (
-      anytrue([for endpoint in values(var.endpoints) : contains(["Interface", "ServiceNetwork"], endpoint.type) && length(endpoint.security_group_ids) == 0 if endpoint != null]) && length(var.security_group.ids) == 0
+      (anytrue([for endpoint in values(var.endpoints) : contains(["Interface", "ServiceNetwork"], endpoint.type) && length(endpoint.security_group_ids) == 0 if endpoint != null]) || anytrue([for endpoint in values(var.opensearch_endpoints) : length(endpoint.security_group_ids) == 0 if endpoint != null])) && length(var.security_group.ids) == 0
       ) == (
       length(var.security_group.allowed_cidr_blocks) + length(var.security_group.allowed_ipv6_cidr_blocks) + length(var.security_group.allowed_security_group_ids) + length(var.security_group.allowed_prefix_list_ids) > 0
     )
@@ -407,5 +408,48 @@ variable "alarms" {
   validation {
     condition     = alltrue([for value in values(var.alarms.thresholds) : try(value >= 0, false)])
     error_message = "alarms.thresholds values must be 0 or higher."
+  }
+}
+
+variable "opensearch_endpoints" {
+  description = "Private paths to OpenSearch of another account or VPC, by a label: arn of a domain (analytics/opensearch/domain, whose vpc_endpoint_accounts allows yours) or of an ingestion pipeline (analytics/opensearch/ingestion, with allowed_account_ids). subnet_ids and security_group_ids replace those of the module."
+  type = map(object({
+    arn                = string
+    subnet_ids         = optional(list(string), null)
+    security_group_ids = optional(map(string), {})
+  }))
+  default  = {}
+  nullable = false
+
+  validation {
+    condition     = alltrue([for label, endpoint in var.opensearch_endpoints : can(regex("^[a-z][a-z0-9-]{0,63}$", label)) && !contains(keys(var.redshift_endpoints), label) && can(regex("^arn:aws[a-z-]*:(es:[a-z0-9-]+:[0-9]{12}:domain|osis:[a-z0-9-]+:[0-9]{12}:pipeline)/.+$", endpoint.arn))])
+    error_message = "opensearch_endpoints need the ARN of an OpenSearch domain or ingestion pipeline, and labels of lowercase letters, digits and - that redshift_endpoints does not use. Invalid keys: ${join(", ", [for label, endpoint in var.opensearch_endpoints : label if !(can(regex("^[a-z][a-z0-9-]{0,63}$", label)) && !contains(keys(var.redshift_endpoints), label) && can(regex("^arn:aws[a-z-]*:(es:[a-z0-9-]+:[0-9]{12}:domain|osis:[a-z0-9-]+:[0-9]{12}:pipeline)/.+$", endpoint.arn)))])}."
+  }
+
+  validation {
+    condition     = alltrue([for endpoint in values(var.opensearch_endpoints) : length(endpoint.subnet_ids != null ? endpoint.subnet_ids : var.subnet_ids) > 0])
+    error_message = "opensearch_endpoints need subnet_ids, in the entry or in the module. Missing: ${join(", ", [for label, endpoint in var.opensearch_endpoints : label if length(endpoint.subnet_ids != null ? endpoint.subnet_ids : var.subnet_ids) == 0])}."
+  }
+}
+
+variable "redshift_endpoints" {
+  description = "Private paths to a Redshift cluster of another account, by a label: account_id of the owner, whose cluster.endpoint_accounts in analytics/redshift allows yours, and cluster_name. security_group_ids is required, because the port is not 443. subnet_ids replaces those of the module."
+  type = map(object({
+    account_id         = string
+    cluster_name       = string
+    subnet_ids         = optional(list(string), null)
+    security_group_ids = map(string)
+  }))
+  default  = {}
+  nullable = false
+
+  validation {
+    condition     = alltrue([for label, endpoint in var.redshift_endpoints : can(regex("^[a-z][a-z0-9-]{0,63}$", label)) && can(regex("^[0-9]{12}$", endpoint.account_id)) && can(regex("^[a-z][a-z0-9-]{0,62}$", endpoint.cluster_name)) && length(endpoint.security_group_ids) > 0])
+    error_message = "redshift_endpoints need a 12-digit account_id, the name of a cluster and at least one security group, and labels of lowercase letters, digits and -. Invalid keys: ${join(", ", [for label, endpoint in var.redshift_endpoints : label if !(can(regex("^[a-z][a-z0-9-]{0,63}$", label)) && can(regex("^[0-9]{12}$", endpoint.account_id)) && can(regex("^[a-z][a-z0-9-]{0,62}$", endpoint.cluster_name)) && length(endpoint.security_group_ids) > 0)])}."
+  }
+
+  validation {
+    condition     = alltrue([for endpoint in values(var.redshift_endpoints) : length(endpoint.subnet_ids != null ? endpoint.subnet_ids : var.subnet_ids) > 0])
+    error_message = "redshift_endpoints need subnet_ids, in the entry or in the module. Missing: ${join(", ", [for label, endpoint in var.redshift_endpoints : label if length(endpoint.subnet_ids != null ? endpoint.subnet_ids : var.subnet_ids) == 0])}."
   }
 }

@@ -50,11 +50,11 @@ Always read `docs/module-standard/README.md` (who owns which rule) and `10-check
 4. **Unit tests.** Cover every case in file 07. Then disable a validation or remove an argument in a scratch copy, and
    check that a test fails.
 5. **Sandbox test.** Write it, and run only `terraform validate -test-directory=tests/sandbox` in the scratch copy.
-6. **Examples.** `examples/complete` is a full end-to-end example: every input, and the modules it needs, such as the
-   key, role and topic. List what cannot be combined in the README. Apply it in a scratch copy with mock providers.
-7. **README.** Follow file 11. Use short sentences and plain words. The complete example is the same code as
-   `examples/complete`.
-8. **Shared files.** Update the root `CHANGELOG.md` (a module has none), `docs/AWS.md`, `docs/repository-layout.md` and `TODO.md` where
+6. **Example.** `examples/main.tf` is the only one: every main feature, and the modules it needs, such as the key, role
+   and topic. List what cannot be combined in the README. The gate applies it with mock answers.
+7. **README.** Follow file 11, first the contract: At a glance, Connects to, Values by environment. Then run
+   `python3 tests/catalog.py --write`. Use short sentences and plain words. The README shows the same code as the example.
+8. **Shared files.** Update the root `CHANGELOG.md` (a module has none), the README of the group, `docs/repository-layout.md` and `TODO.md` where
    the change affects them. Search the repository for the old name after you rename or remove something.
 9. **Gate.** Run it for the module you changed, not for all modules:
 

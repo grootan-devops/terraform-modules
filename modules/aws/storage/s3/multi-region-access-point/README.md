@@ -4,7 +4,32 @@ One address for buckets in several Regions. AWS sends each request to the neares
 
 With only the required inputs you get an access point over your buckets where every bucket answers, nothing is public, and no other account has access. **It copies no files:** that is the job of `replication` in [`storage/s3/standard`](../standard/README.md).
 
-### Architecture & Managed Resources
+## At a glance
+
+| Fact | Value |
+| --- | --- |
+| Layer | `data` |
+| Create it | One for each set of buckets with the same files in several Regions |
+| Price while idle | None. You pay for each GB that goes through it |
+
+## Connects to
+
+| Input | From | What for |
+| --- | --- | --- |
+| `buckets[*].name` | `storage/s3/standard` `name` | One bucket for each Region. Copies between them come from `replication` of `storage/s3/standard` |
+| `buckets[*].kms_key_arn` | `security/kms` `arn` | Reads the encrypted files there |
+| `only_from_vpc_ids` | `network/vpc` `id` | Refuses requests from other networks |
+| `allow[*].principal_arns` | `security/iam/role` `arn` | Roles of other accounts |
+
+## Used by
+
+No other module takes an output of this one yet.
+
+## Values by environment
+
+Only for prod, and in preprod while you test a failover. In dev and uat the app uses the bucket itself: give it the address as a setting.
+
+## Architecture & Managed Resources
 
 ```mermaid
 flowchart LR
@@ -23,7 +48,7 @@ flowchart LR
 | `aws_s3control_multi_region_access_point_policy.this` | Always | `allow`, `only_from_vpc_ids` |
 | `aws_s3control_multi_region_access_point_routes.this` | Always | `buckets[*].active`, `failover_region` |
 
-#### Choosing inputs
+### Choosing inputs
 
 | You need | Use |
 | --- | --- |
@@ -36,7 +61,7 @@ flowchart LR
 
 **The access point does not know which bucket has a file.** Without replication, a request can reach a bucket that does not have it and get a 404. Even with replication a new file needs some time, mostly up to 15 minutes with `time_control`.
 
-#### Failover
+### Failover
 
 1. Change `active`: `true` for the healthy Region, `false` for the other one, and apply. New requests move within about 2 minutes.
 2. Go back in the same way.
@@ -48,7 +73,7 @@ flowchart LR
 - With all buckets active, AWS moves requests away from a broken Region by itself.
 - Two buckets that take new files at the same time: the last change wins. Do not let two Regions write the same file.
 
-#### How apps use it
+### How apps use it
 
 - Give the SDK the `arn` in place of the bucket name. Requests need the signature SigV4A: check that your [SDK supports it](https://docs.aws.amazon.com/sdkref/latest/guide/feature-s3-mrap.html).
 - A role needs credentials from a Regional STS endpoint. For the global one, set the token version in `account-settings/iam`.
@@ -56,7 +81,7 @@ flowchart LR
 - `network/cloudfront` takes `domain_name` as a custom origin, not as an S3 origin.
 - S3 Batch Operations and anonymous requests are not supported. Copying a file works only with this access point as the target.
 
-#### Rights in the buckets
+### Rights in the buckets
 
 In the same account the policy of the role is enough. For another account, each bucket must let the access point in, as the complete example shows:
 
@@ -74,7 +99,7 @@ policy_statements = {
 - Pass `module.<bucket>.name` to `buckets`, not `ready.name`: `ready` waits for the bucket policy, which waits for the `arn` of this module. That would be a circle.
 - **Rules of this access point do not protect the bucket.** Who has rights on the bucket itself still gets in directly.
 
-#### Accounts and Regions
+### Accounts and Regions
 
 | Need | How |
 | --- | --- |
@@ -85,7 +110,7 @@ policy_statements = {
 
 **Regions that are off by default**, such as `eu-south-1`, must be on in every account that owns a bucket or sends requests.
 
-#### What this module cannot set
+### What this module cannot set
 
 Checked with provider 6.75.0 on 2026-12-25.
 
@@ -94,7 +119,7 @@ Checked with provider 6.75.0 on 2026-12-25.
 | Tags | Not supported by AWS for this resource in the provider, so there is no `tags` input | Use a clear name |
 | Removing the policy or the routes | Not possible in AWS. A destroy of only these two changes nothing | Without `allow` the policy only refuses requests without TLS |
 
-#### Not covered
+### Not covered
 
 | Left out | Reason |
 | --- | --- |
@@ -102,7 +127,7 @@ Checked with provider 6.75.0 on 2026-12-25.
 | Only one bucket | It has no use, and a failover then fails |
 | Part of the requests, such as 50 percent | AWS documents only 0 and 100 |
 
-#### Lifecycle and recreation
+### Lifecycle and recreation
 
 | Change | Result |
 | --- | --- |
@@ -117,14 +142,14 @@ Checked with provider 6.75.0 on 2026-12-25.
 - A bucket cannot be deleted while an access point of the same account uses it.
 - Creating one can take up to an hour.
 
-### Security & Compliance Guardrails
+## Security & Compliance Guardrails
 
 - All four public access blocks are on and cannot be turned off.
 - The policy refuses requests without TLS, and names each role of `allow`. Who may only write cannot list.
 - `reader_policy_json` and `writer_policy_json` open the buckets only through this access point, with the condition `s3:DataAccessPointArn`.
 - `only_from_vpc_ids` refuses everybody else, also admins and the AWS console, at this access point.
 
-#### Baseline features
+### Baseline features
 
 | Feature | Behaviour |
 | --- | --- |
@@ -149,191 +174,23 @@ Checked with provider 6.75.0 on 2026-12-25.
 
 Checked on 2026-12-25: it is on none of the AWS lists of ending services, and no resource is deprecated in provider 6.75.0. The sandbox test has not run in AWS yet.
 
-## Usage Examples
+## Usage Example
 
-### Minimal Working Example
-
-```hcl
-provider "aws" {
-  region = "eu-west-1"
-}
-
-module "files" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/s3/multi-region-access-point?ref=<version>"
-
-  application = "shop"
-  environment = "dev"
-  name        = "files"
-
-  buckets = {
-    eu-west-1 = { name = "shop-dev-files-ireland" }
-    us-east-1 = { name = "shop-dev-files-virginia" }
-  }
-}
-```
-
-### Complete Production Example
+The code: [`examples/main.tf`](examples/main.tf).
 
 Two buckets that copy to each other, one active and one waiting, an app of this account, a partner in another account that reads one folder, and access only from two VPCs.
-
-```hcl
-provider "aws" {
-  region = "eu-west-1"
-}
-
-provider "aws" {
-  alias  = "frankfurt"
-  region = "eu-central-1"
-}
-
-module "kms_ireland" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "files"
-
-  key_policy_statements = {
-    partner = {
-      principals = { AWS = ["arn:aws:iam::444455556666:role/reports"] }
-      actions    = ["kms:Decrypt"]
-      conditions = [{ test = "StringEquals", variable = "kms:ViaService", values = ["s3.eu-west-1.amazonaws.com"] }]
-    }
-  }
-}
-
-module "kms_frankfurt" {
-  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-  providers = { aws = aws.frankfurt }
-
-  application = "shop"
-  environment = "prod"
-  name        = "files"
-
-  key_policy_statements = {
-    partner = {
-      principals = { AWS = ["arn:aws:iam::444455556666:role/reports"] }
-      actions    = ["kms:Decrypt"]
-      conditions = [{ test = "StringEquals", variable = "kms:ViaService", values = ["s3.eu-central-1.amazonaws.com"] }]
-    }
-  }
-}
-
-module "bucket_ireland" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/s3/standard?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "files"
-  kms_key_arn = module.kms_ireland.arn
-
-  replication = {
-    frankfurt = {
-      bucket_arn     = module.bucket_frankfurt.ready.arn
-      kms_key_arn    = module.kms_frankfurt.arn
-      delete_markers = true
-      two_way        = true
-      time_control   = true
-    }
-  }
-
-  policy_statements = {
-    MultiRegionAccessPoint = {
-      actions    = ["s3:GetObject", "s3:GetObjectVersion", "s3:ListBucket"]
-      principals = [{ type = "AWS", identifiers = ["*"] }]
-      conditions = [{ test = "StringEquals", variable = "s3:DataAccessPointArn", values = [module.files.arn] }]
-    }
-  }
-}
-
-module "bucket_frankfurt" {
-  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/s3/standard?ref=<version>"
-  providers = { aws = aws.frankfurt }
-
-  application = "shop"
-  environment = "prod"
-  name        = "files"
-  kms_key_arn = module.kms_frankfurt.arn
-
-  replication = {
-    ireland = {
-      bucket_arn     = module.bucket_ireland.ready.arn
-      kms_key_arn    = module.kms_ireland.arn
-      delete_markers = true
-      two_way        = true
-      time_control   = true
-    }
-  }
-
-  policy_statements = {
-    MultiRegionAccessPoint = {
-      actions    = ["s3:GetObject", "s3:GetObjectVersion", "s3:ListBucket"]
-      principals = [{ type = "AWS", identifiers = ["*"] }]
-      conditions = [{ test = "StringEquals", variable = "s3:DataAccessPointArn", values = [module.files.arn] }]
-    }
-  }
-}
-
-module "app_role" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
-
-  application      = "shop"
-  environment      = "prod"
-  name             = "app"
-  trusted_services = ["ecs-tasks.amazonaws.com"]
-
-  inline_policies = {
-    use-files = { json = module.files.writer_policy_json }
-  }
-}
-
-module "files" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/s3/multi-region-access-point?ref=<version>"
-
-  application       = "shop"
-  environment       = "prod"
-  name              = "files"
-  access_point_name = "shop-prod-files-europe"
-  failover_region   = "us-west-2"
-  only_from_vpc_ids = ["vpc-0123456789abcdef0", "vpc-0123456789abcdef1"]
-
-  buckets = {
-    eu-west-1 = {
-      name        = module.bucket_ireland.name
-      account_id  = "111122223333"
-      kms_key_arn = module.kms_ireland.arn
-      active      = true
-    }
-
-    eu-central-1 = {
-      name        = module.bucket_frankfurt.name
-      account_id  = "111122223333"
-      kms_key_arn = module.kms_frankfurt.arn
-      active      = false
-    }
-  }
-
-  allow = {
-    partner = {
-      principal_arns = ["arn:aws:iam::444455556666:role/reports"]
-      access         = "read"
-      prefix         = "reports/"
-    }
-  }
-}
-```
 
 ## Inputs Specification
 
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | --- |
-| `application` | First part of the name <application>-<environment>-<name>. Lowercase letters, digits and -. An access point of this kind takes no tags, so the labels appear only in the name. A change makes a new access point with a new address. | `string` | `**Required**` | Yes |
-| `environment` | Environment label: dev, staging or prod. No default depends on it. | `string` | `**Required**` | Yes |
-| `name` | Last part of the name <application>-<environment>-<name>. Lowercase letters, digits and -. A change makes a new access point with a new address. | `string` | `**Required**` | Yes |
-| `access_point_name` | Own name in place of <application>-<environment>-<name>, 3 to 50 characters. Apps never see it: they use the address, which AWS picks. A change makes a new access point with a new address. | `string` | `null` | No |
+| `application` | First part of the name `<application>-<environment>-<name>`. Lowercase letters, digits and -. An access point of this kind takes no tags, so the labels appear only in the name. A change makes a new access point with a new address. | `string` | `**Required**` | Yes |
+| `environment` | Environment label: sandbox, dev, test, qa, uat, staging, preprod or prod. No default depends on it. | `string` | `**Required**` | Yes |
+| `name` | Last part of the name `<application>-<environment>-<name>`. Lowercase letters, digits and -. A change makes a new access point with a new address. | `string` | `**Required**` | Yes |
+| `access_point_name` | Own name in place of `<application>-<environment>-<name>`, 3 to 50 characters. Apps never see it: they use the address, which AWS picks. A change makes a new access point with a new address. | `string` | `null` | No |
 | `buckets` | One bucket for each Region, by Region, such as { eu-west-1 = { name = module.bucket.name } }, 2 to 17. account_id: only for a bucket of another account, which must allow this access point in its policy. kms_key_arn: key of the bucket, for reader_policy_json and writer_policy_json. active = false sends no requests there, for a bucket that waits for a failure; it can change at any time. Another Region, name or account_id makes a new access point with a new address. | `map(object({...}))` | `**Required**` | Yes |
 | `failover_region` | Region that takes the command to change active: us-west-2 (default), us-east-1, ap-southeast-2, ap-northeast-1 or eu-west-1. Take one that is not in buckets, so that it still works when a Region of yours fails. | `string` | `"us-west-2"` | No |
-| `allow` | Rights in the policy of the access point, by label: principal_arns (roles, users, or arn:aws:iam::<account>:root for a whole account), access (read, write or read_write) and prefix. Needed only for other accounts, which also need the right in each bucket policy. Roles of this account need only reader_policy_json or writer_policy_json. | `map(object({...}))` | `{}` | No |
+| `allow` | Rights in the policy of the access point, by label: principal_arns (roles, users, or `arn:aws:iam::<account>:root` for a whole account), access (read, write or read_write) and prefix. Needed only for other accounts, which also need the right in each bucket policy. Roles of this account need only reader_policy_json or writer_policy_json. | `map(object({...}))` | `{}` | No |
 | `only_from_vpc_ids` | Refuse every request that does not come from one of these VPCs through a VPC endpoint of the service com.amazonaws.s3-global.accesspoint. Empty (default) allows the internet, always with IAM rights. It counts only for this access point, not for the buckets. | `list(string)` | `[]` | No |
 
 ## Outputs Specification
@@ -342,8 +199,8 @@ module "files" {
 | --- | --- | --- |
 | `id` | Account ID and name of the access point, with : between them. | No |
 | `arn` | ARN of the access point. Apps use it in place of a bucket name, and policy_statements of storage/s3/standard name it as s3:DataAccessPointArn. It is ready before the policy and the routes. | No |
-| `alias` | Name that AWS picked, <letters>.mrap. It never comes back after the access point is deleted. | No |
-| `domain_name` | Address <alias>.accesspoint.s3-global.amazonaws.com, for a custom origin of network/cloudfront and for requests without an SDK. Requests need SigV4A. | No |
+| `alias` | Name that AWS picked, `<letters>.mrap`. It never comes back after the access point is deleted. | No |
+| `domain_name` | Address `<alias>.accesspoint.s3-global.amazonaws.com`, for a custom origin of network/cloudfront and for requests without an SDK. Requests need SigV4A. | No |
 | `reader_policy_json` | IAM policy for a role that lists and reads files through the access point, with the keys of buckets. Attach it with inline_policies of security/iam/role. | No |
 | `writer_policy_json` | IAM policy for a role that lists, reads, writes and deletes files through the access point, with the keys of buckets. It includes what reader_policy_json allows. | No |
 
@@ -370,9 +227,9 @@ module "files" {
 
 ## AWS References
 
-- What it is: https://docs.aws.amazon.com/AmazonS3/latest/userguide/MultiRegionAccessPoints.html
-- Limits and Regions: https://docs.aws.amazon.com/AmazonS3/latest/userguide/MultiRegionAccessPointRestrictions.html
-- Rights: https://docs.aws.amazon.com/AmazonS3/latest/userguide/MultiRegionAccessPointPermissions.html
-- Failover: https://docs.aws.amazon.com/AmazonS3/latest/userguide/MrapFailover.html
-- Replication: https://docs.aws.amazon.com/AmazonS3/latest/userguide/MultiRegionAccessPointBucketReplication.html
-- VPC endpoint: https://docs.aws.amazon.com/AmazonS3/latest/userguide/MultiRegionAccessPointsPrivateLink.html
+- What it is: <https://docs.aws.amazon.com/AmazonS3/latest/userguide/MultiRegionAccessPoints.html>
+- Limits and Regions: <https://docs.aws.amazon.com/AmazonS3/latest/userguide/MultiRegionAccessPointRestrictions.html>
+- Rights: <https://docs.aws.amazon.com/AmazonS3/latest/userguide/MultiRegionAccessPointPermissions.html>
+- Failover: <https://docs.aws.amazon.com/AmazonS3/latest/userguide/MrapFailover.html>
+- Replication: <https://docs.aws.amazon.com/AmazonS3/latest/userguide/MultiRegionAccessPointBucketReplication.html>
+- VPC endpoint: <https://docs.aws.amazon.com/AmazonS3/latest/userguide/MultiRegionAccessPointsPrivateLink.html>

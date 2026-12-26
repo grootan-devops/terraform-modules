@@ -155,6 +155,67 @@ run "back_to_defaults" {
   }
 }
 
+run "uploads" {
+  command   = apply
+  state_key = "uploads"
+
+  variables {
+    upload_paths  = ["/Upload", "/api/files"]
+    managed_rules = { common = { actions = { NoUserAgent_HEADER = "count" } }, ip_reputation = {} }
+  }
+
+  assert {
+    condition     = { for rule in aws_wafv2_web_acl_rule.managed["common"].statement[0].managed_rule_group_statement[0].rule_action_override : rule.name => length(rule.action_to_use[0].count) } == { NoUserAgent_HEADER = 1, SizeRestrictions_BODY = 1 } && length(aws_wafv2_web_acl_rule.managed["ip_reputation"].statement[0].managed_rule_group_statement[0].rule_action_override) == 0
+    error_message = "AWS must only count large bodies, and only in the set common."
+  }
+
+  assert {
+    condition     = one(jsondecode(aws_wafv2_rule_group.own[0].rules_json)).Name == "large-bodies" && keys(one(jsondecode(aws_wafv2_rule_group.own[0].rules_json)).Action) == ["Block"] && one(jsondecode(aws_wafv2_rule_group.own[0].rules_json)).Statement.AndStatement.Statements[0].SizeConstraintStatement.Size == 8192 && one(jsondecode(aws_wafv2_rule_group.own[0].rules_json)).Statement.AndStatement.Statements[0].SizeConstraintStatement.FieldToMatch.Body.OversizeHandling == "MATCH"
+    error_message = "The own rule must block bodies above 8 KB, also those that WAF sees only in part."
+  }
+
+  assert {
+    condition     = [for statement in one(jsondecode(aws_wafv2_rule_group.own[0].rules_json)).Statement.AndStatement.Statements[1].NotStatement.Statement.OrStatement.Statements : statement.ByteMatchStatement.SearchString] == ["/upload", "/api/files"]
+    error_message = "Only the upload paths are left out."
+  }
+}
+
+run "one_upload_path_and_only_counting" {
+  command   = apply
+  state_key = "one_upload"
+
+  variables {
+    upload_paths  = ["/upload"]
+    managed_rules = { common = { count_only = true, actions = { SizeRestrictions_BODY = "captcha" } } }
+  }
+
+  assert {
+    condition     = one(jsondecode(aws_wafv2_rule_group.own[0].rules_json)).Statement.AndStatement.Statements[1].NotStatement.Statement.ByteMatchStatement.SearchString == "/upload" && keys(one(jsondecode(aws_wafv2_rule_group.own[0].rules_json)).Action) == ["Count"] && length(aws_wafv2_web_acl_rule.managed["common"].statement[0].managed_rule_group_statement[0].rule_action_override[0].action_to_use[0].captcha) == 1
+    error_message = "One path needs no list, count_only counts here too, and your own action wins."
+  }
+}
+
+run "upload_path_fails" {
+  command = plan
+
+  variables {
+    upload_paths = ["upload"]
+  }
+
+  expect_failures = [var.upload_paths]
+}
+
+run "upload_rule_name_fails" {
+  command = plan
+
+  variables {
+    upload_paths = ["/upload"]
+    rules        = { large-bodies = { priority = 1, conditions = [{ field = "path", values = ["/a"] }] } }
+  }
+
+  expect_failures = [var.upload_paths]
+}
+
 run "block_everything_else" {
   command = apply
 
@@ -228,7 +289,7 @@ run "environment_fails" {
   command = plan
 
   variables {
-    environment = "qa"
+    environment = "production"
   }
 
   expect_failures = [var.environment]

@@ -12,7 +12,45 @@ closed for the internet. Backups, streams, alarms and alerts are off.
 You pay for work (DPU) and for storage, not for time. An idle cluster costs only its storage. See
 [prices](https://aws.amazon.com/rds/aurora/dsql/pricing/).
 
-### Architecture & Managed Resources
+## At a glance
+
+| Fact | Value |
+| --- | --- |
+| Layer | `data` |
+| Create it | One for each app and environment |
+| Price while idle | None. You pay for requests and storage |
+
+## Connects to
+
+| Input | From | What for |
+| --- | --- | --- |
+| `vpc_ids` | `network/vpc` `id` | Only connections from these networks. The path is an endpoint of `network/vpc-endpoint` |
+| `peer.arn` | `database/dsql` `arn` | The cluster in the second Region |
+| `streams[*].kinesis_stream_arn` | `analytics/kinesis` `arn` | A stream of all changes |
+| `backup.plan_id` | `storage/backup` `plan_ids` | Backups. The cluster has none by itself |
+| `backup.role_arn` | `storage/backup` `role_arn` | The role for these backups |
+| `kms_key_arn` | `security/kms` `arn` | Encrypts the data |
+| `alarms.sns_topic_arn` | `integration/sns` `arn` | Who gets the alarms |
+| `alerts[*].sns_topic_arn` | `integration/sns` `arn` | Who hears of a problem with the cluster |
+
+## Used by
+
+| Output | Goes to |
+| --- | --- |
+| `arn` | `database/dsql` `peer.arn`, `observability/cloudwatch/export` `log_sources[*].resource_arn` |
+| `connect_policy_json` | `compute/lambda-web` `execution_role.inline_policies` |
+| `vpc_endpoint_service_name` | `network/vpc-endpoint` `endpoints[*].service_name` |
+
+## Values by environment
+
+| Input | dev | uat | preprod | prod |
+| --- | --- | --- | --- | --- |
+| `deletion_protection` | `false` | `true` | `true` | `true` |
+| `alarms.create` | `false` | `true` | `true` | `true` |
+
+It is the same size in every environment, because it grows by itself and costs nothing while idle. Turn on `backup` from uat on. A second Region only for prod, and test it once in preprod.
+
+## Architecture & Managed Resources
 
 ```mermaid
 flowchart LR
@@ -46,7 +84,7 @@ flowchart LR
   `iam:CreateServiceLinkedRole` for that.
 - **The cluster has no name in AWS**, only an ID that AWS chooses. The name is the tag `Name`.
 
-#### Is DSQL right for you
+### Is DSQL right for you
 
 | Good | Not good |
 | --- | --- |
@@ -54,7 +92,7 @@ flowchart LR
 | Two Regions that both write, with the same data in both | Apps that need PostgreSQL extensions, or everything that PostgreSQL can do. AWS supports a [part of it](https://docs.aws.amazon.com/aurora-dsql/latest/userguide/working-with-postgresql-compatibility.html) |
 | Apps that try again when a transaction fails with SQLSTATE `40001` | Apps that cannot: DSQL has no row locks that wait, the later transaction fails |
 
-#### Connect an app
+### Connect an app
 
 1. **Network.** Make a VPC endpoint with [`network/vpc-endpoint`](../../network/vpc-endpoint/README.md): `service_name` is the output `vpc_endpoint_service_name`, with private
    DNS. Its security group lets the app in on port 5432. Each cluster has its own service name.
@@ -68,7 +106,7 @@ GRANT USAGE ON SCHEMA shop TO orders_app;
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA shop TO orders_app;
 ```
 
-4. **App.** Host `private_endpoint`, port 5432, database `postgres`, TLS with `sslmode=verify-full`. The password is a token that the
+1. **App.** Host `private_endpoint`, port 5432, database `postgres`, TLS with `sslmode=verify-full`. The password is a token that the
    [connectors of AWS](https://docs.aws.amazon.com/aurora-dsql/latest/userguide/SECTION_connectors.html) make from the role. A connection ends after 60 minutes.
 
 - **Two policies for a reason:** `admin` may do everything in the database. Give `admin_connect_policy_json` only to the role that makes tables and users.
@@ -76,7 +114,7 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA shop TO orders_app;
 - Apps outside the VPC but in a connected network need their own DNS record, see
   [PrivateLink for DSQL](https://docs.aws.amazon.com/aurora-dsql/latest/userguide/privatelink-managing-clusters.html).
 
-#### Who can reach the cluster
+### Who can reach the cluster
 
 AWS makes every cluster with an address on the internet. That cannot be changed. The policy of the cluster decides from where a connection is allowed:
 
@@ -95,7 +133,7 @@ AWS makes every cluster with an address on the internet. That cannot be changed.
 - The root user of the account is never limited by this policy.
 - `policy_statements` adds your own rules, for example that only one role may be `admin`, as in the complete example.
 
-#### Two Regions
+### Two Regions
 
 One database, with an address in each Region. A transaction is finished when both Regions have it, so no data is lost when one Region fails.
 
@@ -151,7 +189,7 @@ aws dsql update-cluster --region us-east-1 --identifier <output id> --kms-encryp
 
 For `encryption = "aws_key"` the value is `AWS_OWNED_KMS_KEY`. Wait until the status of the encryption is `ENABLED` before you turn off the old key.
 
-#### Backup and restore
+### Backup and restore
 
 | | Point-in-time recovery | `backup` (AWS Backup) |
 | --- | --- | --- |
@@ -182,7 +220,7 @@ aws dsql update-cluster --region us-east-1 --identifier <output id> --recovery-p
 2. Apply. This sets the key, the policy, deletion protection, streams and alarms again.
 3. Turn on point-in-time recovery for it, make a new VPC endpoint, and give the apps the new `private_endpoint`. Give the roles of the apps the new policy.
 
-#### Streams
+### Streams
 
 A stream sends every change of every table to a Kinesis stream of yours, as JSON.
 
@@ -193,7 +231,7 @@ A stream sends every change of every table to a Kinesis stream of yours, as JSON
 - **A broken stream keeps changes for a week.** Then it is lost, and only a new one helps. Turn on the alarm `<label>_impaired`.
 - `kms_key_arn` in `streams` is the key of the Kinesis stream, not the key of the cluster.
 
-#### Audit log
+### Audit log
 
 DSQL can write every SQL statement to an S3 bucket, and only there. It has no log group, so the module has no `logs` input. Two steps, the first is in the complete example:
 
@@ -203,7 +241,7 @@ DSQL can write every SQL statement to an S3 bucket, and only there. It has no lo
 
 The records can have values from the SQL statements in them. Delete the setting in the database before you remove the export.
 
-#### Accounts and Regions
+### Accounts and Regions
 
 | Need | How |
 | --- | --- |
@@ -214,7 +252,7 @@ The records can have values from the SQL statements in them. Delete the setting 
 
 If both clusters of two Regions may be in different accounts is not confirmed. All examples of AWS use one account.
 
-#### Lifecycle and recreation
+### Lifecycle and recreation
 
 | Change | What happens |
 | --- | --- |
@@ -233,7 +271,7 @@ If both clusters of two Regions may be in different accounts is not confirmed. A
 > **After a refused `terraform destroy`, run `terraform apply` at once.** Terraform removes the policy, the streams and the alarms before AWS refuses to delete the protected
 > cluster. The data is safe, but until that apply the cluster has no rule against the internet, only IAM.
 
-#### Argument coverage
+### Argument coverage
 
 Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that sets it.
 
@@ -253,7 +291,7 @@ Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that s
 | `aws_backup_selection` | `plan_id`, `iam_role_arn`, `resources` | `backup`, and this cluster |
 | All | `region`, `timeouts` | Not inputs: the Region of the provider, and its waiting times |
 
-#### Not covered
+### Not covered
 
 | Left out | Reason |
 | --- | --- |
@@ -261,7 +299,7 @@ Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that s
 | The Kinesis stream, the KMS key, the backup plan | They belong to other modules. This one takes the ARN or ID |
 | Users and rights in the database | SQL, see [Connect an app](#connect-an-app) |
 
-#### What this module cannot set
+### What this module cannot set
 
 The Terraform provider has no argument for these settings (checked with 6.75.0 on 2026-12-24).
 
@@ -273,13 +311,13 @@ The Terraform provider has no argument for these settings (checked with 6.75.0 o
 | Advanced monitoring, such as statistics for each statement (metric groups) | The console, or `aws dsql update-cluster --metric-groups` | Off: it costs money |
 | Preview versions and clusters that delete themselves | The console | Never for real data |
 
-#### What Terraform does not show
+### What Terraform does not show
 
 - Point-in-time recovery, metric groups and the rights in the database.
 - If a stream works: `aws dsql get-stream --cluster-identifier <id> --stream-identifier <stream id>`.
 - If a cluster sleeps: its status is then `IDLE` or `INACTIVE`. The first connection wakes it and is slower.
 
-#### What can fail
+### What can fail
 
 | What | How you notice it | What to do |
 | --- | --- | --- |
@@ -295,7 +333,7 @@ The Terraform provider has no argument for these settings (checked with 6.75.0 o
 | A cluster waits for its peer (`PENDING_SETUP`) | Changes of the key fail | Set `peer` first |
 | A stream is impaired | Alarm `<label>_impaired` | Read the reason with `aws dsql get-stream`, and repair it within a week |
 
-#### Quotas
+### Quotas
 
 | Quota | Value | Can be raised |
 | --- | --- | --- |
@@ -311,7 +349,7 @@ The Terraform provider has no argument for these settings (checked with 6.75.0 o
 
 See [quotas](https://docs.aws.amazon.com/aurora-dsql/latest/userguide/CHAP_quotas.html).
 
-### Security & Compliance Guardrails
+## Security & Compliance Guardrails
 
 - **Closed for the internet by default**, by the policy of the cluster. `public_access = true` is a visible choice.
 - **No passwords and no secrets.** Every connection needs IAM and a token that ends after 15 minutes, unless the app asks for more.
@@ -320,7 +358,7 @@ See [quotas](https://docs.aws.amazon.com/aurora-dsql/latest/userguide/CHAP_quota
 - In the policy of the cluster the resource is `*`. There it means only this cluster, and AWS wants it so: a restore refuses a policy with an ARN.
 - The scanner `trivy` has no skipped finding.
 
-#### Encryption
+### Encryption
 
 - **At rest** always, with your key by default or with `encryption = "aws_key"`. You can change between them without downtime. Backups have the key of the backup vault.
 - **In transit** always TLS. AWS has no other way to connect.
@@ -336,7 +374,7 @@ See [quotas](https://docs.aws.amazon.com/aurora-dsql/latest/userguide/CHAP_quota
   for the key.
 - Each Region needs a key in this Region. It can be a replica of a multi-Region key.
 
-#### Baseline features
+### Baseline features
 
 | Feature | Behaviour |
 | --- | --- |
@@ -352,7 +390,7 @@ See [quotas](https://docs.aws.amazon.com/aurora-dsql/latest/userguide/CHAP_quota
 | Secrets | None |
 | Cost | No price for time. DPU for work, storage for data. A cluster in two Regions also pays for the second copy and its writes |
 
-#### Alarms
+### Alarms
 
 Off by default. `create = true` turns on every alarm with a default.
 
@@ -370,7 +408,7 @@ Off by default. `create = true` turns on every alarm with a default.
 - **Check once that `connections` shows data.** AWS describes this metric with the dimensions `ClusterId` and `DSQLVersion`, and says that all metrics also exist
   with only `ClusterId`.
 
-#### Alerts
+### Alerts
 
 Events of CloudTrail on the `default` bus of EventBridge. **They need a CloudTrail trail in this Region.**
 
@@ -387,7 +425,7 @@ Events of CloudTrail on the `default` bus of EventBridge. **They need a CloudTra
 - **Not confirmed:** `policy_changed`. AWS says that it logs all calls that manage a cluster, but does not name these two in its list.
 - The topic and its key must allow `events.amazonaws.com`, as in the complete example.
 
-#### Sandbox test
+### Sandbox test
 
 - Needs `us-east-1`, `us-east-2` and `us-west-2`. It takes about 30 minutes. It creates empty clusters, a Kinesis stream and a key, and costs little.
 - It checks that AWS accepts the key policy, the policy of the cluster, a stream with its role, every alarm and a change of the key, and that two Regions work in one run with an
@@ -396,7 +434,7 @@ Events of CloudTrail on the `default` bus of EventBridge. **They need a CloudTra
 - **It does not connect to the database**, and it does not test `backup` and the events, because these need a plan, a trail and time.
 - The key stays in "Pending deletion" for 7 days. The role `AWSServiceRoleForAuroraDsql` stays in the account and costs nothing.
 
-#### AWS references
+### AWS references
 
 - [What DSQL is](https://docs.aws.amazon.com/aurora-dsql/latest/userguide/what-is-aurora-dsql.html), [users and IAM](https://docs.aws.amazon.com/aurora-dsql/latest/userguide/using-database-and-iam-roles.html), [encryption](https://docs.aws.amazon.com/aurora-dsql/latest/userguide/data-encryption.html), [states of a cluster](https://docs.aws.amazon.com/aurora-dsql/latest/userguide/cluster-lifecycle.html)
 - [Policy of the cluster](https://docs.aws.amazon.com/aurora-dsql/latest/userguide/resource-based-policies.html), [examples](https://docs.aws.amazon.com/aurora-dsql/latest/userguide/rbp-examples.html), [Block Public Access](https://docs.aws.amazon.com/aurora-dsql/latest/userguide/rbp-block-public-access.html), [PrivateLink](https://docs.aws.amazon.com/aurora-dsql/latest/userguide/privatelink-managing-clusters.html)
@@ -413,22 +451,9 @@ Events of CloudTrail on the `default` bus of EventBridge. **They need a CloudTra
 Tested with Terraform 1.17.3 and provider 6.75.0, without AWS: the sandbox test has not run yet. On 2026-12-24 Aurora DSQL was in none of the AWS
 lists of retired services, and none of the arguments in use was deprecated in the provider.
 
-## Usage Examples
+## Usage Example
 
-### Minimal Working Example
-
-```hcl
-module "orders_database" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/dsql?ref=<version>"
-
-  application = "shop"
-  environment = "dev"
-  name        = "orders"
-  kms_key_arn = "arn:aws:kms:us-east-1:111122223333:key/11111111-1111-4111-8111-111111111111"
-}
-```
-
-### Complete Production Example
+The code: [`examples/main.tf`](examples/main.tf).
 
 1. `orders_database` and `orders_database_ohio` are one database in two Regions, with the witness in Oregon. The first call uses every input except `role`.
 2. The app reaches it through `vpc_endpoint`, and only from this VPC. In Ohio every VPC with an endpoint may connect; the network there is not part of the example.
@@ -443,288 +468,12 @@ placeholders.
 These cannot be combined: `vpc_ids` with `public_access`, `kms_key_arn` with `encryption = "aws_key"`, `role` with `managed_policy_arns` or `permissions_boundary_arn`,
 and `streams` with `witness_region` without `peer`.
 
-```hcl
-terraform {
-  required_version = ">= 1.17.0"
-
-  required_providers {
-    aws = {
-      source  = "hashicorp/aws"
-      version = ">= 6.75.0"
-    }
-  }
-}
-
-provider "aws" {
-  region = local.region
-}
-
-provider "aws" {
-  alias  = "ohio"
-  region = "us-east-2"
-}
-
-locals {
-  account_id = "111122223333"
-  region     = "us-east-1"
-  topic_arn  = "arn:aws:sns:${local.region}:${local.account_id}:shop-prod-database-alerts"
-
-  key_actions = ["kms:Decrypt", "kms:DescribeKey", "kms:Encrypt", "kms:GenerateDataKey", "kms:ReEncryptFrom", "kms:ReEncryptTo"]
-}
-
-module "vpc" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/vpc?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "main"
-  cidr_block  = "10.20.0.0/16"
-  encryption  = "aws_key"
-  subnets     = { app = { type = "isolated", cidr_blocks = { us-east-1a = "10.20.16.0/20", us-east-1b = "10.20.32.0/20" } } }
-}
-
-module "app_security_group" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/security-group?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "orders-app"
-  description = "Functions of the orders app"
-  vpc_id      = module.vpc.id
-  egress      = { database = { security_group_id = module.database_security_group.id, from_port = 5432 } }
-}
-
-module "database_security_group" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/security-group?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "orders-database"
-  description = "VPC endpoint of the orders database"
-  vpc_id      = module.vpc.id
-  ingress     = { app = { security_group_id = module.app_security_group.id, from_port = 5432 } }
-}
-
-module "vpc_endpoint" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/vpc-endpoint?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "orders-database"
-  vpc_id      = module.vpc.id
-  subnet_ids  = module.vpc.subnet_ids["app"]
-
-  endpoints = {
-    orders = {
-      service_name       = module.orders_database.vpc_endpoint_service_name
-      security_group_ids = { database = module.database_security_group.id }
-      private_dns        = { enabled = true }
-    }
-  }
-}
-
-module "kms" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "orders-database"
-
-  service_principals = {
-    dsql = {
-      service     = "dsql.amazonaws.com"
-      actions     = local.key_actions
-      source_arns = ["arn:aws:dsql:${local.region}:${local.account_id}:cluster/*"]
-    }
-
-    cloudwatch = {
-      service            = "cloudwatch.amazonaws.com"
-      actions            = ["kms:Decrypt", "kms:GenerateDataKey"]
-      encryption_context = { "aws:sns:topicArn" = local.topic_arn }
-    }
-
-    events = {
-      service            = "events.amazonaws.com"
-      actions            = ["kms:Decrypt", "kms:GenerateDataKey"]
-      encryption_context = { "aws:sns:topicArn" = local.topic_arn }
-    }
-  }
-  key_policy_statements = {
-    dsql-audit = {
-      principals = { Service = ["dsql.amazonaws.com"] }
-      actions    = ["kms:GenerateDataKey"]
-      conditions = [{ test = "ArnLike", variable = "kms:EncryptionContext:SourceArn", values = ["arn:aws:logs:${local.region}:${local.account_id}:*"] }]
-    }
-
-    audit-delivery = {
-      principals = { Service = ["delivery.logs.amazonaws.com"] }
-      actions    = ["kms:Decrypt", "kms:GenerateDataKey"]
-      conditions = [{ test = "ArnLike", variable = "kms:EncryptionContext:SourceArn", values = ["arn:aws:logs:${local.region}:${local.account_id}:*"] }]
-    }
-  }
-}
-
-module "kms_ohio" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-
-  providers = { aws = aws.ohio }
-
-  application = "shop"
-  environment = "prod"
-  name        = "orders-database"
-
-  service_principals = {
-    dsql = {
-      service     = "dsql.amazonaws.com"
-      actions     = local.key_actions
-      source_arns = ["arn:aws:dsql:us-east-2:${local.account_id}:cluster/*"]
-    }
-  }
-}
-
-module "alerts" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "database-alerts"
-  kms_key_arn = module.kms.arn
-
-  policy_statements = {
-    AlarmsAndEvents = {
-      actions            = ["SNS:Publish"]
-      service_principals = ["cloudwatch.amazonaws.com", "events.amazonaws.com"]
-      conditions         = [{ test = "StringEquals", variable = "aws:SourceAccount", values = [local.account_id] }]
-    }
-  }
-}
-
-module "orders_database" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/dsql?ref=<version>"
-
-  application         = "shop"
-  environment         = "prod"
-  name                = "orders"
-  tags                = { Team = "orders" }
-  encryption          = "customer_key"
-  kms_key_arn         = module.kms.arn
-  deletion_protection = true
-  witness_region      = "us-west-2"
-  peer                = { arn = module.orders_database_ohio.arn }
-  public_access       = false
-  vpc_ids             = [module.vpc.id]
-
-  policy_statements = {
-    OnlyMigrationsAsAdmin = {
-      effect     = "Deny"
-      actions    = ["dsql:DbConnectAdmin"]
-      principals = ["*"]
-      conditions = [{ test = "StringNotEquals", variable = "aws:PrincipalArn", values = ["arn:aws:iam::${local.account_id}:role/shop-prod-orders-migrations"] }]
-    }
-  }
-
-  streams = {
-    search = {
-      kinesis_stream_arn = "arn:aws:kinesis:${local.region}:${local.account_id}:stream/shop-prod-order-changes"
-      kms_key_arn        = "arn:aws:kms:${local.region}:${local.account_id}:key/22222222-2222-4222-8222-222222222222"
-    }
-  }
-
-  managed_policy_arns      = ["arn:aws:iam::${local.account_id}:policy/company-baseline"]
-  permissions_boundary_arn = "arn:aws:iam::${local.account_id}:policy/company-boundary"
-
-  backup = {
-    plan_id  = "33333333-3333-4333-8333-333333333333"
-    role_arn = "arn:aws:iam::${local.account_id}:role/aws-backup"
-  }
-
-  alarms = {
-    create        = true
-    sns_topic_arn = module.alerts.arn
-    disabled      = ["storage"]
-    thresholds    = { conflicts = 5, dpu = 13699, search_lag = 120 }
-  }
-
-  alerts = {
-    team = {
-      sns_topic_arn = module.alerts.arn
-      events        = ["deleted", "policy_changed", "stream_deleted"]
-      enabled       = true
-    }
-  }
-}
-
-module "orders_database_ohio" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/dsql?ref=<version>"
-
-  providers = { aws = aws.ohio }
-
-  application    = "shop"
-  environment    = "prod"
-  name           = "orders"
-  kms_key_arn    = module.kms_ohio.arn
-  witness_region = "us-west-2"
-  peer           = { arn = module.orders_database.arn }
-}
-
-module "audit_logs" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/observability/cloudwatch/export?ref=<version>"
-
-  application      = "shop"
-  environment      = "prod"
-  name             = "orders-audit"
-  log_sources      = { database = { resource_arn = module.orders_database.arn, log_type = "AUDIT_LOGS" } }
-  log_destinations = { bucket = { arn = "arn:aws:s3:::shop-prod-audit-logs", output_format = "json" } }
-  log_deliveries   = { audit = { source = "database", destination = "bucket" } }
-}
-
-module "orders_app_role" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
-
-  application         = "shop"
-  environment         = "prod"
-  name                = "orders-app"
-  trusted_services    = ["lambda.amazonaws.com"]
-  managed_policy_arns = ["arn:aws:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole"]
-  inline_policies     = { connect = { json = module.orders_database.connect_policy_json } }
-}
-
-module "migrations_role" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
-
-  application         = "shop"
-  environment         = "prod"
-  name                = "orders-migrations"
-  trusted_services    = ["lambda.amazonaws.com"]
-  managed_policy_arns = ["arn:aws:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole"]
-  inline_policies     = { connect-as-admin = { json = module.orders_database.admin_connect_policy_json } }
-}
-
-module "test_database" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/dsql?ref=<version>"
-
-  application         = "shop"
-  environment         = "dev"
-  name                = "products"
-  encryption          = "aws_key"
-  deletion_protection = false
-  public_access       = true
-  streams             = { changes = { kinesis_stream_arn = "arn:aws:kinesis:${local.region}:${local.account_id}:stream/shop-dev-product-changes" } }
-  role                = { arn = "arn:aws:iam::${local.account_id}:role/products-changes" }
-}
-
-output "orders_host" {
-  description = "Host name for the orders app in the VPC."
-  value       = module.orders_database.private_endpoint
-}
-```
-
 ## Inputs Specification
 
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | :---: |
 | `application` | First part of the name. Lowercase letters, digits and `-`. | `string` | `**Required**` | Yes |
-| `environment` | `dev`, `staging` or `prod`. A label only. | `string` | `**Required**` | Yes |
+| `environment` | `sandbox`, `dev`, `test`, `qa`, `uat`, `staging`, `preprod` or `prod`. A label only. | `string` | `**Required**` | Yes |
 | `name` | Last part of the name. | `string` | `**Required**` | Yes |
 | `kms_key_arn` | Your KMS key. Needed with the default `encryption`. | `string` | `null` | No |
 | `encryption` | `customer_key` or `aws_key`. | `string` | `"customer_key"` | No |

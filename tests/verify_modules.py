@@ -2,6 +2,7 @@
 """Offline contract and Terraform validation for every reusable module."""
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -9,8 +10,11 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+
+import catalog
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -32,16 +36,18 @@ MINIMUM_TERRAFORM = {"aws": (1, 17), "oneuptime": (1, 9)}
 
 
 README_HEADINGS = (
-    "### Architecture & Managed Resources",
-    "### Security & Compliance Guardrails",
+    # The contract of a module (file 11): what it connects to and which values fit which environment.
+    "## At a glance",
+    "## Connects to",
+    "## Used by",
+    "## Values by environment",
+    "## Architecture & Managed Resources",
+    "## Security & Compliance Guardrails",
     "## Requirements & Providers",
-    "## Usage Examples",
-    "### Minimal Working Example",
-    "### Complete Production Example",
+    "## Usage Example",
     "## Inputs Specification",
     "## Outputs Specification",
 )
-REQUIRED_EXAMPLES = ("minimal", "complete")
 PUBLIC_SOURCE = re.compile(
     r"git::https://github\.com/grootan-devops/terraform-modules\.git//"
     r"(?P<path>modules/[^?\"]+)\?ref=[^\"&]+(?:&[^\"]*)?"
@@ -63,7 +69,8 @@ def example_directories(module):
     base = module / "examples"
     if not base.is_dir():
         return []
-    return sorted(d for d in base.iterdir() if d.is_dir() and any(d.glob("*.tf")))
+    variants = sorted(d for d in base.iterdir() if d.is_dir() and any(d.glob("*.tf")))
+    return [base, *variants] if (base / "main.tf").is_file() else variants
 
 
 def run(command, cwd, allowed_errors=()):
@@ -85,6 +92,27 @@ def run(command, cwd, allowed_errors=()):
 
 def source(module):
     return "\n".join(p.read_text() for p in sorted(module.glob("*.tf")))
+
+
+# One call of these covers every Region: the service is global, or the module takes the other Regions as input.
+ONE_CALL_FOR_ALL_REGIONS = ("network/arc", "network/cloudfront", "security/security-lake")
+
+
+def global_name_checks(module):
+    """A role is global. A module that makes one has the Region in its name, or a second Region collides (file 08)."""
+    rel = module.relative_to(ROOT)
+    if rel.parts[:2] != ("modules", "aws") or not (module / "examples").is_dir() or "iam" in rel.parts:
+        return []
+    if "/".join(rel.parts[2:]) in ONE_CALL_FOR_ALL_REGIONS:
+        return []
+    errors = []
+    for body in re.findall(r'(?ms)^module "\w+" \{\n(.*?)^\}', uncommented(source(module))):
+        if not re.search(r'(?m)^  source\s*=\s*"[./]*(?:security/)?iam/role"', body):
+            continue
+        name = re.search(r"(?m)^  (?:name|role_name)\s*=\s*(.*)$", body)
+        if name and not re.search(r"region|location|each\.value|local\.", name.group(1)):
+            errors.append(f"{rel}: the role {name.group(1)} needs the Region in its name: IAM is global")
+    return errors
 
 
 def contract_checks(module):
@@ -126,7 +154,9 @@ def contract_checks(module):
             r"git::https://github\.com/grootan-devops/terraform-modules\.git//"
             rf"{re.escape(rel.as_posix())}\?ref=(?:{stable_tag}|<version>)(?=\"|&)"
         )
-        if not expected_source.search(readme.read_text()):
+        # The one example shows the call. A module without it shows the call in its README.
+        example = module / "examples" / "main.tf"
+        if not expected_source.search((example if example.is_file() else readme).read_text()):
             errors.append(
                 f"{rel}: examples must use the public Git source pinned to a stable SemVer tag "
                 "or the <version> placeholder"
@@ -142,6 +172,48 @@ def uncommented(text):
     )
 
 
+def code_lines(text):
+    return [" ".join(line.split()) for line in text.splitlines() if line.strip()]
+
+
+def example_checks(module):
+    """One complete example in examples/main.tf. The README links to it and never repeats it (file 07)."""
+    rel = module.relative_to(ROOT)
+    examples = module / "examples"
+    if not (examples / "main.tf").is_file():
+        return [f"{rel}: examples/main.tf is missing"]
+    errors = [
+        f"{rel}: examples/{directory.name} is not allowed: the one example is examples/main.tf"
+        for directory in example_directories(module)[1:]
+    ]
+    readme = module / "README.md"
+    if not readme.exists():
+        return errors
+    content = readme.read_text()
+    if "](examples/main.tf)" not in content:
+        errors.append(f"{rel}: README.md must link to examples/main.tf")
+    known = {line for path in examples.rglob("*.tf") for line in code_lines(path.read_text())}
+    for block in re.findall(r"(?ms)^```(?:hcl|terraform)\n(.*?)^```", content):
+        lines = code_lines(block)
+        if len(lines) > 12 and sum(line in known for line in lines) >= 0.8 * len(lines):
+            errors.append(f"{rel}: README.md repeats the example, starting at {lines[0]!r}. Link to it instead")
+    return errors
+
+
+def environment_checks(module):
+    """Every module accepts the same environment names (file 02)."""
+    rel = module.relative_to(ROOT)
+    if rel.parts[:2] != ("modules", "aws") or "tests" in rel.parts:
+        return []
+    names = ", ".join(f'"{name}"' for name in catalog.ENVIRONMENTS)
+    expected = f"contains([{names}], var.environment)"
+    return [
+        f"{rel}: variable 'environment' must accept exactly {', '.join(catalog.ENVIRONMENTS)}"
+        for body in variable_blocks(uncommented(source(module)), "environment")
+        if expected not in body
+    ]
+
+
 def standard_checks(module):
     """Static checks for rebuilt modules; a module without examples/ is an old one."""
     if not (module / "examples").is_dir():
@@ -149,9 +221,7 @@ def standard_checks(module):
     rel = module.relative_to(ROOT)
     text = uncommented(source(module))
     errors = []
-    for name in REQUIRED_EXAMPLES:
-        if not any((module / "examples" / name).glob("*.tf")):
-            errors.append(f"{rel}: examples/{name} is missing or has no Terraform files")
+    errors.extend(example_checks(module))
     for name in ("application", "environment", "name"):
         if not re.search(rf'variable\s+"{name}"', text):
             errors.append(f"{rel}: required variable {name!r} is missing")
@@ -166,6 +236,8 @@ def standard_checks(module):
     for pattern, message in forbidden:
         if re.search(pattern, text):
             errors.append(f"{rel}: {message}")
+    if re.search(r'(?m)^module "alarms"', text) and not re.search(r'(?m)^output "alarm_arns"', text):
+        errors.append(f"{rel}: the output alarm_arns is missing, a composite alarm needs it (file 04)")
     readme = module / "README.md"
     if readme.exists():
         content = readme.read_text()
@@ -268,7 +340,8 @@ def localise_sources(text, scratch, directory):
     use a sibling through ../.
     """
     return PUBLIC_SOURCE.sub(
-        lambda m: Path(os.path.relpath(scratch / m.group("path"), directory)).as_posix(), text
+        # The slash at the end makes ".." a valid source, for the example of the module itself.
+        lambda m: Path(os.path.relpath(scratch / m.group("path"), directory)).as_posix() + "/", text
     )
 
 
@@ -279,8 +352,205 @@ def scratch_copy(scratch):
         scratch / "modules",
         ignore=shutil.ignore_patterns(".terraform", ".terraform.lock.hcl"),
     )
-    for tf in (scratch / "modules").rglob("examples/*/*.tf"):
-        tf.write_text(localise_sources(tf.read_text(), scratch, tf.parent))
+    for tf in (scratch / "modules").rglob("*.tf"):
+        if "examples" in tf.parts:
+            tf.write_text(localise_sources(tf.read_text(), scratch, tf.parent))
+    for module in modules():
+        if catalog.has_contract(module):
+            level_test(module, scratch)
+
+
+MOCKS = ROOT / "tests/mocks/aws.tfmock.hcl"
+MOCKS_REGION = "eu-west-1"
+MOCKS_ACCOUNT = "111122223333"
+
+
+def literal(body, key, text):
+    """Values of an input in a module call: the strings in it, also through one local or the default of a variable."""
+    found = re.search(rf"(?m)^  {key}\s*=\s*(\[.*?\]|.*)$", body, re.S if f"{key} = [\n" in body else 0)
+    if not found:
+        return []
+    value = found.group(1)
+    kept = re.fullmatch(r"(local|var)\.(\w+)", value.strip())
+    if kept and kept.group(1) == "local":
+        shared = "\n".join(re.findall(r"(?ms)^locals \{\n(.*?)^\}", text))
+        value = "".join(re.findall(rf"(?m)^  {kept.group(2)}\s*=\s*(.*)$", shared))
+    elif kept:
+        value = "".join(re.findall(
+            rf'(?ms)^variable "{kept.group(2)}" \{{\n(?:(?!^\}}).)*?^  default\s*=\s*([^\n]*)', text
+        ))
+    return re.findall(r'"([^"]*)"', value)
+
+
+def own_answer(module, name, body, text):
+    """Address and attributes of the main resource of a module call, when the general answer does not fit:
+    two calls need two IDs, and some ARNs say what kind of thing it is."""
+    own = hashlib.md5(name.encode()).hexdigest()
+    short, account = own[:17], "eu-west-1:111122223333"
+    if module == "network/vpc":
+        return "aws_vpc.this", {
+            "id": f"vpc-{short}",
+            "arn": f"arn:aws:ec2:{account}:vpc/vpc-{short}",
+            "ipv6_cidr_block": f"2a05:d018:{own[:4]}:{own[4:6]}00::/56",
+        }
+    if module == "network/security-group":
+        return "aws_security_group.this", {"id": f"sg-{short}"}
+    if module == "network/transit-gateway/vpc-attachment":
+        return "aws_ec2_transit_gateway_vpc_attachment.this", {"id": f"tgw-attach-{short}"}
+    if module == "security/iam/role":
+        return "aws_iam_role.this", {"arn": f"arn:aws:iam::111122223333:role/{name}"}
+    if module == "network/load-balancer":
+        kind = {"network": "net", "gateway": "gwy"}.get("".join(literal(body, "type", text)), "app")
+        return "aws_lb.this", {
+            "arn": f"arn:aws:elasticloadbalancing:{account}:loadbalancer/{kind}/{name.replace('_', '-')}/{own[:16]}"
+        }
+    if module == "network/waf" and literal(body, "scope", text) == ["cloudfront"]:
+        return "aws_wafv2_web_acl.this", {
+            "arn": f"arn:aws:wafv2:us-east-1:111122223333:global/webacl/{name}/{own[:8]}"
+        }
+    if module == "security/acm":
+        names = literal(body, "domain_name", text) + literal(body, "other_names", text)
+        return "aws_acm_certificate.this", {
+            "arn": f"arn:aws:acm:{account}:certificate/{own[:8]}-{own[8:12]}-4{own[13:16]}-8{own[17:20]}-{own[20:]}",
+            "domain_validation_options": [
+                {
+                    "domain_name": domain,
+                    "resource_record_name": f"_a.{domain.removeprefix('*.')}",
+                    "resource_record_type": "CNAME",
+                    "resource_record_value": "_b.acm-validations.aws",
+                }
+                for domain in names
+            ],
+        } if names and not any("${" in domain for domain in names) else {}
+    return None
+
+
+# Lookups of subnets with the key <label>:<number>, by module: name of the lookup, and the input that has the labels.
+LABELLED_SUBNETS = {"compute/batch": ("this", "compute_environments"), "compute/ecs": ("servers", "managed_servers")}
+
+
+def second_zones(module, prefix, region, call=""):
+    """All subnets have the same mock zone, and many modules want two: the second subnet of each lookup gets another.
+
+    call is the text of the module block, for modules with several groups of subnets.
+    """
+    general = re.search(r'(?ms)^mock_data "aws_subnet" \{\n  defaults = \{\n(.*?)^  \}', MOCKS.read_text())
+    values = re.sub(r"(?m)^\s*availability_zone\s*=.*\n", "", general.group(1)).replace(MOCKS_REGION, region)
+    parts = []
+    for path in sorted(module.glob("*.tf")):
+        for name, body in re.findall(r'(?ms)^data "aws_subnet" "(\w+)" \{\n(.*?)^\}', path.read_text()):
+            if re.search(r"(?m)^  count\s*=", body):
+                instances = {"[1]": "b", "[2]": "c"}
+            else:
+                lookup, field = LABELLED_SUBNETS.get("/".join(module.parts[-2:]), (None, None))
+                found = re.search(rf"(?ms)^  {field}\s*=\s*\{{\n(.*?)^  \}}", call) if name == lookup else None
+                labels = re.findall(r'(?m)^    "?([\w-]+)"?\s*=\s*\{', found.group(1)) if found else []
+                if module.as_posix().endswith("compute/ecs") and name == "service":
+                    labels = ["/shared"]
+                instances = {f'["{label}:1"]': "b" for label in labels}
+            parts += [
+                f"override_data {{\n  target = {prefix}data.aws_subnet.{name}{instance}\n"
+                f'  values = {{\n    availability_zone = "{region}{zone}"\n{values}  }}\n}}\n'
+                for instance, zone in instances.items()
+            ]
+    return parts
+
+
+def at_home(text, region, account):
+    return text.replace(MOCKS_REGION, region).replace(MOCKS_ACCOUNT, account)
+
+
+def mock_provider(scratch, directory, alias, region, account=MOCKS_ACCOUNT):
+    """HCL of a provider that answers with tests/mocks for one Region and account."""
+    mocks = scratch / "mocks" / account / region
+    mocks.mkdir(parents=True, exist_ok=True)
+    answers = mocks / "aws.tfmock.hcl"
+    if not answers.is_file():
+        # Other modules read this file at the same time, so it must never be half written.
+        draft = mocks / f"draft-{threading.get_ident()}"
+        draft.write_text(at_home(MOCKS.read_text(), region, account))
+        draft.replace(answers)
+    lines = [f'  alias  = "{alias}"'] if alias else []
+    lines.append(f'  source = "{Path(os.path.relpath(mocks, directory)).as_posix()}"')
+    return 'mock_provider "aws" {\n' + "\n".join(lines) + "\n}\n"
+
+
+def example_test(directory, scratch):
+    """Write a test that applies an example with mock answers of AWS, one provider per Region.
+
+    An example with its own *.tftest.hcl keeps it.
+    """
+    if any(directory.glob("*.tftest.hcl")):
+        return
+    parts = mock_answers(directory, scratch, (directory / "main.tf").read_text())
+    # Answers that only this example needs. They win over the general ones.
+    needed = directory.parent / "tests/example.auto.hcl"
+    if needed.is_file():
+        special = needed.read_text()
+        targets = set(re.findall(r"(?m)^  target = .*$", special))
+        parts = [part for part in parts if not targets & set(re.findall(r"(?m)^  target = .*$", part))]
+        parts.append(special)
+    (directory / "example.tftest.hcl").write_text(
+        "\n".join(parts) + '\nrun "example" {\n  command = apply\n}\n'
+    )
+
+
+def mock_answers(directory, scratch, text, home=MOCKS_ACCOUNT):
+    """Mock providers for the provider blocks in text, and an own ID for each network, group and role."""
+    shared = "\n".join(re.findall(r"(?ms)^locals \{\n(.*?)^\}", text))
+    parts = []
+    homes = {}
+    for body in re.findall(r'(?ms)^provider "aws" \{\n(.*?)^\}', text):
+        # region = local.region works too: take the value of the local.
+        local = re.search(r"(?m)^  region\s*=\s*local\.(\w+)", body)
+        region = re.search(
+            rf'(?m)^  {local.group(1) if local else "region"}\s*=\s*"([^"]+)"', shared if local else body
+        )
+        alias = re.search(r'(?m)^  alias\s*=\s*"([^"]+)"', body)
+        # Another account is reached through a role in it.
+        account = re.search(r'role_arn\s*=\s*"arn:aws[a-z-]*:iam::(\d{12}):', body)
+        alias = alias and alias.group(1)
+        homes[alias] = (region.group(1) if region else MOCKS_REGION, account.group(1) if account else home)
+        parts.append(mock_provider(scratch, directory, alias, *homes[alias]))
+    for name, body in re.findall(r'(?ms)^module "(\w+)" \{\n(.*?)^\}', text):
+        path = (directory / re.search(r'(?m)^  source\s*=\s*"([^"]+)"', body).group(1)).resolve().as_posix()
+        called = path.partition("/modules/aws/")[2]
+        alias = re.search(r"aws\s*=\s*aws\.(\w+)", body)
+        region, account = homes.get(alias and alias.group(1), (MOCKS_REGION, home))
+        answer = own_answer(called, name, body, text)
+        if answer and answer[1]:
+            target, values = answer
+            lines = "\n".join(
+                at_home(f"    {key} = {json.dumps(value)}", region, account) for key, value in values.items()
+            )
+            parts.append(
+                f"override_resource {{\n  target = module.{name}.{target}\n  values = {{\n{lines}\n  }}\n}}\n"
+            )
+        parts += second_zones(Path(path), f"module.{name}.", region, body)
+        # Each subnet has its own ID: several modules want different ones.
+        for tier, zones in re.findall(r"(?s)([\w-]+)\s*=\s*\{\s*type\s*=.*?cidr_blocks\s*=\s*\{(.*?)\}", body):
+            for zone in re.findall(r'"?\b([a-z]{2}-[a-z]+-\d[a-z])\b"?\s*=', zones):
+                own = hashlib.md5(f"{name}/{tier}/{zone}".encode()).hexdigest()[:17]
+                parts.append(
+                    f'override_resource {{\n  target = module.{name}.aws_subnet.this["{tier}/{zone}"]\n'
+                    f'  values = {{ id = "subnet-{own}" }}\n}}\n'
+                )
+    return parts
+
+
+def level_test(module, scratch):
+    """Write a test that plans a module with the values of its README for each environment level."""
+    tests = scratch / module.relative_to(ROOT) / "tests"
+    found = catalog.level_tests(module, ROOT)
+    if not found:
+        return
+    head, runs, region = found
+    # The answers of the unit test win over the general ones.
+    source = re.search(r"(?m)^  source = .*$", mock_provider(scratch, tests.parent, None, region)).group(0)
+    head = re.sub(r'(?m)^mock_provider "aws" \{(?=\n|\}$)', f'mock_provider "aws" {{\n{source}\n', head)
+    zones = [part for part in second_zones(module, "", region) if "data.aws_subnet" not in head]
+    (tests / "levels.tftest.hcl").write_text("\n".join([head, *zones, runs]))
+    run(["terraform", "fmt", "levels.tftest.hcl"], tests)
 
 
 # The last message: network/route53/zone gets its us-east-1 provider from the caller, and validate checks it alone.
@@ -325,8 +595,15 @@ def tool_steps(module, scratch):
     )
     yield docs
     yield unit
+
+    def example_steps(directory):
+        terraform(directory)
+        if catalog.has_contract(module):
+            example_test(directory, scratch)
+            run(["terraform", "test"], directory)
+
     for example in examples:
-        yield lambda example=example: terraform(example)
+        yield lambda example=example: example_steps(example)
 
 
 def tool_checks(module, scratch):
@@ -394,14 +671,25 @@ def select(discovered, paths):
     return [m for m in discovered if any(m == w or w in m.parents for w in wanted)]
 
 
+def part_of(discovered, part):
+    """Every n-th module, so that the pipeline can check all of them on several machines."""
+    if not part:
+        return discovered
+    match = re.fullmatch(r"([1-9]\d*)/([1-9]\d*)", part)
+    if not match or int(match.group(1)) > int(match.group(2)):
+        raise SystemExit(f"--part must be like 2/4. Got {part!r}")
+    return discovered[int(match.group(1)) - 1 :: int(match.group(2))]
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--static-only", action="store_true", help="contract checks only, no tools")
     parser.add_argument("--module", action="append", default=[], help="module path; repeatable")
     parser.add_argument("--jobs", type=int, default=4, help="modules to check at the same time")
+    parser.add_argument("--part", help="only a part of the modules, such as 2/4")
     args = parser.parse_args()
     failures = []
-    discovered = select(modules(), args.module)
+    discovered = part_of(select(modules(), args.module), args.part)
     if not discovered:
         failures.append("no Terraform modules discovered")
     failures.extend(documentation_checks(discovered if args.module else None))
@@ -409,6 +697,9 @@ def main():
         failures.extend(contract_checks(module))
         failures.extend(standard_checks(module))
         failures.extend(kms_key_checks(module))
+        failures.extend(environment_checks(module))
+        failures.extend(global_name_checks(module))
+    failures.extend(catalog.errors(ROOT))
     if discovered and not args.static_only:
         missing = [tool for tool in TOOLS if not shutil.which(tool)]
         if missing:

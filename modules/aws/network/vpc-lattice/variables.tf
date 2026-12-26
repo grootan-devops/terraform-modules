@@ -15,13 +15,13 @@ variable "application" {
 }
 
 variable "environment" {
-  description = "Environment label: dev, staging or prod. No default depends on it. A change replaces everything in this call."
+  description = "Environment label: sandbox, dev, test, qa, uat, staging, preprod or prod. No default depends on it. A change replaces everything in this call."
   type        = string
   nullable    = false
 
   validation {
-    condition     = contains(["dev", "staging", "prod"], var.environment)
-    error_message = "environment must be one of dev, staging or prod. Got \"${var.environment}\"."
+    condition     = contains(["sandbox", "dev", "test", "qa", "uat", "staging", "preprod", "prod"], var.environment)
+    error_message = "environment must be sandbox, dev, test, qa, uat, staging, preprod or prod. Got \"${var.environment}\"."
   }
 }
 
@@ -68,9 +68,9 @@ variable "service_network" {
   type = object({
     auth_type = optional(string, "AWS_IAM")
     access = optional(object({
-      organization_id = optional(string, null)
-      account_ids     = optional(list(string), [])
-      principal_arns  = optional(list(string), [])
+      organization_ids = optional(list(string), [])
+      account_ids      = optional(list(string), [])
+      principal_arns   = optional(list(string), [])
     }), {})
     auth_policy_json = optional(string, null)
     vpcs = optional(map(object({
@@ -96,8 +96,8 @@ variable "service_network" {
   }
 
   validation {
-    condition     = var.service_network == null ? true : try(var.service_network.access.organization_id == null || can(regex("^o-[a-z0-9]{10,32}$", var.service_network.access.organization_id)), false)
-    error_message = "service_network: access.organization_id must be an organization ID such as o-exampleorgid."
+    condition     = var.service_network == null ? true : try(alltrue([for id in var.service_network.access.organization_ids : can(regex("^o-[a-z0-9]{10,32}$", id))]), false)
+    error_message = "service_network: access.organization_ids must be organization IDs such as o-exampleorgid."
   }
 
   validation {
@@ -111,7 +111,7 @@ variable "service_network" {
   }
 
   validation {
-    condition     = var.service_network == null ? true : try(var.service_network.auth_type == "AWS_IAM" || (var.service_network.access.organization_id == null && length(var.service_network.access.account_ids) + length(var.service_network.access.principal_arns) == 0), false)
+    condition     = var.service_network == null ? true : try(var.service_network.auth_type == "AWS_IAM" || (length(var.service_network.access.organization_ids) == 0 && length(var.service_network.access.account_ids) + length(var.service_network.access.principal_arns) == 0), false)
     error_message = "service_network: access works only with auth_type AWS_IAM. With NONE nothing is checked. Leave access out, or use AWS_IAM."
   }
 
@@ -121,7 +121,7 @@ variable "service_network" {
   }
 
   validation {
-    condition     = var.service_network == null ? true : try(var.service_network.auth_policy_json == null ? true : var.service_network.auth_type == "AWS_IAM" && var.service_network.access.organization_id == null && length(var.service_network.access.account_ids) + length(var.service_network.access.principal_arns) == 0, false)
+    condition     = var.service_network == null ? true : try(var.service_network.auth_policy_json == null ? true : var.service_network.auth_type == "AWS_IAM" && length(var.service_network.access.organization_ids) == 0 && length(var.service_network.access.account_ids) + length(var.service_network.access.principal_arns) == 0, false)
     error_message = "service_network: auth_policy_json replaces access and works only with auth_type AWS_IAM. Leave access out, and use AWS_IAM."
   }
 
@@ -201,9 +201,9 @@ variable "services" {
   type = map(object({
     auth_type = optional(string, "AWS_IAM")
     access = optional(object({
-      organization_id = optional(string, null)
-      account_ids     = optional(list(string), [])
-      principal_arns  = optional(list(string), [])
+      organization_ids = optional(list(string), [])
+      account_ids      = optional(list(string), [])
+      principal_arns   = optional(list(string), [])
     }), {})
     auth_policy_json     = optional(string, null)
     idle_timeout_seconds = optional(number, 60)
@@ -280,8 +280,8 @@ variable "services" {
   }
 
   validation {
-    condition     = alltrue([for key, entry in var.services : try(entry.access.organization_id == null || can(regex("^o-[a-z0-9]{10,32}$", entry.access.organization_id)), false)])
-    error_message = "services: access.organization_id must be an organization ID such as o-exampleorgid. Invalid keys: ${join(", ", [for key, entry in var.services : key if !try(entry.access.organization_id == null || can(regex("^o-[a-z0-9]{10,32}$", entry.access.organization_id)), false)])}."
+    condition     = alltrue([for key, entry in var.services : try(alltrue([for id in entry.access.organization_ids : can(regex("^o-[a-z0-9]{10,32}$", id))]), false)])
+    error_message = "services: access.organization_ids must be organization IDs such as o-exampleorgid. Invalid keys: ${join(", ", [for key, entry in var.services : key if !try(alltrue([for id in entry.access.organization_ids : can(regex("^o-[a-z0-9]{10,32}$", id))]), false)])}."
   }
 
   validation {
@@ -295,8 +295,8 @@ variable "services" {
   }
 
   validation {
-    condition     = alltrue([for key, entry in var.services : try(entry.auth_type == "AWS_IAM" || (entry.access.organization_id == null && length(entry.access.account_ids) + length(entry.access.principal_arns) == 0), false)])
-    error_message = "services: access works only with auth_type AWS_IAM. With NONE nothing is checked. Leave access out, or use AWS_IAM. Invalid keys: ${join(", ", [for key, entry in var.services : key if !try(entry.auth_type == "AWS_IAM" || (entry.access.organization_id == null && length(entry.access.account_ids) + length(entry.access.principal_arns) == 0), false)])}."
+    condition     = alltrue([for key, entry in var.services : try(entry.auth_type == "AWS_IAM" || (length(entry.access.organization_ids) == 0 && length(entry.access.account_ids) + length(entry.access.principal_arns) == 0), false)])
+    error_message = "services: access works only with auth_type AWS_IAM. With NONE nothing is checked. Leave access out, or use AWS_IAM. Invalid keys: ${join(", ", [for key, entry in var.services : key if !try(entry.auth_type == "AWS_IAM" || (length(entry.access.organization_ids) == 0 && length(entry.access.account_ids) + length(entry.access.principal_arns) == 0), false)])}."
   }
 
   validation {
@@ -305,8 +305,8 @@ variable "services" {
   }
 
   validation {
-    condition     = alltrue([for key, entry in var.services : try(entry.auth_policy_json == null ? true : entry.auth_type == "AWS_IAM" && entry.access.organization_id == null && length(entry.access.account_ids) + length(entry.access.principal_arns) == 0, false)])
-    error_message = "services: auth_policy_json replaces access and works only with auth_type AWS_IAM. Leave access out, and use AWS_IAM. Invalid keys: ${join(", ", [for key, entry in var.services : key if !try(entry.auth_policy_json == null ? true : entry.auth_type == "AWS_IAM" && entry.access.organization_id == null && length(entry.access.account_ids) + length(entry.access.principal_arns) == 0, false)])}."
+    condition     = alltrue([for key, entry in var.services : try(entry.auth_policy_json == null ? true : entry.auth_type == "AWS_IAM" && length(entry.access.organization_ids) == 0 && length(entry.access.account_ids) + length(entry.access.principal_arns) == 0, false)])
+    error_message = "services: auth_policy_json replaces access and works only with auth_type AWS_IAM. Leave access out, and use AWS_IAM. Invalid keys: ${join(", ", [for key, entry in var.services : key if !try(entry.auth_policy_json == null ? true : entry.auth_type == "AWS_IAM" && length(entry.access.organization_ids) == 0 && length(entry.access.account_ids) + length(entry.access.principal_arns) == 0, false)])}."
   }
 
   validation {

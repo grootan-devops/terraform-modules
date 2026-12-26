@@ -380,7 +380,7 @@ run "environment_fails" {
   command = plan
 
   variables {
-    environment = "qa"
+    environment = "production"
   }
 
   expect_failures = [var.environment]

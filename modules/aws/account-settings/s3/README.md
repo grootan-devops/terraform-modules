@@ -9,7 +9,35 @@ With only the required inputs, it turns on all four Block Public Access settings
 **Read this before the first apply:** the block also closes buckets that are public on purpose. The first apply
 overwrites what the account has now, and destroy removes the block instead of bringing old values back.
 
-### Architecture & Managed Resources
+## At a glance
+
+| Fact | Value |
+| --- | --- |
+| Layer | `account` |
+| Create it | Once for each account. The catalog of S3 Tables and the alerts once for each Region |
+| Price while idle | None. `storage_lens` with `tier = "advanced"` has a price for each file |
+
+## Connects to
+
+| Input | From | What for |
+| --- | --- | --- |
+| `storage_lens[*].export.bucket.arn` | `storage/s3/standard` `arn` | The numbers of each day |
+| `access_grants.identity_center_arn` | `security/iam/identity-center` `instance_arn` | Folders for people of the company |
+| `s3_tables_catalog.kms_key_arns` | `security/kms` `arn` | Keys of table buckets |
+| `kms_key_arn` | `security/kms` `arn` | Encrypts this export |
+| `alerts[*].sns_topic_arn` | `integration/sns` `arn` | Who hears of a changed setting |
+
+## Used by
+
+| Output | Goes to |
+| --- | --- |
+| `access_grants_instance_arn` | `storage/s3/standard` `access_grants.instance_arn` |
+
+## Values by environment
+
+It knows no dev or prod. Nothing is public in any environment.
+
+## Architecture & Managed Resources
 
 ```mermaid
 flowchart LR
@@ -38,7 +66,7 @@ flowchart LR
 | `terraform_data.region` | Always. It remembers the Region for the names of roles, so that `depends_on` on the module never makes a new role. Nothing in AWS | - |
 | `aws_cloudwatch_event_rule.alert["<label>"]`, `aws_cloudwatch_event_target.alert["<label>"]` | One for each entry | `alerts` |
 
-#### For the account or for one Region
+### For the account or for one Region
 
 Get this right before you call the module a second time.
 
@@ -53,34 +81,12 @@ Get this right before you call the module a second time.
 **Two Regions:** the first call keeps the default. Every other call of the same account sets
 `block_public_access = null`:
 
-```hcl
-module "s3_account_settings" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/account-settings/s3?ref=<version>"
-
-  application = "platform"
-  environment = "prod"
-  name        = "s3"
-
-  s3_tables_catalog = { create = true }
-}
-
-module "s3_account_settings_europe" {
-  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/account-settings/s3?ref=<version>"
-  providers = { aws = aws.europe }
-
-  application = "platform"
-  environment = "prod"
-  name        = "s3"
-
-  block_public_access = null
-  s3_tables_catalog   = { create = true }
-}
-```
+See `s3_account_settings_europe` in [the example](examples/main.tf).
 
 If you forget `null`, two resources manage one setting: they change it back and forth, and **destroying the second call
 removes the block of the whole account**.
 
-#### Block Public Access
+### Block Public Access
 
 | `block_public_access` | Result |
 | --- | --- |
@@ -133,7 +139,7 @@ Terraform managed it before. The `organization` module creates the policy:
 `"all"` cannot be limited to single settings. `"none"` turns all four off and also overrides the account. When the
 policy is detached, the old values of the account come back.
 
-#### Storage Lens
+### Storage Lens
 
 Each entry of `storage_lens` is one dashboard. Its name is `<application>-<environment>-<name>-<label>`.
 
@@ -165,7 +171,7 @@ Each entry of `storage_lens` is one dashboard. Its name is `<application>-<envir
 - CloudWatch metrics are in the namespace `AWS/S3/Storage-Lens`, once a day. For an alarm, use
   `observability/cloudwatch/alarm` with a period of 86400 seconds.
 
-#### Export bucket and key
+### Export bucket and key
 
 The module does not create the export bucket and does not change its policy. The bucket must be in the Region of the
 dashboard. Its policy needs this statement. AWS shows this shape for Storage Lens for Tables, and the principal and ARN
@@ -202,7 +208,7 @@ For `table = true`, the Terraform role also needs `s3tables:CreateTableBucket` a
 with a key `kms:DescribeKey`. AWS creates a service-linked role that writes the tables. The table records do not expire
 unless you set record expiration.
 
-#### S3 Tables catalog
+### S3 Tables catalog
 
 `s3_tables_catalog = { create = true }` creates the federated catalog `s3tablescatalog` in the Glue Data Catalog. All
 table buckets of the account and Region, also old ones, then appear in Athena, Redshift and EMR: the catalog is
@@ -235,7 +241,7 @@ table buckets of the account and Region, also old ones, then appear in Athena, R
   `terraform import 'module.s3_account_settings.aws_glue_catalog.s3_tables[0]' s3tablescatalog`.
 - The Terraform role also needs `glue:CreateCatalog` and `glue:PassConnection`.
 
-#### S3 Access Grants
+### S3 Access Grants
 
 `access_grants = { create = true }` makes the instance of S3 Access Grants, which exists **once per account and Region**. It gives nobody access: the grants are `access_grants` of [`storage/s3/standard`](../../storage/s3/standard/README.md#access-grants), next to their bucket. The instance has no fixed price; AWS charges [each request for access](https://aws.amazon.com/s3/pricing/).
 
@@ -245,7 +251,7 @@ table buckets of the account and Region, also old ones, then appear in Athena, R
 - An instance that exists already stops the apply. Import it: `terraform import 'module.<name>.aws_s3control_access_grants_instance.this[0]' <account ID>`.
 - AWS deletes the instance only when no bucket has a location in it. Remove `access_grants` from the buckets first.
 
-#### Alerts
+### Alerts
 
 A rule on the default event bus sends a message when the Block Public Access of the account is changed or removed.
 AWS records `PutAccountPublicAccessBlock` and `DeleteAccountPublicAccessBlock` in CloudTrail.
@@ -258,7 +264,7 @@ AWS records `PutAccountPublicAccessBlock` and `DeleteAccountPublicAccessBlock` i
   `kms:EncryptionContext:aws:sns:topicArn`, and `SNS:Publish` in the topic policy.
 - There are no alerts for the dashboards and the catalog.
 
-#### Accounts and Regions
+### Accounts and Regions
 
 | Need | How |
 | --- | --- |
@@ -267,7 +273,7 @@ AWS records `PutAccountPublicAccessBlock` and `DeleteAccountPublicAccessBlock` i
 | Create it in another Region | One more call with `providers = { aws = aws.<alias> }` and `block_public_access = null`. See [For the account or for one Region](#for-the-account-or-for-one-region) |
 | Copy it to other Regions | Not supported by AWS: the block is already for all Regions, the catalog is made in each Region |
 
-#### What this module cannot set
+### What this module cannot set
 
 Checked with provider 6.75.0 on 2026-12-24.
 
@@ -279,12 +285,12 @@ Checked with provider 6.75.0 on 2026-12-24.
 
 **Not covered:** the expanded prefixes report of Storage Lens, and permissions of Lake Formation.
 
-#### What Terraform does not show
+### What Terraform does not show
 
 - Buckets that are public although the block is off, and the settings that the organization forces.
 - The default dashboard of AWS.
 
-### Security & Compliance Guardrails
+## Security & Compliance Guardrails
 
 - **All four public access settings are on by default.**
 - Exports are encrypted with your key by default, and the key is checked: enabled, yours, symmetric, in the same
@@ -293,7 +299,7 @@ Checked with provider 6.75.0 on 2026-12-24.
   no resource type.
 - External engines get no full table access unless you set `external_engine_access`.
 
-#### Baseline features
+### Baseline features
 
 | Feature | Behaviour |
 | --- | --- |
@@ -320,38 +326,9 @@ Tested with Terraform 1.17.3 and provider 6.75.0, without AWS: the sandbox test 
 On 2026-12-24 none of the resources or arguments was marked deprecated in the provider docs, and the features were not
 on the AWS maintenance list.
 
-## Usage Examples
+## Usage Example
 
-### Minimal Working Example
-
-This turns on all four Block Public Access settings for the whole account. Check for public buckets first.
-
-```hcl
-terraform {
-  required_version = ">= 1.17.0"
-
-  required_providers {
-    aws = {
-      source  = "hashicorp/aws"
-      version = ">= 6.75.0"
-    }
-  }
-}
-
-provider "aws" {
-  region = "us-east-1"
-}
-
-module "s3_account_settings" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/account-settings/s3?ref=<version>"
-
-  application = "platform"
-  environment = "prod"
-  name        = "s3"
-}
-```
-
-### Complete Production Example
+The code: [`examples/main.tf`](examples/main.tf).
 
 Every input, with the key for the exports, the topic for the alerts, and a second Region. The account ID, the
 organization, the bucket, the key and the policies are placeholders.
@@ -364,216 +341,12 @@ organization, the bucket, the key and the policies are placeholders.
 - Also not together: `include` with `exclude`, `organization` with `bucket_arns`, `kms_key_arn` with
   `encryption = "aws_key"`, advanced inputs with `tier = "free"`.
 
-```hcl
-terraform {
-  required_version = ">= 1.17.0"
-
-  required_providers {
-    aws = {
-      source  = "hashicorp/aws"
-      version = ">= 6.75.0"
-    }
-  }
-}
-
-provider "aws" {
-  region = "us-east-1"
-}
-
-provider "aws" {
-  alias  = "europe"
-  region = "eu-west-1"
-}
-
-locals {
-  account_id        = "111122223333"
-  organization_arn  = "arn:aws:organizations::111122223333:organization/o-a1b2c3d4e5"
-  export_bucket_arn = "arn:aws:s3:::example-storage-lens-reports"
-  costs_dashboard   = "arn:aws:s3:us-east-1:111122223333:storage-lens/platform-prod-s3-costs"
-  topic_arn         = "arn:aws:sns:us-east-1:111122223333:platform-prod-s3-alerts"
-  europe_table_key  = "arn:aws:kms:eu-west-1:111122223333:key/1a2b3c4d-1a2b-4c3d-8e4f-1a2b3c4d5e6f"
-  extra_policy_arn  = "arn:aws:iam::111122223333:policy/lake-formation-extra"
-  role_boundary_arn = "arn:aws:iam::111122223333:policy/platform-boundary"
-}
-
-module "exports_key" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-
-  application = "platform"
-  environment = "prod"
-  name        = "storage-lens"
-  description = "Storage Lens exports."
-
-  service_principals = {
-    storage_lens = {
-      service         = "storage-lens.s3.amazonaws.com"
-      actions         = ["kms:GenerateDataKey"]
-      source_accounts = [local.account_id]
-      source_arns     = [local.costs_dashboard]
-    }
-
-    table_export = {
-      service         = "systemtables.s3.amazonaws.com"
-      actions         = ["kms:DescribeKey", "kms:GenerateDataKey", "kms:Decrypt"]
-      source_accounts = [local.account_id]
-    }
-  }
-
-  key_policy_statements = {
-    table_maintenance = {
-      principals = { Service = ["maintenance.s3tables.amazonaws.com"] }
-      actions    = ["kms:GenerateDataKey", "kms:Decrypt"]
-      conditions = [{
-        test     = "StringLike"
-        variable = "kms:EncryptionContext:aws:s3:arn"
-        values   = ["arn:aws:s3tables:us-east-1:111122223333:bucket/aws-s3/*"]
-      }]
-    }
-  }
-}
-
-module "alerts_key" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-
-  application = "platform"
-  environment = "prod"
-  name        = "s3-alerts"
-  description = "Alerts about S3 account settings."
-
-  service_principals = {
-    sns = {
-      service            = "sns.amazonaws.com"
-      actions            = ["kms:GenerateDataKey", "kms:Decrypt"]
-      source_accounts    = [local.account_id]
-      encryption_context = { "aws:sns:topicArn" = local.topic_arn }
-    }
-
-    events = {
-      service            = "events.amazonaws.com"
-      actions            = ["kms:GenerateDataKey", "kms:Decrypt"]
-      encryption_context = { "aws:sns:topicArn" = local.topic_arn }
-    }
-  }
-}
-
-module "alerts_topic" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
-
-  application = "platform"
-  environment = "prod"
-  name        = "s3-alerts"
-  kms_key_arn = module.alerts_key.arn
-
-  policy_statements = {
-    EventBridge = {
-      actions            = ["SNS:Publish"]
-      service_principals = ["events.amazonaws.com"]
-      conditions         = [{ test = "StringEquals", variable = "aws:SourceAccount", values = [local.account_id] }]
-    }
-  }
-}
-
-module "s3_account_settings" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/account-settings/s3?ref=<version>"
-
-  application = "platform"
-  environment = "prod"
-  name        = "s3"
-  tags        = { Team = "platform" }
-
-  block_public_access = {
-    block_public_acls       = true
-    block_public_policy     = true
-    ignore_public_acls      = true
-    restrict_public_buckets = true
-  }
-
-  storage_lens = {
-    all = {
-      enabled = true
-      tier    = "free"
-    }
-
-    costs = {
-      tier             = "advanced"
-      advanced_metrics = ["activity", "cost_optimization", "data_protection", "performance", "status_code"]
-      prefix_metrics = {
-        min_storage_bytes_percentage = 1
-        max_depth                    = 5
-        delimiter                    = "/"
-      }
-      include = { regions = ["us-east-1", "eu-west-1"] }
-      export = {
-        bucket = {
-          arn        = local.export_bucket_arn
-          account_id = local.account_id
-          prefix     = "lens"
-          format     = "Parquet"
-        }
-        table      = true
-        cloudwatch = true
-      }
-    }
-
-    organization = {
-      organization = { arn = local.organization_arn }
-      exclude      = { regions = ["ap-south-1"] }
-    }
-  }
-
-  encryption  = "customer_key"
-  kms_key_arn = module.exports_key.arn
-
-  s3_tables_catalog = {
-    create                 = true
-    external_engine_access = false
-  }
-
-  access_grants = {
-    create              = true
-    identity_center_arn = "arn:aws:sso:::instance/ssoins-1234567890abcdef"
-    account_ids         = ["444455556666"]
-  }
-
-  alerts = {
-    public-access = {
-      sns_topic_arn = module.alerts_topic.arn
-      events        = ["changed", "removed"]
-      enabled       = true
-    }
-  }
-}
-
-module "s3_account_settings_europe" {
-  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/account-settings/s3?ref=<version>"
-  providers = { aws = aws.europe }
-
-  application = "platform"
-  environment = "prod"
-  name        = "s3"
-
-  block_public_access = null
-
-  s3_tables_catalog = {
-    create                 = true
-    external_engine_access = true
-
-    lake_formation = {
-      create                   = true
-      kms_key_arns             = { analytics = local.europe_table_key }
-      managed_policy_arns      = [local.extra_policy_arn]
-      permissions_boundary_arn = local.role_boundary_arn
-    }
-  }
-}
-```
-
 ## Inputs Specification
 
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | --- |
 | `application` | First part of the names of dashboards, role and alerts. | `string` | `**Required**` | Yes |
-| `environment` | `dev`, `staging` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
+| `environment` | `sandbox`, `dev`, `test`, `qa`, `uat`, `staging`, `preprod` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
 | `name` | Last part of the names. | `string` | `**Required**` | Yes |
 | `tags` | More tags for dashboards, catalog, role and alerts. | `map(string)` | `{}` | No |
 | `block_public_access` | `block_public_acls`, `block_public_policy`, `ignore_public_acls`, `restrict_public_buckets`, each `true`. `null` leaves the account setting alone. | `object({...})` | `{}` | No |
@@ -634,11 +407,11 @@ The module has several main resources and some calls create none of them, so the
 
 ## AWS References
 
-- Block Public Access: https://docs.aws.amazon.com/AmazonS3/latest/userguide/access-control-block-public-access.html
-- S3 policies of the organization: https://docs.aws.amazon.com/organizations/latest/userguide/orgs_manage_policies_s3.html
-- Storage Lens: https://docs.aws.amazon.com/AmazonS3/latest/userguide/storage_lens_basics_metrics_recommendations.html
-- Export encryption: https://docs.aws.amazon.com/AmazonS3/latest/userguide/storage_lens_encrypt_permissions.html
-- Export to S3 Tables: https://docs.aws.amazon.com/AmazonS3/latest/userguide/storage-lens-s3-tables-permissions.html
-- S3 Tables with analytics services: https://docs.aws.amazon.com/AmazonS3/latest/userguide/s3-tables-integration-overview.html
-- S3 Tables with Lake Formation: https://docs.aws.amazon.com/lake-formation/latest/dg/enable-s3-tables-catalog-integration.html
-- CloudTrail events of S3: https://docs.aws.amazon.com/AmazonS3/latest/userguide/cloudtrail-logging-s3-info.html
+- Block Public Access: <https://docs.aws.amazon.com/AmazonS3/latest/userguide/access-control-block-public-access.html>
+- S3 policies of the organization: <https://docs.aws.amazon.com/organizations/latest/userguide/orgs_manage_policies_s3.html>
+- Storage Lens: <https://docs.aws.amazon.com/AmazonS3/latest/userguide/storage_lens_basics_metrics_recommendations.html>
+- Export encryption: <https://docs.aws.amazon.com/AmazonS3/latest/userguide/storage_lens_encrypt_permissions.html>
+- Export to S3 Tables: <https://docs.aws.amazon.com/AmazonS3/latest/userguide/storage-lens-s3-tables-permissions.html>
+- S3 Tables with analytics services: <https://docs.aws.amazon.com/AmazonS3/latest/userguide/s3-tables-integration-overview.html>
+- S3 Tables with Lake Formation: <https://docs.aws.amazon.com/lake-formation/latest/dg/enable-s3-tables-catalog-integration.html>
+- CloudTrail events of S3: <https://docs.aws.amazon.com/AmazonS3/latest/userguide/cloudtrail-logging-s3-info.html>

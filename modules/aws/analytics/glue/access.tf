@@ -127,13 +127,13 @@ locals {
       { for sid in ["ReadCatalog"] : sid => {
         effect     = "Allow"
         actions    = local.catalog_read_actions
-        resources  = concat(["${local.glue_arn}:catalog"], flatten([for database in distinct(concat(job.access.read_databases, job.access.write_databases)) : ["${local.glue_arn}:database/${lookup(local.database_names, database, database)}", "${local.glue_arn}:table/${lookup(local.database_names, database, database)}/*"]]))
+        resources  = concat(["${local.glue_arn}:catalog"], flatten([for database in distinct(concat(job.access.read_databases, job.access.write_databases)) : concat(["${local.glue_arn}:database/${lookup(local.database_names, database, database)}", "${local.glue_arn}:table/${lookup(local.database_names, database, database)}/*"], lookup(local.linked_arns, database, []))]))
         conditions = []
       } if length(job.access.read_databases) + length(job.access.write_databases) > 0 },
       { for sid in ["WriteCatalog"] : sid => {
         effect     = "Allow"
         actions    = local.catalog_write_actions
-        resources  = concat(["${local.glue_arn}:catalog"], flatten([for database in job.access.write_databases : ["${local.glue_arn}:database/${lookup(local.database_names, database, database)}", "${local.glue_arn}:table/${lookup(local.database_names, database, database)}/*"]]))
+        resources  = concat(["${local.glue_arn}:catalog"], flatten([for database in job.access.write_databases : concat(["${local.glue_arn}:database/${lookup(local.database_names, database, database)}", "${local.glue_arn}:table/${lookup(local.database_names, database, database)}/*"], lookup(local.linked_arns, database, []))]))
         conditions = []
       } if length(job.access.write_databases) > 0 },
       { for sid in ["LookAtTableBuckets"] : sid => {

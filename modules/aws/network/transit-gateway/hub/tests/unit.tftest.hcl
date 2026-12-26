@@ -102,7 +102,7 @@ run "environment_unknown" {
   command = plan
 
   variables {
-    environment = "qa"
+    environment = "production"
   }
 
   expect_failures = [var.environment]

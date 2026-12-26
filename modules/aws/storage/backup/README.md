@@ -4,7 +4,44 @@ A vault, and plans that say what goes into it, when, and for how long. A plan wi
 
 With only the required inputs you get an empty vault with your key, from which nobody can delete backups by hand.
 
-### Architecture & Managed Resources
+## At a glance
+
+| Fact | Value |
+| --- | --- |
+| Layer | `data` |
+| Create it | One vault and its plans for each environment. For copies a second one, best in another account |
+| Price while idle | Storage of the backups |
+
+## Connects to
+
+| Input | From | What for |
+| --- | --- | --- |
+| `plans[*].schedules[*].copy_to[*].vault_arn` | `storage/backup` `arn` | A copy in another Region or account |
+| `plans[*].resources.arns` | `database/rds/aurora` `arn`, `database/rds/instance` `arn`, `database/dynamodb` `arn`, `storage/efs` `arn` | What is backed up. By `tags` is easier |
+| `reports.bucket_name` | `storage/s3/standard` `name` | A list of all backups, for an audit |
+| `kms_key_arn` | `security/kms` `arn` | Encrypts the backups |
+| `alarms.sns_topic_arn` | `integration/sns` `arn` | Who gets the alarms |
+| `alerts[*].sns_topic_arn` | `integration/sns` `arn` | Who hears of a failed backup |
+
+## Used by
+
+| Output | Goes to |
+| --- | --- |
+| `arn` | `integration/sns` `publishers[*]`, `storage/backup` `plans[*].schedules[*].copy_to[*].vault_arn` |
+| `plan_ids` | `analytics/redshift` `backup.plan_id`, `compute/ec2` `backup.plan_id`, `compute/eks` `backup.plan_id`, `database/dsql` `backup.plan_id`, `storage/s3/standard` `backup.plan_id` |
+| `role_arn` | `analytics/redshift` `backup.role_arn`, `compute/ec2` `backup.role_arn`, `compute/eks` `backup.role_arn`, `database/dsql` `backup.role_arn`, `storage/s3/standard` `backup.role_arn` |
+
+## Values by environment
+
+| Input | dev | uat | preprod | prod |
+| --- | --- | --- | --- | --- |
+| `force_delete` | `true` | `false` | `false` | `false` |
+| `stop_manual_deletion` | `false` | `true` | `true` | `true` |
+| `alarms.create` | `false` | `true` | `true` | `true` |
+
+`schedules[*].keep_days`: 3 in dev, 7 in uat, 14 in preprod, 35 or more in prod. Dev often needs no backup at all. In prod add `copy_to`, `lock` and `restore_tests`: a backup that nobody has restored is only a hope. Other modules join a plan with `backup = { plan_id, role_arn }`.
+
+## Architecture & Managed Resources
 
 ```mermaid
 flowchart LR
@@ -40,7 +77,7 @@ flowchart LR
 **Before you start:** each service, such as RDS or S3, must be turned on for AWS Backup once for each Region. [`account-settings/backup`](../../account-settings/backup/README.md) does that. A
 service that is off is skipped **without an error** when you select by tag.
 
-#### Schedules
+### Schedules
 
 Each plan has one schedule named `daily` until you write your own. All fields are optional.
 
@@ -58,7 +95,7 @@ Each plan has one schedule named `daily` until you write your own. All fields ar
 | `start_within_minutes`, `finish_within_minutes` | `480`, `10080` | The job fails when it is later |
 | `tags` | `{}` | Extra tags of the backups |
 
-#### What is backed up
+### What is backed up
 
 - `tags`: a resource must have **all** of them. A new resource with the tags is in from the next backup.
 - `arns`: these resources, or a pattern such as `arn:aws:dynamodb:*:*:table/shop-*`.
@@ -67,7 +104,7 @@ Each plan has one schedule named `daily` until you write your own. All fields ar
 Modules such as `database/dsql` and `storage/s3/standard` can also add themselves: `backup = { plan_id = module.backup.plan_ids["daily"], role_arn = module.backup.role_arn }`.
 Do not select the same resource in both ways, or you pay for two backups.
 
-#### Protection against deletion
+### Protection against deletion
 
 | Step | What it stops | Can it be undone? |
 | --- | --- | --- |
@@ -76,13 +113,13 @@ Do not select the same resource in both ways, or you pay for two backups.
 | `lock` with `compliance` | Everybody, also the root user and AWS | **Never, after `grace_days`. You pay for the backups until their end.** Needs `cannot_be_undone = true` |
 | `air_gapped_vault` | Also the loss of the whole account: the vault is always locked and can be shared with `security/ram` | No, while it has backups |
 
-#### Restore tests
+### Restore tests
 
 A backup that nobody has restored may not work. `restore_tests` restores the newest one, waits `keep_hours`, and deletes the copy. You pay for the copy while it runs.
 A restored database or server needs a network: give it in `settings`, such as `{ dbSubnetGroupName = "..." }`. The names are in the
 [AWS list](https://docs.aws.amazon.com/aws-backup/latest/devguide/restore-testing-inferred-metadata.html).
 
-#### Accounts and Regions
+### Accounts and Regions
 
 | Need | How |
 | --- | --- |
@@ -91,7 +128,7 @@ A restored database or server needs a network: give it in `settings`, such as `{
 | Create it in another Region | `providers = { aws = aws.<alias> }`. A plan backs up only its own Region |
 | Copy it to other Regions | Call the module there without `plans`, and use its `arn` in `copy_to[*].vault_arn` |
 
-#### What this module cannot set
+### What this module cannot set
 
 Checked with provider 6.75.0 on 2026-12-24.
 
@@ -103,20 +140,20 @@ Checked with provider 6.75.0 on 2026-12-24.
 
 `aws_backup_vault_notifications` is left out: it knows only one topic for each vault. `alerts` can send to many topics.
 
-### Security & Compliance Guardrails
+## Security & Compliance Guardrails
 
 - The role trusts only AWS Backup, and gets the restore and S3 policies only when you use them.
 - The policies of AWS for this role reach all resources of the account. AWS has no smaller ones; `permissions_boundary_arn` can limit them.
 - A schedule that does not fit `lock` fails at plan. In AWS each backup would fail.
 
-#### Key policy
+### Key policy
 
 The key must let the role use it. A key of `security/kms` does: it leaves the decision to IAM. For copies from another account, that account needs `kms:Decrypt`, `kms:DescribeKey`, `kms:GenerateDataKey`, `kms:ReEncrypt*` and
 `kms:CreateGrant` on the key of the vault that gets them.
 
 Some services, such as EBS and RDS, keep the key of the resource for the backup. For a copy to another account that must be your own key too, because a key of AWS cannot be shared.
 
-#### Baseline features
+### Baseline features
 
 | Feature | Behaviour |
 | --- | --- |
@@ -132,7 +169,7 @@ Some services, such as EBS and RDS, keep the key of the resource for the backup.
 | Secrets | None. |
 | Cost | Storage by GB, and traffic of copies. Restore tests, `audit` and `malware_scan` are off. |
 
-#### Alarms and alerts
+### Alarms and alerts
 
 | Alarm | What to do |
 | --- | --- |
@@ -151,7 +188,7 @@ Some services, such as EBS and RDS, keep the key of the resource for the backup.
 | `copy_failed` (default) | A copy from this vault fails |
 | `vault_changed` | Somebody changes or deletes the vault |
 
-#### Restore
+### Restore
 
 1. Find the backup in the vault, and note its ARN.
 2. Restore it in the console or with `aws backup start-restore-job`. AWS makes a **new** resource. The role needs `restore_tests` or the policy `AWSBackupServiceRolePolicyForRestores` in `managed_policy_arns`.
@@ -166,145 +203,20 @@ Some services, such as EBS and RDS, keep the key of the resource for the backup.
 
 Checked on 2026-12-24: no resource is deprecated in provider 6.75.0. The sandbox test has not run in AWS yet.
 
-## Usage Examples
+## Usage Example
 
-### Minimal Working Example
-
-```hcl
-provider "aws" {
-  region = "eu-west-1"
-}
-
-module "backup" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/backup?ref=<version>"
-
-  application = "shop"
-  environment = "dev"
-  name        = "main"
-  kms_key_arn = "arn:aws:kms:eu-west-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
-
-  plans = {
-    daily = { resources = { tags = { Backup = "daily" } } }
-  }
-}
-```
-
-### Complete Production Example
+The code: [`examples/main.tf`](examples/main.tf).
 
 Databases every day with a copy in another Region and one a month for a year, files every week, a lock that can be removed, a restore test, alarms and alerts.
 
 These cannot be combined: `existing_vault` with `lock`, `accept_copies_from` or `force_delete`; `lock` with `force_delete`; `role` with `managed_policy_arns`, `permissions_boundary_arn` or `include_s3`; `continuous` with more than 35 days.
-
-```hcl
-provider "aws" {
-  region = "eu-west-1"
-}
-
-provider "aws" {
-  alias  = "spare"
-  region = "eu-central-1"
-}
-
-module "kms" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "backup"
-  service_principals = {
-    alarms = {
-      service         = "cloudwatch.amazonaws.com"
-      actions         = ["kms:GenerateDataKey", "kms:Decrypt"]
-      source_accounts = ["111122223333"]
-    }
-
-    events = {
-      service            = "events.amazonaws.com"
-      actions            = ["kms:GenerateDataKey", "kms:Decrypt"]
-      encryption_context = { "aws:sns:topicArn" = "arn:aws:sns:eu-west-1:111122223333:shop-prod-backup-alerts" }
-    }
-  }
-}
-
-module "kms_spare" {
-  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-  providers = { aws = aws.spare }
-
-  application = "shop"
-  environment = "prod"
-  name        = "backup-spare"
-
-}
-
-module "alerts" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "backup-alerts"
-  kms_key_arn = module.kms.arn
-  publishers  = { alarms = "arn:aws:cloudwatch:eu-west-1:111122223333:alarm:*" }
-
-  policy_statements = {
-    EventBridge = {
-      actions            = ["SNS:Publish"]
-      service_principals = ["events.amazonaws.com"]
-      conditions         = [{ test = "StringEquals", variable = "aws:SourceAccount", values = ["111122223333"] }]
-    }
-  }
-}
-
-module "spare_vault" {
-  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/backup?ref=<version>"
-  providers = { aws = aws.spare }
-
-  application = "shop"
-  environment = "prod"
-  name        = "spare"
-  kms_key_arn = module.kms_spare.arn
-}
-
-module "backup" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/backup?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "main"
-  kms_key_arn = module.kms.arn
-  timezone    = "Europe/Berlin"
-
-  lock = { min_days = 7, max_days = 2555 }
-
-  plans = {
-    databases = {
-      schedules = {
-        daily   = { continuous = true, copy_to = { spare = { vault_arn = module.spare_vault.arn, keep_days = 14 } } }
-        monthly = { every = "month", keep_days = 365, cold_after_days = 30 }
-      }
-      resources = { tags = { Backup = "database" } }
-    }
-
-    files = {
-      schedules = { weekly = { every = "week", on_weekday = "SAT", keep_days = 90 } }
-      resources = { arns = ["arn:aws:elasticfilesystem:*:*:file-system/*"] }
-    }
-  }
-
-  restore_tests = {
-    orders = { resource_type = "DynamoDB", every = "month" }
-  }
-
-  alarms = { create = true, sns_topic_arn = module.alerts.arn }
-  alerts = { changes = { sns_topic_arn = module.alerts.arn, events = ["vault_changed"] } }
-}
-```
 
 ## Inputs Specification
 
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | --- |
 | `application` | First part of every name. | `string` | `**Required**` | Yes |
-| `environment` | `dev`, `staging` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
+| `environment` | `sandbox`, `dev`, `test`, `qa`, `uat`, `staging`, `preprod` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
 | `name` | Last part of every name. | `string` | `**Required**` | Yes |
 | `tags` | Extra tags, at most 46. | `map(string)` | `{}` | No |
 | `encryption` | `customer_key` or `aws_key`. **A change makes a new vault.** | `string` | `"customer_key"` | No |

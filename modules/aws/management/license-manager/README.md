@@ -5,7 +5,33 @@ can stop new servers when they are used up. It also passes licenses from AWS Mar
 
 With only the required inputs it creates nothing.
 
-### Architecture & Managed Resources
+## At a glance
+
+| Fact | Value |
+| --- | --- |
+| Layer | `account` |
+| Create it | Once for the organization, in the account that holds the licenses |
+| Price while idle | None |
+
+## Connects to
+
+| Input | From | What for |
+| --- | --- | --- |
+| `accept_grants[*]` | `management/license-manager` `grant_arns` | Licenses that another account passes on |
+| `alarms.sns_topic_arn` | `integration/sns` `arn` | Who gets the alarms |
+| `alerts[*].sns_topic_arn` | `integration/sns` `arn` | Who hears when the licenses are used up |
+
+## Used by
+
+| Output | Goes to |
+| --- | --- |
+| `grant_arns` | `management/license-manager` `accept_grants[*]` |
+
+## Values by environment
+
+It counts the servers of every environment. Many licenses are cheaper or free for development: read the contract, and count dev with an own entry in `licenses`.
+
+## Architecture & Managed Resources
 
 ```mermaid
 flowchart LR
@@ -29,7 +55,7 @@ flowchart LR
 
 Names are `<application>-<environment>-<name>-<label>`, for alarms and alerts `<application>-<environment>-<name>-license-manager-<label>`.
 
-#### Choosing inputs
+### Choosing inputs
 
 There are two kinds of licenses. Do not mix them up:
 
@@ -46,7 +72,7 @@ For `licenses`:
 | To see how much is left, and an alarm | `count` too |
 | To stop new servers when all are used | `hard_limit = true` |
 | Every server from an image counted by itself | The ARN of the AMI in `resource_arns` |
-| The same license in other accounts | `security/ram` with `license_arns`, as in the [complete example](#complete-production-example) |
+| The same license in other accounts | `security/ram` with `license_arns`, as in the [complete example](examples/main.tf) |
 
 `counting_type` follows your contract. Each one allows its own `rules`:
 
@@ -62,7 +88,7 @@ For `licenses`:
 
 **AWS does not check your contract.** You are responsible that the rules fit it.
 
-#### Accounts and Regions
+### Accounts and Regions
 
 | Need | How |
 | --- | --- |
@@ -74,7 +100,7 @@ For `licenses`:
 With an organization, turn on trusted access first: `license-manager.amazonaws.com` in `trusted_services` of
 the `organization` module. When License Manager is linked with the organization, member accounts accept grants by themselves.
 
-#### Argument coverage
+### Argument coverage
 
 Every argument of the four resources in `hashicorp/aws` v6.75.0, and the input that sets it.
 
@@ -88,7 +114,7 @@ Every argument of the four resources in `hashicorp/aws` v6.75.0, and the input t
 | `aws_licensemanager_grant_accepter` | `grant_arn` | `accept_grants` |
 | All | `region` | Not an input: the Region of the provider |
 
-#### What this module cannot set
+### What this module cannot set
 
 The Terraform provider has no resource or argument for these settings (checked with 6.75.0 on 2026-12-23).
 
@@ -102,18 +128,18 @@ The Terraform provider has no resource or argument for these settings (checked w
 
 Host resource groups are in `management/resource-group`.
 
-#### What Terraform does not show
+### What Terraform does not show
 
 - Servers that count because they come from an AMI in `resource_arns`. Look at the license in the console.
 - Whether a grant is active. Accepted and active are two steps.
 
-### Security & Compliance Guardrails
+## Security & Compliance Guardrails
 
 - **`hard_limit` stops people from starting servers**, also in an emergency. Without it AWS only counts.
 - Rules that do not fit the `counting_type` fail at plan.
 - `share_with` takes one account, an organization or an OU, never everybody.
 
-#### Baseline features
+### Baseline features
 
 | Feature | Behaviour |
 | --- | --- |
@@ -142,189 +168,12 @@ was on none of the AWS maintenance, sunset or shutdown lists.
 
 License Manager is free. Alarms have their normal price.
 
-## Usage Examples
+## Usage Example
 
-### Minimal Working Example
-
-```hcl
-provider "aws" {
-  region = "us-east-1"
-}
-
-module "licenses" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/management/license-manager?ref=<version>"
-
-  application = "platform"
-  environment = "prod"
-  name        = "licenses"
-
-  licenses = {
-    windows = { counting_type = "Core", count = 64 }
-  }
-}
-```
-
-### Complete Production Example
+The code: [`examples/main.tf`](examples/main.tf).
 
 Two licenses of your own with rules and an alarm, shared with a second account, and a license from AWS Marketplace that the
 second account gets too. All IDs are placeholders.
-
-```hcl
-provider "aws" {
-  region = "us-east-1"
-}
-
-provider "aws" {
-  alias  = "workload"
-  region = "us-east-1"
-
-  assume_role {
-    role_arn = "arn:aws:iam::444455556666:role/terraform"
-  }
-}
-
-module "kms" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-
-  application = "platform"
-  environment = "prod"
-  name        = "licenses"
-
-  service_principals = {
-    alarms = {
-      service         = "cloudwatch.amazonaws.com"
-      actions         = ["kms:Decrypt", "kms:GenerateDataKey"]
-      source_accounts = ["111122223333"]
-    }
-
-    events = {
-      service            = "events.amazonaws.com"
-      actions            = ["kms:Decrypt", "kms:GenerateDataKey"]
-      encryption_context = { "aws:sns:topicArn" = "arn:aws:sns:us-east-1:111122223333:platform-prod-licenses-alerts" }
-    }
-  }
-}
-
-module "alerts" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
-
-  application = "platform"
-  environment = "prod"
-  name        = "licenses-alerts"
-  kms_key_arn = module.kms.arn
-  publishers  = { alarms = "arn:aws:cloudwatch:us-east-1:111122223333:alarm:*" }
-
-  policy_statements = {
-    EventBridge = {
-      actions            = ["SNS:Publish"]
-      service_principals = ["events.amazonaws.com"]
-      conditions         = [{ test = "StringEquals", variable = "aws:SourceAccount", values = ["111122223333"] }]
-    }
-  }
-}
-
-module "licenses" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/management/license-manager?ref=<version>"
-
-  application = "platform"
-  environment = "prod"
-  name        = "licenses"
-  tags        = { Team = "platform" }
-
-  licenses = {
-    windows-server = {
-      counting_type = "Core"
-      count         = 64
-      description   = "Windows Server Datacenter, on Dedicated Hosts"
-
-      rules = {
-        allowedTenancy        = "EC2-DedicatedHost"
-        licenseAffinityToHost = "90"
-        minimumCores          = "8"
-      }
-
-      resource_arns = { golden-image = "arn:aws:ec2:us-east-1::image/ami-0123456789abcdef0" }
-    }
-
-    sql-server = {
-      counting_type = "vCPU"
-      count         = 64
-      hard_limit    = true
-      description   = "SQL Server Enterprise"
-
-      rules = {
-        honorVcpuOptimization    = "True"
-        includedStoppedInstances = "True"
-        minimumVcpus             = "4"
-      }
-
-      resource_arns = {
-        golden-image = "arn:aws:ec2:us-east-1::image/ami-0fedcba9876543210"
-        old-server   = "arn:aws:ec2:us-east-1:111122223333:instance/i-0123456789abcdef0"
-      }
-    }
-  }
-
-  grants = {
-    workload = {
-      license_arn        = "arn:aws:license-manager::999988887777:license:l-5805db4afcda4f788aa92f1a05601e29"
-      share_with         = "444455556666"
-      allowed_operations = ["CheckoutLicense", "CheckInLicense", "ExtendConsumptionLicense", "ListPurchasedLicenses"]
-    }
-  }
-
-  alarms = {
-    create        = true
-    sns_topic_arn = module.alerts.arn
-    disabled      = ["windows-server_usage"]
-    thresholds    = { sql-server_usage = 80 }
-  }
-
-  alerts = {
-    team = {
-      sns_topic_arn = module.alerts.arn
-      events        = ["expired", "token", "grant"]
-      enabled       = true
-    }
-  }
-}
-
-module "licenses_workload" {
-  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/management/license-manager?ref=<version>"
-  providers = { aws = aws.workload }
-
-  application = "orders"
-  environment = "prod"
-  name        = "licenses"
-
-  accept_grants = { marketplace = module.licenses.grant_arns["workload"] }
-}
-
-module "share_licenses" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/ram?ref=<version>"
-
-  application = "platform"
-  environment = "prod"
-  name        = "licenses"
-
-  shares = {
-    own-licenses = {
-      resource_arns = values(module.licenses.license_arns)
-      share_with    = ["444455556666"]
-    }
-  }
-}
-
-output "license_arns" {
-  description = "Licenses, for launch templates."
-  value       = module.licenses.license_arns
-}
-
-output "alarm_arns" {
-  description = "ARN of each alarm."
-  value       = module.licenses.alarm_arns
-}
-```
 
 - `security/ram` needs sharing in the organization to be on, see its README.
 - The alarm `windows-server_usage` is off here to show `disabled`.
@@ -334,7 +183,7 @@ output "alarm_arns" {
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | --- |
 | `application` | First part of the name. | `string` | `**Required**` | Yes |
-| `environment` | `dev`, `staging` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
+| `environment` | `sandbox`, `dev`, `test`, `qa`, `uat`, `staging`, `preprod` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
 | `name` | Last part of the name. Letters, digits and `_ . -`. | `string` | `**Required**` | Yes |
 | `tags` | Extra tags, at most 46. `Application`, `Environment`, `Name` and `ManagedBy` always win. | `map(string)` | `{}` | No |
 | `licenses` | Label to `{ counting_type, count = null, hard_limit = false, description = null, rules = {}, resource_arns = {} }`. | `map(object({...}))` | `{}` | No |
@@ -372,7 +221,7 @@ output "alarm_arns" {
 | No alarms | Nothing, or `create = false` |
 | All but one | `disabled = ["sql-server_usage"]` |
 | Another limit | `thresholds = { sql-server_usage = 80 }` |
-| A message | `sns_topic_arn`. The topic **and its KMS key** must allow `cloudwatch.amazonaws.com`, as in the [complete example](#complete-production-example) |
+| A message | `sns_topic_arn`. The topic **and its KMS key** must allow `cloudwatch.amazonaws.com`, as in the [complete example](examples/main.tf) |
 
 | Key | Goes off when | Default threshold |
 | --- | --- | --- |
@@ -394,7 +243,7 @@ topic; without an entry there are none.
 
 - `enabled = false` pauses an alert.
 - The topic must be in the same Region, and not FIFO. Its policy **and its KMS key** must allow `events.amazonaws.com`, as in the
-  [complete example](#complete-production-example). In the key use only `aws:sns:topicArn` as the condition.
+  [complete example](examples/main.tf). In the key use only `aws:sns:topicArn` as the condition.
 - AWS sends these events as well as it can, but does not promise each one.
 - **Only for licenses from a seller**, not for your own `licenses`, and only in the home Region of the license.
 
@@ -418,7 +267,7 @@ topic; without an entry there are none.
 
 ## AWS References
 
-- Rules and parameters: https://docs.aws.amazon.com/license-manager/latest/userguide/config-overview.html
-- Sharing: https://docs.aws.amazon.com/license-manager/latest/userguide/share-license-configuration.html
-- Grants: https://docs.aws.amazon.com/license-manager/latest/userguide/distribute-entitlement.html
-- Metrics: https://docs.aws.amazon.com/license-manager/latest/userguide/monitoring-cloudwatch.html
+- Rules and parameters: <https://docs.aws.amazon.com/license-manager/latest/userguide/config-overview.html>
+- Sharing: <https://docs.aws.amazon.com/license-manager/latest/userguide/share-license-configuration.html>
+- Grants: <https://docs.aws.amazon.com/license-manager/latest/userguide/distribute-entitlement.html>
+- Metrics: <https://docs.aws.amazon.com/license-manager/latest/userguide/monitoring-cloudwatch.html>

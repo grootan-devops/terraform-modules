@@ -6,7 +6,32 @@ One call can create many.
 
 It gives nobody access. A role does that, through `trusted_oidc` or `trusted_saml` of `security/iam/role`.
 
-### Architecture & Managed Resources
+## At a glance
+
+| Fact | Value |
+| --- | --- |
+| Layer | `account` |
+| Create it | Once for each account and provider, such as GitHub, GitLab or an EKS cluster |
+| Price while idle | None |
+
+## Connects to
+
+| Input | From | What for |
+| --- | --- | --- |
+| `oidc_providers[*].url` | `compute/eks` `oidc_issuer_url` | Rights for pods, only when EKS Pod Identity does not fit |
+
+## Used by
+
+| Output | Goes to |
+| --- | --- |
+| `oidc_provider_arns` | `security/iam/role` `trusted_oidc[*].provider_arn` |
+| `saml_provider_arns` | `network/client-vpn` `authentication.saml.provider_arn`, `network/client-vpn` `authentication.saml.self_service_provider_arn`, `security/iam/role` `trusted_saml[*].provider_arn` |
+
+## Values by environment
+
+The same in every environment. The role decides what a pipeline may do: let only the branch or environment of prod take the role for prod.
+
+## Architecture & Managed Resources
 
 ```mermaid
 flowchart LR
@@ -26,7 +51,7 @@ flowchart LR
 A SAML provider is named `<application>-<environment>-<name>-<label>`. Above 128 characters it is cut to 122 and ends
 in `-` and a 5-character hash. An OIDC provider has no name of its own; the full name is in its `Name` tag.
 
-#### Choosing inputs
+### Choosing inputs
 
 | Provider | Use |
 | --- | --- |
@@ -39,7 +64,7 @@ in `-` and a 5-character hash. An OIDC provider has no name of its own; the full
 
 Leave `thumbprints` out. AWS uses them only for an issuer whose certificate no public authority signed.
 
-#### Accounts and Regions
+### Accounts and Regions
 
 | Need | How |
 | --- | --- |
@@ -48,7 +73,7 @@ Leave `thumbprints` out. AWS uses them only for an issuer whose certificate no p
 | Create it in another Region | Global: one call covers every Region |
 | Copy it to other Regions | Not needed: IAM is global |
 
-#### Argument coverage
+### Argument coverage
 
 Every argument of the two resources in `hashicorp/aws` v6.75.0, and the input that sets it.
 
@@ -61,7 +86,7 @@ Every argument of the two resources in `hashicorp/aws` v6.75.0, and the input th
 | | `saml_metadata_document` | `saml_providers[*].metadata_document` |
 | Both | `tags` | `tags` plus the governance tags |
 
-#### What this module cannot set
+### What this module cannot set
 
 The Terraform provider has no argument for these settings (checked with 6.75.0 on 2026-12-23).
 
@@ -70,14 +95,14 @@ The Terraform provider has no argument for these settings (checked with 6.75.0 o
 | Encrypted SAML assertions and their private key | AWS CLI or API |
 | Trusted identity propagation, and the link to Identity Center | AWS CLI or API |
 
-### Security & Compliance Guardrails
+## Security & Compliance Guardrails
 
 - **The role decides who gets in.** An OIDC provider like GitHub serves everybody, so a role that trusts it must
   limit the subject. `trusted_oidc` of `security/iam/role` requires that.
 - The issuer must be `https`, without port, query or fragment.
 - Nothing here is secret. SAML metadata holds public keys only.
 
-#### Baseline features
+### Baseline features
 
 | Feature | Behaviour |
 | --- | --- |
@@ -104,98 +129,18 @@ Tested with Terraform 1.17.3 and provider 6.75.0, without AWS: the sandbox test 
 the resources or arguments was deprecated in the provider, and IAM was on none of the AWS maintenance, sunset or
 shutdown lists.
 
-## Usage Examples
+## Usage Example
 
-### Minimal Working Example
-
-```hcl
-module "identity_providers" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/identity-provider?ref=<version>"
-
-  application = "platform"
-  environment = "prod"
-  name        = "ci"
-
-  oidc_providers = {
-    github = { url = "https://token.actions.githubusercontent.com" }
-  }
-}
-```
-
-### Complete Production Example
+The code: [`examples/main.tf`](examples/main.tf).
 
 Three providers, and two roles that trust them. The repository is a placeholder.
-
-```hcl
-provider "aws" {
-  region = "us-east-1"
-}
-
-variable "okta_metadata" {
-  description = "SAML metadata XML downloaded from Okta."
-  type        = string
-}
-
-module "identity_providers" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/identity-provider?ref=<version>"
-
-  application = "platform"
-  environment = "prod"
-  name        = "sso"
-  tags        = { Team = "platform" }
-
-  oidc_providers = {
-    github = {
-      url         = "https://token.actions.githubusercontent.com"
-      client_ids  = ["sts.amazonaws.com"]
-      thumbprints = []
-    }
-
-    gitlab = {
-      url        = "https://gitlab.com"
-      client_ids = ["https://gitlab.com"]
-    }
-  }
-
-  saml_providers = {
-    okta = { metadata_document = var.okta_metadata }
-  }
-}
-
-module "deploy_role" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
-
-  application = "platform"
-  environment = "prod"
-  name        = "deploy"
-
-  trusted_oidc = {
-    github = {
-      provider_arn = module.identity_providers.oidc_provider_arns["github"]
-      subjects     = ["repo:my-org/my-repo:ref:refs/heads/main"]
-    }
-  }
-}
-
-module "support_role" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
-
-  application = "platform"
-  environment = "prod"
-  name        = "support"
-
-  trusted_saml = {
-    okta = { provider_arn = module.identity_providers.saml_provider_arns["okta"] }
-  }
-}
-```
 
 ## Inputs Specification
 
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | --- |
 | `application` | First part of the name. | `string` | `**Required**` | Yes |
-| `environment` | `dev`, `staging` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
+| `environment` | `sandbox`, `dev`, `test`, `qa`, `uat`, `staging`, `preprod` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
 | `name` | Last part of the name. Letters, digits and `_ . -`. | `string` | `**Required**` | Yes |
 | `tags` | Extra tags, at most 46. `Application`, `Environment`, `Name` and `ManagedBy` always win. | `map(string)` | `{}` | No |
 | `oidc_providers` | Label to `{ url, client_ids = ["sts.amazonaws.com"], thumbprints = [] }`. Each `url` once per account. | `map(object({...}))` | `{}` | No |
@@ -243,5 +188,5 @@ An account can have 100 OIDC providers, up to 700 on request, and 100 SAML provi
 
 ## AWS References
 
-- OIDC providers: https://docs.aws.amazon.com/IAM/latest/UserGuide/id_roles_providers_create_oidc.html
-- SAML providers: https://docs.aws.amazon.com/IAM/latest/UserGuide/id_roles_providers_create_saml.html
+- OIDC providers: <https://docs.aws.amazon.com/IAM/latest/UserGuide/id_roles_providers_create_oidc.html>
+- SAML providers: <https://docs.aws.amazon.com/IAM/latest/UserGuide/id_roles_providers_create_saml.html>

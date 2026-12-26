@@ -5,7 +5,27 @@ the same Region would overwrite the first.
 
 With only the required inputs, AWS sends an event each time it moves traffic out of a zone (an autoshift), also when none of your resources moves. The emergency stop is not touched.
 
-### Architecture & Managed Resources
+## At a glance
+
+| Fact | Value |
+| --- | --- |
+| Layer | `account` |
+| Create it | Once for each account and Region |
+| Price while idle | None |
+
+## Connects to
+
+Nothing: it takes no output of another module.
+
+## Used by
+
+No other module takes an output of this one yet.
+
+## Values by environment
+
+It knows no dev or prod. `safety_lever.stop_all` stops the failure tests of all environments at once.
+
+## Architecture & Managed Resources
 
 ```mermaid
 flowchart LR
@@ -22,11 +42,11 @@ flowchart LR
 
 The settings take no names and no tags: `application`, `environment` and `name` are only in error messages.
 
-#### Messages about an autoshift
+### Messages about an autoshift
 
 The setting only makes the event. To get a message, use the `autoshift` event in `alerts` of [`network/arc`](../../network/arc/README.md).
 
-#### Emergency stop
+### Emergency stop
 
 `safety_lever = { stop_all = true, reason = "..." }` stops every running failure test of AWS Fault Injection Service and blocks new ones, **also those of other teams**. Set `stop_all = false` with a
 new reason to allow them again.
@@ -34,7 +54,7 @@ new reason to allow them again.
 - **In a new account the lever is off already.** `stop_all = false` then fails, because AWS refuses a new reason without a change. Leave `safety_lever` out until you need it.
 - Removing `safety_lever` changes nothing in AWS: a lever that stops the tests goes on stopping them. Set `stop_all = false` first.
 
-#### Accounts and Regions
+### Accounts and Regions
 
 | Need | How |
 | --- | --- |
@@ -43,15 +63,15 @@ new reason to allow them again.
 | Create it in another Region | One call for each Region: `providers = { aws = aws.<alias> }` |
 | Copy it to other Regions | Not supported by AWS. Call the module in each Region that you use |
 
-#### What this module cannot set
+### What this module cannot set
 
 Checked with provider 6.75.0 on 2026-12-25: nothing is missing.
 
-### Security & Compliance Guardrails
+## Security & Compliance Guardrails
 
 - The emergency stop is never changed by default, and needs a reason.
 
-#### Baseline features
+### Baseline features
 
 | Feature | Behaviour |
 | --- | --- |
@@ -76,65 +96,18 @@ Checked with provider 6.75.0 on 2026-12-25: nothing is missing.
 
 Checked on 2026-12-25: no resource is deprecated in provider 6.75.0. The sandbox test has not run in AWS yet.
 
-## Usage Examples
+## Usage Example
 
-### Minimal Working Example
-
-```hcl
-provider "aws" {
-  region = "eu-west-1"
-}
-
-module "resilience_settings" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/account-settings/resilience?ref=<version>"
-
-  application = "platform"
-  environment = "prod"
-  name        = "account"
-}
-```
-
-### Complete Production Example
+The code: [`examples/main.tf`](examples/main.tf).
 
 Two Regions. In the first one all failure tests are stopped before a sale.
-
-```hcl
-provider "aws" {
-  region = "eu-west-1"
-}
-
-provider "aws" {
-  alias  = "spare"
-  region = "eu-central-1"
-}
-
-module "resilience_settings" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/account-settings/resilience?ref=<version>"
-
-  application = "platform"
-  environment = "prod"
-  name        = "account"
-
-  autoshift_notifications = true
-  safety_lever            = { stop_all = true, reason = "No failure tests before the sale" }
-}
-
-module "resilience_settings_spare" {
-  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/account-settings/resilience?ref=<version>"
-  providers = { aws = aws.spare }
-
-  application = "platform"
-  environment = "prod"
-  name        = "account"
-}
-```
 
 ## Inputs Specification
 
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | --- |
 | `application` | First part of the label in error messages. | `string` | `**Required**` | Yes |
-| `environment` | `dev`, `staging` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
+| `environment` | `sandbox`, `dev`, `test`, `qa`, `uat`, `staging`, `preprod` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
 | `name` | Last part of the label in error messages. | `string` | `**Required**` | Yes |
 | `autoshift_notifications` | An event for every autoshift in the Region. Null leaves it alone. | `bool` | `true` | No |
 | `safety_lever` | `{ stop_all, reason }`. Null leaves it alone. | `object({...})` | `null` | No |

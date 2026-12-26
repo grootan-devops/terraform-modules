@@ -10,7 +10,35 @@ Shows whether your website works, in two ways. Each part is off until you add an
 A canary with only a script runs every 5 minutes on the newest Playwright runtime, and its results are encrypted with
 your key. An app monitor with only its domains records 10% of the visits, sets no cookies and keeps the data for 30 days.
 
-### Architecture & Managed Resources
+## At a glance
+
+| Fact | Value |
+| --- | --- |
+| Layer | `app` |
+| Create it | One for each website or API that people outside use |
+| Price while idle | None. You pay for each run of a canary and each event of a visitor |
+
+## Connects to
+
+| Input | From | What for |
+| --- | --- | --- |
+| `artifact_bucket` | `storage/s3/standard` `name` | Pictures and results of the runs |
+| `canaries[*].vpc.subnet_ids` | `network/vpc` `subnet_ids` | Reaches a private address |
+| `canaries[*].vpc.security_group_ids` | `network/security-group` `id` | Where the canary may connect to |
+| `app_monitors[*].identity_pool_id` | `security/cognito` `identity_pool_id` | Lets the browser send its data |
+| `canary_role.arn` | `security/iam/role` `arn` | Your own role for the checks |
+| `kms_key_arn` | `security/kms` `arn` | Encrypts the results and logs |
+| `alarms.sns_topic_arn` | `integration/sns` `arn` | Who gets the alarms |
+
+## Used by
+
+No other module takes an output of this one yet.
+
+## Values by environment
+
+The canaries are the same from uat on, with `schedule = "rate(1 hour)"` in uat and preprod and `"rate(5 minutes)"` in prod. Leave the module out in dev. `app_monitors` only in prod.
+
+## Architecture & Managed Resources
 
 ```mermaid
 flowchart LR
@@ -38,7 +66,7 @@ flowchart LR
 | `aws_rum_metrics_destination.this["<key>"]` | When asked | `app_monitors[*].extended_metrics` |
 | `module.alarms` | When asked | `alarms` |
 
-#### What each part needs
+### What each part needs
 
 | Input | Canaries | App monitors |
 | --- | --- | --- |
@@ -47,7 +75,7 @@ flowchart LR
 | `create_canary_group`, `canary_group_names`, `canary_policy_arns`, `permissions_boundary_arn` | Optional, for every canary | Not used |
 | `alarms` | Up to two alarms for each canary | Up to three alarms for each app monitor |
 
-#### Fields of a canary
+### Fields of a canary
 
 | Field | Default | Meaning |
 | --- | --- | --- |
@@ -67,18 +95,18 @@ flowchart LR
 | `enabled` | `true` | `false` stops the schedule |
 | `vpc` | `null` | `{ subnet_ids, security_group_ids, ipv6 = false }` |
 
-#### Runtime
+### Runtime
 
 AWS retires old runtimes, and then no canary can be created on them. `playwright`, `puppeteer`, `selenium` and `java`
 therefore mean **the newest version of that family**, read from AWS at each plan. When AWS publishes a new version, the
 next plan shows an update. To choose the moment yourself, give a full version such as `syn-nodejs-playwright-9.0`.
 
-#### Private sites
+### Private sites
 
 With `vpc` the canary runs in your subnets. The VPC needs DNS resolution and DNS hostnames, and the canary must reach S3
 and CloudWatch: through a NAT gateway, or through endpoints for `s3` and `monitoring`.
 
-#### Fields of an app monitor
+### Fields of an app monitor
 
 | Field | Default | Meaning |
 | --- | --- | --- |
@@ -96,26 +124,26 @@ and CloudWatch: through a NAT gateway, or through endpoints for `s3` and `monito
 | `copy_to_logs` | `false` | Copy events to CloudWatch Logs |
 | `extended_metrics` | `false` | Allow extended and custom metrics in CloudWatch |
 
-#### Add it to your pages
+### Add it to your pages
 
 Terraform creates only the AWS side. Install the web client in your site, with the output `app_monitor_ids`: open the app
 monitor in the console and copy the code snippet, or use the npm package `aws-rum-web`. The settings of the web client
 decide what is really sent, so give it the same sample rate, telemetries and cookie setting.
 
-#### How visitors get access
+### How visitors get access
 
 The browser must sign its data. An identity pool is one way to do it, and it is not required.
 
 | Way | Do |
 | --- | --- |
-| Cognito identity pool with guests (the usual way) | Set `identity_pool_id` of the app monitor, and put each policy of `guest_policies` on the guest role of the pool, as in the [complete example](#complete-production-example) |
+| Cognito identity pool with guests (the usual way) | Set `identity_pool_id` of the app monitor, and put each policy of `guest_policies` on the guest role of the pool, as in the [complete example](examples/main.tf) |
 | Your site already has AWS credentials | Leave `identity_pool_id` empty and call `cwr('setAwsCredentials', ...)` in the page |
 | A policy on the app monitor that lets everybody send | Not in the provider. Add it with the AWS CLI: `aws rum put-resource-policy` |
 
 Leave `guest_role_arn` empty unless the pool uses the older classic flow. `security/iam/role` cannot create the guest role,
 because it does not support Cognito as the trusted party.
 
-#### Accounts and Regions
+### Accounts and Regions
 
 | Need | How |
 | --- | --- |
@@ -124,7 +152,7 @@ because it does not support Cognito as the trusted party.
 | Create it in another Region | One call for each Region: `providers = { aws = aws.<alias> }`. The key and the identity pool must be in the same Region. |
 | Copy it to other Regions | Canaries: AWS can run one in several locations, but the provider cannot. Use one call for each Region. App monitors: AWS has no such feature, but visitors from everywhere can send to one |
 
-#### Argument coverage
+### Argument coverage
 
 Every argument in `hashicorp/aws` v6.75.0, and the input that sets it.
 
@@ -152,7 +180,7 @@ Every argument in `hashicorp/aws` v6.75.0, and the input that sets it.
 | `aws_rum_metrics_destination` | `destination` | `app_monitors[*].extended_metrics`. Always `CloudWatch` |
 | | `destination_arn`, `iam_role_arn` | Not an input: only for CloudWatch Evidently, which AWS has shut down |
 
-#### What this module cannot set
+### What this module cannot set
 
 AWS has these settings, but the provider does not.
 
@@ -162,7 +190,7 @@ AWS has these settings, but the provider does not.
   with `aws rum batch-create-rum-metric-definitions`.
 - App monitors for Android and iOS, source maps to make JavaScript errors readable, and the policy on the app monitor.
 
-#### What Terraform does not show
+### What Terraform does not show
 
 - A new script in the same `zip_file` path or the same `s3_key`. Give it a new name, or a new `s3_version`.
 - Whether the canary succeeds. Use `alarms`.
@@ -170,7 +198,7 @@ AWS has these settings, but the provider does not.
   [Logs of canaries](#logs-of-canaries).
 - Whether your pages send data. Look at the metric `SessionCount` in `AWS/RUM`.
 
-### Security & Compliance Guardrails
+## Security & Compliance Guardrails
 
 Canaries:
 
@@ -190,7 +218,7 @@ App monitors:
   the visitor to agree first.
 - Page addresses are recorded. Keep personal data out of them, or use `excluded_pages`.
 
-#### Bucket and key
+### Bucket and key
 
 - A bucket of `storage/s3/standard` accepts only files with its own key. Give the same `kms_key_arn` to both, and do not use
   `encryption = "aws_key"` with it.
@@ -198,7 +226,7 @@ App monitors:
   allow `canary_role_arn` to use `kms:Decrypt` and `kms:GenerateDataKey`.
 - Whoever runs Terraform needs `kms:CreateGrant` and `kms:Encrypt` on the key.
 
-#### Logs of canaries
+### Logs of canaries
 
 A canary runs on Lambda, and each run writes a log to `/aws/lambda/cwsyn-<canary>-<id>`. **The module has no switch to
 turn this off:** AWS lists the permissions for CloudWatch Logs as required for the role of a canary.
@@ -228,7 +256,7 @@ module "canary_logs" {
 
 The key must allow CloudWatch Logs, or set `encryption = "aws_key"`. A replaced canary gets a new log group.
 
-#### Baseline features
+### Baseline features
 
 | Feature | Behaviour |
 | --- | --- |
@@ -258,241 +286,19 @@ AWS charges for each run of a canary, and for Lambda, S3 and CloudWatch Logs. A 
 times as much as one that runs every 5 minutes. For app monitors AWS charges for each event, so `session_sample_rate`
 sets the cost. `copy_to_logs` and `tracing` cost extra.
 
-## Usage Examples
+## Usage Example
 
-### Minimal Working Example
-
-For only one part, leave out the other map. Without canaries you need no bucket and no key.
-
-```hcl
-module "website_monitoring" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/observability/cloudwatch/website-monitoring?ref=<version>"
-
-  application     = "orders"
-  environment     = "prod"
-  name            = "shop"
-  artifact_bucket = "orders-prod-canary-results"
-  kms_key_arn     = "arn:aws:kms:us-east-1:111122223333:key/1a2b3c4d-1a2b-4c3d-8e4f-1a2b3c4d5e6f"
-
-  canaries = {
-    home = { zip_file = "home-v1.zip" }
-  }
-
-  app_monitors = {
-    shop = {
-      domains          = ["shop.example.com"]
-      identity_pool_id = "us-east-1:1a2b3c4d-1a2b-4c3d-8e4f-1a2b3c4d5e6f"
-    }
-  }
-}
-```
-
-### Complete Production Example
+The code: [`examples/main.tf`](examples/main.tf).
 
 A shop with four canaries and two app monitors, and everything that they need: the key, the bucket for the results, the
 alarm topic, the identity pool and the role of the visitors. All names and IDs are placeholders.
-
-```hcl
-provider "aws" {
-  region = "us-east-1"
-}
-
-module "kms" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-
-  application = "orders"
-  environment = "prod"
-  name        = "website-monitoring"
-
-  service_principals = {
-    sns = {
-      service            = "sns.amazonaws.com"
-      actions            = ["kms:GenerateDataKey", "kms:Decrypt"]
-      source_accounts    = ["111122223333"]
-      encryption_context = { "aws:sns:topicArn" = "arn:aws:sns:us-east-1:111122223333:orders-prod-website-alerts" }
-    }
-
-    alarms = {
-      service         = "cloudwatch.amazonaws.com"
-      actions         = ["kms:GenerateDataKey", "kms:Decrypt"]
-      source_accounts = ["111122223333"]
-    }
-  }
-}
-
-module "alerts" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
-
-  application = "orders"
-  environment = "prod"
-  name        = "website-alerts"
-  kms_key_arn = module.kms.arn
-  publishers  = { alarms = "arn:aws:cloudwatch:us-east-1:111122223333:alarm:*" }
-}
-
-module "results" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/s3/standard?ref=<version>"
-
-  application = "orders"
-  environment = "prod"
-  name        = "canary-results"
-  kms_key_arn = module.kms.arn
-  retention   = { delete_after_days = 90, delete_old_versions_after_days = 7 }
-}
-
-resource "aws_iam_policy" "read_test_user" {
-  name = "orders-prod-read-test-user"
-
-  policy = jsonencode({
-    Version = "2012-10-17"
-    Statement = [{
-      Effect   = "Allow"
-      Action   = "secretsmanager:GetSecretValue"
-      Resource = "arn:aws:secretsmanager:us-east-1:111122223333:secret:orders-prod-test-user-a1b2c3"
-    }]
-  })
-}
-
-resource "aws_cognito_identity_pool" "visitors" {
-  identity_pool_name               = "orders-prod-visitors"
-  allow_unauthenticated_identities = true
-}
-
-resource "aws_iam_role" "visitors" {
-  name = "orders-prod-visitors"
-
-  assume_role_policy = jsonencode({
-    Version = "2012-10-17"
-    Statement = [{
-      Effect    = "Allow"
-      Principal = { Federated = "cognito-identity.amazonaws.com" }
-      Action    = "sts:AssumeRoleWithWebIdentity"
-      Condition = {
-        StringEquals             = { "cognito-identity.amazonaws.com:aud" = aws_cognito_identity_pool.visitors.id }
-        "ForAnyValue:StringLike" = { "cognito-identity.amazonaws.com:amr" = "unauthenticated" }
-      }
-    }]
-  })
-}
-
-resource "aws_iam_role_policy" "visitors" {
-  for_each = module.website_monitoring.guest_policies
-
-  name   = "send-to-${each.key}"
-  role   = aws_iam_role.visitors.name
-  policy = each.value
-}
-
-resource "aws_cognito_identity_pool_roles_attachment" "visitors" {
-  identity_pool_id = aws_cognito_identity_pool.visitors.id
-  roles            = { unauthenticated = aws_iam_role.visitors.arn }
-}
-
-module "website_monitoring" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/observability/cloudwatch/website-monitoring?ref=<version>"
-
-  application = "orders"
-  environment = "prod"
-  name        = "shop"
-  tags        = { Team = "payments" }
-
-  encryption               = "customer_key"
-  kms_key_arn              = module.kms.arn
-  artifact_bucket          = module.results.name
-  create_canary_group      = true
-  canary_group_names       = ["all-websites"]
-  canary_policy_arns       = [aws_iam_policy.read_test_user.arn]
-  permissions_boundary_arn = "arn:aws:iam::111122223333:policy/workload-boundary"
-
-  canaries = {
-    home = {
-      zip_file = "home-v1.zip"
-    }
-
-    checkout = {
-      handler            = "checkout.handler"
-      s3_bucket          = "orders-prod-scripts"
-      s3_key             = "canaries/checkout.zip"
-      s3_version         = "3sL4kqtJlcpXroDTDmJrmSpXd3dIbrHY"
-      runtime            = "syn-nodejs-puppeteer-19.0"
-      schedule           = "rate(10 minutes)"
-      timeout_in_seconds = 120
-      max_retries        = 1
-      memory_in_mb       = 1536
-      ephemeral_storage  = 2048
-      tracing            = true
-      success_retention  = 7
-      failure_retention  = 90
-
-      environment_variables = {
-        BASE_URL = "https://shop.example.com"
-      }
-    }
-
-    admin = {
-      zip_file = "admin-v3.zip"
-      schedule = "cron(0 8-18 ? * MON-FRI *)"
-
-      vpc = {
-        subnet_ids         = ["subnet-0a1b2c3d4e5f60718", "subnet-1a2b3c4d5e6f70819"]
-        security_group_ids = ["sg-0a1b2c3d4e5f60718"]
-        ipv6               = false
-      }
-    }
-
-    sale = {
-      zip_file            = "sale-v1.zip"
-      runtime             = "selenium"
-      handler             = "sale.handler"
-      schedule            = "rate(1 minute)"
-      duration_in_seconds = 86400
-      enabled             = false
-    }
-  }
-
-  app_monitors = {
-    shop = {
-      domains             = ["shop.example.com", "*.shop.example.com"]
-      identity_pool_id    = aws_cognito_identity_pool.visitors.id
-      session_sample_rate = 0.5
-      telemetries         = ["errors", "performance", "http"]
-      allow_cookies       = true
-      tracing             = true
-      excluded_pages      = ["https://shop.example.com/admin"]
-      favorite_pages      = ["https://shop.example.com/checkout"]
-      custom_events       = true
-      copy_to_logs        = true
-      extended_metrics    = true
-    }
-
-    docs = {
-      domains          = ["docs.example.com"]
-      identity_pool_id = aws_cognito_identity_pool.visitors.id
-      telemetries      = ["errors"]
-      included_pages   = ["https://docs.example.com/start"]
-    }
-  }
-
-  alarms = {
-    create        = true
-    sns_topic_arn = module.alerts.arn
-    disabled      = ["docs_js_errors"]
-    thresholds    = { checkout_failing = 100, checkout_duration = 20000, shop_js_errors = 50, shop_page_speed = 2500 }
-  }
-}
-
-output "app_monitor_ids" {
-  description = "IDs for the code snippets in the pages."
-  value       = module.website_monitoring.app_monitor_ids
-}
-```
 
 ## Inputs Specification
 
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | --- |
 | `application` | First part of the name. Letters, digits, `_` and `-`. | `string` | `**Required**` | Yes |
-| `environment` | `dev`, `staging` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
+| `environment` | `sandbox`, `dev`, `test`, `qa`, `uat`, `staging`, `preprod` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
 | `name` | Last part of the name. The whole name is at most 194 characters. | `string` | `**Required**` | Yes |
 | `tags` | Extra tags, at most 46. `Application`, `Environment`, `Name` and `ManagedBy` always win. | `map(string)` | `{}` | No |
 | `canaries` | Key to canary, see [Fields of a canary](#fields-of-a-canary). A key has lowercase letters, digits and `_`. | `map(object({...}))` | `{}` | No |
@@ -545,7 +351,7 @@ output "app_monitor_ids" {
 | No alarms | Nothing, or `create = false` |
 | All but one | `disabled = ["<canary>_failing"]` |
 | Another limit | `thresholds = { <app monitor>_js_errors = 50 }` |
-| A message | `sns_topic_arn`. The topic **and its KMS key** must allow `cloudwatch.amazonaws.com`, as in the [complete example](#complete-production-example) |
+| A message | `sns_topic_arn`. The topic **and its KMS key** must allow `cloudwatch.amazonaws.com`, as in the [complete example](examples/main.tf) |
 
 | Key | Goes off when | Default threshold |
 | --- | --- | --- |
@@ -584,18 +390,18 @@ except an identity pool. How to run it: [module standard, file
 ## AWS References
 
 - Canaries, runtime versions:
-  https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/CloudWatch_Synthetics_Canaries_Library.html
+  <https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/CloudWatch_Synthetics_Canaries_Library.html>
 - Canaries, role:
-  https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/CloudWatch_Synthetics_Canaries_CanaryPermissions.html
+  <https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/CloudWatch_Synthetics_Canaries_CanaryPermissions.html>
 - Canaries, encryption of results:
-  https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/CloudWatch_Synthetics_artifact_encryption.html
-- Canaries, VPC: https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/CloudWatch_Synthetics_Canaries_VPC.html
-- Canaries, groups: https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/CloudWatch_Synthetics_Groups.html
+  <https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/CloudWatch_Synthetics_artifact_encryption.html>
+- Canaries, VPC: <https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/CloudWatch_Synthetics_Canaries_VPC.html>
+- Canaries, groups: <https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/CloudWatch_Synthetics_Groups.html>
 - App monitors, access for visitors:
-  https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/CloudWatch-RUM-get-started-authorization.html
-- App monitors, metrics: https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/CloudWatch-RUM-metrics.html
+  <https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/CloudWatch-RUM-get-started-authorization.html>
+- App monitors, metrics: <https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/CloudWatch-RUM-metrics.html>
 - App monitors, extended and custom metrics:
-  https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/CloudWatch-RUM-custom-and-extended-metrics.html
+  <https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/CloudWatch-RUM-custom-and-extended-metrics.html>
 - App monitors, data protection:
-  https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/CloudWatch-RUM-data-protection.html
-- App monitors, web client settings: https://github.com/aws-observability/aws-rum-web/blob/main/docs/configuration.md
+  <https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/CloudWatch-RUM-data-protection.html>
+- App monitors, web client settings: <https://github.com/aws-observability/aws-rum-web/blob/main/docs/configuration.md>

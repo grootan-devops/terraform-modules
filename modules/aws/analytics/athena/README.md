@@ -4,7 +4,44 @@ A place to run SQL on files in S3, on tables of the Glue catalog and on S3 Table
 
 With only the required inputs you get a workgroup whose settings nobody can change from outside, that stops each query at 100 GB, and that keeps the results encrypted for 24 hours without a bucket.
 
-### Architecture & Managed Resources
+## At a glance
+
+| Fact | Value |
+| --- | --- |
+| Layer | `data` |
+| Create it | One for each team or app that asks questions with SQL |
+| Price while idle | None. You pay for the data that a query reads |
+
+## Connects to
+
+| Input | From | What for |
+| --- | --- | --- |
+| `results.bucket_arn` | `storage/s3/standard` `ready` | Keeps the results longer than 24 hours |
+| `access.table_buckets[*].arn` | `storage/s3/table` `arn` | Tables of S3 Tables that people may read |
+| `access.table_buckets[*].kms_key_arn` | `security/kms` `arn` | Reads these encrypted tables |
+| `access.buckets[*].arn` | `storage/s3/standard` `arn` | Files of normal tables |
+| `data_catalogs[*].function_arn` | `compute/lambda` `arn` | Tables of another database |
+| `identity_center.instance_arn` | `security/iam/identity-center` `instance_arn` | People log in with their company account |
+| `identity_center.role.arn` | `security/iam/role` `arn` | The role for them |
+| `kms_key_arn` | `security/kms` `arn` | Encrypts the results |
+| `alarms.sns_topic_arn` | `integration/sns` `arn` | Who gets the alarms |
+| `alerts[*].sns_topic_arn` | `integration/sns` `arn` | Who hears of a failed query |
+
+## Used by
+
+No other module takes an output of this one yet.
+
+## Values by environment
+
+| Input | dev | uat | preprod | prod |
+| --- | --- | --- | --- | --- |
+| `max_scan_gb` | `1` | `10` | `100` | `100` |
+| `force_destroy` | `true` | `false` | `false` | `false` |
+| `alarms.create` | `false` | `true` | `true` | `true` |
+
+Queries and tables have the same names in every environment, each with its own database. The low limit in dev stops an expensive query before it costs something.
+
+## Architecture & Managed Resources
 
 ```mermaid
 flowchart LR
@@ -33,7 +70,7 @@ flowchart LR
 
 It makes no database and no table: `analytics/glue` and `storage/s3/table` do.
 
-#### Choosing inputs
+### Choosing inputs
 
 | You need | Use |
 | --- | --- |
@@ -46,7 +83,7 @@ It makes no database and no table: `analytics/glue` and `storage/s3/table` do.
 | Queries that must start at once, or very many | `capacity`. **It has a fixed price per hour** |
 | Stop everything now | `enabled = false` |
 
-#### Where the results go
+### Where the results go
 
 | | `results = null` (default) | `results = { bucket_arn }` |
 | --- | --- | --- |
@@ -58,7 +95,7 @@ It makes no database and no table: `analytics/glue` and `storage/s3/table` do.
 
 A query that was stopped can leave parts in your bucket. `storage/s3/standard` removes unfinished uploads by itself.
 
-#### Rights
+### Rights
 
 Nobody gets access by itself. Attach one of the two policies to a role with `inline_policies` of `security/iam/role`:
 
@@ -82,11 +119,11 @@ Both leave out saving queries in the console: saved queries come from `saved_que
 
 In SQL a table bucket is `"s3tablescatalog/<bucket>"."<namespace>"."<table>"`.
 
-#### Writing to S3 Tables
+### Writing to S3 Tables
 
 **With an own results bucket and `customer_key`, AWS refuses `INSERT`, `UPDATE`, `DELETE` and `MERGE` on S3 Tables.** The same with `requester_pays`. For a workgroup that writes there use `encryption = "aws_key"`: this is only for the results, the table bucket keeps its own key. The AWS page speaks of workgroups with KMS encryption, and does not say if managed results with your key count too. This is not confirmed, so take `aws_key` there as well until the sandbox test has shown it.
 
-#### Own computers (`capacity`)
+### Own computers (`capacity`)
 
 | | Off (default) | `capacity` |
 | --- | --- | --- |
@@ -98,7 +135,7 @@ In SQL a table bucket is `"s3tablescatalog/<bucket>"."<namespace>"."<table>"`.
 - The provider's own resource has no link to a workgroup and starts at 24 DPUs, so the module uses `aws_cloudcontrolapi_resource`.
 - It does not exist in Tel Aviv, UAE, Bahrain and New Zealand.
 
-#### Accounts and Regions
+### Accounts and Regions
 
 | Need | How |
 | --- | --- |
@@ -107,7 +144,7 @@ In SQL a table bucket is `"s3tablescatalog/<bucket>"."<namespace>"."<table>"`.
 | Create it in another Region | `providers = { aws = aws.<alias> }`. The key must be there too |
 | Copy it to other Regions | Not needed: it holds no data. Call the module there again |
 
-#### What this module cannot set
+### What this module cannot set
 
 Checked with provider 6.75.0 on 2026-12-25.
 
@@ -115,7 +152,7 @@ Checked with provider 6.75.0 on 2026-12-25.
 | --- | --- | --- |
 | Data sources of the type `FEDERATED`, where AWS runs the connector ([issue](https://github.com/hashicorp/terraform-provider-aws/issues/41050)) | Console, "Create data source" | A connector function with `function_arn` |
 
-#### Not covered
+### Not covered
 
 | Left out | Reason |
 | --- | --- |
@@ -126,7 +163,7 @@ Checked with provider 6.75.0 on 2026-12-25.
 | Client-side encryption (`CSE_KMS`), ACLs for results | Every reader needs a special client, and AWS recommends to keep ACLs off |
 | Settings that a client may change | `enforce_workgroup_configuration` is always on, or a client could switch the encryption off |
 
-#### Lifecycle and recreation
+### Lifecycle and recreation
 
 | Change | Result |
 | --- | --- |
@@ -136,7 +173,7 @@ Checked with provider 6.75.0 on 2026-12-25.
 | `results`, `encryption`, `kms_key_arn` | In place. Results that exist stay where and how they are |
 | All other inputs | In place |
 
-### Security & Compliance Guardrails
+## Security & Compliance Guardrails
 
 - Clients cannot change the place, the encryption or the limits.
 - The policies name single tables, buckets and prefixes. `"*"` is used only for `athena:ListDataCatalogs`, `athena:ListEngineVersions`, `athena:ListWorkGroups` and `lakeformation:GetDataAccess`, which have no resource.
@@ -144,7 +181,7 @@ Checked with provider 6.75.0 on 2026-12-25.
 - Trivy rule AWS-0006 is skipped on the workgroup. It looks only at the encryption of an own results bucket. Managed results are always encrypted, and an own bucket always gets `SSE_KMS` or `SSE_S3`; the unit tests check both.
 - Use `prepared_statements` for values that come from users, so that they cannot change the SQL.
 
-#### Key policy
+### Key policy
 
 With managed results the key must let Athena in. With `security/kms`:
 
@@ -161,7 +198,7 @@ service_principals = {
 
 An own bucket needs no such statement. The role that queries also uses the key; both policies have these rights.
 
-#### Baseline features
+### Baseline features
 
 | Feature | Behaviour |
 | --- | --- |
@@ -177,7 +214,7 @@ An own bucket needs no such statement. The role that queries also uses the key; 
 | Secrets | None |
 | Cost | By TB that queries read, at least 10 MB each: [prices](https://aws.amazon.com/athena/pricing/). `max_scan_gb` stops a query, and you pay for what it read until then. `capacity` has a fixed price |
 
-#### Alarms and alerts
+### Alarms and alerts
 
 | Alarm | Fires at | What to do |
 | --- | --- | --- |
@@ -196,247 +233,21 @@ An own bucket needs no such statement. The role that queries also uses the key; 
 
 Checked on 2026-12-25: Athena is on none of the AWS lists of ending services, engine version 3 is the newest one, and no resource is deprecated in provider 6.75.0. The sandbox test has not run in AWS yet.
 
-## Usage Examples
+## Usage Example
 
-### Minimal Working Example
-
-```hcl
-provider "aws" {
-  region = "eu-west-1"
-}
-
-module "athena" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/analytics/athena?ref=<version>"
-
-  application = "shop"
-  environment = "dev"
-  name        = "analysts"
-  kms_key_arn = "arn:aws:kms:eu-west-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
-
-  access = {
-    databases = { sales = { name = "sales" } }
-    buckets   = { sales = { arn = "arn:aws:s3:::shop-dev-sales" } }
-  }
-}
-```
-
-### Complete Production Example
+The code: [`examples/main.tf`](examples/main.tf).
 
 A table bucket, a role for people and one for a pipeline, saved queries, other catalogs, own computers and alarms. A second workgroup is for people of IAM Identity Center, with results in an own bucket.
 
 These cannot be combined: `aws_key` and `kms_key_arn`; `identity_center` without `results`; `glue_catalog_id` and `function_arn` in one entry. **`capacity` costs money all the time: leave it out unless you need it.**
 
-```hcl
-provider "aws" {
-  region = "eu-west-1"
-}
-
-module "kms" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "analytics"
-
-  service_principals = {
-    athena = {
-      service         = "encryption.athena.amazonaws.com"
-      actions         = ["kms:Decrypt", "kms:DescribeKey", "kms:GenerateDataKey"]
-      source_accounts = ["111122223333"]
-      source_arns     = ["arn:aws:athena:eu-west-1:111122223333:workgroup/shop-prod-*"]
-    }
-    alarms = {
-      service         = "cloudwatch.amazonaws.com"
-      actions         = ["kms:Decrypt", "kms:GenerateDataKey"]
-      source_accounts = ["111122223333"]
-    }
-  }
-
-  key_policy_statements = {
-    s3tables-maintenance = {
-      principals = { Service = ["maintenance.s3tables.amazonaws.com"] }
-      actions    = ["kms:Decrypt", "kms:GenerateDataKey"]
-      conditions = [
-        { test = "StringLike", variable = "kms:EncryptionContext:aws:s3:arn", values = ["arn:aws:s3tables:eu-west-1:111122223333:bucket/shop-prod-lake/*"] },
-      ]
-    }
-
-    alerts-topic = {
-      principals = { Service = ["events.amazonaws.com"] }
-      actions    = ["kms:Decrypt", "kms:GenerateDataKey"]
-      conditions = [
-        { test = "StringEquals", variable = "kms:EncryptionContext:aws:sns:topicArn", values = ["arn:aws:sns:eu-west-1:111122223333:shop-prod-analytics"] },
-      ]
-    }
-  }
-}
-
-module "lake" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/s3/table?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "lake"
-  kms_key_arn = module.kms.arn
-  namespaces  = { gold = {} }
-}
-
-module "results" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/s3/standard?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "query-results"
-  kms_key_arn = module.kms.arn
-  versioning  = false
-  retention   = { delete_after_days = 30 }
-}
-
-module "alerts" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "analytics"
-  kms_key_arn = module.kms.arn
-  publishers  = { alarms = "arn:aws:cloudwatch:eu-west-1:111122223333:alarm:*" }
-
-  policy_statements = {
-    EventBridge = {
-      actions            = ["SNS:Publish"]
-      service_principals = ["events.amazonaws.com"]
-      conditions         = [{ test = "StringEquals", variable = "aws:SourceAccount", values = ["111122223333"] }]
-    }
-  }
-}
-
-module "analyst_role" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
-
-  application        = "shop"
-  environment        = "prod"
-  name               = "analyst"
-  trusted_principals = { people = { arns = ["arn:aws:iam::111122223333:role/people"] } }
-  inline_policies    = { query = { json = module.athena.user_policy_json } }
-}
-
-module "pipeline_role" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
-
-  application      = "shop"
-  environment      = "prod"
-  name             = "pipeline"
-  trusted_services = ["states.amazonaws.com"]
-  inline_policies  = { query = { json = module.athena.writer_policy_json } }
-}
-
-module "studio_role" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
-
-  application      = "shop"
-  environment      = "prod"
-  name             = "athena-studio"
-  trusted_services = ["athena.amazonaws.com"]
-}
-
-module "athena" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/analytics/athena?ref=<version>"
-
-  application    = "shop"
-  environment    = "prod"
-  name           = "analysts"
-  tags           = { Team = "data" }
-  enabled        = true
-  force_destroy  = false
-  encryption     = "customer_key"
-  kms_key_arn    = module.kms.arn
-  max_scan_gb    = 50
-  engine_version = "AUTO"
-  requester_pays = false
-
-  saved_queries = {
-    "daily sales" = {
-      database    = "sales"
-      query       = "SELECT day, sum(amount) AS amount FROM orders GROUP BY day ORDER BY day DESC LIMIT 30"
-      description = "Sales of the last 30 days."
-    }
-  }
-
-  prepared_statements = {
-    orders_of_customer = {
-      query       = "SELECT * FROM sales.orders WHERE customer_id = ?"
-      description = "All orders of one customer."
-    }
-  }
-
-  data_catalogs = {
-    lake    = { glue_catalog_id = "111122223333:s3tablescatalog/shop-prod-lake", description = "Short name of the table bucket." }
-    partner = { glue_catalog_id = "444455556666" }
-    crm     = { function_arn = "arn:aws:lambda:eu-west-1:111122223333:function:athena-crm" }
-  }
-
-  access = {
-    databases = {
-      sales   = { name = "sales", tables = ["orders", "stg_*"] }
-      partner = { name = "prices", account_id = "444455556666" }
-    }
-    table_buckets = {
-      lake = { arn = module.lake.arn, namespaces = ["gold"], kms_key_arn = module.kms.arn }
-    }
-    buckets = {
-      sales = { arn = "arn:aws:s3:::shop-prod-sales", prefix = "orders/", kms_key_arn = "arn:aws:kms:eu-west-1:111122223333:key/1e5c4d8f-9a2b-4c3d-8e4f-6a7b8c9d0e1f" }
-    }
-  }
-
-  capacity = { dpus = 24, other_workgroups = ["shop-prod-reports"] }
-
-  alarms = {
-    create        = true
-    sns_topic_arn = module.alerts.arn
-    disabled      = ["queue_seconds"]
-    thresholds    = { failed_queries = 20, scanned_gb = 1000 }
-  }
-
-  alerts = {
-    stopped = { sns_topic_arn = module.alerts.arn, events = ["cancelled"], enabled = true }
-  }
-}
-
-module "athena_studio" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/analytics/athena?ref=<version>"
-
-  application    = "shop"
-  environment    = "prod"
-  name           = "studio"
-  encryption     = "aws_key"
-  engine_version = "Athena engine version 3"
-
-  results = {
-    bucket_arn = module.results.ready.arn
-    prefix     = "studio/"
-    account_id = "111122223333"
-  }
-
-  identity_center = {
-    instance_arn  = "arn:aws:sso:::instance/ssoins-1234567890abcdef"
-    role          = { arn = module.studio_role.arn }
-    access_grants = true
-  }
-
-  access = {
-    table_buckets  = { lake = { arn = module.lake.arn } }
-    lake_formation = true
-  }
-}
-```
-
 ## Inputs Specification
 
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | --- |
-| `application` | First part of the name <application>-<environment>-<name>. Letters, digits, _ and -. A change makes a new workgroup. AWS refuses to delete the old one while it has queries, unless force_destroy is true. | `string` | `**Required**` | Yes |
-| `environment` | Environment label: dev, staging or prod. No default depends on it. | `string` | `**Required**` | Yes |
-| `name` | Last part of the name <application>-<environment>-<name>. Letters, digits, _ and -. A change makes a new workgroup. AWS refuses to delete the old one while it has queries, unless force_destroy is true. | `string` | `**Required**` | Yes |
+| `application` | First part of the name `<application>-<environment>-<name>`. Letters, digits, _and -. A change makes a new workgroup. AWS refuses to delete the old one while it has queries, unless force_destroy is true. | `string` | `**Required**` | Yes |
+| `environment` | Environment label: sandbox, dev, test, qa, uat, staging, preprod or prod. No default depends on it. | `string` | `**Required**` | Yes |
+| `name` | Last part of the name `<application>-<environment>-<name>`. Letters, digits, _and -. A change makes a new workgroup. AWS refuses to delete the old one while it has queries, unless force_destroy is true. | `string` | `**Required**` | Yes |
 | `tags` | Additional tags. At most 46. The governance tags Application, Environment, Name and ManagedBy always win. | `map(string)` | `{}` | No |
 | `enabled` | Let the workgroup run queries. false stops new queries, such as when costs run away, and keeps everything else. | `bool` | `true` | No |
 | `force_destroy` | Delete the workgroup also when it has saved queries or a history of queries. false (default) lets AWS refuse it. The data and the tables are never deleted. | `bool` | `false` | No |
@@ -445,11 +256,11 @@ module "athena_studio" {
 | `max_scan_gb` | Most data that one query may read, in GB (1 GB = 1073741824 bytes). Athena stops the query there, and you pay for what it read. 100 by default. Null sets no limit. | `number` | `100` | No |
 | `engine_version` | AUTO (default) lets AWS move the workgroup to a newer engine when its queries fit, or "Athena engine version 3", the newest one, to stay on it. | `string` | `"AUTO"` | No |
 | `requester_pays` | Let queries read buckets whose owner lets the reader pay (Requester Pays). Athena then cannot write to S3 Tables. | `bool` | `false` | No |
-| `results` | Own bucket for the query results: bucket_arn, prefix (<name of the workgroup>/ by default) with / at the end, and account_id of its owner (this account). Null (default): AWS keeps the results for 24 hours at no cost, without a bucket. Take an own bucket to keep results longer, to use old results again, or with identity_center. | `object({...})` | `null` | No |
+| `results` | Own bucket for the query results: bucket_arn, prefix (`<name of the workgroup>/` by default) with / at the end, and account_id of its owner (this account). Null (default): AWS keeps the results for 24 hours at no cost, without a bucket. Take an own bucket to keep results longer, to use old results again, or with identity_center. | `object({...})` | `null` | No |
 | `identity_center` | Let people of IAM Identity Center query with their own identity, from EMR Studio or SageMaker Unified Studio, not from the Athena console. instance_arn of Identity Center, role = { arn } that Athena uses for them, and access_grants = true to write each result with S3 Access Grants into a folder of the user. Needs results. A change makes a new workgroup. | `object({...})` | `null` | No |
 | `saved_queries` | Queries that everybody in the workgroup finds in the console, by name: database, query (SQL, such as file("daily_sales.sql")) and description. A change makes the saved query again with a new ID. | `map(object({...}))` | `{}` | No |
-| `prepared_statements` | Queries with ? for values that the caller gives, by name: query and description. An app or person runs them with EXECUTE <name> USING <values>, so that values cannot change the SQL. | `map(object({...}))` | `{}` | No |
-| `data_catalogs` | More places to query, by the name that you write in SQL. The name must be new in the whole account and Region. Exactly one of glue_catalog_id, the account ID of a Glue catalog of another account, or <account ID>:s3tablescatalog/<bucket> for a short name of a table bucket, and function_arn, the Lambda function of a connector for another database. description is optional. | `map(object({...}))` | `{}` | No |
+| `prepared_statements` | Queries with ? for values that the caller gives, by name: query and description. An app or person runs them with EXECUTE `<name>` USING `<values>`, so that values cannot change the SQL. | `map(object({...}))` | `{}` | No |
+| `data_catalogs` | More places to query, by the name that you write in SQL. The name must be new in the whole account and Region. Exactly one of glue_catalog_id, the account ID of a Glue catalog of another account, or `<account ID>:s3tablescatalog/<bucket>` for a short name of a table bucket, and function_arn, the Lambda function of a connector for another database. description is optional. | `map(object({...}))` | `{}` | No |
 | `access` | What user_policy_json and writer_policy_json allow, by your own labels. databases of the Glue catalog: name, tables (all) and account_id (this account). table_buckets of S3 Tables: arn, namespaces (all) and kms_key_arn. buckets with the files of the databases: arn, prefix (all) and kms_key_arn. lake_formation = true when Lake Formation decides about the table buckets: the policies then ask it for access in place of the rights on S3 Tables. This input only writes the policies. It gives nobody access by itself. | `object({...})` | `{}` | No |
 | `capacity` | Own computers for the queries, for a fixed price per hour, in place of a price for the data that is read: dpus, 4 to 1000, and other_workgroups, up to 19 names of workgroups that share them. Null (default) is off. **You pay from the apply until it is removed, also without queries.** | `object({...})` | `null` | No |
 | `alarms` | CloudWatch alarms, off by default: set create = true. Keys: failed_queries (10 in 5 minutes), queue_seconds (60, a query waited that long, for 15 minutes), and scanned_gb, all queries together in one hour, which exists only with an entry in thresholds. | `object({...})` | `{}` | No |
@@ -496,11 +307,11 @@ With `identity_center` you also must give people access to the workgroup in IAM 
 
 ## AWS References
 
-- Managed results: https://docs.aws.amazon.com/athena/latest/ug/managed-results.html
-- Limits for data: https://docs.aws.amazon.com/athena/latest/ug/workgroups-setting-control-limits-cloudwatch.html
-- S3 Tables: https://docs.aws.amazon.com/athena/latest/ug/gdc-register-s3-table-bucket-cat.html
-- Policies: https://docs.aws.amazon.com/athena/latest/ug/example-policies-workgroup.html
-- Rights on tables: https://docs.aws.amazon.com/athena/latest/ug/fine-grained-access-to-glue-resources.html
-- Own computers: https://docs.aws.amazon.com/athena/latest/ug/capacity-management.html
-- Metrics: https://docs.aws.amazon.com/athena/latest/ug/query-metrics-viewing.html
-- Events: https://docs.aws.amazon.com/athena/latest/ug/athena-events.html
+- Managed results: <https://docs.aws.amazon.com/athena/latest/ug/managed-results.html>
+- Limits for data: <https://docs.aws.amazon.com/athena/latest/ug/workgroups-setting-control-limits-cloudwatch.html>
+- S3 Tables: <https://docs.aws.amazon.com/athena/latest/ug/gdc-register-s3-table-bucket-cat.html>
+- Policies: <https://docs.aws.amazon.com/athena/latest/ug/example-policies-workgroup.html>
+- Rights on tables: <https://docs.aws.amazon.com/athena/latest/ug/fine-grained-access-to-glue-resources.html>
+- Own computers: <https://docs.aws.amazon.com/athena/latest/ug/capacity-management.html>
+- Metrics: <https://docs.aws.amazon.com/athena/latest/ug/query-metrics-viewing.html>
+- Events: <https://docs.aws.amazon.com/athena/latest/ug/athena-events.html>

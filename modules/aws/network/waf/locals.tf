@@ -122,7 +122,24 @@ locals {
       labels    = var.rules[split("|", entry)[1]].labels
       statement = length(local.condition_statements[split("|", entry)[1]]) == 1 ? local.condition_statements[split("|", entry)[1]][0] : "{\"AndStatement\":{\"Statements\":[${join(",", local.condition_statements[split("|", entry)[1]])}]}}"
     }],
+    length(var.upload_paths) == 0 ? [] : [{ name = "large-bodies", action = try(var.managed_rules.common.count_only, false) ? "count" : "block", labels = [], statement = local.large_body_statement }],
   )
+
+  upload_path_statements = [
+    for path in var.upload_paths : jsonencode({ ByteMatchStatement = { SearchString = lower(path), PositionalConstraint = "STARTS_WITH", FieldToMatch = { UriPath = {} }, TextTransformations = [{ Priority = 0, Type = "LOWERCASE" }] } })
+  ]
+
+  large_body_statement = join("", [
+    "{\"AndStatement\":{\"Statements\":[",
+    jsonencode({ SizeConstraintStatement = { ComparisonOperator = "GT", Size = 8192, FieldToMatch = { Body = { OversizeHandling = "MATCH" } }, TextTransformations = [{ Priority = 0, Type = "NONE" }] } }),
+    ",{\"NotStatement\":{\"Statement\":",
+    length(local.upload_path_statements) == 1 ? local.upload_path_statements[0] : "{\"OrStatement\":{\"Statements\":[${join(",", local.upload_path_statements)}]}}",
+    "}}]}}",
+  ])
+
+  managed_actions = {
+    for key, set in var.managed_rules : key => merge(key == "common" && length(var.upload_paths) > 0 ? { SizeRestrictions_BODY = "count" } : {}, set.actions)
+  }
 
   own_rules_json = "[${join(",", [
     for position, rule in local.own_rules : join("", [
@@ -132,7 +149,7 @@ locals {
     ])
   ])}]"
 
-  has_own_rules = length(var.allowed_ips) + length(var.blocked_ips) + length(var.blocked_countries) + length(var.only_countries) + length(var.rate_limits) + length(var.rules) > 0
+  has_own_rules = length(var.allowed_ips) + length(var.blocked_ips) + length(var.blocked_countries) + length(var.only_countries) + length(var.rate_limits) + length(var.rules) + length(var.upload_paths) > 0
 
   capacity = sum(concat([0], [for key in keys(var.managed_rules) : local.managed_rule_sets[key].capacity], local.has_own_rules ? [var.own_rules_capacity] : []))
 

@@ -213,7 +213,7 @@ run "null_fields" {
     functions      = { orders = { arn = "arn:aws:lambda:us-east-1:111122223333:function:orders:live", create_permission = null } }
     routes         = { "GET /orders" = { authorizer = "none", function = "orders", scopes = null, api_key_required = null, operation_name = null, description = null, parameters = null, body_model = null, cache_key_parameters = null, timeout_seconds = null, cache_seconds = null, throttling = null, stream = null, http = null, sqs = null, step_functions = null, event_bus = null, aws_service = null, mock = null } }
     endpoint       = { type = "REGIONAL", vpc_endpoints = null, ip_address_type = null, security_policy = null, strict = null }
-    access         = { principals = null, organization_id = null, ip_ranges = null, vpc_endpoint_ids = null, policy = null }
+    access         = { principals = null, organization_ids = null, ip_ranges = null, vpc_endpoint_ids = null, policy = null }
     access_logs    = { create = null, retention_in_days = null, format = null, firehose = null }
     execution_logs = { create = null, retention_in_days = null, level = null, full_messages = null }
     alarms         = { create = null, sns_topic_arn = null, disabled = null, thresholds = null }
@@ -800,14 +800,14 @@ run "access" {
   state_key = "access"
 
   variables {
-    access = { principals = ["444455556666", "arn:aws:iam::777788889999:role/caller"], organization_id = "o-a1b2c3d4e5", ip_ranges = ["203.0.113.0/24", "2001:db8::/32"] }
+    access = { principals = ["444455556666", "arn:aws:iam::777788889999:role/caller"], organization_ids = ["o-f6g7h8i9j0", "o-a1b2c3d4e5"], ip_ranges = ["203.0.113.0/24", "2001:db8::/32"] }
   }
 
   assert {
     condition = jsondecode(aws_api_gateway_rest_api_policy.this.policy).Statement == [
       { Sid = "AllowRoutesWithoutIam", Effect = "Allow", Principal = "*", Action = "execute-api:Invoke", Resource = "arn:aws:execute-api:us-east-1:111122223333:a1b2c3d4e5/*" },
       { Sid = "AllowPrincipals", Effect = "Allow", Principal = { AWS = ["arn:aws:iam::444455556666:root", "arn:aws:iam::777788889999:role/caller"] }, Action = "execute-api:Invoke", Resource = "arn:aws:execute-api:us-east-1:111122223333:a1b2c3d4e5/*" },
-      { Sid = "AllowOrganization", Effect = "Allow", Principal = { AWS = "*" }, Action = "execute-api:Invoke", Resource = "arn:aws:execute-api:us-east-1:111122223333:a1b2c3d4e5/*", Condition = { StringEquals = { "aws:PrincipalOrgID" = "o-a1b2c3d4e5" }, StringNotEquals = { "aws:PrincipalAccount" = "111122223333" } } },
+      { Sid = "AllowOrganizations", Effect = "Allow", Principal = { AWS = "*" }, Action = "execute-api:Invoke", Resource = "arn:aws:execute-api:us-east-1:111122223333:a1b2c3d4e5/*", Condition = { StringEquals = { "aws:PrincipalOrgID" = ["o-a1b2c3d4e5", "o-f6g7h8i9j0"] }, StringNotEquals = { "aws:PrincipalAccount" = "111122223333" } } },
       { Sid = "DenyOtherAddresses", Effect = "Deny", Principal = "*", Action = "execute-api:Invoke", Resource = "arn:aws:execute-api:us-east-1:111122223333:a1b2c3d4e5/*", Condition = { NotIpAddress = { "aws:SourceIp" = ["203.0.113.0/24", "2001:db8::/32"] } } },
     ]
     error_message = "The policy names exactly the given accounts, organization and addresses, and opens nothing for roles of the own account."
@@ -1246,7 +1246,7 @@ run "reject_environment" {
   command = plan
 
   variables {
-    environment = "test"
+    environment = "production"
   }
 
   expect_failures = [var.environment]
@@ -2035,7 +2035,7 @@ run "reject_access_organization" {
   command = plan
 
   variables {
-    access = { organization_id = "shop" }
+    access = { organization_ids = ["shop"] }
   }
 
   expect_failures = [var.access]

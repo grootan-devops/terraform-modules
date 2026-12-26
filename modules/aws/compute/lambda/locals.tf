@@ -1,5 +1,5 @@
 locals {
-  name       = "${var.application}-${var.environment}-${var.name}"
+  name       = coalesce(var.function_name, "${var.application}-${var.environment}-${var.name}")
   short_name = length(local.name) <= 40 ? local.name : "${substr(local.name, 0, 31)}-${substr(sha256(local.name), 0, 8)}"
 
   governance_tags = {

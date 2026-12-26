@@ -18,7 +18,7 @@ resource "aws_vpclattice_auth_policy" "service" {
   lifecycle {
     precondition {
       condition     = length(local.service_policies_json[each.key]) <= 10240
-      error_message = "The auth policy of the service ${each.key} has ${length(local.service_policies_json[each.key])} characters. AWS allows 10 KB. Use access.organization_id or access.account_ids instead of many roles."
+      error_message = "The auth policy of the service ${each.key} has ${length(local.service_policies_json[each.key])} characters. AWS allows 10 KB. Use access.organization_ids or access.account_ids instead of many roles."
     }
   }
 }

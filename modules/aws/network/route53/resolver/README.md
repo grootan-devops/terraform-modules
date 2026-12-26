@@ -5,7 +5,50 @@ works alone, so a VPC can have query logs without a paid endpoint.
 
 With only the required inputs it creates nothing.
 
-### Architecture & Managed Resources
+## At a glance
+
+| Fact | Value |
+| --- | --- |
+| Layer | `network` |
+| Create it | Query logs and settings for each VPC. `endpoints` once for all VPCs of a Region |
+| Price while idle | Each address of an endpoint by the hour. Rules and query logs have no fixed price |
+
+## Connects to
+
+| Input | From | What for |
+| --- | --- | --- |
+| `endpoints[*].subnet_ids` | `network/vpc` `subnet_ids` | Two zones, in a private tier |
+| `endpoints[*].security_group_ids` | `network/security-group` `id` | Who may ask, on port 53 |
+| `rules[*].vpc_ids[*]` | `network/vpc` `id` | Networks that use the rule |
+| `shared_rules[*].rule_id` | `network/route53/resolver` `rule_ids` | A rule of the network account |
+| `shared_rules[*].vpc_ids[*]` | `network/vpc` `id` | Networks that use the shared rule |
+| `vpc_settings[*].vpc_id` | `network/vpc` `id` | DNSSEC checks and reverse names of a network |
+| `query_logs.vpc_ids[*]` | `network/vpc` `id` | Networks whose queries are logged |
+| `query_logs.destination.arn` | `storage/s3/standard` `arn`, `analytics/firehose` `arn` | The log in a bucket or stream, in place of CloudWatch |
+| `shared_query_logs[*].config_id` | `network/route53/resolver` `query_log_config_id` | A log that another account owns |
+| `shared_query_logs[*].vpc_ids[*]` | `network/vpc` `id` | Networks that write to it |
+| `kms_key_arn` | `security/kms` `arn` | Encrypts the query log |
+| `alarms.sns_topic_arn` | `integration/sns` `arn` | Who gets the alarms |
+
+## Used by
+
+| Output | Goes to |
+| --- | --- |
+| `query_log_config_arn` | `network/route53/profile` `query_log_configs` |
+| `query_log_config_id` | `network/route53/resolver` `shared_query_logs[*].config_id` |
+| `rule_arns` | `network/route53/profile` `resolver_rules`, `security/ram` `shares[*].resource_arns` |
+| `rule_ids` | `network/route53/resolver` `shared_rules[*].rule_id` |
+
+## Values by environment
+
+| Input | dev | uat | preprod | prod |
+| --- | --- | --- | --- | --- |
+| `query_logs.create` | `true` | `true` | `true` | `true` |
+| `query_logs.retention_in_days` | `3` | `14` | `30` | `90` |
+
+Query logs are on everywhere: they show which name a hacked app asks for. `endpoints` only when a data centre must resolve names of AWS, or the other way round. One pair serves all environments.
+
+## Architecture & Managed Resources
 
 ```mermaid
 flowchart LR
@@ -38,7 +81,7 @@ flowchart LR
 
 DNS Firewall is its own module: [`network/route53/dns-firewall`](../dns-firewall/README.md).
 
-#### Choosing inputs
+### Choosing inputs
 
 | You need | Use |
 | --- | --- |
@@ -50,7 +93,7 @@ DNS Firewall is its own module: [`network/route53/dns-firewall`](../dns-firewall
 | To see every DNS query | `query_logs` |
 | VPCs refuse false answers for signed domains | `vpc_settings` with `dnssec_validation = true` |
 
-#### Connect it with your networks
+### Connect it with your networks
 
 - **Endpoint:** `subnet_ids = module.vpc.subnet_ids["private"]` in at least two zones, and `security_group_ids` from `network/security-group`. An inbound group
   needs UDP and TCP 53 from your data centre, an outbound group UDP and TCP 53 to your DNS servers. DoH needs TCP 443.
@@ -61,24 +104,24 @@ DNS Firewall is its own module: [`network/route53/dns-firewall`](../dns-firewall
 - **No loops:** never forward a domain to a server that forwards it back to your inbound endpoint.
 - A rule wins over a private zone with the same name.
 
-#### One for many, or one each?
+### One for many, or one each?
 
 **One pair of endpoints serves all VPCs and accounts in a Region.** Each address is paid by the hour, also without queries. Make them once in the network
 account and share the rules. Make a second pair only for networks that must never meet.
 
-#### Protocols
+### Protocols
 
 `Do53` is plain DNS, and the default because most DNS servers speak only that. The queries travel inside your VPN or line. `DoH` encrypts them; the other side must
 speak it. To change an inbound endpoint, first allow both, move your servers, then remove `Do53`. AWS refuses a direct change.
 
-#### Query logs
+### Query logs
 
 - They hold each query, the VPC, the server that asked and the answer. That can show what people do, so say who may read them.
 - `destination = { arn }` writes to a bucket, a Firehose stream or a log group of yours. For many queries AWS recommends a bucket.
 - One configuration can log VPCs of many accounts: share `query_log_config_arn` with `security/ram`, and use `shared_query_logs` there.
 - AWS adds a resource policy in CloudWatch Logs by itself, for names under `/aws/vendedlogs/`.
 
-#### Accounts and Regions
+### Accounts and Regions
 
 | Need | How |
 | --- | --- |
@@ -87,7 +130,7 @@ speak it. To change an inbound endpoint, first allow both, move your servers, th
 | Create it in another Region | One call for each Region: everything here is Regional |
 | Copy it to other Regions | Not supported by AWS. Call the module again |
 
-#### What this module cannot set
+### What this module cannot set
 
 Checked with provider 6.75.0 on 2026-12-24.
 
@@ -97,19 +140,19 @@ Checked with provider 6.75.0 on 2026-12-24.
 | Server name (SNI) of a DoH target | API | Only for servers that ask for it |
 | DNS64 and IPv6 internet access of an endpoint | Console or API | |
 
-#### What Terraform does not show
+### What Terraform does not show
 
 - Rules, VPCs and logs that somebody added by hand.
 - A shared rule that its owner deleted: the next plan wants to join the VPC again, and that fails.
 
-### Security & Compliance Guardrails
+## Security & Compliance Guardrails
 
 - The module opens no port: the rules are in your security groups.
 - AWS refuses queries to an endpoint from the public internet over IPv6. The addresses are private.
 - Wrong combinations fail at plan: a rule to an inbound endpoint, a target with a protocol that the endpoint does not speak, fixed addresses that do
   not fit the subnets.
 
-#### Baseline features
+### Baseline features
 
 | Feature | Behaviour |
 | --- | --- |
@@ -125,7 +168,7 @@ Checked with provider 6.75.0 on 2026-12-24.
 | Secrets | None. |
 | Cost | Each address of an endpoint per hour, each query through it, and the logs. `address_metrics` and `target_metrics` cost extra. |
 
-#### Alarms
+### Alarms
 
 | Key | Default | Fires when |
 | --- | --- | --- |
@@ -143,268 +186,20 @@ Checked with provider 6.75.0 on 2026-12-24.
 Checked on 2026-12-24: no resource is deprecated in provider 6.75.0, and the Resolver (now "Route 53 VPC Resolver") is on none of the AWS maintenance,
 sunset or shutdown lists. The sandbox test has not run in AWS yet.
 
-## Usage Examples
+## Usage Example
 
-### Minimal Working Example
-
-```hcl
-provider "aws" {
-  region = "eu-west-1"
-}
-
-module "resolver" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/route53/resolver?ref=<version>"
-
-  application = "shop"
-  environment = "dev"
-  name        = "dns"
-
-  vpc_settings = {
-    main = { vpc_id = "vpc-0123456789abcdef0", dnssec_validation = true }
-  }
-}
-```
-
-### Complete Production Example
+The code: [`examples/main.tf`](examples/main.tf).
 
 The network account has the endpoints in a hub VPC, a private zone that the data centre can use, and shares its rule and its query log with a workload account.
 
 These cannot be combined: `endpoint` and `endpoint_id`; `SYSTEM` with `targets`; `DoH` and `DoH-FIPS`; `encryption = "aws_key"` and `kms_key_arn`.
-
-```hcl
-provider "aws" {
-  region = "eu-west-1"
-}
-
-provider "aws" {
-  alias  = "us_east_1"
-  region = "us-east-1"
-}
-
-provider "aws" {
-  alias  = "workload"
-  region = "eu-west-1"
-
-  assume_role {
-    role_arn = "arn:aws:iam::444455556666:role/terraform"
-  }
-}
-
-module "kms" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-
-  application = "platform"
-  environment = "prod"
-  name        = "dns"
-
-  service_principals = {
-    alarms = {
-      service         = "cloudwatch.amazonaws.com"
-      actions         = ["kms:GenerateDataKey", "kms:Decrypt"]
-      source_accounts = ["111122223333"]
-    }
-  }
-
-  key_policy_statements = {
-    logs = {
-      principals = { Service = ["logs.eu-west-1.amazonaws.com"] }
-      actions    = ["kms:Encrypt", "kms:Decrypt", "kms:ReEncryptFrom", "kms:ReEncryptTo", "kms:GenerateDataKey", "kms:GenerateDataKeyWithoutPlaintext", "kms:DescribeKey"]
-      conditions = [{ test = "ArnLike", variable = "kms:EncryptionContext:aws:logs:arn", values = ["arn:aws:logs:eu-west-1:111122223333:log-group:/aws/vendedlogs/route53resolver/platform-prod-*"] }]
-    }
-  }
-}
-
-module "alerts" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
-
-  application = "platform"
-  environment = "prod"
-  name        = "dns-alerts"
-  kms_key_arn = module.kms.arn
-  publishers  = { alarms = "arn:aws:cloudwatch:eu-west-1:111122223333:alarm:*" }
-}
-
-module "hub_vpc" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/vpc?ref=<version>"
-
-  application = "platform"
-  environment = "prod"
-  name        = "hub"
-  cidr_block  = "10.0.0.0/16"
-  encryption  = "aws_key"
-
-  subnets = {
-    private = {
-      type        = "private"
-      cidr_blocks = { "eu-west-1a" = "10.0.0.0/24", "eu-west-1b" = "10.0.1.0/24" }
-    }
-  }
-}
-
-module "inbound_security_group" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/security-group?ref=<version>"
-
-  application = "platform"
-  environment = "prod"
-  name        = "dns-inbound"
-  vpc_id      = module.hub_vpc.id
-
-  ingress = {
-    dns_udp   = { cidr_ipv4 = "192.168.0.0/16", protocol = "udp", from_port = 53, to_port = 53, description = "DNS from the data centre" }
-    dns_tcp   = { cidr_ipv4 = "192.168.0.0/16", protocol = "tcp", from_port = 53, to_port = 53, description = "Large DNS answers for the data centre" }
-    dns_https = { cidr_ipv4 = "192.168.0.0/16", protocol = "tcp", from_port = 443, to_port = 443, description = "DNS over HTTPS from the data centre" }
-  }
-}
-
-module "outbound_security_group" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/security-group?ref=<version>"
-
-  application = "platform"
-  environment = "prod"
-  name        = "dns-outbound"
-  vpc_id      = module.hub_vpc.id
-
-  egress = {
-    dns_udp   = { cidr_ipv4 = "192.168.0.0/24", protocol = "udp", from_port = 53, to_port = 53, description = "DNS to the data centre" }
-    dns_tcp   = { cidr_ipv4 = "192.168.0.0/24", protocol = "tcp", from_port = 53, to_port = 53, description = "Large DNS answers of the data centre" }
-    dns_https = { cidr_ipv4 = "192.168.0.0/24", protocol = "tcp", from_port = 443, to_port = 443, description = "DNS over HTTPS to the data centre" }
-  }
-}
-
-module "resolver" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/route53/resolver?ref=<version>"
-
-  application = "platform"
-  environment = "prod"
-  name        = "dns"
-  kms_key_arn = module.kms.arn
-  tags        = { Team = "network" }
-
-  endpoints = {
-    inbound = {
-      direction          = "INBOUND"
-      subnet_ids         = module.hub_vpc.subnet_ids["private"]
-      security_group_ids = [module.inbound_security_group.id]
-      protocols          = ["Do53", "DoH"]
-      fixed_ips          = [{ ip = "10.0.0.10" }, { ip = "10.0.1.10" }]
-      address_metrics    = true
-    }
-    outbound = {
-      direction          = "OUTBOUND"
-      subnet_ids         = module.hub_vpc.subnet_ids["private"]
-      security_group_ids = [module.outbound_security_group.id]
-      protocols          = ["Do53", "DoH"]
-      target_metrics     = true
-    }
-  }
-
-  rules = {
-    corp = {
-      domain_name = "corp.example.com"
-      endpoint    = "outbound"
-      targets     = [{ ip = "192.168.0.2" }, { ip = "192.168.0.3", protocol = "DoH" }]
-      vpc_ids     = { hub = module.hub_vpc.id }
-    }
-    cloud = {
-      domain_name = "cloud.corp.example.com"
-      type        = "SYSTEM"
-      vpc_ids     = { hub = module.hub_vpc.id }
-    }
-  }
-
-  vpc_settings = {
-    hub = { vpc_id = module.hub_vpc.id, dnssec_validation = true, reverse_dns = true }
-  }
-
-  query_logs = {
-    create            = true
-    vpc_ids           = { hub = module.hub_vpc.id }
-    retention_in_days = 3
-  }
-
-  alarms = {
-    create        = true
-    sns_topic_arn = module.alerts.arn
-    disabled      = ["inbound_unhealthy_addresses"]
-    thresholds    = { outbound_capacity = 2 }
-  }
-}
-
-module "private_zone" {
-  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/route53/zone?ref=<version>"
-  providers = { aws = aws, aws.us_east_1 = aws.us_east_1 }
-
-  application = "platform"
-  environment = "prod"
-  name        = "cloud"
-  domain_name = "cloud.corp.example.com"
-  type        = "private"
-  main_vpc    = { id = module.hub_vpc.id }
-
-  records = {
-    wiki = { description = "Wiki, also for the data centre through the inbound endpoint", name = "wiki", type = "A", values = ["10.0.0.50"] }
-  }
-}
-
-module "ram" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/ram?ref=<version>"
-
-  application = "platform"
-  environment = "prod"
-  name        = "dns"
-
-  shares = {
-    dns = {
-      resource_arns = [module.resolver.rule_arns["corp"], module.resolver.query_log_config_arn]
-      share_with    = ["444455556666"]
-    }
-  }
-}
-
-module "workload_vpc" {
-  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/vpc?ref=<version>"
-  providers = { aws = aws.workload }
-
-  application = "shop"
-  environment = "prod"
-  name        = "app"
-  cidr_block  = "10.1.0.0/16"
-  encryption  = "aws_key"
-
-  subnets = {
-    private = {
-      type        = "private"
-      cidr_blocks = { "eu-west-1a" = "10.1.0.0/24", "eu-west-1b" = "10.1.1.0/24" }
-    }
-  }
-}
-
-module "workload_resolver" {
-  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/route53/resolver?ref=<version>"
-  providers = { aws = aws.workload }
-
-  application = "shop"
-  environment = "prod"
-  name        = "dns"
-
-  shared_rules = {
-    corp = { rule_id = module.resolver.rule_ids["corp"], vpc_ids = { app = module.workload_vpc.id } }
-  }
-
-  shared_query_logs = {
-    central = { config_id = module.resolver.query_log_config_id, vpc_ids = { app = module.workload_vpc.id } }
-  }
-
-  depends_on = [module.ram]
-}
-```
 
 ## Inputs Specification
 
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | --- |
 | `application` | First part of every name. | `string` | `**Required**` | Yes |
-| `environment` | `dev`, `staging` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
+| `environment` | `sandbox`, `dev`, `test`, `qa`, `uat`, `staging`, `preprod` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
 | `name` | Last part of every name. | `string` | `**Required**` | Yes |
 | `tags` | Extra tags, at most 46. | `map(string)` | `{}` | No |
 | `endpoints` | Key to `{ direction, subnet_ids, security_group_ids, ip_type = "IPV4", protocols = ["Do53"], fixed_ips = [], address_metrics = false, target_metrics = false }`. | `map(object({...}))` | `{}` | No |
@@ -463,9 +258,9 @@ AWS [quotas](https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/DNSLimita
 
 ## AWS References
 
-- Overview: https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/resolver.html
-- Inbound settings: https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/resolver-forwarding-inbound-queries-values.html
-- Outbound settings: https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/resolver-forwarding-outbound-queries-endpoint-values.html
-- Rules: https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/resolver-forwarding-outbound-queries-rule-values.html
-- Query logs: https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/resolver-query-logs-choosing-target-resource.html
-- Metrics: https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/monitoring-resolver-with-cloudwatch.html
+- Overview: <https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/resolver.html>
+- Inbound settings: <https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/resolver-forwarding-inbound-queries-values.html>
+- Outbound settings: <https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/resolver-forwarding-outbound-queries-endpoint-values.html>
+- Rules: <https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/resolver-forwarding-outbound-queries-rule-values.html>
+- Query logs: <https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/resolver-query-logs-choosing-target-resource.html>
+- Metrics: <https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/monitoring-resolver-with-cloudwatch.html>

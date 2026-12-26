@@ -6,7 +6,38 @@ workflow, a message, or any other AWS API call. It runs every few minutes, at a 
 With only the required inputs you get an empty group. Each schedule has 24 hours of retries, an input that is encrypted with your KMS key,
 and a role that can reach only the targets that you name.
 
-### Architecture & Managed Resources
+## At a glance
+
+| Fact | Value |
+| --- | --- |
+| Layer | `app` |
+| Create it | One for the schedules of an app |
+| Price while idle | None. You pay for each start, after many free ones |
+
+## Connects to
+
+| Input | From | What for |
+| --- | --- | --- |
+| `schedules[*].target.arn` | `compute/lambda` `alias_arn`, `integration/sqs` `arn`, `integration/step-functions` `arn`, `integration/sns` `arn` | What starts |
+| `schedules[*].target.kms_key_arn` | `security/kms` `arn` | Writes to an encrypted target |
+| `schedules[*].dead_letter_queue.arn` | `integration/sqs` `arn` | Starts that failed again and again |
+| `schedules[*].dead_letter_queue.kms_key_arn` | `security/kms` `arn` | Writes to that queue |
+| `kms_key_arn` | `security/kms` `arn` | Encrypts the input |
+| `alarms.sns_topic_arn` | `integration/sns` `arn` | Who gets the alarms |
+
+## Used by
+
+No other module takes an output of this one yet.
+
+## Values by environment
+
+| Input | dev | uat | preprod | prod |
+| --- | --- | --- | --- | --- |
+| `alarms.create` | `false` | `true` | `true` | `true` |
+
+The schedules exist in every environment. In dev set `enabled = false` for the ones that nobody needs there, or run them less often.
+
+## Architecture & Managed Resources
 
 ```mermaid
 flowchart LR
@@ -30,7 +61,7 @@ flowchart LR
 For events, such as "a file was uploaded", use [`eventbridge/rules`](../rules) or [`eventbridge/event-bus`](../event-bus). Scheduled rules of
 EventBridge are legacy: this module replaces them.
 
-#### When it runs
+### When it runs
 
 | `expression` | Meaning |
 | --- | --- |
@@ -48,7 +79,7 @@ EventBridge are legacy: this module replaces them.
   after the run. It is made for apps that create schedules themselves.
 - **AWS can start a run more than once**, for example after a timeout. The target must accept that.
 
-#### Fields of a schedule
+### Fields of a schedule
 
 | Field | Default | Meaning |
 | --- | --- | --- |
@@ -62,7 +93,7 @@ EventBridge are legacy: this module replaces them.
 | `dead_letter_queue` | `null` | `{ arn, kms_key_arn }` |
 | `target` | Required | `type`, `arn`, `input`, `kms_key_arn`, `pass_role_arns`, and the settings of the type, see [Targets](#targets) |
 
-#### Targets
+### Targets
 
 | `type` | `arn` | Own settings | `input` |
 | --- | --- | --- | --- |
@@ -104,7 +135,7 @@ target = {
 - **AWS does not check `input` at apply.** A wrong parameter fails at every run. Try it with `at()` and a `dead_letter_queue` first.
 - If the call hands over a role, add it to `pass_role_arns`.
 
-#### Failed runs
+### Failed runs
 
 AWS tries 185 times in 24 hours by default (`retry`). For a job that must run now or not at all, set a shorter `max_age_seconds`.
 
@@ -114,7 +145,7 @@ AWS tries 185 times in 24 hours by default (`retry`). For a job that must run no
   `integration/sqs`.
 - A success means that the target took the call. If the function or task fails later, only its own logs and alarms show it.
 
-#### Key policy
+### Key policy
 
 Your key encrypts only `input`. AWS uses it with the rights of others, so no statement for this is needed when the key trusts IAM of the account, as
 `security/kms` does.
@@ -125,7 +156,7 @@ Your key encrypts only `input`. AWS uses it with the rights of others, so no sta
 | The role that runs Terraform | `kms:DescribeKey`, `kms:GenerateDataKey`, `kms:Decrypt` |
 | `scheduler.amazonaws.com` | `kms:Decrypt`, `kms:GenerateDataKey` on the key of an encrypted dead-letter queue. AWS asks for it in its troubleshooting guide, also when the role has the right. If both are really needed is not confirmed |
 
-#### Accounts and Regions
+### Accounts and Regions
 
 | Need | How |
 | --- | --- |
@@ -134,7 +165,7 @@ Your key encrypts only `input`. AWS uses it with the rights of others, so no sta
 | Create it in another Region | One call for each Region: `providers = { aws = aws.<alias> }`, with a key of that Region. Targets are in the same Region |
 | Copy it to other Regions | Not supported by AWS. A second call in another Region would run everything twice: keep it with `enabled = false` until you need it |
 
-#### Argument coverage
+### Argument coverage
 
 Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that sets it.
 
@@ -153,7 +184,7 @@ Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that s
 | | `name_prefix` | Not used |
 | All | `region` | Not an input: the Region of the provider |
 
-#### Not covered
+### Not covered
 
 | Left out | Reason |
 | --- | --- |
@@ -162,7 +193,7 @@ Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that s
 | A group that exists already, and the group `default` | The role trusts one group, and the alarms watch one group. Both work only when the group belongs to this call |
 | Scheduled rules (`aws_cloudwatch_event_rule` with `schedule_expression`) | Legacy. This module replaces them |
 
-#### What this module cannot set
+### What this module cannot set
 
 The Terraform provider cannot set this (checked with 6.75.0 on 2026-12-24).
 
@@ -170,19 +201,19 @@ The Terraform provider cannot set this (checked with 6.75.0 on 2026-12-24).
 | --- | --- | --- |
 | A new Custom Event Bus as the target (`EventBridgePutEventsV2Parameters`, `EventBridgePutRawEventsParameters`) | AWS CLI, or send to the `default` bus and let a rule of `eventbridge/rules` pass it on to the new bus: target type `event-bus` with the ARN of the new bus and its key in `kms_key_arn` | The way with the rule. Without the key the new bus refuses the event |
 
-#### What Terraform does not show
+### What Terraform does not show
 
 - If a run worked. Look at the alarms and at the dead-letter queue.
 - Schedules that an app or a person added to the group. They are deleted with the group.
 
-### Security & Compliance Guardrails
+## Security & Compliance Guardrails
 
 - **One role with rights only for the targets in `schedules`.** It trusts only this group, so no other schedule can use it.
 - **The key is checked before anything is created:** enabled, yours, symmetric, and in the same account and Region.
 - **`input` is encrypted, but it is in the Terraform state.** Never write a secret there. Name, time and target are encrypted with a key of AWS.
 - `iam_actions` of a universal target takes no `*`. `*` in `iam_resources` is possible, because some API calls know no resource.
 
-#### Baseline features
+### Baseline features
 
 | Feature | Behaviour |
 | --- | --- |
@@ -198,7 +229,7 @@ The Terraform provider cannot set this (checked with 6.75.0 on 2026-12-24).
 | Secrets | None |
 | Cost | You pay for each run above the free ones of the month, and for what the target does. See [prices](https://aws.amazon.com/eventbridge/pricing/) |
 
-#### Alarms
+### Alarms
 
 Off by default. AWS has metrics for the group, not for one schedule. All count in 5 minutes, and start above the threshold, which is 0.
 
@@ -222,30 +253,9 @@ If one schedule matters more than the others, give it its own call: it then has 
 Tested with Terraform 1.17.3 and provider 6.75.0, without AWS: the sandbox test has not run yet. On 2026-12-24 none of the arguments
 in use was deprecated in the provider, and EventBridge Scheduler was not in the AWS lists of retired services.
 
-## Usage Examples
+## Usage Example
 
-### Minimal Working Example
-
-```hcl
-module "nightly" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/eventbridge/scheduler?ref=<version>"
-
-  application = "shop"
-  environment = "dev"
-  name        = "nightly"
-  kms_key_arn = "arn:aws:kms:us-east-1:111122223333:key/11111111-1111-4111-8111-111111111111"
-
-  schedules = {
-    report = {
-      expression = "cron(0 2 * * ? *)"
-      timezone   = "Europe/Berlin"
-      target     = { type = "lambda", arn = "arn:aws:lambda:us-east-1:111122223333:function:shop-dev-report" }
-    }
-  }
-}
-```
-
-### Complete Production Example
+The code: [`examples/main.tf`](examples/main.tf).
 
 1. `housekeeping` has six schedules: a message every 15 minutes, a workflow at 6:00 in Berlin, a container at night, an API call that stops a
    test database, an event for every rule that wants it, and one run at a fixed time.
@@ -255,218 +265,12 @@ module "nightly" {
 `permissions_boundary_arn`. All IDs are placeholders, and so
 are the functions, workflows, tasks and roles.
 
-```hcl
-terraform {
-  required_version = ">= 1.17.0"
-
-  required_providers {
-    aws = {
-      source  = "hashicorp/aws"
-      version = ">= 6.75.0"
-    }
-  }
-}
-
-provider "aws" {
-  region = "us-east-1"
-}
-
-locals {
-  account_id      = "111122223333"
-  partner_account = "444455556666"
-}
-
-module "kms" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "schedules"
-
-  service_principals = {
-    scheduler = {
-      service         = "scheduler.amazonaws.com"
-      actions         = ["kms:Decrypt", "kms:GenerateDataKey"]
-      source_accounts = [local.account_id]
-    }
-
-    cloudwatch = {
-      service         = "cloudwatch.amazonaws.com"
-      actions         = ["kms:Decrypt", "kms:GenerateDataKey"]
-      source_accounts = [local.account_id]
-    }
-  }
-}
-
-module "alerts" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "schedule-alerts"
-  kms_key_arn = module.kms.arn
-  publishers  = { alarms = "arn:aws:cloudwatch:us-east-1:${local.account_id}:alarm:*" }
-}
-
-module "jobs" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sqs?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "jobs"
-  kms_key_arn = module.kms.arn
-}
-
-module "failed_runs" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sqs?ref=<version>"
-
-  application               = "shop"
-  environment               = "prod"
-  name                      = "failed-runs"
-  kms_key_arn               = module.kms.arn
-  message_retention_seconds = 1209600
-  dead_letter_queue         = { create = false }
-}
-
-module "housekeeping" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/eventbridge/scheduler?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "housekeeping"
-  tags        = { Team = "platform" }
-  encryption  = "customer_key"
-  kms_key_arn = module.kms.arn
-
-  schedules = {
-    sync-stock = {
-      description             = "Asks the warehouse for its stock."
-      expression              = "rate(15 minutes)"
-      start_date              = "2027-01-01T00:00:00Z"
-      flexible_window_minutes = 5
-      retry                   = { max_age_seconds = 900, max_attempts = 3 }
-      dead_letter_queue       = { arn = module.failed_runs.arn, kms_key_arn = module.kms.arn }
-
-      target = {
-        type        = "sqs"
-        arn         = module.jobs.arn
-        kms_key_arn = module.kms.arn
-        input       = jsonencode({ job = "sync-stock", planned = "<aws.scheduler.scheduled-time>" })
-      }
-    }
-
-    daily-report = {
-      description       = "Sales of the day before, at 6 in Berlin, in summer and winter."
-      expression        = "cron(0 6 ? * MON-FRI *)"
-      timezone          = "Europe/Berlin"
-      dead_letter_queue = { arn = module.failed_runs.arn, kms_key_arn = module.kms.arn }
-
-      target = {
-        type  = "step-functions"
-        arn   = "arn:aws:states:us-east-1:${local.account_id}:stateMachine:shop-prod-report"
-        input = jsonencode({ kind = "day" })
-      }
-    }
-
-    clean-up = {
-      description = "Deletes old carts."
-      expression  = "cron(30 2 * * ? *)"
-
-      target = {
-        type           = "ecs"
-        arn            = "arn:aws:ecs:us-east-1:${local.account_id}:cluster/shop-prod"
-        pass_role_arns = ["arn:aws:iam::${local.account_id}:role/shop-prod-clean-up-execution", "arn:aws:iam::${local.account_id}:role/shop-prod-clean-up-task"]
-        input          = jsonencode({ containerOverrides = [{ name = "app", command = ["bin/clean-up", "--carts"] }] })
-
-        ecs = {
-          task_definition_arn = "arn:aws:ecs:us-east-1:${local.account_id}:task-definition/shop-prod-clean-up"
-          task_count          = 1
-          launch_type         = "FARGATE"
-          platform_version    = "LATEST"
-          propagate_tags      = true
-
-          network = {
-            subnet_ids         = ["subnet-0123456789abcdef0", "subnet-0123456789abcdef1"]
-            security_group_ids = ["sg-0123456789abcdef0"]
-          }
-        }
-      }
-    }
-
-    stop-test-database = {
-      description = "Saves cost at night. Any AWS API call works like this."
-      expression  = "cron(0 20 * * ? *)"
-
-      target = {
-        type  = "universal"
-        input = jsonencode({ DbInstanceIdentifier = "shop-test" })
-
-        universal = {
-          service       = "rds"
-          action        = "stopDBInstance"
-          iam_actions   = ["rds:StopDBInstance"]
-          iam_resources = ["arn:aws:rds:us-east-1:${local.account_id}:db:shop-test"]
-        }
-      }
-    }
-
-    day-started = {
-      description = "An event for every rule that wants it."
-      expression  = "cron(0 0 * * ? *)"
-
-      target = {
-        type  = "event-bus"
-        arn   = "arn:aws:events:us-east-1:${local.account_id}:event-bus/default"
-        event = { source = "shop.clock", detail_type = "Day started" }
-        input = "{}"
-      }
-    }
-
-    campaign = {
-      description             = "One time only."
-      expression              = "at(2027-11-26T00:00:00)"
-      timezone                = "America/New_York"
-      enabled                 = true
-      delete_after_completion = false
-      target                  = { type = "lambda", arn = "arn:aws:lambda:us-east-1:${local.account_id}:function:shop-prod-campaign:live", input = jsonencode({ start = true }) }
-    }
-  }
-
-  managed_policy_arns      = ["arn:aws:iam::aws:policy/CloudWatchReadOnlyAccess"]
-  permissions_boundary_arn = "arn:aws:iam::${local.account_id}:policy/shop-boundary"
-
-  alarms = {
-    create        = true
-    sns_topic_arn = module.alerts.arn
-    disabled      = ["throttled_invocations"]
-    thresholds    = { target_errors = 5 }
-  }
-}
-
-module "partner_reports" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/eventbridge/scheduler?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "partner-reports"
-  encryption  = "aws_key"
-  role        = { arn = "arn:aws:iam::${local.account_id}:role/shop-prod-partner-reports" }
-
-  schedules = {
-    monthly = {
-      expression = "cron(0 4 1 * ? *)"
-      target     = { type = "event-bus", arn = "arn:aws:events:us-east-1:${local.partner_account}:event-bus/reports", event = { source = "shop.reports", detail_type = "Month closed" }, input = "{}" }
-    }
-  }
-}
-```
-
 ## Inputs Specification
 
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | :---: |
 | `application` | First part of the name | `string` | **Required** | Yes |
-| `environment` | `dev`, `staging` or `prod`. Only a label | `string` | **Required** | Yes |
+| `environment` | `sandbox`, `dev`, `test`, `qa`, `uat`, `staging`, `preprod` or `prod`. Only a label | `string` | **Required** | Yes |
 | `name` | Last part of the name. The full name has at most 62 characters, and with the label of a schedule 64 | `string` | **Required** | Yes |
 | `tags` | At most 46 more tags. A single schedule has no tags | `map(string)` | `{}` | No |
 | `encryption` | `customer_key` or `aws_key`, for `input` | `string` | `"customer_key"` | No |
@@ -500,7 +304,7 @@ Fields of `ecs`: `task_definition_arn`, `task_count` (1), `launch_type`, `platfo
 | Every other field | In place. AWS needs a short time until a change works, so a run just after it can still use the old settings |
 | `rate()` without `start_date` | The first run is at once |
 
-#### What can fail
+### What can fail
 
 | You see | Cause | Do |
 | --- | --- | --- |
@@ -510,13 +314,13 @@ Fields of `ecs`: `task_definition_arn`, `task_count` (1), `launch_type`, `platfo
 | An ECS task does not start | `pass_role_arns` is missing | Add both roles of the task |
 | A run one hour early or late | `timezone` is not set | Set it: UTC has no summer time |
 
-#### Quotas
+### Quotas
 
 500 groups and 10 million schedules for each Region, 500 or 1,000 runs a second, and 256 KB for `input` (fixed). A schedule with `at()` counts also
 after its run. The rights of the role have at most 10,240 characters: for very many different targets, use more than one call. See
 [the list](https://docs.aws.amazon.com/scheduler/latest/UserGuide/scheduler-quotas.html).
 
-#### Sandbox test
+### Sandbox test
 
 `tests/sandbox` creates four schedules with your key: a queue every minute, a topic, the `default` event bus and a universal target. Then it goes back
 to one schedule with the key of AWS. It does not test ECS, another account, or if the messages arrive. The KMS key stays for 7 days. How to run it:

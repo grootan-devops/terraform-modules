@@ -5,7 +5,31 @@ Creates one IAM group with its inline policies and attached policies. Users join
 
 With only `application`, `environment` and `name` set, you get a group with no permissions.
 
-### Architecture & Managed Resources
+## At a glance
+
+| Fact | Value |
+| --- | --- |
+| Layer | `account` |
+| Create it | Only for users of `security/iam/user` |
+| Price while idle | None |
+
+## Connects to
+
+| Input | From | What for |
+| --- | --- | --- |
+| `inline_policies[*].json` | `storage/s3/standard` `reader_policy_json`, `database/dynamodb` `reader_policy_json` | What the members may do. Any output that ends with `_policy_json` fits |
+
+## Used by
+
+| Output | Goes to |
+| --- | --- |
+| `id` | `security/iam/user` `groups` |
+
+## Values by environment
+
+The same in every environment. People belong in `security/iam/identity-center`, not here.
+
+## Architecture & Managed Resources
 
 ```mermaid
 flowchart LR
@@ -31,7 +55,7 @@ Not covered, on purpose:
   another stack adds.
 - **Creating a standalone policy.** `managed_policies` in `security/iam/role` does that.
 
-#### Choosing inputs
+### Choosing inputs
 
 | You need | Use |
 | --- | --- |
@@ -40,7 +64,7 @@ Not covered, on purpose:
 | A policy that already exists | `managed_policy_arns` |
 | More than 5,120 characters of policy | `managed_policy_arns` |
 
-#### Accounts and Regions
+### Accounts and Regions
 
 | Need | How |
 | --- | --- |
@@ -51,7 +75,7 @@ Not covered, on purpose:
 
 For people who need many accounts, use `security/iam/identity-center` instead.
 
-#### Argument coverage
+### Argument coverage
 
 Every argument of the three resources in `hashicorp/aws` v6.75.0, and the input that sets it.
 
@@ -65,9 +89,9 @@ Every argument of the three resources in `hashicorp/aws` v6.75.0, and the input 
 
 `group` and `group_name` are always set by the module.
 
-### Security & Compliance Guardrails
+## Security & Compliance Guardrails
 
-#### Checks at plan
+### Checks at plan
 
 - In `statements`, an `Allow` takes exact action names; only a `Deny` may use wildcards. **`json` and
   `managed_policy_arns` are not checked for wildcards**, so review those yourself.
@@ -75,7 +99,7 @@ Every argument of the three resources in `hashicorp/aws` v6.75.0, and the input 
 - At most 10 managed policies, which IAM does not raise.
 - Every ARN is in the partition of the provider.
 
-#### MFA
+### MFA
 
 The module does not require MFA. If people with a console password are in the group, add the `DenyWithoutMfa`
 statement of the complete example, with the actions you want to protect.
@@ -83,11 +107,11 @@ statement of the complete example, with the actions you want to protect.
 Scanner rule skipped: `AWS-0123` on `aws_iam_group.this`, which wants that for every group. It would lock out tools
 that use an API key, because they cannot use MFA.
 
-#### Changes made outside Terraform
+### Changes made outside Terraform
 
 A policy that someone adds by hand, for example in the console, stays, and `terraform plan` does not show it.
 
-#### Baseline features
+### Baseline features
 
 | Feature | Behaviour |
 | --- | --- |
@@ -114,84 +138,18 @@ Tested with Terraform 1.17.3 and provider 6.75.0, without AWS: the sandbox test 
 the resources or arguments was deprecated in the provider, and IAM was on none of the AWS maintenance, sunset or
 shutdown lists.
 
-## Usage Examples
+## Usage Example
 
-### Minimal Working Example
-
-```hcl
-module "group" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/group?ref=<version>"
-
-  application = "orders"
-  environment = "prod"
-  name        = "support"
-
-  managed_policy_arns = ["arn:aws:iam::aws:policy/ReadOnlyAccess"]
-}
-```
-
-### Complete Production Example
+The code: [`examples/main.tf`](examples/main.tf).
 
 Every input, with a user in the group. Bucket and policy names are placeholders.
-
-```hcl
-provider "aws" {
-  region = "us-east-1"
-}
-
-data "aws_caller_identity" "current" {}
-
-module "group" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/group?ref=<version>"
-
-  application = "orders"
-  environment = "prod"
-  name        = "support"
-  path        = "/orders/"
-
-  inline_policies = {
-    read-exports = {
-      statements = {
-        ReadExports = {
-          actions   = ["s3:GetObject"]
-          resources = ["arn:aws:s3:::my-orders-exports/*"]
-          conditions = [
-            { test = "StringEquals", variable = "aws:ResourceAccount", values = [data.aws_caller_identity.current.account_id] },
-          ]
-        }
-
-        DenyWithoutMfa = {
-          effect    = "Deny"
-          actions   = ["s3:*"]
-          resources = ["*"]
-          conditions = [
-            { test = "BoolIfExists", variable = "aws:MultiFactorAuthPresent", values = ["false"] },
-          ]
-        }
-      }
-    }
-  }
-
-  managed_policy_arns = ["arn:aws:iam::aws:policy/CloudWatchReadOnlyAccess"]
-
-}
-
-module "user" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/user?ref=<version>"
-
-  application = "orders"
-  environment = "prod"
-  name        = "support-tool"
-  groups      = [module.group.id]
-}
-```
 
 ## Inputs Specification
 
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | --- |
 | `application` | First part of the name. | `string` | `**Required**` | Yes |
-| `environment` | `dev`, `staging` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
+| `environment` | `sandbox`, `dev`, `test`, `qa`, `uat`, `staging`, `preprod` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
 | `name` | Last part of the name. Letters, digits and `_ + = . @ -`. | `string` | `**Required**` | Yes |
 | `path` | IAM path. Changes the ARN. | `string` | `"/"` | No |
 | `inline_policies` | Policy name to `{ json }` or `{ statements }`. `statements` is Sid to `{ effect = "Allow", actions, resources, conditions = [] }`; a condition is `{ test, variable, values }`. | `map(object({...}))` | `{}` | No |
@@ -233,5 +191,5 @@ any Region, in the standard partition only. How to run it: [module standard, fil
 
 ## AWS References
 
-- IAM groups: https://docs.aws.amazon.com/IAM/latest/UserGuide/id_groups.html
-- Inline or managed policies: https://docs.aws.amazon.com/IAM/latest/UserGuide/access_policies_managed-vs-inline.html
+- IAM groups: <https://docs.aws.amazon.com/IAM/latest/UserGuide/id_groups.html>
+- Inline or managed policies: <https://docs.aws.amazon.com/IAM/latest/UserGuide/access_policies_managed-vs-inline.html>

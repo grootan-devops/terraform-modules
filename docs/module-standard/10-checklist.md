@@ -1,8 +1,8 @@
-## 10. Checklist for a new or changed module
+# 10. Checklist for a new or changed module
 
 Each item names the file that owns the rule. The checklist states no rule of its own.
 
-**Design**
+## Design
 
 - [ ] No other module already creates this resource: file 01
 - [ ] **Nothing retired or deprecated, checked against the AWS lists and the provider schema: file 09 section 8a**
@@ -10,7 +10,7 @@ Each item names the file that owns the rule. The checklist states no rule of its
 - [ ] Required inputs, `environment` as a label: file 02
 - [ ] Integration inputs validated and turned into policies by the module: file 08 section 8.2
 
-**Code**
+## Code
 
 - [ ] File layout: file 08 section 8.8
 - [ ] Variables, outputs, checks and meta-arguments: file 13
@@ -25,13 +25,20 @@ Each item names the file that owns the rule. The checklist states no rule of its
 - [ ] The free plan is the default and is sent to AWS, and inputs that need a paid plan fail without it: file 08 section 8.10
 - [ ] Inputs for use from another account and copies to another Region, where AWS supports them: file 08 section 8.12
 
-**The eleven points**
+## The eleven points
 
 - [ ] Each point is checked in the code, and the table "Baseline features" in the README has a line for it: file 03 section 3.0
 - [ ] The caller can set a boundary and attach more policies on every role of the module: file 03 section 3.4
 - [ ] Log groups that AWS would create are handled: file 03 section 3.7
 
-**Finish**
+## Contract
+
+- [ ] "At a glance", "Connects to" and "Values by environment" are right, and `python3 tests/catalog.py --write` ran: file 11
+- [ ] Values differ only in size, copies, retention and protection against deletion: file 02
+- [ ] The README of the group says what the module does, and shows how the modules of the group fit together: file 11
+- [ ] Nothing is said twice: file 11, Say it once
+
+## Finish
 
 - [ ] The unit test covers every case in the table: file 07
 - [ ] The sandbox test exists, and a person ran it before the first release: file 07

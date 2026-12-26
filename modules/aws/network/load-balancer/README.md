@@ -5,7 +5,55 @@ without a load balancer.
 
 You give a type, subnets, a security group, target groups and listeners. The load balancer is private, protected from deletion, speaks only TLS 1.2 and newer, and sends visitors from HTTP to HTTPS.
 
-### Architecture & Managed Resources
+## At a glance
+
+| Fact | Value |
+| --- | --- |
+| Layer | `app` |
+| Create it | One for several apps of an environment, with a rule for each name or path |
+| Price while idle | Each load balancer by the hour |
+
+## Connects to
+
+| Input | From | What for |
+| --- | --- | --- |
+| `vpc_id` | `network/vpc` `id` | Network of the target groups |
+| `subnet_ids` | `network/vpc` `subnet_ids` | The tier `public` for users from the internet, else a private tier |
+| `security_group_ids` | `network/security-group` `id` | Who may reach it |
+| `certificate_arn` | `security/acm` `arn` | HTTPS |
+| `target_groups[*].targets[*].id` | `compute/ec2` `id`, `compute/lambda` `alias_arn` | Only for servers and functions. ECS and EKS register their own |
+| `logs.access.bucket` | `storage/s3/standard` `name` | A log of each request |
+| `trust_stores[*].bucket` | `storage/s3/standard` `name` | Certificates of clients, for mutual TLS |
+| `listeners[*].more_certificate_arns` | `security/acm` `arn` | More domains on one address |
+| `listeners[*].login.user_pool_arn` | `security/cognito` `arn` | Only users who are logged in reach the app |
+| `listeners[*].login.client_id` | `security/cognito` `client_ids` | The app in this user pool |
+| `listeners[*].login.domain` | `security/cognito` `sign_in_domain` | Where the login page is |
+| `listeners[*].jwt.issuer` | `security/cognito` `issuer_url` | Checks the token of each request to an API |
+| `alarms.sns_topic_arn` | `integration/sns` `arn` | Who gets the alarms |
+
+## Used by
+
+| Output | Goes to |
+| --- | --- |
+| `alarm_arns` | `network/arc` `zonal_autoshift[*].outcome_alarm_arns` |
+| `arn` | 12 inputs of other modules, such as `compute/ec2` `scaling.requests.load_balancer_arn`, `compute/ecs` `services[*].scaling.requests.load_balancer_arn`, `integration/api-gateway/rest` `routes[*].http.load_balancer_arn`, `network/arc` `zonal_autoshift[*].resource_arn`, `network/cloudfront` `origins[*].arn`, `network/global-accelerator` `listeners[*].endpoint_groups[*].endpoints[*].id`, `network/traffic-mirror` `targets[*].network_load_balancer_arn`, `network/vpc-endpoint-service` `gateway_load_balancer_arns[*]`. All are in `catalog.json` |
+| `dns_name` | `network/cloudfront` `origins[*].domain_name`, `network/route53/zone` `records[*].alias.name` |
+| `global_accelerator_attachment_arn` | `network/global-accelerator` `listeners[*].endpoint_groups[*].endpoints[*].attachment_arn` |
+| `listener_arns` | `integration/api-gateway/http` `routes[*].private.arn` |
+| `listener_rule_arns` | `compute/ecs` `services[*].load_balancers[*].release.listener_rule_arn` |
+| `target_group_arns` | `compute/ec2` `target_group_arns`, `compute/ecs` `services[*].load_balancers[*].target_group_arn` |
+| `zone_id` | `network/route53/zone` `records[*].alias.zone_id` |
+
+## Values by environment
+
+| Input | dev | uat | preprod | prod |
+| --- | --- | --- | --- | --- |
+| `deletion_protection` | `false` | `true` | `true` | `true` |
+| `alarms.create` | `false` | `true` | `true` | `true` |
+
+TLS policy, HTTPS redirect and the dropping of wrong headers are the same in every environment.
+
+## Architecture & Managed Resources
 
 ```mermaid
 flowchart LR
@@ -33,9 +81,10 @@ flowchart LR
 | `aws_lb_listener_rule.this["<listener>/<rule>"]` | One per entry | `listeners[*].rules` |
 | `aws_lb_listener_rule.ecs_release["<listener>/<rule>"]`, `aws_lb_listener.ecs_release["<key>"]` | In place of the two above | `ecs_release = true` |
 | `aws_lb_trust_store.this`, `aws_lb_trust_store_revocation.this` | One per entry | `trust_stores` |
+| `aws_globalaccelerator_cross_account_attachment.this[0]` | Off | `global_accelerator_account_ids` |
 | Alarms, by [`alarm`](../../observability/cloudwatch/alarm/README.md) | Off | `alarms` |
 
-#### Which type
+### Which type
 
 | | `application` | `network` | `gateway` |
 | --- | --- | --- | --- |
@@ -49,7 +98,7 @@ flowchart LR
 
 An input that does not fit the type stops the plan and says so.
 
-#### Target groups
+### Target groups
 
 | Field | Default | Meaning |
 | --- | --- | --- |
@@ -65,9 +114,10 @@ An input that does not fit the type stops the plan and says so.
 | Only `network` | - | `preserve_client_ip`, `proxy_protocol`, `close_connections_on_draining`, `close_unhealthy_connections`, `unhealthy_draining_seconds` |
 | Only `gateway` | - | `rebalance_flows` moves running flows away from a broken appliance |
 
-#### Listeners and rules
+### Listeners and rules
 
-A listener and each of its `rules` has **exactly one** of these actions:
+A listener has a `port`, and a `protocol` when it is not the usual one: HTTPS with `application`, TCP with `network`. It and each of its `rules`
+has **exactly one** of these actions:
 
 | Action | Does |
 | --- | --- |
@@ -83,7 +133,7 @@ Before the action, `login` asks for a sign-in with [Cognito](../../security/cogn
 
 More fields of a listener: `certificate_arn`, `more_certificate_arns`, `tls_policy`, `client_certificates`, `response_headers`, `request_header_names`, `alpn_policy` and `tcp_idle_seconds`.
 
-#### Blue/green, canary and linear releases of ECS
+### Blue/green, canary and linear releases of ECS
 
 `compute/ecs` moves the traffic between two target groups. Terraform must not set it back, so say `ecs_release = true`:
 
@@ -96,20 +146,20 @@ More fields of a listener: `certificate_arn`, `more_certificate_arns`, `tls_poli
 Terraform then changes everything except the action: also a later change of `login`, `jwt`, `sticky_seconds` or the weights is ignored. For a rule or listener that exists already, move it first, or it is
 deleted and made again: `terraform state mv '<module>.aws_lb_listener_rule.this["https/orders"]' '<module>.aws_lb_listener_rule.ecs_release["https/orders"]'`.
 
-#### Logs
+### Logs
 
 Give the name of a bucket made with `storage/s3/standard`, with its option for load balancer logs, which also writes the bucket policy. `application` needs a bucket with the encryption of S3 (`aws_key`). A `network` load balancer logs only TLS listeners.
 
-#### Accounts and Regions
+### Accounts and Regions
 
 | Need | How |
 | --- | --- |
 | Create it in another account | `providers = { aws = aws.<alias> }`. It also works in subnets that another account shares with you |
-| Use it from another account | `network/vpc-endpoint-service` for `network` and `gateway` |
+| Use it from another account | `network/vpc-endpoint-service` for `network` and `gateway`. For a Global Accelerator of another account: `global_accelerator_account_ids`, and `global_accelerator_attachment_arn` there |
 | Create it in another Region | `providers = { aws = aws.<alias> }`, with a certificate of that Region |
 | Copy it to other Regions | Not supported by AWS. Call it again, and choose with `network/route53/zone` or `network/global-accelerator` |
 
-#### What this module cannot set
+### What this module cannot set
 
 Checked with provider 6.75.0 on 2026-12-24.
 
@@ -119,14 +169,14 @@ Checked with provider 6.75.0 on 2026-12-24.
 
 Not covered: sign-in with an own OIDC provider, because its client secret would be in the Terraform state. Connect the provider to Cognito, or use `jwt`. The old Classic Load Balancer is never used.
 
-### Security & Compliance Guardrails
+## Security & Compliance Guardrails
 
 - The scanner rule `AWS-0053` (public load balancer) is skipped, because `public = true` is your choice. The default is private.
 - Private by default. `public = true` is one visible line, and your security group still decides who gets in.
 - Only TLS policies with 1.2 or newer. The default also has key exchange that is safe against quantum computers.
 - Broken HTTP headers are dropped, and the server header is hidden.
 
-#### Baseline features
+### Baseline features
 
 | Feature | Behaviour |
 | --- | --- |
@@ -142,7 +192,7 @@ Not covered: sign-in with an own OIDC provider, because its client secret would 
 | Secrets | None. AWS reads the client secret of Cognito by itself. |
 | Cost | Per hour and by traffic. `reserved_capacity_units` and `trust_stores` cost extra per hour, `cross_zone` per GB. |
 
-#### Alarms
+### Alarms
 
 | Type | Key and default |
 | --- | --- |
@@ -162,331 +212,20 @@ An alarm fires when 3 of 5 minutes are over the threshold.
 
 Checked on 2026-12-24: no argument used here is deprecated in provider 6.75.0, and Elastic Load Balancing is on none of the AWS maintenance, sunset or shutdown lists. The sandbox test has not run in AWS yet.
 
-## Usage Examples
+## Usage Example
 
-### Minimal Working Example
-
-```hcl
-provider "aws" {
-  region = "eu-west-1"
-}
-
-module "load_balancer" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/load-balancer?ref=<version>"
-
-  application        = "shop"
-  environment        = "dev"
-  name               = "web"
-  type               = "application"
-  subnet_ids         = ["subnet-0123456789abcdef0", "subnet-0123456789abcdef1"]
-  security_group_ids = ["sg-0123456789abcdef0"]
-  vpc_id             = "vpc-0123456789abcdef0"
-  certificate_arn    = "arn:aws:acm:eu-west-1:111122223333:certificate/web"
-
-  target_groups = { web = { port = 8080, health_path = "/health" } }
-  listeners     = { https = { port = 443, forward_to = "web" } }
-}
-```
-
-### Complete Production Example
+The code: [`examples/main.tf`](examples/main.tf).
 
 A public website with login, a new version for 10 percent of the visitors, partners with client certificates, a function, a private database address, and a firewall. The ARNs of targets and the buckets are placeholders.
 
 These cannot be combined: two actions in one rule; `login` and `jwt`; `fixed_addresses` without `type = "network"`; `hosts` and `host_patterns`; `slow_start_seconds` and an `algorithm` other than `round_robin`.
-
-```hcl
-provider "aws" {
-  region = "eu-west-1"
-}
-
-provider "aws" {
-  alias  = "us_east_1"
-  region = "us-east-1"
-}
-
-module "kms" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "web"
-  service_principals = {
-    alarms = {
-      service         = "cloudwatch.amazonaws.com"
-      actions         = ["kms:GenerateDataKey", "kms:Decrypt"]
-      source_accounts = ["111122223333"]
-    }
-  }
-}
-
-module "alerts" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "web-alerts"
-  kms_key_arn = module.kms.arn
-  publishers  = { alarms = "arn:aws:cloudwatch:eu-west-1:111122223333:alarm:*" }
-}
-
-module "vpc" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/vpc?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "main"
-  cidr_block  = "10.0.0.0/16"
-  encryption  = "aws_key"
-
-  subnets = {
-    public = {
-      type        = "public"
-      cidr_blocks = { "eu-west-1a" = "10.0.0.0/24", "eu-west-1b" = "10.0.1.0/24" }
-    }
-    private = {
-      type        = "private"
-      cidr_blocks = { "eu-west-1a" = "10.0.10.0/24", "eu-west-1b" = "10.0.11.0/24" }
-    }
-  }
-}
-
-#trivy:ignore:AWS-0104
-module "web_security_group" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/security-group?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "web"
-  vpc_id      = module.vpc.id
-
-  ingress = {
-    https = { cidr_ipv4 = "0.0.0.0/0", from_port = 443, to_port = 443, description = "Visitors" }
-    http  = { cidr_ipv4 = "0.0.0.0/0", from_port = 80, to_port = 80, description = "Visitors, sent to HTTPS" }
-  }
-
-  egress = {
-    app   = { cidr_ipv4 = "10.0.10.0/23", from_port = 8080, to_port = 8080, description = "The app" }
-    login = { cidr_ipv4 = "0.0.0.0/0", from_port = 443, to_port = 443, description = "Cognito, for login" }
-  }
-}
-
-module "database_security_group" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/security-group?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "database"
-  vpc_id      = module.vpc.id
-  ingress     = { database = { cidr_ipv4 = "10.0.0.0/8", from_port = 5432, to_port = 5432 } }
-  egress      = { database = { cidr_ipv4 = "10.0.10.0/23", from_port = 5432, to_port = 5432 } }
-}
-
-module "zone" {
-  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/route53/zone?ref=<version>"
-  providers = { aws = aws, aws.us_east_1 = aws.us_east_1 }
-
-  application = "shop"
-  environment = "prod"
-  name        = "public"
-  domain_name = "example.com"
-  type        = "public"
-
-  records = {
-    shop = {
-      description = "Shop, behind the load balancer"
-      name        = "shop"
-      type        = "A"
-      alias       = { name = module.load_balancer.dns_name, zone_id = module.load_balancer.zone_id }
-    }
-  }
-}
-
-module "certificate" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/acm?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "shop"
-  domain_name = "shop.example.com"
-  zone_id     = module.zone.id
-}
-
-module "staff" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/cognito?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "staff"
-  encryption  = "aws_key"
-  domain      = { prefix = "shop-prod-staff" }
-
-  clients = {
-    admin = {
-      secret        = true
-      callback_urls = ["https://shop.example.com/oauth2/idpresponse"]
-    }
-  }
-}
-
-module "load_balancer" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/load-balancer?ref=<version>"
-
-  application         = "shop"
-  environment         = "prod"
-  name                = "web"
-  type                = "application"
-  public              = true
-  subnet_ids          = module.vpc.subnet_ids["public"]
-  security_group_ids  = [module.web_security_group.id]
-  vpc_id              = module.vpc.id
-  certificate_arn     = module.certificate.arn
-  deletion_protection = true
-  zonal_shift         = true
-  redirect_http       = true
-  tags                = { Team = "web" }
-
-  application_options = {
-    idle_timeout_seconds = 120
-    desync_mode          = "strictest"
-  }
-
-  logs = { access = { bucket = "shop-prod-load-balancer-logs", prefix = "web" } }
-
-  trust_stores = {
-    partners = {
-      bucket      = "shop-prod-certificates"
-      key         = "partners.pem"
-      revocations = { current = { bucket = "shop-prod-certificates", key = "partners.crl" } }
-    }
-  }
-
-  target_groups = {
-    web = {
-      port             = 8080
-      health_path      = "/health"
-      draining_seconds = 60
-      sticky           = { seconds = 3600 }
-      minimum_healthy  = { dns_percent = 50 }
-    }
-    new = {
-      port               = 8080
-      health_path        = "/health"
-      algorithm          = "weighted_random"
-      anomaly_mitigation = true
-    }
-    orders_a = { port = 8080, health_path = "/health" }
-    orders_b = { port = 8080, health_path = "/health" }
-    reports = {
-      target_type = "lambda"
-      targets     = { live = { id = "arn:aws:lambda:eu-west-1:111122223333:function:shop-prod-reports:live" } }
-    }
-  }
-
-  listeners = {
-    https = {
-      port             = 443
-      forward_weights  = { web = 90, new = 10 }
-      sticky_seconds   = 300
-      response_headers = { strict_transport_security = "max-age=31536000; includeSubDomains" }
-
-      rules = {
-        admin = {
-          priority   = 10
-          paths      = ["/admin*"]
-          forward_to = "web"
-          login = {
-            user_pool_arn = module.staff.arn
-            client_id     = module.staff.client_ids["admin"]
-            domain        = module.staff.sign_in_domain
-          }
-        }
-        api = {
-          priority     = 20
-          paths        = ["/api/*"]
-          forward_to   = "web"
-          rewrite_path = { pattern = "^/api/(.*)", replacement = "/$1" }
-          jwt          = { issuer = "https://login.example.com", jwks_url = "https://login.example.com/keys", claims = { aud = { values = ["shop"] } } }
-        }
-        reports = { priority = 30, paths = ["/reports/*"], methods = ["GET"], forward_to = "reports" }
-        old     = { priority = 40, hosts = ["old.example.com"], redirect = { host = "shop.example.com" } }
-        closed  = { priority = 50, path_patterns = ["^/internal"], response = { status = 404, body = "Not found" } }
-        orders = {
-          priority        = 60
-          hosts           = ["orders.example.com"]
-          forward_weights = { orders_a = 100, orders_b = 0 }
-          ecs_release     = true
-        }
-      }
-    }
-    partners = {
-      port                = 8443
-      forward_to          = "web"
-      client_certificates = { trust_store = "partners" }
-    }
-  }
-
-  alarms = {
-    create        = true
-    sns_topic_arn = module.alerts.arn
-    disabled      = ["rejected_connections"]
-    thresholds    = { target_errors = 5, web_slow_responses = 2 }
-  }
-}
-
-module "database_load_balancer" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/load-balancer?ref=<version>"
-
-  application        = "shop"
-  environment        = "prod"
-  name               = "database"
-  type               = "network"
-  subnet_ids         = module.vpc.subnet_ids["private"]
-  security_group_ids = [module.database_security_group.id]
-  vpc_id             = module.vpc.id
-  cross_zone         = true
-  fixed_addresses    = [{ private_ip = "10.0.10.10" }, { private_ip = "10.0.11.10" }]
-  network_options    = { check_private_link_traffic = true }
-
-  target_groups = {
-    database = { port = 5432, targets = { one = { id = "10.0.10.20" }, two = { id = "10.0.11.20" } } }
-  }
-
-  listeners = {
-    database = { port = 5432, forward_to = "database", tcp_idle_seconds = 3600 }
-  }
-}
-
-module "firewall_load_balancer" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/load-balancer?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "firewall"
-  type        = "gateway"
-  subnet_ids  = module.vpc.subnet_ids["private"]
-  vpc_id      = module.vpc.id
-
-  target_groups = { appliances = { rebalance_flows = true } }
-  listeners     = { all = { forward_to = "appliances" } }
-}
-
-module "firewall_service" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/vpc-endpoint-service?ref=<version>"
-
-  application                = "shop"
-  environment                = "prod"
-  name                       = "firewall"
-  gateway_load_balancer_arns = { firewall = module.firewall_load_balancer.arn }
-  allowed_principals         = { own = "arn:aws:iam::111122223333:root" }
-}
-```
 
 ## Inputs Specification
 
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | --- |
 | `application` | First part of every name. | `string` | `**Required**` | Yes |
-| `environment` | `dev`, `staging` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
+| `environment` | `sandbox`, `dev`, `test`, `qa`, `uat`, `staging`, `preprod` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
 | `name` | Last part of every name. | `string` | `**Required**` | Yes |
 | `type` | `application`, `network` or `gateway`. | `string` | `**Required**` | Yes |
 | `tags` | Extra tags, at most 46. | `map(string)` | `{}` | No |
@@ -507,8 +246,9 @@ module "firewall_service" {
 | `logs` | `{ access, connection, health_check }`, each `{ bucket, prefix }`. | `object({...})` | `{}` | No |
 | `target_groups` | See [Target groups](#target-groups). | `map(object({...}))` | `{}` | No |
 | `listeners` | See [Listeners and rules](#listeners-and-rules). | `map(object({...}))` | `{}` | No |
-| `redirect_http` | Port 80 sends visitors to HTTPS. | `bool` | `true` | No |
+| `redirect_http` | Port 80 sends visitors to HTTPS. Your security group must allow port 80 for it. | `bool` | `true` | No |
 | `trust_stores` | Key to `{ bucket, key, version, revocations }`. Paid. | `map(object({...}))` | `{}` | No |
+| `global_accelerator_account_ids` | Other accounts whose Global Accelerator may use this load balancer. Not for `gateway`. | `set(string)` | `[]` | No |
 | `alarms` | `{ create = false, sns_topic_arn, disabled = [], thresholds = {} }`. | `object({...})` | `{}` | No |
 
 ## Outputs Specification
@@ -525,6 +265,7 @@ module "firewall_service" {
 | `listener_arns` | Key to ARN. For rules of other stacks, VPC links of `integration/api-gateway/http`, and `compute/ecs` with type `network`. | No |
 | `listener_rule_arns` | `"<listener>/<rule>"` to ARN. For blue/green, canary and linear releases of `compute/ecs`. | No |
 | `trust_store_arns` | Key to ARN. For `trust_store_arn` of another call. | No |
+| `global_accelerator_attachment_arn` | For `attachment_arn` of `network/global-accelerator` in these accounts. Null without them. | No |
 | `alarm_arns` | Alarm key to ARN. For a composite alarm. | No |
 
 ## Lifecycle and Recreation
@@ -557,8 +298,8 @@ Pass `-var 'sandbox_zones=["<zone 1>", "<zone 2>"]'`. It does not cover HTTPS, l
 
 ## AWS References
 
-- Application: https://docs.aws.amazon.com/elasticloadbalancing/latest/application/introduction.html
-- Network: https://docs.aws.amazon.com/elasticloadbalancing/latest/network/introduction.html
-- Gateway: https://docs.aws.amazon.com/elasticloadbalancing/latest/gateway/introduction.html
-- TLS policies: https://docs.aws.amazon.com/elasticloadbalancing/latest/application/describe-ssl-policies.html
-- Health checks: https://docs.aws.amazon.com/elasticloadbalancing/latest/application/target-group-health-checks.html
+- Application: <https://docs.aws.amazon.com/elasticloadbalancing/latest/application/introduction.html>
+- Network: <https://docs.aws.amazon.com/elasticloadbalancing/latest/network/introduction.html>
+- Gateway: <https://docs.aws.amazon.com/elasticloadbalancing/latest/gateway/introduction.html>
+- TLS policies: <https://docs.aws.amazon.com/elasticloadbalancing/latest/application/describe-ssl-policies.html>
+- Health checks: <https://docs.aws.amazon.com/elasticloadbalancing/latest/application/target-group-health-checks.html>

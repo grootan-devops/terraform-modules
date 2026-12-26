@@ -10,13 +10,13 @@ variable "application" {
 }
 
 variable "environment" {
-  description = "Environment label: dev, staging or prod. No default depends on it."
+  description = "Environment label: sandbox, dev, test, qa, uat, staging, preprod or prod. No default depends on it."
   type        = string
   nullable    = false
 
   validation {
-    condition     = contains(["dev", "staging", "prod"], var.environment)
-    error_message = "environment must be one of dev, staging or prod. Got \"${var.environment}\"."
+    condition     = contains(["sandbox", "dev", "test", "qa", "uat", "staging", "preprod", "prod"], var.environment)
+    error_message = "environment must be sandbox, dev, test, qa, uat, staging, preprod or prod. Got \"${var.environment}\"."
   }
 }
 
@@ -113,10 +113,10 @@ variable "self_sign_up" {
 }
 
 variable "sign_in" {
-  description = "How users prove who they are. Everybody signs in with the email address. first_factors: password, email_otp (a code by email, needs email) and passkey. mfa: required, optional or off. mfa_methods: authenticator_app and email (needs email). passkey sets the domain of the passkeys and if the device must check the user. remember_devices: off, ask or always; a remembered device can skip MFA."
+  description = "How users prove who they are. Everybody signs in with the email address. first_factors: password, email_otp (a code by email, needs email) and passkey. mfa, a second factor: optional (default, a user may turn it on), required for everybody, or off. mfa_methods: authenticator_app and email (needs email). passkey sets the domain of the passkeys and if the device must check the user. remember_devices: off, ask or always; a remembered device can skip MFA."
   type = object({
     first_factors    = optional(set(string), ["password"])
-    mfa              = optional(string, "required")
+    mfa              = optional(string, "optional")
     mfa_methods      = optional(set(string), ["authenticator_app"])
     remember_devices = optional(string, "off")
     passkey = optional(object({

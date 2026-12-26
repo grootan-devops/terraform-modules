@@ -762,7 +762,7 @@ run "refuses_bad_environment" {
   command   = plan
 
   variables {
-    environment = "test"
+    environment = "production"
   }
 
   override_data {

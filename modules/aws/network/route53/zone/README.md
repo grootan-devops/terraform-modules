@@ -5,7 +5,43 @@ it exists. The module can also add records and VPCs to a zone that exists alread
 
 With only the required inputs you get an empty public zone, or a private zone in one VPC. Records, logs, alarms and everything paid are off.
 
-### Architecture & Managed Resources
+## At a glance
+
+| Fact | Value |
+| --- | --- |
+| Layer | `any` |
+| Create it | A public zone once for each domain, in the layer `account`. A private zone in the layer `network`. The layer `app` adds its records with `existing_zone` |
+| Price while idle | Each zone and health check by the month |
+
+## Connects to
+
+| Input | From | What for |
+| --- | --- | --- |
+| `existing_zone.id` | `network/route53/zone` `id` | Adds records or VPCs to a zone that exists |
+| `main_vpc.id` | `network/vpc` `id` | The first network of a private zone |
+| `vpcs[*].id` | `network/vpc` `id` | More networks of a private zone |
+| `authorized_vpcs[*].id` | `network/vpc` `id` | Networks of other accounts that may join |
+| `records[*].alias.name` | `network/load-balancer` `dns_name`, `network/cloudfront` `domain_name`, `network/global-accelerator` `dns_name`, `integration/api-gateway/http` `domain_target`, `integration/api-gateway/rest` `domain_target`, `integration/appsync/graphql` `domain_target` | The name of your app |
+| `records[*].alias.zone_id` | `network/load-balancer` `zone_id`, `network/cloudfront` `hosted_zone_id`, `network/global-accelerator` `hosted_zone_id`, `integration/api-gateway/http` `domain_zone_id`, `integration/api-gateway/rest` `domain_zone_id`, `integration/appsync/graphql` `domain_zone_id` | Belongs to the alias |
+| `records[*].values` | `integration/ses/sending` `dns_records`, `integration/ses/receiving` `dns_records` | Records that prove a domain for mail |
+| `records[*].health_check_id` | `network/arc` `health_check_ids` | Leaves the answer out while a routing control is off |
+| `health_checks[*].routing_control.arn` | `network/arc` `routing_control_arns` | The switch that this health check follows |
+| `dnssec.key_signing_keys[*].kms_key_arn` | `security/kms` `arn` | Signs the zone. An asymmetric key in `us-east-1` |
+| `kms_key_arn` | `security/kms` `arn` | Encrypts the query log, with a key in `us-east-1` |
+| `alarms.sns_topic_arn` | `integration/sns` `arn` | Who gets the alarms |
+
+## Used by
+
+| Output | Goes to |
+| --- | --- |
+| `arn` | `network/route53/profile` `private_zones[*]` |
+| `id` | `network/arc` `region_switch_plans[*].workflows[*].steps.health_check.zone_id`, `network/route53/zone` `existing_zone.id`, `network/vpc-lattice` `services[*].custom_domain.route53.zone_id`, `security/acm` `other_zone_ids[*]`, `security/acm` `zone_id` |
+
+## Values by environment
+
+One zone for each environment is best, such as `dev.example.com`, delegated from the zone of the domain: then a mistake in dev cannot change a name of prod. The module needs the provider `aws.us_east_1` also for a private zone.
+
+## Architecture & Managed Resources
 
 ```mermaid
 flowchart LR
@@ -41,7 +77,7 @@ flowchart LR
 | `aws_route53_query_log.this` and [`log-group`](../../../observability/cloudwatch/log-group/README.md) | Off | `query_logs` |
 | Alarms, by [`alarm`](../../../observability/cloudwatch/alarm/README.md) | Off | `alarms` |
 
-#### Choosing inputs
+### Choosing inputs
 
 | You need | Use |
 | --- | --- |
@@ -54,7 +90,7 @@ flowchart LR
 | A plan that moves a whole app to another Region | [`network/arc`](../../arc/README.md) |
 | Private names from your data centre | An inbound endpoint of [`network/route53/resolver`](../resolver/README.md) in a VPC of the zone |
 
-#### Records and their descriptions
+### Records and their descriptions
 
 AWS has no field for a note on a record. So `description` is **required**, and the module keeps it in the Terraform state:
 
@@ -87,7 +123,7 @@ records = {
 }
 ```
 
-#### Routing
+### Routing
 
 Records with the same `name` and `type` need the same kind of `routing`.
 
@@ -101,7 +137,7 @@ Records with the same `name` and `type` need the same kind of `routing`.
 | `ip_based` | By the address range of the visitor, from `cidr_collections`. `location = "*"` is everybody else | No |
 | `multivalue` | Up to eight healthy answers at random | Yes |
 
-#### Health checks
+### Health checks
 
 | Kind | Checks |
 | --- | --- |
@@ -112,7 +148,7 @@ Records with the same `name` and `type` need the same kind of `routing`.
 
 A disabled health check counts as healthy. After you change an alarm, change `triggers` too, or Route 53 keeps the old settings.
 
-#### Private zones and networks
+### Private zones and networks
 
 - `main_vpc` is the first VPC. AWS never leaves a private zone without one, so **it cannot change later**: the plan stops. Add every other
   VPC in `vpcs`.
@@ -122,7 +158,7 @@ A disabled health check counts as healthy. After you change an alarm, change `tr
 - A rule of `network/route53/resolver` for the same domain wins over the private zone.
 - For more than 300 VPCs AWS recommends Route 53 Profiles: [`network/route53/profile`](../profile/README.md). It has a high fixed price.
 
-#### DNSSEC
+### DNSSEC
 
 1. Make a key with `security/kms`: `key_spec = "ECC_NIST_P256"`, `key_usage = "SIGN_VERIFY"`, in us-east-1, as in the complete example.
 2. Set `dnssec` and apply. Every TTL in the zone must be one week or less.
@@ -131,7 +167,7 @@ A disabled health check counts as healthy. After you change an alarm, change `tr
 **To turn it off, first remove the DS record and wait until its TTL is over.** Then set `signing_status = "NOT_SIGNING"` and apply, and only
 then remove `dnssec`. In another order the domain stops working for many visitors. The same is true if you delete the KMS key.
 
-#### Plans
+### Plans
 
 Route 53 has no plans, but some choices cost more than others:
 
@@ -143,7 +179,7 @@ Route 53 has no plans, but some choices cost more than others:
 
 Prices: [Route 53 pricing](https://aws.amazon.com/route53/pricing/).
 
-#### Accounts and Regions
+### Accounts and Regions
 
 | Need | How |
 | --- | --- |
@@ -154,7 +190,7 @@ Prices: [Route 53 pricing](https://aws.amazon.com/route53/pricing/).
 
 The module always needs the provider `aws.us_east_1`: Route 53 keeps logs, signing keys and metrics only there.
 
-#### What this module cannot set
+### What this module cannot set
 
 Checked with provider 6.75.0 on 2026-12-24.
 
@@ -164,20 +200,20 @@ Checked with provider 6.75.0 on 2026-12-24.
 | Routing by Availability Zone (AZ affinity) in private zones | Console or API | |
 | Record set protection, which stops the deletion of single records | API `CreateResourceRecordSetProtections` | Good for records that must never go, such as `MX` |
 
-#### What Terraform does not show
+### What Terraform does not show
 
 - Records that somebody added by hand. `exclusive_records = true` deletes them at the next apply, **also the records of other stacks**, such as
   those of `security/acm`.
 - VPCs that somebody joined to the zone by hand.
 
-### Security & Compliance Guardrails
+## Security & Compliance Guardrails
 
 - A zone with records that this module did not make cannot be deleted, unless `force_destroy = true`.
 - Checks that would fail in silence stop the plan: a `PRIMARY` record without a health check, an address inside your network as an `endpoint`,
   the same record twice, `ip_based` in a private zone.
 - The log group accepts logs only from Route 53 and only for this account.
 
-#### Baseline features
+### Baseline features
 
 | Feature | Behaviour |
 | --- | --- |
@@ -193,7 +229,7 @@ Checked with provider 6.75.0 on 2026-12-24.
 | Secrets | None. Records and descriptions can be read by everybody with access to DNS or the state. |
 | Cost | See [Plans](#plans). |
 
-#### Alarms
+### Alarms
 
 Off by default. The alarms are in us-east-1, and so must be the topic.
 
@@ -214,37 +250,9 @@ Off by default. The alarms are in us-east-1, and so must be the topic.
 Checked on 2026-12-24: no resource is deprecated in provider 6.75.0, and no part of Route 53 used here is on the AWS maintenance, sunset or shutdown
 lists. The sandbox test has not run in AWS yet.
 
-## Usage Examples
+## Usage Example
 
-### Minimal Working Example
-
-```hcl
-provider "aws" {
-  region = "eu-west-1"
-}
-
-provider "aws" {
-  alias  = "us_east_1"
-  region = "us-east-1"
-}
-
-module "zone" {
-  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/route53/zone?ref=<version>"
-  providers = { aws = aws, aws.us_east_1 = aws.us_east_1 }
-
-  application = "shop"
-  environment = "dev"
-  name        = "public"
-  domain_name = "example.com"
-  type        = "public"
-
-  records = {
-    www = { description = "Website of the shop", name = "www", type = "A", values = ["203.0.113.10"] }
-  }
-}
-```
-
-### Complete Production Example
+The code: [`examples/main.tf`](examples/main.tf).
 
 A public zone with every kind of record, and a private zone for two VPCs and a VPC of another account. The IDs, addresses and the alarm are
 placeholders. A real zone needs far less.
@@ -252,351 +260,12 @@ placeholders. A real zone needs far less.
 These cannot be combined: `values` and `alias`; two kinds of `routing` in one record; `existing_zone`
 and the settings of a new zone; `main_vpc` and `type = "public"`.
 
-```hcl
-provider "aws" {
-  region = "eu-west-1"
-}
-
-provider "aws" {
-  alias  = "us_east_1"
-  region = "us-east-1"
-}
-
-provider "aws" {
-  alias  = "partner"
-  region = "eu-west-1"
-
-  assume_role {
-    role_arn = "arn:aws:iam::444455556666:role/terraform"
-  }
-}
-
-provider "aws" {
-  alias  = "partner_us_east_1"
-  region = "us-east-1"
-
-  assume_role {
-    role_arn = "arn:aws:iam::444455556666:role/terraform"
-  }
-}
-
-module "kms" {
-  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-  providers = { aws = aws.us_east_1 }
-
-  application = "shop"
-  environment = "prod"
-  name        = "dns"
-
-  service_principals = {
-    alarms = {
-      service         = "cloudwatch.amazonaws.com"
-      actions         = ["kms:GenerateDataKey", "kms:Decrypt"]
-      source_accounts = ["111122223333"]
-    }
-  }
-
-  key_policy_statements = {
-    logs = {
-      principals = { Service = ["logs.us-east-1.amazonaws.com"] }
-      actions    = ["kms:Encrypt", "kms:Decrypt", "kms:ReEncryptFrom", "kms:ReEncryptTo", "kms:GenerateDataKey", "kms:GenerateDataKeyWithoutPlaintext", "kms:DescribeKey"]
-      conditions = [{ test = "ArnLike", variable = "kms:EncryptionContext:aws:logs:arn", values = ["arn:aws:logs:us-east-1:111122223333:log-group:/aws/route53/shop-prod-*"] }]
-    }
-  }
-}
-
-module "signing_key" {
-  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-  providers = { aws = aws.us_east_1 }
-
-  application = "shop"
-  environment = "prod"
-  name        = "dnssec"
-  key_spec    = "ECC_NIST_P256"
-  key_usage   = "SIGN_VERIFY"
-
-  service_principals = {
-    dnssec = {
-      service         = "dnssec-route53.amazonaws.com"
-      actions         = ["kms:DescribeKey", "kms:GetPublicKey", "kms:Sign", "kms:CreateGrant"]
-      source_accounts = ["111122223333"]
-      source_arns     = ["arn:aws:route53:::hostedzone/*"]
-    }
-  }
-}
-
-module "alerts" {
-  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
-  providers = { aws = aws.us_east_1 }
-
-  application = "shop"
-  environment = "prod"
-  name        = "dns-alerts"
-  kms_key_arn = module.kms.arn
-  publishers  = { alarms = "arn:aws:cloudwatch:us-east-1:111122223333:alarm:*" }
-}
-
-module "public_zone" {
-  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/route53/zone?ref=<version>"
-  providers = { aws = aws, aws.us_east_1 = aws.us_east_1 }
-
-  application          = "shop"
-  environment          = "prod"
-  name                 = "public"
-  domain_name          = "example.com"
-  type                 = "public"
-  comment              = "Public names of the shop"
-  accelerated_recovery = true
-  kms_key_arn          = module.kms.arn
-  tags                 = { Team = "network" }
-
-  delegation_set = { create = true }
-
-  health_checks = {
-    ireland = {
-      endpoint = {
-        domain_name       = "ireland.example.com"
-        path              = "/health"
-        search_string     = "ok"
-        interval_seconds  = 30
-        failure_threshold = 3
-        regions           = ["eu-west-1", "us-east-1", "us-west-2"]
-      }
-    }
-    database = { alarm = { name = "shop-prod-orders-aurora-cpu", region = "eu-west-1", when_no_data = "LastKnownStatus" } }
-    shop     = { calculated = { health_checks = ["ireland", "database"], healthy_threshold = 2 } }
-  }
-
-  cidr_collections = {
-    networks = { locations = { office = ["203.0.113.0/24", "2001:db8::/32"] } }
-  }
-
-  records = {
-    website = {
-      description = "Website on CloudFront"
-      type        = "A"
-      alias       = { name = "d111111abcdef8.cloudfront.net", zone_id = "Z2FDTNDATAQYW2" }
-    }
-    www = {
-      description = "Old address of the website, still in printed flyers"
-      name        = "www"
-      type        = "CNAME"
-      ttl         = 3600
-      values      = ["example.com"]
-    }
-    mail = {
-      description = "Mail goes to our mail provider"
-      type        = "MX"
-      ttl         = 3600
-      values      = ["10 mx1.example.net", "20 mx2.example.net"]
-    }
-    shop_ireland = {
-      description  = "Shop in Ireland, main Region"
-      name         = "shop"
-      type         = "A"
-      ttl          = 60
-      values       = ["203.0.113.10"]
-      routing      = { failover = "PRIMARY" }
-      health_check = "shop"
-    }
-    shop_virginia = {
-      description = "Shop in Virginia, takes over when Ireland is down"
-      name        = "shop"
-      type        = "A"
-      ttl         = 60
-      values      = ["203.0.113.20"]
-      routing     = { failover = "SECONDARY" }
-    }
-    api_old = {
-      description = "Old version of the API, gets 90 percent"
-      name        = "api"
-      type        = "A"
-      ttl         = 60
-      values      = ["203.0.113.30"]
-      routing     = { weight = 90 }
-    }
-    api_new = {
-      description = "New version of the API, gets 10 percent"
-      name        = "api"
-      type        = "A"
-      ttl         = 60
-      values      = ["203.0.113.31"]
-      routing     = { weight = 10 }
-    }
-    images_ireland = {
-      description = "Images for visitors near Ireland"
-      name        = "images"
-      type        = "A"
-      values      = ["203.0.113.40"]
-      routing     = { latency_region = "eu-west-1" }
-    }
-    images_virginia = {
-      description = "Images for visitors near Virginia"
-      name        = "images"
-      type        = "A"
-      values      = ["203.0.113.41"]
-      routing     = { latency_region = "us-east-1" }
-    }
-    legal_germany = {
-      description = "Legal pages for visitors from Germany"
-      name        = "legal"
-      type        = "CNAME"
-      values      = ["legal-de.example.net"]
-      routing     = { geolocation = { country = "DE" } }
-    }
-    legal_others = {
-      description = "Legal pages for everybody else"
-      name        = "legal"
-      type        = "CNAME"
-      values      = ["legal-en.example.net"]
-      routing     = { geolocation = { country = "*" } }
-    }
-    files_berlin = {
-      description = "File server in our data centre in Berlin"
-      name        = "files"
-      type        = "A"
-      values      = ["203.0.113.50"]
-      routing     = { geoproximity = { coordinates = { latitude = "52.52", longitude = "13.40" }, bias = 10 } }
-    }
-    files_ireland = {
-      description = "File server in Ireland"
-      name        = "files"
-      type        = "A"
-      values      = ["203.0.113.51"]
-      routing     = { geoproximity = { aws_region = "eu-west-1" } }
-    }
-    vpn_office = {
-      description = "Fast VPN gateway for the office network"
-      name        = "vpn"
-      type        = "A"
-      values      = ["203.0.113.60"]
-      routing     = { ip_based = { collection = "networks", location = "office" } }
-    }
-    vpn_others = {
-      description = "VPN gateway for everybody else"
-      name        = "vpn"
-      type        = "A"
-      values      = ["203.0.113.61"]
-      routing     = { ip_based = { collection = "networks", location = "*" } }
-    }
-  }
-
-  dnssec = {
-    create           = true
-    key_signing_keys = { first = { kms_key_arn = module.signing_key.arn } }
-  }
-
-  query_logs = {
-    create            = true
-    retention_in_days = 3
-  }
-
-  alarms = {
-    create        = true
-    sns_topic_arn = module.alerts.arn
-    disabled      = ["database_unhealthy"]
-    thresholds    = { dns_queries = 100000 }
-  }
-}
-
-module "vpc" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/vpc?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "main"
-  cidr_block  = "10.0.0.0/16"
-  encryption  = "aws_key"
-
-  subnets = {
-    private = {
-      type        = "private"
-      cidr_blocks = { "eu-west-1a" = "10.0.0.0/24", "eu-west-1b" = "10.0.1.0/24" }
-    }
-  }
-}
-
-module "tools_vpc" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/vpc?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "tools"
-  cidr_block  = "10.1.0.0/16"
-  encryption  = "aws_key"
-
-  subnets = {
-    private = {
-      type        = "private"
-      cidr_blocks = { "eu-west-1a" = "10.1.0.0/24", "eu-west-1b" = "10.1.1.0/24" }
-    }
-  }
-}
-
-module "partner_vpc" {
-  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/vpc?ref=<version>"
-  providers = { aws = aws.partner }
-
-  application = "shop"
-  environment = "prod"
-  name        = "partner"
-  cidr_block  = "10.2.0.0/16"
-  encryption  = "aws_key"
-
-  subnets = {
-    private = {
-      type        = "private"
-      cidr_blocks = { "eu-west-1a" = "10.2.0.0/24", "eu-west-1b" = "10.2.1.0/24" }
-    }
-  }
-}
-
-module "private_zone" {
-  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/route53/zone?ref=<version>"
-  providers = { aws = aws, aws.us_east_1 = aws.us_east_1 }
-
-  application     = "shop"
-  environment     = "prod"
-  name            = "private"
-  domain_name     = "shop.internal"
-  type            = "private"
-  main_vpc        = { id = module.vpc.id }
-  vpcs            = { tools = { id = module.tools_vpc.id } }
-  authorized_vpcs = { partner = { id = module.partner_vpc.id, region = "eu-west-1" } }
-
-  records = {
-    database = {
-      description = "Address of the orders database"
-      name        = "orders-db"
-      type        = "CNAME"
-      ttl         = 60
-      values      = ["shop-prod-orders.cluster-abcdefghijkl.eu-west-1.rds.amazonaws.com"]
-    }
-  }
-}
-
-module "partner_private_zone" {
-  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/route53/zone?ref=<version>"
-  providers = { aws = aws.partner, aws.us_east_1 = aws.partner_us_east_1 }
-
-  application   = "shop"
-  environment   = "prod"
-  name          = "partner"
-  domain_name   = "shop.internal"
-  type          = "private"
-  existing_zone = { id = module.private_zone.id }
-  vpcs          = { partner = { id = module.partner_vpc.id } }
-
-  depends_on = [module.private_zone]
-}
-```
-
 ## Inputs Specification
 
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | --- |
 | `application` | First part of every name. | `string` | `**Required**` | Yes |
-| `environment` | `dev`, `staging` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
+| `environment` | `sandbox`, `dev`, `test`, `qa`, `uat`, `staging`, `preprod` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
 | `name` | Last part of every name. Not the domain. | `string` | `**Required**` | Yes |
 | `domain_name` | The domain, such as `example.com`. | `string` | `**Required**` | Yes |
 | `type` | `public` or `private`. | `string` | `**Required**` | Yes |
@@ -669,10 +338,10 @@ for each account, 10,000 records and 300 VPCs for each zone. The module does not
 
 ## AWS References
 
-- Private zones: https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/hosted-zone-private-considerations.html
-- VPC of another account: https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/hosted-zone-private-associate-vpcs-different-accounts.html
-- Record fields: https://docs.aws.amazon.com/Route53/latest/APIReference/API_ResourceRecordSet.html
-- Health checks: https://docs.aws.amazon.com/Route53/latest/APIReference/API_HealthCheckConfig.html
-- Failover in private zones: https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/dns-failover-private-hosted-zones.html
-- DNSSEC key: https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/dns-configuring-dnssec-cmk-requirements.html
-- Accelerated recovery: https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/accelerated-recovery.html
+- Private zones: <https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/hosted-zone-private-considerations.html>
+- VPC of another account: <https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/hosted-zone-private-associate-vpcs-different-accounts.html>
+- Record fields: <https://docs.aws.amazon.com/Route53/latest/APIReference/API_ResourceRecordSet.html>
+- Health checks: <https://docs.aws.amazon.com/Route53/latest/APIReference/API_HealthCheckConfig.html>
+- Failover in private zones: <https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/dns-failover-private-hosted-zones.html>
+- DNSSEC key: <https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/dns-configuring-dnssec-cmk-requirements.html>
+- Accelerated recovery: <https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/accelerated-recovery.html>

@@ -9,7 +9,36 @@ Sends data out of AWS services and CloudWatch. It has two parts, and you can use
 
 With only the required inputs it creates nothing. It works inside one account.
 
-### Architecture & Managed Resources
+## At a glance
+
+| Fact | Value |
+| --- | --- |
+| Layer | `any` |
+| Create it | One for each service or tool that gets logs or metrics |
+| Price while idle | None. You pay for each GB and each metric |
+
+## Connects to
+
+| Input | From | What for |
+| --- | --- | --- |
+| `log_sources[*].resource_arn` | `network/cloudfront` `arn`, `integration/eventbridge/event-bus` `arn`, `database/dsql` `arn` | Which resource writes logs. Most modules do this by themselves |
+| `log_destinations[*].arn` | `observability/cloudwatch/log-group` `arn`, `storage/s3/standard` `arn`, `analytics/firehose` `arn` | Where the logs go |
+| `log_deliveries[*].destination_arn` | `observability/cloudwatch/export` `log_destination_arns` | A destination in another account, in place of your own |
+| `metric_streams[*].firehose_arn` | `analytics/firehose` `arn` | Metrics to another tool |
+| `metric_streams[*].firehose_kms_key_arn` | `security/kms` `arn` | Writes to the encrypted stream |
+| `alarms.sns_topic_arn` | `integration/sns` `arn` | Who gets the alarms |
+
+## Used by
+
+| Output | Goes to |
+| --- | --- |
+| `log_destination_arns` | `observability/cloudwatch/export` `log_deliveries[*].destination_arn` |
+
+## Values by environment
+
+Logs are the same in every environment. `metric_streams` only when another tool watches prod, and with `include` for the namespaces that it needs: each metric has a price.
+
+## Architecture & Managed Resources
 
 ```mermaid
 flowchart LR
@@ -28,6 +57,7 @@ flowchart LR
 | --- | --- | --- |
 | `aws_cloudwatch_log_delivery_source.this["<label>"]` | One per entry | `log_sources` |
 | `aws_cloudwatch_log_delivery_destination.this["<label>"]` | One per entry | `log_destinations` |
+| `aws_cloudwatch_log_delivery_destination_policy.this["<label>"]` | With `allowed_account_ids` | `log_destinations[*].allowed_account_ids` |
 | `aws_cloudwatch_log_delivery.this["<label>"]` | One per entry | `log_deliveries` |
 | `aws_cloudwatch_metric_stream.this["<label>"]` | One per entry | `metric_streams` |
 | `module.role["<label>"]`: `aws_iam_role` and one policy | One per metric stream | `metric_streams` |
@@ -37,7 +67,7 @@ flowchart LR
 Everything is named `<application>-<environment>-<name>-<label>`: at most 60 characters for logs and 225 for metric streams.
 A role adds `-stream`. The log group, bucket and Firehose stream must exist already.
 
-#### Choosing inputs
+### Choosing inputs
 
 Logs:
 
@@ -50,6 +80,7 @@ Logs:
 | Every finding of Security Hub | A source with `log_type = "SECURITY_FINDING_LOGS"` and a `resource_arn` that ends in `hubv2/*` |
 | The same logs in two places | One source, two destinations and two deliveries |
 | Fewer fields, and lower cost | `record_fields` in the delivery |
+| Logs of other accounts in one place | `allowed_account_ids` on the destination, see [Accounts and Regions](#accounts-and-regions) |
 | Folders by date in the bucket | `s3.suffix_path`, for example `{yyyy}/{MM}/{dd}` |
 
 Some services, such as VPC flow logs and Route 53 queries, have their own setting for logs and do not work here. The
@@ -70,7 +101,7 @@ Metrics. **Each metric stream needs exactly one of the first three**, because AW
 | A Firehose stream with your own KMS key | `firehose_kms_key_arn`, see [Permissions](#permissions) |
 | To know when metrics do not arrive | `alarms` |
 
-#### Metric stream fields
+### Metric stream fields
 
 | Field | Meaning | Default |
 | --- | --- | --- |
@@ -85,16 +116,16 @@ Metrics. **Each metric stream needs exactly one of the first three**, because AW
 | `managed_policy_arns` | ARNs of more policies for the role | `[]` |
 | `permissions_boundary_arn` | Policy that limits the role | `null` |
 
-#### Accounts and Regions
+### Accounts and Regions
 
 | Need | How |
 | --- | --- |
 | Create it in another account | One call for each account: `providers = { aws = aws.<alias> }` |
-| Use it from another account | Logs: not covered yet, a destination in another account needs a destination policy (`aws_cloudwatch_log_delivery_destination_policy`). Metrics: `include_linked_accounts = true` in a monitoring account sends the metrics of its linked accounts |
+| Use it from another account | Logs: `allowed_account_ids` on the destination here, and `destination_arn` in `log_deliveries` there. The bucket or key must allow the other account too. Metrics: `include_linked_accounts = true` in a monitoring account sends the metrics of its linked accounts |
 | Create it in another Region | One call for each Region: `providers = { aws = aws.<alias> }`. For CloudFront logs always `us-east-1`. A metric stream sends only the metrics of its own Region |
 | Copy it to other Regions | AWS has no copy for this. Use one call for each Region. All Firehose streams can write to one bucket |
 
-#### Argument coverage
+### Argument coverage
 
 Every argument of the four resources in `hashicorp/aws` v6.75.0, and the input that sets it.
 
@@ -119,7 +150,7 @@ Every argument of the four resources in `hashicorp/aws` v6.75.0, and the input t
 | All | `tags` | `tags` |
 | All | `region` | Not an input: the Region of the provider |
 
-#### What this module cannot set
+### What this module cannot set
 
 AWS has these settings, but provider 6.75.0 does not.
 
@@ -129,13 +160,13 @@ AWS has these settings, but provider 6.75.0 does not.
 | Your own role for X-Ray | AWS uses the resource policy of X-Ray |
 | Stop and start a metric stream | A new stream runs at once. Use `aws cloudwatch stop-metric-streams --names <name>`, or `start-metric-streams` |
 
-#### What Terraform does not show
+### What Terraform does not show
 
 - Whether logs or metrics arrive. Look at the destination after some traffic, and turn on `alarms` for metric streams.
 - The policies that AWS adds itself. See [Permissions](#permissions).
 - What a metric stream will cost: the metric `MetricUpdate` in `AWS/CloudWatch/MetricStreams` counts the updates.
 
-### Security & Compliance Guardrails
+## Security & Compliance Guardrails
 
 - **Everything must be in the account of the provider.** The plan fails for an ARN of another account. An S3 ARN has no
   account
@@ -148,11 +179,11 @@ AWS has these settings, but provider 6.75.0 does not.
 - The trust policy of that role has no `aws:SourceAccount` condition: the AWS documentation does not say that metric streams
   send it, and a condition that is not met would stop the stream.
 
-#### Permissions
+### Permissions
 
 AWS adds the permission for its service `delivery.logs.amazonaws.com` to the destination when a log delivery is created, if
 you may change that policy. If Terraform also manages the policy, the next apply removes it and **logs stop**. So put the
-statement in your own policy first. The [complete example](#complete-production-example) has all of them.
+statement in your own policy first. The [complete example](examples/main.tf) has all of them.
 
 | Destination | Put it in |
 | --- | --- |
@@ -170,7 +201,7 @@ it lets IAM policies of the account give access. For another key, use output `me
 Some services also ask for the right `<service>:AllowVendedLogDeliveryForResource` for the person or role that runs
 Terraform.
 
-#### Baseline features
+### Baseline features
 
 | Feature | Behaviour |
 | --- | --- |
@@ -205,40 +236,9 @@ What costs money:
 | `alarms` | Each alarm |
 | The destinations | Log group, bucket, Firehose, X-Ray and KMS key have their own prices |
 
-## Usage Examples
+## Usage Example
 
-### Minimal Working Example
-
-```hcl
-provider "aws" {
-  region = "us-east-1"
-}
-
-module "export" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/observability/cloudwatch/export?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "website"
-
-  log_sources = {
-    cdn = {
-      resource_arn = "arn:aws:cloudfront::111122223333:distribution/E1A2B3C4D5E6F7"
-      log_type     = "ACCESS_LOGS"
-    }
-  }
-
-  log_destinations = {
-    logs = { arn = "arn:aws:logs:us-east-1:111122223333:log-group:/shop/prod/cdn" }
-  }
-
-  log_deliveries = {
-    cdn-logs = { source = "cdn", destination = "logs" }
-  }
-}
-```
-
-### Complete Production Example
+The code: [`examples/main.tf`](examples/main.tf).
 
 Logs of a CloudFront distribution in three places, traces of a Bedrock knowledge base in X-Ray, and two metric streams,
 with the
@@ -249,277 +249,17 @@ key, bucket, log group, Firehose streams and alarm topic they need. All names an
 - Turn on Transaction Search first, or the traces do not arrive.
 - `AWSServiceRoleForLogDelivery` is the role that AWS uses for Firehose. AWS creates it with the first delivery to Firehose.
 
-```hcl
-provider "aws" {
-  region = "us-east-1"
-}
-
-module "kms" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "export"
-
-  key_policy_statements = {
-    logs = {
-      principals = { Service = ["logs.us-east-1.amazonaws.com"] }
-      actions = [
-        "kms:Encrypt", "kms:Decrypt", "kms:ReEncryptFrom", "kms:ReEncryptTo", "kms:GenerateDataKey",
-        "kms:GenerateDataKeyWithoutPlaintext", "kms:DescribeKey",
-      ]
-      conditions = [
-        { test = "ArnLike", variable = "kms:EncryptionContext:aws:logs:arn", values = ["arn:aws:logs:us-east-1:111122223333:*"] },
-      ]
-    }
-
-    log-delivery-to-bucket = {
-      principals = { Service = ["delivery.logs.amazonaws.com"] }
-      actions = [
-        "kms:Encrypt", "kms:Decrypt", "kms:ReEncryptFrom", "kms:ReEncryptTo", "kms:GenerateDataKey",
-        "kms:GenerateDataKeyWithoutPlaintext", "kms:DescribeKey",
-      ]
-      conditions = [
-        { test = "StringEquals", variable = "aws:SourceAccount", values = ["111122223333"] },
-        { test = "ArnLike", variable = "aws:SourceArn", values = ["arn:aws:logs:us-east-1:111122223333:delivery-source:*"] },
-      ]
-    }
-
-    log-delivery-to-firehose = {
-      principals = { AWS = ["*"] }
-      actions    = ["kms:GenerateDataKey", "kms:Decrypt"]
-      conditions = [
-        { test = "StringEquals", variable = "kms:CallerAccount", values = ["111122223333"] },
-        { test = "ArnEquals", variable = "aws:PrincipalArn", values = ["arn:aws:iam::111122223333:role/aws-service-role/delivery.logs.amazonaws.com/AWSServiceRoleForLogDelivery"] },
-        { test = "StringEquals", variable = "kms:ViaService", values = ["firehose.us-east-1.amazonaws.com"] },
-      ]
-    }
-
-    alarms-to-topic = {
-      principals = { Service = ["cloudwatch.amazonaws.com"] }
-      actions    = ["kms:GenerateDataKey", "kms:Decrypt"]
-      conditions = [
-        { test = "StringEquals", variable = "aws:SourceAccount", values = ["111122223333"] },
-        { test = "ArnLike", variable = "aws:SourceArn", values = ["arn:aws:cloudwatch:us-east-1:111122223333:alarm:*"] },
-      ]
-    }
-
-    topic = {
-      principals = { Service = ["sns.amazonaws.com"] }
-      actions    = ["kms:GenerateDataKey", "kms:Decrypt"]
-      conditions = [
-        { test = "StringEquals", variable = "aws:SourceAccount", values = ["111122223333"] },
-        { test = "StringEquals", variable = "kms:EncryptionContext:aws:sns:topicArn", values = ["arn:aws:sns:us-east-1:111122223333:shop-prod-alerts"] },
-      ]
-    }
-  }
-}
-
-module "bucket" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/s3/standard?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "export"
-  kms_key_arn = module.kms.arn
-  retention   = { delete_after_days = 365 }
-
-  policy_statements = {
-    AllowLogDelivery = {
-      actions           = ["s3:PutObject"]
-      resource_suffixes = ["/cdn/*"]
-      principals        = [{ type = "Service", identifiers = ["delivery.logs.amazonaws.com"] }]
-      conditions = [
-        { test = "StringEquals", variable = "s3:x-amz-acl", values = ["bucket-owner-full-control"] },
-        { test = "StringEquals", variable = "aws:SourceAccount", values = ["111122223333"] },
-        { test = "ArnLike", variable = "aws:SourceArn", values = ["arn:aws:logs:us-east-1:111122223333:delivery-source:*"] },
-      ]
-    }
-  }
-}
-
-module "log_group" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/observability/cloudwatch/log-group?ref=<version>"
-
-  application       = "shop"
-  environment       = "prod"
-  name              = "cdn"
-  log_group_name    = "/aws/vendedlogs/shop/prod/cdn"
-  retention_in_days = 30
-  kms_key_arn       = module.kms.arn
-
-  producers = {
-    delivery = {
-      service         = "delivery.logs.amazonaws.com"
-      source_accounts = ["111122223333"]
-      source_arns     = ["arn:aws:logs:us-east-1:111122223333:*"]
-    }
-  }
-}
-
-module "firehose" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/analytics/firehose?ref=<version>"
-  for_each = {
-    logs         = { LogDeliveryEnabled = "true" }
-    tool-metrics = {}
-    all-metrics  = {}
-  }
-
-  application = "shop"
-  environment = "prod"
-  name        = each.key
-  kms_key_arn = module.kms.arn
-  tags        = each.value
-
-  bucket      = { arn = module.bucket.arn, error_path = "firehose-errors/${each.key}/!{firehose:error-output-type}/" }
-  destination = { s3 = { path = "firehose/${each.key}/" } }
-}
-
-module "alerts" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "alerts"
-  kms_key_arn = module.kms.arn
-
-  publishers = {
-    alarms = "arn:aws:cloudwatch:us-east-1:111122223333:alarm:*"
-  }
-}
-
-resource "aws_xray_resource_policy" "traces" {
-  policy_name = "shop-prod-traces"
-  policy_document = jsonencode({
-    Version = "2012-10-17"
-    Statement = [{
-      Sid       = "AWSLogDeliveryWrite"
-      Effect    = "Allow"
-      Principal = { Service = "delivery.logs.amazonaws.com" }
-      Action    = "xray:PutTraceSegments"
-      Resource  = "*"
-      Condition = {
-        StringEquals           = { "aws:SourceAccount" = "111122223333" }
-        "ForAllValues:ArnLike" = { "logs:LogGeneratingResourceArns" = "arn:aws:bedrock:us-east-1:111122223333:knowledge-base/KB12345678" }
-        ArnLike                = { "aws:SourceArn" = "arn:aws:logs:us-east-1:111122223333:delivery-source:*" }
-      }
-    }]
-  })
-}
-
-module "export" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/observability/cloudwatch/export?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "website"
-  tags        = { Team = "web" }
-
-  log_sources = {
-    cdn = {
-      resource_arn = "arn:aws:cloudfront::111122223333:distribution/E1A2B3C4D5E6F7"
-      log_type     = "ACCESS_LOGS"
-    }
-    kb-traces = {
-      resource_arn = "arn:aws:bedrock:us-east-1:111122223333:knowledge-base/KB12345678"
-      log_type     = "TRACES"
-    }
-  }
-
-  log_destinations = {
-    search  = { arn = module.log_group.arn, output_format = "json" }
-    archive = { arn = "${module.bucket.arn}/cdn", output_format = "parquet" }
-    stream  = { arn = module.firehose["logs"].arn, output_format = "w3c" }
-    traces  = { xray = true }
-  }
-
-  log_deliveries = {
-    cdn-search = {
-      source        = "cdn"
-      destination   = "search"
-      record_fields = ["date", "time", "c-ip", "cs-method", "cs-uri-stem", "sc-status"]
-    }
-    cdn-archive = {
-      source      = "cdn"
-      destination = "archive"
-      s3          = { suffix_path = "{DistributionId}/{yyyy}/{MM}/{dd}", hive_compatible_path = true }
-    }
-    cdn-stream = {
-      source          = "cdn"
-      destination     = "stream"
-      field_delimiter = "\t"
-    }
-    kb-traces = { source = "kb-traces", destination = "traces" }
-  }
-
-  metric_streams = {
-    tool = {
-      firehose_arn             = module.firehose["tool-metrics"].arn
-      firehose_kms_key_arn     = module.kms.arn
-      managed_policy_arns      = ["arn:aws:iam::111122223333:policy/shop-prod-metrics-extra"]
-      permissions_boundary_arn = "arn:aws:iam::111122223333:policy/shop-prod-boundary"
-      output_format            = "opentelemetry1.0"
-
-      include = {
-        "AWS/SQS"            = []
-        "AWS/ApplicationELB" = ["RequestCount", "TargetResponseTime", "HTTPCode_Target_5XX_Count"]
-      }
-
-      additional_statistics = [
-        {
-          namespace    = "AWS/ApplicationELB"
-          metric_names = ["TargetResponseTime"]
-          statistics   = ["p50", "p99"]
-        },
-      ]
-    }
-
-    archive = {
-      firehose_arn            = module.firehose["all-metrics"].arn
-      firehose_kms_key_arn    = module.kms.arn
-      output_format           = "json"
-      exclude                 = { "AWS/EC2" = ["NetworkPacketsIn", "NetworkPacketsOut"], "AWS/Usage" = [] }
-      include_linked_accounts = true
-    }
-  }
-
-  alarms = {
-    create        = true
-    sns_topic_arn = module.alerts.arn
-    disabled      = []
-    thresholds    = { archive_publish_errors = 0.01 }
-  }
-
-  depends_on = [module.bucket, module.log_group, aws_xray_resource_policy.traces]
-}
-
-output "log_delivery_ids" {
-  description = "ID of each log delivery."
-  value       = module.export.log_delivery_ids
-}
-
-output "metric_stream_arns" {
-  description = "ARN of each metric stream."
-  value       = module.export.metric_stream_arns
-}
-
-output "alarm_arns" {
-  description = "Alarm of each metric stream."
-  value       = module.export.alarm_arns
-}
-```
-
 ## Inputs Specification
 
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | --- |
 | `application` | First part of the name. | `string` | `**Required**` | Yes |
-| `environment` | `dev`, `staging` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
+| `environment` | `sandbox`, `dev`, `test`, `qa`, `uat`, `staging`, `preprod` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
 | `name` | Last part of the name, before the label. | `string` | `**Required**` | Yes |
 | `tags` | Extra tags, at most 46. `Application`, `Environment`, `Name` and `ManagedBy` always win. | `map(string)` | `{}` | No |
 | `log_sources` | Label to `{ resource_arn, log_type }`. | `map(object({...}))` | `{}` | No |
-| `log_destinations` | Label to `{ arn = null, xray = false, output_format = null }`. The format is `json`, `plain`, `w3c`, `raw` or `parquet`. | `map(object({...}))` | `{}` | No |
-| `log_deliveries` | Label to `{ source, destination, record_fields = [], field_delimiter = null, s3 = null }`. `s3` is `{ suffix_path = null, hive_compatible_path = false }`. | `map(object({...}))` | `{}` | No |
+| `log_destinations` | Label to `{ arn = null, xray = false, output_format = null, allowed_account_ids = [] }`. The format is `json`, `plain`, `w3c`, `raw` or `parquet`. | `map(object({...}))` | `{}` | No |
+| `log_deliveries` | Label to `{ source, destination or destination_arn, record_fields = [], field_delimiter = null, s3 = null }`. `s3` is `{ suffix_path = null, hive_compatible_path = false }`. | `map(object({...}))` | `{}` | No |
 | `metric_streams` | Label to a metric stream. See [Metric stream fields](#metric-stream-fields). | `map(object({...}))` | `{}` | No |
 | `alarms` | `{ create = false, sns_topic_arn = null, disabled = [], thresholds = {} }`. See [Alarms](#alarms). | `object({...})` | `{}` | No |
 
@@ -559,7 +299,7 @@ No change here deletes data that was already delivered.
 | No alarms | Nothing, or `create = false` |
 | All but one | `disabled = ["archive_publish_errors"]` |
 | Another limit | `thresholds = { archive_publish_errors = 0.01 }` |
-| A message | `sns_topic_arn`. The topic **and its KMS key** must allow `cloudwatch.amazonaws.com`, as in the [complete example](#complete-production-example) |
+| A message | `sns_topic_arn`. The topic **and its KMS key** must allow `cloudwatch.amazonaws.com`, as in the [complete example](examples/main.tf) |
 
 | Key | Goes off when | Default threshold |
 | --- | --- | --- |
@@ -593,16 +333,16 @@ Insights to the log group and a few metrics to Firehose, then changes the stream
 
 ## AWS References
 
-- Log delivery: https://docs.aws.amazon.com/AmazonCloudWatch/latest/logs/AWS-logs-and-resource-policy.html
-- Sources and log types: https://docs.aws.amazon.com/AmazonCloudWatchLogs/latest/APIReference/API_PutDeliverySource.html
-- Logs to S3: https://docs.aws.amazon.com/AmazonCloudWatch/latest/logs/AWS-logs-infrastructure-V2-S3.html
-- Logs to Firehose: https://docs.aws.amazon.com/AmazonCloudWatch/latest/logs/AWS-logs-infrastructure-V2-Firehose.html
-- Traces to X-Ray: https://docs.aws.amazon.com/AmazonCloudWatch/latest/logs/AWS-logs-infrastructure-V2-XRayTraces.html
-- Firehose with your key: https://docs.aws.amazon.com/firehose/latest/dev/encryption.html
-- CloudFront logs: https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/standard-logging.html
-- Metric streams: https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/CloudWatch-Metric-Streams.html
+- Log delivery: <https://docs.aws.amazon.com/AmazonCloudWatch/latest/logs/AWS-logs-and-resource-policy.html>
+- Sources and log types: <https://docs.aws.amazon.com/AmazonCloudWatchLogs/latest/APIReference/API_PutDeliverySource.html>
+- Logs to S3: <https://docs.aws.amazon.com/AmazonCloudWatch/latest/logs/AWS-logs-infrastructure-V2-S3.html>
+- Logs to Firehose: <https://docs.aws.amazon.com/AmazonCloudWatch/latest/logs/AWS-logs-infrastructure-V2-Firehose.html>
+- Traces to X-Ray: <https://docs.aws.amazon.com/AmazonCloudWatch/latest/logs/AWS-logs-infrastructure-V2-XRayTraces.html>
+- Firehose with your key: <https://docs.aws.amazon.com/firehose/latest/dev/encryption.html>
+- CloudFront logs: <https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/standard-logging.html>
+- Metric streams: <https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/CloudWatch-Metric-Streams.html>
 - Role of a metric stream:
-  https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/CloudWatch-metric-streams-trustpolicy.html
-- Statistics: https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/CloudWatch-metric-streams-statistics.html
+  <https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/CloudWatch-metric-streams-trustpolicy.html>
+- Statistics: <https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/CloudWatch-metric-streams-statistics.html>
 - Metrics of a stream:
-  https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/CloudWatch-metric-streams-monitoring.html
+  <https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/CloudWatch-metric-streams-monitoring.html>

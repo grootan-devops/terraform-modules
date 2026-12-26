@@ -4,7 +4,42 @@ A web app or API on Lambda: your normal HTTP server in Node.js or Python, with a
 
 With only the required inputs you get the app in one release, one address named `live` that only takes requests signed with IAM, encryption with your key, and a role without rights.
 
-### Architecture & Managed Resources
+## At a glance
+
+| Fact | Value |
+| --- | --- |
+| Layer | `app` |
+| Create it | One for each web app or API in Node.js or Python |
+| Price while idle | None |
+
+## Connects to
+
+| Input | From | What for |
+| --- | --- | --- |
+| `revisions[*].code.bucket` | `storage/s3/standard` `ready` | The code as a file. `ready` waits for the bucket policy |
+| `network.subnet_ids` | `network/vpc` `subnet_ids` | Only when it needs something private |
+| `network.security_group_ids` | `network/security-group` `id` | Where it may connect to |
+| `callers[*].role_arns` | `security/iam/role` `arn` | Who may call it |
+| `callers[*].cloudfront_distribution_arns` | `network/cloudfront` `arn` | Users from the internet, only through CloudFront and its web ACL |
+| `execution_role.inline_policies` | `database/dynamodb` `writer_policy_json`, `storage/s3/standard` `writer_policy_json`, `database/dsql` `connect_policy_json` | What the code may use. Any output that ends with `_policy_json` fits |
+| `kms_key_arn` | `security/kms` `arn` | Encrypts code, settings and logs |
+| `alarms.sns_topic_arn` | `integration/sns` `arn` | Who gets the alarms |
+
+## Used by
+
+No other module takes an output of this one yet.
+
+## Values by environment
+
+| Input | dev | uat | preprod | prod |
+| --- | --- | --- | --- | --- |
+| `logs.create` | `true` | `true` | `true` | `true` |
+| `logs.retention_in_days` | `3` | `14` | `30` | `90` |
+| `alarms.create` | `false` | `true` | `true` | `true` |
+
+`endpoints[*].max_environments` limits the cost: about 2 in dev, 5 in uat, and what the load test shows in preprod and prod. Move prod to a new revision with `weights`, step by step.
+
+## Architecture & Managed Resources
 
 ```mermaid
 flowchart LR
@@ -33,7 +68,7 @@ flowchart LR
 | `module.alarms` ([`observability/cloudwatch/alarm`](../../observability/cloudwatch/alarm/README.md)) | Off | `alarms` |
 | `terraform_data.region` | Always | Keeps the Region in the names of the roles |
 
-#### When to use it
+### When to use it
 
 | You have | Use |
 | --- | --- |
@@ -43,7 +78,7 @@ flowchart LR
 
 AWS fixes these: ARM processors with 2 vCPU and 2 GB for each environment, 512 MB of code, at most 15 minutes for a request, no WebSockets. Python 3.15 is a preview and not for production.
 
-#### New releases
+### New releases
 
 **AWS never changes a revision.** A new release is a new one with a new ID, also when only a setting changes. The module does the steps in this order, so the app has no break and the address stays:
 
@@ -63,7 +98,7 @@ AWS fixes these: ARM processors with 2 vCPU and 2 GB for each environment, 512 M
 - **In a pipeline:** upload the `.zip`, and run Terraform with the new key as a variable. Do not make revisions with the AWS CLI: endpoints of this module do not follow them, and AWS deletes the oldest unused ones above 50.
 - Keep the `.zip` in the bucket while a revision uses it. When it is gone, the revision fails for good.
 
-#### Who can call it
+### Who can call it
 
 The address is always on the internet; AWS has no private one. What counts is who gets an answer:
 
@@ -77,7 +112,7 @@ The address is always on the internet; AWS has no private one. What counts is wh
 
 **CloudFront** can sign the requests, so that only your site gets in: an origin access control of type `lambda` with `signing_behavior = "always-amz-auth"`, and `callers` with `cloudfront_distribution_arns`. `network/cloudfront` signs with `always`, which AWS does not take for web functions, so it works today only with an endpoint that is `public`, as an origin of type `web`. Do not send the `Host` header of the visitor on.
 
-#### Accounts and Regions
+### Accounts and Regions
 
 | Need | How |
 | --- | --- |
@@ -88,7 +123,7 @@ The address is always on the internet; AWS has no private one. What counts is wh
 
 AWS offers web functions only in some Regions: look at "AWS Capabilities by Region" of AWS first. `MultiRegion` does not leave a broken Region out by itself.
 
-#### What this module cannot set
+### What this module cannot set
 
 Checked with provider 6.75.0 on 2026-12-25.
 
@@ -102,7 +137,7 @@ The docs of the provider name only `MicroVm` for a connector. The provider and A
 
 Not covered: the mode `LatestRevision`, because the old revision could then not be deleted safely; rights for other accounts to manage the function.
 
-### Security & Compliance Guardrails
+## Security & Compliance Guardrails
 
 - Requests need an IAM signature, unless you set `public = true`.
 - A policy for everybody is not possible: `callers` takes only names, accounts, an organization or a CloudFront site.
@@ -110,7 +145,7 @@ Not covered: the mode `LatestRevision`, because the old revision could then not 
 - `environment_variables` are not for secrets. Read them with the role, for example from Secrets Manager.
 - Protect against high cost: set `max_environments` and `requests_per_second` for a public endpoint.
 
-#### Key policy and bucket policy
+### Key policy and bucket policy
 
 **Lambda must be able to read the code.** Add this to the bucket, `policy_statements` in `storage/s3/standard`. The bucket needs versioning.
 
@@ -123,7 +158,7 @@ Not covered: the mode `LatestRevision`, because the old revision could then not 
 
 Who runs Terraform needs `kms:DescribeKey`, `kms:GenerateDataKey` and `kms:Decrypt` on the key, read rights on the code and, with `network`, `lambda:PassNetworkConnector`. The provider makes the function through the Cloud Control API, so it also needs `cloudformation:CreateResource`. In other Regions each copy of the key needs its own policy.
 
-#### Baseline features
+### Baseline features
 
 | Feature | Behaviour |
 | --- | --- |
@@ -139,7 +174,7 @@ Who runs Terraform needs `kms:DescribeKey`, `kms:GenerateDataKey` and `kms:Decry
 | Secrets | None. |
 | Cost | By requests, active CPU time and memory, nothing while idle: [prices](https://aws.amazon.com/lambda/pricing/). |
 
-#### Alarms
+### Alarms
 
 | Alarm | Fires at | What to do |
 | --- | --- | --- |
@@ -153,7 +188,7 @@ Who runs Terraform needs `kms:DescribeKey`, `kms:GenerateDataKey` and `kms:Decry
 
 With more Regions, the alarms about refused requests and `environments` watch only the home Region. The metrics do not show the revision, so put your version into the logs.
 
-#### Lifecycle and Recreation
+### Lifecycle and Recreation
 
 | Change | Effect |
 | --- | --- |
@@ -171,7 +206,7 @@ Keep an old key until no revision uses it.
 | terraform | `>= 1.17.0` |
 | aws (`hashicorp/aws`) | `>= 6.75.0` |
 
-#### Sandbox test
+### Sandbox test
 
 It has not run in AWS yet. It needs a `.zip` with a working app in a bucket of the sandbox account, whose policy allows Lambda for `web-function/web-sbx-dev-it/revision/*`:
 
@@ -181,206 +216,20 @@ terraform test -test-directory=tests/sandbox -var 'sandbox_code_bucket=<bucket>'
 
 It runs in `us-east-1`, and nothing stays behind.
 
-## Usage Examples
+## Usage Example
 
-### Minimal Working Example
-
-```hcl
-provider "aws" {
-  region = "eu-west-1"
-}
-
-module "shop" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/compute/lambda-web?ref=<version>"
-
-  application = "shop"
-  environment = "dev"
-  name        = "web"
-  kms_key_arn = "arn:aws:kms:eu-west-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
-
-  revisions = { app = { code = { bucket = "shop-dev-releases", key = "web/1.0.0.zip" } } }
-}
-```
-
-### Complete Production Example
+The code: [`examples/main.tf`](examples/main.tf).
 
 Two releases with 10 percent of the traffic on the new one, a test address, callers of another account and of the organization, a way into the VPC, logs and alarms. The `.zip` files must be in the bucket before the function is made: create the bucket first, or upload them from your pipeline.
 
 These cannot be combined: `network` and an endpoint in more than one Region; `execution_role.arn` and the other fields of `execution_role`; `network.connector` and its other fields; `callers` for an endpoint that is `public`.
-
-```hcl
-provider "aws" {
-  region = "eu-west-1"
-}
-
-module "kms" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "web"
-
-  service_principals = {
-    revisions = {
-      service     = "lambda.amazonaws.com"
-      actions     = ["kms:Decrypt"]
-      source_arns = ["arn:aws:lambda:eu-west-1:111122223333:web-function/shop-prod-web/revision/*"]
-    }
-    logs = {
-      service         = "logs.eu-west-1.amazonaws.com"
-      actions         = ["kms:Encrypt", "kms:Decrypt", "kms:ReEncryptFrom", "kms:ReEncryptTo", "kms:GenerateDataKey", "kms:GenerateDataKeyWithoutPlaintext", "kms:DescribeKey"]
-      source_accounts = ["111122223333"]
-    }
-    alarms = {
-      service         = "cloudwatch.amazonaws.com"
-      actions         = ["kms:GenerateDataKey", "kms:Decrypt"]
-      source_accounts = ["111122223333"]
-    }
-  }
-}
-
-module "releases" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/s3/standard?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "releases"
-  kms_key_arn = module.kms.arn
-
-  policy_statements = {
-    LambdaReadsCode = {
-      actions           = ["s3:GetObject", "s3:GetObjectVersion"]
-      resource_suffixes = ["/*"]
-      principals        = [{ type = "Service", identifiers = ["lambda.amazonaws.com"] }]
-      conditions        = [{ test = "ArnLike", variable = "aws:SourceArn", values = ["arn:aws:lambda:eu-west-1:111122223333:web-function/shop-prod-web/revision/*"] }]
-    }
-  }
-}
-
-module "vpc" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/vpc?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "web"
-  cidr_block  = "10.0.0.0/16"
-  encryption  = "aws_key"
-
-  subnets = {
-    private = {
-      type        = "private"
-      cidr_blocks = { "eu-west-1a" = "10.0.10.0/24", "eu-west-1b" = "10.0.11.0/24" }
-    }
-  }
-}
-
-module "web_security_group" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/security-group?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "web"
-  vpc_id      = module.vpc.id
-  egress      = { database = { cidr_ipv4 = "10.0.10.0/23", from_port = 5432, to_port = 5432, description = "PostgreSQL" } }
-}
-
-module "alerts" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "web"
-  kms_key_arn = module.kms.arn
-  publishers  = { alarms = "arn:aws:cloudwatch:eu-west-1:111122223333:alarm:*" }
-}
-
-module "shop" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/compute/lambda-web?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "web"
-  tags        = { Team = "shop" }
-  kms_key_arn = module.kms.arn
-
-  revisions = {
-    v1 = {
-      code                  = { bucket = module.releases.ready.name, key = "web/1.0.0.zip" }
-      runtime               = "nodejs24.x"
-      environment_variables = { APP_VERSION = "1.0.0" }
-    }
-    v2 = {
-      code                     = { bucket = module.releases.ready.name, key = "web/1.1.0.zip" }
-      runtime                  = "nodejs24.x"
-      description              = "New basket"
-      environment_variables    = { APP_VERSION = "1.1.0" }
-      timeout_seconds          = 60
-      requests_per_environment = 32
-    }
-  }
-
-  endpoints = {
-    live = {
-      weights             = { v1 = 90, v2 = 10 }
-      max_environments    = 100
-      requests_per_second = 1000
-      description         = "For the shop"
-    }
-    test = {
-      weights             = { v2 = 100 }
-      max_environments    = 2
-      requests_per_second = 100
-    }
-  }
-
-  callers = {
-    partner = { role_arns = ["arn:aws:iam::444455556666:role/orders"], endpoints = ["live"] }
-    company = { organization_id = "o-a1b2c3d4e5", endpoints = ["test"] }
-  }
-
-  network = {
-    subnet_ids         = module.vpc.subnet_ids["private"]
-    security_group_ids = [module.web_security_group.id]
-  }
-
-  execution_role = {
-    managed_policy_arns = ["arn:aws:iam::aws:policy/AWSXrayWriteOnlyAccess"]
-    inline_policies = {
-      read-orders = jsonencode({
-        Version = "2012-10-17"
-        Statement = [{
-          Effect   = "Allow"
-          Action   = ["dynamodb:GetItem", "dynamodb:Query"]
-          Resource = "arn:aws:dynamodb:eu-west-1:111122223333:table/orders"
-        }]
-      })
-    }
-  }
-
-  permissions_boundary_arn = "arn:aws:iam::111122223333:policy/boundary"
-
-  logs = { create = true, retention_in_days = 30, application_level = "WARN" }
-
-  alarms = {
-    create        = true
-    sns_topic_arn = module.alerts.arn
-    thresholds    = { live_errors = 20, live_requests = 1000000 }
-    disabled      = ["test_errors"]
-  }
-}
-
-output "address" {
-  value       = "https://${module.shop.endpoint_domain_names["live"]}"
-  description = "Address of the shop."
-}
-```
 
 ## Inputs Specification
 
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | --- |
 | `application` | First part of the name. | `string` | `**Required**` | Yes |
-| `environment` | `dev`, `staging` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
+| `environment` | `sandbox`, `dev`, `test`, `qa`, `uat`, `staging`, `preprod` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
 | `name` | Last part of the name, at most 64 characters together. | `string` | `**Required**` | Yes |
 | `tags` | Extra tags, at most 46. | `map(string)` | `{}` | No |
 | `encryption` | `customer_key` or `aws_key`. | `string` | `"customer_key"` | No |

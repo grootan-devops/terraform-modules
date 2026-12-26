@@ -4,7 +4,42 @@ A shared file system for servers, containers and functions. Many can read and wr
 
 With only the required inputs you get an encrypted file system in three zones that grows by itself, takes only encrypted connections, moves unused files to cheaper storage and has a backup every day.
 
-### Architecture & Managed Resources
+## At a glance
+
+| Fact | Value |
+| --- | --- |
+| Layer | `data` |
+| Create it | One for the files that several servers, containers or functions of an app share. For one user of the files take a bucket |
+| Price while idle | Storage only |
+
+## Connects to
+
+| Input | From | What for |
+| --- | --- | --- |
+| `subnets` | `network/vpc` `subnet_ids_by_zone` | A private tier, one subnet for each zone |
+| `security_group_ids` | `network/security-group` `id` | Only the groups of the apps may connect, on port 2049 |
+| `clients[*].role_arns` | `security/iam/role` `arn`, `compute/lambda` `role_arn` | Who may read and write |
+| `replica.kms_key_arn` | `security/kms` `arn` | A key in the other Region |
+| `kms_key_arn` | `security/kms` `arn` | Encrypts the files |
+| `alarms.sns_topic_arn` | `integration/sns` `arn` | Who gets the alarms |
+
+## Used by
+
+| Output | Goes to |
+| --- | --- |
+| `access_point_arns` | `compute/batch` `job_definitions[*].volumes[*].efs.access_point_arn`, `compute/ecs` `services[*].volumes[*].efs.access_point_arn`, `compute/lambda` `file_system.arn` |
+| `arn` | `compute/batch` `job_definitions[*].volumes[*].efs.file_system_arn`, `compute/ecs` `services[*].volumes[*].efs.file_system_arn`, `compute/eks` `addons[*].file_system_arns`, `storage/backup` `plans[*].resources.arns` |
+
+## Values by environment
+
+| Input | dev | uat | preprod | prod |
+| --- | --- | --- | --- | --- |
+| `automatic_backup` | `false` | `true` | `true` | `true` |
+| `alarms.create` | `false` | `true` | `true` | `true` |
+
+In dev `one_zone` with the name of a zone makes it cheaper. All others keep the files in several zones. `replica` only in prod. It cannot be protected against deletion: let only the pipeline destroy.
+
+## Architecture & Managed Resources
 
 ```mermaid
 flowchart LR
@@ -29,7 +64,7 @@ flowchart LR
 | `aws_efs_replication_configuration.this` | Off | `replica` |
 | `module.alarms` ([`observability/cloudwatch/alarm`](../../observability/cloudwatch/alarm/README.md)) | Off | `alarms.create` |
 
-#### Who may use the files
+### Who may use the files
 
 | You want | Do |
 | --- | --- |
@@ -42,7 +77,7 @@ flowchart LR
 
 A role also needs `elasticfilesystem:ClientMount` and `ClientWrite` in its own policy when it is in another account.
 
-#### Speed
+### Speed
 
 | `throughput.mode` | Good for | Price |
 | --- | --- | --- |
@@ -50,11 +85,11 @@ A role also needs `elasticfilesystem:ClientMount` and `ClientWrite` in its own p
 | `provisioned` | The same high load all day | Fixed, by `mib_per_second` |
 | `bursting` | Old file systems. The speed depends on the size | In the storage |
 
-#### Copy in another Region
+### Copy in another Region
 
 AWS makes the copy and its file system, read-only and **without an entrance**. To use it after a disaster: remove `replica` here, then make entrances for it in the other Region. **Removing `replica` keeps the copy, and you go on paying for it.**
 
-#### Accounts and Regions
+### Accounts and Regions
 
 | Need | How |
 | --- | --- |
@@ -63,7 +98,7 @@ AWS makes the copy and its file system, read-only and **without an entrance**. T
 | Create it in another Region | `providers = { aws = aws.<alias> }` |
 | Copy it to other Regions | `replica` |
 
-#### What this module cannot set
+### What this module cannot set
 
 Checked with provider 6.75.0 on 2026-12-25.
 
@@ -73,17 +108,17 @@ Checked with provider 6.75.0 on 2026-12-25.
 
 The old performance mode `maxIO` is left out: it is slower for each operation, and does not work with `elastic`.
 
-### Security & Compliance Guardrails
+## Security & Compliance Guardrails
 
 - Connections without TLS are refused by the policy.
 - No `clients` means that the network decides. Keep the security group narrow.
 - An access point forces its user on everybody, so an app cannot pretend to be another one.
 
-#### Key policy
+### Key policy
 
 A key of `security/kms` needs nothing more for this account. AWS uses it through the rights of who creates and mounts.
 
-#### Baseline features
+### Baseline features
 
 | Feature | Behaviour |
 | --- | --- |
@@ -99,7 +134,7 @@ A key of `security/kms` needs nothing more for this account. AWS uses it through
 | Secrets | None. |
 | Cost | By GB stored, read and written: [prices](https://aws.amazon.com/efs/pricing/). |
 
-#### Alarms
+### Alarms
 
 | Alarm | Fires at | What to do |
 | --- | --- | --- |
@@ -117,165 +152,20 @@ A key of `security/kms` needs nothing more for this account. AWS uses it through
 
 Checked on 2026-12-25: no resource is deprecated in provider 6.75.0. The sandbox test has not run in AWS yet.
 
-## Usage Examples
+## Usage Example
 
-### Minimal Working Example
-
-```hcl
-provider "aws" {
-  region = "eu-west-1"
-}
-
-module "files" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/efs?ref=<version>"
-
-  application        = "shop"
-  environment        = "dev"
-  name               = "files"
-  kms_key_arn        = "arn:aws:kms:eu-west-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
-  security_group_ids = ["sg-0123456789abcdef0"]
-
-  subnets = {
-    eu-west-1a = "subnet-0123456789abcdef0"
-    eu-west-1b = "subnet-0123456789abcdef1"
-  }
-
-  access_points = { app = {} }
-}
-```
-
-### Complete Production Example
+The code: [`examples/main.tf`](examples/main.tf).
 
 A network, two apps with their folders and rights, a copy in another Region and alarms.
 
 These cannot be combined: `one_zone` and more than one subnet; `allow_root` and `clients`; `file_system_id` and `kms_key_arn` or `one_zone` in `replica`. `archive_after_days` counts only with `elastic` and without `one_zone`.
-
-```hcl
-provider "aws" {
-  region = "eu-west-1"
-}
-
-provider "aws" {
-  alias  = "spare"
-  region = "eu-central-1"
-}
-
-module "kms" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "files"
-  service_principals = {
-    alarms = {
-      service         = "cloudwatch.amazonaws.com"
-      actions         = ["kms:GenerateDataKey", "kms:Decrypt"]
-      source_accounts = ["111122223333"]
-    }
-  }
-}
-
-module "kms_spare" {
-  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-  providers = { aws = aws.spare }
-
-  application = "shop"
-  environment = "prod"
-  name        = "files-spare"
-}
-
-module "vpc" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/vpc?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "files"
-  cidr_block  = "10.0.0.0/16"
-  encryption  = "aws_key"
-
-  subnets = {
-    private = {
-      type        = "private"
-      cidr_blocks = { "eu-west-1a" = "10.0.10.0/24", "eu-west-1b" = "10.0.11.0/24" }
-    }
-  }
-}
-
-module "security_group" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/security-group?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "files"
-  vpc_id      = module.vpc.id
-
-  ingress = {
-    nfs = { cidr_ipv4 = "10.0.10.0/23", from_port = 2049, to_port = 2049, description = "NFS from the private subnets" }
-  }
-}
-
-module "app_role" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
-
-  application      = "shop"
-  environment      = "prod"
-  name             = "app"
-  trusted_services = ["ecs-tasks.amazonaws.com"]
-}
-
-module "report_role" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
-
-  application      = "shop"
-  environment      = "prod"
-  name             = "reports"
-  trusted_services = ["lambda.amazonaws.com"]
-}
-
-module "alerts" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "files"
-  kms_key_arn = module.kms.arn
-  publishers  = { alarms = "arn:aws:cloudwatch:eu-west-1:111122223333:alarm:*" }
-}
-
-module "files" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/efs?ref=<version>"
-
-  application        = "shop"
-  environment        = "prod"
-  name               = "files"
-  kms_key_arn        = module.kms.arn
-  subnets            = module.vpc.subnet_ids_by_zone["private"]
-  security_group_ids = [module.security_group.id]
-  move_unused_files  = { after_days = 30, archive_after_days = 90, back_on_access = true }
-  automatic_backup   = true
-
-  access_points = {
-    app     = { path = "/app", uid = 1000, gid = 1000, permissions = "0750" }
-    reports = { path = "/app/reports", uid = 1001, gid = 1000 }
-  }
-
-  clients = {
-    app     = { role_arns = [module.app_role.arn], access_point = "app" }
-    reports = { role_arns = [module.report_role.arn], access_point = "reports", write = false }
-  }
-
-  replica = { region = "eu-central-1", kms_key_arn = module.kms_spare.arn }
-
-  alarms = { create = true, sns_topic_arn = module.alerts.arn, thresholds = { stored_bytes = 500000000000 } }
-}
-```
 
 ## Inputs Specification
 
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | --- |
 | `application` | First part of every name. | `string` | `**Required**` | Yes |
-| `environment` | `dev`, `staging` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
+| `environment` | `sandbox`, `dev`, `test`, `qa`, `uat`, `staging`, `preprod` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
 | `name` | Last part of every name. | `string` | `**Required**` | Yes |
 | `tags` | Extra tags, at most 46. | `map(string)` | `{}` | No |
 | `encryption` | `customer_key` or `aws_key`. **A change makes a new, empty file system.** | `string` | `"customer_key"` | No |

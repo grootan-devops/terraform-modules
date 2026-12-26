@@ -6,7 +6,27 @@ and services such as Systems Manager can work on the whole group, for example to
 **It is only a list, not a container like a resource group in Azure.** Resources can be in many groups or in none, and deleting a
 group deletes no resource. With only the required inputs the module creates nothing.
 
-### Architecture & Managed Resources
+## At a glance
+
+| Fact | Value |
+| --- | --- |
+| Layer | `any` |
+| Create it | One for each app and environment that you want to see on one page |
+| Price while idle | None |
+
+## Connects to
+
+Nothing: it takes no output of another module.
+
+## Used by
+
+No other module takes an output of this one yet.
+
+## Values by environment
+
+The same in every environment. All modules set the tags `Application` and `Environment`, so `match_tags` with these two finds everything.
+
+## Architecture & Managed Resources
 
 ```mermaid
 flowchart LR
@@ -23,7 +43,7 @@ flowchart LR
 
 A group is named `<application>-<environment>-<name>-<label>`.
 
-#### Choosing inputs
+### Choosing inputs
 
 | You need | Set in an entry of `groups` |
 | --- | --- |
@@ -37,7 +57,7 @@ A group is named `<application>-<environment>-<name>-<label>`.
 - New resources with the tags join by themselves.
 - To **search** for resources use `management/resource-explorer`.
 
-#### Accounts and Regions
+### Accounts and Regions
 
 | Need | How |
 | --- | --- |
@@ -46,7 +66,7 @@ A group is named `<application>-<environment>-<name>-<label>`.
 | Create it in another Region | One call for each Region: `providers = { aws = aws.<alias> }`. A group sees only its own Region |
 | Copy it to other Regions | Not supported by AWS. Call the module for each Region with the same inputs |
 
-#### Argument coverage
+### Argument coverage
 
 Every argument of the two resources in `hashicorp/aws` v6.75.0, and the input that sets it.
 
@@ -59,7 +79,7 @@ Every argument of the two resources in `hashicorp/aws` v6.75.0, and the input th
 | `aws_resourcegroups_resource` | `group_arn`, `resource_arn` | `groups[*].resource_arns` |
 | Both | `region`, `timeouts` | Not an input: the Region of the provider and the defaults |
 
-#### What this module cannot set
+### What this module cannot set
 
 The Terraform provider has no argument for these settings (checked with 6.75.0 on 2026-12-23).
 
@@ -70,17 +90,17 @@ The Terraform provider has no argument for these settings (checked with 6.75.0 o
 
 Not covered: messages when a group changes ("group lifecycle events"). AWS closed that feature to new customers.
 
-#### What Terraform does not show
+### What Terraform does not show
 
 - Which resources are in a group with `match_tags`. Look in the console, or use
   `aws resource-groups list-group-resources --group <name>`.
 
-### Security & Compliance Guardrails
+## Security & Compliance Guardrails
 
 - A group gives nobody access to the resources in it.
 - **Whoever may change tags decides what is in a group.** Remember that before you patch or stop a whole group.
 
-#### Baseline features
+### Baseline features
 
 | Feature | Behaviour |
 | --- | --- |
@@ -110,102 +130,11 @@ new customers.
 
 Resource groups are free.
 
-## Usage Examples
+## Usage Example
 
-### Minimal Working Example
-
-```hcl
-provider "aws" {
-  region = "us-east-1"
-}
-
-module "groups" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/management/resource-group?ref=<version>"
-
-  application = "orders"
-  environment = "prod"
-  name        = "app"
-
-  groups = {
-    all = { match_tags = { Application = ["orders"], Environment = ["prod"] } }
-  }
-}
-```
-
-### Complete Production Example
+The code: [`examples/main.tf`](examples/main.tf).
 
 All resources of an app, its servers with a weekly time for patches, and a group of Dedicated Hosts. All IDs are placeholders.
-
-```hcl
-provider "aws" {
-  region = "us-east-1"
-}
-
-module "groups" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/management/resource-group?ref=<version>"
-
-  application = "orders"
-  environment = "prod"
-  name        = "app"
-  tags        = { Team = "orders" }
-
-  groups = {
-    all = {
-      description = "Everything of the orders app"
-      match_tags  = { Application = ["orders"], Environment = ["prod"] }
-    }
-
-    servers = {
-      description    = "Servers to patch"
-      match_tags     = { Application = ["orders", "payments"], Patch = [] }
-      resource_types = ["AWS::EC2::Instance"]
-    }
-
-    dedicated-hosts = {
-      description = "Hosts for licenses that need them"
-
-      configuration = {
-        "AWS::EC2::HostManagement" = {
-          allowed-host-families                = ["m7i"]
-          any-host-based-license-configuration = ["true"]
-          auto-allocate-host                   = ["true"]
-          auto-release-host                    = ["true"]
-        }
-
-        "AWS::ResourceGroups::Generic" = {
-          allowed-resource-types = ["AWS::EC2::Host"]
-          deletion-protection    = ["UNLESS_EMPTY"]
-        }
-      }
-
-      resource_arns = { first = "arn:aws:ec2:us-east-1:111122223333:dedicated-host/h-0123456789abcdef0" }
-    }
-  }
-}
-
-resource "aws_ssm_maintenance_window" "sunday" {
-  name     = "orders-prod-patch"
-  schedule = "cron(0 3 ? * SUN *)"
-  duration = 3
-  cutoff   = 1
-}
-
-resource "aws_ssm_maintenance_window_target" "servers" {
-  window_id     = aws_ssm_maintenance_window.sunday.id
-  name          = "orders-servers"
-  resource_type = "RESOURCE_GROUP"
-
-  targets {
-    key    = "resource-groups:Name"
-    values = [module.groups.group_names["servers"]]
-  }
-}
-
-output "group_arns" {
-  description = "ARN of each group."
-  value       = module.groups.group_arns
-}
-```
 
 `auto-allocate-host` starts Dedicated Hosts by itself, and **AWS charges for each one**.
 
@@ -214,7 +143,7 @@ output "group_arns" {
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | --- |
 | `application` | First part of the name. | `string` | `**Required**` | Yes |
-| `environment` | `dev`, `staging` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
+| `environment` | `sandbox`, `dev`, `test`, `qa`, `uat`, `staging`, `preprod` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
 | `name` | Last part of the name. Letters, digits and `_ . -`. | `string` | `**Required**` | Yes |
 | `tags` | Extra tags, at most 46. `Application`, `Environment`, `Name` and `ManagedBy` always win. | `map(string)` | `{}` | No |
 | `groups` | Label to `{ description = null, match_tags = {}, resource_types = ["AWS::AllSupported"], configuration = {}, resource_arns = {} }`. `match_tags` is a tag to its values, `configuration` a type to parameters to values. | `map(object({...}))` | `{}` | No |
@@ -251,5 +180,5 @@ output "group_arns" {
 
 ## AWS References
 
-- Resource groups: https://docs.aws.amazon.com/ARG/latest/userguide/resource-groups.html
-- Service configurations: https://docs.aws.amazon.com/ARG/latest/userguide/about-slg-types.html
+- Resource groups: <https://docs.aws.amazon.com/ARG/latest/userguide/resource-groups.html>
+- Service configurations: <https://docs.aws.amazon.com/ARG/latest/userguide/about-slg-types.html>

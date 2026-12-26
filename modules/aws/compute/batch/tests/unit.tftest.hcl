@@ -1358,7 +1358,7 @@ run "refuses_environment" {
   }
 
   variables {
-    environment = "test"
+    environment = "production"
   }
 
   expect_failures = [var.environment]

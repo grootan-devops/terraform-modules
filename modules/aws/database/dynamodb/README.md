@@ -16,7 +16,49 @@ you can restore to any second of the last 35 days. Only your own account can use
 >
 > All steps are in [Lifecycle and Recreation](#lifecycle-and-recreation).
 
-### Architecture & Managed Resources
+## At a glance
+
+| Fact | Value |
+| --- | --- |
+| Layer | `data` |
+| Create it | One for each table |
+| Price while idle | Storage. With `on_demand` nothing else |
+
+## Connects to
+
+| Input | From | What for |
+| --- | --- | --- |
+| `kinesis_stream.arn` | `analytics/kinesis` `arn` | A stream of all changes, for many readers |
+| `replicas[*].kms_key_arn` | `security/kms` `arn` | The key of the other Region |
+| `reader_arns[*]` | `security/iam/role` `arn` | Roles of other accounts that may read. Roles of this account use `reader_policy_json` |
+| `writer_arns[*]` | `security/iam/role` `arn` | The same for writing |
+| `import_from_s3.bucket` | `storage/s3/standard` `name` | Fills a new table once |
+| `kms_key_arn` | `security/kms` `arn` | Encrypts the table, its indexes and backups |
+| `alarms.sns_topic_arn` | `integration/sns` `arn` | Who gets the alarms |
+| `alerts[*].sns_topic_arn` | `integration/sns` `arn` | Who hears of a problem with copies or backups |
+
+## Used by
+
+| Output | Goes to |
+| --- | --- |
+| `arn` | `analytics/opensearch/ingestion` `source_data.dynamodb.table_arn`, `analytics/redshift` `integrations[*].source_arn`, `database/dax` `tables[*].arn`, `integration/appsync/events` `data_sources[*].dynamodb.table_arn`, `integration/appsync/graphql` `data_sources[*].dynamodb.table_arn`, `integration/step-functions` `access.tables`, `storage/backup` `plans[*].resources.arns` |
+| `reader_policy_json` | `security/iam/group` `inline_policies[*].json` |
+| `stream_arn` | `compute/lambda` `event_sources[*].arn`, `integration/eventbridge/pipe` `event_source.arn` |
+| `writer_policy_json` | `compute/batch` `job_definitions[*].inline_policies`, `compute/ec2` `inline_policies`, `compute/ecs` `services[*].inline_policies`, `compute/eks` `apps[*].inline_policies`, `compute/lambda` `inline_policies`, `compute/lambda-web` `execution_role.inline_policies`, `security/iam/role` `inline_policies[*].json` |
+
+## Values by environment
+
+| Input | dev | uat | preprod | prod |
+| --- | --- | --- | --- | --- |
+| `deletion_protection` | `false` | `true` | `true` | `true` |
+| `point_in_time_recovery.days` | `1` | `7` | `35` | `35` |
+| `capacity.max_read_units` | `100` | `500` | default | default |
+| `capacity.max_write_units` | `100` | `500` | default | default |
+| `alarms.create` | `false` | `true` | `true` | `true` |
+
+The limits in dev and uat stop a loop in the code from becoming expensive. Keys, indexes and `ttl` are the same everywhere. `replicas` only in prod, and in preprod while you test them.
+
+## Architecture & Managed Resources
 
 ```mermaid
 flowchart LR
@@ -43,7 +85,7 @@ flowchart LR
 | `aws_cloudwatch_event_rule.alert["<label>"]` and its target | One for each entry | `alerts` |
 | Alarms, through `observability/cloudwatch/alarm` | With `alarms.create` | `alarms` |
 
-#### Choosing inputs
+### Choosing inputs
 
 | You need | Use |
 | --- | --- |
@@ -59,7 +101,7 @@ flowchart LR
 | No lost write when a Region fails | `replicas` with `strong_consistency` |
 | Very fast reads from memory | `database/dax` |
 
-#### Capacity
+### Capacity
 
 | | `on_demand` (default) | `provisioned` |
 | --- | --- | --- |
@@ -88,7 +130,7 @@ flowchart LR
   show a change every time.
 - AWS lets you go from provisioned to on-demand at most four times in 24 hours.
 
-#### Copies in other Regions
+### Copies in other Regions
 
 | | Without `strong_consistency` | With `strong_consistency` |
 | --- | --- | --- |
@@ -107,7 +149,7 @@ flowchart LR
 - Use a key of each Region. AWS says all copies must have the same kind of key, so `encryption` counts for all.
 - Without `strong_consistency` AWS copies through the stream, so a stream is always on.
 
-#### Who can use the table
+### Who can use the table
 
 A caller needs two rights: one on the table, one on the key.
 
@@ -124,7 +166,7 @@ A caller needs two rights: one on the table, one on the key.
 - **Allow does not take rights away.** An admin of the account can still read the table. To stop that, write a Deny in
   `policy_statements`.
 
-#### Key policy
+### Key policy
 
 DynamoDB uses the key with the rights of the caller. The normal policy of `security/kms` is enough inside the account.
 
@@ -138,7 +180,7 @@ same key.
 
 The condition `kms:EncryptionContext:aws:dynamodb:tableName` limits a right to one table, as the policy outputs do.
 
-#### Fill a new table
+### Fill a new table
 
 `import_from_s3` and `restore` count **only when the table is created**. Terraform ignores them later, so you can remove them.
 
@@ -153,7 +195,7 @@ The condition `kms:EncryptionContext:aws:dynamodb:tableName` limits a right to o
   new one, look at the data, then let the app use it.
 - For a table that exists use *bulk put items* of AWS, see [What this module cannot set](#what-this-module-cannot-set).
 
-#### Save the table to S3
+### Save the table to S3
 
 An export is a single action, so it is not in this module. One time:
 
@@ -163,7 +205,7 @@ aws dynamodb export-table-to-point-in-time --table-arn <arn> --s3-bucket <bucket
 
 For each night use `integration/eventbridge/scheduler`, which can call this action. The backup must be on.
 
-#### Prepare for a peak
+### Prepare for a peak
 
 A new table takes 12,000 reads and 4,000 writes a second at once. AWS raises this by itself with the load. Before a big sale you can raise it
 one time; it costs money once. It is not an input, because the provider would later delete an index when AWS has raised its value.
@@ -174,7 +216,7 @@ aws dynamodb update-table --table-name <name> --warm-throughput ReadUnitsPerSeco
 
 A global index needs the same, with `--global-secondary-index-updates`.
 
-#### Accounts and Regions
+### Accounts and Regions
 
 | Need | How |
 | --- | --- |
@@ -183,7 +225,7 @@ A global index needs the same, with `--global-secondary-index-updates`.
 | Create it in another Region | One call for each Region: `providers = { aws = aws.<alias> }`, with a key of that Region |
 | Copy it to other Regions | `replicas`, in the same account |
 
-#### Argument coverage
+### Argument coverage
 
 Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that sets it.
 
@@ -209,7 +251,7 @@ Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that s
 | `aws_dynamodb_contributor_insights` | All | `contributor_insights` |
 | All | `region` | Not an input: the Region of the provider. The module sets it for the policies of copies |
 
-#### Not covered
+### Not covered
 
 | Left out | Reason |
 | --- | --- |
@@ -221,7 +263,7 @@ Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that s
 | `aws_dynamodb_tag` | For tables that somebody else made. This module sets all tags of its own table |
 | AWS Backup | The table has its own backup. For copies in another account use `storage/backup` with the ARN of the table |
 
-#### What this module cannot set
+### What this module cannot set
 
 The Terraform provider has no argument for these settings (checked with 6.75.0 on 2026-12-24).
 
@@ -232,11 +274,11 @@ The Terraform provider has no argument for these settings (checked with 6.75.0 o
 | Bulk put items: S3 files into a table that exists | `aws dynamodb start-bulk-put-items` | For big loads after the table was made |
 | Table class or read limits of one copy | `aws dynamodb update-table` in that Region | Leave them the same everywhere |
 
-#### What Terraform does not show
+### What Terraform does not show
 
 - The present capacity of a provisioned table: auto scaling owns it. Look in the console.
 
-### Security & Compliance Guardrails
+## Security & Compliance Guardrails
 
 - **A changed key or name never replaces the table.** The plan stops and says what to do.
 - **Nobody can delete the table by accident.** `deletion_protection` is on, also for each copy. Three inputs need a second apply for it,
@@ -246,7 +288,7 @@ The Terraform provider has no argument for these settings (checked with 6.75.0 o
 - **No data in the state.** The module never reads or writes items.
 - The scanner `trivy` wants your own key on every table (`AWS-0025`). It is the default here, and `aws_key` is a choice, so the code skips the rule.
 
-#### Baseline features
+### Baseline features
 
 | Feature | Behaviour |
 | --- | --- |
@@ -262,7 +304,7 @@ The Terraform provider has no argument for these settings (checked with 6.75.0 o
 | Secrets | None |
 | Cost | On-demand: requests, storage and backup. Each copy costs as much again. Indexes, streams to Kinesis and insights cost extra. See [prices](https://aws.amazon.com/dynamodb/pricing/) |
 
-#### Alarms
+### Alarms
 
 Off by default. Each one looks at 5 minutes and fires when two of three are bad.
 
@@ -277,7 +319,7 @@ Off by default. Each one looks at 5 minutes and fires when two of three are bad.
 
 The defaults are our choice, AWS gives none.
 
-#### Alerts
+### Alerts
 
 Off by default. Each entry sends its events to one SNS topic. `enabled = false` pauses it.
 
@@ -302,23 +344,9 @@ Off by default. Each entry sends its events to one SNS topic. `enabled = false` 
 Tested with Terraform 1.17.3 and provider 6.75.0, without AWS: the sandbox test has not run yet. On 2026-12-24 none of the arguments
 in use was deprecated in the provider.
 
-## Usage Examples
+## Usage Example
 
-### Minimal Working Example
-
-```hcl
-module "carts" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/dynamodb?ref=<version>"
-
-  application   = "shop"
-  environment   = "dev"
-  name          = "carts"
-  kms_key_arn   = "arn:aws:kms:us-east-1:111122223333:key/1a2b3c4d-1a2b-4c3d-8e4f-1a2b3c4d5e6f"
-  partition_key = { name = "customer_id" }
-}
-```
-
-### Complete Production Example
+The code: [`examples/main.tf`](examples/main.tf).
 
 1. `orders` uses nearly every input: indexes, limits, a copy in Ireland, streams, a partner account, alarms and alerts.
 2. `sessions` has provisioned capacity with auto scaling, and the free key of AWS.
@@ -334,283 +362,12 @@ placeholders.
 These cannot be combined: `replicas` with `provisioned`, `strong_consistency` with `ttl` or `local_indexes`, `import_from_s3` with
 `restore` or `local_indexes`, `max_read_units` with `provisioned`, and `kms_key_arn` with `aws_key`.
 
-```hcl
-terraform {
-  required_version = ">= 1.17.0"
-
-  required_providers {
-    aws = {
-      source  = "hashicorp/aws"
-      version = ">= 6.75.0"
-    }
-  }
-}
-
-provider "aws" {
-  region = local.region
-}
-
-provider "aws" {
-  alias  = "ireland"
-  region = "eu-west-1"
-}
-
-locals {
-  account_id      = "111122223333"
-  partner_account = "444455556666"
-  organization_id = "o-a1b2c3d4e5"
-  region          = "us-east-1"
-  topic_arn       = "arn:aws:sns:${local.region}:${local.account_id}:shop-prod-table-alerts"
-
-  key_policy_statements = {
-    other-accounts-use-the-table = {
-      principals = { AWS = ["*"] }
-      actions    = ["kms:Decrypt"]
-      conditions = [
-        { test = "StringEquals", variable = "aws:PrincipalOrgID", values = [local.organization_id] },
-        { test = "StringEquals", variable = "kms:EncryptionContext:aws:dynamodb:tableName", values = ["shop-prod-orders"] },
-      ]
-    }
-  }
-}
-
-module "kms" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-
-  application           = "shop"
-  environment           = "prod"
-  name                  = "tables"
-  key_policy_statements = local.key_policy_statements
-
-  service_principals = {
-    cloudwatch = {
-      service            = "cloudwatch.amazonaws.com"
-      actions            = ["kms:GenerateDataKey", "kms:Decrypt"]
-      encryption_context = { "aws:sns:topicArn" = local.topic_arn }
-    }
-
-    events = {
-      service            = "events.amazonaws.com"
-      actions            = ["kms:GenerateDataKey", "kms:Decrypt"]
-      encryption_context = { "aws:sns:topicArn" = local.topic_arn }
-    }
-  }
-}
-
-module "kms_ireland" {
-  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-  providers = { aws = aws.ireland }
-
-  application           = "shop"
-  environment           = "prod"
-  name                  = "tables"
-  key_policy_statements = local.key_policy_statements
-}
-
-module "alerts" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "table-alerts"
-  kms_key_arn = module.kms.arn
-
-  policy_statements = {
-    AlarmsAndEvents = {
-      actions            = ["SNS:Publish"]
-      service_principals = ["cloudwatch.amazonaws.com", "events.amazonaws.com"]
-      conditions         = [{ test = "StringEquals", variable = "aws:SourceAccount", values = [local.account_id] }]
-    }
-  }
-}
-
-module "orders" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/dynamodb?ref=<version>"
-
-  application         = "shop"
-  environment         = "prod"
-  name                = "orders"
-  tags                = { Team = "orders" }
-  table_class         = "STANDARD"
-  encryption          = "customer_key"
-  kms_key_arn         = module.kms.arn
-  deletion_protection = true
-  partition_key       = { name = "customer_id" }
-  sort_key            = { name = "ordered_at", type = "N" }
-
-  global_indexes = {
-    by-state = {
-      partition_keys  = [{ name = "country" }, { name = "state" }]
-      sort_keys       = [{ name = "ordered_at", type = "N" }]
-      attributes      = ["email", "total"]
-      max_read_units  = 1000
-      max_write_units = 1000
-    }
-  }
-
-  local_indexes = {
-    by-total = { sort_key = { name = "total", type = "N" }, attributes = [] }
-  }
-
-  capacity               = { mode = "on_demand", max_read_units = 2000, max_write_units = 1000 }
-  ttl                    = { attribute_name = "delete_after", enabled = true }
-  point_in_time_recovery = { enabled = true, days = 35 }
-
-  replicas = {
-    eu-west-1 = { kms_key_arn = module.kms_ireland.arn, deletion_protection = true, point_in_time_recovery = true }
-  }
-
-  stream = {
-    view_type   = "NEW_AND_OLD_IMAGES"
-    reader_arns = { partner = "arn:aws:iam::${local.partner_account}:role/order-events" }
-  }
-
-  kinesis_stream = {
-    arn            = "arn:aws:kinesis:${local.region}:${local.account_id}:stream/shop-prod-changes"
-    time_precision = "MICROSECOND"
-  }
-
-  reader_arns = { reports = "arn:aws:iam::${local.partner_account}:role/reports" }
-  writer_arns = { returns = "arn:aws:iam::${local.partner_account}:role/returns" }
-
-  policy_statements = {
-    OrganizationReads = {
-      effect     = "Allow"
-      actions    = ["dynamodb:GetItem", "dynamodb:Query"]
-      principals = [{ type = "AWS", identifiers = ["*"] }]
-      conditions = [
-        { test = "StringEquals", variable = "aws:PrincipalOrgID", values = [local.organization_id] },
-        { test = "StringEquals", variable = "aws:PrincipalTag/Team", values = ["reporting"] },
-      ]
-    }
-  }
-
-  contributor_insights = { enabled = true, mode = "THROTTLED_KEYS", indexes = ["by-state"] }
-
-  alarms = {
-    create        = true
-    sns_topic_arn = module.alerts.arn
-    disabled      = ["system_errors"]
-    thresholds    = { replication_delay = 30000 }
-  }
-
-  alerts = {
-    problems = {
-      sns_topic_arn = module.alerts.arn
-      events        = ["backup_changed", "deleted", "policy_changed"]
-      enabled       = true
-    }
-  }
-}
-
-module "sessions" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/dynamodb?ref=<version>"
-
-  application   = "shop"
-  environment   = "prod"
-  name          = "sessions"
-  encryption    = "aws_key"
-  partition_key = { name = "session_id" }
-
-  global_indexes = {
-    by-user = { partition_keys = [{ name = "user_id" }], read_units = 20, write_units = 50 }
-  }
-
-  capacity = {
-    mode  = "provisioned"
-    write = { min = 10, max = 50, target_percent = 70 }
-
-    read = {
-      min            = 20
-      max            = 400
-      target_percent = 70
-
-      schedules = {
-        morning = { expression = "cron(0 7 ? * MON-FRI *)", timezone = "Europe/Berlin", min = 100, max = 400 }
-        evening = { expression = "cron(0 20 * * ? *)", timezone = "Europe/Berlin", min = 20, max = 100 }
-      }
-    }
-  }
-}
-
-module "payments" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/dynamodb?ref=<version>"
-
-  application        = "shop"
-  environment        = "prod"
-  name               = "payments"
-  kms_key_arn        = module.kms.arn
-  partition_key      = { name = "payment_id" }
-  replicas           = { eu-west-1 = { kms_key_arn = module.kms_ireland.arn } }
-  strong_consistency = { witness_region = "eu-west-2" }
-}
-
-module "products" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/dynamodb?ref=<version>"
-
-  application   = "shop"
-  environment   = "prod"
-  name          = "products"
-  table_name    = "shop-product-list"
-  kms_key_arn   = module.kms.arn
-  partition_key = { name = "product_id" }
-
-  import_from_s3 = {
-    bucket        = "shop-prod-imports"
-    key_prefix    = "products/"
-    bucket_owner  = local.account_id
-    format        = "CSV"
-    compression   = "GZIP"
-    csv_delimiter = ";"
-  }
-}
-
-module "orders_of_monday" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/dynamodb?ref=<version>"
-
-  application   = "shop"
-  environment   = "prod"
-  name          = "orders-of-monday"
-  kms_key_arn   = module.kms.arn
-  partition_key = { name = "customer_id" }
-
-  restore = {
-    table_arn = "arn:aws:dynamodb:${local.region}:${local.account_id}:table/shop-prod-old-orders"
-    date_time = "2026-12-21T08:00:00Z"
-  }
-}
-
-module "orders_app" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
-
-  application      = "shop"
-  environment      = "prod"
-  name             = "orders-app"
-  trusted_services = ["lambda.amazonaws.com"]
-
-  inline_policies = {
-    read-orders  = { json = module.orders.reader_policy_json }
-    write-orders = { json = module.orders.writer_policy_json }
-    read-changes = { json = module.orders.stream_reader_policy_json }
-  }
-}
-
-output "orders" {
-  description = "What the app needs: the name in its own Region, and the stream for its event source."
-  value = {
-    name       = module.orders.name
-    stream_arn = module.orders.stream_arn
-    ireland    = module.orders.replica_arns["eu-west-1"]
-  }
-}
-```
-
 ## Inputs Specification
 
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | --- |
 | `application` | First part of the name. Lowercase letters, digits and `-`. A change stops the plan | `string` | `**Required**` | Yes |
-| `environment` | `dev`, `staging` or `prod`. Changes no default. A change stops the plan | `string` | `**Required**` | Yes |
+| `environment` | `sandbox`, `dev`, `test`, `qa`, `uat`, `staging`, `preprod` or `prod`. Changes no default. A change stops the plan | `string` | `**Required**` | Yes |
 | `name` | Last part of the name. All three together have at most 90 characters. A change stops the plan | `string` | `**Required**` | Yes |
 | `tags` | Extra tags, at most 46. `Application`, `Environment`, `Name` and `ManagedBy` always win | `map(string)` | `{}` | No |
 | `table_name` | Own name of the table, 3 to 255 characters. A change stops the plan | `string` | `null` | No |
@@ -676,7 +433,7 @@ output "orders" {
 | `stream.view_type` | A new stream with a new ARN. Changes that nobody read yet stay in the old one for 24 hours |
 | `import_from_s3`, `restore` | No effect after the table is created |
 
-#### Move from 3.1.0
+### Move from 3.1.0
 
 The table stays when its name stays the same. `<application>-<environment>-<name>` is the same as before. When `name` was empty, set
 `table_name = "<application>-<environment>"`.
@@ -696,7 +453,7 @@ The table stays when its name stays the same. `<application>-<environment>-<name
 **Read the plan: it must not destroy or replace `aws_dynamodb_table`.** With insights on, run a second plan afterwards: Terraform turns the old
 and the new one off and on without an order.
 
-#### What can fail
+### What can fail
 
 | You see | Cause | Do |
 | --- | --- | --- |
@@ -711,12 +468,12 @@ and the new one off and on without an order.
 | `INACCESSIBLE_ENCRYPTION_CREDENTIALS` | The key of the table is off, or will be deleted | Turn it on again within 7 days |
 | A copy goes to `REPLICATION_NOT_AUTHORIZED` | Its key is off, or a Deny blocks AWS | Repair it within 20 hours, or AWS cuts the copy off for good. With `strong_consistency` it is lost after 7 days |
 
-#### Quotas
+### Quotas
 
 400 KB for each item, 20 global and 5 local indexes for each table, 100 listed `attributes` for all indexes, 20 KB for the policy, and
 2,500 tables in each Region. See [the limits](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/ServiceQuotas.html).
 
-#### Sandbox test
+### Sandbox test
 
 `tests/sandbox` creates a table, adds keys, an index, a policy, alarms and a copy in another Region, removes the copy, changes to provisioned
 capacity, and restores it into a second table in two applies. How to run it: [module standard, file 07](../../../../docs/module-standard/07-verification-and-rollout.md#run-the-sandbox-test).
@@ -727,11 +484,11 @@ capacity, and restores it into a second table in two applies. How to run it: [mo
 
 ## AWS References
 
-- DynamoDB: https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/Introduction.html
-- Copies: https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/GlobalTables.html
-- Strong consistency: https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/global-tables-mrsc.html
-- Other accounts: https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/rbac-cross-account-access.html
-- KMS: https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/encryption.usagenotes.html
-- Metrics: https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/metrics-dimensions.html
-- Import from S3: https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/S3DataImport.HowItWorks.html
-- Restore: https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/PointInTimeRecovery.Tutorial.html
+- DynamoDB: <https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/Introduction.html>
+- Copies: <https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/GlobalTables.html>
+- Strong consistency: <https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/global-tables-mrsc.html>
+- Other accounts: <https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/rbac-cross-account-access.html>
+- KMS: <https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/encryption.usagenotes.html>
+- Metrics: <https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/metrics-dimensions.html>
+- Import from S3: <https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/S3DataImport.HowItWorks.html>
+- Restore: <https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/PointInTimeRecovery.Tutorial.html>

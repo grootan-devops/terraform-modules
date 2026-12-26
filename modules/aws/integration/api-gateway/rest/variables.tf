@@ -10,13 +10,13 @@ variable "application" {
 }
 
 variable "environment" {
-  description = "Environment label: dev, staging or prod. No default depends on it."
+  description = "Environment label: sandbox, dev, test, qa, uat, staging, preprod or prod. No default depends on it."
   type        = string
   nullable    = false
 
   validation {
-    condition     = contains(["dev", "staging", "prod"], var.environment)
-    error_message = "environment must be one of dev, staging or prod. Got \"${var.environment}\"."
+    condition     = contains(["sandbox", "dev", "test", "qa", "uat", "staging", "preprod", "prod"], var.environment)
+    error_message = "environment must be sandbox, dev, test, qa, uat, staging, preprod or prod. Got \"${var.environment}\"."
   }
 }
 
@@ -479,10 +479,10 @@ variable "endpoint" {
 }
 
 variable "access" {
-  description = "Limits who may call the API, with a resource policy. principals are other accounts by ID, or their roles and users by ARN, for routes with iam. A role of your own account in principals needs no permission of its own any more. organization_id does the same for all other accounts of an organization. ip_ranges lets only these addresses in. vpc_endpoint_ids are endpoints of other accounts for a PRIVATE API. policy = { json } replaces all of it with your own policy, with execute-api:/* as the resource."
+  description = "Limits who may call the API, with a resource policy. principals are other accounts by ID, or their roles and users by ARN, for routes with iam. A role of your own account in principals needs no permission of its own any more. organization_ids does the same for all other accounts of these organizations. ip_ranges lets only these addresses in. vpc_endpoint_ids are endpoints of other accounts for a PRIVATE API. policy = { json } replaces all of it with your own policy, with execute-api:/* as the resource."
   type = object({
     principals       = optional(list(string), [])
-    organization_id  = optional(string, null)
+    organization_ids = optional(list(string), [])
     ip_ranges        = optional(list(string), [])
     vpc_endpoint_ids = optional(list(string), [])
     policy           = optional(object({ json = string }), null)
@@ -496,8 +496,8 @@ variable "access" {
   }
 
   validation {
-    condition     = var.access.organization_id == null || can(regex("^o-[a-z0-9]{10,32}$", var.access.organization_id))
-    error_message = "access.organization_id must be the ID of an organization, such as o-a1b2c3d4e5. Got \"${coalesce(var.access.organization_id, "null")}\"."
+    condition     = alltrue([for id in var.access.organization_ids : can(regex("^o-[a-z0-9]{10,32}$", id))])
+    error_message = "access.organization_ids must be IDs of organizations, such as o-a1b2c3d4e5. Got ${join(", ", var.access.organization_ids)}."
   }
 
   validation {
@@ -511,7 +511,7 @@ variable "access" {
   }
 
   validation {
-    condition     = var.access.policy == null ? true : can(jsondecode(var.access.policy.json).Statement) && length(var.access.principals) + length(var.access.ip_ranges) + length(var.access.vpc_endpoint_ids) == 0 && var.access.organization_id == null
+    condition     = var.access.policy == null ? true : can(jsondecode(var.access.policy.json).Statement) && length(var.access.principals) + length(var.access.ip_ranges) + length(var.access.vpc_endpoint_ids) + length(var.access.organization_ids) == 0
     error_message = "access.policy.json must be a JSON policy, and the other fields of access must be left out."
   }
 }

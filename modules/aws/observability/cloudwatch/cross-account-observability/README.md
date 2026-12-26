@@ -6,9 +6,42 @@ find a problem. It uses the CloudWatch Observability Access Manager (OAM).
 - The monitoring account has a **sink**. It says who may share, and what.
 - Every other account has a **link** to that sink. It says what this account shares.
 
-With only the required inputs it creates nothing. The data stays in its own account: nothing is copied.
+Two more parts **copy** logs, for when seeing them is not enough:
 
-### Architecture & Managed Resources
+- `log_receivers`: a stream here takes log lines that other accounts and organizations send, each account for itself.
+- `central_logs`: one rule copies the logs of a whole organization, from many Regions, into one account.
+
+With only the required inputs it creates nothing. With `sink` and `links` the data stays in its own account.
+
+## At a glance
+
+| Fact | Value |
+| --- | --- |
+| Layer | `account` |
+| Create it | The sink, receivers and central logs once in the account that looks, a link in each other account |
+| Price while idle | None |
+
+## Connects to
+
+| Input | From | What for |
+| --- | --- | --- |
+| `links[*].sink_arn` | `observability/cloudwatch/cross-account-observability` `sink_arn` | The sink of the monitoring account |
+| `log_receivers[*].target_arn` | `analytics/firehose` `arn`, `analytics/kinesis` `arn` | Where log lines of other accounts go |
+| `log_receivers[*].kms_key.arn` | `security/kms` `arn` | Writes to the encrypted stream |
+| `central_logs[*].kms_key_arn` | `security/kms` `arn` | Encrypts the copies. The key is in the account and Region that gets them |
+
+## Used by
+
+| Output | Goes to |
+| --- | --- |
+| `log_receiver_arns` | `observability/cloudwatch/log-group` `subscription_filters[*].destination_arn` |
+| `sink_arn` | `observability/cloudwatch/cross-account-observability` `links[*].sink_arn` |
+
+## Values by environment
+
+Give lower and higher environments an own sink when not everybody who sees dev may see the logs of prod.
+
+## Architecture & Managed Resources
 
 ```mermaid
 flowchart LR
@@ -24,6 +57,9 @@ flowchart LR
   sinkin[sink] --> sink
   sink -->|sink_arn| linksin
   link --> sink
+  filter["subscription_filters of log-group, in another account"] -->|log lines| receiver["aws_cloudwatch_log_destination.this[label]"]
+  receiver --> stream[Your Firehose or Kinesis stream]
+  org[Log groups of the organization] --> rule["aws_observabilityadmin_centralization_rule_for_organization.this[label]"] --> copy[Log groups in one account]
 ```
 
 | Resource | Created | Controlled by |
@@ -31,10 +67,14 @@ flowchart LR
 | `aws_oam_sink.this[0]` | When asked | `sink` |
 | `aws_oam_sink_policy.this[0]` | With the sink | `sink.allowed_sources`, `sink.share` |
 | `aws_oam_link.this["<label>"]` | One per entry | `links` |
+| `aws_cloudwatch_log_destination.this["<label>"]` and its policy | One per entry | `log_receivers` |
+| `module.receiver_role[0]` (`security/iam/role`) | With `log_receivers`, without `receiver_role.role` | `log_receivers`, `receiver_role` |
+| `terraform_data.region` | Always. It remembers the Region for the name of the role. Nothing in AWS | - |
+| `aws_observabilityadmin_centralization_rule_for_organization.this["<label>"]` | One per entry | `central_logs` |
 
 The sink is named `<application>-<environment>-<name>`.
 
-#### Choosing inputs
+### Choosing inputs
 
 In the **monitoring account** set `sink`. AWS recommends an account of its own for this.
 
@@ -74,18 +114,37 @@ What you can put in `share`, on both sides:
   account, or
   let AWS CloudFormation StackSets create the link in new accounts.
 
-#### Accounts and Regions
+### See logs, receive them, or copy all
+
+| You need | Use | Works for |
+| --- | --- | --- |
+| To look at logs and metrics of other accounts | `sink` and `links`. Nothing is copied | Accounts, units and organizations, in one Region |
+| Log lines in a bucket or a tool, as they arrive | `log_receivers`, and `subscription_filters` there | Any account and **several organizations**, also from other Regions |
+| A copy of all logs in one account, without work in each account | `central_logs` | **One organization**, many Regions |
+
+**Receive logs.** Give the output `log_receiver_arns` to the other accounts. They set it as `destination_arn` in `subscription_filters` of
+[`log-group`](../log-group/README.md). An account that is allowed only through `organization_ids` also needs `role_arn` there: a role of its
+own that may use `logs:PutLogEvents` on this ARN.
+
+**Copy all logs.** Call it in the management account, or in the account that is the delegated administrator for CloudWatch. Turn on trusted
+access for CloudWatch once in the console: then AWS also makes the role it needs. Only new log lines are copied, not old ones.
+
+- The key must be in the account and Region that get the copy, let `logs.<region>.amazonaws.com` use it, and have the tag `LogsManaged = true`.
+- `log_group_name` can use `${source.accountId}`, `${source.region}`, `${source.logGroup}` and `${source.org.id}`. In Terraform write them with
+  two dollar signs. Without it, groups with the same name in two accounts become one.
+
+### Accounts and Regions
 
 | Need | How |
 | --- | --- |
 | Create it in another account | One call for each account: `providers = { aws = aws.<alias> }` |
-| Use it from another account | That is what the module does: `sink` in the account that looks, `links` in the accounts that share |
+| Use it from another account | That is what the module does: `sink` and `links` to look, `log_receivers` and `central_logs` to copy. Several organizations: list them in `sink.allowed_sources` and `log_receivers[*].organization_ids` |
 | Create it in another Region | One call for each Region, for the sink and the links: `providers = { aws = aws.<alias> }`. AWS allows one sink for each account and Region |
-| Copy it to other Regions | Not supported by AWS: a link works inside one Region. Dashboards can still show several Regions |
+| Copy it to other Regions | `central_logs` copies logs out of many Regions, and `backup` keeps a second copy. A link works inside one Region, but dashboards can show several |
 
-#### Argument coverage
+### Argument coverage
 
-Every argument of the three resources in `hashicorp/aws` v6.75.0, and the input that sets it.
+Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that sets it.
 
 | Resource | Argument | Input |
 | --- | --- | --- |
@@ -96,16 +155,23 @@ Every argument of the three resources in `hashicorp/aws` v6.75.0, and the input 
 | | `resource_types` | `links[*].share` |
 | | `label_template` | `links[*].account_label` |
 | | `link_configuration` | `links[*].log_group_filter` and `.metric_filter` |
+| `aws_cloudwatch_log_destination` | `name`, `target_arn`, `role_arn` | The label, `log_receivers[*].target_arn`, `receiver_role` |
+| `aws_cloudwatch_log_destination_policy` | `destination_name`, `access_policy`, `force_update` | `log_receivers[*].account_ids` and `.organization_ids` |
+| `aws_observabilityadmin_centralization_rule_for_organization` | `rule_name` | The label |
+| | `source`: `scope`, `regions`, `source_logs_configuration`, `source_metrics_configuration` | `central_logs[*].from`, `.from_regions`, `.log_groups`, `.include_encrypted`, `.metrics` |
+| | `data_source_selection_criteria` | Not an input: `log_groups` does it |
+| | `destination`: `account`, `region`, `logs_encryption_configuration`, `backup_configuration`, `log_group_name_configuration` | `central_logs[*].to_account_id`, `.to_region`, `.encryption`, `.kms_key_arn`, `.backup`, `.log_group_name` |
+| | `tag_propagation_configuration` | Not an input: it needs one more role, and tags are on the source |
 | All with tags | `tags` | `tags` |
 | All | `region`, `timeouts` | Not an input: the Region of the provider and the defaults |
 
-#### What Terraform does not show
+### What Terraform does not show
 
 - Which accounts are linked. Look in the monitoring account under CloudWatch, Settings, or use
   `aws oam list-attached-links --sink-identifier <ARN>`.
 - Old metric names. A metric appears in the monitoring account after its first new value.
 
-### Security & Compliance Guardrails
+## Security & Compliance Guardrails
 
 - **Nobody can link without permission.** `allowed_sources` takes accounts, an organization or an OU, never everybody.
 - **Both sides limit what is shared.** `share` on the sink is the most, `share` on the link is what the account gives. The
@@ -115,21 +181,21 @@ Every argument of the three resources in `hashicorp/aws` v6.75.0, and the input 
 - The monitoring account can only read. It cannot change anything in the other accounts.
 - `Resource = "*"` in the policy means the sink that the policy is on. AWS writes it this way.
 
-#### Baseline features
+### Baseline features
 
 | Feature | Behaviour |
 | --- | --- |
-| Encryption | Not applicable: a sink and a link store no data, so there is no KMS input. Logs keep the key of their own log group. |
+| Encryption | A sink and a link store no data. The copies of `central_logs` need your key, `central_logs[*].kms_key_arn`, or `encryption = "aws_key"`. A receiver uses the key of its stream. |
 | Deletion protection | AWS has no such switch. It refuses to delete a sink that still has links. |
 | Backup | Not applicable: the code is the only copy that is needed. |
 | High availability | Managed by AWS in the Region. |
 | Logging | The module creates no log group. CloudTrail records the calls. |
-| Alarms | None. OAM publishes no metric. Alarms on metrics of other accounts are in the [complete example](#complete-production-example). |
+| Alarms | None. OAM publishes no metric. Alarms on metrics of other accounts are in the [complete example](examples/main.tf). |
 | Encryption in transit | All calls to AWS use HTTPS. |
-| IAM | The sink policy names who may connect. |
+| IAM | The policies of the sink and of the receivers name who may connect. The role of the receivers may only write into their streams. |
 | Public access | Only the accounts or organization that you name. |
 | Secrets | None. |
-| Cost | Free for metrics and logs. The first copy of traces is free. |
+| Cost | Looking is free for metrics and logs, and the first copy of traces is free. `log_receivers` costs what the stream costs. `central_logs`: the first copy is free, you pay for storage, and for `backup` as a second copy. |
 
 ## Requirements & Providers
 
@@ -145,47 +211,9 @@ Sharing metrics, logs and Application Signals costs nothing extra, and the first
 alarms
 in the monitoring account have their normal [price](https://aws.amazon.com/cloudwatch/pricing/).
 
-## Usage Examples
+## Usage Example
 
-### Minimal Working Example
-
-```hcl
-provider "aws" {
-  region = "us-east-1"
-}
-
-provider "aws" {
-  alias  = "orders"
-  region = "us-east-1"
-
-  assume_role {
-    role_arn = "arn:aws:iam::444455556666:role/terraform"
-  }
-}
-
-module "monitoring" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/observability/cloudwatch/cross-account-observability?ref=<version>"
-
-  application = "platform"
-  environment = "prod"
-  name        = "monitoring"
-
-  sink = { allowed_sources = ["444455556666"] }
-}
-
-module "orders" {
-  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/observability/cloudwatch/cross-account-observability?ref=<version>"
-  providers = { aws = aws.orders }
-
-  application = "orders"
-  environment = "prod"
-  name        = "monitoring"
-
-  links = { monitoring = { sink_arn = module.monitoring.sink_arn } }
-}
-```
-
-### Complete Production Example
+The code: [`examples/main.tf`](examples/main.tf).
 
 Four accounts in one Region. All IDs are placeholders.
 
@@ -195,178 +223,10 @@ Four accounts in one Region. All IDs are placeholders.
 | `security_monitoring` | Security, `222233334444` | Allows the whole organization to share logs |
 | `orders` | `444455556666`, in the OU | Shares a part with the platform, and its audit logs with security |
 | `payments` | `777788889999`, outside the OU | Shares all metrics and logs with the platform |
+| `log_archive` | Security | Takes log lines of two organizations, and copies the logs of all functions of one organization |
 | `dashboard`, `alarms` | Platform | Use metrics of the other accounts, with `account_id` |
 
-```hcl
-provider "aws" {
-  region = "us-east-1"
-}
-
-provider "aws" {
-  alias  = "orders"
-  region = "us-east-1"
-
-  assume_role {
-    role_arn = "arn:aws:iam::444455556666:role/terraform"
-  }
-}
-
-provider "aws" {
-  alias  = "payments"
-  region = "us-east-1"
-
-  assume_role {
-    role_arn = "arn:aws:iam::777788889999:role/terraform"
-  }
-}
-
-provider "aws" {
-  alias  = "security"
-  region = "us-east-1"
-
-  assume_role {
-    role_arn = "arn:aws:iam::222233334444:role/terraform"
-  }
-}
-
-module "monitoring" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/observability/cloudwatch/cross-account-observability?ref=<version>"
-
-  application = "platform"
-  environment = "prod"
-  name        = "monitoring"
-  tags        = { Team = "platform" }
-
-  sink = {
-    allowed_sources = [
-      "o-a1b2c3d4e5/r-ab12/ou-ab12-11111111/",
-      "777788889999",
-    ]
-    share = ["metrics", "logs", "traces", "application_signals", "application_insights", "internet_monitors"]
-  }
-}
-
-module "security_monitoring" {
-  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/observability/cloudwatch/cross-account-observability?ref=<version>"
-  providers = { aws = aws.security }
-
-  application = "security"
-  environment = "prod"
-  name        = "monitoring"
-
-  sink = {
-    allowed_sources = ["o-a1b2c3d4e5"]
-    share           = ["logs"]
-  }
-}
-
-module "orders" {
-  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/observability/cloudwatch/cross-account-observability?ref=<version>"
-  providers = { aws = aws.orders }
-
-  application = "orders"
-  environment = "prod"
-  name        = "monitoring"
-  tags        = { Team = "orders" }
-
-  links = {
-    platform = {
-      sink_arn         = module.monitoring.sink_arn
-      share            = ["metrics", "logs", "traces", "application_signals"]
-      account_label    = "$AccountName"
-      log_group_filter = "LogGroupName LIKE '/orders/%' OR LogGroupName LIKE '/aws/lambda/orders-%'"
-      metric_filter    = "Namespace NOT IN ('AWS/Usage', 'AWS/Billing')"
-    }
-
-    security = {
-      sink_arn         = module.security_monitoring.sink_arn
-      share            = ["logs"]
-      log_group_filter = "LogGroupName LIKE '/orders/audit%'"
-    }
-  }
-}
-
-module "payments" {
-  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/observability/cloudwatch/cross-account-observability?ref=<version>"
-  providers = { aws = aws.payments }
-
-  application = "payments"
-  environment = "prod"
-  name        = "monitoring"
-
-  links = {
-    platform = {
-      sink_arn      = module.monitoring.sink_arn
-      account_label = "payments"
-    }
-  }
-}
-
-module "dashboard" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/observability/cloudwatch/dashboard?ref=<version>"
-
-  application = "platform"
-  environment = "prod"
-  name        = "accounts"
-
-  dashboards = {
-    queues = {
-      widgets = [
-        {
-          title = "Messages waiting in every account"
-          metrics = [
-            { namespace = "AWS/SQS", name = "ApproximateNumberOfMessagesVisible", dimensions = { QueueName = "orders-prod-api" }, account_id = "444455556666", label = "Orders", stat = "Maximum" },
-            { namespace = "AWS/SQS", name = "ApproximateNumberOfMessagesVisible", dimensions = { QueueName = "payments-prod-api" }, account_id = "777788889999", label = "Payments", stat = "Maximum" },
-          ]
-        },
-      ]
-    }
-  }
-}
-
-module "alarms" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/observability/cloudwatch/alarm?ref=<version>"
-
-  application   = "platform"
-  environment   = "prod"
-  name          = "accounts"
-  sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:platform-prod-alerts"
-
-  alarms = {
-    orders_function_errors = {
-      description         = "The function of the orders account fails. Look at its logs in the monitoring account."
-      comparison_operator = "GreaterThanThreshold"
-      threshold           = 10
-      evaluation_periods  = 1
-      treat_missing_data  = "notBreaching"
-
-      metric_queries = {
-        errors = {
-          account_id  = "444455556666"
-          namespace   = "AWS/Lambda"
-          metric_name = "Errors"
-          dimensions  = { FunctionName = "orders-prod-api" }
-          stat        = "Sum"
-          period      = 300
-          return_data = true
-        }
-      }
-    }
-  }
-}
-
-output "sink_arn" {
-  description = "Sink for more accounts of the organization."
-  value       = module.monitoring.sink_arn
-}
-
-output "link_arns" {
-  description = "Links of the orders account."
-  value       = module.orders.link_arns
-}
-```
-
-- The SNS topic must exist already. `integration/sns` creates it.
+- The SNS topic, the Firehose stream and the key must exist already.
 - Here one Terraform run reaches all accounts. With one state for each account, pass the `sink_arn` as a variable.
 
 ## Inputs Specification
@@ -374,11 +234,14 @@ output "link_arns" {
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | --- |
 | `application` | First part of the name. | `string` | `**Required**` | Yes |
-| `environment` | `dev`, `staging` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
+| `environment` | `sandbox`, `dev`, `test`, `qa`, `uat`, `staging`, `preprod` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
 | `name` | Last part of the name. Letters, digits and `_ . -`. | `string` | `**Required**` | Yes |
 | `tags` | Extra tags, at most 46. `Application`, `Environment`, `Name` and `ManagedBy` always win. | `map(string)` | `{}` | No |
 | `sink` | Only in the monitoring account: `{ allowed_sources, share = ["metrics", "logs"] }`. | `object({...})` | `null` | No |
 | `links` | Only in an account that shares: label to `{ sink_arn, share = ["metrics", "logs"], account_label = "$AccountName", log_group_filter = null, metric_filter = null }`. At most 5. | `map(object({...}))` | `{}` | No |
+| `log_receivers` | Only in an account that collects logs: label to `{ target_arn, account_ids = [], organization_ids = [], kms_key = { arn } }`. | `map(object({...}))` | `{}` | No |
+| `receiver_role` | `{ role = { arn }, managed_policy_arns = [], permissions_boundary_arn }` for the role that writes into these streams. | `object({...})` | `{}` | No |
+| `central_logs` | Only in the management account or the delegated administrator: label to `{ from, from_regions, to_account_id, to_region, log_groups = "*", include_encrypted = true, log_group_name, encryption = "customer_key", kms_key_arn, backup = { region, kms_key_arn }, metrics = false }`. | `map(object({...}))` | `{}` | No |
 
 ## Outputs Specification
 
@@ -386,6 +249,8 @@ output "link_arns" {
 | --- | --- | --- |
 | `sink_arn` | ARN of the sink, or null. Used by `links` in the other accounts. | No |
 | `link_arns` | Label to the ARN of the link. | No |
+| `log_receiver_arns` | Label to the ARN of the destination, for `subscription_filters` in the other accounts. | No |
+| `central_log_rule_arns` | Label to the ARN of the rule. | No |
 
 `sink_arn` is ready only after the policy is on the sink.
 
@@ -423,8 +288,8 @@ To remove everything, delete the links first, then the sink.
 ## AWS References
 
 - Cross-account observability:
-  https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/CloudWatch-Unified-Cross-Account.html
+  <https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/CloudWatch-Unified-Cross-Account.html>
 - Set it up, and the filters:
-  https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/CloudWatch-Unified-Cross-Account-Setup.html
-- Sink policy: https://docs.aws.amazon.com/OAM/latest/APIReference/API_PutSinkPolicy.html
-- Link: https://docs.aws.amazon.com/OAM/latest/APIReference/API_CreateLink.html
+  <https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/CloudWatch-Unified-Cross-Account-Setup.html>
+- Sink policy: <https://docs.aws.amazon.com/OAM/latest/APIReference/API_PutSinkPolicy.html>
+- Link: <https://docs.aws.amazon.com/OAM/latest/APIReference/API_CreateLink.html>

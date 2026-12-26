@@ -10,7 +10,35 @@ inputs the module creates nothing.
 
 **Each service costs money every month**, also without an assessment. See [prices](https://aws.amazon.com/resilience-hub/pricing/).
 
-### Architecture & Managed Resources
+## At a glance
+
+| Fact | Value |
+| --- | --- |
+| Layer | `app` |
+| Create it | One for each app that must survive a failure |
+| Price while idle | None. Each assessment and each minute of a failure test has a price |
+
+## Connects to
+
+| Input | From | What for |
+| --- | --- | --- |
+| `services[*].sources[*].eks.cluster_arn` | `compute/eks` `arn` | Reads what runs in the cluster |
+| `failure_tests[*].stop_alarm_arns` | `observability/cloudwatch/alarm` `alarm_arns` | Stops the test when users feel it |
+| `failure_tests[*].report.bucket_name` | `storage/s3/standard` `name` | A report of each test |
+| `failure_tests[*].report.kms_key_arn` | `security/kms` `arn` | Encrypts it |
+| `kms_key_arn` | `security/kms` `arn` | Encrypts the assessments and logs |
+| `alarms.sns_topic_arn` | `integration/sns` `arn` | Who gets the alarms |
+| `alerts[*].sns_topic_arn` | `integration/sns` `arn` | Who hears of a finding or a failed test |
+
+## Used by
+
+No other module takes an output of this one yet.
+
+## Values by environment
+
+Only for preprod and prod: dev and uat have one zone or one copy by design. Break things in preprod first. The goals in `policies` are the ones of prod.
+
+## Architecture & Managed Resources
 
 ```mermaid
 flowchart LR
@@ -57,7 +85,7 @@ flowchart LR
 
 Policies, systems and services are named `<application>-<environment>-<name>-<label>`, at most 60 characters.
 
-#### Choosing inputs
+### Choosing inputs
 
 | Word | Means | For example |
 | --- | --- | --- |
@@ -68,7 +96,7 @@ Policies, systems and services are named `<application>-<environment>-<name>-<la
 | Function | A workflow in a service, `primary` or not | Take an order |
 | Assertion | A fact that the AI cannot see | "2,000 requests a second during a sale" |
 
-**Start small:** one policy and one service with `sources` by tag, as in the minimal example. Systems and journeys are only for
+**Start small:** one policy and one service with `sources` by tag. Systems and journeys are only for
 order when you have many services.
 
 A policy needs at least one of these:
@@ -96,7 +124,7 @@ Each entry of `sources` has exactly one of these:
 **The module does not start an assessment.** Start it in the console, or with
 `aws resiliencehubv2 start-failure-mode-assessment --service-arn <ARN>`. Two each month are in the price.
 
-#### Fields of a service
+### Fields of a service
 
 | Field | Default | Meaning |
 | --- | --- | --- |
@@ -113,7 +141,7 @@ Each entry of `sources` has exactly one of these:
 | `source_kms_key_arns` | `[]` | Keys of the buckets in `sources` |
 | `other_account_roles` | `{}` | Label to `{ role_arn, external_id }`, at most 5 |
 
-#### Failure tests
+### Failure tests
 
 An assessment only reads. **A failure test breaks something on purpose** and shows if the app really survives. It uses AWS Fault
 Injection Service (FIS). `terraform apply` only prepares the test: **nothing breaks until a person starts it**, or until the `schedule` that you set.
@@ -146,7 +174,7 @@ The IDs are in the output `failure_test_ids`.
 month at 10:00. It is off by default. Choose an hour when people are at work, run the test by hand first, and add `alerts` with the event
 `test`. If AWS cannot start it on time, it is skipped and never started later.
 
-#### Fields of a failure test
+### Fields of a failure test
 
 | Field | Default | Meaning |
 | --- | --- | --- |
@@ -163,7 +191,7 @@ month at 10:00. It is off by default. Choose an hour when people are at work, ru
 | `role` | `null` | Your own role: `{ arn }`. `null` creates one |
 | `managed_policy_arns`, `permissions_boundary_arn` | `[]`, `null` | More rights for the role of the module, or a limit |
 
-#### Fields of an action
+### Fields of an action
 
 | Field | Default | Meaning |
 | --- | --- | --- |
@@ -177,58 +205,58 @@ month at 10:00. It is off by default. Choose an hour when people are at work, ru
 | `start_after` | `[]` | Names of actions that must end first. Without it all start together |
 | `description` | `null` | |
 
-#### Actions
+### Actions
 
 | Area | `id` | Needed `parameters` | Hit by |
 | --- | --- | --- | --- |
 | Servers (EC2) | `aws:ec2:api-insufficient-instance-capacity-error` | `duration`, `availabilityZoneIdentifiers`, `percentage` | ARNs |
-|  | `aws:ec2:asg-insufficient-instance-capacity-error` | `duration`, `availabilityZoneIdentifiers` | ARNs or tags |
-|  | `aws:ec2:reboot-instances` | - | ARNs or tags |
-|  | `aws:ec2:send-spot-instance-interruptions` | `durationBeforeInterruption` | ARNs or tags |
-|  | `aws:ec2:stop-instances` | - | ARNs or tags |
-|  | `aws:ec2:terminate-instances` | - | ARNs or tags |
+| | `aws:ec2:asg-insufficient-instance-capacity-error` | `duration`, `availabilityZoneIdentifiers` | ARNs or tags |
+| | `aws:ec2:reboot-instances` | - | ARNs or tags |
+| | `aws:ec2:send-spot-instance-interruptions` | `durationBeforeInterruption` | ARNs or tags |
+| | `aws:ec2:stop-instances` | - | ARNs or tags |
+| | `aws:ec2:terminate-instances` | - | ARNs or tags |
 | Disks (EBS) | `aws:ebs:pause-volume-io` | `duration` | ARNs or tags |
-|  | `aws:ebs:volume-io-latency` | `duration` | ARNs or tags |
+| | `aws:ebs:volume-io-latency` | `duration` | ARNs or tags |
 | Containers (ECS) | `aws:ecs:drain-container-instances` | `drainagePercentage`, `duration` | ARNs or tags |
-|  | `aws:ecs:stop-task` | - | ARNs, tags or `cluster` |
-|  | `aws:ecs:task-cpu-stress` | `duration` | ARNs, tags or `cluster` |
-|  | `aws:ecs:task-io-stress` | `duration` | ARNs, tags or `cluster` |
-|  | `aws:ecs:task-kill-process` | `processName` | ARNs, tags or `cluster` |
-|  | `aws:ecs:task-network-blackhole-port` | `duration`, `port`, `trafficType` | ARNs, tags or `cluster` |
-|  | `aws:ecs:task-network-latency` | `duration` | ARNs, tags or `cluster` |
-|  | `aws:ecs:task-network-packet-loss` | `duration` | ARNs, tags or `cluster` |
+| | `aws:ecs:stop-task` | - | ARNs, tags or `cluster` |
+| | `aws:ecs:task-cpu-stress` | `duration` | ARNs, tags or `cluster` |
+| | `aws:ecs:task-io-stress` | `duration` | ARNs, tags or `cluster` |
+| | `aws:ecs:task-kill-process` | `processName` | ARNs, tags or `cluster` |
+| | `aws:ecs:task-network-blackhole-port` | `duration`, `port`, `trafficType` | ARNs, tags or `cluster` |
+| | `aws:ecs:task-network-latency` | `duration` | ARNs, tags or `cluster` |
+| | `aws:ecs:task-network-packet-loss` | `duration` | ARNs, tags or `cluster` |
 | Kubernetes (EKS) | `aws:eks:inject-kubernetes-custom-resource` | `kubernetesApiVersion`, `kubernetesKind`, `kubernetesNamespace`, `kubernetesSpec`, `maxDuration` | ARNs |
-|  | `aws:eks:pod-cpu-stress` | `duration`, `kubernetesServiceAccount` | Pods |
-|  | `aws:eks:pod-delete` | `kubernetesServiceAccount` | Pods |
-|  | `aws:eks:pod-io-stress` | `duration`, `kubernetesServiceAccount` | Pods |
-|  | `aws:eks:pod-memory-stress` | `duration`, `kubernetesServiceAccount` | Pods |
-|  | `aws:eks:pod-network-blackhole-port` | `duration`, `protocol`, `trafficType`, `port`, `kubernetesServiceAccount` | Pods |
-|  | `aws:eks:pod-network-latency` | `duration`, `kubernetesServiceAccount` | Pods |
-|  | `aws:eks:pod-network-packet-loss` | `duration`, `kubernetesServiceAccount` | Pods |
-|  | `aws:eks:terminate-nodegroup-instances` | `instanceTerminationPercentage` | ARNs or tags |
+| | `aws:eks:pod-cpu-stress` | `duration`, `kubernetesServiceAccount` | Pods |
+| | `aws:eks:pod-delete` | `kubernetesServiceAccount` | Pods |
+| | `aws:eks:pod-io-stress` | `duration`, `kubernetesServiceAccount` | Pods |
+| | `aws:eks:pod-memory-stress` | `duration`, `kubernetesServiceAccount` | Pods |
+| | `aws:eks:pod-network-blackhole-port` | `duration`, `protocol`, `trafficType`, `port`, `kubernetesServiceAccount` | Pods |
+| | `aws:eks:pod-network-latency` | `duration`, `kubernetesServiceAccount` | Pods |
+| | `aws:eks:pod-network-packet-loss` | `duration`, `kubernetesServiceAccount` | Pods |
+| | `aws:eks:terminate-nodegroup-instances` | `instanceTerminationPercentage` | ARNs or tags |
 | Databases (RDS, Aurora, DocumentDB) | `aws:rds:failover-db-cluster` | - | ARNs or tags |
-|  | `aws:rds:reboot-db-instances` | - | ARNs or tags |
+| | `aws:rds:reboot-db-instances` | - | ARNs or tags |
 | Cache (ElastiCache with nodes) | `aws:elasticache:replicationgroup-interrupt-az-power` | `duration` | ARNs or tags |
 | Copies in other Regions | `aws:dynamodb:global-table-pause-replication` | `duration` | ARNs or tags |
-|  | `aws:memorydb:multi-region-cluster-pause-replication` | `duration` | ARNs or tags |
-|  | `aws:s3:bucket-pause-replication` | `duration`, `region` | Tags |
+| | `aws:memorydb:multi-region-cluster-pause-replication` | `duration` | ARNs or tags |
+| | `aws:s3:bucket-pause-replication` | `duration`, `region` | Tags |
 | Functions (Lambda) | `aws:lambda:invocation-add-delay` | `duration` | ARNs or tags |
-|  | `aws:lambda:invocation-error` | `duration`, `preventExecution` | ARNs or tags |
-|  | `aws:lambda:invocation-http-integration-response` | `contentTypeHeader`, `duration`, `preventExecution`, `statusCode` | ARNs or tags |
+| | `aws:lambda:invocation-error` | `duration`, `preventExecution` | ARNs or tags |
+| | `aws:lambda:invocation-http-integration-response` | `contentTypeHeader`, `duration`, `preventExecution`, `statusCode` | ARNs or tags |
 | Streams (Kinesis) | `aws:kinesis:stream-expired-iterator-exception` | `duration`, `percentage` | ARNs or tags |
-|  | `aws:kinesis:stream-provisioned-throughput-exception` | `duration`, `percentage` | ARNs or tags |
+| | `aws:kinesis:stream-provisioned-throughput-exception` | `duration`, `percentage` | ARNs or tags |
 | Network | `aws:network:disrupt-connectivity` | `duration`, `scope` | ARNs or tags |
-|  | `aws:network:disrupt-vpc-endpoint` | `duration` | ARNs or tags |
-|  | `aws:network:route-table-disrupt-cross-region-connectivity` | `duration`, `region` | ARNs or tags |
-|  | `aws:network:transit-gateway-disrupt-cross-region-connectivity` | `duration`, `region` | ARNs or tags |
+| | `aws:network:disrupt-vpc-endpoint` | `duration` | ARNs or tags |
+| | `aws:network:route-table-disrupt-cross-region-connectivity` | `duration`, `region` | ARNs or tags |
+| | `aws:network:transit-gateway-disrupt-cross-region-connectivity` | `duration`, `region` | ARNs or tags |
 | Errors of AWS APIs (EC2 and Kinesis) | `aws:fis:inject-api-internal-error` | `duration`, `service`, `percentage`, `operations` | ARNs |
-|  | `aws:fis:inject-api-throttle-error` | `duration`, `service`, `percentage`, `operations` | ARNs |
-|  | `aws:fis:inject-api-unavailable-error` | `duration`, `service`, `percentage`, `operations` | ARNs |
+| | `aws:fis:inject-api-throttle-error` | `duration`, `service`, `percentage`, `operations` | ARNs |
+| | `aws:fis:inject-api-unavailable-error` | `duration`, `service`, `percentage`, `operations` | ARNs |
 | Help during a test | `aws:arc:start-zonal-autoshift` | `duration`, `availabilityZoneIdentifier`, `managedResourceTypes` | ARNs or tags |
-|  | `aws:cloudwatch:assert-alarm-state` | `alarmArns`, `alarmStates` | - |
-|  | `aws:fis:wait` | `duration` | - |
-|  | `aws:ssm:send-command` | `documentArn`, `duration` | ARNs or tags |
-|  | `aws:ssm:start-automation-execution` | `documentArn`, `maxDuration` | - |
+| | `aws:cloudwatch:assert-alarm-state` | `alarmArns`, `alarmStates` | - |
+| | `aws:fis:wait` | `duration` | - |
+| | `aws:ssm:send-command` | `documentArn`, `duration` | ARNs or tags |
+| | `aws:ssm:start-automation-execution` | `documentArn`, `maxDuration` | - |
 
 More parameters of each action are in the [AWS list](https://docs.aws.amazon.com/fis/latest/userguide/fis-actions-reference.html). A
 parameter that does not exist fails at plan.
@@ -243,16 +271,16 @@ Some need preparation:
 | `aws:ssm:send-command` | The SSM agent on the servers. AWS has [ready documents](https://docs.aws.amazon.com/fis/latest/userguide/actions-ssm-agent.html) for CPU, memory, disk and network |
 | `aws:ssm:start-automation-execution` | If the document takes a role, the right `iam:PassRole` for it, with `managed_policy_arns` |
 
-#### Accounts and Regions
+### Accounts and Regions
 
 | Need | How |
 | --- | --- |
 | Create it in another account | One call for each account: `providers = { aws = aws.<alias> }` |
-| Use it from another account | To read resources there: `other_account_roles`, and a role in that account, as in the [complete example](#complete-production-example). To use a policy or system from there: `share_with_organization` and `share_with_other_accounts`. To break something there: `failure_tests[*].other_account_roles`, and a role there with the output `failure_test_statements` |
+| Use it from another account | To read resources there: `other_account_roles`, and a role in that account, as in the [complete example](examples/main.tf). To use a policy or system from there: `share_with_organization` and `share_with_other_accounts`. To break something there: `failure_tests[*].other_account_roles`, and a role there with the output `failure_test_statements` |
 | Create it in another Region | One call for each Region: `providers = { aws = aws.<alias> }`. One service can already cover 5 Regions with `regions`. A failure test breaks only things in its own Region |
 | Copy it to other Regions | Not supported by AWS |
 
-#### Argument coverage
+### Argument coverage
 
 Every argument of the eleven resources in `hashicorp/aws` v6.75.0, and the input that sets it.
 
@@ -284,7 +312,7 @@ Every argument of the eleven resources in `hashicorp/aws` v6.75.0, and the input
 | All with it | `description` | Same name |
 | All | `region` | Not an input: the Region of the provider |
 
-#### What this module cannot set
+### What this module cannot set
 
 The Terraform provider has no resource or argument for these settings (checked with 6.75.0 on 2026-12-23).
 
@@ -298,13 +326,13 @@ The Terraform provider has no resource or argument for these settings (checked w
 | Failures of Aurora DSQL (`aws:dsql:cluster-connection-failure`) | FIS console: it is not confirmed that the provider can do it |
 | Integration with the organization | Console of the management account, "AWS Organizations settings" |
 
-#### What Terraform does not show
+### What Terraform does not show
 
 - Results of assessments, the score, and dependencies that were found.
 - Assertions that the AI added by itself. They count for the limit of 20.
 - Failure tests that ran, and their results. FIS keeps them for 120 days, the log group as long as you set.
 
-### Security & Compliance Guardrails
+## Security & Compliance Guardrails
 
 - **Encrypted with your key by default.** `encryption = "aws_key"` uses keys of AWS. AWS always encrypts, so there is no `off`.
 - **The key is checked first:** enabled, yours, symmetric, and in the same account and Region.
@@ -323,15 +351,15 @@ The Terraform provider has no resource or argument for these settings (checked w
 - **A schedule breaks things without a person.** It needs a stop alarm; `run_without_stop_alarm` is refused.
 - An emergency stop for all tests of the account and Region is `safety_lever` of [`account-settings/resilience`](../../account-settings/resilience/README.md).
 
-#### Key policy
+### Key policy
 
 A key of `security/kms` needs no extra statement: its policy lets IAM of the account decide. Whoever runs Terraform or starts an
 assessment needs `kms:DescribeKey`, `kms:GenerateDataKey`, `kms:Encrypt`, `kms:Decrypt` and `kms:CreateGrant` on the key.
 
 The log group of the failure tests, when you turn it on, needs a statement for `logs.<region>.amazonaws.com`, as in the
-[complete example](#complete-production-example). Without it the apply fails.
+[complete example](examples/main.tf). Without it the apply fails.
 
-#### Baseline features
+### Baseline features
 
 | Feature | Behaviour |
 | --- | --- |
@@ -367,417 +395,21 @@ on none of the AWS maintenance, sunset or shutdown lists.
 
 Policies and systems have no price of their own.
 
-## Usage Examples
+## Usage Example
 
-### Minimal Working Example
-
-```hcl
-provider "aws" {
-  region = "us-east-1"
-}
-
-module "resilience" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/observability/resilience-hub?ref=<version>"
-
-  application = "orders"
-  environment = "prod"
-  name        = "app"
-  kms_key_arn = "arn:aws:kms:us-east-1:111122223333:key/0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
-
-  policies = {
-    tier1 = { availability_target = 99.9 }
-  }
-
-  services = {
-    api = {
-      regions = ["us-east-1"]
-      policy  = "tier1"
-      sources = { app = { tags = { Application = ["orders"], Environment = ["prod"] } } }
-    }
-  }
-}
-```
-
-### Complete Production Example
+The code: [`examples/main.tf`](examples/main.tf).
 
 A shop with two services. `api` has every kind of source, and resources in a second account. `reports` uses a role of your own. Six failure
 tests: the three ready-made ones, a chain of own failures with a report, one in the second account, and one with a role of your own. All
 names and IDs are placeholders. The buckets, the stack, the cluster and the roles and policies
 with a written ARN or name must exist.
 
-```hcl
-provider "aws" {
-  region = "us-east-1"
-}
-
-provider "aws" {
-  alias  = "data"
-  region = "us-east-1"
-
-  assume_role {
-    role_arn = "arn:aws:iam::444455556666:role/terraform"
-  }
-}
-
-module "kms" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-
-  application = "orders"
-  environment = "prod"
-  name        = "resilience"
-
-  key_policy_statements = {
-    logs = {
-      principals = { Service = ["logs.us-east-1.amazonaws.com"] }
-      actions = [
-        "kms:Encrypt", "kms:Decrypt", "kms:ReEncryptFrom", "kms:ReEncryptTo", "kms:GenerateDataKey",
-        "kms:GenerateDataKeyWithoutPlaintext", "kms:DescribeKey",
-      ]
-      conditions = [
-        { test = "ArnLike", variable = "kms:EncryptionContext:aws:logs:arn", values = ["arn:aws:logs:us-east-1:111122223333:log-group:/aws/vendedlogs/fis/orders-prod-app/failure-tests"] },
-      ]
-    }
-  }
-
-  service_principals = {
-    alarms = {
-      service         = "cloudwatch.amazonaws.com"
-      actions         = ["kms:Decrypt", "kms:GenerateDataKey"]
-      source_accounts = ["111122223333"]
-    }
-
-    events = {
-      service            = "events.amazonaws.com"
-      actions            = ["kms:Decrypt", "kms:GenerateDataKey"]
-      encryption_context = { "aws:sns:topicArn" = "arn:aws:sns:us-east-1:111122223333:orders-prod-resilience-alerts" }
-    }
-  }
-}
-
-module "alerts" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
-
-  application = "orders"
-  environment = "prod"
-  name        = "resilience-alerts"
-  kms_key_arn = module.kms.arn
-  publishers  = { alarms = "arn:aws:cloudwatch:us-east-1:111122223333:alarm:*" }
-
-  policy_statements = {
-    EventBridge = {
-      actions            = ["SNS:Publish"]
-      service_principals = ["events.amazonaws.com"]
-      conditions         = [{ test = "StringEquals", variable = "aws:SourceAccount", values = ["111122223333"] }]
-    }
-  }
-}
-
-module "stop_alarms" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/observability/cloudwatch/alarm?ref=<version>"
-
-  application   = "orders"
-  environment   = "prod"
-  name          = "failure-tests"
-  sns_topic_arn = module.alerts.arn
-
-  alarms = {
-    errors = {
-      description         = "Customers see errors. A running failure test stops by itself."
-      namespace           = "AWS/ApplicationELB"
-      metric_name         = "HTTPCode_Target_5XX_Count"
-      dimensions          = { LoadBalancer = "app/orders-prod-api/0a1b2c3d4e5f6a7b" }
-      statistic           = "Sum"
-      period              = 60
-      evaluation_periods  = 3
-      comparison_operator = "GreaterThanThreshold"
-      threshold           = 100
-      treat_missing_data  = "notBreaching"
-    }
-  }
-}
-
-module "reports" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/s3/standard?ref=<version>"
-
-  application = "orders"
-  environment = "prod"
-  name        = "failure-test-reports"
-  kms_key_arn = module.kms.arn
-  retention   = { delete_after_days = 365 }
-}
-
-module "resilience" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/observability/resilience-hub?ref=<version>"
-
-  application = "orders"
-  environment = "prod"
-  name        = "app"
-  tags        = { Team = "sre" }
-  encryption  = "customer_key"
-  kms_key_arn = module.kms.arn
-
-  policies = {
-    tier1 = {
-      description             = "Customers notice at once when it is down"
-      availability_target     = 99.95
-      minutes_between_backups = 60
-      multi_az                = { approach = "ACTIVE_ACTIVE", rpo_minutes = 0, rto_minutes = 5 }
-      multi_region            = { approach = "WARM_STANDBY", rpo_minutes = 15, rto_minutes = 60 }
-      share_with_organization = false
-    }
-
-    tier3 = {
-      minutes_between_backups = 1440
-      multi_az                = { approach = "BACKUP_AND_RESTORE", rpo_minutes = 1440, rto_minutes = 480 }
-    }
-  }
-
-  systems = {
-    shop = {
-      description               = "The web shop"
-      share_with_other_accounts = true
-
-      user_journeys = {
-        path-to-purchase = { description = "From the product to the paid order", policy = "tier1" }
-        order-history    = { policy = "tier3" }
-      }
-    }
-  }
-
-  services = {
-    api = {
-      description          = "Takes orders and payments"
-      regions              = ["us-east-1", "us-west-2"]
-      policy               = "tier1"
-      systems              = { shop = ["path-to-purchase", "order-history"] }
-      dependency_discovery = true
-      source_kms_key_arns  = ["arn:aws:kms:us-east-1:111122223333:key/9f8e7d6c-5b4a-4c3d-8e2f-1a0b9c8d7e6f"]
-
-      sources = {
-        by-tag    = { tags = { Application = ["orders"], Environment = ["prod"] } }
-        terraform = { terraform_state_url = "s3://platform-prod-terraform-state/orders/prod.tfstate" }
-        design    = { design_file_url = "s3://orders-prod-docs/architecture.md" }
-        stack     = { cloudformation_stack_arn = "arn:aws:cloudformation:us-east-1:111122223333:stack/orders-prod/0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d" }
-
-        cluster = {
-          eks = {
-            cluster_arn       = "arn:aws:eks:us-east-1:111122223333:cluster/orders-prod"
-            namespaces        = ["orders"]
-            match_labels      = { app = "api" }
-            match_expressions = [{ key = "track", operator = "NOT_IN", values = ["canary"] }]
-          }
-        }
-      }
-
-      functions = {
-        take-order = { description = "Stores the order and starts the payment" }
-        send-mail  = { primary = false }
-      }
-
-      assertions = {
-        traffic = "Normal traffic is 200 requests a second, and 2,000 during a sale."
-        data    = "Losing a paid order is not acceptable."
-      }
-
-      managed_policy_arns      = ["arn:aws:iam::111122223333:policy/orders-prod-resilience-extra"]
-      permissions_boundary_arn = "arn:aws:iam::111122223333:policy/orders-prod-boundary"
-
-      other_account_roles = {
-        data = {
-          role_arn    = "arn:aws:iam::444455556666:role/data-prod-resilience-hub"
-          external_id = "orders-prod-app-api-444455556666"
-        }
-      }
-    }
-
-    reports = {
-      regions   = ["us-east-1"]
-      policy    = "tier3"
-      role_name = "orders-prod-resilience"
-      sources   = { by-tag = { tags = { Application = ["reports"] } } }
-    }
-  }
-
-  alarms = {
-    create        = true
-    sns_topic_arn = module.alerts.arn
-    disabled      = ["reports_multi_az"]
-  }
-
-  alerts = {
-    team = {
-      sns_topic_arn = module.alerts.arn
-      events        = ["assessment", "dependency", "test"]
-      enabled       = true
-    }
-  }
-
-  failure_tests = {
-    zone-outage = {
-      description     = "One Availability Zone loses its power for 30 minutes"
-      stop_alarm_arns = [module.stop_alarms.alarm_arns["errors"]]
-      ready_made      = { type = "ZONE_OUTAGE", zone = "us-east-1a", minutes = 30, tags = { Application = "orders", Environment = "prod" } }
-    }
-
-    region-disconnect = {
-      description     = "us-west-2 cannot be reached for an hour"
-      stop_alarm_arns = [module.stop_alarms.alarm_arns["errors"]]
-      ready_made      = { type = "REGION_DISCONNECT", region = "us-west-2", minutes = 60, tags = { Application = "orders", Environment = "prod" } }
-    }
-
-    payments-down = {
-      description     = "The payment provider does not answer for 10 minutes"
-      stop_alarm_arns = [module.stop_alarms.alarm_arns["errors"]]
-      ready_made      = { type = "DEPENDENCY_OUTAGE", dependencies = ["api.payments.example.com"], minutes = 10, tags = { Application = "orders", Environment = "prod" } }
-      schedule        = { expression = "cron(0 10 ? * TUE#1 *)", timezone = "Europe/Berlin", enabled = true }
-    }
-
-    busy-day = {
-      description              = "Half of the tasks stop, then the database fails over while the pods are slow"
-      stop_alarm_arns          = [module.stop_alarms.alarm_arns["errors"]]
-      run_without_stop_alarm   = false
-      skip_missing_targets     = false
-      lambda_config_arn        = "arn:aws:s3:::orders-prod-fault-config/faults/"
-      managed_policy_arns      = ["arn:aws:iam::111122223333:policy/orders-prod-test-extra"]
-      permissions_boundary_arn = "arn:aws:iam::111122223333:policy/orders-prod-boundary"
-
-      actions = {
-        stop-tasks = {
-          id                = "aws:ecs:stop-task"
-          description       = "Half of the tasks of the API stop"
-          target_parameters = { cluster = "orders-prod", service = "api" }
-          choose            = "PERCENT(50)"
-        }
-
-        recover = {
-          id          = "aws:fis:wait"
-          parameters  = { duration = "PT5M" }
-          start_after = ["stop-tasks"]
-        }
-
-        failover-database = {
-          id            = "aws:rds:failover-db-cluster"
-          resource_arns = ["arn:aws:rds:us-east-1:111122223333:cluster:orders-prod"]
-          start_after   = ["recover"]
-        }
-
-        slow-pods = {
-          id                = "aws:eks:pod-network-latency"
-          choose            = "ALL"
-          target_parameters = { clusterIdentifier = "orders-prod", namespace = "orders", selectorType = "labelSelector", selectorValue = "app=api" }
-          parameters        = { duration = "PT10M", delayMilliseconds = "500", kubernetesServiceAccount = "failure-tests" }
-          start_after       = ["recover"]
-        }
-
-        fail-functions = {
-          id          = "aws:lambda:invocation-error"
-          tags        = { Application = "orders", Environment = "prod" }
-          parameters  = { duration = "PT10M", invocationPercentage = "20", preventExecution = "true" }
-          start_after = ["recover"]
-        }
-      }
-
-      report = {
-        bucket_name    = module.reports.name
-        prefix         = "failure-tests"
-        kms_key_arn    = module.kms.arn
-        dashboard_arn  = "arn:aws:cloudwatch::111122223333:dashboard/orders-prod"
-        minutes_before = 10
-        minutes_after  = 30
-      }
-    }
-
-    data-servers = {
-      description     = "One server of the data account restarts"
-      stop_alarm_arns = [module.stop_alarms.alarm_arns["errors"]]
-
-      actions = {
-        restart = {
-          id      = "aws:ec2:reboot-instances"
-          tags    = { Application = "data", Environment = "prod" }
-          filters = { "State.Name" = ["running"] }
-        }
-      }
-
-      other_account_roles = {
-        data = { role_arn = "arn:aws:iam::444455556666:role/data-prod-failure-tests", description = "Data account" }
-      }
-    }
-
-    own-role = {
-      description     = "A script of your own, with your own role"
-      stop_alarm_arns = [module.stop_alarms.alarm_arns["errors"]]
-      role            = { arn = "arn:aws:iam::111122223333:role/orders-prod-failure-tests" }
-
-      actions = {
-        script = {
-          id         = "aws:ssm:start-automation-execution"
-          parameters = { documentArn = "arn:aws:ssm:us-east-1:111122223333:document/orders-prod-restore-backup", maxDuration = "PT1H" }
-        }
-      }
-    }
-  }
-
-  failure_test_logs = { create = true, retention_in_days = 30 }
-}
-
-module "data_account_role" {
-  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
-  providers = { aws = aws.data }
-
-  application         = "data"
-  environment         = "prod"
-  name                = "resilience-hub"
-  trusted_services    = ["resiliencehub.amazonaws.com"]
-  managed_policy_arns = ["arn:aws:iam::aws:policy/AWSResilienceHubV2AssessmentExecutionPolicy"]
-
-  trusted_principals = {
-    orders = {
-      arns        = [module.resilience.role_arns["api"]]
-      external_id = "orders-prod-app-api-444455556666"
-    }
-  }
-}
-
-module "data_failure_role" {
-  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
-  providers = { aws = aws.data }
-
-  application = "data"
-  environment = "prod"
-  name        = "failure-tests"
-
-  trusted_principals = {
-    orders = { arns = [module.resilience.failure_test_role_arns["data-servers"]] }
-  }
-
-  inline_policies = {
-    faults = { statements = module.resilience.failure_test_statements["data-servers"] }
-  }
-}
-
-output "failure_test_ids" {
-  description = "Failure tests, to start them."
-  value       = module.resilience.failure_test_ids
-}
-
-output "service_arns" {
-  description = "Services, to start an assessment."
-  value       = module.resilience.service_arns
-}
-
-output "alarm_arns" {
-  description = "ARN of each alarm."
-  value       = module.resilience.alarm_arns
-}
-```
-
 ## Inputs Specification
 
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | --- |
 | `application` | First part of the name. | `string` | `**Required**` | Yes |
-| `environment` | `dev`, `staging` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
+| `environment` | `sandbox`, `dev`, `test`, `qa`, `uat`, `staging`, `preprod` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
 | `name` | Last part of the name. Letters, digits, `_` and `-`. | `string` | `**Required**` | Yes |
 | `tags` | Extra tags, at most 46. `Application`, `Environment`, `Name` and `ManagedBy` always win. | `map(string)` | `{}` | No |
 | `encryption` | `customer_key` or `aws_key`. | `string` | `"customer_key"` | No |
@@ -825,7 +457,7 @@ output "alarm_arns" {
 | All alarms | `create = true` |
 | No alarms | Nothing, or `create = false` |
 | All but one | `disabled = ["reports_multi_az"]` |
-| A message | `sns_topic_arn`. The topic **and its KMS key** must allow `cloudwatch.amazonaws.com`, as in the [complete example](#complete-production-example) |
+| A message | `sns_topic_arn`. The topic **and its KMS key** must allow `cloudwatch.amazonaws.com`, as in the [complete example](examples/main.tf) |
 
 | Key | Goes off when the last assessment says that the service cannot reach |
 | --- | --- |
@@ -851,7 +483,7 @@ topic; without an entry there are none.
 
 - `enabled = false` pauses an alert.
 - The topic must be in the same Region, and not FIFO. Its policy **and its KMS key** must allow `events.amazonaws.com`, as in the
-  [complete example](#complete-production-example). In the key use only `aws:sns:topicArn` as the condition.
+  [complete example](examples/main.tf). In the key use only `aws:sns:topicArn` as the condition.
 - AWS sends these events as well as it can, but does not promise each one.
 - Only services and failure tests of this module are watched.
 
@@ -881,12 +513,12 @@ run it: [module standard, file 07](../../../../docs/module-standard/07-verificat
 
 ## AWS References
 
-- Next generation: https://docs.aws.amazon.com/resilience-hub/latest/userguide/next-gen.html
-- Role and permissions: https://docs.aws.amazon.com/resilience-hub/latest/userguide/next-gen-iam-permissions.html
-- Several accounts: https://docs.aws.amazon.com/resilience-hub/latest/userguide/next-gen-multi-account-setup.html
-- Moving from the old Resilience Hub: https://docs.aws.amazon.com/resilience-hub/latest/userguide/next-gen-migrating.html
-- Fault Injection Service: https://docs.aws.amazon.com/fis/latest/userguide/what-is.html
-- Actions: https://docs.aws.amazon.com/fis/latest/userguide/fis-actions-reference.html
-- Ready-made zone outage: https://docs.aws.amazon.com/fis/latest/userguide/az-availability-scenario.html
-- Ready-made Region disconnect: https://docs.aws.amazon.com/fis/latest/userguide/cross-region-scenario.html
-- Quotas: https://docs.aws.amazon.com/resilience-hub/latest/userguide/next-gen-quotas-service.html
+- Next generation: <https://docs.aws.amazon.com/resilience-hub/latest/userguide/next-gen.html>
+- Role and permissions: <https://docs.aws.amazon.com/resilience-hub/latest/userguide/next-gen-iam-permissions.html>
+- Several accounts: <https://docs.aws.amazon.com/resilience-hub/latest/userguide/next-gen-multi-account-setup.html>
+- Moving from the old Resilience Hub: <https://docs.aws.amazon.com/resilience-hub/latest/userguide/next-gen-migrating.html>
+- Fault Injection Service: <https://docs.aws.amazon.com/fis/latest/userguide/what-is.html>
+- Actions: <https://docs.aws.amazon.com/fis/latest/userguide/fis-actions-reference.html>
+- Ready-made zone outage: <https://docs.aws.amazon.com/fis/latest/userguide/az-availability-scenario.html>
+- Ready-made Region disconnect: <https://docs.aws.amazon.com/fis/latest/userguide/cross-region-scenario.html>
+- Quotas: <https://docs.aws.amazon.com/resilience-hub/latest/userguide/next-gen-quotas-service.html>

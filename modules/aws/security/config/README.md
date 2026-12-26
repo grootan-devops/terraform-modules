@@ -4,7 +4,34 @@ Records the settings of your resources, and checks them with rules. You name a s
 
 With only the required inputs it records everything and stores the history in your bucket. **No service is checked until you name it in `resources`.**
 
-### Architecture & Managed Resources
+## At a glance
+
+| Fact | Value |
+| --- | --- |
+| Layer | `account` |
+| Create it | Once for each account and Region. Rules for all accounts once, in the account that manages them |
+| Price while idle | None. You pay for each change it records and each check |
+
+## Connects to
+
+| Input | From | What for |
+| --- | --- | --- |
+| `bucket_name` | `storage/s3/standard` `ready` | The history. `ready` waits for the bucket policy |
+| `changes_topic_arn` | `integration/sns` `arn` | Every single change, for tools |
+| `rules[*].lambda_function_arn` | `compute/lambda` `arn` | Your own check |
+| `remediations[*].role_arn` | `security/iam/role` `arn` | What a repair may do |
+| `kms_key_arn` | `security/kms` `arn` | Encrypts the history in the bucket |
+| `alerts[*].sns_topic_arn` | `integration/sns` `arn` | Who hears of a broken rule |
+
+## Used by
+
+No other module takes an output of this one yet.
+
+## Values by environment
+
+It checks every environment of the account. `resources` names the services that you use, in all accounts alike. To save money in an account for dev, record once a day with `recording.every = "day"`.
+
+## Architecture & Managed Resources
 
 ```mermaid
 flowchart LR
@@ -40,7 +67,7 @@ flowchart LR
 
 **Call it once for each account and Region with a recorder.** AWS allows only one. Other calls use `create_recorder = false`.
 
-#### Rules by service
+### Rules by service
 
 ```hcl
 resources = {
@@ -124,7 +151,7 @@ resources = {
 The list is that of AWS from 2026-12-25, for the services of this repository. Left out: rules that AWS has stopped or is removing, and rules for old features, such as launch
 configurations, origin access identities and CloudTrail Lake. For another service, such as SageMaker, use `rules` with `managed_rule`.
 
-#### Your own rules
+### Your own rules
 
 | Field of `rules` | Use it for |
 | --- | --- |
@@ -132,12 +159,12 @@ configurations, origin access identities and CloudTrail Lake. For another servic
 | `policy` | A short text in the [Guard language](https://docs.aws.amazon.com/cfn-guard/latest/ug/writing-rules.html). No function needed |
 | `lambda_function_arn` | A check that needs code |
 
-#### Repairs
+### Repairs
 
 `remediations` starts a runbook of Systems Manager for a resource that breaks a rule. By default a person clicks on it in the console. **With `automatic = true` AWS changes your resources by itself**, also
 those of other Terraform code, which then shows a change. Try it by hand first.
 
-#### Many accounts
+### Many accounts
 
 | You want | Do |
 | --- | --- |
@@ -147,7 +174,7 @@ those of other Terraform code, which then shows a change. Try it by hand first.
 
 Another account becomes delegated administrator with `delegated_administrators` of [`organization`](../../organization/README.md): `config.amazonaws.com` for the view, and `config-multiaccountsetup.amazonaws.com` for rules.
 
-#### Accounts and Regions
+### Accounts and Regions
 
 | Need | How |
 | --- | --- |
@@ -156,7 +183,7 @@ Another account becomes delegated administrator with `delegated_administrators` 
 | Create it in another Region | One call for each Region, with `recording = { global_resources = false }` in all but one |
 | Copy it to other Regions | Not needed: `aggregator` shows all Regions. The bucket can be the same for all |
 
-#### What this module cannot set
+### What this module cannot set
 
 Checked with provider 6.75.0 on 2026-12-25.
 
@@ -165,16 +192,16 @@ Checked with provider 6.75.0 on 2026-12-25.
 | Checks before a resource is made (proactive mode) | Console or CLI | |
 | Saved queries | Console or CLI | |
 
-### Security & Compliance Guardrails
+## Security & Compliance Guardrails
 
 - The role trusts only AWS Config for this account. It may read settings, and write only into its folder of the bucket.
 - The bucket can be in another account, such as one for audits, so that nobody here can change the history.
 
-#### Key policy
+### Key policy
 
 The key needs `config.amazonaws.com` with `kms:Decrypt` and `kms:GenerateDataKey`, as in the complete example. A bucket in another account needs a key that the role of this account may use.
 
-#### Baseline features
+### Baseline features
 
 | Feature | Behaviour |
 | --- | --- |
@@ -190,7 +217,7 @@ The key needs `config.amazonaws.com` with `kms:Decrypt` and `kms:GenerateDataKey
 | Secrets | None. |
 | Cost | For each recorded change, and **for each check of each rule**: [prices](https://aws.amazon.com/config/pricing/). `every = "day"` and `disabled_rules` make it cheaper. |
 
-#### Alerts
+### Alerts
 
 | Event | You get a message when |
 | --- | --- |
@@ -207,161 +234,20 @@ The key needs `config.amazonaws.com` with `kms:Decrypt` and `kms:GenerateDataKey
 
 Checked on 2026-12-25: no resource is deprecated in provider 6.75.0. The sandbox test has not run in AWS yet.
 
-## Usage Examples
+## Usage Example
 
-### Minimal Working Example
-
-```hcl
-provider "aws" {
-  region = "eu-west-1"
-}
-
-module "config" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/config?ref=<version>"
-
-  application = "shop"
-  environment = "dev"
-  name        = "main"
-  bucket_name = "shop-dev-config-history"
-  kms_key_arn = "arn:aws:kms:eu-west-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
-
-  resources = {
-    s3  = {}
-    rds = { disabled_rules = ["rds-multi-az-support"] }
-  }
-}
-```
-
-### Complete Production Example
+The code: [`examples/main.tf`](examples/main.tf).
 
 Seven services with their rules, two own rules, a repair by click, a view over two accounts and alerts.
 
 These cannot be combined: `create_recorder = false` and `bucket_name`; `role` and `managed_policy_arns` or `permissions_boundary_arn`; `account_ids` and `organization`; two of `managed_rule`, `policy` and `lambda_function_arn`.
-
-```hcl
-provider "aws" {
-  region = "eu-west-1"
-}
-
-module "kms" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "config"
-  service_principals = {
-    config = {
-      service         = "config.amazonaws.com"
-      actions         = ["kms:Decrypt", "kms:GenerateDataKey"]
-      source_accounts = ["111122223333"]
-    }
-
-    events = {
-      service            = "events.amazonaws.com"
-      actions            = ["kms:GenerateDataKey", "kms:Decrypt"]
-      encryption_context = { "aws:sns:topicArn" = "arn:aws:sns:eu-west-1:111122223333:shop-prod-config-alerts" }
-    }
-  }
-}
-
-module "history" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/s3/standard?ref=<version>"
-
-  application  = "shop"
-  environment  = "prod"
-  name         = "config-history"
-  kms_key_arn  = module.kms.arn
-  log_delivery = ["config"]
-}
-
-module "alerts" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "config-alerts"
-  kms_key_arn = module.kms.arn
-
-  policy_statements = {
-    EventBridge = {
-      actions            = ["SNS:Publish"]
-      service_principals = ["events.amazonaws.com"]
-      conditions         = [{ test = "StringEquals", variable = "aws:SourceAccount", values = ["111122223333"] }]
-    }
-  }
-}
-
-module "repair_role" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
-
-  application         = "shop"
-  environment         = "prod"
-  name                = "config-repair"
-  trusted_services    = ["ssm.amazonaws.com"]
-  managed_policy_arns = ["arn:aws:iam::aws:policy/service-role/AmazonSSMAutomationRole"]
-}
-
-module "config" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/config?ref=<version>"
-
-  application    = "shop"
-  environment    = "prod"
-  name           = "main"
-  bucket_name    = module.history.ready.name
-  kms_key_arn    = module.kms.arn
-  retention_days = 365
-
-  recording = {
-    every                = "change"
-    day_types            = ["AWS::EC2::NetworkInterface"]
-    snapshot_every_hours = 24
-  }
-
-  resources = {
-    s3         = { disabled_rules = ["s3-bucket-mfa-delete-enabled", "s3-bucket-cross-region-replication-enabled"] }
-    rds        = {}
-    iam        = { parameters = { "access-keys-rotated" = { maxAccessKeyAge = "60" } } }
-    kms        = {}
-    cloudtrail = {}
-    tags       = { parameters = { "required-tags" = { tag1Key = "Application", tag2Key = "Environment" } } }
-    ec2        = { parameters = { "desired-instance-type" = { instanceType = "t4g.small,m8g.large" } } }
-  }
-
-  rules = {
-    table-recovery = {
-      description    = "Every table can go back in time"
-      resource_types = ["AWS::DynamoDB::Table"]
-      policy         = <<-GUARD
-        rule recovery when resourceType == "AWS::DynamoDB::Table" {
-          supplementaryConfiguration.ContinuousBackupsDescription.pointInTimeRecoveryDescription.pointInTimeRecoveryStatus == "ENABLED"
-        }
-      GUARD
-    }
-
-    stack-protection = { managed_rule = "CLOUDFORMATION_TERMINATION_PROTECTION_CHECK" }
-  }
-
-  remediations = {
-    s3-bucket-versioning-enabled = {
-      document           = "AWS-ConfigureS3BucketVersioning"
-      role_arn           = module.repair_role.arn
-      resource_parameter = "BucketName"
-      parameters         = { VersioningState = "Enabled" }
-    }
-  }
-
-  aggregator = { account_ids = ["444455556666"] }
-
-  alerts = { team = { sns_topic_arn = module.alerts.arn } }
-}
-```
 
 ## Inputs Specification
 
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | --- |
 | `application` | First part of every name. | `string` | `**Required**` | Yes |
-| `environment` | `dev`, `staging` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
+| `environment` | `sandbox`, `dev`, `test`, `qa`, `uat`, `staging`, `preprod` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
 | `name` | Last part of every name. | `string` | `**Required**` | Yes |
 | `tags` | Extra tags, at most 46. | `map(string)` | `{}` | No |
 | `create_recorder` | Record settings. `false` when somebody else does already. | `bool` | `true` | No |

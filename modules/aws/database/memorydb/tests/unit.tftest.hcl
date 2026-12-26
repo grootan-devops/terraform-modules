@@ -1369,7 +1369,7 @@ run "wrong_environment" {
   state_key = "wrong-environment"
 
   variables {
-    environment = "test"
+    environment = "production"
   }
 
   expect_failures = [var.environment]

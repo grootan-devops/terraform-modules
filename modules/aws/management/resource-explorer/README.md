@@ -6,7 +6,27 @@ organization. With only the required inputs it makes the resources of one Region
 **Do you need it?** Since October 2025 AWS turns on a simple search by itself when somebody searches for the first time. Use this
 module for more: all Regions in one place, all accounts, or saved searches.
 
-### Architecture & Managed Resources
+## At a glance
+
+| Fact | Value |
+| --- | --- |
+| Layer | `account` |
+| Create it | Once for each account, or once for the organization |
+| Price while idle | None |
+
+## Connects to
+
+Nothing: it takes no output of another module.
+
+## Used by
+
+No other module takes an output of this one yet.
+
+## Values by environment
+
+It finds the resources of every environment. A saved search in `views` with `tag:Environment=prod` shows one of them.
+
+## Architecture & Managed Resources
 
 ```mermaid
 flowchart LR
@@ -29,7 +49,7 @@ flowchart LR
 
 A view is named `<application>-<environment>-<name>-<label>`.
 
-#### Choosing inputs
+### Choosing inputs
 
 | You need | Use |
 | --- | --- |
@@ -53,9 +73,9 @@ A view is named `<application>-<environment>-<name>-<label>`.
 1. `resource-explorer-2.amazonaws.com` in `trusted_services` of the `organization` module.
 2. An index in every account, with the `AGGREGATOR` in **the same Region** everywhere: one call of this module for each account.
 3. A view with `scope`, in the management account or the delegated administrator.
-4. That view shared with `security/ram`, as in the [complete example](#complete-production-example).
+4. That view shared with `security/ram`, as in the [complete example](examples/main.tf).
 
-#### Accounts and Regions
+### Accounts and Regions
 
 | Need | How |
 | --- | --- |
@@ -64,7 +84,7 @@ A view is named `<application>-<environment>-<name>-<label>`.
 | Create it in another Region | `other_regions`. It needs no other provider |
 | Copy it to other Regions | `index_type = "AGGREGATOR"` collects the other Regions here. The other way round is not possible |
 
-#### Argument coverage
+### Argument coverage
 
 Every argument of the two resources in `hashicorp/aws` v6.75.0, and the input that sets it.
 
@@ -77,19 +97,19 @@ Every argument of the two resources in `hashicorp/aws` v6.75.0, and the input th
 | Both | `tags` | `tags` |
 | `aws_resourceexplorer2_index` | `timeouts` | Not an input: the defaults are enough |
 
-#### What Terraform does not show
+### What Terraform does not show
 
 - Indexes and views that AWS created by itself when somebody searched.
 - How much is indexed already. A new index needs about two hours, sometimes longer, so the first searches may miss resources.
 
-### Security & Compliance Guardrails
+## Security & Compliance Guardrails
 
 - **Who can use a view sees names, ARNs and tags of everything in it**, also without rights for the resources. Give
   `resource-explorer-2:Search` only for the ARN of a view.
 - Tags can be left out with `include_tags = false`.
 - A view with `scope` shows the resources of other accounts. Share it only with accounts that may see them.
 
-#### Baseline features
+### Baseline features
 
 | Feature | Behaviour |
 | --- | --- |
@@ -118,118 +138,19 @@ was on none of the AWS maintenance, sunset or shutdown lists.
 
 Resource Explorer is free.
 
-## Usage Examples
+## Usage Example
 
-### Minimal Working Example
-
-```hcl
-provider "aws" {
-  region = "us-east-1"
-}
-
-module "search" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/management/resource-explorer?ref=<version>"
-
-  application = "platform"
-  environment = "prod"
-  name        = "search"
-}
-```
-
-### Complete Production Example
+The code: [`examples/main.tf`](examples/main.tf).
 
 The account in the example is the delegated administrator of the organization. It searches all Regions and all accounts, and
 shares that view. The second call prepares one more account. All IDs are placeholders.
-
-```hcl
-provider "aws" {
-  region = "us-east-1"
-}
-
-provider "aws" {
-  alias  = "workload"
-  region = "us-east-1"
-
-  assume_role {
-    role_arn = "arn:aws:iam::444455556666:role/terraform"
-  }
-}
-
-locals {
-  organization = "arn:aws:organizations::123456789012:organization/o-exampleorgid"
-}
-
-module "search" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/management/resource-explorer?ref=<version>"
-
-  application = "platform"
-  environment = "prod"
-  name        = "search"
-  tags        = { Team = "platform" }
-
-  index_type    = "AGGREGATOR"
-  other_regions = ["eu-central-1", "eu-west-1", "us-west-2"]
-
-  views = {
-    all = {
-      default = true
-    }
-
-    production = {
-      filter       = "tag:Environment=prod"
-      include_tags = true
-    }
-
-    no-tags = {
-      filter       = "-tag.key:Application"
-      include_tags = false
-    }
-
-    organization = {
-      scope = local.organization
-    }
-  }
-}
-
-module "search_workload" {
-  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/management/resource-explorer?ref=<version>"
-  providers = { aws = aws.workload }
-
-  application = "orders"
-  environment = "prod"
-  name        = "search"
-
-  index_type    = "AGGREGATOR"
-  other_regions = ["eu-central-1", "eu-west-1", "us-west-2"]
-}
-
-module "share_view" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/ram?ref=<version>"
-
-  application = "platform"
-  environment = "prod"
-  name        = "search"
-
-  shares = {
-    organization-view = {
-      resource_arns = [module.search.view_arns["organization"]]
-      share_with    = [local.organization]
-    }
-  }
-}
-
-output "view_arns" {
-  description = "Views, for aws resource-explorer-2 search --view-arn."
-  value       = module.search.view_arns
-}
-```
 
 ## Inputs Specification
 
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | --- |
 | `application` | First part of the name. | `string` | `**Required**` | Yes |
-| `environment` | `dev`, `staging` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
+| `environment` | `sandbox`, `dev`, `test`, `qa`, `uat`, `staging`, `preprod` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
 | `name` | Last part of the name. Letters, digits and `-`. | `string` | `**Required**` | Yes |
 | `tags` | Extra tags, at most 46. `Application`, `Environment`, `Name` and `ManagedBy` always win. | `map(string)` | `{}` | No |
 | `index_type` | `LOCAL`, `AGGREGATOR`, or `null` for no index. | `string` | `"LOCAL"` | No |
@@ -273,7 +194,7 @@ output "view_arns" {
 
 ## AWS References
 
-- Immediate search: https://docs.aws.amazon.com/resource-explorer/latest/userguide/manage-immediate-resource-discovery-experience.html
-- All Regions: https://docs.aws.amazon.com/resource-explorer/latest/userguide/manage-aggregator-region.html
-- All accounts: https://docs.aws.amazon.com/resource-explorer/latest/userguide/manage-service-multi-account.html
-- Quotas: https://docs.aws.amazon.com/resource-explorer/latest/userguide/quotas.html
+- Immediate search: <https://docs.aws.amazon.com/resource-explorer/latest/userguide/manage-immediate-resource-discovery-experience.html>
+- All Regions: <https://docs.aws.amazon.com/resource-explorer/latest/userguide/manage-aggregator-region.html>
+- All accounts: <https://docs.aws.amazon.com/resource-explorer/latest/userguide/manage-service-multi-account.html>
+- Quotas: <https://docs.aws.amazon.com/resource-explorer/latest/userguide/quotas.html>

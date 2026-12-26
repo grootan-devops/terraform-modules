@@ -9,7 +9,31 @@ Nothing is collected until you add `sources`, and nobody else can read it.
 > **Call this module once, in one account.** With an organization this is the delegated administrator of Security Lake, best the
 > account for log archives, never the management account. See [Before the first apply](#before-the-first-apply).
 
-### Architecture & Managed Resources
+## At a glance
+
+| Fact | Value |
+| --- | --- |
+| Layer | `account` |
+| Create it | Once for the organization, in the account for logs |
+| Price while idle | None. You pay for the logs that it collects and keeps |
+
+## Connects to
+
+| Input | From | What for |
+| --- | --- | --- |
+| `other_regions[*].kms_key_arn` | `security/kms` `arn` | A key for each other Region |
+| `kms_key_arn` | `security/kms` `arn` | Encrypts the logs |
+| `alarms.sns_topic_arn` | `integration/sns` `arn` | Who gets the alarms |
+
+## Used by
+
+No other module takes an output of this one yet.
+
+## Values by environment
+
+It collects from the accounts named in `sources`, so an account for dev can be left out. Think twice: many attacks start there.
+
+## Architecture & Managed Resources
 
 ```mermaid
 flowchart LR
@@ -43,7 +67,7 @@ AWS creates more itself: the buckets, Glue tables, SQS queues, Lambda functions,
 The order is fixed with `depends_on`: roles, main Region, other Regions, sources, subscribers. AWS refuses a copy to a Region without a
 data lake, and a reader without its source.
 
-#### Before the first apply
+### Before the first apply
 
 | Step | Where | How |
 | --- | --- | --- |
@@ -55,7 +79,7 @@ data lake, and a reader without its source.
 
 **One account without an organization:** skip steps 1, 2 and 5.
 
-#### Choosing inputs
+### Choosing inputs
 
 | You need | Use |
 | --- | --- |
@@ -67,7 +91,7 @@ data lake, and a reader without its source.
 | A tool such as Splunk that reads new files | A subscriber with `notification = {}` |
 | A team that asks questions with SQL | A subscriber with `access = "query"` |
 
-#### Sources
+### Sources
 
 | Name | Logs | Good to know |
 | --- | --- | --- |
@@ -85,7 +109,7 @@ data lake, and a reader without its source.
 - A change of a source replaces it. Collected files stay, and new ones come after a short gap.
 - The provider can hold each source only once, so all its accounts and Regions are in one entry.
 
-#### Custom sources
+### Custom sources
 
 The tool, or your own code, converts its logs to OCSF and writes Parquet files itself. AWS gives it a role and a folder: the output
 `custom_sources`.
@@ -96,7 +120,7 @@ The tool, or your own code, converts its logs to OCSF and writes Parquet files i
 
 Use one source for each kind of event. After you remove a source, delete its crawler by hand before you use the name again.
 
-#### Subscribers
+### Subscribers
 
 | | `access = "data"` | `access = "query"` |
 | --- | --- | --- |
@@ -114,7 +138,7 @@ Use one source for each kind of event. After you remove a source, delete its cra
 - **An API key for the HTTPS address is not possible here**, because the provider would save it in the state. Use the queue, or set
   the key in the console.
 
-#### Accounts and Regions
+### Accounts and Regions
 
 | Need | How |
 | --- | --- |
@@ -125,7 +149,7 @@ Use one source for each kind of event. After you remove a source, delete its cra
 
 **Do not change the Region of the provider later:** the main data lake would be made again there.
 
-#### Key policy
+### Key policy
 
 Each Region needs a key of its own there. AWS takes no multi-Region key (`mrk-`), and the plan refuses one.
 
@@ -135,10 +159,10 @@ Each Region needs a key of its own there. AWS takes no multi-Region key (`mrk-`)
 | `role/AmazonSecurityLake*` and `role/service-role/AmazonSecurityLake*` | `kms:Decrypt`, `kms:GenerateDataKey` |
 | `AWSServiceRoleForLakeFormationDataAccess` | `kms:Decrypt`, for `query` |
 
-The [complete example](#complete-production-example) allows the last two rows with one statement, by the name of the role, because these
+The [complete example](examples/main.tf) allows the last two rows with one statement, by the name of the role, because these
 roles do not exist yet when you create the key.
 
-#### Role names
+### Role names
 
 `security/iam/role` normally gives a role the name of your app. Here AWS looks for fixed names, and its policy
 `AmazonSecurityLakeAdministrator` allows only these:
@@ -152,7 +176,7 @@ roles do not exist yet when you create the key.
 
 If somebody used the console before, some exist already. Then pass them: `roles = { metastore = { role = { arn = "..." } } }`.
 
-#### Argument coverage
+### Argument coverage
 
 Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that sets it.
 
@@ -173,7 +197,7 @@ Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that s
 | | `tags` | `tags` plus the governance tags, where AWS takes tags |
 | | `timeouts` | Not used: the defaults are 60 to 180 minutes |
 
-#### Not covered
+### Not covered
 
 | Left out | Reason |
 | --- | --- |
@@ -181,7 +205,7 @@ Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that s
 | Changes in Lake Formation, such as administrators | They belong to the account: `lake_formation.admins` of `account-settings/data-catalog` |
 | Finding threats in the logs | `security/guardduty` and `security/security-hub` |
 
-#### What this module cannot set
+### What this module cannot set
 
 The Terraform provider has no resource for these settings (checked with 6.75.0 on 2026-12-24).
 
@@ -192,19 +216,19 @@ The Terraform provider has no resource for these settings (checked with 6.75.0 o
 | A message when something fails | `aws securitylake create-data-lake-exception-subscription`, for example by email | Turn it on: AWS sends no event that a module could use |
 | Encryption of the SQS queues with your key | Console or AWS CLI, on the queues `AmazonSecurityLake*` | AWS recommends it. The queues hold only the names of files |
 
-#### What Terraform does not show
+### What Terraform does not show
 
 - If logs really arrive. Look at the page "Issues" in the console, or run `aws securitylake list-data-lake-exceptions`.
 - Accounts that joined after the source was made.
 - The resources that AWS creates itself. Do not change the lifecycle rules of the buckets by hand: AWS warns that this can break the tables.
 
-### Security & Compliance Guardrails
+## Security & Compliance Guardrails
 
 - **Nobody else reads the logs by default.** Each subscriber names one account and needs an external ID.
 - **Your key by default**, checked before anything is created: enabled, yours, symmetric, for one Region, and in the right one.
 - **Each role has only what it needs.** A crawler reads only the folder of its source, and the copy role only the Regions that copy.
 
-#### Baseline features
+### Baseline features
 
 | Feature | Behaviour |
 | --- | --- |
@@ -220,7 +244,7 @@ The Terraform provider has no resource for these settings (checked with 6.75.0 o
 | Secrets | None. An API key for HTTPS messages is refused, because it would be in the state |
 | Cost | You pay for each GB that is collected and converted, and for S3, Glue, Lambda and queries. Logs are deleted after 365 days. See [prices](https://aws.amazon.com/security-lake/pricing/) |
 
-#### Alarms
+### Alarms
 
 Off by default. The key is `<source in lowercase>_size`, such as `vpc_flow_size`, and the alarm exists only with a threshold in GiB. It
 watches the main Region. AWS does not show how it writes the names of the sources in this metric, so the first alarm needs a look.
@@ -235,27 +259,9 @@ watches the main Region. AWS does not show how it writes the names of the source
 Tested with Terraform 1.17.3 and provider 6.75.0, without AWS: the sandbox test has not run yet. On 2026-12-24 none of the arguments
 in use was deprecated in the provider.
 
-## Usage Examples
+## Usage Example
 
-### Minimal Working Example
-
-```hcl
-module "security_lake" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/security-lake?ref=<version>"
-
-  application = "platform"
-  environment = "prod"
-  name        = "logs"
-  kms_key_arn = "arn:aws:kms:us-east-1:111122223333:key/1a2b3c4d-1a2b-4c3d-8e4f-1a2b3c4d5e6f"
-
-  sources = {
-    ROUTE53     = {}
-    SH_FINDINGS = {}
-  }
-}
-```
-
-### Complete Production Example
+The code: [`examples/main.tf`](examples/main.tf).
 
 The administrator account `111122223333` collects from the organization in three Regions:
 
@@ -268,228 +274,12 @@ The policy `platform-boundary` and the role `AmazonSecurityLakeSubscriberEventBr
 These cannot be combined: `kms_key_arn` with `encryption = "aws_key"`, `notification` with `access = "query"`, and an own `role` with
 more policies.
 
-```hcl
-terraform {
-  required_version = ">= 1.17.0"
-
-  required_providers {
-    aws = {
-      source  = "hashicorp/aws"
-      version = ">= 6.75.0"
-    }
-  }
-}
-
-provider "aws" {
-  region = local.region
-}
-
-provider "aws" {
-  alias  = "ireland"
-  region = "eu-west-1"
-}
-
-provider "aws" {
-  alias  = "sydney"
-  region = "ap-southeast-2"
-}
-
-locals {
-  account_id      = "111122223333"
-  shop_account    = "444455556666"
-  siem_account    = "777788889999"
-  region          = "us-east-1"
-  alarm_topic_arn = "arn:aws:sns:${local.region}:${local.account_id}:platform-prod-security-lake-alarms"
-
-  key_policy_statements = {
-    security-lake-roles = {
-      principals = { AWS = ["*"] }
-      actions    = ["kms:Decrypt", "kms:DescribeKey", "kms:GenerateDataKey"]
-      conditions = [
-        { test = "StringEquals", variable = "kms:CallerAccount", values = [local.account_id] },
-        {
-          test     = "ArnLike"
-          variable = "aws:PrincipalArn"
-          values = [
-            "arn:aws:iam::${local.account_id}:role/AmazonSecurityLake*",
-            "arn:aws:iam::${local.account_id}:role/service-role/AmazonSecurityLake*",
-            "arn:aws:iam::${local.account_id}:role/aws-service-role/lakeformation.amazonaws.com/AWSServiceRoleForLakeFormationDataAccess",
-          ]
-        },
-      ]
-    }
-  }
-}
-
-module "kms" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-
-  application           = "platform"
-  environment           = "prod"
-  name                  = "security-lake"
-  key_policy_statements = local.key_policy_statements
-}
-
-module "kms_ireland" {
-  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-  providers = { aws = aws.ireland }
-
-  application           = "platform"
-  environment           = "prod"
-  name                  = "security-lake"
-  key_policy_statements = local.key_policy_statements
-}
-
-module "kms_sydney" {
-  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-  providers = { aws = aws.sydney }
-
-  application           = "platform"
-  environment           = "prod"
-  name                  = "security-lake"
-  key_policy_statements = local.key_policy_statements
-}
-
-module "kms_alarms" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-
-  application = "platform"
-  environment = "prod"
-  name        = "security-lake-alarms"
-
-  service_principals = {
-    sns = {
-      service            = "sns.amazonaws.com"
-      actions            = ["kms:GenerateDataKey", "kms:Decrypt"]
-      source_accounts    = [local.account_id]
-      encryption_context = { "aws:sns:topicArn" = local.alarm_topic_arn }
-    }
-
-    alarms = {
-      service         = "cloudwatch.amazonaws.com"
-      actions         = ["kms:GenerateDataKey", "kms:Decrypt"]
-      source_accounts = [local.account_id]
-    }
-  }
-}
-
-module "alarm_topic" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
-
-  application = "platform"
-  environment = "prod"
-  name        = "security-lake-alarms"
-  kms_key_arn = module.kms_alarms.arn
-  publishers  = { alarms = "arn:aws:cloudwatch:${local.region}:${local.account_id}:alarm:*" }
-}
-
-module "security_lake" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/security-lake?ref=<version>"
-
-  application = "platform"
-  environment = "prod"
-  name        = "logs"
-  tags        = { Team = "security" }
-  encryption  = "customer_key"
-  kms_key_arn = module.kms.arn
-
-  retention = {
-    delete_after_days = 365
-    move_after_days   = { STANDARD_IA = 30, GLACIER_IR = 90 }
-  }
-
-  other_regions = {
-    eu-west-1 = {
-      kms_key_arn         = module.kms_ireland.arn
-      copy_to_main_region = true
-      retention           = { delete_after_days = 30 }
-    }
-
-    ap-southeast-2 = {
-      kms_key_arn = module.kms_sydney.arn
-    }
-  }
-
-  sources = {
-    CLOUD_TRAIL_MGMT = {}
-    EKS_AUDIT        = {}
-    ROUTE53          = {}
-    SH_FINDINGS      = {}
-    LAMBDA_EXECUTION = { accounts = [local.shop_account] }
-    S3_DATA          = { accounts = [local.shop_account], regions = [local.region] }
-    VPC_FLOW         = { regions = [local.region, "eu-west-1"], version = "2.0" }
-    WAF              = { regions = [local.region] }
-  }
-
-  custom_sources = {
-    OKTA = {
-      principal     = local.shop_account
-      external_id   = "okta-7f3c"
-      event_classes = ["AUTHENTICATION"]
-      regions       = [local.region, "eu-west-1"]
-      version       = "1.0"
-    }
-  }
-
-  subscribers = {
-    siem = {
-      principal      = local.siem_account
-      external_id    = "siem-91ab"
-      description    = "The SIEM reads new files from a queue."
-      access         = "data"
-      sources        = ["CLOUD_TRAIL_MGMT", "SH_FINDINGS", "VPC_FLOW"]
-      custom_sources = ["OKTA"]
-      notification   = {}
-    }
-
-    archive = {
-      principal    = local.siem_account
-      external_id  = "archive-20cd"
-      sources      = ["WAF"]
-      notification = { endpoint = "https://siem.example.com/new-files", method = "PUT" }
-    }
-
-    analysts = {
-      principal   = local.shop_account
-      external_id = "analysts-5e6f"
-      access      = "query"
-      region      = "ap-southeast-2"
-      sources     = ["ROUTE53", "SH_FINDINGS"]
-    }
-  }
-
-  roles = {
-    metastore    = { managed_policy_arns = [], permissions_boundary_arn = null }
-    replication  = { permissions_boundary_arn = "arn:aws:iam::${local.account_id}:policy/platform-boundary" }
-    crawler      = { permissions_boundary_arn = "arn:aws:iam::${local.account_id}:policy/platform-boundary" }
-    notification = { role = { arn = "arn:aws:iam::${local.account_id}:role/service-role/AmazonSecurityLakeSubscriberEventBridge" } }
-  }
-
-  alarms = {
-    create        = true
-    sns_topic_arn = module.alarm_topic.arn
-    thresholds    = { vpc_flow_size = 500, s3_data_size = 200 }
-    disabled      = ["s3_data_size"]
-  }
-}
-
-output "subscribers" {
-  description = "Give each subscriber its entry."
-  value       = module.security_lake.subscribers
-}
-
-output "custom_sources" {
-  description = "Role and folder for the tool that writes the files."
-  value       = module.security_lake.custom_sources
-}
-```
-
 ## Inputs Specification
 
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | --- |
 | `application` | First part of the name. Lowercase letters, digits and `-` | `string` | `**Required**` | Yes |
-| `environment` | `dev`, `staging` or `prod`. Changes no default | `string` | `**Required**` | Yes |
+| `environment` | `sandbox`, `dev`, `test`, `qa`, `uat`, `staging`, `preprod` or `prod`. Changes no default | `string` | `**Required**` | Yes |
 | `name` | Last part of the name. All three together have at most 50 characters | `string` | `**Required**` | Yes |
 | `tags` | Extra tags, at most 46. `Application`, `Environment`, `Name` and `ManagedBy` always win | `map(string)` | `{}` | No |
 | `encryption` | `customer_key` or `aws_key`, for all Regions | `string` | `"customer_key"` | No |
@@ -527,7 +317,7 @@ AWS has no ID for a data lake besides its ARN, so there is no `id`.
 | `access` of a subscriber | The subscriber is made again, with a new role or share |
 | Other fields of a subscriber | In place. For `query`, AWS can make a new share that the subscriber must accept again |
 
-#### What can fail
+### What can fail
 
 | You see | Cause | Do |
 | --- | --- | --- |
@@ -539,12 +329,12 @@ AWS has no ID for a data lake besides its ARN, so there is no `id`.
 | `AccessDenied` for a custom source | The role that runs Terraform may not create tables in Lake Formation | Give it "Create table" on the Security Lake database |
 | A `query` subscriber sees nothing | The share was not accepted within 12 hours | Remove the subscriber, apply, and add it again |
 
-#### Quotas
+### Quotas
 
 50 custom sources for each account and 10 sources for each subscriber. Security Lake is not in every Region: see
 [the list](https://docs.aws.amazon.com/general/latest/gr/securitylake.html).
 
-#### Sandbox test
+### Sandbox test
 
 `tests/sandbox` creates a data lake in two Regions with a copy, two sources, a custom source, and two subscribers. How to run it:
 [module standard, file 07](../../../../docs/module-standard/07-verification-and-rollout.md#run-the-sandbox-test).
@@ -557,11 +347,11 @@ AWS has no ID for a data lake besides its ARN, so there is no `id`.
 
 ## AWS References
 
-- Security Lake: https://docs.aws.amazon.com/security-lake/latest/userguide/what-is-security-lake.html
-- Many accounts: https://docs.aws.amazon.com/security-lake/latest/userguide/multi-account-management.html
-- Copies between Regions: https://docs.aws.amazon.com/security-lake/latest/userguide/add-rollup-region.html
-- Sources: https://docs.aws.amazon.com/security-lake/latest/userguide/internal-sources.html
-- Custom sources: https://docs.aws.amazon.com/security-lake/latest/userguide/custom-sources.html
-- Subscribers: https://docs.aws.amazon.com/security-lake/latest/userguide/subscriber-management.html
-- KMS: https://docs.aws.amazon.com/security-lake/latest/userguide/data-protection.html
-- Turn it off: https://docs.aws.amazon.com/security-lake/latest/userguide/disable-security-lake.html
+- Security Lake: <https://docs.aws.amazon.com/security-lake/latest/userguide/what-is-security-lake.html>
+- Many accounts: <https://docs.aws.amazon.com/security-lake/latest/userguide/multi-account-management.html>
+- Copies between Regions: <https://docs.aws.amazon.com/security-lake/latest/userguide/add-rollup-region.html>
+- Sources: <https://docs.aws.amazon.com/security-lake/latest/userguide/internal-sources.html>
+- Custom sources: <https://docs.aws.amazon.com/security-lake/latest/userguide/custom-sources.html>
+- Subscribers: <https://docs.aws.amazon.com/security-lake/latest/userguide/subscriber-management.html>
+- KMS: <https://docs.aws.amazon.com/security-lake/latest/userguide/data-protection.html>
+- Turn it off: <https://docs.aws.amazon.com/security-lake/latest/userguide/disable-security-lake.html>

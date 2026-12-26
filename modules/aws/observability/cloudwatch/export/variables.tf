@@ -10,13 +10,13 @@ variable "application" {
 }
 
 variable "environment" {
-  description = "dev, staging or prod. Changes no default."
+  description = "Environment label: sandbox, dev, test, qa, uat, staging, preprod or prod. Changes no default."
   type        = string
   nullable    = false
 
   validation {
-    condition     = contains(["dev", "staging", "prod"], var.environment)
-    error_message = "environment must be dev, staging or prod. Got \"${var.environment}\"."
+    condition     = contains(["sandbox", "dev", "test", "qa", "uat", "staging", "preprod", "prod"], var.environment)
+    error_message = "environment must be sandbox, dev, test, qa, uat, staging, preprod or prod. Got \"${var.environment}\"."
   }
 }
 
@@ -94,14 +94,21 @@ variable "log_sources" {
 }
 
 variable "log_destinations" {
-  description = "Where logs go, by label: arn is a log group, an S3 bucket with an optional prefix, or a Firehose stream. xray = true sends traces to X-Ray and takes no arn. Null output_format uses the default of the log type."
+  description = "Where logs go, by label: arn is a log group, an S3 bucket with an optional prefix, or a Firehose stream. xray = true sends traces to X-Ray and takes no arn. Null output_format uses the default of the log type. allowed_account_ids are other accounts that may send their logs here."
   type = map(object({
     arn           = optional(string, null)
     xray          = optional(bool, false)
     output_format = optional(string, null)
+
+    allowed_account_ids = optional(set(string), [])
   }))
   default  = {}
   nullable = false
+
+  validation {
+    condition     = alltrue([for destination in values(var.log_destinations) : try(alltrue([for id in destination.allowed_account_ids : can(regex("^[0-9]{12}$", id))]) && (length(destination.allowed_account_ids) == 0 || !destination.xray), false)])
+    error_message = "log_destinations allowed_account_ids must be 12-digit account IDs, and does not go with xray. Invalid keys: ${join(", ", [for key, destination in var.log_destinations : key if !try(alltrue([for id in destination.allowed_account_ids : can(regex("^[0-9]{12}$", id))]) && (length(destination.allowed_account_ids) == 0 || !destination.xray), false)])}."
+  }
 
   validation {
     condition     = alltrue([for key in keys(var.log_destinations) : can(regex("^[a-zA-Z0-9_-]+$", key)) && length("${var.application}-${var.environment}-${var.name}-${key}") <= 60])
@@ -125,10 +132,11 @@ variable "log_destinations" {
 }
 
 variable "log_deliveries" {
-  description = "Connects a source to a destination, by label. source and destination are labels of the other two inputs. Empty record_fields sends the default fields of the log type. s3 works only with a bucket."
+  description = "Connects a source to a destination, by label. source and destination are labels of the other two inputs. destination_arn, in place of destination, is a destination of another account that allows yours, from the output log_destination_arns there. Empty record_fields sends the default fields of the log type. s3 works only with a bucket."
   type = map(object({
     source          = string
-    destination     = string
+    destination     = optional(string, null)
+    destination_arn = optional(string, null)
     record_fields   = optional(list(string), [])
     field_delimiter = optional(string, null)
     s3 = optional(object({
@@ -140,12 +148,12 @@ variable "log_deliveries" {
   nullable = false
 
   validation {
-    condition     = alltrue([for key, delivery in var.log_deliveries : try(contains(keys(var.log_sources), delivery.source) && contains(keys(var.log_destinations), delivery.destination), false)])
-    error_message = "log_deliveries source and destination must be labels of log_sources and log_destinations. Invalid keys: ${join(", ", [for key, delivery in var.log_deliveries : key if !try(contains(keys(var.log_sources), delivery.source) && contains(keys(var.log_destinations), delivery.destination), false)])}."
+    condition     = alltrue([for key, delivery in var.log_deliveries : try(contains(keys(var.log_sources), delivery.source) && (delivery.destination_arn != null ? delivery.destination == null && can(regex("^arn:aws[a-z-]*:logs:[a-z0-9-]+:[0-9]{12}:delivery-destination:.+$", delivery.destination_arn)) : contains(keys(var.log_destinations), delivery.destination)), false)])
+    error_message = "log_deliveries source must be a label of log_sources, and destination a label of log_destinations, or destination_arn the ARN of a delivery destination. Invalid keys: ${join(", ", [for key, delivery in var.log_deliveries : key if !try(contains(keys(var.log_sources), delivery.source) && (delivery.destination_arn != null ? delivery.destination == null && can(regex("^arn:aws[a-z-]*:logs:[a-z0-9-]+:[0-9]{12}:delivery-destination:.+$", delivery.destination_arn)) : contains(keys(var.log_destinations), delivery.destination)), false)])}."
   }
 
   validation {
-    condition     = length(distinct([for delivery in values(var.log_deliveries) : try("${delivery.source} ${delivery.destination}", null)])) == length(var.log_deliveries)
+    condition     = length(distinct([for delivery in values(var.log_deliveries) : try("${delivery.source} ${coalesce(delivery.destination_arn, delivery.destination)}", null)])) == length(var.log_deliveries)
     error_message = "log_deliveries must connect the same source and destination once."
   }
 
@@ -155,13 +163,13 @@ variable "log_deliveries" {
   }
 
   validation {
-    condition     = alltrue([for key, delivery in var.log_deliveries : try(delivery.field_delimiter == null || length(delivery.field_delimiter) <= 5 && contains(["plain", "w3c", "raw"], coalesce(var.log_destinations[delivery.destination].output_format, "none")), false)])
-    error_message = "log_deliveries field_delimiter takes at most 5 characters and needs a destination with output_format plain, w3c or raw. Invalid keys: ${join(", ", [for key, delivery in var.log_deliveries : key if !try(delivery.field_delimiter == null || length(delivery.field_delimiter) <= 5 && contains(["plain", "w3c", "raw"], coalesce(var.log_destinations[delivery.destination].output_format, "none")), false)])}."
+    condition     = alltrue([for key, delivery in var.log_deliveries : try(delivery.field_delimiter == null || length(delivery.field_delimiter) <= 5 && (delivery.destination_arn != null || contains(["plain", "w3c", "raw"], coalesce(var.log_destinations[delivery.destination].output_format, "none"))), false)])
+    error_message = "log_deliveries field_delimiter takes at most 5 characters and needs a destination with output_format plain, w3c or raw. Invalid keys: ${join(", ", [for key, delivery in var.log_deliveries : key if !try(delivery.field_delimiter == null || length(delivery.field_delimiter) <= 5 && (delivery.destination_arn != null || contains(["plain", "w3c", "raw"], coalesce(var.log_destinations[delivery.destination].output_format, "none"))), false)])}."
   }
 
   validation {
-    condition     = alltrue([for key, delivery in var.log_deliveries : try(delivery.s3 == null || can(regex("^arn:aws[a-z-]*:s3:::", var.log_destinations[delivery.destination].arn)) && (delivery.s3.suffix_path == null || length(delivery.s3.suffix_path) >= 1 && length(delivery.s3.suffix_path) <= 256), false)])
-    error_message = "log_deliveries s3 needs a destination that is an S3 bucket, and suffix_path takes 1 to 256 characters. Invalid keys: ${join(", ", [for key, delivery in var.log_deliveries : key if !try(delivery.s3 == null || can(regex("^arn:aws[a-z-]*:s3:::", var.log_destinations[delivery.destination].arn)) && (delivery.s3.suffix_path == null || length(delivery.s3.suffix_path) >= 1 && length(delivery.s3.suffix_path) <= 256), false)])}."
+    condition     = alltrue([for key, delivery in var.log_deliveries : try(delivery.s3 == null || (delivery.destination_arn != null || can(regex("^arn:aws[a-z-]*:s3:::", var.log_destinations[delivery.destination].arn))) && (delivery.s3.suffix_path == null || length(delivery.s3.suffix_path) >= 1 && length(delivery.s3.suffix_path) <= 256), false)])
+    error_message = "log_deliveries s3 needs a destination that is an S3 bucket, and suffix_path takes 1 to 256 characters. Invalid keys: ${join(", ", [for key, delivery in var.log_deliveries : key if !try(delivery.s3 == null || (delivery.destination_arn != null || can(regex("^arn:aws[a-z-]*:s3:::", var.log_destinations[delivery.destination].arn))) && (delivery.s3.suffix_path == null || length(delivery.s3.suffix_path) >= 1 && length(delivery.s3.suffix_path) <= 256), false)])}."
   }
 }
 

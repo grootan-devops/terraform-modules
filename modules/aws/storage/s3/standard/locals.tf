@@ -584,3 +584,34 @@ locals {
     } if var.encryption == "customer_key" },
   )
 }
+
+locals {
+  role_policy_json = {
+    for level in ["reader", "writer"] : level => jsonencode({
+      Version = "2012-10-17"
+      Statement = concat(
+        [
+          {
+            Sid      = "ListFiles"
+            Effect   = "Allow"
+            Action   = ["s3:GetBucketLocation", "s3:ListBucket", "s3:ListBucketMultipartUploads"]
+            Resource = [aws_s3_bucket.this.arn]
+          },
+          {
+            Sid      = "UseFiles"
+            Effect   = "Allow"
+            Action   = concat(["s3:GetObject"], level == "writer" ? ["s3:AbortMultipartUpload", "s3:DeleteObject", "s3:ListMultipartUploadParts", "s3:PutObject"] : [])
+            Resource = ["${aws_s3_bucket.this.arn}/*"]
+          },
+        ],
+        [for sid in var.encryption == "customer_key" ? ["UseKey"] : [] : {
+          Sid       = sid
+          Effect    = "Allow"
+          Action    = concat(["kms:Decrypt"], level == "writer" ? ["kms:GenerateDataKey"] : [])
+          Resource  = [var.kms_key_arn]
+          Condition = { StringEquals = { "kms:ViaService" = ["s3.${data.aws_region.current.region}.${data.aws_partition.current.dns_suffix}"] } }
+        }],
+      )
+    })
+  }
+}

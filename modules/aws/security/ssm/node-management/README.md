@@ -6,7 +6,37 @@ EC2 instances, or machines anywhere that are registered with Systems Manager. AW
 With only the required inputs nothing is created. For patches use [`patching`](../patching). For a shell without SSH use
 [`account-settings/ssm`](../../../account-settings/ssm).
 
-### Architecture & Managed Resources
+## At a glance
+
+| Fact | Value |
+| --- | --- |
+| Layer | `account` |
+| Create it | One for each account and Region with servers |
+| Price while idle | None |
+
+## Connects to
+
+| Input | From | What for |
+| --- | --- | --- |
+| `data_syncs[*].bucket_name` | `storage/s3/standard` `ready` | A list of the software on all servers |
+| `data_syncs[*].kms_key_arn` | `security/kms` `arn` | Encrypts that list |
+| `maintenance_windows[*].tasks[*].output.bucket_name` | `storage/s3/standard` `id` | What a task printed |
+| `maintenance_windows[*].tasks[*].output.kms_key_arn` | `security/kms` `arn` | Encrypts it |
+| `kms_key_arn` | `security/kms` `arn` | Encrypts the log of the tasks |
+| `alerts[*].sns_topic_arn` | `integration/sns` `arn` | Who hears of a failed task |
+
+## Used by
+
+| Output | Goes to |
+| --- | --- |
+| `document_arns` | `security/ssm/patching` `patching.calendars` |
+| `document_names` | `security/ssm/patching` `patching.hooks.before_install` |
+
+## Values by environment
+
+The tasks are the same in every environment. Choose servers by the tag `Environment`, and run dev some days before prod with an own window for each.
+
+## Architecture & Managed Resources
 
 ```mermaid
 flowchart LR
@@ -38,7 +68,7 @@ flowchart LR
 
 The associations and tasks wait for the roles, because AWS checks a role when it starts (`depends_on`).
 
-#### Before you start: the nodes
+### Before you start: the nodes
 
 | Node | What makes it a managed node |
 | --- | --- |
@@ -49,7 +79,7 @@ With `output` or `task_logs` give the role of the nodes also `node_policy_json`.
 `output.kms_key_arn` is the key of the bucket: without it the nodes cannot write to a bucket with your own key. Leave it
 out for a bucket with `aws_key`.
 
-#### Choosing inputs
+### Choosing inputs
 
 | You need | Use |
 | --- | --- |
@@ -69,7 +99,7 @@ out for a bucket with `aws_key`.
 
 Take exactly one. **Who can write an association or a document can do everything on its nodes**, because the agent runs as root.
 
-#### Associations
+### Associations
 
 - `run_now = true` (default) runs at the apply, **after each change here**, on new servers and by the schedule. `false` waits for the
   schedule, and needs a cron.
@@ -79,7 +109,7 @@ Take exactly one. **Who can write an association or a document can do everything
 - `parameters` takes one text for each parameter. The provider cannot send a list with several entries.
 - Set `severity` to see it in the compliance report, and `calendars` to stop it on some days.
 
-#### Maintenance windows
+### Maintenance windows
 
 - `schedule` has six fields: `cron(<minute> <hour> <day> <month> <weekday> <year>)`, in `timezone`. `offset_days = 1` with
   `SAT#2` is the day after the second Saturday.
@@ -88,7 +118,7 @@ Take exactly one. **Who can write an association or a document can do everything
 - A runbook in a window with `targets` runs once for each node. Use `{{RESOURCE_ID}}` for its ID, or `run_once = true`.
 - `parameters` are in the state. Never write a secret there.
 
-#### Roles
+### Roles
 
 | Role | Made | Rights |
 | --- | --- | --- |
@@ -102,7 +132,7 @@ Take exactly one. **Who can write an association or a document can do everything
 - If you pass `AutomationAssumeRole` yourself in a window, extend the window role with `iam:PassRole` for it.
 - **State Manager has a third role that this module does not set**, see [What this module cannot set](#what-this-module-cannot-set).
 
-#### Servers outside of AWS
+### Servers outside of AWS
 
 The resource `aws_ssm_activation` is left out: it writes the activation code into the state, and anybody with the code can register a server.
 Make the activation by hand:
@@ -117,7 +147,7 @@ aws ssm create-activation --iam-role <name of a role that trusts ssm.amazonaws.c
   server gets an ID such as `mi-0123456789abcdef0`, and works like an EC2 instance here.
 - Run Command and Session Manager cost money on these servers.
 
-#### Accounts and Regions
+### Accounts and Regions
 
 | Need | How |
 | --- | --- |
@@ -126,7 +156,7 @@ aws ssm create-activation --iam-role <name of a role that trusts ssm.amazonaws.c
 | Create it in another Region | One call for each Region: `providers = { aws = aws.<alias> }`; for `task_logs` with a key of that Region |
 | Copy it to other Regions | Not supported by AWS. Call the module again there |
 
-#### Argument coverage
+### Argument coverage
 
 Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that sets it.
 
@@ -155,7 +185,7 @@ Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that s
 | All | `tags` | `tags` plus the governance tags |
 | | `region` | Not an input: the Region of the provider |
 
-#### Not covered
+### Not covered
 
 | Left out | Reason |
 | --- | --- |
@@ -169,7 +199,7 @@ Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that s
 | Sharing documents by account ID (`permissions`) | AWS recommends `security/ram`, which also takes an organization. Both together do not work on one document |
 | The old documents `AWS-ApplyPatchBaseline`, `AWS-FindWindowsUpdates`, `AWS-InstallMissingWindowsUpdates`, `AWS-InstallSpecificWindowsUpdates`, `AWS-RunAnsiblePlaybook`, `AWS-ListWindowsInventory` | AWS no longer supports them. The plan stops |
 
-#### What this module cannot set
+### What this module cannot set
 
 The Terraform provider has no argument for these settings (checked with 6.75.0 on 2026-12-24).
 
@@ -184,19 +214,19 @@ The Terraform provider has no argument for these settings (checked with 6.75.0 o
 **Know this:** without its own role State Manager works with the service-linked role of Systems Manager. **AWS is phasing that out, and has named no date.** All
 `associations` rest on it. When AWS names a date, or the provider gets the argument, the module must change. Until then nothing is to do.
 
-#### What Terraform does not show
+### What Terraform does not show
 
 - If a run failed. Look at State Manager and Compliance in the console, or use `alerts`.
 - Nodes that have no agent or no rights: they are not managed nodes, and no document runs there.
 
-### Security & Compliance Guardrails
+## Security & Compliance Guardrails
 
 - **The document runs as root.** Who can change this module can do everything on its nodes.
 - **Documents are private.** `public = true` is a choice for each, and `account-settings/ssm` blocks it for the account.
 - **The key is checked before anything is created:** enabled, yours, symmetric, and in the same account and Region.
 - **Documents and parameters are not secret.** Read a secret inside the script, from Secrets Manager or Parameter Store.
 
-#### Baseline features
+### Baseline features
 
 | Feature | Behaviour |
 | --- | --- |
@@ -212,7 +242,7 @@ The Terraform provider has no argument for these settings (checked with 6.75.0 o
 | Secrets | None. The code of an activation stays out of Terraform |
 | Cost | Free on EC2, but runbook steps, logs and S3 cost money, and so does Run Command on servers outside of AWS. See [prices](https://aws.amazon.com/systems-manager/pricing/). Give the bucket a lifecycle rule |
 
-#### Alerts and logs
+### Alerts and logs
 
 Alerts are off by default. Each entry sends its events to one SNS topic. `enabled = false` pauses it.
 
@@ -235,31 +265,9 @@ Tested with Terraform 1.17.3 and provider 6.75.0, without AWS: the sandbox test 
 in use was deprecated in the provider. Of Systems Manager, Change Manager, Application Manager and Incident Manager were on the AWS list of
 services in maintenance, and this module uses none of them.
 
-## Usage Examples
+## Usage Example
 
-### Minimal Working Example
-
-Keeps the SSM Agent of every node up to date.
-
-```hcl
-module "servers" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/ssm/node-management?ref=<version>"
-
-  application = "shop"
-  environment = "dev"
-  name        = "servers"
-
-  associations = {
-    agent = {
-      document = "AWS-UpdateSSMAgent"
-      targets  = { all_nodes = true }
-      schedule = "rate(14 days)"
-    }
-  }
-}
-```
-
-### Complete Production Example
+The code: [`examples/main.tf`](examples/main.tf).
 
 1. `servers` uses every input: documents, associations, a maintenance window with a document and two runbooks, logs, the inventory in S3 and an alert.
 2. `output` is a bucket with your key, `inventory` one with the key of AWS that Systems Manager may write to.
@@ -270,306 +278,6 @@ All IDs are placeholders.
 
 These cannot be combined: `document` with `runbook`, `role` with the other fields of `roles`, and `kms_key_arn` with `encryption = "aws_key"`.
 
-```hcl
-terraform {
-  required_version = ">= 1.17.0"
-
-  required_providers {
-    aws = {
-      source  = "hashicorp/aws"
-      version = ">= 6.75.0"
-    }
-  }
-}
-
-provider "aws" {
-  region = local.region
-}
-
-locals {
-  account_id        = "111122223333"
-  reporting_account = "444455556666"
-  region            = "us-east-1"
-  topic_arn         = "arn:aws:sns:${local.region}:${local.account_id}:shop-prod-server-alerts"
-  log_groups        = "arn:aws:logs:${local.region}:${local.account_id}:log-group:/aws/ssm/shop-prod-servers/*"
-}
-
-
-module "kms" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "servers"
-
-  key_policy_statements = {
-    cloudwatch-logs = {
-      principals = { Service = ["logs.${local.region}.amazonaws.com"] }
-      actions    = ["kms:Encrypt", "kms:Decrypt", "kms:ReEncryptFrom", "kms:ReEncryptTo", "kms:GenerateDataKey", "kms:DescribeKey"]
-      conditions = [{ test = "ArnLike", variable = "kms:EncryptionContext:aws:logs:arn", values = [local.log_groups] }]
-    }
-  }
-
-  service_principals = {
-    sns = {
-      service            = "sns.amazonaws.com"
-      actions            = ["kms:GenerateDataKey", "kms:Decrypt"]
-      source_accounts    = [local.account_id]
-      encryption_context = { "aws:sns:topicArn" = local.topic_arn }
-    }
-
-    events = {
-      service            = "events.amazonaws.com"
-      actions            = ["kms:GenerateDataKey", "kms:Decrypt"]
-      encryption_context = { "aws:sns:topicArn" = local.topic_arn }
-    }
-  }
-}
-
-module "alerts" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "server-alerts"
-  kms_key_arn = module.kms.arn
-
-  policy_statements = {
-    EventBridge = {
-      actions            = ["SNS:Publish"]
-      service_principals = ["events.amazonaws.com"]
-      conditions         = [{ test = "StringEquals", variable = "aws:SourceAccount", values = [local.account_id] }]
-    }
-  }
-}
-
-module "output" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/s3/standard?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "server-output"
-  kms_key_arn = module.kms.arn
-  retention   = { delete_after_days = 90 }
-}
-
-module "inventory" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/s3/standard?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "server-inventory"
-  encryption  = "aws_key"
-  retention   = { delete_after_days = 90 }
-
-  policy_statements = {
-    CheckBucket = {
-      actions           = ["s3:GetBucketAcl"]
-      resource_suffixes = [""]
-      principals        = [{ type = "Service", identifiers = ["ssm.amazonaws.com"] }]
-      conditions        = [{ test = "StringEquals", variable = "aws:SourceAccount", values = [local.account_id] }]
-    }
-
-    WriteInventory = {
-      actions           = ["s3:PutObject"]
-      resource_suffixes = ["/inventory/*/accountid=${local.account_id}/*"]
-      principals        = [{ type = "Service", identifiers = ["ssm.amazonaws.com"] }]
-      conditions = [
-        { test = "StringEquals", variable = "aws:SourceAccount", values = [local.account_id] },
-        { test = "ArnLike", variable = "aws:SourceArn", values = ["arn:aws:ssm:*:${local.account_id}:resource-data-sync/*"] },
-      ]
-    }
-  }
-}
-
-module "servers" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/ssm/node-management?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "servers"
-  tags        = { Team = "orders" }
-  encryption  = "customer_key"
-  kms_key_arn = module.kms.arn
-
-  documents = {
-    drain = {
-      content = yamlencode({
-        schemaVersion = "2.2"
-        description   = "Take the server out of the load balancer."
-        mainSteps     = [{ action = "aws:runShellScript", name = "drain", inputs = { runCommand = ["/opt/shop/drain.sh"] } }]
-      })
-    }
-
-    restart = {
-      type        = "Automation"
-      target_type = "/AWS::EC2::Instance"
-
-      content = yamlencode({
-        schemaVersion = "0.3"
-        description   = "Restart one server."
-        assumeRole    = "{{ AutomationAssumeRole }}"
-
-        parameters = {
-          AutomationAssumeRole = { type = "AWS::IAM::Role::Arn" }
-          InstanceId           = { type = "AWS::EC2::Instance::Id" }
-        }
-
-        mainSteps = [{
-          name   = "restart"
-          action = "aws:executeAwsApi"
-          inputs = { Service = "ec2", Api = "RebootInstances", InstanceIds = ["{{ InstanceId }}"] }
-        }]
-      })
-    }
-
-    report = {
-      type = "Automation"
-
-      content = yamlencode({
-        schemaVersion = "0.3"
-        description   = "List the servers."
-        assumeRole    = "{{ AutomationAssumeRole }}"
-        parameters    = { AutomationAssumeRole = { type = "AWS::IAM::Role::Arn" } }
-
-        mainSteps = [{
-          name   = "list"
-          action = "aws:executeAwsApi"
-          inputs = { Service = "ec2", Api = "DescribeInstances" }
-        }]
-      })
-    }
-
-    no-work = {
-      type    = "ChangeCalendar"
-      content = "BEGIN:VCALENDAR\r\nPRODID:-//AWS//Change Calendar 1.0//EN\r\nVERSION:2.0\r\nX-CALENDAR-TYPE:DEFAULT_OPEN\r\nX-WR-CALDESC:No work during the sale\r\nBEGIN:VEVENT\r\nDTSTAMP:20261201T000000Z\r\nUID:sale-2027@example.com\r\nDTSTART:20271126T000000Z\r\nDTEND:20271130T000000Z\r\nSUMMARY:Sale\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
-    }
-  }
-
-  associations = {
-    agent = {
-      document = "AWS-UpdateSSMAgent"
-      targets  = { all_nodes = true }
-      schedule = "rate(14 days)"
-    }
-
-    inventory = {
-      document   = "AWS-GatherSoftwareInventory"
-      targets    = { all_nodes = true }
-      schedule   = "rate(30 minutes)"
-      parameters = { applications = "Enabled", networkConfig = "Enabled" }
-    }
-
-    monday-restart = {
-      runbook          = "restart"
-      targets          = { tags = { Role = ["batch"] } }
-      target_parameter = "InstanceId"
-      schedule         = "cron(0 5 ? * MON *)"
-      run_now          = false
-      max_concurrency  = "1"
-      max_errors       = "0"
-      severity         = "HIGH"
-      calendars        = ["no-work"]
-    }
-  }
-
-  maintenance_windows = {
-    database = {
-      description    = "Work on the database servers."
-      schedule       = "cron(0 22 ? * SAT#2 *)"
-      timezone       = "Europe/Berlin"
-      duration_hours = 4
-      cutoff_hours   = 1
-      offset_days    = 1
-      targets        = { tags = { Role = ["database"] } }
-
-      tasks = {
-        clean-up = {
-          document         = "AWS-RunShellScript"
-          parameters       = { commands = ["/opt/shop/clean-up.sh"] }
-          priority         = 1
-          timeout_seconds  = 1800
-          cancel_at_cutoff = true
-          max_concurrency  = "1"
-          max_errors       = "0"
-          output           = { bucket_name = module.output.id, prefix = "tasks/", kms_key_arn = module.kms.arn }
-        }
-
-        restart = {
-          runbook    = "restart"
-          parameters = { InstanceId = ["{{RESOURCE_ID}}"] }
-          priority   = 2
-        }
-
-        report = {
-          runbook  = "report"
-          run_once = true
-          priority = 3
-        }
-      }
-    }
-  }
-
-  roles = {
-    automation = {
-      statements = {
-        RestartServers = {
-          actions    = ["ec2:RebootInstances"]
-          resources  = ["arn:aws:ec2:${local.region}:${local.account_id}:instance/*"]
-          conditions = [{ test = "StringEquals", variable = "aws:ResourceTag/Application", values = ["shop"] }]
-        }
-
-        FindServers = {
-          actions   = ["ec2:DescribeInstances", "tag:GetResources"]
-          resources = ["*"]
-        }
-      }
-    }
-  }
-
-  task_logs = { create = true, retention_in_days = 3 }
-
-  data_syncs = {
-    inventory = { bucket_name = module.inventory.ready.name, prefix = "inventory" }
-  }
-
-  alerts = {
-    team = {
-      sns_topic_arn = module.alerts.arn
-      events        = ["association_failed", "window_failed"]
-      enabled       = true
-    }
-  }
-}
-
-module "server_role" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
-
-  application             = "shop"
-  environment             = "prod"
-  name                    = "server"
-  trusted_services        = ["ec2.amazonaws.com"]
-  create_instance_profile = true
-  managed_policy_arns     = ["arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore"]
-  inline_policies         = { node-management = { json = module.servers.node_policy_json } }
-}
-
-module "share" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/ram?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "documents"
-
-  shares = {
-    drain = {
-      resource_arns = [module.servers.document_arns["drain"]]
-      share_with    = [local.reporting_account]
-    }
-  }
-}
-```
-
 ## Inputs Specification
 
 `targets` is `{ all_nodes = false, node_ids = [], tags = {}, resource_group = null }`, and `output` is `{ bucket_name, prefix, region, kms_key_arn }`, for a task
@@ -578,7 +286,7 @@ without `region`.
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | --- |
 | `application` | First part of the name. Lowercase letters, digits and `-`, not `aws...`, `amazon...` or `amzn...` | `string` | `**Required**` | Yes |
-| `environment` | `dev`, `staging` or `prod`. Changes no default | `string` | `**Required**` | Yes |
+| `environment` | `sandbox`, `dev`, `test`, `qa`, `uat`, `staging`, `preprod` or `prod`. Changes no default | `string` | `**Required**` | Yes |
 | `name` | Last part of the name. All three together have at most 60 characters | `string` | `**Required**` | Yes |
 | `tags` | Extra tags, at most 46. `Application`, `Environment`, `Name` and `ManagedBy` always win | `map(string)` | `{}` | No |
 | `encryption` | Key of the log group: `customer_key` or `aws_key` | `string` | `"customer_key"` | No |
@@ -615,14 +323,14 @@ There is no single `id` or `arn`: the module has several main resources.
 | Any other change of an association with `run_now = true` | **It runs at once on all targets** |
 | Any change of `data_syncs` | A new sync. The files stay in the bucket |
 
-#### Move from 3.1.0
+### Move from 3.1.0
 
 `security/ssm` made only parameters and documents. Parameters are now in [`parameter-store`](../parameter-store), and documents here.
 
 - `document_type` is `type`, and `document_format` is gone. `description` belongs into the content.
 - The name of a document now has `name` in it, so each one is made again.
 
-#### What can fail
+### What can fail
 
 | You see | Cause | Do |
 | --- | --- | --- |
@@ -634,13 +342,13 @@ There is no single `id` or `arn`: the module has several main resources.
 | `InvalidTarget` | A resource group with more than 5 tags or values | Use `tags` |
 | `ResourceDataSyncInvalidConfigurationException` | The bucket policy does not allow `ssm.amazonaws.com` | See `inventory` in the complete example |
 
-#### Quotas
+### Quotas
 
 For each account and Region: 2,000 associations and 20 for one node, 500 documents of 64 KB, 5 public documents, 50 maintenance windows with 20 tasks each and 5 at the
 same time, 100 runbooks at the same time, 2,400 nodes. See
 [the limits](https://docs.aws.amazon.com/general/latest/gr/ssm.html).
 
-#### Sandbox test
+### Sandbox test
 
 `tests/sandbox` creates everything for nodes that do not exist, and then removes all but one association. How to run it:
 [module standard, file 07](../../../../../docs/module-standard/07-verification-and-rollout.md#run-the-sandbox-test).
@@ -651,11 +359,11 @@ same time, 100 runbooks at the same time, 2,400 nodes. See
 
 ## AWS References
 
-- State Manager or maintenance windows: https://docs.aws.amazon.com/systems-manager/latest/userguide/state-manager-vs-maintenance-windows.html
-- When associations run: https://docs.aws.amazon.com/systems-manager/latest/userguide/state-manager-about.html
-- Schedules: https://docs.aws.amazon.com/systems-manager/latest/userguide/reference-cron-and-rate-expressions.html
-- Role of maintenance windows: https://docs.aws.amazon.com/systems-manager/latest/userguide/configuring-maintenance-window-permissions-console.html
-- Role of runbooks: https://docs.aws.amazon.com/systems-manager/latest/userguide/automation-setup-iam.html
-- Sharing documents: https://docs.aws.amazon.com/systems-manager/latest/userguide/documents-ssm-sharing.html
-- Inventory in S3: https://docs.aws.amazon.com/systems-manager/latest/userguide/inventory-create-resource-data-sync.html
-- Events: https://docs.aws.amazon.com/systems-manager/latest/userguide/reference-eventbridge-events.html
+- State Manager or maintenance windows: <https://docs.aws.amazon.com/systems-manager/latest/userguide/state-manager-vs-maintenance-windows.html>
+- When associations run: <https://docs.aws.amazon.com/systems-manager/latest/userguide/state-manager-about.html>
+- Schedules: <https://docs.aws.amazon.com/systems-manager/latest/userguide/reference-cron-and-rate-expressions.html>
+- Role of maintenance windows: <https://docs.aws.amazon.com/systems-manager/latest/userguide/configuring-maintenance-window-permissions-console.html>
+- Role of runbooks: <https://docs.aws.amazon.com/systems-manager/latest/userguide/automation-setup-iam.html>
+- Sharing documents: <https://docs.aws.amazon.com/systems-manager/latest/userguide/documents-ssm-sharing.html>
+- Inventory in S3: <https://docs.aws.amazon.com/systems-manager/latest/userguide/inventory-create-resource-data-sync.html>
+- Events: <https://docs.aws.amazon.com/systems-manager/latest/userguide/reference-eventbridge-events.html>

@@ -4,7 +4,53 @@ Runs container jobs that start, do their work and end, such as reports, imports 
 
 With only the required inputs you get jobs on Fargate, without any server: a queue, a job definition, protected logs, and roles with only the rights that they need. **Nothing runs, and nothing costs money, until somebody starts a job.**
 
-### Architecture & Managed Resources
+## At a glance
+
+| Fact | Value |
+| --- | --- |
+| Layer | `app` |
+| Create it | One for the jobs of an app. Several kinds of jobs share the queues |
+| Price while idle | None. Each running job by the second. `min_vcpus` above 0 keeps servers on |
+
+## Connects to
+
+| Input | From | What for |
+| --- | --- | --- |
+| `compute_environments[*].subnet_ids` | `network/vpc` `subnet_ids` | A private tier in two zones |
+| `compute_environments[*].security_group_ids` | `network/security-group` `id` | Where the jobs may connect to |
+| `job_definitions[*].image` | `compute/ecr` `repository_urls` | The container, with a tag or digest |
+| `job_definitions[*].secrets` | `security/secrets-manager` `arn`, `security/ssm/parameter-store` `arns` | Logins and keys as environment variables |
+| `job_definitions[*].inline_policies` | `storage/s3/standard` `writer_policy_json`, `storage/s3/table` `writer_policy_json`, `database/rds/aurora` `connect_policy_json`, `database/dynamodb` `writer_policy_json` | What the job may use. Any output that ends with `_policy_json` fits |
+| `job_definitions[*].volumes[*].efs.file_system_arn` | `storage/efs` `arn` | Files that several jobs share |
+| `job_definitions[*].volumes[*].efs.access_point_arn` | `storage/efs` `access_point_arns` | One folder of these files |
+| `eks_cluster.arn` | `compute/eks` `arn` | Runs the jobs on a cluster that exists |
+| `dead_letter_queue.arn` | `integration/sqs` `arn` | Starts that failed again and again |
+| `dead_letter_queue.kms_key_arn` | `security/kms` `arn` | Writes to that queue |
+| `secrets_kms_key_arns` | `security/kms` `arn` | Keys of these secrets, when they are not `kms_key_arn` |
+| `events[*].pattern` | `storage/s3/standard` `name` | A job for each new file. The bucket needs `notifications = { eventbridge = true }` |
+| `kms_key_arn` | `security/kms` `arn` | Encrypts the logs and the disks of servers |
+| `alarms.sns_topic_arn` | `integration/sns` `arn` | Who gets the alarms |
+| `alerts[*].sns_topic_arn` | `integration/sns` `arn` | Who hears of a failed job |
+
+## Used by
+
+| Output | Goes to |
+| --- | --- |
+| `job_definition_arns` | `analytics/pipeline` `stages[*].steps[*].batch.job_definition_arn`, `integration/eventbridge/pipe` `target.job.job_definition_arn` |
+| `job_queue_arns` | `analytics/pipeline` `stages[*].steps[*].batch.job_queue_arn` |
+
+## Values by environment
+
+| Input | dev | uat | preprod | prod |
+| --- | --- | --- | --- | --- |
+| `compute_environments[*].spot` | `true` | `true` | `false` | `false` |
+| `compute_environments[*].max_vcpus` | `4` | `8` | `16` | `64` |
+| `logs.retention_in_days` | `3` | `14` | `30` | `90` |
+| `alarms.create` | `false` | `true` | `true` | `true` |
+
+Spot is cheaper, and AWS can stop a job: give it `attempts`. In prod use Spot only for jobs that may start again. Schedules of dev and uat can be off with `enabled = false`.
+
+## Architecture & Managed Resources
 
 ```mermaid
 flowchart LR
@@ -38,7 +84,7 @@ flowchart LR
 | `module.alarms` | Off | `alarms` |
 | `aws_cloudwatch_event_rule.alert`, `aws_cloudwatch_event_target.alert` | Off | `alerts` |
 
-#### Choosing inputs
+### Choosing inputs
 
 | You need | Use |
 | --- | --- |
@@ -51,7 +97,7 @@ flowchart LR
 
 `runs_on` of a job and of the first environment of its queue must be the same. A queue has only one kind, and **only one processor type**: x86 and ARM cannot share a queue.
 
-#### Sizes on Fargate
+### Sizes on Fargate
 
 `vcpus` and `memory_mib` count for the job with all its `sidecars`. AWS offers [these pairs](https://docs.aws.amazon.com/batch/latest/APIReference/API_ResourceRequirement.html), others fail at plan:
 
@@ -66,7 +112,7 @@ flowchart LR
 | 16 | 32768 to 122880, in steps of 8192 |
 | 32 | 61440, 122880, 249856 |
 
-#### Job definitions
+### Job definitions
 
 | Field | Default | What it does |
 | --- | --- | --- |
@@ -74,7 +120,7 @@ flowchart LR
 | `runs_on` | `fargate` | `fargate`, `ec2` or `eks` |
 | `command`, `parameters` | None | `Ref::day` in the command takes the parameter `day` |
 | `vcpus`, `memory_mib`, `gpus` | 1, 2048, 0 | Size. No GPUs on Fargate |
-| `architecture` | `x86_64` | Or `arm64`. Only for Fargate, servers follow `instance_types` |
+| `architecture` | `x86_64` | Or `arm64`, which costs less. Only for Fargate, servers follow `instance_types`. **`compute/ecs` and `compute/lambda` start with `arm64`:** set it for an image that both run |
 | `user`, `readonly_root_filesystem` | From the image, `true` | With a read-only disk give the job a volume for `/tmp` |
 | `environment`, `secrets` | None | Plain values, and the ARN of a secret or SSM parameter |
 | `volumes` | None | `{ path }` is empty space for one run. `efs` keeps files. `size_gib` is only for EKS |
@@ -90,7 +136,7 @@ flowchart LR
 | `role`, `managed_policy_arns`, `inline_policies` | No rights | What your code may do |
 | `service_account` | None | Its rights on EKS. Make them with `apps` of `compute/eks` |
 
-#### Rights
+### Rights
 
 | Role | For | May do | Add more with |
 | --- | --- | --- | --- |
@@ -101,7 +147,7 @@ flowchart LR
 
 Batch works with its own role `AWSServiceRoleForBatch`. AWS makes it with the first environment of an account.
 
-#### Schedules and events
+### Schedules and events
 
 - **A schedule** starts a job at a time. It can change `command`, `environment` and `parameters`.
 - **An event** starts a job when something happens. `environment_from_event` and `parameters_from_event` pass on parts of it, such as the name of a new file. For S3, turn on `eventbridge` in the bucket first.
@@ -109,11 +155,11 @@ Batch works with its own role `AWSServiceRoleForBatch`. AWS makes it with the fi
 - For `events` the queue must let EventBridge in: `producers = { events = "arn:aws:events:<region>:<account>:rule/<application>-<environment>-<name>-batch-start-*" }` of `integration/sqs`.
 - **Event data comes from outside.** Check it in your code before you use it.
 
-#### Fair sharing
+### Fair sharing
 
 A `weights` value of 0.5 gets twice as much as one of 1, because **a lower number gets more**. Names that are not listed have 1. Who starts a job must send a share identifier. A queue gets its policy when it is created: you can change it to another one, but not add or remove it.
 
-#### On an EKS cluster
+### On an EKS cluster
 
 1. Make the namespace, for example with your pipeline: `kubectl create namespace batch-jobs`. Batch must have it for itself.
 2. Pass `arn` and `node_role_arn` of `compute/eks`, and its `cluster_security_group_id` in `security_group_ids`.
@@ -121,7 +167,7 @@ A `weights` value of 0.5 gets twice as much as one of 1, because **a lower numbe
 
 The servers use the Kubernetes version of the cluster. The logs belong to the cluster, for example with the add-on `cloudwatch`.
 
-#### Accounts and Regions
+### Accounts and Regions
 
 | Need | How |
 | --- | --- |
@@ -130,7 +176,7 @@ The servers use the Kubernetes version of the cluster. The logs belong to the cl
 | Create it in another Region | `providers = { aws = aws.<alias> }`, with a key and subnets of that Region |
 | Copy it to other Regions | Not supported by AWS. Call the module again. Waiting jobs are not copied |
 
-#### What this module cannot set
+### What this module cannot set
 
 Checked with provider 6.75.0 on 2026-12-25.
 
@@ -144,7 +190,7 @@ Checked with provider 6.75.0 on 2026-12-25.
 
 Not covered: `UNMANAGED` environments, because you would have to run the ECS servers yourself; SageMaker jobs; Windows; privileged containers; the Spot Fleet role, which only the old strategy `BEST_FIT` needs; different containers on the nodes of one job; log-in to registries other than ECR.
 
-### Security & Compliance Guardrails
+## Security & Compliance Guardrails
 
 - Jobs have no public address and no rights by default, and cannot change their own disk.
 - Servers use Amazon Linux 2023, only IMDSv2 and an encrypted disk. There is no SSH key.
@@ -154,7 +200,7 @@ Not covered: `UNMANAGED` environments, because you would have to run the ECS ser
 
 `*` as a resource: `ecr:GetAuthorizationToken`, `batch:DescribeJobs` and the four `ssmmessages` actions of `execute_command`, because AWS has no resource for them.
 
-#### Key policy
+### Key policy
 
 | For | The key must allow |
 | --- | --- |
@@ -165,7 +211,7 @@ Not covered: `UNMANAGED` environments, because you would have to run the ECS ser
 
 The complete example has all of them. `encryption = "aws_key"` uses keys of AWS. It cannot be switched off. The temporary disk of Fargate has always a key of AWS.
 
-#### Baseline features
+### Baseline features
 
 | Feature | Behaviour |
 | --- | --- |
@@ -181,7 +227,7 @@ The complete example has all of them. `encryption = "aws_key"` uses keys of AWS.
 | Secrets | Only ARNs, and none is created. The container gets the value when it starts. |
 | Cost | Batch is free. You pay for [Fargate](https://aws.amazon.com/fargate/pricing/) or [servers](https://aws.amazon.com/ec2/pricing/) while jobs run. `max_vcpus` and `timeout_seconds` are the limits. `min_vcpus` above 0 always costs. |
 
-#### Alarms
+### Alarms
 
 | Alarm | Fires at | What to do |
 | --- | --- | --- |
@@ -193,11 +239,11 @@ The complete example has all of them. `encryption = "aws_key"` uses keys of AWS.
 
 AWS sends the Batch numbers as well as it can, and one can be missing. A job that never starts sends nothing: use the alert `queue_blocked` for that.
 
-#### Alerts
+### Alerts
 
 `failed` and `queue_blocked` by default, `succeeded` and `running` on request. `queue_blocked` comes with the reason, such as a job that is too big. The topic must allow `events.amazonaws.com`.
 
-#### Lifecycle and Recreation
+### Lifecycle and Recreation
 
 | Change | What happens |
 | --- | --- |
@@ -213,7 +259,7 @@ AWS sends the Batch numbers as well as it can, and one can be missing. A job tha
 - To let long jobs finish, raise `update.wait_minutes` (up to 360) and set `attempts` above 1.
 - Coming from an older version of this module: inputs and names are new, and AWS makes everything again. Let the queues run empty first.
 
-#### If something fails
+### If something fails
 
 | You see | Reason | Do |
 | --- | --- | --- |
@@ -227,11 +273,11 @@ AWS sends the Batch numbers as well as it can, and one can be missing. A job tha
 
 Quotas for each Region: 50 queues, 50 environments, 3 environments for each queue, 5 for each EKS cluster. [They cannot be raised](https://docs.aws.amazon.com/batch/latest/userguide/service_limits.html). The vCPUs of Fargate and EC2 can.
 
-#### Sandbox test
+### Sandbox test
 
 `tests/sandbox` makes a VPC, two environments, two queues, three job definitions, a schedule that is off and a rule. It starts no job and no server. A person runs it, only in `us-east-1`, because the zones are in the file. The role `AWSServiceRoleForBatch` stays. It does not test: running jobs, EKS, and your key on servers.
 
-#### AWS references
+### AWS references
 
 [Updates of environments](https://docs.aws.amazon.com/batch/latest/userguide/updating-compute-environments.html), [strategies](https://docs.aws.amazon.com/batch/latest/userguide/allocation-strategies.html), [Batch on EKS](https://docs.aws.amazon.com/batch/latest/userguide/eks-access-entries.html), [schedules](https://docs.aws.amazon.com/batch/latest/userguide/scheduled-batch-job.html), [metrics](https://docs.aws.amazon.com/batch/latest/userguide/using_cloudwatch_metrics.html), [stuck jobs](https://docs.aws.amazon.com/batch/latest/userguide/job_stuck_in_runnable.html).
 
@@ -244,318 +290,18 @@ Quotas for each Region: 50 queues, 50 environments, 3 environments for each queu
 
 Checked on 2026-12-25: the module uses no deprecated resource or argument of provider 6.75.0. The sandbox test has not run in AWS yet.
 
-## Usage Examples
+## Usage Example
 
-### Minimal Working Example
-
-```hcl
-provider "aws" {
-  region = "eu-west-1"
-}
-
-module "jobs" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/compute/batch?ref=<version>"
-
-  application = "shop"
-  environment = "dev"
-  name        = "reports"
-  kms_key_arn = "arn:aws:kms:eu-west-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
-
-  compute_environments = {
-    main = {
-      subnet_ids         = ["subnet-0123456789abcdef0", "subnet-0123456789abcdef1"]
-      security_group_ids = ["sg-0123456789abcdef0"]
-    }
-  }
-
-  job_queues      = { main = { compute_environments = ["main"] } }
-  job_definitions = { daily = { image = "111122223333.dkr.ecr.eu-west-1.amazonaws.com/shop/reports:1.4.0" } }
-}
-```
-
-### Complete Production Example
+The code: [`examples/main.tf`](examples/main.tf).
 
 Reports at night on Spot, an import for each new file, a calculation on four servers with fair sharing, and a job in an EKS cluster. The bucket, the secret and the cluster exist already.
-
-```hcl
-provider "aws" {
-  region = "eu-west-1"
-}
-
-module "kms" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "reports"
-
-  key_user_arns   = { scaling = "arn:aws:iam::111122223333:role/aws-service-role/autoscaling.amazonaws.com/AWSServiceRoleForAutoScaling" }
-  grant_user_arns = { scaling = "arn:aws:iam::111122223333:role/aws-service-role/autoscaling.amazonaws.com/AWSServiceRoleForAutoScaling" }
-
-  service_principals = {
-    logs = {
-      service            = "logs.eu-west-1.amazonaws.com"
-      actions            = ["kms:Encrypt", "kms:Decrypt", "kms:ReEncryptFrom", "kms:ReEncryptTo", "kms:GenerateDataKey", "kms:GenerateDataKeyWithoutPlaintext", "kms:DescribeKey"]
-      encryption_context = { "aws:logs:arn" = "arn:aws:logs:eu-west-1:111122223333:log-group:/aws/batch/shop-prod-reports/jobs" }
-    }
-    alarms = {
-      service         = "cloudwatch.amazonaws.com"
-      actions         = ["kms:GenerateDataKey", "kms:Decrypt"]
-      source_accounts = ["111122223333"]
-    }
-    alerts = {
-      service            = "events.amazonaws.com"
-      actions            = ["kms:GenerateDataKey", "kms:Decrypt"]
-      encryption_context = { "aws:sns:topicArn" = "arn:aws:sns:eu-west-1:111122223333:shop-prod-reports" }
-    }
-    failedstarts = {
-      service            = "events.amazonaws.com"
-      actions            = ["kms:GenerateDataKey", "kms:Decrypt"]
-      encryption_context = { "aws:sqs:arn" = "arn:aws:sqs:eu-west-1:111122223333:shop-prod-failed-starts" }
-    }
-  }
-}
-
-module "vpc" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/vpc?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "reports"
-  cidr_block  = "10.0.0.0/16"
-  encryption  = "aws_key"
-
-  subnets = {
-    public = {
-      type        = "public"
-      cidr_blocks = { "eu-west-1a" = "10.0.0.0/24", "eu-west-1b" = "10.0.1.0/24" }
-    }
-    private = {
-      type        = "private"
-      cidr_blocks = { "eu-west-1a" = "10.0.10.0/24", "eu-west-1b" = "10.0.11.0/24" }
-    }
-  }
-}
-
-#trivy:ignore:AWS-0104
-module "security_group" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/security-group?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "reports"
-  vpc_id      = module.vpc.id
-
-  egress = {
-    https = { cidr_ipv4 = "0.0.0.0/0", from_port = 443, to_port = 443, description = "Images, logs and AWS APIs" }
-    files = { cidr_ipv4 = "10.0.10.0/23", from_port = 2049, to_port = 2049, description = "EFS" }
-  }
-}
-
-module "files_security_group" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/security-group?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "reports-files"
-  vpc_id      = module.vpc.id
-  ingress     = { jobs = { security_group_id = module.security_group.id, from_port = 2049, to_port = 2049 } }
-}
-
-module "files" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/efs?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "reports"
-  kms_key_arn = module.kms.arn
-
-  subnets            = { "eu-west-1a" = module.vpc.subnet_ids["private"][0], "eu-west-1b" = module.vpc.subnet_ids["private"][1] }
-  security_group_ids = [module.files_security_group.id]
-  access_points      = { reports = {} }
-}
-
-module "alerts" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "reports"
-  kms_key_arn = module.kms.arn
-  publishers  = { alarms = "arn:aws:cloudwatch:eu-west-1:111122223333:alarm:*" }
-
-  policy_statements = {
-    EventBridge = {
-      actions            = ["SNS:Publish"]
-      service_principals = ["events.amazonaws.com"]
-      conditions         = [{ test = "StringEquals", variable = "aws:SourceAccount", values = ["111122223333"] }]
-    }
-  }
-}
-
-module "failed_starts" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sqs?ref=<version>"
-
-  application       = "shop"
-  environment       = "prod"
-  name              = "failed-starts"
-  kms_key_arn       = module.kms.arn
-  dead_letter_queue = { create = false }
-  producers         = { events = "arn:aws:events:eu-west-1:111122223333:rule/shop-prod-reports-batch-start-*" }
-}
-
-module "jobs" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/compute/batch?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "reports"
-  tags        = { Team = "reports" }
-  kms_key_arn = module.kms.arn
-
-  compute_environments = {
-    main = {
-      subnet_ids         = module.vpc.subnet_ids["private"]
-      security_group_ids = [module.security_group.id]
-      max_vcpus          = 32
-    }
-    cheap = {
-      subnet_ids         = module.vpc.subnet_ids["private"]
-      security_group_ids = [module.security_group.id]
-      max_vcpus          = 64
-      spot               = true
-    }
-    servers = {
-      runs_on            = "ec2"
-      subnet_ids         = module.vpc.subnet_ids["private"]
-      security_group_ids = [module.security_group.id]
-      max_vcpus          = 128
-      instance_types     = ["c7i", "m7i"]
-      root_disk          = { size = 100, iops = 4000, throughput = 250 }
-      update             = { wait_minutes = 120 }
-    }
-    cluster = {
-      runs_on            = "eks"
-      subnet_ids         = module.vpc.subnet_ids["private"]
-      security_group_ids = ["sg-0123456789abcdef0"]
-      instance_types     = ["m7i"]
-    }
-  }
-
-  eks_cluster = {
-    arn           = "arn:aws:eks:eu-west-1:111122223333:cluster/shop-prod-main"
-    namespace     = "batch-jobs"
-    node_role_arn = "arn:aws:iam::111122223333:role/shop-prod-main-eks-nodes-eu-west-1"
-  }
-
-  scheduling_policies = {
-    teams = { weights = { finance = 0.5, "test*" = 4 }, reserve_percent = 10 }
-  }
-
-  job_queues = {
-    reports = {
-      compute_environments = ["cheap", "main"]
-      priority             = 10
-      cancel_stuck_after   = { too_big = 600, wrong_requirements = 600 }
-    }
-    heavy   = { compute_environments = ["servers"], scheduling_policy = "teams" }
-    cluster = { compute_environments = ["cluster"] }
-  }
-
-  job_definitions = {
-    daily = {
-      image       = "111122223333.dkr.ecr.eu-west-1.amazonaws.com/shop/reports:1.4.0"
-      command     = ["python", "report.py", "--day", "Ref::day"]
-      parameters  = { day = "yesterday" }
-      vcpus       = 2
-      memory_mib  = 4096
-      environment = { LOG_LEVEL = "info" }
-      secrets     = { DATABASE_LOGIN = "arn:aws:secretsmanager:eu-west-1:111122223333:secret:shop-prod-reports-AbCdEf" }
-
-      volumes = {
-        scratch = { path = "/tmp" }
-        files   = { path = "/files", efs = { file_system_arn = module.files.arn, access_point_arn = module.files.access_point_arns["reports"] } }
-      }
-
-      attempts    = 3
-      retry_rules = [{ action = "exit", exit_code = "1" }]
-
-      inline_policies = {
-        write-reports = jsonencode({
-          Version   = "2012-10-17"
-          Statement = [{ Effect = "Allow", Action = ["s3:PutObject"], Resource = ["arn:aws:s3:::shop-prod-reports/daily/*"] }]
-        })
-      }
-    }
-
-    import = {
-      image      = "111122223333.dkr.ecr.eu-west-1.amazonaws.com/shop/import:2.0.1"
-      vcpus      = 0.75
-      memory_mib = 1536
-      sidecars = {
-        proxy = { image = "111122223333.dkr.ecr.eu-west-1.amazonaws.com/shop/proxy:1.0.0", vcpus = 0.25, memory_mib = 512 }
-      }
-      parameters = { file = "none" }
-      command    = ["import", "Ref::file"]
-    }
-
-    simulation = {
-      image               = "111122223333.dkr.ecr.eu-west-1.amazonaws.com/shop/simulation:3.2.0"
-      runs_on             = "ec2"
-      nodes               = 4
-      vcpus               = 8
-      memory_mib          = 30000
-      timeout_seconds     = 21600
-      scheduling_priority = 10
-    }
-
-    training = {
-      image           = "111122223333.dkr.ecr.eu-west-1.amazonaws.com/shop/training:1.1.0"
-      runs_on         = "eks"
-      service_account = "training"
-      user            = "1000"
-    }
-  }
-
-  schedules = {
-    every-night = {
-      expression     = "cron(0 2 * * ? *)"
-      timezone       = "Europe/Dublin"
-      job_queue      = "reports"
-      job_definition = "daily"
-      environment    = { LOG_LEVEL = "debug" }
-    }
-    simulation = {
-      expression       = "rate(1 day)"
-      job_queue        = "heavy"
-      job_definition   = "simulation"
-      share_identifier = "finance"
-    }
-  }
-
-  events = {
-    new-file = {
-      pattern               = jsonencode({ source = ["aws.s3"], detail-type = ["Object Created"], detail = { bucket = { name = ["shop-prod-uploads"] } } })
-      job_queue             = "reports"
-      job_definition        = "import"
-      parameters_from_event = { file = "$.detail.object.key" }
-    }
-  }
-
-  dead_letter_queue = { arn = module.failed_starts.arn, kms_key_arn = module.kms.arn }
-  logs              = { retention_in_days = 30 }
-
-  alarms = { create = true, sns_topic_arn = module.alerts.arn, thresholds = { reports_long_jobs = 3600000 } }
-  alerts = { failed = { sns_topic_arn = module.alerts.arn, job_queues = ["reports", "heavy"] } }
-}
-```
 
 ## Inputs Specification
 
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | --- |
 | `application` | First part of every name. | `string` | `**Required**` | Yes |
-| `environment` | `dev`, `staging` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
+| `environment` | `sandbox`, `dev`, `test`, `qa`, `uat`, `staging`, `preprod` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
 | `name` | Last part of every name. | `string` | `**Required**` | Yes |
 | `tags` | Extra tags, at most 46. | `map(string)` | `{}` | No |
 | `compute_environments` | By label: `{ subnet_ids, security_group_ids, runs_on = "fargate", max_vcpus = 16, spot = false, enabled = true, one_zone = false }`. For `ec2` and `eks` also `{ instance_types = ["default_x86_64"], min_vcpus = 0, gpu = false, image_id, user_data, placement_group, max_price_percent, public_ips = false, root_disk = { device_name = "/dev/xvda", size = 30, iops = 3000, throughput = 125 }, update = { stop_jobs = false, wait_minutes = 30 } }`. | `map(object({...}))` | `**Required**` | Yes |

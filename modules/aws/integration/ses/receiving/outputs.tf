@@ -17,7 +17,7 @@ output "hostname" {
 }
 
 output "dns_records" {
-  description = "One MX record for each domain in allowed_recipients, by the key mx_<domain with _>. Each one is { name, type, ttl, records }, the arguments of aws_route53_record in the zone of network/route53/zone. Create them last: from then on mail arrives here. Empty for a password, certificate or VPC endpoint."
+  description = "One MX record for each domain in allowed_recipients, by the key mx_<domain with _>. Each one is { name, type, ttl, records }, for records of network/route53/zone. Create them last: from then on mail arrives here. Empty for a password, certificate or VPC endpoint."
   type        = map(object({ name = string, type = string, ttl = number, records = list(string) }))
   value       = local.dns_records
 }

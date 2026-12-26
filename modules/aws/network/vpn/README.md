@@ -10,7 +10,43 @@ Terraform state.
 **Each connection is created by a small CloudFormation stack.** The Terraform resource for a VPN can take a key only as plain
 text and saves it in the state. CloudFormation reads the key from your secret by itself.
 
-### Architecture & Managed Resources
+## At a glance
+
+| Fact | Value |
+| --- | --- |
+| Layer | `network` |
+| Create it | One for each place where the VPN ends in AWS, with all offices in it |
+| Price while idle | Each connection by the hour |
+
+## Connects to
+
+| Input | From | What for |
+| --- | --- | --- |
+| `target.vpc_id` | `network/vpc` `id` | For a single VPC |
+| `target.transit_gateway_id` | `network/transit-gateway/hub` `id` | For many VPCs, and for `bandwidth = "large"` |
+| `connections[*].preshared_key_secret.arn` | `security/secrets-manager` `arn` | The keys of the two tunnels. You write the value |
+| `routes.route_table_ids` | `network/vpc` `route_table_ids` | Subnets that reach the office |
+| `connections[*].certificate_arn` | `security/acm` `arn` | A private certificate in place of the two keys |
+| `kms_key_arn` | `security/kms` `arn` | Encrypts the tunnel logs |
+| `alarms.sns_topic_arn` | `integration/sns` `arn` | Who gets the alarms |
+| `alerts[*].sns_topic_arn` | `integration/sns` `arn` | Who hears of a tunnel that is down or replaced |
+
+## Used by
+
+| Output | Goes to |
+| --- | --- |
+| `attachment_ids` | `network/transit-gateway/hub` `attachments[*].id` |
+
+## Values by environment
+
+| Input | dev | uat | preprod | prod |
+| --- | --- | --- | --- | --- |
+| `tunnel_logs.create` | `true` | `true` | `true` | `true` |
+| `tunnel_logs.retention_in_days` | `3` | `14` | `30` | `90` |
+
+One VPN at the hub serves all environments. The algorithms and keys are the same everywhere.
+
+## Architecture & Managed Resources
 
 ```mermaid
 flowchart LR
@@ -59,7 +95,7 @@ Names have the service in them, so that two modules with the same base name do n
 A stack takes only letters, digits and `-`, and 128 characters. Any other name gets `vpn-` in front, `-` for the other
 characters, and a short hash.
 
-#### Choosing the target
+### Choosing the target
 
 | `target.type` | Use it for | Fields | Limits |
 | --- | --- | --- | --- |
@@ -68,7 +104,7 @@ characters, and a short hash.
 | `vpn_concentrator` | 25 or more small sites | `transit_gateway_id` | BGP only, 100 Mbps for each site, 5 Gbps together. No `direct_connect`. Every device needs its own address |
 | `cloud_wan` | A company network over several Regions | `core_network_id` | BGP only. No acceleration, no `direct_connect` |
 
-#### Choosing inputs
+### Choosing inputs
 
 | You need | Use |
 | --- | --- |
@@ -104,7 +140,7 @@ Every field of a connection:
 | `tunnel_options` | `{}` | For both tunnels, see [below](#old-devices) |
 | `tags` | `{}` | Tags of this connection. Cloud WAN uses them to choose the segment |
 
-#### Set up the office
+### Set up the office
 
 1. Create the secret with both keys, see [below](#pre-shared-keys). Then apply. A connection to Cloud WAN gets its addresses
    only after the core network has accepted it.
@@ -114,7 +150,7 @@ Every field of a connection:
    that `tunnel1` of your secret is "Tunnel 1" in the console.
 4. Turn on `alarms` when both tunnels are up.
 
-#### Routes
+### Routes
 
 | Target | Routes from the VPC to the office | Routes from the office to the VPC |
 | --- | --- | --- |
@@ -130,7 +166,7 @@ Every field of a connection:
 - A virtual private gateway sends traffic only to ranges that it knows from BGP or `static_routes`, also with a fixed route.
 - Set no `propagating_vgws` on the same route table elsewhere.
 
-#### Pre-shared keys
+### Pre-shared keys
 
 You own the secret. It is JSON with two keys, one for each tunnel:
 
@@ -145,7 +181,7 @@ You own the secret. It is JSON with two keys, one for each tunnel:
 | First character | Not `0` |
 | Other names in the JSON | `tunnel1_key` and `tunnel2_key` are the **names**, never the keys themselves. So one secret can have the keys of many offices |
 
-**How a person creates it**
+#### How a person creates it
 
 1. Secrets Manager console, the **same Region** as the VPN: "Store a new secret", "Other type of secret".
 2. Add the two rows `tunnel1` and `tunnel2` with the keys. A password manager can make them.
@@ -155,7 +191,7 @@ You own the secret. It is JSON with two keys, one for each tunnel:
 Or create the empty secret with `security/secrets-manager`, and store the value in it by hand. That module never takes the value.
 An empty secret is not enough: the apply fails until it has both keys.
 
-**Where the key is**
+#### Where the key is
 
 | Place | Has the key? |
 | --- | --- |
@@ -170,7 +206,7 @@ An empty secret is not enough: the apply fails until it has both keys.
 the copy only when it makes a secret of its own (`s2svpn!`), which this module never does. For the same reason, never use the
 data source `aws_vpn_connection` on these connections: it would put the keys into the state.
 
-**What the role that runs Terraform needs**
+#### What the role that runs Terraform needs
 
 | Permission | On |
 | --- | --- |
@@ -181,7 +217,7 @@ data source `aws_vpn_connection` on these connections: it would put the keys int
 
 CloudFormation works with the rights of this role. The other resources of the module need their usual permissions.
 
-**A new key**
+#### A new key
 
 | You do | What happens |
 | --- | --- |
@@ -191,7 +227,7 @@ CloudFormation works with the rights of this role. The other resources of the mo
 
 **So always set `version_id`.** Without it you also do not see which key is in use.
 
-**When an apply fails**
+#### When an apply fails
 
 - CloudFormation goes back to the settings from before. With `version_id` it takes the old version of the secret again. Without it,
   it takes the current one, which can be the new key.
@@ -206,14 +242,14 @@ CloudFormation works with the rights of this role. The other resources of the mo
 across accounts, a policy on the secret with `secretsmanager:GetSecretValue`, and one on the key with `kms:Decrypt`, both for the
 role that runs Terraform. AWS does not say if a secret in another Region works, so use one in the same Region.
 
-#### Certificates
+### Certificates
 
 - The certificate comes from AWS Private CA, from a **subordinate** CA, and is in ACM. A public certificate does not work.
 - The first one makes AWS create the role `AWSServiceRoleForVPCS2SVPN`.
 - Renewing needs no change here: any certificate of the same CA chain works.
 - Another `certificate_arn` gives the customer gateway a new device name, because AWS otherwise returns the old one.
 
-#### Old devices
+### Old devices
 
 AWS itself allows much weaker settings when you leave them out. The module always sends its own list for both phases and
 both tunnels:
@@ -246,7 +282,7 @@ both tunnels:
 
 Both tunnels always have the same options, apart from their keys and inside ranges.
 
-#### Private VPN over Direct Connect
+### Private VPN over Direct Connect
 
 - The hub needs `cidr_blocks`, and this range must be in the allowed prefixes of the Direct Connect gateway. AWS takes the
   addresses of the tunnels from it.
@@ -254,7 +290,7 @@ Both tunnels always have the same options, apart from their keys and inside rang
   `aws_ec2_transit_gateway_dx_gateway_attachment`.
 - `ip_address` is the private address of the device, from `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16` or `100.64.0.0/10`.
 
-#### Accounts and Regions
+### Accounts and Regions
 
 | Need | How |
 | --- | --- |
@@ -263,7 +299,7 @@ Both tunnels always have the same options, apart from their keys and inside rang
 | Create it in another Region | Pass a provider of that Region. The transit gateway or VPC must be there too |
 | Copy it to other Regions | Not supported by AWS. For a second way in, make a second call in the other Region and set up the device for both |
 
-#### Argument coverage
+### Argument coverage
 
 Every argument of the resources in `hashicorp/aws` v6.75.0 and of `AWS::EC2::VPNConnection` (2026-12-23), and the input that sets it.
 
@@ -297,7 +333,7 @@ Every argument of the resources in `hashicorp/aws` v6.75.0 and of `AWS::EC2::VPN
 | | `routing_policy_label` | Not an input: a tag can choose the segment |
 | All | `type`, `region` | Always `ipsec.1`, and the Region of the provider |
 
-#### Not covered
+### Not covered
 
 | Left out | Reason |
 | --- | --- |
@@ -309,7 +345,7 @@ Every argument of the resources in `hashicorp/aws` v6.75.0 and of `AWS::EC2::VPN
 | Addresses of the tunnels as an output | CloudFormation returns only the ID, and the Terraform data source would put the keys into the state. Use "Download configuration" in the console |
 | VPN for people | That is Client VPN |
 
-#### What this module cannot set
+### What this module cannot set
 
 Checked with provider 6.75.0 and CloudFormation on 2026-12-23.
 
@@ -319,7 +355,7 @@ Checked with provider 6.75.0 and CloudFormation on 2026-12-23.
 | Acceleration on a concentrator | Console | |
 | Applying a waiting update of a tunnel | Console, or `aws ec2 replace-vpn-tunnel --apply-pending-maintenance` | One tunnel at a time, before the deadline |
 
-#### What Terraform does not show
+### What Terraform does not show
 
 - If a tunnel is up. Look at "Tunnel details" in the console, or use `alarms`.
 - Which algorithms the device really chose: `aws ec2 get-active-vpn-tunnel-status`.
@@ -329,7 +365,7 @@ Checked with provider 6.75.0 and CloudFormation on 2026-12-23.
   `terraform apply -replace='module.<name>.aws_cloudformation_stack.this["<label>"]'`.
 - **Never change or delete the stack by hand.** Terraform is its owner.
 
-### Security & Compliance Guardrails
+## Security & Compliance Guardrails
 
 - Only IKEv2, AES-GCM, SHA2 and strong groups, unless you write something else. This also passes Security Hub EC2.183.
 - No key in an input, an output, the plan or the state. The module creates no secret and lets AWS create none.
@@ -338,7 +374,7 @@ Checked with provider 6.75.0 and CloudFormation on 2026-12-23.
 - Security Hub EC2.171 wants logs on every tunnel. They are off by default here: turn on `tunnel_logs` to pass it.
 - Security Hub EC2.20 wants both tunnels up. That is the work of the device.
 
-#### Baseline features
+### Baseline features
 
 | Feature | Behaviour |
 | --- | --- |
@@ -354,7 +390,7 @@ Checked with provider 6.75.0 and CloudFormation on 2026-12-23.
 | Secrets | Only the ARN of your secret, with an optional version. Never in the state. AWS keeps a copy in the VPN service, see [Pre-shared keys](#pre-shared-keys). |
 | Cost | An hourly price for each connection. See [Cost](#cost). |
 
-#### Alarms
+### Alarms
 
 Off until `alarms.create = true`. Each key starts with the label of the connection.
 
@@ -370,7 +406,7 @@ Off until `alarms.create = true`. Each key starts with the label of the connecti
 - A device with only one tunnel: put `<label>_tunnel_down` into `disabled`, and know that every AWS update cuts the office off.
 - The topic and its key must allow `cloudwatch.amazonaws.com`, as in the complete example.
 
-#### Alerts
+### Alerts
 
 AWS Health tells what no metric shows. Each entry of `alerts` is an EventBridge rule for the connections of this call.
 
@@ -385,7 +421,7 @@ AWS Health tells what no metric shows. Each entry of `alerts` is an EventBridge 
 - The topic and its key must allow `events.amazonaws.com`. **In the key use only `aws:sns:topicArn` as the condition:** AWS
   does not support `aws:SourceAccount` there, and no message would arrive.
 
-#### Tunnel logs
+### Tunnel logs
 
 `tunnel_logs.create = true` makes two log groups (one with `types`), `/aws/vendedlogs/vpn/<application>-<environment>-<name>/tunnel` for the
 tunnels and `/bgp` for BGP, the second only when a connection uses BGP. Both are JSON.
@@ -398,7 +434,7 @@ tunnels and `/bgp` for BGP, the second only when a connection uses BGP. Both are
   The condition is `kms:EncryptionContext:aws:logs:arn` with the ARN of the log groups. The complete example has it.
 - **Turning logs on or off later interrupts one tunnel after the other for some minutes.** Decide it before the office is live.
 
-#### Cost
+### Cost
 
 | What | Price |
 | --- | --- |
@@ -424,30 +460,9 @@ Tested with Terraform 1.17.3 and provider 6.75.0, without AWS: the sandbox test 
 arguments was marked deprecated in the provider documentation, and Site-to-Site VPN was not on the AWS maintenance, sunset or
 shutdown lists.
 
-## Usage Examples
+## Usage Example
 
-### Minimal Working Example
-
-```hcl
-module "vpn" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/vpn?ref=<version>"
-
-  application = "platform"
-  environment = "prod"
-  name        = "offices"
-  target      = { type = "transit_gateway", transit_gateway_id = "tgw-0123456789abcdef0" }
-
-  connections = {
-    berlin = {
-      ip_address           = "198.51.100.10"
-      bgp_asn              = 65010
-      preshared_key_secret = { arn = "arn:aws:secretsmanager:eu-west-1:111122223333:secret:vpn/berlin-AbCdEf" }
-    }
-  }
-}
-```
-
-### Complete Production Example
+The code: [`examples/main.tf`](examples/main.tf).
 
 One call for each target:
 
@@ -463,363 +478,6 @@ another account with the keys of many offices.
 The hub has all attachments of the VPN in one table, so the offices reach each other. For the VPCs, add
 `network/transit-gateway/vpc-attachment`.
 
-```hcl
-provider "aws" {
-  region = "eu-west-1"
-}
-
-locals {
-  account_id = "111122223333"
-  region     = "eu-west-1"
-  topic_arn  = "arn:aws:sns:${local.region}:${local.account_id}:platform-prod-vpn-alerts"
-
-  vpn_keys = {
-    berlin = {
-      arn        = "arn:aws:secretsmanager:eu-west-1:111122223333:secret:platform-prod-vpn-keys-berlin-AbCdEf"
-      version_id = "11111111-1111-4111-8111-000000000001"
-    }
-    chennai = {
-      arn        = "arn:aws:secretsmanager:eu-west-1:111122223333:secret:platform-prod-vpn-keys-chennai-AbCdEf"
-      version_id = "11111111-1111-4111-8111-000000000002"
-    }
-    datacenter = {
-      arn        = "arn:aws:secretsmanager:eu-west-1:111122223333:secret:platform-prod-vpn-keys-datacenter-AbCdEf"
-      version_id = "11111111-1111-4111-8111-000000000003"
-    }
-    lisbon = {
-      arn        = "arn:aws:secretsmanager:eu-west-1:111122223333:secret:platform-prod-vpn-keys-lisbon-AbCdEf"
-      version_id = "11111111-1111-4111-8111-000000000004"
-    }
-    madrid = {
-      arn        = "arn:aws:secretsmanager:eu-west-1:111122223333:secret:platform-prod-vpn-keys-madrid-AbCdEf"
-      version_id = "11111111-1111-4111-8111-000000000005"
-    }
-    paris = {
-      arn        = "arn:aws:secretsmanager:eu-west-1:111122223333:secret:platform-prod-vpn-keys-paris-AbCdEf"
-      version_id = "11111111-1111-4111-8111-000000000006"
-    }
-    rome = {
-      arn        = "arn:aws:secretsmanager:eu-west-1:111122223333:secret:platform-prod-vpn-keys-rome-AbCdEf"
-      version_id = "11111111-1111-4111-8111-000000000007"
-    }
-    warehouse = {
-      arn        = "arn:aws:secretsmanager:eu-west-1:111122223333:secret:platform-prod-vpn-keys-warehouse-AbCdEf"
-      version_id = "11111111-1111-4111-8111-000000000008"
-    }
-  }
-}
-
-module "kms" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-
-  application = "platform"
-  environment = "prod"
-  name        = "vpn"
-
-  key_policy_statements = {
-    logs = {
-      principals = { Service = ["logs.${local.region}.amazonaws.com"] }
-      actions = [
-        "kms:Encrypt", "kms:Decrypt", "kms:ReEncryptFrom", "kms:ReEncryptTo", "kms:GenerateDataKey",
-        "kms:GenerateDataKeyWithoutPlaintext", "kms:DescribeKey",
-      ]
-      conditions = [
-        { test = "ArnLike", variable = "kms:EncryptionContext:aws:logs:arn", values = ["arn:aws:logs:${local.region}:${local.account_id}:log-group:/aws/vendedlogs/vpn/platform-prod-*"] },
-      ]
-    }
-  }
-
-  service_principals = {
-    sns = {
-      service            = "sns.amazonaws.com"
-      actions            = ["kms:GenerateDataKey", "kms:Decrypt"]
-      source_accounts    = [local.account_id]
-      encryption_context = { "aws:sns:topicArn" = local.topic_arn }
-    }
-
-    alarms = {
-      service         = "cloudwatch.amazonaws.com"
-      actions         = ["kms:GenerateDataKey", "kms:Decrypt"]
-      source_accounts = [local.account_id]
-    }
-
-    events = {
-      service            = "events.amazonaws.com"
-      actions            = ["kms:GenerateDataKey", "kms:Decrypt"]
-      encryption_context = { "aws:sns:topicArn" = local.topic_arn }
-    }
-  }
-}
-
-module "alerts" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
-
-  application = "platform"
-  environment = "prod"
-  name        = "vpn-alerts"
-  kms_key_arn = module.kms.arn
-  publishers  = { alarms = "arn:aws:cloudwatch:${local.region}:${local.account_id}:alarm:*" }
-
-  policy_statements = {
-    EventBridge = {
-      actions            = ["SNS:Publish"]
-      service_principals = ["events.amazonaws.com"]
-      conditions         = [{ test = "StringEquals", variable = "aws:SourceAccount", values = [local.account_id] }]
-    }
-  }
-}
-
-module "hub" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/transit-gateway/hub?ref=<version>"
-
-  application     = "platform"
-  environment     = "prod"
-  name            = "hub"
-  amazon_side_asn = 64520
-  cidr_blocks     = ["10.255.0.0/24"]
-  route_tables    = ["offices"]
-
-  attachments = {
-    berlin      = { id = module.vpn_offices.attachment_ids["berlin"], type = "vpn", route_table = "offices", propagate_to = ["offices"] }
-    berlin-ipv6 = { id = module.vpn_offices.attachment_ids["berlin-ipv6"], type = "vpn", route_table = "offices", propagate_to = ["offices"] }
-    chennai     = { id = module.vpn_offices.attachment_ids["chennai"], type = "vpn", route_table = "offices", propagate_to = ["offices"] }
-    datacenter  = { id = module.vpn_offices.attachment_ids["datacenter"], type = "vpn", route_table = "offices", propagate_to = ["offices"] }
-    munich      = { id = module.vpn_offices.attachment_ids["munich"], type = "vpn", route_table = "offices", propagate_to = ["offices"] }
-    warehouse   = { id = module.vpn_offices.attachment_ids["warehouse"], type = "vpn", route_table = "offices" }
-    branches    = { id = module.vpn_branches.concentrator_attachment_id, type = "vpn-concentrator", route_table = "offices", propagate_to = ["offices"] }
-  }
-
-  routes = {
-    warehouse = { route_table = "offices", cidr_block = "192.168.40.0/24", attachment = "warehouse" }
-  }
-}
-
-module "vpn_offices" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/vpn?ref=<version>"
-
-  application = "platform"
-  environment = "prod"
-  name        = "offices"
-  tags        = { Team = "network" }
-
-  target = {
-    type               = "transit_gateway"
-    transit_gateway_id = module.hub.id
-  }
-
-  connections = {
-    berlin = {
-      preshared_key_secret      = local.vpn_keys["berlin"]
-      ip_address                = "198.51.100.10"
-      bgp_asn                   = 4200000010
-      bandwidth                 = "large"
-      tunnel_inside_cidr_blocks = ["169.254.10.0/30", "169.254.10.4/30"]
-      tags                      = { Office = "berlin" }
-
-      tunnel_options = {
-        encryption_algorithms = ["AES256-GCM-16"]
-        integrity_algorithms  = ["SHA2-384", "SHA2-512"]
-        dh_groups             = [20, 21]
-        startup_action        = "start"
-        dpd_timeout_action    = "restart"
-        dpd_timeout_seconds   = 40
-        replay_window_size    = 2048
-        maintenance_control   = true
-      }
-    }
-
-    berlin-ipv6 = {
-      preshared_key_secret           = local.vpn_keys["berlin"]
-      ip_address                     = "198.51.100.10"
-      bgp_asn                        = 4200000010
-      ip_version                     = "ipv6"
-      office_cidr_block              = "2001:db8:10::/48"
-      aws_cidr_block                 = "2001:db8:20::/48"
-      tunnel_inside_ipv6_cidr_blocks = ["fd12:3456:789a::/126", "fd12:3456:789a::4/126"]
-    }
-
-    chennai = {
-      preshared_key_secret = local.vpn_keys["chennai"]
-      ip_address           = "203.0.113.20"
-      bgp_asn              = 65020
-      acceleration         = true
-    }
-
-    munich = {
-      bgp_asn         = 65025
-      certificate_arn = "arn:aws:acm:eu-west-1:111122223333:certificate/1a2b3c4d-1a2b-4c3d-8e4f-1a2b3c4d5e6f"
-    }
-
-    datacenter = {
-      preshared_key_secret = local.vpn_keys["datacenter"]
-      ip_address           = "10.250.0.10"
-      bgp_asn              = 65030
-      direct_connect       = { attachment_id = "tgw-attach-0123456789abcdef0" }
-    }
-
-    warehouse = {
-      preshared_key_secret = local.vpn_keys["warehouse"]
-      ip_address           = "203.0.113.40"
-      routing              = "static"
-      office_cidr_block    = "192.168.40.0/24"
-      aws_cidr_block       = "10.0.0.0/8"
-
-      tunnel_options = {
-        ike_versions            = ["ikev1"]
-        encryption_algorithms   = ["AES128"]
-        integrity_algorithms    = ["SHA1"]
-        dh_groups               = [2]
-        phase1_lifetime_seconds = 14400
-        phase2_lifetime_seconds = 1800
-        rekey_margin_seconds    = 300
-      }
-    }
-  }
-
-  tunnel_logs = { create = true, types = ["tunnel", "bgp"], retention_in_days = 7 }
-  encryption  = "customer_key"
-  kms_key_arn = module.kms.arn
-
-  alarms = {
-    create        = true
-    sns_topic_arn = module.alerts.arn
-    disabled      = ["warehouse_tunnel_down"]
-    thresholds    = { berlin_bytes_in = 50000000000, berlin_bytes_out = 50000000000 }
-  }
-
-  alerts = {
-    replaced = { sns_topic_arn = module.alerts.arn, events = ["tunnel_replaced"] }
-    updates  = { sns_topic_arn = module.alerts.arn, events = ["update_available"], enabled = true }
-  }
-}
-
-module "vpn_branches" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/vpn?ref=<version>"
-
-  application = "platform"
-  environment = "prod"
-  name        = "branches"
-
-  target = {
-    type               = "vpn_concentrator"
-    transit_gateway_id = module.hub.id
-  }
-
-  connections = {
-    paris = {
-      ip_address           = "203.0.113.51"
-      bgp_asn              = 65051
-      preshared_key_secret = local.vpn_keys["paris"]
-    }
-
-    rome = {
-      ip_address           = "203.0.113.52"
-      bgp_asn              = 65052
-      preshared_key_secret = local.vpn_keys["rome"]
-    }
-  }
-
-  alarms = {
-    create        = true
-    sns_topic_arn = module.alerts.arn
-    thresholds    = { paris_bandwidth = 80000000, rome_bandwidth = 80000000 }
-  }
-}
-
-module "vpc" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/vpc?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "main"
-  cidr_block  = "10.20.0.0/16"
-  encryption  = "aws_key"
-
-  subnets = {
-    app  = { type = "private", cidr_blocks = { eu-west-1a = "10.20.0.0/24", eu-west-1b = "10.20.1.0/24" } }
-    data = { type = "isolated", cidr_blocks = { eu-west-1a = "10.20.2.0/24", eu-west-1b = "10.20.3.0/24" } }
-  }
-}
-
-module "vpn_shop" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/vpn?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "offices"
-
-  target = {
-    type            = "virtual_private_gateway"
-    vpc_id          = module.vpc.id
-    amazon_side_asn = 64521
-  }
-
-  connections = {
-    berlin = {
-      ip_address           = "198.51.100.10"
-      bgp_asn              = 65010
-      preshared_key_secret = local.vpn_keys["berlin"]
-    }
-
-    madrid = {
-      ip_address           = "198.51.100.60"
-      routing              = "static"
-      static_routes        = ["192.168.60.0/24"]
-      preshared_key_secret = local.vpn_keys["madrid"]
-    }
-  }
-
-  routes      = { route_table_ids = module.vpc.route_table_ids }
-  tunnel_logs = { create = true }
-  encryption  = "aws_key"
-}
-
-module "vpn_shop_fixed_routes" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/vpn?ref=<version>"
-
-  application = "shop"
-  environment = "staging"
-  name        = "offices"
-  target      = { type = "virtual_private_gateway", vpc_id = "vpc-0123456789abcdef0" }
-
-  connections = {
-    berlin = {
-      ip_address = "198.51.100.10"
-      bgp_asn    = 65010
-
-      preshared_key_secret = {
-        arn         = "arn:aws:secretsmanager:eu-west-1:444455556666:secret:offices-AbCdEf"
-        tunnel1_key = "berlin_1"
-        tunnel2_key = "berlin_2"
-      }
-    }
-  }
-
-  routes = {
-    route_table_ids         = { app = "rtb-0123456789abcdef0" }
-    destination_cidr_blocks = ["192.168.0.0/16"]
-  }
-}
-
-module "vpn_cloud_wan" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/vpn?ref=<version>"
-
-  application = "platform"
-  environment = "prod"
-  name        = "wan"
-  target      = { type = "cloud_wan", core_network_id = "core-network-0123456789abcdef0" }
-
-  connections = {
-    lisbon = {
-      ip_address           = "203.0.113.70"
-      bgp_asn              = 65070
-      tags                 = { segment = "offices" }
-      preshared_key_secret = local.vpn_keys["lisbon"]
-    }
-  }
-}
-```
-
 These cannot be combined, and fail at plan: `large` with `acceleration`; `direct_connect` with `acceleration`; `static`, IPv6
 and large tunnels with the targets that do not take them; `preshared_key_secret` with `certificate_arn`; `kms_key_arn` with `aws_key`.
 
@@ -828,7 +486,7 @@ and large tunnels with the targets that do not take them; `preshared_key_secret`
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | --- |
 | `application` | First part of the name. | `string` | `**Required**` | Yes |
-| `environment` | `dev`, `staging` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
+| `environment` | `sandbox`, `dev`, `test`, `qa`, `uat`, `staging`, `preprod` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
 | `name` | Last part of the name. Letters, digits and `_ . -`. | `string` | `**Required**` | Yes |
 | `tags` | Extra tags, at most 46, without empty values. `Application`, `Environment`, `Name` and `ManagedBy` always win. | `map(string)` | `{}` | No |
 | `target` | Where the VPN ends: `{ type, vpc_id, amazon_side_asn, transit_gateway_id, core_network_id }`. See [Choosing the target](#choosing-the-target). | `object({...})` | `**Required**` | Yes |
@@ -926,16 +584,16 @@ and then creates a virtual private gateway on a VPC and a concentrator. How to r
 
 ## AWS References
 
-- How it works: https://docs.aws.amazon.com/vpn/latest/s2svpn/how_it_works.html
-- Tunnel options: https://docs.aws.amazon.com/vpn/latest/s2svpn/VPNTunnels.html
-- The connection in CloudFormation: https://docs.aws.amazon.com/AWSCloudFormation/latest/TemplateReference/aws-resource-ec2-vpnconnection.html
-- References to a secret: https://docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/dynamic-references-secretsmanager.html
-- Where AWS keeps the keys: https://aws.amazon.com/blogs/networking-and-content-delivery/aws-site-to-site-vpn-secure-pre-shared-key-psk-management-with-aws-secrets-manager
-- A secret in another account: https://docs.aws.amazon.com/secretsmanager/latest/userguide/auth-and-access_examples_cross.html
-- What interrupts a tunnel: https://docs.aws.amazon.com/vpn/latest/s2svpn/endpoint-replacements.html
-- Moving to another gateway: https://docs.aws.amazon.com/AWSEC2/latest/APIReference/API_ModifyVpnConnection.html
-- Concentrators: https://docs.aws.amazon.com/vpn/latest/s2svpn/vpn-concentrator.html
-- Private VPN: https://docs.aws.amazon.com/vpn/latest/s2svpn/private-ip-dx.html
-- Cloud WAN: https://docs.aws.amazon.com/network-manager/latest/cloudwan/cloudwan-s2s-vpn-attachment.html
-- Alarms: https://docs.aws.amazon.com/vpn/latest/s2svpn/creating-alarms-vpn.html
-- Health messages: https://docs.aws.amazon.com/vpn/latest/s2svpn/monitoring-vpn-health-events.html
+- How it works: <https://docs.aws.amazon.com/vpn/latest/s2svpn/how_it_works.html>
+- Tunnel options: <https://docs.aws.amazon.com/vpn/latest/s2svpn/VPNTunnels.html>
+- The connection in CloudFormation: <https://docs.aws.amazon.com/AWSCloudFormation/latest/TemplateReference/aws-resource-ec2-vpnconnection.html>
+- References to a secret: <https://docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/dynamic-references-secretsmanager.html>
+- Where AWS keeps the keys: <https://aws.amazon.com/blogs/networking-and-content-delivery/aws-site-to-site-vpn-secure-pre-shared-key-psk-management-with-aws-secrets-manager>
+- A secret in another account: <https://docs.aws.amazon.com/secretsmanager/latest/userguide/auth-and-access_examples_cross.html>
+- What interrupts a tunnel: <https://docs.aws.amazon.com/vpn/latest/s2svpn/endpoint-replacements.html>
+- Moving to another gateway: <https://docs.aws.amazon.com/AWSEC2/latest/APIReference/API_ModifyVpnConnection.html>
+- Concentrators: <https://docs.aws.amazon.com/vpn/latest/s2svpn/vpn-concentrator.html>
+- Private VPN: <https://docs.aws.amazon.com/vpn/latest/s2svpn/private-ip-dx.html>
+- Cloud WAN: <https://docs.aws.amazon.com/network-manager/latest/cloudwan/cloudwan-s2s-vpn-attachment.html>
+- Alarms: <https://docs.aws.amazon.com/vpn/latest/s2svpn/creating-alarms-vpn.html>
+- Health messages: <https://docs.aws.amazon.com/vpn/latest/s2svpn/monitoring-vpn-health-events.html>

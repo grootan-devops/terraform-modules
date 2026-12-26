@@ -4,7 +4,48 @@ Brings a website, an app or an API close to its visitors, over HTTPS, and keeps 
 
 With only the required inputs you get a site for a private S3 bucket: HTTPS only, HTTP/3, security headers, and copies that live as long as the files say.
 
-### Architecture & Managed Resources
+## At a glance
+
+| Fact | Value |
+| --- | --- |
+| Layer | `app` |
+| Create it | One for each website or app with its own names |
+| Price while idle | None. You pay for requests and traffic |
+
+## Connects to
+
+| Input | From | What for |
+| --- | --- | --- |
+| `origins[*].domain_name` | `storage/s3/standard` `bucket_regional_domain_name`, `network/load-balancer` `dns_name` | Where the content comes from |
+| `origins[*].arn` | `network/load-balancer` `arn` | A private load balancer, reached without the internet |
+| `certificate_arn` | `security/acm` `arn` | HTTPS with your names. The certificate must be in `us-east-1` |
+| `web_acl_arn` | `network/waf` `arn` | Blocks attacks. The web ACL needs the scope `cloudfront` |
+| `logs.bucket_arn` | `storage/s3/standard` `arn` | A log of each request, in a bucket |
+| `realtime_logs[*].stream_arn` | `analytics/kinesis` `arn` | A log within seconds |
+| `kms_key_arn` | `security/kms` `arn` | Encrypts the log in CloudWatch |
+| `alarms.sns_topic_arn` | `integration/sns` `arn` | Who gets the alarms |
+
+## Used by
+
+| Output | Goes to |
+| --- | --- |
+| `arn` | `compute/lambda-web` `callers[*].cloudfront_distribution_arns`, `observability/cloudwatch/export` `log_sources[*].resource_arn`, `observability/cloudwatch/network-monitoring` `internet_monitors[*].resource_arns` |
+| `domain_name` | `network/route53/zone` `records[*].alias.name` |
+| `hosted_zone_id` | `network/route53/zone` `records[*].alias.zone_id` |
+
+## Values by environment
+
+| Input | dev | uat | preprod | prod |
+| --- | --- | --- | --- | --- |
+| `edge_locations` | `"cheapest"` | `"cheapest"` | `"all"` | `"all"` |
+| `logs.create` | `true` | `true` | `true` | `true` |
+| `logs.retention_in_days` | `3` | `14` | `30` | `90` |
+| `extra_metrics` | `false` | `false` | `true` | `true` |
+| `alarms.create` | `false` | `true` | `true` | `true` |
+
+HTTPS, the oldest TLS version, the security headers and the web ACL are the same in every environment. Test a change of prod with `staging` and `rollout`.
+
+## Architecture & Managed Resources
 
 ```mermaid
 flowchart LR
@@ -41,7 +82,7 @@ flowchart LR
 | `aws_cloudfront_realtime_log_config.this`, `module.realtime_role` | One per entry. **Paid** | `realtime_logs` |
 | `module.alarms` ([`observability/cloudwatch/alarm`](../../observability/cloudwatch/alarm/README.md)) | Off | `alarms.create` |
 
-#### Origins
+### Origins
 
 | `type` | For | Who else can reach it |
 | --- | --- | --- |
@@ -52,7 +93,7 @@ flowchart LR
 
 A bucket with your own KMS key also needs `kms:Decrypt` for `cloudfront.amazonaws.com` in the key policy, limited to the ARN of the site.
 
-#### Rules for addresses
+### Rules for addresses
 
 `default_behavior` counts for everything, and `behaviors` for some paths, in their order.
 
@@ -65,7 +106,7 @@ A bucket with your own KMS key also needs `kms:Decrypt` for `cloudfront.amazonaw
 
 Each of the first three also takes a label of your own policies. **`cache` with a page that differs for each person shows it to others:** leave it `off`, or put the cookie into the cache policy.
 
-#### Try a change first
+### Try a change first
 
 1. Call the module a second time with `staging = true` and the changed settings.
 2. Apply. Then set `rollout = { staging_domain_name = module.staging.domain_name, percent = 5 }` in the first call. **AWS refuses `rollout` in the apply that makes the site.**
@@ -73,12 +114,12 @@ Each of the first three also takes a label of your own policies. **`cache` with 
 
 It does not work together with HTTP/3: set `http_version = "http2"` in both.
 
-#### Many customers
+### Many customers
 
 With `type = "multi_tenant"` all customers share origins and rules, and each has own domains, certificate, countries and web ACL. `{{customer}}` in `path` or `domain_name` of an origin takes the value of `parameters`.
 The domains of a tenant point to `routing_endpoints` of its connection group. **Certificates of AWS (`managed_certificate`) need this DNS record first.**
 
-#### Accounts and Regions
+### Accounts and Regions
 
 | Need | How |
 | --- | --- |
@@ -89,7 +130,7 @@ The domains of a tenant point to `routing_endpoints` of its connection group. **
 
 Simplest is to call the module with a provider in us-east-1. Without `logs` and `alarms` any Region works.
 
-#### What this module cannot set
+### What this module cannot set
 
 Checked with provider 6.75.0 on 2026-12-25.
 
@@ -100,7 +141,7 @@ Checked with provider 6.75.0 on 2026-12-25.
 
 Left out because AWS calls it old: origin access identities (`aws_cloudfront_origin_access_identity`), `forwarded_values`, signers by account, logs to a bucket with ACL, and TLS below 1.2.
 
-### Security & Compliance Guardrails
+## Security & Compliance Guardrails
 
 - HTTP is sent to HTTPS, and origins are asked only with TLS 1.2 unless you choose `protocol`.
 - Security headers are on for every address.
@@ -108,7 +149,7 @@ Left out because AWS calls it old: origin access identities (`aws_cloudfront_ori
 - `field_encryption` hides fields from everything but the app with the private key. Private keys never come into Terraform.
 - The scanner rules `AWS-0010` (logs) and `AWS-0011` (web ACL) are skipped: both cost money, and are your choice.
 
-#### Baseline features
+### Baseline features
 
 | Feature | Behaviour |
 | --- | --- |
@@ -124,7 +165,7 @@ Left out because AWS calls it old: origin access identities (`aws_cloudfront_ori
 | Secrets | None. `headers` of an origin are readable in the state: no passwords there. |
 | Cost | By traffic and requests: [prices](https://aws.amazon.com/cloudfront/pricing/). `edge_locations = "cheapest"` costs less. |
 
-#### Alarms
+### Alarms
 
 | Alarm | Fires at | What to do |
 | --- | --- | --- |
@@ -142,199 +183,20 @@ Left out because AWS calls it old: origin access identities (`aws_cloudfront_ori
 
 Checked on 2026-12-25: no resource is deprecated in provider 6.75.0. The sandbox test has not run in AWS yet.
 
-## Usage Examples
+## Usage Example
 
-### Minimal Working Example
-
-```hcl
-provider "aws" {
-  region = "eu-west-1"
-}
-
-module "site" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/cloudfront?ref=<version>"
-
-  application = "shop"
-  environment = "dev"
-  name        = "site"
-  origins = {
-    files = { type = "s3", domain_name = "shop-dev-site.s3.eu-west-1.amazonaws.com" }
-  }
-}
-```
-
-### Complete Production Example
+The code: [`examples/main.tf`](examples/main.tf).
 
 An app in a bucket, a private API, a function, a web ACL, own headers, redirects from a table, logs, alarms and DNS.
 
 These cannot be combined: `single_page_app` and pages for 403 or 404; `only` and `except` in `countries`; `staging` and `domain_names` or `rollout`; `multi_tenant` and the inputs that say "only for type standard".
-
-```hcl
-provider "aws" {
-  region = "eu-west-1"
-}
-
-provider "aws" {
-  alias  = "us_east_1"
-  region = "us-east-1"
-}
-
-module "files" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/s3/standard?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "site-files"
-  encryption  = "aws_key"
-
-  policy_statements = {
-    CloudFront = {
-      actions           = ["s3:GetObject"]
-      resource_suffixes = ["/*"]
-      principals        = [{ type = "Service", identifiers = ["cloudfront.amazonaws.com"] }]
-      conditions        = [{ test = "StringEquals", variable = "aws:SourceArn", values = [module.site.arn] }]
-    }
-  }
-}
-
-module "certificate" {
-  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/acm?ref=<version>"
-  providers = { aws = aws.us_east_1 }
-
-  application = "shop"
-  environment = "prod"
-  name        = "site"
-  domain_name = "www.example.com"
-  zone_id     = "Z0123456789ABCDEFGHIJ"
-}
-
-module "kms" {
-  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-  providers = { aws = aws.us_east_1 }
-
-  application = "shop"
-  environment = "prod"
-  name        = "site"
-  key_policy_statements = {
-    logs = {
-      principals = { Service = ["logs.us-east-1.amazonaws.com"] }
-      actions    = ["kms:Encrypt", "kms:Decrypt", "kms:ReEncryptFrom", "kms:ReEncryptTo", "kms:GenerateDataKey", "kms:GenerateDataKeyWithoutPlaintext", "kms:DescribeKey"]
-      conditions = [{ test = "ArnLike", variable = "kms:EncryptionContext:aws:logs:arn", values = ["arn:aws:logs:us-east-1:111122223333:log-group:/aws/vendedlogs/cloudfront/shop-prod-*"] }]
-    }
-  }
-
-  service_principals = {
-    alarms = {
-      service         = "cloudwatch.amazonaws.com"
-      actions         = ["kms:GenerateDataKey", "kms:Decrypt"]
-      source_accounts = ["111122223333"]
-    }
-  }
-}
-
-module "waf" {
-  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/waf?ref=<version>"
-  providers = { aws = aws.us_east_1 }
-
-  application = "shop"
-  environment = "prod"
-  name        = "site"
-  scope       = "cloudfront"
-}
-
-module "alerts" {
-  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
-  providers = { aws = aws.us_east_1 }
-
-  application = "shop"
-  environment = "prod"
-  name        = "site-alerts"
-  kms_key_arn = module.kms.arn
-  publishers  = { alarms = "arn:aws:cloudwatch:us-east-1:111122223333:alarm:*" }
-}
-
-module "site" {
-  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/cloudfront?ref=<version>"
-  providers = { aws = aws.us_east_1 }
-
-  application     = "shop"
-  environment     = "prod"
-  name            = "site"
-  domain_names    = ["www.example.com"]
-  certificate_arn = module.certificate.arn
-  web_acl_arn     = module.waf.arn
-  single_page_app = true
-
-  origins = {
-    files = { type = "s3", domain_name = module.files.bucket_regional_domain_name }
-    api   = { type = "private", domain_name = "api.example.com", arn = "arn:aws:elasticloadbalancing:eu-west-1:111122223333:loadbalancer/app/shop-prod-api/0123456789abcdef" }
-    price = { type = "lambda", domain_name = "abcdefghij0123456789.lambda-url.eu-west-1.on.aws", function_arn = "arn:aws:lambda:eu-west-1:111122223333:function:prices" }
-  }
-
-  default_behavior = { origin = "files", response_headers = "site", functions = { request = "redirects" } }
-
-  behaviors = [
-    { path = "/api/*", origin = "api" },
-    { path = "/prices", origin = "price", methods = "read", cache = "short" },
-  ]
-
-  cache_policies = {
-    short = { default_seconds = 60, max_seconds = 300, query_strings = ["product"] }
-  }
-
-  response_headers_policies = {
-    site = { content_security_policy = "default-src 'self'", frames = "DENY", hsts_subdomains = true }
-  }
-
-  key_value_stores = {
-    moved = { comment = "Old address to new address", values = { "/sale" = "/offers" } }
-  }
-
-  functions = {
-    redirects = {
-      key_value_store = "moved"
-      code            = <<-JS
-        import cf from 'cloudfront';
-        const moved = cf.kvs();
-        async function handler(event) {
-          const request = event.request;
-          if (await moved.exists(request.uri)) {
-            return { statusCode: 301, headers: { location: { value: await moved.get(request.uri) } } };
-          }
-          return request;
-        }
-      JS
-    }
-  }
-
-  logs        = { create = true, retention_in_days = 3 }
-  kms_key_arn = module.kms.arn
-  alarms      = { create = true, sns_topic_arn = module.alerts.arn }
-}
-
-module "zone" {
-  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/route53/zone?ref=<version>"
-  providers = { aws = aws, aws.us_east_1 = aws.us_east_1 }
-
-  application = "shop"
-  environment = "prod"
-  name        = "public"
-  domain_name = "example.com"
-  type        = "public"
-
-  records = {
-    www  = { description = "The shop", name = "www", type = "A", alias = { name = module.site.domain_name, zone_id = module.site.hosted_zone_id } }
-    www6 = { description = "The shop over IPv6", name = "www", type = "AAAA", alias = { name = module.site.domain_name, zone_id = module.site.hosted_zone_id } }
-  }
-}
-```
 
 ## Inputs Specification
 
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | --- |
 | `application` | First part of every name. | `string` | `**Required**` | Yes |
-| `environment` | `dev`, `staging` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
+| `environment` | `sandbox`, `dev`, `test`, `qa`, `uat`, `staging`, `preprod` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
 | `name` | Last part of every name. | `string` | `**Required**` | Yes |
 | `tags` | Extra tags, at most 46. | `map(string)` | `{}` | No |
 | `type` | `standard` or `multi_tenant`. | `string` | `"standard"` | No |

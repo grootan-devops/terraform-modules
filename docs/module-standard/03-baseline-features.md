@@ -1,4 +1,4 @@
-## 3. Baseline features
+# 3. Baseline features
 
 A feature is mandatory only where the AWS service supports it. If the service does not, leave it out:
 no input, no workaround, one line in the module README (for example "Backup: not supported by SQS").
@@ -17,7 +17,7 @@ That is not a gap, and a review does not flag it.
 | AWS Backup | Offered where there is no native recovery, off by default | 3.2 |
 | High availability | Offered, default stated in the README | 3.5 |
 
-### 3.0 The eleven points of every module
+## 3.0 The eleven points of every module
 
 Check every new or reworked module against all eleven points, in the code and not only in the README. The result is the table
 "Baseline features" in the README of the module, with one line for each point.
@@ -44,7 +44,7 @@ Check every new or reworked module against all eleven points, in the code and no
 account. It takes the ARN or ID as an input: `kms_key_arn` with `encryption`, the ARN of a secret with an optional version, and
 `backup`. Only `security/kms`, `security/secrets-manager` and `storage/backup` create these.
 
-### 3.1 Alarms
+## 3.1 Alarms
 
 Offered where the service publishes a metric worth acting on. Off by default.
 
@@ -81,7 +81,7 @@ variable "alarms" {
 - **EventBridge and an encrypted topic:** the key policy takes only `kms:EncryptionContext:aws:sns:topicArn` as the condition. AWS
   does not support `aws:SourceAccount` and `aws:SourceArn` there, and messages would not arrive.
 
-### 3.2 Backup and recovery
+## 3.2 Backup and recovery
 
 - **Native recovery is on by default**: point-in-time recovery, automated backups, snapshots or
   versioning, with a retention input.
@@ -92,7 +92,7 @@ variable "alarms" {
   retention).
 - Copies to another Region are never on by default.
 
-### 3.3 KMS
+## 3.3 KMS
 
 Encryption at rest is on by default with the caller's own key. The caller can choose the AWS key instead,
 or turn encryption off where the service allows it. Either one is a visible choice in the caller's code.
@@ -184,7 +184,7 @@ data "aws_kms_key" "this" {
 How `security/kms` itself builds key policies, grants and rotation is in
 [its README](../../modules/aws/security/kms/README.md).
 
-### 3.4 Identity and access
+## 3.4 Identity and access
 
 - The permissions that the module needs are one inline policy on the role. Policies of the caller are attached with `managed_policy_arns`.
 - Roles and policies are built from the module's inputs. No `*` in actions or resources unless the AWS
@@ -198,16 +198,16 @@ How `security/kms` itself builds key policies, grants and rotation is in
 - Where the service takes a role ARN, the caller can also bring an own role, and the module then creates none.
 - Modules create no SCP, RCP or account-wide deny.
 
-### 3.5 High availability
+## 3.5 High availability
 
 Where the service has a setting for it, expose it in the `ha` object (for example `ha.multi_az`) and
 state the default in the README. A service that is Regional by design has no `ha` input.
 
-### 3.6 Tags and naming
+## 3.6 Tags and naming
 
 See [12-naming-and-tagging.md](12-naming-and-tagging.md).
 
-### 3.7 Logging
+## 3.7 Logging
 
 A log group the module creates always has a retention period (`logging.retention_in_days`, 3 days by default) and is
 encrypted as `encryption` says (section 3.3). Logging is off by default; the exception is in
@@ -229,7 +229,7 @@ Logs use the `encryption` and `kms_key_arn` of the module, never a second key in
 the module creates the log group first, with `observability/cloudwatch/log-group`. If it is not known, the README says how to set the
 retention and the key by hand, and `TODO.md` has an item.
 
-### 3.8 Deletion protection
+## 3.8 Deletion protection
 
 Where AWS offers it, it is **on by default** and the caller can turn it off with one input. A final snapshot on destroy is also on
 by default where the service supports one.

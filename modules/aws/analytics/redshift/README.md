@@ -4,7 +4,59 @@ A data warehouse for SQL on much data. `type` chooses how it runs: `serverless`,
 
 With only the required inputs you get an encrypted, private serverless warehouse that takes only TLS, starts each query with 8 units of compute, never uses more than 32, and stops a query after 4 hours.
 
-### Architecture & Managed Resources
+## At a glance
+
+| Fact | Value |
+| --- | --- |
+| Layer | `data` |
+| Create it | One for the reports of an environment. A second one only when teams must not slow each other down |
+| Price while idle | `serverless`: storage only. `cluster`: each node by the hour |
+
+## Connects to
+
+| Input | From | What for |
+| --- | --- | --- |
+| `subnet_ids` | `network/vpc` `subnet_ids_by_zone` | A private tier in three zones |
+| `security_group_ids` | `network/security-group` `id` | Only report tools and jobs may connect |
+| `master_user.secret_arn` | `security/secrets-manager` `arn` | Password of the main user. You write the value |
+| `data_access.buckets[*].arn` | `storage/s3/standard` `arn` | Loads and saves files |
+| `data_access.table_buckets[*].arn` | `storage/s3/table` `arn` | Reads S3 Tables |
+| `data_access.kms_key_arns` | `security/kms` `arn` | Reads these encrypted files |
+| `integrations[*].source_arn` | `database/dynamodb` `arn`, `storage/s3/standard` `arn` | A live copy of a table, or of new files, without a job |
+| `cluster.backup_copy.kms_key_arn` | `security/kms` `arn` | A key in the other Region |
+| `data_access.stream_arns` | `analytics/kinesis` `arn` | Reads a stream directly |
+| `data_access.function_arns` | `compute/lambda` `arn` | Functions that SQL may call |
+| `data_access.secret_arns` | `security/secrets-manager` `arn` | Logins to other databases, for queries there |
+| `allowed_sources.arns` | `database/rds/aurora` `arn`, `database/rds/instance` `arn` | Live copies that `integrations` of the database module starts |
+| `serverless.custom_domain.certificate_arn` | `security/acm` `arn` | Your own address |
+| `backup.plan_id` | `storage/backup` `plan_ids` | Backups that nobody can delete |
+| `backup.role_arn` | `storage/backup` `role_arn` | The role for these backups |
+| `kms_key_arn` | `security/kms` `arn` | Encrypts data and backups |
+| `alarms.sns_topic_arn` | `integration/sns` `arn` | Who gets the alarms |
+| `alerts[*].sns_topic_arn` | `integration/sns` `arn` | Who hears of a problem with the warehouse |
+
+## Used by
+
+| Output | Goes to |
+| --- | --- |
+| `id` | `network/vpc-endpoint` `redshift_endpoints[*].cluster_name` |
+| `jdbc_url` | `analytics/firehose` `destination.redshift.jdbc_url` |
+| `namespace_arn` | `database/rds/aurora` `integrations[*].target_arn`, `database/rds/instance` `integrations[*].target_arn` |
+
+## Values by environment
+
+| Input | dev | uat | preprod | prod |
+| --- | --- | --- | --- | --- |
+| `serverless.base_capacity` | `4` | `8` | `8` | `32` |
+| `serverless.max_capacity` | `8` | `16` | `64` | `128` |
+| `max_query_seconds` | `900` | `3600` | `14400` | `14400` |
+| `logs.create` | `true` | `true` | `true` | `true` |
+| `logs.retention_days` | `3` | `14` | `30` | `90` |
+| `alarms.create` | `false` | `true` | `true` | `true` |
+
+These values are for `type = "serverless"`, best also for prod when nobody asks at night. `usage_limits` with `action = "stop"` in dev stops a surprise on the bill.
+
+## Architecture & Managed Resources
 
 ```mermaid
 flowchart LR
@@ -44,7 +96,7 @@ flowchart LR
 | `module.alarms` ([`observability/cloudwatch/alarm`](../../observability/cloudwatch/alarm/README.md)) | Both | Off | `alarms` |
 | `terraform_data.fixed`, `terraform_data.region` | Both | Always | Stop a changed `type` or `encryption`, and keep the names of roles |
 
-#### Serverless or cluster
+### Serverless or cluster
 
 | | `type = "serverless"` (default) | `type = "cluster"` |
 | --- | --- | --- |
@@ -60,7 +112,7 @@ Start with `serverless`. All other inputs and all outputs are the same. An input
 
 **`type` can never change for a running warehouse**: it would make a new, empty one and delete the old one, so the plan stops. To move, make a snapshot, make a second module call with the other type, restore, and then remove the first call. For a new cluster use `cluster.restore`, which also takes a serverless snapshot; into serverless restore with the AWS CLI.
 
-#### Choosing inputs
+### Choosing inputs
 
 | You need | Use |
 | --- | --- |
@@ -73,14 +125,14 @@ Start with `serverless`. All other inputs and all outputs are the same. An input
 | A copy of a DynamoDB table | `integrations` |
 | SQL as a step of a pipeline | `analytics/pipeline`: `redshift = { workgroup = { name = module.warehouse.id, arn = module.warehouse.arn }, ... }`, or `cluster = { ... }` |
 
-#### Cost of serverless
+### Cost of serverless
 
 - **`serverless.max_capacity` is your brake**: AWS never uses more units at the same time. It does not limit the hours.
 - **`usage_limits` limits the hours.** `{ type = "compute", amount = 40, period = "daily", action = "stop" }` refuses queries after 40 RPU-hours until the next day.
 - `base_capacity = 4` is the smallest size. It exists only in [some Regions](https://docs.aws.amazon.com/redshift/latest/mgmt/serverless-capacity.html), for up to 32 TB and about 100 columns in a table.
 - `price_performance` lets AWS choose the size. The console turns it on for new workgroups; the module keeps it off until you set it.
 
-#### Nodes of a cluster
+### Nodes of a cluster
 
 | `node_type` | `nodes` | Storage for each node |
 | --- | --- | --- |
@@ -94,7 +146,7 @@ Start with `serverless`. All other inputs and all outputs are the same. An input
 
 `cluster.schedules` pauses and resumes the cluster by the clock. A paused cluster costs only its storage. Nobody can use it, alarms get no data, and **an apply that changes the cluster fails until it runs again**.
 
-#### One for many, or one each?
+### One for many, or one each?
 
 A cluster has a fixed price for each hour, so share it where you can. A serverless warehouse has none, so one for each team costs little more.
 
@@ -106,36 +158,36 @@ A cluster has a fixed price for each hour, so share it where you can. A serverle
 
 To give data to another warehouse without a copy, use a datashare (`shares`).
 
-#### Who may do what
+### Who may do what
 
 - **The main user** has a password, only for setting up users and rights. Raise `password_version` after you change the secret.
 - **Everybody else logs in with IAM**: `client_policy_json` gives a password for a short time. The user in the database is `IAMR:<role name>`. It sees nothing until you `GRANT`.
 - `client_policy_json` allows results only of the own statements.
 - `role_arns` and the role of `data_access` count for SQL, not for people. Everybody who may use a role in SQL gets its rights: limit it with `GRANT ASSUMEROLE`.
 
-#### Network
+### Network
 
 - `vpc_routing` sends loads through your VPC. Turn on `gateway_endpoints = { s3 = { enabled = true } }` in `network/vpc`, or `COPY` waits and fails.
 - Glue, Kinesis, Secrets Manager and Bedrock then need an endpoint of `network/vpc-endpoint` or a NAT gateway.
 - The Data API works without a network connection to the warehouse.
 
-#### Zero-ETL
+### Zero-ETL
 
 1. Set `case_sensitive = true` before the first integration. A running cluster needs a restart after it.
 2. **RDS, Aurora:** put the ARN of the database into `allowed_sources.arns`, and `namespace_arn` into `integrations[*].target_arn` there. `namespace_arn` waits for the policy.
 3. **DynamoDB:** turn on point-in-time recovery, and allow `redshift.amazonaws.com` with `policy_statements` of `database/dynamodb`: `dynamodb:DescribeTable` and `dynamodb:ExportTableToPointInTime` on the table, `dynamodb:DescribeExport` on `<table>/export/*`, with `aws:SourceAccount` and `aws:SourceArn` `arn:aws:redshift:*:<account>:integration:*`.
 4. In SQL: `CREATE DATABASE orders FROM INTEGRATION '<integration ID>'`.
 
-#### Accounts and Regions
+### Accounts and Regions
 
 | Need | How |
 | --- | --- |
 | Create it in another account | `providers = { aws = aws.<alias> }`. The secret, key and subnets must be there too |
-| Use it from another account | `shares` for data. A role there cannot log in: let it assume a role here that has `client_policy_json`. For the network `cluster.endpoint_accounts`, `network/vpc-peering` or `network/transit-gateway/hub` |
+| Use it from another account | `shares` for data. A role there cannot log in: let it assume a role here that has `client_policy_json`. For the network `cluster.endpoint_accounts` and `redshift_endpoints` of `network/vpc-endpoint` there, `network/vpc-peering` or `network/transit-gateway/hub` |
 | Create it in another Region | `providers = { aws = aws.<alias> }` |
 | Copy it to other Regions | `cluster.backup_copy`. For serverless `backup`, with a plan of `storage/backup` that copies |
 
-#### What this module cannot set
+### What this module cannot set
 
 Checked with provider 6.75.0 on 2026-12-26.
 
@@ -150,7 +202,7 @@ Checked with provider 6.75.0 on 2026-12-26.
 | Login with IAM Identity Center | The provider can make the application (`aws_redshift_idc_application`, one for many warehouses) but cannot connect it. Use SQL: `CREATE IDENTITY PROVIDER ... TYPE AWSIDC` | - |
 | IPv6 addresses | AWS CLI | - |
 
-#### Not covered
+### Not covered
 
 | Left out | Reason |
 | --- | --- |
@@ -164,12 +216,12 @@ Checked with provider 6.75.0 on 2026-12-26.
 | Audit logs in a bucket | CloudWatch has the key and the retention |
 | Resource policy of the serverless API | AWS uses it only to share snapshots. `storage/backup` does this |
 
-#### What Terraform does not show
+### What Terraform does not show
 
 - Databases, users, `GRANT`s, tables and datashares: they live in the database.
 - Changes of the password that somebody makes with SQL.
 
-#### Lifecycle and recreation
+### Lifecycle and recreation
 
 | Change | Result |
 | --- | --- |
@@ -186,7 +238,7 @@ Checked with provider 6.75.0 on 2026-12-26.
 | Destroy of serverless | **All data and all recovery points are gone.** Make a snapshot first |
 | Destroy of a cluster | The snapshot `<warehouse>-final` stays. A second destroy with the same name fails until you delete it |
 
-### Security & Compliance Guardrails
+## Security & Compliance Guardrails
 
 - TLS is required by `require_ssl`. `fips = true` allows only FIPS.
 - The role of `data_access` trusts Redshift only for this account. Its two `*` resources are `kinesis:ListStreams` and `lakeformation:GetDataAccess`, for which AWS has nothing narrower, and both exist only when you ask for them.
@@ -194,7 +246,7 @@ Checked with provider 6.75.0 on 2026-12-26.
 - Zero-ETL is allowed only from the named sources, and may be started only by this account and `creator_arns`.
 - `useractivitylog` holds the text of each query, also with personal data in it.
 
-#### Key policy
+### Key policy
 
 A key of `security/kms` needs nothing more for the warehouse itself: AWS makes a grant for whoever creates it, who needs `kms:CreateGrant`, `kms:DescribeKey`, `kms:Decrypt` and `kms:GenerateDataKey`.
 
@@ -203,7 +255,7 @@ A key of `security/kms` needs nothing more for the warehouse itself: AWS makes a
 | `integrations` | `redshift.amazonaws.com` | `kms:CreateGrant`, `kms:Decrypt`, for `aws:SourceArn` `arn:aws:redshift:<region>:<account>:integration:*` |
 | `logs` | `logs.<region>.amazonaws.com` | As in the complete example |
 
-#### Baseline features
+### Baseline features
 
 | Feature | Behaviour |
 | --- | --- |
@@ -219,7 +271,7 @@ A key of `security/kms` needs nothing more for the warehouse itself: AWS makes a
 | Secrets | Only the ARN of yours. The password is never in the state |
 | Cost | See [Serverless or cluster](#serverless-or-cluster) and the [prices](https://aws.amazon.com/redshift/pricing/). Each entry of `endpoints` is paid by hour |
 
-#### Alarms
+### Alarms
 
 | Alarm | Type | Fires at | What to do |
 | --- | --- | --- | --- |
@@ -242,315 +294,26 @@ A key of `security/kms` needs nothing more for the warehouse itself: AWS makes a
 
 Checked on 2026-12-26: Redshift is on none of the AWS lists of ending services. Only Python functions in SQL ended on 2026-06-30: use Lambda (`data_access.function_arns`). The sandbox test has not run in AWS yet.
 
-## Usage Examples
+## Usage Example
 
-### Minimal Working Example
-
-A serverless warehouse.
-
-```hcl
-provider "aws" {
-  region = "eu-west-1"
-}
-
-module "warehouse" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/analytics/redshift?ref=<version>"
-
-  application        = "shop"
-  environment        = "dev"
-  name               = "reports"
-  kms_key_arn        = "arn:aws:kms:eu-west-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
-  security_group_ids = ["sg-0123456789abcdef0"]
-  subnet_ids         = ["subnet-0123456789abcdef0", "subnet-0123456789abcdef1", "subnet-0123456789abcdef2"]
-
-  master_user = {
-    name       = "warehouse_admin"
-    secret_arn = "arn:aws:secretsmanager:eu-west-1:111122223333:secret:shop-dev-warehouse-AbCdEf"
-  }
-}
-```
-
-### Complete Production Example
+The code: [`examples/main.tf`](examples/main.tf).
 
 A serverless warehouse with every shared input, and a cluster that is paused at night, with their network, key and files.
 
 These cannot be combined: `serverless` with type `cluster`, and `cluster` or `alerts` with type `serverless`; `integrations` with DynamoDB or `allowed_sources` without `case_sensitive`; `price_performance` and `base_capacity`, which then does not count; `master_user` and `cluster.restore`; `multi_az` with one node, and then `change_zone` does not count; the usage limit `spectrum` with `rg` nodes; `backup_copy.kms_key_arn` with `aws_key`.
-
-```hcl
-provider "aws" {
-  region = "eu-west-1"
-}
-
-provider "aws" {
-  alias  = "spare"
-  region = "eu-central-1"
-}
-
-module "kms" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "warehouse"
-
-  service_principals = {
-    zero-etl = {
-      service         = "redshift.amazonaws.com"
-      actions         = ["kms:CreateGrant", "kms:Decrypt"]
-      source_accounts = ["111122223333"]
-      source_arns     = ["arn:aws:redshift:eu-west-1:111122223333:integration:*"]
-    }
-    alarms = {
-      service         = "cloudwatch.amazonaws.com"
-      actions         = ["kms:GenerateDataKey", "kms:Decrypt"]
-      source_accounts = ["111122223333"]
-    }
-  }
-
-  key_policy_statements = {
-    logs = {
-      principals = { Service = ["logs.eu-west-1.amazonaws.com"] }
-      actions    = ["kms:Decrypt", "kms:DescribeKey", "kms:Encrypt", "kms:GenerateDataKey", "kms:GenerateDataKeyWithoutPlaintext", "kms:ReEncryptFrom", "kms:ReEncryptTo"]
-      conditions = [{ test = "ArnLike", variable = "kms:EncryptionContext:aws:logs:arn", values = ["arn:aws:logs:eu-west-1:111122223333:log-group:/aws/redshift/*"] }]
-    }
-  }
-}
-
-module "kms_spare" {
-  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-  providers = { aws = aws.spare }
-
-  application = "shop"
-  environment = "prod"
-  name        = "warehouse-spare"
-}
-
-module "vpc" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/vpc?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "warehouse"
-  cidr_block  = "10.0.0.0/16"
-  encryption  = "aws_key"
-
-  subnets = {
-    private = {
-      type        = "private"
-      cidr_blocks = { "eu-west-1a" = "10.0.10.0/24", "eu-west-1b" = "10.0.11.0/24", "eu-west-1c" = "10.0.12.0/24" }
-    }
-  }
-
-  gateway_endpoints = { s3 = { enabled = true }, dynamodb = { enabled = true } }
-}
-
-module "security_group" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/security-group?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "warehouse"
-  vpc_id      = module.vpc.id
-
-  ingress = {
-    sql = { cidr_ipv4 = "10.0.0.0/16", from_port = 5439, to_port = 5439, description = "SQL from the VPC" }
-  }
-}
-
-module "alerts" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "warehouse"
-  kms_key_arn = module.kms.arn
-  publishers  = { alarms = "arn:aws:cloudwatch:eu-west-1:111122223333:alarm:*" }
-}
-
-module "files" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/s3/standard?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "warehouse-files"
-  kms_key_arn = module.kms.arn
-}
-
-module "report_role" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
-
-  application      = "shop"
-  environment      = "prod"
-  name             = "reports"
-  trusted_services = ["lambda.amazonaws.com"]
-
-  inline_policies = {
-    use-warehouse = { json = module.warehouse.client_policy_json }
-  }
-}
-
-module "warehouse" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/analytics/redshift?ref=<version>"
-
-  type           = "serverless"
-  application    = "shop"
-  environment    = "prod"
-  name           = "reports"
-  warehouse_name = "shop-reports"
-  tags           = { Team = "data" }
-  database_name  = "analytics"
-
-  master_user = {
-    name              = "warehouse_admin"
-    secret_arn        = "arn:aws:secretsmanager:eu-west-1:111122223333:secret:shop-prod-warehouse-AbCdEf"
-    secret_version_id = null
-    password_version  = 1
-  }
-
-  serverless = {
-    base_capacity     = 8
-    max_capacity      = 64
-    price_performance = null
-    custom_domain     = { name = "warehouse.example.com", certificate_arn = "arn:aws:acm:eu-west-1:111122223333:certificate/1e5c4d8f-9a2b-4c3d-8e4f-6a7b8c9d0e1f" }
-  }
-
-  max_query_seconds = 3600
-
-  usage_limits = {
-    warn = { type = "compute", amount = 400, period = "monthly", action = "metric" }
-    stop = { type = "compute", amount = 40, period = "daily", action = "stop" }
-  }
-
-  subnet_ids         = values(module.vpc.subnet_ids_by_zone["private"])
-  security_group_ids = [module.security_group.id]
-  port               = 5439
-  vpc_routing        = true
-  public_access      = false
-
-  endpoints = {
-    offices = { subnet_ids = ["subnet-0123456789abcdef0", "subnet-0123456789abcdef1"], security_group_ids = ["sg-0123456789abcdef0"] }
-  }
-
-  encryption     = "customer_key"
-  kms_key_arn    = module.kms.arn
-  case_sensitive = true
-  fips           = false
-  parameters     = { auto_mv = "true" }
-  track          = "current"
-
-  data_access = {
-    buckets = {
-      load   = { arn = module.files.arn, prefix = "load/" }
-      unload = { arn = module.files.arn, prefix = "unload/", write = true }
-    }
-
-    read_databases           = ["shop_prod_bronze"]
-    write_databases          = ["shop_prod_exports"]
-    table_buckets            = { lake = { arn = "arn:aws:s3tables:eu-west-1:111122223333:bucket/shop-prod-lake", read = ["silver", "gold"] } }
-    stream_arns              = ["arn:aws:kinesis:eu-west-1:111122223333:stream/shop-prod-clicks"]
-    function_arns            = ["arn:aws:lambda:eu-west-1:111122223333:function:shop-prod-convert"]
-    secret_arns              = ["arn:aws:secretsmanager:eu-west-1:111122223333:secret:shop-prod-orders-reader-AbCdEf"]
-    model_arns               = ["arn:aws:bedrock:eu-west-1::foundation-model/amazon.nova-lite-v1:0"]
-    kms_key_arns             = [module.kms.arn]
-    lake_formation           = true
-    statements               = { ReadQueue = { actions = ["sqs:GetQueueUrl"], resources = ["arn:aws:sqs:eu-west-1:111122223333:shop-prod-orders"] } }
-    managed_policy_arns      = []
-    permissions_boundary_arn = "arn:aws:iam::111122223333:policy/platform-boundary"
-  }
-
-  role_arns = ["arn:aws:iam::111122223333:role/finance-files"]
-
-  integrations = {
-    carts = { source_arn = "arn:aws:dynamodb:eu-west-1:111122223333:table/shop-prod-carts" }
-  }
-
-  allowed_sources = {
-    arns         = ["arn:aws:rds:eu-west-1:111122223333:cluster:shop-prod-orders"]
-    creator_arns = ["arn:aws:iam::444455556666:root"]
-  }
-
-  shares          = { sales = { share = "sales", account_id = "444455556666", writes = false } }
-  received_shares = { stock = { arn = "arn:aws:redshift:eu-west-1:444455556666:datashare:2f6b1c3d-1111-4222-8333-444455556666/stock" } }
-  snapshots       = { before-upgrade = 30 }
-  backup          = { plan_id = "0a1b2c3d-1111-2222-3333-444455556666", role_arn = "arn:aws:iam::111122223333:role/backup" }
-
-  logs = { create = true, types = ["connectionlog", "userlog"], retention_days = 3 }
-
-  alarms = {
-    create        = true
-    sns_topic_arn = module.alerts.arn
-    disabled      = ["connections"]
-    thresholds    = { queries_failed = 20 }
-  }
-}
-
-module "finance" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/analytics/redshift?ref=<version>"
-
-  type        = "cluster"
-  application = "shop"
-  environment = "prod"
-  name        = "finance"
-  kms_key_arn = module.kms.arn
-
-  cluster = {
-    node_type             = "rg.xlarge"
-    nodes                 = 2
-    multi_az              = false
-    change_zone           = true
-    maintenance_window    = "sun:03:00-sun:04:00"
-    backup_retention_days = 14
-    backup_schedule       = ["rate(12 hours)"]
-    backup_copy           = { region = "eu-central-1", kms_key_arn = module.kms_spare.arn, retention_days = 7 }
-    final_snapshot        = true
-    endpoint_accounts     = { partner = { account_id = "444455556666", vpc_ids = ["vpc-0123456789abcdef0"] } }
-
-    schedules = {
-      evening = { action = "pause", schedule = "cron(0 20 ? * MON-FRI *)", enabled = true }
-      morning = { action = "resume", schedule = "cron(0 5 ? * MON-FRI *)" }
-    }
-
-    schedule_role = {
-      managed_policy_arns      = []
-      permissions_boundary_arn = "arn:aws:iam::111122223333:policy/platform-boundary"
-    }
-  }
-
-  master_user = {
-    name       = "finance_admin"
-    secret_arn = "arn:aws:secretsmanager:eu-west-1:111122223333:secret:shop-prod-finance-AbCdEf"
-  }
-
-  subnet_ids         = values(module.vpc.subnet_ids_by_zone["private"])
-  security_group_ids = [module.security_group.id]
-  data_access        = { buckets = { load = { arn = module.files.arn, prefix = "finance/" } }, kms_key_arns = [module.kms.arn] }
-  usage_limits       = { extra = { type = "concurrency_scaling", amount = 60, period = "daily", action = "stop" } }
-  logs               = { create = true, types = ["connectionlog"] }
-
-  alarms = {
-    create        = true
-    sns_topic_arn = module.alerts.arn
-    thresholds    = { cpu = 90 }
-  }
-
-  alerts = {
-    team = { sns_topic_arn = module.alerts.arn, events = ["management", "monitoring"], severity = "ERROR", enabled = true }
-  }
-}
-```
 
 ## Inputs Specification
 
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | --- |
 | `type` | serverless (default): you pay only while queries run. cluster: nodes that you choose, paid by hour. Cannot change for a running warehouse. | `string` | `"serverless"` | No |
-| `application` | First part of the name <application>-<environment>-<name>. Lowercase letters, digits and -. Cannot change for a running warehouse. | `string` | `**Required**` | Yes |
-| `environment` | Environment label: dev, staging or prod. No default depends on it. Cannot change for a running warehouse. | `string` | `**Required**` | Yes |
-| `name` | Last part of the name <application>-<environment>-<name>. Lowercase letters, digits and -. Cannot change for a running warehouse. | `string` | `**Required**` | Yes |
-| `warehouse_name` | Own name of the warehouse, for when <application>-<environment>-<name> is longer than 63 characters. Cannot change for a running warehouse. | `string` | `null` | No |
+| `application` | First part of the name `<application>-<environment>-<name>`. Lowercase letters, digits and -. Cannot change for a running warehouse. | `string` | `**Required**` | Yes |
+| `environment` | Environment label: sandbox, dev, test, qa, uat, staging, preprod or prod. No default depends on it. Cannot change for a running warehouse. | `string` | `**Required**` | Yes |
+| `name` | Last part of the name `<application>-<environment>-<name>`. Lowercase letters, digits and -. Cannot change for a running warehouse. | `string` | `**Required**` | Yes |
+| `warehouse_name` | Own name of the warehouse, for when `<application>-<environment>-<name>` is longer than 63 characters. Cannot change for a running warehouse. | `string` | `null` | No |
 | `tags` | Additional tags. At most 46. The governance tags Application, Environment, Name and ManagedBy always win. | `map(string)` | `{}` | No |
 | `serverless` | Only for type serverless. Compute in RPU, one is 16 GB of memory: base_capacity is where each query starts, 4 (few Regions, small data), 8 (default) to 512 in steps of 8, or to 1024 in steps of 32. max_capacity is the most that AWS adds under load (32). price_performance lets AWS choose the size in place of base_capacity: 1 is the cheapest, 25, 50, 75, and 100 the fastest. custom_domain is an own host name: name, and certificate_arn of its certificate in this Region; make a CNAME record from it to endpoint. | `object({...})` | `null` | No |
-| `cluster` | Only for type cluster. node_type (rg.large) and nodes (1) are the size; you pay for each node and hour. multi_az (false): nodes in two zones at the same time, twice the price. change_zone (true): AWS may move the cluster to another zone. schedules, by label, pause and resume it by the clock in UTC: action, schedule such as cron(0 20 ? * MON-FRI *), enabled. schedule_role: managed_policy_arns and permissions_boundary_arn of the role for that. endpoint_accounts, by label: account_id and vpc_ids (all) that may make a private entrance. maintenance_window such as sun:03:00-sun:04:00. backup_retention_days (7) of automatic snapshots, backup_schedule such as ["rate(12 hours)"], backup_copy to another Region: region, kms_key_arn there, retention_days (7). final_snapshot (true) makes <warehouse>-final on delete. restore makes a new cluster from a snapshot: snapshot_id or snapshot_arn, cluster, owner_account. | `object({...})` | `null` | No |
+| `cluster` | Only for type cluster. node_type (rg.large) and nodes (1) are the size; you pay for each node and hour. multi_az (false): nodes in two zones at the same time, twice the price. change_zone (true): AWS may move the cluster to another zone. schedules, by label, pause and resume it by the clock in UTC: action, schedule such as cron(0 20 ? *MON-FRI*), enabled. schedule_role: managed_policy_arns and permissions_boundary_arn of the role for that. endpoint_accounts, by label: account_id and vpc_ids (all) that may make a private entrance. maintenance_window such as sun:03:00-sun:04:00. backup_retention_days (7) of automatic snapshots, backup_schedule such as ["rate(12 hours)"], backup_copy to another Region: region, kms_key_arn there, retention_days (7). final_snapshot (true) makes `<warehouse>-final` on delete. restore makes a new cluster from a snapshot: snapshot_id or snapshot_arn, cluster, owner_account. | `object({...})` | `null` | No |
 | `database_name` | Name of the first database: lowercase letters, digits and _, at most 64. Make more databases with SQL. Cannot change for a running warehouse. | `string` | `"analytics"` | No |
 | `master_user` | Main user: name (cannot change later), secret_arn (your secret in Secrets Manager, as JSON with the key password, or only the password), secret_version_id (default: the newest) and password_version (raise it to send a new password). The password needs 8 to 64 characters with an uppercase letter, a lowercase letter and a digit, and is never in the state. Required, except with cluster.restore. | `object({...})` | `null` | Without `cluster.restore` |
 | `subnet_ids` | Private subnets of one VPC in at least three zones. Two zones are enough for serverless with vpc_routing = false, and for a cluster without multi_az. Serverless with vpc_routing needs free addresses in each: 9 for up to 8 units, 37 for 128. Subnets of another VPC need a new cluster. | `list(string)` | `**Required**` | Yes |
@@ -573,10 +336,10 @@ module "finance" {
 | `allowed_sources` | Who may send data here with zero-ETL: arns of RDS databases, Aurora clusters and DynamoDB tables, and creator_arns, roles or account roots of other accounts that may start it. This account may always. Taking an ARN out stops its copy. | `object({...})` | `{}` | No |
 | `shares` | Datashares that another account may read, by your own label: share (the name in CREATE DATASHARE), account_id, and writes = true when it may also write. The share must exist in the database first. | `map(object({...}))` | `{}` | No |
 | `received_shares` | Datashares of other accounts that this warehouse uses, by your own label: arn, which the other account gives you, and writes = true when it may also write. | `map(object({...}))` | `{}` | No |
-| `snapshots` | Snapshots by hand, by your own label, such as before-upgrade, to the days to keep it: 1 to 3653, or -1 for ever. The module makes <warehouse>-<label> once, and deletes it when you take the label out. They cost money. | `map(number)` | `{}` | No |
+| `snapshots` | Snapshots by hand, by your own label, such as before-upgrade, to the days to keep it: 1 to 3653, or -1 for ever. The module makes `<warehouse>-<label>` once, and deletes it when you take the label out. They cost money. | `map(number)` | `{}` | No |
 | `backup` | Adds the warehouse to an existing AWS Backup plan: plan_id, and role_arn of a role that may back up Redshift. Null (default) adds nothing. Create the plan with storage/backup. Use it with serverless: its recovery points last only 24 hours, and are gone with the warehouse. | `object({...})` | `null` | No |
 | `logs` | Audit logs in CloudWatch, off by default and paid by size. types: connectionlog (logins), userlog (changes of users) and useractivitylog (each query, with its text), all three by default. retention_days: 3 by default, 0 never ends. | `object({...})` | `{}` | No |
-| `alarms` | CloudWatch alarms, off by default: set create = true. Keys of both: connections (1600) and usage_<label> for each entry of usage_limits (80 percent of its amount). serverless: capacity (at serverless.max_capacity for 15 minutes), and only with a number in thresholds compute_seconds, queries_failed, queries_queued and stored_megabytes. cluster: unhealthy, cpu (80 percent), disk (80 percent), and only with a number commit_queue. | `object({...})` | `{}` | No |
+| `alarms` | CloudWatch alarms, off by default: set create = true. Keys of both: connections (1600) and `usage_<label>` for each entry of usage_limits (80 percent of its amount). serverless: capacity (at serverless.max_capacity for 15 minutes), and only with a number in thresholds compute_seconds, queries_failed, queries_queued and stored_megabytes. cluster: unhealthy, cpu (80 percent), disk (80 percent), and only with a number commit_queue. | `object({...})` | `{}` | No |
 | `alerts` | Messages about a cluster to an SNS topic, by your own label, off by default. Only for type cluster: AWS sends none for serverless. events: configuration, management, monitoring, pending and security, all by default. severity: ERROR (default) or INFO, which sends every event. enabled = false pauses it. The topic and its key must allow Redshift to send, see the README. | `map(object({...}))` | `{}` | No |
 
 ## Outputs Specification
@@ -620,15 +383,15 @@ module "finance" {
 
 ## AWS References
 
-- Serverless capacity: https://docs.aws.amazon.com/redshift/latest/mgmt/serverless-capacity.html
-- Serverless subnets: https://docs.aws.amazon.com/redshift/latest/mgmt/serverless-usage-considerations.html
-- Serverless backups: https://docs.aws.amazon.com/redshift/latest/mgmt/serverless-snapshots-recovery-points.html
-- Serverless metrics and logs: https://docs.aws.amazon.com/redshift/latest/mgmt/serverless-audit-logging.html
-- Nodes: https://docs.aws.amazon.com/redshift/latest/mgmt/working-with-clusters.html
-- Cluster snapshots: https://docs.aws.amazon.com/redshift/latest/mgmt/working-with-snapshots.html
-- Changing zones: https://docs.aws.amazon.com/redshift/latest/mgmt/managing-cluster-recovery.html
-- Pause and resume: https://docs.aws.amazon.com/redshift/latest/mgmt/rs-mgmt-pause-resume-cluster.html
-- Cluster metrics: https://docs.aws.amazon.com/redshift/latest/mgmt/metrics-listing.html
-- Zero-ETL rights: https://docs.aws.amazon.com/redshift/latest/mgmt/zero-etl-using.redshift-iam.html
-- Data API rights: https://docs.aws.amazon.com/redshift/latest/mgmt/data-api-iam.html
-- Private entrances: https://docs.aws.amazon.com/redshift/latest/mgmt/managing-cluster-cross-vpc.html
+- Serverless capacity: <https://docs.aws.amazon.com/redshift/latest/mgmt/serverless-capacity.html>
+- Serverless subnets: <https://docs.aws.amazon.com/redshift/latest/mgmt/serverless-usage-considerations.html>
+- Serverless backups: <https://docs.aws.amazon.com/redshift/latest/mgmt/serverless-snapshots-recovery-points.html>
+- Serverless metrics and logs: <https://docs.aws.amazon.com/redshift/latest/mgmt/serverless-audit-logging.html>
+- Nodes: <https://docs.aws.amazon.com/redshift/latest/mgmt/working-with-clusters.html>
+- Cluster snapshots: <https://docs.aws.amazon.com/redshift/latest/mgmt/working-with-snapshots.html>
+- Changing zones: <https://docs.aws.amazon.com/redshift/latest/mgmt/managing-cluster-recovery.html>
+- Pause and resume: <https://docs.aws.amazon.com/redshift/latest/mgmt/rs-mgmt-pause-resume-cluster.html>
+- Cluster metrics: <https://docs.aws.amazon.com/redshift/latest/mgmt/metrics-listing.html>
+- Zero-ETL rights: <https://docs.aws.amazon.com/redshift/latest/mgmt/zero-etl-using.redshift-iam.html>
+- Data API rights: <https://docs.aws.amazon.com/redshift/latest/mgmt/data-api-iam.html>
+- Private entrances: <https://docs.aws.amazon.com/redshift/latest/mgmt/managing-cluster-cross-vpc.html>

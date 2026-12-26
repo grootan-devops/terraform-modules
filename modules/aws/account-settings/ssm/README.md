@@ -8,7 +8,32 @@ left alone until you set it.
 **The first apply overwrites what the account has now. Destroy does not bring the old values back**, see
 [Destroy and removing a setting](#destroy-and-removing-a-setting).
 
-### Architecture & Managed Resources
+## At a glance
+
+| Fact | Value |
+| --- | --- |
+| Layer | `account` |
+| Create it | Once for each account and Region |
+| Price while idle | None |
+
+## Connects to
+
+| Input | From | What for |
+| --- | --- | --- |
+| `session_manager.output.bucket_name` | `storage/s3/standard` `id` | What people typed on servers |
+| `session_manager.output.kms_key_arn` | `security/kms` `arn` | Encrypts it |
+| `default_patch_baselines[*]` | `security/ssm/patching` `patch_baseline_ids` | Which patches all servers get |
+| `kms_key_arn` | `security/kms` `arn` | Encrypts sessions and logs |
+
+## Used by
+
+No other module takes an output of this one yet.
+
+## Values by environment
+
+`session_access` says by the tag `Environment` who may open a session: developers in dev, only the people on call in prod.
+
+## Architecture & Managed Resources
 
 ```mermaid
 flowchart LR
@@ -36,7 +61,7 @@ flowchart LR
 
 The log group is set before the destination, and the role exists before its setting (`depends_on`).
 
-#### Choosing inputs
+### Choosing inputs
 
 `null` means: this module does not manage it.
 
@@ -51,7 +76,7 @@ The log group is set before the destination, and the role exists before its sett
 | `session_manager` | `null` | It replaces the settings that somebody made in the console | See [below](#settings-of-session-manager) |
 | `session_logs`, `automation_logs` | `{}` | Logs are off by default | |
 
-#### Manage every EC2 instance
+### Manage every EC2 instance
 
 `default_host_management = {}` turns on the Default Host Management Configuration. Every EC2 instance of this account and Region is then a managed
 node: patches, inventory and sessions work, without a role for each instance.
@@ -63,7 +88,7 @@ node: patches, inventory and sessions work, without a role for each instance.
 - **Everybody who may call `ssm:StartSession` without a limit can reach all instances.** Check these policies first.
 - For all accounts of an organization AWS has a type of Quick Setup. Or call this module in each account.
 
-#### Settings of Session Manager
+### Settings of Session Manager
 
 They count for every session of the Region: the console and `aws ssm start-session` use this one document. So a person needs only:
 
@@ -84,7 +109,7 @@ aws ssm start-session --target i-0123456789abcdef0
 - With `run_as_user` the user must exist on every Linux and macOS node. A tag `SSMSessionRunAs` on the role of a person wins.
 - `session_logs` has everything that is on the screen.
 
-#### Who may start a session
+### Who may start a session
 
 `session_access` makes one IAM policy for each label, in `session_user_policies_json`. Give it to the role of the people:
 
@@ -103,18 +128,18 @@ session_access = {
 - Port forwarding and SSH use other documents of AWS, so this policy does not allow them. Such sessions have no log.
 - Another policy with `ssm:StartSession` on `*` still opens every node: Allow does not take rights away.
 
-#### Logs of runbooks
+### Logs of runbooks
 
 `automation_logs = { create = true }` keeps the output of the scripts in runbooks (`aws:executeScript`) of the whole Region. The role of each runbook needs
 `automation_log_policy_json`. For the runbooks of AWS, the role or user that starts them needs it. It has `logs:CreateLogGroup` only for this log group,
 because AWS asks for it.
 
-#### Default patch baseline
+### Default patch baseline
 
 `default_patch_baselines = { AMAZON_LINUX_2023 = module.patching.patch_baseline_ids["linux"] }` makes your rules count for **every** node of this account and Region with that system,
 also those of other teams. Make the baseline with [`security/ssm/patching`](../../security/ssm/patching/README.md). It does not change a patch policy of Quick Setup.
 
-#### Destroy and removing a setting
+### Destroy and removing a setting
 
 | Setting | After a destroy, or after you remove the input |
 | --- | --- |
@@ -123,7 +148,7 @@ also those of other teams. Make the baseline with [`security/ssm/patching`](../.
 | `default_patch_baselines` | The baseline of AWS is the default again |
 | Log groups | Deleted with their logs |
 
-#### Accounts and Regions
+### Accounts and Regions
 
 | Need | How |
 | --- | --- |
@@ -132,7 +157,7 @@ also those of other teams. Make the baseline with [`security/ssm/patching`](../.
 | Create it in another Region | One call for each Region: `providers = { aws = aws.<alias> }`, with a key of that Region |
 | Copy it to other Regions | Not supported by AWS. Call the module in each Region that you use |
 
-#### Argument coverage
+### Argument coverage
 
 | Resource | Argument | Input |
 | --- | --- | --- |
@@ -145,7 +170,7 @@ also those of other teams. Make the baseline with [`security/ssm/patching`](../.
 | | `shellProfile` in the content | Always empty: commands at the start belong into the profile of the user on the server |
 | All | `region` | Not an input: the Region of the provider |
 
-#### Not covered
+### Not covered
 
 | Left out | Reason |
 | --- | --- |
@@ -154,7 +179,7 @@ also those of other teams. Make the baseline with [`security/ssm/patching`](../.
 | `/ssm/opsinsights/opscenter` | Insights of OpsCenter. No module here uses OpsCenter |
 | Just-in-time access to nodes | A feature with its own price, set up in the console |
 
-#### What this module cannot set
+### What this module cannot set
 
 The Terraform provider has no argument for these settings (checked with 6.75.0 on 2026-12-24).
 
@@ -162,17 +187,17 @@ The Terraform provider has no argument for these settings (checked with 6.75.0 o
 | --- | --- | --- |
 | Settings of remote desktop recording (`AWS::SSMGuiConnect::Preferences`) | Console, Fleet Manager | Only with just-in-time access |
 
-#### What Terraform does not show
+### What Terraform does not show
 
 - Which documents are public now: `aws ssm list-documents --filters Key=Owner,Values=Self`, and then `describe-document-permission`.
 
-### Security & Compliance Guardrails
+## Security & Compliance Guardrails
 
 - **Public documents are blocked by default.**
 - **The key is checked before anything is created:** enabled, yours, symmetric, and in the same account and Region.
 - Who can change these settings can open every server. Limit `ssm:UpdateServiceSetting` to the role that runs Terraform.
 
-#### Baseline features
+### Baseline features
 
 | Feature | Behaviour |
 | --- | --- |
@@ -198,25 +223,9 @@ The Terraform provider has no argument for these settings (checked with 6.75.0 o
 Tested with Terraform 1.17.3 and provider 6.75.0, without AWS: the sandbox test has not run yet. On 2026-12-24 none of the arguments
 in use was deprecated in the provider.
 
-## Usage Examples
+## Usage Example
 
-### Minimal Working Example
-
-```hcl
-provider "aws" {
-  region = "us-east-1"
-}
-
-module "ssm_settings" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/account-settings/ssm?ref=<version>"
-
-  application = "platform"
-  environment = "prod"
-  name        = "account"
-}
-```
-
-### Complete Production Example
+The code: [`examples/main.tf`](examples/main.tf).
 
 1. `ssm_settings` uses every input.
 2. `runbook_role` is a role for runbooks that may write to the log group, `orders_role` one for people of the team orders.
@@ -225,122 +234,12 @@ module "ssm_settings" {
 The policy `servers` must exist. All IDs are placeholders. `kms_key_arn` cannot be combined with `encryption = "aws_key"`, nor
 `default_host_management.role` with its other fields.
 
-```hcl
-provider "aws" {
-  region = local.region
-}
-
-provider "aws" {
-  alias  = "frankfurt"
-  region = "eu-central-1"
-}
-
-locals {
-  account_id = "111122223333"
-  region     = "us-east-1"
-}
-
-module "kms" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-
-  application = "platform"
-  environment = "prod"
-  name        = "sessions"
-
-  key_policy_statements = {
-    cloudwatch-logs = {
-      principals = { Service = ["logs.${local.region}.amazonaws.com"] }
-      actions    = ["kms:Encrypt", "kms:Decrypt", "kms:ReEncryptFrom", "kms:ReEncryptTo", "kms:GenerateDataKey", "kms:DescribeKey"]
-      conditions = [{ test = "ArnLike", variable = "kms:EncryptionContext:aws:logs:arn", values = ["arn:aws:logs:${local.region}:${local.account_id}:log-group:/aws/ssm/platform-prod-account/*"] }]
-    }
-  }
-}
-
-module "session_files" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/s3/standard?ref=<version>"
-
-  application = "platform"
-  environment = "prod"
-  name        = "sessions"
-  kms_key_arn = module.kms.arn
-  retention   = { delete_after_days = 90 }
-}
-
-module "ssm_settings" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/account-settings/ssm?ref=<version>"
-
-  application = "platform"
-  environment = "prod"
-  name        = "account"
-  tags        = { Team = "platform" }
-  encryption  = "customer_key"
-  kms_key_arn = module.kms.arn
-
-  public_document_sharing           = "block"
-  parameter_store_default_tier      = "Intelligent-Tiering"
-  parameter_store_higher_throughput = false
-  automation_adaptive_concurrency   = true
-
-  default_patch_baselines = { AMAZON_LINUX_2023 = "pb-0123456789abcdef0" }
-
-  default_host_management = {
-    managed_policy_arns      = ["arn:aws:iam::aws:policy/CloudWatchAgentServerPolicy"]
-    permissions_boundary_arn = "arn:aws:iam::${local.account_id}:policy/servers"
-  }
-
-  session_manager = {
-    idle_minutes = 15
-    max_minutes  = 120
-    run_as_user  = "ops"
-    output       = { bucket_name = module.session_files.id, prefix = "sessions/", kms_key_arn = module.kms.arn }
-  }
-
-  session_access = {
-    orders   = { Application = "shop" }
-    database = { Application = "shop", Role = "database" }
-  }
-
-  session_logs    = { create = true, retention_in_days = 3 }
-  automation_logs = { create = true, retention_in_days = 3 }
-}
-
-module "runbook_role" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
-
-  application      = "platform"
-  environment      = "prod"
-  name             = "runbooks"
-  trusted_services = ["ssm.amazonaws.com"]
-  trust_conditions = { "ssm.amazonaws.com" = { source_accounts = [local.account_id] } }
-  inline_policies  = { logs = { json = module.ssm_settings.automation_log_policy_json } }
-}
-
-module "orders_role" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
-
-  application        = "platform"
-  environment        = "prod"
-  name               = "orders-sessions"
-  trusted_principals = { account = { account_ids = [local.account_id], require_mfa = true } }
-  inline_policies    = { sessions = { json = module.ssm_settings.session_user_policies_json["orders"] } }
-}
-
-module "ssm_settings_frankfurt" {
-  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/account-settings/ssm?ref=<version>"
-  providers = { aws = aws.frankfurt }
-
-  application = "platform"
-  environment = "prod"
-  name        = "account"
-}
-```
-
 ## Inputs Specification
 
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | --- |
 | `application` | First part of the names of the role and log groups. Lowercase letters, digits and `-` | `string` | `**Required**` | Yes |
-| `environment` | `dev`, `staging` or `prod`. Changes no default | `string` | `**Required**` | Yes |
+| `environment` | `sandbox`, `dev`, `test`, `qa`, `uat`, `staging`, `preprod` or `prod`. Changes no default | `string` | `**Required**` | Yes |
 | `name` | Last part of the names. All three together have at most 60 characters | `string` | `**Required**` | Yes |
 | `tags` | Extra tags, at most 46. `Application`, `Environment`, `Name` and `ManagedBy` always win | `map(string)` | `{}` | No |
 | `encryption` | Key of sessions and logs: `customer_key` or `aws_key` | `string` | `"customer_key"` | No |
@@ -375,7 +274,7 @@ There is no `id` or `arn`: a setting belongs to the account and has no name of i
 | Any setting | In place, at once |
 | `session_manager` | The next session uses it. Running ones go on |
 
-#### What can fail
+### What can fail
 
 | You see | Cause | Do |
 | --- | --- | --- |
@@ -385,12 +284,12 @@ There is no `id` or `arn`: a setting belongs to the account and has no name of i
 | An instance does not appear | IMDSv1, an old agent, or an own role with `ssm:UpdateInstanceInformation` | [See above](#manage-every-ec2-instance) |
 | A plan shows a setting again and again | AWS writes the value in another way, such as `true` for `True` | Tell us: this is not confirmed without a run in AWS |
 
-#### Quotas
+### Quotas
 
 None for these settings. The document counts for the 500 documents of the account and Region. See
 [the limits](https://docs.aws.amazon.com/general/latest/gr/ssm.html).
 
-#### Sandbox test
+### Sandbox test
 
 `tests/sandbox` sets every value once, makes a second plan, and puts the defaults of AWS back. How to run it:
 [module standard, file 07](../../../../docs/module-standard/07-verification-and-rollout.md#run-the-sandbox-test).
@@ -405,11 +304,11 @@ None for these settings. The document counts for the 500 documents of the accoun
 
 ## AWS References
 
-- All settings: https://docs.aws.amazon.com/systems-manager/latest/APIReference/API_UpdateServiceSetting.html
-- Block public documents: https://docs.aws.amazon.com/systems-manager/latest/userguide/documents-ssm-sharing.html
-- Default Host Management: https://docs.aws.amazon.com/systems-manager/latest/userguide/fleet-manager-default-host-management-configuration.html
-- Policies for people: https://docs.aws.amazon.com/systems-manager/latest/userguide/getting-started-restrict-access-quickstart.html
-- Session settings: https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-schema.html
-- Throughput of Parameter Store: https://docs.aws.amazon.com/systems-manager/latest/userguide/parameter-store-throughput.html
-- Logs of runbooks: https://docs.aws.amazon.com/systems-manager/latest/userguide/automation-action-logging.html
-- Adaptive concurrency: https://docs.aws.amazon.com/systems-manager/latest/userguide/adaptive-concurrency.html
+- All settings: <https://docs.aws.amazon.com/systems-manager/latest/APIReference/API_UpdateServiceSetting.html>
+- Block public documents: <https://docs.aws.amazon.com/systems-manager/latest/userguide/documents-ssm-sharing.html>
+- Default Host Management: <https://docs.aws.amazon.com/systems-manager/latest/userguide/fleet-manager-default-host-management-configuration.html>
+- Policies for people: <https://docs.aws.amazon.com/systems-manager/latest/userguide/getting-started-restrict-access-quickstart.html>
+- Session settings: <https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-schema.html>
+- Throughput of Parameter Store: <https://docs.aws.amazon.com/systems-manager/latest/userguide/parameter-store-throughput.html>
+- Logs of runbooks: <https://docs.aws.amazon.com/systems-manager/latest/userguide/automation-action-logging.html>
+- Adaptive concurrency: <https://docs.aws.amazon.com/systems-manager/latest/userguide/adaptive-concurrency.html>

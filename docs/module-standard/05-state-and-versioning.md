@@ -1,4 +1,4 @@
-## 5. State safety and versioning
+# 5. State safety and versioning
 
 - `for_each` over `count` for every collection, keyed by stable strings.
 - **No backward compatibility is kept.** Renamed inputs, changed object shapes and removed options

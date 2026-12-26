@@ -690,7 +690,7 @@ run "bad_environment" {
 
 
   variables {
-    environment = "test"
+    environment = "production"
   }
 }
 

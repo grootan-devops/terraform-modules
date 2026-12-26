@@ -452,6 +452,105 @@ run "efs_write" {
   }
 }
 
+run "s3_files" {
+  command   = apply
+  state_key = "s3_files"
+
+  variables {
+    services = {
+      web = {
+        image   = "111122223333.dkr.ecr.us-east-1.amazonaws.com/shop/web:1.0"
+        volumes = { shared = { s3_files = { file_system_arn = "arn:aws:s3files:us-east-1:111122223333:file-system/fs-0123456789abcdef0", access_point_arn = "arn:aws:s3files:us-east-1:111122223333:file-system/fs-0123456789abcdef0/access-point/fsap-0123456789abcdef0" } } }
+        mounts  = { shared = { path = "/files" } }
+      }
+      reader = {
+        image   = "111122223333.dkr.ecr.us-east-1.amazonaws.com/shop/web:1.0"
+        volumes = { shared = { s3_files = { file_system_arn = "arn:aws:s3files:us-east-1:111122223333:file-system/fs-0123456789abcdef0", access_point_arn = "arn:aws:s3files:us-east-1:111122223333:file-system/fs-0123456789abcdef0/access-point/fsap-0123456789abcdef0" } } }
+        mounts  = { shared = { path = "/files", read_only = true } }
+      }
+    }
+  }
+
+  assert {
+    condition     = one(one(aws_ecs_task_definition.this["web"].volume).s3files_volume_configuration).file_system_arn == "arn:aws:s3files:us-east-1:111122223333:file-system/fs-0123456789abcdef0" && endswith(one(one(aws_ecs_task_definition.this["web"].volume).s3files_volume_configuration).access_point_arn, "/access-point/fsap-0123456789abcdef0") && length(one(aws_ecs_task_definition.this["web"].volume).efs_volume_configuration) == 0
+    error_message = "The volume must name the file system and its access point."
+  }
+
+  assert {
+    condition     = local.task_statements["web"][0].Action == ["s3files:ClientMount", "s3files:ClientWrite"] && local.task_statements["reader"][0].Action == ["s3files:ClientMount"] && jsonencode(local.task_statements["web"][0].Condition.StringEquals["s3files:AccessPointArn"]) == jsonencode(["arn:aws:s3files:us-east-1:111122223333:file-system/fs-0123456789abcdef0/access-point/fsap-0123456789abcdef0"])
+    error_message = "Only a mount that can write gets the right for it, and only through the access point."
+  }
+}
+
+run "bad_s3_files" {
+  command = plan
+
+  variables {
+    services = {
+      web = {
+        image   = "111122223333.dkr.ecr.us-east-1.amazonaws.com/shop/web:1.0"
+        volumes = { a = { s3_files = { file_system_arn = "arn:aws:s3files:us-east-1:111122223333:file-system/fs-0123456789abcdef0", access_point_arn = "arn:aws:s3files:us-east-1:111122223333:file-system/fs-1123456789abcdef0/access-point/fsap-0123456789abcdef0" } } }
+      }
+    }
+  }
+
+  expect_failures = [var.services]
+}
+
+run "two_kinds_of_volume" {
+  command = plan
+
+  variables {
+    services = {
+      web = {
+        image   = "111122223333.dkr.ecr.us-east-1.amazonaws.com/shop/web:1.0"
+        volumes = { a = { ebs = { size_gib = 10 }, s3_files = { file_system_arn = "arn:aws:s3files:us-east-1:111122223333:file-system/fs-0123456789abcdef0", access_point_arn = "arn:aws:s3files:us-east-1:111122223333:file-system/fs-0123456789abcdef0/access-point/fsap-0123456789abcdef0" } } }
+      }
+    }
+  }
+
+  expect_failures = [var.services]
+}
+
+run "zone_without_arm" {
+  command   = plan
+  state_key = "zone_without_arm"
+
+  variables {
+    services = {
+      web = { image = "111122223333.dkr.ecr.us-east-1.amazonaws.com/shop/web:1.0" }
+    }
+  }
+
+  override_data {
+    target = data.aws_subnet.service["/shared:1"]
+    values = { availability_zone = "us-east-1c", availability_zone_id = "use1-az3" }
+  }
+
+  expect_failures = [aws_ecs_service.terraform["web"]]
+}
+
+run "zone_without_arm_for_x86" {
+  command   = plan
+  state_key = "zone_without_arm"
+
+  variables {
+    services = {
+      web = { image = "111122223333.dkr.ecr.us-east-1.amazonaws.com/shop/web:1.0", architecture = "x86_64" }
+    }
+  }
+
+  override_data {
+    target = data.aws_subnet.service["/shared:1"]
+    values = { availability_zone = "us-east-1c", availability_zone_id = "use1-az3" }
+  }
+
+  assert {
+    condition     = length(local.zones_without_arm["web"]) == 0
+    error_message = "The zone is only a problem for ARM."
+  }
+}
+
 run "spot" {
   command   = apply
   state_key = "spot"
@@ -1353,7 +1452,7 @@ run "bad_environment" {
   command = plan
 
   variables {
-    environment = "test"
+    environment = "production"
   }
 
   expect_failures = [var.environment]

@@ -117,8 +117,14 @@ locals {
     }
   }
 
-  subnet_groups  = merge(var.network == null ? {} : { "/shared" = var.network.subnet_ids }, { for label, item in var.services : label => item.network.subnet_ids if item.network.subnet_ids != null })
-  service_zones  = { for label, item in var.services : label => [for index in range(length(local.service[label].subnet_ids)) : data.aws_subnet.service["${item.network.subnet_ids == null ? "/shared" : label}:${index}"].availability_zone] }
+  subnet_groups = merge(var.network == null ? {} : { "/shared" = var.network.subnet_ids }, { for label, item in var.services : label => item.network.subnet_ids if item.network.subnet_ids != null })
+  service_zones = { for label, item in var.services : label => [for index in range(length(local.service[label].subnet_ids)) : data.aws_subnet.service["${item.network.subnet_ids == null ? "/shared" : label}:${index}"].availability_zone] }
+  zones_without_arm = {
+    for label, item in var.services : label => distinct([
+      for index in range(length(local.service[label].subnet_ids)) : data.aws_subnet.service["${item.network.subnet_ids == null ? "/shared" : label}:${index}"].availability_zone
+      if item.architecture == "arm64" && local.service[label].runs_on == "fargate" && data.aws_subnet.service["${item.network.subnet_ids == null ? "/shared" : label}:${index}"].availability_zone_id == "use1-az3"
+    ])
+  }
   shared_subnets = merge([for group, ids in local.subnet_groups : { for index, id in ids : "${group}:${index}" => id }]...)
 
   container_definitions = {
@@ -196,6 +202,15 @@ locals {
           Resource  = [volume.efs.file_system_arn]
           Condition = { StringEquals = { "elasticfilesystem:AccessPointArn" = [volume.efs.access_point_arn] } }
         } if volume.efs != null
+      ],
+      [
+        for name, volume in item.volumes : {
+          Sid       = "UseFiles${replace(title(replace(replace(name, "-", " "), "_", " ")), " ", "")}"
+          Effect    = "Allow"
+          Action    = concat(["s3files:ClientMount"], anytrue([for container in values(local.service_containers[label]) : try(!container.mounts[name].read_only, false)]) ? ["s3files:ClientWrite"] : [])
+          Resource  = [volume.s3_files.file_system_arn]
+          Condition = { StringEquals = { "s3files:AccessPointArn" = [volume.s3_files.access_point_arn] } }
+        } if volume.s3_files != null
       ],
       [for on in [item.shell_access] : { Sid = "OpenShell", Effect = "Allow", Action = ["ssmmessages:CreateControlChannel", "ssmmessages:CreateDataChannel", "ssmmessages:OpenControlChannel", "ssmmessages:OpenDataChannel"], Resource = ["*"] } if on],
       [for logs in local.shell_logs[*] : { Sid = "FindShellLogs", Effect = "Allow", Action = ["logs:DescribeLogGroups"], Resource = ["*"] } if item.shell_access],

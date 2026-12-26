@@ -21,7 +21,13 @@ locals {
   has_runs   = length(var.jobs) + length(var.crawlers) > 0
 
   wanted_database_names = { for label, database in var.databases : label => coalesce(database.name, "${local.table_name}_${replace(label, "-", "_")}") }
-  database_names        = { for label, database in aws_glue_catalog_database.this : label => database.name }
+  database_names        = { for label, database in merge(aws_glue_catalog_database.this, aws_glue_catalog_database.link) : label => database.name }
+
+  linked_arns = {
+    for label, link in var.linked_databases : label => [
+      for resource in ["catalog", "database/${link.database}", "table/${link.database}/*"] : "arn:${local.partition}:glue:${coalesce(link.region, local.region)}:${link.account_id}:${resource}"
+    ]
+  }
 
   iceberg_tables = { for label, table in var.tables : label => table if table.format == "iceberg" }
   file_tables    = { for label, table in var.tables : label => table if table.format != "iceberg" }

@@ -6,7 +6,50 @@ publish versions and aliases for gradual changes, make activities for your own w
 With only the required inputs you get a Standard workflow, encrypted with your KMS key. Its role has no right except on this key,
 so also name what the workflow calls in `access`. Nobody can start it until you give somebody the right.
 
-### Architecture & Managed Resources
+## At a glance
+
+| Fact | Value |
+| --- | --- |
+| Layer | `app` |
+| Create it | One for each workflow |
+| Price while idle | None. You pay for each step |
+
+## Connects to
+
+| Input | From | What for |
+| --- | --- | --- |
+| `access.functions` | `compute/lambda` `arn` | Functions that it may call |
+| `access.queues` | `integration/sqs` `arn` | Queues that it may fill |
+| `access.topics` | `integration/sns` `arn` | Topics that it may use |
+| `access.tables` | `database/dynamodb` `arn` | Tables that it may use |
+| `access.event_buses` | `integration/eventbridge/rules` `bus_arn` | Events that it may send |
+| `access.state_machines` | `integration/step-functions` `arn` | Workflows that it may start |
+| `access.kms_keys` | `security/kms` `arn` | Uses the encrypted ones of these |
+| `access.ecs_tasks[*].cluster_arn` | `compute/ecs` `arn` | Steps that run a container |
+| `access.ecs_tasks[*].task_definition_arn` | `compute/ecs` `task_definition_arns` | Which container |
+| `access.ecs_tasks[*].role_arns` | `compute/ecs` `role_arns`, `compute/ecs` `execution_role_arns` | The roles that it may start with |
+| `kms_key_arn` | `security/kms` `arn` | Encrypts the workflow and its data |
+| `alarms.sns_topic_arn` | `integration/sns` `arn` | Who gets the alarms |
+| `alerts[*].sns_topic_arn` | `integration/sns` `arn` | Who hears of a failed run |
+
+## Used by
+
+| Output | Goes to |
+| --- | --- |
+| `arn` | `integration/api-gateway/http` `routes[*].aws_service.arn`, `integration/eventbridge/event-bus` `subscribers[*].target_arn`, `integration/eventbridge/pipe` `enrichment.arn`, `integration/eventbridge/pipe` `target.arn`, `integration/eventbridge/rules` `rules[*].targets[*].arn`, `integration/eventbridge/scheduler` `schedules[*].target.arn`, `integration/step-functions` `access.state_machines` |
+
+## Values by environment
+
+| Input | dev | uat | preprod | prod |
+| --- | --- | --- | --- | --- |
+| `execution_logs.create` | `true` | `true` | `true` | `true` |
+| `execution_logs.retention_in_days` | `3` | `14` | `30` | `90` |
+| `tracing_enabled` | `false` | `true` | `true` | `true` |
+| `alarms.create` | `false` | `true` | `true` | `true` |
+
+The definition is the same in every environment; only ARNs differ. Keep `include_data = false` when personal data goes through it. `aliases` with two versions for slow changes in prod.
+
+## Architecture & Managed Resources
 
 ```mermaid
 flowchart LR
@@ -35,7 +78,7 @@ flowchart LR
 
 The state machine waits for its role, activities and log group, because AWS checks the rights for logs when it creates it.
 
-#### Standard or Express
+### Standard or Express
 
 A change of `type` makes a new workflow, and the old history is lost.
 
@@ -50,7 +93,7 @@ A change of `type` makes a new workflow, and the old history is lost.
 | `alerts` | Yes | Fails at plan |
 | You pay for | Each change of state | Each execution, its time and memory |
 
-#### The definition
+### The definition
 
 `definition` is JSON text: `jsonencode({ StartAt = ..., States = ... })`, `file("flow.asl.json")` or `templatefile(...)`.
 
@@ -59,7 +102,7 @@ A change of `type` makes a new workflow, and the old history is lost.
 - **Never write a secret in it.** For an HTTP API use an EventBridge connection, for others let a function read the secret.
 - An activity ARN can come from the module itself: `module.<name>.activity_arns["<activity>"]`.
 
-#### What the workflow may use
+### What the workflow may use
 
 The role has only the rights of these entries. A missing one fails the step with `AccessDenied`, not the apply.
 
@@ -90,7 +133,7 @@ Wide resources are used only where AWS has no other way: `*` for log delivery, X
 the role read the secrets of **all** EventBridge connections of this account and Region (`events!connection/*`), as AWS shows it: AWS does not
 document the full name of such a secret.
 
-#### Who may start it
+### Who may start it
 
 `start_policy_json` on the role of the app, API, schedule or rule is all that is needed. It also covers versions and aliases.
 
@@ -101,7 +144,7 @@ document the full name of such a secret.
 | To read the state of an execution | Your own statement with `states:DescribeExecution` on `arn:aws:states:<region>:<account>:execution:<name>:*`, and `kms:Decrypt` on the key |
 | To answer a step with `.waitForTaskToken` | `states:SendTaskSuccess` and `states:SendTaskFailure` on `*` |
 
-#### Versions and gradual changes
+### Versions and gradual changes
 
 With an entry in `aliases`, or with `publish_versions = true`, each change of the workflow becomes a numbered version.
 
@@ -115,7 +158,7 @@ With an entry in `aliases`, or with `publish_versions = true`, each change of th
 - Running executions always finish with the definition they started with.
 - Terraform does not move the percent by itself. Watch the metrics of `Alias` and `Version` in CloudWatch.
 
-#### Activities
+### Activities
 
 A step waits until your own program takes the task and answers, for example a server in your office or a person.
 
@@ -123,7 +166,7 @@ A step waits until your own program takes the task and answers, for example a se
 - Set `HeartbeatSeconds` in the step. Without it and without a worker the execution waits up to a year.
 - For new work prefer a queue with `.waitForTaskToken`: it needs no polling of Step Functions.
 
-#### Key policy
+### Key policy
 
 The role uses the key with its own IAM rights, so the normal policy of `security/kms` is enough. Add these only when you need them:
 
@@ -136,7 +179,7 @@ The role uses the key with its own IAM rights, so the normal policy of `security
 The role that runs Terraform needs `kms:DescribeKey`, `kms:GenerateDataKey` and `kms:Decrypt`. If the key is disabled or deleted, all
 running executions fail, and the data of a deleted key is lost.
 
-#### A new key
+### A new key
 
 Running executions and old versions still need the key that they started with. So in one change:
 
@@ -147,7 +190,7 @@ Running executions and old versions still need the key that they started with. S
 That AWS uses the old key for running executions follows from its pages, but it has no direct sentence about it. For an Express workflow also give
 who starts an old version `kms:Decrypt` on the old key: `start_policy_json` has only the new one.
 
-#### Accounts and Regions
+### Accounts and Regions
 
 | Need | How |
 | --- | --- |
@@ -156,7 +199,7 @@ who starts an old version `kms:Decrypt` on the old key: `start_policy_json` has 
 | Create it in another Region | One call for each Region: `providers = { aws = aws.<alias> }`, with a key of that Region |
 | Copy it to other Regions | Not supported by AWS: call the module once more there. A workflow can only use services of its own Region |
 
-#### Argument coverage
+### Argument coverage
 
 Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that sets it.
 
@@ -175,7 +218,7 @@ Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that s
 | All | `tags` | `tags` plus the governance tags. An alias has no tags |
 | | `region` | Not an input: the Region of the provider |
 
-#### Not covered
+### Not covered
 
 | Left out | Reason |
 | --- | --- |
@@ -184,7 +227,7 @@ Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that s
 | Action `aws_sfn_start_execution` | It starts an execution, it creates nothing. Use it in your own code |
 | Files of a distributed Map in S3 | Buckets, folders and keys differ too much. Use `policy_statements` and [this page](https://docs.aws.amazon.com/step-functions/latest/dg/iam-policies-eg-dist-map.html) |
 
-#### What this module cannot set
+### What this module cannot set
 
 The Terraform provider has no argument for these (checked with 6.75.0 on 2026-12-24).
 
@@ -194,14 +237,14 @@ The Terraform provider has no argument for these (checked with 6.75.0 on 2026-12
 | Deleting old versions | `aws stepfunctions delete-state-machine-version` | Only near 1000 versions |
 | History of 30 in place of 90 days | A support case, for the whole account and Region | Only if a rule asks for it |
 
-### Security & Compliance Guardrails
+## Security & Compliance Guardrails
 
 - **Least privilege.** The role has only the rights of your inputs, and only Step Functions can use it for this workflow.
 - **The key is checked before anything is created:** enabled, yours, symmetric, and in the same account and Region.
 - **No personal data in logs by default.** `include_data = true` writes input and output into them.
 - With `encryption = "aws_key"` the messages of `alerts` hold input and output of the execution. With your own key AWS leaves them out.
 
-#### Baseline features
+### Baseline features
 
 | Feature | Behaviour |
 | --- | --- |
@@ -217,7 +260,7 @@ The Terraform provider has no argument for these (checked with 6.75.0 on 2026-12
 | Secrets | None. An EventBridge connection holds the login of an HTTP API |
 | Cost | Nothing while idle, except activities with your worker and the key. See [prices](https://aws.amazon.com/step-functions/pricing/) |
 
-#### Alarms
+### Alarms
 
 Off by default. `create = true` turns them on, `disabled` skips single keys, `thresholds` changes the numbers.
 
@@ -230,7 +273,7 @@ Off by default. `create = true` turns them on, `disabled` skips single keys, `th
 
 The alarms count all executions, also of versions and aliases.
 
-#### Alerts
+### Alerts
 
 Off by default, only for `STANDARD`. Each entry sends one message for each execution to one SNS topic. `enabled = false` pauses it.
 
@@ -252,54 +295,9 @@ The topic must allow `events.amazonaws.com`, and so must its key. The complete e
 Tested with Terraform 1.17.3 and provider 6.75.0, without AWS: the sandbox test has not run yet. On 2026-12-24 none of the arguments
 in use was deprecated in the provider, and Step Functions was in no AWS list of retired services.
 
-## Usage Examples
+## Usage Example
 
-### Minimal Working Example
-
-```hcl
-terraform {
-  required_version = ">= 1.17.0"
-
-  required_providers {
-    aws = {
-      source  = "hashicorp/aws"
-      version = ">= 6.75.0"
-    }
-  }
-}
-
-provider "aws" {
-  region = "us-east-1"
-}
-
-module "order_flow" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/step-functions?ref=<version>"
-
-  application = "shop"
-  environment = "dev"
-  name        = "order-flow"
-  kms_key_arn = "arn:aws:kms:us-east-1:111122223333:key/1a2b3c4d-1a2b-4c3d-8e4f-1a2b3c4d5e6f"
-
-  definition = jsonencode({
-    StartAt = "ChargeCard"
-
-    States = {
-      ChargeCard = {
-        Type       = "Task"
-        Resource   = "arn:aws:states:::lambda:invoke"
-        Parameters = { FunctionName = "arn:aws:lambda:us-east-1:111122223333:function:charge-card", "Payload.$" = "$" }
-        End        = true
-      }
-    }
-  })
-
-  access = {
-    functions = ["arn:aws:lambda:us-east-1:111122223333:function:charge-card"]
-  }
-}
-```
-
-### Complete Production Example
+The code: [`examples/main.tf`](examples/main.tf).
 
 1. `order_flow` uses every input except `role`: it calls an Express workflow, an activity, a payment API, a table, an ECS task, a queue, a
    function of a partner account, an event bus, a distributed Map, a Glue job and a topic.
@@ -314,392 +312,12 @@ The functions, table, cluster, job, connection and roles must exist before the w
 combined: `role` with `access`, `policy_statements`, `managed_policy_arns` and `permissions_boundary_arn`; `kms_key_arn` with
 `encryption = "aws_key"`; `EXPRESS` with `activities` and `alerts`.
 
-```hcl
-terraform {
-  required_version = ">= 1.17.0"
-
-  required_providers {
-    aws = {
-      source  = "hashicorp/aws"
-      version = ">= 6.75.0"
-    }
-  }
-}
-
-provider "aws" {
-  region = local.region
-}
-
-variable "old_version" {
-  description = "Number of the version that is live now, while a new one gets 10 percent of the orders. null sends all orders to the newest version."
-  type        = number
-  default     = null
-}
-
-locals {
-  account_id      = "111122223333"
-  partner_account = "444455556666"
-  region          = "us-east-1"
-  topic_arn       = "arn:aws:sns:${local.region}:${local.account_id}:shop-prod-order-flow-alerts"
-  function_prefix = "arn:aws:lambda:${local.region}:${local.account_id}:function"
-  table_arn       = "arn:aws:dynamodb:${local.region}:${local.account_id}:table/shop-prod-orders"
-  payment_api     = "arn:aws:events:${local.region}:${local.account_id}:connection/payment-api/1a2b3c4d-1a2b-4c3d-8e4f-1a2b3c4d5e6f"
-  partner_role    = "arn:aws:iam::${local.partner_account}:role/book-shipping"
-}
-
-module "kms" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "order-flow"
-
-  key_policy_statements = {
-    log-groups = {
-      principals = { Service = ["logs.${local.region}.amazonaws.com"] }
-      actions = [
-        "kms:Encrypt", "kms:Decrypt", "kms:ReEncryptFrom", "kms:ReEncryptTo", "kms:GenerateDataKey",
-        "kms:GenerateDataKeyWithoutPlaintext", "kms:DescribeKey",
-      ]
-      conditions = [{
-        test     = "ArnLike"
-        variable = "kms:EncryptionContext:aws:logs:arn"
-        values   = ["arn:aws:logs:${local.region}:${local.account_id}:log-group:/aws/vendedlogs/step-functions/shop-prod-*"]
-      }]
-    }
-  }
-
-  service_principals = {
-    log-delivery = {
-      service            = "delivery.logs.amazonaws.com"
-      actions            = ["kms:Decrypt"]
-      encryption_context = { SourceArn = "arn:aws:logs:${local.region}:${local.account_id}:*" }
-    }
-
-    cloudwatch = {
-      service            = "cloudwatch.amazonaws.com"
-      actions            = ["kms:GenerateDataKey", "kms:Decrypt"]
-      encryption_context = { "aws:sns:topicArn" = local.topic_arn }
-    }
-
-    events = {
-      service            = "events.amazonaws.com"
-      actions            = ["kms:GenerateDataKey", "kms:Decrypt"]
-      encryption_context = { "aws:sns:topicArn" = local.topic_arn }
-    }
-  }
-}
-
-module "alerts" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "order-flow-alerts"
-  kms_key_arn = module.kms.arn
-
-  policy_statements = {
-    AlarmsAndEvents = {
-      actions            = ["SNS:Publish"]
-      service_principals = ["cloudwatch.amazonaws.com", "events.amazonaws.com"]
-      conditions         = [{ test = "StringEquals", variable = "aws:SourceAccount", values = [local.account_id] }]
-    }
-  }
-}
-
-module "invoices" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sqs?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "invoices"
-  kms_key_arn = module.kms.arn
-}
-
-module "validate_order" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/step-functions?ref=<version>"
-
-  application      = "shop"
-  environment      = "prod"
-  name             = "validate-order"
-  type             = "EXPRESS"
-  encryption       = "customer_key"
-  kms_key_arn      = module.kms.arn
-  publish_versions = true
-
-  definition = jsonencode({
-    StartAt = "Validate"
-
-    States = {
-      Validate = {
-        Type       = "Task"
-        Resource   = "arn:aws:states:::lambda:invoke"
-        Parameters = { FunctionName = "${local.function_prefix}:validate-order", "Payload.$" = "$" }
-        Retry      = [{ ErrorEquals = ["Lambda.TooManyRequestsException", "Lambda.ServiceException"], MaxAttempts = 3, BackoffRate = 2 }]
-        End        = true
-      }
-    }
-  })
-
-  access = {
-    functions = ["${local.function_prefix}:validate-order"]
-  }
-
-  execution_logs = { create = true, level = "ERROR" }
-}
-
-module "order_flow" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/step-functions?ref=<version>"
-
-  application                       = "shop"
-  environment                       = "prod"
-  name                              = "order-flow"
-  tags                              = { Team = "orders" }
-  type                              = "STANDARD"
-  encryption                        = "customer_key"
-  kms_key_arn                       = module.kms.arn
-  kms_data_key_reuse_period_seconds = 900
-  managed_policy_arns               = ["arn:aws:iam::${local.account_id}:policy/read-price-list"]
-  permissions_boundary_arn          = "arn:aws:iam::${local.account_id}:policy/workload-boundary"
-  tracing_enabled                   = true
-  activities                        = ["check-fraud"]
-
-  definition = jsonencode({
-    Comment        = "Takes one order from payment to delivery."
-    QueryLanguage  = "JSONata"
-    StartAt        = "ValidateOrder"
-    TimeoutSeconds = 172800
-
-    States = {
-      ValidateOrder = {
-        Type      = "Task"
-        Resource  = "arn:aws:states:::aws-sdk:sfn:startSyncExecution"
-        Arguments = { StateMachineArn = module.validate_order.arn, Input = "{% $string($states.input) %}" }
-        Assign    = { order = "{% $states.input %}", check = "{% $states.result.Status %}" }
-        Next      = "IsValid"
-      }
-
-      IsValid = {
-        Type    = "Choice"
-        Choices = [{ Condition = "{% $check = 'SUCCEEDED' %}", Next = "CheckFraud" }]
-        Default = "Failed"
-      }
-
-      CheckFraud = {
-        Type             = "Task"
-        Resource         = module.order_flow.activity_arns["check-fraud"]
-        Arguments        = "{% $order %}"
-        HeartbeatSeconds = 300
-        TimeoutSeconds   = 86400
-        Next             = "ChargeCard"
-      }
-
-      ChargeCard = {
-        Type     = "Task"
-        Resource = "arn:aws:states:::http:invoke"
-        Arguments = {
-          ApiEndpoint      = "https://api.example.com/payments"
-          Method           = "POST"
-          InvocationConfig = { ConnectionArn = local.payment_api }
-          RequestBody      = { order = "{% $order.id %}", amount = "{% $order.amount %}" }
-        }
-        Catch = [{ ErrorEquals = ["States.ALL"], Next = "PaymentFailed" }]
-        Next  = "SaveOrder"
-      }
-
-      SaveOrder = {
-        Type     = "Task"
-        Resource = "arn:aws:states:::dynamodb:putItem"
-        Arguments = {
-          TableName = "shop-prod-orders"
-          Item      = { id = { S = "{% $order.id %}" }, state = { S = "paid" } }
-        }
-        Next = "MakeInvoice"
-      }
-
-      MakeInvoice = {
-        Type     = "Task"
-        Resource = "arn:aws:states:::ecs:runTask.sync"
-        Arguments = {
-          LaunchType           = "FARGATE"
-          Cluster              = "arn:aws:ecs:${local.region}:${local.account_id}:cluster/shop-prod"
-          TaskDefinition       = "arn:aws:ecs:${local.region}:${local.account_id}:task-definition/make-invoice"
-          NetworkConfiguration = { AwsvpcConfiguration = { Subnets = ["subnet-0123456789abcdef0"], AssignPublicIp = "DISABLED" } }
-        }
-        Next = "SendInvoice"
-      }
-
-      SendInvoice = {
-        Type      = "Task"
-        Resource  = "arn:aws:states:::sqs:sendMessage"
-        Arguments = { QueueUrl = module.invoices.url, MessageBody = { order = "{% $order.id %}" } }
-        Next      = "BookShipping"
-      }
-
-      BookShipping = {
-        Type        = "Task"
-        Resource    = "arn:aws:states:::lambda:invoke"
-        Credentials = { RoleArn = local.partner_role }
-        Arguments   = { FunctionName = "arn:aws:lambda:${local.region}:${local.partner_account}:function:book-shipping", Payload = "{% $order %}" }
-        Next        = "TellOthers"
-      }
-
-      TellOthers = {
-        Type     = "Task"
-        Resource = "arn:aws:states:::events:putEvents"
-        Arguments = {
-          Entries = [{ Source = "shop.orders", DetailType = "OrderPaid", EventBusName = "default", Detail = { order = "{% $order.id %}" } }]
-        }
-        Next = "UpdateStock"
-      }
-
-      UpdateStock = {
-        Type  = "Map"
-        Items = "{% $order.items %}"
-        ItemProcessor = {
-          ProcessorConfig = { Mode = "DISTRIBUTED", ExecutionType = "EXPRESS" }
-          StartAt         = "Reserve"
-          States = {
-            Reserve = {
-              Type      = "Task"
-              Resource  = "arn:aws:states:::lambda:invoke"
-              Arguments = { FunctionName = "${local.function_prefix}:reserve-item:live", Payload = "{% $states.input %}" }
-              End       = true
-            }
-          }
-        }
-        MaxConcurrency = 20
-        Next           = "WriteReport"
-      }
-
-      WriteReport = {
-        Type      = "Task"
-        Resource  = "arn:aws:states:::glue:startJobRun.sync"
-        Arguments = { JobName = "order-report" }
-        End       = true
-      }
-
-      PaymentFailed = {
-        Type      = "Task"
-        Resource  = "arn:aws:states:::sns:publish"
-        Arguments = { TopicArn = module.alerts.arn, Message = "{% 'Payment failed for order ' & $order.id %}" }
-        Next      = "Failed"
-      }
-
-      Failed = { Type = "Fail", Error = "OrderFailed" }
-    }
-  })
-
-  access = {
-    functions       = ["${local.function_prefix}:reserve-item:live"]
-    state_machines  = [module.validate_order.arn]
-    queues          = [module.invoices.arn]
-    topics          = [module.alerts.arn]
-    tables          = [local.table_arn]
-    event_buses     = ["arn:aws:events:${local.region}:${local.account_id}:event-bus/default"]
-    assume_roles    = [local.partner_role]
-    kms_keys        = [module.kms.arn]
-    distributed_map = true
-
-    ecs_tasks = [{
-      cluster_arn         = "arn:aws:ecs:${local.region}:${local.account_id}:cluster/shop-prod"
-      task_definition_arn = "arn:aws:ecs:${local.region}:${local.account_id}:task-definition/make-invoice"
-      role_arns           = ["arn:aws:iam::${local.account_id}:role/make-invoice", "arn:aws:iam::${local.account_id}:role/make-invoice-execution"]
-    }]
-
-    http_endpoints = {
-      Payments = {
-        url            = "https://api.example.com/payments"
-        methods        = ["POST"]
-        connection_arn = local.payment_api
-      }
-    }
-  }
-
-  policy_statements = {
-    RunReport = {
-      effect    = "Allow"
-      actions   = ["glue:BatchStopJobRun", "glue:GetJobRun", "glue:GetJobRuns", "glue:StartJobRun"]
-      resources = ["arn:aws:glue:${local.region}:${local.account_id}:job/order-report"]
-      conditions = [
-        { test = "StringEquals", variable = "aws:ResourceAccount", values = [local.account_id] },
-      ]
-    }
-  }
-
-  publish_versions = true
-
-  aliases = {
-    live = {
-      description   = "What the shop starts."
-      percent       = var.old_version == null ? 100 : 10
-      other_version = var.old_version
-    }
-
-    first = { version = 1 }
-  }
-
-  execution_logs = {
-    create            = true
-    level             = "ALL"
-    include_data      = false
-    retention_in_days = 3
-  }
-
-  alarms = {
-    create        = true
-    sns_topic_arn = module.alerts.arn
-    disabled      = ["throttled"]
-    thresholds    = { failed = 5, slow = 3600 }
-  }
-
-  alerts = {
-    problems = {
-      sns_topic_arn = module.alerts.arn
-      events        = ["aborted", "failed", "timed_out"]
-      enabled       = true
-    }
-  }
-}
-
-module "shop_role" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
-
-  application      = "shop"
-  environment      = "prod"
-  name             = "checkout"
-  trusted_services = ["lambda.amazonaws.com"]
-
-  inline_policies = {
-    start-order-flow = { json = module.order_flow.start_policy_json }
-  }
-}
-
-module "fraud_worker_role" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
-
-  application      = "shop"
-  environment      = "prod"
-  name             = "fraud-worker"
-  trusted_services = ["ecs-tasks.amazonaws.com"]
-
-  inline_policies = {
-    take-tasks = { json = module.order_flow.worker_policy_json }
-  }
-}
-
-output "start_with" {
-  description = "ARN that the shop starts."
-  value       = module.order_flow.alias_arns["live"]
-}
-```
-
 ## Inputs Specification
 
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | --- |
 | `application` | First part of the name. Lowercase letters, digits and `-`. **A change replaces the workflow** | `string` | `**Required**` | Yes |
-| `environment` | `dev`, `staging` or `prod`. Changes no default. **A change replaces the workflow** | `string` | `**Required**` | Yes |
+| `environment` | `sandbox`, `dev`, `test`, `qa`, `uat`, `staging`, `preprod` or `prod`. Changes no default. **A change replaces the workflow** | `string` | `**Required**` | Yes |
 | `name` | Last part of the name. All three together have at most 80 characters. **A change replaces the workflow** | `string` | `**Required**` | Yes |
 | `definition` | The workflow as JSON with `StartAt` and `States`, at most 1 MB. See [The definition](#the-definition) | `string` | `**Required**` | Yes |
 | `tags` | Extra tags, at most 46. `Application`, `Environment`, `Name` and `ManagedBy` always win | `map(string)` | `{}` | No |
@@ -745,7 +363,7 @@ output "start_with" {
 | An activity or alias removed | Deleted at once. Who still uses its ARN gets an error |
 | `aliases` and `publish_versions` removed | No new versions. The old ones stay in AWS until the workflow is deleted |
 
-#### Move from 3.1.0
+### Move from 3.1.0
 
 The name stays the same, so the workflow and its history stay.
 
@@ -756,7 +374,7 @@ The name stays the same, so the workflow and its history stay.
 - The outputs `state_machine_arn` and `state_machine_name` are gone. Use `arn`.
 - The role has a new name. Change key and bucket policies that name it.
 
-#### What can fail
+### What can fail
 
 | You see | Cause | Do |
 | --- | --- | --- |
@@ -767,14 +385,14 @@ The name stays the same, so the workflow and its history stay.
 | `ResourceNotFound` for an alias | `version` or `other_version` does not exist | Look at the versions in the console |
 | A long execution fails after 25,000 events | The history of a Standard execution is full | Use a distributed Map, or start a new execution for the rest |
 
-#### Quotas
+### Quotas
 
 256 KiB for the input and output of a step, 1 MB for the definition, 25,000 events in the history of a Standard execution, 1,000,000 open
 executions, 1000 versions and 100 aliases. The rate of state changes is 800 or 5,000 a second, depending on the Region, and new accounts
 have less; AWS can raise it. All policies of `access` together have at most 10,240 characters. See
 [the quotas](https://docs.aws.amazon.com/step-functions/latest/dg/service-quotas.html).
 
-#### Not confirmed
+### Not confirmed
 
 - Which `aws:SourceArn` AWS sends for a version, an alias or a distributed Map when it takes the role. The role accepts the ARN of this
   workflow with and without such an ending.
@@ -783,7 +401,7 @@ have less; AWS can raise it. All policies of `access` together have at most 10,2
   the log group itself. AWS lists them, so the role has them.
 - That AWS makes an activity again at once with the same name after a delete.
 
-#### Sandbox test
+### Sandbox test
 
 `tests/sandbox` creates a Standard workflow with your key, then with an alias, an activity, logs, X-Ray and alarms, then a second version
 with a gradual change, then with the key of AWS, and an Express workflow with logs. How to run it:
@@ -794,13 +412,13 @@ with a gradual change, then with the key of AWS, and an Express workflow with lo
 
 ## AWS References
 
-- Standard and Express: https://docs.aws.amazon.com/step-functions/latest/dg/choosing-workflow-type.html
-- Rights for each service: https://docs.aws.amazon.com/step-functions/latest/dg/service-integration-iam-templates.html
-- `.sync` and tokens: https://docs.aws.amazon.com/step-functions/latest/dg/connect-to-resource.html
-- HTTP calls: https://docs.aws.amazon.com/step-functions/latest/dg/call-https-apis.html
-- Other accounts: https://docs.aws.amazon.com/step-functions/latest/dg/concepts-access-cross-acct-resources.html
-- KMS: https://docs.aws.amazon.com/step-functions/latest/dg/encryption-at-rest.html
-- Logs: https://docs.aws.amazon.com/step-functions/latest/dg/cw-logs.html
-- Versions and aliases: https://docs.aws.amazon.com/step-functions/latest/dg/concepts-cd-aliasing-versioning.html
-- Metrics: https://docs.aws.amazon.com/step-functions/latest/dg/procedure-cw-metrics.html
-- Events: https://docs.aws.amazon.com/step-functions/latest/dg/eventbridge-integration.html
+- Standard and Express: <https://docs.aws.amazon.com/step-functions/latest/dg/choosing-workflow-type.html>
+- Rights for each service: <https://docs.aws.amazon.com/step-functions/latest/dg/service-integration-iam-templates.html>
+- `.sync` and tokens: <https://docs.aws.amazon.com/step-functions/latest/dg/connect-to-resource.html>
+- HTTP calls: <https://docs.aws.amazon.com/step-functions/latest/dg/call-https-apis.html>
+- Other accounts: <https://docs.aws.amazon.com/step-functions/latest/dg/concepts-access-cross-acct-resources.html>
+- KMS: <https://docs.aws.amazon.com/step-functions/latest/dg/encryption-at-rest.html>
+- Logs: <https://docs.aws.amazon.com/step-functions/latest/dg/cw-logs.html>
+- Versions and aliases: <https://docs.aws.amazon.com/step-functions/latest/dg/concepts-cd-aliasing-versioning.html>
+- Metrics: <https://docs.aws.amazon.com/step-functions/latest/dg/procedure-cw-metrics.html>
+- Events: <https://docs.aws.amazon.com/step-functions/latest/dg/eventbridge-integration.html>

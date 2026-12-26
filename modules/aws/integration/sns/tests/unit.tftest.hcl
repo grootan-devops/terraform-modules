@@ -650,7 +650,7 @@ run "refuses_environment_unknown" {
   command = plan
 
   variables {
-    environment = "test"
+    environment = "production"
   }
 
   expect_failures = [var.environment]

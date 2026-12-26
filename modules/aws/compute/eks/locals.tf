@@ -95,7 +95,7 @@ locals {
     network_flow_monitor = ["${local.aws_policy}/CloudWatchNetworkFlowMonitorAgentPublishPolicy"]
   }
 
-  ebs_key_arns = concat(var.kms_key_arn[*], try(var.addons["ebs"].kms_key_arns, []))
+  ebs_key_arns = concat(var.encryption == "customer_key" ? [var.kms_key_arn] : [], try(var.addons["ebs"].kms_key_arns, []))
 
   addon_statements = {
     vpc_cni = var.ip_family == "ipv4" ? [] : [

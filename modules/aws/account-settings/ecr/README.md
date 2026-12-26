@@ -5,7 +5,29 @@ overwrite the first. The repositories are in [`compute/ecr`](../../compute/ecr/R
 
 With only the required inputs, every pushed image is scanned for known vulnerabilities, free of charge.
 
-### Architecture & Managed Resources
+## At a glance
+
+| Fact | Value |
+| --- | --- |
+| Layer | `account` |
+| Create it | Once for each account and Region with images |
+| Price while idle | None with the scan `BASIC`. `ENHANCED` has a price for each image |
+
+## Connects to
+
+| Input | From | What for |
+| --- | --- | --- |
+| `alerts[*].sns_topic_arn` | `integration/sns` `arn` | Who hears of a weak spot in an image |
+
+## Used by
+
+No other module takes an output of this one yet.
+
+## Values by environment
+
+It knows no dev or prod. `replication` copies images to the Region or account of prod.
+
+## Architecture & Managed Resources
 
 ```mermaid
 flowchart LR
@@ -27,13 +49,13 @@ flowchart LR
 | `aws_ecr_pull_time_update_exclusion.this["<arn>"]` | One per entry | `ignore_pulls_by` |
 | `aws_cloudwatch_event_rule.alert`, `aws_cloudwatch_event_target.alert` | One per entry | `alerts` |
 
-#### Copies
+### Copies
 
 - Only images that arrive after the setting are copied.
 - **Another account:** that account calls this module with `replicate_from` and your account ID. Without it nothing arrives, and nobody gets a message.
 - AWS makes the repository there with its own defaults: tags can move, and the key of AWS. For your settings call `compute/ecr` there first, with the same names.
 
-#### Plans
+### Plans
 
 | Feature | Input | `BASIC` (default) | `ENHANCED` |
 | --- | --- | --- | --- |
@@ -44,7 +66,7 @@ flowchart LR
 `BASIC` is free. `ENHANCED` is Amazon Inspector, paid for each image and each new scan: [prices](https://aws.amazon.com/inspector/pricing/). To go back, set `BASIC` and remove `continuous_scan`; the findings of Inspector end.
 The `critical_findings` alert of `compute/ecr` works only with `BASIC`.
 
-#### Accounts and Regions
+### Accounts and Regions
 
 | Need | How |
 | --- | --- |
@@ -53,7 +75,7 @@ The `critical_findings` alert of `compute/ecr` works only with `BASIC`.
 | Create it in another Region | One call for each Region that has repositories |
 | Copy it to other Regions | The settings are not copied. `replication` copies the images |
 
-#### What this module cannot set
+### What this module cannot set
 
 Checked with provider 6.75.0 on 2026-12-24.
 
@@ -64,12 +86,12 @@ Checked with provider 6.75.0 on 2026-12-24.
 
 Creation templates of ECR are left out: `compute/ecr` already is the template.
 
-### Security & Compliance Guardrails
+## Security & Compliance Guardrails
 
 - The old scanner and the old version of the registry policy are never used.
 - A registry policy names each account and exact actions. `*` is refused.
 
-#### Baseline features
+### Baseline features
 
 | Feature | Behaviour |
 | --- | --- |
@@ -85,7 +107,7 @@ Creation templates of ECR are left out: `compute/ecr` already is the template.
 | Secrets | None. |
 | Cost | Free. Copies cost storage and traffic, `ENHANCED` costs per image. |
 
-#### Alerts
+### Alerts
 
 | Event | You get a message when |
 | --- | --- |
@@ -102,112 +124,18 @@ Creation templates of ECR are left out: `compute/ecr` already is the template.
 
 Checked on 2026-12-24: no resource is deprecated in provider 6.75.0. The sandbox test has not run in AWS yet.
 
-## Usage Examples
+## Usage Example
 
-### Minimal Working Example
-
-```hcl
-provider "aws" {
-  region = "eu-west-1"
-}
-
-module "ecr_settings" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/account-settings/ecr?ref=<version>"
-
-  application = "shop"
-  environment = "dev"
-  name        = "registry"
-
-}
-```
-
-### Complete Production Example
+The code: [`examples/main.tf`](examples/main.tf).
 
 **This example is paid**, because of `ENHANCED`.
-
-```hcl
-provider "aws" {
-  region = "eu-west-1"
-}
-
-module "kms" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-
-  application = "platform"
-  environment = "prod"
-  name        = "registry"
-  service_principals = {
-    events = {
-      service            = "events.amazonaws.com"
-      actions            = ["kms:GenerateDataKey", "kms:Decrypt"]
-      encryption_context = { "aws:sns:topicArn" = "arn:aws:sns:eu-west-1:111122223333:platform-prod-registry-alerts" }
-    }
-  }
-}
-
-module "alerts" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
-
-  application = "platform"
-  environment = "prod"
-  name        = "registry-alerts"
-  kms_key_arn = module.kms.arn
-
-  policy_statements = {
-    EventBridge = {
-      actions            = ["SNS:Publish"]
-      service_principals = ["events.amazonaws.com"]
-      conditions         = [{ test = "StringEquals", variable = "aws:SourceAccount", values = ["111122223333"] }]
-    }
-  }
-}
-
-module "ecr_settings" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/account-settings/ecr?ref=<version>"
-
-  application     = "platform"
-  environment     = "prod"
-  name            = "registry"
-  tags            = { Team = "platform" }
-  blob_mounting   = true
-  ignore_pulls_by = ["arn:aws:iam::111122223333:role/image-scanner"]
-
-  scanning = {
-    type            = "ENHANCED"
-    scan_on_push    = ["*"]
-    continuous_scan = ["shop-prod-*"]
-  }
-
-  replication = {
-    spare   = { regions = ["us-east-1"], prefixes = ["shop-prod-"] }
-    partner = { accounts = { "444455556666" = ["eu-west-1"] }, prefixes = ["base/"] }
-  }
-
-  replicate_from = {
-    "555566667777" = { prefixes = ["tools/"] }
-  }
-
-  registry_statements = {
-    PullThroughCache = {
-      principal_arns = ["arn:aws:iam::111122223333:role/shop-prod-nodes"]
-      actions        = ["ecr:BatchImportUpstreamImage", "ecr:CreateRepository"]
-      prefixes       = ["docker-hub/"]
-    }
-  }
-
-  alerts = {
-    cache  = { sns_topic_arn = module.alerts.arn, events = ["cache_failed"] }
-    copies = { sns_topic_arn = module.alerts.arn, events = ["image_replicated"], enabled = false }
-  }
-}
-```
 
 ## Inputs Specification
 
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | --- |
 | `application` | First part of every name. | `string` | `**Required**` | Yes |
-| `environment` | `dev`, `staging` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
+| `environment` | `sandbox`, `dev`, `test`, `qa`, `uat`, `staging`, `preprod` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
 | `name` | Last part of every name. | `string` | `**Required**` | Yes |
 | `tags` | Extra tags of the alerts, at most 46. | `map(string)` | `{}` | No |
 | `scanning` | `{ type = "BASIC", scan_on_push = ["*"], continuous_scan = [] }`. | `object({...})` | `{}` | No |
@@ -244,7 +172,7 @@ The registry has no ARN.
 
 ## AWS References
 
-- Scanning: https://docs.aws.amazon.com/AmazonECR/latest/userguide/image-scanning.html
-- Copies: https://docs.aws.amazon.com/AmazonECR/latest/userguide/replication.html
-- Rights for copies: https://docs.aws.amazon.com/AmazonECR/latest/userguide/registry-permissions-create-replication.html
-- Account settings: https://docs.aws.amazon.com/AmazonECR/latest/APIReference/API_PutAccountSetting.html
+- Scanning: <https://docs.aws.amazon.com/AmazonECR/latest/userguide/image-scanning.html>
+- Copies: <https://docs.aws.amazon.com/AmazonECR/latest/userguide/replication.html>
+- Rights for copies: <https://docs.aws.amazon.com/AmazonECR/latest/userguide/registry-permissions-create-replication.html>
+- Account settings: <https://docs.aws.amazon.com/AmazonECR/latest/APIReference/API_PutAccountSetting.html>

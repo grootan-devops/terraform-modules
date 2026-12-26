@@ -1406,7 +1406,7 @@ run "refuses_environment" {
   state_key = "refuses_environment"
 
   variables {
-    environment = "test"
+    environment = "production"
   }
 
   expect_failures = [var.environment]

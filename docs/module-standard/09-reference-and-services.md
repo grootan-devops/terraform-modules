@@ -1,4 +1,4 @@
-## 8a. Reference sources and current services
+# 8a. Reference sources and current services
 
 Read the source; do not write a module from memory. In this order:
 
@@ -8,7 +8,7 @@ Read the source; do not write a module from memory. In this order:
 2. **Provider schema**: `terraform providers schema -json`. It wins if the two differ.
 3. **AWS documentation** (`docs.aws.amazon.com`) for behaviour, limits, quotas and security.
 
-### Nothing retired or deprecated
+## Nothing retired or deprecated
 
 This is a hard stop. Do not add a module, resource, argument or feature that AWS or the provider is
 retiring, even if it still works today. There is no exception for "existing customers can still use it".
@@ -32,7 +32,7 @@ Check all of these before you start a module, and again before each release:
   `CHANGELOG.md`.
 - Use the newest generation of a resource when AWS offers more than one.
 
-### 8a.0 Procedure for any service
+## 8a.0 Procedure for any service
 
 1. **Check it is current**, with the table above. Stop here if it is not.
 2. **Scope it.** Name the one resource family and its main resource, and write down what is left out.

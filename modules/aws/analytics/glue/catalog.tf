@@ -16,6 +16,18 @@ resource "aws_glue_catalog_database" "this" {
   }
 }
 
+resource "aws_glue_catalog_database" "link" {
+  for_each = var.linked_databases
+
+  name = coalesce(each.value.name, "${local.table_name}_${replace(each.key, "-", "_")}")
+
+  target_database {
+    catalog_id    = each.value.account_id
+    database_name = each.value.database
+    region        = each.value.region
+  }
+}
+
 resource "terraform_data" "iceberg_table" {
   for_each = local.iceberg_tables
 

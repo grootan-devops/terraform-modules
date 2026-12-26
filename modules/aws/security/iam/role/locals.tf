@@ -49,9 +49,12 @@ locals {
         Action    = lookup(local.service_actions, service, ["sts:AssumeRole"])
         Condition = {
           for operator, entry in {
-            StringEquals = { "aws:SourceAccount" = var.trust_conditions[service].source_accounts }
-            ArnLike      = { "aws:SourceArn" = var.trust_conditions[service].source_arns }
-          } : operator => entry if length(values(entry)[0]) > 0
+            StringEquals = { for key, wanted in {
+              "aws:SourceAccount" = var.trust_conditions[service].source_accounts
+              "aws:SourceOrgID"   = var.trust_conditions[service].source_organization_ids
+            } : key => wanted if length(wanted) > 0 }
+            ArnLike = { for key, wanted in { "aws:SourceArn" = var.trust_conditions[service].source_arns } : key => wanted if length(wanted) > 0 }
+          } : operator => entry if length(entry) > 0
         }
       }
     ],

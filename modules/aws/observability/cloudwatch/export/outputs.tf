@@ -11,9 +11,10 @@ output "log_source_names" {
 }
 
 output "log_destination_arns" {
-  description = "Label to the ARN of the delivery destination."
+  description = "Label to the ARN of the delivery destination. Other accounts use it as destination_arn in log_deliveries."
   type        = map(string)
   value       = { for key, destination in aws_cloudwatch_log_delivery_destination.this : key => destination.arn }
+  depends_on  = [aws_cloudwatch_log_delivery_destination_policy.this]
 }
 
 output "log_delivery_ids" {

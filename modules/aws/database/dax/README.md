@@ -10,7 +10,38 @@ tables you name. Items and query results stay in the cache for 5 minutes. Alarms
 > For tests use `dax.t3.small` with `node_count = 1`, and delete the cluster when you are done. See
 > [prices](https://aws.amazon.com/dynamodb/pricing/).
 
-### Architecture & Managed Resources
+## At a glance
+
+| Fact | Value |
+| --- | --- |
+| Layer | `data` |
+| Create it | One for all DynamoDB tables that an app reads very often |
+| Price while idle | Each node by the hour |
+
+## Connects to
+
+| Input | From | What for |
+| --- | --- | --- |
+| `tables[*].arn` | `database/dynamodb` `arn` | The tables behind the cache |
+| `tables[*].kms_key_arn` | `security/kms` `arn` | Reads their encrypted data |
+| `subnet_ids` | `network/vpc` `subnet_ids` | A private tier, one zone for each node |
+| `security_group_ids` | `network/security-group` `id` | Only the group of the app may connect, on port 9111 |
+| `alarms.sns_topic_arn` | `integration/sns` `arn` | Who gets the alarms |
+
+## Used by
+
+No other module takes an output of this one yet.
+
+## Values by environment
+
+| Input | dev | uat | preprod | prod |
+| --- | --- | --- | --- | --- |
+| `node_count` | `1` | `1` | `3` | `3` |
+| `alarms.create` | `false` | `true` | `true` | `true` |
+
+`node_type` is `dax.t3.small` in dev and uat, and a size of the family `r7i` in preprod and prod. Leave the module out in dev when the app also works without the cache: it is only faster, and never needed for right answers.
+
+## Architecture & Managed Resources
 
 ```mermaid
 flowchart LR
@@ -37,7 +68,7 @@ flowchart LR
 - With the first cluster of an account, AWS also makes the role `AWSServiceRoleForDAX`. Whoever runs Terraform needs
   `iam:CreateServiceLinkedRole` for that.
 
-#### Is DAX right for you
+### Is DAX right for you
 
 | Good | Not good |
 | --- | --- |
@@ -51,13 +82,13 @@ flowchart LR
   `query_ttl_seconds` is over.
 - DAX also remembers that an item does **not** exist, for the same time.
 
-#### Connect an app
+### Connect an app
 
 1. The security group of the cluster allows TCP port 9111 from the app. The complete example shows both sides.
 2. The role of the app gets `reader_policy_json`, and `writer_policy_json` if it writes. It needs no right on the tables themselves.
 3. The app gets the output `endpoint` and gives it to the DAX client. Only clients in the VPC, or in a connected network, reach it.
 
-#### Choosing inputs
+### Choosing inputs
 
 | You need | Use |
 | --- | --- |
@@ -75,7 +106,7 @@ flowchart LR
 baseline **it goes on for extra money** (unlimited mode): the alarm `surplus_credits` tells you. `dax.r3`, `dax.r4` and `dax.t2` are older
 and refused; `dax.r3` cannot even encrypt.
 
-#### The name
+### The name
 
 AWS allows only **20 characters** for the name of a cluster. By default it is `<application>-<environment>-<name>`. If that is longer, the
 plan stops, and you set `cluster_name`. The module never cuts a name itself, because it is part of the endpoint and you must recognize it.
@@ -84,7 +115,7 @@ plan stops, and you set `cluster_name`. The module never cuts a name itself, bec
 - **The name is public.** AWS makes a certificate for the TLS endpoint, and all public certificates are in a public list (Certificate
   Transparency). Never write a customer or a secret in the name.
 
-#### Rights of the cluster on the tables
+### Rights of the cluster on the tables
 
 The role trusts only `dax.amazonaws.com`, and has one inline policy, `use-tables`:
 
@@ -104,7 +135,7 @@ The role trusts only `dax.amazonaws.com`, and has one inline policy, `use-tables
   `iam:PassRole` in this account can give the role to a cluster.
 - `access`, `indexes` and tables can change at any time. The cluster stays.
 
-#### Who can read what
+### Who can read what
 
 > **Everybody who may use the cluster can reach every table of the cluster.** DAX does not check the rights of the caller on the table. A
 > user without any right on a table can read it through DAX.
@@ -113,7 +144,7 @@ The role trusts only `dax.amazonaws.com`, and has one inline policy, `use-tables
 - To separate tables, make one cluster for each group of apps.
 - A table with `access = "read"` cannot be written by anybody through DAX, also not with `writer_policy_json`.
 
-#### Cache times
+### Cache times
 
 | Input | For | Parameter in AWS | With 0 |
 | --- | --- | --- | --- |
@@ -126,7 +157,7 @@ The role trusts only `dax.amazonaws.com`, and has one inline policy, `use-tables
 - **Nothing empties the cache at once.** A restart of a node keeps the cache too. Only a new cluster starts empty.
 - An older AWS page says that a parameter group in use cannot change. The newer page and the change notes of February 2026 say that it can.
 
-#### Accounts and Regions
+### Accounts and Regions
 
 | Need | How |
 | --- | --- |
@@ -141,7 +172,7 @@ The role trusts only `dax.amazonaws.com`, and has one inline policy, `use-tables
 - With a global table, DAX does not see writes that come from the other Region until the item expires. Use a short TTL.
 - Not every Region has DAX.
 
-#### Lifecycle and recreation
+### Lifecycle and recreation
 
 | Change | What happens |
 | --- | --- |
@@ -156,7 +187,7 @@ The role trusts only `dax.amazonaws.com`, and has one inline policy, `use-tables
 **A new cluster means an outage:** Terraform deletes the old one first, because both have the same name. AWS needs several minutes for a new one,
 and the cache is empty after it. No data is lost: the data is in DynamoDB.
 
-#### Larger nodes
+### Larger nodes
 
 Change the size without an outage like this:
 
@@ -164,7 +195,7 @@ Change the size without an outage like this:
 2. Give its `endpoint` to a few apps first, then to all. The new cache fills with the traffic, so DynamoDB gets more reads at the start.
 3. Remove the old call.
 
-#### Argument coverage
+### Argument coverage
 
 Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that sets it.
 
@@ -185,7 +216,7 @@ Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that s
 | | `parameters` | `item_ttl_seconds`, `query_ttl_seconds`. AWS has only these two |
 | All | `region` | Not an input: the Region of the provider |
 
-#### Not covered
+### Not covered
 
 | Left out | Reason |
 | --- | --- |
@@ -196,7 +227,7 @@ Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that s
 | An existing subnet group or parameter group | Each cluster has its own, so a change never touches another cluster |
 | The table | [`database/dynamodb`](../dynamodb) makes it |
 
-#### What this module cannot set
+### What this module cannot set
 
 The Terraform provider has no argument for these settings (checked with 6.75.0 on 2026-12-24).
 
@@ -206,12 +237,12 @@ The Terraform provider has no argument for these settings (checked with 6.75.0 o
 | Restart of a node | `aws dax reboot-node --cluster-name <name> --node-id <id>` | Not needed for any change here. It does not empty the cache |
 | Own KMS key for the cluster | AWS does not support it | See [Encryption](#encryption) |
 
-#### What Terraform does not show
+### What Terraform does not show
 
 - The events of the cluster: `aws dax describe-events --source-name <name> --source-type CLUSTER`.
 - What is in the cache, and how old it is.
 
-#### What can fail
+### What can fail
 
 | What | How you notice it | What to do |
 | --- | --- | --- |
@@ -229,7 +260,7 @@ The Terraform provider has no argument for these settings (checked with 6.75.0 o
 The nodes need no route from their subnets to DynamoDB: an [AWS sample](https://github.com/aws-samples/amazon-dax-lambda-nodejs-sample) runs in
 a VPC without any gateway or endpoint.
 
-#### Quotas
+### Quotas
 
 | Quota | Value | Can be raised |
 | --- | --- | --- |
@@ -243,7 +274,7 @@ a VPC without any gateway or endpoint.
 
 See [DAX quotas](https://docs.aws.amazon.com/general/latest/gr/ddb.html#limits_dynamodb).
 
-### Security & Compliance Guardrails
+## Security & Compliance Guardrails
 
 - **Encryption cannot be off**, at rest or in transit. A cluster with TLS refuses connections without it.
 - **Only the tables you name**, read only by default. No `*` in any policy.
@@ -252,7 +283,7 @@ See [DAX quotas](https://docs.aws.amazon.com/general/latest/gr/ddb.html#limits_d
 - The scanner `trivy` reports `AWS-0024` (point-in-time recovery) for the cluster, and the code skips it: DAX has no such setting. It
   belongs to the table.
 
-#### Encryption
+### Encryption
 
 - **At rest** the cluster always uses the AWS managed key of the service in your account. AWS makes it when it is missing. **AWS does not
   support a key of yours for DAX**, so there is no `encryption` or `kms_key_arn` input for the cluster. The one in `tables` is the key of a table.
@@ -260,7 +291,7 @@ See [DAX quotas](https://docs.aws.amazon.com/general/latest/gr/ddb.html#limits_d
 - If data of a table must be encrypted only with your key, do not put DAX in front of it: the copy in the cache has the key of AWS.
 - **In transit** the endpoint has only TLS (`daxs://`), and the client checks the certificate.
 
-#### Baseline features
+### Baseline features
 
 | Feature | Behaviour |
 | --- | --- |
@@ -276,7 +307,7 @@ See [DAX quotas](https://docs.aws.amazon.com/general/latest/gr/ddb.html#limits_d
 | Secrets | None |
 | Cost | Each node costs money for each hour, also without traffic. `dax.t3` can cost more above its CPU baseline |
 
-#### Alarms
+### Alarms
 
 Off by default. `create = true` turns on every alarm with a default. Values are for the busiest node or the whole cluster.
 
@@ -298,7 +329,7 @@ Off by default. `create = true` turns on every alarm with a default. Values are 
 - The thresholds for `memory` and the network are our choice, AWS gives no number.
 - An encrypted topic must allow `cloudwatch.amazonaws.com`, also in its key policy. The complete example shows it.
 
-#### Sandbox test
+### Sandbox test
 
 - Needs `us-east-1` with the zones `a`, `b` and `c`. It runs up to three `dax.t3.small` nodes, which cost money while the test runs.
 - It creates a VPC and a security group, then a cluster, changes everything that works in place, and goes back.
@@ -306,7 +337,7 @@ Off by default. `create = true` turns on every alarm with a default. Values are 
   needs a DAX client in the VPC.
 - The role `AWSServiceRoleForDAX` and the AWS managed key stay in the account. They cost nothing.
 
-#### AWS references
+### AWS references
 
 - [How a cluster is built](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/DAX.concepts.cluster.html), [consistency](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/DAX.consistency.html), [settings and scaling](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/DAX.cluster-management.html)
 - [Access control](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/DAX.access-control.html), [another account](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/DAX.cross-account-access.html)
@@ -323,28 +354,9 @@ Off by default. `create = true` turns on every alarm with a default. Values are 
 Tested with Terraform 1.17.3 and provider 6.75.0, without AWS: the sandbox test has not run yet. On 2026-12-24 DAX was in none of the AWS
 lists of retired services, and none of the arguments in use was deprecated in the provider.
 
-## Usage Examples
+## Usage Example
 
-### Minimal Working Example
-
-```hcl
-module "orders_cache" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/dax?ref=<version>"
-
-  application        = "shop"
-  environment        = "dev"
-  name               = "orders"
-  node_type          = "dax.r7i.large"
-  subnet_ids         = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002", "subnet-0a1b2c3d4e5f60003"]
-  security_group_ids = ["sg-0a1b2c3d4e5f60001"]
-
-  tables = {
-    orders = { arn = "arn:aws:dynamodb:us-east-1:111122223333:table/shop-dev-orders" }
-  }
-}
-```
-
-### Complete Production Example
+The code: [`examples/main.tf`](examples/main.tf).
 
 1. `orders_cache` uses every input except `role`: the app reads and writes orders, and only reads customers. The full name would be too long, so
    it has a `cluster_name`.
@@ -356,203 +368,17 @@ The tables, the policies `company-baseline` and `company-boundary` and the role 
 
 These cannot be combined: `role` with `tables`, `managed_policy_arns` or `permissions_boundary_arn`.
 
-```hcl
-terraform {
-  required_version = ">= 1.17.0"
-
-  required_providers {
-    aws = {
-      source  = "hashicorp/aws"
-      version = ">= 6.75.0"
-    }
-  }
-}
-
-provider "aws" {
-  region = local.region
-}
-
-locals {
-  account_id = "111122223333"
-  region     = "us-east-1"
-  tables     = "arn:aws:dynamodb:${local.region}:${local.account_id}:table"
-}
-
-module "vpc" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/vpc?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "main"
-  cidr_block  = "10.20.0.0/16"
-  encryption  = "aws_key"
-
-  subnets = {
-    app   = { type = "isolated", cidr_blocks = { us-east-1a = "10.20.16.0/20", us-east-1b = "10.20.32.0/20", us-east-1c = "10.20.48.0/20" } }
-    cache = { type = "isolated", cidr_blocks = { us-east-1a = "10.20.64.0/24", us-east-1b = "10.20.65.0/24", us-east-1c = "10.20.66.0/24" } }
-  }
-}
-
-module "app_security_group" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/security-group?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "orders-app"
-  description = "Functions of the orders app"
-  vpc_id      = module.vpc.id
-
-  egress = {
-    cache = { security_group_id = module.cache_security_group.id, from_port = 9111 }
-  }
-}
-
-module "cache_security_group" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/security-group?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "orders-cache"
-  description = "DAX cluster of the orders app"
-  vpc_id      = module.vpc.id
-
-  ingress = {
-    app = { security_group_id = module.app_security_group.id, from_port = 9111 }
-  }
-}
-
-module "kms" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "orders"
-
-  service_principals = {
-    alarms = {
-      service         = "cloudwatch.amazonaws.com"
-      actions         = ["kms:Decrypt", "kms:GenerateDataKey"]
-      source_accounts = [local.account_id]
-    }
-  }
-}
-
-module "alerts" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "cache-alerts"
-  kms_key_arn = module.kms.arn
-
-  publishers = {
-    alarms = "arn:aws:cloudwatch:${local.region}:${local.account_id}:alarm:shop-prod-*"
-  }
-}
-
-module "orders_cache" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/dax?ref=<version>"
-
-  application        = "shop"
-  environment        = "prod"
-  name               = "orders-and-customers"
-  cluster_name       = "shop-prod-orders"
-  description        = "Cache of the orders app"
-  tags               = { Team = "orders" }
-  node_type          = "dax.r7i.large"
-  node_count         = 3
-  subnet_ids         = module.vpc.subnet_ids["cache"]
-  security_group_ids = [module.cache_security_group.id]
-
-  tables = {
-    orders = {
-      arn         = "${local.tables}/shop-prod-orders"
-      access      = "read_write"
-      indexes     = ["by-customer", "by-status"]
-      kms_key_arn = module.kms.arn
-    }
-
-    customers = {
-      arn    = "${local.tables}/shop-prod-customers"
-      access = "read"
-    }
-  }
-
-  managed_policy_arns      = ["arn:aws:iam::${local.account_id}:policy/company-baseline"]
-  permissions_boundary_arn = "arn:aws:iam::${local.account_id}:policy/company-boundary"
-  item_ttl_seconds         = 600
-  query_ttl_seconds        = 30
-  maintenance_window       = "sun:03:00-sun:04:00"
-
-  alarms = {
-    create        = true
-    sns_topic_arn = module.alerts.arn
-    disabled      = ["network_in"]
-    thresholds    = { cpu = 70, hit_rate = 60 }
-  }
-}
-
-module "orders_app_role" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
-
-  application         = "shop"
-  environment         = "prod"
-  name                = "orders-app"
-  trusted_services    = ["lambda.amazonaws.com"]
-  managed_policy_arns = ["arn:aws:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole"]
-
-  inline_policies = {
-    read-cache  = { json = module.orders_cache.reader_policy_json }
-    write-cache = { json = module.orders_cache.writer_policy_json }
-  }
-}
-
-module "partner_role" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "partner-reads-cache"
-
-  trusted_principals = {
-    reports = { arns = ["arn:aws:iam::444455556666:role/reports"] }
-  }
-
-  inline_policies = {
-    read-cache = { json = module.orders_cache.reader_policy_json }
-  }
-}
-
-module "test_cache" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/dax?ref=<version>"
-
-  application        = "shop"
-  environment        = "dev"
-  name               = "products"
-  node_type          = "dax.t3.small"
-  node_count         = 1
-  subnet_ids         = module.vpc.subnet_ids["cache"]
-  security_group_ids = [module.cache_security_group.id]
-  role               = { arn = "arn:aws:iam::${local.account_id}:role/products-cache" }
-}
-
-output "orders_cache_endpoint" {
-  description = "Give it to the DAX client of the orders app."
-  value       = module.orders_cache.endpoint
-}
-```
-
 ## Inputs Specification
 
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | :---: |
 | `application` | First part of the name `<application>-<environment>-<name>`. Lowercase letters, digits and -. A change makes a new cluster. | `string` | **Required** | Yes |
-| `environment` | Environment label: dev, staging or prod. No default depends on it. A change makes a new cluster. | `string` | **Required** | Yes |
+| `environment` | Environment label: sandbox, dev, test, qa, uat, staging, preprod or prod. No default depends on it. A change makes a new cluster. | `string` | **Required** | Yes |
 | `name` | Last part of the name `<application>-<environment>-<name>`. Lowercase letters, digits and -. A change makes a new cluster. | `string` | **Required** | Yes |
 | `cluster_name` | Own name of the cluster, for when `<application>-<environment>-<name>` is longer than the 20 characters that AWS allows. It is part of the endpoint and of public certificate logs, so never write a secret or customer name in it. A change makes a new cluster. | `string` | `null` | No |
 | `tags` | Additional tags of the cluster, the role and the alarms. At most 46. The governance tags Application, Environment, Name and ManagedBy always win. | `map(string)` | `{}` | No |
 | `description` | Text about the cluster, at most 255 characters. Not encrypted. | `string` | `null` | No |
-| `node_type` | Size of every node: dax.r7i.* or dax.r5.* (large to 24xlarge) for steady traffic, dax.t3.small or dax.t3.medium for tests and small apps. A change makes a new, empty cluster. | `string` | **Required** | Yes |
+| `node_type` | Size of every node: dax.r7i.*or dax.r5.* (large to 24xlarge) for steady traffic, dax.t3.small or dax.t3.medium for tests and small apps. A change makes a new, empty cluster. | `string` | **Required** | Yes |
 | `node_count` | Number of nodes, 1 to 11: one for writes, the others for reads. You pay for each node for every hour, also without traffic. AWS wants at least 3 in production. 1 or 2 are for tests: a failure can stop the cluster. Can change at any time. | `number` | `3` | No |
 | `subnet_ids` | Private subnets for the nodes, all in one VPC. AWS spreads the nodes over their zones: give three zones for three nodes. At least two subnets with more than one node. A change of the VPC needs a new cluster. | `list(string)` | **Required** | Yes |
 | `security_group_ids` | Your security groups for the nodes. They must allow TCP port 9111 from the apps. The module opens nothing itself. | `list(string)` | **Required** | Yes |

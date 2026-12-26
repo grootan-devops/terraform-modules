@@ -13,7 +13,52 @@ Logs, alarms, graphs for analysis and copies in other Regions are off.
 
 **A graph for analysis needs a cluster here.** The module always makes the cluster, so a graph of Neptune Analytics alone is not possible with it.
 
-### Architecture & Managed Resources
+## At a glance
+
+| Fact | Value |
+| --- | --- |
+| Layer | `data` |
+| Create it | One for all apps that use the same graph |
+| Price while idle | Each instance by the hour, and the storage. Also serverless never pauses |
+
+## Connects to
+
+| Input | From | What for |
+| --- | --- | --- |
+| `subnet_ids` | `network/vpc` `subnet_ids` | A private or isolated tier in two zones |
+| `security_group_ids` | `network/security-group` `id` | Only the group of the app may connect, on port 8182 |
+| `associated_roles[*]` | `security/iam/role` `arn` | Loads data from S3 |
+| `global.id` | `database/neptune` `global_id` | Joins the cluster of another Region |
+| `analytics_graphs[*].subnet_ids` | `network/vpc` `subnet_ids` | A private way to a graph of Neptune Analytics |
+| `analytics_graphs[*].security_group_ids` | `network/security-group` `id` | Who may use it |
+| `analytics_import.bucket_arn` | `storage/s3/standard` `arn` | Files for such a graph |
+| `analytics_import.kms_key_arn` | `security/kms` `arn` | Reads these encrypted files |
+| `kms_key_arn` | `security/kms` `arn` | Encrypts data, backups and logs |
+| `alarms.sns_topic_arn` | `integration/sns` `arn` | Who gets the alarms |
+| `alerts[*].sns_topic_arn` | `integration/sns` `arn` | Who hears of a failover or low storage |
+
+## Used by
+
+| Output | Goes to |
+| --- | --- |
+| `global_id` | `database/neptune` `global.id` |
+
+## Values by environment
+
+| Input | dev | uat | preprod | prod |
+| --- | --- | --- | --- | --- |
+| `instances` | `{ a = {} }` | `{ a = {}, b = {} }` | `{ a = {}, b = {} }` | `{ a = {}, b = {} }` |
+| `serverless.max_capacity` | `2.5` | `4` | `16` | `32` |
+| `backup_retention_days` | `1` | `7` | `14` | `35` |
+| `deletion_protection` | `false` | `true` | `true` | `true` |
+| `final_snapshot` | `false` | `true` | `true` | `true` |
+| `logs.create` | `true` | `true` | `true` | `true` |
+| `logs.retention_days` | `3` | `14` | `30` | `90` |
+| `alarms.create` | `false` | `true` | `true` | `true` |
+
+`instance_class = "db.serverless"` in every environment, or a fixed size in preprod and prod when the load is even. IAM login and TLS are on everywhere.
+
+## Architecture & Managed Resources
 
 ```mermaid
 flowchart LR
@@ -58,7 +103,7 @@ flowchart LR
 - The cluster waits for the log groups (`depends_on`). Otherwise Neptune makes them itself, without an end date and without your key.
 - The endpoints and auto scaling wait for the instances, because AWS needs them first.
 
-#### Choosing inputs
+### Choosing inputs
 
 | You need | Use |
 | --- | --- |
@@ -74,7 +119,7 @@ flowchart LR
 | A copy in another Region | `global`, see [Global database](#global-database) |
 | A bill without a price for each read and write | `io_optimized = true`, see [Storage](#storage) |
 
-#### Instances
+### Instances
 
 - **AWS decides which instance writes.** At the start it is the one that is ready first, later the one that took over. Use the output
   `endpoint`: it always points to the writer. If one instance is much smaller, check after the first apply which one writes, and change it with
@@ -98,7 +143,7 @@ flowchart LR
 
 `db.r4` and `db.x1e` are old and refused. Which sizes a Region has is on the price page.
 
-#### Auto scaling
+### Auto scaling
 
 - It adds a reader when the average CPU of all readers is above `cpu_percent`, and removes one when it is below, at most one step in 5 minutes. `max_readers` counts your
   own readers too.
@@ -117,7 +162,7 @@ flowchart LR
 - With the first use in an account, AWS makes the role `AWSServiceRoleForApplicationAutoScaling_NeptuneCluster`. Whoever runs Terraform needs
   `iam:CreateServiceLinkedRole`.
 
-#### Connect an app
+### Connect an app
 
 1. The security group of the cluster allows the output `port` from the app. The complete example shows both sides.
 2. The role of the app gets one of the policies below.
@@ -137,7 +182,7 @@ flowchart LR
   restarts the cluster.
 - A change of an IAM policy can take 10 minutes.
 
-#### Load files from S3
+### Load files from S3
 
 1. Make a role that trusts `rds.amazonaws.com` and can read the bucket, and put it into `associated_roles`. For files with a KMS key it also needs
    `kms:Decrypt`.
@@ -150,7 +195,7 @@ For files in another account, let your role take on a role there
 ([chained roles](https://docs.aws.amazon.com/neptune/latest/userguide/bulk-load-tutorial-chain-roles.html)). AWS documents no condition such as `aws:SourceAccount`
 for this trust.
 
-#### Versions and upgrades
+### Versions and upgrades
 
 | Version | State on 2026-12-24 | In this module |
 | --- | --- | --- |
@@ -173,7 +218,7 @@ for this trust.
 - There is no paid extended support. When a version ends, AWS upgrades the cluster itself. See the
   [dates](https://docs.aws.amazon.com/neptune/latest/userguide/engine-releases.html).
 
-#### Parameters
+### Parameters
 
 `parameters` takes the names of [Neptune](https://docs.aws.amazon.com/neptune/latest/userguide/parameters.html). The module puts each one into the group of the cluster or of the instances.
 
@@ -194,14 +239,14 @@ for this trust.
 - `neptune_enforce_ssl` is deprecated and refused: Neptune takes only TLS.
 - When streams go off, their data is gone after the restart.
 
-#### Storage
+### Storage
 
 - Storage grows by itself, up to 128 TiB, and **you pay for the largest size that it ever had**. Only a load into a new cluster makes it smaller.
 - By default you pay for each read and write. With `io_optimized = true`, storage and instances cost more, reads and writes nothing.
 - A change of `io_optimized` works on the running cluster. **AWS allows one change in 30 days.** The guide does not say if instances restart:
   not confirmed.
 
-#### Public access
+### Public access
 
 Off by default. Neptune has public endpoints since version 1.4.6. With `public_access = true`:
 
@@ -212,7 +257,7 @@ Off by default. Neptune has public endpoints since version 1.4.6. With `public_a
 - **A change replaces every instance**, with an outage: the provider does it this way. To avoid it, first run
   `aws neptune modify-db-instance --db-instance-identifier <name> --publicly-accessible` for each one, then change the input.
 
-#### Global database
+### Global database
 
 One cluster writes, up to five others in other Regions read. The delay is usually below one second. Make each cluster with one call of the module:
 
@@ -264,7 +309,7 @@ The complete example has all inputs. Both calls can be in one apply: the second 
   `aws neptune describe-global-clusters`. If it was taken out, every Region stands alone: delete the empty global database (`aws neptune modify-global-cluster --no-deletion-protection`, then `delete-global-cluster`), apply the first call, which makes it again, and
   make new clusters for the other Regions.
 
-#### Neptune Analytics
+### Neptune Analytics
 
 A graph of Neptune Analytics holds its data in memory, for PageRank, communities, shortest paths, similar nodes and vector search. It is separate from the cluster, and only speaks openCypher.
 
@@ -288,7 +333,7 @@ the provider only has the old size setting that AWS deprecated on 2026-11-27, an
 See [graph types](https://docs.aws.amazon.com/neptune-analytics/latest/userguide/gettingStarted-graph-types.html). **A standby copy costs as much as the graph itself:** with one you pay double, with two three times. It takes over
 from another zone when the graph fails. Without `--replica-count`, AWS makes one.
 
-##### 1. Make the graph
+#### 1. Make the graph
 
 You need an AWS CLI from 2026-11-27 or later, because older ones do not know `--compute-configuration`. The first graph of an account also needs `iam:CreateServiceLinkedRole` for `neptune-graph.amazonaws.com`.
 Take `<cluster name>-<label>` as the name. It has at most 63 lowercase letters, digits and single `-`, and does not start with `g-`.
@@ -330,7 +375,7 @@ aws neptune-graph create-graph \
 - Without `--kms-key-identifier`, AWS uses a key that it owns.
 - Sessions are not in every Region: see the [limits](https://docs.aws.amazon.com/neptune-analytics/latest/userguide/analytics-limits.html).
 
-##### 2. Give the ID to the module
+#### 2. Give the ID to the module
 
 ```hcl
 analytics_graphs = {
@@ -350,7 +395,7 @@ analytics_graphs = {
 - The role of the app gets `analytics_reader_policy_json["<label>"]`, or `analytics_writer_policy_json["<label>"]` to read and write. A graph always wants IAM: `iam_login` is only for the cluster.
 - The app uses the AWS SDK for `neptune-graph` with the ID, or the host name in `analytics_endpoints`.
 
-##### 3. Fill it
+#### 3. Fill it
 
 | You have | Way | Graph |
 | --- | --- | --- |
@@ -413,7 +458,7 @@ aws neptune-graph create-graph-using-import-task \
 
 The trust has no `aws:SourceAccount` condition: AWS shows none for this role.
 
-##### 4. Change its size, or delete it
+#### 4. Change its size, or delete it
 
 **Another size**, or from one type to the other. The graph keeps its ID and data. AWS refuses a size that is too small for the data:
 
@@ -442,7 +487,7 @@ aws neptune-graph delete-graph --region eu-central-1 --graph-identifier g-012345
 - **There are no automatic backups.** For a provisioned graph: `aws neptune-graph create-graph-snapshot --graph-identifier <id> --snapshot-name <name>`.
 - AWS does its maintenance when it wants, once or twice in a month, with some seconds of outage. There is no window.
 
-#### Backup and restore
+### Backup and restore
 
 - Automatic backups are always on, 7 days by default, 1 to 35. **They are deleted together with the cluster.** The final snapshot stays.
 - **From a snapshot:** make a new call of the module with another `name` and `restore = { snapshot_id = "..." }`, then point the app to it. The backup and maintenance windows
@@ -454,7 +499,7 @@ aws neptune-graph delete-graph --region eu-central-1 --graph-identifier g-012345
 - **The final snapshot is `<cluster name>-final`.** If one with this name exists from an earlier delete, AWS refuses the delete, after the instances are gone. Delete or copy the old
   one first, or set `final_snapshot = false` and apply.
 
-#### Accounts and Regions
+### Accounts and Regions
 
 | Need | How |
 | --- | --- |
@@ -466,7 +511,7 @@ aws neptune-graph delete-graph --region eu-central-1 --graph-identifier g-012345
 A Neptune cluster has no resource policy, so another account always comes through a role. The same is true for a graph of `analytics_graphs`. From another VPC it also needs a private hosted zone:
 see the [steps](https://docs.aws.amazon.com/neptune-analytics/latest/userguide/gettingStarted-connecting-different-VPC.html). A graph cannot be copied to another Region.
 
-#### Lifecycle and recreation
+### Lifecycle and recreation
 
 | Change | What happens |
 | --- | --- |
@@ -493,7 +538,7 @@ outage. For this check the module ignores changes of these arguments in the prov
 
 **Import:** give `encryption` and `kms_key_arn` as the cluster has them. A cluster with your own key that you import with `encryption = "aws_key"` is not noticed.
 
-#### Argument coverage
+### Argument coverage
 
 Every argument of the Neptune resources in `hashicorp/aws` v6.75.0, and the input that sets it.
 
@@ -529,7 +574,7 @@ Every argument of the Neptune resources in `hashicorp/aws` v6.75.0, and the inpu
 | All | `tags` | `tags` plus the governance tags. The global database and private endpoints have none |
 | All | `region` | Not an input: the Region of the provider |
 
-#### Not covered
+### Not covered
 
 | Left out | Reason |
 | --- | --- |
@@ -550,7 +595,7 @@ Every argument of the Neptune resources in `hashicorp/aws` v6.75.0, and the inpu
 | The `debug` level of the slow query log | `info` has the query and its times. `debug` adds counters of the storage |
 | A role for S3 | It belongs to your bucket. The complete example makes one with `security/iam/role` |
 
-#### What this module cannot set
+### What this module cannot set
 
 The Terraform provider has no argument for these settings (checked with 6.75.0 on 2026-12-24).
 
@@ -566,14 +611,14 @@ The Terraform provider has no argument for these settings (checked with 6.75.0 o
 | Stop and start a provisioned graph | `aws neptune-graph stop-graph`, `start-graph` | A stopped one costs 10 percent |
 | Blue/green upgrade | The [CloudFormation solution](https://docs.aws.amazon.com/neptune/latest/userguide/neptune-BG-deployments.html) of AWS | For a major upgrade with little downtime. Afterwards the new cluster is not in Terraform |
 
-#### What Terraform does not show
+### What Terraform does not show
 
 - Readers of auto scaling, and which instance writes.
 - Security groups of the private endpoint of a graph that somebody changed by hand.
 - Parameters that wait for a restart: `aws neptune describe-db-clusters`, field `DBClusterParameterGroupStatus`.
 - The state of loads, imports, streams and queries, and what is in a graph.
 
-#### What can fail
+### What can fail
 
 | What | How you notice it | What to do |
 | --- | --- | --- |
@@ -593,7 +638,7 @@ The Terraform provider has no argument for these settings (checked with 6.75.0 o
 | The log group is there again after logs are off | Costs in CloudWatch | Neptune wrote once more before it stopped. Delete the group `/aws/neptune/<name>/<type>` |
 | `terraform destroy` stops | `deletion_protection`, readers of auto scaling, or an old final snapshot | **Your instances are already gone then.** Set `deletion_protection = false` and apply first. See [Auto scaling](#auto-scaling), [Global database](#global-database) and [Backup and restore](#backup-and-restore) |
 
-#### Quotas
+### Quotas
 
 | Quota | Value | Can be raised |
 | --- | --- | --- |
@@ -611,7 +656,7 @@ The Terraform provider has no argument for these settings (checked with 6.75.0 o
 
 See [Neptune limits](https://docs.aws.amazon.com/neptune/latest/userguide/limits.html) and [RDS quotas](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/CHAP_Limits.html).
 
-### Security & Compliance Guardrails
+## Security & Compliance Guardrails
 
 - **Every query needs an IAM identity** with a right on this cluster.
 - **Encryption cannot be off**, at rest or in transit.
@@ -620,7 +665,7 @@ See [Neptune limits](https://docs.aws.amazon.com/neptune/latest/userguide/limits
 - **The audit log has the whole query**, also the values in it. Think about who may read the log group.
 - The scanner `trivy` reports `AWS-0075` (audit log) for the cluster, and the code skips it: logs are off by default in every module. Turn them on with `logs`.
 
-#### Encryption
+### Encryption
 
 | `encryption` | Key | `kms_key_arn` |
 | --- | --- | --- |
@@ -642,7 +687,7 @@ See [Neptune limits](https://docs.aws.amazon.com/neptune/latest/userguide/limits
 
 - **In transit:** Neptune and Neptune Analytics take only TLS 1.2 and newer. There is nothing to set.
 
-#### Baseline features
+### Baseline features
 
 | Feature | Behaviour |
 | --- | --- |
@@ -658,14 +703,14 @@ See [Neptune limits](https://docs.aws.amazon.com/neptune/latest/userguide/limits
 | Secrets | None: Neptune has no passwords |
 | Cost | Each instance costs money for each hour. Storage never gets smaller. Logs end after 3 days. A graph for analysis costs money until you delete it with the AWS CLI |
 
-#### Logs
+### Logs
 
 - `audit` has every query, who sent it and from where. `slowquery` has queries that take longer than `neptune_slow_query_log_threshold`, 5 seconds by default.
 - The log groups are `/aws/neptune/<cluster name>/audit` and `/slowquery`.
 - **On a running cluster, the audit log starts only after a restart of every instance.** The slow query log starts at once.
 - Neptune cannot send logs to CloudWatch in China. The plan stops there.
 
-#### Alarms
+### Alarms
 
 Off by default. `create = true` turns on every alarm with a default. Each one fires after 15 minutes.
 
@@ -698,7 +743,7 @@ For each entry in `analytics_graphs`, the key starts with its label:
 - `global_lag` finds the metric by the name of the cluster, because two AWS pages name its dimensions differently.
 - Neptune sends a metric only when it is not zero. No data means that all is well, except for `cpu`, `free_memory` and `storage_left`, which keep their last state.
 
-#### Alerts
+### Alerts
 
 One entry sends events of AWS to an SNS topic, through a subscription of Neptune. The Neptune guide names no events on EventBridge.
 
@@ -713,15 +758,15 @@ One entry sends events of AWS to an SNS topic, through a subscription of Neptune
 - AWS does not promise the order of the messages.
 - There are no alerts for `analytics_graphs`: AWS documents no events of Neptune Analytics. CloudTrail records its changes.
 
-#### Sandbox test
+### Sandbox test
 
 - Needs `us-east-1` with the zones `a`, `b` and `c`, and `us-west-2` with `a` and `b`. It takes hours and costs money: up to four clusters.
 - It checks the defaults, an empty second plan, every optional part and back, the role for imports, a major upgrade, a public instance and a global database. It has no graph of Neptune Analytics, because Terraform cannot make one: make one by hand with the commands of the
-  README, give its ID to `examples/complete`, and check the private endpoint, a query with the reader policy and the alarms. It sends no query, because that needs
+  README, give its ID to `examples/main.tf`, and check the private endpoint, a query with the reader policy and the alarms. It sends no query, because that needs
   a client in the VPC.
 - The KMS key is deleted after 7 days. The service-linked roles and the key `aws/rds` stay and cost nothing.
 
-#### AWS references
+### AWS references
 
 - [Instances](https://docs.aws.amazon.com/neptune/latest/userguide/instance-types.html), [serverless](https://docs.aws.amazon.com/neptune/latest/userguide/neptune-serverless-capacity-scaling.html), [fault tolerance](https://docs.aws.amazon.com/neptune/latest/userguide/backup-restore-overview-fault-tolerance.html), [auto scaling](https://docs.aws.amazon.com/neptune/latest/userguide/manage-console-autoscaling.html), [endpoints](https://docs.aws.amazon.com/neptune/latest/userguide/feature-overview-endpoints.html)
 - [Actions for queries](https://docs.aws.amazon.com/neptune/latest/userguide/iam-dp-actions.html), [resource format](https://docs.aws.amazon.com/neptune/latest/userguide/iam-data-resources.html), [encryption](https://docs.aws.amazon.com/neptune/latest/userguide/encrypt.html), [TLS](https://docs.aws.amazon.com/neptune/latest/userguide/security-ssl.html), [public endpoints](https://docs.aws.amazon.com/neptune/latest/userguide/neptune-public-endpoints.html)
@@ -739,26 +784,9 @@ One entry sends events of AWS to an SNS topic, through a subscription of Neptune
 Tested with Terraform 1.17.3 and provider 6.75.0, without AWS: the sandbox test has not run yet. On 2026-12-24 Neptune was in none of the AWS
 lists of retired services, and none of the arguments in use was deprecated in the provider.
 
-## Usage Examples
+## Usage Example
 
-### Minimal Working Example
-
-```hcl
-module "graph" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/neptune?ref=<version>"
-
-  application        = "shop"
-  environment        = "dev"
-  name               = "graph"
-  engine_version     = "1.5.0.1"
-  instance_class     = "db.serverless"
-  subnet_ids         = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002", "subnet-0a1b2c3d4e5f60003"]
-  security_group_ids = ["sg-0a1b2c3d4e5f60001"]
-  kms_key_arn        = "arn:aws:kms:eu-central-1:111122223333:key/11111111-1111-4111-8111-111111111111"
-}
-```
-
-### Complete Production Example
+The code: [`examples/main.tf`](examples/main.tf).
 
 1. `graph` uses every input except `serverless` and `restore`: two instances for the app, one for reports, readers that come and go, logs, alarms, alerts and a load from S3.
    It also has two graphs for analysis, `similar` and the session `fraud`, and the role to fill them. `import_operator_role` may start an import.
@@ -771,436 +799,12 @@ The bucket `shop-prod-graph-files`, the policies `company-baseline` and `company
 These cannot be combined: `global.create` with `global.id`; `global.id` with `restore` or `reader_auto_scaling`; `global` with `db.t3` or `db.t4g`; `public_access` with
 `iam_login = false`.
 
-```hcl
-terraform {
-  required_version = ">= 1.17.0"
-
-  required_providers {
-    aws = {
-      source  = "hashicorp/aws"
-      version = ">= 6.75.0"
-    }
-  }
-}
-
-provider "aws" {
-  region = "eu-central-1"
-}
-
-provider "aws" {
-  alias  = "ireland"
-  region = "eu-west-1"
-}
-
-locals {
-  account_id     = "111122223333"
-  region         = "eu-central-1"
-  engine_version = "1.5.0.1"
-  graph_logs     = "arn:aws:logs:${local.region}:${local.account_id}:log-group:/aws/neptune/shop-prod-graph"
-  topic_arn      = "arn:aws:sns:${local.region}:${local.account_id}:shop-prod-graph-alerts"
-}
-
-data "aws_ec2_managed_prefix_list" "s3" {
-  name = "com.amazonaws.${local.region}.s3"
-}
-
-module "vpc" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/vpc?ref=<version>"
-
-  application       = "shop"
-  environment       = "prod"
-  name              = "main"
-  cidr_block        = "10.20.0.0/16"
-  encryption        = "aws_key"
-  gateway_endpoints = { s3 = { enabled = true } }
-
-  subnets = {
-    public = { type = "public", cidr_blocks = { eu-central-1a = "10.20.0.0/24", eu-central-1b = "10.20.1.0/24", eu-central-1c = "10.20.2.0/24" } }
-    app    = { type = "isolated", cidr_blocks = { eu-central-1a = "10.20.16.0/20", eu-central-1b = "10.20.32.0/20", eu-central-1c = "10.20.48.0/20" } }
-    graph  = { type = "isolated", cidr_blocks = { eu-central-1a = "10.20.64.0/24", eu-central-1b = "10.20.65.0/24", eu-central-1c = "10.20.66.0/24" } }
-  }
-}
-
-module "app_security_group" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/security-group?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "recommendations"
-  description = "Functions of the recommendations app"
-  vpc_id      = module.vpc.id
-
-  egress = {
-    graph     = { security_group_id = module.graph_security_group.id, from_port = 8182 }
-    analytics = { security_group_id = module.graph_security_group.id, from_port = 443 }
-  }
-}
-
-module "graph_security_group" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/security-group?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "graph"
-  description = "Neptune cluster of the recommendations app"
-  vpc_id      = module.vpc.id
-
-  ingress = {
-    app       = { security_group_id = module.app_security_group.id, from_port = 8182 }
-    analytics = { security_group_id = module.app_security_group.id, from_port = 443 }
-  }
-
-  egress = {
-    s3 = { prefix_list_id = data.aws_ec2_managed_prefix_list.s3.id, from_port = 443 }
-  }
-}
-
-module "fraud_security_group" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/security-group?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "graph-fraud"
-  description = "Private endpoint of the fraud graph"
-  vpc_id      = module.vpc.id
-
-  ingress = {
-    vpc = { cidr_ipv4 = "10.20.0.0/16", from_port = 443 }
-  }
-}
-
-module "kms" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "graph"
-
-  service_principals = merge(
-    {
-      cloudwatch = {
-        service            = "cloudwatch.amazonaws.com"
-        actions            = ["kms:Decrypt", "kms:GenerateDataKey"]
-        encryption_context = { "aws:sns:topicArn" = local.topic_arn }
-      }
-
-      rds_events = {
-        service            = "events.rds.amazonaws.com"
-        actions            = ["kms:Decrypt", "kms:GenerateDataKey"]
-        encryption_context = { "aws:sns:topicArn" = local.topic_arn }
-      }
-    },
-    {
-      for type in ["audit", "slowquery"] : "logs_${type}" => {
-        service            = "logs.${local.region}.amazonaws.com"
-        actions            = ["kms:Encrypt", "kms:Decrypt", "kms:ReEncryptFrom", "kms:ReEncryptTo", "kms:GenerateDataKey", "kms:GenerateDataKeyWithoutPlaintext", "kms:DescribeKey"]
-        encryption_context = { "aws:logs:arn" = "${local.graph_logs}/${type}" }
-      }
-    },
-  )
-}
-
-module "alerts" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "graph-alerts"
-  kms_key_arn = module.kms.arn
-
-  publishers = {
-    alarms    = "arn:aws:cloudwatch:${local.region}:${local.account_id}:alarm:shop-prod-*"
-    clusters  = "arn:aws:rds:${local.region}:${local.account_id}:cluster:shop-prod-graph"
-    instances = "arn:aws:rds:${local.region}:${local.account_id}:db:shop-prod-graph-*"
-  }
-}
-
-module "graph_load_role" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
-
-  application      = "shop"
-  environment      = "prod"
-  name             = "graph-load"
-  trusted_services = ["rds.amazonaws.com"]
-
-  inline_policies = {
-    read-graph-files = {
-      json = jsonencode({
-        Version = "2012-10-17"
-        Statement = [
-          { Sid = "ListFiles", Effect = "Allow", Action = ["s3:ListBucket"], Resource = "arn:aws:s3:::shop-prod-graph-files" },
-          { Sid = "ReadFiles", Effect = "Allow", Action = ["s3:GetObject"], Resource = "arn:aws:s3:::shop-prod-graph-files/*" },
-        ]
-      })
-    }
-  }
-}
-
-module "graph" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/neptune?ref=<version>"
-
-  application    = "shop"
-  environment    = "prod"
-  name           = "graph-of-recommendations"
-  cluster_name   = "shop-prod-graph"
-  tags           = { Team = "recommendations" }
-  engine_version = local.engine_version
-  instance_class = "db.r6g.large"
-
-  instances = {
-    a       = {}
-    b       = {}
-    reports = { instance_class = "db.r6g.2xlarge", promotion_tier = 15 }
-  }
-
-  reader_auto_scaling = {
-    max_readers = 6
-    cpu_percent = 60
-
-    schedules = {
-      morning = { expression = "cron(0 7 ? * MON-FRI *)", timezone = "Europe/Berlin", min = 3, max = 6 }
-      evening = { expression = "cron(0 20 * * ? *)", timezone = "Europe/Berlin", min = 2, max = 3 }
-    }
-  }
-
-  updates = {
-    immediately = false
-    auto_minor  = false
-    allow_major = false
-  }
-
-  endpoints = {
-    reports = { type = "any", instances = ["reports"] }
-    apps    = { type = "reader", excluded_instances = ["reports"] }
-  }
-
-  subnet_ids            = module.vpc.subnet_ids["graph"]
-  security_group_ids    = [module.graph_security_group.id]
-  port                  = 8182
-  public_access         = false
-  encryption            = "customer_key"
-  kms_key_arn           = module.kms.arn
-  iam_login             = true
-  associated_roles      = { load = module.graph_load_role.arn }
-  io_optimized          = false
-  backup_retention_days = 14
-  backup_window         = "01:00-02:00"
-  maintenance_window    = "sun:03:00-sun:04:00"
-  deletion_protection   = true
-  final_snapshot        = true
-  global                = { create = true }
-
-  parameters = {
-    neptune_query_timeout            = "60000"
-    neptune_slow_query_log_threshold = "2000"
-    neptune_streams                  = "1"
-    neptune_streams_expiry_days      = "3"
-    neptune_result_cache             = "1"
-  }
-
-  logs = {
-    create         = true
-    types          = ["audit", "slowquery"]
-    retention_days = 3
-  }
-
-  alarms = {
-    create        = true
-    sns_topic_arn = module.alerts.arn
-    disabled      = ["queued_requests"]
-    thresholds    = { cpu = 70, free_memory = 1073741824, global_lag = 60000 }
-  }
-
-  alerts = {
-    operations = {
-      sns_topic_arn = module.alerts.arn
-      events        = ["failover", "failure", "maintenance", "notification", "recovery"]
-      enabled       = true
-    }
-  }
-
-  analytics_graphs = {
-    similar = {
-      id               = "g-0123456789"
-      type             = "provisioned"
-      private_endpoint = true
-    }
-
-    fraud = {
-      id                 = "g-9876543210"
-      type               = "session"
-      subnet_ids         = module.vpc.subnet_ids["app"]
-      security_group_ids = [module.fraud_security_group.id]
-    }
-  }
-
-  analytics_import = {
-    bucket_arn               = "arn:aws:s3:::shop-prod-graph-files"
-    kms_key_arn              = module.kms.arn
-    managed_policy_arns      = ["arn:aws:iam::${local.account_id}:policy/company-baseline"]
-    permissions_boundary_arn = "arn:aws:iam::${local.account_id}:policy/company-boundary"
-  }
-}
-
-module "vpc_ireland" {
-  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/vpc?ref=<version>"
-  providers = { aws = aws.ireland }
-
-  application = "shop"
-  environment = "prod"
-  name        = "main"
-  cidr_block  = "10.30.0.0/16"
-  encryption  = "aws_key"
-
-  subnets = {
-    graph = { type = "isolated", cidr_blocks = { eu-west-1a = "10.30.64.0/24", eu-west-1b = "10.30.65.0/24" } }
-  }
-}
-
-module "graph_security_group_ireland" {
-  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/security-group?ref=<version>"
-  providers = { aws = aws.ireland }
-
-  application = "shop"
-  environment = "prod"
-  name        = "graph"
-  description = "Neptune cluster of the recommendations app"
-  vpc_id      = module.vpc_ireland.id
-
-  ingress = {
-    vpc = { cidr_ipv4 = "10.30.0.0/16", from_port = 8182 }
-  }
-}
-
-module "kms_ireland" {
-  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-  providers = { aws = aws.ireland }
-
-  application = "shop"
-  environment = "prod"
-  name        = "graph-ireland"
-}
-
-module "graph_ireland" {
-  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/neptune?ref=<version>"
-  providers = { aws = aws.ireland }
-
-  application        = "shop"
-  environment        = "prod"
-  name               = "graph-ireland"
-  engine_version     = local.engine_version
-  instance_class     = "db.r6g.large"
-  subnet_ids         = module.vpc_ireland.subnet_ids["graph"]
-  security_group_ids = [module.graph_security_group_ireland.id]
-  kms_key_arn        = module.kms_ireland.arn
-  global             = { id = module.graph.global_id }
-
-  parameters = {
-    neptune_query_timeout       = "60000"
-    neptune_streams             = "1"
-    neptune_streams_expiry_days = "3"
-  }
-}
-
-module "recommendations_role" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
-
-  application         = "shop"
-  environment         = "prod"
-  name                = "recommendations"
-  trusted_services    = ["lambda.amazonaws.com"]
-  managed_policy_arns = ["arn:aws:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole"]
-
-  inline_policies = {
-    use-graph  = { json = module.graph.writer_policy_json }
-    load-graph = { json = module.graph.loader_policy_json }
-    analyze    = { json = module.graph.analytics_reader_policy_json["similar"] }
-    find-fraud = { json = module.graph.analytics_writer_policy_json["fraud"] }
-  }
-}
-
-module "import_operator_role" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "graph-import"
-
-  trusted_principals = {
-    data-team = { arns = ["arn:aws:iam::${local.account_id}:role/data-team"] }
-  }
-
-  inline_policies = {
-    import-graphs = { json = module.graph.analytics_import_policy_json }
-  }
-}
-
-module "partner_role" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "partner-reads-graph"
-
-  trusted_principals = {
-    reports = { arns = ["arn:aws:iam::444455556666:role/reports"] }
-  }
-
-  inline_policies = {
-    read-graph = { json = module.graph.reader_policy_json }
-  }
-}
-
-module "office_security_group" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/security-group?ref=<version>"
-
-  application = "shop"
-  environment = "dev"
-  name        = "graph-test"
-  description = "Neptune test cluster, only from the office"
-  vpc_id      = module.vpc.id
-
-  ingress = {
-    office = { cidr_ipv4 = "203.0.113.0/24", from_port = 8182 }
-  }
-}
-
-module "graph_test" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/neptune?ref=<version>"
-
-  application         = "shop"
-  environment         = "dev"
-  name                = "graph-test"
-  engine_version      = local.engine_version
-  instance_class      = "db.serverless"
-  instances           = { a = {} }
-  serverless          = { min_capacity = 1, max_capacity = 4 }
-  subnet_ids          = module.vpc.subnet_ids["public"]
-  security_group_ids  = [module.office_security_group.id]
-  public_access       = true
-  encryption          = "aws_key"
-  deletion_protection = false
-  final_snapshot      = false
-  restore             = { snapshot_id = "shop-test-graph" }
-}
-
-output "graph_endpoints" {
-  description = "Host names for the app: the writer, all readers and the own endpoints."
-  value       = { writer = module.graph.endpoint, readers = module.graph.reader_endpoint, custom = module.graph.custom_endpoints }
-}
-
-output "analytics" {
-  description = "Host name of each graph for analysis, and the role for an import."
-  value       = { endpoints = module.graph.analytics_endpoints, import_role = module.graph.analytics_import_role_arn }
-}
-```
-
 ## Inputs Specification
 
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | :---: |
 | `application` | First part of the name `<application>-<environment>-<name>`. Lowercase letters, digits and -. Cannot change for a running cluster. | `string` | **Required** | Yes |
-| `environment` | Environment label: dev, staging or prod. No default depends on it. Cannot change for a running cluster. | `string` | **Required** | Yes |
+| `environment` | Environment label: sandbox, dev, test, qa, uat, staging, preprod or prod. No default depends on it. Cannot change for a running cluster. | `string` | **Required** | Yes |
 | `name` | Last part of the name `<application>-<environment>-<name>`. Lowercase letters, digits and -. Cannot change for a running cluster. | `string` | **Required** | Yes |
 | `cluster_name` | Own name of the cluster, for when `<application>-<environment>-<name>` is too long. AWS allows 63 characters, and the label of each instance and endpoint is added to it. It is part of the host names. Cannot change for a running cluster. | `string` | `null` | No |
 | `tags` | Additional tags of all resources. At most 46. The governance tags Application, Environment, Name and ManagedBy always win. | `map(string)` | `{}` | No |
@@ -1209,7 +813,7 @@ output "analytics" {
 | `instance_class` | Size of the instances: db.serverless, or a fixed size such as db.r8g.large. db.t3.medium and db.t4g.medium are for tests. You pay for each instance and hour, also without traffic. Serverless is not in every Region. | `string` | **Required** | Yes |
 | `instances` | Instances of the cluster by your own label, 1 to 16. By default two, in two zones: one writes, the other reads and takes over when the first one fails. AWS decides which one writes. instance_class: another size than the others. promotion_tier: 0 to 15, the lowest takes over first; serverless readers in 0 and 1 (default) keep the size of the writer. {} only with global.id: a copy of the data without any instance. | `map(object({...}))` | `{ a = {}, b = {} }` | No |
 | `serverless` | Smallest and largest size of each serverless instance, in capacity units (NCU) of 2 GiB of memory: min_capacity 1 to 128, max_capacity 2.5 to 128. 1 and 16 when an instance is db.serverless and you set nothing. You pay at least min_capacity for each instance, all the time. When you change back to fixed sizes, leave it here. | `object({...})` | `null` | No |
-| `reader_auto_scaling` | AWS adds and removes readers by their CPU, off by default. max_readers counts all readers, also those in instances, which always stay. cpu_percent: the target for the average of all readers. Needs two instances. Not with global.id. New readers are not in Terraform: delete them before you delete the cluster, see the README. schedules: another min and max number of readers at the time in expression, such as cron(0 7 ? * MON-FRI *), in timezone, by a label of yours. | `object({...})` | `null` | No |
+| `reader_auto_scaling` | AWS adds and removes readers by their CPU, off by default. max_readers counts all readers, also those in instances, which always stay. cpu_percent: the target for the average of all readers. Needs two instances. Not with global.id. New readers are not in Terraform: delete them before you delete the cluster, see the README. schedules: another min and max number of readers at the time in expression, such as cron(0 7 ? *MON-FRI*), in timezone, by a label of yours. | `object({...})` | `null` | No |
 | `endpoints` | More host names by your own label, at most 5, each for a part of the instances. type: reader (default) or any. instances: only these labels of instances. excluded_instances: all but these, also new ones and those of auto scaling. A change of the label or type makes a new one. | `map(object({...}))` | `{}` | No |
 | `subnet_ids` | Private subnets, all in one VPC and in at least two zones, better three. The instances spread over their zones in the order of the list. Subnets of another VPC need a new cluster. | `list(string)` | **Required** | Yes |
 | `security_group_ids` | Your security groups for the cluster. They must allow the port from the apps, TCP 8182 by default, and TCP 443 for the private endpoints of analytics_graphs. The module opens nothing itself. | `list(string)` | **Required** | Yes |

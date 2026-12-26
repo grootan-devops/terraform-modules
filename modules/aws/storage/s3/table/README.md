@@ -12,7 +12,46 @@ defaults. Add `namespaces` and `tables`.
 > delete tables with all their data. `force_destroy = false` does not stop this. See
 > [Lifecycle and Recreation](#lifecycle-and-recreation).
 
-### Architecture & Managed Resources
+## At a glance
+
+| Fact | Value |
+| --- | --- |
+| Layer | `data` |
+| Create it | One table bucket for the data of a team or topic, with many tables |
+| Price while idle | Storage and the upkeep of the tables |
+
+## Connects to
+
+| Input | From | What for |
+| --- | --- | --- |
+| `existing_table_bucket.arn` | `storage/s3/table` `arn` | Adds tables to the bucket of another call |
+| `replication.destinations[*].table_bucket_arn` | `storage/s3/table` `arn` | A copy in another Region or account |
+| `replication.destinations[*].kms_key_arn` | `security/kms` `arn` | Writes the encrypted copy |
+| `replication_sources[*].role_arn` | `storage/s3/table` `replication_role_arn` | On the target of a copy: who may write |
+| `tables[*].kms_key_arn` | `security/kms` `arn` | An own key for one table |
+| `kms_key_arn` | `security/kms` `arn` | Encrypts the tables |
+| `alarms.sns_topic_arn` | `integration/sns` `arn` | Who gets the alarms |
+| `alerts[*].sns_topic_arn` | `integration/sns` `arn` | Who hears of a failed upkeep or copy |
+
+## Used by
+
+| Output | Goes to |
+| --- | --- |
+| `arn` | `analytics/athena` `access.table_buckets[*].arn`, `analytics/firehose` `destination.iceberg.table_bucket_arn`, `analytics/glue` `jobs[*].access.table_buckets[*].arn`, `analytics/pipeline` `query.access.table_buckets[*].arn`, `analytics/redshift` `data_access.table_buckets[*].arn`, `storage/s3/table` `existing_table_bucket.arn`, `storage/s3/table` `replication.destinations[*].table_bucket_arn` |
+| `name` | `analytics/pipeline` `stages[*].steps[*].athena.catalog` |
+| `replication_role_arn` | `storage/s3/table` `replication_sources[*].role_arn` |
+| `writer_policy_json` | `compute/batch` `job_definitions[*].inline_policies` |
+
+## Values by environment
+
+| Input | dev | uat | preprod | prod |
+| --- | --- | --- | --- | --- |
+| `force_destroy` | `true` | `false` | `false` | `false` |
+| `alarms.create` | `false` | `true` | `true` | `true` |
+
+Tables and schemas are the same in every environment. `tables[*].snapshot_management.max_snapshot_age_hours`: 24 in dev, 120 in uat, 720 in prod, when you want to go back in time.
+
+## Architecture & Managed Resources
 
 ```mermaid
 flowchart LR
@@ -54,7 +93,7 @@ flowchart LR
 The table bucket is named `<application>-<environment>-<name>`. A namespace and a table are named `name`, or their key.
 The replication role is `<application>-<environment>-<name>-s3tables-replication-<region>`.
 
-#### Choosing inputs
+### Choosing inputs
 
 | You need | Use |
 | --- | --- |
@@ -76,7 +115,7 @@ and alarms. These belong to the call that owns the bucket and fail at plan: `for
 `kms_key_arn` then say how that bucket is encrypted, so that the reader and writer policies name its key. A new table
 without its own `encryption` takes the default of the bucket.
 
-#### When a table belongs in Terraform
+### When a table belongs in Terraform
 
 In normal use the engine creates tables: Athena `CREATE TABLE`, Spark or Glue. Only they can set partitions, sort order
 and nested types.
@@ -102,7 +141,7 @@ import {
 }
 ```
 
-#### Replace a table on purpose
+### Replace a table on purpose
 
 This deletes all rows of the table, for good. The new table gets the `schema` of the code.
 
@@ -111,7 +150,7 @@ This deletes all rows of the table, for good. The new table gets the `schema` of
 3. `terraform apply -replace='module.lake.aws_s3tables_table.this["orders"]'`
 4. Load the data and start the writers again.
 
-#### Query the tables
+### Query the tables
 
 Athena, Redshift and EMR see table buckets through the Glue catalog `s3tablescatalog`, which exists once per account and
 Region. This module does not create it:
@@ -119,7 +158,7 @@ Region. This module does not create it:
 In Athena the catalog is then `s3tablescatalog/<name>`, and the database is the namespace. A role that queries also
 needs Glue permissions on that catalog. With Lake Formation, its role must be in the key policy.
 
-#### Replication
+### Replication
 
 S3 Tables copies data, schema and snapshots. It creates the namespaces and tables in the target itself, and the
 replicas are **read only**: never list them in `tables` of the target. Replicas have no compaction. Tables with Iceberg
@@ -128,7 +167,7 @@ tags or branches are not replicated, and neither is an upgrade from Iceberg V2 t
 | Where the target is | What to do | Applies |
 | --- | --- | --- |
 | Same account, same or other Region | A second call for the target bucket (provider of its Region), and `replication` on the source. No bucket policy | One |
-| Another account, one configuration | As above, plus `replication_sources` on the target and a statement in the target key, as in the [complete example](#complete-production-example) | One |
+| Another account, one configuration | As above, plus `replication_sources` on the target and a statement in the target key, as in the [complete example](examples/main.tf) | One |
 | Another account, two stacks | 1. Target: key, bucket, `replication_sources`. 2. Source: `replication` | Two |
 
 The source role does not have to exist when the target is applied: the bucket policy and the key statement name the
@@ -154,7 +193,7 @@ aws s3tables get-table-replication-status --table-arn <table_arn> --region <sour
 
 It shows `PENDING`, `COMPLETED` or `FAILED` with a message for each destination.
 
-#### Accounts and Regions
+### Accounts and Regions
 
 | Need | How |
 | --- | --- |
@@ -163,7 +202,7 @@ It shows `PENDING`, `COMPLETED` or `FAILED` with a message for each destination.
 | Create it in another Region | One call for each Region, with a provider of that Region |
 | Copy it to other Regions | `replication`, also to other accounts. See [Replication](#replication) |
 
-#### Argument coverage
+### Argument coverage
 
 Every argument of the S3 Tables resources in `hashicorp/aws` v6.75.0, and the input that sets it.
 
@@ -183,7 +222,7 @@ Every argument of the S3 Tables resources in `hashicorp/aws` v6.75.0, and the in
 | All | `tags` | `tags`, `tables[*].tags` |
 | All | `region` | Not an input: the Region of the provider |
 
-#### What this module cannot set
+### What this module cannot set
 
 The Terraform provider has no resource or argument for these settings (checked with 6.75.0 on 2026-12-24).
 
@@ -197,21 +236,21 @@ The Terraform provider has no resource or argument for these settings (checked w
 | Partitions, sort order, nested columns | Athena or Spark `CREATE TABLE` or `ALTER TABLE` | Create such tables with the engine |
 | Making a replica writable | Disassociate it from replication, console or API | One way only |
 
-#### What Terraform does not show
+### What Terraform does not show
 
 - Columns and table properties that an engine changed.
 - Namespaces and tables that engines or replication created.
 - A table that somebody dropped and created again with the same name.
 - A table whose own `encryption` you removed from the code: it keeps its key.
 
-### Security & Compliance Guardrails
+## Security & Compliance Guardrails
 
 - **A table bucket is never public**, and `*` principals fail at plan.
 - **Writers cannot delete or rename** namespaces or tables with `writer_policy_json`. They can still change or delete
   rows, and change columns: that is what committing to a table allows.
 - Wrong inputs fail at plan, also table properties that would stop the maintenance of a table.
 
-#### Baseline features
+### Baseline features
 
 | Feature | Behaviour |
 | --- | --- |
@@ -227,7 +266,7 @@ The Terraform provider has no resource or argument for these settings (checked w
 | Secrets | None. |
 | Cost | Storage, requests and compaction. Snapshot and file removal keep storage small. Replication and alarms add cost. |
 
-#### Key policy
+### Key policy
 
 With `encryption = "customer_key"`, the policy of the key must allow the following. `security/kms` allows the account
 itself, so roles of the same account need only their IAM policy.
@@ -244,7 +283,7 @@ itself, so roles of the same account need only their IAM policy.
 `metadata.s3.amazonaws.com` is not needed: it is for S3 Metadata tables, which are not in your table bucket. The
 identity that runs Terraform needs `kms:DescribeKey`, and `s3tables:PutTableEncryption` for a table with its own key.
 
-#### Alarms
+### Alarms
 
 Off by default. AWS publishes one metric here that needs no setting: `PutRowsCommitBlocked` in `AWS/S3/Tables`.
 
@@ -256,7 +295,7 @@ AWS sends no value while commits work, so no data is good. The alarm asks with a
 the namespace and the table. PutRows is not in every Region. Maintenance failures have no metric: use
 `aws s3tables get-table-maintenance-job-status`.
 
-#### Alerts
+### Alerts
 
 S3 Tables sends its API calls to EventBridge through CloudTrail, so **a CloudTrail trail must exist**
 ([`security/cloudtrail`](../../../security/cloudtrail/README.md)). Each entry of `alerts` sends the calls named in `events`
@@ -281,22 +320,9 @@ Tested with Terraform 1.17.3 and provider 6.75.0, without AWS: the sandbox test 
 the resources was deprecated in the provider, and S3 Tables was on none of the AWS maintenance, sunset or shutdown
 lists.
 
-## Usage Examples
+## Usage Example
 
-### Minimal Working Example
-
-```hcl
-module "lake" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/s3/table?ref=<version>"
-
-  application = "shop"
-  environment = "dev"
-  name        = "lake"
-  kms_key_arn = "arn:aws:kms:us-east-1:111122223333:key/1234abcd-12ab-4cde-8f01-1234567890ab"
-}
-```
-
-### Complete Production Example
+The code: [`examples/main.tf`](examples/main.tf).
 
 The source account creates a key, a topic and a table bucket with two namespaces and three tables. A second call adds
 tables to the same bucket. A table bucket in another account and Region gets the replicas. Two roles query and write.
@@ -308,328 +334,12 @@ These cannot be combined: `existing_table_bucket` with `force_destroy`, `unrefer
 `policy_statements`, `replication_sources`, `alerts` or `all_tables`; `replication.role` with `managed_policy_arns` or
 `permissions_boundary_arn`; `encryption = "aws_key"` with `kms_key_arn`.
 
-```hcl
-terraform {
-  required_version = ">= 1.17.0"
-
-  required_providers {
-    aws = {
-      source  = "hashicorp/aws"
-      version = ">= 6.75.0"
-    }
-  }
-}
-
-provider "aws" {
-  region = "us-east-1"
-}
-
-provider "aws" {
-  alias  = "dr"
-  region = "us-west-2"
-
-  assume_role {
-    role_arn = "arn:aws:iam::444455556666:role/terraform"
-  }
-}
-
-locals {
-  replication_role_arn = "arn:aws:iam::111122223333:role/shop-prod-lake-s3tables-replication-us-east-1"
-  partner_role_arn     = "arn:aws:iam::444455556666:role/partner-analytics"
-  topic_arn            = "arn:aws:sns:us-east-1:111122223333:shop-prod-lake-alerts"
-}
-
-module "kms" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "lake"
-
-  key_policy_statements = {
-    s3tables-maintenance = {
-      principals = { Service = ["maintenance.s3tables.amazonaws.com"] }
-      actions    = ["kms:Decrypt", "kms:GenerateDataKey"]
-      conditions = [
-        { test = "StringLike", variable = "kms:EncryptionContext:aws:s3:arn", values = ["arn:aws:s3tables:us-east-1:111122223333:bucket/shop-prod-lake/*"] },
-      ]
-    }
-
-    s3tables-putrows = {
-      principals = { Service = ["putrows.s3tables.amazonaws.com"] }
-      actions    = ["kms:Decrypt", "kms:GenerateDataKey"]
-      conditions = [
-        { test = "StringLike", variable = "kms:EncryptionContext:aws:s3:arn", values = ["arn:aws:s3tables:us-east-1:111122223333:bucket/shop-prod-lake/table/*"] },
-      ]
-    }
-
-    partner = {
-      principals = { AWS = ["arn:aws:iam::444455556666:root"] }
-      actions    = ["kms:Decrypt", "kms:GenerateDataKey"]
-      conditions = [
-        { test = "ArnEquals", variable = "aws:PrincipalArn", values = [local.partner_role_arn] },
-      ]
-    }
-
-    topic = {
-      principals = { Service = ["events.amazonaws.com", "sns.amazonaws.com"] }
-      actions    = ["kms:Decrypt", "kms:GenerateDataKey"]
-      conditions = [
-        { test = "StringEquals", variable = "kms:EncryptionContext:aws:sns:topicArn", values = [local.topic_arn] },
-      ]
-    }
-
-    alarms = {
-      principals = { Service = ["cloudwatch.amazonaws.com"] }
-      actions    = ["kms:Decrypt", "kms:GenerateDataKey"]
-      conditions = [
-        { test = "StringEquals", variable = "aws:SourceAccount", values = ["111122223333"] },
-      ]
-    }
-  }
-}
-
-module "payments_kms" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "payments"
-
-  key_policy_statements = {
-    s3tables-maintenance = {
-      principals = { Service = ["maintenance.s3tables.amazonaws.com"] }
-      actions    = ["kms:Decrypt", "kms:GenerateDataKey"]
-      conditions = [
-        { test = "StringLike", variable = "kms:EncryptionContext:aws:s3:arn", values = ["arn:aws:s3tables:us-east-1:111122223333:bucket/shop-prod-lake/*"] },
-      ]
-    }
-  }
-}
-
-module "dr_kms" {
-  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-  providers = { aws = aws.dr }
-
-  application = "shop"
-  environment = "prod"
-  name        = "lake-dr"
-
-  key_policy_statements = {
-    s3tables-maintenance = {
-      principals = { Service = ["maintenance.s3tables.amazonaws.com"] }
-      actions    = ["kms:Decrypt", "kms:GenerateDataKey"]
-      conditions = [
-        { test = "StringLike", variable = "kms:EncryptionContext:aws:s3:arn", values = ["arn:aws:s3tables:us-west-2:444455556666:bucket/shop-prod-lake-dr/*"] },
-      ]
-    }
-
-    replication = {
-      principals = { AWS = ["arn:aws:iam::111122223333:root"] }
-      actions    = ["kms:Decrypt", "kms:Encrypt", "kms:GenerateDataKey"]
-      conditions = [
-        { test = "ArnEquals", variable = "aws:PrincipalArn", values = [local.replication_role_arn] },
-      ]
-    }
-  }
-}
-
-module "alerts" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "lake-alerts"
-  kms_key_arn = module.kms.arn
-  publishers  = { alarms = "arn:aws:cloudwatch:us-east-1:111122223333:alarm:*" }
-
-  policy_statements = {
-    EventBridge = {
-      actions            = ["SNS:Publish"]
-      service_principals = ["events.amazonaws.com"]
-      conditions         = [{ test = "StringEquals", variable = "aws:SourceAccount", values = ["111122223333"] }]
-    }
-  }
-}
-
-module "lake_dr" {
-  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/s3/table?ref=<version>"
-  providers = { aws = aws.dr }
-
-  application = "shop"
-  environment = "prod"
-  name        = "lake-dr"
-  kms_key_arn = module.dr_kms.arn
-
-  replication_sources = {
-    main = { role_arn = local.replication_role_arn }
-  }
-}
-
-module "lake" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/s3/table?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "lake"
-  tags        = { Team = "data" }
-
-  encryption    = "customer_key"
-  kms_key_arn   = module.kms.arn
-  force_destroy = false
-
-  unreferenced_file_removal = {
-    enabled           = true
-    unreferenced_days = 3
-    noncurrent_days   = 10
-  }
-
-  namespaces = {
-    sales = {}
-    web   = { name = "web_events" }
-  }
-
-  tables = {
-    orders = {
-      namespace = "sales"
-      schema = [
-        { name = "order_id", type = "long", required = true },
-        { name = "placed_at", type = "timestamptz", required = true },
-        { name = "total", type = "decimal(12,2)" },
-      ]
-      properties = { "write.parquet.compression-codec" = "zstd" }
-
-      compaction          = { enabled = true, target_file_size_mb = 256 }
-      snapshot_management = { enabled = true, min_snapshots_to_keep = 3, max_snapshot_age_hours = 168 }
-
-      policy_statements = {
-        Partner = {
-          principals = [local.partner_role_arn]
-          actions    = ["s3tables:GetTable", "s3tables:GetTableData", "s3tables:GetTableMetadataLocation"]
-          conditions = [{ test = "StringEquals", variable = "aws:PrincipalAccount", values = ["444455556666"] }]
-        }
-      }
-
-      tags = { Data = "orders" }
-    }
-
-    clicks = {
-      namespace = "web"
-      name      = "page_views"
-      schema = [
-        { name = "viewed_at", type = "timestamp", required = true },
-        { name = "url", type = "string", required = true },
-      ]
-      putrows = true
-    }
-
-    payments = {
-      namespace    = "sales"
-      encryption   = "customer_key"
-      kms_key_arn  = module.payments_kms.arn
-      replicate_to = ["dr", "audit"]
-    }
-  }
-
-  policy_statements = {
-    PartnerBrowse = {
-      principals = [local.partner_role_arn]
-      actions    = ["s3tables:GetNamespace", "s3tables:GetTableBucket", "s3tables:ListNamespaces", "s3tables:ListTables"]
-    }
-  }
-
-  replication = {
-    destinations = {
-      dr = {
-        table_bucket_arn = module.lake_dr.arn
-        kms_key_arn      = module.dr_kms.arn
-        all_tables       = true
-      }
-      audit = {
-        table_bucket_arn = "arn:aws:s3tables:us-east-1:111122223333:bucket/shop-prod-audit"
-      }
-    }
-    managed_policy_arns      = ["arn:aws:iam::111122223333:policy/shop-prod-replication-extra"]
-    permissions_boundary_arn = "arn:aws:iam::111122223333:policy/shop-prod-boundary"
-  }
-
-  alarms = {
-    create        = true
-    sns_topic_arn = module.alerts.arn
-    thresholds    = { clicks_commit_blocked = 1 }
-  }
-
-  alerts = {
-    changes = {
-      sns_topic_arn = module.alerts.arn
-    }
-    commits = {
-      sns_topic_arn = module.alerts.arn
-      events        = ["UpdateTableMetadataLocation"]
-      enabled       = false
-    }
-  }
-}
-
-module "returns" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/s3/table?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "returns"
-
-  existing_table_bucket = { arn = module.lake.arn }
-  kms_key_arn           = module.kms.arn
-
-  namespaces = { support = {} }
-
-  tables = {
-    returns = {
-      namespace = module.lake.namespaces["sales"]
-      schema = [
-        { name = "return_id", type = "uuid", required = true },
-        { name = "order_id", type = "long", required = true },
-      ]
-    }
-    tickets = {
-      namespace = "support"
-    }
-  }
-}
-
-module "reader_role" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
-
-  application      = "shop"
-  environment      = "prod"
-  name             = "lake-reports"
-  trusted_services = ["lambda.amazonaws.com"]
-
-  inline_policies = {
-    read-tables = { json = module.lake.reader_policy_json }
-  }
-}
-
-module "writer_role" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
-
-  application      = "shop"
-  environment      = "prod"
-  name             = "lake-etl"
-  trusted_services = ["glue.amazonaws.com"]
-
-  inline_policies = {
-    write-tables = { json = module.lake.writer_policy_json }
-  }
-}
-```
-
 ## Inputs Specification
 
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | --- |
 | `application` | First part of the bucket name. Lowercase letters, digits and `-`. | `string` | `**Required**` | Yes |
-| `environment` | `dev`, `staging` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
+| `environment` | `sandbox`, `dev`, `test`, `qa`, `uat`, `staging`, `preprod` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
 | `name` | Last part of the bucket name. The whole name has at most 63 characters. | `string` | `**Required**` | Yes |
 | `tags` | Extra tags, at most 46. `Application`, `Environment`, `Name` and `ManagedBy` always win. | `map(string)` | `{}` | No |
 | `existing_table_bucket` | `{ arn }` of a table bucket that another call owns, in the same account and Region. | `object({...})` | `null` | No |
@@ -705,11 +415,11 @@ alert. A second call adds a table. Then it changes a schema and checks that the 
 
 ## AWS References
 
-- Table buckets and tables: https://docs.aws.amazon.com/AmazonS3/latest/userguide/s3-tables.html
-- KMS permissions: https://docs.aws.amazon.com/AmazonS3/latest/userguide/s3-tables-kms-permissions.html
-- PutRows: https://docs.aws.amazon.com/AmazonS3/latest/userguide/s3-tables-putrows-setting-up.html
-- Maintenance: https://docs.aws.amazon.com/AmazonS3/latest/userguide/s3-tables-maintenance.html
-- Replication: https://docs.aws.amazon.com/AmazonS3/latest/userguide/s3-tables-replication-setting-up.html
-- Actions and cross-account access: https://docs.aws.amazon.com/AmazonS3/latest/userguide/s3-tables-setting-up.html
-- Metrics: https://docs.aws.amazon.com/AmazonS3/latest/userguide/s3-tables-metrics-dimensions.html
-- Events: https://docs.aws.amazon.com/AmazonS3/latest/userguide/s3-tables-eventbridge.html
+- Table buckets and tables: <https://docs.aws.amazon.com/AmazonS3/latest/userguide/s3-tables.html>
+- KMS permissions: <https://docs.aws.amazon.com/AmazonS3/latest/userguide/s3-tables-kms-permissions.html>
+- PutRows: <https://docs.aws.amazon.com/AmazonS3/latest/userguide/s3-tables-putrows-setting-up.html>
+- Maintenance: <https://docs.aws.amazon.com/AmazonS3/latest/userguide/s3-tables-maintenance.html>
+- Replication: <https://docs.aws.amazon.com/AmazonS3/latest/userguide/s3-tables-replication-setting-up.html>
+- Actions and cross-account access: <https://docs.aws.amazon.com/AmazonS3/latest/userguide/s3-tables-setting-up.html>
+- Metrics: <https://docs.aws.amazon.com/AmazonS3/latest/userguide/s3-tables-metrics-dimensions.html>
+- Events: <https://docs.aws.amazon.com/AmazonS3/latest/userguide/s3-tables-eventbridge.html>

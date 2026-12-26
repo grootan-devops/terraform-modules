@@ -5,10 +5,52 @@ A database for documents (JSON) that apps use with the MongoDB drivers. AWS runs
 With only the required inputs you get a private cluster with two instances in two zones: one writes, the other reads and takes over when the first one fails. The data is encrypted with your key, clients must use TLS 1.2 or newer, backups go back 7 days, and AWS refuses to delete the cluster.
 
 > **You pay for every instance and every hour, also without traffic.** A serverless instance goes down to `min_capacity`, never to zero. For tests use `instances = { a = {} }`. See [prices](https://aws.amazon.com/documentdb/pricing/).
-
+>
 > **WARNING: never take `serverless` out of a cluster that has it. AWS replaces the whole cluster with a new, EMPTY one.** The same happens when you never set `serverless`, and change the last `db.serverless` instance to a fixed size. Write `serverless = {}` into the call **before** that change, apply, and keep it there for ever. It costs nothing without a serverless instance. If a plan says that `aws_docdb_cluster.this` must be replaced, **do not apply it**: `deletion_protection` saves the data, but the instances are already gone then.
 
-### Architecture & Managed Resources
+## At a glance
+
+| Fact | Value |
+| --- | --- |
+| Layer | `data` |
+| Create it | One for the databases of several small apps of an environment, or one for each app with much load |
+| Price while idle | Each instance by the hour, and the storage |
+
+## Connects to
+
+| Input | From | What for |
+| --- | --- | --- |
+| `subnet_ids` | `network/vpc` `subnet_ids` | A private or isolated tier in two zones |
+| `security_group_ids` | `network/security-group` `id` | Only the group of the app may connect, on port 27017 |
+| `master_user.secret_arn` | `security/secrets-manager` `arn` | Password of the main user. You write the value |
+| `global.id` | `database/documentdb` `global_id` | Joins the cluster of another Region |
+| `kms_key_arn` | `security/kms` `arn` | Encrypts data, backups and logs |
+| `alarms.sns_topic_arn` | `integration/sns` `arn` | Who gets the alarms |
+| `alerts[*].sns_topic_arn` | `integration/sns` `arn` | Who hears of a failover or low storage |
+
+## Used by
+
+| Output | Goes to |
+| --- | --- |
+| `global_id` | `database/documentdb` `global.id` |
+
+## Values by environment
+
+| Input | dev | uat | preprod | prod |
+| --- | --- | --- | --- | --- |
+| `instances` | `{ a = {} }` | `{ a = {}, b = {} }` | `{ a = {}, b = {} }` | `{ a = {}, b = {} }` |
+| `serverless.max_capacity` | `2` | `4` | `16` | `32` |
+| `backup_retention_days` | `1` | `7` | `14` | `35` |
+| `deletion_protection` | `false` | `true` | `true` | `true` |
+| `final_snapshot` | `false` | `true` | `true` | `true` |
+| `logs.create` | `true` | `true` | `true` | `true` |
+| `logs.retention_days` | `3` | `14` | `30` | `90` |
+| `performance_insights` | `false` | `false` | `true` | `true` |
+| `alarms.create` | `false` | `true` | `true` | `true` |
+
+`instance_class = "db.serverless"` in every environment, or a fixed size in preprod and prod when the load is even. It never pauses, so dev costs money at night: delete it, or take `database/dynamodb`, which costs nothing while idle.
+
+## Architecture & Managed Resources
 
 ```mermaid
 flowchart LR
@@ -40,7 +82,7 @@ flowchart LR
 | `module.alarms` ([`observability/cloudwatch/alarm`](../../observability/cloudwatch/alarm/README.md)) | Off | `alarms.create` |
 | `aws_docdb_event_subscription.alert["<label>-cluster"]` and `["<label>-instances"]` | Up to two per entry | `alerts` |
 
-#### Choosing inputs
+### Choosing inputs
 
 | You need | Use |
 | --- | --- |
@@ -61,14 +103,14 @@ flowchart LR
 - **Removing a label deletes that instance**, also with `deletion_protection`. If it was the writer, another one takes over with a short outage.
 - `db.t3` and `db.t4g` cost extra when they need more CPU than their baseline. The alarm `surplus_credits` tells you.
 
-#### Serverless
+### Serverless
 
 - One unit (DCU) is about 2 GiB of memory. All serverless instances of the cluster share one range. They can be mixed with fixed ones.
 - `min_capacity` should be at least **2** with `performance_insights`, and at least **8** in the first Region of a global cluster.
 - **A new range counts fully only after a restart of each instance.** Restart the readers first, then fail over, then restart the old writer.
 - An instance that has too little memory gets the status `incompatible-parameters`. Raise `max_capacity` and restart it.
 
-#### Connect an app
+### Connect an app
 
 1. Put a password into your secret **before** the first apply: JSON with the key `password`, or only the password. It has 8 to 100 characters, without spaces, `/`, `"` and `@`.
 2. The security group must allow the port from the app.
@@ -91,7 +133,7 @@ The app then connects with `authSource=$external&authMechanism=MONGODB-AWS`. The
 
 - `connection_url` has `retryWrites=false`, because only 8.0.2 and newer can repeat writes by themselves.
 
-#### Versions and upgrades
+### Versions and upgrades
 
 | Version | State on 2026-12-25 | In this module |
 | --- | --- | --- |
@@ -104,7 +146,7 @@ The app then connects with `authSource=$external&authMechanism=MONGODB-AWS`. The
 - **From 5.0 to 8.0** also needs `updates.allow_major = true`. Take a snapshot with `snapshots` first, and try it on a clone. Change a `db.t3` or `db.t4g` to a larger size first.
 - **A global cluster cannot take a new major version.** See [Several Regions](#several-regions).
 
-#### Backup and restore
+### Backup and restore
 
 - Backups run all the time, for 7 days by default and 35 at most. They cannot be off.
 - **`restore` always makes a new cluster.** Call the module again with another `name`, check the data, then point the app to it.
@@ -112,7 +154,7 @@ The app then connects with `authSource=$external&authMechanism=MONGODB-AWS`. The
 - **The final snapshot is called `<cluster name>-final`.** If one with that name is left from an earlier delete, AWS refuses the delete. Remove or copy the old one first.
 - `storage/backup` can back up the cluster too, also into another account.
 
-#### Several Regions
+### Several Regions
 
 One Region writes, up to 10 others read. The copy is usually a few seconds behind at most.
 
@@ -141,7 +183,7 @@ module "documents_spare" {
 - **New major version:** AWS wants the global cluster gone first. Remove the joined Regions, then `global.create`, upgrade, and build them again.
 - **Before you delete a call:** set `deletion_protection = false` in all calls and apply. Then delete the joined Regions first. A delete that AWS refuses still takes the cluster out of the global cluster for good.
 
-#### Lifecycle and recreation
+### Lifecycle and recreation
 
 | Change | What happens |
 | --- | --- |
@@ -161,7 +203,7 @@ module "documents_spare" {
 
 **From version 3.1.0 of this module:** the inputs are new, and the security group is now yours. The name stays the same, so a running cluster can stay, but the addresses of its instances and groups in the state change. Restore a snapshot into a new call, or move the state by hand and read the plan with care. **Not tested.**
 
-#### Accounts and Regions
+### Accounts and Regions
 
 | Need | How |
 | --- | --- |
@@ -170,7 +212,7 @@ module "documents_spare" {
 | Create it in another Region | `providers = { aws = aws.<alias> }` |
 | Copy it to other Regions | `global`: one more call in each Region |
 
-#### What this module cannot set
+### What this module cannot set
 
 Checked with provider 6.75.0 on 2026-12-25.
 
@@ -191,7 +233,7 @@ Left out on purpose:
 | TLS off | Nobody should send data and passwords unencrypted |
 | `auto_minor_version_upgrade`, `availability_zones` | The first does nothing in DocumentDB, the second would replace the cluster |
 
-### Security & Compliance Guardrails
+## Security & Compliance Guardrails
 
 - The cluster has only private addresses, and TLS cannot be off.
 - Encryption at rest cannot be off, and with `aws_key` a restore of an unencrypted snapshot stops with a message.
@@ -200,7 +242,7 @@ Left out on purpose:
 - **The audit log can have data of your documents** with `dml_read`, `dml_write` or `all`. Think about who may read it.
 - The scanner `trivy` reports `AWS-0020` (no log export), and the code skips it: logs are off by default in every module. Turn them on with `logs`.
 
-#### Key policy
+### Key policy
 
 A key of `security/kms` needs nothing more for the cluster. Whoever runs Terraform needs `kms:DescribeKey`, `kms:CreateGrant`, `kms:Decrypt` and `kms:GenerateDataKey` on it, and `secretsmanager:GetSecretValue` on the secret. **Never disable the key: the cluster stops.**
 
@@ -212,7 +254,7 @@ These need more, and the complete example has all of them:
 | Encrypted topic of `alarms` | `cloudwatch.amazonaws.com` |
 | Encrypted topic of `alerts` | `events.rds.amazonaws.com` |
 
-#### Baseline features
+### Baseline features
 
 | Feature | Behaviour |
 | --- | --- |
@@ -228,7 +270,7 @@ These need more, and the complete example has all of them:
 | Secrets | Yours, in `master_user.secret_arn`. The module and AWS make none. |
 | Cost | Each instance and hour, storage, reads and writes, and backups: [prices](https://aws.amazon.com/documentdb/pricing/). |
 
-#### Alarms
+### Alarms
 
 Off by default. Each one fires after 15 minutes.
 
@@ -245,7 +287,7 @@ Off by default. Each one fires after 15 minutes.
 | `cache_hit_ratio` | Below your threshold in percent. Only with one | A larger instance, or `db.r6gd` |
 | `timed_out_cursors` | Only with a threshold | Close cursors in the app |
 
-#### Alerts
+### Alerts
 
 Messages of AWS to a standard SNS topic, not FIFO. The topic must allow `events.rds.amazonaws.com`.
 
@@ -256,7 +298,7 @@ Messages of AWS to a standard SNS topic, not FIFO. The topic must allow `events.
 
 The default is `availability`, `failover`, `failure`, `maintenance` and `notification`.
 
-#### Quotas
+### Quotas
 
 | Quota | Value |
 | --- | --- |
@@ -277,230 +319,20 @@ See [DocumentDB quotas](https://docs.aws.amazon.com/documentdb/latest/developerg
 
 Checked on 2026-12-25: no resource is deprecated in provider 6.75.0. The sandbox test has not run in AWS yet.
 
-## Usage Examples
+## Usage Example
 
-### Minimal Working Example
-
-```hcl
-provider "aws" {
-  region = "eu-west-1"
-}
-
-module "documents" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/documentdb?ref=<version>"
-
-  application        = "shop"
-  environment        = "dev"
-  name               = "documents"
-  engine_version     = "8.0.3"
-  instance_class     = "db.serverless"
-  subnet_ids         = ["subnet-0123456789abcdef0", "subnet-0123456789abcdef1"]
-  security_group_ids = ["sg-0123456789abcdef0"]
-  kms_key_arn        = "arn:aws:kms:eu-west-1:111122223333:key/11111111-1111-4111-8111-111111111111"
-  master_user        = { name = "root1", secret_arn = "arn:aws:secretsmanager:eu-west-1:111122223333:secret:shop-dev-documents-AbCdEf" }
-}
-```
-
-### Complete Production Example
+The code: [`examples/main.tf`](examples/main.tf).
 
 A network and a key in two Regions, a cluster with three instances, a copy in another Region, logs, alarms and alerts. The secret needs its value before the cluster is made: apply `module.secret` first, store the password, then apply the rest.
 
 These cannot be combined: `master_user` and `restore` or `global.id`; `restore` and `global.id`; `global.create` and `global.id`; `snapshot_id` and `source_cluster`; `clone` and `time`; `global` and `db.t3` or `db.t4g`.
-
-```hcl
-provider "aws" {
-  region = "eu-west-1"
-}
-
-provider "aws" {
-  alias  = "spare"
-  region = "eu-central-1"
-}
-
-module "vpc" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/vpc?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "documents"
-  cidr_block  = "10.0.0.0/16"
-  encryption  = "aws_key"
-
-  subnets = {
-    data = {
-      type        = "isolated"
-      cidr_blocks = { "eu-west-1a" = "10.0.0.0/24", "eu-west-1b" = "10.0.1.0/24", "eu-west-1c" = "10.0.2.0/24" }
-    }
-  }
-}
-
-module "vpc_spare" {
-  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/vpc?ref=<version>"
-  providers = { aws = aws.spare }
-
-  application = "shop"
-  environment = "prod"
-  name        = "documents-spare"
-  cidr_block  = "10.1.0.0/16"
-  encryption  = "aws_key"
-
-  subnets = {
-    data = {
-      type        = "isolated"
-      cidr_blocks = { "eu-central-1a" = "10.1.0.0/24", "eu-central-1b" = "10.1.1.0/24", "eu-central-1c" = "10.1.2.0/24" }
-    }
-  }
-}
-
-module "security_group" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/security-group?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "documents"
-  vpc_id      = module.vpc.id
-
-  ingress = {
-    apps = { cidr_ipv4 = "10.0.0.0/16", from_port = 27017, to_port = 27017, description = "MongoDB from the VPC" }
-  }
-}
-
-module "security_group_spare" {
-  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/security-group?ref=<version>"
-  providers = { aws = aws.spare }
-
-  application = "shop"
-  environment = "prod"
-  name        = "documents"
-  vpc_id      = module.vpc_spare.id
-
-  ingress = {
-    apps = { cidr_ipv4 = "10.1.0.0/16", from_port = 27017, to_port = 27017, description = "MongoDB from the VPC" }
-  }
-}
-
-module "kms" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "documents"
-  service_principals = {
-    alarms = {
-      service         = "cloudwatch.amazonaws.com"
-      actions         = ["kms:GenerateDataKey", "kms:Decrypt"]
-      source_accounts = ["111122223333"]
-    }
-
-    events = {
-      service            = "events.rds.amazonaws.com"
-      actions            = ["kms:GenerateDataKey", "kms:Decrypt"]
-      encryption_context = { "aws:sns:topicArn" = "arn:aws:sns:eu-west-1:111122223333:shop-prod-documents-alerts" }
-    }
-  }
-
-  key_policy_statements = {
-    logs = {
-      principals = { Service = ["logs.eu-west-1.amazonaws.com"] }
-      actions    = ["kms:Encrypt", "kms:Decrypt", "kms:ReEncryptFrom", "kms:ReEncryptTo", "kms:GenerateDataKey", "kms:GenerateDataKeyWithoutPlaintext", "kms:DescribeKey"]
-      conditions = [{ test = "ArnLike", variable = "kms:EncryptionContext:aws:logs:arn", values = ["arn:aws:logs:eu-west-1:111122223333:log-group:/aws/docdb/shop-prod-documents/*"] }]
-    }
-  }
-}
-
-module "kms_spare" {
-  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-  providers = { aws = aws.spare }
-
-  application = "shop"
-  environment = "prod"
-  name        = "documents-spare"
-
-}
-
-module "secret" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/secrets-manager?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "documents"
-  kms_key_arn = module.kms.arn
-}
-
-module "alerts" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "documents-alerts"
-  kms_key_arn = module.kms.arn
-
-  policy_statements = {
-    AlarmsAndEvents = {
-      actions            = ["SNS:Publish"]
-      service_principals = ["cloudwatch.amazonaws.com", "events.rds.amazonaws.com"]
-      conditions         = [{ test = "StringEquals", variable = "aws:SourceAccount", values = ["111122223333"] }]
-    }
-  }
-}
-
-module "documents" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/documentdb?ref=<version>"
-
-  application        = "shop"
-  environment        = "prod"
-  name               = "documents"
-  engine_version     = "8.0.3"
-  instance_class     = "db.r8g.large"
-  subnet_ids         = module.vpc.subnet_ids["data"]
-  security_group_ids = [module.security_group.id]
-  kms_key_arn        = module.kms.arn
-  master_user        = { name = "root1", secret_arn = module.secret.arn }
-
-  instances = {
-    a       = { promotion_tier = 0 }
-    b       = { promotion_tier = 1 }
-    reports = { instance_class = "db.r8g.xlarge", promotion_tier = 15 }
-  }
-
-  io_optimized          = true
-  backup_retention_days = 14
-  backup_window         = "01:00-02:00"
-  maintenance_window    = "sun:03:00-sun:04:00"
-  performance_insights  = true
-  snapshots             = ["before-launch"]
-  parameters            = { change_stream_log_retention_duration = "86400" }
-
-  global = { create = true }
-  logs   = { create = true, audit_events = ["ddl", "dml_write"], slow_ms = 200 }
-  alarms = { create = true, sns_topic_arn = module.alerts.arn, thresholds = { connections = 2500 } }
-  alerts = { team = { sns_topic_arn = module.alerts.arn } }
-}
-
-module "documents_spare" {
-  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/documentdb?ref=<version>"
-  providers = { aws = aws.spare }
-
-  application        = "shop"
-  environment        = "prod"
-  name               = "documents"
-  engine_version     = "8.0.3"
-  instance_class     = "db.r8g.large"
-  subnet_ids         = module.vpc_spare.subnet_ids["data"]
-  security_group_ids = [module.security_group_spare.id]
-  kms_key_arn        = module.kms_spare.arn
-  instances          = { a = {} }
-
-  global = { id = module.documents.global_id }
-}
-```
 
 ## Inputs Specification
 
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | --- |
 | `application` | First part of the name. | `string` | `**Required**` | Yes |
-| `environment` | `dev`, `staging` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
+| `environment` | `sandbox`, `dev`, `test`, `qa`, `uat`, `staging`, `preprod` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
 | `name` | Last part of the name. | `string` | `**Required**` | Yes |
 | `cluster_name` | Another name for the cluster, for example to keep an old one. | `string` | `null` | No |
 | `tags` | Extra tags, at most 46. | `map(string)` | `{}` | No |

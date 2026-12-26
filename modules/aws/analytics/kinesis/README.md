@@ -4,7 +4,41 @@ A stream for live data: many apps write records, and several apps read the same 
 
 With only the required inputs you get an encrypted stream that grows with the load, keeps records for 24 hours, and that only roles of this account with their own rights can use.
 
-### Architecture & Managed Resources
+## At a glance
+
+| Fact | Value |
+| --- | --- |
+| Layer | `data` |
+| Create it | One for each kind of event that several apps read |
+| Price while idle | `on_demand`: each stream by the hour. `provisioned`: each shard by the hour |
+
+## Connects to
+
+| Input | From | What for |
+| --- | --- | --- |
+| `consumers[*].principal_arns` | `security/iam/role` `arn`, `compute/lambda` `role_arn` | Readers with their own speed |
+| `allow[*].principal_arns` | `security/iam/role` `arn` | Roles of other accounts. Roles of this account use `producer_policy_json` and `reader_policy_json` |
+| `kms_key_arn` | `security/kms` `arn` | Encrypts the records |
+| `alarms.sns_topic_arn` | `integration/sns` `arn` | Who gets the alarms |
+
+## Used by
+
+| Output | Goes to |
+| --- | --- |
+| `arn` | 12 inputs of other modules, such as `analytics/firehose` `stream_source.kinesis.stream_arn`, `analytics/opensearch/ingestion` `source_data.kinesis.stream_arn`, `analytics/pipeline` `triggers[*].stream.arn`, `analytics/redshift` `data_access.stream_arns`, `compute/lambda` `event_sources[*].arn`, `database/dsql` `streams[*].kinesis_stream_arn`, `database/dynamodb` `kinesis_stream.arn`, `integration/eventbridge/event-bus` `subscribers[*].target_arn`. All are in `catalog.json` |
+| `producer_policy_json` | `compute/ecs` `services[*].inline_policies` |
+
+## Values by environment
+
+| Input | dev | uat | preprod | prod |
+| --- | --- | --- | --- | --- |
+| `retention_hours` | `24` | `24` | `72` | `168` |
+| `delete_with_consumers` | `true` | `false` | `false` | `false` |
+| `alarms.create` | `false` | `true` | `true` | `true` |
+
+In dev `capacity = { mode = "provisioned", shards = 1 }` is the cheapest that is always on. For one reader take `integration/sqs`, which costs nothing while idle.
+
+## Architecture & Managed Resources
 
 ```mermaid
 flowchart LR
@@ -26,7 +60,7 @@ flowchart LR
 | `aws_kinesis_resource_policy.consumer["<label>"]` | When somebody is named | `consumers[*].principal_arns` |
 | `module.alarms` ([`observability/cloudwatch/alarm`](../../observability/cloudwatch/alarm/README.md)) | Off | `alarms.create` |
 
-#### Choosing inputs
+### Choosing inputs
 
 | You need | Use |
 | --- | --- |
@@ -38,7 +72,7 @@ flowchart LR
 | A third reader, or a very fast one | `consumers` |
 | Time to repair a reader over a weekend | `retention_hours = 72` |
 
-#### Capacity
+### Capacity
 
 | Mode | Grows | Price |
 | --- | --- | --- |
@@ -51,7 +85,7 @@ flowchart LR
 - With `provisioned`, raise or lower `shards` in steps of at most double or half. Shards do not change by themselves: AWS has no auto scaling for them, so use `on_demand` for a load that changes.
 - A partition key that most records share fills one shard while the others are empty. `shard_metrics` shows it.
 
-#### Readers
+### Readers
 
 | Reader | Pass |
 | --- | --- |
@@ -62,7 +96,7 @@ flowchart LR
 
 Shared readers divide the speed of a shard and at most 5 reads per second. From the third reader on, use `consumers`.
 
-#### Accounts and Regions
+### Accounts and Regions
 
 | Need | How |
 | --- | --- |
@@ -71,7 +105,7 @@ Shared readers divide the speed of a shard and at most 5 reads per second. From 
 | Create it in another Region | `providers = { aws = aws.<alias> }`, with a key of that Region |
 | Copy it to other Regions | Not supported by AWS. Let a reader write to a second stream, or let the apps write to both |
 
-#### What this module cannot set
+### What this module cannot set
 
 Checked with provider 6.75.0 on 2026-12-25.
 
@@ -81,7 +115,7 @@ Checked with provider 6.75.0 on 2026-12-25.
 | Streaming tables and delivery to S3 | Console or AWS CLI | `analytics/firehose` |
 | Splitting or joining single shards | AWS CLI | `on_demand` |
 
-#### Not covered
+### Not covered
 
 | Left out | Reason |
 | --- | --- |
@@ -89,7 +123,7 @@ Checked with provider 6.75.0 on 2026-12-25.
 | No encryption (`NONE`) | The key of AWS needs no rights and no set-up |
 | Shared key aliases | The ARN of the key is clear in every plan |
 
-#### Lifecycle and recreation
+### Lifecycle and recreation
 
 | Change | Result |
 | --- | --- |
@@ -102,17 +136,17 @@ Checked with provider 6.75.0 on 2026-12-25.
 
 A new stream exists for some seconds before its encryption is on. Start the writers after the apply.
 
-### Security & Compliance Guardrails
+## Security & Compliance Guardrails
 
 - Records are always encrypted. Every call uses HTTPS.
 - The policies in the outputs name only this stream, and allow the key only for this stream.
 - AWS does not accept `*` or AWS services in the policy of a stream, and the module refuses them at plan.
 
-#### Key policy
+### Key policy
 
 A key of `security/kms` needs nothing more for roles of this account. For another account add `key_policy_statements` with `kms:Decrypt` for readers and `kms:GenerateDataKey` for writers, and the condition `kms:EncryptionContext:aws:kinesis:arn`.
 
-#### Baseline features
+### Baseline features
 
 | Feature | Behaviour |
 | --- | --- |
@@ -128,7 +162,7 @@ A key of `security/kms` needs nothing more for roles of this account. For anothe
 | Secrets | None. |
 | Cost | A price for each stream or shard and hour, also without records: [prices](https://aws.amazon.com/kinesis/data-streams/pricing/). `consumers`, more than 24 hours and `shard_metrics` cost extra. |
 
-#### Alarms
+### Alarms
 
 Each alarm fires after 5 minutes. Thresholds of `iterator_age` and `<label>_behind` are in milliseconds.
 
@@ -151,140 +185,21 @@ Each alarm fires after 5 minutes. Thresholds of `iterator_age` and `<label>_behi
 
 Checked on 2026-12-25: Kinesis Data Streams is on none of the AWS lists of ending services (only Kinesis Data Analytics for SQL is), and no resource is deprecated in provider 6.75.0. The sandbox test has not run in AWS yet.
 
-## Usage Examples
+## Usage Example
 
-### Minimal Working Example
-
-```hcl
-provider "aws" {
-  region = "eu-west-1"
-}
-
-module "events" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/analytics/kinesis?ref=<version>"
-
-  application = "shop"
-  environment = "dev"
-  name        = "events"
-  kms_key_arn = "arn:aws:kms:eu-west-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
-}
-```
-
-### Complete Production Example
+The code: [`examples/main.tf`](examples/main.tf).
 
 A stream with fixed shards, a writer, a shared reader, a fast reader, a partner in another account and alarms.
 
 These cannot be combined: `warm_mib_per_second` and `shards`; `encryption = "aws_key"` and other accounts.
 
-```hcl
-provider "aws" {
-  region = "eu-west-1"
-}
-
-module "kms" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "events"
-
-  service_principals = {
-    alarms = {
-      service         = "cloudwatch.amazonaws.com"
-      actions         = ["kms:GenerateDataKey", "kms:Decrypt"]
-      source_accounts = ["111122223333"]
-    }
-  }
-
-  key_policy_statements = {
-    partner = {
-      actions    = ["kms:Decrypt"]
-      principals = { AWS = ["arn:aws:iam::444455556666:role/partner"] }
-      conditions = [{ test = "StringEquals", variable = "kms:EncryptionContext:aws:kinesis:arn", values = ["arn:aws:kinesis:eu-west-1:111122223333:stream/shop-prod-events"] }]
-    }
-  }
-}
-
-module "alerts" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "events"
-  kms_key_arn = module.kms.arn
-  publishers  = { alarms = "arn:aws:cloudwatch:eu-west-1:111122223333:alarm:*" }
-}
-
-module "app_role" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
-
-  application      = "shop"
-  environment      = "prod"
-  name             = "app"
-  trusted_services = ["ecs-tasks.amazonaws.com"]
-  inline_policies  = { write-events = { json = module.events.producer_policy_json } }
-}
-
-module "report_role" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
-
-  application      = "shop"
-  environment      = "prod"
-  name             = "reports"
-  trusted_services = ["ecs-tasks.amazonaws.com"]
-  inline_policies  = { read-events = { json = module.events.reader_policy_json } }
-}
-
-module "fraud_role" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
-
-  application      = "shop"
-  environment      = "prod"
-  name             = "fraud"
-  trusted_services = ["ecs-tasks.amazonaws.com"]
-  inline_policies  = { read-events = { json = module.events.consumer_policy_jsons["fraud"] } }
-}
-
-module "events" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/analytics/kinesis?ref=<version>"
-
-  application           = "shop"
-  environment           = "prod"
-  name                  = "events"
-  tags                  = { Team = "data" }
-  encryption            = "customer_key"
-  kms_key_arn           = module.kms.arn
-  capacity              = { mode = "provisioned", shards = 4 }
-  retention_hours       = 72
-  max_record_kib        = 2048
-  delete_with_consumers = false
-  shard_metrics         = ["IncomingBytes", "WriteProvisionedThroughputExceeded"]
-
-  consumers = {
-    fraud   = {}
-    partner = { principal_arns = ["arn:aws:iam::444455556666:role/partner"] }
-  }
-
-  allow = {
-    partner = { principal_arns = ["arn:aws:iam::444455556666:role/partner"], access = "read" }
-  }
-
-  alarms = {
-    create        = true
-    sns_topic_arn = module.alerts.arn
-    disabled      = ["get_success"]
-    thresholds    = { write_capacity = 70, iterator_age = 3600000 }
-  }
-}
-```
-
 ## Inputs Specification
 
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | --- |
-| `application` | First part of every name <application>-<environment>-<name>. Letters, digits, _, . and -. A change needs a new stream, so the plan stops for a stream that exists. | `string` | `**Required**` | Yes |
-| `environment` | Environment label: dev, staging or prod. No default depends on it. | `string` | `**Required**` | Yes |
-| `name` | Last part of every name <application>-<environment>-<name>. Letters, digits, _, . and -. A change needs a new stream, so the plan stops for a stream that exists. | `string` | `**Required**` | Yes |
+| `application` | First part of every name `<application>-<environment>-<name>`. Letters, digits, _, . and -. A change needs a new stream, so the plan stops for a stream that exists. | `string` | `**Required**` | Yes |
+| `environment` | Environment label: sandbox, dev, test, qa, uat, staging, preprod or prod. No default depends on it. | `string` | `**Required**` | Yes |
+| `name` | Last part of every name `<application>-<environment>-<name>`. Letters, digits, _, . and -. A change needs a new stream, so the plan stops for a stream that exists. | `string` | `**Required**` | Yes |
 | `tags` | Additional tags. At most 46. The governance tags Application, Environment, Name and ManagedBy always win. | `map(string)` | `{}` | No |
 | `encryption` | Encryption of the records: customer_key (default) uses kms_key_arn, aws_key uses the key alias/aws/kinesis of AWS, which other accounts cannot use. A change works while the stream runs and counts for new records. | `string` | `"customer_key"` | No |
 | `kms_key_arn` | ARN of your KMS key for the records, in the same account and Region. Who writes needs kms:GenerateDataKey and who reads kms:Decrypt; the policies in the outputs have both. Needed with encryption customer_key. Create it with security/kms. | `string` | `null` | With `customer_key` |
@@ -293,9 +208,9 @@ module "events" {
 | `max_record_kib` | Largest record in KiB, 1024 (default) to 10240. More than 1024 is only for a few big records between small ones, and every reader must accept them. | `number` | `1024` | No |
 | `delete_with_consumers` | Let a destroy delete the stream also when consumers that others registered still read it. false (default) stops the destroy then. Without such consumers a destroy always deletes the stream with its records. | `bool` | `false` | No |
 | `shard_metrics` | Metrics for each shard, to find an uneven partition key. Paid for each metric and shard, so none by default: IncomingBytes, IncomingRecords, IteratorAgeMilliseconds, OutgoingBytes, OutgoingRecords, ReadProvisionedThroughputExceeded and WriteProvisionedThroughputExceeded. | `set(string)` | `[]` | No |
-| `consumers` | Readers with a speed of their own (enhanced fan-out), by a label: each gets 2 MB per second from each shard. Paid. At most 20, or 50 on demand in an account with On-demand Advantage. principal_arns are roles, users or accounts (arn:aws:iam::<account>:root) that get the right in the policy of the stream; roles of this account can take consumer_policy_jsons instead. compute/lambda and other readers take the ARN from consumer_arns. | `map(object({...}))` | `{}` | No |
+| `consumers` | Readers with a speed of their own (enhanced fan-out), by a label: each gets 2 MB per second from each shard. Paid. At most 20, or 50 on demand in an account with On-demand Advantage. principal_arns are roles, users or accounts (`arn:aws:iam::<account>:root`) that get the right in the policy of the stream; roles of this account can take consumer_policy_jsons instead. compute/lambda and other readers take the ARN from consumer_arns. | `map(object({...}))` | `{}` | No |
 | `allow` | Who gets rights in the policy of the stream, by a label: principal_arns (roles, users or accounts) and access: read, write or read_write. Needed for other accounts, which also need the right in their own policy and on your key. Roles of this account can take producer_policy_json and reader_policy_json instead. | `map(object({...}))` | `{}` | No |
-| `alarms` | CloudWatch alarms, off by default: set create = true. Keys: iterator_age (half of retention_hours, in milliseconds), write_throttles, read_throttles and failed_records (1 in each of 5 minutes), put_success and get_success (0.99), write_capacity and read_capacity (80 percent, only with provisioned), and <label>_behind for each of consumers (half of retention_hours, in milliseconds). | `object({...})` | `{}` | No |
+| `alarms` | CloudWatch alarms, off by default: set create = true. Keys: iterator_age (half of retention_hours, in milliseconds), write_throttles, read_throttles and failed_records (1 in each of 5 minutes), put_success and get_success (0.99), write_capacity and read_capacity (80 percent, only with provisioned), and `<label>_behind` for each of consumers (half of retention_hours, in milliseconds). | `object({...})` | `{}` | No |
 
 ## Outputs Specification
 
@@ -333,10 +248,10 @@ module "events" {
 
 ## AWS References
 
-- Modes: https://docs.aws.amazon.com/streams/latest/dev/how-do-i-size-a-stream.html
-- Retention: https://docs.aws.amazon.com/streams/latest/dev/kinesis-extended-retention.html
-- Big records: https://docs.aws.amazon.com/streams/latest/dev/large-records.html
-- Consumers: https://docs.aws.amazon.com/streams/latest/dev/enhanced-consumers.html
-- Policies: https://docs.aws.amazon.com/streams/latest/dev/controlling-access.html
-- Keys: https://docs.aws.amazon.com/streams/latest/dev/permissions-user-key-KMS.html
-- Metrics: https://docs.aws.amazon.com/streams/latest/dev/monitoring-with-cloudwatch.html
+- Modes: <https://docs.aws.amazon.com/streams/latest/dev/how-do-i-size-a-stream.html>
+- Retention: <https://docs.aws.amazon.com/streams/latest/dev/kinesis-extended-retention.html>
+- Big records: <https://docs.aws.amazon.com/streams/latest/dev/large-records.html>
+- Consumers: <https://docs.aws.amazon.com/streams/latest/dev/enhanced-consumers.html>
+- Policies: <https://docs.aws.amazon.com/streams/latest/dev/controlling-access.html>
+- Keys: <https://docs.aws.amazon.com/streams/latest/dev/permissions-user-key-KMS.html>
+- Metrics: <https://docs.aws.amazon.com/streams/latest/dev/monitoring-with-cloudwatch.html>

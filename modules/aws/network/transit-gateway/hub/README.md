@@ -9,7 +9,35 @@ nothing.
 The VPCs connect with [`network/transit-gateway/vpc-attachment`](../vpc-attachment/README.md). Sharing with other
 accounts is done by [`security/ram`](../../../security/ram/README.md), never by this module.
 
-### Architecture & Managed Resources
+## At a glance
+
+| Fact | Value |
+| --- | --- |
+| Layer | `account` |
+| Create it | One for each Region, in the account of the network team. All VPCs, offices and other Regions meet there |
+| Price while idle | None for the hub. Each attachment by the hour |
+
+## Connects to
+
+| Input | From | What for |
+| --- | --- | --- |
+| `attachments[*].id` | `network/transit-gateway/vpc-attachment` `id`, `network/vpn` `attachment_ids`, `network/client-vpn` `transit_gateway_attachment_id` | What is connected, and which route table it uses |
+| `peerings[*].transit_gateway_id` | `network/transit-gateway/hub` `id` | The hub of another Region |
+| `kms_key_arn` | `security/kms` `arn` | Encrypts the flow logs |
+| `alarms.sns_topic_arn` | `integration/sns` `arn` | Who gets the alarms |
+
+## Used by
+
+| Output | Goes to |
+| --- | --- |
+| `arn` | `security/ram` `shares[*].resource_arns` |
+| `id` | `network/client-vpn` `transit_gateway.id`, `network/transit-gateway/hub` `peerings[*].transit_gateway_id`, `network/transit-gateway/vpc-attachment` `transit_gateway_id`, `network/vpn` `target.transit_gateway_id` |
+
+## Values by environment
+
+One hub serves all environments, and `route_tables` keep them apart: one table for the lower ones, one for preprod and prod, and one for shared services. Never let the table of dev learn the ranges of prod.
+
+## Architecture & Managed Resources
 
 ```mermaid
 flowchart LR
@@ -45,7 +73,7 @@ flowchart LR
 | `terraform_data.region` | Always. It remembers the Region for the names of roles, so that `depends_on` on the module never makes a new role. Nothing in AWS | - |
 | `module.alarms` | One alarm per threshold | `alarms` |
 
-#### Choosing inputs
+### Choosing inputs
 
 | You need | Use |
 | --- | --- |
@@ -75,7 +103,7 @@ tables that learn its addresses: who can find me? Both directions are needed, or
 | `peering` | Yes, on the side that was asked | **Fails at plan**, use `routes` | `peering_attachment_ids` of the other hub |
 | `network-function` | No. In another account, accept it in the console, or with `aws_networkfirewall_firewall_transit_gateway_attachment_accepter` | **Fails at plan**, use `routes` | The firewall that is connected without a VPC |
 
-#### Order of applies
+### Order of applies
 
 **One account.** Everything in one apply: the hub, the VPCs, the attachments and the routes. Never put `depends_on`
 between the hub and an attachment, because they need each other.
@@ -97,7 +125,7 @@ The next VPC needs only steps 2 to 4. An account outside the organization also a
 `accept`.
 
 **Several accounts in one state, with one provider for each.** One apply, as in the
-[complete example](#complete-production-example). The attachment needs `depends_on = [module.ram]`, because it must wait for
+[complete example](examples/main.tf). The attachment needs `depends_on = [module.ram]`, because it must wait for
 the share. The provider tries its routes again for up to 5 minutes, and meanwhile this module accepts the attachment. If they still
 fail, apply once more.
 
@@ -105,7 +133,7 @@ fail, apply once more.
 accepted attachment, 3. its owner removes `vpc-attachment` from the code. The hub itself goes last: AWS refuses to delete it
 while something is attached.
 
-#### Accepted attachments
+### Accepted attachments
 
 **The hub decides.** An entry with `accept = true` connects the VPC or peering, and removing the entry deletes that
 attachment, also when another account made it:
@@ -120,7 +148,7 @@ attachment, also when another account made it:
 If the other account still has the attachment in its code, its next plan creates it again, and it waits for you. Ask the
 owner to remove `vpc-attachment` too.
 
-#### Another Region
+### Another Region
 
 Two hubs know each other through a peering. One asks, the other accepts, also inside one account. With separate states:
 
@@ -132,15 +160,15 @@ Two hubs know each other through a peering. One asks, the other accepts, also in
 | 4 | A | In `attachments`: `{ id = module.hub.peering_attachment_ids["ireland"], type = "peering", route_table = "..." }`, and `routes` to B |
 
 - In one state with two providers it is one apply. Hub A then takes the ID from `accepted_attachment_ids` of hub B, so
-  that it waits. See the [complete example](#complete-production-example).
+  that it waits. See the [complete example](examples/main.tf).
 - A peering has only fixed routes, on both sides. Write one short range for each Region, such as `10.64.0.0/12`.
 - Do not chain peerings by accident: a route on both sides for the same range sends traffic back and forth.
 
-#### One central firewall
+### One central firewall
 
 Off by default. All traffic between VPCs and to the internet can pass one
-AWS Network Firewall in a VPC of its own. There is no module for the firewall, so the example makes it with plain resources. The full code is in
-[`examples/central-firewall`](examples/central-firewall/main.tf).
+AWS Network Firewall in a VPC of its own. There is no module for the firewall, so the pattern
+[`central-firewall`](../../../../../patterns/central-firewall/README.md) makes it with plain resources.
 
 ```mermaid
 flowchart LR
@@ -186,7 +214,7 @@ the entry `firewall`, then move the spokes. Every move cuts their connections fo
 
 AWS can also connect a Network Firewall without a VPC. If you have one, add it here with `type = "network-function"`.
 
-#### Options that exclude each other
+### Options that exclude each other
 
 These fail at plan, with a message:
 
@@ -202,7 +230,7 @@ These fail at plan, with a message:
 AWS also has rules that the module cannot see: `encryption_support` and `security_group_referencing` do not work with
 subnets in the zone `use1-az3`.
 
-#### Who pays for the traffic
+### Who pays for the traffic
 
 By default the owner of the attachment that sends. `metering` changes this. The lowest `number` that matches wins, and
 what no rule matches stays with the sender.
@@ -219,7 +247,7 @@ what no rule matches stays with the sender.
 - It never changes who pays for the hour of an attachment. AWS needs up to two hours to apply a change.
 - Prices and taxes can differ between accounts. Ask the people who own the bills first.
 
-#### Accounts and Regions
+### Accounts and Regions
 
 | Need | How |
 | --- | --- |
@@ -228,7 +256,7 @@ what no rule matches stays with the sender.
 | Create it in another Region | One call for each Region: `providers = { aws = aws.<alias> }`. One hub in each Region is enough |
 | Copy it to other Regions | Not supported by AWS. Connect two hubs with `peerings` |
 
-#### Not covered
+### Not covered
 
 | Left out | Reason |
 | --- | --- |
@@ -240,7 +268,7 @@ what no rule matches stays with the sender.
 | Flow logs to S3 or Firehose, or for one attachment | Use `aws_flow_log` with the `id` of the hub |
 | Your own format of the flow logs | The default format already has every field up to version 6 |
 
-#### What this module cannot set
+### What this module cannot set
 
 Checked with provider 6.75.0 on 2026-12-23.
 
@@ -252,7 +280,7 @@ Checked with provider 6.75.0 on 2026-12-23.
 | Network function attachment for a Gateway Load Balancer | Console, then add it to `attachments` | |
 | Accepting a Client VPN attachment of another account | Console | |
 
-### Security & Compliance Guardrails
+## Security & Compliance Guardrails
 
 - **Nothing is connected by itself.** Attachments of other accounts wait for you, and an accepted one still has no route
   table (Security Hub control EC2.23).
@@ -263,7 +291,7 @@ Checked with provider 6.75.0 on 2026-12-23.
 - The role of the flow logs can write only to its own log group. Only the flow log service can use it, for flow logs of
   this account and Region. It may list the names of all log groups, because `logs:DescribeLogGroups` cannot be limited.
 
-#### Baseline features
+### Baseline features
 
 | Feature | Behaviour |
 | --- | --- |
@@ -280,7 +308,7 @@ Checked with provider 6.75.0 on 2026-12-23.
 | Secrets | None. |
 | Cost | A price for each attachment and hour, and for each GB. See [Cost](#cost). |
 
-#### Alarms
+### Alarms
 
 Each alarm exists only with an entry in `thresholds`, because only you know what is normal. Every value is a sum over 5
 minutes for the whole hub, and the alarm fires when it is above the threshold three times in a row.
@@ -295,7 +323,7 @@ minutes for the whole hub, and the alarm fires when it is above the threshold th
 Watch the metrics for a week, then choose the values. A few drops are normal, for example from port scans. The topic and
 its key must allow `cloudwatch.amazonaws.com`, as in the complete example.
 
-#### Encryption key for the flow logs
+### Encryption key for the flow logs
 
 The key policy must allow CloudWatch Logs, `logs.<region>.amazonaws.com`, to use the key: `kms:Encrypt`, `kms:Decrypt`,
 `kms:ReEncryptFrom`, `kms:ReEncryptTo`, `kms:GenerateDataKey`, `kms:GenerateDataKeyWithoutPlaintext` and `kms:DescribeKey`. The
@@ -303,7 +331,7 @@ condition is `kms:EncryptionContext:aws:logs:arn` with the ARN of the log group
 `/aws/transit-gateway/<application>-<environment>-<name>/flow-logs`. The complete example has it. The key must be in the
 same account and Region. Changing `encryption` or the key replaces nothing.
 
-#### Cost
+### Cost
 
 | What | Who pays | Note |
 | --- | --- | --- |
@@ -325,47 +353,9 @@ same account and Region. Changing `encryption` or the key replaces nothing.
 Tested with Terraform 1.17.3 and provider 6.75.0, without AWS: the sandbox test has not run yet. On 2026-12-23 none of the resources or arguments was deprecated in the provider docs, and Transit Gateway was on
 none of the AWS maintenance, sunset or shutdown lists.
 
-## Usage Examples
+## Usage Example
 
-### Minimal Working Example
-
-One hub with one VPC. Every VPC in the table `shared` reaches every other one in it.
-
-```hcl
-terraform {
-  required_version = ">= 1.17.0"
-
-  required_providers {
-    aws = {
-      source  = "hashicorp/aws"
-      version = ">= 6.75.0"
-    }
-  }
-}
-
-provider "aws" {
-  region = "eu-west-1"
-}
-
-module "hub" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/transit-gateway/hub?ref=<version>"
-
-  application  = "platform"
-  environment  = "prod"
-  name         = "hub"
-  route_tables = ["shared"]
-
-  attachments = {
-    orders = {
-      id           = "tgw-attach-0123456789abcdef0"
-      route_table  = "shared"
-      propagate_to = ["shared"]
-    }
-  }
-}
-```
-
-### Complete Production Example
+The code: [`examples/main.tf`](examples/main.tf).
 
 The network account with a hub in two Regions, a VPC of its own, and a VPC of another account.
 
@@ -379,326 +369,12 @@ The network account with a hub in two Regions, a VPC of its own, and a VPC of an
 `encryption_support` stays off here, because it excludes `peerings`, `client-vpn` and `security_group_referencing`.
 Sharing inside the organization must be on: step 0 [above](#order-of-applies).
 
-```hcl
-terraform {
-  required_version = ">= 1.17.0"
-
-  required_providers {
-    aws = {
-      source  = "hashicorp/aws"
-      version = ">= 6.75.0"
-    }
-  }
-}
-
-provider "aws" {
-  region = "eu-central-1"
-}
-
-provider "aws" {
-  alias  = "ireland"
-  region = "eu-west-1"
-}
-
-provider "aws" {
-  alias  = "orders"
-  region = "eu-central-1"
-
-  assume_role {
-    role_arn = "arn:aws:iam::444455556666:role/terraform"
-  }
-}
-
-module "kms" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-
-  application = "platform"
-  environment = "prod"
-  name        = "network"
-
-  service_principals = {
-    logs = {
-      service            = "logs.eu-central-1.amazonaws.com"
-      actions            = ["kms:Encrypt", "kms:Decrypt", "kms:ReEncryptFrom", "kms:ReEncryptTo", "kms:GenerateDataKey", "kms:GenerateDataKeyWithoutPlaintext", "kms:DescribeKey"]
-      encryption_context = { "aws:logs:arn" = "arn:aws:logs:eu-central-1:111122223333:log-group:/aws/transit-gateway/platform-prod-hub/flow-logs" }
-    }
-
-    alarms = {
-      service         = "cloudwatch.amazonaws.com"
-      actions         = ["kms:GenerateDataKey", "kms:Decrypt"]
-      source_accounts = ["111122223333"]
-    }
-  }
-}
-
-module "alerts" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
-
-  application = "platform"
-  environment = "prod"
-  name        = "network-alerts"
-  kms_key_arn = module.kms.arn
-  publishers  = { alarms = "arn:aws:cloudwatch:eu-central-1:111122223333:alarm:*" }
-}
-
-module "hub" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/transit-gateway/hub?ref=<version>"
-
-  application = "platform"
-  environment = "prod"
-  name        = "hub"
-  tags        = { Team = "network" }
-
-  description                    = "Connects all networks in Frankfurt"
-  amazon_side_asn                = 64520
-  auto_accept_shared_attachments = false
-  dns_support                    = true
-  vpn_ecmp_support               = true
-  security_group_referencing     = true
-  encryption_support             = false
-  cidr_blocks                    = ["10.255.0.0/24"]
-
-  route_tables = ["prod", "shared", "offices"]
-
-  attachments = {
-    shared = {
-      id           = module.shared_attachment.id
-      route_table  = "shared"
-      propagate_to = ["prod", "offices"]
-    }
-
-    orders = {
-      id           = module.orders_attachment.id
-      accept       = true
-      route_table  = "prod"
-      propagate_to = ["shared", "offices"]
-    }
-
-    berlin = {
-      id           = "tgw-attach-0123456789abcdef0"
-      type         = "vpn"
-      route_table  = "offices"
-      propagate_to = ["prod", "shared"]
-    }
-
-    staff = {
-      id           = "tgw-attach-0123456789abcdef1"
-      type         = "client-vpn"
-      route_table  = "offices"
-      propagate_to = ["shared"]
-    }
-
-    ireland = {
-      id          = module.hub_ireland.accepted_attachment_ids["frankfurt"]
-      type        = "peering"
-      route_table = "shared"
-    }
-  }
-
-  peerings = {
-    ireland = {
-      transit_gateway_id = module.hub_ireland.id
-      region             = "eu-west-1"
-      account_id         = "111122223333"
-    }
-  }
-
-  routes = {
-    shared-to-ireland = { route_table = "shared", cidr_block = "10.64.0.0/12", attachment = "ireland" }
-    prod-to-ireland   = { route_table = "prod", cidr_block = "10.64.0.0/12", attachment = "ireland" }
-    old-datacenter    = { route_table = "prod", cidr_block = "192.168.50.0/24", blackhole = true }
-  }
-
-  prefix_list_routes = {
-    prod-to-partners = { route_table = "prod", prefix_list_id = "pl-0123456789abcdef0", attachment = "berlin" }
-  }
-
-  metering = {
-    create                = true
-    middlebox_attachments = ["shared"]
-
-    rules = {
-      from-offices = { number = 100, charge = "destination-attachment-owner", source_type = "vpn" }
-      backups = {
-        number                 = 200
-        charge                 = "transit-gateway-owner"
-        source_attachment      = "orders"
-        source_cidr_block      = "10.1.0.0/16"
-        source_ports           = "1024-65535"
-        destination_attachment = "shared"
-        destination_cidr_block = "10.0.0.0/16"
-        destination_ports      = "443"
-        protocol               = 6
-      }
-    }
-  }
-
-  flow_logs = {
-    create                   = true
-    retention_in_days        = 3
-    managed_policy_arns      = []
-    permissions_boundary_arn = "arn:aws:iam::111122223333:policy/boundary"
-  }
-
-  encryption  = "customer_key"
-  kms_key_arn = module.kms.arn
-
-  alarms = {
-    create        = true
-    sns_topic_arn = module.alerts.arn
-    disabled      = ["packets_dropped_ttl_expired"]
-    thresholds = {
-      packets_dropped_no_route    = 1000
-      packets_dropped_blackhole   = 1000
-      packets_dropped_ttl_expired = 100
-      bytes_in                    = 500000000000
-    }
-  }
-}
-
-module "ram" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/ram?ref=<version>"
-
-  application = "platform"
-  environment = "prod"
-  name        = "network"
-
-  shares = {
-    hub = {
-      resource_arns = [module.hub.arn]
-      share_with    = ["444455556666"]
-    }
-  }
-}
-
-module "shared_vpc" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/vpc?ref=<version>"
-
-  application = "platform"
-  environment = "prod"
-  name        = "shared"
-  cidr_block  = "10.0.0.0/16"
-  encryption  = "aws_key"
-
-  subnets = {
-    app = {
-      type        = "isolated"
-      cidr_blocks = { eu-central-1a = "10.0.0.0/20", eu-central-1b = "10.0.16.0/20" }
-    }
-    hub = {
-      type        = "isolated"
-      cidr_blocks = { eu-central-1a = "10.0.255.0/28", eu-central-1b = "10.0.255.16/28" }
-    }
-  }
-}
-
-module "shared_attachment" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/transit-gateway/vpc-attachment?ref=<version>"
-
-  application                = "platform"
-  environment                = "prod"
-  name                       = "shared"
-  transit_gateway_id         = module.hub.id
-  vpc_id                     = module.shared_vpc.id
-  subnet_ids                 = module.shared_vpc.subnet_ids_by_zone["hub"]
-  security_group_referencing = true
-
-  routes = {
-    route_table_ids         = { for key, id in module.shared_vpc.route_table_ids : key => id if startswith(key, "app") }
-    destination_cidr_blocks = ["10.0.0.0/8", "192.168.0.0/16"]
-  }
-}
-
-module "orders_vpc" {
-  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/vpc?ref=<version>"
-  providers = { aws = aws.orders }
-
-  application = "orders"
-  environment = "prod"
-  name        = "main"
-  cidr_block  = "10.1.0.0/16"
-  encryption  = "aws_key"
-
-  subnets = {
-    app = {
-      type        = "isolated"
-      cidr_blocks = { eu-central-1a = "10.1.0.0/20", eu-central-1b = "10.1.16.0/20" }
-    }
-    hub = {
-      type        = "isolated"
-      cidr_blocks = { eu-central-1a = "10.1.255.0/28", eu-central-1b = "10.1.255.16/28" }
-    }
-  }
-}
-
-module "orders_attachment" {
-  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/transit-gateway/vpc-attachment?ref=<version>"
-  providers = { aws = aws.orders }
-
-  application                = "orders"
-  environment                = "prod"
-  name                       = "main"
-  transit_gateway_id         = module.hub.id
-  vpc_id                     = module.orders_vpc.id
-  subnet_ids                 = module.orders_vpc.subnet_ids_by_zone["hub"]
-  security_group_referencing = true
-
-  routes = {
-    route_table_ids         = { for key, id in module.orders_vpc.route_table_ids : key => id if startswith(key, "app") }
-    destination_cidr_blocks = ["10.0.0.0/8", "192.168.0.0/16"]
-  }
-
-  depends_on = [module.ram]
-}
-
-module "hub_ireland" {
-  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/transit-gateway/hub?ref=<version>"
-  providers = { aws = aws.ireland }
-
-  application     = "platform"
-  environment     = "prod"
-  name            = "hub"
-  amazon_side_asn = 64521
-  route_tables    = ["shared"]
-
-  attachments = {
-    frankfurt = {
-      id          = module.hub.peering_attachment_ids["ireland"]
-      type        = "peering"
-      accept      = true
-      route_table = "shared"
-    }
-  }
-
-  routes = {
-    frankfurt = { route_table = "shared", cidr_block = "10.0.0.0/12", attachment = "frankfurt" }
-  }
-}
-
-output "id" {
-  description = "ID of the transit gateway."
-  value       = module.hub.id
-}
-
-output "route_table_ids" {
-  description = "ID of each route table."
-  value       = module.hub.route_table_ids
-}
-
-output "alarm_arns" {
-  description = "ARN of each alarm."
-  value       = module.hub.alarm_arns
-}
-```
-
-A central firewall is in [`examples/central-firewall`](examples/central-firewall/main.tf).
-
 ## Inputs Specification
 
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | --- |
 | `application` | First part of the name. | `string` | `**Required**` | Yes |
-| `environment` | `dev`, `staging` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
+| `environment` | `sandbox`, `dev`, `test`, `qa`, `uat`, `staging`, `preprod` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
 | `name` | Last part of the name. Letters, digits and `_ . -`. | `string` | `**Required**` | Yes |
 | `tags` | Extra tags, at most 46. `Application`, `Environment`, `Name` and `ManagedBy` always win. | `map(string)` | `{}` | No |
 | `description` | Description of the hub. Null uses the name. | `string` | `null` | No |
@@ -778,12 +454,12 @@ contact. 5 `cidr_blocks` and 50 metering rules cannot be raised.
 
 ## AWS References
 
-- How it works: https://docs.aws.amazon.com/vpc/latest/tgw/how-transit-gateways-work.html
-- Best practices: https://docs.aws.amazon.com/vpc/latest/tgw/tgw-best-design-practices.html
-- Peering: https://docs.aws.amazon.com/vpc/latest/tgw/tgw-peering.html
-- Appliance mode: https://docs.aws.amazon.com/vpc/latest/tgw/tgw-vpc-attachments.html
-- Network Firewall with several zones: https://docs.aws.amazon.com/network-firewall/latest/developerguide/vpc-config-tgw-multi-az.html
-- Encryption support: https://docs.aws.amazon.com/vpc/latest/tgw/tgw-encryption-support.html
-- Who pays: https://docs.aws.amazon.com/vpc/latest/tgw/metering-policy.html
-- Flow logs: https://docs.aws.amazon.com/vpc/latest/tgw/tgw-flow-logs.html
-- Metrics: https://docs.aws.amazon.com/vpc/latest/tgw/transit-gateway-cloudwatch-metrics.html
+- How it works: <https://docs.aws.amazon.com/vpc/latest/tgw/how-transit-gateways-work.html>
+- Best practices: <https://docs.aws.amazon.com/vpc/latest/tgw/tgw-best-design-practices.html>
+- Peering: <https://docs.aws.amazon.com/vpc/latest/tgw/tgw-peering.html>
+- Appliance mode: <https://docs.aws.amazon.com/vpc/latest/tgw/tgw-vpc-attachments.html>
+- Network Firewall with several zones: <https://docs.aws.amazon.com/network-firewall/latest/developerguide/vpc-config-tgw-multi-az.html>
+- Encryption support: <https://docs.aws.amazon.com/vpc/latest/tgw/tgw-encryption-support.html>
+- Who pays: <https://docs.aws.amazon.com/vpc/latest/tgw/metering-policy.html>
+- Flow logs: <https://docs.aws.amazon.com/vpc/latest/tgw/tgw-flow-logs.html>
+- Metrics: <https://docs.aws.amazon.com/vpc/latest/tgw/transit-gateway-cloudwatch-metrics.html>

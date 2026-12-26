@@ -6,7 +6,33 @@ With only the required inputs it encrypts new entries of the catalog and passwor
 
 **Read this before the first apply:** call it once per account and Region, from one place. The settings overwrite what is there. `lake_formation` also replaces the list of admins, and a destroy does not bring old values back.
 
-### Architecture & Managed Resources
+## At a glance
+
+| Fact | Value |
+| --- | --- |
+| Layer | `account` |
+| Create it | Once for each account and Region with Glue, Athena or Redshift, before the first table |
+| Price while idle | None |
+
+## Connects to
+
+| Input | From | What for |
+| --- | --- | --- |
+| `password_key.arn` | `security/kms` `arn` | An own key for the passwords of connections |
+| `lake_formation.admins` | `security/iam/role` `arn` | Who may give rights on data |
+| `identity_center.instance_arn` | `security/iam/identity-center` `instance_arn` | Rights for people and groups of your company |
+| `kms_key_arn` | `security/kms` `arn` | Encrypts the catalog |
+| `alerts[*].sns_topic_arn` | `integration/sns` `arn` | Who hears of a changed setting |
+
+## Used by
+
+No other module takes an output of this one yet.
+
+## Values by environment
+
+The catalog of an account has the tables of all its environments, so each one has its own databases. Only own accounts hold them fully apart.
+
+## Architecture & Managed Resources
 
 ```mermaid
 flowchart LR
@@ -29,7 +55,7 @@ flowchart LR
 | `aws_cloudwatch_event_rule.alert["<label>"]`, `aws_cloudwatch_event_target.alert["<label>"]` | One for each entry | `alerts` |
 | `terraform_data.region`, `terraform_data.default_access` | Always | Keep the name of the role, and make the settings again when `default_access` changes |
 
-#### What belongs where
+### What belongs where
 
 | You need | Use |
 | --- | --- |
@@ -38,7 +64,7 @@ flowchart LR
 | Who may see which table, column or row | `analytics/lake-formation` |
 | S3 Tables in Athena and Redshift | `s3_tables_catalog` of [`account-settings/s3`](../s3/README.md#s3-tables-catalog). That catalog has its own defaults and keys |
 
-#### Encryption
+### Encryption
 
 - It covers names, columns and other details in the catalog, **not the files**. Files are encrypted by their bucket.
 - **Only new objects are encrypted.** Old ones stay as they are, and objects with an older key still need that key. Never delete it.
@@ -48,7 +74,7 @@ flowchart LR
 - **Passwords of connections:** who makes a connection needs `kms:Encrypt`, and jobs and crawlers need `kms:Decrypt`, also with the role. `user_policy_json` has the second one. Better keep passwords in Secrets Manager and give the connection only the secret.
 - The role that runs Terraform needs `iam:PassRole` for the role, and `kms:CreateGrant`, `kms:DescribeKey` and `kms:Decrypt` on the key.
 
-#### Lake Formation
+### Lake Formation
 
 | `default_access` | New databases and tables | Good for |
 | --- | --- | --- |
@@ -63,7 +89,7 @@ flowchart LR
 - **`cross_account_version`:** 3 is the oldest that shares with single roles, 4 also shares tables that still use IAM, and 5 has no limit for the number of tables. **5 cannot go back**, and then a change of `default_access` and a destroy probably fail, because both set version 1 first. That is not confirmed.
 - **`full_table_access_engines` and `data_filtering`** trust engines outside of AWS services to follow the rules. Keep them off when only Athena, Redshift and Glue read the data.
 
-#### Share the catalog
+### Share the catalog
 
 `catalog_access` opens databases for roles of other accounts with IAM rights. For rights by column or row, or for whole organizations, use grants of `analytics/lake-formation`.
 
@@ -73,7 +99,7 @@ flowchart LR
 
 There is one policy for the catalog, and the module replaces it. It always lets AWS RAM share (`glue:ShareResource`), so grants of Lake Formation to other accounts go on working.
 
-#### Alerts
+### Alerts
 
 | Event | Sent when somebody changes |
 | --- | --- |
@@ -83,7 +109,7 @@ There is one policy for the catalog, and the module replaces it. It always lets 
 
 They need a CloudTrail trail in the Region ([`security/cloudtrail`](../../security/cloudtrail/README.md)). Changes by this module are reported too.
 
-#### Accounts and Regions
+### Accounts and Regions
 
 | Need | How |
 | --- | --- |
@@ -92,7 +118,7 @@ They need a CloudTrail trail in the Region ([`security/cloudtrail`](../../securi
 | Create it in another Region | One call for each Region: `providers = { aws = aws.<alias> }`, with a key of that Region |
 | Copy it to other Regions | Not supported by AWS: each Region has its own catalog |
 
-#### What this module cannot set
+### What this module cannot set
 
 Checked with provider 6.75.0 on 2026-12-25.
 
@@ -102,23 +128,23 @@ Checked with provider 6.75.0 on 2026-12-25.
 | Lake Formation for people of an outside identity provider (`IdpSettings`) | `aws lakeformation put-data-lake-settings` |
 | Auto-discovery, search and business context of the catalog | Glue console |
 
-#### What Terraform does not show
+### What Terraform does not show
 
 - `enable_hybrid` of the policy: the provider does not read it back.
 - Grants that others made, and the old right of `IAMAllowedPrincipals` on old tables.
 
-### Security & Compliance Guardrails
+## Security & Compliance Guardrails
 
 - The key is checked: enabled, yours, symmetric, in the same account and Region.
 - The encryption role may use only this key, and Glue may pass it on only for this catalog. It trusts `glue.amazonaws.com` without a limit to the account, because AWS does not document that Glue sends one here.
 - Nothing is shared by default. `catalog_access` takes only exact roles, users or accounts, never everybody.
 - The lists of admins are complete: a plan shows everybody who was added by hand.
 
-#### Key policy
+### Key policy
 
 A key of `security/kms` needs nothing more in the same account. For the search of the catalog, and for a key policy that names single roles, allow `encryption_role_arn`.
 
-#### Baseline features
+### Baseline features
 
 | Feature | Behaviour |
 | --- | --- |
@@ -143,148 +169,21 @@ A key of `security/kms` needs nothing more in the same account. For the search o
 
 Checked on 2026-12-25: none of these settings is on the AWS lists of ending services, and no resource is deprecated in provider 6.75.0. The sandbox test has not run in AWS yet.
 
-## Usage Examples
+## Usage Example
 
-### Minimal Working Example
-
-```hcl
-provider "aws" {
-  region = "eu-west-1"
-}
-
-module "data_catalog" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/account-settings/data-catalog?ref=<version>"
-
-  application = "platform"
-  environment = "prod"
-  name        = "catalog"
-  kms_key_arn = "arn:aws:kms:eu-west-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
-}
-```
-
-### Complete Production Example
+The code: [`examples/main.tf`](examples/main.tf).
 
 Two keys, an admin role, Lake Formation as the guard of new tables, IAM Identity Center, two shares and alerts.
 
 These cannot be combined: `encryption_role.role` and its other fields; `encryption_role` settings and `aws_key` or `off`; the same role in `admins` and `read_only_admins`.
 
-```hcl
-provider "aws" {
-  region = "eu-west-1"
-}
-
-locals {
-  account_id = "111122223333"
-  topic_arn  = "arn:aws:sns:eu-west-1:111122223333:platform-prod-catalog"
-}
-
-module "kms" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-
-  application = "platform"
-  environment = "prod"
-  name        = "catalog"
-
-  service_principals = {
-    events = {
-      service            = "events.amazonaws.com"
-      actions            = ["kms:GenerateDataKey", "kms:Decrypt"]
-      encryption_context = { "aws:sns:topicArn" = local.topic_arn }
-    }
-  }
-}
-
-module "password_key" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-
-  application = "platform"
-  environment = "prod"
-  name        = "connection-passwords"
-}
-
-module "data_admin" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
-
-  application        = "platform"
-  environment        = "prod"
-  name               = "data-admin"
-  trusted_principals = { account = { account_ids = [local.account_id], require_mfa = true } }
-}
-
-module "alerts" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
-
-  application = "platform"
-  environment = "prod"
-  name        = "catalog"
-  kms_key_arn = module.kms.arn
-
-  policy_statements = {
-    EventBridge = {
-      actions            = ["SNS:Publish"]
-      service_principals = ["events.amazonaws.com"]
-      conditions         = [{ test = "StringEquals", variable = "aws:SourceAccount", values = [local.account_id] }]
-    }
-  }
-}
-
-module "data_catalog" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/account-settings/data-catalog?ref=<version>"
-
-  application = "platform"
-  environment = "prod"
-  name        = "catalog"
-  tags        = { Team = "data" }
-
-  encryption   = "customer_key"
-  kms_key_arn  = module.kms.arn
-  password_key = { arn = module.password_key.arn }
-
-  encryption_role = {
-    create                   = true
-    managed_policy_arns      = []
-    permissions_boundary_arn = "arn:aws:iam::111122223333:policy/platform-boundary"
-  }
-
-  lake_formation = {
-    admins                    = [module.data_admin.arn, "arn:aws:iam::111122223333:role/terraform"]
-    read_only_admins          = ["arn:aws:iam::111122223333:role/auditor"]
-    default_access            = "lake_formation"
-    cross_account_version     = 4
-    full_table_access_engines = false
-    log_query_roles           = true
-    trusted_account_ids       = ["444455556666"]
-
-    data_filtering = {
-      account_ids        = [local.account_id]
-      session_tag_values = ["Amazon EMR"]
-    }
-  }
-
-  identity_center = { instance_arn = "arn:aws:sso:::instance/ssoins-1234567890abcdef" }
-
-  catalog_access = {
-    reports = { principal_arns = ["arn:aws:iam::444455556666:root"], databases = ["gold_*"] }
-    partner = { principal_arns = ["arn:aws:iam::777788889999:role/loader"], databases = ["partner"], write = true }
-  }
-
-  alerts = {
-    security = {
-      sns_topic_arn = module.alerts.arn
-      events        = ["encryption", "lake_formation", "sharing"]
-      enabled       = true
-    }
-  }
-}
-```
-
 ## Inputs Specification
 
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | --- |
-| `application` | First part of <application>-<environment>-<name>, which starts the names of the role and the alerts. Changing it replaces them. | `string` | `**Required**` | Yes |
-| `environment` | Environment label: dev, staging or prod. No default depends on it. | `string` | `**Required**` | Yes |
-| `name` | Last part of <application>-<environment>-<name>. Letters, digits and _ . -. Changing it replaces the role and the alerts. | `string` | `**Required**` | Yes |
+| `application` | First part of `<application>-<environment>-<name>`, which starts the names of the role and the alerts. Changing it replaces them. | `string` | `**Required**` | Yes |
+| `environment` | Environment label: sandbox, dev, test, qa, uat, staging, preprod or prod. No default depends on it. | `string` | `**Required**` | Yes |
+| `name` | Last part of `<application>-<environment>-<name>`. Letters, digits and _ . -. Changing it replaces the role and the alerts. | `string` | `**Required**` | Yes |
 | `tags` | Additional tags for the dashboards, the Glue catalog, the Lake Formation role and the alerts. The public access block takes no tags. The tags Application, Environment, Name and ManagedBy always win. | `map(string)` | `{}` | No |
 | `encryption` | Encryption of the names, columns and other details in the Data Catalog, not of the data: customer_key uses kms_key_arn, aws_key uses the key of AWS for Glue, off stores them without KMS. A change counts only for new objects, so old keys must stay. | `string` | `"customer_key"` | No |
 | `kms_key_arn` | ARN of your KMS key for the catalog, in the same account and Region. Needed with encryption customer_key. It also encrypts the passwords of connections, unless password_key names another key. Create it with security/kms. | `string` | `null` | With `customer_key` |
@@ -292,7 +191,7 @@ module "data_catalog" {
 | `password_key` | Another KMS key, as { arn }, for the passwords of Glue connections. Null (default) uses kms_key_arn. Set it also to encrypt passwords with encryption aws_key or off. Who makes a connection needs kms:Encrypt on it, and jobs and crawlers need kms:Decrypt. | `object({ arn = string })` | `null` | No |
 | `lake_formation` | Settings of Lake Formation for this account and Region. Null (default) leaves them alone. **They overwrite what is there, also the list of admins.** admins may grant everything: add the role that runs Terraform. default_access decides who guards new databases and tables: iam (default) or lake_formation. cross_account_version is 3, 4 (default) or 5, and 5 cannot go back. full_table_access_engines lets other query engines read whole tables. data_filtering = { account_ids, session_tag_values } lets EMR and other engines filter rows and columns themselves. log_query_roles writes the role of a query into the CloudTrail log of S3. trusted_account_ids may see the ARNs of your users in their logs. | `object({...})` | `null` | No |
 | `identity_center` | Connects Lake Formation with IAM Identity Center, as { instance_arn }, so that you can grant tables to people and groups. Null (default) is off. Another instance replaces the connection. | `object({ instance_arn = string })` | `null` | No |
-| `catalog_access` | Roles and accounts that may use databases of this catalog with IAM rights, by a label, mostly from other accounts. Empty (default) shares nothing and makes no policy. principal_arns are roles, users or arn:aws:iam::<account>:root, databases are names, or * at the end of a name, and write adds changing tables. It opens only the catalog: the files need their own policy. For rights by column or row use grants of analytics/lake-formation. | `map(object({...}))` | `{}` | No |
+| `catalog_access` | Roles and accounts that may use databases of this catalog with IAM rights, by a label, mostly from other accounts. Empty (default) shares nothing and makes no policy. principal_arns are roles, users or `arn:aws:iam::<account>:root`, databases are names, or * at the end of a name, and write adds changing tables. It opens only the catalog: the files need their own policy. For rights by column or row use grants of analytics/lake-formation. | `map(object({...}))` | `{}` | No |
 | `alerts` | Messages to an SNS topic when somebody changes these settings, by your own label, off by default. events chooses encryption, lake_formation and sharing (all by default). It needs a CloudTrail trail. enabled = false pauses it. The topic and its key must allow events.amazonaws.com. | `map(object({...}))` | `{}` | No |
 
 ## Outputs Specification
@@ -300,7 +199,7 @@ module "data_catalog" {
 | Name | Description | Sensitive |
 | --- | --- | --- |
 | `id` | ID of the Data Catalog, which is the account ID. It is ready when the settings are, so a database that waits for it is encrypted. | No |
-| `arn` | ARN of the Data Catalog of this Region, arn:aws:glue:<region>:<account>:catalog, for policies of roles. | No |
+| `arn` | ARN of the Data Catalog of this Region, `arn:aws:glue:<region>:<account>:catalog`, for policies of roles. | No |
 | `encryption_role_arn` | ARN of the role with which Glue uses the key of the catalog. A key policy that names single roles must allow it. Null when encryption_role is off or no customer key is used. | No |
 | `user_policy_json` | IAM policy with the rights on keys that a user of the catalog still needs: reading passwords of connections, and the key of the catalog when encryption_role is off. For roles of analytics/glue and analytics/athena. Null when nothing is needed. | No |
 | `identity_center_application_arn` | ARN of the application that Lake Formation has in IAM Identity Center. Null without identity_center. | No |
@@ -342,10 +241,10 @@ The unit test cannot show the check for a change in the console, because a mock 
 
 ## AWS References
 
-- Encryption of the catalog: https://docs.aws.amazon.com/glue/latest/dg/encrypt-glue-data-catalog.html
-- Passwords of connections: https://docs.aws.amazon.com/glue/latest/dg/encrypt-connection-passwords.html
-- Defaults of Lake Formation: https://docs.aws.amazon.com/lake-formation/latest/dg/change-settings.html
-- Versions for sharing: https://docs.aws.amazon.com/lake-formation/latest/dg/optimize-ram.html
-- Sharing with a policy and with grants: https://docs.aws.amazon.com/lake-formation/latest/dg/hybrid-cross-account.html
-- Policy of the catalog: https://docs.aws.amazon.com/glue/latest/dg/cross-account-access.html
-- IAM Identity Center: https://docs.aws.amazon.com/lake-formation/latest/dg/connect-lf-identity-center.html
+- Encryption of the catalog: <https://docs.aws.amazon.com/glue/latest/dg/encrypt-glue-data-catalog.html>
+- Passwords of connections: <https://docs.aws.amazon.com/glue/latest/dg/encrypt-connection-passwords.html>
+- Defaults of Lake Formation: <https://docs.aws.amazon.com/lake-formation/latest/dg/change-settings.html>
+- Versions for sharing: <https://docs.aws.amazon.com/lake-formation/latest/dg/optimize-ram.html>
+- Sharing with a policy and with grants: <https://docs.aws.amazon.com/lake-formation/latest/dg/hybrid-cross-account.html>
+- Policy of the catalog: <https://docs.aws.amazon.com/glue/latest/dg/cross-account-access.html>
+- IAM Identity Center: <https://docs.aws.amazon.com/lake-formation/latest/dg/connect-lf-identity-center.html>

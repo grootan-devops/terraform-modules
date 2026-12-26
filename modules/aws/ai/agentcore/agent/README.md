@@ -14,7 +14,51 @@ nothing, may use no tool except a to-do list, and costs nothing while nobody cal
 >
 > **You pay for each call:** the model, and the time that a session is open. Long-term memory, scores and a guardrail call models too. See [Cost](#cost).
 
-### Architecture & Managed Resources
+## At a glance
+
+| Fact | Value |
+| --- | --- |
+| Layer | `app` |
+| Create it | One for each agent |
+| Price while idle | None. You pay for the time that it works, and for the model |
+
+## Connects to
+
+| Input | From | What for |
+| --- | --- | --- |
+| `model.id` | `ai/bedrock` `model_arns` | The model. A profile of `ai/bedrock` shows what this agent costs |
+| `model.invoke_arns` | `ai/bedrock` `model_invoke_arns` | The right to call it |
+| `guardrail.arn` | `ai/bedrock` `arn` | Checks what goes in and out |
+| `guardrail.version` | `ai/bedrock` `guardrail_version` | The version of the guardrail |
+| `guardrail.kms_key_arn` | `security/kms` `arn` | Reads the encrypted guardrail |
+| `gateways[*].arn` | `ai/agentcore/gateway` `arn` | Tools that several agents share |
+| `gateway.targets[*].lambda.arn` | `compute/lambda` `arn` | Own tools of this agent |
+| `network.subnet_ids` | `network/vpc` `subnet_ids` | Only when it needs something private, such as a database |
+| `network.security_group_ids` | `network/security-group` `id` | Where it may connect to |
+| `api_keys[*].secret_arn` | `security/secrets-manager` `arn` | Logins of other systems. You write the value |
+| `api_keys[*].kms_key_arn` | `security/kms` `arn` | Reads these encrypted secrets |
+| `skills.s3[*].kms_key_arn` | `security/kms` `arn` | Reads encrypted skills |
+| `browser.recording.kms_key_arn` | `security/kms` `arn` | Encrypts the recordings |
+| `container.image_uri` | `compute/ecr` `repository_urls` | Your own image |
+| `kms_key_arn` | `security/kms` `arn` | Encrypts memory, tools and logs |
+| `alarms.sns_topic_arn` | `integration/sns` `arn` | Who gets the alarms |
+
+## Used by
+
+No other module takes an output of this one yet.
+
+## Values by environment
+
+| Input | dev | uat | preprod | prod |
+| --- | --- | --- | --- | --- |
+| `logs.create` | `true` | `true` | `true` | `true` |
+| `logs.retention_in_days` | `3` | `14` | `30` | `90` |
+| `limits.max_iterations` | `20` | `50` | default | default |
+| `alarms.create` | `false` | `true` | `true` | `true` |
+
+Guardrail, tools and rights are the same in every environment, but the tools point to the systems of the same one: an agent in dev must never write to prod. A cheaper model in dev is fine, and uat has the model of prod. `evaluation.online` in uat and prod.
+
+## Architecture & Managed Resources
 
 ```mermaid
 flowchart LR
@@ -51,7 +95,7 @@ flowchart LR
 | `module.log_group[0]`, `module.log_export[0]` | Off | `logs` |
 | `module.alarms` ([`observability/cloudwatch/alarm`](../../../observability/cloudwatch/alarm/README.md)) | Off | `alarms` |
 
-#### Harness or runtime
+### Harness or runtime
 
 | You want | Use |
 | --- | --- |
@@ -60,7 +104,7 @@ flowchart LR
 | Your own framework (Strands, LangGraph, CrewAI), several agents that work together, or a fixed order of steps | `runtime` |
 | An MCP server or an agent that other agents call (A2A) | `runtime` with `protocol` |
 
-#### Choosing inputs
+### Choosing inputs
 
 | You need | Use |
 | --- | --- |
@@ -75,7 +119,7 @@ flowchart LR
 | Users with a login of Cognito, Entra ID or Okta | `jwt` |
 | Try a new version before everybody gets it | `endpoints` |
 
-#### Model
+### Model
 
 | `provider` | Needs | Also takes |
 | --- | --- | --- |
@@ -93,7 +137,7 @@ All take `max_tokens` (for each answer), `temperature`, `top_p` and `additional_
 - **New Claude models, such as Sonnet 5.5, refuse `temperature`, `top_p` and `top_k`.** The call then fails, not the apply.
 - With `type = "runtime"` your code calls the model. The module gives the right and `AGENT_MODEL_ID`.
 
-#### Fields of the larger inputs
+### Fields of the larger inputs
 
 | Input | Fields |
 | --- | --- |
@@ -104,7 +148,7 @@ All take `max_tokens` (for each answer), `temperature`, `top_p` and `additional_
 | `evaluation` | See [Scores](#scores). `role.arn` and `managed_policy_arns` are for `online` |
 | `gateway` | `targets`, `api_keys`, `oauth_clients`, `mcp`, `policies`, `policy_mode`, `policy_checks`, `rate_limits`, `interceptors`, `gateway_name`, `error_details`, `role`, `managed_policy_arns`, `logs`, `traces`, `alarms`: all as in [`ai/agentcore/gateway`](../gateway/README.md). It uses the key and the boundary of the agent |
 
-#### Tools of a harness
+### Tools of a harness
 
 | Input | Name for the agent | Runs |
 | --- | --- | --- |
@@ -123,7 +167,7 @@ All take `max_tokens` (for each answer), `temperature`, `top_p` and `additional_
 - `headers` of an MCP server name a label of `api_keys`. **The secret holds the whole value of the header**, such as `Bearer abc`. The module takes no other headers, so that no key ends
   up in the Terraform state.
 
-#### What your code gets
+### What your code gets
 
 With `type = "runtime"` nothing is connected by itself. The role has the rights, and the code gets these environment variables, each only when the part is on:
 
@@ -148,7 +192,7 @@ seen: use a new `prefix`, or set `version_id`.
 
 AWS runs new runtimes on its platform version `V2` where it has it. Each change then takes some minutes, and the code must answer its health check while AWS prepares it.
 
-#### Memory
+### Memory
 
 | `memory` | You get |
 | --- | --- |
@@ -190,7 +234,7 @@ AWS runs new runtimes on its platform version `V2` where it has it. Each change 
 
 To keep a copy, read it with `ListMemoryRecords` and `ListEvents` first. AWS Backup does not support it.
 
-#### Endpoints
+### Endpoints
 
 Each change makes a new version. `DEFAULT` always runs the newest one. An entry in `endpoints` stays on its version until you raise the number:
 
@@ -202,7 +246,7 @@ The number of the newest version: `aws bedrock-agentcore-control list-harness-ve
 A new agent starts again at version 1, see [Lifecycle and recreation](#lifecycle-and-recreation).
 **Tools, memory and the role are the same for all versions.** An old version cannot use a gateway or a right that you removed.
 
-#### Call the agent
+### Call the agent
 
 ```python
 import boto3, uuid
@@ -221,7 +265,7 @@ for event in answer["stream"]:
 A runtime uses `invoke_agent_runtime(agentRuntimeArn=AGENT_ARN, runtimeSessionId=..., payload=...)`. Both take `qualifier="live"` for an endpoint. With `jwt` send the token in the
 header `Authorization` over HTTPS; the SDK signs with IAM and does not work.
 
-#### Scores
+### Scores
 
 `evaluation` needs [Transaction Search](../../../account-settings/cloudwatch/README.md) in the account.
 
@@ -239,7 +283,7 @@ header `Authorization` over HTTPS; the SDK signs with IAM and does not work.
   first takes the old one out of `online` and then deletes it.
 - The scores are in `/aws/bedrock-agentcore/evaluations/results/<ID>`. AWS makes this log group without an end date and without your key.
 
-#### Alarms
+### Alarms
 
 Off by default. The metrics are in `AWS/Bedrock-AgentCore`, summed over 5 minutes for this agent.
 
@@ -254,7 +298,7 @@ Off by default. The metrics are in `AWS/Bedrock-AgentCore`, summed over 5 minute
 
 The own gateway has its own alarms in `gateway.alarms`. There are no `alerts`: AWS documents no EventBridge events for AgentCore.
 
-#### Logs
+### Logs
 
 | Log | Where | Retention and key |
 | --- | --- | --- |
@@ -270,7 +314,7 @@ aws logs associate-kms-key --log-group-name "/aws/bedrock-agentcore/runtimes/<ru
 
 A new agent has a new ID, and so a new log group; the old one stays.
 
-#### Accounts and Regions
+### Accounts and Regions
 
 | Need | How |
 | --- | --- |
@@ -283,12 +327,12 @@ A new agent has a new ID, and so a new log group; the old one stays.
 - A gateway of another account must name the role of this agent. The role is made first, so take `role_arn` of this module there, or write the ARN by its [name](#names) when both are in one stack.
 - An image, bucket or secret of another account needs a policy there. Use a secret of the same account and Region.
 
-#### One for many, or one each?
+### One for many, or one each?
 
 An agent has no fixed price, so make one for each job. That keeps its rights and its prompt small. Several agents can share a gateway (`gateways`) and a memory (`memory.existing`): make
 the gateway with its own module, and the memory with the agent that lives longest.
 
-#### Names
+### Names
 
 | Thing | Name |
 | --- | --- |
@@ -297,7 +341,7 @@ the gateway with its own module, and the memory with the agent that lives longes
 | Saved key | `<application>-<environment>-<name>-agent-<label>` |
 | Roles | `<application>-<environment>-<name>-agent-<run, memory, browser, evaluation or caller>-<region>` |
 
-#### Lifecycle and recreation
+### Lifecycle and recreation
 
 | Change | What happens |
 | --- | --- |
@@ -315,7 +359,7 @@ the gateway with its own module, and the memory with the agent that lives longes
 - A new agent has a new ARN: callers in the same stack get it in the same apply, others need it from you. Open sessions end, and the agent is away for some minutes.
 - **A new agent starts again at version 1. Set `version` of every endpoint to 1 or leave it out in the same change.** With an old number the apply fails when the old agent is already gone.
 
-##### Empty the tools of a harness
+#### Empty the tools of a harness
 
 Clear the field in AWS, then let Terraform read it. The harness keeps its ARN:
 
@@ -326,12 +370,12 @@ aws bedrock-agentcore-control update-harness --harness-id <id> --environment-art
 terraform apply -refresh-only
 ```
 
-#### Why the plan stays empty
+### Why the plan stays empty
 
 - The module always sends what AWS would fill in: network, limits, tools with their ARN, the summary of long conversations, the format of the model, the one strategy to search, and `memory` off.
 - An endpoint without `version` keeps the number that AWS chose.
 
-#### Argument coverage
+### Argument coverage
 
 Every argument of the resources in `hashicorp/aws` v6.75.0.
 
@@ -357,7 +401,7 @@ Every argument of the resources in `hashicorp/aws` v6.75.0.
 | `aws_bedrockagentcore_resource_policy` | All | `shared_with`, `memory.shared_with` |
 | `aws_bedrockagentcore_api_key_credential_provider` | `api_key_secret_config` | `api_keys`, `model.api_key` |
 
-#### Not covered
+### Not covered
 
 | Left out | Reason |
 | --- | --- |
@@ -373,7 +417,7 @@ Every argument of the resources in `hashicorp/aws` v6.75.0.
 | Browser: `certificate`, `enterprise_policy`, profiles (`aws_bedrockagentcore_browser_profile`). Code interpreter: `certificate` | Rare |
 | Filters for scores, `stop_sequences` and other model settings of an evaluator | Rare |
 
-#### What this module cannot set
+### What this module cannot set
 
 The Terraform provider has no argument for these settings (checked with 6.75.0 on 2026-12-25).
 
@@ -388,12 +432,12 @@ The Terraform provider has no argument for these settings (checked with 6.75.0 o
 | Size, x86, servers of your own (`resourceConfigurations`, `cpuConfigurations`, `capacityProviderConfiguration`), port and path, warm-up hook, workload identity template (preview) of a runtime | `aws bedrock-agentcore-control update-agent-runtime`. x86 only at the start | The default size is 2 vCPU and 8 GB |
 | Place of the scores, name patterns for log groups, evaluators with several dimensions | `aws bedrock-agentcore-control create-online-evaluation-config` | - |
 
-#### What Terraform does not show
+### What Terraform does not show
 
 - A change by hand of the fields in the table above, and of the retention of the log group that AWS makes.
 - What a caller sends with a call of a harness: an own model, prompt or tools for this one call.
 
-#### What can fail
+### What can fail
 
 | What | How you notice it | What to do |
 | --- | --- | --- |
@@ -410,7 +454,7 @@ The Terraform provider has no argument for these settings (checked with 6.75.0 o
 | The agent does what a web page or mail tells it | Wrong tool calls | Few tools, policies on the gateway, `functions` for a yes, `guardrail` |
 | The key is off or deleted | Memory and scores fail | Turn it on. A deleted key takes the memory with it |
 
-#### Quotas
+### Quotas
 
 | Quota | Value | Can be raised |
 | --- | --- | --- |
@@ -427,7 +471,7 @@ The Terraform provider has no argument for these settings (checked with 6.75.0 o
 
 See [AgentCore quotas](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/bedrock-agentcore-limits.html).
 
-### Security & Compliance Guardrails
+## Security & Compliance Guardrails
 
 - **Every part is off by default**, and each one adds only its own right to the role: this model, this memory, these gateways, these secrets.
 - **Nobody may call the agent without a policy.** `invoke_policy_json` allows only calls, no commands and no changes.
@@ -442,7 +486,7 @@ See [AgentCore quotas](https://docs.aws.amazon.com/bedrock-agentcore/latest/devg
 - With `network` the module opens no port. The security groups are yours: allow `443` out. The complete example skips the scanner rule `AWS-0104` for this,
   because the browser and the model need the internet.
 
-#### Data and where it is
+### Data and where it is
 
 | Data | Where | How long | Key |
 | --- | --- | --- | --- |
@@ -456,7 +500,7 @@ See [AgentCore quotas](https://docs.aws.amazon.com/bedrock-agentcore/latest/devg
 
 All of these can hold personal data. To delete a user, delete the records of the `actorId` in the memory; the logs only end by time.
 
-#### Encryption
+### Encryption
 
 | `encryption` | Result | `kms_key_arn` |
 | --- | --- | --- |
@@ -475,11 +519,11 @@ The agent itself takes no key in the provider. TLS is always on.
 A key of `security/kms` lets IAM policies of the account decide, so only the services need a statement. **Do not name `role_arn` of this module in the policy of the same key**: Terraform would
 need the key for the memory and the memory for the role.
 
-#### Your own role
+### Your own role
 
 `role` takes a role that trusts `bedrock-agentcore.amazonaws.com`. It needs the rights of the parts that you use, see `iam.tf`. The module then does not change it.
 
-#### Baseline features
+### Baseline features
 
 | Feature | Behaviour |
 | --- | --- |
@@ -495,7 +539,7 @@ need the key for the memory and the memory for the role.
 | Secrets | Only ARNs. None in the state, none is created |
 | Cost | Nothing while nobody calls, except stored memory. `limits` on by default |
 
-#### Cost
+### Cost
 
 You pay by use, [prices](https://aws.amazon.com/bedrock/agentcore/pricing/). There are no amounts here, because they change.
 
@@ -511,7 +555,7 @@ You pay by use, [prices](https://aws.amazon.com/bedrock/agentcore/pricing/). The
 
 `limits.max_tokens` is the best brake for one call. A budget in AWS Budgets is the brake for all of them.
 
-#### Known caveats
+### Known caveats
 
 - The first apply of a harness takes some minutes. With `endpoints` each one takes some more.
 - `depends_on` on this module works: names of roles do not depend on the Region of the plan.
@@ -538,453 +582,25 @@ You pay by use, [prices](https://aws.amazon.com/bedrock/agentcore/pricing/). The
 
 Tested with Terraform 1.17.3 and provider 6.75.0, without AWS: the sandbox test has not run yet.
 
-## Usage Examples
+## Usage Example
 
-### Minimal Working Example
-
-```hcl
-terraform {
-  required_version = ">= 1.17.0"
-
-  required_providers {
-    aws = {
-      source  = "hashicorp/aws"
-      version = ">= 6.75.0"
-    }
-  }
-}
-
-provider "aws" {
-  region = "eu-central-1"
-}
-
-module "support_agent" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/ai/agentcore/agent?ref=<version>"
-
-  application   = "shop"
-  environment   = "prod"
-  name          = "support"
-  model         = { id = "eu.anthropic.claude-sonnet-5-5" }
-  system_prompt = "You answer questions about orders of the shop. Be short and friendly."
-}
-```
-
-### Complete Production Example
+The code: [`examples/main.tf`](examples/main.tf).
 
 A harness with everything that works together: a model profile and guardrail, a gateway of its own and one of another account, an MCP server with a key, memory, browser, code interpreter, scores,
-an endpoint, and a partner in another account. Not in it, because it excludes something else: `type = "runtime"` (next example), `jwt` (not with `shared_with`), `existing` parts, `role`,
+an endpoint, and a partner in another account. Not in it, because it excludes something else: `type = "runtime"` (the second agent), `jwt` (not with `shared_with`), `existing` parts, `role`,
 `encryption = "aws_key"` and `agent_name`.
 
-```hcl
-terraform {
-  required_version = ">= 1.17.0"
-
-  required_providers {
-    aws = {
-      source  = "hashicorp/aws"
-      version = ">= 6.75.0"
-    }
-  }
-}
-
-provider "aws" {
-  region = "eu-central-1"
-}
-
-provider "aws" {
-  alias  = "partner"
-  region = "eu-central-1"
-
-  assume_role {
-    role_arn = "arn:aws:iam::444455556666:role/terraform"
-  }
-}
-
-locals {
-  account_id   = "111122223333"
-  region       = "eu-central-1"
-  partner_role = "arn:aws:iam::444455556666:role/partner-prod-portal"
-}
-
-module "kms" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "support"
-
-  key_policy_statements = {
-    logs = {
-      principals = { Service = ["logs.${local.region}.amazonaws.com"] }
-      actions = [
-        "kms:Encrypt", "kms:Decrypt", "kms:ReEncryptFrom", "kms:ReEncryptTo", "kms:GenerateDataKey",
-        "kms:GenerateDataKeyWithoutPlaintext", "kms:DescribeKey",
-      ]
-      conditions = [
-        { test = "ArnLike", variable = "kms:EncryptionContext:aws:logs:arn", values = ["arn:aws:logs:${local.region}:${local.account_id}:*"] },
-      ]
-    }
-
-    log-delivery = {
-      principals = { Service = ["delivery.logs.amazonaws.com"] }
-      actions    = ["kms:GenerateDataKey", "kms:Decrypt"]
-      conditions = [
-        { test = "StringLike", variable = "kms:EncryptionContext:SourceArn", values = ["arn:aws:logs:${local.region}:${local.account_id}:*"] },
-      ]
-    }
-  }
-
-  service_principals = {
-    evaluation = {
-      service         = "bedrock-agentcore.amazonaws.com"
-      actions         = ["kms:Decrypt"]
-      source_accounts = [local.account_id]
-      source_arns     = ["arn:aws:bedrock-agentcore:${local.region}:${local.account_id}:evaluator/*"]
-    }
-
-    alarms = {
-      service         = "cloudwatch.amazonaws.com"
-      actions         = ["kms:Decrypt", "kms:GenerateDataKey"]
-      source_accounts = [local.account_id]
-    }
-  }
-}
-
-module "alarm_topic" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "support-alarms"
-  kms_key_arn = module.kms.arn
-  publishers  = { alarms = "arn:aws:cloudwatch:${local.region}:${local.account_id}:alarm:*" }
-}
-
-module "docs_key" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/secrets-manager?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "docs-api-key"
-  description = "JSON with the field api_key: Bearer and the token. Write the value by hand."
-  kms_key_arn = module.kms.arn
-}
-
-module "bedrock" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/ai/bedrock?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "support"
-  kms_key_arn = module.kms.arn
-
-  models = {
-    chat = { model_arn = "arn:aws:bedrock:${local.region}:${local.account_id}:inference-profile/eu.anthropic.claude-sonnet-5-5" }
-  }
-}
-
-module "vpc" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/vpc?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "main"
-  cidr_block  = "10.20.0.0/16"
-  encryption  = "aws_key"
-
-  subnets = {
-    public = { type = "public", cidr_blocks = { eu-central-1a = "10.20.0.0/24", eu-central-1b = "10.20.1.0/24" } }
-    agents = { type = "private", cidr_blocks = { eu-central-1a = "10.20.16.0/20", eu-central-1b = "10.20.32.0/20" } }
-  }
-
-  nat               = { mode = "regional" }
-  gateway_endpoints = { s3 = { enabled = true } }
-}
-
-#trivy:ignore:AWS-0104
-module "agent_security_group" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/security-group?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "support-agent"
-  description = "Agents of the shop"
-  vpc_id      = module.vpc.id
-  egress      = { https = { cidr_ipv4 = "0.0.0.0/0", from_port = 443, description = "Model, tools and web pages" } }
-}
-
-module "support_agent" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/ai/agentcore/agent?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "support"
-  tags        = { Team = "support" }
-  kms_key_arn = module.kms.arn
-
-  type          = "harness"
-  system_prompt = "You answer questions about orders. Look up the order first. Ask for an approval before you pay money back."
-
-  model = {
-    id          = module.bedrock.model_arns["chat"]
-    invoke_arns = module.bedrock.model_invoke_arns["chat"]
-    max_tokens  = 4096
-  }
-
-  guardrail = {
-    arn         = module.bedrock.arn
-    version     = module.bedrock.guardrail_version
-    kms_key_arn = module.kms.arn
-  }
-
-  tools = {
-    builtin = ["read", "retrieve_context", "todo_write"]
-    gateway = ["orders___*"]
-  }
-
-  gateway = {
-    targets = {
-      orders = {
-        description = "Orders of the shop"
-
-        lambda = {
-          arn = "arn:aws:lambda:${local.region}:${local.account_id}:function:shop-prod-orders:live"
-
-          tools = {
-            get_order = {
-              description = "Gets one order with its lines."
-              input_schema = jsonencode({
-                type       = "object"
-                properties = { order_id = { type = "string", description = "Number of the order, such as 1042" } }
-                required   = ["order_id"]
-              })
-            }
-          }
-        }
-      }
-    }
-  }
-
-  gateways = {
-    company = { arn = "arn:aws:bedrock-agentcore:${local.region}:777788889999:gateway/company-prod-tools-a1b2c3d4e5", tools = ["handbook___*"] }
-  }
-
-  api_keys = {
-    docs = { secret_arn = module.docs_key.arn, kms_key_arn = module.kms.arn }
-  }
-
-  mcp_servers = {
-    docs = { url = "https://docs.example.com/mcp", headers = { Authorization = "docs" }, tools = ["search"] }
-  }
-
-  functions = {
-    approve_refund = {
-      description = "Asks a person of the support team if a refund is fine."
-      parameters = jsonencode({
-        type       = "object"
-        properties = { order_id = { type = "string" }, amount = { type = "number" } }
-        required   = ["order_id", "amount"]
-      })
-    }
-  }
-
-  skills = {
-    s3 = { tone = { bucket = "shop-prod-skills", prefix = "tone/", kms_key_arn = module.kms.arn } }
-  }
-
-  container             = { image_uri = "${local.account_id}.dkr.ecr.${local.region}.amazonaws.com/shop-agent:1.0.0" }
-  environment_variables = { LOG_LEVEL = "info" }
-
-  limits = {
-    idle_seconds         = 600
-    max_lifetime_seconds = 7200
-    max_iterations       = 20
-    timeout_seconds      = 300
-    max_tokens           = 50000
-  }
-
-  network = {
-    subnet_ids         = module.vpc.subnet_ids["agents"]
-    security_group_ids = [module.agent_security_group.id]
-  }
-
-  memory = {
-    retention_days = 90
-
-    strategies = {
-      facts    = { type = "semantic" }
-      sessions = { type = "summary" }
-
-      orders = {
-        type = "semantic"
-        prompts = {
-          extraction    = "Take only facts about orders and deliveries from the conversation. Leave out names, addresses and payment data."
-          consolidation = "Compare new facts with the old ones. Use AddMemory for a new fact, UpdateMemory for a changed one, SkipMemory for the rest."
-        }
-      }
-    }
-
-    search      = "facts"
-    model       = { id = "eu.amazon.nova-2-lite-v1:0" }
-    shared_with = { reports = { role_arn = "arn:aws:iam::777788889999:role/reports-prod-reader" } }
-  }
-
-  browser          = { recording = { bucket = "shop-prod-recordings", kms_key_arn = module.kms.arn }, signing = true, in_vpc = true }
-  code_interpreter = { in_vpc = true }
-
-  endpoints = {
-    live = { version = 1, description = "Used by the shop" }
-  }
-
-  evaluation = {
-    evaluators = {
-      polite = {
-        description  = "Is the answer friendly?"
-        instructions = "Read the conversation: {context}. Was the assistant polite and helpful?"
-        model        = { id = "eu.amazon.nova-2-lite-v1:0" }
-        ratings = {
-          Polite = { value = 1, definition = "Friendly, and the question is answered." }
-          Cold   = { value = 0.5, definition = "Correct, but short or unfriendly." }
-          Rude   = { value = 0, definition = "Rude, or the question is ignored." }
-        }
-      }
-    }
-
-    online = { endpoint = "live", builtin = ["Builtin.Helpfulness"], sampling_percent = 5 }
-  }
-
-  shared_with = {
-    partner = { role_arn = local.partner_role }
-  }
-
-  managed_policy_arns      = ["arn:aws:iam::${local.account_id}:policy/shop-prod-read-products"]
-  permissions_boundary_arn = "arn:aws:iam::${local.account_id}:policy/workload-boundary"
-
-  logs = { create = true, retention_in_days = 7 }
-
-  alarms = {
-    create        = true
-    sns_topic_arn = module.alarm_topic.arn
-    disabled      = ["throttles"]
-    thresholds    = { latency = 60000, invocations = 1000 }
-  }
-}
-
-module "shop_role" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
-
-  application      = "shop"
-  environment      = "prod"
-  name             = "web"
-  trusted_services = ["ecs-tasks.amazonaws.com"]
-  inline_policies  = { ask-agent = { json = module.support_agent.invoke_policy_json } }
-}
-
-module "partner_role" {
-  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
-  providers = { aws = aws.partner }
-
-  application      = "partner"
-  environment      = "prod"
-  name             = "portal"
-  trusted_services = ["ecs-tasks.amazonaws.com"]
-
-  inline_policies = {
-    ask-agent = {
-      statements = { AssumeCallerRole = { actions = ["sts:AssumeRole"], resources = [module.support_agent.caller_role_arn] } }
-    }
-  }
-}
-```
-
-### Runtime Example
-
-Your own code as an image: an agent that other agents call with A2A, with memory, a shared gateway and a key for an API.
-
-```hcl
-terraform {
-  required_version = ">= 1.17.0"
-
-  required_providers {
-    aws = {
-      source  = "hashicorp/aws"
-      version = ">= 6.75.0"
-    }
-  }
-}
-
-provider "aws" {
-  region = "eu-central-1"
-}
-
-locals {
-  account_id = "111122223333"
-  region     = "eu-central-1"
-}
-
-module "kms" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "reports"
-}
-
-module "crm_key" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/secrets-manager?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "crm-api-key"
-  description = "JSON with the field api_key. Write the value by hand."
-  kms_key_arn = module.kms.arn
-}
-
-module "reports_agent" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/ai/agentcore/agent?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "reports"
-  kms_key_arn = module.kms.arn
-  type        = "runtime"
-
-  runtime = {
-    image_uri       = "${local.account_id}.dkr.ecr.${local.region}.amazonaws.com/shop-reports:1.4.0"
-    protocol        = "a2a"
-    request_headers = ["X-Amzn-Bedrock-AgentCore-Runtime-Custom-Tenant"]
-  }
-
-  model                 = { id = "eu.anthropic.claude-sonnet-5-5" }
-  memory                = { strategies = { facts = { type = "semantic" } } }
-  code_interpreter      = {}
-  gateways              = { tools = { arn = "arn:aws:bedrock-agentcore:${local.region}:${local.account_id}:gateway/shop-prod-tools-a1b2c3d4e5" } }
-  api_keys              = { crm = { secret_arn = module.crm_key.arn, kms_key_arn = module.kms.arn } }
-  environment_variables = { LOG_LEVEL = "info" }
-  endpoints             = { live = { version = 1 } }
-  shared_with           = { portal = { role_arn = "arn:aws:iam::444455556666:role/partner-prod-portal" } }
-}
-
-module "scheduler_role" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
-
-  application      = "shop"
-  environment      = "prod"
-  name             = "nightly-reports"
-  trusted_services = ["lambda.amazonaws.com"]
-  inline_policies  = { ask-agent = { json = module.reports_agent.invoke_policy_json } }
-}
-```
+`reports_agent` is the second agent, with your own code as an image: one that other agents call with A2A, with memory, a shared gateway and a key for an API.
 
 ## Inputs Specification
 
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | --- |
-| `application` | First part of every name, <application>-<environment>-<name>. Changing it makes a new agent. | `string` | **Required** | Yes |
-| `environment` | dev, staging or prod. Changes no default. Changing it makes a new agent. | `string` | **Required** | Yes |
+| `application` | First part of every name, `<application>-<environment>-<name>`. Changing it makes a new agent. | `string` | **Required** | Yes |
+| `environment` | sandbox, dev, test, qa, uat, staging, preprod or prod. Changes no default. Changing it makes a new agent. | `string` | **Required** | Yes |
 | `name` | Last part of the name. Changing it makes a new agent. | `string` | **Required** | Yes |
 | `tags` | Extra tags, at most 46. Application, Environment, Name and ManagedBy always win. | `map(string)` | `{}` | No |
-| `agent_name` | Own name of the agent, when <application>_<environment>_<name> is too long for AWS: at most 40 characters for a harness and 48 for a runtime. Letters, digits and _. Changing it makes a new agent. | `string` | `null` | No |
+| `agent_name` | Own name of the agent, when `<application>_<environment>_<name>` is too long for AWS: at most 40 characters for a harness and 48 for a runtime. Letters, digits and _. Changing it makes a new agent. | `string` | `null` | No |
 | `type` | harness: AWS runs the agent, you give a model, a prompt and tools. runtime: AWS runs your own code. Changing it makes a new agent, the memory stays. | `string` | `"harness"` | No |
 | `model` | The model. provider is bedrock, openai, gemini or litellm. invoke_arns are the ARNs that the role may call, from model_invoke_arns of ai/bedrock; empty works them out from a model or profile ID. The other fields are only for a harness. The README has every field. | `object({...})` | `null` | No |
 | `guardrail` | A Bedrock guardrail, from ai/bedrock: arn, version, and kms_key_arn when it has a key. A harness checks each model call with it. A runtime gets it as AGENT_GUARDRAIL_ARN and AGENT_GUARDRAIL_VERSION and must use it in the code. trace is enabled or disabled. | `object({...})` | `null` | No |
@@ -1022,7 +638,7 @@ module "scheduler_role" {
 | --- | --- | --- |
 | `id` | ID of the harness or the runtime. | No |
 | `arn` | ARN of the harness or the runtime. Callers use it in InvokeHarness or InvokeAgentRuntime. | No |
-| `name` | Name of the agent, <application>_<environment>_<name> or agent_name. | No |
+| `name` | Name of the agent, `<application>_<environment>_<name>` or agent_name. | No |
 | `type` | harness or runtime. It says how to call the agent. | No |
 | `runtime_arn` | ARN of the runtime. For a harness it is the runtime that AWS makes behind it. For a runtime target of ai/agentcore/gateway. | No |
 | `role_arn` | ARN of the role of the agent. For the policy of a gateway, memory, key or bucket that the agent uses. | No |
@@ -1048,7 +664,7 @@ It checks what a mock cannot show: that AWS takes every policy and part, the ARN
 
 Run it with `-verbose`: Terraform does not fail a test when a plan has changes, so read that each run with `has_no_change` in its name says "No changes".
 
-**It does not call the agent.** Check the memory once by hand, with the minimal example and `memory = { strategies = { facts = { type = "semantic" } } }`: tell the agent a fact with an `actorId`, wait some minutes, and ask
+**It does not call the agent.** Check the memory once by hand, with an agent that has only the required inputs and `memory = { strategies = { facts = { type = "semantic" } } }`: tell the agent a fact with an `actorId`, wait some minutes, and ask
 for it in a new session with the same `actorId`. A right answer shows that the namespace with the ID of the strategy works.
 
 ```bash

@@ -10,13 +10,13 @@ variable "application" {
 }
 
 variable "environment" {
-  description = "Environment label: dev, staging or prod. No default depends on it. Changing it replaces the role."
+  description = "Environment label: sandbox, dev, test, qa, uat, staging, preprod or prod. No default depends on it. Changing it replaces the role."
   type        = string
   nullable    = false
 
   validation {
-    condition     = contains(["dev", "staging", "prod"], var.environment)
-    error_message = "environment must be one of dev, staging or prod. Got \"${var.environment}\"."
+    condition     = contains(["sandbox", "dev", "test", "qa", "uat", "staging", "preprod", "prod"], var.environment)
+    error_message = "environment must be sandbox, dev, test, qa, uat, staging, preprod or prod. Got \"${var.environment}\"."
   }
 }
 
@@ -156,10 +156,11 @@ variable "trusted_services" {
 }
 
 variable "trust_conditions" {
-  description = "Limits per trusted service: source_accounts (aws:SourceAccount) and source_arns (aws:SourceArn, wildcards allowed). Both together must match. Use it only for a service that sends these keys."
+  description = "Limits per trusted service: source_accounts (aws:SourceAccount), source_organization_ids (aws:SourceOrgID) and source_arns (aws:SourceArn, wildcards allowed). All that are set must match. Use it only for a service that sends these keys."
   type = map(object({
-    source_accounts = optional(list(string), [])
-    source_arns     = optional(list(string), [])
+    source_accounts         = optional(list(string), [])
+    source_organization_ids = optional(list(string), [])
+    source_arns             = optional(list(string), [])
   }))
   default  = {}
   nullable = false
@@ -170,8 +171,13 @@ variable "trust_conditions" {
   }
 
   validation {
-    condition     = alltrue([for service, condition in var.trust_conditions : try(length(condition.source_accounts) > 0 || length(condition.source_arns) > 0, false)])
-    error_message = "Each trust_conditions entry needs a non-empty source_accounts or source_arns. Empty: ${join(", ", [for service, condition in var.trust_conditions : service if !try(length(condition.source_accounts) > 0 || length(condition.source_arns) > 0, false)])}."
+    condition     = alltrue([for service, condition in var.trust_conditions : try(length(condition.source_accounts) + length(condition.source_organization_ids) + length(condition.source_arns) > 0, false)])
+    error_message = "Each trust_conditions entry needs a non-empty source_accounts, source_organization_ids or source_arns. Empty: ${join(", ", [for service, condition in var.trust_conditions : service if !try(length(condition.source_accounts) + length(condition.source_organization_ids) + length(condition.source_arns) > 0, false)])}."
+  }
+
+  validation {
+    condition     = alltrue(flatten([for service, condition in var.trust_conditions : [for id in try(condition.source_organization_ids, []) : can(regex("^o-[a-z0-9]{10,32}$", id))]]))
+    error_message = "trust_conditions source_organization_ids must be organization IDs such as o-a1b2c3d4e5. Invalid: ${join(", ", flatten([for service, condition in var.trust_conditions : [for id in try(condition.source_organization_ids, []) : "${service}=${coalesce(id, "null")}" if !can(regex("^o-[a-z0-9]{10,32}$", id))]]))}."
   }
 
   validation {

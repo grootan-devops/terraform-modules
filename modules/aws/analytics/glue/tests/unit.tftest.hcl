@@ -112,6 +112,11 @@ run "every_feature" {
       events = { name = "events" }
     }
 
+    linked_databases = {
+      sales  = { account_id = "444455556666", database = "sales_gold" }
+      stocks = { name = "stocks", account_id = "111122223333", database = "stocks", region = "us-east-1" }
+    }
+
     tables = {
       orders = {
         database     = "raw"
@@ -169,7 +174,7 @@ run "every_feature" {
           read_s3         = ["arn:aws:s3:::shop-landing/orders/", "arn:aws:s3:::shop-open"]
           write_s3        = ["arn:aws:s3:::shop-quarantine/orders/"]
           table_buckets   = { lake = { arn = "arn:aws:s3tables:eu-west-1:111122223333:bucket/shop-lake", read = ["bronze"], write = ["silver"] } }
-          read_databases  = ["events"]
+          read_databases  = ["events", "sales", "stocks"]
           write_databases = ["raw", "elsewhere"]
           stream_arns     = ["arn:aws:kinesis:eu-west-1:111122223333:stream/clicks"]
           secret_arns     = ["arn:aws:secretsmanager:eu-west-1:111122223333:secret:api-abc"]
@@ -225,6 +230,16 @@ run "every_feature" {
     optimizer_role        = { permissions_boundary_arn = "arn:aws:iam::111122223333:policy/boundary" }
     alarms                = { create = true, disabled = ["scala_failed"], thresholds = { silver_memory = 80, stream_batch_time = 60000 } }
     alerts                = { team = { sns_topic_arn = "arn:aws:sns:eu-west-1:111122223333:team" }, one = { sns_topic_arn = "arn:aws:sns:eu-west-1:111122223333:team", events = ["job_succeeded"], enabled = false } }
+  }
+
+  assert {
+    condition     = output.database_names["sales"] == "shop_dev_lake_sales" && output.database_names["stocks"] == "stocks" && aws_glue_catalog_database.link["sales"].target_database[0].catalog_id == "444455556666" && aws_glue_catalog_database.link["sales"].target_database[0].database_name == "sales_gold" && aws_glue_catalog_database.link["stocks"].target_database[0].region == "us-east-1"
+    error_message = "A link must point to the database of the other account or Region."
+  }
+
+  assert {
+    condition     = length(setsubtract(["arn:aws:glue:eu-west-1:111122223333:database/shop_dev_lake_sales", "arn:aws:glue:eu-west-1:444455556666:catalog", "arn:aws:glue:eu-west-1:444455556666:database/sales_gold", "arn:aws:glue:eu-west-1:444455556666:table/sales_gold/*", "arn:aws:glue:us-east-1:111122223333:table/stocks/*"], local.job_statements["silver"].ReadCatalog.resources)) == 0
+    error_message = "A job needs the right on the link and on the database behind it."
   }
 
   assert {
@@ -522,7 +537,7 @@ run "environment_fails" {
   command = plan
 
   variables {
-    environment = "qa"
+    environment = "production"
   }
 
   expect_failures = [var.environment]
@@ -596,6 +611,47 @@ run "kms_key_missing_fails" {
   }
 
   expect_failures = [var.kms_key_arn]
+}
+
+run "link_label_fails" {
+  command = plan
+
+  variables {
+    databases        = { sales = {} }
+    linked_databases = { sales = { account_id = "444455556666", database = "sales" } }
+  }
+
+  expect_failures = [var.linked_databases]
+}
+
+run "link_name_fails" {
+  command = plan
+
+  variables {
+    linked_databases = { sales = { account_id = "444455556666", database = "Sales.Gold" } }
+  }
+
+  expect_failures = [var.linked_databases]
+}
+
+run "link_account_fails" {
+  command = plan
+
+  variables {
+    linked_databases = { sales = { account_id = "4444", database = "sales" } }
+  }
+
+  expect_failures = [var.linked_databases]
+}
+
+run "link_region_fails" {
+  command = plan
+
+  variables {
+    linked_databases = { sales = { account_id = "444455556666", database = "sales", region = "Ireland" } }
+  }
+
+  expect_failures = [var.linked_databases]
 }
 
 run "database_label_fails" {

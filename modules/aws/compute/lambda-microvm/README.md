@@ -4,7 +4,39 @@ Everything that your app needs to start small, separate computers on demand, for
 
 With only the required inputs you get the image, built from your Dockerfile, a role to build it, a role without rights for the MicroVMs, and a policy with which your app may start and stop MicroVMs of this image only.
 
-### Architecture & Managed Resources
+## At a glance
+
+| Fact | Value |
+| --- | --- |
+| Layer | `app` |
+| Create it | One for each kind of small computer that your app starts |
+| Price while idle | Storage of the image. Each MicroVM while it runs |
+
+## Connects to
+
+| Input | From | What for |
+| --- | --- | --- |
+| `code.bucket` | `storage/s3/standard` `ready` | The Dockerfile and its files. `ready` waits for the bucket policy |
+| `code.kms_key_arn` | `security/kms` `arn` | Reads the encrypted files |
+| `network.subnet_ids` | `network/vpc` `subnet_ids` | Only when it needs something private |
+| `network.security_group_ids` | `network/security-group` `id` | Where it may connect to |
+| `execution_role.inline_policies` | `storage/s3/standard` `reader_policy_json`, `security/secrets-manager` `reader_policy_json` | What the code inside may use. Leave it empty for code of customers |
+| `kms_key_arn` | `security/kms` `arn` | Encrypts the image and the logs |
+
+## Used by
+
+No other module takes an output of this one yet.
+
+## Values by environment
+
+| Input | dev | uat | preprod | prod |
+| --- | --- | --- | --- | --- |
+| `logs.create` | `true` | `true` | `true` | `true` |
+| `logs.retention_in_days` | `3` | `14` | `30` | `90` |
+
+Rights, network and Linux capabilities are the same in every environment, because the code inside may be hostile. Your app decides how many run and for how long: give it a lower limit in dev.
+
+## Architecture & Managed Resources
 
 ```mermaid
 flowchart LR
@@ -27,7 +59,7 @@ flowchart LR
 | `module.log_group` ([`observability/cloudwatch/log-group`](../../observability/cloudwatch/log-group/README.md)) | Off | `logs` |
 | `terraform_data.region` | Always | Keeps the Region in the names of the roles |
 
-#### Which one to use
+### Which one to use
 
 | | Lambda function | Lambda MicroVM | EC2 |
 | --- | --- | --- | --- |
@@ -38,7 +70,7 @@ flowchart LR
 | Price | For each call | While it runs, less while it sleeps | Each second that it is on |
 | Module | `compute/lambda` | This one | `compute/ec2` |
 
-#### How your app uses it
+### How your app uses it
 
 **Terraform prepares the image, and your app starts the MicroVMs.** The app calls `RunMicrovm` for each user or job. Settings such as the longest time and when to sleep belong to that call, not to Terraform.
 
@@ -79,7 +111,7 @@ client.terminate_microvm(microvmIdentifier=vm["microvmId"])
 - An account can start only 5 MicroVMs in a second by default. Try again after a short wait.
 - To list all MicroVMs the app also needs `lambda:ListMicrovms` on `*`, which AWS cannot limit to one image. It is not in the policy.
 
-#### The image
+### The image
 
 Put a `Dockerfile` and your app in a `.zip`. Lambda runs it, starts your app and takes a picture of the running memory. Each MicroVM starts from that picture.
 
@@ -89,7 +121,7 @@ Put a `Dockerfile` and your app in a `.zip`. Lambda runs it, starts your app and
 - **Build again every month or two.** AWS retires a base image version about 90 days after a newer one comes, and your image then does not start any more. Change `code.key` or `description` to build again.
 - AWS keeps 50 versions of an image. Delete old ones with `aws lambda-microvms delete-microvm-image-version`.
 
-#### Accounts and Regions
+### Accounts and Regions
 
 | Need | How |
 | --- | --- |
@@ -100,7 +132,7 @@ Put a `Dockerfile` and your app in a `.zip`. Lambda runs it, starts your app and
 
 AWS offers MicroVMs in 21 Regions, by its announcements up to November 2026: N. Virginia, Ohio, N. California, Oregon, Canada Central, São Paulo, Ireland, London, Paris, Frankfurt, Stockholm, Spain, Mumbai, Singapore, Sydney, Tokyo, Osaka, Seoul, Hong Kong, Malaysia and Thailand.
 
-#### What this module cannot set
+### What this module cannot set
 
 Checked with provider 6.75.0 on 2026-12-25.
 
@@ -115,7 +147,7 @@ Checked with provider 6.75.0 on 2026-12-25.
 
 Left out on purpose: **`aws_lambdamicrovms_microvm`**. A MicroVM ends after 8 hours at the latest, and the next `terraform apply` would start a new one. It belongs to a user or a job, so the app starts it.
 
-### Security & Compliance Guardrails
+## Security & Compliance Guardrails
 
 - The build role reads only your `.zip`, its key and the ECR repositories that you name. `ecr:GetAuthorizationToken` needs `*`, because AWS has no resource for it.
 - `runner_policy_json` is only for this image. It passes only the execution role, and only to Lambda, and has no right to open a shell.
@@ -123,7 +155,7 @@ Left out on purpose: **`aws_lambdamicrovms_microvm`**. A MicroVM ends after 8 ho
 - **The code in a MicroVM has the rights of the execution role.** Give it as little as you can when you run code of others.
 - `INTERNET_EGRESS` lets the code reach the whole internet. With `network` your security group decides.
 
-#### Key policy
+### Key policy
 
 | Who | Rights | When |
 | --- | --- | --- |
@@ -131,7 +163,7 @@ Left out on purpose: **`aws_lambdamicrovms_microvm`**. A MicroVM ends after 8 ho
 
 The build role gets `kms:Decrypt` on `code.kms_key_arn` in its own policy. The key policy must let IAM policies of the account count, as `security/kms` does.
 
-#### Baseline features
+### Baseline features
 
 | Feature | Behaviour |
 | --- | --- |
@@ -147,7 +179,7 @@ The build role gets `kms:Decrypt` on `code.kms_key_arn` in its own policy. The k
 | Secrets | None. |
 | Cost | The stored image, and each MicroVM while it runs or sleeps: [prices](https://aws.amazon.com/lambda/pricing/). |
 
-#### If something fails
+### If something fails
 
 | Problem | Reason |
 | --- | --- |
@@ -155,7 +187,7 @@ The build role gets `kms:Decrypt` on `code.kms_key_arn` in its own policy. The k
 | `AccessDenied` at `RunMicrovm` | The app lacks `runner_policy_json`, or a policy of yours blocks `iam:PassRole` |
 | No connection to a database | Its security group must let in the one of `network`, and the app must pass `run_parameters` |
 
-#### Lifecycle and Recreation
+### Lifecycle and Recreation
 
 | Change | Effect |
 | --- | --- |
@@ -171,7 +203,7 @@ The build role gets `kms:Decrypt` on `code.kms_key_arn` in its own policy. The k
 | terraform | `>= 1.17.0` |
 | aws (`hashicorp/aws`) | `>= 6.75.0` |
 
-#### Sandbox test
+### Sandbox test
 
 It has not run in AWS yet. It needs a `.zip` with a Dockerfile in a bucket of the sandbox account:
 
@@ -181,151 +213,20 @@ terraform test -test-directory=tests/sandbox -var 'sandbox_code_bucket=<bucket>'
 
 It runs in `us-east-1` and starts no MicroVM. Nothing stays behind.
 
-## Usage Examples
+## Usage Example
 
-### Minimal Working Example
-
-```hcl
-provider "aws" {
-  region = "eu-west-1"
-}
-
-module "runner" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/compute/lambda-microvm?ref=<version>"
-
-  application = "shop"
-  environment = "dev"
-  name        = "runner"
-  code        = { bucket = "shop-dev-releases", key = "runner/1.0.0.zip" }
-}
-```
-
-### Complete Production Example
+The code: [`examples/main.tf`](examples/main.tf).
 
 An image with a private base image, a way into the VPC, logs, more rights for the build and the MicroVMs, and the role and setting of the app that starts them. The `.zip` must be in the bucket before the image is made.
 
 These cannot be combined: `arn` and the other fields of `build_role` or `execution_role`; `network.connector` and the fields that make a new one.
-
-```hcl
-provider "aws" {
-  region = "eu-west-1"
-}
-
-module "kms" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "runner"
-
-  service_principals = {
-    logs = {
-      service            = "logs.eu-west-1.amazonaws.com"
-      actions            = ["kms:Encrypt", "kms:Decrypt", "kms:ReEncryptFrom", "kms:ReEncryptTo", "kms:GenerateDataKey", "kms:GenerateDataKeyWithoutPlaintext", "kms:DescribeKey"]
-      encryption_context = { "aws:logs:arn" = "arn:aws:logs:eu-west-1:111122223333:log-group:/aws/lambda-microvms/shop-prod-runner" }
-    }
-  }
-}
-
-module "releases" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/s3/standard?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "releases"
-  kms_key_arn = module.kms.arn
-}
-
-module "vpc" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/vpc?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "runner"
-  cidr_block  = "10.0.0.0/16"
-  encryption  = "aws_key"
-
-  subnets = {
-    private = {
-      type        = "private"
-      cidr_blocks = { "eu-west-1a" = "10.0.10.0/24", "eu-west-1b" = "10.0.11.0/24" }
-    }
-  }
-}
-
-module "runner_security_group" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/security-group?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "runner"
-  vpc_id      = module.vpc.id
-  egress      = { database = { cidr_ipv4 = "10.0.10.0/23", from_port = 5432, to_port = 5432, description = "PostgreSQL" } }
-}
-
-module "runner" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/compute/lambda-microvm?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "runner"
-  tags        = { Team = "platform" }
-  description = "Runs the code of our customers"
-  kms_key_arn = module.kms.arn
-
-  code                  = { bucket = module.releases.ready.name, key = "runner/1.0.0.zip", kms_key_arn = module.kms.arn }
-  base_image            = { name = "al2023-1", version = "3" }
-  environment_variables = { LOG_LEVEL = "info" }
-  all_os_capabilities   = true
-  ecr_repository_arns   = ["arn:aws:ecr:eu-west-1:111122223333:repository/shop/runner-base"]
-
-  build_role = { managed_policy_arns = ["arn:aws:iam::aws:policy/AWSCodeArtifactReadOnlyAccess"] }
-
-  execution_role = {
-    inline_policies = {
-      read-jobs = jsonencode({
-        Version = "2012-10-17"
-        Statement = [{
-          Effect   = "Allow"
-          Action   = ["dynamodb:GetItem"]
-          Resource = "arn:aws:dynamodb:eu-west-1:111122223333:table/jobs"
-        }]
-      })
-    }
-  }
-
-  permissions_boundary_arn = "arn:aws:iam::111122223333:policy/boundary"
-
-  network = {
-    subnet_ids         = module.vpc.subnet_ids["private"]
-    security_group_ids = [module.runner_security_group.id]
-  }
-
-  logs = { create = true, retention_in_days = 30 }
-}
-
-module "app_role" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
-
-  application      = "shop"
-  environment      = "prod"
-  name             = "runner-app"
-  trusted_services = ["ecs-tasks.amazonaws.com"]
-  inline_policies  = { run-microvms = { json = module.runner.runner_policy_json } }
-}
-
-output "app_settings" {
-  value       = { MICROVM_RUN_PARAMETERS = module.runner.run_parameters }
-  description = "Environment variable for the app that starts the MicroVMs."
-}
-```
 
 ## Inputs Specification
 
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | --- |
 | `application` | First part of the name. | `string` | `**Required**` | Yes |
-| `environment` | `dev`, `staging` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
+| `environment` | `sandbox`, `dev`, `test`, `qa`, `uat`, `staging`, `preprod` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
 | `name` | Last part of the name, at most 64 characters together. | `string` | `**Required**` | Yes |
 | `tags` | Extra tags, at most 46. | `map(string)` | `{}` | No |
 | `encryption` | `customer_key` or `aws_key`, for the logs. | `string` | `"customer_key"` | No |

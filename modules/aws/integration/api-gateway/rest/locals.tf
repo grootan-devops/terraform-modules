@@ -342,14 +342,14 @@ locals {
       Action    = "execute-api:Invoke"
       Resource  = "execute-api:/*"
     }],
-    var.access.organization_id == null ? [] : [{
-      Sid       = "AllowOrganization"
+    length(var.access.organization_ids) == 0 ? [] : [{
+      Sid       = "AllowOrganizations"
       Effect    = "Allow"
       Principal = { AWS = "*" }
       Action    = "execute-api:Invoke"
       Resource  = "execute-api:/*"
       Condition = {
-        StringEquals    = { "aws:PrincipalOrgID" = var.access.organization_id }
+        StringEquals    = { "aws:PrincipalOrgID" = sort(var.access.organization_ids) }
         StringNotEquals = { "aws:PrincipalAccount" = local.account_id }
       }
     }],

@@ -9,7 +9,32 @@ With only `application`, `environment` and `name` set, it creates nothing.
 You use **names** everywhere. If a group, user or permission set is not created here, the module looks it up by name.
 So it works with groups that come from Okta or Entra ID, and with permission sets that exist already.
 
-### Architecture & Managed Resources
+## At a glance
+
+| Fact | Value |
+| --- | --- |
+| Layer | `account` |
+| Create it | Once for the whole organization |
+| Price while idle | None |
+
+## Connects to
+
+| Input | From | What for |
+| --- | --- | --- |
+| `accounts[*]` | `organization` `account_ids` | Names for the accounts, so that `account_access` is easy to read |
+| `kms_key_arn` | `security/kms` `arn` | Encrypts names, mail addresses and groups |
+
+## Used by
+
+| Output | Goes to |
+| --- | --- |
+| `instance_arn` | `account-settings/data-catalog` `identity_center.instance_arn`, `account-settings/s3` `access_grants.identity_center_arn`, `analytics/athena` `identity_center.instance_arn`, `analytics/opensearch/domain` `identity_center.instance_arn` |
+
+## Values by environment
+
+The environments differ in `account_access`: developers change things in the accounts of dev, read in uat and preprod, and get into prod only with an own permission set and a short session.
+
+## Architecture & Managed Resources
 
 ```mermaid
 flowchart LR
@@ -59,7 +84,7 @@ Not covered: the settings under [What this module cannot set](#what-this-module-
 resources are left out:
 the module does not remove what someone adds by hand.
 
-#### Choosing inputs
+### Choosing inputs
 
 | You need | Use |
 | --- | --- |
@@ -79,7 +104,7 @@ the module does not remove what someone adds by hand.
 2. Pass `module.organization.account_ids` as `accounts`, and use the labels in `account_access`.
 3. Keep admin sessions short: `session_hours = 1`.
 
-#### Accounts and Regions
+### Accounts and Regions
 
 | Need | How |
 | --- | --- |
@@ -88,7 +113,7 @@ the module does not remove what someone adds by hand.
 | Create it in another Region | Not possible: an organization has one instance, in the Region where you switched it on. The provider must use that Region |
 | Copy it to other Regions | `additional_regions`. Needs a multi-Region KMS key of your own on the instance, and an external identity provider or the Identity Center directory: Active Directory does not work |
 
-#### Where your users come from
+### Where your users come from
 
 You choose the **identity source** once in the console, under Settings. AWS has no Terraform resource for it.
 
@@ -111,7 +136,7 @@ You choose the **identity source** once in the console, under Settings. AWS has 
   Then test the synchronization with one user.
 - **Changing the source to Active Directory deletes all users, groups and access.** Changing from it keeps them.
 
-#### What this module cannot set
+### What this module cannot set
 
 The Terraform provider has no resource for these settings (checked with 6.75.0 on 2026-12-23).
 
@@ -141,13 +166,13 @@ The `organization` module covers these:
 | Delegated administrator | `delegated_administrators = { <account> = ["sso.amazonaws.com"] }` |
 | No separate Identity Center in member accounts | An SCP in `policies` that denies `sso:CreateInstance` |
 
-#### What Terraform does not show
+### What Terraform does not show
 
 Terraform checks only what it created. If somebody adds one of these in the console, `terraform plan` stays silent:
 a user, a group, a permission set, another policy on a permission set, or access to an account. Look them up in the
 console or in CloudTrail.
 
-#### Argument coverage
+### Argument coverage
 
 The main arguments of the 16 resources in `hashicorp/aws` v6.75.0, and the input that sets them.
 
@@ -171,9 +196,9 @@ The main arguments of the 16 resources in `hashicorp/aws` v6.75.0, and the input
 | `aws_ssoadmin_region` | `region_name` | `additional_regions` |
 | Most | `region`, `timeouts` | Not an input: the provider's Region and the defaults |
 
-### Security & Compliance Guardrails
+## Security & Compliance Guardrails
 
-#### Checks at plan
+### Checks at plan
 
 - A name that is neither created here nor exists in Identity Center stops the plan, so a typing error cannot leave
   somebody without access.
@@ -184,7 +209,7 @@ The main arguments of the 16 resources in `hashicorp/aws` v6.75.0, and the input
 - The inline policy and the number of policies fit the AWS limits.
 - There is exactly one Identity Center instance in this account and Region.
 
-#### Baseline features
+### Baseline features
 
 | Feature | Behaviour |
 | --- | --- |
@@ -214,233 +239,20 @@ Tested with Terraform 1.17.3 and provider 6.75.0, without AWS: the sandbox test 
 the resources was deprecated in the provider, the module used none of their deprecated arguments, and IAM Identity
 Center was on none of the AWS maintenance, sunset or shutdown lists.
 
-## Usage Examples
+## Usage Example
 
-### Minimal Working Example
-
-The group `developers` must exist, or come from your identity provider.
-
-```hcl
-module "identity_center" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/identity-center?ref=<version>"
-
-  application = "platform"
-  environment = "prod"
-  name        = "sso"
-
-  permission_sets = {
-    ReadOnly = { managed_policy_arns = ["arn:aws:iam::aws:policy/ReadOnlyAccess"] }
-  }
-
-  account_access = {
-    developers = {
-      groups          = ["developers"]
-      permission_sets = ["ReadOnly"]
-      accounts        = ["111122223333"]
-    }
-  }
-}
-```
-
-### Complete Production Example
+The code: [`examples/main.tf`](examples/main.tf).
 
 Every input. Names, addresses and account IDs are placeholders. The own policies must exist in each account.
 
-```hcl
-provider "aws" {
-  region = "us-east-1"
-}
-
-module "logs_key" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-
-  application = "platform"
-  environment = "prod"
-  name        = "sso-logs"
-
-  key_policy_statements = {
-    logs = {
-      principals = { Service = ["logs.us-east-1.amazonaws.com"] }
-      actions = [
-        "kms:Encrypt", "kms:Decrypt", "kms:ReEncryptFrom", "kms:ReEncryptTo", "kms:GenerateDataKey",
-        "kms:GenerateDataKeyWithoutPlaintext", "kms:DescribeKey",
-      ]
-      conditions = [
-        { test = "ArnLike", variable = "kms:EncryptionContext:aws:logs:arn", values = ["arn:aws:logs:us-east-1:111122223333:log-group:/aws/vendedlogs/identity-center/platform-prod-sso/sync-errors"] },
-      ]
-    }
-  }
-}
-
-module "identity_center" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/identity-center?ref=<version>"
-
-  application = "platform"
-  environment = "prod"
-  name        = "sso"
-  tags        = { Team = "platform" }
-
-  groups = {
-    admins     = { description = "Run the platform." }
-    developers = { description = "Build the products." }
-  }
-
-  users = {
-    "jane@example.com" = {
-      given_name  = "Jane"
-      family_name = "Doe"
-      title       = "Engineer"
-      groups      = ["developers"]
-    }
-
-    sam = {
-      given_name         = "Sam"
-      middle_name        = "Lee"
-      family_name        = "Carter"
-      honorific_prefix   = "Dr."
-      honorific_suffix   = "Jr."
-      display_name       = "Sam Carter (Ops)"
-      nickname           = "Sammy"
-      email              = "sam@example.com"
-      phone_number       = "+1 555 0100"
-      title              = "Operations lead"
-      user_type          = "Employee"
-      locale             = "en-US"
-      preferred_language = "en"
-      timezone           = "America/New_York"
-      profile_url        = "https://people.example.com/sam"
-      groups             = ["admins", "developers"]
-
-      address = {
-        street_address = "1 Main Street"
-        locality       = "Springfield"
-        region         = "NY"
-        postal_code    = "10001"
-        country        = "US"
-      }
-    }
-  }
-
-  permission_sets = {
-    Admin = {
-      description         = "Full access. Short sessions."
-      session_hours       = 1
-      managed_policy_arns = ["arn:aws:iam::aws:policy/AdministratorAccess"]
-    }
-
-    Developer = {
-      description               = "Daily work."
-      session_hours             = 8
-      relay_state               = "https://us-east-1.console.aws.amazon.com/ecs/v2/clusters"
-      managed_policy_arns       = ["arn:aws:iam::aws:policy/ReadOnlyAccess"]
-      customer_managed_policies = [{ name = "developer-extra", path = "/teams/" }]
-      tags                      = { Owner = "platform" }
-
-      statements = {
-        RestartServices = {
-          actions   = ["ecs:UpdateService"]
-          resources = ["*"]
-          conditions = [
-            { test = "StringEquals", variable = "aws:ResourceTag/Department", values = ["$${aws:PrincipalTag/Department}"] },
-          ]
-        }
-      }
-
-      permissions_boundary = {
-        customer_managed_policy = { name = "developer-boundary" }
-      }
-    }
-  }
-
-  accounts = {
-    orders-dev  = "111122223333"
-    orders-prod = "444455556666"
-  }
-
-  account_access = {
-    admins = {
-      groups          = ["admins"]
-      permission_sets = ["Admin"]
-      accounts        = ["orders-dev", "orders-prod"]
-    }
-
-    developers = {
-      groups          = ["developers"]
-      permission_sets = ["Developer"]
-      accounts        = ["orders-dev"]
-    }
-
-    jane-in-production = {
-      users           = ["jane@example.com"]
-      permission_sets = ["Developer"]
-      accounts        = ["orders-prod"]
-    }
-  }
-
-  applications = {
-    portal = {
-      name                = "Internal portal"
-      description         = "Our own portal."
-      url                 = "https://portal.example.com"
-      enabled             = true
-      assignment_required = true
-      groups              = ["developers"]
-      access_scopes       = { "sso:account:access" = [] }
-    }
-  }
-
-  trusted_token_issuers = {
-    okta = {
-      issuer_url               = "https://example.okta.com"
-      claim                    = "email"
-      identity_store_attribute = "emails.value"
-    }
-  }
-
-  access_control_attributes = {
-    Department = "enterprise.department"
-  }
-
-  additional_regions = ["eu-west-1"]
-
-  sync_error_logs = {
-    create            = true
-    sync_profile_arn  = "arn:aws:identity-sync:us-east-1:111122223333:profile/example-com"
-    retention_in_days = 30
-  }
-
-  encryption  = "customer_key"
-  kms_key_arn = module.logs_key.arn
-}
-```
-
-#### Together with the organization module
-
-```hcl
-module "identity_center" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/identity-center?ref=<version>"
-
-  application = "platform"
-  environment = "prod"
-  name        = "sso"
-  accounts    = module.organization.account_ids
-
-  account_access = {
-    admins = {
-      groups          = ["admins"]
-      permission_sets = ["AdministratorAccess"]
-      accounts        = ["orders-dev", "orders-prod"]
-    }
-  }
-}
-```
+### Together with the organization module
 
 ## Inputs Specification
 
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | --- |
 | `application` | `Application` tag. | `string` | `**Required**` | Yes |
-| `environment` | `dev`, `staging` or `prod`. Only a tag here. | `string` | `**Required**` | Yes |
+| `environment` | `sandbox`, `dev`, `test`, `qa`, `uat`, `staging`, `preprod` or `prod`. Only a tag here. | `string` | `**Required**` | Yes |
 | `name` | Label for this call, in the `Name` tag. | `string` | `**Required**` | Yes |
 | `tags` | Extra tags, at most 46. `Application`, `Environment`, `Name` and `ManagedBy` always win. | `map(string)` | `{}` | No |
 | `groups` | Name to `{ description = null }`. | `map(object({...}))` | `{}` | No |
@@ -522,10 +334,10 @@ password. Without it, an administrator resets the password for each new user.
 
 ## AWS References
 
-- Permission sets: https://docs.aws.amazon.com/singlesignon/latest/userguide/permissionsetsconcept.html
-- Passwords for users created by an API: https://docs.aws.amazon.com/singlesignon/latest/userguide/userswithoutpwd.html
-- Identity sources: https://docs.aws.amazon.com/singlesignon/latest/userguide/manage-your-identity-source.html
-- SCIM: https://docs.aws.amazon.com/singlesignon/latest/userguide/provision-automatically.html
-- Attributes for access control: https://docs.aws.amazon.com/singlesignon/latest/userguide/attributesforaccesscontrol.html
-- More than one Region: https://docs.aws.amazon.com/singlesignon/latest/userguide/multi-region-iam-identity-center.html
-- Quotas: https://docs.aws.amazon.com/singlesignon/latest/userguide/limits.html
+- Permission sets: <https://docs.aws.amazon.com/singlesignon/latest/userguide/permissionsetsconcept.html>
+- Passwords for users created by an API: <https://docs.aws.amazon.com/singlesignon/latest/userguide/userswithoutpwd.html>
+- Identity sources: <https://docs.aws.amazon.com/singlesignon/latest/userguide/manage-your-identity-source.html>
+- SCIM: <https://docs.aws.amazon.com/singlesignon/latest/userguide/provision-automatically.html>
+- Attributes for access control: <https://docs.aws.amazon.com/singlesignon/latest/userguide/attributesforaccesscontrol.html>
+- More than one Region: <https://docs.aws.amazon.com/singlesignon/latest/userguide/multi-region-iam-identity-center.html>
+- Quotas: <https://docs.aws.amazon.com/singlesignon/latest/userguide/limits.html>

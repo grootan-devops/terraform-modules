@@ -86,3 +86,16 @@ resource "aws_lb" "this" {
     }
   }
 }
+
+resource "aws_globalaccelerator_cross_account_attachment" "this" {
+  count = length(var.global_accelerator_account_ids) > 0 ? 1 : 0
+
+  name       = "${local.rendered_name}-${split(":", aws_lb.this[0].arn)[3]}"
+  principals = var.global_accelerator_account_ids
+  tags       = local.tags
+
+  resource {
+    endpoint_id = aws_lb.this[0].arn
+    region      = split(":", aws_lb.this[0].arn)[3]
+  }
+}

@@ -9,7 +9,44 @@ settings are encrypted with your KMS key. Logs and alarms are off.
 > One source to several targets, or events of AWS services: use [`eventbridge/event-bus`](../event-bus/README.md) or
 > [`eventbridge/rules`](../rules/README.md).
 
-### Architecture & Managed Resources
+## At a glance
+
+| Fact | Value |
+| --- | --- |
+| Layer | `app` |
+| Create it | One for each way from a source to a target |
+| Price while idle | None. You pay for each event after the filter |
+
+## Connects to
+
+| Input | From | What for |
+| --- | --- | --- |
+| `event_source.arn` | `integration/sqs` `arn`, `analytics/kinesis` `arn`, `database/dynamodb` `stream_arn` | Where the events come from |
+| `event_source.stream.dead_letter_queue.arn` | `integration/sqs` `arn` | Events that failed again and again |
+| `enrichment.arn` | `compute/lambda` `alias_arn`, `integration/step-functions` `arn` | Adds data to each event |
+| `target.arn` | `integration/eventbridge/rules` `bus_arn`, `integration/step-functions` `arn`, `compute/lambda` `alias_arn`, `integration/sqs` `arn`, `analytics/firehose` `arn` | Where the events go |
+| `connected_kms_key_arns[*]` | `security/kms` `arn` | Reads and writes the encrypted ends |
+| `target.task.task_definition_arn` | `compute/ecs` `task_definition_arns` | Starts a container for each event |
+| `target.job.job_definition_arn` | `compute/batch` `job_definition_arns` | Starts a job for each event |
+| `target.sql.secret_arn` | `security/secrets-manager` `arn` | Login to Redshift |
+| `kms_key_arn` | `security/kms` `arn` | Encrypts filters and templates |
+| `alarms.sns_topic_arn` | `integration/sns` `arn` | Who gets the alarms |
+
+## Used by
+
+No other module takes an output of this one yet.
+
+## Values by environment
+
+| Input | dev | uat | preprod | prod |
+| --- | --- | --- | --- | --- |
+| `pipe_logs.create` | `true` | `true` | `true` | `true` |
+| `pipe_logs.retention_in_days` | `3` | `14` | `30` | `90` |
+| `alarms.create` | `false` | `true` | `true` | `true` |
+
+Filter and template are the same in every environment. `paused = true` stops a pipe in dev when nobody works on it.
+
+## Architecture & Managed Resources
 
 ```mermaid
 flowchart LR
@@ -34,7 +71,7 @@ flowchart LR
 
 The pipe waits for the whole role (`depends_on`), because AWS checks the rights on the source when it creates the pipe.
 
-#### Sources
+### Sources
 
 | Source | `event_source` | Rights of the role |
 | --- | --- | --- |
@@ -56,12 +93,12 @@ The pipe waits for the whole role (`depends_on`), because AWS checks the rights 
   [MSK](https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-pipes-msk.html).
 - MQ, MSK and Kafka in a VPC need a NAT gateway or a VPC endpoint for `pipes-data`, `lambda` and `sts`.
 
-#### Enrichment
+### Enrichment
 
 A step between source and target that adds data: a Lambda function, an **Express** state machine, API Gateway or an API destination. The
 target gets only its answer. An empty answer, such as `{}` or `[]`, stops the event there.
 
-#### Targets
+### Targets
 
 | Target | Fields | Right of the role | Most events in one call |
 | --- | --- | --- | --- |
@@ -86,7 +123,7 @@ target gets only its answer. An empty answer, such as `{}` or `[]`, stops the ev
 - AWS does not list the rights that each target needs. Those in the table come from the API call that AWS describes, and are not
   confirmed before the sandbox test.
 
-#### Templates
+### Templates
 
 `template` in `enrichment` and `target` changes the event: `{"id": <$.body.id>, "pipe": <aws.pipes.pipe-name>}`. Without it, the
 target gets the whole event with the data of the source around it.
@@ -95,19 +132,19 @@ target gets the whole event with the data of the source around it.
 - Most text fields of the target also take a path, such as `partition_key = "$.partitionKey"`. The whole value must be the path.
 - A path that does not exist gives an empty text, not an error.
 
-#### Key policy
+### Key policy
 
 | Who | Needs on the key |
 | --- | --- |
 | The role of the pipe | `kms:Decrypt`, `kms:DescribeKey`, `kms:GenerateDataKey`. The module writes them into the role. A key of `security/kms` needs nothing more in the same account |
 | `logs.<region>.amazonaws.com`, with `pipe_logs` | See [`log-group`](../../../observability/cloudwatch/log-group/README.md) |
-| `delivery.logs.amazonaws.com`, with `include_execution_data` | `kms:Decrypt`, `kms:GenerateDataKey`, as in the [complete example](#complete-production-example) |
+| `delivery.logs.amazonaws.com`, with `include_execution_data` | `kms:Decrypt`, `kms:GenerateDataKey`, as in the [complete example](examples/main.tf) |
 
 - Encrypted source, target, dead-letter queue or secret: put their keys in `connected_kms_key_arns`.
 - AWS writes the name of the encryption context as `aws:pipes:arn` and as `aws:pipe:arn` on the same page. The role has therefore no
   condition on it.
 
-#### Accounts and Regions
+### Accounts and Regions
 
 | Need | How |
 | --- | --- |
@@ -119,7 +156,7 @@ target gets the whole event with the data of the source around it.
 On 2026-12-24 Pipes did not exist in Taipei, Melbourne, Malaysia, Thailand, Calgary, Tel Aviv, Mexico and GovCloud. See
 [the list](https://docs.aws.amazon.com/eventbridge/latest/userguide/feature-availability.html).
 
-#### Argument coverage
+### Argument coverage
 
 | `aws_pipes_pipe` | Input |
 | --- | --- |
@@ -132,7 +169,7 @@ On 2026-12-24 Pipes did not exist in Taipei, Melbourne, Malaysia, Thailand, Calg
 | `log_configuration`: `firehose_log_destination`, `s3_log_destination` | Not used, see [Not covered](#not-covered) |
 | `region`, `name_prefix`, `timeouts` | Not used: the Region of the provider, a fixed name, 30 minutes |
 
-#### Not covered
+### Not covered
 
 | Left out | Reason |
 | --- | --- |
@@ -145,7 +182,7 @@ On 2026-12-24 Pipes did not exist in Taipei, Melbourne, Malaysia, Thailand, Calg
 | Logs to S3 or Firehose | One log is enough. Send the log group on with `observability/cloudwatch/log-group` |
 | A Kinesis consumer with enhanced fan-out as the source | AWS says that it is possible, but not which ARN the pipe takes. The role already has the right, `kinesis:SubscribeToShard` |
 
-#### What this module cannot set
+### What this module cannot set
 
 Limits of the Terraform provider (checked with 6.75.0 on 2026-12-24).
 
@@ -155,13 +192,13 @@ Limits of the Terraform provider (checked with 6.75.0 on 2026-12-24).
 | More than one path value in `http` | `aws pipes update-pipe` | The provider takes one |
 | Remove `enrichment.template` or `enrichment.http` from a pipe | `terraform apply -replace` on the pipe | The provider does not send the removal, and each plan shows it again. For a stream see [Lifecycle](#lifecycle-and-recreation) |
 
-#### What Terraform does not show
+### What Terraform does not show
 
 - **AWS stops a pipe by itself** when its rights or its target are wrong for some time. The plan shows `desired_state` only.
   Look at the state in the console.
 - The log group of Kafka and MQ sources. AWS makes it itself, and does not document its name. Set its retention and key by hand.
 
-### Security & Compliance Guardrails
+## Security & Compliance Guardrails
 
 - **The role can only use this source, enrichment and target.** `*` is only for actions that have no resource (`kinesis:ListStreams`,
   `dynamodb:ListStreams`, `kafka:GetBootstrapBrokers`) and for the network interfaces of Kafka and MQ. The logs of these two can go to
@@ -172,7 +209,7 @@ Limits of the Terraform provider (checked with 6.75.0 on 2026-12-24).
 - **The key is checked before anything is created:** enabled, yours, symmetric, and in the same account and Region.
 - `include_execution_data` writes whole events into the log.
 
-#### Baseline features
+### Baseline features
 
 | Feature | Behaviour |
 | --- | --- |
@@ -188,7 +225,7 @@ Limits of the Terraform provider (checked with 6.75.0 on 2026-12-24).
 | Secrets | Only ARNs, and the role may read only these |
 | Cost | You pay for events after the filter. No fixed price. See [prices](https://aws.amazon.com/eventbridge/pricing/) |
 
-#### Alarms
+### Alarms
 
 Off by default. All fire above 0 in 5 minutes, or above your number in `thresholds`.
 
@@ -212,24 +249,9 @@ Off by default. All fire above 0 in 5 minutes, or above your number in `threshol
 Tested with Terraform 1.17.3 and provider 6.75.0, without AWS: the sandbox test has not run yet. On 2026-12-24 none of the arguments
 in use was deprecated in the provider, and no source or target in use was on the AWS lists of ending services.
 
-## Usage Examples
+## Usage Example
 
-### Minimal Working Example
-
-```hcl
-module "orders_pipe" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/eventbridge/pipe?ref=<version>"
-
-  application  = "shop"
-  environment  = "dev"
-  name         = "orders"
-  kms_key_arn  = "arn:aws:kms:us-east-1:111122223333:key/1a2b3c4d-1a2b-4c3d-8e4f-1a2b3c4d5e6f"
-  event_source = { arn = "arn:aws:sqs:us-east-1:111122223333:shop-dev-orders" }
-  target       = { arn = "arn:aws:states:us-east-1:111122223333:stateMachine:shop-dev-orders" }
-}
-```
-
-### Complete Production Example
+The code: [`examples/main.tf`](examples/main.tf).
 
 1. `orders_pipe`: from a queue to a Classic event bus, with filters, a Lambda function that adds data, templates, logs and alarms.
 2. `stock_pipe`: from a DynamoDB stream to an ECS task, with retries and a queue for failed records.
@@ -240,243 +262,12 @@ The functions, tables, streams, clusters, roles, policies and secrets must exist
 These cannot be combined: `event_source.arn` with `bootstrap_servers`; `role` with `connected_kms_key_arns`, `managed_policy_arns` or
 `permissions_boundary_arn`; and `kms_key_arn` with `encryption = "aws_key"`.
 
-```hcl
-terraform {
-  required_version = ">= 1.17.0"
-
-  required_providers {
-    aws = {
-      source  = "hashicorp/aws"
-      version = ">= 6.75.0"
-    }
-  }
-}
-
-provider "aws" {
-  region = local.region
-}
-
-locals {
-  account_id = "111122223333"
-  region     = "us-east-1"
-  topic_arn  = "arn:aws:sns:${local.region}:${local.account_id}:shop-prod-pipe-alarms"
-}
-
-module "kms" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "pipes"
-
-  key_policy_statements = {
-    logs = {
-      principals = { Service = ["logs.${local.region}.amazonaws.com"] }
-      actions = [
-        "kms:Encrypt", "kms:Decrypt", "kms:ReEncryptFrom", "kms:ReEncryptTo", "kms:GenerateDataKey",
-        "kms:GenerateDataKeyWithoutPlaintext", "kms:DescribeKey",
-      ]
-      conditions = [
-        { test = "ArnLike", variable = "kms:EncryptionContext:aws:logs:arn", values = ["arn:aws:logs:${local.region}:${local.account_id}:*"] },
-      ]
-    }
-
-    events-in-logs = {
-      principals = { Service = ["delivery.logs.amazonaws.com"] }
-      actions    = ["kms:Decrypt", "kms:GenerateDataKey"]
-      conditions = [
-        { test = "StringLike", variable = "kms:EncryptionContext:SourceArn", values = ["arn:aws:logs:${local.region}:${local.account_id}:*"] },
-      ]
-    }
-  }
-
-  service_principals = {
-    sns = {
-      service            = "sns.amazonaws.com"
-      actions            = ["kms:GenerateDataKey", "kms:Decrypt"]
-      source_accounts    = [local.account_id]
-      encryption_context = { "aws:sns:topicArn" = local.topic_arn }
-    }
-
-    alarms = {
-      service         = "cloudwatch.amazonaws.com"
-      actions         = ["kms:GenerateDataKey", "kms:Decrypt"]
-      source_accounts = [local.account_id]
-    }
-  }
-}
-
-module "alarm_topic" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "pipe-alarms"
-  kms_key_arn = module.kms.arn
-  publishers  = { alarms = "arn:aws:cloudwatch:${local.region}:${local.account_id}:alarm:*" }
-}
-
-module "orders_queue" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sqs?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "new-orders"
-  kms_key_arn = module.kms.arn
-}
-
-module "failed_changes" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sqs?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "failed-changes"
-  kms_key_arn = module.kms.arn
-}
-
-module "orders_pipe" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/eventbridge/pipe?ref=<version>"
-
-  application            = "shop"
-  environment            = "prod"
-  name                   = "orders"
-  description            = "Orders from the queue to the event bus, with the data of the customer."
-  tags                   = { Team = "orders" }
-  encryption             = "customer_key"
-  kms_key_arn            = module.kms.arn
-  connected_kms_key_arns = { queue = module.kms.arn }
-  paused                 = false
-
-  event_source = {
-    arn                  = module.orders_queue.arn
-    batch_size           = 10
-    batch_window_seconds = 5
-
-    filters = [
-      jsonencode({ body = { kind = ["order"] } }),
-      jsonencode({ body = { total = [{ numeric = [">", 500] }] } }),
-    ]
-  }
-
-  enrichment = {
-    arn      = "arn:aws:lambda:${local.region}:${local.account_id}:function:add-customer:live"
-    template = "{\"order\": <$.body>}"
-  }
-
-  target = {
-    arn      = "arn:aws:events:${local.region}:${local.account_id}:event-bus/shop-prod-legacy"
-    template = "{\"order\": <$.order>, \"customer\": <$.customer>}"
-
-    event = {
-      source      = "com.example.orders"
-      detail_type = "OrderPlaced"
-    }
-  }
-
-  managed_policy_arns      = ["arn:aws:iam::${local.account_id}:policy/read-schemas"]
-  permissions_boundary_arn = "arn:aws:iam::${local.account_id}:policy/boundary"
-
-  pipe_logs = {
-    create                 = true
-    level                  = "INFO"
-    include_execution_data = true
-    retention_in_days      = 3
-  }
-
-  alarms = {
-    create        = true
-    sns_topic_arn = module.alarm_topic.arn
-    disabled      = ["partially_failed"]
-    thresholds    = { failed = 5 }
-  }
-}
-
-module "stock_pipe" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/eventbridge/pipe?ref=<version>"
-
-  application            = "shop"
-  environment            = "prod"
-  name                   = "stock-report"
-  kms_key_arn            = module.kms.arn
-  connected_kms_key_arns = { failed = module.kms.arn }
-
-  event_source = {
-    arn     = "arn:aws:dynamodb:${local.region}:${local.account_id}:table/shop-prod-stock/stream/2026-12-24T00:00:00.000"
-    filters = [jsonencode({ eventName = ["MODIFY"], dynamodb = { NewImage = { amount = { N = ["0"] } } } })]
-
-    stream = {
-      starting_position    = "TRIM_HORIZON"
-      retry                = { max_attempts = 10, max_age_seconds = 43200 }
-      split_failed_batches = true
-      parallel_batches     = 2
-      dead_letter_queue    = { arn = module.failed_changes.arn }
-    }
-  }
-
-  target = {
-    arn = "arn:aws:ecs:${local.region}:${local.account_id}:cluster/shop-prod"
-
-    task = {
-      task_definition_arn = "arn:aws:ecs:${local.region}:${local.account_id}:task-definition/shop-prod-stock-report"
-      count               = 1
-      launch_type         = "FARGATE"
-      subnet_ids          = ["subnet-0a1b2c3d4e5f60718", "subnet-0a1b2c3d4e5f60719"]
-      security_group_ids  = ["sg-0a1b2c3d4e5f60718"]
-
-      role_arns = {
-        execution = "arn:aws:iam::${local.account_id}:role/shop-prod-stock-report-execution"
-        task      = "arn:aws:iam::${local.account_id}:role/shop-prod-stock-report-task"
-      }
-
-      containers = {
-        report = { environment = { PRODUCT = "$.dynamodb.Keys.id.S" } }
-      }
-    }
-  }
-}
-
-module "clicks_pipe" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/eventbridge/pipe?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "clicks"
-  encryption  = "aws_key"
-  role        = { arn = "arn:aws:iam::${local.account_id}:role/clicks-pipe" }
-
-  event_source = {
-    batch_size           = 500
-    batch_window_seconds = 60
-
-    kafka = {
-      topic              = "clicks"
-      starting_position  = "LATEST"
-      consumer_group_id  = "shop-prod-clicks"
-      bootstrap_servers  = ["kafka-1.example.com:9096", "kafka-2.example.com:9096"]
-      subnet_ids         = ["subnet-0a1b2c3d4e5f60718", "subnet-0a1b2c3d4e5f60719"]
-      security_group_ids = ["sg-0a1b2c3d4e5f60718"]
-      ca_secret_arn      = "arn:aws:secretsmanager:${local.region}:${local.account_id}:secret:shop-prod-kafka-ca-AbCdEf"
-    }
-
-    login = {
-      type       = "scram_512"
-      secret_arn = "arn:aws:secretsmanager:${local.region}:${local.account_id}:secret:shop-prod-kafka-AbCdEf"
-    }
-  }
-
-  target = {
-    arn      = "arn:aws:firehose:${local.region}:${local.account_id}:deliverystream/shop-prod-clicks"
-    template = "<$.value>"
-  }
-}
-```
-
 ## Inputs Specification
 
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | --- |
 | `application` | First part of the name. Lowercase letters, digits and `-`. **A change replaces the pipe** | `string` | `**Required**` | Yes |
-| `environment` | `dev`, `staging` or `prod`. Changes no default. **A change replaces the pipe** | `string` | `**Required**` | Yes |
+| `environment` | `sandbox`, `dev`, `test`, `qa`, `uat`, `staging`, `preprod` or `prod`. Changes no default. **A change replaces the pipe** | `string` | `**Required**` | Yes |
 | `name` | Last part of the name. All three together have at most 64 characters. **A change replaces the pipe** | `string` | `**Required**` | Yes |
 | `event_source` | `{ arn, filters, batch_size, batch_window_seconds = 0, stream, kafka, broker, login }`, see [Sources](#sources). **Another source replaces the pipe** | `object({...})` | `**Required**` | Yes |
 | `target` | `{ arn, template, wait_for_result, ... }`, see [Targets](#targets) | `object({...})` | `**Required**` | Yes |
@@ -512,7 +303,7 @@ module "clicks_pipe" {
 | Everything else | In place. For a stream it can take minutes, and `LATEST` can miss events in that time |
 | `enrichment.template` or `http` removed, with the enrichment still there | See [What this module cannot set](#what-this-module-cannot-set) |
 
-#### What can fail
+### What can fail
 
 | You see | Cause | Do |
 | --- | --- | --- |
@@ -523,13 +314,13 @@ module "clicks_pipe" {
 | Lambda fails on every event | It expects one event, and gets an array | Loop over the array |
 | Each plan changes `log_configuration` | AWS does not return the level `OFF`. Not confirmed, the sandbox test checks it | Tell the owner of this module |
 
-#### Quotas
+### Quotas
 
 1,000 pipes for each account and Region. 1,000 executions at the same time, or 3,000 in some Regions. 6 MB for each batch, or less if
 the target takes less, and 5 minutes for each execution. See
 [the quotas](https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-quota.html).
 
-#### Sandbox test
+### Sandbox test
 
 `tests/sandbox` creates a pipe from a stream to a queue, and one between two queues with a key, filter, template, log and alarms. Then it
 removes these again, pauses the pipe and checks that a second plan changes nothing. How to run it:
@@ -541,14 +332,14 @@ removes these again, pauses the pipe and checks that a second plan changes nothi
 
 ## AWS References
 
-- Pipes: https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-pipes.html
-- Sources: https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-pipes-event-source.html
-- Targets: https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-pipes-event-target.html
-- Rights: https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-pipes-permissions.html
-- Filters: https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-pipes-event-filtering.html
-- Templates: https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-pipes-input-transformation.html
-- Batches: https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-pipes-batching-concurrency.html
-- Encryption: https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-encryption-pipes-cmkey.html
-- Logs: https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-pipes-logs.html
-- Errors: https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-pipes-error-troubleshooting.html
-- Role trust: https://docs.aws.amazon.com/eventbridge/latest/userguide/cross-service-confused-deputy-prevention.html
+- Pipes: <https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-pipes.html>
+- Sources: <https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-pipes-event-source.html>
+- Targets: <https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-pipes-event-target.html>
+- Rights: <https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-pipes-permissions.html>
+- Filters: <https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-pipes-event-filtering.html>
+- Templates: <https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-pipes-input-transformation.html>
+- Batches: <https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-pipes-batching-concurrency.html>
+- Encryption: <https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-encryption-pipes-cmkey.html>
+- Logs: <https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-pipes-logs.html>
+- Errors: <https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-pipes-error-troubleshooting.html>
+- Role trust: <https://docs.aws.amazon.com/eventbridge/latest/userguide/cross-service-confused-deputy-prevention.html>

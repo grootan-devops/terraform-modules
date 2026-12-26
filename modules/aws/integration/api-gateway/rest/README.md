@@ -9,7 +9,54 @@ With only the required inputs and one route you get a private API that only your
 
 > **For an API on the internet set `endpoint = { type = "REGIONAL" }`.** Everybody can then reach a route with `authorizer = "none"`.
 
-### Architecture & Managed Resources
+## At a glance
+
+| Fact | Value |
+| --- | --- |
+| Layer | `app` |
+| Create it | One for each API that must be private or needs WAF, API keys, a cache or checks of requests |
+| Price while idle | None. `cache` by the hour |
+
+## Connects to
+
+| Input | From | What for |
+| --- | --- | --- |
+| `functions[*].arn` | `compute/lambda` `alias_arn` | Your code behind the routes |
+| `routes[*].sqs.queue_arn` | `integration/sqs` `arn` | Puts a request in a queue, without code |
+| `routes[*].sqs.kms_key_arn` | `security/kms` `arn` | Writes to the encrypted queue |
+| `routes[*].http.load_balancer_arn` | `network/load-balancer` `arn` | An app in your VPC, such as on ECS |
+| `authorizers[*].cognito.user_pool_arns` | `security/cognito` `arn` | Users of Cognito |
+| `endpoint.vpc_endpoints[*]` | `network/vpc-endpoint` `ids` | The only way to a private API |
+| `vpc_links[*].subnet_ids` | `network/vpc` `subnet_ids` | The private way into the VPC |
+| `vpc_links[*].security_group_ids` | `network/security-group` `id` | Where the API may connect to |
+| `domain.certificate_arn` | `security/acm` `arn` | HTTPS with your name |
+| `web_acl.arn` | `network/waf` `arn` | Blocks attacks on a public API |
+| `access_logs.firehose.arn` | `analytics/firehose` `arn` | The log to another tool. Set `stream_name = "amazon-apigateway-..."` there: AWS wants this start |
+| `domain.ownership_certificate_arn` | `security/acm` `arn` | A public certificate, when yours is imported or private |
+| `kms_key_arn` | `security/kms` `arn` | Encrypts the logs |
+| `alarms.sns_topic_arn` | `integration/sns` `arn` | Who gets the alarms |
+
+## Used by
+
+| Output | Goes to |
+| --- | --- |
+| `domain_target` | `network/route53/zone` `records[*].alias.name` |
+| `domain_zone_id` | `network/route53/zone` `records[*].alias.zone_id` |
+| `stage_arn` | `network/waf` `association_arns` |
+
+## Values by environment
+
+| Input | dev | uat | preprod | prod |
+| --- | --- | --- | --- | --- |
+| `access_logs.create` | `true` | `true` | `true` | `true` |
+| `access_logs.retention_in_days` | `3` | `14` | `30` | `90` |
+| `detailed_metrics` | `false` | `false` | `true` | `true` |
+| `xray_tracing` | `false` | `true` | `true` | `true` |
+| `alarms.create` | `false` | `true` | `true` | `true` |
+
+Private or public, routes, authorizers and the web ACL are the same in every environment. A low `throttling` in dev limits the cost of a loop. `cache` only in prod, and in preprod while you test the load. `canary` in prod.
+
+## Architecture & Managed Resources
 
 ```mermaid
 flowchart LR
@@ -53,7 +100,7 @@ flowchart LR
 `depends_on` makes the policy exist before the API is published, because AWS refuses a private API without one. It also turns the
 logging of the stage on before the log delivery, which AWS asks for.
 
-#### REST or HTTP
+### REST or HTTP
 
 API Gateway has two kinds of web APIs. Neither one replaces the other.
 
@@ -69,7 +116,7 @@ API Gateway has two kinds of web APIs. Neither one replaces the other.
 | JWT, Lambda and IAM as sign-in, own domain, mutual TLS | Yes | Yes |
 | Private Cloud Map services | No | Yes |
 
-#### Choosing inputs
+### Choosing inputs
 
 | You need | Use |
 | --- | --- |
@@ -83,7 +130,7 @@ API Gateway has two kinds of web APIs. Neither one replaces the other.
 | Limits for each customer | `usage_plans` and `api_key_required` |
 | Something that `routes` cannot say | `openapi` |
 
-#### Routes
+### Routes
 
 The key is `<METHOD> <path>`. A part such as `{id}` takes one value, and `{proxy+}` at the end takes the whole rest. Every route has
 `authorizer` and exactly one target:
@@ -110,7 +157,7 @@ The key is `<METHOD> <path>`. A part such as `{id}` takes one value, and `{proxy
 - `timeout_seconds` above 29 without `stream` needs a higher quota of AWS first.
 - A name for AI agents: `operation_name`. AgentCore Gateway uses it as the name of the tool.
 
-#### Your own OpenAPI document
+### Your own OpenAPI document
 
 `openapi` takes JSON or YAML, OpenAPI 3.0 or Swagger 2.0, with the
 [extensions of API Gateway](https://docs.aws.amazon.com/apigateway/latest/developerguide/api-gateway-swagger-extensions.html).
@@ -123,7 +170,7 @@ The key is `<METHOD> <path>`. A part such as `{id}` takes one value, and `{proxy
 - For a `PRIVATE` API, also put `x-amazon-apigateway-endpoint-configuration` with your VPC endpoints in `servers`. Without it their DNS
   names can be gone for a moment at each change.
 
-#### Authorizers
+### Authorizers
 
 | Kind | For | Good to know |
 | --- | --- | --- |
@@ -137,7 +184,7 @@ The key is `<METHOD> <path>`. A part such as `{id}` takes one value, and `{proxy
 - An API key is no sign-in. Use it together with an authorizer.
 - The resource policy asks again after `cognito`: `access` already allows it.
 
-#### Versions and canary
+### Versions and canary
 
 AWS shows a change to callers only after a deployment. The module makes one exactly when the output `version` changes: with another route,
 model, authorizer, answer, policy, file type or endpoint. Tags, limits, logs and the domain do not make a new one.
@@ -150,7 +197,7 @@ To try a change with some of the requests:
 
 Lambda is not part of the version: use an alias, and its own canary, for a change of code.
 
-#### Domain
+### Domain
 
 - Make the certificate in ACM, in the Region of the API. `EDGE` needs it in `us-east-1`.
 - The module makes no DNS record. Make an alias record with the outputs `domain_target` and `domain_zone_id`.
@@ -165,7 +212,7 @@ Lambda is not part of the version: use an alias, and its own canary, for a chang
 - `mutual_tls` works only with the AWS policy `TLS_1_2`, and the module then sets it. A certificate that you imported, or of a private CA,
   also needs `ownership_certificate_arn`. After a change of the truststore file, set the new `truststore_version`.
 
-#### TLS
+### TLS
 
 | `endpoint.security_policy` | Allows |
 | --- | --- |
@@ -178,7 +225,7 @@ Lambda is not part of the version: use an alias, and its own canary, for a chang
 - `strict = true` refuses a request whose Host header is not the name of the TLS connection. Set `false` when callers of a private API set
   the Host header themselves. **Going from strict to not strict makes the API unreachable for about 15 minutes.**
 
-#### Private API
+### Private API
 
 1. Make an interface endpoint for `execute-api` in your VPC, with private DNS.
 2. Set `endpoint = { vpc_endpoints = { main = "<ID>" } }`. `PRIVATE` is the default type. The policy lets only these in.
@@ -186,7 +233,7 @@ Lambda is not part of the version: use an alias, and its own canary, for a chang
 
 With private DNS on, the VPC cannot reach the AWS address of a public API any more. Those need an own domain.
 
-#### Limits, cache and API keys
+### Limits, cache and API keys
 
 - `throttling` is off by default. Then only the limit of the account counts, and **one busy API can use it up for all others**. Set it
   for an API on the internet: `throttling = { rate = 100, burst = 200 }` is 100 requests a second and 200 at once for each route. A route
@@ -204,30 +251,30 @@ aws apigateway create-api-key --name acme --enabled --query id
   (`aws_api_gateway_usage_plan_key`) also writes the value into the state, so the module uses the Cloud Control API. Terraform then also
   needs `cloudformation:CreateResource`, `GetResource`, `DeleteResource`, `GetResourceRequestStatus` and `DescribeType`.
 
-#### Plans
+### Plans
 
 REST APIs have no plans. You pay for each million requests and for the data that leaves AWS. Extra cost only comes with `cache`,
 `xray_tracing`, `detailed_metrics`, logs, alarms, `web_acl` and streaming. See [prices](https://aws.amazon.com/api-gateway/pricing/).
 
-#### Accounts and Regions
+### Accounts and Regions
 
 | Need | How |
 | --- | --- |
 | Create it in another account | One call for each account: `providers = { aws = aws.<alias> }` |
-| Use it from another account | `access.principals` or `organization_id` for routes with `iam`; the other account must also give its role `invoke_policy_json`. A private API: `access.vpc_endpoint_ids`, and share `domain_arn` with [`security/ram`](../../../security/ram/README.md). Functions and user pools of other accounts work by their ARN, see `functions` |
+| Use it from another account | `access.principals` or `organization_ids` for routes with `iam`; the other account must also give its role `invoke_policy_json`. A private API: `access.vpc_endpoint_ids`, and share `domain_arn` with [`security/ram`](../../../security/ram/README.md). Functions and user pools of other accounts work by their ARN, see `functions` |
 | Create it in another Region | One call for each Region: `providers = { aws = aws.<alias> }` |
 | Copy it to other Regions | Not supported by AWS. Call the module in each Region, and choose with a health check in Route 53 |
 
 Load balancers, VPC links and the domain must be in the account and Region of the API. A function can be in another Region.
 
-#### Key policy
+### Key policy
 
 Only for log groups. The key must allow `logs.<region>.amazonaws.com` for the log groups `/aws/vendedlogs/api-gateway/<name>/rest-access*` and
-`/aws/vendedlogs/api-gateway/<name>/rest-execution`. The [complete example](#complete-production-example) has the statement.
+`/aws/vendedlogs/api-gateway/<name>/rest-execution`. The [complete example](examples/main.tf) has the statement.
 
 For `sqs.kms_key_arn` the default policy of `security/kms` is enough: the role gets the right to use the key.
 
-#### Argument coverage
+### Argument coverage
 
 Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that sets it.
 
@@ -260,7 +307,7 @@ Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that s
 | `aws_api_gateway_documentation_version`, `aws_api_gateway_client_certificate` | All | `documentation`, `backend_certificate` |
 | All | `region`, `timeouts` | Not inputs: the Region of the provider, and the defaults |
 
-#### Not covered
+### Not covered
 
 | Left out | Reason |
 | --- | --- |
@@ -273,7 +320,7 @@ Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that s
 | More than one stage | Call the module for each environment, so that a change can be tested first |
 | `EDGE` as the default | The default is `PRIVATE`. For the internet, `REGIONAL` with your own CloudFront gives you more control |
 
-#### What this module cannot set
+### What this module cannot set
 
 The Terraform provider cannot do this (checked with 6.75.0 on 2026-12-24).
 
@@ -285,13 +332,13 @@ The Terraform provider cannot do this (checked with 6.75.0 on 2026-12-24).
 | `managementPolicy` of a private domain | `security/ram` with `domain_arn` | |
 | Empty the cache | `aws apigateway flush-stage-cache --rest-api-id <id> --stage-name live` | After a wrong answer was cached |
 
-#### What Terraform does not show
+### What Terraform does not show
 
 - **Changes to routes in the console.** The provider does not read them back. They stay until your next change of the API.
 - Requests that the limits of your account refuse, which all APIs of the Region share.
 - The end of a certificate for mutual TLS or of your ACM certificates.
 
-### Security & Compliance Guardrails
+## Security & Compliance Guardrails
 
 - **No route is open by accident.** `authorizer` has no default.
 - **Only this API can call your functions**, and the role can do only what the routes need. `aws_service` refuses `*`.
@@ -308,7 +355,7 @@ The Terraform provider cannot do this (checked with 6.75.0 on 2026-12-24).
 | `AWS-0001` access logs, `AWS-0003` X-Ray | `aws_api_gateway_stage.this` | Both are inputs, and off by default because they cost money and logs are off in every module |
 | `AWS-0190` cache | `aws_api_gateway_method_settings` | A cache costs money for each hour and can show one caller the data of another. It is a choice for each route |
 
-#### Baseline features
+### Baseline features
 
 | Feature | Behaviour |
 | --- | --- |
@@ -324,7 +371,7 @@ The Terraform provider cannot do this (checked with 6.75.0 on 2026-12-24).
 | Secrets | None. API keys are taken by their ID, and certificates by their ARN |
 | Cost | You pay for requests. Everything with a fixed price is off by default, see [Plans](#plans) |
 
-#### Logs
+### Logs
 
 **First call [`account-settings/api-gateway`](../../../account-settings/api-gateway/README.md) once in the account and Region.** Without it,
 AWS refuses logs in CloudWatch. Without logs, this module does not need it.
@@ -342,7 +389,7 @@ AWS refuses logs in CloudWatch. Without logs, this module does not need it.
   and removes it with `canary`. If it is there again later without a key, delete it by hand.
 - `full_messages` writes whole requests and answers. Do not use it with real customers.
 
-#### Alarms
+### Alarms
 
 Off by default. The names are `<application>-<environment>-<name>-rest-<key>`.
 
@@ -378,48 +425,9 @@ Not confirmed without AWS:
 - if the policy of a private domain shows a change at every plan, because AWS may write `execute-api:/*` in another way
 - the new TLS policies in the China and GovCloud partitions
 
-## Usage Examples
+## Usage Example
 
-### Minimal Working Example
-
-The function is a placeholder. Callers sign their requests with AWS credentials.
-
-```hcl
-terraform {
-  required_version = ">= 1.17.0"
-
-  required_providers {
-    aws = {
-      source  = "hashicorp/aws"
-      version = ">= 6.75.0"
-    }
-  }
-}
-
-provider "aws" {
-  region = "us-east-1"
-}
-
-module "orders_api" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/api-gateway/rest?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "orders"
-
-  functions = {
-    orders = { arn = "arn:aws:lambda:us-east-1:111122223333:function:shop-prod-orders:live" }
-  }
-
-  routes = {
-    "GET /orders" = { authorizer = "iam", function = "orders" }
-  }
-
-  endpoint = { vpc_endpoints = { shop = "vpce-0a1b2c3d4e5f60718" } }
-}
-```
-
-### Complete Production Example
+The code: [`examples/main.tf`](examples/main.tf).
 
 Two APIs of a shop. All IDs and ARNs are placeholders.
 
@@ -432,295 +440,12 @@ function `shared-check`. The policy `platform-boundary` must exist.
 These cannot be combined: `routes` with `openapi`, `PRIVATE` with `rules` or `mutual_tls`, `mutual_tls` with `keep_default_endpoint`, `stream` with
 `cache_seconds`, and an own `role` with `managed_policy_arns` or `permissions_boundary_arn`. `canary` needs a version that is already published.
 
-```hcl
-terraform {
-  required_version = ">= 1.17.0"
-
-  required_providers {
-    aws = {
-      source  = "hashicorp/aws"
-      version = ">= 6.75.0"
-    }
-  }
-}
-
-provider "aws" {
-  region = local.region
-}
-
-locals {
-  account_id      = "111122223333"
-  shop_account    = "444455556666"
-  region          = "us-east-1"
-  alarm_topic_arn = "arn:aws:sns:${local.region}:${local.account_id}:shop-prod-orders-alarms"
-  certificate_arn = "arn:aws:acm:${local.region}:${local.account_id}:certificate/1a2b3c4d-1a2b-4c3d-8e4f-1a2b3c4d5e6f"
-
-  log_group_arns = [
-    "arn:aws:logs:${local.region}:${local.account_id}:log-group:/aws/vendedlogs/api-gateway/shop-prod-orders/rest-access*",
-    "arn:aws:logs:${local.region}:${local.account_id}:log-group:/aws/vendedlogs/api-gateway/shop-prod-orders/rest-execution",
-  ]
-}
-
-module "kms" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "orders-api"
-
-  key_policy_statements = {
-    logs = {
-      principals = { Service = ["logs.${local.region}.amazonaws.com"] }
-      actions    = ["kms:Encrypt", "kms:Decrypt", "kms:ReEncryptFrom", "kms:ReEncryptTo", "kms:GenerateDataKey", "kms:GenerateDataKeyWithoutPlaintext", "kms:DescribeKey"]
-      conditions = [{ test = "ArnLike", variable = "kms:EncryptionContext:aws:logs:arn", values = local.log_group_arns }]
-    }
-  }
-
-  service_principals = {
-    sns = {
-      service            = "sns.amazonaws.com"
-      actions            = ["kms:GenerateDataKey", "kms:Decrypt"]
-      source_accounts    = [local.account_id]
-      encryption_context = { "aws:sns:topicArn" = local.alarm_topic_arn }
-    }
-
-    alarms = {
-      service         = "cloudwatch.amazonaws.com"
-      actions         = ["kms:GenerateDataKey", "kms:Decrypt"]
-      source_accounts = [local.account_id]
-    }
-  }
-}
-
-module "alarm_topic" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "orders-alarms"
-  kms_key_arn = module.kms.arn
-  publishers  = { alarms = "arn:aws:cloudwatch:${local.region}:${local.account_id}:alarm:*" }
-}
-
-module "returns_queue" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sqs?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "returns"
-  kms_key_arn = module.kms.arn
-}
-
-module "orders_api" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/api-gateway/rest?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "orders"
-  description = "Orders of the shop"
-  tags        = { Team = "orders" }
-  encryption  = "customer_key"
-  kms_key_arn = module.kms.arn
-
-  functions = {
-    orders = { arn = "arn:aws:lambda:${local.region}:${local.account_id}:function:shop-prod-orders:live" }
-    chat   = { arn = "arn:aws:lambda:${local.region}:${local.account_id}:function:shop-prod-chat:live" }
-    check  = { arn = "arn:aws:lambda:${local.region}:${local.shop_account}:function:shared-check", create_permission = false }
-  }
-
-  authorizers = {
-    users    = { jwt = { issuers = [{ issuer = "https://identity.example.com/", audiences = ["api://orders"], claims = { department = "sales" } }], algorithms = ["RS256"] } }
-    staff    = { cognito = { user_pool_arns = ["arn:aws:cognito-idp:${local.region}:${local.account_id}:userpool/${local.region}_AbCdEfGhI"] } }
-    partners = { lambda = { function = "check", sources = ["header.X-Partner-Token"], cache_seconds = 60 } }
-  }
-
-  models = {
-    Order = jsonencode({
-      type       = "object"
-      required   = ["item", "count"]
-      properties = { item = { type = "string" }, count = { type = "integer", minimum = 1 } }
-    })
-  }
-
-  vpc_links = {
-    main = { subnet_ids = ["subnet-0a1b2c3d4e5f60718", "subnet-0a1b2c3d4e5f60719"], security_group_ids = ["sg-0a1b2c3d4e5f60718"] }
-  }
-
-  routes = {
-    "GET /health" = { authorizer = "none", mock = { body = jsonencode({ ok = true }) } }
-
-    "GET /orders" = {
-      authorizer           = "users"
-      scopes               = ["orders:read"]
-      function             = "orders"
-      operation_name       = "ListOrders"
-      description          = "Lists the orders of a customer."
-      parameters           = { "querystring.customer" = true, "querystring.page" = false }
-      cache_key_parameters = ["querystring.customer", "querystring.page"]
-      cache_seconds        = 60
-    }
-
-    "POST /orders" = {
-      authorizer      = "users"
-      scopes          = ["orders:write"]
-      function        = "orders"
-      body_model      = "Order"
-      timeout_seconds = 10
-      throttling      = { rate = 20, burst = 40 }
-    }
-
-    "POST /chat"               = { authorizer = "staff", function = "chat", stream = true, timeout_seconds = 300 }
-    "GET /partner/orders/{id}" = { authorizer = "partners", api_key_required = true, function = "orders" }
-    "GET /internal/orders"     = { authorizer = "iam", function = "orders" }
-    "ANY /catalog/{proxy+}"    = { authorizer = "none", http = { url = "https://catalog.example.com/{proxy}", headers = { X-From = "'orders-api'" } } }
-
-    "GET /stock/{id}" = {
-      authorizer = "users"
-      http = {
-        url               = "https://stock.example.com:443/items/{id}"
-        vpc_link          = "main"
-        load_balancer_arn = "arn:aws:elasticloadbalancing:${local.region}:${local.account_id}:loadbalancer/app/stock/0123456789abcdef"
-      }
-    }
-
-    "POST /returns" = { authorizer = "users", sqs = { queue_arn = module.returns_queue.arn, kms_key_arn = module.kms.arn } }
-    "POST /reports" = { authorizer = "staff", step_functions = { state_machine_arn = "arn:aws:states:${local.region}:${local.account_id}:stateMachine:shop-prod-reports" } }
-    "POST /reviews" = { authorizer = "users", event_bus = { arn = "arn:aws:events:${local.region}:${local.account_id}:event-bus/shop-prod", source = "shop.orders", detail_type = "ReviewWritten" } }
-
-    "GET /invoices/{id}" = {
-      authorizer = "staff"
-      aws_service = {
-        service          = "dynamodb"
-        action           = "GetItem"
-        actions          = ["dynamodb:GetItem"]
-        resources        = ["arn:aws:dynamodb:${local.region}:${local.account_id}:table/shop-prod-invoices"]
-        headers          = { Content-Type = "'application/x-amz-json-1.0'" }
-        request_template = jsonencode({ TableName = "shop-prod-invoices", Key = { id = { S = "$util.escapeJavaScript($input.params('id'))" } } })
-        responses        = { "2\\d{2}" = { status = 200, template = "$input.json('$.Item')" } }
-      }
-    }
-  }
-
-  cors = {
-    allow_origins     = ["https://shop.example.com"]
-    allow_headers     = ["Authorization", "Content-Type"]
-    allow_credentials = true
-    max_age_seconds   = 3600
-  }
-
-  gateway_responses = {
-    THROTTLED = { status = 429, headers = { Retry-After = "'5'" }, template = jsonencode({ message = "Too many requests" }) }
-  }
-
-  endpoint = {
-    type            = "REGIONAL"
-    ip_address_type = "dualstack"
-    security_policy = "SecurityPolicy_TLS13_1_2_PFS_PQ_2025_09"
-    strict          = true
-  }
-
-  access = {
-    principals      = [local.shop_account]
-    organization_id = "o-a1b2c3d4e5"
-    ip_ranges       = ["203.0.113.0/24", "2001:db8::/32"]
-  }
-
-  domain = {
-    name                  = "api.example.com"
-    certificate_arn       = local.certificate_arn
-    base_path             = "orders"
-    keep_default_endpoint = false
-    rules                 = { v2 = { priority = 10, base_path = "orders/v2", headers = { x-version = "2*" } } }
-  }
-
-  stage_name      = "live"
-  stage_variables = { color = "blue" }
-  throttling      = { rate = 200, burst = 400 }
-  cache           = { size = "0.5" }
-
-  api_key_source = "HEADER"
-
-  usage_plans = {
-    partners = {
-      description = "Limits for each partner"
-      rate        = 5
-      burst       = 10
-      quota       = { limit = 10000, period = "MONTH" }
-      api_key_ids = { acme = "a1b2c3d4e5" }
-    }
-  }
-
-  binary_media_types       = ["application/pdf"]
-  compress_above_bytes     = 1024
-  documentation            = { version = "2026-12-24", description = "First version" }
-  backend_certificate      = { create = true }
-  web_acl                  = { arn = "arn:aws:wafv2:${local.region}:${local.account_id}:regional/webacl/shop-prod/1a2b3c4d-1a2b-4c3d-8e4f-1a2b3c4d5e6f" }
-  xray_tracing             = true
-  detailed_metrics         = true
-  managed_policy_arns      = []
-  permissions_boundary_arn = "arn:aws:iam::${local.account_id}:policy/platform-boundary"
-
-  access_logs    = { create = true, retention_in_days = 30 }
-  execution_logs = { create = true, retention_in_days = 3, level = "ERROR", full_messages = false }
-
-  alarms = {
-    create        = true
-    sns_topic_arn = module.alarm_topic.arn
-    thresholds    = { server_errors = 0.01, few_requests = 5 }
-    disabled      = ["integration_latency"]
-  }
-}
-
-module "prices_api" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/api-gateway/rest?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "prices"
-  openapi = yamlencode({
-    openapi = "3.0.1"
-    info    = { title = "prices", version = "1.0" }
-    paths = {
-      "/prices" = {
-        get = {
-          responses = { "200" = { description = "Prices" } }
-          x-amazon-apigateway-integration = {
-            type       = "http_proxy"
-            httpMethod = "GET"
-            uri        = "https://prices.example.com"
-          }
-        }
-      }
-    }
-  })
-
-  endpoint = { type = "PRIVATE", vpc_endpoints = { shop = "vpce-0a1b2c3d4e5f60718" } }
-  access   = { vpc_endpoint_ids = ["vpce-0a1b2c3d4e5f60719"] }
-  domain   = { name = "prices.internal.example.com", certificate_arn = local.certificate_arn }
-}
-
-output "domain_target" {
-  description = "Name for the alias record of api.example.com."
-  value       = module.orders_api.domain_target
-}
-
-output "domain_zone_id" {
-  description = "Hosted zone ID for the same record."
-  value       = module.orders_api.domain_zone_id
-}
-
-output "version" {
-  description = "Note it before a canary."
-  value       = module.orders_api.version
-}
-```
-
 ## Inputs Specification
 
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | --- |
 | `application` | First part of the name. Lowercase letters, digits and `-` | `string` | `**Required**` | Yes |
-| `environment` | `dev`, `staging` or `prod`. Changes no default | `string` | `**Required**` | Yes |
+| `environment` | `sandbox`, `dev`, `test`, `qa`, `uat`, `staging`, `preprod` or `prod`. Changes no default | `string` | `**Required**` | Yes |
 | `name` | Last part of the name. All three together have at most 45 characters. One name for each REST API | `string` | `**Required**` | Yes |
 | `tags` | Extra tags, at most 46. `Application`, `Environment`, `Name` and `ManagedBy` always win | `map(string)` | `{}` | No |
 | `description` | What the API does | `string` | `"REST API"` | No |
@@ -733,7 +458,7 @@ output "version" {
 | `cors` | `{ allow_origins, allow_headers, allow_credentials = false, max_age_seconds = 3600 }`. A function or HTTP backend must send `Access-Control-Allow-Origin` itself. With several origins, errors of API Gateway have no header | `object({...})` | `null` | No |
 | `gateway_responses` | Type of error to `{ status, headers, template }` | `map(object({...}))` | `{}` | No |
 | `endpoint` | `{ type = "PRIVATE", vpc_endpoints = {}, ip_address_type = "dualstack", security_policy = null, strict = true }`. `PRIVATE` needs `vpc_endpoints`; `REGIONAL` and `EDGE` are open to the internet. See [TLS](#tls) and [Private API](#private-api) | `object({...})` | `**Required**` | Yes |
-| `access` | `{ principals = [], organization_id = null, ip_ranges = [], vpc_endpoint_ids = [], policy = { json } }` | `object({...})` | `{}` | No |
+| `access` | `{ principals = [], organization_ids = [], ip_ranges = [], vpc_endpoint_ids = [], policy = { json } }` | `object({...})` | `{}` | No |
 | `domain` | `{ name, create = true, id, certificate_arn, ownership_certificate_arn, base_path, keep_default_endpoint = false, other_routing_rules = false, rules, mutual_tls }`, see [Domain](#domain) | `object({...})` | `null` | No |
 | `stage_name` | Name of the stage, a part of the AWS address | `string` | `"live"` | No |
 | `stage_variables` | Values for templates and URLs. No secrets | `map(string)` | `{}` | No |
@@ -793,7 +518,7 @@ output "version" {
 | `backend_certificate.create` | A certificate ends after a year. Make a new one with `terraform apply -replace` on `aws_api_gateway_client_certificate.this[0]`, and let the backends trust both |
 | `access`, `endpoint.vpc_endpoints` | In place, and published in the same apply |
 
-#### Move from 3.1.0
+### Move from 3.1.0
 
 The released module `integration/api-gateway` made REST APIs. This module replaces it, at a new path. The API keeps its ID when its name
 stays the same, because the addresses of the API, stage, deployment and domain in the state are the same.
@@ -810,7 +535,7 @@ stays the same, because the addresses of the API, stage, deployment and domain i
 | Open to the internet | Private by default. **Set `endpoint = { type = "REGIONAL" }` to keep it on the internet** |
 | TLS 1.0 allowed at the default address | TLS 1.2 or newer. AWS advises `strict = false` in `endpoint` first, and `strict` after you looked at the traffic |
 
-#### What can fail
+### What can fail
 
 | You see | Cause | Do |
 | --- | --- | --- |
@@ -826,7 +551,7 @@ stays the same, because the addresses of the API, stage, deployment and domain i
 | 401 with a good token | `issuer` or `audiences` are not the same as in the token | Compare with `iss` and `aud` |
 | The private backend fails after a long pause | AWS puts a VPC link to sleep after 60 days without traffic | Call again after some minutes |
 
-#### Quotas
+### Quotas
 
 | Quota | Default | Can be raised |
 | --- | --- | --- |
@@ -844,7 +569,7 @@ stays the same, because the addresses of the API, stage, deployment and domain i
 All quotas: [for the account](https://docs.aws.amazon.com/apigateway/latest/developerguide/limits.html) and
 [for REST APIs](https://docs.aws.amazon.com/apigateway/latest/developerguide/api-gateway-execution-service-limits-table.html).
 
-#### Sandbox test
+### Sandbox test
 
 `tests/sandbox` publishes an API, adds each kind of route, authorizer and log, then a canary. How to run it:
 [module standard, file 07](../../../../../docs/module-standard/07-verification-and-rollout.md#run-the-sandbox-test).
@@ -857,15 +582,15 @@ All quotas: [for the account](https://docs.aws.amazon.com/apigateway/latest/deve
 
 ## AWS References
 
-- REST or HTTP: https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-vs-rest.html
-- JWT authorizers: https://docs.aws.amazon.com/apigateway/latest/developerguide/rest-api-jwt-authorizer.html
-- TLS policies: https://docs.aws.amazon.com/apigateway/latest/developerguide/apigateway-security-policies-list.html
-- VPC links V2: https://docs.aws.amazon.com/apigateway/latest/developerguide/apigateway-vpc-links-v2.html
-- Policies and sign-in together: https://docs.aws.amazon.com/apigateway/latest/developerguide/apigateway-authorization-flow.html
-- Routing rules: https://docs.aws.amazon.com/apigateway/latest/developerguide/rest-api-routing-mode.html
-- Private domains: https://docs.aws.amazon.com/apigateway/latest/developerguide/apigateway-private-custom-domains.html
-- Execution logs: https://docs.aws.amazon.com/apigateway/latest/developerguide/rest-api-execution-logging.html
-- Streaming: https://docs.aws.amazon.com/apigateway/latest/developerguide/response-transfer-mode.html
-- Roles without `aws:SourceArn`: https://docs.aws.amazon.com/apigateway/latest/developerguide/cross-service-confused-deputy-prevention.html
-- Recommended alarms: https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/Best_Practice_Recommended_Alarms_AWS_Services.html
-- AgentCore Gateway (MCP): https://docs.aws.amazon.com/apigateway/latest/developerguide/mcp-server.html
+- REST or HTTP: <https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-vs-rest.html>
+- JWT authorizers: <https://docs.aws.amazon.com/apigateway/latest/developerguide/rest-api-jwt-authorizer.html>
+- TLS policies: <https://docs.aws.amazon.com/apigateway/latest/developerguide/apigateway-security-policies-list.html>
+- VPC links V2: <https://docs.aws.amazon.com/apigateway/latest/developerguide/apigateway-vpc-links-v2.html>
+- Policies and sign-in together: <https://docs.aws.amazon.com/apigateway/latest/developerguide/apigateway-authorization-flow.html>
+- Routing rules: <https://docs.aws.amazon.com/apigateway/latest/developerguide/rest-api-routing-mode.html>
+- Private domains: <https://docs.aws.amazon.com/apigateway/latest/developerguide/apigateway-private-custom-domains.html>
+- Execution logs: <https://docs.aws.amazon.com/apigateway/latest/developerguide/rest-api-execution-logging.html>
+- Streaming: <https://docs.aws.amazon.com/apigateway/latest/developerguide/response-transfer-mode.html>
+- Roles without `aws:SourceArn`: <https://docs.aws.amazon.com/apigateway/latest/developerguide/cross-service-confused-deputy-prevention.html>
+- Recommended alarms: <https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/Best_Practice_Recommended_Alarms_AWS_Services.html>
+- AgentCore Gateway (MCP): <https://docs.aws.amazon.com/apigateway/latest/developerguide/mcp-server.html>

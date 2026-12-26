@@ -5,7 +5,58 @@ Creates one S3 bucket and everything that is set on it: encryption, access, clea
 A normal bucket needs only `application`, `environment`, `name` and `kms_key_arn`. It is then private, encrypted with your
 key and reachable only by HTTPS. Old versions of files stay for 30 days.
 
-### Architecture & Managed Resources
+## At a glance
+
+| Fact | Value |
+| --- | --- |
+| Layer | `data` |
+| Create it | One for each kind of data: uploads, exports, logs |
+| Price while idle | Storage only |
+
+## Connects to
+
+| Input | From | What for |
+| --- | --- | --- |
+| `access_points[*].allow[*].principal_arns` | `security/iam/role` `arn` | Who may use this entrance |
+| `access_grants.grants[*].principal_arn` | `security/iam/role` `arn` | Who gets this folder |
+| `kms_key_arn` | `security/kms` `arn` | Encrypts the files |
+| `access_points[*].vpc.id` | `network/vpc` `id` | An entrance only for this network |
+| `access_grants.instance_arn` | `account-settings/s3` `access_grants_instance_arn` | Folders for people and groups |
+| `notifications.queues[*].arn` | `integration/sqs` `ready_arn` | A message for each new file |
+| `notifications.topics[*].arn` | `integration/sns` `ready_arn` | The same, for several receivers |
+| `notifications.functions[*].arn` | `compute/lambda` `alias_arn` | Runs code for each new file |
+| `replication[*].bucket_arn` | `storage/s3/standard` `arn` | A copy in another Region or account |
+| `replication_sources[*].role_arn` | `storage/s3/standard` `replication_role_arn` | On the target of a copy: who may write |
+| `access_logs.bucket.name` | `storage/s3/standard` `name` | A log of each request |
+| `backup.plan_id` | `storage/backup` `plan_ids` | Backups that nobody can delete |
+| `backup.role_arn` | `storage/backup` `role_arn` | The role for these backups |
+| `alarms.sns_topic_arn` | `integration/sns` `arn` | Who gets the alarms |
+| `alerts[*].sns_topic_arn` | `integration/sns` `arn` | Who hears of a failed copy |
+
+## Used by
+
+| Output | Goes to |
+| --- | --- |
+| `arn` | 30 inputs of other modules, such as `account-settings/s3` `storage_lens[*].export.bucket.arn`, `ai/knowledge-base` `data_sources[*].connector.certificate.bucket_arn`, `ai/knowledge-base` `data_sources[*].s3.bucket_arn`, `ai/knowledge-base` `data_sources[*].transformation.bucket_arn`, `ai/knowledge-base` `image_storage.bucket_arn`, `analytics/athena` `access.buckets[*].arn`, `analytics/firehose` `bucket.arn`, `analytics/glue` `jobs[*].access.read_s3`. All are in `catalog.json` |
+| `bucket_regional_domain_name` | `network/cloudfront` `origins[*].domain_name` |
+| `id` | `account-settings/ssm` `session_manager.output.bucket_name`, `security/ssm/node-management` `maintenance_windows[*].tasks[*].output.bucket_name`, `security/ssm/patching` `patching.output.bucket_name` |
+| `name` | 15 inputs of other modules, such as `analytics/opensearch/domain` `packages[*].bucket`, `analytics/pipeline` `triggers[*].s3.bucket`, `compute/batch` `events[*].pattern`, `compute/lambda` `code.s3.bucket`, `database/dynamodb` `import_from_s3.bucket`, `network/arc` `region_switch_plans[*].report.bucket_name`, `network/load-balancer` `logs.access.bucket`, `network/load-balancer` `trust_stores[*].bucket`. All are in `catalog.json` |
+| `reader_policy_json` | `compute/lambda-microvm` `execution_role.inline_policies`, `security/iam/group` `inline_policies[*].json`, `security/iam/user` `inline_policies[*].json` |
+| `ready` | 14 inputs of other modules, such as `account-settings/bedrock` `invocation_logs.large_data_bucket.name`, `account-settings/bedrock` `invocation_logs.s3_bucket.name`, `account-settings/sns` `usage_report_bucket_name`, `analytics/athena` `results.bucket_arn`, `compute/lambda-microvm` `code.bucket`, `compute/lambda-web` `revisions[*].code.bucket`, `network/global-accelerator` `flow_logs.s3_bucket`, `observability/cloudwatch/network-monitoring` `internet_monitors[*].s3_delivery.bucket_name`. All are in `catalog.json` |
+| `replication_role_arn` | `storage/s3/standard` `replication_sources[*].role_arn` |
+| `writer_policy_json` | `compute/batch` `job_definitions[*].inline_policies`, `compute/ec2` `inline_policies`, `compute/ecs` `services[*].inline_policies`, `compute/eks` `apps[*].inline_policies`, `compute/lambda` `inline_policies`, `compute/lambda-web` `execution_role.inline_policies`, `security/iam/role` `inline_policies[*].json` |
+
+## Values by environment
+
+| Input | dev | uat | preprod | prod |
+| --- | --- | --- | --- | --- |
+| `force_destroy` | `true` | `false` | `false` | `false` |
+| `retention.delete_old_versions_after_days` | `7` | `30` | `30` | `90` |
+| `alarms.create` | `false` | `true` | `true` | `true` |
+
+Public access stays blocked, and versions stay on, in every environment. In prod add `backup`, and `replication` when the data must survive a lost Region.
+
+## Architecture & Managed Resources
 
 ```mermaid
 flowchart LR
@@ -47,11 +98,11 @@ flowchart LR
 | `aws_backup_selection.this[0]` | When asked | `backup` |
 | `aws_s3_bucket_metric.this[0]`, `module.alarms` | When asked | `alarms` |
 
-#### Choosing inputs
+### Choosing inputs
 
 | You need | Use |
 | --- | --- |
-| A private bucket for an app | Only the four inputs. See the [minimal example](#minimal-working-example) |
+| A private bucket for an app | Only the inputs that are required |
 | A bucket for logs of AWS services | [`log_delivery`](#log-buckets), `versioning = false`, `retention` |
 | Files that everybody can download | [`public_read`](#public-files) with `encryption = "aws_key"` |
 | A website | A private bucket and `network/cloudfront`, or `hosting/amplify` |
@@ -64,7 +115,7 @@ flowchart LR
 | Files that nobody can delete for some time | [`object_lock`](#object-lock) |
 | Delete or move files after some days | [`retention`, `lifecycle_rules`](#clean-up) |
 
-#### Name of the bucket
+### Name of the bucket
 
 The name is `<application>-<environment>-<name>-<account>-<region>-an`, such as `shop-prod-uploads-111122223333-us-east-1-an`.
 Take it from the output `name`.
@@ -81,7 +132,7 @@ Take it from the output `name`.
 - Bahrain (`me-south-1`) and UAE (`me-central-1`) have only `global`.
 - **Every change of the name replaces the bucket.** See [Lifecycle and recreation](#lifecycle-and-recreation).
 
-#### Encryption
+### Encryption
 
 | `encryption` | New files are encrypted with | `kms_key_arn` | Use it for |
 | --- | --- | --- | --- |
@@ -104,9 +155,10 @@ Take it from the output `name`.
 | `log_delivery` with `config` | `config.amazonaws.com` | `kms:Decrypt`, `kms:GenerateDataKey` | `aws:SourceAccount` |
 | `log_delivery` with `s3_inventory` | `s3.amazonaws.com` | `kms:GenerateDataKey` | `aws:SourceAccount` |
 | `access_logs.create` | `logs.<region>.amazonaws.com` | As `delivery.logs.amazonaws.com` | `kms:EncryptionContext:aws:logs:arn` |
+| Another account reads the files | That account | `kms:Decrypt`. A key of its own for these files, see [Share files with a partner](#share-files-with-a-partner) | `kms:ViaService` = `s3.<region>.amazonaws.com` |
 | `replication` to another account | The account of the source, in the key of the **target** | `kms:Encrypt`, `kms:Decrypt` | `aws:PrincipalArn` = `replication_role_arn` |
 
-#### Clean-up
+### Clean-up
 
 `retention` covers most buckets:
 
@@ -142,7 +194,7 @@ lifecycle_rules = {
 - `archive_tiers` is only for files that are already in `INTELLIGENT_TIERING`. Files that nobody opens move to an archive, and
   must then be restored before you can read them.
 
-#### Who gets in
+### Who gets in
 
 By default only IAM policies of your own account give access. `policy_statements` lets others in:
 
@@ -169,7 +221,45 @@ policy_statements = {
 - The outputs `bucket_policy_statements` of `security/guardduty` and `security/macie` fit here.
 - Another account also needs an IAM policy for its own role, and with `customer_key` a statement in your key.
 
-#### Public files
+### Share files with a partner
+
+A company with its own account and organization reads your files. Put them into a bucket of their own with a key of its own, because the partner may read
+everything that this key encrypts:
+
+```hcl
+module "shared_key" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
+
+  application = "shop"
+  environment = "prod"
+  name        = "shared"
+
+  key_policy_statements = {
+    partner = {
+      principals = { AWS = ["arn:aws:iam::444455556666:root"] }
+      actions    = ["kms:Decrypt"]
+      conditions = [{ test = "StringEquals", variable = "kms:ViaService", values = ["s3.eu-west-1.amazonaws.com"] }]
+    }
+  }
+}
+```
+
+And in the bucket, with `kms_key_arn = module.shared_key.arn`:
+
+```hcl
+policy_statements = {
+  Partner = {
+    actions    = ["s3:GetObject", "s3:ListBucket"]
+    principals = [{ type = "AWS", identifiers = ["arn:aws:iam::444455556666:root"] }]
+  }
+}
+```
+
+- `:root` is the whole account: its administrators choose the role. Name one role in place of it when the partner gives you its ARN.
+- The partner gives its role `s3:GetObject` and `s3:ListBucket` on the bucket, and `kms:Decrypt` on the key.
+- **Do this only where the partner needs it.** Test data in a lower environment must not be real data.
+
+### Public files
 
 `public_read = { paths = ["public/*"] }` lets everybody on the internet read these files, by HTTPS link:
 `https://<bucket_regional_domain_name>/public/logo.png`.
@@ -180,7 +270,7 @@ policy_statements = {
   blocks public access, this bucket stays private, and the apply fails with `AccessDenied`. There is no exception for one
   bucket. Use `network/cloudfront` with a private bucket, or an account without the block.
 
-#### Log buckets
+### Log buckets
 
 `log_delivery` lets AWS services write into this bucket. Each statement is limited to your account, or to
 `log_source_accounts` too.
@@ -207,7 +297,7 @@ log_delivery = ["alb", "vpc_flow_logs", "s3_access_logs"]
 - Canaries, Firehose and Athena write with an IAM role and need nothing here.
 - Do not send the access logs of a log bucket to itself: each log makes a new one.
 
-#### Access points
+### Access points
 
 An access point is one more name for the bucket, with its own rules. Use it when several teams share a bucket, or when a team may
 come only from one VPC.
@@ -236,7 +326,7 @@ access_points = {
 - `access_point_accounts` lets another account create an access point for your bucket, with `aws_s3_access_point` and
   `bucket_account_id`. That account decides who uses it.
 
-#### Access Grants
+### Access Grants
 
 With S3 Access Grants you give a folder to a role, or to a **person or group of your company directory**, without a long bucket policy. The app asks AWS for access and gets keys for a short time that open only that folder.
 
@@ -257,7 +347,7 @@ With S3 Access Grants you give a folder to a role, or to a **person or group of 
 - Each bucket has one location, `s3://<bucket>/`. A location that somebody made by hand for the same bucket stops the apply.
 - Other accounts also need `account_ids` in `account-settings/s3`.
 
-#### Copies (replication)
+### Copies (replication)
 
 `replication` copies new files to another bucket. Call the module once for each bucket.
 
@@ -291,14 +381,14 @@ replication = {
   a circle: `ready` does not wait for replication, and `replication_role_arn` is built from the name.
 - `replication_sources = { shop = { role_arn = module.source.replication_role_arn } }` lets the role in before it exists: the policy
   names the account and has a condition on `aws:PrincipalArn`. The key policy of the target can do the same, as in the
-  [complete example](#complete-production-example).
+  [complete example](examples/main.tf).
 - **Files that were there before are not copied.** Start S3 Batch Replication by hand for them.
 - Files keep their kind of encryption. With `aws_key`, files that a client encrypted with a KMS key are not copied.
 - With `object_lock`, the target needs it too. A version that you delete by its ID stays in the target.
 - `replication_role` adds policies and a boundary to the role, or takes your own with `role = { arn }`. It needs the rights in
   [this AWS page](https://docs.aws.amazon.com/AmazonS3/latest/userguide/setting-repl-config-perm-overview.html).
 
-#### Object Lock
+### Object Lock
 
 A locked version cannot be changed or deleted before its time is over.
 
@@ -310,7 +400,7 @@ A locked version cannot be changed or deleted before its time is over.
 
 **It cannot be turned off again**, and versioning can then not be paused. Try `GOVERNANCE` with one day first.
 
-#### Notifications
+### Notifications
 
 | You want | Use |
 | --- | --- |
@@ -320,12 +410,12 @@ A locked version cannot be changed or deleted before its time is over.
 - `events` is `["s3:ObjectCreated:*"]` by default.
 - S3 refuses two targets for the same event when their `prefix` and `suffix` overlap.
 - For functions the module gives S3 the right to call them. The policy of a queue or topic must allow `s3.amazonaws.com`, and its
-  key too: use `producers` of `integration/sqs` and `publishers` of `integration/sns` with the output `arn`.
+  key too: use `producers` of `integration/sqs` and `publishers` of `integration/sns` with the ARN of the bucket.
 - **The policy must be there first.** Take `ready_arn` of `integration/sqs` and `integration/sns` for the queue or topic: it waits for the
   policy.
 - This module owns all notifications of the bucket. What you add by hand is removed.
 
-#### Access logs
+### Access logs
 
 A line for each request to the bucket, off by default. Both can be on.
 
@@ -336,7 +426,7 @@ A line for each request to the bucket, off by default. Both can be on.
 
 AWS delivers the logs within a few hours, and does not promise every line. Use a CloudTrail trail with data events for an audit.
 
-#### Alarms and alerts
+### Alarms and alerts
 
 Both are off by default. Alarms watch a number, alerts report a single file.
 
@@ -362,7 +452,7 @@ Both are off by default. Alarms watch a number, alerts report a single file.
 - The topic needs `publishers = { alarms = "arn:aws:cloudwatch:<region>:<account>:alarm:*", bucket = module.<bucket>.arn }`, and its
   key must allow `cloudwatch.amazonaws.com` and `s3.amazonaws.com`. The complete example has both.
 
-#### Accounts and Regions
+### Accounts and Regions
 
 | Need | How |
 | --- | --- |
@@ -371,7 +461,7 @@ Both are off by default. Alarms watch a number, alerts report a single file.
 | Create it in another Region | One call for each Region, with its provider and a key of that Region. The name has the Region, so the same inputs work |
 | Copy it to other Regions | `replication`, to a second call of this module |
 
-#### What this module cannot set
+### What this module cannot set
 
 The Terraform provider has no argument for these settings (checked with 6.75.0 on 2026-12-24).
 
@@ -383,7 +473,7 @@ The Terraform provider has no argument for these settings (checked with 6.75.0 o
 | The matching key of a multi-Region KMS key in a replication rule | Console. Or name the key with `kms_key_arn` |
 | Copies of files that were there before | [S3 Batch Replication](https://docs.aws.amazon.com/AmazonS3/latest/userguide/s3-batch-replication-batch.html) |
 
-#### Not covered
+### Not covered
 
 | Left out | Why |
 | --- | --- |
@@ -397,7 +487,7 @@ The Terraform provider has no argument for these settings (checked with 6.75.0 o
 | Object Lambda | Closed to new customers |
 | MFA delete | Only the root user can set it, and lifecycle rules then do not work |
 
-### Security & Compliance Guardrails
+## Security & Compliance Guardrails
 
 - **Private by default.** Public access is blocked, ACLs are off, and only `public_read` opens the bucket, for reading.
 - **HTTPS only, with TLS 1.2 or newer.** `min_tls_version = "1.3"` refuses older clients.
@@ -417,7 +507,7 @@ The scanner `trivy` reports four rules that are a choice of the caller here, so 
 | `AWS-0089` | `aws_s3_bucket.this` | Access logs cost money, so they are off by default: `access_logs` |
 | `AWS-0090` | `aws_s3_bucket_versioning.this` | Versions are on by default. Log buckets do not need them |
 
-#### Baseline features
+### Baseline features
 
 | Feature | Behaviour |
 | --- | --- |
@@ -443,24 +533,9 @@ The scanner `trivy` reports four rules that are a choice of the caller here, so 
 Tested with Terraform 1.17.3 and provider 6.75.0, without AWS: the sandbox test has not run yet. On 2026-12-24
 nothing in this module was on the AWS maintenance, sunset or shutdown lists.
 
-## Usage Examples
+## Usage Example
 
-### Minimal Working Example
-
-A private bucket with your key, versions and clean-up. Create the key with `security/kms`.
-
-```hcl
-module "uploads" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/s3/standard?ref=<version>"
-
-  application = "shop"
-  environment = "dev"
-  name        = "uploads"
-  kms_key_arn = "arn:aws:kms:us-east-1:111122223333:key/11111111-2222-4333-8444-555555555555"
-}
-```
-
-### Complete Production Example
+The code: [`examples/main.tf`](examples/main.tf).
 
 A shop with every input of the module. All buckets are created in one apply:
 
@@ -482,428 +557,12 @@ These cannot be combined in one bucket:
 | `replication`, `replication_sources`, `backup` | `versioning = false` |
 | `replication_role.managed_policy_arns` | `replication_role.role` |
 
-```hcl
-terraform {
-  required_version = ">= 1.17.0"
-
-  required_providers {
-    aws = {
-      source  = "hashicorp/aws"
-      version = ">= 6.75.0"
-    }
-  }
-}
-
-provider "aws" {
-  region = "us-east-1"
-}
-
-provider "aws" {
-  alias  = "ireland"
-  region = "eu-west-1"
-}
-
-provider "aws" {
-  alias  = "vault"
-  region = "us-east-1"
-
-  assume_role {
-    role_arn = "arn:aws:iam::444455556666:role/terraform"
-  }
-}
-
-module "kms" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "files"
-
-  key_policy_statements = {
-    access-logs = {
-      principals = { Service = ["logs.us-east-1.amazonaws.com"] }
-      actions = [
-        "kms:Encrypt", "kms:Decrypt", "kms:ReEncryptFrom", "kms:ReEncryptTo", "kms:GenerateDataKey",
-        "kms:GenerateDataKeyWithoutPlaintext", "kms:DescribeKey",
-      ]
-      conditions = [
-        { test = "ArnLike", variable = "kms:EncryptionContext:aws:logs:arn", values = ["arn:aws:logs:us-east-1:111122223333:*"] },
-      ]
-    }
-
-    partner = {
-      principals = { AWS = ["777788889999"] }
-      actions    = ["kms:Decrypt", "kms:GenerateDataKey"]
-    }
-
-    organization = {
-      principals = { AWS = ["*"] }
-      actions    = ["kms:Decrypt"]
-      conditions = [{ test = "StringEquals", variable = "aws:PrincipalOrgID", values = ["o-a1b2c3d4e5"] }]
-    }
-  }
-
-  service_principals = {
-    alarms = {
-      service         = "cloudwatch.amazonaws.com"
-      actions         = ["kms:Decrypt", "kms:GenerateDataKey"]
-      source_accounts = ["111122223333"]
-    }
-
-    alerts = {
-      service         = "s3.amazonaws.com"
-      actions         = ["kms:Decrypt", "kms:GenerateDataKey"]
-      source_accounts = ["111122223333"]
-    }
-  }
-}
-
-module "kms_ireland" {
-  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-  providers = { aws = aws.ireland }
-
-  application = "shop"
-  environment = "prod"
-  name        = "files"
-}
-
-module "kms_vault" {
-  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-  providers = { aws = aws.vault }
-
-  application = "shop"
-  environment = "prod"
-  name        = "vault"
-
-  key_policy_statements = {
-    copies = {
-      principals = { AWS = ["111122223333"] }
-      actions    = ["kms:Encrypt", "kms:Decrypt"]
-      conditions = [{ test = "ArnEquals", variable = "aws:PrincipalArn", values = [module.uploads.replication_role_arn] }]
-    }
-  }
-}
-
-module "alerts" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "file-alerts"
-  kms_key_arn = module.kms.arn
-
-  publishers = {
-    alarms = "arn:aws:cloudwatch:us-east-1:111122223333:alarm:*"
-    bucket = module.uploads.arn
-  }
-}
-
-module "analysts" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "analysts"
-
-  trusted_principals = {
-    own-account = { account_ids = ["111122223333"] }
-  }
-
-  inline_policies = {
-    read-files = {
-      statements = {
-        Files = {
-          actions   = ["s3:GetObject", "s3:ListBucket"]
-          resources = [module.uploads.access_point_arns["reports"], "${module.uploads.access_point_arns["reports"]}/object/*"]
-        }
-        Key = {
-          actions   = ["kms:Decrypt"]
-          resources = [module.kms.arn]
-        }
-      }
-    }
-  }
-}
-
-module "uploads" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/s3/standard?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "uploads"
-  tags        = { Team = "shop" }
-
-  bucket_namespace = "account-regional"
-  force_destroy    = false
-  encryption       = "customer_key"
-  kms_key_arn      = module.kms.arn
-  min_tls_version  = "1.2"
-  versioning       = true
-
-  retention = {
-    delete_old_versions_after_days = 60
-    keep_old_versions              = 3
-    abort_uploads_after_days       = 3
-  }
-
-  lifecycle_rules = {
-    exports = {
-      prefix                         = "exports/"
-      tags                           = { Keep = "no" }
-      delete_after_days              = 14
-      delete_old_versions_after_days = 1
-    }
-
-    invoices = {
-      prefix                       = "invoices/"
-      larger_than_bytes            = 131072
-      move_after_days              = { STANDARD_IA = 30, GLACIER_IR = 90, DEEP_ARCHIVE = 365 }
-      move_old_versions_after_days = { GLACIER_IR = 7 }
-      delete_after_days            = 3650
-    }
-
-    pictures = {
-      prefix          = "pictures/"
-      move_after_days = { INTELLIGENT_TIERING = 0 }
-    }
-  }
-
-  archive_tiers = {
-    pictures = {
-      prefix                  = "pictures/"
-      archive_after_days      = 180
-      deep_archive_after_days = 365
-    }
-  }
-
-  object_lock = {
-    mode = "GOVERNANCE"
-    days = 7
-  }
-
-  policy_statements = {
-    ReadFromOrganization = {
-      actions           = ["s3:GetObject"]
-      resource_suffixes = ["/shared/*"]
-      principals        = [{ type = "AWS", identifiers = ["*"] }]
-      conditions        = [{ test = "StringEquals", variable = "aws:PrincipalOrgID", values = ["o-a1b2c3d4e5"] }]
-    }
-  }
-
-  access_points = {
-    reports = {
-      vpc = { id = "vpc-0123456789abcdef0" }
-
-      allow = {
-        analysts = { principal_arns = [module.analysts.arn], prefix = "reports/", access = "read" }
-      }
-    }
-
-    partner = {
-      policy_statements = {
-        PartnerUpload = {
-          actions           = ["s3:PutObject"]
-          resource_suffixes = ["/partner/*"]
-          principals        = [{ type = "AWS", identifiers = ["arn:aws:iam::777788889999:role/upload"] }]
-          conditions        = [{ test = "IpAddress", variable = "aws:SourceIp", values = ["203.0.113.0/24"] }]
-        }
-      }
-    }
-  }
-
-  access_grants = {
-    instance_arn = "arn:aws:s3:us-east-1:111122223333:access-grants/default"
-
-    grants = {
-      finance    = { directory_group = "finance-analysts", path = "reports/", access = "read" }
-      nightly    = { principal_arn = "arn:aws:iam::111122223333:role/nightly", path = "exports/", access = "read_write" }
-      price-list = { directory_user = "ana@example.com", path = "shared/prices.csv", one_file = true }
-    }
-
-    managed_policy_arns      = []
-    permissions_boundary_arn = "arn:aws:iam::111122223333:policy/platform-boundary"
-  }
-
-  access_point_accounts = {
-    science = { account_id = "777788889999", access = "read", prefix = "science/" }
-  }
-
-  cors_rules = {
-    website = {
-      origins         = ["https://www.example.com"]
-      methods         = ["GET", "PUT"]
-      headers         = ["*"]
-      expose_headers  = ["ETag"]
-      max_age_seconds = 3600
-    }
-  }
-
-  replication = {
-    ireland = {
-      bucket_arn     = module.uploads_ireland.ready.arn
-      kms_key_arn    = module.kms_ireland.arn
-      delete_markers = true
-      two_way        = true
-      time_control   = true
-    }
-
-    vault = {
-      bucket_arn    = module.vault.ready.arn
-      kms_key_arn   = module.kms_vault.arn
-      account_id    = "444455556666"
-      prefix        = "invoices/"
-      tags          = { Class = "legal" }
-      storage_class = "GLACIER_IR"
-      metrics       = true
-    }
-  }
-
-  replication_role = {
-    managed_policy_arns      = ["arn:aws:iam::111122223333:policy/replication-extra"]
-    permissions_boundary_arn = "arn:aws:iam::111122223333:policy/boundary"
-  }
-
-  notifications = {
-    eventbridge = true
-
-    queues = {
-      invoices = { arn = "arn:aws:sqs:us-east-1:111122223333:invoices", prefix = "invoices/", suffix = ".pdf" }
-    }
-
-    topics = {
-      deleted = { arn = "arn:aws:sns:us-east-1:111122223333:deleted-files", events = ["s3:ObjectRemoved:*"] }
-    }
-
-    functions = {
-      thumbnails = { arn = "arn:aws:lambda:us-east-1:111122223333:function:thumbnails:live", prefix = "pictures/" }
-    }
-  }
-
-  access_logs = {
-    create            = true
-    retention_in_days = 3
-    bucket            = { name = module.logs.ready.name, prefix = "s3/" }
-  }
-
-  inventories = {
-    all-files = {
-      frequency    = "Weekly"
-      format       = "Parquet"
-      old_versions = true
-      fields       = ["Size", "StorageClass", "ReplicationStatus", "ObjectLockRetainUntilDate"]
-      bucket       = { arn = module.logs.ready.arn, prefix = "inventory" }
-    }
-  }
-
-  transfer_acceleration = true
-  abac                  = true
-
-  backup = {
-    plan_id  = "11111111-2222-4333-8444-555555555555"
-    role_arn = "arn:aws:iam::111122223333:role/aws-backup"
-  }
-
-  alarms = {
-    create        = true
-    sns_topic_arn = module.alerts.arn
-    disabled      = ["client_errors"]
-    thresholds    = { server_errors = 2, first_byte_latency = 500, bucket_size = 1024 }
-  }
-
-  alerts = {
-    copies = {
-      sns_topic_arn = module.alerts.arn
-      events        = ["replication_failed", "replication_late"]
-    }
-  }
-}
-
-module "uploads_ireland" {
-  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/s3/standard?ref=<version>"
-  providers = { aws = aws.ireland }
-
-  application = "shop"
-  environment = "prod"
-  name        = "uploads"
-  kms_key_arn = module.kms_ireland.arn
-  object_lock = { mode = "GOVERNANCE", days = 7 }
-
-  replication = {
-    virginia = {
-      bucket_arn     = module.uploads.ready.arn
-      kms_key_arn    = module.kms.arn
-      delete_markers = true
-      two_way        = true
-    }
-  }
-}
-
-module "vault" {
-  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/s3/standard?ref=<version>"
-  providers = { aws = aws.vault }
-
-  application = "shop"
-  environment = "prod"
-  name        = "vault"
-  kms_key_arn = module.kms_vault.arn
-  object_lock = { mode = "GOVERNANCE", days = 7 }
-
-  replication_sources = {
-    shop = { role_arn = module.uploads.replication_role_arn }
-  }
-}
-
-module "logs" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/s3/standard?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "logs"
-  encryption  = "aws_key"
-  versioning  = false
-  retention   = { delete_after_days = 3 }
-
-  log_delivery        = ["alb", "cloudtrail", "config", "nlb", "s3_access_logs", "s3_inventory", "vpc_flow_logs"]
-  log_source_accounts = ["444455556666"]
-}
-
-module "waf_logs" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/s3/standard?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "waf-logs"
-  bucket_name = "aws-waf-logs-shop-prod"
-  encryption  = "aws_key"
-  versioning  = false
-  retention   = { delete_after_days = 3 }
-
-  log_delivery = ["waf"]
-}
-
-module "downloads" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/s3/standard?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "downloads"
-  encryption  = "aws_key"
-  public_read = { paths = ["public/*"] }
-}
-
-output "uploads_bucket" {
-  description = "Name of the bucket for the settings of the app."
-  type        = string
-  value       = module.uploads.name
-}
-```
-
 ## Inputs Specification
 
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | --- |
 | `application` | First part of the name. Lowercase letters, digits and `-`. | `string` | `**Required**` | Yes |
-| `environment` | `dev`, `staging` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
+| `environment` | `sandbox`, `dev`, `test`, `qa`, `uat`, `staging`, `preprod` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
 | `name` | Last part of the name. Lowercase letters, digits and `-`. | `string` | `**Required**` | Yes |
 | `tags` | Extra tags, at most 46. `Application`, `Environment`, `Name` and `ManagedBy` always win. | `map(string)` | `{}` | No |
 | `bucket_name` | Replaces `<application>-<environment>-<name>`. See [Name](#name-of-the-bucket). | `string` | `null` | No |
@@ -946,6 +605,8 @@ output "uploads_bucket" {
 | `name` | Name with its end, for the settings of an app. The same as `id`. | No |
 | `ready` | `{ name, arn }`, only when policy, versions, encryption and Object Lock are set. For services that send logs, and for `replication`, `inventories` and `access_logs` of other buckets. | No |
 | `bucket_regional_domain_name` | DNS name, for the origin of `network/cloudfront`. | No |
+| `reader_policy_json` | Policy for a role of this account that lists and reads every file, with the key. For `inline_policies` of `security/iam/role` and of the compute modules. | No |
+| `writer_policy_json` | The same, and writes and deletes files. It cannot delete old versions. | No |
 | `replication_role_arn` | Role that copies files, for `replication_sources` and the key policy of the target. Known before the role exists, and also without `replication`. | No |
 | `access_point_arns` | Label of `access_points` to ARN. For the IAM policies of `security/iam/role`, and for apps in place of the bucket name. | No |
 | `alarm_arns` | Alarm key to ARN. For a composite alarm. | No |
@@ -995,10 +656,10 @@ feature. How to run it:
 
 ## AWS References
 
-- Names: https://docs.aws.amazon.com/AmazonS3/latest/userguide/gpbucketnamespaces.html
-- Public access: https://docs.aws.amazon.com/AmazonS3/latest/userguide/access-control-block-public-access.html
-- Bucket keys: https://docs.aws.amazon.com/AmazonS3/latest/userguide/bucket-key.html
-- Lifecycle rules: https://docs.aws.amazon.com/AmazonS3/latest/userguide/intro-lifecycle-rules.html
+- Names: <https://docs.aws.amazon.com/AmazonS3/latest/userguide/gpbucketnamespaces.html>
+- Public access: <https://docs.aws.amazon.com/AmazonS3/latest/userguide/access-control-block-public-access.html>
+- Bucket keys: <https://docs.aws.amazon.com/AmazonS3/latest/userguide/bucket-key.html>
+- Lifecycle rules: <https://docs.aws.amazon.com/AmazonS3/latest/userguide/intro-lifecycle-rules.html>
 - Log senders: [ALB](https://docs.aws.amazon.com/elasticloadbalancing/latest/application/enable-access-logging.html),
   [NLB](https://docs.aws.amazon.com/elasticloadbalancing/latest/network/enable-access-logs.html),
   [S3](https://docs.aws.amazon.com/AmazonS3/latest/userguide/enable-server-access-logging.html),
@@ -1007,10 +668,10 @@ feature. How to run it:
   [Config](https://docs.aws.amazon.com/config/latest/developerguide/s3-bucket-policy.html),
   [WAF](https://docs.aws.amazon.com/waf/latest/developerguide/logging-s3.html),
   [CloudWatch Logs](https://docs.aws.amazon.com/AmazonCloudWatch/latest/logs/AWS-logs-infrastructure-V2-S3.html)
-- Access logs in CloudWatch Logs: https://docs.aws.amazon.com/AmazonS3/latest/userguide/sal-cw-enabling.html
-- Access points: https://docs.aws.amazon.com/AmazonS3/latest/userguide/access-points-policies.html
-- Replication and keys: https://docs.aws.amazon.com/AmazonS3/latest/userguide/replication-config-for-kms-objects.html
-- Replication events: https://docs.aws.amazon.com/AmazonS3/latest/userguide/replication-metrics-events.html
-- Object Lock: https://docs.aws.amazon.com/AmazonS3/latest/userguide/object-lock-managing.html
-- Metrics: https://docs.aws.amazon.com/AmazonS3/latest/userguide/metrics-dimensions.html
-- AWS Backup for S3: https://docs.aws.amazon.com/aws-backup/latest/devguide/s3-backups.html
+- Access logs in CloudWatch Logs: <https://docs.aws.amazon.com/AmazonS3/latest/userguide/sal-cw-enabling.html>
+- Access points: <https://docs.aws.amazon.com/AmazonS3/latest/userguide/access-points-policies.html>
+- Replication and keys: <https://docs.aws.amazon.com/AmazonS3/latest/userguide/replication-config-for-kms-objects.html>
+- Replication events: <https://docs.aws.amazon.com/AmazonS3/latest/userguide/replication-metrics-events.html>
+- Object Lock: <https://docs.aws.amazon.com/AmazonS3/latest/userguide/object-lock-managing.html>
+- Metrics: <https://docs.aws.amazon.com/AmazonS3/latest/userguide/metrics-dimensions.html>
+- AWS Backup for S3: <https://docs.aws.amazon.com/aws-backup/latest/devguide/s3-backups.html>

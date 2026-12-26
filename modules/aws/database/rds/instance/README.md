@@ -10,7 +10,57 @@ With only the required inputs you get a private database in two zones, encrypted
 > `multi_az = false`. See [prices](https://aws.amazon.com/rds/pricing/). For a database that can stop when idle, look at `database/rds/aurora`.
 > Oracle, SQL Server and Db2 also cost a license, see [Licenses](#licenses).
 
-### Architecture & Managed Resources
+## At a glance
+
+| Fact | Value |
+| --- | --- |
+| Layer | `data` |
+| Create it | One for the databases of the small apps of an environment, or one for each app with much load |
+| Price while idle | The server by the hour, and the storage |
+
+## Connects to
+
+| Input | From | What for |
+| --- | --- | --- |
+| `subnet_ids` | `network/vpc` `subnet_ids` | A private or isolated tier in two zones |
+| `security_group_ids` | `network/security-group` `id` | Only the group of the app may connect |
+| `master_user.secret_arn` | `security/secrets-manager` `arn` | Password of the main user. You write the value |
+| `proxy.subnet_ids` | `network/vpc` `subnet_ids` | The proxy next to the database |
+| `proxy.security_group_ids` | `network/security-group` `id` | Only the group of the app may connect to the proxy |
+| `proxy.secrets[*].arn` | `security/secrets-manager` `arn` | Logins of apps through the proxy |
+| `associated_roles[*]` | `security/iam/role` `arn` | Import from and export to S3 |
+| `backup_copy.kms_key_arn` | `security/kms` `arn` | A key in the other Region |
+| `replica_of.arn` | `database/rds/instance` `arn` | Makes a copy of a database in another Region |
+| `integrations[*].target_arn` | `analytics/redshift` `namespace_arn` | Live copy of tables for reports |
+| `kms_key_arn` | `security/kms` `arn` | Encrypts data, backups and insights |
+| `alarms.sns_topic_arn` | `integration/sns` `arn` | Who gets the alarms |
+| `alerts[*].sns_topic_arn` | `integration/sns` `arn` | Who hears of a failover or low storage |
+
+## Used by
+
+| Output | Goes to |
+| --- | --- |
+| `arn` | `analytics/redshift` `allowed_sources.arns`, `database/rds/instance` `replica_of.arn`, `network/vpc-lattice` `resource_gateways[*].resources[*].rds.arn`, `storage/backup` `plans[*].resources.arns` |
+| `id` | `database/rds/proxy` `target.id` |
+| `resource_id` | `database/rds/proxy` `target.resource_id` |
+
+## Values by environment
+
+| Input | dev | uat | preprod | prod |
+| --- | --- | --- | --- | --- |
+| `multi_az` | `false` | `false` | `true` | `true` |
+| `backup_retention_days` | `1` | `7` | `14` | `35` |
+| `deletion_protection` | `false` | `true` | `true` | `true` |
+| `final_snapshot` | `false` | `true` | `true` | `true` |
+| `insights` | `"standard"` | `"standard"` | `"advanced"` | `"advanced"` |
+| `updates.immediately` | `true` | `true` | `false` | `false` |
+| `logs.create` | `true` | `true` | `true` | `true` |
+| `logs.retention_days` | `3` | `14` | `30` | `90` |
+| `alarms.create` | `false` | `true` | `true` | `true` |
+
+`instance_class`: `db.t4g.micro` in dev, `db.t4g.medium` in uat, and the same size of the family `r8g` or `m8g` in preprod and prod. It never pauses: stop it at night in dev, or take `database/rds/aurora`, which pauses by itself. In prod add `backup_copy`. The engine version and `parameters` are the same everywhere.
+
+## Architecture & Managed Resources
 
 ```mermaid
 flowchart LR
@@ -62,7 +112,7 @@ flowchart LR
 - `create_before_destroy` is on for the database, although its name is fixed, so that log groups go away only after the database stops writing. A forced replacement (`terraform apply -replace`) fails with
   "already exists" and deletes nothing. Terraform passes this setting on to everything the database uses, such as your security group.
 
-#### Choosing inputs
+### Choosing inputs
 
 | You need | Use |
 | --- | --- |
@@ -78,7 +128,7 @@ flowchart LR
 | Login with Active Directory | `domain` |
 | Load that changes a lot, or more than 15 replicas | [`database/rds/aurora`](../aurora) |
 
-#### One for many, or one each?
+### One for many, or one each?
 
 You pay for the server, not for each database on it. Small apps can share one.
 
@@ -91,7 +141,7 @@ You pay for the server, not for each database on it. Small apps can share one.
 
 `iam_users` are users of the whole server. What each may do in which database, you set with SQL. A proxy also works for the whole server: one is enough.
 
-#### Engine and version
+### Engine and version
 
 | `engine` | What it is | Versions | Standard support ends |
 | --- | --- | --- | --- |
@@ -115,7 +165,7 @@ You pay for the server, not for each database on it. Small apps can share one.
 - **Paid extended support is off.** AWS has it for postgres and mysql. At the end of standard support AWS plans the upgrade to the next version by itself, with an outage. If that
   upgrade fails, AWS turns the paid support on. So upgrade in time.
 
-#### Licenses
+### Licenses
 
 `license_model` has no default where you have a choice, because it decides what you pay. Where there is only one, the module sends it, and you still need that license.
 
@@ -150,7 +200,7 @@ aws rds create-custom-db-engine-version --engine sqlserver-dev-ee --engine-versi
 
 Wait until it is `available`, then write the full name in `engine_version` and set `updates.auto_minor = false`.
 
-#### What differs by engine
+### What differs by engine
 
 | | `postgres` | `mysql`, `mariadb` | Oracle | SQL Server | Db2 |
 | --- | --- | --- | --- | --- | --- |
@@ -169,7 +219,7 @@ Wait until it is `available`, then write the full name in `engine_version` and s
 
 Inputs of another engine stop the plan. `aws rds describe-orderable-db-instance-options --engine <engine>` shows which classes your Region has.
 
-#### Encrypted connections
+### Encrypted connections
 
 | Engine | What the module does | What is left to you |
 | --- | --- | --- |
@@ -186,7 +236,7 @@ aws rds add-option-to-option-group --option-group-name <group> --apply-immediate
   '[{"OptionName":"NATIVE_NETWORK_ENCRYPTION","OptionSettings":[{"Name":"SQLNET.ENCRYPTION_SERVER","Value":"REQUIRED"},{"Name":"SQLNET.ENCRYPTION_TYPES_SERVER","Value":"AES256,AES192"}]}]'
 ```
 
-#### Oracle
+### Oracle
 
 - **Classic or CDB:** a new database should be a `-cdb` engine: 26 has only this kind. To convert a classic one, use
   `aws rds modify-db-instance --engine oracle-ee-cdb`, without replicas, and then change `engine` here. It never goes back.
@@ -198,7 +248,7 @@ aws rds add-option-to-option-group --option-group-name <group> --apply-immediate
 - With replicas, AWS refuses a new tenant database with an own character set. Add the replicas later: remove them, apply, and add both.
 - `S3_INTEGRATION` and `EFS_INTEGRATION` need the option and the role together. The plan stops if one is missing.
 
-#### SQL Server
+### SQL Server
 
 - `sql_server.collation` is the one of the server. Each database can have its own, with SQL.
 - **Parameters:** AWS refuses a parameter with the wrong kind ("dynamic" at once, "static" after a restart). The module sends names with `rds.` as static and all others as dynamic. If AWS answers with
@@ -207,14 +257,14 @@ aws rds add-option-to-option-group --option-group-name <group> --apply-immediate
 - `SSRS`, `SSIS` and `SSAS` need `domain`, and SSIS also `parameters = { "clr enabled" = "1" }` and the role `S3_INTEGRATION`.
 - **Another edition:** with a snapshot and `restore`, only from Standard to Enterprise, from Web to Standard or Enterprise, and from Express to all three. For the other ways use backup files (`SQLSERVER_BACKUP_RESTORE`).
 
-#### Db2
+### Db2
 
 - The two IBM numbers are parameters. AWS checks them, and may delete databases whose license it cannot verify.
 - With your own license, count it in AWS License Manager. AWS asks for that.
 - **A larger `size_gb` below 400 GB** can fail: the provider then also sends IOPS, which AWS does not take there. Use `aws rds modify-db-instance --allocated-storage <GB>` and write the same number here. Growing by itself is not affected.
 - A replica in the same Region needs its own parameter group when it is made. The provider does not send it, so `replicas` is refused. `replica_of` from another Region works.
 
-#### Options
+### Options
 
 `options` of Oracle, SQL Server and Db2. The module checks the names, the edition and the settings that must be there. AWS checks the rest in the apply.
 
@@ -243,7 +293,7 @@ aws rds add-option-to-option-group --option-group-name <group> --apply-immediate
 - Which options a Developer Edition has is not on the AWS pages. The module allows only the ones that every edition has, and the resource governor.
 - Left out: `OEM_AGENT`, because its password would be in the state; `STATSPACK`, `OLAP` and `LOCATOR`, because Oracle has ended or replaced them; `PBIRS`, because AWS refuses it while TLS is forced; `XMLDB`, because it is always there.
 
-#### Active Directory
+### Active Directory
 
 - **AWS Directory Service:** `domain = { directory_id, role_arn }`. The role needs the AWS policy `AmazonRDSDirectoryServiceAccess` and must trust `rds.amazonaws.com` and `directoryservice.rds.amazonaws.com`. In some
   Regions the second name is another one, see [the list](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/Concepts.RDS_Fea_Regions_DB-eng.Feature.KerberosAuthentication.html).
@@ -252,7 +302,7 @@ aws rds add-option-to-option-group --option-group-name <group> --apply-immediate
 - Which versions of mysql have it is not confirmed. AWS lists the Regions for the others.
 - **To leave a directory**, remove `domain` and run `aws rds modify-db-instance --db-instance-identifier <name> --domain none`, or `--disable-domain` for your own one. The provider sends an empty value, which is not confirmed to work.
 
-#### Stop it at night
+### Stop it at night
 
 RDS can stop a database for up to 7 days. You then pay only for the disk and the backups. Use [`integration/eventbridge/scheduler`](../../../integration/eventbridge/scheduler/README.md):
 
@@ -297,7 +347,7 @@ module "database_hours" {
 - The module has no input for this. `aws_rds_instance_state` of the provider reads every state, also `backing-up` and `modifying`, so its plan shows a change during each backup. It also waits for the state `available` before it does something, so it can never
   start a stopped database.
 
-#### Password and login
+### Password and login
 
 1. Make the secret with `security/secrets-manager` and **write its value yourself**: the password alone, or JSON such as `{"password": "..."}`.
    It must have a value before the first apply. At least 8 characters, without space, `/`, `"` and `@`. The longest is in [What differs by engine](#what-differs-by-engine).
@@ -330,7 +380,7 @@ The password is a write-only argument and is not in the plan or state. If somebo
 - IAM login needs 300 to 1000 MiB of memory. On a small `db.t` instance leave room for it.
 - The login works only with the address of AWS, not with an own DNS name.
 
-#### Storage
+### Storage
 
 | Type | Size | IOPS | Throughput |
 | --- | --- | --- | --- |
@@ -352,7 +402,7 @@ The password is a write-only argument and is not in the plan or state. If somebo
   but not MySQL 9.7 and PostgreSQL 16 to 18. Whether these work is not confirmed.
 - Replicas get the same disk.
 
-#### Parameters
+### Parameters
 
 - `parameters` takes the names and units of AWS, for example `work_mem` in KB.
 - **These change at once** (SQL Server: see [above](#sql-server)), all others wait for a restart, also if AWS could change them at once:
@@ -366,7 +416,7 @@ The password is a write-only argument and is not in the plan or state. If somebo
 - `lower_case_table_names` of mysql works only for a new database. A later change stops the database.
 - A wrong value for memory or connections can keep the database from starting. Try it on a copy first, see [Restore](#restore).
 
-#### Replicas
+### Replicas
 
 | | `replicas` | `replica_of` |
 | --- | --- | --- |
@@ -392,7 +442,7 @@ The password is a write-only argument and is not in the plan or state. If somebo
 If somebody promoted it by hand in the console, the next apply fails with "cannot elect new source database for replication". Remove `replica_of` then too. A replica in `replicas` that was promoted by hand must be taken
 out of the state: `terraform state rm`.
 
-#### Backups
+### Backups
 
 - Automatic backups are on. You can go back to any second in `backup_retention_days`, up to about 5 minutes ago.
 - `backup_copy` keeps the same in another Region, with a KMS key there. Not every pair of Regions works, see
@@ -404,7 +454,7 @@ out of the state: `terraform state rm`.
 - **All engines except postgres:** the option group stays in AWS after a delete with `final_snapshot = true` and after a major upgrade, because the backups still use it and AWS refuses to delete it. It costs nothing. Delete
   it by hand when the snapshots are gone: `aws rds delete-option-group`.
 
-#### Restore
+### Restore
 
 A restore always makes a **new** database. Use a new `name`, check the data, then point the apps to it.
 
@@ -429,7 +479,7 @@ A restore always makes a **new** database. Use a new `name`, check the data, the
 - With `master_user` the password of your secret is set, except for `multi_tenant`. Its `name` must be the one of the source. Without it the old password stays.
 - `restore` may stay in the code or go away later. For a running database it does nothing, also when you change it.
 
-#### What never changes
+### What never changes
 
 These inputs belong to the data. A change could only mean a new, empty database, so **the plan stops** and nothing happens, also when you change several at once:
 
@@ -447,7 +497,7 @@ These inputs belong to the data. A change could only mean a new, empty database,
 
 AWS or the provider refuse these in the apply, and the database stays as it is: a smaller disk, a lower major version, another source in `replica_of`.
 
-#### Rename
+### Rename
 
 Terraform cannot do this well: the new name waits for the maintenance window, and log groups, alarms and alerts would change at once.
 
@@ -459,7 +509,7 @@ Terraform cannot do this well: the new name waits for the maintenance window, an
 
 This way is not tested against AWS.
 
-#### Lifecycle and recreation
+### Lifecycle and recreation
 
 | Change | What happens |
 | --- | --- |
@@ -487,7 +537,7 @@ This way is not tested against AWS.
 - **After a failed first apply** the database can be marked as tainted, and the next one says "already exists". Run
   `terraform untaint 'module.<call>.aws_db_instance.this'` and apply again.
 
-#### Upgrades
+### Upgrades
 
 | Upgrade | What to do |
 | --- | --- |
@@ -528,7 +578,7 @@ database and its backups right after the swap, whatever `deletion_protection` an
 
 5. The new database has no backups from before the copy. Keep the old one as long as you may need to go back, then delete it by hand.
 
-#### Proxy
+### Proxy
 
 `proxy = {}` puts an RDS Proxy in front of the database: a pool of open connections that many clients share. It logs in to the database with IAM as the
 users in `iam_users`, so there is no password. Give the app the output `proxy.endpoint`, and its role `proxy.user_connect_policy_json["<user>"]`.
@@ -565,7 +615,7 @@ The plan stops where the table says no. Some Regions have no proxy, or not in ev
 Its `endpoints` and `network_type` do not exist here, and Terraform ignores them without a message.
 **Use that module by itself** for a second proxy, for a database made elsewhere, for IPv6, or when another team owns the proxy.
 
-#### Zero-ETL integrations
+### Zero-ETL integrations
 
 - **postgres** 15, 16 and 17, at least 15.11, 16.7 or 17.3: only to Redshift, and `data_filter` is required.
 - **Oracle** 19: only to Redshift, `data_filter` is required (`include: <database>.<schema>.<table>`, in the capitals of Oracle), and no parameter is needed.
@@ -580,7 +630,7 @@ Its `endpoints` and `network_type` do not exist here, and Terraform ignores them
 - With postgres, a target that does not read lets the disk grow. Watch `free_storage`.
 - Remove integrations before you delete the database.
 
-#### Accounts and Regions
+### Accounts and Regions
 
 | Need | How |
 | --- | --- |
@@ -592,7 +642,7 @@ Its `endpoints` and `network_type` do not exist here, and Terraform ignores them
 - A database in another account comes from a snapshot: share it, copy it there with a key of that account, and use `restore`.
 - The provider can make no replica in another account.
 
-#### Move from 3.1.0
+### Move from 3.1.0
 
 This module replaces `database/rds/postgres`. Your data stays when you follow these steps. They are not tested against AWS: make a snapshot first.
 
@@ -629,7 +679,7 @@ This module replaces `database/rds/postgres`. Your data stays when you follow th
 
 If the database runs PostgreSQL 14 or older, upgrade it with the old module first.
 
-#### Argument coverage
+### Argument coverage
 
 Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that sets it.
 
@@ -670,7 +720,7 @@ Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that s
 | All | `tags` | `tags` plus the governance tags |
 | All others | `name_prefix`, `skip_destroy`, `region` | Not used: names are fixed, nothing stays behind, the Region is the one of the provider |
 
-#### Not covered
+### Not covered
 
 | Left out | Reason |
 | --- | --- |
@@ -695,7 +745,7 @@ Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that s
 | `upgrade_storage_config` | Only for old disks: a single action on a replica |
 | A default CA for the whole account (`aws_rds_certificate`) | Choose it for each database with `ca_certificate` |
 
-#### What this module cannot set
+### What this module cannot set
 
 The Terraform provider has no working argument for these settings (checked with 6.75.0 on 2026-12-24).
 
@@ -714,19 +764,19 @@ The Terraform provider has no working argument for these settings (checked with 
 | Restart after a static parameter | `aws rds reboot-db-instance` | In a quiet hour |
 | Hours to keep the binary log of mysql and mariadb | SQL: `CALL mysql.rds_set_configuration('binlog retention hours', 24)` | Only for tools that read it. An integration sets 1 hour itself |
 
-#### What Terraform does not show
+### What Terraform does not show
 
 - Users, rights, tables and extensions in the database. They are made with SQL.
 - Changes that wait for the maintenance window or a restart: `aws rds describe-db-instances`, field `PendingModifiedValues`, and `ParameterApplyStatus`.
 - A new password that somebody set by hand.
 - A stopped backup copy that AWS still keeps.
 
-#### What can fail
+### What can fail
 
 | What | How you notice it | What to do |
 | --- | --- | --- |
 | The app cannot connect | Timeout | Allow the port in both security groups |
-| `no pg_hba.conf entry ... SSL off`, or MySQL error 3159 | Error in the app | Turn on TLS in the client. The certificates are [here](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/UsingWithRDS.SSL.html) |
+| `no pg_hba.conf entry ... SSL off`, or MySQL error 3159 | Error in the app | Turn on TLS in the client. Use the [certificates of RDS](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/UsingWithRDS.SSL.html) |
 | `PAM authentication failed` or access denied with a token | Error in the app, log type `iam-db-auth-error` | Look at `iam_users`, the SQL user, and if `resource_id` changed |
 | The secret has no value | The plan or apply fails with `ResourceNotFoundException` | Write the value first |
 | The secret is in another account | `AccessDeniedException` | The policy of the secret and the policy of its own KMS key must allow the role that runs Terraform. `aws/secretsmanager` as the key does not work there. The Region must be the one of the database |
@@ -738,7 +788,7 @@ The Terraform provider has no working argument for these settings (checked with 
 | The version is not in the Region, or the class does not fit | The apply fails | `aws rds describe-orderable-db-instance-options` |
 | The first database in the account | Error about `AWSServiceRoleForRDS` | `iam:CreateServiceLinkedRole` for the role that runs Terraform |
 
-#### Quotas
+### Quotas
 
 | Quota for each Region | Value | Can be raised |
 | --- | --- | --- |
@@ -754,7 +804,7 @@ The Terraform provider has no working argument for these settings (checked with 
 
 See [RDS quotas](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/CHAP_Limits.html). The number of connections depends on the memory of the instance.
 
-### Security & Compliance Guardrails
+## Security & Compliance Guardrails
 
 - **Always encrypted, always encrypted connections.** There is no switch for either. The only exceptions are the Oracle option `SSL` and an Oracle replica in another Region, see [Encrypted connections](#encrypted-connections).
 - **No password in the state, plan or outputs.** The module never makes a secret.
@@ -762,7 +812,7 @@ See [RDS quotas](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/CHAP_Lim
 - **Logs can have your data in them**, in the text of SQL commands. `general` and `slowquery` of mysql and `log_statement` of postgres are the ones to think about.
 - `trivy`: the code skips `AWS-0177` (deletion protection) on the database, because the test database of the complete example turns it off.
 
-#### Encryption
+### Encryption
 
 | `encryption` | Key |
 | --- | --- |
@@ -779,7 +829,7 @@ The key policy needs these statements, as the complete example shows. The first 
 | `cloudwatch.amazonaws.com`, `events.amazonaws.com` | `kms:Decrypt`, `kms:GenerateDataKey` | On the key of the topic, with `alarms` and `alerts` |
 | People who look at Database Insights | `kms:Decrypt`, `kms:GenerateDataKey` | With `insights` |
 
-#### Baseline features
+### Baseline features
 
 | Feature | Behaviour |
 | --- | --- |
@@ -797,13 +847,13 @@ The key policy needs these statements, as the complete example shows. The first 
 
 There is no `*` in any policy, except for the log streams in the one group.
 
-#### Performance data
+### Performance data
 
 - `insights = "standard"` (default) is free: 7 days of load data with single queries. `advanced` costs money and keeps 465 days. `off` turns the single queries off.
 - AWS does not offer it for mysql and mariadb on `micro` and `small` instances. `standard` then leaves it out, and `advanced` stops the plan.
 - `enhanced_monitoring` shows the processes of the server. All databases of the account write to one group, `RDSOSMetrics`, which AWS makes without your key. Set its retention once by hand.
 
-#### Logs
+### Logs
 
 | Engine | Types | The module also sets |
 | --- | --- | --- |
@@ -818,7 +868,7 @@ There is no `*` in any policy, except for the log streams in the one group.
 - The audit log has logins, changes of tables and changes of rights by default. For postgres use the extension `pgaudit` with `parameters`.
 - Turning `audit` on or off acts at once. Off restarts the database.
 
-#### Alarms
+### Alarms
 
 Off by default. `create = true` turns on every alarm with a default, for the database and each replica (`<label>_<key>`). Each one looks at 15 minutes.
 
@@ -836,13 +886,13 @@ Off by default. `create = true` turns on every alarm with a default, for the dat
 
 The thresholds are our choice, AWS gives no numbers.
 
-#### Alerts
+### Alerts
 
 - The rule listens to `RDS DB Instance Event` for this database and its replicas only.
 - `events` are the categories of the [AWS list](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/USER_Events.Messages.html). `configuration_change`, `low_storage` and `read_replica` have a space in AWS.
 - A blue/green swap by hand sends events of its own type, which the rule does not have.
 
-#### Sandbox test
+### Sandbox test
 
 - Needs `us-east-1` and `us-west-2`. It makes up to four small databases and a proxy and runs for about two hours, which costs money.
 - It makes a VPC, a security group, two keys and a secret with a random password. The helper [`tests/sandbox/secret`](tests/sandbox/secret) keeps the password out of the state.
@@ -850,7 +900,7 @@ The thresholds are our choice, AWS gives no numbers.
 - **It does not log in**, and does not test `replica_of`, renames, upgrades, integrations and `associated_roles`. The restore can fail if the first backup is not ready: run it again.
 - The two keys are deleted after 7 days. The role `AWSServiceRoleForRDS`, the group `RDSOSMetrics` and the backups in `us-west-2` can stay.
 
-#### AWS references
+### AWS references
 
 - [Storage](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/CHAP_Storage.html), [growing by itself](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/USER_PIOPS.Autoscaling.html), [what each change does](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/USER_ModifyInstance.Settings.html)
 - [Oracle](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/CHAP_Oracle.html), [SQL Server](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/CHAP_SQLServer.html), [Db2](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/CHAP_Db2.html), [MariaDB](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/CHAP_MariaDB.html), licenses of [Oracle](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/Oracle.Concepts.Licensing.html), [SQL Server](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/SQLServer.Concepts.General.Licensing.html) and [Db2](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/db2-licensing.html)
@@ -870,34 +920,9 @@ The thresholds are our choice, AWS gives no numbers.
 Tested with Terraform 1.17.3 and provider 6.75.0, without AWS: the sandbox test has not run yet. On 2026-12-24 none of the arguments in use was
 deprecated in the provider, and all versions in the table above were in standard support.
 
-## Usage Examples
+## Usage Example
 
-### Minimal Working Example
-
-The secret must exist and have a value.
-
-```hcl
-module "orders_database" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/rds/instance?ref=<version>"
-
-  application        = "shop"
-  environment        = "dev"
-  name               = "orders"
-  engine             = "postgres"
-  engine_version     = "17"
-  instance_class     = "db.t4g.medium"
-  subnet_ids         = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"]
-  security_group_ids = ["sg-0a1b2c3d4e5f60001"]
-  kms_key_arn        = "arn:aws:kms:us-east-1:111122223333:key/11111111-1111-4111-8111-111111111111"
-
-  master_user = {
-    name       = "dbadmin"
-    secret_arn = "arn:aws:secretsmanager:us-east-1:111122223333:secret:shop-dev-orders-db-AbCdEf"
-  }
-}
-```
-
-### Complete Production Example
+The code: [`examples/main.tf`](examples/main.tf).
 
 1. `orders_database` is PostgreSQL with a replica, a copy of the backups, a proxy with its own security group, an import from S3, a feed to Redshift, logs, alarms and alerts.
 2. `orders_app_role` is the app. It logs in to the database and to the proxy as the database user `orders_app`, which you make with SQL.
@@ -909,569 +934,24 @@ The secrets, the bucket, the Redshift namespace, the two policies `company-...` 
 These cannot be combined: `replica_of` with `master_user`, `database_name`, `restore`, `backup_copy`, `integrations` or `proxy`; `restore` with `database_name`; `availability_zone` with `multi_az`;
 `role` with `managed_policy_arns` or `permissions_boundary_arn`; `oracle`, `sql_server` and `db2` with another engine.
 
-```hcl
-terraform {
-  required_version = ">= 1.17.0"
+### MySQL
 
-  required_providers {
-    aws = {
-      source  = "hashicorp/aws"
-      version = ">= 6.75.0"
-    }
-  }
-}
+In one zone, with a fast disk, the audit log, an own port and an own role for the monitoring. In the example: `blog_database`.
 
-provider "aws" {
-  region = "us-east-1"
-}
+### Oracle
 
-provider "aws" {
-  alias  = "oregon"
-  region = "us-west-2"
-}
+Standard Edition 2 with the license of AWS, a second tenant database, files from S3 and the time zone of Berlin. In the example: `erp_database`.
 
-locals {
-  account_id  = "111122223333"
-  region      = "us-east-1"
-  copy_region = "us-west-2"
-  topic_arn   = "arn:aws:sns:${local.region}:${local.account_id}:shop-prod-database-alerts"
-  secrets     = "arn:aws:secretsmanager:${local.region}:${local.account_id}:secret"
-  database    = "arn:aws:rds:${local.region}:${local.account_id}:db:shop-prod-orders"
+### SQL Server
 
-  log_actions = [
-    "kms:Encrypt", "kms:Decrypt", "kms:ReEncryptFrom", "kms:ReEncryptTo", "kms:GenerateDataKey",
-    "kms:GenerateDataKeyWithoutPlaintext", "kms:DescribeKey",
-  ]
-}
-
-module "vpc" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/vpc?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "main"
-  cidr_block  = "10.20.0.0/16"
-  encryption  = "aws_key"
-
-  subnets = {
-    app      = { type = "isolated", cidr_blocks = { us-east-1a = "10.20.16.0/20", us-east-1b = "10.20.32.0/20" } }
-    database = { type = "isolated", cidr_blocks = { us-east-1a = "10.20.64.0/24", us-east-1b = "10.20.65.0/24" } }
-  }
-}
-
-module "app_security_group" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/security-group?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "orders-app"
-  description = "Functions of the orders app"
-  vpc_id      = module.vpc.id
-
-  egress = {
-    database = { security_group_id = module.database_security_group.id, from_port = 5432 }
-    proxy    = { security_group_id = module.proxy_security_group.id, from_port = 5432 }
-  }
-}
-
-module "proxy_security_group" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/security-group?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "orders-proxy"
-  description = "RDS Proxy of the orders database"
-  vpc_id      = module.vpc.id
-
-  ingress = {
-    app = { security_group_id = module.app_security_group.id, from_port = 5432 }
-  }
-
-  egress = {
-    database = { security_group_id = module.database_security_group.id, from_port = 5432 }
-  }
-}
-
-module "database_security_group" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/security-group?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "orders-database"
-  description = "Database of the orders app"
-  vpc_id      = module.vpc.id
-
-  ingress = {
-    app   = { security_group_id = module.app_security_group.id, from_port = 5432 }
-    proxy = { security_group_id = module.proxy_security_group.id, from_port = 5432 }
-  }
-}
-
-module "kms" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "orders-database"
-
-  key_policy_statements = {
-    logs = {
-      principals = { Service = ["logs.${local.region}.amazonaws.com"] }
-      actions    = local.log_actions
-      conditions = [{
-        test     = "ArnLike"
-        variable = "kms:EncryptionContext:aws:logs:arn"
-        values   = ["arn:aws:logs:${local.region}:${local.account_id}:log-group:/aws/rds/*/shop-prod-orders*"]
-      }]
-    }
-  }
-
-  service_principals = {
-    alarms = {
-      service            = "cloudwatch.amazonaws.com"
-      actions            = ["kms:Decrypt", "kms:GenerateDataKey"]
-      encryption_context = { "aws:sns:topicArn" = local.topic_arn }
-    }
-
-    events = {
-      service            = "events.amazonaws.com"
-      actions            = ["kms:Decrypt", "kms:GenerateDataKey"]
-      encryption_context = { "aws:sns:topicArn" = local.topic_arn }
-    }
-
-    redshift = {
-      service            = "redshift.amazonaws.com"
-      actions            = ["kms:CreateGrant"]
-      encryption_context = { "aws:servicename:id" = "Redshift" }
-    }
-  }
-}
-
-module "kms_oregon" {
-  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-  providers = { aws = aws.oregon }
-
-  application = "shop"
-  environment = "prod"
-  name        = "orders-database"
-}
-
-module "alerts" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "database-alerts"
-  kms_key_arn = module.kms.arn
-
-  policy_statements = {
-    AlarmsAndEvents = {
-      actions            = ["SNS:Publish"]
-      service_principals = ["cloudwatch.amazonaws.com", "events.amazonaws.com"]
-      conditions         = [{ test = "StringEquals", variable = "aws:SourceAccount", values = [local.account_id] }]
-    }
-  }
-}
-
-module "import_role" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
-
-  application      = "shop"
-  environment      = "prod"
-  name             = "orders-database-import"
-  trusted_services = ["rds.amazonaws.com"]
-
-  trust_conditions = {
-    "rds.amazonaws.com" = { source_accounts = [local.account_id], source_arns = [local.database] }
-  }
-
-  inline_policies = {
-    read-files = {
-      json = jsonencode({
-        Version = "2012-10-17"
-        Statement = [{
-          Sid      = "ReadFiles"
-          Effect   = "Allow"
-          Action   = ["s3:GetObject", "s3:ListBucket"]
-          Resource = ["arn:aws:s3:::shop-prod-imports", "arn:aws:s3:::shop-prod-imports/*"]
-        }]
-      })
-    }
-  }
-}
-
-module "orders_database" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/rds/instance?ref=<version>"
-
-  application         = "shop"
-  environment         = "prod"
-  name                = "orders"
-  tags                = { Team = "orders" }
-  engine              = "postgres"
-  engine_version      = "17"
-  instance_class      = "db.r8g.large"
-  database_name       = "orders"
-  subnet_ids          = module.vpc.subnet_ids["database"]
-  security_group_ids  = [module.database_security_group.id]
-  multi_az            = true
-  public_access       = false
-  encryption          = "customer_key"
-  kms_key_arn         = module.kms.arn
-  deletion_protection = true
-  final_snapshot      = true
-
-  master_user = {
-    name             = "dbadmin"
-    secret_arn       = "${local.secrets}:shop-prod-orders-db-AbCdEf"
-    password_version = 1
-  }
-
-  storage = {
-    size_gb     = 500
-    max_size_gb = 2000
-    type        = "gp3"
-    iops        = 16000
-    throughput  = 1000
-  }
-
-  iam_login = true
-  iam_users = ["orders_app"]
-
-  parameters = {
-    log_min_duration_statement = "1000"
-    max_connections            = "1000"
-    "pg_stat_statements.max"   = "10000"
-  }
-
-  replicas = {
-    reports = {
-      instance_class      = "db.r8g.xlarge"
-      multi_az            = false
-      availability_zone   = "us-east-1b"
-      deletion_protection = true
-    }
-  }
-
-  backup_retention_days = 14
-  backup_window         = "01:00-02:00"
-  maintenance_window    = "sun:03:00-sun:04:00"
-  backup_copy           = { region = local.copy_region, kms_key_arn = module.kms_oregon.arn, retention_days = 7 }
-  updates               = { immediately = false, auto_minor = true, allow_major = false }
-  associated_roles      = { s3Import = module.import_role.arn }
-
-  integrations = {
-    analytics = {
-      target_arn  = "arn:aws:redshift-serverless:${local.region}:${local.account_id}:namespace/11111111-1111-4111-8111-111111111111"
-      data_filter = "include: orders.public.*"
-    }
-  }
-
-  proxy = {
-    name                        = "shop-prod-orders"
-    iam_users                   = ["orders_app"]
-    secrets                     = { reports = { arn = "${local.secrets}:shop-prod-reports-AbCdEf", iam_login = false } }
-    subnet_ids                  = module.vpc.subnet_ids["database"]
-    security_group_ids          = [module.proxy_security_group.id]
-    managed_policy_arns         = ["arn:aws:iam::${local.account_id}:policy/company-baseline"]
-    permissions_boundary_arn    = "arn:aws:iam::${local.account_id}:policy/company-boundary"
-    pool                        = { max_connections_percent = 80, max_idle_connections_percent = 40, borrow_timeout_seconds = 30 }
-    idle_client_timeout_seconds = 900
-    logs                        = { retention_days = 14 }
-    alarms                      = { create = true, sns_topic_arn = module.alerts.arn, thresholds = { pinned = 20 } }
-    alerts                      = { problems = { sns_topic_arn = module.alerts.arn } }
-  }
-
-  insights                 = "standard"
-  enhanced_monitoring      = { interval_seconds = 60 }
-  managed_policy_arns      = ["arn:aws:iam::${local.account_id}:policy/company-baseline"]
-  permissions_boundary_arn = "arn:aws:iam::${local.account_id}:policy/company-boundary"
-  logs                     = { create = true, types = ["postgresql", "upgrade", "iam-db-auth-error"], retention_days = 7 }
-
-  alarms = {
-    create        = true
-    sns_topic_arn = module.alerts.arn
-    disabled      = ["reports_cpu"]
-    thresholds    = { connections = 800, cpu = 80 }
-  }
-
-  alerts = {
-    team = {
-      sns_topic_arn = module.alerts.arn
-      events        = ["availability", "deletion", "failover", "failure", "low_storage", "maintenance"]
-      enabled       = true
-    }
-  }
-}
-
-module "orders_app_role" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
-
-  application         = "shop"
-  environment         = "prod"
-  name                = "orders-app"
-  trusted_services    = ["lambda.amazonaws.com"]
-  managed_policy_arns = ["arn:aws:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole"]
-
-  inline_policies = {
-    log-in-to-database = { json = module.orders_database.connect_policy_json }
-    log-in-to-proxy    = { json = module.orders_database.proxy.user_connect_policy_json["orders_app"] }
-  }
-}
-
-module "orders_database_oregon" {
-  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/rds/instance?ref=<version>"
-  providers = { aws = aws.oregon }
-
-  application        = "shop"
-  environment        = "prod"
-  name               = "orders"
-  engine             = "postgres"
-  engine_version     = "17"
-  instance_class     = "db.r8g.large"
-  replica_of         = { arn = module.orders_database.arn }
-  storage            = { size_gb = 500, max_size_gb = 2000 }
-  subnet_ids         = ["subnet-0a1b2c3d4e5f60011", "subnet-0a1b2c3d4e5f60012"]
-  security_group_ids = ["sg-0a1b2c3d4e5f60011"]
-  kms_key_arn        = module.kms_oregon.arn
-}
-
-module "orders_test_database" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/rds/instance?ref=<version>"
-
-  application           = "shop"
-  environment           = "staging"
-  name                  = "orders-copy"
-  engine                = "postgres"
-  engine_version        = "17"
-  instance_class        = "db.t4g.medium"
-  restore               = { source_instance = "shop-prod-orders", time = "2026-12-24T10:00:00Z" }
-  storage               = { size_gb = 500 }
-  multi_az              = false
-  subnet_ids            = module.vpc.subnet_ids["database"]
-  security_group_ids    = [module.database_security_group.id]
-  kms_key_arn           = module.kms.arn
-  backup_retention_days = 2
-  deletion_protection   = false
-  final_snapshot        = false
-}
-
-output "orders_database_endpoints" {
-  description = "Give them to the orders app, together with port 5432 and the user orders_app: the database for apps that keep connections open, the proxy for functions."
-  value = {
-    database = module.orders_database.endpoint
-    proxy    = module.orders_database.proxy.endpoint
-  }
-}
-```
-
-#### MySQL
-
-In one zone, with a fast disk, the audit log, an own port and an own role for the monitoring. It is also in `examples/mysql`.
-
-```hcl
-module "blog_database" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/rds/instance?ref=<version>"
-
-  application           = "shop"
-  environment           = "dev"
-  name                  = "blog-and-all-pages-of-the-marketing-team-and-its-partners"
-  instance_name         = "shop-dev-blog"
-  engine                = "mysql"
-  engine_version        = "8.4"
-  instance_class        = "db.t4g.medium"
-  port                  = 3307
-  multi_az              = false
-  availability_zone     = "us-east-1a"
-  subnet_ids            = ["subnet-0a1b2c3d4e5f60021", "subnet-0a1b2c3d4e5f60022"]
-  security_group_ids    = ["sg-0a1b2c3d4e5f60021"]
-  encryption            = "aws_key"
-  ca_certificate        = "rds-ca-ecc384-g1"
-  enhanced_monitoring   = { interval_seconds = 60 }
-  role                  = { arn = "arn:aws:iam::111122223333:role/rds-monitoring" }
-  backup_retention_days = 3
-
-  master_user = {
-    name              = "dbadmin"
-    secret_arn        = "arn:aws:secretsmanager:us-east-1:111122223333:secret:shop-dev-blog-db-AbCdEf"
-    secret_version_id = "11111111-1111-4111-8111-111111111111"
-  }
-
-  storage = {
-    size_gb              = 1000
-    max_size_gb          = 0
-    type                 = "io2"
-    iops                 = 3000
-    dedicated_log_volume = true
-  }
-
-  logs = {
-    create               = true
-    types                = ["error", "slowquery", "audit"]
-    audit_events         = ["CONNECT", "QUERY_DDL"]
-    audit_excluded_users = ["rdsadmin", "monitoring"]
-  }
-}
-```
-
-#### Oracle
-
-Standard Edition 2 with the license of AWS, a second tenant database, files from S3 and the time zone of Berlin. It is also in `examples/oracle`.
-
-```hcl
-module "files_role" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
-
-  application      = "shop"
-  environment      = "prod"
-  name             = "erp-files"
-  description      = "Lets the ERP database read and write files in its bucket."
-  trusted_services = ["rds.amazonaws.com"]
-
-  trust_conditions = {
-    "rds.amazonaws.com" = {
-      source_accounts = ["111122223333"]
-      source_arns     = ["arn:aws:rds:us-east-1:111122223333:db:shop-prod-erp"]
-    }
-  }
-
-  inline_policies = {
-    files = {
-      json = jsonencode({
-        Version = "2012-10-17"
-        Statement = [
-          { Sid = "ListBucket", Effect = "Allow", Action = "s3:ListBucket", Resource = "arn:aws:s3:::shop-prod-erp-files" },
-          { Sid = "UseFiles", Effect = "Allow", Action = ["s3:GetObject", "s3:PutObject", "s3:AbortMultipartUpload", "s3:ListMultipartUploadParts"], Resource = "arn:aws:s3:::shop-prod-erp-files/*" },
-        ]
-      })
-    }
-  }
-}
-
-module "erp_database" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/rds/instance?ref=<version>"
-
-  application        = "shop"
-  environment        = "prod"
-  name               = "erp"
-  engine             = "oracle-se2-cdb"
-  engine_version     = "19"
-  license_model      = "license-included"
-  instance_class     = "db.r7i.xlarge"
-  database_name      = "ERP"
-  subnet_ids         = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"]
-  security_group_ids = ["sg-0a1b2c3d4e5f60001"]
-  kms_key_arn        = "arn:aws:kms:us-east-1:111122223333:key/11111111-1111-4111-8111-111111111111"
-  storage            = { size_gb = 200 }
-  logs               = { create = true, types = ["alert", "listener"] }
-  associated_roles   = { S3_INTEGRATION = module.files_role.arn }
-
-  master_user = {
-    name       = "erpadmin"
-    secret_arn = "arn:aws:secretsmanager:us-east-1:111122223333:secret:shop-prod-erp-db-AbCdEf"
-  }
-
-  options = {
-    S3_INTEGRATION = {}
-    Timezone       = { settings = { TIME_ZONE = "Europe/Berlin" } }
-  }
-
-  oracle = {
-    character_set = "AL32UTF8"
-    multi_tenant  = true
-
-    tenant_databases = {
-      reports = {
-        name = "REPORTS"
-
-        master_user = {
-          name       = "reportsadmin"
-          secret_arn = "arn:aws:secretsmanager:us-east-1:111122223333:secret:shop-prod-reports-db-AbCdEf"
-        }
-      }
-    }
-  }
-}
-```
-
-#### SQL Server
-
-Standard Edition with the license of AWS, a faster disk, Windows login, backup files in S3 and audits in CloudWatch. It is also in `examples/sqlserver`.
-
-```hcl
-module "backup_role" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
-
-  application      = "shop"
-  environment      = "prod"
-  name             = "billing-backups"
-  description      = "Lets the billing database read and write .bak files in its bucket."
-  trusted_services = ["rds.amazonaws.com"]
-
-  trust_conditions = {
-    "rds.amazonaws.com" = {
-      source_accounts = ["111122223333"]
-      source_arns     = ["arn:aws:rds:us-east-1:111122223333:db:shop-prod-billing", "arn:aws:rds:us-east-1:111122223333:og:shop-prod-billing-*"]
-    }
-  }
-
-  inline_policies = {
-    backups = {
-      json = jsonencode({
-        Version = "2012-10-17"
-        Statement = [
-          { Sid = "FindBucket", Effect = "Allow", Action = ["s3:ListBucket", "s3:GetBucketLocation"], Resource = "arn:aws:s3:::shop-prod-billing-backups" },
-          { Sid = "UseFiles", Effect = "Allow", Action = ["s3:GetObjectAttributes", "s3:GetObject", "s3:PutObject", "s3:ListMultipartUploadParts", "s3:AbortMultipartUpload"], Resource = "arn:aws:s3:::shop-prod-billing-backups/*" },
-        ]
-      })
-    }
-  }
-}
-
-module "billing_database" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/rds/instance?ref=<version>"
-
-  application        = "shop"
-  environment        = "prod"
-  name               = "billing"
-  engine             = "sqlserver-se"
-  engine_version     = "16.00"
-  license_model      = "license-included"
-  instance_class     = "db.r7i.xlarge"
-  subnet_ids         = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"]
-  security_group_ids = ["sg-0a1b2c3d4e5f60001"]
-  kms_key_arn        = "arn:aws:kms:us-east-1:111122223333:key/11111111-1111-4111-8111-111111111111"
-  storage            = { size_gb = 200, iops = 6000, throughput = 250 }
-  logs               = { create = true, types = ["error", "agent"] }
-  parameters         = { "max degree of parallelism" = "4" }
-
-  master_user = {
-    name       = "billingadmin"
-    secret_arn = "arn:aws:secretsmanager:us-east-1:111122223333:secret:shop-prod-billing-db-AbCdEf"
-  }
-
-  domain = {
-    directory_id = "d-1234567890"
-    role_arn     = "arn:aws:iam::111122223333:role/shop-prod-rds-directory"
-  }
-
-  options = {
-    SQLSERVER_BACKUP_RESTORE = { settings = { IAM_ROLE_ARN = module.backup_role.arn } }
-    SQLSERVER_AUDIT          = { settings = { PUBLISH_TO_CLOUDWATCH = "true" } }
-  }
-
-  sql_server = {
-    collation = "Latin1_General_CI_AS"
-    time_zone = "W. Europe Standard Time"
-  }
-}
-```
+Standard Edition with the license of AWS, a faster disk, Windows login, backup files in S3 and audits in CloudWatch. In the example: `billing_database`.
 
 ## Inputs Specification
 
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | :---: |
 | `application` | First part of the name `<application>-<environment>-<name>`. Lowercase letters, digits and -. Cannot change for a running database, see the README. | `string` | **Required** | Yes |
-| `environment` | Environment label: dev, staging or prod. No default depends on it. Cannot change for a running database. | `string` | **Required** | Yes |
+| `environment` | Environment label: sandbox, dev, test, qa, uat, staging, preprod or prod. No default depends on it. Cannot change for a running database. | `string` | **Required** | Yes |
 | `name` | Last part of the name `<application>-<environment>-<name>`. Lowercase letters, digits and -. Cannot change for a running database. | `string` | **Required** | Yes |
 | `instance_name` | Own name of the database instance, for when `<application>-<environment>-<name>` is longer than the 63 characters that AWS allows, or to keep the name of an older database. It is part of the address. Cannot change for a running database: rename it with the AWS CLI first, see the README. A second database needs another name, not only another instance_name, because roles, alarms and alerts are named after name. | `string` | `null` | No |
 | `tags` | Additional tags of all resources, also copied to the backups. At most 46. The governance tags Application, Environment, Name and ManagedBy always win. | `map(string)` | `{}` | No |
@@ -1496,7 +976,7 @@ module "billing_database" {
 | `iam_users` | Names of the database users that the output connect_policy_json allows, such as orders_app. The module does not make the users: do that with SQL. A policy for * is not possible on purpose. | `set(string)` | `[]` | No |
 | `parameters` | Settings of the engine, as name => value in the units of AWS. Some change at once, all others wait for a restart, which you do yourself, see the README. The parameters that force TLS and that db2 fills are refused. With integrations, the parameters that they need are fixed. SQL Server: see sql_server.restart_parameters. | `map(string)` | `{}` | No |
 | `options` | More features of the engine, as option name => { version, port, settings }, for Oracle, SQL Server and Db2. The names and settings are those of AWS, the README has a table. port is for options with an own port, which your security groups must allow; it has the default of AWS. Oracle always gets NATIVE_NETWORK_ENCRYPTION with forced encryption, unless you give SSL; your settings win over the ones of the module. No passwords here. mysql and mariadb have only the audit log, see logs. | `map(object({...}))` | `{}` | No |
-| `domain` | Login with Microsoft Active Directory, not for mariadb. Either a directory of AWS Directory Service: directory_id (d-...) and role_arn (your role with the policy AmazonRDSDirectoryServiceAccess, which trusts directoryservice.rds.amazonaws.com and rds.amazonaws.com). Or your own directory, for Oracle, SQL Server and Db2: fqdn (corp.example.com), ou (the unit for the database), secret_arn (your secret with SELF_MANAGED_ACTIVE_DIRECTORY_USERNAME and _PASSWORD) and dns_ips (the two addresses of its DNS servers, twice the same one if you have only one). | `object({...})` | `null` | No |
+| `domain` | Login with Microsoft Active Directory, not for mariadb. Either a directory of AWS Directory Service: directory_id (d-...) and role_arn (your role with the policy AmazonRDSDirectoryServiceAccess, which trusts directoryservice.rds.amazonaws.com and rds.amazonaws.com). Or your own directory, for Oracle, SQL Server and Db2: fqdn (corp.example.com), ou (the unit for the database), secret_arn (your secret with SELF_MANAGED_ACTIVE_DIRECTORY_USERNAME and_PASSWORD) and dns_ips (the two addresses of its DNS servers, twice the same one if you have only one). | `object({...})` | `null` | No |
 | `oracle` | Only for Oracle. character_set (default AL32UTF8) and national_character_set (AL16UTF16 or UTF8): only for a new database, can never change. multi_tenant: only -cdb engines, allows more than one tenant database, default false, can never go back. tenant_databases: more tenant databases by your own label, at most 29, each with name (at most 8 letters and digits), master_user (like the input master_user) and character sets of its own. deletion_protection does not protect them: a label that you remove deletes the tenant database, with a last snapshot while final_snapshot is on. The first tenant database comes from database_name and master_user. | `object({...})` | `null` | No |
 | `sql_server` | Only for SQL Server. collation (such as Latin1_General_CI_AS, default SQL_Latin1_General_CP1_CI_AS) and time_zone (such as W. Europe Standard Time, default UTC): names of AWS, only for a new database, can never change. restart_parameters: names in parameters that work only after a restart (static at AWS). SQL Server is strict here: AWS refuses a parameter with the wrong kind. Names that start with rds. are known already. | `object({...})` | `null` | No |
 | `db2` | Only for Db2. customer_id and site_id: your IBM numbers, required with bring-your-own-license, also for a replica of such a database. tls_port: the port that apps use, default 50443. Db2 needs a second port for TLS, and the module closes the one without TLS. time_zone (such as Europe/Berlin, default UTC): only for a new database, can never change. | `object({...})` | `null` | No |

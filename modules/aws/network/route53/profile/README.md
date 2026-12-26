@@ -6,7 +6,38 @@ With only the required inputs you get an empty profile. It changes nothing until
 
 **It has a high fixed price per hour, from the first profile on.** For a few VPCs, connect the settings directly: `vpcs` of [`zone`](../zone/README.md), `rules[*].vpc_ids` of [`resolver`](../resolver/README.md) and `associations` of [`dns-firewall`](../dns-firewall/README.md) cost nothing extra.
 
-### Architecture & Managed Resources
+## At a glance
+
+| Fact | Value |
+| --- | --- |
+| Layer | `network` |
+| Create it | One for all VPCs and accounts of a Region that need the same DNS settings |
+| Price while idle | Each profile by the hour, with a high price from the first one on |
+
+## Connects to
+
+| Input | From | What for |
+| --- | --- | --- |
+| `existing_profile.id` | `network/route53/profile` `id` | Adds VPCs or settings to the profile of another call |
+| `vpcs[*]` | `network/vpc` `id` | The networks that take the settings |
+| `private_zones[*]` | `network/route53/zone` `arn` | Names that all of them can resolve |
+| `resolver_rules` | `network/route53/resolver` `rule_arns` | Names that your data centre answers |
+| `firewall_rule_groups[*].arn` | `network/route53/dns-firewall` `rule_group_arns` | Domains that are blocked |
+| `vpc_endpoints` | `network/vpc-endpoint` `arns` | AWS services without the internet, through one set of endpoints |
+| `query_log_configs` | `network/route53/resolver` `query_log_config_arn` | One log of all queries |
+
+## Used by
+
+| Output | Goes to |
+| --- | --- |
+| `arn` | `security/ram` `shares[*].resource_arns` |
+| `id` | `network/route53/profile` `existing_profile.id` |
+
+## Values by environment
+
+For less than about ten VPCs connect each part directly: it is much cheaper. Prod gets its own profile, so that a mistake in dev cannot break its names.
+
+## Architecture & Managed Resources
 
 ```mermaid
 flowchart LR
@@ -31,7 +62,7 @@ flowchart LR
 
 VPCs are connected last and removed first, so they never see half a profile.
 
-#### Choosing inputs
+### Choosing inputs
 
 | You need | Use |
 | --- | --- |
@@ -40,7 +71,7 @@ VPCs are connected last and removed first, so they never see half a profile.
 | One endpoint for many VPCs | `vpc_endpoints`, and a network path to it, such as [`network/transit-gateway/hub`](../../transit-gateway/hub/README.md) |
 | Another DNS answer in one VPC | Give that VPC its own zone or rule. It wins over the profile |
 
-#### Which setting wins
+### Which setting wins
 
 | Setting | Rule |
 | --- | --- |
@@ -50,14 +81,14 @@ VPCs are connected last and removed first, so they never see half a profile.
 
 Examples: [AWS table](https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/profiles.html#profiles-priority).
 
-#### One for many, or one each?
+### One for many, or one each?
 
 AWS takes one fixed price per hour for all profiles that an account owns in a Region, with 100 VPC connections in it, then a small price for each more. VPCs of other accounts count for the owner of the profile. So:
 
 - **Make profiles in one account**, mostly the network account, and share them. Each account with an own profile pays the fixed price again.
 - **A second profile in the same account costs nothing extra** until 100 connections. Make one for `prod` and one for `dev`, so that a mistake reaches only one of them.
 
-#### Accounts and Regions
+### Accounts and Regions
 
 | Need | How |
 | --- | --- |
@@ -66,7 +97,7 @@ AWS takes one fixed price per hour for all profiles that an account owns in a Re
 | Create it in another Region | `providers = { aws = aws.<alias> }`. Rules, rule groups, endpoints, logs and VPCs must be in the same Region. Private zones are global |
 | Copy it to other Regions | Not supported by AWS. Call the module once for each Region |
 
-#### What this module cannot set
+### What this module cannot set
 
 Checked with provider 6.75.0 on 2026-12-25.
 
@@ -75,11 +106,11 @@ Checked with provider 6.75.0 on 2026-12-25.
 | A second profile for a VPC, with `priority` | `aws route53profiles associate-profile --priority 200 ...` ([issue](https://github.com/hashicorp/terraform-provider-aws/issues/51201)) | Use one profile for each VPC. A second one through Terraform fails |
 | DNSSEC check, reverse DNS and the failure mode of DNS Firewall for all VPCs of the profile | Route 53 console, "Configuration" of the profile ([issue](https://github.com/hashicorp/terraform-provider-aws/issues/49290)) | Set them for each VPC with `vpc_settings` of `network/route53/resolver`, and the failure mode with `network/route53/dns-firewall` |
 
-#### What Terraform does not show
+### What Terraform does not show
 
 The three settings of the console above, and VPCs that other accounts connect to a shared profile.
 
-#### Lifecycle and recreation
+### Lifecycle and recreation
 
 | Change | Result |
 | --- | --- |
@@ -89,14 +120,14 @@ The three settings of the console above, and VPCs that other accounts connect to
 | A label | The connection is made again, with a short gap |
 | An entry added or removed | Only this one, in all VPCs at once |
 
-### Security & Compliance Guardrails
+## Security & Compliance Guardrails
 
 - A profile gives no network path. It only answers names. Security groups and routes still decide who reaches what.
 - **All VPCs of the profile can resolve all its zones.** Do not mix zones that some teams must not see.
 - One wrong rule reaches every VPC at once. Try it in a profile for `dev` first.
 - In `security/ram`, leave `permissions` empty: the other account can then connect VPCs, but not change the profile.
 
-#### Baseline features
+### Baseline features
 
 | Feature | Behaviour |
 | --- | --- |
@@ -121,224 +152,19 @@ The three settings of the console above, and VPCs that other accounts connect to
 
 Checked on 2026-12-25: Route 53 Profiles is on none of the AWS lists of ending services, and no resource is deprecated in provider 6.75.0. The sandbox test has not run in AWS yet.
 
-## Usage Examples
+## Usage Example
 
-### Minimal Working Example
-
-```hcl
-provider "aws" {
-  region = "eu-west-1"
-}
-
-module "dns" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/route53/profile?ref=<version>"
-
-  application   = "platform"
-  environment   = "dev"
-  name          = "dns"
-  private_zones = { corp = "arn:aws:route53:::hostedzone/Z0123456789ABCDEFGHIJ" }
-  vpcs          = { shop = "vpc-0123456789abcdef0", tools = "vpc-0123456789abcdef1" }
-}
-```
-
-### Complete Production Example
+The code: [`examples/main.tf`](examples/main.tf).
 
 A network account with a private zone, forwarding to the data centre, a DNS filter, a shared endpoint and query logs in one profile, and another account that connects its VPC. The network path to the endpoint is not part of the example.
-
-```hcl
-provider "aws" {
-  region = "eu-west-1"
-}
-
-provider "aws" {
-  alias  = "us_east_1"
-  region = "us-east-1"
-}
-
-provider "aws" {
-  alias  = "workload"
-  region = "eu-west-1"
-
-  assume_role {
-    role_arn = "arn:aws:iam::444455556666:role/terraform"
-  }
-}
-
-module "hub_vpc" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/vpc?ref=<version>"
-
-  application = "platform"
-  environment = "prod"
-  name        = "hub"
-  cidr_block  = "10.0.0.0/16"
-  encryption  = "aws_key"
-
-  subnets = {
-    private = {
-      type        = "private"
-      cidr_blocks = { "eu-west-1a" = "10.0.0.0/24", "eu-west-1b" = "10.0.1.0/24" }
-    }
-  }
-}
-
-module "shop_vpc" {
-  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/vpc?ref=<version>"
-  providers = { aws = aws.workload }
-
-  application = "shop"
-  environment = "prod"
-  name        = "main"
-  cidr_block  = "10.1.0.0/16"
-  encryption  = "aws_key"
-
-  subnets = {
-    private = {
-      type        = "private"
-      cidr_blocks = { "eu-west-1a" = "10.1.0.0/24", "eu-west-1b" = "10.1.1.0/24" }
-    }
-  }
-}
-
-module "zone" {
-  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/route53/zone?ref=<version>"
-  providers = { aws = aws, aws.us_east_1 = aws.us_east_1 }
-
-  application = "platform"
-  environment = "prod"
-  name        = "internal"
-  domain_name = "internal.example.com"
-  type        = "private"
-  main_vpc    = { id = module.hub_vpc.id }
-
-  records = {
-    wiki = { description = "Wiki for all teams", name = "wiki", type = "A", values = ["10.0.0.20"] }
-  }
-}
-
-module "outbound_security_group" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/security-group?ref=<version>"
-
-  application = "platform"
-  environment = "prod"
-  name        = "dns-outbound"
-  vpc_id      = module.hub_vpc.id
-
-  egress = {
-    dns_udp = { cidr_ipv4 = "192.168.0.0/24", protocol = "udp", from_port = 53, to_port = 53, description = "DNS to the data centre" }
-    dns_tcp = { cidr_ipv4 = "192.168.0.0/24", protocol = "tcp", from_port = 53, to_port = 53, description = "Large DNS answers of the data centre" }
-  }
-}
-
-module "resolver" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/route53/resolver?ref=<version>"
-
-  application = "platform"
-  environment = "prod"
-  name        = "dns"
-  encryption  = "aws_key"
-  query_logs  = { create = true }
-
-  endpoints = {
-    outbound = {
-      direction          = "OUTBOUND"
-      subnet_ids         = module.hub_vpc.subnet_ids["private"]
-      security_group_ids = [module.outbound_security_group.id]
-    }
-  }
-
-  rules = {
-    corp = { domain_name = "corp.example.com", endpoint = "outbound", targets = [{ ip = "192.168.0.10" }, { ip = "192.168.0.11" }] }
-  }
-}
-
-module "dns_firewall" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/route53/dns-firewall?ref=<version>"
-
-  application = "platform"
-  environment = "prod"
-  name        = "dns"
-
-  rule_groups = {
-    baseline = {
-      rules = {
-        blocked = { priority = 100, action = "ALERT", domains = ["example.net", "*.example.net"] }
-      }
-    }
-  }
-}
-
-module "endpoints" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/vpc-endpoint?ref=<version>"
-
-  application = "platform"
-  environment = "prod"
-  name        = "shared"
-  vpc_id      = module.hub_vpc.id
-  subnet_ids  = module.hub_vpc.subnet_ids["private"]
-
-  security_group = {
-    allowed_cidr_blocks = { all = "10.0.0.0/8" }
-  }
-
-  endpoints = {
-    ssm = { service = "ssm" }
-  }
-}
-
-module "dns" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/route53/profile?ref=<version>"
-
-  application       = "platform"
-  environment       = "prod"
-  name              = "dns"
-  tags              = { Team = "network" }
-  private_zones     = { internal = module.zone.arn }
-  resolver_rules    = module.resolver.rule_arns
-  vpc_endpoints     = module.endpoints.arns
-  query_log_configs = { all = module.resolver.query_log_config_arn }
-  vpcs              = { hub = module.hub_vpc.id }
-
-  firewall_rule_groups = {
-    baseline = { arn = module.dns_firewall.rule_group_arns["baseline"], priority = 200 }
-  }
-}
-
-module "share" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/ram?ref=<version>"
-
-  application = "platform"
-  environment = "prod"
-  name        = "dns"
-
-  shares = {
-    profile = {
-      resource_arns = [module.dns.arn]
-      share_with    = ["444455556666"]
-    }
-  }
-}
-
-module "shop_dns" {
-  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/route53/profile?ref=<version>"
-  providers = { aws = aws.workload }
-
-  application      = "shop"
-  environment      = "prod"
-  name             = "dns"
-  existing_profile = { id = module.dns.id }
-  vpcs             = { main = module.shop_vpc.id }
-
-  depends_on = [module.share]
-}
-```
 
 ## Inputs Specification
 
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | --- |
-| `application` | First part of every name <application>-<environment>-<name>. It starts with a letter and has only letters, digits, _ and -. **A change makes a new profile: all VPCs lose its DNS settings until the new one is there.** | `string` | `**Required**` | Yes |
-| `environment` | Environment label: dev, staging or prod. No default depends on it. A change makes a new profile. | `string` | `**Required**` | Yes |
-| `name` | Last part of every name <application>-<environment>-<name>. Letters, digits, _ and -. A change makes a new profile. | `string` | `**Required**` | Yes |
+| `application` | First part of every name `<application>-<environment>-<name>`. It starts with a letter and has only letters, digits, _ and -. **A change makes a new profile: all VPCs lose its DNS settings until the new one is there.** | `string` | `**Required**` | Yes |
+| `environment` | Environment label: sandbox, dev, test, qa, uat, staging, preprod or prod. No default depends on it. A change makes a new profile. | `string` | `**Required**` | Yes |
+| `name` | Last part of every name `<application>-<environment>-<name>`. Letters, digits, _ and -. A change makes a new profile. | `string` | `**Required**` | Yes |
 | `tags` | Additional tags. At most 46. The governance tags Application, Environment, Name and ManagedBy always win. | `map(string)` | `{}` | No |
 | `existing_profile` | Use a profile that exists, as { id = "rp-..." }: one that another account shares with security/ram, or one of another call. The module then makes no profile and only connects the VPCs. It can also add settings, when you own the profile or the share allows it. Null (default) makes a profile. **Changing between the two removes the VPCs from the old one.** | `object({ id = string })` | `null` | No |
 | `vpcs` | VPCs that use the profile, by a label: { shop = module.vpc.id }. Up to 1,000. The settings work at once. A VPC may have only one profile through Terraform. Settings that a VPC has itself win over the same ones of the profile. | `map(string)` | `{}` | No |
@@ -377,6 +203,6 @@ module "shop_dns" {
 
 ## AWS References
 
-- What it is, and which setting wins: https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/profiles.html
-- Sharing: https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/sharing-profiles.html
-- Settings of the console: https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/values-for-profile-configuration.html
+- What it is, and which setting wins: <https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/profiles.html>
+- Sharing: <https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/sharing-profiles.html>
+- Settings of the console: <https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/values-for-profile-configuration.html>

@@ -57,7 +57,7 @@ run "environment_unknown" {
   command = plan
 
   variables {
-    environment = "qa"
+    environment = "production"
   }
 
   expect_failures = [var.environment]
@@ -475,4 +475,43 @@ run "null_fields" {
     condition     = !aws_detective_member.this["444455556666"].disable_email_notification
     error_message = "Null fields must behave like not set."
   }
+}
+
+run "accepts_an_invitation" {
+  command   = apply
+  state_key = "member"
+
+  variables {
+    enabled                = false
+    accept_invitation_from = "arn:aws:detective:us-east-1:444455556666:graph:0123456789abcdef0123456789abcdef"
+  }
+
+  assert {
+    condition     = aws_detective_invitation_accepter.this[0].graph_arn == "arn:aws:detective:us-east-1:444455556666:graph:0123456789abcdef0123456789abcdef" && length(aws_detective_graph.this) == 0
+    error_message = "A member accepts the invitation and needs no graph of its own."
+  }
+}
+
+run "no_longer_a_member" {
+  command   = apply
+  state_key = "member"
+
+  variables {
+    enabled = false
+  }
+
+  assert {
+    condition     = length(aws_detective_invitation_accepter.this) == 0
+    error_message = "Without the input the account leaves the graph."
+  }
+}
+
+run "rejects_an_invitation_from_an_account" {
+  command = plan
+
+  variables {
+    accept_invitation_from = "444455556666"
+  }
+
+  expect_failures = [var.accept_invitation_from]
 }

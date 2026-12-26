@@ -15,7 +15,7 @@ resource "aws_vpclattice_auth_policy" "service_network" {
   lifecycle {
     precondition {
       condition     = length(local.service_network_policy_json) <= 10240
-      error_message = "The auth policy of the service network has ${length(local.service_network_policy_json)} characters. AWS allows 10 KB. Use access.organization_id or access.account_ids instead of many roles."
+      error_message = "The auth policy of the service network has ${length(local.service_network_policy_json)} characters. AWS allows 10 KB. Use access.organization_ids or access.account_ids instead of many roles."
     }
   }
 }

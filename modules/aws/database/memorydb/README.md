@@ -15,7 +15,44 @@ a snapshot each day for 7 days, and a last snapshot when the cluster is deleted.
 >   See [Changes that delete data](#changes-that-delete-data).
 > - Your app needs a client that knows **cluster mode** and TLS.
 
-### Architecture & Managed Resources
+## At a glance
+
+| Fact | Value |
+| --- | --- |
+| Layer | `data` |
+| Create it | One for each app that keeps its main data in memory. For a cache take `database/elasticache` |
+| Price while idle | Each node by the hour |
+
+## Connects to
+
+| Input | From | What for |
+| --- | --- | --- |
+| `subnet_ids` | `network/vpc` `subnet_ids` | A private tier in two zones or more |
+| `security_group_ids` | `network/security-group` `id` | Only the group of the app may connect, on port 6379 |
+| `notification_topic_arn` | `integration/sns` `arn` | Messages of MemoryDB itself |
+| `global.id` | `database/memorydb` `global_id` | Joins the cluster of another Region |
+| `kms_key_arn` | `security/kms` `arn` | Encrypts data and snapshots |
+| `alarms.sns_topic_arn` | `integration/sns` `arn` | Who gets the alarms |
+| `alerts[*].sns_topic_arn` | `integration/sns` `arn` | Who hears of a failover |
+
+## Used by
+
+| Output | Goes to |
+| --- | --- |
+| `global_id` | `database/memorydb` `global.id` |
+
+## Values by environment
+
+| Input | dev | uat | preprod | prod |
+| --- | --- | --- | --- | --- |
+| `replicas` | `0` | `1` | `1` | `2` |
+| `backup_retention_days` | `0` | `7` | `14` | `35` |
+| `final_snapshot` | `false` | `true` | `true` | `true` |
+| `alarms.create` | `false` | `true` | `true` | `true` |
+
+`node_type` is `db.t4g.small` in dev and uat, and a size of the family `r7g` in preprod and prod. It has no switch against deletion: let only the pipeline delete in prod.
+
+## Architecture & Managed Resources
 
 ```mermaid
 flowchart LR
@@ -49,7 +86,7 @@ flowchart LR
 With the first cluster of an account, AWS also makes the role `AWSServiceRoleForMemoryDB`. Whoever runs Terraform needs
 `iam:CreateServiceLinkedRole` for that.
 
-#### Choosing inputs
+### Choosing inputs
 
 | You need | Use |
 | --- | --- |
@@ -67,7 +104,7 @@ With the first cluster of an account, AWS also makes the role `AWSServiceRoleFor
 AWS installs patches, and this module turns off the automatic step to a new version: the next plan would try to go back. Redis OSS 6.2 is refused: it has no IAM
 login. The AWS docs name no end date for any of these versions.
 
-#### One for many, or one each?
+### One for many, or one each?
 
 You pay for the nodes, not for each app. Apps can share one cluster.
 
@@ -77,7 +114,7 @@ You pay for the nodes, not for each app. Apps can share one cluster.
 | One app needs much memory or has much load | One each: all apps share the memory and the nodes |
 | Apps that need their own restore | One each. A snapshot always holds the data of all apps |
 
-#### Users
+### Users
 
 There is no main user and no password. Each entry of `users` is a user that logs in with IAM:
 
@@ -112,38 +149,17 @@ Write the name in `existing_users`. A password has 16 to 128 characters without 
 
 **`open_access = true`** lets everybody who reaches the port do everything, without a login. Only for tests.
 
-#### Connect an app
+### Connect an app
 
 1. The security group of the cluster allows TCP port 6379 from the app. The complete example shows both sides. The module opens no port.
 2. The app gets `endpoint`, `port` and `user_names`. There is one endpoint for reads and writes; the client finds the nodes itself.
 3. Only clients in the VPC or in a connected network reach the cluster.
 
-#### Clusters in several Regions
+### Clusters in several Regions
 
 Every Region reads and writes. AWS copies the data to the others, mostly within a second. One call of the module is one Region:
 
-```hcl
-locals {
-  sessions = { engine_version = "7.3", node_type = "db.r7g.xlarge", shards = 1 }
-}
-
-module "sessions_virginia" {
-  # ...
-  engine_version = local.sessions.engine_version
-  node_type      = local.sessions.node_type
-  shards         = local.sessions.shards
-  global         = { create = true }
-}
-
-module "sessions_oregon" {
-  # ...
-  providers      = { aws = aws.oregon }
-  engine_version = local.sessions.engine_version
-  node_type      = local.sessions.node_type
-  shards         = local.sessions.shards
-  global         = { id = module.sessions_virginia.global_id }
-}
-```
+See [the example](examples/main.tf).
 
 | Setting | Belongs to |
 | --- | --- |
@@ -175,7 +191,7 @@ module "sessions_oregon" {
 - In separate stacks, remove the joined Regions first. Do not remove the call with `create` while others exist: it also holds the multi-Region cluster.
 - Keep the KMS key of a Region until its cluster is gone.
 
-#### Changes that delete data
+### Changes that delete data
 
 For these changes AWS needs a new cluster, and the provider would delete the old one first. The module **stops the plan** and says what to do. A later plan does not delete anything either.
 
@@ -196,7 +212,7 @@ For these changes AWS needs a new cluster, and the provider would delete the old
 - **You want an empty new cluster with the same name:** `terraform destroy -target='module.<name>.terraform_data.created'` deletes the cluster, with its last snapshot. A normal apply then makes the new one, and its last
   snapshot gets another name. Not tried in AWS.
 
-##### Move to a new cluster
+#### Move to a new cluster
 
 1. Stop the writes of the app. What is written after step 2 is lost.
 2. `aws memorydb create-snapshot --cluster-name <old> --snapshot-name <snapshot>`
@@ -206,7 +222,7 @@ For these changes AWS needs a new cluster, and the provider would delete the old
 Another `cluster_name` alone is not enough: alarms and alert rules take their names from `name`. With the same `name` the new call would write over those of the old one, and removing the old call
 would delete them.
 
-#### Deletion
+### Deletion
 
 MemoryDB has no deletion protection: neither the API nor the provider has a setting. This is what saves the data:
 
@@ -217,7 +233,7 @@ MemoryDB has no deletion protection: neither the API nor the provider has a sett
 - To change `final_snapshot`, apply it before you delete: Terraform deletes with the last applied value.
 - To stop people, deny `memorydb:DeleteCluster` in their IAM policy, or in a policy of the organization.
 
-#### Snapshots and restore
+### Snapshots and restore
 
 - AWS makes one snapshot each day and keeps it `backup_retention_days` days, 7 by default. There is no point-in-time recovery, and AWS Backup does not list MemoryDB.
 - A lost node or zone loses no data, also without snapshots and replicas. Snapshots are for data that somebody deleted or overwrote.
@@ -240,7 +256,7 @@ MemoryDB has no deletion protection: neither the API nor the provider has a sett
 
 The new cluster must have enough memory for the data. If not, it ends as `restore-failed` and you start again.
 
-#### Accounts and Regions
+### Accounts and Regions
 
 | Need | How |
 | --- | --- |
@@ -249,7 +265,7 @@ The new cluster must have enough memory for the data. If not, it ends as `restor
 | Create it in another Region | One call for each Region: `providers = { aws = aws.<alias> }`. The key must be in that Region |
 | Copy it to other Regions | [`global`](#clusters-in-several-regions), for new clusters. AWS has no copy that only reads |
 
-#### Lifecycle and recreation
+### Lifecycle and recreation
 
 | Change | What happens |
 | --- | --- |
@@ -266,7 +282,7 @@ The new cluster must have enough memory for the data. If not, it ends as `restor
 - Removing `backup_window` or `maintenance_window` keeps the last one.
 - Failover changes the role of nodes, not the endpoint. Terraform does not see it and does not undo it.
 
-#### Argument coverage
+### Argument coverage
 
 Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that sets it.
 
@@ -297,7 +313,7 @@ Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that s
 | All | `tags` | `tags` plus the governance tags |
 | | `region` | Not an input: the Region of the provider |
 
-#### Not covered
+### Not covered
 
 | Left out | Reason |
 | --- | --- |
@@ -314,7 +330,7 @@ Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that s
 | Snapshots by hand (`aws_memorydb_snapshot`) | Terraform would delete them again. Use the AWS CLI |
 | Reserved nodes | A purchase, and the provider has no resource for it |
 
-#### What this module cannot set
+### What this module cannot set
 
 The Terraform provider has no argument for these settings (checked with 6.75.0 on 2026-12-24).
 
@@ -324,13 +340,13 @@ The Terraform provider has no argument for these settings (checked with 6.75.0 o
 | Test of a failover | `aws memorydb failover-shard --cluster-name <name> --shard-name 0001` | Try it once before production |
 | Other type for a multi-Region cluster | See [Clusters in several Regions](#clusters-in-several-regions) | |
 
-#### What Terraform does not show
+### What Terraform does not show
 
 - Events, such as a failover: `aws memorydb describe-events --source-name <name> --source-type cluster`.
 - What changed in a user made by hand, and in its password.
 - Slow commands: `SLOWLOG GET` in the cluster. Refused logins and commands: `ACL LOG`.
 
-#### What can fail
+### What can fail
 
 | What | How you notice it | What to do |
 | --- | --- | --- |
@@ -349,7 +365,7 @@ The Terraform provider has no argument for these settings (checked with 6.75.0 o
 | A deletion fails with `SnapshotAlreadyExistsFault` | An earlier try already made the last snapshot, but did not delete the cluster | Delete that snapshot with the AWS CLI, and run again |
 | The multi-Region cluster is behind | Alarm `global_lag` | Look at the health of the other Region, and send users to a healthy one |
 
-#### Quotas
+### Quotas
 
 | Quota | Value | Can be raised |
 | --- | --- | --- |
@@ -364,7 +380,7 @@ The Terraform provider has no argument for these settings (checked with 6.75.0 o
 
 See [MemoryDB quotas](https://docs.aws.amazon.com/memorydb/latest/devguide/quota-limits.html).
 
-### Security & Compliance Guardrails
+## Security & Compliance Guardrails
 
 - **Only named users**, with IAM and without passwords. `open_access` is a visible choice.
 - **TLS cannot be off.** AWS accepts 1.2 and newer.
@@ -372,7 +388,7 @@ See [MemoryDB quotas](https://docs.aws.amazon.com/memorydb/latest/devguide/quota
 - **No secret in the state.** A password in `access_string` stops the plan.
 - **The name of the cluster is public.** AWS makes a certificate for it, and all public certificates are in a public list (Certificate Transparency). Never write a customer or a secret in it.
 
-#### Encryption
+### Encryption
 
 - MemoryDB always encrypts what it writes to disk: the log, snapshots and the SSD of `db.r6gd`. `encryption` chooses only the key: `customer_key` (default) or `aws_key`. It can never change.
 - The key must be symmetric, enabled, in this account and Region. The plan checks it. A replica of a multi-Region key works too, by its own ARN.
@@ -380,7 +396,7 @@ See [MemoryDB quotas](https://docs.aws.amazon.com/memorydb/latest/devguide/quota
   `kms:DescribeKey` and `kms:CreateGrant` (AWS has no list for MemoryDB, so this is not confirmed). A key from `security/kms` lets IAM policies decide, so nothing has to be added. To limit it, use the condition `kms:ViaService` with `memorydb.<region>.amazonaws.com`.
 - AWS changes the key material each year, if you turn that on in the key. Another key needs a new cluster.
 
-#### Baseline features
+### Baseline features
 
 | Feature | Behaviour |
 | --- | --- |
@@ -396,7 +412,7 @@ See [MemoryDB quotas](https://docs.aws.amazon.com/memorydb/latest/devguide/quota
 | Secrets | None |
 | Cost | Each node costs money for each hour, also without traffic. One snapshot for each cluster is free. They end after 7 days, but the last one stays |
 
-#### Alarms
+### Alarms
 
 Off by default. `create = true` turns on every alarm with a default. Each looks at the worst node of the cluster, also when nodes come and go.
 
@@ -419,7 +435,7 @@ Off by default. `create = true` turns on every alarm with a default. Each looks 
 - The thresholds of `memory`, `replica_lag` and `global_lag` are our choice, the others follow the AWS docs.
 - An encrypted topic must allow `cloudwatch.amazonaws.com`, also in its key policy. The complete example shows it.
 
-#### Alerts and messages
+### Alerts and messages
 
 | | `alerts` | `notification_topic_arn` |
 | --- | --- | --- |
@@ -434,7 +450,7 @@ Off by default. `create = true` turns on every alarm with a default. Each looks 
 - `alerts` also come when Terraform makes the change. They do not see changes of the multi-Region cluster.
 - AWS shows the CloudTrail fields for clusters and users. For the access list the field `aCLName` comes from the call `CreateCluster`; that `UpdateACL` has the same is not confirmed.
 
-#### Sandbox test
+### Sandbox test
 
 - Needs `us-east-1` with the zones `a` and `b`, and `us-west-2` with the zone `a`. If MemoryDB is not in one of them, change the zone in the file.
 - It runs two `db.t4g.small` nodes, then two to four `db.r7g.xlarge` nodes in two Regions. **They cost money while the test runs**, and it takes hours.
@@ -443,7 +459,7 @@ Off by default. `create = true` turns on every alarm with a default. Each looks 
 - Deleting the two Regions can fail once, see [Clusters in several Regions](#clusters-in-several-regions). Then delete the rest by hand.
 - The role `AWSServiceRoleForMemoryDB` stays. The KMS key is deleted after 7 days.
 
-#### AWS references
+### AWS references
 
 - [Engine versions](https://docs.aws.amazon.com/memorydb/latest/devguide/engine-versions.html), [node types](https://docs.aws.amazon.com/memorydb/latest/devguide/nodes.supportedtypes.html), [data tiering](https://docs.aws.amazon.com/memorydb/latest/devguide/data-tiering-prerequisites.html), [parameters](https://docs.aws.amazon.com/memorydb/latest/devguide/parametergroups.redis.html), [vector search](https://docs.aws.amazon.com/memorydb/latest/devguide/vector-search-limits.html)
 - [Users and access lists](https://docs.aws.amazon.com/memorydb/latest/devguide/clusters.acls.html), [IAM login](https://docs.aws.amazon.com/memorydb/latest/devguide/auth-iam.html), [encryption at rest](https://docs.aws.amazon.com/memorydb/latest/devguide/at-rest-encryption.html), [in transit](https://docs.aws.amazon.com/memorydb/latest/devguide/in-transit-encryption.html)
@@ -461,30 +477,9 @@ Off by default. `create = true` turns on every alarm with a default. Each looks 
 Tested with Terraform 1.17.3 and provider 6.75.0, without AWS: the sandbox test has not run yet. On 2026-12-24 MemoryDB was in none of the AWS lists of retired services, and none of the
 arguments in use was deprecated in the provider.
 
-## Usage Examples
+## Usage Example
 
-### Minimal Working Example
-
-```hcl
-module "orders_db" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/memorydb?ref=<version>"
-
-  application        = "shop"
-  environment        = "dev"
-  name               = "orders"
-  engine_version     = "7.3"
-  node_type          = "db.t4g.small"
-  kms_key_arn        = "arn:aws:kms:us-east-1:111122223333:key/11111111-1111-4111-8111-111111111111"
-  subnet_ids         = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"]
-  security_group_ids = ["sg-0a1b2c3d4e5f60001"]
-
-  users = {
-    app = { access_string = "on ~orders:* -@all +@read +@write +@connection -@dangerous +cluster|slots +cluster|shards +info" }
-  }
-}
-```
-
-### Complete Production Example
+The code: [`examples/main.tf`](examples/main.tf).
 
 1. `orders_db` uses every input except `open_access` and `global`: two shards with two replicas, two users with IAM and one made by hand, filled from a file of an old Redis.
    The full name would be too long, so it has a `cluster_name`.
@@ -497,280 +492,19 @@ in Oregon. All IDs are placeholders.
 
 These cannot be combined: `users` or `existing_users` with `open_access`, `parameters` with `global`, `restore` with `global.id`, `kms_key_arn` with `aws_key`.
 
-```hcl
-terraform {
-  required_version = ">= 1.17.0"
-
-  required_providers {
-    aws = {
-      source  = "hashicorp/aws"
-      version = ">= 6.75.0"
-    }
-  }
-}
-
-provider "aws" {
-  region = local.region
-}
-
-provider "aws" {
-  alias  = "oregon"
-  region = "us-west-2"
-}
-
-locals {
-  account_id = "111122223333"
-  region     = "us-east-1"
-  topic_arn  = "arn:aws:sns:${local.region}:${local.account_id}:shop-prod-db-alerts"
-  app_access = "-@all +@read +@write +@connection -@dangerous +cluster|slots +cluster|shards +info"
-  sessions   = { engine_version = "7.3", node_type = "db.r7g.xlarge", shards = 1 }
-}
-
-module "vpc" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/vpc?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "main"
-  cidr_block  = "10.20.0.0/16"
-  encryption  = "aws_key"
-
-  subnets = {
-    app = { type = "isolated", cidr_blocks = { us-east-1a = "10.20.16.0/20", us-east-1b = "10.20.32.0/20", us-east-1c = "10.20.48.0/20" } }
-    db  = { type = "isolated", cidr_blocks = { us-east-1a = "10.20.64.0/24", us-east-1b = "10.20.65.0/24", us-east-1c = "10.20.66.0/24" } }
-  }
-}
-
-module "app_security_group" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/security-group?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "orders-app"
-  description = "Functions of the orders app"
-  vpc_id      = module.vpc.id
-
-  egress = {
-    db = { security_group_id = module.db_security_group.id, from_port = 6379 }
-  }
-}
-
-module "db_security_group" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/security-group?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "orders-db"
-  description = "MemoryDB clusters of the orders app"
-  vpc_id      = module.vpc.id
-
-  ingress = {
-    app = { security_group_id = module.app_security_group.id, from_port = 6379 }
-  }
-}
-
-module "kms" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "orders-db"
-
-  service_principals = {
-    cloudwatch = {
-      service            = "cloudwatch.amazonaws.com"
-      actions            = ["kms:Decrypt", "kms:GenerateDataKey"]
-      encryption_context = { "aws:sns:topicArn" = local.topic_arn }
-    }
-
-    events = {
-      service            = "events.amazonaws.com"
-      actions            = ["kms:Decrypt", "kms:GenerateDataKey"]
-      encryption_context = { "aws:sns:topicArn" = local.topic_arn }
-    }
-  }
-}
-
-module "kms_oregon" {
-  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-  providers = { aws = aws.oregon }
-
-  application = "shop"
-  environment = "prod"
-  name        = "orders-db"
-}
-
-module "alerts" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "db-alerts"
-  kms_key_arn = module.kms.arn
-
-  policy_statements = {
-    AlarmsAndEvents = {
-      actions            = ["SNS:Publish"]
-      service_principals = ["cloudwatch.amazonaws.com", "events.amazonaws.com"]
-      conditions         = [{ test = "StringEquals", variable = "aws:SourceAccount", values = [local.account_id] }]
-    }
-  }
-}
-
-module "orders_db" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/memorydb?ref=<version>"
-
-  application            = "shop"
-  environment            = "prod"
-  name                   = "orders-and-customers-of-all-shops"
-  cluster_name           = "shop-prod-orders"
-  description            = "Orders and customers"
-  tags                   = { Team = "orders" }
-  engine                 = "valkey"
-  engine_version         = "7.3"
-  node_type              = "db.r7g.large"
-  shards                 = 2
-  replicas               = 2
-  subnet_ids             = module.vpc.subnet_ids["db"]
-  security_group_ids     = [module.db_security_group.id]
-  network_type           = "ipv4"
-  parameters             = { maxmemory-policy = "volatile-lru", timeout = "300" }
-  encryption             = "customer_key"
-  kms_key_arn            = module.kms.arn
-  backup_retention_days  = 14
-  backup_window          = "01:00-02:00"
-  final_snapshot         = true
-  maintenance_window     = "sun:03:00-sun:04:00"
-  notification_topic_arn = "arn:aws:sns:${local.region}:${local.account_id}:memorydb-messages"
-  restore                = { s3_arns = ["arn:aws:s3:::shop-old-redis/orders.rdb"] }
-
-  users = {
-    app     = { access_string = "on ~orders:* ~customers:* ${local.app_access}" }
-    reports = { access_string = "on ~orders:* -@all +@read +@connection -@dangerous +cluster|slots +cluster|shards +info" }
-  }
-
-  existing_users = ["shop-prod-old-batch"]
-
-  alarms = {
-    create        = true
-    sns_topic_arn = module.alerts.arn
-    disabled      = ["denied_keys"]
-    thresholds    = { connections = 5000, evictions = 100, engine_cpu = 80 }
-  }
-
-  alerts = {
-    team = { sns_topic_arn = module.alerts.arn, events = ["access_changed", "changed", "deleted"], enabled = true }
-  }
-}
-
-module "orders_app_role" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
-
-  application         = "shop"
-  environment         = "prod"
-  name                = "orders-app"
-  trusted_services    = ["lambda.amazonaws.com"]
-  managed_policy_arns = ["arn:aws:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole"]
-
-  inline_policies = {
-    connect-to-db = { json = module.orders_db.connect_policy_json["app"] }
-  }
-}
-
-module "partner_role" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "partner-reads-orders"
-
-  trusted_principals = {
-    reports = { arns = ["arn:aws:iam::444455556666:role/reports"] }
-  }
-
-  inline_policies = {
-    connect-to-db = { json = module.orders_db.connect_policy_json["reports"] }
-  }
-}
-
-module "sessions_virginia" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/memorydb?ref=<version>"
-
-  application        = "shop"
-  environment        = "prod"
-  name               = "sessions"
-  engine_version     = local.sessions.engine_version
-  node_type          = local.sessions.node_type
-  shards             = local.sessions.shards
-  subnet_ids         = module.vpc.subnet_ids["db"]
-  security_group_ids = [module.db_security_group.id]
-  kms_key_arn        = module.kms.arn
-  global             = { create = true }
-  users              = { app = { access_string = "on ~* ${local.app_access}" } }
-
-  alarms = {
-    create        = true
-    sns_topic_arn = module.alerts.arn
-    thresholds    = { global_lag = 30000 }
-  }
-}
-
-module "sessions_oregon" {
-  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/memorydb?ref=<version>"
-  providers = { aws = aws.oregon }
-
-  application        = "shop"
-  environment        = "prod"
-  name               = "sessions"
-  engine_version     = local.sessions.engine_version
-  node_type          = local.sessions.node_type
-  shards             = local.sessions.shards
-  replicas           = 2
-  subnet_ids         = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002", "subnet-0a1b2c3d4e5f60003"]
-  security_group_ids = ["sg-0a1b2c3d4e5f60001"]
-  kms_key_arn        = module.kms_oregon.arn
-  global             = { id = module.sessions_virginia.global_id }
-  users              = { app = { access_string = "on ~* ${local.app_access}" } }
-}
-
-module "search_test" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/memorydb?ref=<version>"
-
-  application           = "shop"
-  environment           = "dev"
-  name                  = "search"
-  engine                = "redis"
-  engine_version        = "7.1"
-  node_type             = "db.t4g.medium"
-  replicas              = 0
-  subnet_ids            = module.vpc.subnet_ids["db"]
-  security_group_ids    = [module.db_security_group.id]
-  encryption            = "aws_key"
-  open_access           = true
-  parameters            = { search-enabled = "yes" }
-  backup_retention_days = 0
-  final_snapshot        = false
-}
-
-output "orders_db" {
-  description = "Give it to the orders app."
-  value       = { host = module.orders_db.endpoint, port = module.orders_db.port, user = module.orders_db.user_names["app"] }
-}
-```
-
 ## Inputs Specification
 
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | :---: |
 | `application` | First part of the name `<application>-<environment>-<name>`. Lowercase letters, digits and -. A change stops the plan, unless cluster_name is set. | `string` | **Required** | Yes |
-| `environment` | Environment label: dev, staging or prod. No default depends on it. A change stops the plan, unless cluster_name is set. | `string` | **Required** | Yes |
+| `environment` | Environment label: sandbox, dev, test, qa, uat, staging, preprod or prod. No default depends on it. A change stops the plan, unless cluster_name is set. | `string` | **Required** | Yes |
 | `name` | Last part of the name `<application>-<environment>-<name>`. Lowercase letters, digits and -. A change stops the plan, unless cluster_name is set. | `string` | **Required** | Yes |
 | `cluster_name` | Own name of the cluster, for when `<application>-<environment>-<name>` is longer than the 40 characters that AWS allows. It is part of the endpoint and of public certificate logs, so never write a secret or customer name in it. A change stops the plan. | `string` | `null` | No |
 | `tags` | Additional tags of everything that the module makes. At most 46. The governance tags Application, Environment, Name and ManagedBy always win. | `map(string)` | `{}` | No |
 | `description` | Text about the cluster, at most 255 characters. Not encrypted. | `string` | `null` | No |
 | `engine` | Engine: valkey (default) or redis. redis can change to valkey in place, together with engine_version. AWS cannot go back. | `string` | `"valkey"` | No |
 | `engine_version` | Version of the engine: 7.2 or later for valkey (AWS has 7.2 and 7.3), 7.0 or later for redis (7.0 and 7.1). A higher one is an upgrade in place, a lower one is refused by AWS. AWS installs patches itself, but never a new version. In a call with global.id it changes nothing: the call with global.create decides for all Regions. | `string` | **Required** | Yes |
-| `node_type` | Size of every node: db.r7g.* or db.r6g.* (large to 16xlarge), db.r6gd.* (xlarge to 8xlarge) with data tiering, db.t4g.small or db.t4g.medium for tests and small apps. A change is made in place, but to or from db.r6gd stops the plan. With global: db.r7g.xlarge or larger, and a change needs an AWS CLI command first, see the README. | `string` | **Required** | Yes |
+| `node_type` | Size of every node: db.r7g.*or db.r6g.* (large to 16xlarge), db.r6gd.* (xlarge to 8xlarge) with data tiering, db.t4g.small or db.t4g.medium for tests and small apps. A change is made in place, but to or from db.r6gd stops the plan. With global: db.r7g.xlarge or larger, and a change needs an AWS CLI command first, see the README. | `string` | **Required** | Yes |
 | `shards` | Number of shards, 1 by default. Each shard has a part of the data, so more shards give more memory and more writes. Can change while the cluster runs. AWS allows 90 nodes in a cluster before you ask for more. In a call with global.id it counts only for the start: the call with global.create changes it for all Regions. | `number` | `1` | No |
 | `replicas` | Copies of each shard in other zones, 0 to 5. They answer reads and take over when the primary fails. 1 by default. With 0 no data is lost when a node fails, but the shard takes no writes until AWS has a new node. You pay for every node and hour. | `number` | `1` | No |
 | `subnet_ids` | Private subnets for the nodes, all in one VPC and in zones that MemoryDB supports. At least two in different zones with replicas. A change of the VPC needs a new cluster. | `list(string)` | **Required** | Yes |

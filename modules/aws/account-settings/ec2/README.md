@@ -9,7 +9,29 @@ access alone.
 **The first apply overwrites what the account has now. Destroy does not bring the old values back.** Read
 [Destroy and removing a setting](#destroy-and-removing-a-setting) before you use it.
 
-### Architecture & Managed Resources
+## At a glance
+
+| Fact | Value |
+| --- | --- |
+| Layer | `account` |
+| Create it | Once for each account and Region |
+| Price while idle | None |
+
+## Connects to
+
+| Input | From | What for |
+| --- | --- | --- |
+| `kms_key_arn` | `security/kms` `arn` | Encrypts every new disk |
+
+## Used by
+
+No other module takes an output of this one yet.
+
+## Values by environment
+
+It knows no dev or prod. `vpc_block_public_access` stops every public subnet: use it only in accounts without load balancers on the internet.
+
+## Architecture & Managed Resources
 
 ```mermaid
 flowchart LR
@@ -41,7 +63,7 @@ in the error messages of the key check.
 The default key is set before encryption by default is turned on (`depends_on`), so that no new volume gets the AWS key
 in between. It is also set only after the key check has passed.
 
-#### Choosing inputs
+### Choosing inputs
 
 Each setting is its own input. `null` means: this module does not manage it.
 
@@ -68,7 +90,7 @@ Each setting is its own input. `null` means: this module does not manage it.
 Before the first apply, look for software that uses IMDSv1: the CloudWatch metric `MetadataNoToken` of an instance counts
 its calls.
 
-#### VPC block public access
+### VPC block public access
 
 It stops traffic through internet gateways for every VPC of the Region, whatever the route tables and security groups
 say.
@@ -91,7 +113,7 @@ say.
 - For a shared subnet, the setting of the account that owns the VPC counts.
 - A change takes some minutes.
 
-#### The EBS default key
+### The EBS default key
 
 With `encryption = "customer_key"`, every new volume that names no key uses `kms_key_arn`, also volumes from
 unencrypted AMIs. The key must be a symmetric key of the same account and Region. Create it with `security/kms`.
@@ -99,7 +121,7 @@ unencrypted AMIs. The key must be a symmetric key of the same account and Region
 | Who | What the key needs |
 | --- | --- |
 | People and roles that launch instances or create volumes | `kms:CreateGrant`, `kms:Decrypt`, `kms:DescribeKey`, `kms:GenerateDataKeyWithoutPlaintext` and `kms:ReEncrypt*` in their IAM policy. The default key policy of `security/kms` allows IAM to do this. Also the EBS CSI driver of EKS |
-| **Auto Scaling** (also behind EKS managed node groups and other services) | Its service-linked role `AWSServiceRoleForAutoScaling` must be in the key policy: `key_user_arns` **and** `grant_user_arns` of `security/kms`, as in the [complete example](#complete-production-example) |
+| **Auto Scaling** (also behind EKS managed node groups and other services) | Its service-linked role `AWSServiceRoleForAutoScaling` must be in the key policy: `key_user_arns` **and** `grant_user_arns` of `security/kms`, as in the [complete example](examples/main.tf) |
 | Spot Fleet with encrypted AMIs or snapshots | The same for `AWSServiceRoleForEC2SpotFleet`, or a grant |
 | Another account that uses your AMIs or snapshots | A statement in `key_policy_statements` of `security/kms` |
 
@@ -112,7 +134,7 @@ unencrypted AMIs. The key must be a symmetric key of the same account and Region
 - If you disable or delete the key, instances fail to start.
 - While encryption by default is on, a single volume cannot be left unencrypted.
 
-#### The organization can force settings
+### The organization can force settings
 
 A declarative policy (`DECLARATIVE_POLICY_EC2`) sets these for all accounts and Regions of an organization or OU: VPC
 block public access, snapshot and AMI block public access, instance metadata defaults and the serial console. **It does
@@ -154,7 +176,7 @@ The `organization` module can create the policy. It needs `ec2.amazonaws.com` in
 With `exclusions_allowed` set to `disabled`, `network/vpc` cannot create exclusions. When a policy is detached, AWS
 puts back the values from before it.
 
-#### Destroy and removing a setting
+### Destroy and removing a setting
 
 Removing an input that was set (`null`), or destroying the module, does this:
 
@@ -171,7 +193,7 @@ Removing an input that was set (`null`), or destroying the module, does this:
 To give a setting to another tool without changing it, set the input to `null` and run `terraform state rm` for its
 resource before the next apply.
 
-#### Accounts and Regions
+### Accounts and Regions
 
 | Need | How |
 | --- | --- |
@@ -180,7 +202,7 @@ resource before the next apply.
 | Create it in another Region | One call for each Region: `providers = { aws = aws.<alias> }`. Each Region needs its own key, or a replica of a multi-Region key |
 | Copy it to other Regions | Not supported by AWS: every Region has its own settings |
 
-#### Argument coverage
+### Argument coverage
 
 Every argument of the seven resources in `hashicorp/aws` v6.75.0, and the input that sets it.
 
@@ -196,7 +218,7 @@ Every argument of the seven resources in `hashicorp/aws` v6.75.0, and the input 
 | All | `region` | Not an input: the Region of the provider |
 | Block public access of VPCs and AMIs | `timeouts` | Not an input: the defaults are enough |
 
-#### What this module cannot set
+### What this module cannot set
 
 Checked with provider 6.75.0 on 2026-12-23.
 
@@ -207,19 +229,19 @@ Checked with provider 6.75.0 on 2026-12-23.
 **Not covered:** Allowed AMIs (`aws_ec2_allowed_images_settings`), which needs a list of trusted image owners, and the
 default CPU credits of burstable instances (`aws_ec2_default_credit_specification`), which is about cost.
 
-#### What Terraform does not show
+### What Terraform does not show
 
 - Snapshots and AMIs that are public now.
 - Running instances that still allow IMDSv1, and volumes that are not encrypted. The settings act only on new ones.
 
-### Security & Compliance Guardrails
+## Security & Compliance Guardrails
 
 - **Nothing that can cut running traffic is on by default.**
 - **The key is checked before it is set:** enabled, yours, symmetric, and in the same account and Region.
 - Protect the settings with IAM or an SCP, or force them with a declarative policy: an administrator of the account can
   change them by hand until the next apply.
 
-#### Baseline features
+### Baseline features
 
 | Feature | Behaviour |
 | --- | --- |
@@ -246,40 +268,9 @@ Tested with Terraform 1.17.3 and provider 6.75.0, without AWS: the sandbox test 
 On 2026-12-23 none of the resources or arguments was deprecated in the provider, and the features were on none of the
 AWS maintenance, sunset or shutdown lists.
 
-## Usage Examples
+## Usage Example
 
-### Minimal Working Example
-
-The key ARN is a placeholder. The key needs the [entry for Auto Scaling](#the-ebs-default-key). Without a key, set
-`encryption = "aws_key"`.
-
-```hcl
-terraform {
-  required_version = ">= 1.17.0"
-
-  required_providers {
-    aws = {
-      source  = "hashicorp/aws"
-      version = ">= 6.75.0"
-    }
-  }
-}
-
-provider "aws" {
-  region = "us-east-1"
-}
-
-module "ec2_account_settings" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/account-settings/ec2?ref=<version>"
-
-  application = "platform"
-  environment = "prod"
-  name        = "ec2"
-  kms_key_arn = "arn:aws:kms:us-east-1:111122223333:key/1a2b3c4d-1a2b-4c3d-8e4f-1a2b3c4d5e6f"
-}
-```
-
-### Complete Production Example
+The code: [`examples/main.tf`](examples/main.tf).
 
 Every input, with the key and its entries for Auto Scaling, and a second call for another account and Region. The
 account IDs and the role are placeholders.
@@ -288,95 +279,12 @@ account IDs and the role are placeholders.
 - `block-ingress` cuts public websites. Exclude their VPCs or subnets with `network/vpc` first.
 - `block-all-sharing` hides snapshots that are public now.
 
-```hcl
-terraform {
-  required_version = ">= 1.17.0"
-
-  required_providers {
-    aws = {
-      source  = "hashicorp/aws"
-      version = ">= 6.75.0"
-    }
-  }
-}
-
-provider "aws" {
-  region = "us-east-1"
-}
-
-provider "aws" {
-  alias  = "workload"
-  region = "us-west-2"
-
-  assume_role {
-    role_arn = "arn:aws:iam::444455556666:role/terraform"
-  }
-}
-
-data "aws_caller_identity" "current" {}
-
-data "aws_partition" "current" {}
-
-locals {
-  autoscaling_role_arn = "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:role/aws-service-role/autoscaling.amazonaws.com/AWSServiceRoleForAutoScaling"
-}
-
-module "kms" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-
-  application = "platform"
-  environment = "prod"
-  name        = "ebs"
-  description = "Default key for EBS volumes."
-
-  key_user_arns   = { autoscaling = local.autoscaling_role_arn }
-  grant_user_arns = { autoscaling = local.autoscaling_role_arn }
-}
-
-module "ec2_account_settings" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/account-settings/ec2?ref=<version>"
-
-  application = "platform"
-  environment = "prod"
-  name        = "ec2"
-
-  vpc_block_public_access = "block-ingress"
-
-  ebs_encryption_by_default = true
-  encryption                = "customer_key"
-  kms_key_arn               = module.kms.arn
-
-  ebs_snapshot_block_public_access = "block-all-sharing"
-  ami_block_public_access          = "block-new-sharing"
-
-  instance_metadata_defaults = {
-    http_tokens                 = "required"
-    http_put_response_hop_limit = 2
-    http_endpoint               = "enabled"
-    instance_metadata_tags      = "disabled"
-  }
-
-  serial_console_access = false
-}
-
-module "ec2_account_settings_workload" {
-  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/account-settings/ec2?ref=<version>"
-  providers = { aws = aws.workload }
-
-  application = "shop"
-  environment = "prod"
-  name        = "ec2"
-
-  encryption = "aws_key"
-}
-```
-
 ## Inputs Specification
 
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | --- |
 | `application` | First part of the name in the error messages of the key check. | `string` | `**Required**` | Yes |
-| `environment` | `dev`, `staging` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
+| `environment` | `sandbox`, `dev`, `test`, `qa`, `uat`, `staging`, `preprod` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
 | `name` | Last part of the name in the error messages of the key check. | `string` | `**Required**` | Yes |
 | `vpc_block_public_access` | `off`, `block-ingress` or `block-bidirectional`. `null` leaves it alone. | `string` | `null` | No |
 | `ebs_encryption_by_default` | `true` on, `false` off, `null` left alone. | `bool` | `true` | No |
@@ -424,12 +332,12 @@ None. These settings have no ARN, and no other module takes a value of this one.
 
 ## AWS References
 
-- VPC block public access: https://docs.aws.amazon.com/vpc/latest/userguide/security-vpc-bpa-basics.html
-- EBS encryption by default: https://docs.aws.amazon.com/ebs/latest/userguide/encryption-by-default.html
-- Key policy for Auto Scaling: https://docs.aws.amazon.com/autoscaling/ec2/userguide/key-policy-requirements-EBS-encryption.html
-- Snapshot block public access: https://docs.aws.amazon.com/ebs/latest/userguide/block-public-access-snapshots.html
-- AMI block public access: https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/block-public-access-to-amis.html
-- Sharing AMIs: https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/sharingamis-explicit.html
-- Instance metadata defaults: https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/configuring-IMDS-new-instances.html
-- Serial console: https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/configure-access-to-serial-console.html
-- Declarative policies: https://docs.aws.amazon.com/organizations/latest/userguide/orgs_manage_policies_declarative_syntax.html
+- VPC block public access: <https://docs.aws.amazon.com/vpc/latest/userguide/security-vpc-bpa-basics.html>
+- EBS encryption by default: <https://docs.aws.amazon.com/ebs/latest/userguide/encryption-by-default.html>
+- Key policy for Auto Scaling: <https://docs.aws.amazon.com/autoscaling/ec2/userguide/key-policy-requirements-EBS-encryption.html>
+- Snapshot block public access: <https://docs.aws.amazon.com/ebs/latest/userguide/block-public-access-snapshots.html>
+- AMI block public access: <https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/block-public-access-to-amis.html>
+- Sharing AMIs: <https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/sharingamis-explicit.html>
+- Instance metadata defaults: <https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/configuring-IMDS-new-instances.html>
+- Serial console: <https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/configure-access-to-serial-console.html>
+- Declarative policies: <https://docs.aws.amazon.com/organizations/latest/userguide/orgs_manage_policies_declarative_syntax.html>

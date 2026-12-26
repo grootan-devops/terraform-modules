@@ -4,7 +4,55 @@ One function that runs your code when something happens: with its role, its logs
 
 With only the required inputs you get a function on `arm64` with 128 MB, a small starter code, logs for 3 days, your key, and a role that may only write its logs. Nobody else may call it.
 
-### Architecture & Managed Resources
+## At a glance
+
+| Fact | Value |
+| --- | --- |
+| Layer | `app` |
+| Create it | One for each function |
+| Price while idle | None. `provisioned_concurrency` and a capacity provider have a price by the hour |
+
+## Connects to
+
+| Input | From | What for |
+| --- | --- | --- |
+| `network.subnet_ids` | `network/vpc` `subnet_ids` | Only when it needs something private, such as a database |
+| `network.security_group_ids` | `network/security-group` `id` | Where it may connect to |
+| `secrets[*].arn` | `security/secrets-manager` `arn` | Gives the function the ARN, and the right to read the value |
+| `inline_policies` | `database/dynamodb` `writer_policy_json`, `integration/sqs` `producer_policy_json`, `integration/sns` `publisher_policy_json`, `integration/ses/sending` `sender_policy_json`, `database/rds/aurora` `connect_policy_json`, `storage/s3/standard` `writer_policy_json` | What the code may use. Any output that ends with `_policy_json` fits |
+| `event_sources[*].arn` | `integration/sqs` `arn`, `analytics/kinesis` `arn`, `database/dynamodb` `stream_arn` | What starts it, and it adds the rights by itself |
+| `event_sources[*].on_failure.arn` | `integration/sqs` `arn` | Events that failed again and again |
+| `async.on_failure.arn` | `integration/sqs` `arn` | The same for calls that wait for no answer |
+| `file_system.arn` | `storage/efs` `access_point_arns`, `storage/s3/files` `access_point_arns` | Files that several functions share |
+| `code.image.uri` | `compute/ecr` `repository_urls` | The code as a container |
+| `deployer.principal_arns` | `security/iam/role` `arn` | The pipeline that may bring new versions |
+| `code.s3.bucket` | `storage/s3/standard` `name` | Where your pipeline puts the code |
+| `deployer.artifacts.bucket_arn` | `storage/s3/standard` `arn` | The pipeline may write there |
+| `deployer.repository_arn.arn` | `compute/ecr` `arns` | The pipeline may push images there |
+| `file_system.bucket_arn` | `storage/s3/standard` `arn` | Reads big files of S3 Files directly from the bucket |
+| `kms_key_arn` | `security/kms` `arn` | Encrypts code, settings and logs |
+| `alarms.sns_topic_arn` | `integration/sns` `arn` | Who gets the alarms |
+| `alerts[*].sns_topic_arn` | `integration/sns` `arn` | Who hears of a failed release |
+
+## Used by
+
+| Output | Goes to |
+| --- | --- |
+| `alias_arn` | 12 inputs of other modules, such as `analytics/firehose` `processing.lambda.arn`, `analytics/pipeline` `stages[*].steps[*].lambda.arn`, `integration/api-gateway/http` `routes[*].lambda.arn`, `integration/api-gateway/rest` `functions[*].arn`, `integration/eventbridge/event-bus` `subscribers[*].target_arn`, `integration/eventbridge/pipe` `enrichment.arn`, `integration/eventbridge/pipe` `target.arn`, `integration/eventbridge/scheduler` `schedules[*].target.arn`. All are in `catalog.json` |
+| `arn` | 16 inputs of other modules, such as `ai/agentcore/agent` `gateway.targets[*].lambda.arn`, `ai/agentcore/gateway` `interceptors.request.function_arn`, `ai/agentcore/gateway` `targets[*].lambda.arn`, `analytics/athena` `data_catalogs[*].function_arn`, `analytics/redshift` `data_access.function_arns`, `integration/appsync/events` `authentication[*].function_arn`, `integration/appsync/events` `data_sources[*].lambda.function_arn`, `integration/appsync/graphql` `data_sources[*].lambda.function_arn`. All are in `catalog.json` |
+| `role_arn` | `analytics/kinesis` `consumers[*].principal_arns`, `integration/ses/sending` `senders[*].arns`, `storage/efs` `clients[*].role_arns` |
+
+## Values by environment
+
+| Input | dev | uat | preprod | prod |
+| --- | --- | --- | --- | --- |
+| `logs.retention_in_days` | `3` | `14` | `30` | `90` |
+| `tracing` | `false` | `true` | `true` | `true` |
+| `alarms.create` | `false` | `true` | `true` | `true` |
+
+`memory_size` and `timeout` are the same in preprod and prod. `reserved_concurrency` in dev stops a loop from becoming expensive, but a new account has a low limit and AWS may refuse it. `release` with a canary in preprod and prod. `provisioned_concurrency` only in prod, when the first call is too slow.
+
+## Architecture & Managed Resources
 
 ```mermaid
 flowchart LR
@@ -45,7 +93,7 @@ flowchart LR
 | `module.alarms` ([`observability/cloudwatch/alarm`](../../observability/cloudwatch/alarm/README.md)) | Off | `alarms` |
 | `aws_cloudwatch_event_rule.alert`, `aws_cloudwatch_event_target.alert` | Off | `alerts` |
 
-#### Who releases the code
+### Who releases the code
 
 | | `managed_by = "pipeline"` (default) | `managed_by = "terraform"` |
 | --- | --- | --- |
@@ -70,7 +118,7 @@ aws lambda update-alias --function-name shop-prod-orders --name live --function-
 - With `capacity_provider` there is no alias. The pipeline then ends with `aws lambda publish-version --publish-to LATEST_PUBLISHED`.
 - With zip code, plan and apply must run in the same folder, because the starter is written to `.terraform` during the plan.
 
-#### Canary, linear and blue/green releases
+### Canary, linear and blue/green releases
 
 Off by default: your pipeline moves the alias, and all calls go to the new version at once. With `release`, [CodeDeploy](https://docs.aws.amazon.com/codedeploy/latest/userguide/deployment-steps-lambda.html) moves them step by step and
 goes back by itself when the release fails or an alarm fires.
@@ -105,13 +153,13 @@ aws deploy wait deployment-successful --deployment-id "$id"
   within one hour, so its own role needs this right.
 - All waits together take at most 48 hours. AWS sends calls to a version by chance, so with few calls the real share differs.
 
-#### Runtimes
+### Runtimes
 
 `runtime` takes every runtime of AWS. The ones that AWS has deprecated are refused: Node.js 20 and older, Python 3.10 and older, Java 8 on Amazon Linux 1, .NET 8 and older, Ruby 3.2 and older, Go 1.x and `provided.al2`. This list was checked on 2026-12-25. Look at the [current list](https://docs.aws.amazon.com/lambda/latest/dg/lambda-runtimes.html) once a year. An image is not checked. `durable` needs Node.js 22, Python 3.13, Java 17 or later, and the durable SDK in your code, [list](https://docs.aws.amazon.com/lambda/latest/dg/durable-supported-runtimes.html).
 
 `arm64` costs less than `x86_64`. Take `x86_64` when a library or layer exists only for it.
 
-#### What starts the function
+### What starts the function
 
 | You want | Use |
 | --- | --- |
@@ -124,7 +172,7 @@ aws deploy wait deployment-successful --deployment-id "$id"
 
 **Always give `alias_arn` to callers, not `arn`.** `arn` runs the newest code, also when it is not released yet.
 
-#### Event sources
+### Event sources
 
 | `type` | Needs | Also takes |
 | --- | --- | --- |
@@ -142,7 +190,7 @@ All take `enabled`, `batch_size`, `window_seconds`, `filters`, `kms_key_arn` (th
 - For `sqs` set the visibility timeout of the queue to at least 6 times `timeout`, and a dead-letter queue on the queue.
 - `msk`, `mq`, `documentdb` and `kafka` in a VPC are read from the subnets of the source, not of the function. These need a NAT gateway, or endpoints for `lambda`, `sts` and `secretsmanager`.
 
-#### Permissions or a full policy
+### Permissions or a full policy
 
 | | `invoke_permissions` (default) | `resource_policy` |
 | --- | --- | --- |
@@ -151,7 +199,7 @@ All take `enabled`, `batch_size`, `window_seconds`, `filters`, `kms_key_arn` (th
 
 These modules add their own permission to the function: `secrets-manager`, `cognito`, `config`, `appsync`, `sns`, `s3/standard`, `eventbridge/rules`, `api-gateway`, `load-balancer`, `cloudfront`, `vpc-lattice` and `appconfig`. With `resource_policy` on the same function, the two overwrite each other at each apply. Then write their statements into the policy, and do not use these modules with this function.
 
-#### Servers of your own
+### Servers of your own
 
 With `capacity_provider` the function runs on EC2 servers that Lambda manages. That is good for a steady high load, for more than 10 GB of memory, for runs of up to 90 minutes and for a GPU. You pay for the servers all the time, also without calls.
 
@@ -159,7 +207,7 @@ With `capacity_provider` the function runs on EC2 servers that Lambda manages. T
 - **All functions on one capacity provider must trust each other.** One can serve many functions: make it once with `create`, and give `capacity_provider_arn` to the others as `arn`.
 - The subnets and security groups are those of the servers. `network`, `file_system`, `snap_start`, `provisioned_concurrency` and `tenant_isolation` do not work with it.
 
-#### Scaling
+### Scaling
 
 **Lambda scales by itself**: each call gets a copy of the function, up to `reserved_concurrency` or the limit of the account. You need nothing for that.
 
@@ -180,7 +228,7 @@ Only the **warm copies** of `provisioned_concurrency` are a fixed number. `provi
   schedules, the number itself can stay until then (not confirmed).
 - Turning scaling on or off takes the warm copies away for some minutes. Calls go on, but start cold.
 
-#### Accounts and Regions
+### Accounts and Regions
 
 | Need | How |
 | --- | --- |
@@ -189,7 +237,7 @@ Only the **warm copies** of `provisioned_concurrency` are a fixed number. `provi
 | Create it in another Region | `providers = { aws = aws.<alias> }`, with a key, code and image of that Region |
 | Copy it to other Regions | Not supported by AWS. Make one in each Region |
 
-#### What this module cannot set
+### What this module cannot set
 
 Checked with provider 6.75.0 on 2026-12-25.
 
@@ -202,7 +250,7 @@ Checked with provider 6.75.0 on 2026-12-25.
 
 Not covered: `dead_letter_config`, because `async.on_failure` does more; schema registries for Kafka; Kinesis consumers with their own speed; logs straight to S3 or Firehose, use `subscription_filters` of the log group module.
 
-### Security & Compliance Guardrails
+## Security & Compliance Guardrails
 
 - The role trusts only Lambda. Each right is there only while you use the feature, and only for the ARNs that you gave.
 - `*` is used only where AWS has no other way: network cards in a VPC, X-Ray, `dynamodb:ListStreams`, the `Describe` calls of DocumentDB, and the ECR login of the deployer. EFS uses all file systems of the Region, but only through your access point.
@@ -211,7 +259,7 @@ Not covered: `dead_letter_config`, because `async.on_failure` does more; schema 
 - Secrets are only named. The code reads them, for example with the [Parameters and Secrets extension](https://docs.aws.amazon.com/secretsmanager/latest/userguide/retrieving-secrets_lambda.html) in `layer_arns`. **Never write one into `environment_variables`**, which are in the Terraform state.
 - The deployer may release code, but not change settings or the role, and not delete the function. The role of `release` may only move the alias, read alarms and call the functions in `hook_arns`.
 
-#### Key policy
+### Key policy
 
 The key must allow Lambda and CloudWatch Logs. The complete example has all of it.
 
@@ -224,7 +272,7 @@ The key must allow Lambda and CloudWatch Logs. The complete example has all of i
 
 Which rights the disks of a capacity provider need on your key is not in the AWS docs. Test it first, or use `encryption = "aws_key"`.
 
-#### Baseline features
+### Baseline features
 
 | Feature | Behaviour |
 | --- | --- |
@@ -240,13 +288,13 @@ Which rights the disks of a capacity provider need on your key is not in the AWS
 | Secrets | None in the state, and none is created. |
 | Cost | See [Cost](#cost). |
 
-#### Cost
+### Cost
 
 You pay for each call and for memory by time, [prices](https://aws.amazon.com/lambda/pricing/). These cost money also without calls: `provisioned_concurrency`, `capacity_provider` and `pollers`. These cost extra by use: `snap_start` for Python and .NET, `durable`, `tenant_isolation`, `ephemeral_storage` above 512, `tracing`, `insights_layer_arn`, `application_signals_layer_arn` and `metrics`.
 
 Lambda Insights writes to the log group `/aws/lambda-insights`, which AWS makes without an end date and without your key. Set both there once for the account.
 
-#### Layers of AWS
+### Layers of AWS
 
 The account and the version are different in each Region, so the module does not guess them.
 
@@ -255,7 +303,7 @@ The account and the version are different in each Region, so the module does not
 | `insights_layer_arn` | [x86_64](https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/Lambda-Insights-extension-versionsx86-64.html), [arm64](https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/Lambda-Insights-extension-versionsARM.html) |
 | `application_signals_layer_arn` | [Application Signals](https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/CloudWatch-Application-Signals-Enable-LambdaMain.html) |
 
-#### Alarms
+### Alarms
 
 | Alarm | Exists with | Fires at |
 | --- | --- | --- |
@@ -269,11 +317,11 @@ The account and the version are different in each Region, so the module does not
 | `provisioned_spillover` | `provisioned_concurrency` | 1 |
 | `url_errors` | `function_url` | 1 answer with 5xx |
 
-#### Alerts
+### Alerts
 
 Lambda sends events only for durable runs: `RUNNING`, `SUCCEEDED`, `STOPPED`, `FAILED`, `TIMED_OUT`, `PAUSING` and `PAUSED`. Without `events` you get `FAILED` and `TIMED_OUT`.
 
-#### Lifecycle and Recreation
+### Lifecycle and Recreation
 
 | Change | What happens |
 | --- | --- |
@@ -289,7 +337,7 @@ Lambda sends events only for durable runs: `RUNNING`, `SUCCEEDED`, `STOPPED`, `F
 - If somebody deletes and makes the role again by hand, Lambda cannot read the settings any more (`KMSAccessDeniedException`). Replace the function.
 - After `function_url.public` the open permission stays on the function when you remove the address. Delete the statements `FunctionURLAllowPublicAccess` and `FunctionURLAllowInvokeAction` with `aws lambda remove-permission`.
 
-#### If something fails
+### If something fails
 
 | You see | Reason | Do |
 | --- | --- | --- |
@@ -302,7 +350,7 @@ Lambda sends events only for durable runs: `RUNNING`, `SUCCEEDED`, `STOPPED`, `F
 
 Quotas: 1,000 runs at the same time for each account and Region, 5 layers, 250 MB of code, 4 KB of settings, 6 MB for each call that waits and 1 MB for each that does not. [All of them](https://docs.aws.amazon.com/lambda/latest/dg/gettingstarted-limits.html).
 
-#### Sandbox test
+### Sandbox test
 
 A person runs it by hand in a sandbox account. It uses `us-east-1`, makes a key, queues, a topic and functions, and deletes them. The key stays for 7 days.
 
@@ -316,248 +364,9 @@ A person runs it by hand in a sandbox account. It uses `us-east-1`, makes a key,
 
 Checked on 2026-12-25: no resource is deprecated in provider 6.75.0. The sandbox test has not run in AWS yet.
 
-## Usage Examples
+## Usage Example
 
-### Minimal Working Example
-
-```hcl
-provider "aws" {
-  region = "eu-west-1"
-}
-
-module "function" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/compute/lambda?ref=<version>"
-
-  application = "shop"
-  environment = "dev"
-  name        = "orders"
-  runtime     = "python3.14"
-  kms_key_arn = "arn:aws:kms:eu-west-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
-}
-```
-
-### Complete Production Example
-
-```hcl
-provider "aws" {
-  region = "eu-west-1"
-}
-
-locals {
-  account_id = "111122223333"
-  region     = "eu-west-1"
-  functions  = "arn:aws:lambda:${local.region}:${local.account_id}:function"
-}
-
-module "kms" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "functions"
-
-  service_principals = merge(
-    {
-      for name in ["orders", "approval"] : "code-${name}" => {
-        service            = "lambda.amazonaws.com"
-        actions            = ["kms:GenerateDataKey", "kms:Decrypt"]
-        encryption_context = { "aws:lambda:FunctionArn" = "${local.functions}:shop-prod-${name}" }
-      }
-    },
-    {
-      for name in ["orders", "approval"] : "logs-${name}" => {
-        service            = "logs.${local.region}.amazonaws.com"
-        actions            = ["kms:Encrypt", "kms:Decrypt", "kms:ReEncryptFrom", "kms:ReEncryptTo", "kms:GenerateDataKey", "kms:GenerateDataKeyWithoutPlaintext", "kms:DescribeKey"]
-        encryption_context = { "aws:logs:arn" = "arn:aws:logs:${local.region}:${local.account_id}:log-group:/aws/lambda/shop-prod-${name}" }
-      }
-    },
-    {
-      filters = {
-        service         = "lambda.${local.region}.amazonaws.com"
-        actions         = ["kms:Decrypt"]
-        source_accounts = [local.account_id]
-        source_arns     = ["arn:aws:lambda:${local.region}:${local.account_id}:event-source-mapping:*"]
-      }
-      alarms = {
-        service         = "cloudwatch.amazonaws.com"
-        actions         = ["kms:GenerateDataKey", "kms:Decrypt"]
-        source_accounts = [local.account_id]
-      }
-      events = {
-        service            = "events.amazonaws.com"
-        actions            = ["kms:GenerateDataKey", "kms:Decrypt"]
-        encryption_context = { "aws:sns:topicArn" = "arn:aws:sns:${local.region}:${local.account_id}:shop-prod-on-call" }
-      }
-    },
-  )
-}
-
-module "on_call" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "on-call"
-  kms_key_arn = module.kms.arn
-
-  publishers = { alarms = "arn:aws:cloudwatch:${local.region}:${local.account_id}:alarm:shop-prod-*" }
-
-  policy_statements = {
-    AlertsSend = {
-      actions            = ["sns:Publish"]
-      service_principals = ["events.amazonaws.com"]
-      conditions         = [{ test = "StringEquals", variable = "aws:SourceAccount", values = [local.account_id] }]
-    }
-  }
-}
-
-module "queue" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sqs?ref=<version>"
-
-  application                = "shop"
-  environment                = "prod"
-  name                       = "new-orders"
-  kms_key_arn                = module.kms.arn
-  visibility_timeout_seconds = 360
-}
-
-module "failed" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sqs?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "failed-calls"
-  kms_key_arn = module.kms.arn
-}
-
-module "orders" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/compute/lambda?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "orders"
-  tags        = { Team = "orders" }
-  description = "Books new orders"
-
-  runtime               = "nodejs24.x"
-  handler               = "index.handler"
-  architecture          = "arm64"
-  memory_size           = 512
-  timeout               = 60
-  ephemeral_storage     = 1024
-  environment_variables = { LOG_LEVEL = "info" }
-  secrets               = { payment = { arn = "arn:aws:secretsmanager:eu-west-1:111122223333:secret:shop-prod-payment-a1b2c3" } }
-
-  layers = {
-    shared = { s3 = { bucket = "shop-prod-code", key = "layers/shared-1.4.0.zip" }, description = "Shared libraries", accounts = ["444455556666"] }
-  }
-
-  reserved_concurrency    = 50
-  provisioned_concurrency = 2
-  provisioned_scaling = {
-    max = 20
-    schedules = {
-      morning = { expression = "cron(0 7 ? * MON-FRI *)", timezone = "Europe/Berlin", min = 5, max = 20 }
-      evening = { expression = "cron(0 20 * * ? *)", timezone = "Europe/Berlin", min = 2, max = 2 }
-    }
-  }
-  runtime_updates = { mode = "FunctionUpdate" }
-  tracing         = true
-
-  network = {
-    subnet_ids         = ["subnet-0123456789abcdef0", "subnet-0123456789abcdef1"]
-    security_group_ids = ["sg-0123456789abcdef0"]
-  }
-
-  file_system = {
-    arn  = "arn:aws:elasticfilesystem:eu-west-1:111122223333:access-point/fsap-0123456789abcdef0"
-    path = "/mnt/files"
-  }
-
-  event_sources = {
-    orders = {
-      type            = "sqs"
-      arn             = module.queue.arn
-      batch_size      = 20
-      window_seconds  = 5
-      max_concurrency = 10
-      filters         = [jsonencode({ body = { kind = ["order"] } })]
-      metrics         = ["EventCount"]
-    }
-    changes = {
-      type       = "dynamodb"
-      arn        = "arn:aws:dynamodb:eu-west-1:111122223333:table/shop-prod-orders/stream/2026-01-01T00:00:00.000"
-      start      = "LATEST"
-      parallel   = 2
-      on_failure = { arn = module.failed.arn }
-    }
-  }
-
-  async = {
-    max_age_seconds = 3600
-    retries         = 1
-    on_failure      = { arn = module.failed.arn }
-  }
-
-  invoke_permissions = {
-    partner = { principal = "arn:aws:iam::444455556666:role/checkout" }
-  }
-
-  function_url = {
-    principals = { website = "arn:aws:iam::111122223333:role/website" }
-    cors       = { allow_origins = ["https://shop.example.com"], allow_methods = ["GET", "POST"] }
-  }
-
-  release = {
-    type           = "canary"
-    canary_percent = 10
-    wait_minutes   = 15
-    alarm_names    = ["shop-prod-orders-lambda-errors"]
-    hook_arns      = { smoke = "arn:aws:lambda:eu-west-1:111122223333:function:shop-prod-smoke" }
-  }
-
-  deployer = {
-    principal_arns = { pipeline = "arn:aws:iam::111122223333:role/gitlab-runner" }
-    artifacts      = { bucket_arn = "arn:aws:s3:::shop-prod-code" }
-  }
-
-  kms_key_arn = module.kms.arn
-  logs        = { retention_in_days = 30, app_level = "INFO", system_level = "WARN" }
-
-  inline_policies = {
-    read-prices = jsonencode({
-      Version   = "2012-10-17"
-      Statement = [{ Effect = "Allow", Action = "dynamodb:GetItem", Resource = "arn:aws:dynamodb:eu-west-1:111122223333:table/shop-prod-prices" }]
-    })
-  }
-
-  alarms = {
-    create        = true
-    sns_topic_arn = module.on_call.arn
-    disabled      = ["throttles"]
-    thresholds    = { errors = 5 }
-  }
-}
-
-module "approval" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/compute/lambda?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "approval"
-  runtime     = "python3.14"
-  handler     = "approval.handler"
-  kms_key_arn = module.kms.arn
-
-  code = {
-    managed_by = "terraform"
-    s3         = { bucket = "shop-prod-code", key = "approval/2.0.1.zip" }
-  }
-
-  durable = { execution_timeout = 604800, retention_days = 30 }
-  alerts  = { failed = { sns_topic_arn = module.on_call.arn } }
-}
-```
+The code: [`examples/main.tf`](examples/main.tf).
 
 These cannot be together in one function: `snap_start` with `provisioned_concurrency` or `file_system`; `capacity_provider` or `tenant_isolation` with the inputs that their description names; `resource_policy` with `invoke_permissions`.
 
@@ -565,9 +374,10 @@ These cannot be together in one function: `snap_start` with `provisioned_concurr
 
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | --- |
-| `application` | First part of the function name <application>-<environment>-<name>. A change makes a new function. | `string` | `**Required**` | Yes |
-| `environment` | dev, staging or prod. Changes no default. | `string` | `**Required**` | Yes |
-| `name` | Last part of the function name <application>-<environment>-<name>, which has at most 64 characters. A change makes a new function. | `string` | `**Required**` | Yes |
+| `application` | First part of the function name `<application>-<environment>-<name>`. A change makes a new function. | `string` | `**Required**` | Yes |
+| `environment` | sandbox, dev, test, qa, uat, staging, preprod or prod. Changes no default. | `string` | `**Required**` | Yes |
+| `name` | Last part of the function name `<application>-<environment>-<name>`, which has at most 64 characters. A change makes a new function. | `string` | `**Required**` | Yes |
+| `function_name` | Own full name of the function, for services that accept only a fixed start, such as `AWSClientVPN-...` for `client_connect` of `network/client-vpn`. Null (default) is `<application>-<environment>-<name>`. A change makes a new function. | `string` | `null` | No |
 | `tags` | Extra tags. Application, Environment, Name and ManagedBy always win. | `map(string)` | `{}` | No |
 | `description` | What the function does. Null uses its name. | `string` | `null` | No |
 | `code` | The code. managed_by says who releases it: pipeline (Terraform makes the function once and then ignores its code and the alias) or terraform (each change of the code here is a release). One of file (path of a zip), s3 (bucket, key, version) or image (uri of a private ECR image in the Region of the function, command, entry_point, working_directory). Without one, the module makes a small starter function for nodejs and python. Changing between zip and image, or changing managed_by, makes a new function. | `object({...})` | `{}` | No |

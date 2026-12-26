@@ -43,3 +43,12 @@ output "alarm_arns" {
   type        = map(string)
   value       = module.alarms.alarm_arns
 }
+
+output "data_endpoint_addresses" {
+  description = "Label of opensearch_endpoints and redshift_endpoints to the address for your apps. A pipeline keeps the address of its owner."
+  type        = map(string)
+  value = merge(
+    { for label, endpoint in aws_opensearch_vpc_endpoint.this : label => endpoint.endpoint },
+    { for label, endpoint in aws_redshift_endpoint_access.this : label => endpoint.address },
+  )
+}

@@ -451,7 +451,7 @@ run "rejects_environment" {
   command = plan
 
   variables {
-    environment = "test"
+    environment = "production"
   }
 
   expect_failures = [var.environment]

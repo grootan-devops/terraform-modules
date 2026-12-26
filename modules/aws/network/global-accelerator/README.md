@@ -7,7 +7,39 @@ Elastic IP addresses, in one Region or many, in one account or many.
 With only the required inputs it creates an enabled IPv4 accelerator without listeners. It takes no traffic, and AWS
 bills it by the hour.
 
-### Architecture & Managed Resources
+## At a glance
+
+| Fact | Value |
+| --- | --- |
+| Layer | `app` |
+| Create it | One for several apps on different ports. Only when users need two fixed addresses, or a switch between Regions within seconds |
+| Price while idle | Each accelerator by the hour |
+
+## Connects to
+
+| Input | From | What for |
+| --- | --- | --- |
+| `listeners[*].endpoint_groups[*].endpoints[*].id` | `network/load-balancer` `arn`, `compute/ec2` `id` | Where the traffic goes |
+| `listeners[*].endpoint_groups[*].endpoints[*].attachment_arn` | `network/load-balancer` `global_accelerator_attachment_arn` | The permission of the owner, when the load balancer is in another account |
+| `flow_logs.s3_bucket` | `storage/s3/standard` `ready` | A log of the traffic. `ready` waits for the bucket policy |
+| `alarms.sns_topic_arn` | `integration/sns` `arn` | Who gets the alarms |
+
+## Used by
+
+| Output | Goes to |
+| --- | --- |
+| `dns_name` | `network/route53/zone` `records[*].alias.name` |
+| `hosted_zone_id` | `network/route53/zone` `records[*].alias.zone_id` |
+
+## Values by environment
+
+| Input | dev | uat | preprod | prod |
+| --- | --- | --- | --- | --- |
+| `alarms.create` | `false` | `true` | `true` | `true` |
+
+Leave it out in dev and uat: the load balancer answers without it. For a website take `network/cloudfront`.
+
+## Architecture & Managed Resources
 
 ```mermaid
 flowchart LR
@@ -35,7 +67,7 @@ flowchart LR
 
 The accelerator is named `<application>-<environment>-<name>`, at most 64 characters.
 
-#### Choosing inputs
+### Choosing inputs
 
 | You need | Use |
 | --- | --- |
@@ -72,14 +104,14 @@ Rules that prevent mistakes. The module checks them at plan, except the two abou
 - **Port overrides:** `listener_port` is a port of the listener. `endpoint_port` is in no listener range, and belongs to
   one listener port only. Health checks do not follow an override.
 
-#### Health checks
+### Health checks
 
 - For a **load balancer**, AWS uses the health checks of the load balancer. `health_check` of the group does not change them.
 - For **EC2 and Elastic IP** endpoints, `health_check` counts. Allow the health check port from the Route 53 health checker
   ranges. A UDP listener is checked with TCP, so the endpoint needs a TCP server on that port.
 - When no endpoint is healthy, Global Accelerator sends traffic anyway. Watch the alarms.
 
-#### Flow logs
+### Flow logs
 
 Off by default. `flow_logs = { s3_bucket = <name> }` turns them on. The module creates no bucket. The bucket needs:
 
@@ -96,7 +128,7 @@ Off by default. `flow_logs = { s3_bucket = <name> }` turns them on. The module c
   turns the logs on only after the accelerator is deployed. If the first apply still fails on the bucket, apply again.
 - The files arrive within about an hour. CloudWatch vended log charges apply.
 
-#### Alarms
+### Alarms
 
 Off by default. They are in `us-west-2`, where Global Accelerator publishes its metrics, so `sns_topic_arn` must be a
 topic in `us-west-2`. Your provider can be in any Region. An encrypted topic needs a key that lets
@@ -109,25 +141,23 @@ topic in `us-west-2`. Your provider can be in any Region. An encrypted topic nee
 
 Groups without endpoints have no alarm. Missing data does not raise one: with no traffic AWS may send no data.
 
-#### Accounts and Regions
+### Accounts and Regions
 
 | Need | How |
 | --- | --- |
 | Create it in another account | `providers = { aws = aws.<alias> }` |
-| Use it from another account | Endpoints of another account: the **owner of the endpoint** creates an `aws_globalaccelerator_cross_account_attachment` with your account ID or accelerator ARN as principal, and you pass its ARN as `attachment_arn`. This module does not create it, see below |
+| Use it from another account | Endpoints of another account: the **owner of the endpoint** sets your account in `global_accelerator_account_ids` of [`load-balancer`](../load-balancer/README.md), and you pass its output `global_accelerator_attachment_arn` as `attachment_arn` |
 | Create it in another Region | Global: the provider calls `us-west-2` by itself. One call covers every Region |
 | Copy it to other Regions | Not needed. Add endpoint groups for other Regions |
 
-The attachment belongs to another account and is used without the accelerator, so it is not part of this module. The
-complete example creates it with the resource.
+For a server or an Elastic IP of another account the owner makes the `aws_globalaccelerator_cross_account_attachment` with plain Terraform.
 
-#### Not covered
+### Not covered
 
 - **Custom routing accelerators:** AWS denies all traffic to them until `AllowCustomRoutingTraffic` is called, and the
   provider has no resource for that.
-- **Cross-account attachments:** see above.
 
-#### What this module cannot set
+### What this module cannot set
 
 Checked with provider 6.75.0 on 2026-12-23.
 
@@ -136,16 +166,16 @@ Checked with provider 6.75.0 on 2026-12-23.
 | An IP address from a BYOIP range that another account shares | Console or AWS CLI: `aws_globalaccelerator_accelerator` has no attachment argument |
 | Bringing your own address range to AWS | AWS CLI, before `ip_addresses` |
 
-#### Cost
+### Cost
 
 - A fixed price for each hour that the accelerator exists, **also while `enabled = false`**.
 - A data transfer premium per GB, in the direction with more traffic, on top of normal data transfer.
 - The public IPv4 addresses.
 - Alarms, and with flow logs the vended log delivery and the S3 storage.
 
-Prices: https://aws.amazon.com/global-accelerator/pricing/
+Prices: <https://aws.amazon.com/global-accelerator/pricing/>
 
-### Security & Compliance Guardrails
+## Security & Compliance Guardrails
 
 - **The accelerator is public.** That is what it is for. Listeners open only the ports that you name.
 - TCP and UDP pass through. TLS ends at the endpoint, so set the TLS policy there.
@@ -157,7 +187,7 @@ Prices: https://aws.amazon.com/global-accelerator/pricing/
 The complete example skips the scanner rule `AWS-0089` on the flow log bucket: it is a log bucket itself, and access
 logs of it would need one more bucket.
 
-#### Baseline features
+### Baseline features
 
 | Point | Behaviour |
 | --- | --- |
@@ -183,55 +213,9 @@ logs of it would need one more bucket.
 Tested with Terraform 1.17.3 and provider 6.75.0, without AWS: the sandbox test has not run yet. On 2026-12-23
 Global Accelerator was on none of the AWS maintenance, sunset or shutdown lists.
 
-## Usage Examples
+## Usage Example
 
-### Minimal Working Example
-
-```hcl
-terraform {
-  required_version = ">= 1.17.0"
-
-  required_providers {
-    aws = {
-      source  = "hashicorp/aws"
-      version = ">= 6.75.0"
-    }
-  }
-}
-
-provider "aws" {
-  region = "eu-west-1"
-}
-
-module "global_accelerator" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/global-accelerator?ref=<version>"
-
-  application = "shop"
-  environment = "dev"
-  name        = "edge"
-
-  listeners = {
-    web = {
-      port_ranges = [{ from_port = 443 }]
-      endpoint_groups = {
-        ireland = {
-          region = "eu-west-1"
-          endpoints = {
-            alb = { id = "arn:aws:elasticloadbalancing:eu-west-1:111122223333:loadbalancer/app/shop-dev-web/1a2b3c4d5e6f7a8b" }
-          }
-        }
-      }
-    }
-  }
-}
-
-output "dns_name" {
-  description = "Point your alias record at this name."
-  value       = module.global_accelerator.dns_name
-}
-```
-
-### Complete Production Example
+The code: [`examples/main.tf`](examples/main.tf).
 
 One accelerator with an internal load balancer in Ireland, a load balancer of another account in Virginia, an Elastic IP for UDP,
 flow logs and alarms. It also creates the keys, the bucket, the topic, the VPC, the security group and the load balancer.
@@ -248,271 +232,12 @@ Not in one example together:
 
 - `ip_address_type = "DUAL_STACK"`: it needs dual stack endpoints with client IP preservation and takes no Elastic IP.
 
-```hcl
-terraform {
-  required_version = ">= 1.17.0"
-
-  required_providers {
-    aws = {
-      source  = "hashicorp/aws"
-      version = ">= 6.75.0"
-    }
-  }
-}
-
-provider "aws" {
-  region = "us-east-1"
-}
-
-provider "aws" {
-  alias  = "ireland"
-  region = "eu-west-1"
-}
-
-provider "aws" {
-  alias  = "oregon"
-  region = "us-west-2"
-}
-
-provider "aws" {
-  alias  = "partner"
-  region = "us-east-1"
-
-  assume_role {
-    role_arn = "arn:aws:iam::444455556666:role/terraform"
-  }
-}
-
-module "kms_logs" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "edge-logs"
-
-  service_principals = {
-    flow_logs = {
-      service         = "delivery.logs.amazonaws.com"
-      actions         = ["kms:GenerateDataKey"]
-      source_accounts = ["111122223333"]
-    }
-  }
-}
-
-#trivy:ignore:AWS-0089
-module "flow_log_bucket" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/s3/standard?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "edge-logs"
-  kms_key_arn = module.kms_logs.arn
-
-  log_delivery = ["global_accelerator"]
-  retention    = { delete_after_days = 3, delete_old_versions_after_days = 1 }
-}
-
-module "kms_alarms" {
-  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-  providers = { aws = aws.oregon }
-
-  application = "shop"
-  environment = "prod"
-  name        = "edge-alarms"
-
-  service_principals = {
-    alarms = {
-      service         = "cloudwatch.amazonaws.com"
-      actions         = ["kms:GenerateDataKey", "kms:Decrypt"]
-      source_accounts = ["111122223333"]
-    }
-  }
-}
-
-module "alerts" {
-  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
-  providers = { aws = aws.oregon }
-
-  application = "shop"
-  environment = "prod"
-  name        = "edge-alerts"
-  kms_key_arn = module.kms_alarms.arn
-  publishers  = { alarms = "arn:aws:cloudwatch:us-west-2:111122223333:alarm:*" }
-}
-
-module "vpc" {
-  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/vpc?ref=<version>"
-  providers = { aws = aws.ireland }
-
-  application = "shop"
-  environment = "prod"
-  name        = "web"
-
-  cidr_block = "10.20.0.0/16"
-  encryption = "aws_key"
-
-  subnets = {
-    public = {
-      type        = "public"
-      cidr_blocks = { "eu-west-1a" = "10.20.0.0/24", "eu-west-1b" = "10.20.1.0/24" }
-    }
-    private = {
-      type        = "private"
-      cidr_blocks = { "eu-west-1a" = "10.20.10.0/24", "eu-west-1b" = "10.20.11.0/24" }
-    }
-  }
-}
-
-module "alb_security_group" {
-  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/security-group?ref=<version>"
-  providers = { aws = aws.ireland }
-
-  application = "shop"
-  environment = "prod"
-  name        = "web-alb"
-  vpc_id      = module.vpc.id
-
-  ingress = {
-    https = { from_port = 443, to_port = 443, cidr_ipv4 = "0.0.0.0/0", description = "Clients of the accelerator" }
-    alt   = { from_port = 8443, to_port = 8443, cidr_ipv4 = "0.0.0.0/0", description = "Port override of the accelerator" }
-  }
-}
-
-module "alb" {
-  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/load-balancer?ref=<version>"
-  providers = { aws = aws.ireland }
-
-  application        = "shop"
-  environment        = "prod"
-  name               = "web"
-  type               = "application"
-  subnet_ids         = module.vpc.subnet_ids["private"]
-  security_group_ids = [module.alb_security_group.id]
-  certificate_arn    = "arn:aws:acm:eu-west-1:111122223333:certificate/0f1e2d3c-4b5a-6978-8a9b-0c1d2e3f4a5b"
-
-  listeners = {
-    https = { port = 443, response = { status = 200, body = "ok" } }
-    alt   = { port = 8443, response = { status = 200, body = "ok" } }
-  }
-}
-
-resource "aws_eip" "standby" {
-  domain = "vpc"
-}
-
-resource "aws_globalaccelerator_cross_account_attachment" "partner" {
-  provider = aws.partner
-
-  name       = "shop-prod-edge"
-  principals = ["111122223333"]
-
-  resource {
-    endpoint_id = "arn:aws:elasticloadbalancing:us-east-1:444455556666:loadbalancer/net/partner-prod-api/1a2b3c4d5e6f7a8b"
-    region      = "us-east-1"
-  }
-}
-
-module "global_accelerator" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/global-accelerator?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "edge"
-  tags        = { Team = "network" }
-
-  enabled         = true
-  ip_address_type = "IPV4"
-  ip_addresses    = ["203.0.113.10"]
-
-  listeners = {
-    web = {
-      protocol        = "TCP"
-      port_ranges     = [{ from_port = 443, to_port = 443 }]
-      client_affinity = "SOURCE_IP"
-
-      endpoint_groups = {
-        ireland = {
-          region                  = "eu-west-1"
-          traffic_dial_percentage = 100
-
-          health_check = {
-            protocol         = "HTTPS"
-            port             = 443
-            path             = "/healthz"
-            interval_seconds = 10
-            threshold_count  = 3
-          }
-
-          port_overrides = [{ listener_port = 443, endpoint_port = 8443 }]
-
-          endpoints = {
-            alb = {
-              id                     = module.alb.arn
-              weight                 = 128
-              client_ip_preservation = true
-            }
-          }
-        }
-
-        virginia = {
-          region                  = "us-east-1"
-          traffic_dial_percentage = 20
-
-          endpoints = {
-            partner = {
-              id             = "arn:aws:elasticloadbalancing:us-east-1:444455556666:loadbalancer/net/partner-prod-api/1a2b3c4d5e6f7a8b"
-              attachment_arn = aws_globalaccelerator_cross_account_attachment.partner.arn
-            }
-          }
-        }
-      }
-    }
-
-    dns = {
-      protocol    = "UDP"
-      port_ranges = [{ from_port = 53 }]
-
-      endpoint_groups = {
-        virginia = {
-          region = "us-east-1"
-          endpoints = {
-            standby = { id = aws_eip.standby.allocation_id, weight = 10 }
-          }
-        }
-      }
-    }
-  }
-
-  flow_logs = {
-    s3_bucket = module.flow_log_bucket.ready.name
-    s3_prefix = "edge"
-  }
-
-  alarms = {
-    create        = true
-    sns_topic_arn = module.alerts.arn
-    disabled      = ["web_virginia_unhealthy_endpoints"]
-    thresholds    = { web_ireland_unhealthy_endpoints = 2 }
-  }
-}
-
-output "dns_name" {
-  description = "Point your alias record at this name."
-  value       = module.global_accelerator.dns_name
-}
-
-output "ip_addresses" {
-  description = "The fixed addresses, for allow lists."
-  value       = module.global_accelerator.ip_addresses
-}
-```
-
 ## Inputs Specification
 
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | --- |
 | `application` | First part of the name. Letters, digits and hyphens. | `string` | `**Required**` | Yes |
-| `environment` | `dev`, `staging` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
+| `environment` | `sandbox`, `dev`, `test`, `qa`, `uat`, `staging`, `preprod` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
 | `name` | Last part of the name. Letters, digits and hyphens. | `string` | `**Required**` | Yes |
 | `tags` | Extra tags, at most 46. `Application`, `Environment`, `Name` and `ManagedBy` always win. | `map(string)` | `{}` | No |
 | `enabled` | `false` stops the traffic and keeps the addresses. Still billed. | `bool` | `true` | No |
@@ -568,7 +293,7 @@ provider disables it first by itself: `terraform destroy` is not stopped. Protec
 | A connection takes seconds to start | Collisions, when clients also reach the endpoint directly | Do not send direct traffic too, or use `port_overrides` |
 
 Quotas per account and accelerator, such as 10 listeners, 42 endpoint groups and 10 endpoints in a group:
-https://docs.aws.amazon.com/global-accelerator/latest/dg/limits-global-accelerator.html
+<https://docs.aws.amazon.com/global-accelerator/latest/dg/limits-global-accelerator.html>
 
 ### Sandbox test
 
@@ -582,9 +307,9 @@ then turns the extras off. How to run it:
 
 ## AWS References
 
-- Endpoints and their requirements: https://docs.aws.amazon.com/global-accelerator/latest/dg/about-endpoints.html
-- Cross-account access: https://docs.aws.amazon.com/global-accelerator/latest/dg/cross-account-resources.html
-- Client IP preservation: https://docs.aws.amazon.com/global-accelerator/latest/dg/preserve-client-ip-address.html
-- Flow logs: https://docs.aws.amazon.com/global-accelerator/latest/dg/monitoring-global-accelerator.flow-logs.html
-- Metrics: https://docs.aws.amazon.com/global-accelerator/latest/dg/cloudwatch-monitoring.html
-- Custom routing: https://docs.aws.amazon.com/global-accelerator/latest/dg/about-custom-routing-how-it-works.html
+- Endpoints and their requirements: <https://docs.aws.amazon.com/global-accelerator/latest/dg/about-endpoints.html>
+- Cross-account access: <https://docs.aws.amazon.com/global-accelerator/latest/dg/cross-account-resources.html>
+- Client IP preservation: <https://docs.aws.amazon.com/global-accelerator/latest/dg/preserve-client-ip-address.html>
+- Flow logs: <https://docs.aws.amazon.com/global-accelerator/latest/dg/monitoring-global-accelerator.flow-logs.html>
+- Metrics: <https://docs.aws.amazon.com/global-accelerator/latest/dg/cloudwatch-monitoring.html>
+- Custom routing: <https://docs.aws.amazon.com/global-accelerator/latest/dg/about-custom-routing-how-it-works.html>

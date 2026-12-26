@@ -6,7 +6,34 @@ IPAM records which network uses which range, and refuses a range that somebody a
 With only the required inputs you get an IPAM on the **free** plan, in one Region. It costs nothing and shows every public IPv4 address that
 you pay for. **An address plan for private IPv4 needs `tier = "advanced"`, which is paid.** See [Plans](#plans).
 
-### Architecture & Managed Resources
+## At a glance
+
+| Fact | Value |
+| --- | --- |
+| Layer | `account` |
+| Create it | One for the whole organization, in the account of the network team |
+| Price while idle | None on the plan `free`. On `advanced` each active address by the hour |
+
+## Connects to
+
+| Input | From | What for |
+| --- | --- | --- |
+| `resource_discovery_ids[*]` | `network/ipam` `resource_discovery_id` | Addresses of accounts outside the organization |
+| `alarms.sns_topic_arn` | `integration/sns` `arn` | Who gets the alarms |
+
+## Used by
+
+| Output | Goes to |
+| --- | --- |
+| `pool_arns` | `security/ram` `shares[*].resource_arns` |
+| `pool_ids` | `network/vpc` `ipam.pool_id` |
+| `resource_discovery_id` | `network/ipam` `resource_discovery_ids[*]` |
+
+## Values by environment
+
+It knows no dev or prod. Give each environment its own pool below the pool of the Region, such as one /16 for each VPC, so that no two networks ever overlap.
+
+## Architecture & Managed Resources
 
 ```mermaid
 flowchart LR
@@ -47,7 +74,7 @@ flowchart LR
 
 IPAM works for a whole account and organization. AWS allows one IPAM for each Region, and one is enough: it manages all `operating_regions`.
 
-#### Plans
+### Plans
 
 `tier` chooses the plan. The module always sends it, because the provider takes the paid one when it is left out.
 
@@ -83,7 +110,7 @@ IPAM works for a whole account and organization. AWS allows one IPAM for each Re
 `metered_account` and the scope alarms, and stop sharing. Then set `tier = "free"`. In one apply, Terraform does not promise the order, and AWS refuses the
 change while a pool is left. You lose the plan and the address history. The networks keep running with their ranges.
 
-#### Choosing inputs
+### Choosing inputs
 
 | You need | Use |
 | --- | --- |
@@ -119,7 +146,7 @@ Every field of a pool:
 The whole tree is checked at plan: a range outside its parent, two ranges that overlap, a reservation on top of a pool, a wrong Region. All
 problems come in one message.
 
-#### Use a pool in a network
+### Use a pool in a network
 
 ```hcl
 module "vpc" {
@@ -151,7 +178,7 @@ policies = {
 }
 ```
 
-#### Organization
+### Organization
 
 | Step | Account | Do |
 | --- | --- | --- |
@@ -173,7 +200,7 @@ IPAM, and shares `resource_discovery_arn` with `security/ram` and `allow_outside
 `resource_discovery_ids`. If the account is the IPAM administrator of its organization, you see all of its accounts. You pay for these addresses.
 The complete example has every step.
 
-#### Public addresses
+### Public addresses
 
 | You want | How |
 | --- | --- |
@@ -191,7 +218,7 @@ aws ec2 provision-ipam-pool-cidr --ipam-pool-id <pool> --cidr <range> --cidr-aut
 When it is `provisioned`, add pools below it with `parent`, `locale` and `cidrs`.
 [AWS explains the proof](https://docs.aws.amazon.com/vpc/latest/ipam/tutorials-byoip-ipam.html).
 
-#### Alarms
+### Alarms
 
 Off by default. They run on the metrics in `AWS/IPAM`, in the home Region.
 
@@ -212,9 +239,9 @@ Off by default. They run on the metrics in `AWS/IPAM`, in the home Region.
   defaults are 20 and 0.8. If AWS used the other scale, the alarm would fire at once, and you would write 0.2 or 80.
 - AWS publishes subnet usage only for the 50 fullest, the 50 emptiest and 50 more subnets. The fullest are always there.
 - IPAM has no EventBridge events of its own, as far as the AWS docs say, so there is no `alerts` input.
-- The topic and its KMS key must allow `cloudwatch.amazonaws.com`, as in the [complete example](#complete-production-example).
+- The topic and its KMS key must allow `cloudwatch.amazonaws.com`, as in the [complete example](examples/main.tf).
 
-#### Accounts and Regions
+### Accounts and Regions
 
 | Need | How |
 | --- | --- |
@@ -223,7 +250,7 @@ Off by default. They run on the metrics in `AWS/IPAM`, in the home Region.
 | Create it in another Region | Not needed: one IPAM serves all `operating_regions`, and `pools[*].locale` sets the Region of a pool. The Region of the provider is the home Region and cannot be changed later |
 | Copy it to other Regions | Not needed: AWS copies a pool to its `locale`. There it keeps working when the home Region is down |
 
-#### Argument coverage
+### Argument coverage
 
 Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that sets it.
 
@@ -255,7 +282,7 @@ Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that s
 
 `aws_vpc_ipam_preview_next_cidr` is not used: its answer changes after each network, and a network that takes it would be replaced.
 
-#### What this module cannot set
+### What this module cannot set
 
 The Terraform provider has no resource or argument for these settings (checked with 6.75.0 on 2026-12-23).
 
@@ -268,19 +295,19 @@ The Terraform provider has no resource or argument for these settings (checked w
 | Proof of a public range with a DNS record | `aws ec2 provision-ipam-pool-cidr --verification-method dns-token` | |
 | Infoblox as the owner of a scope, own AS numbers, delegated RPKI | Console | |
 
-#### What Terraform does not show
+### What Terraform does not show
 
 - Which networks use a pool: IPAM console, Resources.
 - Pools, ranges and allocations that somebody added by hand. They block a destroy.
 
-### Security & Compliance Guardrails
+## Security & Compliance Guardrails
 
 - **No overlap by accident.** The plan stops ranges that overlap, and AWS refuses a range that is in use.
 - **Private by default.** Pools are in the private scope, and nothing is shared. Sharing is a call of `security/ram`, with named accounts.
 - **The paid plan is always written in your code.** An input that needs it fails on the free one.
 - IPAM watches networks with the AWS role `AWSServiceRoleForIPAM`. AWS creates it in every account. The module creates no role and no policy.
 
-#### Baseline features
+### Baseline features
 
 | Feature | Behaviour |
 | --- | --- |
@@ -306,23 +333,21 @@ The Terraform provider has no resource or argument for these settings (checked w
 Tested with Terraform 1.17.3 and provider 6.75.0, without AWS: the sandbox test has not run yet. On 2026-12-23 none of the resources was deprecated in the provider schema, and
 IPAM was on none of the AWS maintenance, sunset or shutdown lists.
 
-## Usage Examples
+## Usage Example
 
-### Minimal Working Example
+The code: [`examples/main.tf`](examples/main.tf).
 
-The free plan: Public IP insights for this account and Region.
+Every input, for an organization. All IDs are placeholders.
 
-```hcl
-module "ipam" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/ipam?ref=<version>"
+1. The management account names the network account and allows sharing.
+2. A partner organization lets us see its networks.
+3. The network account runs IPAM with all pools, and gets alarms.
+4. It shares one pool with a workload account.
+5. The workload account creates a VPC with a range out of that pool.
 
-  application = "platform"
-  environment = "prod"
-  name        = "ipam"
-}
-```
+Not possible in one call: `delegated_admin_account_id` or `resource_discovery` together with an IPAM.
 
-An address plan in a single account:
+### An address plan in a single account
 
 ```hcl
 module "ipam" {
@@ -345,306 +370,12 @@ module "ipam" {
 }
 ```
 
-### Complete Production Example
-
-Every input, for an organization. All IDs are placeholders.
-
-1. The management account names the network account and allows sharing.
-2. A partner organization lets us see its networks.
-3. The network account runs IPAM with all pools, and gets alarms.
-4. It shares one pool with a workload account.
-5. The workload account creates a VPC with a range out of that pool.
-
-Not possible in one call: `delegated_admin_account_id` or `resource_discovery` together with an IPAM.
-
-```hcl
-provider "aws" {
-  region = "us-east-1"
-}
-
-provider "aws" {
-  alias  = "management"
-  region = "us-east-1"
-
-  assume_role {
-    role_arn = "arn:aws:iam::123456789012:role/terraform"
-  }
-}
-
-provider "aws" {
-  alias  = "workload"
-  region = "eu-west-1"
-
-  assume_role {
-    role_arn = "arn:aws:iam::444455556666:role/terraform"
-  }
-}
-
-provider "aws" {
-  alias  = "partner"
-  region = "us-east-1"
-
-  assume_role {
-    role_arn = "arn:aws:iam::999988887777:role/terraform"
-  }
-}
-
-locals {
-  network_account   = "111122223333"
-  workload_account  = "444455556666"
-  operating_regions = ["us-east-1", "eu-west-1"]
-}
-
-module "ipam_admin" {
-  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/ipam?ref=<version>"
-  providers = { aws = aws.management }
-
-  application = "platform"
-  environment = "prod"
-  name        = "ipam"
-
-  enabled                    = false
-  delegated_admin_account_id = local.network_account
-}
-
-module "ram_organization" {
-  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/ram?ref=<version>"
-  providers = { aws = aws.management }
-
-  application = "platform"
-  environment = "prod"
-  name        = "shares"
-
-  enable_organization_sharing = true
-}
-
-module "ipam_partner" {
-  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/ipam?ref=<version>"
-  providers = { aws = aws.partner }
-
-  application = "partner"
-  environment = "prod"
-  name        = "ipam"
-
-  enabled           = false
-  description       = "Seen by the IPAM of the platform team"
-  operating_regions = local.operating_regions
-
-  resource_discovery = {
-    excluded_organizational_units = ["o-a1b2c3d4e5/r-ab12/ou-ab12-11111111/*"]
-  }
-}
-
-module "ram_partner" {
-  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/ram?ref=<version>"
-  providers = { aws = aws.partner }
-
-  application = "partner"
-  environment = "prod"
-  name        = "ipam"
-
-  shares = {
-    discovery = {
-      resource_arns              = [module.ipam_partner.resource_discovery_arn]
-      share_with                 = [local.network_account]
-      allow_outside_organization = true
-    }
-  }
-}
-
-module "ram_accept" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/ram?ref=<version>"
-
-  application = "platform"
-  environment = "prod"
-  name        = "ipam-accept"
-
-  accept_shares = { partner = module.ram_partner.share_arns["discovery"] }
-}
-
-module "kms" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-
-  application = "platform"
-  environment = "prod"
-  name        = "ipam-alerts"
-
-  service_principals = {
-    cloudwatch = {
-      service         = "cloudwatch.amazonaws.com"
-      actions         = ["kms:GenerateDataKey", "kms:Decrypt"]
-      source_accounts = [local.network_account]
-    }
-  }
-}
-
-module "alerts" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
-
-  application = "platform"
-  environment = "prod"
-  name        = "ipam-alerts"
-  kms_key_arn = module.kms.arn
-  publishers  = { alarms = "arn:aws:cloudwatch:us-east-1:111122223333:alarm:*" }
-}
-
-module "ipam" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/ipam?ref=<version>"
-
-  application = "platform"
-  environment = "prod"
-  name        = "ipam"
-  tags        = { Team = "network" }
-
-  enabled                = true
-  tier                   = "advanced"
-  description            = "Address plan of the organization"
-  operating_regions      = local.operating_regions
-  metered_account        = "ipam-owner"
-  allow_private_ipv6_gua = false
-
-  scopes = {
-    lab = { description = "Test networks that are never connected" }
-  }
-
-  pools = {
-    private = {
-      cidrs       = ["10.0.0.0/8"]
-      description = "All private addresses"
-    }
-
-    us-east-1 = {
-      parent = "private"
-      locale = "us-east-1"
-      cidrs  = ["10.0.0.0/12"]
-    }
-
-    eu-west-1 = {
-      parent = "private"
-      locale = "eu-west-1"
-      cidrs  = ["10.16.0.0/12"]
-    }
-
-    prod-eu-west-1 = {
-      parent = "eu-west-1"
-      cidrs  = ["10.16.0.0/14"]
-
-      allocation_rules = {
-        min_netmask_length     = 16
-        default_netmask_length = 20
-        max_netmask_length     = 24
-        required_tags          = { Environment = "prod" }
-        auto_import            = false
-      }
-    }
-
-    dev-eu-west-1 = {
-      parent           = "eu-west-1"
-      cidrs            = ["10.20.0.0/14"]
-      allocation_rules = { auto_import = true }
-    }
-
-    lab = {
-      scope = "lab"
-      cidrs = ["10.0.0.0/8"]
-    }
-
-    private-ipv6 = {
-      address_family = "ipv6"
-      locale         = "eu-west-1"
-      cidrs          = ["fd80:1234::/48"]
-    }
-
-    aws-ipv6 = {
-      scope                 = "public"
-      address_family        = "ipv6"
-      locale                = "eu-west-1"
-      amazon_netmask_length = 52
-    }
-
-    own-ipv6 = {
-      scope                 = "public"
-      address_family        = "ipv6"
-      publicly_advertisable = true
-    }
-  }
-
-  reservations = {
-    data-centre = {
-      pool        = "private"
-      cidr        = "10.200.0.0/16"
-      description = "Data centre in Frankfurt"
-    }
-
-    offices = {
-      pool = "private"
-      cidr = "10.201.0.0/20"
-    }
-  }
-
-  resource_discovery_ids = { partner = module.ipam_partner.resource_discovery_id }
-
-  alarms = {
-    create        = true
-    sns_topic_arn = module.alerts.arn
-    disabled      = ["lab_overlaps", "lab_noncompliant"]
-
-    thresholds = {
-      private_overlaps         = 1
-      prod-eu-west-1_space_low = 20
-      unused_public_ips        = 5
-    }
-  }
-
-  depends_on = [module.ipam_admin, module.ram_accept]
-}
-
-module "ram" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/ram?ref=<version>"
-
-  application = "platform"
-  environment = "prod"
-  name        = "ipam"
-
-  shares = {
-    pools = {
-      resource_arns = [module.ipam.pool_arns["prod-eu-west-1"]]
-      share_with    = [local.workload_account]
-    }
-  }
-
-  depends_on = [module.ram_organization]
-}
-
-module "vpc" {
-  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/vpc?ref=<version>"
-  providers = { aws = aws.workload }
-
-  application = "shop"
-  environment = "prod"
-  name        = "main"
-  encryption  = "aws_key"
-
-  cidr_block = "10.16.0.0/20"
-  ipam       = { pool_id = module.ipam.pool_ids["prod-eu-west-1"] }
-
-  subnets = {
-    app = {
-      type        = "isolated"
-      cidr_blocks = { eu-west-1a = "10.16.0.0/22", eu-west-1b = "10.16.4.0/22" }
-    }
-  }
-
-  depends_on = [module.ram]
-}
-```
-
 ## Inputs Specification
 
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | --- |
 | `application` | First part of the name. | `string` | `**Required**` | Yes |
-| `environment` | `dev`, `staging` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
+| `environment` | `sandbox`, `dev`, `test`, `qa`, `uat`, `staging`, `preprod` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
 | `name` | Last part of the name. Letters, digits and `_ . -`. | `string` | `**Required**` | Yes |
 | `tags` | Extra tags, at most 46. `Application`, `Environment`, `Name` and `ManagedBy` always win. | `map(string)` | `{}` | No |
 | `enabled` | Creates the IPAM. `false` in the management account and in an outside account. | `bool` | `true` | No |
@@ -687,7 +418,7 @@ module "vpc" {
 | `application`, `environment`, `name` | Changes the tags in place. Alarms are replaced |
 | Changing the Region of the provider | A new IPAM. The old one must go first |
 
-#### Destroy
+### Destroy
 
 Terraform removes networks, reservations, ranges, pools and the IPAM in this order. The traps:
 

@@ -233,12 +233,15 @@ class ProviderFamilyContractTests(unittest.TestCase):
 README_SECTIONS = """# AWS Example Module
 Provisions an example.
 
-### Architecture & Managed Resources
-### Security & Compliance Guardrails
+## At a glance
+## Connects to
+## Used by
+## Values by environment
+## Architecture & Managed Resources
+## Security & Compliance Guardrails
 ## Requirements & Providers
-## Usage Examples
-### Minimal Working Example
-### Complete Production Example
+## Usage Example
+[`examples/main.tf`](examples/main.tf)
 ## Inputs Specification
 ## Outputs Specification
 """
@@ -260,9 +263,8 @@ class RebuiltModuleStandardTests(unittest.TestCase):
             'variable "application" {}\nvariable "environment" {}\nvariable "name" {}\n'
         )
         (self.module / "README.md").write_text(README_SECTIONS)
-        for example in ("minimal", "complete"):
-            (self.module / "examples" / example).mkdir(parents=True)
-            (self.module / "examples" / example / "main.tf").write_text("module \"q\" {}\n")
+        (self.module / "examples").mkdir()
+        (self.module / "examples/main.tf").write_text("module \"q\" {}\n")
 
     def findings(self):
         return verify_modules.standard_checks(self.module)
@@ -277,7 +279,7 @@ class RebuiltModuleStandardTests(unittest.TestCase):
     def test_example_directory_is_checked_through_its_parent(self):
         self.assertEqual(
             verify_modules.example_directories(self.module),
-            [self.module / "examples/complete", self.module / "examples/minimal"],
+            [self.module / "examples"],
         )
 
     def test_compliant_rebuilt_module_has_no_findings(self):
@@ -315,21 +317,42 @@ class RebuiltModuleStandardTests(unittest.TestCase):
         self.add("extra.tf", '# no provider "aws" {, no variable "region", no is_prod here\n')
         self.assertEqual(self.findings(), [])
 
+    def test_alarms_need_an_output(self):
+        self.add("alarms.tf", 'module "alarms" {\n  source = "../../observability/cloudwatch/alarm"\n}\n')
+        self.assertTrue(any("alarm_arns" in error for error in self.findings()))
+
     def test_standard_requires_name_variable(self):
         self.add("variables.tf", 'variable "application" {}\nvariable "environment" {}\n')
         self.assertTrue(any("'name'" in item for item in self.findings()))
 
-    def test_standard_requires_both_examples(self):
-        for example in ("minimal", "complete"):
-            with self.subTest(example=example):
-                shutil.rmtree(self.module / "examples" / example)
-                self.assertTrue(any(f"examples/{example}" in item for item in self.findings()))
-                (self.module / "examples" / example).mkdir()
-                (self.module / "examples" / example / "main.tf").write_text("\n")
+    def test_standard_requires_the_example(self):
+        (self.module / "examples/main.tf").unlink()
+        self.assertTrue(any("examples/main.tf is missing" in item for item in self.findings()))
 
-    def test_example_directory_without_terraform_files_does_not_count(self):
-        (self.module / "examples/minimal/main.tf").unlink()
-        self.assertTrue(any("examples/minimal" in item for item in self.findings()))
+    def test_the_readme_links_to_the_example_and_never_repeats_it(self):
+        lines = "\n".join(f'  input_{number} = "{number}"' for number in range(20))
+        self.add("examples/main.tf", f'module "q" {{\n{lines}\n}}\n')
+        self.assertEqual(self.findings(), [])
+        copy = f'\n```hcl\nmodule "q" {{\n{lines.replace("  ", "    ")}\n  own = 1\n}}\n```\n'
+        self.add("README.md", README_SECTIONS + copy)
+        self.assertTrue(any("repeats the example" in item for item in self.findings()))
+        self.add("README.md", README_SECTIONS + '\n```hcl\nmodule "q" {\n  input_1 = "1"\n}\n```\n')
+        self.assertEqual(self.findings(), [], "a short snippet that explains one feature is fine")
+        self.add("README.md", README_SECTIONS.replace("](examples/main.tf)", "]"))
+        self.assertTrue(any("must link to examples/main.tf" in item for item in self.findings()))
+
+    def test_a_module_has_only_one_example(self):
+        (self.module / "examples/mysql").mkdir()
+        self.add("examples/mysql/main.tf", "\n")
+        self.assertEqual(len(self.findings()), 1)
+        self.assertIn("examples/mysql is not allowed", self.findings()[0])
+
+    def test_every_module_accepts_the_same_environments(self):
+        self.add("variables.tf", 'variable "environment" {\n  condition = contains(["dev", "prod"], var.environment)\n}\n')
+        self.assertEqual(len(verify_modules.environment_checks(self.module)), 1)
+        names = ", ".join(f'"{name}"' for name in verify_modules.catalog.ENVIRONMENTS)
+        self.add("variables.tf", f'variable "environment" {{\n  condition = contains([{names}], var.environment)\n}}\n')
+        self.assertEqual(verify_modules.environment_checks(self.module), [])
 
     def test_readme_must_have_every_section_in_order(self):
         for heading in README_SECTIONS.splitlines()[3:]:
@@ -348,25 +371,82 @@ class RebuiltModuleStandardTests(unittest.TestCase):
         (self.module / "README.md").unlink()
         self.assertEqual(self.findings(), [])
 
+    def test_example_is_applied_with_an_own_id_for_each_network(self):
+        scratch = self.scratch()
+        directory = scratch / "modules/aws/messaging/queue/examples"
+        (directory / "main.tf").write_text(
+            'locals {\n  home = "us-east-1"\n}\n\nprovider "aws" {\n  region = local.home\n}\n\n'
+            'provider "aws" {\n  alias  = "spare"\n  region = "eu-central-1"\n\n  assume_role {\n'
+            '    role_arn = "arn:aws:iam::444455556666:role/terraform"\n  }\n}\n\n'
+            'module "one" {\n  source = "../../../network/vpc/"\n}\n\nmodule "two" {\n  source = "../../../network/vpc/"\n}\n'
+        )
+        self.patch(verify_modules, "MOCKS", Path(verify_modules.__file__).parent / "mocks/aws.tfmock.hcl")
+        verify_modules.example_test(directory, scratch)
+        text = (directory / "example.tftest.hcl").read_text()
+        self.assertIn("mocks/111122223333/us-east-1", text)
+        self.assertIn("mocks/444455556666/eu-central-1", text)
+        self.assertIn('alias  = "spare"', text)
+        ids = [line for line in text.splitlines() if " id = " in line]
+        self.assertEqual(len(set(ids)), 2)
+        self.assertNotIn("eu-west-1", (scratch / "mocks/111122223333/us-east-1/aws.tfmock.hcl").read_text())
+        self.assertNotIn("111122223333", (scratch / "mocks/444455556666/eu-central-1/aws.tfmock.hcl").read_text())
+
+    def test_the_second_subnet_of_each_group_has_another_zone(self):
+        call = '  compute_environments = {\n    main = {\n      subnet_ids = []\n    }\n    big = {\n      spot = true\n    }\n  }\n'
+        with tempfile.TemporaryDirectory() as directory:
+            module = Path(directory) / "compute/batch"
+            module.mkdir(parents=True)
+            (module / "data.tf").write_text('data "aws_subnet" "this" {\n  for_each = local.subnets\n\n  id = each.value\n}\n')
+            found = "".join(verify_modules.second_zones(module, "module.jobs.", "eu-west-1", call))
+        for label in ("main", "big"):
+            self.assertIn(f'module.jobs.data.aws_subnet.this["{label}:1"]', found)
+        self.assertIn('availability_zone = "eu-west-1b"', found)
+        self.assertNotIn("subnet_ids", found)
+
+    def test_a_role_has_the_region_in_its_name(self):
+        role = 'module "role" {\n  source = "../../security/iam/role"\n  name   = %s\n}\n'
+        self.add("roles.tf", role % '"${var.name}-worker"')
+        self.assertEqual(len(verify_modules.global_name_checks(self.module)), 1)
+        self.add("roles.tf", role % '"${var.name}-worker-${terraform_data.region.output}"')
+        self.assertEqual(verify_modules.global_name_checks(self.module), [])
+
+    def test_parts_have_every_module_once(self):
+        everything = list(range(10))
+        parts = [verify_modules.part_of(everything, f"{number}/3") for number in (1, 2, 3)]
+        self.assertEqual(sorted(sum(parts, [])), everything)
+        self.assertEqual(verify_modules.part_of(everything, None), everything)
+        for wrong in ("4/3", "0/3", "2"):
+            with self.subTest(part=wrong), self.assertRaises(SystemExit):
+                verify_modules.part_of(everything, wrong)
+
+    def test_answers_say_what_kind_of_thing_it_is(self):
+        text = 'locals {\n  site = "www.example.com"\n}\n'
+        lb = verify_modules.own_answer("network/load-balancer", "inner_nlb", '  type = "network"\n', text)
+        self.assertIn("loadbalancer/net/inner-nlb/", lb[1]["arn"])
+        waf = verify_modules.own_answer("network/waf", "edge", '  scope = "cloudfront"\n', text)
+        self.assertIn(":global/webacl/", waf[1]["arn"])
+        names = verify_modules.own_answer("security/acm", "site", "  domain_name = local.site\n", text)[1]
+        self.assertEqual(names["domain_validation_options"][0]["domain_name"], "www.example.com")
+        self.assertIsNone(verify_modules.own_answer("network/waf", "web", '  scope = "regional"\n', text))
+
     def test_example_sources_are_localised_only_in_the_scratch_copy(self):
         text = (
             'module "q" {\n  source = "git::https://github.com/grootan-devops/terraform-modules.git//'
             'modules/aws/messaging/queue?ref=<version>"\n}\n'
         )
-        example = Path("/scratch/modules/aws/messaging/queue/examples/minimal")
+        example = Path("/scratch/modules/aws/messaging/queue/examples")
         localised = verify_modules.localise_sources(text, Path("/scratch"), example)
-        self.assertIn('source = "../.."', localised)
+        self.assertIn('source = "../"', localised)
         self.assertNotIn("git::", localised)
 
     def scratch(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         scratch = Path(temp.name).resolve()
-        for example in ("minimal", "complete"):
-            (self.module / "examples" / example / "main.tf").write_text(
-                'module "q" {\n  source = "git::https://github.com/grootan-devops/terraform-modules.git//'
-                'modules/aws/messaging/queue?ref=<version>"\n}\n'
-            )
+        (self.module / "examples/main.tf").write_text(
+            'module "q" {\n  source = "git::https://github.com/grootan-devops/terraform-modules.git//'
+            'modules/aws/messaging/queue?ref=<version>"\n}\n'
+        )
         verify_modules.scratch_copy(scratch)
         return scratch
 
@@ -396,12 +476,12 @@ class RebuiltModuleStandardTests(unittest.TestCase):
         verify_modules.tool_checks(self.module, scratch)
         for tool in ("terraform fmt", "trivy config", "terraform-docs json"):
             self.assertEqual(calls.count((tool, "queue")), 1, tool)
-        for directory in ("queue", "minimal", "complete"):
+        for directory in ("queue", "examples"):
             self.assertIn(("terraform validate", directory), calls)
             self.assertEqual(sum(c[0].startswith("tflint") and c[1] == directory for c in calls), 1)
         self.assertEqual(calls.count(("terraform test", "queue")), 1)
         self.assertIn(
-            "git::", (self.module / "examples/minimal/main.tf").read_text(), "working tree untouched"
+            "git::", (self.module / "examples/main.tf").read_text(), "working tree untouched"
         )
 
     def test_one_failing_tool_does_not_hide_the_next(self):

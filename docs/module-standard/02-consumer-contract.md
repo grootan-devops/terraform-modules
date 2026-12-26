@@ -1,9 +1,9 @@
-## 2. Consumer contract
+# 2. Consumer contract
 
 Every module:
 
 - **Requires** `application`, `environment` and `name`. Names are rendered from them (file 12).
-- **Accepts** `environment` as one of `dev`, `staging` or `prod`. Other values fail validation
+- **Accepts** `environment` as one of `sandbox`, `dev`, `test`, `qa`, `uat`, `staging`, `preprod` or `prod`. Other values fail validation
   with a message that says which values are allowed.
 - **Treats `environment` as a label.** No default depends on it, no precondition checks it, and no
   flag such as `is_prod` derives from it.
@@ -12,7 +12,22 @@ Every module:
 - Region: see [Region and providers](06-provider-terraform.md#region-and-providers) (file 06).
 - Secrets: see [Security](08-design-considerations.md#83-security) (file 08).
 
-### Defaults
+## Defaults
 
 Defaults are the same in every environment. A module documents each default in its README. The
 module does not turn anything on or off because of `environment`.
+
+## Values by environment
+
+Environments fall into four levels. **Architecture and security are the same in all of them. Only size, copies, retention and
+protection against deletion differ.**
+
+| Level | Environments | Idea |
+| --- | --- | --- |
+| `dev` | `sandbox`, `dev`, `test` | As cheap as possible: smallest size, Spot, scale to zero, short retention, easy to destroy |
+| `uat` | `qa`, `uat`, `staging` | The same parts, with a second copy where a failure would stop testers |
+| `preprod` | `preprod` | The configuration of prod, with fewer or smaller copies |
+| `prod` | `prod` | Several zones, long backups, protection against deletion, alarms, room to grow |
+
+- The README of a module lists good values for each level (file 11). They are a start, and the project sets them in its own files.
+- Never list encryption, IAM, TLS, network exposure, WAF rules or logs on and off there: they are the same everywhere.

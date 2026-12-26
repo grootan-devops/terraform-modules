@@ -1,6 +1,6 @@
-## 12. Naming and tagging
+# 12. Naming and tagging
 
-### Deterministic naming
+## Deterministic naming
 
 Every module builds its base name the same way:
 
@@ -13,7 +13,7 @@ locals {
 - A sub-resource adds a suffix, such as `-dlq` or `-public-${each.key}`.
 - Never hardcode a name, or put a project, company or customer in one.
 
-### Roles, alarms, alerts, dashboards
+## Roles, alarms, alerts, dashboards
 
 All start with the base name. Roles, alarms and alerts also have the `<service>`, which is the folder name of the module, so that two
 modules with the same base name never use the same name:
@@ -30,7 +30,7 @@ modules with the same base name never use the same name:
 - The Region is in the name of a role because IAM is the same for all Regions. `security/iam/role` shortens a name above 64 characters.
 - `transit-gateway/hub` uses `transit-gateway`, `ses/sending` uses `ses-sending` and `ses/receiving` uses `ses-receiving`, `storage/s3/files` uses `s3-files`, `analytics/opensearch/domain` uses `opensearch`, `analytics/opensearch/serverless` uses `opensearch-serverless`, `analytics/opensearch/ingestion` uses `opensearch-ingestion`, `storage/s3/express` uses `s3-express`, `ai/agentcore/gateway` uses `agentcore-gateway`, and `account-settings/bedrock` uses `bedrock-account`: the folder name alone would say too little. `security/iam/role` and `observability/cloudwatch/alarm` take the name as the caller gives it.
 
-### Log groups
+## Log groups
 
 `/aws/<service>/<application>-<environment>-<name>/<log>`, such as `/aws/vpc/shop-prod-main/flow-logs`.
 
@@ -38,7 +38,7 @@ modules with the same base name never use the same name:
 - Use `/aws/vendedlogs/<service>/...` when AWS delivers the log itself through a resource policy. AWS then needs no long policy.
 - Where AWS fixes the name, such as `/aws/lambda/<function>`, use that name.
 
-### Length limits and deterministic truncation
+## Length limits and deterministic truncation
 
 AWS limits differ, and changing a name usually replaces the resource. Where the limit is short, shorten
 the name and add a hash of the full name, so two long names cannot collide. Where no rule is listed here,
@@ -78,7 +78,7 @@ locals {
 }
 ```
 
-### Mandatory tags
+## Mandatory tags
 
 Every resource whose schema has a `tags` argument gets these four:
 
@@ -92,7 +92,7 @@ Every resource whose schema has a `tags` argument gets these four:
 Organization tags, such as cost centre or owner, come from the stack's provider `default_tags`. They are
 not module inputs.
 
-### Additional tags and merge order
+## Additional tags and merge order
 
 Every module takes the `tags` variable from file 13 section 13.1. The mandatory tags are merged last, so
 a caller cannot overwrite them:

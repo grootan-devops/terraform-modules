@@ -6,7 +6,56 @@ With only the required inputs you get one pipeline with an address in your VPC, 
 
 **It costs money while it does nothing.** At least one compute unit (`units.min`) runs all day and is paid by the hour. [Stop it](#stop-and-start) when you do not need it.
 
-### Architecture & Managed Resources
+## At a glance
+
+| Fact | Value |
+| --- | --- |
+| Layer | `data` |
+| Create it | One for each way of records into OpenSearch |
+| Price while idle | At least one unit by the hour, all day |
+
+## Connects to
+
+| Input | From | What for |
+| --- | --- | --- |
+| `network.subnet_ids` | `network/vpc` `subnet_ids` | A private tier in two zones |
+| `network.security_group_ids` | `network/security-group` `id` | Who may send |
+| `source_data.kinesis.stream_arn` | `analytics/kinesis` `arn` | Reads a stream |
+| `source_data.kinesis.kms_key_arn` | `security/kms` `arn` | Reads the encrypted stream |
+| `source_data.s3.queue.arn` | `integration/sqs` `arn` | New files in a bucket |
+| `source_data.dynamodb.table_arn` | `database/dynamodb` `arn` | A live copy of a table |
+| `sink.collection.arn` | `analytics/opensearch/serverless` `arn` | Where the records go |
+| `sink.collection.endpoint` | `analytics/opensearch/serverless` `endpoint` | The address for it |
+| `sink.collection.name` | `analytics/opensearch/serverless` `name` | The name for its access rules |
+| `sink.domain.arn` | `analytics/opensearch/domain` `arn` | The same with own servers |
+| `sink.s3.bucket_arn` | `storage/s3/standard` `arn` | A second copy in a bucket |
+| `sink.s3.kms_key_arn` | `security/kms` `arn` | Writes to this encrypted bucket |
+| `failed_records.bucket_arn` | `storage/s3/standard` `arn` | Records that OpenSearch refused |
+| `failed_records.kms_key_arn` | `security/kms` `arn` | Encrypts them |
+| `kms_key_arn` | `security/kms` `arn` | Encrypts the records |
+| `alarms.sns_topic_arn` | `integration/sns` `arn` | Who gets the alarms |
+
+## Used by
+
+| Output | Goes to |
+| --- | --- |
+| `arn` | `network/vpc-endpoint` `opensearch_endpoints[*].arn` |
+| `role_arn` | `analytics/opensearch/serverless` `writer_arns[*]` |
+
+## Values by environment
+
+| Input | dev | uat | preprod | prod |
+| --- | --- | --- | --- | --- |
+| `units.min` | `1` | `1` | `2` | `2` |
+| `units.max` | `1` | `2` | `4` | `8` |
+| `persistent_buffer` | `false` | `false` | `true` | `true` |
+| `logs.create` | `true` | `true` | `true` | `true` |
+| `logs.retention_in_days` | `3` | `14` | `30` | `90` |
+| `alarms.create` | `false` | `true` | `true` | `true` |
+
+In dev destroy it when nobody works on it: the unit runs also without records. For small amounts a function that writes to OpenSearch is cheaper.
+
+## Architecture & Managed Resources
 
 ```mermaid
 flowchart LR
@@ -31,7 +80,7 @@ flowchart LR
 | `module.alarms` ([`observability/cloudwatch/alarm`](../../../observability/cloudwatch/alarm/README.md)) | Off | `alarms.create` |
 | `terraform_data.region` | Always | Keeps the name of the role |
 
-#### This module or Firehose?
+### This module or Firehose?
 
 | | This module | [`analytics/firehose`](../../firehose/README.md) |
 | --- | --- | --- |
@@ -41,7 +90,7 @@ flowchart LR
 | OpenTelemetry | Yes | No |
 | Other targets than OpenSearch and S3 | No | Iceberg, Redshift, Splunk, HTTPS |
 
-#### Sources
+### Sources
 
 | `source_data` | Fields | Good to know |
 | --- | --- | --- |
@@ -54,7 +103,7 @@ flowchart LR
 
 For everything else write `definition`, the YAML of Data Prepper, and give the rights in `access`. Passwords belong into a secret, read with `aws_secrets` in the YAML and the right `secretsmanager:GetSecretValue` in `access`.
 
-#### Sinks
+### Sinks
 
 - **`collection`:** put `role_arn` into `writer_arns` of `analytics/opensearch/serverless`. AWS connects the pipeline to a private collection by itself and writes this into a network policy with the **name of the pipeline**. The module never manages that policy, and you should not give this name to another one.
 - **`domain`:** allow `role_arn` in the policy of the domain, and with fine-grained access control also as a backend role. AWS does not take a custom address.
@@ -62,12 +111,12 @@ For everything else write `definition`, the YAML of Data Prepper, and give the r
 - `index` can use a date, `logs-%{yyyy.MM.dd}`, or a field, `${type}`. In HCL write `%%{` and `$${`.
 - With `dynamodb` the documents get the key of the item, and a deleted item goes away in OpenSearch too. A collection of the type `time_series` does not take own IDs.
 
-#### Keep every record
+### Keep every record
 
 - `failed_records` gets what OpenSearch refuses, for example because of a wrong field. Nothing sends it again: correct the cause and load the files.
 - `s3`, `kinesis`, `dynamodb` and `msk` read again after a failure. `http` and `otel` hold records in memory: use `persistent_buffer = true` when the sender cannot send twice. It needs `units.min = 2`.
 
-#### Stop and start
+### Stop and start
 
 ```bash
 aws osis stop-pipeline --pipeline-name <id>
@@ -76,16 +125,16 @@ aws osis start-pipeline --pipeline-name <id>
 
 A stopped pipeline costs no compute units. **After a start, `s3`, `dynamodb` and other sources that it reads begin again from the beginning.** Terraform does not show the state.
 
-#### Accounts and Regions
+### Accounts and Regions
 
 | Need | How |
 | --- | --- |
 | Create it in another account | `providers = { aws = aws.<alias> }` |
-| Use it from another account | `allowed_account_ids`. The other account makes `aws_osis_pipeline_endpoint` with `arn`, and gives its roles `producer_policy_json`. A pipeline with `network.public` needs a role of this account that they assume |
+| Use it from another account | `allowed_account_ids`. The other account calls `network/vpc-endpoint` with `opensearch_endpoints` and this `arn`, and gives its roles `producer_policy_json`. A pipeline with `network.public` needs a role of this account that they assume |
 | Create it in another Region | `providers = { aws = aws.<alias> }`. With a VPC the sink must be in the same Region |
 | Copy it to other Regions | Not supported by AWS. Make one call for each Region |
 
-#### What this module cannot set
+### What this module cannot set
 
 Checked with provider 6.75.0 on 2026-12-26.
 
@@ -94,14 +143,14 @@ Checked with provider 6.75.0 on 2026-12-26.
 | "Attach to VPC", which DocumentDB, own OpenSearch and Kafka servers in a VPC need as a source | Console or AWS CLI | For DocumentDB use [`compute/lambda`](../../../compute/lambda/README.md) with its change stream |
 | Stop and start | [AWS CLI](#stop-and-start) | - |
 
-#### Not covered
+### Not covered
 
 | Left out | Reason |
 | --- | --- |
 | VPC endpoints that you manage yourself (`CUSTOMER`) | They must be made again after each stop |
 | `sts_role_arn` in the YAML | The module gives the role to the pipeline itself |
 
-#### Lifecycle and recreation
+### Lifecycle and recreation
 
 | Change | Result |
 | --- | --- |
@@ -109,7 +158,7 @@ Checked with provider 6.75.0 on 2026-12-26.
 | From a private to a public collection or domain, or back to another private one | AWS may refuse it. Make another pipeline |
 | `source_data`, `processors`, `sink`, `definition`, `units`, `persistent_buffer`, `logs` | Changed in place, in some minutes |
 
-### Security & Compliance Guardrails
+## Security & Compliance Guardrails
 
 - The role has only the rights of the source and sink that you name.
 - `aoss:CreateSecurityPolicy`, `GetSecurityPolicy`, `UpdateSecurityPolicy` and `BatchGetCollection` take only `*` as the resource. A condition limits them to your collection. With `sink.collection.public = true` only the last one stays.
@@ -118,11 +167,11 @@ Checked with provider 6.75.0 on 2026-12-26.
 - Every request to the pipeline needs a signature and `osis:Ingest`.
 - `definition` is in the Terraform state and in the console: never write a password into it.
 
-#### Key policy
+### Key policy
 
 With `logs.create = true` the key must allow CloudWatch Logs, as in the complete example. The persistent buffer uses the key through the role.
 
-#### Baseline features
+### Baseline features
 
 | Feature | Behaviour |
 | --- | --- |
@@ -138,7 +187,7 @@ With `logs.create = true` the key must allow CloudWatch Logs, as in the complete
 | Secrets | None. |
 | Cost | Compute units by the hour, also without records: [prices](https://aws.amazon.com/opensearch-service/pricing/). `units.max` is your limit. |
 
-#### Alarms
+### Alarms
 
 | Alarm | Fires at | What to do |
 | --- | --- | --- |
@@ -157,304 +206,23 @@ With `logs.create = true` the key must allow CloudWatch Logs, as in the complete
 
 Checked on 2026-12-26: OpenSearch Ingestion is on none of the AWS lists of ending services. In provider 6.75.0 only the attribute `id` of `aws_osis_pipeline` is deprecated, and the module does not use it. The sandbox test has not run in AWS yet.
 
-## Usage Examples
+## Usage Example
 
-### Minimal Working Example
-
-```hcl
-provider "aws" {
-  region = "eu-west-1"
-}
-
-module "logs" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/analytics/opensearch/ingestion?ref=<version>"
-
-  application = "shop"
-  environment = "dev"
-  name        = "logs"
-  kms_key_arn = "arn:aws:kms:eu-west-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
-
-  source_data = { http = {} }
-
-  sink = {
-    domain = {
-      arn      = "arn:aws:es:eu-west-1:111122223333:domain/shop-dev-logs"
-      endpoint = "https://vpc-shop-dev-logs-abc123.eu-west-1.es.amazonaws.com"
-      index    = "logs-%%{yyyy.MM.dd}"
-    }
-  }
-
-  failed_records = { bucket_arn = "arn:aws:s3:::shop-dev-failed" }
-
-  network = {
-    subnet_ids         = ["subnet-0123456789abcdef0", "subnet-0123456789abcdef1"]
-    security_group_ids = ["sg-0123456789abcdef0"]
-  }
-}
-```
-
-### Complete Production Example
+The code: [`examples/main.tf`](examples/main.tf).
 
 Events of apps and a stream of orders go to a private collection, and documents go to S3 with an own definition.
 
 These cannot be combined: `definition` with `source_data`, `sink`, `processors` or `failed_records`; `sink.collection` and `sink.domain`; `network.public` with a VPC, `extra_vpcs` or `allowed_account_ids`; `access` and an own role.
 
-```hcl
-provider "aws" {
-  region = "eu-west-1"
-}
-
-module "kms" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "search"
-  service_principals = {
-    logs = {
-      service         = "logs.eu-west-1.amazonaws.com"
-      actions         = ["kms:Encrypt", "kms:Decrypt", "kms:ReEncryptFrom", "kms:ReEncryptTo", "kms:GenerateDataKey", "kms:DescribeKey"]
-      source_accounts = ["111122223333"]
-    }
-    alarms = {
-      service         = "cloudwatch.amazonaws.com"
-      actions         = ["kms:GenerateDataKey", "kms:Decrypt"]
-      source_accounts = ["111122223333"]
-    }
-  }
-}
-
-module "vpc" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/vpc?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "search"
-  cidr_block  = "10.0.0.0/16"
-  encryption  = "aws_key"
-
-  subnets = {
-    private = {
-      type        = "private"
-      cidr_blocks = { "eu-west-1a" = "10.0.10.0/24", "eu-west-1b" = "10.0.11.0/24" }
-    }
-  }
-}
-
-module "security_group" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/security-group?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "ingestion"
-  vpc_id      = module.vpc.id
-
-  ingress = {
-    https = { cidr_ipv4 = "10.0.0.0/16", from_port = 443, to_port = 443, description = "Apps that send records" }
-  }
-}
-
-module "endpoints" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/vpc-endpoint?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "search"
-  vpc_id      = module.vpc.id
-  subnet_ids  = module.vpc.subnet_ids["private"]
-
-  security_group = {
-    allowed_cidr_blocks = { vpc = "10.0.0.0/16" }
-  }
-
-  endpoints = {
-    search = { service = "aoss-data" }
-  }
-}
-
-module "files" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/s3/standard?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "search-files"
-  kms_key_arn = module.kms.arn
-}
-
-module "orders_stream" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/analytics/kinesis?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "orders"
-  kms_key_arn = module.kms.arn
-}
-
-module "alerts" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "ingestion"
-  kms_key_arn = module.kms.arn
-  publishers  = { alarms = "arn:aws:cloudwatch:eu-west-1:111122223333:alarm:*" }
-}
-
-module "search" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/analytics/opensearch/serverless?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "orders"
-  type        = "search"
-  kms_key_arn = module.kms.arn
-  network     = { vpc_endpoint_ids = [module.endpoints.ids["search"]] }
-
-  writer_arns = {
-    orders = module.orders.role_arn
-    events = module.events.role_arn
-  }
-}
-
-module "events" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/analytics/opensearch/ingestion?ref=<version>"
-
-  application       = "shop"
-  environment       = "prod"
-  name              = "events"
-  tags              = { Team = "search" }
-  encryption        = "customer_key"
-  kms_key_arn       = module.kms.arn
-  source_data       = { http = { path = "/events" } }
-  units             = { min = 2, max = 8 }
-  persistent_buffer = true
-
-  processors = jsonencode([
-    { date = { from_time_received = true, destination = "@timestamp" } },
-    { delete_entries = { with_keys = ["password", "card_number"] } },
-  ])
-
-  sink = {
-    collection = {
-      arn      = module.search.arn
-      endpoint = module.search.endpoint
-      name     = module.search.name
-      index    = "events"
-      public   = false
-    }
-
-    s3 = {
-      bucket_arn  = module.files.arn
-      path        = "events/%%{yyyy}/%%{MM}/%%{dd}/"
-      format      = "ndjson"
-      compression = "gzip"
-      seconds     = 300
-      kms_key_arn = module.kms.arn
-    }
-  }
-
-  failed_records = { bucket_arn = module.files.arn, path = "failed/events/", kms_key_arn = module.kms.arn }
-
-  network = {
-    subnet_ids         = module.vpc.subnet_ids["private"]
-    security_group_ids = [module.security_group.id]
-    public             = false
-  }
-
-  extra_vpcs = {
-    tools = { subnet_ids = ["subnet-0123456789abcdef2"], security_group_ids = ["sg-0123456789abcdef2"] }
-  }
-
-  allowed_account_ids = ["444455556666"]
-
-  pipeline_role = {
-    managed_policy_arns      = []
-    permissions_boundary_arn = "arn:aws:iam::111122223333:policy/platform-boundary"
-  }
-
-  logs = { create = true, retention_in_days = 3 }
-
-  alarms = {
-    create        = true
-    sns_topic_arn = module.alerts.arn
-    disabled      = ["refused_documents"]
-    thresholds    = { failed_records = 10 }
-  }
-}
-
-module "orders" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/analytics/opensearch/ingestion?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "orders"
-  kms_key_arn = module.kms.arn
-
-  source_data = {
-    kinesis = { stream_arn = module.orders_stream.arn, format = "json", kms_key_arn = module.kms.arn }
-  }
-
-  sink = {
-    collection = {
-      arn         = module.search.arn
-      endpoint    = module.search.endpoint
-      name        = module.search.name
-      index       = "orders"
-      document_id = "$${order_id}"
-    }
-  }
-
-  failed_records = { bucket_arn = module.files.arn, path = "failed/orders/", kms_key_arn = module.kms.arn }
-}
-
-module "documents" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/analytics/opensearch/ingestion?ref=<version>"
-
-  application   = "shop"
-  environment   = "prod"
-  name          = "documents"
-  pipeline_name = "shop-prod-documents"
-  kms_key_arn   = module.kms.arn
-
-  definition = yamlencode({
-    version = "2"
-    documents = {
-      source = { http = { path = "/documents" } }
-      route  = [{ invoices = "/type == \"invoice\"" }]
-      sink = [
-        { s3 = {
-          bucket     = module.files.name
-          object_key = { path_prefix = "documents/" }
-          routes     = ["invoices"]
-          threshold  = { event_collect_timeout = "300s" }
-          codec      = { ndjson = null }
-          aws        = { region = "eu-west-1" }
-        } },
-      ]
-    }
-  })
-
-  access = {
-    WriteDocuments = { actions = ["s3:PutObject"], resources = ["${module.files.arn}/documents/*"] }
-    UseKey         = { actions = ["kms:Decrypt", "kms:GenerateDataKey"], resources = [module.kms.arn] }
-  }
-
-  network = {
-    subnet_ids         = module.vpc.subnet_ids["private"]
-    security_group_ids = [module.security_group.id]
-  }
-}
-```
-
 ## Inputs Specification
 
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | --- |
-| `application` | First part of every name <application>-<environment>-<name>. Lowercase letters, digits and -. A change makes a new pipeline. | `string` | `**Required**` | Yes |
-| `environment` | Environment label: dev, staging or prod. No default depends on it. | `string` | `**Required**` | Yes |
-| `name` | Last part of every name <application>-<environment>-<name>. Lowercase letters, digits and -. A change makes a new pipeline. | `string` | `**Required**` | Yes |
+| `application` | First part of every name `<application>-<environment>-<name>`. Lowercase letters, digits and -. A change makes a new pipeline. | `string` | `**Required**` | Yes |
+| `environment` | Environment label: sandbox, dev, test, qa, uat, staging, preprod or prod. No default depends on it. | `string` | `**Required**` | Yes |
+| `name` | Last part of every name `<application>-<environment>-<name>`. Lowercase letters, digits and -. A change makes a new pipeline. | `string` | `**Required**` | Yes |
 | `tags` | Additional tags. At most 46. The governance tags Application, Environment, Name and ManagedBy always win. | `map(string)` | `{}` | No |
-| `pipeline_name` | Own name of the pipeline, 3 to 28 lowercase letters, digits and -. Null (default) is <application>-<environment>-<name>. It is part of the address. A change makes a new pipeline. | `string` | `null` | No |
+| `pipeline_name` | Own name of the pipeline, 3 to 28 lowercase letters, digits and -. Null (default) is `<application>-<environment>-<name>`. It is part of the address. A change makes a new pipeline. | `string` | `null` | No |
 | `encryption` | Encryption of the persistent buffer and the logs: customer_key (default) uses kms_key_arn, aws_key uses a key of AWS. | `string` | `"customer_key"` | No |
 | `kms_key_arn` | ARN of your KMS key for the persistent buffer and the logs, in the same account and Region. Needed with encryption customer_key. Create it with security/kms. | `string` | `null` | With `customer_key` |
 | `source_data` | Where records come from, exactly one. http (path) and otel (signal logs, metrics or traces, path) receive what your apps send. s3 reads new files that a queue names. kinesis reads a stream. dynamodb reads the changes of a table, and with export_bucket first the whole table. msk reads a topic of Kafka. The README lists the fields. For other sources use definition. | `object({...})` | `null` | No |
@@ -467,7 +235,7 @@ module "documents" {
 | `persistent_buffer` | Keep records of http and otel on disk in several zones until they are written, so that they survive a failure. It uses half of the units. false (default) keeps them in memory. Pull sources need none: they read again. | `bool` | `false` | No |
 | `network` | Where http, otel and definition receive records: subnet_ids (1 to 3, better 2) and security_group_ids that allow port 443 from the senders. public = true (default false) gives an address on the internet instead; requests still need a signature. Not needed for sources that the pipeline reads. A change makes a new pipeline. | `object({...})` | `{}` | No |
 | `extra_vpcs` | More VPCs of this account whose apps send to the pipeline, by a label: subnet_ids and security_group_ids that allow port 443. Only with network.subnet_ids and units.min of 2. | `map(object({...}))` | `{}` | No |
-| `allowed_account_ids` | Other accounts that may connect a VPC of theirs to the pipeline, with aws_osis_pipeline_endpoint there. Their roles also need producer_policy_json. Only with network.subnet_ids and units.min of 2. | `set(string)` | `[]` | No |
+| `allowed_account_ids` | Other accounts that may connect a VPC of theirs to the pipeline, with `opensearch_endpoints` of `network/vpc-endpoint` there. Their roles also need producer_policy_json. Only with network.subnet_ids and units.min of 2. | `set(string)` | `[]` | No |
 | `pipeline_role` | Role with which the pipeline reads and writes. The module creates one with only the rights that the inputs need. role = { arn } uses your own. managed_policy_arns and permissions_boundary_arn are for the created role. | `object({...})` | `{}` | No |
 | `logs` | Log with errors and warnings of the pipeline, off by default: set create = true. It keeps retention_in_days (3) and uses the encryption of the module. | `object({...})` | `{}` | No |
 | `alarms` | CloudWatch alarms, off by default: set create = true. Keys: max_units (units at the max for 45 minutes), failed_records and refused_documents (1, with an OpenSearch sink), buffer_full (80 percent for 45 minutes), failed_files (1, with s3) and refused_senders (1, with http and otel). With definition only max_units. | `object({...})` | `{}` | No |
@@ -477,7 +245,7 @@ module "documents" {
 | Name | Description | Sensitive |
 | --- | --- | --- |
 | `id` | Name of the pipeline, for the AWS CLI commands that stop and start it. | No |
-| `arn` | ARN of the pipeline, for aws_osis_pipeline_endpoint in another account and for policies. | No |
+| `arn` | ARN of the pipeline, for `opensearch_endpoints` of `network/vpc-endpoint` in another account and for policies. | No |
 | `ingest_urls` | Addresses with their path, https://..., to which apps send records with http and otel. With definition without a path. Empty for sources that the pipeline reads. | No |
 | `role_arn` | ARN of the role of the pipeline, for writer_arns of analytics/opensearch/serverless, the policy of a domain or a cluster, and key policies. It is known before the pipeline is ready. | No |
 | `producer_policy_json` | IAM policy for a role that sends records to the pipeline. Attach it with inline_policies of security/iam/role. Null for sources that the pipeline reads. | No |
@@ -504,11 +272,11 @@ module "documents" {
 
 ## AWS References
 
-- What it can do: https://docs.aws.amazon.com/opensearch-service/latest/developerguide/osis-features-overview.html
-- Processors and limits of the YAML: https://docs.aws.amazon.com/opensearch-service/latest/developerguide/pipeline-config-reference.html
-- Compute units: https://docs.aws.amazon.com/opensearch-service/latest/developerguide/ingestion-scaling.html
-- Collections: https://docs.aws.amazon.com/opensearch-service/latest/developerguide/pipeline-collection-access.html
-- Domains: https://docs.aws.amazon.com/opensearch-service/latest/developerguide/pipeline-domain-access.html
-- VPC: https://docs.aws.amazon.com/opensearch-service/latest/developerguide/pipeline-security.html
-- Other accounts: https://docs.aws.amazon.com/opensearch-service/latest/developerguide/cross-account-pipelines.html
-- Metrics: https://docs.aws.amazon.com/opensearch-service/latest/developerguide/monitoring-pipeline-metrics.html
+- What it can do: <https://docs.aws.amazon.com/opensearch-service/latest/developerguide/osis-features-overview.html>
+- Processors and limits of the YAML: <https://docs.aws.amazon.com/opensearch-service/latest/developerguide/pipeline-config-reference.html>
+- Compute units: <https://docs.aws.amazon.com/opensearch-service/latest/developerguide/ingestion-scaling.html>
+- Collections: <https://docs.aws.amazon.com/opensearch-service/latest/developerguide/pipeline-collection-access.html>
+- Domains: <https://docs.aws.amazon.com/opensearch-service/latest/developerguide/pipeline-domain-access.html>
+- VPC: <https://docs.aws.amazon.com/opensearch-service/latest/developerguide/pipeline-security.html>
+- Other accounts: <https://docs.aws.amazon.com/opensearch-service/latest/developerguide/cross-account-pipelines.html>
+- Metrics: <https://docs.aws.amazon.com/opensearch-service/latest/developerguide/monitoring-pipeline-metrics.html>

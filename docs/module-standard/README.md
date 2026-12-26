@@ -9,12 +9,9 @@ Environment is a label (file 02). Promotion is a set of explicit values per stac
 
 ## Rule ownership
 
-Each rule is written in exactly one place: the owner below. Every other document, the plan in
-`docs/superpowers/plans/` and the module agents in `.claude/agents/tf-aws-module-*.md` cite the
-owner ("standard <file> section <n>") and do not restate the rule. To change a rule, change its
-owner. The standard wins over the plan, the agent prompts and every other doc.
-
-### Standard rules
+Each rule is written in exactly one place: the owner below. Every other document cites the owner
+("standard `<file>` section `<n>`") and does not restate the rule. To change a rule, change its owner.
+The standard wins over every other document.
 
 | Rule topic | Owner |
 | --- | --- |
@@ -31,6 +28,9 @@ owner. The standard wins over the plan, the agent prompts and every other doc.
 | Log retention and encryption | [03](03-baseline-features.md) section 3.7 |
 | Deletion protection and final snapshots | [03](03-baseline-features.md) section 3.8 |
 | `security/kms` key policy rules, key usage and key spec table | [`security/kms` README](../../modules/aws/security/kms/README.md) |
+| Layers of a project, what may be shared | [01](01-layers.md) Layers of a project |
+| Values by environment, the four levels | [02](02-consumer-contract.md) Values by environment |
+| Contract of a module, README of a group, `catalog.json`, where each fact is said once | [11](11-module-readme.md) Contract |
 | Outputs: `id` and `arn` always, others only when another module takes them as an input, no whole-resource output | [04](04-outputs.md) section 4 |
 | `for_each`, no backward compatibility, recreation accepted, no `moved`/`removed`, version bumps, `CHANGELOG.md` | [05](05-state-and-versioning.md) section 5 |
 | No `region` variable, no `provider` block, `configuration_aliases` | [06](06-provider-terraform.md) Region and providers |
@@ -51,15 +51,10 @@ owner. The standard wins over the plan, the agent prompts and every other doc.
 | Module README sections and tables, including how the module works across accounts and Regions | [11](11-module-readme.md) section 11 |
 | Names, truncation, mandatory tags, tag merge order | [12](12-naming-and-tagging.md) section 12 |
 
-### Process rules (owned by the agents and the plan, not by this standard)
+### Process rules
 
-| Rule topic | Owner |
-| --- | --- |
-| How discovery runs, its sources and skills, the 11 sections of a spec | `.claude/agents/tf-aws-module-discovery.md` |
-| Implementation steps and self-check | `.claude/agents/tf-aws-module-implementation.md` |
-| Validation procedure, severities, verdict | `.claude/agents/tf-aws-module-validation.md` |
-| Terraform only in a scratch copy, never in the working tree; no commit, push or PR; never read `samples/aws/`; do not read `modules/` | Hard stops of each agent (each subagent reads only its own prompt); Global Constraints of the plan for the orchestrator |
-| Program scope: waves, inventory, exclusions, interfaces, orchestrator verification (V1 to V3) | `docs/superpowers/plans/2026-12-13-aws-service-modules.md` |
+How to work on a module, in which order and what never to do: the skill
+[`aws-module-standard`](../../.claude/skills/aws-module-standard/SKILL.md).
 
 ## Contents
 

@@ -6,7 +6,54 @@ services at once. You bring the schema and the code. The module connects them an
 With only a schema you get a private API: only your VPC reaches it, only signed AWS requests may call it, and nobody can read the
 schema through it. It can also join the APIs of several teams, see [Merged APIs](#merged-apis).
 
-### Architecture & Managed Resources
+## At a glance
+
+| Fact | Value |
+| --- | --- |
+| Layer | `app` |
+| Create it | One for the data of an app. `merged_api` joins the APIs of several teams |
+| Price while idle | None. `cache` by the hour |
+
+## Connects to
+
+| Input | From | What for |
+| --- | --- | --- |
+| `authentication[*].user_pool_id` | `security/cognito` `id` | Users of Cognito |
+| `authentication[*].client_ids` | `security/cognito` `client_ids` | Only tokens for this app |
+| `data_sources[*].dynamodb.table_arn` | `database/dynamodb` `arn` | A table, without code between |
+| `data_sources[*].lambda.function_arn` | `compute/lambda` `arn` | Your own code |
+| `data_sources[*].aurora.cluster_arn` | `database/rds/aurora` `arn` | A database with the Data API |
+| `data_sources[*].aurora.secret_arn` | `security/secrets-manager` `arn` | The login for it |
+| `data_sources[*].aurora.secret_kms_key_arn` | `security/kms` `arn` | Reads this encrypted secret |
+| `data_sources[*].eventbridge.event_bus_arn` | `integration/eventbridge/rules` `bus_arn` | Sends events |
+| `merged_api.sources[*].api_arn` | `integration/appsync/graphql` `ready_arn` | The APIs of the teams |
+| `web_acl.arn` | `network/waf` `arn` | Blocks attacks on a public API |
+| `domain.certificate_arn` | `security/acm` `arn` | HTTPS with your name, in `us-east-1` |
+| `kms_key_arn` | `security/kms` `arn` | Encrypts the log |
+| `alarms.sns_topic_arn` | `integration/sns` `arn` | Who gets the alarms |
+| `alerts[*].sns_topic_arn` | `integration/sns` `arn` | Who hears of a problem with the API |
+
+## Used by
+
+| Output | Goes to |
+| --- | --- |
+| `arn` | `network/waf` `association_arns` |
+| `domain_target` | `network/route53/zone` `records[*].alias.name` |
+| `domain_zone_id` | `network/route53/zone` `records[*].alias.zone_id` |
+| `ready_arn` | `integration/appsync/graphql` `merged_api.sources[*].api_arn` |
+
+## Values by environment
+
+| Input | dev | uat | preprod | prod |
+| --- | --- | --- | --- | --- |
+| `api_logs.create` | `true` | `true` | `true` | `true` |
+| `api_logs.retention_in_days` | `3` | `14` | `30` | `90` |
+| `xray_tracing` | `false` | `true` | `true` | `true` |
+| `alarms.create` | `false` | `true` | `true` | `true` |
+
+`introspection` stays `false` everywhere: developers read the schema in the code. Set `query_depth_limit` and `resolver_count_limit` to the same values in every environment, so that a query that is too big fails in dev. `cache` only in prod, and in preprod while you test the load.
+
+## Architecture & Managed Resources
 
 ```mermaid
 flowchart LR
@@ -43,7 +90,7 @@ flowchart LR
 
 New functions and data sources are made before old ones are deleted, so a resolver never points to nothing.
 
-#### GraphQL, Events or WebSocket
+### GraphQL, Events or WebSocket
 
 | You need | Use |
 | --- | --- |
@@ -51,7 +98,7 @@ New functions and data sources are made before old ones are deleted, so a resolv
 | Only live messages to many people, such as chat, scores or the status of an order | [`appsync/events`](../events/README.md). No schema, less to build |
 | Your own message format, or a server that answers each message of one client | A WebSocket API of API Gateway. Your backend keeps the list of connections and sends to each one. AWS ends a connection after 2 hours |
 
-#### Choosing inputs
+### Choosing inputs
 
 | You need | Use |
 | --- | --- |
@@ -69,7 +116,7 @@ AppSync has no `fetch`, no async and no npm packages at run time, see
 [the runtime](https://docs.aws.amazon.com/appsync/latest/devguide/supported-features.html). Put names and ARNs into the code
 with `templatefile`, as the complete example does.
 
-#### Who may call the API
+### Who may call the API
 
 | `type` | Who | Needs |
 | --- | --- | --- |
@@ -88,7 +135,7 @@ with `templatefile`, as the complete example does.
 - The function can be in another Region, but not in another account. The module gives AppSync the permission to call it, unless
   `create_permission = false`.
 
-#### Cache
+### Cache
 
 `cache` turns it on, and each resolver chooses with its own `cache = { ttl_seconds, keys }`. **`keys` decide who shares an answer:**
 
@@ -104,7 +151,7 @@ with `templatefile`, as the complete example does.
 - **`api_key` has no identity**, and `lambda` has only the `resolverContext` that your function returns. These callers share answers, also without `keys`.
   Return the ID of the user in `resolverContext`.
 
-#### API keys
+### API keys
 
 The module makes no API key. The provider saves the value of `aws_appsync_api_key` in the state: AWS uses the key itself as its ID.
 The type `api_key` still works with a key that you make by hand:
@@ -116,7 +163,7 @@ aws appsync create-api-key --api-id <id> --expires $(( $(date +%s) + 30*24*3600 
 The answer has the key in `id`. Store it in Secrets Manager. A key lives for at most 365 days, and `aws appsync update-api-key`
 makes it last longer. AWS recommends keys only for development or for data that anybody may see.
 
-#### Merged APIs
+### Merged APIs
 
 With `merged_api`, this API has no schema of its own. It joins the schemas, data sources and resolvers of other APIs, and each team
 keeps working on its own API.
@@ -131,14 +178,14 @@ keeps working on its own API.
   that owns it. See [AWS](https://docs.aws.amazon.com/appsync/latest/devguide/merged-api.html).
 - An API can be a source of only one merged API, and a merged API cannot be a source.
 
-#### Private API
+### Private API
 
 Without `public_access`, callers need a VPC endpoint for `com.amazonaws.<region>.appsync-api` in the same account and Region
 ([AWS](https://docs.aws.amazon.com/appsync/latest/devguide/using-private-apis.html)). With private DNS on that endpoint, the VPC can no
 longer call **public** AppSync APIs by their normal address. Give those a `domain`. The query editor of the console does not reach a
 private API from outside the VPC.
 
-#### Accounts and Regions
+### Accounts and Regions
 
 | Need | How |
 | --- | --- |
@@ -152,7 +199,7 @@ A private API that another account calls needs a condition on the VPC endpoint o
 be in another Region. A table must be in the account of the API. For a function, event bus or domain of another account, its own policy must
 allow the role in `data_source_role_arns`, see [Not confirmed](#not-confirmed).
 
-#### Argument coverage
+### Argument coverage
 
 Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that sets it.
 
@@ -177,7 +224,7 @@ Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that s
 | `aws_appsync_domain_name`, `aws_appsync_domain_name_api_association` | `domain_name`, `certificate_arn` | `domain` |
 | All | `region` | Not an input: the provider's Region |
 
-#### Not covered
+### Not covered
 
 | Left out | Reason |
 | --- | --- |
@@ -191,7 +238,7 @@ Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that s
 | OpenSearch Serverless as `opensearch` | The rights of its collections work in another way (`aoss`). Whether `http` with `sign` can call one is not confirmed |
 | An IAM server certificate for `domain` | ACM renews its certificates itself |
 
-#### What this module cannot set
+### What this module cannot set
 
 The Terraform provider has no argument for these settings (checked with 6.75.0 on 2026-12-24).
 
@@ -204,12 +251,12 @@ The Terraform provider has no argument for these settings (checked with 6.75.0 o
 | Tags of the domain | `aws appsync tag-resource` | |
 | Order of `keys` in `cache` of a resolver | None ([issue](https://github.com/hashicorp/terraform-provider-aws/issues/44513)) | Use one key when your code removes entries with `evictFromApiCache` |
 
-#### What Terraform does not show
+### What Terraform does not show
 
 - Changes made by hand to the schema: the provider does not read it back.
 - API keys, and a merge that failed after a change in a source API. Look at the merged API in the console.
 
-### Security & Compliance Guardrails
+## Security & Compliance Guardrails
 
 - **Private and signed by default.** Public access is a choice, and each API needs authentication.
 - **The schema stays hidden.** `introspection` is off. Field names in error messages can still tell something.
@@ -222,13 +269,13 @@ The Terraform provider has no argument for these settings (checked with 6.75.0 o
 - Who may read which row is a question for the code of the resolver: use `ctx.identity`, as `get_order.js` and `on_notify.js` in the example do.
 - **A cache does not mix people by default.** Keys without the identity are a choice, see [Cache](#cache).
 
-#### Key policy
+### Key policy
 
 Only the log group uses your key. It must allow CloudWatch Logs, `logs.<region>.amazonaws.com`, limited to the log groups
-`/aws/appsync/apis/*`. The [complete example](#complete-production-example) has the statement. When your own key encrypts a table, queue or
+`/aws/appsync/apis/*`. The [complete example](examples/main.tf) has the statement. When your own key encrypts a table, queue or
 model, that service says what the role needs: add it with `managed_policy_arns`.
 
-#### Baseline features
+### Baseline features
 
 | Point | This module |
 | --- | --- |
@@ -244,7 +291,7 @@ model, that service says what the role needs: add it with `managed_policy_arns`.
 | Secrets | None in the state. `aurora` takes only the ARN of a secret. The module makes no API keys |
 | Cost | You pay for each request. The cache, X-Ray, enhanced metrics and logs are off, see [Cost](#cost) |
 
-#### Alarms
+### Alarms
 
 Namespace `AWS/AppSync`, dimension `GraphQLAPIId`
 ([AWS](https://docs.aws.amazon.com/appsync/latest/devguide/monitoring.html)).
@@ -259,7 +306,7 @@ Namespace `AWS/AppSync`, dimension `GraphQLAPIId`
 
 An error inside a resolver is not a `5XXError`: AppSync answers with status 200 and a list of errors. `enhanced_metrics` counts them.
 
-#### Alerts
+### Alerts
 
 They come from CloudTrail through EventBridge, so the account needs a trail.
 
@@ -271,7 +318,7 @@ They come from CloudTrail through EventBridge, so the account needs a trail.
 | `keys_changed` | Somebody made, changed or deleted an API key |
 | `resolvers_changed` | Resolvers, functions or data sources changed. Not in the default list, because each apply can send many |
 
-#### Cost
+### Cost
 
 AWS charges ([prices](https://aws.amazon.com/appsync/pricing/)):
 
@@ -289,458 +336,21 @@ AWS charges ([prices](https://aws.amazon.com/appsync/pricing/)):
 Tested with Terraform 1.17.3 and provider 6.75.0, without AWS: the sandbox test has not run yet. On 2026-12-24 AppSync was on none of
 the AWS maintenance, sunset or shutdown lists, and the provider marked none of the resources as deprecated.
 
-## Usage Examples
+## Usage Example
 
-### Minimal Working Example
-
-A private API with one field that a Lambda function answers.
-
-```hcl
-terraform {
-  required_version = ">= 1.17.0"
-
-  required_providers {
-    aws = {
-      source  = "hashicorp/aws"
-      version = ">= 6.75.0"
-    }
-  }
-}
-
-provider "aws" {
-  region = "us-east-1"
-}
-
-module "graphql" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/appsync/graphql?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "orders"
-
-  schema = <<-EOT
-    type Order {
-      id: ID!
-      status: String
-    }
-
-    type Query {
-      getOrder(id: ID!): Order
-    }
-  EOT
-
-  data_sources = {
-    orders = { lambda = { function_arn = "arn:aws:lambda:us-east-1:111122223333:function:orders" } }
-  }
-
-  resolvers = {
-    "Query.getOrder" = { data_source = "orders" }
-  }
-}
-```
-
-### Complete Production Example
+The code: [`examples/main.tf`](examples/main.tf).
 
 A shop with sign-in through Cognito, every kind of data source, and a second API that joins the first one with the catalog of another
-account. All IDs are placeholders. The schemas and the code are in [`examples/complete`](examples/complete).
+account. All IDs are placeholders. The schemas and the code are in `examples/main.tf`.
 
 Two things cannot be combined in one call: `merged_api` with a schema of its own, and `domain` with a private API.
-
-```hcl
-terraform {
-  required_version = ">= 1.17.0"
-
-  required_providers {
-    aws = {
-      source  = "hashicorp/aws"
-      version = ">= 6.75.0"
-    }
-  }
-}
-
-provider "aws" {
-  region = "us-east-1"
-}
-
-provider "aws" {
-  alias  = "catalog"
-  region = "us-east-1"
-
-  assume_role {
-    role_arn = "arn:aws:iam::444455556666:role/terraform"
-  }
-}
-
-locals {
-  account_id        = "111122223333"
-  region            = "us-east-1"
-  topic_arn         = "arn:aws:sns:${local.region}:${local.account_id}:shop-prod-api-alerts"
-  state_machine_arn = "arn:aws:states:${local.region}:${local.account_id}:stateMachine:returns"
-  model_id          = "amazon.nova-lite-v1:0"
-}
-
-module "kms" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "api"
-
-  key_policy_statements = {
-    logs = {
-      principals = { Service = ["logs.${local.region}.amazonaws.com"] }
-      actions    = ["kms:Encrypt", "kms:Decrypt", "kms:ReEncryptFrom", "kms:ReEncryptTo", "kms:GenerateDataKey", "kms:DescribeKey"]
-      conditions = [{
-        test     = "ArnLike"
-        variable = "kms:EncryptionContext:aws:logs:arn"
-        values   = ["arn:aws:logs:${local.region}:${local.account_id}:log-group:/aws/appsync/apis/*"]
-      }]
-    }
-  }
-
-  service_principals = {
-    cloudwatch = {
-      service            = "cloudwatch.amazonaws.com"
-      actions            = ["kms:GenerateDataKey", "kms:Decrypt"]
-      encryption_context = { "aws:sns:topicArn" = local.topic_arn }
-    }
-
-    events = {
-      service            = "events.amazonaws.com"
-      actions            = ["kms:GenerateDataKey", "kms:Decrypt"]
-      encryption_context = { "aws:sns:topicArn" = local.topic_arn }
-    }
-  }
-}
-
-module "topic" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "api-alerts"
-  kms_key_arn = module.kms.arn
-
-  publishers = {
-    alarms = "arn:aws:cloudwatch:${local.region}:${local.account_id}:alarm:shop-prod-orders-graphql-*"
-  }
-
-  policy_statements = {
-    Events = {
-      actions            = ["sns:Publish"]
-      service_principals = ["events.amazonaws.com"]
-      conditions         = [{ test = "ArnLike", variable = "aws:SourceArn", values = ["arn:aws:events:${local.region}:${local.account_id}:rule/shop-prod-orders-graphql-*"] }]
-    }
-  }
-}
-
-module "cognito" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/cognito?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "login"
-
-  clients = {
-    web = { callback_urls = ["https://shop.example.com/callback"] }
-  }
-
-  groups = { managers = {} }
-}
-
-module "orders" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/appsync/graphql?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "orders"
-  tags        = { Team = "orders" }
-
-  schema               = file("${path.module}/schema.graphql")
-  public_access        = true
-  introspection        = false
-  query_depth_limit    = 8
-  resolver_count_limit = 200
-
-  authentication = [
-    {
-      type             = "cognito"
-      user_pool_id     = module.cognito.id
-      client_ids       = [module.cognito.client_ids["web"]]
-      allow_by_default = true
-    },
-    { type = "iam" },
-    {
-      type        = "oidc"
-      issuer      = "https://partner.example.com"
-      client_ids  = ["shop"]
-      auth_ttl_ms = 3600000
-      iat_ttl_ms  = 3600000
-    },
-    {
-      type              = "lambda"
-      function_arn      = "arn:aws:lambda:${local.region}:${local.account_id}:function:check-token"
-      cache_seconds     = 60
-      token_pattern     = "^shop-[A-Za-z0-9]+$"
-      create_permission = true
-    },
-  ]
-
-  data_sources = {
-    orders = {
-      description = "Table with all orders."
-      dynamodb    = { table_arn = "arn:aws:dynamodb:${local.region}:${local.account_id}:table/orders" }
-    }
-
-    stock = {
-      lambda              = { function_arn = "arn:aws:lambda:${local.region}:${local.account_id}:function:check-stock" }
-      managed_policy_arns = ["arn:aws:iam::${local.account_id}:policy/stock-key"]
-    }
-
-    bus = { eventbridge = { event_bus_arn = "arn:aws:events:${local.region}:${local.account_id}:event-bus/shop" } }
-
-    search = {
-      opensearch = {
-        domain_arn = "arn:aws:es:${local.region}:${local.account_id}:domain/orders"
-        endpoint   = "https://search-orders-abc123.${local.region}.es.amazonaws.com"
-      }
-    }
-
-    reports = {
-      aurora = {
-        cluster_arn        = "arn:aws:rds:${local.region}:${local.account_id}:cluster:reports"
-        secret_arn         = "arn:aws:secretsmanager:${local.region}:${local.account_id}:secret:reports-AbCdEf"
-        secret_kms_key_arn = module.kms.arn
-        database           = "reports"
-        schema             = "public"
-      }
-    }
-
-    returns = {
-      http = {
-        endpoint = "https://states.${local.region}.amazonaws.com"
-        sign = {
-          service       = "states"
-          region        = local.region
-          actions       = ["states:StartExecution"]
-          resource_arns = [local.state_machine_arn]
-        }
-      }
-    }
-
-    model = {
-      bedrock = {
-        model_arns     = ["arn:aws:bedrock:${local.region}::foundation-model/${local.model_id}"]
-        guardrail_arns = ["arn:aws:bedrock:${local.region}:${local.account_id}:guardrail/abc123def456"]
-      }
-    }
-
-    code = { none = true }
-  }
-
-  functions = {
-    check_stock = {
-      data_source    = "stock"
-      description    = "Is the product there?"
-      max_batch_size = 10
-    }
-
-    save_order = {
-      data_source = "orders"
-      code        = file("${path.module}/resolvers/save_order.js")
-    }
-
-    announce_order = {
-      data_source = "bus"
-      code        = file("${path.module}/resolvers/announce_order.js")
-    }
-  }
-
-  resolvers = {
-    "Query.getOrder" = {
-      data_source = "orders"
-      code        = file("${path.module}/resolvers/get_order.js")
-      cache       = { ttl_seconds = 60, keys = ["$context.arguments.id", "$context.identity"] }
-    }
-
-    "Query.searchOrders" = {
-      data_source = "search"
-      code        = file("${path.module}/resolvers/search_orders.js")
-    }
-
-    "Query.report" = {
-      data_source = "reports"
-      code        = file("${path.module}/resolvers/report.js")
-    }
-
-    "Query.summary" = {
-      data_source = "model"
-      code        = templatefile("${path.module}/resolvers/summary.js.tftpl", { model_id = local.model_id })
-    }
-
-    "Mutation.placeOrder" = { functions = ["check_stock", "save_order", "announce_order"] }
-
-    "Mutation.startReturn" = {
-      data_source = "returns"
-      code        = templatefile("${path.module}/resolvers/start_return.js.tftpl", { state_machine_arn = local.state_machine_arn })
-    }
-
-    "Mutation.notify" = {
-      data_source = "code"
-      code        = file("${path.module}/resolvers/notify.js")
-    }
-
-    "Subscription.onNotify" = {
-      data_source = "code"
-      code        = file("${path.module}/resolvers/on_notify.js")
-    }
-  }
-
-  cache = {
-    type        = "SMALL"
-    behavior    = "PER_RESOLVER_CACHING"
-    ttl_seconds = 300
-  }
-
-  domain = {
-    name            = "orders.example.com"
-    certificate_arn = "arn:aws:acm:us-east-1:${local.account_id}:certificate/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
-  }
-
-  web_acl                  = { arn = "arn:aws:wafv2:${local.region}:${local.account_id}:regional/webacl/shop/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e" }
-  permissions_boundary_arn = "arn:aws:iam::${local.account_id}:policy/boundary"
-
-  encryption  = "customer_key"
-  kms_key_arn = module.kms.arn
-
-  api_logs = {
-    create            = true
-    level             = "ERROR"
-    full_messages     = false
-    retention_in_days = 3
-  }
-
-  xray_tracing     = true
-  enhanced_metrics = ["resolvers", "data_sources", "operations"]
-
-  alarms = {
-    create        = true
-    sns_topic_arn = module.topic.arn
-    disabled      = ["connection_errors"]
-    thresholds    = { latency = 2000, client_errors = 500 }
-  }
-
-  alerts = {
-    changes = {
-      sns_topic_arn = module.topic.arn
-      events        = ["deleted", "settings_changed", "schema_changed", "resolvers_changed", "keys_changed"]
-      enabled       = true
-    }
-  }
-}
-
-module "worker_role" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
-
-  application      = "shop"
-  environment      = "prod"
-  name             = "shipping"
-  trusted_services = ["lambda.amazonaws.com"]
-  inline_policies  = { call-orders = { json = module.orders.invoke_policy_json } }
-}
-
-module "catalog" {
-  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/appsync/graphql?ref=<version>"
-  providers = { aws = aws.catalog }
-
-  application = "shop"
-  environment = "prod"
-  name        = "catalog"
-  schema      = file("${path.module}/catalog.graphql")
-
-  data_sources = {
-    products = {
-      dynamodb = { table_arn = "arn:aws:dynamodb:${local.region}:444455556666:table/products", read_only = true }
-    }
-  }
-
-  resolvers = {
-    "Query.getProduct" = {
-      data_source = "products"
-      code        = file("${path.module}/resolvers/get_product.js")
-    }
-  }
-}
-
-module "catalog_share" {
-  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/ram?ref=<version>"
-  providers = { aws = aws.catalog }
-
-  application = "shop"
-  environment = "prod"
-  name        = "catalog"
-
-  shares = {
-    api = {
-      resource_arns = [module.catalog.ready_arn]
-      share_with    = [local.account_id]
-      permissions   = ["AWSRAMPermissionAppSyncSourceApiOperationAccess"]
-    }
-  }
-}
-
-module "shop" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/appsync/graphql?ref=<version>"
-
-  application   = "shop"
-  environment   = "prod"
-  name          = "all"
-  public_access = true
-
-  authentication = [
-    { type = "cognito", user_pool_id = module.cognito.id },
-    { type = "iam" },
-    { type = "oidc", issuer = "https://partner.example.com", client_ids = ["shop"] },
-    { type = "lambda", function_arn = "arn:aws:lambda:${local.region}:${local.account_id}:function:check-token" },
-  ]
-
-  merged_api = {
-    sources = {
-      orders  = { api_arn = module.orders.ready_arn, description = "Orders of the shop." }
-      catalog = { api_arn = module.catalog.ready_arn, auto_merge = false }
-    }
-  }
-
-  depends_on = [module.catalog_share]
-}
-
-output "url" {
-  description = "Address for queries and changes."
-  value       = module.shop.url
-}
-
-output "realtime_url" {
-  description = "Address for subscriptions."
-  value       = module.shop.realtime_url
-}
-
-output "domain_target" {
-  description = "Target of the DNS record."
-  value       = module.orders.domain_target
-}
-
-output "domain_zone_id" {
-  description = "Zone of the DNS record."
-  value       = module.orders.domain_zone_id
-}
-```
 
 ## Inputs Specification
 
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | --- |
 | `application` | First part of the name. | `string` | `**Required**` | Yes |
-| `environment` | `dev`, `staging` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
+| `environment` | `sandbox`, `dev`, `test`, `qa`, `uat`, `staging`, `preprod` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
 | `name` | Last part of the name. The whole name has at most 128 characters. | `string` | `**Required**` | Yes |
 | `tags` | Extra tags, at most 46. `Application`, `Environment`, `Name` and `ManagedBy` always win. | `map(string)` | `{}` | No |
 | `schema` | The GraphQL schema as text, at most 1 MB. Needed unless `merged_api` is set. | `string` | `null` | No |
@@ -794,7 +404,7 @@ output "domain_zone_id" {
 | `cache` | `type`, `behavior` and `ttl_seconds` change in place. The cache can be empty after it |
 | `api_logs.create = false` | **Deletes the log group and its logs** |
 
-#### What can fail
+### What can fail
 
 | You see | Cause | Do |
 | --- | --- | --- |
@@ -807,7 +417,7 @@ output "domain_zone_id" {
 | The domain does not answer | No DNS record | Alias record with `domain_target` and `domain_zone_id` |
 | `MERGE_FAILED` | Two sources have the same field in different ways | `@canonical`, `@hidden` or `@renamed` in one of them |
 
-#### Not confirmed
+### Not confirmed
 
 These need the sandbox test: AWS does not write about them.
 
@@ -817,13 +427,13 @@ These need the sandbox test: AWS does not write about them.
 - That a data source can be an event bus or OpenSearch domain of another account. For a Lambda function AWS [says yes](https://docs.aws.amazon.com/appsync/latest/devguide/attaching-a-data-source.html).
 - That the CloudTrail events behind `alerts` always have `apiId`. AWS shows it only for `CreateApiKey`.
 
-#### Quotas
+### Quotas
 
 50 APIs for each Region, 1 MB for the schema, 32 KB of code for each function and resolver, 10 functions in a pipeline, 30 seconds for a
 request, 5 MB for an answer of a resolver, 10 sources for a merged API. The number of APIs, sources and requests can be raised. See
 [the quotas](https://docs.aws.amazon.com/general/latest/gr/appsync.html).
 
-#### Sandbox test
+### Sandbox test
 
 `tests/sandbox` creates a private API, then a public one with roles, logs, metrics and a pipeline, takes most of it away again, and joins it
 into a merged API. How to run it:
@@ -835,11 +445,11 @@ into a merged API. How to run it:
 
 ## AWS References
 
-- AppSync: https://docs.aws.amazon.com/appsync/latest/devguide/what-is-appsync.html
-- Sign-in: https://docs.aws.amazon.com/appsync/latest/devguide/security-authz.html
-- Code: https://docs.aws.amazon.com/appsync/latest/devguide/resolver-reference-js-version.html
-- Bedrock: https://docs.aws.amazon.com/appsync/latest/devguide/resolver-reference-bedrock-js.html
-- Cache: https://docs.aws.amazon.com/appsync/latest/devguide/enabling-caching.html
-- Domain: https://docs.aws.amazon.com/appsync/latest/devguide/custom-domain-name.html
-- WAF: https://docs.aws.amazon.com/appsync/latest/devguide/WAF-Integration.html
-- Limits and introspection: https://docs.aws.amazon.com/appsync/latest/devguide/configuration-limits.html
+- AppSync: <https://docs.aws.amazon.com/appsync/latest/devguide/what-is-appsync.html>
+- Sign-in: <https://docs.aws.amazon.com/appsync/latest/devguide/security-authz.html>
+- Code: <https://docs.aws.amazon.com/appsync/latest/devguide/resolver-reference-js-version.html>
+- Bedrock: <https://docs.aws.amazon.com/appsync/latest/devguide/resolver-reference-bedrock-js.html>
+- Cache: <https://docs.aws.amazon.com/appsync/latest/devguide/enabling-caching.html>
+- Domain: <https://docs.aws.amazon.com/appsync/latest/devguide/custom-domain-name.html>
+- WAF: <https://docs.aws.amazon.com/appsync/latest/devguide/WAF-Integration.html>
+- Limits and introspection: <https://docs.aws.amazon.com/appsync/latest/devguide/configuration-limits.html>

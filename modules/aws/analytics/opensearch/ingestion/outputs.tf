@@ -5,7 +5,7 @@ output "id" {
 }
 
 output "arn" {
-  description = "ARN of the pipeline, for aws_osis_pipeline_endpoint in another account and for policies."
+  description = "ARN of the pipeline, for opensearch_endpoints of network/vpc-endpoint in another account and for policies."
   type        = string
   value       = aws_osis_pipeline.this.pipeline_arn
   depends_on  = [aws_osis_resource_policy.this]

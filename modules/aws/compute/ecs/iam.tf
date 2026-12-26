@@ -22,7 +22,7 @@ module "role" {
 
   inline_policies = merge(
     { for name, policy in each.value.inline_policies : name => { json = policy } },
-    { for name, statements in { module = local.task_statements[each.key] } : name => { json = jsonencode({ Version = "2012-10-17", Statement = statements }) } if each.value.shell_access || anytrue([for volume in values(each.value.volumes) : volume.efs != null]) },
+    { for name, statements in { module = local.task_statements[each.key] } : name => { json = jsonencode({ Version = "2012-10-17", Statement = statements }) } if each.value.shell_access || anytrue([for volume in values(each.value.volumes) : volume.efs != null || volume.s3_files != null]) },
   )
 }
 

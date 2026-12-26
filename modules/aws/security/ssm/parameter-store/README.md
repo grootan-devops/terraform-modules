@@ -6,7 +6,32 @@ to read them. **It never takes, reads into the state or changes the value of a s
 With only the required inputs nothing is created. Each entry in `parameters` makes one free parameter. Nobody outside the account
 can read it.
 
-### Architecture & Managed Resources
+## At a glance
+
+| Fact | Value |
+| --- | --- |
+| Layer | `data` |
+| Create it | One for the settings of each app and environment |
+| Price while idle | None for standard parameters |
+
+## Connects to
+
+| Input | From | What for |
+| --- | --- | --- |
+| `kms_key_arn` | `security/kms` `arn` | Encrypts the secrets |
+| `alerts[*].sns_topic_arn` | `integration/sns` `arn` | Who hears of a parameter that is old or changed |
+
+## Used by
+
+| Output | Goes to |
+| --- | --- |
+| `arns` | `compute/batch` `job_definitions[*].secrets`, `compute/ecs` `services[*].secrets`, `compute/eks` `apps[*].parameter_arns`, `management/appconfig` `profiles[*].parameter.arn`, `security/ram` `shares[*].resource_arns` |
+
+## Values by environment
+
+The names are the same in every environment, because the path has the environment in it. Terraform never knows the value of a secret.
+
+## Architecture & Managed Resources
 
 ```mermaid
 flowchart LR
@@ -29,7 +54,7 @@ flowchart LR
 
 The secrets wait for the check of the key (`depends_on`).
 
-#### Parameter Store or Secrets Manager
+### Parameter Store or Secrets Manager
 
 | You need | Use |
 | --- | --- |
@@ -39,7 +64,7 @@ The secrets wait for the check of the key (`depends_on`).
 | A value above 8 KB | [`security/secrets-manager`](../../secrets-manager) (64 KB) or S3 |
 | A password that AWS makes and rotates, such as for RDS | The setting of the database module |
 
-#### Store a secret
+### Store a secret
 
 1. Apply. Each secret now exists with the text `placeholder: store the real value by hand`.
 2. Store the real value. `read` asks for it without showing it, so it is not in the history of your shell. **Always name the key, type and tier**:
@@ -60,7 +85,7 @@ The secrets wait for the check of the key (`depends_on`).
 - **A new value** is the same command. AWS keeps the last 100 versions.
 - Leave out `--key-id`, and AWS may encrypt with its own key `aws/ssm`. The next plan then shows a change of `key_id`.
 
-#### Is the value really not in the state
+### Is the value really not in the state
 
 Checked in the Go code of provider 6.75.0 (`internal/service/ssm/parameter.go`):
 
@@ -80,7 +105,7 @@ new `--description` or `--key-id`. Then write the same in the code: the plan sho
 **`tier` counts only when the secret is made.** Later change it with `put-parameter --tier Advanced`. The code does not change it, and never replaces the
 secret for it: the module ignores this argument (`ignore_changes`). Without that, Terraform would delete a secret that somebody raised to Advanced, with its value.
 
-#### Choosing inputs
+### Choosing inputs
 
 | You need | Use |
 | --- | --- |
@@ -106,7 +131,7 @@ secret for it: the module ignores this argument (`ignore_changes`). Without that
   because Automation looks only there. Store JSON such as `{"description": "...", "url": "https://..."}`. `reader_policy_json` does not
   cover it: give the role of the runbook its ARN from `arns`.
 
-#### Parameters with policies or a new data type
+### Parameters with policies or a new data type
 
 The provider has no argument for policies, and knows only the data types `text` and `aws:ec2:image` for a setting. The module makes these
 parameters with the Cloud Control API and the type `AWS::SSM::Parameter`. For you they look the same, with these differences:
@@ -126,7 +151,7 @@ parameters with the Cloud Control API and the type `AWS::SSM::Parameter`. For yo
 
 The events need an entry in `alerts`. Up to 10 policies for each parameter.
 
-#### Plans
+### Plans
 
 | Feature | Input | `Standard` (default) | `Advanced` | `Intelligent-Tiering` |
 | --- | --- | --- | --- | --- |
@@ -141,7 +166,7 @@ The events need an entry in `alerts`. Up to 10 policies for each parameter.
 - **Up:** change `tier`. For a secret do it by hand, see above.
 - **Back:** AWS cannot do it. For a setting Terraform deletes the parameter and makes it again. A secret stays Advanced: for a free one use a new name.
 
-#### Who can read it
+### Who can read it
 
 | Reader | What to do |
 | --- | --- |
@@ -158,7 +183,7 @@ The events need an entry in `alerts`. Up to 10 policies for each parameter.
   [how AWS checks reads](https://docs.aws.amazon.com/systems-manager/latest/userguide/ps-retrieval-authorization.html).
 - With `encryption = "aws_key"` everybody in the account with `ssm:GetParameter` can decrypt.
 
-#### Key policy
+### Key policy
 
 Parameter Store uses the key with the rights of the caller, so the key needs no statement for the service.
 
@@ -170,7 +195,7 @@ Parameter Store uses the key with the rights of the caller, so the key needs no 
 
 The condition `kms:EncryptionContext:PARAMETER_ARN` limits a right to some parameters, as both policy outputs do.
 
-#### Accounts and Regions
+### Accounts and Regions
 
 | Need | How |
 | --- | --- |
@@ -179,7 +204,7 @@ The condition `kms:EncryptionContext:PARAMETER_ARN` limits a right to some param
 | Create it in another Region | One call for each Region: `providers = { aws = aws.<alias> }`, with a key of that Region |
 | Copy it to other Regions | Not supported by AWS. Call the module again there, and store the secrets again. `security/secrets-manager` can copy |
 
-#### Argument coverage
+### Argument coverage
 
 Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that sets it.
 
@@ -201,7 +226,7 @@ Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that s
 | | `role_arn`, `schema`, `type_version_id` | Not used: the defaults are right |
 | All | `region` | Not an input: the Region of the provider |
 
-#### Not covered
+### Not covered
 
 | Left out | Reason |
 | --- | --- |
@@ -209,7 +234,7 @@ Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that s
 | Policies on a secret | Cloud Control cannot make a SecureString. Use `put-parameter --policies`, see below |
 | Alarms | The only metrics are for the whole account. Use `alerts` |
 
-#### What this module cannot set
+### What this module cannot set
 
 The Terraform provider has no argument for these settings (checked with 6.75.0 on 2026-12-24).
 
@@ -219,20 +244,20 @@ The Terraform provider has no argument for these settings (checked with 6.75.0 o
 | New data types for a secret, such as `json` | `put-parameter` with `--data-type`. The provider would then replace the parameter ([request](https://github.com/hashicorp/terraform-provider-aws/pull/50879)) | Stay with `text` |
 | Labels of versions | `aws ssm label-parameter-version` | |
 
-#### What Terraform does not show
+### What Terraform does not show
 
 - If a secret still has the placeholder: look if the version is above 1, with `aws ssm describe-parameters`.
 - Changes by hand on a parameter with policies or a new data type.
 - Policies that somebody set by hand.
 
-### Security & Compliance Guardrails
+## Security & Compliance Guardrails
 
 - **The value of a secret is never an input, an output or in the state.**
 - **The values in `parameters` are not secret:** they are in the state, in the plan and in the console. AWS does not encrypt them with a key of yours.
 - **The key is checked before anything is created:** enabled, yours, symmetric, and in the same account and Region.
 - **Names, descriptions and tags are never encrypted.**
 
-#### Baseline features
+### Baseline features
 
 | Feature | Behaviour |
 | --- | --- |
@@ -248,7 +273,7 @@ The Terraform provider has no argument for these settings (checked with 6.75.0 o
 | Secrets | Only a placeholder from Terraform. The value is stored by hand |
 | Cost | Free by default. Advanced and higher throughput are paid |
 
-#### Alerts
+### Alerts
 
 Off by default. Each entry sends its events to one SNS topic. `enabled = false` pauses it, `keys` limits it to some names.
 
@@ -273,25 +298,9 @@ Off by default. Each entry sends its events to one SNS topic. `enabled = false` 
 Tested with Terraform 1.17.3 and provider 6.75.0, without AWS: the sandbox test has not run yet. On 2026-12-24 none of the arguments
 in use was deprecated in the provider, and Parameter Store was not on the AWS lists of retired services.
 
-## Usage Examples
+## Usage Example
 
-### Minimal Working Example
-
-```hcl
-module "api_settings" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/ssm/parameter-store?ref=<version>"
-
-  application = "shop"
-  environment = "dev"
-  name        = "api"
-
-  parameters = {
-    log-level = { value = "info" }
-  }
-}
-```
-
-### Complete Production Example
+The code: [`examples/main.tf`](examples/main.tf).
 
 1. `api_settings` uses every input: settings of each kind, three secrets, and two alerts.
 2. `api_role` is the app, and `on_call_role` stores the secrets.
@@ -302,180 +311,12 @@ After the apply, [store the three secrets and the one of batch](#store-a-secret)
 
 `kms_key_arn` with `encryption = "aws_key"` cannot be combined, nor `value` with `values`.
 
-```hcl
-terraform {
-  required_version = ">= 1.17.0"
-
-  required_providers {
-    aws = {
-      source  = "hashicorp/aws"
-      version = ">= 6.75.0"
-    }
-  }
-}
-
-provider "aws" {
-  region = local.region
-}
-
-locals {
-  account_id        = "111122223333"
-  reporting_account = "444455556666"
-  region            = "us-east-1"
-  topic_arn         = "arn:aws:sns:${local.region}:${local.account_id}:shop-prod-parameter-alerts"
-}
-
-module "kms" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "parameters"
-
-  service_principals = {
-    sns = {
-      service            = "sns.amazonaws.com"
-      actions            = ["kms:GenerateDataKey", "kms:Decrypt"]
-      source_accounts    = [local.account_id]
-      encryption_context = { "aws:sns:topicArn" = local.topic_arn }
-    }
-
-    events = {
-      service            = "events.amazonaws.com"
-      actions            = ["kms:GenerateDataKey", "kms:Decrypt"]
-      encryption_context = { "aws:sns:topicArn" = local.topic_arn }
-    }
-  }
-}
-
-module "alerts" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "parameter-alerts"
-  kms_key_arn = module.kms.arn
-
-  policy_statements = {
-    EventBridge = {
-      actions            = ["SNS:Publish"]
-      service_principals = ["events.amazonaws.com"]
-      conditions         = [{ test = "StringEquals", variable = "aws:SourceAccount", values = [local.account_id] }]
-    }
-  }
-}
-
-module "api_settings" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/ssm/parameter-store?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "api"
-  tags        = { Team = "orders" }
-
-  parameters = {
-    log-level = {
-      value           = "info"
-      description     = "Log level of the API."
-      allowed_pattern = "^(debug|info|warn|error)$"
-    }
-
-    "database/host" = { value = "orders.cluster-example.us-east-1.rds.amazonaws.com", data_type = "hostname" }
-    "database/port" = { value = "5432", data_type = "integer" }
-    payment-methods = { values = ["card", "invoice", "voucher"] }
-    server-image    = { value = "ami-0123456789abcdef0", data_type = "aws:ec2:image" }
-
-    price-rules = {
-      value     = jsonencode({ currency = "EUR", discounts = { summer = 10 } })
-      data_type = "json"
-      tier      = "Advanced"
-    }
-
-    summer-campaign = {
-      value = "beach"
-      tier  = "Intelligent-Tiering"
-
-      policies = {
-        expires_at                = "2035-09-30T22:00:00Z"
-        notify_before_expiry      = ["15 days", "12 hours"]
-        notify_when_unchanged_for = ["90 days"]
-      }
-    }
-  }
-
-  secrets = {
-    payment-key = { description = "Key of the payment provider. Stored by hand." }
-    licence     = { tier = "Advanced" }
-    chat        = { description = "Webhook of the chat, for Automation runbooks.", data_type = "aws:ssm:integration" }
-  }
-
-  encryption  = "customer_key"
-  kms_key_arn = module.kms.arn
-
-  alerts = {
-    team = { sns_topic_arn = module.alerts.arn }
-
-    secrets = {
-      sns_topic_arn = module.alerts.arn
-      events        = ["changed", "deleted", "labelled"]
-      keys          = ["payment-key", "licence"]
-      enabled       = true
-    }
-  }
-}
-
-module "api_role" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
-
-  application      = "shop"
-  environment      = "prod"
-  name             = "api"
-  trusted_services = ["ecs-tasks.amazonaws.com"]
-  inline_policies  = { read-settings = { json = module.api_settings.reader_policy_json } }
-}
-
-module "on_call_role" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
-
-  application        = "shop"
-  environment        = "prod"
-  name               = "store-secrets"
-  trusted_principals = { account = { account_ids = [local.account_id], require_mfa = true } }
-  inline_policies    = { store-secrets = { json = module.api_settings.secret_writer_policy_json } }
-}
-
-module "share" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/ram?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "parameters"
-
-  shares = {
-    price-rules = {
-      resource_arns = [module.api_settings.arns["price-rules"]]
-      share_with    = [local.reporting_account]
-    }
-  }
-}
-
-module "batch_settings" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/ssm/parameter-store?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "batch"
-  encryption  = "aws_key"
-  secrets     = { mail-token = {} }
-}
-```
-
 ## Inputs Specification
 
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | --- |
 | `application` | First part of the path. Lowercase letters, digits and `-`, not `aws...` or `ssm...`. **A change replaces everything** | `string` | `**Required**` | Yes |
-| `environment` | `dev`, `staging` or `prod`. Changes no default. **A change replaces everything** | `string` | `**Required**` | Yes |
+| `environment` | `sandbox`, `dev`, `test`, `qa`, `uat`, `staging`, `preprod` or `prod`. Changes no default. **A change replaces everything** | `string` | `**Required**` | Yes |
 | `name` | Last part of the path. All three together have at most 90 characters. **A change replaces everything** | `string` | `**Required**` | Yes |
 | `tags` | Extra tags, at most 46. `Application`, `Environment`, `Name` and `ManagedBy` always win | `map(string)` | `{}` | No |
 | `parameters` | Name to `{ value or values, description, data_type = "text", allowed_pattern, tier = "Standard", policies }`. `policies` is `{ expires_at, notify_before_expiry, notify_when_unchanged_for }`. Never a secret | `map(object({...}))` | `{}` | No |
@@ -506,7 +347,7 @@ module "batch_settings" {
 | `description` or key of a secret | By hand first, see [above](#is-the-value-really-not-in-the-state) |
 | An entry of `secrets` removed | **The secret is gone at once** |
 
-#### Move from 3.1.0
+### Move from 3.1.0
 
 `security/ssm` is now `security/ssm/parameter-store` for parameters, and [`security/ssm/node-management`](../node-management) for documents.
 
@@ -515,7 +356,7 @@ module "batch_settings" {
 - `secure_parameters` is `secrets`, and `secure_values` is gone. `type` is gone: use `value` or `values`.
 - `parameter_names` is `ids`, and `parameter_arns` is `arns`.
 
-#### What can fail
+### What can fail
 
 | You see | Cause | Do |
 | --- | --- | --- |
@@ -527,12 +368,12 @@ module "batch_settings" {
 | `ThrottlingException` | More than 40 reads a second in the account | Cache the values, or turn on higher throughput with `account-settings/ssm` (paid) |
 | `ParameterMaxVersionLimitExceeded` | The oldest of 100 versions has a label | Move the label |
 
-#### Quotas
+### Quotas
 
 For each account and Region: 10,000 Standard and 100,000 Advanced parameters, 40 reads and 3 changes a second for all apps together, 100 versions
 of each parameter, 15 levels in a name (this module uses 3). See [the limits](https://docs.aws.amazon.com/general/latest/gr/ssm.html).
 
-#### Sandbox test
+### Sandbox test
 
 `tests/sandbox` creates every kind of setting and secret, an alert, and makes a second plan. How to run it:
 [module standard, file 07](../../../../../docs/module-standard/07-verification-and-rollout.md#run-the-sandbox-test).
@@ -550,10 +391,10 @@ Not confirmed, because no page of AWS says it and the sandbox test has not run:
 
 ## AWS References
 
-- Tiers: https://docs.aws.amazon.com/systems-manager/latest/userguide/parameter-store-advanced-parameters.html
-- Data types: https://docs.aws.amazon.com/systems-manager/latest/userguide/parameter-store-data-types.html
-- Policies: https://docs.aws.amazon.com/systems-manager/latest/userguide/parameter-store-policies.html
-- Sharing: https://docs.aws.amazon.com/systems-manager/latest/userguide/parameter-store-shared-parameters.html
-- KMS: https://docs.aws.amazon.com/systems-manager/latest/userguide/secure-string-parameter-kms-encryption.html
-- Events: https://docs.aws.amazon.com/systems-manager/latest/userguide/sysman-paramstore-cwe.html
-- Webhooks: https://docs.aws.amazon.com/systems-manager/latest/userguide/creating-integrations.html
+- Tiers: <https://docs.aws.amazon.com/systems-manager/latest/userguide/parameter-store-advanced-parameters.html>
+- Data types: <https://docs.aws.amazon.com/systems-manager/latest/userguide/parameter-store-data-types.html>
+- Policies: <https://docs.aws.amazon.com/systems-manager/latest/userguide/parameter-store-policies.html>
+- Sharing: <https://docs.aws.amazon.com/systems-manager/latest/userguide/parameter-store-shared-parameters.html>
+- KMS: <https://docs.aws.amazon.com/systems-manager/latest/userguide/secure-string-parameter-kms-encryption.html>
+- Events: <https://docs.aws.amazon.com/systems-manager/latest/userguide/sysman-paramstore-cwe.html>
+- Webhooks: <https://docs.aws.amazon.com/systems-manager/latest/userguide/creating-integrations.html>

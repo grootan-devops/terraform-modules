@@ -10,13 +10,13 @@ variable "application" {
 }
 
 variable "environment" {
-  description = "dev, staging or prod. Changes no default."
+  description = "Environment label: sandbox, dev, test, qa, uat, staging, preprod or prod. Changes no default."
   type        = string
   nullable    = false
 
   validation {
-    condition     = contains(["dev", "staging", "prod"], var.environment)
-    error_message = "environment must be dev, staging or prod. Got \"${var.environment}\"."
+    condition     = contains(["sandbox", "dev", "test", "qa", "uat", "staging", "preprod", "prod"], var.environment)
+    error_message = "environment must be sandbox, dev, test, qa, uat, staging, preprod or prod. Got \"${var.environment}\"."
   }
 }
 
@@ -31,8 +31,19 @@ variable "name" {
   }
 
   validation {
-    condition     = length("${var.application}-${var.environment}-${var.name}") <= 64
+    condition     = var.function_name != null || length("${var.application}-${var.environment}-${var.name}") <= 64
     error_message = "The function name ${var.application}-${var.environment}-${var.name} has more than 64 characters."
+  }
+}
+
+variable "function_name" {
+  description = "Own full name of the function, for services that accept only a fixed start, such as AWSClientVPN-... for client_connect of network/client-vpn. Null (default) is <application>-<environment>-<name>. A change makes a new function."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.function_name == null ? true : can(regex("^[A-Za-z0-9_-]{1,64}$", var.function_name))
+    error_message = "function_name must have 1 to 64 letters, digits, - and _. Got \"${coalesce(var.function_name, "null")}\"."
   }
 }
 

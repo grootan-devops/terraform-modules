@@ -9,7 +9,30 @@ Security Hub does not look for problems by itself on the free plan. Turn on the 
 Security Hub CSPM, the service that checks settings against standards such as CIS, is
 [excluded on purpose](#not-covered).
 
-### Architecture & Managed Resources
+## At a glance
+
+| Fact | Value |
+| --- | --- |
+| Layer | `account` |
+| Create it | Once for each account and Region, with `aggregation` in one Region |
+| Price while idle | None on the plan `free`. `essentials` is paid for each server, image and function |
+
+## Connects to
+
+| Input | From | What for |
+| --- | --- | --- |
+| `kms_key_arn` | `security/kms` `arn` | Encrypts the log of findings |
+| `alerts[*].sns_topic_arn` | `integration/sns` `arn` | Who hears of a finding |
+
+## Used by
+
+No other module takes an output of this one yet.
+
+## Values by environment
+
+It shows the findings of every environment. Send only findings with a high severity to people. The tag `Environment` of a resource says where it belongs.
+
+## Architecture & Managed Resources
 
 ```mermaid
 flowchart LR
@@ -41,7 +64,7 @@ A rule is named `<application>-<environment>-<name>-<label>`, an alert `<applica
 Security Hub itself is not created with `aws_securityhub_account_v2`, because that resource cannot choose a plan, and
 AWS then takes the paid one. The Cloud Control resource of the same provider can.
 
-#### Plans
+### Plans
 
 `plan` is `free` unless you change it. What AWS includes:
 
@@ -63,7 +86,7 @@ AWS then takes the paid one. The Cloud Control resource of the same provider can
 - AWS also sells threat analytics (through GuardDuty) and the Extended plan (partner products). This module sets
   neither.
 
-#### Choosing inputs
+### Choosing inputs
 
 | You need | Use |
 | --- | --- |
@@ -78,7 +101,7 @@ AWS then takes the paid one. The Cloud Control resource of the same provider can
 
 Rules need `aggregation`, also when you use only one Region, because AWS accepts them only in the aggregation Region.
 
-#### Accounts and Regions
+### Accounts and Regions
 
 | Need | How |
 | --- | --- |
@@ -87,7 +110,7 @@ Rules need `aggregation`, also when you use only one Region, because AWS accepts
 | Create it in another Region | One call for each Region: `providers = { aws = aws.<alias> }` |
 | Copy it to other Regions | `aggregation` brings the findings of other Regions here. Security Hub must be on in those Regions too |
 
-#### Argument coverage
+### Argument coverage
 
 Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that sets it.
 
@@ -112,16 +135,16 @@ Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that s
 | | All others | Not an input: not used by an SNS topic |
 | All | `region`, `timeouts` | Not an input: the provider's Region and the defaults |
 
-#### Not covered
+### Not covered
 
 | Resource | Why |
 | --- | --- |
-| Security Hub CSPM: `aws_securityhub_account`, standards, controls, insights, custom actions, products, members, organization and central configuration | Excluded from this repository, see [excluded active services](../../README.md#security-identity--compliance). For checks of settings use AWS Config rules |
+| Security Hub CSPM: `aws_securityhub_account`, standards, controls, insights, custom actions, products, members, organization and central configuration | Excluded from this repository, see [excluded active services](../../../../docs/aws-module-guide.md#security-identity--compliance). For checks of settings use AWS Config rules |
 | `aws_securityhub_organization_admin_account` | It names the administrator of CSPM, and **AWS then turns CSPM on in that account** |
 | `aws_securityhub_account_v2` | Cannot choose the plan, and AWS then takes the paid one ([source](https://docs.aws.amazon.com/securityhub/1.0/APIReference/API_EnableSecurityHubV2.html)) |
 | `aws_securityhub_connector_v2`, for Jira Cloud, ServiceNow and Microsoft Azure, and rules that open tickets | Not needed today |
 
-#### What this module cannot set
+### What this module cannot set
 
 The Terraform provider has no resource or argument for these settings (checked with 6.75.0 on 2026-12-23).
 
@@ -131,19 +154,19 @@ The Terraform provider has no resource or argument for these settings (checked w
 | Extended plan with partner products | Console | |
 | Rules that set the criticality of a resource | Console or `aws securityhub create-automation-rule-v2` | |
 
-#### What Terraform does not show
+### What Terraform does not show
 
 - Accounts and settings that an organization policy controls are not in the plan.
 - **A plan that somebody changed by hand.** Cloud Control does not compare it. Look at "Usage" in the console.
 
-### Security & Compliance Guardrails
+## Security & Compliance Guardrails
 
 - **The free plan is always named**, so AWS never picks the paid one by itself.
 - **A rule can hide findings from everybody.** Write the reason in `description` and `update.comment`.
 - Provider `default_tags` do not reach Security Hub itself, because Cloud Control has no tags argument. Use `tags`.
 - Nothing here is secret.
 
-#### Baseline features
+### Baseline features
 
 | Feature | Behaviour |
 | --- | --- |
@@ -170,162 +193,21 @@ Tested with Terraform 1.17.3 and provider 6.75.0, without AWS: the sandbox test 
 the resources or arguments was deprecated in the provider, and Security Hub was on none of the AWS maintenance, sunset
 or shutdown lists.
 
-## Usage Examples
+## Usage Example
 
-### Minimal Working Example
-
-```hcl
-module "security_hub" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/security-hub?ref=<version>"
-
-  application = "security"
-  environment = "prod"
-  name        = "hub"
-}
-```
-
-### Complete Production Example
+The code: [`examples/main.tf`](examples/main.tf).
 
 On the free plan: findings of two Regions in one place, a rule that hides noise, and messages to an SNS topic with its key.
 All IDs are placeholders.
 
-```hcl
-provider "aws" {
-  region = "us-east-1"
-}
-
-module "kms" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-
-  application = "security"
-  environment = "prod"
-  name        = "alerts"
-
-  key_policy_statements = {
-    logs = {
-      principals = { Service = ["logs.us-east-1.amazonaws.com"] }
-      actions = [
-        "kms:Encrypt", "kms:Decrypt", "kms:ReEncryptFrom", "kms:ReEncryptTo", "kms:GenerateDataKey",
-        "kms:GenerateDataKeyWithoutPlaintext", "kms:DescribeKey",
-      ]
-      conditions = [
-        { test = "ArnLike", variable = "kms:EncryptionContext:aws:logs:arn", values = ["arn:aws:logs:us-east-1:111122223333:log-group:/aws/vendedlogs/security-hub/security-prod-hub/findings"] },
-      ]
-    }
-  }
-
-  service_principals = {
-    events = {
-      service            = "events.amazonaws.com"
-      actions            = ["kms:Decrypt", "kms:GenerateDataKey"]
-      encryption_context = { "aws:sns:topicArn" = "arn:aws:sns:us-east-1:111122223333:security-prod-findings" }
-    }
-  }
-}
-
-module "alerts" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
-
-  application = "security"
-  environment = "prod"
-  name        = "findings"
-  kms_key_arn = module.kms.arn
-
-  policy_statements = {
-    EventBridge = {
-      actions            = ["SNS:Publish"]
-      service_principals = ["events.amazonaws.com"]
-      conditions         = [{ test = "StringEquals", variable = "aws:SourceAccount", values = ["111122223333"] }]
-    }
-  }
-}
-
-module "security_hub" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/security-hub?ref=<version>"
-
-  application = "security"
-  environment = "prod"
-  name        = "hub"
-  tags        = { Team = "security" }
-
-  enabled     = true
-  plan        = "free"
-  aggregation = { mode = "SPECIFIED_REGIONS", regions = ["eu-west-1"] }
-
-  automation_rules = {
-    guardduty-low = {
-      description = "Hides low GuardDuty findings."
-      order       = 1
-      enabled     = true
-      update      = { status_id = 3, comment = "Low findings are accepted." }
-      criteria_json = jsonencode({
-        CompositeOperator = "AND"
-        CompositeFilters = [{
-          Operator = "AND"
-          StringFilters = [
-            { FieldName = "metadata.product.name", Filter = { Comparison = "EQUALS", Value = "GuardDuty" } },
-            { FieldName = "severity", Filter = { Comparison = "EQUALS", Value = "Low" } },
-          ]
-        }]
-      })
-    }
-  }
-
-  alerts = {
-    critical = {
-      sns_topic_arn = module.alerts.arn
-    }
-
-    payments = {
-      sns_topic_arn = module.alerts.arn
-      severities    = ["High", "Critical"]
-      account_ids   = ["444455556666"]
-      products      = ["GuardDuty"]
-      enabled       = true
-    }
-  }
-
-  finding_logs = { create = true, retention_in_days = 30 }
-  encryption   = "customer_key"
-  kms_key_arn  = module.kms.arn
-}
-
-output "arn" {
-  description = "ARN of Security Hub."
-  value       = module.security_hub.arn
-}
-
-output "alert_rule_arns" {
-  description = "ARN of the EventBridge rule of each alert."
-  value       = module.security_hub.alert_rule_arns
-}
-```
-
 - **Nobody gets the messages yet:** add `subscriptions` to the topic.
 - `network_scanning` is not in it, because it needs the paid plan.
 
-#### With the paid plan
+### With the paid plan
 
-**AWS bills this one for each resource**, after 30 days for free. The code is in `examples/essentials`:
+**AWS bills this one for each resource**, after 30 days for free: `security_hub_production` in the example, in the account of production.
 
-```hcl
-provider "aws" {
-  region = "us-east-1"
-}
-
-module "security_hub" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/security-hub?ref=<version>"
-
-  application = "security"
-  environment = "prod"
-  name        = "hub"
-
-  plan             = "essentials"
-  network_scanning = true
-}
-```
-
-#### Turn it on in every account
+### Turn it on in every account
 
 Add this to your `organization` module call. New accounts get it by themselves:
 
@@ -353,7 +235,7 @@ policies = {
 `securityhub_essentials`, which it bills for each resource. If your accounts use Essentials already, write
 `securityhub_essentials`, because the policy above would turn it off.
 
-#### Get a message
+### Get a message
 
 Each entry of `alerts` is an EventBridge rule that sends findings to an SNS topic. It is off until you add one.
 
@@ -383,7 +265,7 @@ Each entry of `alerts` is an EventBridge rule that sends findings to an SNS topi
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | --- |
 | `application` | First part of the name. | `string` | `**Required**` | Yes |
-| `environment` | `dev`, `staging` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
+| `environment` | `sandbox`, `dev`, `test`, `qa`, `uat`, `staging`, `preprod` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
 | `name` | Last part of the name. Letters, digits and `_ . -`. | `string` | `**Required**` | Yes |
 | `tags` | Extra tags, at most 46. `Application`, `Environment`, `Name` and `ManagedBy` always win. | `map(string)` | `{}` | No |
 | `enabled` | Turns Security Hub on in this account and Region. | `bool` | `true` | No |
@@ -436,7 +318,7 @@ There is no `id` output: Security Hub has only an ARN.
 
 ## AWS References
 
-- Security Hub: https://docs.aws.amazon.com/securityhub/latest/userguide/securityhub-v2-enable.html
+- Security Hub: <https://docs.aws.amazon.com/securityhub/latest/userguide/securityhub-v2-enable.html>
 - Security Hub policies:
-  https://docs.aws.amazon.com/organizations/latest/userguide/orgs_manage_policies_security_hub_syntax.html
-- Filters for `criteria_json`: https://docs.aws.amazon.com/securityhub/1.0/APIReference/API_OcsfFindingFilters.html
+  <https://docs.aws.amazon.com/organizations/latest/userguide/orgs_manage_policies_security_hub_syntax.html>
+- Filters for `criteria_json`: <https://docs.aws.amazon.com/securityhub/1.0/APIReference/API_OcsfFindingFilters.html>

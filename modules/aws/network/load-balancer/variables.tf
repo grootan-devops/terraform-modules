@@ -10,13 +10,13 @@ variable "application" {
 }
 
 variable "environment" {
-  description = "Environment label: dev, staging or prod. No default depends on it."
+  description = "Environment label: sandbox, dev, test, qa, uat, staging, preprod or prod. No default depends on it."
   type        = string
   nullable    = false
 
   validation {
-    condition     = contains(["dev", "staging", "prod"], var.environment)
-    error_message = "environment must be dev, staging or prod. Got \"${var.environment}\"."
+    condition     = contains(["sandbox", "dev", "test", "qa", "uat", "staging", "preprod", "prod"], var.environment)
+    error_message = "environment must be sandbox, dev, test, qa, uat, staging, preprod or prod. Got \"${var.environment}\"."
   }
 }
 
@@ -764,6 +764,23 @@ variable "trust_stores" {
   validation {
     condition     = length(var.trust_stores) == 0 || var.type == "application"
     error_message = "trust_stores work only with type application."
+  }
+}
+
+variable "global_accelerator_account_ids" {
+  description = "Other AWS accounts whose Global Accelerator may send traffic to this load balancer. They use the output global_accelerator_attachment_arn as attachment_arn in network/global-accelerator. Not for type gateway."
+  type        = set(string)
+  default     = []
+  nullable    = false
+
+  validation {
+    condition     = alltrue([for id in var.global_accelerator_account_ids : can(regex("^[0-9]{12}$", id))])
+    error_message = "global_accelerator_account_ids must be 12-digit account IDs. Got ${join(", ", var.global_accelerator_account_ids)}."
+  }
+
+  validation {
+    condition     = length(var.global_accelerator_account_ids) == 0 || var.type != "gateway" && var.create_load_balancer
+    error_message = "global_accelerator_account_ids needs a load balancer of the type application or network that this call makes."
   }
 }
 

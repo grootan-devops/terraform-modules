@@ -10,13 +10,13 @@ variable "application" {
 }
 
 variable "environment" {
-  description = "Environment label: dev, staging or prod. No default depends on it."
+  description = "Environment label: sandbox, dev, test, qa, uat, staging, preprod or prod. No default depends on it."
   type        = string
   nullable    = false
 
   validation {
-    condition     = contains(["dev", "staging", "prod"], var.environment)
-    error_message = "environment must be dev, staging or prod. Got \"${var.environment}\"."
+    condition     = contains(["sandbox", "dev", "test", "qa", "uat", "staging", "preprod", "prod"], var.environment)
+    error_message = "environment must be sandbox, dev, test, qa, uat, staging, preprod or prod. Got \"${var.environment}\"."
   }
 }
 
@@ -54,7 +54,7 @@ variable "tags" {
 }
 
 variable "defaults" {
-  description = "Settings of every private repository. An entry in repositories can change each of them. immutable_tags = true: a tag cannot be overwritten, except changeable_tags, such as latest. Old images: delete_untagged_after_days (14), keep_last tagged images, archive_unused_after_days and delete_archived_after_days (90 or more), or your own lifecycle_policy_json. pull_from and push_from are account IDs or ARNs of roles; pull_from_organization_id is a whole organization; pull_from_lambda_in_accounts lets Lambda functions of these accounts start from the image. force_delete deletes a repository also with images."
+  description = "Settings of every private repository. An entry in repositories can change each of them. immutable_tags = true: a tag cannot be overwritten, except changeable_tags, such as latest. Old images: delete_untagged_after_days (14), keep_last tagged images, archive_unused_after_days and delete_archived_after_days (90 or more), or your own lifecycle_policy_json. pull_from and push_from are account IDs or ARNs of roles; pull_from_organization_ids are whole organizations; pull_from_lambda_in_accounts lets Lambda functions of these accounts start from the image. force_delete deletes a repository also with images."
   type = object({
     immutable_tags               = optional(bool, true)
     changeable_tags              = optional(list(string), [])
@@ -65,7 +65,7 @@ variable "defaults" {
     lifecycle_policy_json        = optional(string, null)
     pull_from                    = optional(list(string), [])
     push_from                    = optional(list(string), [])
-    pull_from_organization_id    = optional(string, null)
+    pull_from_organization_ids   = optional(list(string), [])
     pull_from_lambda_in_accounts = optional(list(string), [])
     force_delete                 = optional(bool, false)
   })
@@ -98,8 +98,8 @@ variable "defaults" {
   }
 
   validation {
-    condition     = length([for key, value in { defaults = var.defaults } : key if !try(value.pull_from_organization_id == null ? true : can(regex("^o-[a-z0-9]{10,32}$", value.pull_from_organization_id)), false)]) == 0
-    error_message = "defaults.pull_from_organization_id must look like o-abcdefghij. Invalid keys: ${join(", ", [for key, value in { defaults = var.defaults } : key if !try(value.pull_from_organization_id == null ? true : can(regex("^o-[a-z0-9]{10,32}$", value.pull_from_organization_id)), false)])}."
+    condition     = length([for key, value in { defaults = var.defaults } : key if !try(value.pull_from_organization_ids == null ? true : alltrue([for id in value.pull_from_organization_ids : can(regex("^o-[a-z0-9]{10,32}$", id))]), false)]) == 0
+    error_message = "defaults.pull_from_organization_ids must look like o-abcdefghij. Invalid keys: ${join(", ", [for key, value in { defaults = var.defaults } : key if !try(value.pull_from_organization_ids == null ? true : alltrue([for id in value.pull_from_organization_ids : can(regex("^o-[a-z0-9]{10,32}$", id))]), false)])}."
   }
 
   validation {
@@ -123,7 +123,7 @@ variable "repositories" {
     lifecycle_policy_json        = optional(string, null)
     pull_from                    = optional(list(string), null)
     push_from                    = optional(list(string), null)
-    pull_from_organization_id    = optional(string, null)
+    pull_from_organization_ids   = optional(list(string), null)
     pull_from_lambda_in_accounts = optional(list(string), null)
     force_delete                 = optional(bool, null)
   }))
@@ -171,8 +171,8 @@ variable "repositories" {
   }
 
   validation {
-    condition     = length([for key, value in var.repositories : key if !try(value.pull_from_organization_id == null ? true : can(regex("^o-[a-z0-9]{10,32}$", value.pull_from_organization_id)), false)]) == 0
-    error_message = "repositories[*].pull_from_organization_id must look like o-abcdefghij. Invalid keys: ${join(", ", [for key, value in var.repositories : key if !try(value.pull_from_organization_id == null ? true : can(regex("^o-[a-z0-9]{10,32}$", value.pull_from_organization_id)), false)])}."
+    condition     = length([for key, value in var.repositories : key if !try(value.pull_from_organization_ids == null ? true : alltrue([for id in value.pull_from_organization_ids : can(regex("^o-[a-z0-9]{10,32}$", id))]), false)]) == 0
+    error_message = "repositories[*].pull_from_organization_ids must look like o-abcdefghij. Invalid keys: ${join(", ", [for key, value in var.repositories : key if !try(value.pull_from_organization_ids == null ? true : alltrue([for id in value.pull_from_organization_ids : can(regex("^o-[a-z0-9]{10,32}$", id))]), false)])}."
   }
 
   validation {

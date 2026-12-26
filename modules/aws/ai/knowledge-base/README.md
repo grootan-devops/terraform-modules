@@ -10,7 +10,55 @@ its own metrics. Add `data_sources`, and the role may read exactly these. Logs, 
 >
 > **Everybody who may search finds every document**, also one that he may not open at its source. See [Who sees what](#who-sees-what).
 
-### Architecture & Managed Resources
+## At a glance
+
+| Fact | Value |
+| --- | --- |
+| Layer | `data` |
+| Create it | One for the documents of an app, or of a group of people with the same rights |
+| Price while idle | None for `managed` and S3 Vectors. A store of your own may have a price by the hour |
+
+## Connects to
+
+| Input | From | What for |
+| --- | --- | --- |
+| `data_sources[*].s3.bucket_arn` | `storage/s3/standard` `arn` | The documents |
+| `data_sources[*].s3.kms_key_arn` | `security/kms` `arn` | Reads the encrypted documents |
+| `data_sources[*].connector.secret_arn` | `security/secrets-manager` `arn` | Login to SharePoint, Confluence and others. You write the value |
+| `data_sources[*].connector.secret_kms_key_arn` | `security/kms` `arn` | Reads this encrypted secret |
+| `data_sources[*].connector.certificate.bucket_arn` | `storage/s3/standard` `arn` | A certificate for the login |
+| `data_sources[*].connector.certificate.kms_key_arn` | `security/kms` `arn` | Reads it |
+| `data_sources[*].transformation.bucket_arn` | `storage/s3/standard` `arn` | Work files of your own function |
+| `data_sources[*].transformation.kms_key_arn` | `security/kms` `arn` | Encrypts them |
+| `store.s3_vectors.index_arn` | `storage/s3/vector` `index_arns` | Your own store for the vectors, cheap |
+| `store.s3_vectors.kms_key_arn` | `security/kms` `arn` | Reads and writes it |
+| `store.opensearch_serverless.collection_arn` | `analytics/opensearch/serverless` `arn` | A faster store, with a price by the hour |
+| `store.aurora.cluster_arn` | `database/rds/aurora` `arn` | Vectors next to your other data |
+| `image_storage.bucket_arn` | `storage/s3/standard` `arn` | Images from the documents |
+| `image_storage.kms_key_arn` | `security/kms` `arn` | Encrypts them |
+| `store.opensearch.domain_arn` | `analytics/opensearch/domain` `arn` | The same in your own cluster |
+| `store.aurora.secret_arn` | `security/secrets-manager` `arn` | Login to that database |
+| `kms_key_arn` | `security/kms` `arn` | Encrypts the knowledge base |
+| `alarms.sns_topic_arn` | `integration/sns` `arn` | Who gets the alarms |
+
+## Used by
+
+| Output | Goes to |
+| --- | --- |
+| `role_arn` | `analytics/opensearch/serverless` `reader_arns[*]` |
+
+## Values by environment
+
+| Input | dev | uat | preprod | prod |
+| --- | --- | --- | --- | --- |
+| `logs.create` | `true` | `true` | `true` | `true` |
+| `logs.retention_in_days` | `3` | `14` | `30` | `90` |
+| `tracing` | `false` | `true` | `true` | `true` |
+| `alarms.create` | `false` | `true` | `true` | `true` |
+
+Never read documents of prod in a lower environment: take a small set of made-up ones. Model, chunks and store are the same everywhere, or answers differ.
+
+## Architecture & Managed Resources
 
 ```mermaid
 flowchart LR
@@ -39,7 +87,7 @@ flowchart LR
 | `module.alarms` ([`observability/cloudwatch/alarm`](../../observability/cloudwatch/alarm/README.md)) | With `alarms.create` | `alarms` |
 | `terraform_data.region`, `terraform_data.source[*]` | Always | Keep the name of the role, and replace a source when AWS cannot change it |
 
-#### Which type
+### Which type
 
 | | `managed` (default) | `vector` |
 | --- | --- | --- |
@@ -59,7 +107,7 @@ type for a gateway. Take `vector` when you need your own store, other vector siz
 **With your own `embedding`, `managed` has no model of AWS that sorts the results again.** Say `rerankingModelType = "NONE"` in each search, or name a
 reranking model of yours, and set `rerank = false` in `targets[*].knowledge_base` of `ai/agentcore/gateway`. AWS does not say what a search without it does.
 
-#### Vector stores
+### Vector stores
 
 For `type = "vector"`. The module creates no store: it takes the ARN, and gives the role the rights for exactly this one.
 
@@ -81,7 +129,7 @@ For `type = "vector"`. The module creates no store: it takes the ARN, and gives 
 - For MongoDB, Pinecone and Redis, whoever runs Terraform and whoever starts a sync, also the role of a schedule, needs
   `bedrock:AssociateThirdPartyKnowledgeBase` on `*`. The role of the module gets it for this one secret. Your data leaves AWS.
 
-#### Order with OpenSearch Serverless
+### Order with OpenSearch Serverless
 
 The access policy of the collection names the role, and the knowledge base takes the collection. With `writer_arns = { knowledge = module.<name>.role_arn }`
 Terraform sees no order between the policy and the knowledge base. On a destroy the policy can go first, and the source then ends in `DELETE_UNSUCCESSFUL`.
@@ -90,7 +138,7 @@ To be safe, do one of these:
 - Make the role with `security/iam/role`, give it to both as `role` and in `writer_arns`, and set `depends_on = [module.<collection>]` in the call of this module.
 - Set `keep_vectors = true` and apply it before you destroy.
 
-#### Data sources
+### Data sources
 
 Each entry of `data_sources` has exactly one of `s3`, `connector` and `custom`.
 
@@ -118,7 +166,7 @@ Each entry of `data_sources` has exactly one of `s3`, `connector` and `custom`.
 - A bucket in another account needs a bucket policy, and its key a key policy, for the output `role_arn`: `s3:ListBucket`, `s3:GetObject` and
   `kms:Decrypt`.
 
-#### Connectors
+### Connectors
 
 Only with `managed`. The module writes `type`, `version`, `aclEnabled`, the secret and the certificate. Everything else goes into `settings`, as
 JSON with the names of the AWS page. `connectionConfiguration` is always needed.
@@ -142,7 +190,7 @@ JSON with the names of the AWS page. `connectionConfiguration` is always needed.
   AWS refuses another one at the apply. `access_lists` can never change, so a wrong choice costs a new source.
 - A system in your network needs a VPC configuration, see [What this module cannot set](#what-this-module-cannot-set).
 
-#### Start a sync
+### Start a sync
 
 | Way | How |
 | --- | --- |
@@ -154,13 +202,13 @@ JSON with the names of the AWS page. `connectionConfiguration` is always needed.
 - A sync reads only what is new, changed or deleted since the last one. **It must also run after a file is deleted**, or the text is still found.
 - Look at the result with `aws bedrock-agent list-ingestion-jobs`, or turn on `logs` and the alarm `failed_documents`.
 
-#### Search
+### Search
 
 - Give the role of the app `retrieve_policy_json`. It allows `bedrock:Retrieve` on this knowledge base only.
 - `AgenticRetrieveStream` and `RetrieveAndGenerate` are not in it: AWS cannot limit them to one knowledge base, so they need `*`.
 - With `managed` a search needs `managedSearchConfiguration`, with `vector` it needs `vectorSearchConfiguration`.
 
-#### Who sees what
+### Who sees what
 
 - **`bedrock:Retrieve` finds every document of every source.** Put documents for different readers into different knowledge bases.
 - `access_lists = true` (only `managed`) also reads who may see a document. The app then names the user in each search. **AWS calls this a filter
@@ -168,7 +216,7 @@ JSON with the names of the AWS page. `connectionConfiguration` is always needed.
   page also allows them next to each document, see [Not confirmed](#not-confirmed); a document without a list is left out. [How it works](https://docs.aws.amazon.com/bedrock/latest/userguide/kb-managed-acl.html).
 - Whoever may change data sources can read everything that the role can read, without a right on the bucket.
 
-#### Accounts and Regions
+### Accounts and Regions
 
 | Need | How |
 | --- | --- |
@@ -179,7 +227,7 @@ JSON with the names of the AWS page. `connectionConfiguration` is always needed.
 
 In GovCloud `managed` needs `embedding`, and has no connectors, no `access_lists`, no `shared_with` and no gateway. The module checks all but the gateway.
 
-#### Lifecycle and recreation
+### Lifecycle and recreation
 
 | Change | What happens |
 | --- | --- |
@@ -210,7 +258,7 @@ What happens to the vectors:
 **So with `keep_vectors`, each change of `chunking`, `parsing` or `transformation` leaves a second copy in your index**, which costs money. Delete it yourself. AWS does not
 say if a search still finds the old copy.
 
-#### Argument coverage
+### Argument coverage
 
 | Resource | Argument | Input |
 | --- | --- | --- |
@@ -230,7 +278,7 @@ say if a search still finds the old copy.
 | | `vector_ingestion_configuration` | `chunking`, `parsing`, `transformation`, `store.neptune_analytics` |
 | All | `region`, `timeouts` | Not inputs: the Region of the provider, and its 30 minutes are enough |
 
-#### Not covered
+### Not covered
 
 | Left out | Reason |
 | --- | --- |
@@ -240,7 +288,7 @@ say if a search still finds the old copy.
 | Bedrock Data Automation as the parser | Preview, and only in one Region |
 | The store, its index and its rules | They belong to `storage/s3/vector`, `analytics/opensearch/*` and `database/rds/aurora` |
 
-#### What this module cannot set
+### What this module cannot set
 
 Checked with provider 6.75.0 on 2026-12-25.
 
@@ -255,13 +303,13 @@ Checked with provider 6.75.0 on 2026-12-25.
 `shared_with` goes through the Cloud Control API (`AWS::Bedrock::KnowledgeBasePolicy`), because the provider has no resource for it.
 Whoever runs Terraform needs `bedrock:PutResourcePolicy`, `bedrock:GetResourcePolicy` and `bedrock:DeleteResourcePolicy` for it, besides the rights for Cloud Control.
 
-#### What Terraform does not show
+### What Terraform does not show
 
 - If a sync ran and what is in the knowledge base.
 - Documents that an app sent to a `custom` source.
 - A resource policy that somebody made by hand. `shared_with` replaces it.
 
-#### What can fail
+### What can fail
 
 | What | How you notice it | What to do |
 | --- | --- | --- |
@@ -276,7 +324,7 @@ Whoever runs Terraform needs `bedrock:PutResourcePolicy`, `bedrock:GetResourcePo
 | Many sources | `inline_policies have ... characters` in the plan | AWS allows 10,240 characters, enough for some dozens of buckets and secrets. Use an own `role`, or `managed_policy_arns` for the rest |
 | The key is disabled or deleted | Searches fail, and with `managed` the data is lost for ever with the key | Keep the key. `security/kms` waits before it deletes one |
 
-#### Quotas
+### Quotas
 
 | Quota | `managed` | `vector` |
 | --- | --- | --- |
@@ -289,7 +337,7 @@ Whoever runs Terraform needs `bedrock:PutResourcePolicy`, `bedrock:GetResourcePo
 
 See [managed](https://docs.aws.amazon.com/bedrock/latest/userguide/kb-managed-quotas.html) and [all Bedrock quotas](https://docs.aws.amazon.com/general/latest/gr/bedrock.html#limits_bedrock).
 
-### Security & Compliance Guardrails
+## Security & Compliance Guardrails
 
 - **The role gets only what you name:** the folders of each bucket and its account, one index, each secret, each model and each key. Only knowledge
   bases of this account and Region may use it. Three rights have `*` as the resource: `cloudwatch:PutMetricData`, limited to the namespace of knowledge
@@ -300,7 +348,7 @@ See [managed](https://docs.aws.amazon.com/bedrock/latest/userguide/kb-managed-qu
 - For support, AWS keeps questions and results of `managed` for a short time, and looks at them only with your consent.
 - With an inference profile your text can be read in another Region.
 
-#### Encryption
+### Encryption
 
 | | `managed` | `vector` |
 | --- | --- | --- |
@@ -312,7 +360,7 @@ See [managed](https://docs.aws.amazon.com/bedrock/latest/userguide/kb-managed-qu
   has both.
 - The key of a bucket, a secret or an index goes into the field next to it, and the role may use it only through that service.
 
-#### Baseline features
+### Baseline features
 
 | Feature | Behaviour |
 | --- | --- |
@@ -330,10 +378,10 @@ See [managed](https://docs.aws.amazon.com/bedrock/latest/userguide/kb-managed-qu
 
 See [prices](https://aws.amazon.com/bedrock/pricing/).
 
-#### Logs, traces and alarms
+### Logs, traces and alarms
 
 `logs` writes one line for each step of a sync and each document, with its address and the reason of an error. It holds names of documents, but not
-their text. Find the errors with CloudWatch Logs Insights: 
+their text. Find the errors with CloudWatch Logs Insights:
 `filter level = "ERROR" or event.ingestion_job_status = "FAILED" or event.connector_document_status.Status = "FAILED" or event.status in ["FAILED", "INGESTION_JOB_FAILED"]`.
 
 `tracing` shows the steps and times of each search in X-Ray. It needs `transaction_search` in `account-settings/cloudwatch`, once per account and Region.
@@ -353,7 +401,7 @@ their text. Find the errors with CloudWatch Logs Insights:
 - AWS documents no metrics for `vector`. The thresholds are our choice, AWS gives no numbers.
 - An encrypted topic must allow `cloudwatch.amazonaws.com`, also in its key policy. The complete example shows it.
 
-#### Not confirmed
+### Not confirmed
 
 These points are not in the AWS docs, and only the sandbox test can show them:
 
@@ -364,7 +412,7 @@ These points are not in the AWS docs, and only the sandbox test can show them:
 - What `managed` writes into the log when a whole sync fails: AWS shows only a text there. For `vector` the field is documented, and the alarm counts it.
 - If AWS checks `bedrock:AssociateThirdPartyKnowledgeBase` on the role. One AWS page says to give it, so the module does.
 
-#### Sandbox test
+### Sandbox test
 
 - Needs `eu-central-1` with access to Titan Text Embeddings V2. It creates a key, a bucket, a vector bucket, a role and three knowledge bases.
 - It checks that AWS accepts both types, your key, a bucket, a website and a custom source, the schedule, logs, traces, alarms and the resource
@@ -373,7 +421,7 @@ These points are not in the AWS docs, and only the sandbox test can show them:
 - **It starts no sync and searches nothing.** Do both by hand once. It does not test the other stores and connectors, because they need accounts there.
 - The key stays for 7 days until AWS deletes it. The logs of a real sync stay for 3 days.
 
-#### AWS references
+### AWS references
 
 - [Managed knowledge bases](https://docs.aws.amazon.com/bedrock/latest/userguide/kb-build-managed.html), [create](https://docs.aws.amazon.com/bedrock/latest/userguide/kb-managed-create.html), [role](https://docs.aws.amazon.com/bedrock/latest/userguide/kb-managed-permissions.html), [S3](https://docs.aws.amazon.com/bedrock/latest/userguide/kb-managed-ds-s3.html), [sync](https://docs.aws.amazon.com/bedrock/latest/userguide/kb-managed-sync.html), [ingestion](https://docs.aws.amazon.com/bedrock/latest/userguide/kb-managed-customize-ingestion.html)
 - [Vector stores](https://docs.aws.amazon.com/bedrock/latest/userguide/knowledge-base-setup.html), [role](https://docs.aws.amazon.com/bedrock/latest/userguide/kb-permissions.html), [pieces](https://docs.aws.amazon.com/bedrock/latest/userguide/kb-chunking.html), [parsing](https://docs.aws.amazon.com/bedrock/latest/userguide/kb-advanced-parsing.html), [Lambda](https://docs.aws.amazon.com/bedrock/latest/userguide/kb-custom-transformation.html), [graphs](https://docs.aws.amazon.com/bedrock/latest/userguide/knowledge-base-build-graphs.html)
@@ -390,46 +438,9 @@ These points are not in the AWS docs, and only the sandbox test can show them:
 Tested with Terraform 1.17.3 and provider 6.75.0, without AWS: the sandbox test has not run yet. On 2026-12-25 Bedrock knowledge bases were in none of
 the AWS lists of retired services, and none of the arguments in use was deprecated in the provider.
 
-## Usage Examples
+## Usage Example
 
-### Minimal Working Example
-
-A managed knowledge base that reads one bucket every day. Start the first sync by hand.
-
-```hcl
-terraform {
-  required_version = ">= 1.17.0"
-
-  required_providers {
-    aws = {
-      source  = "hashicorp/aws"
-      version = ">= 6.75.0"
-    }
-  }
-}
-
-provider "aws" {
-  region = "eu-central-1"
-}
-
-module "handbook" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/ai/knowledge-base?ref=<version>"
-
-  application = "shop"
-  environment = "dev"
-  name        = "handbook"
-  kms_key_arn = "arn:aws:kms:eu-central-1:111122223333:key/11111111-1111-4111-8111-111111111111"
-
-  data_sources = {
-    documents = {
-      s3   = { bucket_arn = "arn:aws:s3:::shop-dev-handbook" }
-      sync = { every = "day" }
-    }
-  }
-}
-```
-
-### Complete Production Example
+The code: [`examples/main.tf`](examples/main.tf).
 
 Two knowledge bases with one key, topic and bucket:
 
@@ -440,308 +451,12 @@ These cannot be combined, so they are not in one call: `store`, `image_storage`,
 `managed`; `shared_with`, `tracing`, `connector`, `access_lists`, `media`, `sync` and `max_delete_percent` with `vector`; `role` with `managed_policy_arns` and
 `permissions_boundary_arn`; two stores.
 
-```hcl
-terraform {
-  required_version = ">= 1.17.0"
-
-  required_providers {
-    aws = {
-      source  = "hashicorp/aws"
-      version = ">= 6.75.0"
-    }
-  }
-}
-
-provider "aws" {
-  region = "eu-central-1"
-}
-
-locals {
-  account_id = "111122223333"
-  region     = "eu-central-1"
-  models     = "arn:aws:bedrock:${local.region}::foundation-model"
-  secrets    = "arn:aws:secretsmanager:${local.region}:${local.account_id}:secret"
-}
-
-module "kms" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "knowledge"
-
-  key_policy_statements = {
-    logs = {
-      principals = { Service = ["logs.${local.region}.amazonaws.com"] }
-      actions = [
-        "kms:Encrypt", "kms:Decrypt", "kms:ReEncryptFrom", "kms:ReEncryptTo", "kms:GenerateDataKey",
-        "kms:GenerateDataKeyWithoutPlaintext", "kms:DescribeKey",
-      ]
-      conditions = [
-        { test = "ArnLike", variable = "kms:EncryptionContext:aws:logs:arn", values = ["arn:aws:logs:${local.region}:${local.account_id}:*"] },
-      ]
-    }
-
-    s3vectors-indexing = {
-      principals = { Service = ["indexing.s3vectors.amazonaws.com"] }
-      actions    = ["kms:Decrypt"]
-      conditions = [
-        { test = "ArnLike", variable = "aws:SourceArn", values = ["arn:aws:s3vectors:${local.region}:${local.account_id}:bucket/*"] },
-        { test = "StringEquals", variable = "aws:SourceAccount", values = [local.account_id] },
-        { test = "ForAnyValue:StringEquals", variable = "kms:EncryptionContextKeys", values = ["aws:s3vectors:arn", "aws:s3vectors:resource-id"] },
-      ]
-    }
-  }
-
-  service_principals = {
-    alarms = {
-      service         = "cloudwatch.amazonaws.com"
-      actions         = ["kms:Decrypt", "kms:GenerateDataKey"]
-      source_accounts = [local.account_id]
-    }
-  }
-}
-
-module "alerts" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "knowledge-alerts"
-  kms_key_arn = module.kms.arn
-
-  publishers = {
-    alarms = "arn:aws:cloudwatch:${local.region}:${local.account_id}:alarm:shop-prod-*"
-  }
-}
-
-module "documents" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/s3/standard?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "handbook"
-  kms_key_arn = module.kms.arn
-}
-
-module "handbook" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/ai/knowledge-base?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "handbook"
-  description = "Rules and guides for the staff"
-  tags        = { Team = "people" }
-  type        = "managed"
-  encryption  = "customer_key"
-  kms_key_arn = module.kms.arn
-
-  data_sources = {
-    documents = {
-      description = "Files of the people team"
-
-      s3 = {
-        bucket_arn       = module.documents.arn
-        account_id       = local.account_id
-        kms_key_arn      = module.kms.arn
-        prefixes         = ["guides/", "rules/"]
-        exclude_prefixes = ["guides/drafts/"]
-        include_patterns = [".*\\.pdf", ".*\\.docx"]
-        exclude_patterns = [".*/~.*"]
-        max_file_size_mb = 100
-        metadata_prefix  = "metadata/"
-        access_list_key  = "access/lists.json"
-      }
-
-      access_lists       = true
-      media              = ["images"]
-      sync               = { every = "day" }
-      max_delete_percent = 10
-      chunking           = { fixed = { max_tokens = 500, overlap_percentage = 20 } }
-    }
-
-    intranet = {
-      connector = {
-        type               = "SHAREPOINT"
-        secret_arn         = "${local.secrets}:shop-prod-sharepoint-a1b2c3"
-        secret_kms_key_arn = module.kms.arn
-
-        certificate = {
-          bucket_arn  = module.documents.arn
-          key         = "certificates/sharepoint.pfx"
-          kms_key_arn = module.kms.arn
-        }
-
-        settings = jsonencode({
-          connectionConfiguration = {
-            tenantId = "11111111-1111-4111-8111-111111111111"
-            authType = "ENTRA_ID_APP_ONLY"
-          }
-          dataEntityConfiguration = {
-            crawlFiles = true
-            crawlPages = true
-            siteUrls   = ["https://example.sharepoint.com/sites/people"]
-          }
-        })
-      }
-
-      sync = { every = "week", day = "sunday" }
-    }
-
-    website = {
-      connector = {
-        type = "WEB"
-
-        settings = jsonencode({
-          connectionConfiguration = { authType = "NO_AUTH", seedUrls = ["https://www.example.com/help"] }
-          crawlConfiguration      = { crawlDepth = 3, syncScope = "PATH_SPECIFIC" }
-        })
-      }
-
-      sync = { every = "month", day = "last" }
-    }
-
-    tickets = { custom = {} }
-  }
-
-  managed_policy_arns      = ["arn:aws:iam::${local.account_id}:policy/company-baseline"]
-  permissions_boundary_arn = "arn:aws:iam::${local.account_id}:policy/company-boundary"
-
-  shared_with = {
-    Partner = { role_arn = "arn:aws:iam::444455556666:role/assistant", read_documents = true }
-  }
-
-  logs    = { create = true, retention_in_days = 14 }
-  tracing = true
-
-  alarms = {
-    create        = true
-    sns_topic_arn = module.alerts.arn
-    disabled      = ["data_size"]
-    thresholds    = { client_errors = 20, requests = 5000 }
-  }
-}
-
-module "assistant_role" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
-
-  application         = "shop"
-  environment         = "prod"
-  name                = "assistant"
-  trusted_services    = ["lambda.amazonaws.com"]
-  managed_policy_arns = ["arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"]
-
-  inline_policies = {
-    search-handbook = { json = module.handbook.retrieve_policy_json }
-    search-products = { json = module.products.retrieve_policy_json }
-  }
-}
-
-module "pictures" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/s3/standard?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "product-pictures"
-  kms_key_arn = module.kms.arn
-}
-
-module "vectors" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/s3/vector?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "products"
-  kms_key_arn = module.kms.arn
-
-  indexes = {
-    products = { dimension = 512, distance_metric = "cosine", for_bedrock = true }
-  }
-}
-
-module "products" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/ai/knowledge-base?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "products"
-  type        = "vector"
-  kms_key_arn = module.kms.arn
-
-  embedding = {
-    model_arn  = "${local.models}/amazon.titan-embed-text-v2:0"
-    dimensions = 512
-  }
-
-  store = {
-    s3_vectors = { index_arn = module.vectors.index_arns["products"], kms_key_arn = module.kms.arn }
-  }
-
-  image_storage = { bucket_arn = module.pictures.arn, kms_key_arn = module.kms.arn }
-
-  data_sources = {
-    manuals = {
-      s3       = { bucket_arn = "arn:aws:s3:::partner-manuals", account_id = "444455556666", prefixes = ["en/"] }
-      chunking = { fixed = {} }
-
-      parsing = {
-        model_arn = "arn:aws:bedrock:${local.region}:${local.account_id}:inference-profile/eu.amazon.nova-2-lite-v1:0"
-        prompt    = "Write down all text and describe each picture in one sentence."
-        images    = true
-
-        invoke_arns = [
-          "arn:aws:bedrock:${local.region}:${local.account_id}:inference-profile/eu.amazon.nova-2-lite-v1:0",
-          "arn:aws:bedrock:*::foundation-model/amazon.nova-2-lite-v1:0",
-        ]
-      }
-
-      transformation = {
-        function_arn = "arn:aws:lambda:${local.region}:${local.account_id}:function:shop-prod-add-product-number"
-        bucket_arn   = module.documents.arn
-        prefix       = "transformation"
-        kms_key_arn  = module.kms.arn
-      }
-    }
-  }
-
-  logs   = { create = true }
-  alarms = { create = true, sns_topic_arn = module.alerts.arn }
-}
-
-module "sync" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/eventbridge/scheduler?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "knowledge"
-  kms_key_arn = module.kms.arn
-
-  schedules = {
-    products = {
-      expression = "cron(0 3 * * ? *)"
-
-      target = {
-        type  = "universal"
-        input = jsonencode({ KnowledgeBaseId = module.products.id, DataSourceId = module.products.data_source_ids["manuals"] })
-
-        universal = {
-          service       = "bedrockagent"
-          action        = "startIngestionJob"
-          iam_actions   = ["bedrock:StartIngestionJob"]
-          iam_resources = [module.products.arn]
-        }
-      }
-    }
-  }
-}
-```
-
 ## Inputs Specification
 
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | :---: |
 | `application` | First part of the name `<application>-<environment>-<name>`. Lowercase letters, digits and single -. A change renames the knowledge base in place and makes a new role. | `string` | **Required** | Yes |
-| `environment` | Environment label: dev, staging or prod. No default depends on it. A change renames the knowledge base in place and makes a new role. | `string` | **Required** | Yes |
+| `environment` | Environment label: sandbox, dev, test, qa, uat, staging, preprod or prod. No default depends on it. A change renames the knowledge base in place and makes a new role. | `string` | **Required** | Yes |
 | `name` | Last part of the name `<application>-<environment>-<name>`. Lowercase letters, digits and single -. A change renames the knowledge base in place and makes a new role. | `string` | **Required** | Yes |
 | `tags` | Additional tags of the knowledge base, the role, the logs and the alarms. AWS has no tags for a data source. At most 46. The governance tags Application, Environment, Name and ManagedBy always win. | `map(string)` | `{}` | No |
 | `description` | Text about the knowledge base, at most 200 characters. | `string` | `null` | No |

@@ -18,7 +18,52 @@ for each team,** each team makes a call with its own part, and joins the shared 
 
 With `service_network = {}` alone you get an empty network that checks every request and lets only this AWS account call.
 
-### Architecture & Managed Resources
+## At a glance
+
+| Fact | Value |
+| --- | --- |
+| Layer | `app` |
+| Create it | One service network for each environment. Each team adds its own services to it |
+| Price while idle | Each service by the hour. A resource gateway has no fixed price for you |
+
+## Connects to
+
+| Input | From | What for |
+| --- | --- | --- |
+| `service_network.vpcs[*].vpc_id` | `network/vpc` `id` | Networks whose apps may call the services |
+| `service_network.vpcs[*].security_group_ids` | `network/security-group` `id` | Which apps of the network may call |
+| `services[*].target_groups[*].vpc_id` | `network/vpc` `id` | Where the service runs |
+| `services[*].target_groups[*].targets[*].id` | `compute/lambda` `alias_arn`, `network/load-balancer` `arn`, `compute/ec2` `id` | What answers. ECS registers its own copies |
+| `services[*].custom_domain.certificate_arn` | `security/acm` `arn` | HTTPS with your name |
+| `services[*].custom_domain.route53.zone_id` | `network/route53/zone` `id` | Makes the DNS record |
+| `services[*].other_service_networks[*]` | `network/vpc-lattice` `service_network_arn` | Also offers the service in the network of another account |
+| `resource_gateways[*].vpc_id` | `network/vpc` `id` | The network of a private database |
+| `resource_gateways[*].subnet_ids` | `network/vpc` `subnet_ids` | Two zones close to the database |
+| `resource_gateways[*].security_group_ids` | `network/security-group` `id` | What the gateway may reach |
+| `resource_gateways[*].resources[*].rds.arn` | `database/rds/aurora` `arn`, `database/rds/instance` `arn` | A database for other VPCs |
+| `access_logs.s3.bucket_arn` | `storage/s3/standard` `arn` | Who called what, in a bucket |
+| `access_logs.firehose.stream_arn` | `analytics/firehose` `arn` | The same, to another tool |
+| `kms_key_arn` | `security/kms` `arn` | Encrypts the access logs |
+| `alarms.sns_topic_arn` | `integration/sns` `arn` | Who gets the alarms |
+
+## Used by
+
+| Output | Goes to |
+| --- | --- |
+| `service_network_arn` | `network/vpc-endpoint` `endpoints[*].service_network.arn`, `network/vpc-lattice` `services[*].other_service_networks[*]`, `security/ram` `shares[*].resource_arns` |
+| `target_group_arns` | `compute/ecs` `services[*].vpc_lattice[*].target_group_arn` |
+
+## Values by environment
+
+| Input | dev | uat | preprod | prod |
+| --- | --- | --- | --- | --- |
+| `access_logs.cloudwatch.enabled` | `true` | `true` | `true` | `true` |
+| `access_logs.cloudwatch.retention_in_days` | `3` | `14` | `30` | `90` |
+| `alarms.create` | `false` | `true` | `true` | `true` |
+
+Callers sign their requests with IAM in every environment. Allow only roles of the same environment in `access`.
+
+## Architecture & Managed Resources
 
 ```mermaid
 flowchart LR
@@ -52,7 +97,7 @@ flowchart LR
 | `module.log_group["<part>"]`, `aws_vpclattice_access_log_subscription` | When asked | `access_logs` |
 | `module.alarms` | When asked | `alarms` |
 
-#### When to use what
+### When to use what
 
 | You need | Use |
 | --- | --- |
@@ -64,7 +109,7 @@ flowchart LR
 | Visitors from the internet | `network/load-balancer` or `network/cloudfront`. Lattice is private |
 | An app in one VPC, for callers in that VPC | `network/load-balancer` |
 
-#### Who joins which network
+### Who joins which network
 
 | You need | Use |
 | --- | --- |
@@ -79,7 +124,7 @@ flowchart LR
 - A label in `other_services` must not be a label of `services`, and the same for resources. So one label means one thing in
   the outputs.
 
-#### Fields of the service network
+### Fields of the service network
 
 | Field of `service_network` | Meaning |
 | --- | --- |
@@ -95,7 +140,7 @@ flowchart LR
 Lattice makes a hidden DNS zone for each private name. That zone answers for **everything** under the name in this VPC, so
 allow only domains whose traffic belongs to Lattice.
 
-#### Fields of a service
+### Fields of a service
 
 | Your app runs on | Target group |
 | --- | --- |
@@ -141,7 +186,7 @@ A rule with a path, a method and headers needs all of them to match.
 | `idle_timeout_seconds` | Closes a connection without data: 60 (default) to 600 |
 | `join_service_network`, `other_service_networks` | See [Who joins which network](#who-joins-which-network) |
 
-#### Fields of a resource gateway
+### Fields of a resource gateway
 
 | Field of `resource_gateways` | Meaning |
 | --- | --- |
@@ -172,7 +217,7 @@ Each entry of `resources` has exactly one of these:
 Without a network, one VPC can also open one resource with a `Resource` endpoint of `network/vpc-endpoint` and
 `resource_arns`. It has a price per hour.
 
-#### Names
+### Names
 
 | Thing | Name | Longest |
 | --- | --- | --- |
@@ -184,7 +229,7 @@ Without a network, one VPC can also open one resource with a `Resource` endpoint
 Too long names, and names that are used twice in a call, fail at plan. Keep `application` and `name` short. Two calls in
 one account and Region need different names.
 
-#### Who may call
+### Who may call
 
 A request to a service passes three checks, and all three must say yes:
 
@@ -198,7 +243,7 @@ The network and each service have their own `auth_type`, `access` and `auth_poli
 | `access` | Who may call |
 | --- | --- |
 | Empty | Roles and users of this account |
-| `organization_id` | Every account of the organization |
+| `organization_ids` | Every account of these organizations |
 | `account_ids` | These accounts. Write your own account too, if it should call |
 | `principal_arns` | Only these roles and users. They must exist. AWS can refuse a role that is only seconds old: apply again |
 | Several fields | Each of them. Only what you write counts |
@@ -226,7 +271,7 @@ auth_policy_json = jsonencode({
 })
 ```
 
-#### How a client calls a service
+### How a client calls a service
 
 With `AWS_IAM`, the client signs each request with its AWS credentials (Signature Version 4). The service name in the
 signature is `vpc-lattice-svcs`, and the header `x-amz-content-sha256` must be `UNSIGNED-PAYLOAD`, because Lattice does
@@ -250,7 +295,7 @@ It needs `pip install boto3 awscrt requests`. AWS has
 If your apps cannot sign, use `auth_type = "NONE"` on the network **and** on the service, and limit the callers with
 security groups.
 
-#### Own names
+### Own names
 
 **For a service:**
 
@@ -274,7 +319,7 @@ In one apply it can happen that the resource joins a network before the domain i
 name. Set `join_service_network = false`, apply, and remove it again in that case. A proven domain also covers all names
 under it. Keep the TXT record: without it the proof ends. `rds` needs none of this: clients use the RDS name.
 
-#### Accounts and Regions
+### Accounts and Regions
 
 | Need | How |
 | --- | --- |
@@ -303,12 +348,12 @@ them into `other_services` or `other_resources`.
 - Share a group, not its members. New members are there for everybody who has the group.
 - Targets, functions, load balancers and RDS databases must be in the account and Region of the call.
 
-#### Not covered
+### Not covered
 
 - **Whole address ranges** (type `CIDR`). They need an endpoint of type `Tunnel` in the VPC of the client, which
   `network/vpc-endpoint` does not have.
 
-#### What this module cannot set
+### What this module cannot set
 
 The Terraform provider has no argument for these settings (checked with 6.75.0 on 2026-12-23).
 
@@ -320,14 +365,14 @@ The Terraform provider has no argument for these settings (checked with 6.75.0 o
 | Change `private_dns` of a VPC without replacing the association | `aws vpc-lattice update-service-network-vpc-association` | Choose it before apps use it |
 | Change `dns_resolution` without replacing the gateway | `aws vpc-lattice update-resource-gateway` | Choose it before you share something |
 
-#### What Terraform does not show
+### What Terraform does not show
 
 - Services and resources that other accounts added to the network, networks to which another account added yours, and
   endpoints of other accounts. The owner can see and remove them in the console.
 - Targets that ECS or Auto Scaling registered.
 - Whether targets are healthy. Look at the target group in the console. Lattice has no metric for it.
 
-### Security & Compliance Guardrails
+## Security & Compliance Guardrails
 
 - **Every request to a service is checked by default,** and only this account may call. AWS itself starts with no check.
 - **HTTPS everywhere by default,** from the client to Lattice and from Lattice to the target. Plain HTTP exists only where
@@ -340,7 +385,7 @@ The Terraform provider has no argument for these settings (checked with 6.75.0 o
 - A `TLS_PASSTHROUGH` listener that nobody could use fails at plan, also when only the network would refuse it.
 - The policy of the network has `Resource = "*"`. In this place it means the services of this network, nothing else.
 
-#### Baseline features
+### Baseline features
 
 | Feature | Behaviour |
 | --- | --- |
@@ -356,7 +401,7 @@ The Terraform provider has no argument for these settings (checked with 6.75.0 o
 | Secrets | None. Logins of databases stay in Secrets Manager. |
 | Cost | Per hour, per GB and per request, see [Cost](#cost). |
 
-#### Access logs
+### Access logs
 
 One setting for the whole call. `access_logs = { cloudwatch = { enabled = true } }` makes these log groups:
 
@@ -378,7 +423,7 @@ With `encryption = "customer_key"` and a log group, the policy of the key needs 
 | --- | --- | --- |
 | `logs.<region>.amazonaws.com` | `kms:Encrypt`, `kms:Decrypt`, `kms:ReEncryptFrom`, `kms:ReEncryptTo`, `kms:GenerateDataKey`, `kms:GenerateDataKeyWithoutPlaintext`, `kms:DescribeKey` | `kms:EncryptionContext:aws:logs:arn` like `arn:aws:logs:<region>:<account>:*` |
 
-#### Alarms
+### Alarms
 
 All off by default. `alarms = { create = true, sns_topic_arn = ... }` makes the ones with a default threshold.
 
@@ -409,7 +454,7 @@ All off by default. `alarms = { create = true, sns_topic_arn = ... }` makes the 
 - AWS documents the dimensions `Service` and `TargetGroup`, but not whether their value is the ID or the name. The module uses
   the ID. **Send a few requests after the first apply and check that the alarms have data.**
 
-#### Cost
+### Cost
 
 - **Free:** the network, its VPCs, `ServiceNetwork` endpoints, target groups, and traffic between zones.
 - **Each service:** per hour, also without requests, per GB, and per request above 300,000 in an hour. Its owner pays.
@@ -431,55 +476,32 @@ Tested with Terraform 1.17.3 and provider 6.75.0, without AWS: the sandbox test 
 On 2026-12-23 none of the resources or arguments was marked deprecated in the provider schema, and VPC Lattice was on none of
 the AWS maintenance, sunset or shutdown lists.
 
-## Usage Examples
+## Usage Example
 
-### Minimal Working Example
+The code: [`examples/main.tf`](examples/main.tf).
 
-A network with one VPC, and one service that a function answers.
+The network account has the network, its VPC, the service `prices`, and the databases. A second account offers the service
+`sales` in the same network, and calls the others through an endpoint. In real life the two accounts have two states.
+`depends_on` is only there because the example has both in one: the share must exist first.
+
+The function, load balancer, certificate, database and roles are placeholders. Use the outputs of your own modules there.
+
+The role of a client gets the policy from the module, and can be in `access` in the same apply:
 
 ```hcl
-module "lattice" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/vpc-lattice?ref=<version>"
+module "app_role" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
 
-  application = "shop"
-  environment = "prod"
-  name        = "lattice"
-
-  service_network = {
-    vpcs = { app = { vpc_id = "vpc-0123456789abcdef0", security_group_ids = ["sg-0123456789abcdef0"] } }
-  }
-
-  services = {
-    prices = {
-      target_groups = { function = { type = "LAMBDA", targets = { live = { id = "arn:aws:lambda:us-east-1:111122223333:function:shop-prod-prices" } } } }
-      listeners     = { https = { forward = { function = 100 } } }
-    }
-  }
+  application      = "shop"
+  environment      = "prod"
+  name             = "app"
+  description      = "App that calls the prices service."
+  trusted_services = ["ec2.amazonaws.com"]
+  inline_policies  = { call-prices = { json = module.lattice.client_policies_json["prices"] } }
 }
 ```
 
-An app team with its own account writes only its part:
-
-```hcl
-module "lattice" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/vpc-lattice?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "lattice"
-
-  services = {
-    prices = {
-      access                 = { organization_id = "o-exampleorgid" }
-      target_groups          = { function = { type = "LAMBDA", targets = { live = { id = "arn:aws:lambda:us-east-1:111122223333:function:shop-prod-prices" } } } }
-      listeners              = { https = { forward = { function = 100 } } }
-      other_service_networks = { platform = "arn:aws:vpc-lattice:us-east-1:444455556666:servicenetwork/sn-0123456789abcdef0" }
-    }
-  }
-}
-```
-
-And a database team:
+### A database team offers its database
 
 ```hcl
 module "lattice" {
@@ -506,456 +528,12 @@ module "lattice" {
 }
 ```
 
-### Complete Production Example
-
-The network account has the network, its VPC, the service `prices`, and the databases. A second account offers the service
-`sales` in the same network, and calls the others through an endpoint. In real life the two accounts have two states.
-`depends_on` is only there because the example has both in one: the share must exist first.
-
-The function, load balancer, certificate, database and roles are placeholders. Use the outputs of your own modules there.
-
-```hcl
-provider "aws" {
-  region = "us-east-1"
-}
-
-provider "aws" {
-  alias  = "reports"
-  region = "us-east-1"
-
-  assume_role {
-    role_arn = "arn:aws:iam::444455556666:role/terraform"
-  }
-}
-
-module "kms" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "lattice"
-
-  key_policy_statements = {
-    logs = {
-      principals = { Service = ["logs.us-east-1.amazonaws.com"] }
-      actions = [
-        "kms:Encrypt", "kms:Decrypt", "kms:ReEncryptFrom", "kms:ReEncryptTo", "kms:GenerateDataKey",
-        "kms:GenerateDataKeyWithoutPlaintext", "kms:DescribeKey",
-      ]
-      conditions = [
-        { test = "ArnLike", variable = "kms:EncryptionContext:aws:logs:arn", values = ["arn:aws:logs:us-east-1:111122223333:*"] },
-      ]
-    }
-  }
-
-  service_principals = {
-    alarms = {
-      service         = "cloudwatch.amazonaws.com"
-      actions         = ["kms:Decrypt", "kms:GenerateDataKey"]
-      source_accounts = ["111122223333"]
-      source_arns     = ["arn:aws:cloudwatch:us-east-1:111122223333:alarm:*"]
-    }
-  }
-}
-
-module "alerts" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "lattice-alerts"
-  kms_key_arn = module.kms.arn
-  publishers  = { alarms = "arn:aws:cloudwatch:us-east-1:111122223333:alarm:*" }
-}
-
-module "vpc" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/vpc?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "main"
-  cidr_block  = "10.20.0.0/16"
-  kms_key_arn = module.kms.arn
-
-  subnets = {
-    app      = { type = "private", cidr_blocks = { "us-east-1a" = "10.20.16.0/20", "us-east-1b" = "10.20.32.0/20" } }
-    database = { type = "isolated", cidr_blocks = { "us-east-1a" = "10.20.64.0/24", "us-east-1b" = "10.20.65.0/24" } }
-  }
-}
-
-module "app_security_group" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/security-group?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "app"
-  description = "Apps that call services and databases"
-  vpc_id      = module.vpc.id
-
-  egress = {
-    services = { prefix_list_id = module.lattice.prefix_list_id, from_port = 443 }
-    postgres = { cidr_ipv4 = "129.224.0.0/17", from_port = 5432 }
-  }
-}
-
-module "network_security_group" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/security-group?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "service-network"
-  description = "Who in the VPC may use the service network"
-  vpc_id      = module.vpc.id
-
-  ingress = {
-    services = { security_group_id = module.app_security_group.id, from_port = 443 }
-    postgres = { security_group_id = module.app_security_group.id, from_port = 5432 }
-  }
-}
-
-module "targets_security_group" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/security-group?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "prices"
-  description = "Prices containers"
-  vpc_id      = module.vpc.id
-
-  ingress = { lattice = { prefix_list_id = module.lattice.prefix_list_id, from_port = 8443 } }
-}
-
-module "gateway_security_group" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/security-group?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "db-gateway"
-  description = "Resource gateway to the databases"
-  vpc_id      = module.vpc.id
-
-  egress = {
-    postgres = { security_group_id = module.database_security_group.id, from_port = 5432 }
-    others   = { cidr_ipv4 = module.vpc.cidr_block, from_port = 1024, to_port = 65535 }
-  }
-}
-
-module "database_security_group" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/security-group?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "database"
-  description = "Orders database"
-  vpc_id      = module.vpc.id
-
-  ingress = { lattice = { security_group_id = module.gateway_security_group.id, from_port = 5432 } }
-}
-
-module "lattice" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/vpc-lattice?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "lattice"
-  tags        = { Team = "platform" }
-
-  service_network = {
-    auth_type = "AWS_IAM"
-    access    = { organization_id = "o-exampleorgid" }
-
-    vpcs = {
-      main = {
-        vpc_id             = module.vpc.id
-        security_group_ids = [module.network_security_group.id]
-
-        private_dns = {
-          enabled    = true
-          preference = "VERIFIED_DOMAINS_AND_SPECIFIED_DOMAINS"
-          domains    = ["*.db.example.com"]
-        }
-      }
-    }
-
-    other_services = {
-      billing = "arn:aws:vpc-lattice:us-east-1:444455556666:service/svc-0123456789abcdef0"
-    }
-
-    other_resources = {
-      archive = {
-        id                  = "arn:aws:vpc-lattice:us-east-1:444455556666:resourceconfiguration/rcfg-0123456789abcdef0"
-        private_dns_enabled = false
-      }
-    }
-  }
-
-  services = {
-    prices = {
-      auth_type            = "AWS_IAM"
-      idle_timeout_seconds = 120
-
-      access = {
-        account_ids    = ["111122223333"]
-        principal_arns = ["arn:aws:iam::444455556666:role/shop-prod-reports"]
-      }
-
-      custom_domain = {
-        name            = "prices.example.com"
-        certificate_arn = "arn:aws:acm:us-east-1:111122223333:certificate/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
-        route53         = { zone_id = "Z0123456789ABCDEFGHIJ" }
-      }
-
-      target_groups = {
-        containers = {
-          type            = "IP"
-          vpc_id          = module.vpc.id
-          port            = 8443
-          protocol        = "HTTPS"
-          ip_address_type = "IPV4"
-
-          health_check = {
-            enabled             = true
-            path                = "/health"
-            port                = 8443
-            protocol            = "HTTPS"
-            protocol_version    = "HTTP1"
-            success_codes       = "200-299"
-            interval_seconds    = 15
-            timeout_seconds     = 5
-            healthy_threshold   = 3
-            unhealthy_threshold = 2
-          }
-        }
-
-        servers = {
-          type             = "INSTANCE"
-          vpc_id           = module.vpc.id
-          port             = 50051
-          protocol_version = "GRPC"
-          targets          = { first = { id = "i-0123456789abcdef0" }, second = { id = "i-0123456789abcdef1", port = 50052 } }
-        }
-
-        function = {
-          type                 = "LAMBDA"
-          lambda_event_version = "V2"
-          targets              = { live = { id = "arn:aws:lambda:us-east-1:111122223333:function:shop-prod-prices:live" } }
-        }
-
-        old-site = {
-          type    = "ALB"
-          vpc_id  = module.vpc.id
-          targets = { alb = { id = "arn:aws:elasticloadbalancing:us-east-1:111122223333:loadbalancer/app/shop-prod-site/0123456789abcdef" } }
-        }
-      }
-
-      listeners = {
-        https = {
-          protocol = "HTTPS"
-          port     = 443
-          forward  = { containers = 90, function = 10 }
-
-          rules = {
-            grpc = {
-              priority = 10
-              headers  = { content-type = { prefix = "application/grpc" } }
-              forward  = { servers = 100 }
-            }
-
-            old-paths = {
-              priority            = 20
-              path_prefix         = "/old"
-              path_case_sensitive = false
-              method              = "GET"
-              forward             = { old-site = 100 }
-            }
-
-            blocked = {
-              priority       = 30
-              path_exact     = "/internal"
-              headers        = { x-client = { exact = "test", case_sensitive = true }, user-agent = { contains = "bot" } }
-              fixed_response = 404
-            }
-          }
-        }
-
-        admin = {
-          port           = 8443
-          fixed_response = 404
-          rules          = { stock = { priority = 1, path_prefix = "/stock", forward = { function = 100 } } }
-        }
-      }
-
-      join_service_network   = true
-      other_service_networks = { partner = "arn:aws:vpc-lattice:us-east-1:444455556666:servicenetwork/sn-0123456789abcdef0" }
-    }
-  }
-
-  resource_gateways = {
-    databases = {
-      vpc_id                 = module.vpc.id
-      subnet_ids             = module.vpc.subnet_ids["database"]
-      security_group_ids     = [module.gateway_security_group.id]
-      ip_address_type        = "IPV4"
-      ipv4_addresses_per_eni = 16
-      dns_resolution         = "PUBLIC"
-
-      resources = {
-        orders = { rds = { arn = "arn:aws:rds:us-east-1:111122223333:cluster:shop-prod-orders" } }
-
-        cache = {
-          dns                  = { domain_name = "shop-prod-cache.example.cache.amazonaws.com", ip_address_type = "IPV4" }
-          port_ranges          = ["6379"]
-          custom_domain        = { name = "cache.example.com", verification = "company" }
-          private_dns_enabled  = true
-          join_service_network = true
-        }
-
-        legacy = {
-          ip                               = { address = "10.20.64.20" }
-          port_ranges                      = ["1521", "8000-8010"]
-          custom_domain                    = { name = "legacy.example.org", verification_id = "dv-0123456789abcdef0" }
-          allow_shareable_service_networks = true
-          join_service_network             = false
-
-          other_service_networks = {
-            partner = { id = "arn:aws:vpc-lattice:us-east-1:444455556666:servicenetwork/sn-0123456789abcdef0", private_dns_enabled = false }
-          }
-        }
-
-        kafka = {
-          port_ranges = ["9098"]
-
-          members = {
-            b1 = { dns = { domain_name = "b-1.shop.example.kafka.us-east-1.amazonaws.com" } }
-            b2 = { ip = { address = "10.20.65.30" }, port_ranges = ["9096", "9098"] }
-          }
-        }
-      }
-    }
-  }
-
-  domain_verifications = {
-    company = {
-      domain_name = "example.com"
-      route53     = { zone_id = "Z0123456789ABCDEFGHIJ" }
-    }
-  }
-
-  access_logs = {
-    parts      = ["service_network", "services", "resource_gateways"]
-    types      = ["SERVICE", "RESOURCE"]
-    cloudwatch = { enabled = true, retention_in_days = 14 }
-    s3         = { bucket_arn = "arn:aws:s3:::shop-prod-logs/lattice" }
-    firehose   = { stream_arn = "arn:aws:firehose:us-east-1:111122223333:deliverystream/shop-prod-logs" }
-  }
-
-  encryption  = "customer_key"
-  kms_key_arn = module.kms.arn
-
-  alarms = {
-    create        = true
-    sns_topic_arn = module.alerts.arn
-    disabled      = ["prices_servers_target_tls_errors", "legacy_resource_active_flows"]
-
-    thresholds = {
-      error_rate                     = 2
-      rate_limited                   = 1
-      request_timeouts               = 10
-      latency_p99                    = 2000
-      denied_requests                = 50
-      prices_request_count           = 5000000
-      target_connection_errors       = 20
-      target_connection_timeouts     = 20
-      target_tls_errors              = 20
-      gateway_port_allocation_errors = 1
-      gateway_bytes_processed        = 100000000000
-      resource_packets_dropped       = 100
-      resource_active_flows          = 500
-      vpc_packets_dropped            = 100
-      vpc_active_flows               = 500
-      vpc_bytes_processed            = 100000000000
-    }
-  }
-}
-
-module "ram" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/ram?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "service-network"
-
-  shares = {
-    service-network = {
-      resource_arns = [module.lattice.service_network_arn]
-      share_with    = ["444455556666"]
-    }
-  }
-}
-
-module "reports_lattice" {
-  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/vpc-lattice?ref=<version>"
-  providers = { aws = aws.reports }
-
-  application = "reports"
-  environment = "prod"
-  name        = "lattice"
-
-  services = {
-    sales = {
-      access                 = { organization_id = "o-exampleorgid" }
-      target_groups          = { function = { type = "LAMBDA", targets = { live = { id = "arn:aws:lambda:us-east-1:444455556666:function:reports-prod-sales:live" } } } }
-      listeners              = { https = { forward = { function = 100 } } }
-      other_service_networks = { shop = module.lattice.service_network_arn }
-    }
-  }
-
-  depends_on = [module.ram]
-}
-
-module "reports_endpoint" {
-  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/vpc-endpoint?ref=<version>"
-  providers = { aws = aws.reports }
-
-  application = "reports"
-  environment = "prod"
-  name        = "shop"
-  vpc_id      = "vpc-0123456789abcdef1"
-  subnet_ids  = ["subnet-0123456789abcdef2", "subnet-0123456789abcdef3"]
-
-  endpoints = {
-    shop = {
-      type               = "ServiceNetwork"
-      service_network    = { arn = module.lattice.service_network_arn }
-      security_group_ids = { clients = "sg-0123456789abcdef1" }
-    }
-  }
-
-  depends_on = [module.ram]
-}
-```
-
-The role of a client gets the policy from the module, and can be in `access` in the same apply:
-
-```hcl
-module "app_role" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
-
-  application      = "shop"
-  environment      = "prod"
-  name             = "app"
-  description      = "App that calls the prices service."
-  trusted_services = ["ec2.amazonaws.com"]
-  inline_policies  = { call-prices = { json = module.lattice.client_policies_json["prices"] } }
-}
-```
-
 ## Inputs Specification
 
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | --- |
 | `application` | First part of the name. Lowercase letters, digits and single hyphens. | `string` | `**Required**` | Yes |
-| `environment` | `dev`, `staging` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
+| `environment` | `sandbox`, `dev`, `test`, `qa`, `uat`, `staging`, `preprod` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
 | `name` | Last part of the name. See [Names](#names) for the lengths. | `string` | `**Required**` | Yes |
 | `tags` | Extra tags, at most 46. `Application`, `Environment`, `Name` and `ManagedBy` always win. | `map(string)` | `{}` | No |
 | `service_network` | `{ auth_type = "AWS_IAM", access = {}, auth_policy_json, vpcs = {}, other_services = {}, other_resources = {} }`. See [Fields of the service network](#fields-of-the-service-network). | `object({...})` | `null` | No |
@@ -1081,21 +659,21 @@ How to run it:
 
 ## AWS References
 
-- Service networks: https://docs.aws.amazon.com/vpc-lattice/latest/ug/service-networks.html
-- Associations: https://docs.aws.amazon.com/vpc-lattice/latest/ug/service-network-associations.html
-- Security groups: https://docs.aws.amazon.com/vpc-lattice/latest/ug/security-groups.html
-- Auth policies: https://docs.aws.amazon.com/vpc-lattice/latest/ug/auth-policies.html
-- Sharing: https://docs.aws.amazon.com/vpc-lattice/latest/ug/sharing.html
-- Services: https://docs.aws.amazon.com/vpc-lattice/latest/ug/services.html
-- Target groups: https://docs.aws.amazon.com/vpc-lattice/latest/ug/target-groups.html
-- Health checks: https://docs.aws.amazon.com/vpc-lattice/latest/ug/target-group-health-checks.html
-- Listeners and rules: https://docs.aws.amazon.com/vpc-lattice/latest/ug/listeners.html
-- TLS listeners: https://docs.aws.amazon.com/vpc-lattice/latest/ug/tls-listeners.html
-- Own domain of a service: https://docs.aws.amazon.com/vpc-lattice/latest/ug/service-custom-domain-name.html
-- Certificates: https://docs.aws.amazon.com/vpc-lattice/latest/ug/service-byoc.html
-- Resource gateways: https://docs.aws.amazon.com/vpc-lattice/latest/ug/resource-gateway.html
-- Resource configurations: https://docs.aws.amazon.com/vpc-lattice/latest/ug/resource-configuration.html
-- Domain verification: https://docs.aws.amazon.com/vpc-lattice/latest/ug/create-and-verify.html
-- Endpoints to resources: https://docs.aws.amazon.com/vpc/latest/privatelink/privatelink-access-resources.html
-- Access logs: https://docs.aws.amazon.com/vpc-lattice/latest/ug/monitoring-access-logs.html
-- Metrics: https://docs.aws.amazon.com/vpc-lattice/latest/ug/monitoring-cloudwatch.html
+- Service networks: <https://docs.aws.amazon.com/vpc-lattice/latest/ug/service-networks.html>
+- Associations: <https://docs.aws.amazon.com/vpc-lattice/latest/ug/service-network-associations.html>
+- Security groups: <https://docs.aws.amazon.com/vpc-lattice/latest/ug/security-groups.html>
+- Auth policies: <https://docs.aws.amazon.com/vpc-lattice/latest/ug/auth-policies.html>
+- Sharing: <https://docs.aws.amazon.com/vpc-lattice/latest/ug/sharing.html>
+- Services: <https://docs.aws.amazon.com/vpc-lattice/latest/ug/services.html>
+- Target groups: <https://docs.aws.amazon.com/vpc-lattice/latest/ug/target-groups.html>
+- Health checks: <https://docs.aws.amazon.com/vpc-lattice/latest/ug/target-group-health-checks.html>
+- Listeners and rules: <https://docs.aws.amazon.com/vpc-lattice/latest/ug/listeners.html>
+- TLS listeners: <https://docs.aws.amazon.com/vpc-lattice/latest/ug/tls-listeners.html>
+- Own domain of a service: <https://docs.aws.amazon.com/vpc-lattice/latest/ug/service-custom-domain-name.html>
+- Certificates: <https://docs.aws.amazon.com/vpc-lattice/latest/ug/service-byoc.html>
+- Resource gateways: <https://docs.aws.amazon.com/vpc-lattice/latest/ug/resource-gateway.html>
+- Resource configurations: <https://docs.aws.amazon.com/vpc-lattice/latest/ug/resource-configuration.html>
+- Domain verification: <https://docs.aws.amazon.com/vpc-lattice/latest/ug/create-and-verify.html>
+- Endpoints to resources: <https://docs.aws.amazon.com/vpc/latest/privatelink/privatelink-access-resources.html>
+- Access logs: <https://docs.aws.amazon.com/vpc-lattice/latest/ug/monitoring-access-logs.html>
+- Metrics: <https://docs.aws.amazon.com/vpc-lattice/latest/ug/monitoring-cloudwatch.html>

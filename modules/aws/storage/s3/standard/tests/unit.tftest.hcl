@@ -241,6 +241,16 @@ run "outputs" {
     condition     = output.replication_role_arn == "arn:aws:iam::111122223333:role/shop-dev-files-s3-replication-eu-west-1"
     error_message = "The ARN of the replication role is known without replication."
   }
+
+  assert {
+    condition     = jsondecode(output.reader_policy_json).Statement[*].Sid == ["ListFiles", "UseFiles", "UseKey"] && jsondecode(output.reader_policy_json).Statement[1].Action == ["s3:GetObject"] && jsondecode(output.reader_policy_json).Statement[2].Action == ["kms:Decrypt"]
+    error_message = "The reader policy lists and reads files with the key, and nothing else."
+  }
+
+  assert {
+    condition     = jsondecode(output.writer_policy_json).Statement[1].Action == ["s3:GetObject", "s3:AbortMultipartUpload", "s3:DeleteObject", "s3:ListMultipartUploadParts", "s3:PutObject"] && jsondecode(output.writer_policy_json).Statement[1].Resource == ["arn:aws:s3:::mock-bucket/*"] && jsondecode(output.writer_policy_json).Statement[2].Condition == { StringEquals = { "kms:ViaService" = ["s3.eu-west-1.amazonaws.com"] } }
+    error_message = "The writer policy also writes and deletes files of this bucket, and uses the key only through S3."
+  }
 }
 
 run "every_feature" {
@@ -1239,7 +1249,7 @@ run "bad_environment" {
   command = plan
 
   variables {
-    environment = "test"
+    environment = "production"
   }
 
   expect_failures = [var.environment]

@@ -156,7 +156,7 @@ run "environment_fails" {
 
   variables {
     zone_id     = "Z0123456789"
-    environment = "qa"
+    environment = "production"
   }
 
   expect_failures = [var.environment]

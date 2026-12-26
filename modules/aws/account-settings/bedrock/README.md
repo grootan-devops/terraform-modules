@@ -5,7 +5,34 @@ calls, a guardrail that nobody can skip, and the key of the AgentCore token vaul
 
 With only the required inputs it creates nothing in AWS. Each input turns on one setting.
 
-### Architecture & Managed Resources
+## At a glance
+
+| Fact | Value |
+| --- | --- |
+| Layer | `account` |
+| Create it | Once for each account and Region with AI models |
+| Price while idle | None. Logs cost by size |
+
+## Connects to
+
+| Input | From | What for |
+| --- | --- | --- |
+| `invocation_logs.large_data_bucket.name` | `storage/s3/standard` `ready` | Questions and answers that are too big for CloudWatch |
+| `invocation_logs.s3_bucket.name` | `storage/s3/standard` `ready` | All logs in a bucket |
+| `enforced_guardrail.arn` | `ai/bedrock` `arn` | A guardrail that no app can leave out |
+| `enforced_guardrail.version` | `ai/bedrock` `guardrail_version` | Its version |
+| `kms_key_arn` | `security/kms` `arn` | Encrypts the logs and the token vault |
+| `alarms.sns_topic_arn` | `integration/sns` `arn` | Who gets the alarms |
+
+## Used by
+
+No other module takes an output of this one yet.
+
+## Values by environment
+
+The logs have the questions of users: keep them only as long as you need. In a shared account they mix dev and prod, one more reason for own accounts.
+
+## Architecture & Managed Resources
 
 ```mermaid
 flowchart LR
@@ -34,7 +61,7 @@ flowchart LR
 | `module.alarms`: `aws_cloudwatch_metric_alarm` | One per alarm | `alarms` |
 | `terraform_data.region` | Always. It remembers the Region for the name of the role. Nothing in AWS | - |
 
-#### Choosing inputs
+### Choosing inputs
 
 | You need | Use | Cost |
 | --- | --- | --- |
@@ -44,7 +71,7 @@ flowchart LR
 | One guardrail for every model call | [`enforced_guardrail`](#guardrail-for-every-call) | **Charged** for each model call, by the amount of text and the filters |
 | Your key for the access tokens of AI agents | [`manage_token_vault_key`](#token-vault) | Requests to your key |
 
-#### Where each setting counts
+### Where each setting counts
 
 | Setting | Counts for | How often to call it |
 | --- | --- | --- |
@@ -54,7 +81,7 @@ flowchart LR
 | `enforced_guardrail` | One account and Region | Once for each Region, each with a guardrail of that Region |
 | `manage_token_vault_key` | One account and Region | Once for each Region |
 
-#### What exists already, and what destroy does
+### What exists already, and what destroy does
 
 | Setting | It exists already, made by hand | Removing the input, or destroy |
 | --- | --- | --- |
@@ -64,7 +91,7 @@ flowchart LR
 | `enforced_guardrail` | Not confirmed: AWS may add a second one or overwrite it. Look first, and [import](#take-over-what-exists) it | **Nothing is enforced any more** |
 | `manage_token_vault_key` | **Overwritten** without a question | **The key stays in use.** See [Token vault](#token-vault) before you delete the key |
 
-#### Form for Claude models
+### Form for Claude models
 
 Anthropic wants to know once who uses its models. The form is needed for Claude models **older than Opus 4.7**, such as Sonnet 4.6, Opus 4.6
 and Haiku 4.5. Newer models, other providers and the `bedrock-mantle` endpoint need none.
@@ -98,7 +125,7 @@ If you use `use_case`:
 - Send it from the management account, or from the one account that needs it. Leave it out in the other accounts.
 - A changed `use_case` stops the plan. Set it to `null` to take it out of the state.
 
-#### Model terms
+### Model terms
 
 Models of Amazon, Meta, Mistral AI, DeepSeek, Google, NVIDIA, Qwen and [others](https://docs.aws.amazon.com/bedrock/latest/userguide/model-access.html)
 need no agreement. Models that are sold through AWS Marketplace, such as those of Anthropic, do.
@@ -119,7 +146,7 @@ aws bedrock list-foundation-model-agreement-offers --model-id anthropic.claude-h
 - Terraform waits up to 30 minutes for AWS.
 - The model ID is the one of the model, such as `anthropic.claude-haiku-4-5-20251001-v1:0`, not of an inference profile.
 
-#### Logs of model calls
+### Logs of model calls
 
 `invocation_logs = { create = true }` logs **every model call of the account in this Region**, from all apps: who called, which model, how
 many tokens, and the whole request and answer.
@@ -162,7 +189,7 @@ A type is for all models that have it as input or output. Audio is off in AWS, s
 - AWS describes this policy for `s3_bucket`. That `large_data_bucket` needs the same one, and no right for the role, is not confirmed.
 - Calls on the `bedrock-mantle` endpoint are not in the logs. AWS does not support it.
 
-#### Guardrail for every call
+### Guardrail for every call
 
 `enforced_guardrail` puts one guardrail in front of every model call of the account in this Region. It adds to the guardrail that a caller
 chooses, and to one of the organization: the strictest rule wins.
@@ -185,7 +212,7 @@ chooses, and to one of the organization: the strictest rule wins.
 
 AWS deletes no guardrail that is still enforced: turn this off first.
 
-#### Token vault
+### Token vault
 
 AgentCore Identity keeps the access tokens of your AI agents in one vault for each account and Region. AWS encrypts it with its own key.
 `manage_token_vault_key = true` sets the key that `encryption` and `kms_key_arn` name.
@@ -203,7 +230,7 @@ AgentCore Identity keeps the access tokens of your AI agents in one vault for ea
   deletes all tokens for good: people must log in again.
 - API keys and client secrets are in Secrets Manager, with the key of the secret.
 
-#### Accounts and Regions
+### Accounts and Regions
 
 | Need | How |
 | --- | --- |
@@ -212,7 +239,7 @@ AgentCore Identity keeps the access tokens of your AI agents in one vault for ea
 | Create it in another Region | One call for each Region: `providers = { aws = aws.<alias> }`. Set `use_case` and `model_agreements` in one Region only |
 | Copy it to other Regions | Not supported by AWS: every Region has its own settings |
 
-#### Take over what exists
+### Take over what exists
 
 ```hcl
 import {
@@ -229,7 +256,7 @@ import {
 | `enforced_guardrail` | `aws_bedrock_enforced_guardrail_configuration.this[0]` | `configId` from `aws bedrock list-enforced-guardrails-configuration` |
 | `manage_token_vault_key` | `aws_bedrockagentcore_token_vault_cmk.this[0]` | `default` |
 
-#### Argument coverage
+### Argument coverage
 
 Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that sets it.
 
@@ -249,7 +276,7 @@ Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that s
 | | `token_vault_id` | Not an input: AWS has only `default` |
 | All but the form | `region` | Not an input: the Region of the provider |
 
-#### Not covered
+### Not covered
 
 | Left out | Reason |
 | --- | --- |
@@ -258,7 +285,7 @@ Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that s
 | A guardrail for all accounts | `BEDROCK_POLICY` in [`organization`](../../organization) |
 | Blocking a model | A policy of your own, or an SCP in [`organization`](../../organization) |
 
-#### What this module cannot set
+### What this module cannot set
 
 The Terraform provider has no argument for these (checked with 6.75.0 on 2026-12-25).
 
@@ -268,19 +295,19 @@ The Terraform provider has no argument for these (checked with 6.75.0 on 2026-12
 | Change or delete the sent form | AWS has no delete. If AWS takes a second form is not confirmed | |
 | Token vault after its key was deleted | `aws bedrock-agentcore-control reset-token-vault-key-material --token-vault-id default` | Only in an emergency: all tokens are lost |
 
-#### What Terraform does not show
+### What Terraform does not show
 
 - Terms and prices that changed after you accepted them.
 - Models that AWS accepted by itself at the first call: `aws bedrock get-foundation-model-availability --model-id <model ID>`.
 - A second enforced guardrail that somebody made by hand: `aws bedrock list-enforced-guardrails-configuration`.
 
-### Security & Compliance Guardrails
+## Security & Compliance Guardrails
 
 - **Nothing is accepted by accident.** Each model needs `accept_terms = true`.
 - **Bedrock of this account and Region only** may use the role of the logs, and it can write only to its own log stream.
 - **The guardrail checks everything** unless you choose `SELECTIVE`.
 
-#### Baseline features
+### Baseline features
 
 | Feature | Behaviour |
 | --- | --- |
@@ -296,9 +323,9 @@ The Terraform provider has no argument for these (checked with 6.75.0 on 2026-12
 | Secrets | None in the state. **The form for Claude is company data and is in the state**, if you use `use_case` |
 | Cost | Nothing by default. See [Choosing inputs](#choosing-inputs) |
 
-#### Key policy
+### Key policy
 
-Your key needs these statements. The [complete example](#complete-production-example) has them all.
+Your key needs these statements. The [complete example](examples/main.tf) has them all.
 
 | You use | Principal | Actions | Condition |
 | --- | --- | --- | --- |
@@ -310,7 +337,7 @@ Your key needs these statements. The [complete example](#complete-production-exa
 The AWS page for the vault shows its policy without a principal. The example lets every role of the account use the key, but only through
 AgentCore Identity and only for the vault. That this is enough is not confirmed.
 
-#### Alarms
+### Alarms
 
 Off by default. The metrics are free. An alarm exists only with its target. The threshold is the number of failures in 5 minutes.
 
@@ -334,231 +361,19 @@ does not use.
 **Rights for Terraform:** next to the Bedrock actions, `iam:PassRole` for the role of the logs, and for `model_agreements` `aws-marketplace:Subscribe`,
 `aws-marketplace:Unsubscribe` and `aws-marketplace:ViewSubscriptions`.
 
-## Usage Examples
+## Usage Example
 
-### Minimal Working Example
-
-Logs of all model calls, for 3 days, with a key of AWS.
-
-```hcl
-terraform {
-  required_version = ">= 1.17.0"
-
-  required_providers {
-    aws = {
-      source  = "hashicorp/aws"
-      version = ">= 6.75.0"
-    }
-  }
-}
-
-provider "aws" {
-  region = "us-east-1"
-}
-
-module "bedrock_account_settings" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/account-settings/bedrock?ref=<version>"
-
-  application     = "platform"
-  environment     = "prod"
-  name            = "ai"
-  encryption      = "aws_key"
-  invocation_logs = { create = true }
-}
-```
-
-### Complete Production Example
+The code: [`examples/main.tf`](examples/main.tf).
 
 Every input but `role`, which does not go together with `managed_policy_arns` and `permissions_boundary_arn`. A second call logs the calls in
 Ireland. IDs are placeholders: take the guardrail from [`ai/bedrock`](../../ai/bedrock).
-
-```hcl
-terraform {
-  required_version = ">= 1.17.0"
-
-  required_providers {
-    aws = {
-      source  = "hashicorp/aws"
-      version = ">= 6.75.0"
-    }
-  }
-}
-
-provider "aws" {
-  region = "us-east-1"
-}
-
-provider "aws" {
-  alias  = "ireland"
-  region = "eu-west-1"
-}
-
-module "kms" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-
-  application = "platform"
-  environment = "prod"
-  name        = "ai-account"
-
-  service_principals = {
-    bedrock = {
-      service         = "bedrock.amazonaws.com"
-      actions         = ["kms:GenerateDataKey"]
-      source_accounts = ["111122223333"]
-      source_arns     = ["arn:aws:bedrock:us-east-1:111122223333:*"]
-    }
-
-    alarms = {
-      service         = "cloudwatch.amazonaws.com"
-      actions         = ["kms:Decrypt", "kms:GenerateDataKey"]
-      source_accounts = ["111122223333"]
-    }
-  }
-
-  key_policy_statements = {
-    logs = {
-      principals = { Service = ["logs.us-east-1.amazonaws.com"] }
-      actions = [
-        "kms:Encrypt", "kms:Decrypt", "kms:ReEncryptFrom", "kms:ReEncryptTo", "kms:GenerateDataKey",
-        "kms:GenerateDataKeyWithoutPlaintext", "kms:DescribeKey",
-      ]
-      conditions = [
-        { test = "ArnLike", variable = "kms:EncryptionContext:aws:logs:arn", values = ["arn:aws:logs:us-east-1:111122223333:*"] },
-      ]
-    }
-
-    token-vault = {
-      principals = { AWS = ["*"] }
-      actions    = ["kms:Encrypt", "kms:Decrypt", "kms:GenerateDataKeyWithoutPlaintext"]
-      conditions = [
-        { test = "StringEquals", variable = "kms:CallerAccount", values = ["111122223333"] },
-        { test = "StringLike", variable = "kms:ViaService", values = ["bedrock-agentcore-identity.*.amazonaws.com"] },
-        {
-          test     = "ArnLike"
-          variable = "kms:EncryptionContext:aws-crypto-ec:aws:bedrock-agentcore-identity:token-vault-arn"
-          values   = ["arn:aws:bedrock-agentcore:us-east-1:111122223333:token-vault/default"]
-        },
-      ]
-    }
-
-    token-vault-describe = {
-      principals = { AWS = ["*"] }
-      actions    = ["kms:DescribeKey"]
-      conditions = [
-        { test = "StringEquals", variable = "kms:CallerAccount", values = ["111122223333"] },
-        { test = "StringLike", variable = "kms:ViaService", values = ["bedrock-agentcore-identity.*.amazonaws.com"] },
-      ]
-    }
-  }
-}
-
-module "alerts" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
-
-  application = "platform"
-  environment = "prod"
-  name        = "ai-alerts"
-  kms_key_arn = module.kms.arn
-  publishers  = { alarms = "arn:aws:cloudwatch:us-east-1:111122223333:alarm:*" }
-}
-
-module "log_bucket" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/s3/standard?ref=<version>"
-
-  application = "platform"
-  environment = "prod"
-  name        = "ai-logs"
-  kms_key_arn = module.kms.arn
-  retention   = { delete_after_days = 30 }
-
-  policy_statements = {
-    BedrockLogs = {
-      actions = ["s3:PutObject"]
-      resource_suffixes = [
-        "/calls/AWSLogs/111122223333/BedrockModelInvocationLogs/*",
-        "/large/AWSLogs/111122223333/BedrockModelInvocationLogs/*",
-      ]
-      principals = [{ type = "Service", identifiers = ["bedrock.amazonaws.com"] }]
-      conditions = [
-        { test = "StringEquals", variable = "aws:SourceAccount", values = ["111122223333"] },
-        { test = "ArnLike", variable = "aws:SourceArn", values = ["arn:aws:bedrock:us-east-1:111122223333:*"] },
-      ]
-    }
-  }
-}
-
-module "bedrock_account_settings" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/account-settings/bedrock?ref=<version>"
-
-  application = "platform"
-  environment = "prod"
-  name        = "ai"
-  tags        = { Team = "platform" }
-
-  encryption             = "customer_key"
-  kms_key_arn            = module.kms.arn
-  manage_token_vault_key = true
-
-  use_case = {
-    company_name    = "Example Corp"
-    company_website = "https://www.example.com"
-    intended_users  = "both"
-    industry        = "Other"
-    other_industry  = "Museums"
-    description     = "Answers for visitors, and summaries of documents for our staff."
-  }
-
-  model_agreements = {
-    "anthropic.claude-haiku-4-5-20251001-v1:0" = { accept_terms = true }
-  }
-
-  invocation_logs = {
-    create            = true
-    types             = ["text", "image"]
-    cloudwatch        = true
-    retention_in_days = 7
-    large_data_bucket = { name = module.log_bucket.ready.name, prefix = "large" }
-    s3_bucket         = { name = module.log_bucket.ready.name, prefix = "calls" }
-  }
-
-  managed_policy_arns      = ["arn:aws:iam::111122223333:policy/platform-logs"]
-  permissions_boundary_arn = "arn:aws:iam::111122223333:policy/platform-boundary"
-
-  enforced_guardrail = {
-    arn             = "arn:aws:bedrock:us-east-1:111122223333:guardrail/a1b2c3d4e5"
-    version         = "1"
-    system_prompts  = "SELECTIVE"
-    messages        = "COMPREHENSIVE"
-    included_models = []
-    excluded_models = ["amazon.titan-embed-text-v2:0"]
-  }
-
-  alarms = {
-    create        = true
-    sns_topic_arn = module.alerts.arn
-    disabled      = ["large_data_delivery"]
-    thresholds    = { s3_delivery = 5 }
-  }
-}
-
-module "bedrock_account_settings_ireland" {
-  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/account-settings/bedrock?ref=<version>"
-  providers = { aws = aws.ireland }
-
-  application     = "platform"
-  environment     = "prod"
-  name            = "ai"
-  encryption      = "aws_key"
-  invocation_logs = { create = true }
-}
-```
 
 ## Inputs Specification
 
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | --- |
 | `application` | First part of the names of the log group, role and alarms. Lowercase letters, digits and `-` | `string` | `**Required**` | Yes |
-| `environment` | `dev`, `staging` or `prod`. Changes no default | `string` | `**Required**` | Yes |
+| `environment` | `sandbox`, `dev`, `test`, `qa`, `uat`, `staging`, `preprod` or `prod`. Changes no default | `string` | `**Required**` | Yes |
 | `name` | Last part of the names. All three together have at most 90 characters | `string` | `**Required**` | Yes |
 | `tags` | Extra tags, at most 46. `Application`, `Environment`, `Name` and `ManagedBy` always win. The settings themselves take no tags | `map(string)` | `{}` | No |
 | `encryption` | Key of the log group and the token vault: `customer_key` or `aws_key` | `string` | `"customer_key"` | No |
@@ -594,7 +409,7 @@ These settings have no ARN and no name of their own, so there is no `id` and no 
 | `invocation_logs`, `enforced_guardrail` | In place, at once for all callers |
 | `encryption`, `kms_key_arn` | In place. Keep the old key as long as you need old logs |
 
-#### What can fail
+### What can fail
 
 | You see | Cause | Do |
 | --- | --- | --- |
@@ -609,13 +424,13 @@ These settings have no ARN and no name of their own, so there is no `id` and no 
 | Every plan shows `video_data_delivery_enabled = false` | The Region has no video in the logs, such as `ca-west-1`, and AWS does not return the value. A [bug of the provider](https://github.com/hashicorp/terraform-provider-aws/issues/49569) | Nothing. The apply changes nothing |
 | Agents cannot get tokens | The key of the vault is off, or its policy does not let them | Turn it on again, and see [Key policy](#key-policy) |
 
-#### Quotas
+### Quotas
 
 One logging setting and one token vault for each account and Region. AWS lists no quota for the others. An enforced guardrail uses the quota for
 guardrail text of the account that calls the model: check it before you turn it on. See
 [the quotas of Bedrock](https://docs.aws.amazon.com/bedrock/latest/userguide/quotas.html).
 
-#### Sandbox test
+### Sandbox test
 
 `tests/sandbox` changes the account and Region that you are logged in to. How to run it: [module standard, file
 07](../../../../docs/module-standard/07-verification-and-rollout.md#run-the-sandbox-test).
@@ -629,9 +444,9 @@ guardrail text of the account that calls the model: check it before you turn it 
 
 ## AWS References
 
-- Model access, form and terms: https://docs.aws.amazon.com/bedrock/latest/userguide/model-access.html
-- Logs of model calls: https://docs.aws.amazon.com/bedrock/latest/userguide/model-invocation-logging.html
-- Metrics: https://docs.aws.amazon.com/bedrock/latest/userguide/monitoring-runtime-metrics.html
-- Enforced guardrails: https://docs.aws.amazon.com/bedrock/latest/userguide/guardrails-enforcements.html
-- Policies of a guardrail: https://docs.aws.amazon.com/bedrock/latest/userguide/guardrails-resource-based-policies.html
-- Token vault: https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/identity-data-encryption.html
+- Model access, form and terms: <https://docs.aws.amazon.com/bedrock/latest/userguide/model-access.html>
+- Logs of model calls: <https://docs.aws.amazon.com/bedrock/latest/userguide/model-invocation-logging.html>
+- Metrics: <https://docs.aws.amazon.com/bedrock/latest/userguide/monitoring-runtime-metrics.html>
+- Enforced guardrails: <https://docs.aws.amazon.com/bedrock/latest/userguide/guardrails-enforcements.html>
+- Policies of a guardrail: <https://docs.aws.amazon.com/bedrock/latest/userguide/guardrails-resource-based-policies.html>
+- Token vault: <https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/identity-data-encryption.html>

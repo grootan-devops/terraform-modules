@@ -4,7 +4,31 @@ Finds personal data in S3, such as names, card numbers and passwords, and warns 
 
 With only the required inputs Macie is on and watches the settings of all buckets. **It reads no file until you add a job.**
 
-### Architecture & Managed Resources
+## At a glance
+
+| Fact | Value |
+| --- | --- |
+| Layer | `account` |
+| Create it | Once for each account and Region, best for the whole organization from one account |
+| Price while idle | Each bucket by the month. Jobs cost by the size of what they read |
+
+## Connects to
+
+| Input | From | What for |
+| --- | --- | --- |
+| `results_export.bucket_name` | `storage/s3/standard` `ready` | Where the results stay for longer than 90 days |
+| `results_export.kms_key_arn` | `security/kms` `arn` | Encrypts them |
+| `alerts[*].sns_topic_arn` | `integration/sns` `arn` | Who hears of personal data or a public bucket |
+
+## Used by
+
+No other module takes an output of this one yet.
+
+## Values by environment
+
+Point `jobs` at the buckets of prod, and once at those of uat and preprod: personal data in a lower environment is a finding by itself.
+
+## Architecture & Managed Resources
 
 ```mermaid
 flowchart LR
@@ -33,7 +57,7 @@ flowchart LR
 
 **Call it once for each account and Region.** Macie is on or off for the whole account there.
 
-#### Jobs
+### Jobs
 
 - A job reads the files that you choose, and pays by size: [prices](https://aws.amazon.com/macie/pricing/). Begin with a small `sample_percent`.
 - A repeated job (`every`) reads only files that are new since the last time.
@@ -41,13 +65,13 @@ flowchart LR
 - A one-time job stays in the list of AWS after it ends. Taking it out of `jobs` changes nothing in the findings.
 - A bucket with your own KMS key must allow the role in the output `service_role_arn`.
 
-#### An organization
+### An organization
 
 1. In the management account: `delegated_admin_account_id = "<security account>"`, in each Region.
 2. In the security account: `organization = {}` turns Macie on in new accounts. Put accounts that exist already into `members`, without `invite`.
 3. `jobs` of the security account can read buckets of all of them, with `buckets_of_accounts`.
 
-#### Accounts and Regions
+### Accounts and Regions
 
 | Need | How |
 | --- | --- |
@@ -56,7 +80,7 @@ flowchart LR
 | Create it in another Region | One call for each Region. A job reads only buckets of its own Region |
 | Copy it to other Regions | Not supported by AWS |
 
-#### What this module cannot set
+### What this module cannot set
 
 Checked with provider 6.75.0 on 2026-12-25.
 
@@ -66,16 +90,16 @@ Checked with provider 6.75.0 on 2026-12-25.
 | Lists of allowed texts | Console or CLI | `ignore_words` of `data_identifiers` |
 | Show the found text in a finding | Console or CLI | |
 
-### Security & Compliance Guardrails
+## Security & Compliance Guardrails
 
 - Macie shows where personal data is, not the data itself.
 - An archived finding sends no message. Make `filters` with `archive = true` as narrow as possible.
 
-#### Key policy
+### Key policy
 
 The key of `results_export` needs `macie.amazonaws.com` with `kms:GenerateDataKey` and `kms:Encrypt`, as in the complete example.
 
-#### Baseline features
+### Baseline features
 
 | Feature | Behaviour |
 | --- | --- |
@@ -91,7 +115,7 @@ The key of `results_export` needs `macie.amazonaws.com` with `kms:GenerateDataKe
 | Secrets | None. |
 | Cost | For each bucket, and for each GB that a job reads. No job by default. |
 
-#### Alerts
+### Alerts
 
 | Event | You get a message when |
 | --- | --- |
@@ -107,137 +131,20 @@ The key of `results_export` needs `macie.amazonaws.com` with `kms:GenerateDataKe
 
 Checked on 2026-12-25: no resource is deprecated in provider 6.75.0. The sandbox test has not run in AWS yet.
 
-## Usage Examples
+## Usage Example
 
-### Minimal Working Example
-
-```hcl
-provider "aws" {
-  region = "eu-west-1"
-}
-
-module "macie" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/macie?ref=<version>"
-
-  application = "shop"
-  environment = "dev"
-  name        = "main"
-}
-```
-
-### Complete Production Example
+The code: [`examples/main.tf`](examples/main.tf).
 
 Two repeated jobs, an own pattern, an export, a filter, new accounts of the organization and alerts.
 
 These cannot be combined: `buckets` or `buckets_of_accounts` with `bucket_tags`.
-
-```hcl
-provider "aws" {
-  region = "eu-west-1"
-}
-
-module "kms" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "personal-data"
-  service_principals = {
-    macie = {
-      service         = "macie.amazonaws.com"
-      actions         = ["kms:GenerateDataKey", "kms:Encrypt"]
-      source_accounts = ["111122223333"]
-    }
-
-    events = {
-      service            = "events.amazonaws.com"
-      actions            = ["kms:GenerateDataKey", "kms:Decrypt"]
-      encryption_context = { "aws:sns:topicArn" = "arn:aws:sns:eu-west-1:111122223333:shop-prod-personal-data" }
-    }
-  }
-}
-
-module "results" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/s3/standard?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "macie-results"
-  kms_key_arn = module.kms.arn
-
-  policy_statements = module.macie.bucket_policy_statements
-}
-
-module "alerts" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "personal-data"
-  kms_key_arn = module.kms.arn
-
-  policy_statements = {
-    EventBridge = {
-      actions            = ["SNS:Publish"]
-      service_principals = ["events.amazonaws.com"]
-      conditions         = [{ test = "StringEquals", variable = "aws:SourceAccount", values = ["111122223333"] }]
-    }
-  }
-}
-
-module "macie" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/macie?ref=<version>"
-
-  application    = "shop"
-  environment    = "prod"
-  name           = "main"
-  results_export = { bucket_name = module.results.ready.name, kms_key_arn = module.kms.arn, prefix = "macie" }
-
-  data_identifiers = {
-    customer-number = {
-      regex        = "SHOP-[0-9]{8}"
-      description  = "Our customer number"
-      keywords     = ["customer", "account"]
-      ignore_words = ["SHOP-00000000"]
-    }
-  }
-
-  jobs = {
-    uploads = {
-      description     = "New uploads, every week"
-      buckets         = ["shop-prod-uploads"]
-      every           = "week"
-      on_weekday      = "SUNDAY"
-      skip_extensions = ["png", "jpg"]
-      identifiers     = ["customer-number"]
-    }
-
-    tagged = {
-      bucket_tags    = { Data = "unknown" }
-      every          = "month"
-      sample_percent = 20
-    }
-  }
-
-  filters = {
-    test-data = {
-      archive  = true
-      criteria = { "resourcesAffected.s3Bucket.name" = { eq = ["shop-prod-test-data"] } }
-    }
-  }
-
-  organization = { auto_enable = true }
-
-  alerts = { security = { sns_topic_arn = module.alerts.arn } }
-}
-```
 
 ## Inputs Specification
 
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | --- |
 | `application` | First part of every name. | `string` | `**Required**` | Yes |
-| `environment` | `dev`, `staging` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
+| `environment` | `sandbox`, `dev`, `test`, `qa`, `uat`, `staging`, `preprod` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
 | `name` | Last part of every name. | `string` | `**Required**` | Yes |
 | `tags` | Extra tags, at most 46. | `map(string)` | `{}` | No |
 | `enabled` | `false` pauses Macie. | `bool` | `true` | No |

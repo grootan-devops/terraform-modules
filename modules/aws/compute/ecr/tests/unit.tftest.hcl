@@ -89,7 +89,7 @@ run "defaults_and_overrides" {
         immutable_tags             = false
         keep_last                  = 5
         pull_from                  = []
-        pull_from_organization_id  = "o-abcdefghij"
+        pull_from_organization_ids = ["o-klmnopqrst", "o-abcdefghij"]
         archive_unused_after_days  = 60
         delete_archived_after_days = 90
         force_delete               = true
@@ -122,12 +122,12 @@ run "defaults_and_overrides" {
   }
 
   assert {
-    condition     = jsondecode(aws_ecr_repository_policy.this["api"].policy).Statement[0].Principal.AWS == ["arn:aws:iam::444455556666:root"] && [for statement in jsondecode(aws_ecr_repository_policy.this["nginx"].policy).Statement : statement.Sid] == ["Pull", "Push", "PullByLambda"] && [for statement in jsondecode(aws_ecr_repository_policy.this["team/worker"].policy).Statement : statement.Sid] == ["PullFromOrganization"]
+    condition     = jsondecode(aws_ecr_repository_policy.this["api"].policy).Statement[0].Principal.AWS == ["arn:aws:iam::444455556666:root"] && [for statement in jsondecode(aws_ecr_repository_policy.this["nginx"].policy).Statement : statement.Sid] == ["Pull", "Push", "PullByLambda"] && [for statement in jsondecode(aws_ecr_repository_policy.this["team/worker"].policy).Statement : statement.Sid] == ["PullFromOrganizations"]
     error_message = "Access must follow defaults and overrides, and an empty list removes a default."
   }
 
   assert {
-    condition     = jsondecode(aws_ecr_repository_policy.this["team/worker"].policy).Statement[0].Condition.StringEquals["aws:PrincipalOrgID"] == "o-abcdefghij" && jsondecode(aws_ecr_repository_policy.this["nginx"].policy).Statement[2].Condition.ArnLike["aws:SourceArn"] == ["arn:aws:lambda:*:444455556666:function:*"]
+    condition     = jsondecode(aws_ecr_repository_policy.this["team/worker"].policy).Statement[0].Condition.StringEquals["aws:PrincipalOrgID"] == ["o-abcdefghij", "o-klmnopqrst"] && jsondecode(aws_ecr_repository_policy.this["nginx"].policy).Statement[2].Condition.ArnLike["aws:SourceArn"] == ["arn:aws:lambda:*:444455556666:function:*"]
     error_message = "Organization and Lambda must be limited by a condition."
   }
 }
@@ -221,7 +221,7 @@ run "environment_fails" {
   command = plan
 
   variables {
-    environment = "qa"
+    environment = "production"
   }
 
   expect_failures = [var.environment]
@@ -321,7 +321,7 @@ run "defaults_organization_fails" {
   command = plan
 
   variables {
-    defaults = { pull_from_organization_id = "x" }
+    defaults = { pull_from_organization_ids = ["x"] }
   }
 
   expect_failures = [var.defaults]
@@ -430,7 +430,7 @@ run "repository_organization_fails" {
 
   variables {
     kms_key_arn  = "arn:aws:kms:eu-west-1:111122223333:key/11111111-1111-4111-8111-111111111111"
-    repositories = { api = { pull_from_organization_id = "x" } }
+    repositories = { api = { pull_from_organization_ids = ["x"] } }
   }
 
   expect_failures = [var.repositories]

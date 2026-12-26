@@ -20,13 +20,13 @@ variable "application" {
 }
 
 variable "environment" {
-  description = "Environment label: dev, staging or prod. A label only; no default or setting depends on it."
+  description = "Environment label: sandbox, dev, test, qa, uat, staging, preprod or prod. A label only; no default or setting depends on it."
   type        = string
   nullable    = false
 
   validation {
-    condition     = contains(["dev", "staging", "prod"], var.environment)
-    error_message = "environment must be one of dev, staging or prod. Got \"${var.environment}\"."
+    condition     = contains(["sandbox", "dev", "test", "qa", "uat", "staging", "preprod", "prod"], var.environment)
+    error_message = "environment must be sandbox, dev, test, qa, uat, staging, preprod or prod. Got \"${var.environment}\"."
   }
 }
 
@@ -282,7 +282,7 @@ variable "metric_filters" {
 }
 
 variable "subscription_filters" {
-  description = "Subscription filters keyed by a stable key; each is named <application>-<environment>-<name>-<key>. destination_arn is a Kinesis stream, Firehose stream, Lambda function or CloudWatch Logs destination. role_arn is required for Kinesis and Firehose and must be null for Lambda and Logs destinations. Kinesis, Firehose and Lambda destinations must be in the caller's account; a Logs destination must be in the log group's Region. distribution applies to Kinesis destinations only. Needs log_group_class STANDARD. At most 5."
+  description = "Subscription filters keyed by a stable key; each is named <application>-<environment>-<name>-<key>. destination_arn is a Kinesis stream, Firehose stream, Lambda function or CloudWatch Logs destination. role_arn is required for Kinesis and Firehose and must be null for Lambda; a Logs destination needs it only when it allows your account through its organization. Kinesis, Firehose and Lambda destinations must be in the caller's account; a Logs destination must be in the log group's Region. distribution applies to Kinesis destinations only. Needs log_group_class STANDARD. At most 5."
   type = map(object({
     destination_arn           = string
     filter_pattern            = optional(string, "")
@@ -338,9 +338,9 @@ variable "subscription_filters" {
   validation {
     condition = alltrue([
       for filter in values(var.subscription_filters) :
-      can(regex("^arn:aws[a-z-]*:(kinesis|firehose):", filter.destination_arn)) ? filter.role_arn != null : filter.role_arn == null
+      can(regex("^arn:aws[a-z-]*:logs:", filter.destination_arn)) || (can(regex("^arn:aws[a-z-]*:(kinesis|firehose):", filter.destination_arn)) ? filter.role_arn != null : filter.role_arn == null)
     ])
-    error_message = "subscription_filters[*].role_arn is required for Kinesis and Firehose destinations and must be null for Lambda and Logs destinations. Wrong on: ${join(", ", [for key, filter in var.subscription_filters : "${key} (${try(split(":", filter.destination_arn)[2], "unrecognised")} destination, role_arn ${filter.role_arn == null ? "not given" : "given"})" if(can(regex("^arn:aws[a-z-]*:(kinesis|firehose):", filter.destination_arn)) ? filter.role_arn == null : filter.role_arn != null)])}."
+    error_message = "subscription_filters[*].role_arn is required for Kinesis and Firehose destinations and must be null for Lambda. Wrong on: ${join(", ", [for key, filter in var.subscription_filters : "${key} (${try(split(":", filter.destination_arn)[2], "unrecognised")} destination, role_arn ${filter.role_arn == null ? "not given" : "given"})" if !can(regex("^arn:aws[a-z-]*:logs:", filter.destination_arn)) && (can(regex("^arn:aws[a-z-]*:(kinesis|firehose):", filter.destination_arn)) ? filter.role_arn == null : filter.role_arn != null)])}."
   }
 
   validation {

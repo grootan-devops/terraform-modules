@@ -40,9 +40,9 @@ locals {
     }
   }
 
-  principal_condition_key = var.organization_id == null ? "aws:PrincipalAccount" : "aws:PrincipalOrgID"
-  resource_condition_key  = var.organization_id == null ? "aws:ResourceAccount" : "aws:ResourceOrgID"
-  own_identifier          = var.organization_id == null ? data.aws_caller_identity.current.account_id : var.organization_id
+  principal_condition_key = length(var.organization_ids) == 0 ? "aws:PrincipalAccount" : "aws:PrincipalOrgID"
+  resource_condition_key  = length(var.organization_ids) == 0 ? "aws:ResourceAccount" : "aws:ResourceOrgID"
+  own_identifier          = length(var.organization_ids) == 0 ? [data.aws_caller_identity.current.account_id] : sort(var.organization_ids)
 
   anonymous_caller_services = "\\.(execute-api|appsync-api|cognito-idp|cognito-identity)(-fips)?$"
   federated_caller_services = "\\.sts(-fips)?$"
@@ -79,9 +79,10 @@ locals {
     )
   }
 
-  module_security_group = length(var.security_group.ids) == 0 && anytrue([
-    for endpoint in values(var.endpoints) : contains(["Interface", "ServiceNetwork"], endpoint.type) && length(endpoint.security_group_ids) == 0
-  ])
+  module_security_group = length(var.security_group.ids) == 0 && anytrue(concat(
+    [for endpoint in values(var.endpoints) : contains(["Interface", "ServiceNetwork"], endpoint.type) && length(endpoint.security_group_ids) == 0],
+    [for endpoint in values(var.opensearch_endpoints) : length(endpoint.security_group_ids) == 0],
+  ))
 
   notification_endpoints = var.notifications == null ? [] : [
     for key, endpoint in var.endpoints : key if contains(["Interface", "GatewayLoadBalancer"], endpoint.type)
@@ -147,4 +148,23 @@ locals {
       period              = 300
     } if var.alarms.create && !contains(var.alarms.disabled, key) && (alarm.threshold != null || contains(keys(var.alarms.thresholds), key))
   }
+}
+
+locals {
+  opensearch_kinds = { for label, endpoint in var.opensearch_endpoints : label => split(":", endpoint.arn)[2] }
+
+  data_endpoints = merge(
+    { for label, endpoint in var.opensearch_endpoints : label => { subnet_ids = endpoint.subnet_ids, security_group_ids = endpoint.security_group_ids } },
+    { for label, endpoint in var.redshift_endpoints : label => { subnet_ids = endpoint.subnet_ids, security_group_ids = endpoint.security_group_ids } },
+  )
+  data_endpoint_subnets = { for label, endpoint in local.data_endpoints : label => endpoint.subnet_ids != null ? endpoint.subnet_ids : var.subnet_ids }
+  data_endpoint_groups = {
+    for label, endpoint in local.data_endpoints : label => (
+      length(endpoint.security_group_ids) > 0 ? values(endpoint.security_group_ids) :
+      length(var.security_group.ids) > 0 ? values(var.security_group.ids) :
+      [module.security_group[0].id]
+    )
+  }
+
+  redshift_endpoint_names = { for label in keys(var.redshift_endpoints) : label => length("${local.rendered_name}-${label}") <= 30 ? "${local.rendered_name}-${label}" : "${trimsuffix(substr("${local.rendered_name}-${label}", 0, 23), "-")}-${substr(md5("${local.rendered_name}-${label}"), 0, 6)}" }
 }

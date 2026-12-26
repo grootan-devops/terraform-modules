@@ -4,7 +4,40 @@ A web ACL that stops bad requests before they reach your app. It protects load b
 
 With only the required inputs you get three rule sets of AWS that block the usual attacks, known bad requests and known bad addresses. Add addresses, countries, rate limits and own rules with short inputs.
 
-### Architecture & Managed Resources
+## At a glance
+
+| Fact | Value |
+| --- | --- |
+| Layer | `app` |
+| Create it | One for all load balancers and APIs of an environment that take the same rules |
+| Price while idle | Each web ACL and each rule by the month |
+
+## Connects to
+
+| Input | From | What for |
+| --- | --- | --- |
+| `association_arns` | `network/load-balancer` `arn`, `integration/api-gateway/rest` `stage_arn`, `integration/appsync/graphql` `arn`, `integration/appsync/events` `arn`, `security/cognito` `arn` | What it protects. CloudFront takes the `arn` of the web ACL itself |
+| `kms_key_arn` | `security/kms` `arn` | Encrypts the log |
+| `logs.destination.arn` | `analytics/firehose` `arn`, `storage/s3/standard` `arn` | The log somewhere else. Set `stream_name` or `bucket_name` there: the name must start with `aws-waf-logs-` |
+| `alarms.sns_topic_arn` | `integration/sns` `arn` | Who gets the alarms |
+
+## Used by
+
+| Output | Goes to |
+| --- | --- |
+| `arn` | `integration/api-gateway/rest` `web_acl.arn`, `integration/appsync/events` `web_acl.arn`, `integration/appsync/graphql` `web_acl.arn`, `network/cloudfront` `web_acl_arn` |
+
+## Values by environment
+
+| Input | dev | uat | preprod | prod |
+| --- | --- | --- | --- | --- |
+| `logs.create` | `true` | `true` | `true` | `true` |
+| `logs.retention_in_days` | `3` | `14` | `30` | `90` |
+| `alarms.create` | `false` | `true` | `true` | `true` |
+
+The rules are the same in every environment, so that a rule that blocks your app shows up in dev and not in prod.
+
+## Architecture & Managed Resources
 
 ```mermaid
 flowchart LR
@@ -25,7 +58,7 @@ flowchart LR
 | --- | --- | --- |
 | `aws_wafv2_web_acl.this` | Once | `scope`, `default_action`, `token_domains`, `body_limit_kb` |
 | `aws_wafv2_web_acl_rule.managed["<set>"]` | One per entry | `managed_rules` |
-| `aws_wafv2_rule_group.own`, `aws_wafv2_web_acl_rule.own` | With an own rule | `allowed_ips`, `blocked_ips`, countries, `rate_limits`, `rules`, `block_page` |
+| `aws_wafv2_rule_group.own`, `aws_wafv2_web_acl_rule.own` | With an own rule | `allowed_ips`, `blocked_ips`, countries, `rate_limits`, `rules`, `upload_paths`, `block_page` |
 | `aws_wafv2_ip_set.this["<list>"]` | One per list and IP version | `allowed_ips`, `blocked_ips`, `ip_sets` |
 | `aws_wafv2_web_acl_rule.rule_group["<label>"]` | One per entry | `rule_groups` |
 | `aws_wafv2_web_acl_association.this["<label>"]` | One per entry | `association_arns` |
@@ -33,17 +66,17 @@ flowchart LR
 | `aws_wafv2_api_key.this` | Off | `captcha_key_domains` |
 | Alarms, by [`alarm`](../../observability/cloudwatch/alarm/README.md) | Off | `alarms` |
 
-#### In which order
+### In which order
 
 1. `allowed_ips`: they get in, and nothing else is checked.
 2. `blocked_ips`, `blocked_countries` or `only_countries`
 3. `rate_limits`, by name
-4. `rules`, by `priority`
+4. `rules`, by `priority`, and last the one of `upload_paths`
 5. `managed_rules`
 6. `rule_groups`, by `priority`
 7. `default_action`
 
-#### Rule sets of AWS
+### Rule sets of AWS
 
 | Name | Stops | Units |
 | --- | --- | --- |
@@ -64,14 +97,17 @@ flowchart LR
 | `bot_control` | Bots. **Paid** | 50 |
 
 - **Start with `count_only = true`** for a new set in production. Look at the sampled requests for some days, then remove it.
-- `common` blocks bodies above 8 KB (`SizeRestrictions_BODY`). For uploads use `actions = { SizeRestrictions_BODY = "count" }`.
+- **Uploads:** `common` blocks every body above 8 KB with a 403, also long JSON. Name the paths that may take more: `upload_paths = ["/upload"]`.
+  Everywhere else large bodies stay blocked, and all other rules still count on these paths. They read only the first part of a file, so test with
+  real files. When a rule stops good files, turn off only this rule in `actions`, such as `CrossSiteScripting_BODY = "count"`. Files can also
+  go directly into S3 with a presigned URL: then they never pass WAF.
 - A wrong rule name in `actions` is ignored by AWS without a message. Copy it from the [list](https://docs.aws.amazon.com/waf/latest/developerguide/aws-managed-rule-groups-list.html).
 - **Units:** up to 1500 are in the price, 5000 is the limit. `own_rules_capacity` counts too, 500 by default. The plan stops above 5000.
 
 Settings of the paid sets: `bot_control = { level = "COMMON" | "TARGETED", machine_learning }`, `anti_ddos = { block_sensitivity, challenge, challenge_sensitivity }`, and `login = { path, payload, username_field, password_field, email_field, registration_page }`
 for `account_takeover` and `account_creation`.
 
-#### Own rules
+### Own rules
 
 | `field` | `compare` | `values` |
 | --- | --- | --- |
@@ -85,11 +121,11 @@ All conditions of a rule must match. `not = true` turns one around. For "this or
 
 Actions: `block`, `allow`, `count`, `captcha` (a puzzle) and `challenge` (a silent check of the browser). `captcha` and `challenge` cost extra per request and work only for browsers, not for apps and APIs.
 
-#### CloudFront
+### CloudFront
 
 Call the module with `scope = "cloudfront"` and a provider in us-east-1. Leave out `association_arns`, and give the output `arn` to the distribution.
 
-#### Accounts and Regions
+### Accounts and Regions
 
 | Need | How |
 | --- | --- |
@@ -98,29 +134,30 @@ Call the module with `scope = "cloudfront"` and a provider in us-east-1. Leave o
 | Create it in another Region | `providers = { aws = aws.<alias> }`. One for each Region, or one for CloudFront |
 | Copy it to other Regions | Not supported by AWS. Call the module again |
 
-#### What this module cannot set
+### What this module cannot set
 
 Checked with provider 6.75.0 on 2026-12-24.
 
 | Setting | How to set it | Recommendation |
 | --- | --- | --- |
 | Rules over all accounts of an organization | AWS Firewall Manager | |
+| More than 8 KB of a body behind a load balancer | `aws wafv2 update-web-acl --association-config`, up to 64 KB. The provider has no field for it yet | Leave it at 8. The next change by Terraform may take it back |
 
 Not covered: payments by bots (`monetization_config`), hiding data in samples (`data_protection_config`), and the answer check of the login sets.
 
-#### What Terraform does not show
+### What Terraform does not show
 
 - **A change that somebody makes by hand in the rule group of your own rules.** The provider does not compare it. The next change of an own rule writes everything again.
 - Rules that somebody added to the web ACL by hand. The module ignores changes of `rule` there, because each rule is a resource of its own. This is what the provider recommends.
 
-### Security & Compliance Guardrails
+## Security & Compliance Guardrails
 
 - `/0` is refused in every list: it would let everybody in, or nobody.
 - `client_ip_header` believes a header that everybody can write. Use it only when the app cannot be reached without your proxy.
 - The log hides `authorization` and `cookie`.
 - An address that is allowed skips all rules, also the ones against attacks.
 
-#### Baseline features
+### Baseline features
 
 | Feature | Behaviour |
 | --- | --- |
@@ -145,182 +182,20 @@ Not covered: payments by bots (`monetization_config`), hiding data in samples (`
 
 Checked on 2026-12-24: no argument used here is deprecated in provider 6.75.0. Only the old WAF Classic is shut down; this is the new WAF. The sandbox test has not run in AWS yet.
 
-## Usage Examples
+## Usage Example
 
-### Minimal Working Example
-
-```hcl
-provider "aws" {
-  region = "eu-west-1"
-}
-
-module "waf" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/waf?ref=<version>"
-
-  application = "shop"
-  environment = "dev"
-  name = "web"
-  association_arns = {
-    web = "arn:aws:elasticloadbalancing:eu-west-1:111122223333:loadbalancer/app/shop-dev-web/0123456789abcdef"
-  }
-}
-```
-
-### Complete Production Example
+The code: [`examples/main.tf`](examples/main.tf).
 
 A web ACL for a load balancer with every kind of own rule, and one for CloudFront.
 
 These cannot be combined: `blocked_countries` and `only_countries`; `scope = "cloudfront"` and `association_arns`; `logs.destination` and `kms_key_arn`.
-
-```hcl
-provider "aws" {
-  region = "eu-west-1"
-}
-
-provider "aws" {
-  alias = "us_east_1"
-  region = "us-east-1"
-}
-
-module "kms" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name = "waf"
-
-  service_principals = {
-    alarms = {
-      service         = "cloudwatch.amazonaws.com"
-      actions         = ["kms:GenerateDataKey", "kms:Decrypt"]
-      source_accounts = ["111122223333"]
-    }
-  }
-
-  key_policy_statements = {
-    logs = {
-      principals = { Service = ["logs.eu-west-1.amazonaws.com"] }
-      actions    = ["kms:Encrypt", "kms:Decrypt", "kms:ReEncryptFrom", "kms:ReEncryptTo", "kms:GenerateDataKey", "kms:GenerateDataKeyWithoutPlaintext", "kms:DescribeKey"]
-      conditions = [{ test = "ArnLike", variable = "kms:EncryptionContext:aws:logs:arn", values = ["arn:aws:logs:eu-west-1:111122223333:log-group:aws-waf-logs-shop-prod-*"] }]
-    }
-  }
-}
-
-module "alerts" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name = "waf-alerts"
-  kms_key_arn = module.kms.arn
-  publishers = { alarms = "arn:aws:cloudwatch:eu-west-1:111122223333:alarm:*" }
-}
-
-module "load_balancer" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/load-balancer?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name = "web"
-  type = "application"
-  public = true
-  subnet_ids = ["subnet-0123456789abcdef0", "subnet-0123456789abcdef1"]
-  security_group_ids = ["sg-0123456789abcdef0"]
-  certificate_arn = "arn:aws:acm:eu-west-1:111122223333:certificate/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
-  listeners = { https = { port = 443, response = { status = 200, body = "ok" } } }
-}
-
-module "waf" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/waf?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name = "web"
-  tags = { Team = "security" }
-  kms_key_arn = module.kms.arn
-  association_arns = { web = module.load_balancer.arn }
-  allowed_ips = ["203.0.113.0/24"]
-  blocked_ips = ["198.51.100.7/32"]
-  blocked_countries = ["KP"]
-  ip_sets = { office = ["203.0.113.0/24", "2001:db8::/32"] }
-  own_rules_capacity = 500
-  token_domains = ["example.com"]
-  block_page = { body = "<h1>Not allowed</h1>" }
-
-  managed_rules = {
-    ip_reputation    = {}
-    known_bad_inputs = {}
-    common           = { actions = { SizeRestrictions_BODY = "count" } }
-    sql_database     = {}
-    php              = { count_only = true }
-  }
-
-  rate_limits = {
-    everybody = { limit = 2000 }
-    login     = { limit = 50, window_seconds = 60, paths = ["/login", "/reset"], action = "captcha" }
-  }
-
-  rules = {
-    admin-only-from-office = {
-      priority = 10
-      conditions = [
-        { field = "path", compare = "starts_with", values = ["/admin"] },
-        { field = "ip", values = ["office"], not = true },
-      ]
-    }
-    count-tools = {
-      priority   = 20
-      action     = "count"
-      labels     = ["tool"]
-      conditions = [{ field = "header:user-agent", compare = "contains", values = ["curl", "python"] }]
-    }
-    no-tools-at-checkout = {
-      priority = 30
-      action   = "challenge"
-      conditions = [
-        { field = "label", values = ["tool"] },
-        { field = "path", compare = "equals", values = ["/checkout"] },
-      ]
-    }
-  }
-
-  logs = {
-    create            = true
-    retention_in_days = 3
-    actions           = ["BLOCK", "COUNT", "CAPTCHA", "CHALLENGE"]
-    hidden_headers    = ["authorization", "cookie", "x-api-key"]
-  }
-
-  alarms = {
-    create        = true
-    sns_topic_arn = module.alerts.arn
-    thresholds    = { blocked_requests = 1000 }
-  }
-}
-
-module "cloudfront_waf" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/waf?ref=<version>"
-  providers = { aws = aws.us_east_1 }
-
-  application = "shop"
-  environment = "prod"
-  name = "cdn"
-  scope = "cloudfront"
-
-  managed_rules = {
-    ip_reputation    = {}
-    known_bad_inputs = {}
-    common           = {}
-  }
-}
-```
 
 ## Inputs Specification
 
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | --- |
 | `application` | First part of every name. | `string` | `**Required**` | Yes |
-| `environment` | `dev`, `staging` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
+| `environment` | `sandbox`, `dev`, `test`, `qa`, `uat`, `staging`, `preprod` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
 | `name` | Last part of every name. | `string` | `**Required**` | Yes |
 | `tags` | Extra tags, at most 46. | `map(string)` | `{}` | No |
 | `scope` | `regional` or `cloudfront`. | `string` | `"regional"` | No |
@@ -333,12 +208,13 @@ module "cloudfront_waf" {
 | `only_countries` | Only these get in. | `set(string)` | `[]` | No |
 | `rate_limits` | Name to `{ limit, window_seconds = 300, paths = [], action = "block" }`. | `map(object({...}))` | `{}` | No |
 | `rules` | Name to `{ priority, action = "block", labels = [], conditions }`. See [Own rules](#own-rules). | `map(object({...}))` | `{}` | No |
+| `upload_paths` | Paths that take bodies above 8 KB, by how they start, such as `/upload`. Blocked everywhere else. | `list(string)` | `[]` | No |
 | `ip_sets` | Key to ranges, for `rules`. | `map(list(string))` | `{}` | No |
 | `own_rules_capacity` | Room for your own rules. | `number` | `500` | No |
 | `rule_groups` | Label to `{ arn, priority, count_only = false }`. | `map(object({...}))` | `{}` | No |
 | `client_ip_header` | Header with the address of the visitor. | `string` | `null` | No |
 | `block_page` | `{ body, status = 403, content_type = "TEXT_HTML" }` for your own rules. | `object({...})` | `null` | No |
-| `body_limit_kb` | 16, 32, 48 or 64. Paid above 16. | `number` | `16` | No |
+| `body_limit_kb` | How much of a body WAF reads: 16, 32, 48 or 64. Paid above 16. A load balancer has 8. | `number` | `16` | No |
 | `token_domains` | Domains that share the token of captcha and challenge. | `set(string)` | `[]` | No |
 | `captcha_key_domains` | Domains that show the captcha on their own page. | `set(string)` | `[]` | No |
 | `logs` | `{ create = false, retention_in_days = 3, destination = { arn }, actions = [], hidden_headers = ["authorization", "cookie"], hide_query = false }`. | `object({...})` | `{}` | No |
@@ -379,8 +255,8 @@ module "cloudfront_waf" {
 
 ## AWS References
 
-- How rules work: https://docs.aws.amazon.com/waf/latest/developerguide/web-acl-processing.html
-- Rate limits: https://docs.aws.amazon.com/waf/latest/developerguide/waf-rule-statement-type-rate-based.html
-- Units: https://docs.aws.amazon.com/waf/latest/developerguide/aws-waf-capacity-units.html
-- Logs: https://docs.aws.amazon.com/waf/latest/developerguide/logging.html
-- Metrics: https://docs.aws.amazon.com/waf/latest/developerguide/waf-metrics.html
+- How rules work: <https://docs.aws.amazon.com/waf/latest/developerguide/web-acl-processing.html>
+- Rate limits: <https://docs.aws.amazon.com/waf/latest/developerguide/waf-rule-statement-type-rate-based.html>
+- Units: <https://docs.aws.amazon.com/waf/latest/developerguide/aws-waf-capacity-units.html>
+- Logs: <https://docs.aws.amazon.com/waf/latest/developerguide/logging.html>
+- Metrics: <https://docs.aws.amazon.com/waf/latest/developerguide/waf-metrics.html>

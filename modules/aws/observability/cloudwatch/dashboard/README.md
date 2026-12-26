@@ -11,7 +11,34 @@ Creates CloudWatch dashboards, and Contributor Insights rules to show on them.
 
 With only the required inputs it creates nothing.
 
-### Architecture & Managed Resources
+## At a glance
+
+| Fact | Value |
+| --- | --- |
+| Layer | `app` |
+| Create it | One for each app and environment |
+| Price while idle | Each dashboard by the month, after some free ones |
+
+## Connects to
+
+| Input | From | What for |
+| --- | --- | --- |
+| `dashboards[*].widgets[*].alarm_arns` | `observability/cloudwatch/alarm` `alarm_arns`, `compute/ecs` `alarm_arns`, `database/rds/aurora` `alarm_arns` | State of the alarms |
+| `dashboards[*].widgets[*].log_groups` | `observability/cloudwatch/log-group` `name` | Lines of the log |
+| `dashboards[*].widgets[*].metrics[*].expression` | `observability/cloudwatch/dashboard` `insight_rule_names` | The top list as a graph |
+| `insight_rules[*].log_groups` | `observability/cloudwatch/log-group` `name` | The logs behind the top list |
+
+## Used by
+
+| Output | Goes to |
+| --- | --- |
+| `insight_rule_names` | `observability/cloudwatch/alarm` `alarms[*].metric_queries[*].expression`, `observability/cloudwatch/dashboard` `dashboards[*].widgets[*].metrics[*].expression` |
+
+## Values by environment
+
+Make it in uat, preprod and prod with the same widgets. Dev can look at the console.
+
+## Architecture & Managed Resources
 
 ```mermaid
 flowchart LR
@@ -35,7 +62,7 @@ flowchart LR
 
 Dashboards and rules are named `<application>-<environment>-<name>-<key>`. AWS names the managed rules.
 
-#### Choosing inputs
+### Choosing inputs
 
 A dashboard has `widgets` or `body_json`. Each entry of `widgets` shows exactly one of these:
 
@@ -76,13 +103,13 @@ Each filter has a `field` and exactly one of `in`, `not_in`, `starts_with` (list
 
 **`managed_insight_rules`** need no log group. For a VPC endpoint service the templates are
 `VpcEndpointService-ActiveConnectionsByEndpointId-v1`,
-and the same with `Bytes`, `NewConnections` or `RstPackets`. `aws cloudwatch list-managed-insight-rules --resource-arn
-<arn>` lists them.
+and the same with `Bytes`, `NewConnections` or `RstPackets`.
+`aws cloudwatch list-managed-insight-rules --resource-arn <arn>` lists them.
 DynamoDB has its own switch on the table and does not use this module.
 
 **An alarm** on a rule uses the same `INSIGHT_RULE_METRIC`, see the complete example.
 
-#### Accounts and Regions
+### Accounts and Regions
 
 | Need | How |
 | --- | --- |
@@ -91,7 +118,7 @@ DynamoDB has its own switch on the table and does not use this module.
 | Create it in another Region | Rules: one call for each Region. A rule reads only log groups of its own Region. Dashboards: not needed, they belong to the whole account, and `region` of a widget or metric shows another Region. **Two calls with the same dashboard name in two Regions overwrite each other** |
 | Copy it to other Regions | Dashboards: not needed, every Region shows the same ones. Rules: not supported by AWS, call the module for each Region |
 
-#### Argument coverage
+### Argument coverage
 
 Every argument of the three resources in `hashicorp/aws` v6.75.0, and the input that sets it.
 
@@ -108,7 +135,7 @@ Every argument of the three resources in `hashicorp/aws` v6.75.0, and the input 
 | | `tags` | Built from the name, the key and `tags` |
 | All | `region` | Not an input: the provider's Region |
 
-#### What this module cannot set
+### What this module cannot set
 
 The Terraform provider has no argument for these settings (checked with 6.75.0 on 2026-12-23).
 
@@ -118,13 +145,13 @@ The Terraform provider has no argument for these settings (checked with 6.75.0 o
 | Sharing a dashboard with people who have no AWS account | Console, "Share dashboard" |
 | A rule that reads log lines after the `transformer` of the log group | `aws cloudwatch put-insight-rule --apply-on-transformed-logs` |
 
-#### What Terraform does not show
+### What Terraform does not show
 
 - A graph or report without data, because a dimension, field or log group is misspelled. AWS accepts any name: open it once.
 - A mistake inside `body_json` or a log query. AWS may accept it, and the widget then shows an error.
 - Old log lines. A rule reads only what arrives after it is created.
 
-### Security & Compliance Guardrails
+## Security & Compliance Guardrails
 
 - **Everyone who can read dashboards sees the text.** Do not put passwords in `text`, `log_query` or `body_json`. They
   are also in
@@ -135,7 +162,7 @@ The Terraform provider has no argument for these settings (checked with 6.75.0 o
 - A dashboard gives nobody access. Who opens it needs their own rights for the metrics, logs and alarms in it.
 - A rule reads log groups without a role or policy of yours.
 
-#### Baseline features
+### Baseline features
 
 | Feature | Behaviour |
 | --- | --- |
@@ -165,34 +192,9 @@ AWS charges for each dashboard above a free number, for the data that log querie
 each rule
 above the free one, and for each log line that matches a rule. The default quota is 100 rules in a Region.
 
-## Usage Examples
+## Usage Example
 
-### Minimal Working Example
-
-```hcl
-module "dashboard" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/observability/cloudwatch/dashboard?ref=<version>"
-
-  application = "orders"
-  environment = "prod"
-  name        = "api"
-
-  dashboards = {
-    overview = {
-      widgets = [
-        {
-          title = "Messages waiting"
-          metrics = [
-            { namespace = "AWS/SQS", name = "ApproximateNumberOfMessagesVisible", dimensions = { QueueName = "orders-prod-api" }, stat = "Maximum" },
-          ]
-        },
-      ]
-    }
-  }
-}
-```
-
-### Complete Production Example
+The code: [`examples/main.tf`](examples/main.tf).
 
 Everything from start to end: a KMS key, an SNS topic, two encrypted log groups, two alarms, three dashboards with every
 kind of
@@ -201,335 +203,12 @@ balancer and
 the VPC endpoint service exist already. `partner_calls` and the graph of account `444455556666` need the link of
 `cross-account-observability`.
 
-```hcl
-provider "aws" {
-  region = "us-east-1"
-}
-
-module "kms" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-
-  application = "orders"
-  environment = "prod"
-  name        = "monitoring"
-
-  service_principals = {
-    cloudwatch = {
-      service         = "cloudwatch.amazonaws.com"
-      actions         = ["kms:GenerateDataKey", "kms:Decrypt"]
-      source_accounts = ["111122223333"]
-    }
-  }
-
-  key_policy_statements = {
-    logs = {
-      principals = { Service = ["logs.us-east-1.amazonaws.com"] }
-      actions = [
-        "kms:Encrypt", "kms:Decrypt", "kms:ReEncryptFrom", "kms:ReEncryptTo", "kms:GenerateDataKey",
-        "kms:GenerateDataKeyWithoutPlaintext", "kms:DescribeKey",
-      ]
-      conditions = [
-        { test = "ArnLike", variable = "kms:EncryptionContext:aws:logs:arn", values = ["arn:aws:logs:us-east-1:111122223333:*"] },
-      ]
-    }
-  }
-}
-
-module "alerts" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
-
-  application = "orders"
-  environment = "prod"
-  name        = "alerts"
-  kms_key_arn = module.kms.arn
-
-  publishers = {
-    alarms = "arn:aws:cloudwatch:us-east-1:111122223333:alarm:*"
-  }
-
-  subscriptions = {
-    chat = { endpoint_arn = "arn:aws:lambda:us-east-1:111122223333:function:orders-prod-chat" }
-  }
-}
-
-module "api_log" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/observability/cloudwatch/log-group?ref=<version>"
-
-  application       = "orders"
-  environment       = "prod"
-  name              = "api"
-  log_group_name    = "/orders/prod/api"
-  kms_key_arn       = module.kms.arn
-  retention_in_days = 90
-
-  metric_filters = {
-    errors = {
-      pattern          = "{ $.level = \"ERROR\" }"
-      metric_name      = "ErrorCount"
-      metric_namespace = "Orders/Api"
-      metric_value     = "1"
-      default_value    = 0
-      unit             = "Count"
-    }
-  }
-}
-
-module "web_log" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/observability/cloudwatch/log-group?ref=<version>"
-
-  application       = "orders"
-  environment       = "prod"
-  name              = "web"
-  log_group_name    = "/orders/prod/web"
-  kms_key_arn       = module.kms.arn
-  retention_in_days = 90
-}
-
-module "alarms" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/observability/cloudwatch/alarm?ref=<version>"
-
-  application   = "orders"
-  environment   = "prod"
-  name          = "api"
-  sns_topic_arn = module.alerts.arn
-
-  alarms = {
-    log_errors = {
-      description         = "The API logs errors. Open the dashboard orders-prod-api-logs."
-      namespace           = "Orders/Api"
-      metric_name         = "ErrorCount"
-      statistic           = "Sum"
-      period              = 300
-      evaluation_periods  = 1
-      comparison_operator = "GreaterThanThreshold"
-      threshold           = 10
-      treat_missing_data  = "notBreaching"
-    }
-
-    one_customer_fails = {
-      description         = "One customer has more than 100 failed requests in 5 minutes. Look at the rule failed_requests."
-      comparison_operator = "GreaterThanThreshold"
-      threshold           = 100
-      evaluation_periods  = 1
-      treat_missing_data  = "notBreaching"
-      metric_queries = {
-        top = {
-          expression  = "INSIGHT_RULE_METRIC('${module.dashboard.insight_rule_names["failed_requests"]}', 'MaxContributorValue')"
-          period      = 300
-          return_data = true
-        }
-      }
-    }
-  }
-}
-
-module "dashboard" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/observability/cloudwatch/dashboard?ref=<version>"
-
-  application = "orders"
-  environment = "prod"
-  name        = "api"
-
-  tags = {
-    CostCenter = "1234"
-  }
-
-  dashboards = {
-    overview = {
-      start = "-PT6H"
-
-      widgets = [
-        {
-          text   = "# Orders API\nErrors? Read the [runbook](https://wiki.example.com/orders)."
-          width  = 24
-          height = 2
-        },
-        {
-          title      = "Alarms"
-          alarm_arns = values(module.alarms.alarm_arns)
-          width      = 24
-          height     = 3
-        },
-        {
-          title  = "Errors in percent"
-          stat   = "Sum"
-          period = 60
-          y_min  = 0
-          lines  = [{ value = 5, label = "Limit" }]
-          metrics = [
-            { id = "errors", namespace = "AWS/ApplicationELB", name = "HTTPCode_Target_5XX_Count", dimensions = { LoadBalancer = "app/orders-prod/0123456789abcdef" }, visible = false },
-            { id = "requests", namespace = "AWS/ApplicationELB", name = "RequestCount", dimensions = { LoadBalancer = "app/orders-prod/0123456789abcdef" }, visible = false },
-            { expression = "100 * errors / requests", label = "Errors" },
-          ]
-        },
-        {
-          title = "Response time and requests"
-          metrics = [
-            { namespace = "AWS/ApplicationELB", name = "TargetResponseTime", dimensions = { LoadBalancer = "app/orders-prod/0123456789abcdef" }, stat = "p50", label = "Half of the requests" },
-            { namespace = "AWS/ApplicationELB", name = "TargetResponseTime", dimensions = { LoadBalancer = "app/orders-prod/0123456789abcdef" }, stat = "p99", label = "99 percent" },
-            { namespace = "AWS/ApplicationELB", name = "RequestCount", dimensions = { LoadBalancer = "app/orders-prod/0123456789abcdef" }, stat = "Sum", period = 60, label = "Requests", axis = "right" },
-          ]
-        },
-        {
-          title   = "Orders today"
-          view    = "singleValue"
-          stat    = "Sum"
-          period  = 86400
-          width   = 6
-          metrics = [{ namespace = "Orders", name = "OrdersPlaced" }]
-        },
-        {
-          title   = "CPU now"
-          view    = "gauge"
-          y_min   = 0
-          y_max   = 100
-          width   = 6
-          metrics = [{ namespace = "AWS/ECS", name = "CPUUtilization", dimensions = { ClusterName = "orders-prod", ServiceName = "api" } }]
-        },
-        {
-          title   = "Answers by kind"
-          view    = "timeSeries"
-          stat    = "Sum"
-          stacked = true
-          metrics = [
-            { namespace = "AWS/ApplicationELB", name = "HTTPCode_Target_2XX_Count", dimensions = { LoadBalancer = "app/orders-prod/0123456789abcdef" } },
-            { namespace = "AWS/ApplicationELB", name = "HTTPCode_Target_4XX_Count", dimensions = { LoadBalancer = "app/orders-prod/0123456789abcdef" } },
-            { namespace = "AWS/ApplicationELB", name = "HTTPCode_Target_5XX_Count", dimensions = { LoadBalancer = "app/orders-prod/0123456789abcdef" } },
-          ]
-        },
-        {
-          title  = "Queues in three places"
-          view   = "table"
-          stat   = "Maximum"
-          region = "us-east-1"
-          metrics = [
-            { namespace = "AWS/SQS", name = "ApproximateNumberOfMessagesVisible", dimensions = { QueueName = "orders-prod-api" }, label = "Here" },
-            { namespace = "AWS/SQS", name = "ApproximateNumberOfMessagesVisible", dimensions = { QueueName = "orders-prod-api" }, region = "us-west-2", label = "Second Region" },
-            { namespace = "AWS/SQS", name = "ApproximateNumberOfMessagesVisible", dimensions = { QueueName = "partner-prod-import" }, account_id = "444455556666", label = "Partner account" },
-          ]
-        },
-      ]
-    }
-
-    logs = {
-      start = "-PT3H"
-
-      widgets = [
-        {
-          title   = "Errors in the log"
-          view    = "bar"
-          stat    = "Sum"
-          metrics = [{ namespace = "Orders/Api", name = "ErrorCount" }]
-        },
-        {
-          title   = "Failed requests of the worst customer"
-          metrics = [{ expression = "INSIGHT_RULE_METRIC('${module.dashboard.insight_rule_names["failed_requests"]}', 'MaxContributorValue')", label = "Failed requests" }]
-        },
-        {
-          title      = "Log lines by level"
-          view       = "pie"
-          log_groups = [module.api_log.name]
-          log_query  = "stats count(*) by level"
-        },
-        {
-          title      = "Log lines over time"
-          view       = "timeSeries"
-          log_groups = [module.api_log.name, module.web_log.name]
-          log_query  = "stats count(*) by bin(5m)"
-        },
-        {
-          title      = "Last errors"
-          width      = 24
-          log_groups = [module.api_log.name]
-          log_query  = "fields @timestamp, @message | filter level = 'ERROR' | sort @timestamp desc | limit 20"
-        },
-      ]
-    }
-
-    functions = {
-      body_json = jsonencode({
-        variables = [
-          { type = "property", property = "FunctionName", inputType = "select", id = "function", label = "Function", visible = true, search = "{AWS/Lambda,FunctionName} MetricName=\"Errors\"", populateFrom = "FunctionName" },
-        ]
-        widgets = [
-          {
-            type       = "metric"
-            x          = 0
-            y          = 0
-            width      = 24
-            height     = 6
-            properties = { title = "Errors", region = "us-east-1", stat = "Sum", period = 300, metrics = [["AWS/Lambda", "Errors", "FunctionName", "orders-prod-import"]] }
-          },
-        ]
-      })
-    }
-  }
-
-  insight_rules = {
-    failed_requests = {
-      log_groups = [module.api_log.name]
-      keys       = ["$.customerId", "$.path"]
-      filters = [
-        { field = "$.status", greater_than = 499 },
-        { field = "$.path", not_in = ["/health"] },
-        { field = "$.customerId", is_present = true },
-      ]
-    }
-
-    bytes_by_customer = {
-      log_groups = ["/orders/prod/*"]
-      log_format = "JSON"
-      keys       = ["$.customerId"]
-      sum_of     = "$.bytesSent"
-      filters = [
-        { field = "$.method", in = ["GET", "POST"] },
-        { field = "$.path", starts_with = ["/orders", "/invoices"] },
-        { field = "$.status", less_than = 400 },
-        { field = "$.bytesSent", not_equal_to = 0 },
-      ]
-    }
-
-    pages_not_found = {
-      log_groups = [module.web_log.name]
-      log_format = "CLF"
-      clf_fields = { "5" = "request", "6" = "status" }
-      keys       = ["request"]
-      filters    = [{ field = "status", equal_to = 404 }]
-    }
-
-    partner_calls = {
-      log_group_arns = ["arn:aws:logs:us-east-1:444455556666:log-group:/partner/prod/import"]
-      keys           = ["$.operation"]
-      enabled        = false
-    }
-  }
-
-  managed_insight_rules = {
-    partner_service = {
-      resource_arn = "arn:aws:ec2:us-east-1:111122223333:vpc-endpoint-service/vpce-svc-0123456789abcdef0"
-      templates    = ["VpcEndpointService-BytesByEndpointId-v1", "VpcEndpointService-NewConnectionsByEndpointId-v1"]
-      enabled      = true
-    }
-  }
-}
-
-output "dashboard_names" {
-  description = "Name of each dashboard, by key."
-  value       = module.dashboard.dashboard_names
-}
-
-output "insight_rule_names" {
-  description = "Name of each insight rule, by key."
-  value       = module.dashboard.insight_rule_names
-}
-```
-
 ## Inputs Specification
 
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | --- |
 | `application` | First part of every name. Letters, digits, `_` and `-`. | `string` | `**Required**` | Yes |
-| `environment` | `dev`, `staging` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
+| `environment` | `sandbox`, `dev`, `test`, `qa`, `uat`, `staging`, `preprod` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
 | `name` | Third part of every name. Letters, digits, `_` and `-`. | `string` | `**Required**` | Yes |
 | `tags` | Extra tags for the rules, at most 46. `Application`, `Environment`, `Name` and `ManagedBy` always win. | `map(string)` | `{}` | No |
 | `dashboards` | Key to `{ widgets = [], body_json, start }`. Exactly one of `widgets` (at most 500) and `body_json`. See [Choosing inputs](#choosing-inputs). | `map(object({...}))` | `{}` | No |
@@ -594,10 +273,10 @@ three rules: one that counts, one that adds up, and one for web server logs. How
 
 ## AWS References
 
-- Dashboards: https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/CloudWatch_Dashboards.html
-- Dashboard body: https://docs.aws.amazon.com/AmazonCloudWatch/latest/APIReference/CloudWatch-Dashboard-Body-Structure.html
-- Contributor Insights: https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/ContributorInsights.html
-- Rule syntax: https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/ContributorInsights-RuleSyntax.html
+- Dashboards: <https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/CloudWatch_Dashboards.html>
+- Dashboard body: <https://docs.aws.amazon.com/AmazonCloudWatch/latest/APIReference/CloudWatch-Dashboard-Body-Structure.html>
+- Contributor Insights: <https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/ContributorInsights.html>
+- Rule syntax: <https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/ContributorInsights-RuleSyntax.html>
 - Alarms and graphs of rules:
-  https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/ContributorInsights-GraphReportData.html
-- VPC endpoint services: https://docs.aws.amazon.com/vpc/latest/privatelink/privatelink-cloudwatch-metrics.html
+  <https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/ContributorInsights-GraphReportData.html>
+- VPC endpoint services: <https://docs.aws.amazon.com/vpc/latest/privatelink/privatelink-cloudwatch-metrics.html>

@@ -10,13 +10,13 @@ variable "application" {
 }
 
 variable "environment" {
-  description = "Environment label: dev, staging or prod. No default depends on it. A change makes everything new."
+  description = "Environment label: sandbox, dev, test, qa, uat, staging, preprod or prod. No default depends on it. A change makes everything new."
   type        = string
   nullable    = false
 
   validation {
-    condition     = contains(["dev", "staging", "prod"], var.environment)
-    error_message = "environment must be dev, staging or prod. Got \"${var.environment}\"."
+    condition     = contains(["sandbox", "dev", "test", "qa", "uat", "staging", "preprod", "prod"], var.environment)
+    error_message = "environment must be sandbox, dev, test, qa, uat, staging, preprod or prod. Got \"${var.environment}\"."
   }
 }
 
@@ -516,6 +516,10 @@ variable "services" {
         file_system_arn  = string
         access_point_arn = string
       }))
+      s3_files = optional(object({
+        file_system_arn  = string
+        access_point_arn = string
+      }))
       ebs = optional(object({
         size_gib    = optional(number)
         snapshot_id = optional(string)
@@ -732,13 +736,18 @@ variable "services" {
   }
 
   validation {
-    condition     = length([for label, item in var.services : label if !(alltrue([for name, volume in item.volumes : can(regex("^[A-Za-z0-9][A-Za-z0-9_-]{0,62}$", name)) && (volume.efs == null || volume.ebs == null)]) && length([for volume in values(item.volumes) : volume if volume.ebs != null]) <= 1)]) == 0
-    error_message = "services volumes names take at most 63 letters, digits, _ and -. A volume is efs or ebs, not both, and AWS allows only one ebs for each copy. Invalid: ${join(", ", [for label, item in var.services : label if !(alltrue([for name, volume in item.volumes : can(regex("^[A-Za-z0-9][A-Za-z0-9_-]{0,62}$", name)) && (volume.efs == null || volume.ebs == null)]) && length([for volume in values(item.volumes) : volume if volume.ebs != null]) <= 1)])}."
+    condition     = length([for label, item in var.services : label if !(alltrue([for name, volume in item.volumes : can(regex("^[A-Za-z0-9][A-Za-z0-9_-]{0,62}$", name)) && length([for kind in [volume.efs, volume.s3_files, volume.ebs] : true if kind != null]) <= 1]) && length([for volume in values(item.volumes) : volume if volume.ebs != null]) <= 1)]) == 0
+    error_message = "services volumes names take at most 63 letters, digits, _ and -. A volume is one of efs, s3_files and ebs, and AWS allows only one ebs for each copy. Invalid: ${join(", ", [for label, item in var.services : label if !(alltrue([for name, volume in item.volumes : can(regex("^[A-Za-z0-9][A-Za-z0-9_-]{0,62}$", name)) && length([for kind in [volume.efs, volume.s3_files, volume.ebs] : true if kind != null]) <= 1]) && length([for volume in values(item.volumes) : volume if volume.ebs != null]) <= 1)])}."
   }
 
   validation {
     condition     = length([for label, item in var.services : label if !(alltrue([for volume in values(item.volumes) : volume.efs == null ? true : can(regex("^arn:aws[a-z-]*:elasticfilesystem:[a-z0-9-]+:[0-9]{12}:file-system/fs-[0-9a-f]+$", volume.efs.file_system_arn)) && can(regex("^arn:aws[a-z-]*:elasticfilesystem:[a-z0-9-]+:[0-9]{12}:access-point/fsap-[0-9a-f]+$", volume.efs.access_point_arn))]))]) == 0
     error_message = "services volumes efs needs the ARNs of an EFS file system and of an access point, both from storage/efs. Invalid: ${join(", ", [for label, item in var.services : label if !(alltrue([for volume in values(item.volumes) : volume.efs == null ? true : can(regex("^arn:aws[a-z-]*:elasticfilesystem:[a-z0-9-]+:[0-9]{12}:file-system/fs-[0-9a-f]+$", volume.efs.file_system_arn)) && can(regex("^arn:aws[a-z-]*:elasticfilesystem:[a-z0-9-]+:[0-9]{12}:access-point/fsap-[0-9a-f]+$", volume.efs.access_point_arn))]))])}."
+  }
+
+  validation {
+    condition     = length([for label, item in var.services : label if !(alltrue([for volume in values(item.volumes) : volume.s3_files == null ? true : can(regex("^arn:aws[a-z-]*:s3files:[a-z0-9-]+:[0-9]{12}:file-system/fs-[0-9a-f]{17,40}$", volume.s3_files.file_system_arn)) && can(regex("^arn:aws[a-z-]*:s3files:[a-z0-9-]+:[0-9]{12}:file-system/fs-[0-9a-f]{17,40}/access-point/fsap-[0-9a-f]{17,40}$", volume.s3_files.access_point_arn)) && startswith(volume.s3_files.access_point_arn, "${volume.s3_files.file_system_arn}/")]))]) == 0
+    error_message = "services volumes s3_files needs the ARN of a file system and of one of its access points, both from storage/s3/files. Invalid: ${join(", ", [for label, item in var.services : label if !(alltrue([for volume in values(item.volumes) : volume.s3_files == null ? true : can(regex("^arn:aws[a-z-]*:s3files:[a-z0-9-]+:[0-9]{12}:file-system/fs-[0-9a-f]{17,40}$", volume.s3_files.file_system_arn)) && can(regex("^arn:aws[a-z-]*:s3files:[a-z0-9-]+:[0-9]{12}:file-system/fs-[0-9a-f]{17,40}/access-point/fsap-[0-9a-f]{17,40}$", volume.s3_files.access_point_arn)) && startswith(volume.s3_files.access_point_arn, "${volume.s3_files.file_system_arn}/")]))])}."
   }
 
   validation {

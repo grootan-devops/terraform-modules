@@ -8,7 +8,35 @@ Shows if the network is the problem. It has three parts. **Each is off until you
 | Network Synthetic Monitor | `probe_monitors` | Does the line to my data centre work, over Direct Connect or VPN? | Nothing |
 | Network Flow Monitor | `flow_monitors` | Does the traffic between my instances, nodes, S3, DynamoDB and Regions work? | **An agent** on instances or EKS nodes |
 
-### Architecture & Managed Resources
+## At a glance
+
+| Fact | Value |
+| --- | --- |
+| Layer | `network` |
+| Create it | One for each environment whose network you must watch |
+| Price while idle | `probe_monitors` by the hour, the others by city or by size |
+
+## Connects to
+
+| Input | From | What for |
+| --- | --- | --- |
+| `internet_monitors[*].resource_arns` | `network/vpc` `arn`, `network/cloudfront` `arn`, `network/load-balancer` `arn` | What your users reach |
+| `internet_monitors[*].s3_delivery.bucket_name` | `storage/s3/standard` `ready` | All measurements |
+| `flow_scope.arn` | `observability/cloudwatch/network-monitoring` `flow_scope_arn` | Uses the scope of another call |
+| `kms_key_arn` | `security/kms` `arn` | Encrypts the logs |
+| `alarms.sns_topic_arn` | `integration/sns` `arn` | Who gets the alarms |
+
+## Used by
+
+| Output | Goes to |
+| --- | --- |
+| `flow_scope_arn` | `observability/cloudwatch/network-monitoring` `flow_scope.arn` |
+
+## Values by environment
+
+Only in prod. In uat and preprod turn a part on for a test, and off again.
+
+## Architecture & Managed Resources
 
 ```mermaid
 flowchart LR
@@ -42,7 +70,7 @@ AWS always writes the logs of an internet monitor, to `/aws/internet-monitor/<mo
 and `bySubdivision`. They cannot be turned off. The module creates these four log groups first, keeps the logs for 3 days and
 encrypts them with your key.
 
-#### Choosing inputs
+### Choosing inputs
 
 **`internet_monitors`: users on the internet**
 
@@ -106,9 +134,9 @@ the agent with Systems Manager on EC2 or as an add-on on EKS, and give the role 
 | Traffic of several accounts | `flow_scope = { targets = [...] }`, with this account in the list |
 
 **Get a message.** Use `alarms`, see [Alarms](#alarms). Internet Monitor also sends health events to EventBridge, with the
-source `aws.internetmonitor`, as in the [complete example](#complete-production-example).
+source `aws.internetmonitor`, as in the [complete example](examples/main.tf).
 
-#### Accounts and Regions
+### Accounts and Regions
 
 | Need | How |
 | --- | --- |
@@ -121,7 +149,7 @@ With an EKS cluster in a **shared** subnet, create the flow monitor in the accou
 of the
 cluster it stays empty.
 
-#### Argument coverage
+### Argument coverage
 
 Every argument of the five resources in `hashicorp/aws` v6.75.0, and the input that sets it.
 
@@ -148,7 +176,7 @@ Every argument of the five resources in `hashicorp/aws` v6.75.0, and the input t
 | Both of Flow Monitor | `timeouts` | Not an input: the provider waits 30 minutes |
 | All | `region` | Not an input: the provider's Region |
 
-#### What this module cannot set
+### What this module cannot set
 
 The Terraform provider has no resource or argument for these settings (checked with 6.75.0 on 2026-12-23).
 
@@ -160,14 +188,14 @@ The Terraform provider has no resource or argument for these settings (checked w
 | Flow: performance monitors | Console, or CloudFormation `AWS::NetworkFlowMonitor::PerformanceMonitor` | Remove them before you destroy the scope: AWS does not delete a scope in use |
 | Flow: trusted access and delegated administrator for CloudWatch | CloudWatch settings in the management account | Needed only for several accounts |
 
-#### What Terraform does not show
+### What Terraform does not show
 
 - Internet: whether AWS can write to the bucket or the log groups. The console shows a status of the monitor for that.
 - Probes: whether the destination answers. A wrong address gives 100% packet loss, not an error.
 - Flow: whether an agent runs and sends data. Look at "Workload insights" in the console.
 - Flow: a scope that already exists. AWS refuses the second one during apply.
 
-### Security & Compliance Guardrails
+## Security & Compliance Guardrails
 
 - No part reads your data. Internet Monitor stores cities, provider names and traffic numbers, no addresses of single users.
   Probes send only test packets. The flow agent sends numbers about TCP connections, not their content.
@@ -175,12 +203,12 @@ The Terraform provider has no resource or argument for these settings (checked w
 - AWS creates service-linked roles for probes (`AWSServiceRoleForNetworkMonitor`) and for flow monitors
   (`AWSServiceRoleForNetworkFlowMonitor`, and the same with `_Topology`).
 - **The bucket of `s3_delivery` needs a policy**, and its KMS key must be your own and allow `delivery.logs.amazonaws.com`.
-  The [complete example](#complete-production-example) has both. Without the policy AWS tries to add it to the bucket by
+  The [complete example](examples/main.tf) has both. Without the policy AWS tries to add it to the bucket by
   itself, and Terraform then sees a change that is not in your code.
 - **The key of the log groups must allow CloudWatch Logs**, `logs.<region>.amazonaws.com`, for the names
-  `/aws/internet-monitor/<monitor name>/*`, as in the [complete example](#complete-production-example). Without it the apply fails.
+  `/aws/internet-monitor/<monitor name>/*`, as in the [complete example](examples/main.tf). Without it the apply fails.
 
-#### Baseline features
+### Baseline features
 
 | Feature | Behaviour |
 | --- | --- |
@@ -213,294 +241,12 @@ sunset or shutdown lists.
 | Probes | Each subnet that you test from, by the hour, with up to four probes in it, and the metrics. No free part |
 | Flow Monitor | Each resource with an agent that sends data, and the metrics |
 
-## Usage Examples
+## Usage Example
 
-### Minimal Working Example
-
-```hcl
-terraform {
-  required_version = ">= 1.17.0"
-
-  required_providers {
-    aws = {
-      source  = "hashicorp/aws"
-      version = ">= 6.75.0"
-    }
-  }
-}
-
-provider "aws" {
-  region = "us-east-1"
-}
-
-module "network" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/observability/cloudwatch/network-monitoring?ref=<version>"
-
-  application = "orders"
-  environment = "dev"
-  name        = "net"
-  kms_key_arn = "arn:aws:kms:us-east-1:111122223333:key/0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
-
-  internet_monitors = {
-    web = { resource_arns = ["arn:aws:ec2:us-east-1:111122223333:vpc/vpc-0123456789abcdef0"] }
-  }
-}
-```
-
-### Complete Production Example
+The code: [`examples/main.tf`](examples/main.tf).
 
 All three parts, with the bucket, key, topic, alarms and health events they work with, and a second call that uses the same
 scope. All names and IDs are placeholders.
-
-```hcl
-terraform {
-  required_version = ">= 1.17.0"
-
-  required_providers {
-    aws = {
-      source  = "hashicorp/aws"
-      version = ">= 6.75.0"
-    }
-  }
-}
-
-provider "aws" {
-  region = "us-east-1"
-}
-
-module "kms" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-
-  application = "orders"
-  environment = "prod"
-  name        = "network"
-
-  key_policy_statements = {
-    logs = {
-      principals = { Service = ["logs.us-east-1.amazonaws.com"] }
-      actions = [
-        "kms:Encrypt", "kms:Decrypt", "kms:ReEncryptFrom", "kms:ReEncryptTo", "kms:GenerateDataKey",
-        "kms:GenerateDataKeyWithoutPlaintext", "kms:DescribeKey",
-      ]
-      conditions = [
-        { test = "ArnLike", variable = "kms:EncryptionContext:aws:logs:arn", values = ["arn:aws:logs:us-east-1:111122223333:log-group:/aws/internet-monitor/orders-prod-net-*"] },
-      ]
-    }
-  }
-
-  service_principals = {
-    log_delivery = {
-      service         = "delivery.logs.amazonaws.com"
-      actions         = ["kms:Encrypt", "kms:Decrypt", "kms:GenerateDataKey", "kms:DescribeKey"]
-      source_accounts = ["111122223333"]
-    }
-    alarms = {
-      service         = "cloudwatch.amazonaws.com"
-      actions         = ["kms:Decrypt", "kms:GenerateDataKey"]
-      source_accounts = ["111122223333"]
-    }
-    health_events = {
-      service            = "events.amazonaws.com"
-      actions            = ["kms:Decrypt", "kms:GenerateDataKey"]
-      encryption_context = { "aws:sns:topicArn" = "arn:aws:sns:us-east-1:111122223333:orders-prod-network-alerts" }
-    }
-  }
-}
-
-module "measurements" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/s3/standard?ref=<version>"
-
-  application = "orders"
-  environment = "prod"
-  name        = "measurements"
-  kms_key_arn = module.kms.arn
-  retention   = { delete_after_days = 90, delete_old_versions_after_days = 7 }
-
-  policy_statements = {
-    LogDeliveryAclCheck = {
-      actions           = ["s3:GetBucketAcl"]
-      resource_suffixes = [""]
-      principals        = [{ type = "Service", identifiers = ["delivery.logs.amazonaws.com"] }]
-      conditions        = [{ test = "StringEquals", variable = "aws:SourceAccount", values = ["111122223333"] }]
-    }
-    LogDeliveryWrite = {
-      actions           = ["s3:PutObject"]
-      resource_suffixes = ["/*"]
-      principals        = [{ type = "Service", identifiers = ["delivery.logs.amazonaws.com"] }]
-      conditions = [
-        { test = "StringEquals", variable = "aws:SourceAccount", values = ["111122223333"] },
-        { test = "StringEquals", variable = "s3:x-amz-acl", values = ["bucket-owner-full-control"] },
-      ]
-    }
-  }
-}
-
-module "alerts" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
-
-  application = "orders"
-  environment = "prod"
-  name        = "network-alerts"
-  kms_key_arn = module.kms.arn
-
-  publishers = {
-    alarms = "arn:aws:cloudwatch:us-east-1:111122223333:alarm:*"
-  }
-
-  policy_statements = {
-    HealthEvents = {
-      actions            = ["SNS:Publish"]
-      service_principals = ["events.amazonaws.com"]
-      conditions         = [{ test = "StringEquals", variable = "aws:SourceAccount", values = ["111122223333"] }]
-    }
-  }
-}
-
-module "network" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/observability/cloudwatch/network-monitoring?ref=<version>"
-
-  application = "orders"
-  environment = "prod"
-  name        = "net"
-
-  tags = {
-    Team = "network"
-  }
-
-  internet_monitors = {
-    web = {
-      resource_arns = [
-        "arn:aws:ec2:us-east-1:111122223333:vpc/vpc-0123456789abcdef0",
-        "arn:aws:cloudfront::111122223333:distribution/E1ABCDEFGHIJKL",
-      ]
-      traffic_percentage      = 100
-      max_city_networks       = 500
-      health_event_thresholds = { availability = 98, performance = 95 }
-      s3_delivery             = { bucket_name = module.measurements.ready.name, prefix = "web", enabled = true }
-    }
-    desktops = {
-      resource_arns = ["arn:aws:workspaces:us-east-1:111122223333:directory/d-0123456789"]
-      enabled       = false
-    }
-  }
-
-  internet_monitor_logs = { retention_in_days = 30 }
-  encryption            = "customer_key"
-  kms_key_arn           = module.kms.arn
-
-  probe_monitors = {
-    datacenter = {
-      aggregation_period = 30
-      probes = {
-        ping-a = {
-          source_subnet_arn = "arn:aws:ec2:us-east-1:111122223333:subnet/subnet-0123456789abcdef0"
-          destination       = "192.168.10.1"
-        }
-        ping-b = {
-          source_subnet_arn = "arn:aws:ec2:us-east-1:111122223333:subnet/subnet-0123456789abcdef1"
-          destination       = "192.168.10.1"
-        }
-        database-a = {
-          source_subnet_arn = "arn:aws:ec2:us-east-1:111122223333:subnet/subnet-0123456789abcdef0"
-          destination       = "192.168.20.15"
-          tcp_port          = 5432
-          packet_size       = 1400
-        }
-      }
-    }
-    datacenter-ipv6 = {
-      probes = {
-        ping = {
-          source_subnet_arn = "arn:aws:ec2:us-east-1:111122223333:subnet/subnet-0123456789abcdef0"
-          destination       = "2001:db8::10"
-        }
-      }
-    }
-  }
-
-  flow_scope = {
-    targets = [
-      { account_id = "111122223333" },
-      { account_id = "444455556666", region = "us-east-1" },
-    ]
-  }
-
-  flow_monitors = {
-    between-zones = {
-      local  = ["us-east-1a"]
-      remote = ["us-east-1b", "us-east-1c"]
-    }
-    storage = {
-      local  = ["arn:aws:ec2:us-east-1:111122223333:vpc/vpc-0123456789abcdef0", "arn:aws:eks:us-east-1:111122223333:cluster/orders-prod"]
-      remote = ["S3", "DynamoDB"]
-    }
-    to-europe = {
-      local  = ["us-east-1"]
-      remote = ["eu-west-1"]
-    }
-  }
-
-  alarms = {
-    create        = true
-    sns_topic_arn = module.alerts.arn
-    disabled      = ["desktops_availability", "desktops_performance"]
-
-    thresholds = {
-      datacenter_packet_loss = 2
-      datacenter_round_trip  = 20000
-      storage_timeouts       = 100
-      web_bytes_out          = 500000000000
-      web_bytes_in           = 100000000000
-      web_traffic_monitored  = 80
-    }
-  }
-}
-
-module "network_payments" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/observability/cloudwatch/network-monitoring?ref=<version>"
-
-  application = "payments"
-  environment = "prod"
-  name        = "net"
-
-  flow_scope = { arn = module.network.flow_scope_arn }
-
-  flow_monitors = {
-    all = { local = ["arn:aws:ec2:us-east-1:111122223333:subnet/subnet-0123456789abcdef2"] }
-  }
-}
-
-module "health_events" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/eventbridge/rules?ref=<version>"
-
-  application = "orders"
-  environment = "prod"
-  name        = "network"
-
-  rules = {
-    internet-health = {
-      description = "Internet Monitor health events"
-      pattern     = jsonencode({ source = ["aws.internetmonitor"] })
-      targets     = { alerts = { type = "sns", arn = module.alerts.arn } }
-    }
-  }
-}
-
-output "flow_scope_arn" {
-  description = "Scope for other calls in this account and Region."
-  value       = module.network.flow_scope_arn
-}
-
-output "alarm_arns" {
-  description = "ARN of each alarm."
-  value       = module.network.alarm_arns
-}
-
-output "probe_ids" {
-  description = "Probe IDs, to find their metrics."
-  value       = module.network.probe_ids
-}
-```
 
 - Nobody gets the messages yet: add `subscriptions` to the topic.
 - `TrafficMonitoredPercent` and the bucket tell you later if `max_city_networks` fits.
@@ -510,7 +256,7 @@ output "probe_ids" {
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | --- |
 | `application` | First part of the names. Letters, digits, `_` and `-`. | `string` | **Required** | Yes |
-| `environment` | `dev`, `staging` or `prod`. Changes no default. | `string` | **Required** | Yes |
+| `environment` | `sandbox`, `dev`, `test`, `qa`, `uat`, `staging`, `preprod` or `prod`. Changes no default. | `string` | **Required** | Yes |
 | `name` | Third part of the names. Letters, digits, `_` and `-`. | `string` | **Required** | Yes |
 | `tags` | Extra tags, at most 46. `Application`, `Environment`, `Name` and `ManagedBy` always win. | `map(string)` | `{}` | No |
 | `internet_monitors` | Label to `{ resource_arns, enabled = true, traffic_percentage = 100, max_city_networks = 100, health_event_thresholds = { availability = 95, performance = 95 }, s3_delivery = null }`. `resource_arns` takes 1 to 50. `s3_delivery` is `{ bucket_name, prefix = null, enabled = true }`. | `map(object({...}))` | `{}` | No |
@@ -561,7 +307,7 @@ Import: internet, probe and flow monitors by name, a probe by `<monitor name>,<p
 | No alarms | Nothing, or `create = false` |
 | All but one | `disabled = ["web_performance"]` |
 | Another limit | `thresholds = { datacenter_packet_loss = 2 }` |
-| A message | `sns_topic_arn`. The topic **and its KMS key** must allow `cloudwatch.amazonaws.com`, as in the [complete example](#complete-production-example) |
+| A message | `sns_topic_arn`. The topic **and its KMS key** must allow `cloudwatch.amazonaws.com`, as in the [complete example](examples/main.tf) |
 
 | Key | Goes off when | Default threshold |
 | --- | --- | --- |
@@ -616,21 +362,21 @@ TCP probe; the scope and two flow monitors. How to run it:
 
 ## AWS References
 
-- Internet Monitor: https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/CloudWatch-InternetMonitor.html
+- Internet Monitor: <https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/CloudWatch-InternetMonitor.html>
 - Internet Monitor prices and the limit of city-networks:
-  https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/CloudWatch-InternetMonitor.pricing.html
+  <https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/CloudWatch-InternetMonitor.pricing.html>
 - Internet Monitor delivery to S3:
-  https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/CloudWatch-IM-get-started.Publish-to-S3.html
-- Internet Monitor alarms: https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/CloudWatch-IM-create-alarm.html
-- Probes: https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/nw-monitor-how-it-works.html
-- Probe metrics: https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/cw-nwm-create-alarm.html
-- Probe prices: https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/pricing-nw.html
-- Flow Monitor: https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/CloudWatch-NetworkFlowMonitor-components.html
+  <https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/CloudWatch-IM-get-started.Publish-to-S3.html>
+- Internet Monitor alarms: <https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/CloudWatch-IM-create-alarm.html>
+- Probes: <https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/nw-monitor-how-it-works.html>
+- Probe metrics: <https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/cw-nwm-create-alarm.html>
+- Probe prices: <https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/pricing-nw.html>
+- Flow Monitor: <https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/CloudWatch-NetworkFlowMonitor-components.html>
 - Flow Monitor with several accounts:
-  https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/CloudWatch-NetworkFlowMonitor-multi-account.html
+  <https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/CloudWatch-NetworkFlowMonitor-multi-account.html>
 - Flow Monitor agents on EC2:
-  https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/CloudWatch-NetworkFlowMonitor-agents-ec2.html
+  <https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/CloudWatch-NetworkFlowMonitor-agents-ec2.html>
 - Flow Monitor metrics:
-  https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/CloudWatch-NetworkFlowMonitor-cw-metrics.html
+  <https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/CloudWatch-NetworkFlowMonitor-cw-metrics.html>
 - Flow Monitor prices:
-  https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/CloudWatch-NetworkFlowMonitor.pricing.html
+  <https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/CloudWatch-NetworkFlowMonitor.pricing.html>

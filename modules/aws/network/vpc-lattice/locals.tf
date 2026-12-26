@@ -29,7 +29,7 @@ locals {
 
   allowed_principal_arns = {
     for key, access in local.access : key => concat(
-      [for id in access.organization_id == null && length(access.account_ids) + length(access.principal_arns) == 0 ? [data.aws_caller_identity.current.account_id] : access.account_ids : "arn:${data.aws_partition.current.partition}:iam::${id}:root"],
+      [for id in length(access.organization_ids) + length(access.account_ids) + length(access.principal_arns) == 0 ? [data.aws_caller_identity.current.account_id] : access.account_ids : "arn:${data.aws_partition.current.partition}:iam::${id}:root"],
       access.principal_arns,
     )
   }
@@ -45,13 +45,13 @@ locals {
         } if length(arns) > 0
       ],
       [
-        for id in [access.organization_id] : {
-          Sid       = "AllowOrganization"
+        for ids in [sort(access.organization_ids)] : {
+          Sid       = "AllowOrganizations"
           Effect    = "Allow"
           Principal = "*"
           Action    = "vpc-lattice-svcs:Invoke"
-          Condition = { StringEquals = { "aws:PrincipalOrgID" = id } }
-        } if id != null
+          Condition = { StringEquals = { "aws:PrincipalOrgID" = ids } }
+        } if length(ids) > 0
       ],
     )
   }

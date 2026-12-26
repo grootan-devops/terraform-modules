@@ -6,7 +6,43 @@ its own, for EventBridge, SNS, Lambda or several other queues.
 With only the required inputs you get a standard queue with long polling that keeps messages for 4 days, and the queue `<name>-dlq`
 that keeps failed messages for 14 days. Both use your KMS key and refuse calls without TLS. No other account has access.
 
-### Architecture & Managed Resources
+## At a glance
+
+| Fact | Value |
+| --- | --- |
+| Layer | `data` |
+| Create it | One for each kind of work. Its dead-letter queue is part of it |
+| Price while idle | None |
+
+## Connects to
+
+| Input | From | What for |
+| --- | --- | --- |
+| `producers[*]` | `integration/sns` `arn`, `storage/s3/standard` `arn`, `integration/eventbridge/rules` `arns` | Services of AWS that may send. Roles use `producer_policy_json` |
+| `consumers[*]` | `security/iam/role` `arn` | Roles of other accounts that may receive. Roles of this account use `consumer_policy_json` |
+| `dead_letter_queue.existing.arn` | `integration/sqs` `ready_arn` | One dead-letter queue for several queues |
+| `redrive_sources[*]` | `integration/sqs` `arn` | Which queues may use this one for failed messages |
+| `kms_key_arn` | `security/kms` `arn` | Encrypts the messages |
+| `alarms.sns_topic_arn` | `integration/sns` `arn` | Who gets the alarms |
+
+## Used by
+
+| Output | Goes to |
+| --- | --- |
+| `arn` | 22 inputs of other modules, such as `analytics/glue` `crawlers[*].s3[*].queue.arn`, `analytics/opensearch/ingestion` `source_data.s3.queue.arn`, `analytics/pipeline` `stages[*].steps[*].sqs.queue_arn`, `analytics/pipeline` `triggers[*].queue.arn`, `compute/batch` `dead_letter_queue.arn`, `compute/lambda` `async.on_failure.arn`, `compute/lambda` `event_sources[*].arn`, `compute/lambda` `event_sources[*].on_failure.arn`. All are in `catalog.json` |
+| `consumer_policy_json` | `compute/ecs` `services[*].inline_policies`, `compute/eks` `apps[*].inline_policies` |
+| `producer_policy_json` | `compute/lambda` `inline_policies`, `security/iam/role` `inline_policies[*].json` |
+| `ready_arn` | `integration/eventbridge/event-bus` `event_sources[*].dead_letter_queue.arn`, `integration/sns` `subscriptions[*].dead_letter_queue_arn`, `integration/sns` `subscriptions[*].endpoint_arn`, `integration/sqs` `dead_letter_queue.existing.arn`, `storage/s3/standard` `notifications.queues[*].arn` |
+
+## Values by environment
+
+| Input | dev | uat | preprod | prod |
+| --- | --- | --- | --- | --- |
+| `alarms.create` | `false` | `true` | `true` | `true` |
+
+Times and sizes are the same in every environment, because they belong to the code: `visibility_timeout_seconds` is longer than the longest run of the consumer, and for Lambda six times its `timeout`.
+
+## Architecture & Managed Resources
 
 ```mermaid
 flowchart LR
@@ -32,7 +68,7 @@ flowchart LR
 | `aws_sqs_queue_redrive_policy.this[0]` | With a dead-letter queue | `dead_letter_queue` |
 | `module.alarms` | With `create = true` | `alarms` |
 
-#### Choosing inputs
+### Choosing inputs
 
 | You need | Use |
 | --- | --- |
@@ -46,7 +82,7 @@ flowchart LR
 | Your organization, another AWS service, or a Deny | `policy_statements` |
 | A dead-letter queue for something else | See [A dead-letter queue on its own](#a-dead-letter-queue-on-its-own) |
 
-#### Dead-letter queue
+### Dead-letter queue
 
 A message that was received `max_receive_count` times and not deleted moves to the dead-letter queue.
 
@@ -67,7 +103,7 @@ A message that was received `max_receive_count` times and not deleted moves to t
   the time starts again.
 - Do not use one with FIFO when the exact order matters more than the next message.
 
-#### A dead-letter queue on its own
+### A dead-letter queue on its own
 
 Call the module with `dead_letter_queue = { create = false }` and `message_retention_seconds = 1209600`. Then say who may use it:
 
@@ -84,7 +120,7 @@ Call the module with `dead_letter_queue = { create = false }` and `message_reten
 - EventBridge, SNS subscriptions to standard topics, Lambda and Scheduler want a standard queue here, not FIFO.
 - Without `redrive_sources` no queue may use this queue as its dead-letter queue. AWS itself allows all queues of the account.
 
-#### FIFO
+### FIFO
 
 | You want | Set |
 | --- | --- |
@@ -96,13 +132,13 @@ Call the module with `dead_letter_queue = { create = false }` and `message_reten
 - Every message needs a `MessageGroupId`. High throughput needs many groups.
 - S3 cannot send to a FIFO queue. The plan stops. Use an EventBridge rule.
 
-#### Fair queues
+### Fair queues
 
 When one customer sends very many messages to a standard queue, SQS can give the messages of the others first. There is no setting:
 the sender adds a `MessageGroupId`, such as the customer ID, to each message. It costs no throughput and does not order messages.
 CloudWatch then has metrics such as `ApproximateNumberOfNoisyGroups`.
 
-#### Time settings
+### Time settings
 
 | Input | Rule |
 | --- | --- |
@@ -111,7 +147,7 @@ CloudWatch then has metrics such as `ApproximateNumberOfNoisyGroups`.
 | `receive_wait_time_seconds` | Keep 20. The read timeout of the client must be longer |
 | `message_retention_seconds` | Longer than your longest outage, and shorter than in the dead-letter queue |
 
-#### Who can use the queue
+### Who can use the queue
 
 | Who | On the queue | On your KMS key |
 | --- | --- | --- |
@@ -129,7 +165,7 @@ CloudWatch then has metrics such as `ApproximateNumberOfNoisyGroups`.
 - Only this account can delete the queue, change it or start a redrive. AWS does not share these actions.
 - The policy belongs to this module. What you add by hand is removed.
 
-#### Key policy
+### Key policy
 
 With `customer_key` an AWS service that sends needs the key too. In `security/kms`:
 
@@ -143,7 +179,8 @@ service_principals = {
 }
 ```
 
-The same for `s3.amazonaws.com` and `events.amazonaws.com`. Without it the messages are lost, or go to the dead-letter queue of the
+The same for `s3.amazonaws.com` and `events.amazonaws.com`. For one queue only, use `encryption_context = { "aws:sqs:arn" = "<ARN of the queue>" }` in place of
+`source_accounts`: both are safe, and the second one is narrower. Without a statement the messages are lost, or go to the dead-letter queue of the
 sender. Use one key for a queue and its dead-letter queue: who reads failed messages needs `kms:Decrypt` on the key of the source.
 A topic that uses the same key needs a statement of its own for `events.amazonaws.com`, only with the encryption context
 `aws:sns:topicArn`: AWS does not support `aws:SourceAccount` and `aws:SourceArn` between EventBridge and an encrypted topic.
@@ -151,7 +188,7 @@ A topic that uses the same key needs a statement of its own for `events.amazonaw
 With `aws_key` nobody needs a right on a key, **but EventBridge cannot send**, also not to a dead-letter queue: AWS does not support it.
 The plan stops when `producers` has a rule or bus.
 
-#### Which ARN
+### Which ARN
 
 | Output | Use it for |
 | --- | --- |
@@ -165,7 +202,7 @@ it works: EventBridge does not look at the policy when the target is made, and t
 S3 checks the queue when the notification is made. With `arn` this can fail once with `Unable to validate the following destination
 configurations`. With `ready_arn` the policy is there first.
 
-#### Accounts and Regions
+### Accounts and Regions
 
 | Need | How |
 | --- | --- |
@@ -176,7 +213,7 @@ configurations`. With `ready_arn` the policy is there first.
 
 The queue, its dead-letter queue and the key are always in one account and Region.
 
-#### Argument coverage
+### Argument coverage
 
 Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that sets it.
 
@@ -195,7 +232,7 @@ Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that s
 | `aws_sqs_queue_redrive_allow_policy` | `redrive_allow_policy` | `redrive_sources` |
 | All | `region` | Not an input: the Region of the provider |
 
-#### Not covered
+### Not covered
 
 | Left out | Reason |
 | --- | --- |
@@ -206,12 +243,12 @@ Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that s
 | The key `alias/aws/sqs` | AWS services cannot send to it, and nobody can change its key policy. Use `aws_key` or your key |
 | Subscriptions, S3 notifications, Lambda event sources | They belong to the module of the other side |
 
-#### What Terraform does not show
+### What Terraform does not show
 
 - The messages and their number. Look in the console or in CloudWatch.
 - A running redrive: `aws sqs list-message-move-tasks --source-arn <dead_letter_arn>`.
 
-### Security & Compliance Guardrails
+## Security & Compliance Guardrails
 
 - **Never public.** `*` needs the exact ID of your organization or account, or a path in your organization.
   SQS also refuses calls without a login on an encrypted queue.
@@ -221,7 +258,7 @@ Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that s
 - **An AWS service is allowed only with a source,** also in `policy_statements`: a value that starts with `*`, or a test with `Not`,
   is refused.
 
-#### Baseline features
+### Baseline features
 
 | Feature | Behaviour |
 | --- | --- |
@@ -237,7 +274,7 @@ Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that s
 | Secrets | None |
 | Cost | No price for an idle queue. You pay for calls and for KMS. Long polling and a longer `kms_data_key_reuse_period_seconds` lower it. See [prices](https://aws.amazon.com/sqs/pricing/) |
 
-#### Alarms
+### Alarms
 
 Off by default. `create = true` makes them, `disabled` skips single ones. Each looks at the highest value of 5 minutes.
 
@@ -261,22 +298,9 @@ Off by default. `create = true` makes them, `disabled` skips single ones. Each l
 Tested with Terraform 1.17.3 and provider 6.75.0, without AWS: the sandbox test has not run yet. On 2026-12-24 SQS was in none of the
 AWS lists of retired services, and no argument in use was deprecated in the provider.
 
-## Usage Examples
+## Usage Example
 
-### Minimal Working Example
-
-```hcl
-module "orders" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sqs?ref=<version>"
-
-  application = "shop"
-  environment = "dev"
-  name        = "orders"
-  kms_key_arn = "arn:aws:kms:us-east-1:111122223333:key/11111111-1111-4111-8111-111111111111"
-}
-```
-
-### Complete Production Example
+The code: [`examples/main.tf`](examples/main.tf).
 
 1. `orders` uses almost every input. An SNS topic, an S3 bucket, an EventBridge rule and a partner account send to it.
 2. `worker_role` receives orders and sends payments. Both rights come from the outputs.
@@ -288,270 +312,12 @@ The roles `checkout` in the partner account and `on-call` must exist before the 
 combined: `kms_key_arn` or EventBridge with `aws_key`, FIFO settings or S3 with the wrong type of queue, and an own dead-letter queue with
 `existing`.
 
-```hcl
-terraform {
-  required_version = ">= 1.17.0"
-
-  required_providers {
-    aws = {
-      source  = "hashicorp/aws"
-      version = ">= 6.75.0"
-    }
-  }
-}
-
-provider "aws" {
-  region = local.region
-}
-
-locals {
-  account_id      = "111122223333"
-  partner_account = "444455556666"
-  organization_id = "o-a1b2c3d4e5"
-  region          = "us-east-1"
-}
-
-module "kms" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "messages"
-
-  service_principals = {
-    for service in ["cloudwatch", "events", "s3", "sns"] : service => {
-      service         = "${service}.amazonaws.com"
-      actions         = ["kms:Decrypt", "kms:GenerateDataKey"]
-      source_accounts = [local.account_id]
-    }
-  }
-
-  key_policy_statements = {
-    partner-sends = {
-      principals = { AWS = ["arn:aws:iam::${local.partner_account}:role/checkout"] }
-      actions    = ["kms:Decrypt", "kms:GenerateDataKey"]
-    }
-  }
-}
-
-module "alarm_topic" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "alarms"
-  kms_key_arn = module.kms.arn
-  publishers  = { alarms = "arn:aws:cloudwatch:${local.region}:${local.account_id}:alarm:*" }
-}
-
-module "order_topic" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "orders"
-  kms_key_arn = module.kms.arn
-}
-
-module "invoices" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/s3/standard?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "invoices"
-  kms_key_arn = module.kms.arn
-
-  notifications = {
-    queues = { new-invoice = { arn = module.orders.ready_arn, prefix = "new/" } }
-  }
-}
-
-module "orders" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sqs?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "orders"
-  tags        = { Team = "orders" }
-
-  encryption                        = "customer_key"
-  kms_key_arn                       = module.kms.arn
-  kms_data_key_reuse_period_seconds = 3600
-
-  visibility_timeout_seconds = 180
-  message_retention_seconds  = 604800
-  delay_seconds              = 5
-  max_message_size           = 262144
-  receive_wait_time_seconds  = 20
-
-  dead_letter_queue = {
-    create                    = true
-    max_receive_count         = 5
-    message_retention_seconds = 1209600
-  }
-
-  producers = {
-    order-topic = module.order_topic.arn
-    invoices    = module.invoices.arn
-    new-orders  = module.order_rules.arns["new-order"]
-    partner     = "arn:aws:iam::${local.partner_account}:role/checkout"
-  }
-
-  consumers = {
-    worker = module.worker_role.arn
-  }
-
-  policy_statements = {
-    OrganizationReadsSettings = {
-      actions        = ["sqs:GetQueueAttributes", "sqs:GetQueueUrl"]
-      aws_principals = ["*"]
-      conditions     = [{ test = "StringEquals", variable = "aws:PrincipalOrgID", values = [local.organization_id] }]
-    }
-    NobodyDeletesAllMessages = {
-      effect         = "Deny"
-      actions        = ["sqs:PurgeQueue"]
-      aws_principals = ["*"]
-      conditions     = [{ test = "ArnNotLike", variable = "aws:PrincipalArn", values = ["arn:aws:iam::${local.account_id}:role/on-call"] }]
-    }
-  }
-
-  alarms = {
-    create        = true
-    sns_topic_arn = module.alarm_topic.arn
-    disabled      = []
-    thresholds    = { dead_letter_messages = 1, oldest_message_age = 3600, backlog = 1000 }
-  }
-}
-
-resource "aws_sns_topic_subscription" "orders" {
-  topic_arn = module.order_topic.arn
-  protocol  = "sqs"
-  endpoint  = module.orders.ready_arn
-
-  redrive_policy = jsonencode({ deadLetterTargetArn = module.undelivered.ready_arn })
-}
-
-module "order_rules" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/eventbridge/rules?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "orders"
-
-  rules = {
-    new-order = {
-      pattern = jsonencode({ source = ["shop.checkout"], "detail-type" = ["Order Created"] })
-
-      targets = {
-        orders = {
-          type              = "sqs"
-          arn               = module.orders.arn
-          dead_letter_queue = { arn = module.undelivered.arn }
-        }
-      }
-    }
-  }
-}
-
-module "worker_role" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
-
-  application      = "shop"
-  environment      = "prod"
-  name             = "order-worker"
-  trusted_services = ["ecs-tasks.amazonaws.com"]
-
-  inline_policies = {
-    receive-orders = { json = module.orders.consumer_policy_json }
-    send-payments  = { json = module.payments.producer_policy_json }
-  }
-}
-
-module "undelivered" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sqs?ref=<version>"
-
-  application               = "shop"
-  environment               = "prod"
-  name                      = "undelivered"
-  kms_key_arn               = module.kms.arn
-  message_retention_seconds = 1209600
-  dead_letter_queue         = { create = false }
-
-  producers = {
-    new-orders  = module.order_rules.arns["new-order"]
-    order-topic = module.order_topic.arn
-  }
-
-  alarms = {
-    create        = true
-    sns_topic_arn = module.alarm_topic.arn
-    disabled      = ["oldest_message_age"]
-    thresholds    = { backlog = 1 }
-  }
-}
-
-module "payments" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sqs?ref=<version>"
-
-  application                 = "shop"
-  environment                 = "prod"
-  name                        = "payments"
-  kms_key_arn                 = module.kms.arn
-  fifo                        = true
-  content_based_deduplication = true
-  deduplication_scope         = "messageGroup"
-  fifo_throughput_limit       = "perMessageGroupId"
-  dead_letter_queue           = { max_receive_count = 3 }
-}
-
-module "emails" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sqs?ref=<version>"
-
-  application       = "shop"
-  environment       = "prod"
-  name              = "emails"
-  kms_key_arn       = module.kms.arn
-  dead_letter_queue = { existing = { arn = module.mail_failed.ready_arn } }
-}
-
-module "receipts" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sqs?ref=<version>"
-
-  application       = "shop"
-  environment       = "prod"
-  name              = "receipts"
-  kms_key_arn       = module.kms.arn
-  dead_letter_queue = { existing = { arn = module.mail_failed.ready_arn } }
-}
-
-module "mail_failed" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sqs?ref=<version>"
-
-  application               = "shop"
-  environment               = "prod"
-  name                      = "mail-failed"
-  kms_key_arn               = module.kms.arn
-  message_retention_seconds = 1209600
-  dead_letter_queue         = { create = false }
-  redrive_sources           = { emails = module.emails.arn, receipts = module.receipts.arn }
-}
-
-module "thumbnails" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sqs?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "thumbnails"
-  encryption  = "aws_key"
-}
-```
-
 ## Inputs Specification
 
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | :---: |
 | `application` | First part of the name. **A change replaces the queues** | `string` | **Required** | Yes |
-| `environment` | `dev`, `staging` or `prod`. **A change replaces the queues** | `string` | **Required** | Yes |
+| `environment` | `sandbox`, `dev`, `test`, `qa`, `uat`, `staging`, `preprod` or `prod`. **A change replaces the queues** | `string` | **Required** | Yes |
 | `name` | Last part of the name. The whole name has at most 71 characters. **A change replaces the queues** | `string` | **Required** | Yes |
 | `tags` | More tags, at most 46 | `map(string)` | `{}` | No |
 | `encryption` | `customer_key` or `aws_key` | `string` | `"customer_key"` | No |
@@ -598,7 +364,7 @@ module "thumbnails" {
 | Every other setting | In place. AWS needs up to 60 seconds |
 | A queue removed from `redrive_sources` | Change its `dead_letter_queue` first |
 
-#### Move from 3.1.0
+### Move from 3.1.0
 
 The queue stays when its name stays the same and is not longer than 71 characters.
 
@@ -616,7 +382,7 @@ The queue stays when its name stays the same and is not longer than 71 character
 - **Read the plan: it must not destroy or replace `aws_sqs_queue`.** The redrive allow policy is replaced, so plan once more after the
   apply, and apply again if it shows a change.
 
-#### What can fail
+### What can fail
 
 | You see | Cause | Do |
 | --- | --- | --- |
@@ -629,7 +395,7 @@ The queue stays when its name stays the same and is not longer than 71 character
 | `QueueDeletedRecently` | A queue with this name was deleted less than 60 seconds ago | The provider waits. If it still fails, apply again |
 | The redrive policy is refused | The dead-letter queue does not list this queue | Add it to its `redrive_sources`, and use its `ready_arn` |
 
-#### Quotas
+### Quotas
 
 The plan checks the limits of the queue policy: 8,192 characters, 20 statements, 50 principals and 10 conditions. The number of queues
 and messages is not limited. About 120,000 messages can be in work at once. A FIFO queue takes 300 calls a second for each action, or 2,400
@@ -639,7 +405,7 @@ to 70,000 with high throughput, by Region. See [messages](https://docs.aws.amazo
 
 AWS does not say how it counts a condition with several values. This module counts each condition key once. Not confirmed.
 
-#### Sandbox test
+### Sandbox test
 
 `tests/sandbox` creates a queue with the key of AWS and changes it to a KMS key, with a policy for every kind of producer. S3 then checks the
 queue for a notification. It also makes a second queue that uses the first as its dead-letter queue, and a FIFO queue with high
@@ -652,18 +418,18 @@ throughput. How to run it:
 
 ## AWS References
 
-- SQS: https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/welcome.html
-- Dead-letter queues: https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-dead-letter-queues.html
-- Redrive: https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-configure-dead-letter-queue-redrive.html
-- Fair queues: https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-fair-queues.html
-- High throughput: https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/high-throughput-fifo.html
-- Encryption: https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-server-side-encryption.html
-- KMS rights: https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-key-management.html
-- Policies: https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-least-privilege-policy.html
-- Metrics: https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-available-cloudwatch-metrics.html
-- Settings and their limits: https://docs.aws.amazon.com/AWSSimpleQueueService/latest/APIReference/API_CreateQueue.html
-- S3: https://docs.aws.amazon.com/AmazonS3/latest/userguide/grant-destinations-permissions-to-s3.html
-- EventBridge: https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-rule-dlq.html
-- EventBridge and keys: https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-targets.html
-- SNS in other Regions: https://docs.aws.amazon.com/sns/latest/dg/sns-cross-region-delivery.html
-- Lambda: https://docs.aws.amazon.com/lambda/latest/dg/services-sqs-configure.html
+- SQS: <https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/welcome.html>
+- Dead-letter queues: <https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-dead-letter-queues.html>
+- Redrive: <https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-configure-dead-letter-queue-redrive.html>
+- Fair queues: <https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-fair-queues.html>
+- High throughput: <https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/high-throughput-fifo.html>
+- Encryption: <https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-server-side-encryption.html>
+- KMS rights: <https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-key-management.html>
+- Policies: <https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-least-privilege-policy.html>
+- Metrics: <https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-available-cloudwatch-metrics.html>
+- Settings and their limits: <https://docs.aws.amazon.com/AWSSimpleQueueService/latest/APIReference/API_CreateQueue.html>
+- S3: <https://docs.aws.amazon.com/AmazonS3/latest/userguide/grant-destinations-permissions-to-s3.html>
+- EventBridge: <https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-rule-dlq.html>
+- EventBridge and keys: <https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-targets.html>
+- SNS in other Regions: <https://docs.aws.amazon.com/sns/latest/dg/sns-cross-region-delivery.html>
+- Lambda: <https://docs.aws.amazon.com/lambda/latest/dg/services-sqs-configure.html>

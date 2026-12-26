@@ -6,7 +6,7 @@ With only the required inputs you get a workflow that runs your stages in order,
 
 **The module makes only the connection.** Functions, jobs, buckets and tables come from their own modules.
 
-#### Blocks
+## Blocks
 
 | Step | Does | Waits for the end | Result in `$results.<stage>.<step>` |
 | --- | --- | --- | --- |
@@ -35,7 +35,7 @@ With only the required inputs you get a workflow that runs your stages in order,
 
 **Kinesis, Firehose and MSK are not steps.** They run all the time and bring data in next to the pipeline. The pipeline then works on what they stored.
 
-#### Recipes
+## Recipes
 
 ```hcl
 stages = [
@@ -54,7 +54,56 @@ stages = [
 | A person looks before gold | A stage with `approval` between silver and gold |
 | Clean up or tell somebody after an error | A last stage with `run_on = "failure"`. It has `$error.stage`, `$error.name` and `$error.cause` |
 
-### Architecture & Managed Resources
+## At a glance
+
+| Fact | Value |
+| --- | --- |
+| Layer | `app` |
+| Create it | One for each chain of steps, such as "orders of yesterday" |
+| Price while idle | None. You pay for each step and for what the steps do |
+
+## Connects to
+
+| Input | From | What for |
+| --- | --- | --- |
+| `stages[*].steps[*].glue_job.name` | `analytics/glue` `job_names` | Clean, join and sum up |
+| `stages[*].steps[*].lambda.arn` | `compute/lambda` `alias_arn` | Your own code, such as a scraper |
+| `stages[*].steps[*].sns.topic_arn` | `integration/sns` `arn` | Tells people |
+| `stages[*].steps[*].batch.job_queue_arn` | `compute/batch` `job_queue_arns` | Long jobs in containers |
+| `stages[*].steps[*].athena.catalog` | `storage/s3/table` `name` | SQL on S3 Tables |
+| `triggers[*].s3.bucket` | `storage/s3/standard` `name` | Starts with each new file |
+| `triggers[*].queue.arn` | `integration/sqs` `arn` | Starts with a message |
+| `triggers[*].stream.arn` | `analytics/kinesis` `arn` | Starts with records of a stream |
+| `query.access.table_buckets[*].arn` | `storage/s3/table` `arn` | Tables that people may ask with Athena |
+| `query.access.table_buckets[*].kms_key_arn` | `security/kms` `arn` | Reads these encrypted tables |
+| `stages[*].steps[*].glue_crawler.name` | `analytics/glue` `crawler_names` | A step that looks for new tables |
+| `stages[*].steps[*].batch.job_definition_arn` | `compute/batch` `job_definition_arns` | What this job runs |
+| `stages[*].steps[*].ecs.cluster_arn` | `compute/ecs` `arn` | A step in a container |
+| `stages[*].steps[*].ecs.task_definition_arn` | `compute/ecs` `task_definition_arns` | Which container |
+| `stages[*].steps[*].ecs.role_arns` | `compute/ecs` `role_arns`, `compute/ecs` `execution_role_arns` | The roles that it may start with |
+| `stages[*].steps[*].sqs.queue_arn` | `integration/sqs` `arn` | A step that sends a message |
+| `stages[*].steps[*].event.bus_arn` | `integration/eventbridge/rules` `bus_arn` | A step that tells other systems |
+| `kms_key_arns` | `security/kms` `arn` | Writes to encrypted topics and queues |
+| `kms_key_arn` | `security/kms` `arn` | Encrypts the workflow and its data |
+| `alarms.sns_topic_arn` | `integration/sns` `arn` | Who gets the alarms |
+| `alerts[*].sns_topic_arn` | `integration/sns` `arn` | Who hears of a failed run |
+
+## Used by
+
+No other module takes an output of this one yet.
+
+## Values by environment
+
+| Input | dev | uat | preprod | prod |
+| --- | --- | --- | --- | --- |
+| `execution_logs.create` | `true` | `true` | `true` | `true` |
+| `execution_logs.retention_in_days` | `3` | `14` | `30` | `90` |
+| `tracing_enabled` | `false` | `true` | `true` | `true` |
+| `alarms.create` | `false` | `true` | `true` | `true` |
+
+The stages are the same in every environment. In dev leave out `triggers` and start by hand.
+
+## Architecture & Managed Resources
 
 ```mermaid
 flowchart LR
@@ -78,7 +127,7 @@ flowchart LR
 | `aws_iam_policy.athena["<workgroup>"]` | With `athena` steps, not with an own `role` | `workgroups`, `query` |
 | `terraform_data.region` | Always | Keeps the names of the policies |
 
-#### Order
+### Order
 
 - Steps of one stage run at the same time. The next stage starts when all of them ended.
 - A step that fails stops the pipeline, and AWS stops the other steps of its stage. AWS tries to stop a Glue, Batch or ECS job that already runs; a crawler and a Redshift statement go on.
@@ -86,7 +135,7 @@ flowchart LR
 - `retries` repeats a step, with double the wait each time. Errors such as "too many requests" are repeated 5 times also without it. **Use `retries` only for a step that may run twice**: a job that adds rows must first remove the ones of the last try.
 - Failure stages never make a run green: it still ends as failed.
 
-#### Values from step to step
+### Values from step to step
 
 Text between `{%` and `%}` is an expression in [JSONata](https://docs.aws.amazon.com/step-functions/latest/dg/transforming-data.html), in every text of a step, also inside `jsonencode({ ... })`.
 
@@ -104,7 +153,7 @@ Text between `{%` and `%}` is an expression in [JSONata](https://docs.aws.amazon
 - `output` changes what is kept, such as `{% $states.result.Payload.count %}`.
 - Never put a secret into a step, `input` or a result: AWS shows them in the history of the run.
 
-#### Runs at the same time
+### Runs at the same time
 
 | `overlap` | A new run, while an older one works | Good for |
 | --- | --- | --- |
@@ -115,7 +164,7 @@ Text between `{%` and `%}` is an expression in [JSONata](https://docs.aws.amazon
 - Waiting counts for `timeout_minutes`. With hundreds of files in a row use `allow`, or a `schedule` that works on all new files at once.
 - A run that was redriven counts from its first start.
 
-#### Query section
+### Query section
 
 `query = { create = true, access = { ... } }` makes an Athena workgroup, so that nobody sets up anything by hand: a place for results, a limit for each query, saved queries, and `query_user_policy_json` for the people. `athena` steps without `workgroup` run there too.
 
@@ -123,7 +172,7 @@ Text between `{%` and `%}` is an expression in [JSONata](https://docs.aws.amazon
 
 A workgroup that exists goes into `workgroups`, with the policy for its data, such as `writer_policy_json` of `analytics/athena`.
 
-#### Accounts and Regions
+### Accounts and Regions
 
 | Need | How |
 | --- | --- |
@@ -132,11 +181,11 @@ A workgroup that exists goes into `workgroups`, with the policy for its data, su
 | Create it in another Region | `providers = { aws = aws.<alias> }`. Jobs, workgroups and triggers must be in the same Region |
 | Copy it to other Regions | One more call there. Runs and their history are not copied |
 
-#### What this module cannot set
+### What this module cannot set
 
 Checked with provider 6.75.0 on 2026-12-25: nothing of what the module offers is missing in the provider.
 
-#### Not covered
+### Not covered
 
 | Left out | Reason |
 | --- | --- |
@@ -145,7 +194,7 @@ Checked with provider 6.75.0 on 2026-12-25: nothing of what the module offers is
 | Lists with more than 40 entries at the same time, or thousands of entries | It needs a distributed Map, which cannot read `$input` and `$results`. Use a Glue or Batch job |
 | ECS on own servers | Fargate and Fargate Spot fit jobs. Use `batch` for own servers |
 
-#### Lifecycle and recreation
+### Lifecycle and recreation
 
 | Change | Result |
 | --- | --- |
@@ -154,7 +203,7 @@ Checked with provider 6.75.0 on 2026-12-25: nothing of what the module offers is
 | `triggers` | Only the trigger is made again |
 | `query.create` to `false` | Fails while the workgroup has queries, unless `query.force_destroy = true` was applied before |
 
-### Security & Compliance Guardrails
+## Security & Compliance Guardrails
 
 - The role may start only the jobs, functions and SQL places that `stages` names.
 - Actions for which AWS allows no narrower resource: `batch:DescribeJobs`, and `redshift-data:DescribeStatement`, which is limited to own statements. `aws_api` takes your rights as you write them.
@@ -162,11 +211,11 @@ Checked with provider 6.75.0 on 2026-12-25: nothing of what the module offers is
 - **Who gets the message of an `approval` can answer it**, if the person also has `approver_policy_json`. Send it to a topic for few people.
 - Data in runs is encrypted with your key. A role that starts or reads runs needs rights on it only as `integration/step-functions` describes.
 
-#### Key policy
+### Key policy
 
 With `security/kms` and `execution_logs`, `query` or alarms, the key needs statements for `logs.<region>.amazonaws.com`, `delivery.logs.amazonaws.com`, `cloudwatch.amazonaws.com`, and with `query.encryption = "customer_key"` for `encryption.athena.amazonaws.com`. The complete example has the first three; [`analytics/athena`](../athena/README.md#key-policy) has the last.
 
-#### Baseline features
+### Baseline features
 
 | Feature | Behaviour |
 | --- | --- |
@@ -182,7 +231,7 @@ With `security/kms` and `execution_logs`, `query` or alarms, the key needs state
 | Secrets | Only ARNs: `redshift.secret_arn`, and the connection of `http` |
 | Cost | By [state change](https://aws.amazon.com/step-functions/pricing/), mostly 5 to 20 for a run and 3 for each minute of waiting for an older run, and the jobs themselves. No fixed price |
 
-#### Alarms
+### Alarms
 
 | Alarm | Fires at | What to do |
 | --- | --- | --- |
@@ -202,331 +251,24 @@ With `alarms.create` each trigger also gets the alarms of its module, and the qu
 
 Checked on 2026-12-25: Step Functions, EventBridge and Athena are on none of the AWS lists of ending services. The definition of every block passed `asl-validator` 4.0.0, and all its expressions passed JSONata 2.3.3, both without AWS. The sandbox test has not run in AWS yet.
 
-## Usage Examples
+## Usage Example
 
-### Minimal Working Example
-
-```hcl
-provider "aws" {
-  region = "eu-west-1"
-}
-
-module "orders" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/analytics/pipeline?ref=<version>"
-
-  application = "shop"
-  environment = "dev"
-  name        = "orders"
-  kms_key_arn = "arn:aws:kms:eu-west-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
-
-  triggers = {
-    nightly = { schedule = { expression = "cron(0 2 * * ? *)" } }
-  }
-
-  stages = [
-    {
-      name  = "extract"
-      steps = { website = { lambda = { arn = "arn:aws:lambda:eu-west-1:111122223333:function:shop-dev-scraper:live" } } }
-    },
-    {
-      name  = "clean"
-      steps = { orders = { glue_job = { name = "shop-dev-lake-orders" } } }
-    },
-  ]
-}
-```
-
-### Complete Production Example
+The code: [`examples/main.tf`](examples/main.tf).
 
 A scraper for a list of pages, bronze and silver with Glue, gold with a saved query, a message, a message after an error, two triggers, and the query section with a role for analysts.
 
 These cannot be combined: two blocks in one step; two kinds in one trigger; `input` and `queue` or `stream`; `query` and `saved_query`; `workgroup` and `cluster`.
 
-```hcl
-provider "aws" {
-  region = "eu-west-1"
-}
-
-locals {
-  account_id = "111122223333"
-  topic_arn  = "arn:aws:sns:eu-west-1:111122223333:shop-prod-orders"
-  code       = "s3://shop-prod-code/orders"
-}
-
-module "kms" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "orders"
-
-  key_policy_statements = {
-    logs = {
-      principals = { Service = ["logs.eu-west-1.amazonaws.com"] }
-      actions    = ["kms:Decrypt", "kms:DescribeKey", "kms:Encrypt", "kms:GenerateDataKey", "kms:GenerateDataKeyWithoutPlaintext", "kms:ReEncryptFrom", "kms:ReEncryptTo"]
-      conditions = [{
-        test     = "ArnLike"
-        variable = "kms:EncryptionContext:aws:logs:arn"
-        values = [
-          "arn:aws:logs:eu-west-1:${local.account_id}:log-group:/aws/glue/shop-prod-*",
-          "arn:aws:logs:eu-west-1:${local.account_id}:log-group:/aws/lambda/shop-prod-*",
-          "arn:aws:logs:eu-west-1:${local.account_id}:log-group:/aws/vendedlogs/step-functions/shop-prod-*",
-        ]
-      }]
-    }
-
-    tables = {
-      principals = { Service = ["maintenance.s3tables.amazonaws.com"] }
-      actions    = ["kms:Decrypt", "kms:GenerateDataKey"]
-      conditions = [{ test = "StringLike", variable = "kms:EncryptionContext:aws:s3:arn", values = ["arn:aws:s3tables:eu-west-1:${local.account_id}:bucket/shop-prod-orders/*"] }]
-    }
-
-    topic = {
-      principals = { Service = ["events.amazonaws.com", "sns.amazonaws.com"] }
-      actions    = ["kms:Decrypt", "kms:GenerateDataKey"]
-      conditions = [{ test = "StringEquals", variable = "kms:EncryptionContext:aws:sns:topicArn", values = [local.topic_arn] }]
-    }
-  }
-
-  service_principals = {
-    log-delivery = {
-      service            = "delivery.logs.amazonaws.com"
-      actions            = ["kms:Decrypt"]
-      encryption_context = { SourceArn = "arn:aws:logs:eu-west-1:${local.account_id}:*" }
-    }
-    alarms = {
-      service         = "cloudwatch.amazonaws.com"
-      actions         = ["kms:Decrypt", "kms:GenerateDataKey"]
-      source_accounts = [local.account_id]
-    }
-  }
-}
-
-module "topic" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "orders"
-  kms_key_arn = module.kms.arn
-  publishers  = { alarms = "arn:aws:cloudwatch:eu-west-1:${local.account_id}:alarm:*" }
-
-  policy_statements = {
-    Alerts = {
-      actions            = ["SNS:Publish"]
-      service_principals = ["events.amazonaws.com"]
-      conditions         = [{ test = "StringEquals", variable = "aws:SourceAccount", values = [local.account_id] }]
-    }
-  }
-}
-
-module "files" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/s3/standard?ref=<version>"
-
-  application   = "shop"
-  environment   = "prod"
-  name          = "orders-files"
-  kms_key_arn   = module.kms.arn
-  notifications = { eventbridge = true }
-}
-
-module "tables" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/s3/table?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "orders"
-  kms_key_arn = module.kms.arn
-  namespaces  = { bronze = {}, silver = {}, gold = {} }
-}
-
-module "scraper" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/compute/lambda?ref=<version>"
-
-  application           = "shop"
-  environment           = "prod"
-  name                  = "scraper"
-  runtime               = "python3.14"
-  timeout               = 900
-  kms_key_arn           = module.kms.arn
-  environment_variables = { LANDING = "s3://${module.files.name}/landing/" }
-
-  inline_policies = {
-    write-landing = jsonencode({
-      Version = "2012-10-17"
-      Statement = [
-        { Effect = "Allow", Action = ["s3:PutObject"], Resource = ["${module.files.arn}/landing/*"] },
-        { Effect = "Allow", Action = ["kms:Decrypt", "kms:GenerateDataKey"], Resource = [module.kms.arn] },
-      ]
-    })
-  }
-}
-
-module "glue" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/analytics/glue?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "orders"
-  kms_key_arn = module.kms.arn
-
-  jobs = {
-    bronze = {
-      description = "Reads the landed pages and adds the load date"
-      script      = "${local.code}/bronze.py"
-      access = {
-        read_s3       = ["${module.files.arn}/landing/"]
-        table_buckets = { orders = { arn = module.tables.arn, write = ["bronze"] } }
-      }
-    }
-
-    silver = {
-      description = "Cleans, removes duplicates and checks the quality. Bad rows go to quarantine"
-      script      = "${local.code}/silver.py"
-      arguments   = { "--quarantine" = "s3://${module.files.name}/quarantine/" }
-      access = {
-        write_s3      = ["${module.files.arn}/quarantine/"]
-        table_buckets = { orders = { arn = module.tables.arn, read = ["bronze"], write = ["silver"] } }
-      }
-    }
-  }
-}
-
-module "orders" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/analytics/pipeline?ref=<version>"
-
-  application  = "shop"
-  environment  = "prod"
-  name         = "orders"
-  tags         = { Team = "data" }
-  encryption   = "customer_key"
-  kms_key_arn  = module.kms.arn
-  kms_key_arns = [module.kms.arn]
-
-  overlap         = "wait"
-  timeout_minutes = 720
-
-  triggers = {
-    nightly = {
-      schedule = { expression = "cron(0 2 * * ? *)", timezone = "Europe/Berlin", flexible_window_minutes = 15 }
-      input    = jsonencode({ pages = ["books", "music", "games"] })
-    }
-
-    partner = {
-      s3      = { bucket = module.files.name, prefix = "partner/", suffix = ".csv" }
-      input   = jsonencode({ pages = [] })
-      enabled = true
-    }
-  }
-
-  stages = [
-    {
-      name = "extract"
-      steps = {
-        website = {
-          lambda     = { arn = module.scraper.alias_arn, payload = jsonencode({ page = "{% $item %}", run = "{% $states.context.Execution.Name %}" }) }
-          for_each   = { items = "{% $input.pages %}", max_parallel = 5 }
-          retries    = 3
-          on_failure = "continue"
-        }
-      }
-    },
-    {
-      name  = "bronze"
-      steps = { orders = { glue_job = { name = module.glue.job_names["bronze"] }, retries = 1, retry_wait_seconds = 60 } }
-    },
-    {
-      name  = "silver"
-      steps = { orders = { glue_job = { name = module.glue.job_names["silver"], arguments = { "--run" = "{% $states.context.Execution.Name %}" } }, timeout_minutes = 60 } }
-    },
-    {
-      name  = "gold"
-      steps = { sales = { athena = { saved_query = "build sales", catalog = "s3tablescatalog/${module.tables.name}" } } }
-    },
-    {
-      name = "tell"
-      steps = {
-        team = {
-          sns  = { topic_arn = module.topic.arn, subject = "Orders are ready", message = "{% 'New sales in gold. Read: ' & $string($results.gold.sales.scanned_bytes) & ' bytes' %}" }
-          when = "{% $not($results.extract.website.failed = true) %}"
-        }
-      }
-    },
-    {
-      name   = "failed"
-      run_on = "failure"
-      steps  = { team = { sns = { topic_arn = module.topic.arn, subject = "Orders failed", message = "{% 'Stage ' & $error.stage & ': ' & $error.cause %}" } } }
-    },
-  ]
-
-  query = {
-    create        = true
-    encryption    = "aws_key"
-    max_scan_gb   = 50
-    force_destroy = false
-
-    access = {
-      table_buckets = { orders = { arn = module.tables.arn, namespaces = ["silver", "gold"], kms_key_arn = module.kms.arn } }
-    }
-
-    saved_queries = {
-      "build sales" = {
-        database    = "gold"
-        description = "Sums up the sales of each day. The pipeline runs it"
-        query       = "INSERT INTO sales SELECT day, sum(total) AS total FROM \"s3tablescatalog/shop-prod-orders\".silver.orders WHERE day = current_date GROUP BY day"
-      }
-      "last week" = {
-        database = "gold"
-        query    = "SELECT * FROM sales WHERE day > current_date - interval '7' day ORDER BY day"
-      }
-    }
-  }
-
-  managed_policy_arns      = []
-  permissions_boundary_arn = "arn:aws:iam::111122223333:policy/platform-boundary"
-  execution_logs           = { create = true, level = "ERROR", include_data = false, retention_in_days = 3 }
-  tracing_enabled          = false
-
-  alarms = {
-    create        = true
-    sns_topic_arn = module.topic.arn
-    disabled      = ["throttled"]
-    thresholds    = { slow = 14400 }
-  }
-
-  alerts = {
-    team = { sns_topic_arn = module.topic.arn, events = ["aborted", "timed_out"], enabled = true }
-  }
-}
-
-module "analyst" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "analyst"
-
-  trusted_principals = {
-    account = { account_ids = [local.account_id] }
-  }
-
-  inline_policies = {
-    query = { json = module.orders.query_user_policy_json }
-    start = { json = module.orders.start_policy_json }
-  }
-}
-```
-
 ## Inputs Specification
 
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | --- |
-| `application` | First part of the name <application>-<environment>-<name>. Lowercase letters, digits and -. A change replaces the pipeline, and its history is lost. | `string` | `**Required**` | Yes |
-| `environment` | Environment label: dev, staging or prod. No default depends on it. A change replaces the pipeline, and its history is lost. | `string` | `**Required**` | Yes |
-| `name` | Last part of the name <application>-<environment>-<name>. Lowercase letters, digits and -. A change replaces the pipeline, and its history is lost. | `string` | `**Required**` | Yes |
+| `application` | First part of the name `<application>-<environment>-<name>`. Lowercase letters, digits and -. A change replaces the pipeline, and its history is lost. | `string` | `**Required**` | Yes |
+| `environment` | Environment label: sandbox, dev, test, qa, uat, staging, preprod or prod. No default depends on it. A change replaces the pipeline, and its history is lost. | `string` | `**Required**` | Yes |
+| `name` | Last part of the name `<application>-<environment>-<name>`. Lowercase letters, digits and -. A change replaces the pipeline, and its history is lost. | `string` | `**Required**` | Yes |
 | `tags` | Additional tags of all resources. At most 46. The governance tags Application, Environment, Name and ManagedBy always win. | `map(string)` | `{}` | No |
 | `stages` | The pipeline: stages run one after the other, and the steps of one stage run at the same time. run_on is success (default) or failure: failure stages come last, and run only when a stage before failed. Each step, by label, has exactly one block: lambda, glue_job, glue_crawler, athena, redshift, batch, ecs, pipeline, http, sns, sqs, event, approval, wait or aws_api. Every step also takes when, for_each, output, retries (0), retry_wait_seconds (30), timeout_minutes (120, approval and pipeline 1440) and on_failure: stop (default) or continue. Text between {% and %} is an expression over $input and $results. See the README for the fields of each block. | `list(object({...}))` | `**Required**` | Yes |
-| `triggers` | What starts the pipeline, by label. Exactly one of schedule (expression, timezone UTC, flexible_window_minutes), s3 (a new file: bucket, prefix, suffix), event (pattern as JSON), pipeline (another one ended: arn, statuses SUCCEEDED), queue (an SQS queue: arn, batch_size 1, filters, kms_key) and stream (DynamoDB or Kinesis: arn, batch_size 100, starting_position LATEST, filters, kms_key). input is the $input of the run, as JSON; without it a schedule gives { trigger = <label> } and the others the event. enabled = false pauses it. Empty (default): only by hand or by an app with start_policy_json. | `map(object({...}))` | `{}` | No |
+| `triggers` | What starts the pipeline, by label. Exactly one of schedule (expression, timezone UTC, flexible_window_minutes), s3 (a new file: bucket, prefix, suffix), event (pattern as JSON), pipeline (another one ended: arn, statuses SUCCEEDED), queue (an SQS queue: arn, batch_size 1, filters, kms_key) and stream (DynamoDB or Kinesis: arn, batch_size 100, starting_position LATEST, filters, kms_key). input is the $input of the run, as JSON; without it a schedule gives { trigger = `<label>` } and the others the event. enabled = false pauses it. Empty (default): only by hand or by an app with start_policy_json. | `map(object({...}))` | `{}` | No |
 | `overlap` | What a new run does while an older one still works: wait (default) looks once a minute and starts when all older runs ended, skip ends at once without doing anything, allow runs at the same time. With skip, the file or event of the new run is not worked on. | `string` | `"wait"` | No |
 | `timeout_minutes` | Longest time of one run, with waiting for older runs and approvals. AWS then stops it as timed out. 1440 (default) is one day. | `number` | `1440` | No |
 | `workgroups` | Athena workgroups that exist, for athena steps, by label: name, and policy_json with the rights that the pipeline needs there, such as writer_policy_json of analytics/athena. | `map(object({...}))` | `{}` | No |
@@ -577,9 +319,9 @@ module "analyst" {
 
 ## AWS References
 
-- Steps and how they wait: https://docs.aws.amazon.com/step-functions/latest/dg/connect-to-resource.html
-- Expressions: https://docs.aws.amazon.com/step-functions/latest/dg/transforming-data.html
-- Variables: https://docs.aws.amazon.com/step-functions/latest/dg/workflow-variables.html
-- Errors and retries: https://docs.aws.amazon.com/step-functions/latest/dg/concepts-error-handling.html
-- APIs outside AWS: https://docs.aws.amazon.com/step-functions/latest/dg/call-https-apis.html
-- Files in S3 as events: https://docs.aws.amazon.com/AmazonS3/latest/userguide/EventBridge.html
+- Steps and how they wait: <https://docs.aws.amazon.com/step-functions/latest/dg/connect-to-resource.html>
+- Expressions: <https://docs.aws.amazon.com/step-functions/latest/dg/transforming-data.html>
+- Variables: <https://docs.aws.amazon.com/step-functions/latest/dg/workflow-variables.html>
+- Errors and retries: <https://docs.aws.amazon.com/step-functions/latest/dg/concepts-error-handling.html>
+- APIs outside AWS: <https://docs.aws.amazon.com/step-functions/latest/dg/call-https-apis.html>
+- Files in S3 as events: <https://docs.aws.amazon.com/AmazonS3/latest/userguide/EventBridge.html>

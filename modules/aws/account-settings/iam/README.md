@@ -9,7 +9,27 @@ and outbound identity federation. **Call it once per account.**
 
 With only `application`, `environment` and `name` set, it applies a strong password policy and changes nothing else.
 
-### Architecture & Managed Resources
+## At a glance
+
+| Fact | Value |
+| --- | --- |
+| Layer | `account` |
+| Create it | Once for each account. For the management account take `organization` |
+| Price while idle | None |
+
+## Connects to
+
+Nothing: it takes no output of another module.
+
+## Used by
+
+No other module takes an output of this one yet.
+
+## Values by environment
+
+It is the same in every account. Give each `account_alias.name` the group of environments in it, such as `shop-prod`.
+
+## Architecture & Managed Resources
 
 ```mermaid
 flowchart LR
@@ -34,7 +54,7 @@ flowchart LR
 
 These settings take no tags.
 
-#### Choosing inputs
+### Choosing inputs
 
 | You need | Use |
 | --- | --- |
@@ -44,7 +64,7 @@ These settings take no tags.
 | Credentials from the global STS endpoint to work in Regions you turned on yourself | `sts_token_version = "v2Token"` |
 | Workloads in AWS to sign in to Azure, Google Cloud or a SaaS API without a stored key | `outbound_federation_enabled = true` |
 
-#### Accounts and Regions
+### Accounts and Regions
 
 | Need | How |
 | --- | --- |
@@ -53,7 +73,7 @@ These settings take no tags.
 | Create it in another Region | Global: one call covers every Region |
 | Copy it to other Regions | Not needed: IAM is global |
 
-#### What this module cannot set
+### What this module cannot set
 
 The Terraform provider has no resource for these settings (checked with 6.75.0 on 2026-12-23).
 
@@ -62,7 +82,7 @@ The Terraform provider has no resource for these settings (checked with 6.75.0 o
 | Password and MFA of the root user | Console |
 | Password policy of the root user | Fixed by AWS |
 
-#### Argument coverage
+### Argument coverage
 
 Every argument of the four resources in `hashicorp/aws` v6.75.0, and the input that sets it.
 
@@ -79,9 +99,9 @@ Every argument of the four resources in `hashicorp/aws` v6.75.0, and the input t
 | `aws_iam_security_token_service_preferences` | `global_endpoint_token_version` | `sts_token_version` |
 | `aws_iam_outbound_web_identity_federation` | None | `outbound_federation_enabled` creates it |
 
-### Security & Compliance Guardrails
+## Security & Compliance Guardrails
 
-#### Password policy
+### Password policy
 
 The defaults are at least 14 characters, with lower case, upper case, a number and a symbol, and none of the
 last 24 passwords. 14 characters is what the CIS AWS Foundations Benchmark asks for (Security Hub control
@@ -89,12 +109,12 @@ IAM.15). Passwords do not expire unless you set `max_age_days`.
 
 The policy covers IAM users only. People who sign in through `security/iam/identity-center` are not affected.
 
-#### Outbound federation
+### Outbound federation
 
 This only turns the feature on. A role still needs `sts:GetWebIdentityToken` in its own policy, and the service
 outside AWS must trust `outbound_federation_issuer_url`.
 
-#### Baseline features
+### Baseline features
 
 | Feature | Behaviour |
 | --- | --- |
@@ -121,71 +141,18 @@ Tested with Terraform 1.17.3 and provider 6.75.0, without AWS: the sandbox test 
 the resources or arguments was deprecated in the provider, and IAM was on none of the AWS maintenance, sunset or
 shutdown lists.
 
-## Usage Examples
+## Usage Example
 
-### Minimal Working Example
-
-```hcl
-module "account" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/account-settings/iam?ref=<version>"
-
-  application = "platform"
-  environment = "prod"
-  name        = "core"
-}
-```
-
-### Complete Production Example
+The code: [`examples/main.tf`](examples/main.tf).
 
 Every input. `my-company-prod` is a placeholder.
-
-```hcl
-provider "aws" {
-  region = "us-east-1"
-}
-
-module "account" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/account-settings/iam?ref=<version>"
-
-  application = "platform"
-  environment = "prod"
-  name        = "core"
-
-  account_alias = {
-    enabled = true
-    name    = "my-company-prod"
-  }
-
-  password_policy = {
-    enabled                  = true
-    minimum_length           = 16
-    require_lowercase        = true
-    require_uppercase        = true
-    require_numbers          = true
-    require_symbols          = true
-    reuse_prevention         = 24
-    max_age_days             = 90
-    admin_reset_when_expired = false
-    users_can_change         = true
-  }
-
-  sts_token_version           = "v2Token"
-  outbound_federation_enabled = true
-
-}
-
-output "issuer_url" {
-  description = "Issuer URL for the service outside AWS to trust."
-  value       = module.account.outbound_federation_issuer_url
-}
-```
 
 ## Inputs Specification
 
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | --- |
 | `application` | First part of the default alias. | `string` | `**Required**` | Yes |
-| `environment` | `dev`, `staging` or `prod`. Second part of the default alias. | `string` | `**Required**` | Yes |
+| `environment` | `sandbox`, `dev`, `test`, `qa`, `uat`, `staging`, `preprod` or `prod`. Second part of the default alias. | `string` | `**Required**` | Yes |
 | `name` | Last part of the default alias. | `string` | `**Required**` | Yes |
 | `account_alias` | `{ enabled = false, name = null }`. `name` replaces the default alias. | `object({...})` | `{}` | No |
 | `password_policy` | `{ enabled = true, minimum_length = 14, require_lowercase = true, require_uppercase = true, require_numbers = true, require_symbols = true, reuse_prevention = 24, max_age_days = null, admin_reset_when_expired = false, users_can_change = true }`. | `object({...})` | `{}` | No |
@@ -232,6 +199,6 @@ passwords that are already older.
 
 ## AWS References
 
-- Password policy: https://docs.aws.amazon.com/IAM/latest/UserGuide/id_credentials_passwords_account-policy.html
-- Outbound federation: https://docs.aws.amazon.com/IAM/latest/UserGuide/id_roles_providers_outbound.html
-- STS token versions: https://docs.aws.amazon.com/IAM/latest/APIReference/API_SetSecurityTokenServicePreferences.html
+- Password policy: <https://docs.aws.amazon.com/IAM/latest/UserGuide/id_credentials_passwords_account-policy.html>
+- Outbound federation: <https://docs.aws.amazon.com/IAM/latest/UserGuide/id_roles_providers_outbound.html>
+- STS token versions: <https://docs.aws.amazon.com/IAM/latest/APIReference/API_SetSecurityTokenServicePreferences.html>

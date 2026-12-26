@@ -640,7 +640,7 @@ run "bad_environment" {
   expect_failures = [var.environment]
 
   variables {
-    environment = "test"
+    environment = "production"
   }
 }
 

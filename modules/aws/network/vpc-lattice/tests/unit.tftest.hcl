@@ -581,7 +581,7 @@ run "access_differs_by_part" {
   state_key = "access"
 
   variables {
-    service_network = { access = { organization_id = "o-exampleorgid" } }
+    service_network = { access = { organization_ids = ["o-secondorgid", "o-exampleorgid"] } }
     services = {
       prices = { listeners = { https = {} } }
       stock  = { listeners = { https = {} }, access = { account_ids = ["444455556666"] } }
@@ -590,7 +590,7 @@ run "access_differs_by_part" {
   }
 
   assert {
-    condition     = jsondecode(aws_vpclattice_auth_policy.service_network[0].policy).Statement[0].Sid == "AllowOrganization" && jsonencode(jsondecode(aws_vpclattice_auth_policy.service["prices"].policy).Statement[0].Principal.AWS) == jsonencode(["arn:aws:iam::111122223333:root"]) && jsonencode(jsondecode(aws_vpclattice_auth_policy.service["stock"].policy).Statement[0].Principal.AWS) == jsonencode(["arn:aws:iam::444455556666:root"])
+    condition     = jsondecode(aws_vpclattice_auth_policy.service_network[0].policy).Statement[0].Sid == "AllowOrganizations" && jsonencode(jsondecode(aws_vpclattice_auth_policy.service["prices"].policy).Statement[0].Principal.AWS) == jsonencode(["arn:aws:iam::111122223333:root"]) && jsonencode(jsondecode(aws_vpclattice_auth_policy.service["stock"].policy).Statement[0].Principal.AWS) == jsonencode(["arn:aws:iam::444455556666:root"])
     error_message = "The network and each service must have their own access."
   }
 
@@ -741,7 +741,7 @@ run "environment_unknown" {
   command = plan
 
   variables {
-    environment     = "qa"
+    environment     = "production"
     service_network = {}
   }
 
@@ -1323,12 +1323,12 @@ run "network_auth_organization" {
 
   variables {
     service_network = {
-      access = { organization_id = "o-exampleorgid" }
+      access = { organization_ids = ["o-secondorgid", "o-exampleorgid"] }
     }
   }
 
   assert {
-    condition     = length(jsondecode(aws_vpclattice_auth_policy.service_network[0].policy).Statement) == 1 && jsonencode(jsondecode(aws_vpclattice_auth_policy.service_network[0].policy).Statement[0]) == jsonencode({ Sid = "AllowOrganization", Effect = "Allow", Principal = "*", Action = "vpc-lattice-svcs:Invoke", Resource = "*", Condition = { StringEquals = { "aws:PrincipalOrgID" = "o-exampleorgid" } } })
+    condition     = length(jsondecode(aws_vpclattice_auth_policy.service_network[0].policy).Statement) == 1 && jsonencode(jsondecode(aws_vpclattice_auth_policy.service_network[0].policy).Statement[0]) == jsonencode({ Sid = "AllowOrganizations", Effect = "Allow", Principal = "*", Action = "vpc-lattice-svcs:Invoke", Resource = "*", Condition = { StringEquals = { "aws:PrincipalOrgID" = ["o-exampleorgid", "o-secondorgid"] } } })
     error_message = "The organization must be the only one with access."
   }
 }
@@ -1355,7 +1355,7 @@ run "network_auth_everything_together" {
 
   variables {
     service_network = {
-      access = { organization_id = "o-exampleorgid", account_ids = ["444455556666"] }
+      access = { organization_ids = ["o-exampleorgid"], account_ids = ["444455556666"] }
     }
   }
 
@@ -1443,7 +1443,7 @@ run "network_access_organization_wrong" {
 
   variables {
     service_network = {
-      access = { organization_id = "444455556666" }
+      access = { organization_ids = ["444455556666"] }
     }
   }
 
@@ -1836,14 +1836,14 @@ run "service_auth_organization" {
   variables {
     services = {
       prices = {
-        access    = { organization_id = "o-exampleorgid" }
+        access    = { organization_ids = ["o-secondorgid", "o-exampleorgid"] }
         listeners = { https = {} }
       }
     }
   }
 
   assert {
-    condition     = length(jsondecode(aws_vpclattice_auth_policy.service["prices"].policy).Statement) == 1 && jsonencode(jsondecode(aws_vpclattice_auth_policy.service["prices"].policy).Statement[0]) == jsonencode({ Sid = "AllowOrganization", Effect = "Allow", Principal = "*", Action = "vpc-lattice-svcs:Invoke", Resource = "arn:aws:vpc-lattice:us-east-1:111122223333:service/svc-0123456789abcdef0/*", Condition = { StringEquals = { "aws:PrincipalOrgID" = "o-exampleorgid" } } })
+    condition     = length(jsondecode(aws_vpclattice_auth_policy.service["prices"].policy).Statement) == 1 && jsonencode(jsondecode(aws_vpclattice_auth_policy.service["prices"].policy).Statement[0]) == jsonencode({ Sid = "AllowOrganizations", Effect = "Allow", Principal = "*", Action = "vpc-lattice-svcs:Invoke", Resource = "arn:aws:vpc-lattice:us-east-1:111122223333:service/svc-0123456789abcdef0/*", Condition = { StringEquals = { "aws:PrincipalOrgID" = ["o-exampleorgid", "o-secondorgid"] } } })
     error_message = "The organization must be the only one with access."
   }
 }
@@ -1874,7 +1874,7 @@ run "service_auth_everything_together" {
   variables {
     services = {
       prices = {
-        access    = { organization_id = "o-exampleorgid", account_ids = ["444455556666"] }
+        access    = { organization_ids = ["o-exampleorgid"], account_ids = ["444455556666"] }
         listeners = { https = {} }
       }
     }
@@ -1980,7 +1980,7 @@ run "service_access_organization_wrong" {
   variables {
     services = {
       prices = {
-        access    = { organization_id = "444455556666" }
+        access    = { organization_ids = ["444455556666"] }
         listeners = { https = {} }
       }
     }

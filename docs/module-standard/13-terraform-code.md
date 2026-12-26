@@ -1,9 +1,9 @@
-## 13. Terraform code
+# 13. Terraform code
 
 How to write variables, outputs and meta-arguments. Some rules live elsewhere: which inputs exist in file
 02, which outputs in file 04, `for_each` in file 05, file layout and validation rules in file 08.
 
-### 13.0 No comments
+## 13.0 No comments
 
 - Write no comments in `.tf` and `.tftest.hcl` files. That covers resources, variables, locals, outputs,
   examples and tests, and the code blocks in a README.
@@ -13,7 +13,7 @@ How to write variables, outputs and meta-arguments. Some rules live elsewhere: w
 - The one exception is a scanner directive such as `#trivy:ignore:<rule>`, because the tool reads it (file
   07). Its reason goes in the README.
 
-### 13.1 Variables
+## 13.1 Variables
 
 ```hcl
 variable "tags" {
@@ -48,7 +48,7 @@ Terraform builds `error_message` even when the check passes. If the variable can
 too, for example `${coalesce(var.custom_key_store_id, "null")}`. Without the guard, every caller that
 leaves the input unset gets an error.
 
-### 13.2 Outputs
+## 13.2 Outputs
 
 ```hcl
 output "arn" {
@@ -76,7 +76,7 @@ they are available:
 | Variable `const` | Only for a value needed during `terraform init`, such as a module version. |
 | `deprecated` | Not used: an old input or output is removed, not kept (file 05). |
 
-### 13.3 Where a check goes
+## 13.3 Where a check goes
 
 Use the first one that can do the job. The earlier the check, the clearer the error.
 
@@ -89,7 +89,7 @@ Use the first one that can do the job. The earlier the check, the clearer the er
 A failed postcondition on a resource reports the problem after AWS has already changed it, so do not use
 one for something you can check earlier.
 
-### 13.4 Meta-arguments
+## 13.4 Meta-arguments
 
 | Code | Rule |
 | --- | --- |

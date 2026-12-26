@@ -23,7 +23,7 @@ output "configuration_set_arn" {
 }
 
 output "dns_records" {
-  description = "Every DNS record that you must create, by a fixed key: dkim_1 to dkim_3, mail_from_mx, mail_from_spf, dmarc and tracking. Each one is { name, type, ttl, records }, the arguments of aws_route53_record in the zone of network/route53/zone. Empty for an email address without mail_from and tracking."
+  description = "Every DNS record that you must create, by a fixed key: dkim_1 to dkim_3, mail_from_mx, mail_from_spf, dmarc and tracking. Each one is { name, type, ttl, records }, for records of network/route53/zone. Empty for an email address without mail_from and tracking."
   type        = map(object({ name = string, type = string, ttl = number, records = list(string) }))
   value       = local.dns_records
 }

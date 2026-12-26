@@ -6,7 +6,37 @@ can be EC2 instances, or machines anywhere that are registered with Systems Mana
 With only the required inputs nothing is created. `patching = { targets = {...} }` only looks. **Nothing is installed or restarted before you
 set `install_schedule`.**
 
-### Architecture & Managed Resources
+## At a glance
+
+| Fact | Value |
+| --- | --- |
+| Layer | `account` |
+| Create it | One for each group of servers with the same time for patches |
+| Price while idle | None |
+
+## Connects to
+
+| Input | From | What for |
+| --- | --- | --- |
+| `patching.output.bucket_name` | `storage/s3/standard` `id` | What the installation printed |
+| `patching.output.kms_key_arn` | `security/kms` `arn` | Encrypts it |
+| `patching.baseline_override.kms_key_arn` | `security/kms` `arn` | Reads the list of patches for all servers from an encrypted bucket |
+| `patching.calendars` | `security/ssm/node-management` `document_arns` | Times when nothing may change |
+| `patching.hooks.before_install` | `security/ssm/node-management` `document_names` | Your own step before the patches |
+| `alerts[*].sns_topic_arn` | `integration/sns` `arn` | Who hears of a server without patches |
+
+## Used by
+
+| Output | Goes to |
+| --- | --- |
+| `node_policy_json` | `compute/ec2` `inline_policies` |
+| `patch_baseline_ids` | `account-settings/ssm` `default_patch_baselines[*]` |
+
+## Values by environment
+
+Choose servers by the tag `Environment`, with an own call for each. Install in dev first, some days later in uat, then in preprod and prod, so that a bad patch never reaches prod.
+
+## Architecture & Managed Resources
 
 ```mermaid
 flowchart LR
@@ -29,7 +59,7 @@ flowchart LR
 
 The first scan can run before `account-settings/ssm` has set your baseline as the default. The next one uses it.
 
-#### Before you start: the servers
+### Before you start: the servers
 
 | Server | What it needs |
 | --- | --- |
@@ -38,7 +68,7 @@ The first scan can run before `account-settings/ssm` has set your baseline as th
 
 With `output` or `baseline_override` give the role of the servers also `node_policy_json`.
 
-#### Choosing inputs
+### Choosing inputs
 
 | `patching` | Meaning |
 | --- | --- |
@@ -56,7 +86,7 @@ With `output` or `baseline_override` give the role of the servers also `node_pol
 - New servers get their first scan when they start, and are patched at the next `install_schedule`.
 - For servers with another time or other rules call the module again with another `name`.
 
-#### Patching: three ways, and which one
+### Patching: three ways, and which one
 
 | Way | Where | Use it for |
 | --- | --- | --- |
@@ -69,7 +99,7 @@ With `output` or `baseline_override` give the role of the servers also `node_pol
 - **Patch groups are left out.** They exist in the console only for accounts that used them before 22 December 2022, and patch policies do not use them.
 - Do not use two ways for the same server: the last scan replaces the result of the one before.
 
-#### Many accounts
+### Many accounts
 
 | You want | Do |
 | --- | --- |
@@ -78,7 +108,7 @@ With `output` or `baseline_override` give the role of the servers also `node_pol
 
 This module does not make the patch policy, see [Not covered](#not-covered). `patch_baselines` can be used in one.
 
-#### Patch baselines
+### Patch baselines
 
 A baseline says which patches are approved. Without your own, AWS has one for each system: mostly critical and important security patches after
 7 days.
@@ -99,7 +129,7 @@ A baseline says which patches are approved. Without your own, AWS has one for ea
 - Debian and Ubuntu have no release dates, so `approve_after_days` does not count: patches are approved at once.
 - Amazon Linux 2 is refused: it has had no security patches since 30 June 2026.
 
-#### Accounts and Regions
+### Accounts and Regions
 
 | Need | How |
 | --- | --- |
@@ -108,7 +138,7 @@ A baseline says which patches are approved. Without your own, AWS has one for ea
 | Create it in another Region | One call for each Region: `providers = { aws = aws.<alias> }` |
 | Copy it to other Regions | Not supported by AWS. Call the module again there |
 
-#### Argument coverage
+### Argument coverage
 
 Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that sets it.
 
@@ -126,7 +156,7 @@ Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that s
 | All | `tags` | `tags` plus the governance tags |
 | | `region` | Not an input: the Region of the provider |
 
-#### Not covered
+### Not covered
 
 | Left out | Reason |
 | --- | --- |
@@ -134,7 +164,7 @@ Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that s
 | `aws_ssm_patch_group` | Replaced by patch policies |
 | `InstallOverrideList` (a list of single patches) | For an emergency, not for a schedule: use Run Command in the console |
 
-#### What this module cannot set
+### What this module cannot set
 
 The Terraform provider has no argument for this setting (checked with 6.75.0 on 2026-12-24).
 
@@ -145,19 +175,19 @@ The Terraform provider has no argument for this setting (checked with 6.75.0 on 
 **Know this:** without this role State Manager works with the service-linked role of Systems Manager. **AWS is phasing that out, and has named no date.** The scan and
 the installation of this module rest on it. When AWS names a date, or the provider gets the argument, the module must change. Until then nothing is to do.
 
-#### What Terraform does not show
+### What Terraform does not show
 
 - Which patches are missing. Look at Patch Manager in the console.
 - Servers without an agent or without rights: they are not managed nodes, and nobody patches them.
 
-### Security & Compliance Guardrails
+## Security & Compliance Guardrails
 
 - **Nothing is installed or restarted without `install_schedule`.**
 - A baseline here changes nothing for other teams. The default of the account is set only in `account-settings/ssm`.
 - **The document runs as root.** Who can change this module can run commands on its servers.
 - Old patch documents of AWS are not used: only `AWS-RunPatchBaseline` and `AWS-RunPatchBaselineWithHooks`.
 
-#### Baseline features
+### Baseline features
 
 | Feature | Behaviour |
 | --- | --- |
@@ -173,7 +203,7 @@ the installation of this module rest on it. When AWS names a date, or the provid
 | Secrets | None |
 | Cost | Free on EC2. Servers outside of AWS and S3 cost money. See [prices](https://aws.amazon.com/systems-manager/pricing/). Give the bucket a lifecycle rule |
 
-#### Alerts
+### Alerts
 
 Off by default. Each entry sends a message to one SNS topic when a scan or an installation of this module failed. `enabled = false` pauses it.
 
@@ -190,32 +220,9 @@ Off by default. Each entry sends a message to one SNS topic when a scan or an in
 Tested with Terraform 1.17.3 and provider 6.75.0, without AWS: the sandbox test has not run yet. On 2026-12-24 none of the arguments
 in use was deprecated in the provider, and Patch Manager was not on the AWS lists of retired services.
 
-## Usage Examples
+## Usage Example
 
-### Minimal Working Example
-
-Looks for missing patches every night, and installs them on Sundays at 02:00 UTC.
-
-```hcl
-provider "aws" {
-  region = "us-east-1"
-}
-
-module "servers" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/ssm/patching?ref=<version>"
-
-  application = "shop"
-  environment = "dev"
-  name        = "servers"
-
-  patching = {
-    targets          = { tags = { Application = ["shop"] } }
-    install_schedule = "cron(0 2 ? * SUN *)"
-  }
-}
-```
-
-### Complete Production Example
+The code: [`examples/main.tf`](examples/main.tf).
 
 1. `patching` uses every input but `baseline_override`: a step before each installation, a calendar, the output in S3, two baselines and an alert.
    The baseline `linux` counts for the whole account and Region.
@@ -225,190 +232,12 @@ module "servers" {
 
 All IDs are placeholders. `hooks` cannot be combined with `baseline_override`.
 
-```hcl
-provider "aws" {
-  region = local.region
-}
-
-locals {
-  account_id = "111122223333"
-  region     = "us-east-1"
-  topic_arn  = "arn:aws:sns:${local.region}:${local.account_id}:shop-prod-server-alerts"
-}
-
-module "kms" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "servers"
-
-  service_principals = {
-    sns = {
-      service            = "sns.amazonaws.com"
-      actions            = ["kms:GenerateDataKey", "kms:Decrypt"]
-      source_accounts    = [local.account_id]
-      encryption_context = { "aws:sns:topicArn" = local.topic_arn }
-    }
-
-    events = {
-      service            = "events.amazonaws.com"
-      actions            = ["kms:GenerateDataKey", "kms:Decrypt"]
-      encryption_context = { "aws:sns:topicArn" = local.topic_arn }
-    }
-  }
-}
-
-module "alerts" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "server-alerts"
-  kms_key_arn = module.kms.arn
-
-  policy_statements = {
-    EventBridge = {
-      actions            = ["SNS:Publish"]
-      service_principals = ["events.amazonaws.com"]
-      conditions         = [{ test = "StringEquals", variable = "aws:SourceAccount", values = [local.account_id] }]
-    }
-  }
-}
-
-module "output" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/s3/standard?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "server-output"
-  kms_key_arn = module.kms.arn
-  retention   = { delete_after_days = 90 }
-}
-
-module "steps" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/ssm/node-management?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "steps"
-
-  documents = {
-    drain = {
-      content = yamlencode({
-        schemaVersion = "2.2"
-        description   = "Take the server out of the load balancer."
-        mainSteps     = [{ action = "aws:runShellScript", name = "drain", inputs = { runCommand = ["/opt/shop/drain.sh"] } }]
-      })
-    }
-
-    no-work = {
-      type    = "ChangeCalendar"
-      content = "BEGIN:VCALENDAR\r\nPRODID:-//AWS//Change Calendar 1.0//EN\r\nVERSION:2.0\r\nX-CALENDAR-TYPE:DEFAULT_OPEN\r\nX-WR-CALDESC:No work during the sale\r\nBEGIN:VEVENT\r\nDTSTAMP:20261201T000000Z\r\nUID:sale-2027@example.com\r\nDTSTART:20271126T000000Z\r\nDTEND:20271130T000000Z\r\nSUMMARY:Sale\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
-    }
-  }
-}
-
-module "patching" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/ssm/patching?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "servers"
-  tags        = { Team = "orders" }
-
-  patching = {
-    targets          = { tags = { Application = ["shop"] } }
-    scan_schedule    = "cron(0 1 ? * * *)"
-    install_schedule = "cron(0 2 ? * SUN *)"
-    reboot           = true
-    max_concurrency  = "25%"
-    max_errors       = "1"
-    severity         = "HIGH"
-    calendars        = [module.steps.document_arns["no-work"]]
-    hooks            = { before_install = module.steps.document_names["drain"] }
-    output           = { bucket_name = module.output.id, prefix = "patching/", kms_key_arn = module.kms.arn }
-  }
-
-  patch_baselines = {
-    linux = {
-      operating_system = "AMAZON_LINUX_2023"
-      description      = "Security patches after 3 days."
-
-      rules = [{
-        filters            = { CLASSIFICATION = ["Security"], SEVERITY = ["Critical", "Important"] }
-        approve_after_days = 3
-        severity           = "CRITICAL"
-      }]
-
-      rejected_patches            = ["mysql*"]
-      block_rejected_dependencies = true
-    }
-
-    windows = {
-      operating_system = "WINDOWS"
-      rules            = [{ filters = { CLASSIFICATION = ["SecurityUpdates"], MSRC_SEVERITY = ["Critical", "Important"] } }]
-    }
-  }
-
-  alerts = {
-    team = { sns_topic_arn = module.alerts.arn, enabled = true }
-  }
-}
-
-module "ssm_settings" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/account-settings/ssm?ref=<version>"
-
-  application = "platform"
-  environment = "prod"
-  name        = "account"
-
-  default_patch_baselines = { AMAZON_LINUX_2023 = module.patching.patch_baseline_ids["linux"] }
-}
-
-resource "aws_s3_object" "rules" {
-  bucket       = module.output.id
-  key          = "rules.json"
-  content      = module.patching.patch_baselines_json
-  content_type = "application/json"
-}
-
-module "old_servers_patching" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/ssm/patching?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "old-servers"
-
-  patching = {
-    targets           = { node_ids = ["i-0123456789abcdef0", "mi-0123456789abcdef0"] }
-    install_schedule  = "cron(0 3 ? * SUN#1 *)"
-    baseline_override = { file = "s3://${aws_s3_object.rules.bucket}/${aws_s3_object.rules.key}", kms_key_arn = module.kms.arn }
-  }
-}
-
-module "server_role" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
-
-  application             = "shop"
-  environment             = "prod"
-  name                    = "server"
-  trusted_services        = ["ec2.amazonaws.com"]
-  create_instance_profile = true
-  managed_policy_arns     = ["arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore"]
-  inline_policies = {
-    patching    = { json = module.patching.node_policy_json }
-    old-servers = { json = module.old_servers_patching.node_policy_json }
-  }
-}
-```
-
 ## Inputs Specification
 
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | --- |
 | `application` | First part of the name. Lowercase letters, digits and `-` | `string` | `**Required**` | Yes |
-| `environment` | `dev`, `staging` or `prod`. Changes no default | `string` | `**Required**` | Yes |
+| `environment` | `sandbox`, `dev`, `test`, `qa`, `uat`, `staging`, `preprod` or `prod`. Changes no default | `string` | `**Required**` | Yes |
 | `name` | Last part of the name. All three together have at most 60 characters | `string` | `**Required**` | Yes |
 | `tags` | Extra tags, at most 46. `Application`, `Environment`, `Name` and `ManagedBy` always win | `map(string)` | `{}` | No |
 | `patching` | `{ targets, scan_schedule = "cron(0 1 ? * * *)", install_schedule, reboot = true, max_concurrency = "10%", max_errors = "10%", severity, calendars, hooks = { before_install, after_install, at_the_end }, baseline_override = { file, kms_key_arn }, output = { bucket_name, prefix, region, kms_key_arn } }` | `object({...})` | `null` | No |
@@ -435,7 +264,7 @@ There is no single `id` or `arn`: the module has several main resources.
 | `operating_system` of a baseline | A new baseline |
 | `install_schedule` removed | Only the scan stays |
 
-#### What can fail
+### What can fail
 
 | You see | Cause | Do |
 | --- | --- | --- |
@@ -444,12 +273,12 @@ There is no single `id` or `arn`: the module has several main resources.
 | No output in the bucket | The role of the servers has no `node_policy_json`, or `output.kms_key_arn` is missing for a bucket with your own key | Set both |
 | `InvalidTarget` | A resource group with more than 5 tags or values | Use `tags` |
 
-#### Quotas
+### Quotas
 
 For each account and Region: 50 patch baselines, 2,000 associations and 20 for one server, 2,400 servers. See
 [the limits](https://docs.aws.amazon.com/general/latest/gr/ssm.html).
 
-#### Sandbox test
+### Sandbox test
 
 `tests/sandbox` creates the scan, the installation, three baselines and an alert, for servers that do not exist, and then removes all but the scan. How to run it:
 [module standard, file 07](../../../../../docs/module-standard/07-verification-and-rollout.md#run-the-sandbox-test).
@@ -465,10 +294,10 @@ For each account and Region: 50 patch baselines, 2,000 associations and 20 for o
 
 ## AWS References
 
-- Patch policies and what AWS recommends: https://docs.aws.amazon.com/systems-manager/latest/userguide/patch-manager-policies.html
-- The document: https://docs.aws.amazon.com/systems-manager/latest/userguide/patch-manager-aws-runpatchbaseline.html
-- Hooks: https://docs.aws.amazon.com/systems-manager/latest/userguide/patch-manager-aws-runpatchbaselinewithhooks.html
-- Other rules from a file: https://docs.aws.amazon.com/systems-manager/latest/userguide/patch-manager-baselineoverride-parameter.html
-- Baselines of AWS: https://docs.aws.amazon.com/systems-manager/latest/userguide/patch-manager-predefined-and-custom-patch-baselines.html
-- When associations run: https://docs.aws.amazon.com/systems-manager/latest/userguide/state-manager-about.html
-- Schedules: https://docs.aws.amazon.com/systems-manager/latest/userguide/reference-cron-and-rate-expressions.html
+- Patch policies and what AWS recommends: <https://docs.aws.amazon.com/systems-manager/latest/userguide/patch-manager-policies.html>
+- The document: <https://docs.aws.amazon.com/systems-manager/latest/userguide/patch-manager-aws-runpatchbaseline.html>
+- Hooks: <https://docs.aws.amazon.com/systems-manager/latest/userguide/patch-manager-aws-runpatchbaselinewithhooks.html>
+- Other rules from a file: <https://docs.aws.amazon.com/systems-manager/latest/userguide/patch-manager-baselineoverride-parameter.html>
+- Baselines of AWS: <https://docs.aws.amazon.com/systems-manager/latest/userguide/patch-manager-predefined-and-custom-patch-baselines.html>
+- When associations run: <https://docs.aws.amazon.com/systems-manager/latest/userguide/state-manager-about.html>
+- Schedules: <https://docs.aws.amazon.com/systems-manager/latest/userguide/reference-cron-and-rate-expressions.html>

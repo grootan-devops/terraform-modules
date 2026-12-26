@@ -15,7 +15,39 @@ no model profiles and no alarms.
 > **You pay for each text that is checked**, for each kind of rule, also when nothing is blocked. AWS lists no
 > price for a guardrail that nobody calls. See [prices](https://aws.amazon.com/bedrock/pricing/).
 
-### Architecture & Managed Resources
+## At a glance
+
+| Fact | Value |
+| --- | --- |
+| Layer | `app` |
+| Create it | One guardrail for each kind of app, and one profile for each app and model |
+| Price while idle | None. You pay for each check and each call of a model |
+
+## Connects to
+
+| Input | From | What for |
+| --- | --- | --- |
+| `kms_key_arn` | `security/kms` `arn` | Encrypts the guardrail |
+| `alarms.sns_topic_arn` | `integration/sns` `arn` | Who gets the alarms |
+
+## Used by
+
+| Output | Goes to |
+| --- | --- |
+| `arn` | `account-settings/bedrock` `enforced_guardrail.arn`, `ai/agentcore/agent` `guardrail.arn` |
+| `guardrail_version` | `account-settings/bedrock` `enforced_guardrail.version`, `ai/agentcore/agent` `guardrail.version` |
+| `model_arns` | `ai/agentcore/agent` `model.id` |
+| `model_invoke_arns` | `ai/agentcore/agent` `model.invoke_arns` |
+
+## Values by environment
+
+| Input | dev | uat | preprod | prod |
+| --- | --- | --- | --- | --- |
+| `alarms.create` | `false` | `true` | `true` | `true` |
+
+The guardrail is the same in every environment, or a test says nothing about prod. The model may be cheaper in dev. Allow the models once for each account in `account-settings/bedrock`.
+
+## Architecture & Managed Resources
 
 ```mermaid
 flowchart LR
@@ -39,7 +71,7 @@ flowchart LR
 | `aws_bedrock_inference_profile.this` | One for each entry | `models` |
 | `module.alarms` ([`observability/cloudwatch/alarm`](../../observability/cloudwatch/alarm/README.md)) | With `alarms.create` | `alarms` |
 
-#### Choosing inputs
+### Choosing inputs
 
 | You need | Use |
 | --- | --- |
@@ -56,7 +88,7 @@ flowchart LR
 | Costs for each app or team | One entry in `models` for each |
 | Only costs, no guardrail | `guardrail = null` and `models` |
 
-#### Rules
+### Rules
 
 The words of AWS have capital letters (`HATE`, `HIGH`, `EMAIL`), as in its docs. `input` is what the user sends, `output` is what the model answers.
 Each one is:
@@ -92,7 +124,7 @@ Each one is:
   order you want.
 - `denied_topics` is for subjects, not for words. Describe the subject. Do not write an instruction or an exception in `definition`.
 
-#### Personal data
+### Personal data
 
 `ADDRESS`, `AGE`, `AWS_ACCESS_KEY`, `AWS_SECRET_KEY`, `CA_HEALTH_NUMBER`, `CA_SOCIAL_INSURANCE_NUMBER`, `CREDIT_DEBIT_CARD_CVV`,
 `CREDIT_DEBIT_CARD_EXPIRY`, `CREDIT_DEBIT_CARD_NUMBER`, `DRIVER_ID`, `EMAIL`, `INTERNATIONAL_BANK_ACCOUNT_NUMBER`, `IP_ADDRESS`, `LICENSE_PLATE`,
@@ -104,7 +136,7 @@ Each one is:
 - **Masking does not reach the logs.** The log of model calls keeps the full text that the user sent, and the trace of a call has the real value. Who may
   read the logs, and for how long they stay, is set in [`account-settings/bedrock`](../../account-settings/bedrock).
 
-#### Versions
+### Versions
 
 A version is a copy of the rules that never changes. `arn` and `guardrail_version` belong together: give both to the app.
 
@@ -129,7 +161,7 @@ A version is a copy of the rules that never changes. `arn` and `guardrail_versio
 - The description of a version ends with a short code of its rules, such as `(rules 003a3d30)`. The same rules have the same code.
 - `guardrail = null` and `terraform destroy` delete the guardrail **with all its versions**. Calls that name it then fail.
 
-#### Tiers
+### Tiers
 
 `tier` counts for the content filters and the denied topics.
 
@@ -159,7 +191,7 @@ A version is a copy of the rules that never changes. `arn` and `guardrail_versio
   stops until you set it. Checked on 2026-12-25, see [the list of AWS](https://docs.aws.amazon.com/bedrock/latest/userguide/guardrails-cross-region-support.html).
 - Going back to `CLASSIC` works in place. Shorten long definitions first.
 
-#### Model profiles
+### Model profiles
 
 An app uses the ARN in `model_arns` in place of the model ID. Everything else in the call stays the same.
 
@@ -174,7 +206,7 @@ An app uses the ARN in `model_arns` in place of the model ID. Everything else in
   then remove the old entry.
 - The name ends with a short code of the model and the description, so that both can exist for a moment.
 
-#### Accounts and Regions
+### Accounts and Regions
 
 | Need | How |
 | --- | --- |
@@ -208,7 +240,7 @@ To use the guardrail from other accounts:
   module share a guardrail with `STANDARD`, the last apply wins, and turning off one takes it from both. Set `share_guardrail_profiles = false` in all calls but one,
   and name there everybody who uses one of them.
 
-#### Lifecycle and recreation
+### Lifecycle and recreation
 
 | Change | What happens |
 | --- | --- |
@@ -223,7 +255,7 @@ To use the guardrail from other accounts:
 No input replaces the guardrail, so its ID and ARN stay the same. Do not set `depends_on` on this module: the Region is then unknown in some plans, and
 the plan fails with `shared_with` and `STANDARD`.
 
-#### Why the plan stays empty
+### Why the plan stays empty
 
 - Topics, examples, words, personal data and patterns are sent **sorted**. The order in your code does not matter.
 - The provider compares these lists by position, and keeps the old value at that position for a field that is not set. A new entry in the middle could then get the
@@ -231,7 +263,7 @@ the plan fails with `shared_with` and `STANDARD`.
   without a description gets `Pattern <name>`.
 - The provider sends all rules with each change, so AWS never mixes two rules.
 
-#### Argument coverage
+### Argument coverage
 
 Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that sets it.
 
@@ -256,7 +288,7 @@ Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that s
 | `aws_bedrock_inference_profile` | `name`, `description`, `model_source`, `tags` | `models`, `tags` |
 | All | `region`, `timeouts` | Not inputs: the Region of the provider, and the 5 minutes of the provider |
 
-#### Not covered
+### Not covered
 
 | Left out | Reason |
 | --- | --- |
@@ -267,7 +299,7 @@ Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that s
 | Logs of model calls, access to models | [`account-settings/bedrock`](../../account-settings/bedrock) |
 | Answers from your documents | [`ai/knowledge-base`](../knowledge-base) |
 
-#### What this module cannot set
+### What this module cannot set
 
 The Terraform provider has no argument for these settings (checked with 6.75.0 on 2026-12-25).
 
@@ -278,12 +310,12 @@ The Terraform provider has no argument for these settings (checked with 6.75.0 o
 | Only detect for the grounding check (`action`, `enabled`) | The same | The same |
 | Automated Reasoning checks (`automatedReasoningPolicyConfig`) | Console, or `aws bedrock create-automated-reasoning-policy` | A guardrail with it cannot be put on a whole account or organization |
 
-#### What Terraform does not show
+### What Terraform does not show
 
 - The published versions that a newer one replaced: `aws bedrock list-guardrails --guardrail-identifier <guardrail ARN>`.
 - A cross-Region profile that somebody took away from the guardrail by hand. The provider keeps the old value.
 
-#### What can fail
+### What can fail
 
 | What | How you notice it | What to do |
 | --- | --- | --- |
@@ -298,7 +330,7 @@ The Terraform provider has no argument for these settings (checked with 6.75.0 o
 | Too many calls or too much text | `ThrottlingException`, alarm `throttled` | Ask for more in Service Quotas |
 | The key is disabled or deleted | Every call with the guardrail fails | Enable the key. A deleted key cannot come back |
 
-#### Quotas
+### Quotas
 
 | Quota | Value | Can be raised |
 | --- | --- | --- |
@@ -313,7 +345,7 @@ The Terraform provider has no argument for these settings (checked with 6.75.0 o
 
 See [Bedrock quotas](https://docs.aws.amazon.com/general/latest/gr/bedrock.html#limits_bedrock).
 
-### Security & Compliance Guardrails
+## Security & Compliance Guardrails
 
 - **On by default:** six content filters with the highest strength, on both sides where AWS has them.
 - **Texts stay in your Region** unless you choose `STANDARD`.
@@ -324,7 +356,7 @@ See [Bedrock quotas](https://docs.aws.amazon.com/general/latest/gr/bedrock.html#
 - **A guardrail does not force itself on anybody.** A role that may call the model can leave it out. Deny calls without it with the condition
   [`bedrock:GuardrailIdentifier`](https://docs.aws.amazon.com/bedrock/latest/userguide/guardrails-permissions-id.html), or use `account-settings/bedrock`.
 
-#### Encryption
+### Encryption
 
 | `encryption` | Result | `kms_key_arn` |
 | --- | --- | --- |
@@ -335,7 +367,7 @@ See [Bedrock quotas](https://docs.aws.amazon.com/general/latest/gr/bedrock.html#
   which `guardrail_policy_json` has. A key of `security/kms` lets IAM policies of the account decide, so its key policy needs nothing more.
 - Model profiles hold no data and have no key. With `guardrail = null` leave out `kms_key_arn`.
 
-#### Baseline features
+### Baseline features
 
 | Feature | Behaviour |
 | --- | --- |
@@ -351,7 +383,7 @@ See [Bedrock quotas](https://docs.aws.amazon.com/general/latest/gr/bedrock.html#
 | Secrets | None |
 | Cost | You pay for checked text. `off` is not charged. Model profiles show the costs of each app |
 
-#### Alarms
+### Alarms
 
 Off by default. `create = true` turns on every alarm with a default. Each one adds up 5 minutes and fires after two of three.
 
@@ -370,7 +402,7 @@ Off by default. `create = true` turns on every alarm with a default. Each one ad
   Look once in CloudWatch, namespace `AWS/Bedrock/Guardrails`, after your app has made calls.
 - An encrypted topic must allow `cloudwatch.amazonaws.com`, also in its key policy. The complete example shows it.
 
-#### Sandbox test
+### Sandbox test
 
 - Needs `us-east-1` and an account that is in an organization and may use Amazon Nova 2 Lite. It calls no model and checks no text.
 - It reads the ID of the organization, creates a key, then the guardrail with the defaults, then every kind of rule with the Standard tier, sharing, model profiles and alarms. It checks
@@ -379,7 +411,7 @@ Off by default. `create = true` turns on every alarm with a default. Each one ad
 - It answers what no page says: if AWS returns the lists in the same order, and if it takes the key away.
 - The key waits 7 days for its deletion. While it runs, it replaces the policy of `us.guardrail.v1:0` in the account, and then deletes it.
 
-#### AWS references
+### AWS references
 
 - [Guardrails](https://docs.aws.amazon.com/bedrock/latest/userguide/guardrails.html), [filters](https://docs.aws.amazon.com/bedrock/latest/userguide/guardrails-content-filters.html), [images](https://docs.aws.amazon.com/bedrock/latest/userguide/guardrails-mmfilter.html) with their Regions, [attacks](https://docs.aws.amazon.com/bedrock/latest/userguide/guardrails-prompt-attack.html), [topics](https://docs.aws.amazon.com/bedrock/latest/userguide/guardrails-denied-topics.html), [words](https://docs.aws.amazon.com/bedrock/latest/userguide/guardrails-word-filters.html), [personal data](https://docs.aws.amazon.com/bedrock/latest/userguide/guardrails-sensitive-filters.html), [grounding check](https://docs.aws.amazon.com/bedrock/latest/userguide/guardrails-contextual-grounding-check.html)
 - [Tiers](https://docs.aws.amazon.com/bedrock/latest/userguide/guardrails-tiers.html), [versions](https://docs.aws.amazon.com/bedrock/latest/userguide/guardrails-deploy.html), [sharing](https://docs.aws.amazon.com/bedrock/latest/userguide/guardrails-resource-based-policies.html), [key](https://docs.aws.amazon.com/bedrock/latest/userguide/guardrails-permissions-kms.html), [metrics](https://docs.aws.amazon.com/bedrock/latest/userguide/monitoring-guardrails-cw-metrics.html)
@@ -395,231 +427,19 @@ Off by default. `create = true` turns on every alarm with a default. Each one ad
 Tested with Terraform 1.17.3 and provider 6.75.0, without AWS: the sandbox test has not run yet. On 2026-12-25 guardrails and inference profiles were in none of the
 AWS lists of retired services (only Bedrock Agents Classic is), and none of the arguments in use was deprecated in the provider.
 
-## Usage Examples
+## Usage Example
 
-### Minimal Working Example
-
-```hcl
-terraform {
-  required_version = ">= 1.17.0"
-
-  required_providers {
-    aws = {
-      source  = "hashicorp/aws"
-      version = ">= 6.75.0"
-    }
-  }
-}
-
-provider "aws" {
-  region = "eu-central-1"
-}
-
-module "assistant" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/ai/bedrock?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "assistant"
-  kms_key_arn = "arn:aws:kms:eu-central-1:111122223333:key/11111111-1111-4111-8111-111111111111"
-}
-```
-
-### Complete Production Example
+The code: [`examples/main.tf`](examples/main.tf).
 
 A guardrail with every kind of rule for a chat, two model profiles, a unit of the organization that may use it, alarms, the role of the app, and a second call that has only a model
 profile. `CLASSIC`, `publish_version = false` and `aws_key` cannot be shown in the same call.
-
-```hcl
-terraform {
-  required_version = ">= 1.17.0"
-
-  required_providers {
-    aws = {
-      source  = "hashicorp/aws"
-      version = ">= 6.75.0"
-    }
-  }
-}
-
-provider "aws" {
-  region = local.region
-}
-
-locals {
-  account_id      = "111122223333"
-  region          = "eu-central-1"
-  organization_id = "o-a1b2c3d4e5"
-  chat_unit_id    = "ou-ab12-cdefgh34"
-}
-
-module "kms" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "assistant"
-
-  service_principals = {
-    alarms = {
-      service         = "cloudwatch.amazonaws.com"
-      actions         = ["kms:Decrypt", "kms:GenerateDataKey"]
-      source_accounts = [local.account_id]
-    }
-  }
-
-  key_policy_statements = {
-    ChatUnitUsesGuardrail = {
-      principals = { AWS = ["*"] }
-      actions    = ["kms:Decrypt"]
-      conditions = [
-        { test = "StringEquals", variable = "aws:PrincipalOrgID", values = [local.organization_id] },
-        { test = "ForAnyValue:StringLike", variable = "aws:PrincipalOrgPaths", values = ["${local.organization_id}/*/${local.chat_unit_id}/*"] },
-      ]
-    }
-  }
-}
-
-module "alerts" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "assistant-alerts"
-  kms_key_arn = module.kms.arn
-
-  publishers = {
-    alarms = "arn:aws:cloudwatch:${local.region}:${local.account_id}:alarm:shop-prod-*"
-  }
-}
-
-module "assistant" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/ai/bedrock?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "assistant"
-  tags        = { Team = "shop" }
-  encryption  = "customer_key"
-  kms_key_arn = module.kms.arn
-
-  guardrail = {
-    name                   = "shop-prod-chat"
-    description            = "Rules for the chat of the shop"
-    blocked_input_message  = "Sorry, I cannot help with that. Ask me about your order or our products."
-    blocked_output_message = "Sorry, I cannot show this answer."
-    tier                   = "STANDARD"
-    cross_region           = { profile = "eu.guardrail.v1:0", regions = ["eu-central-1", "eu-north-1", "eu-west-1", "eu-west-3"] }
-
-    content_filters = {
-      INSULTS       = { strength = "MEDIUM", output_strength = "HIGH" }
-      MISCONDUCT    = { input = "detect", output = "block" }
-      PROMPT_ATTACK = { strength = "HIGH" }
-      SEXUAL        = { content = ["TEXT", "IMAGE"] }
-      VIOLENCE      = { content = ["TEXT", "IMAGE"] }
-    }
-
-    denied_topics = {
-      "Legal advice" = {
-        definition = "Opinions about a contract, a dispute or the rights of a person."
-        examples   = ["Can I sue the shop?", "Is this contract valid?"]
-      }
-    }
-
-    blocked_words = { words = ["project falcon", "falcon"], input = "off", output = "block" }
-    profanity     = { input = "detect", output = "block" }
-
-    personal_data = {
-      CREDIT_DEBIT_CARD_NUMBER = {}
-      EMAIL                    = { input = "mask", output = "mask" }
-      PASSWORD                 = { input = "block", output = "mask" }
-    }
-
-    patterns = {
-      customer-number = { regex = "\\bCU-[0-9]{8}\\b", description = "Customer number of the shop", input = "off", output = "mask" }
-    }
-
-    grounding_check     = { grounding = 0.7, relevance = 0.6 }
-    publish_version     = true
-    version_description = "Reviewed by the shop team"
-  }
-
-  models = {
-    chat = {
-      model_arn   = "arn:aws:bedrock:${local.region}:${local.account_id}:inference-profile/eu.amazon.nova-2-lite-v1:0"
-      description = "Answers in the chat"
-      tags        = { CostCenter = "chat" }
-    }
-
-    search = {
-      model_arn = "arn:aws:bedrock:${local.region}::foundation-model/amazon.titan-embed-text-v2:0"
-    }
-  }
-
-  shared_with              = { organization_id = local.organization_id, unit_ids = [local.chat_unit_id] }
-  share_guardrail_profiles = true
-
-  alarms = {
-    create        = true
-    sns_topic_arn = module.alerts.arn
-    disabled      = ["client_errors"]
-    thresholds    = { interventions = 100, latency = 2000 }
-  }
-}
-
-module "chat_role" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
-
-  application      = "shop"
-  environment      = "prod"
-  name             = "chat"
-  trusted_services = ["lambda.amazonaws.com"]
-
-  inline_policies = {
-    use-guardrail = { json = module.assistant.guardrail_policy_json }
-
-    use-model = {
-      json = jsonencode({
-        Version = "2012-10-17"
-        Statement = [{
-          Effect   = "Allow"
-          Action   = ["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"]
-          Resource = module.assistant.model_invoke_arns["chat"]
-        }]
-      })
-    }
-  }
-}
-
-module "reports" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/ai/bedrock?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "reports"
-  guardrail   = null
-
-  models = {
-    summary = { model_arn = "arn:aws:bedrock:${local.region}:${local.account_id}:inference-profile/eu.amazon.nova-2-lite-v1:0" }
-  }
-}
-
-output "chat_settings" {
-  description = "Give them to the app: the model ID and the guardrail for the Converse API."
-  value = {
-    model_id          = module.assistant.model_arns["chat"]
-    guardrail_id      = module.assistant.id
-    guardrail_version = module.assistant.guardrail_version
-  }
-}
-```
 
 ## Inputs Specification
 
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | :---: |
 | `application` | First part of the name `<application>-<environment>-<name>`. Lowercase letters, digits and -. A change renames the guardrail in place and makes new model profiles with new ARNs. | `string` | **Required** | Yes |
-| `environment` | Environment label: dev, staging or prod. No default depends on it. A change renames the guardrail in place and makes new model profiles with new ARNs. | `string` | **Required** | Yes |
+| `environment` | Environment label: sandbox, dev, test, qa, uat, staging, preprod or prod. No default depends on it. A change renames the guardrail in place and makes new model profiles with new ARNs. | `string` | **Required** | Yes |
 | `name` | Last part of the name `<application>-<environment>-<name>`. Lowercase letters, digits and -. A change renames the guardrail in place and makes new model profiles with new ARNs. | `string` | **Required** | Yes |
 | `tags` | Additional tags of the guardrail, the model profiles and the alarms. At most 46. The governance tags Application, Environment, Name and ManagedBy always win. | `map(string)` | `{}` | No |
 | `encryption` | customer_key encrypts the guardrail with your key, aws_key with a key of AWS. AWS has no off. Model profiles have no key, so this does nothing with guardrail = null. | `string` | `"customer_key"` | No |

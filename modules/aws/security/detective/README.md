@@ -4,7 +4,31 @@ Turns on Amazon Detective, which helps to find out what happened after a securit
 events, VPC flow logs and GuardDuty findings into one behavior graph. With only the required inputs it does that for
 this account, in this Region.
 
-### Architecture & Managed Resources
+## At a glance
+
+| Fact | Value |
+| --- | --- |
+| Layer | `account` |
+| Create it | Once for each Region, in the account that manages security |
+| Price while idle | None. You pay for the logs that it reads, by size |
+
+## Connects to
+
+| Input | From | What for |
+| --- | --- | --- |
+| `accept_invitation_from` | `security/detective` `arn` | A member outside the organization joins the graph of the security account |
+
+## Used by
+
+| Output | Goes to |
+| --- | --- |
+| `arn` | `security/detective` `accept_invitation_from` |
+
+## Values by environment
+
+It knows no dev or prod. It explains the findings of `security/guardduty` best, but does not need it. Turn it on when somebody looks at findings regularly.
+
+## Architecture & Managed Resources
 
 ```mermaid
 flowchart LR
@@ -21,10 +45,11 @@ flowchart LR
 | --- | --- | --- |
 | `aws_detective_graph.this[0]` | By default | `enabled` |
 | `aws_detective_member.this["<account>"]` | One per `members` entry | `members` |
+| `aws_detective_invitation_accepter.this[0]` | Off | `accept_invitation_from` |
 | `aws_detective_organization_admin_account.this[0]` | When asked | `delegated_admin_account_id` |
 | `aws_detective_organization_configuration.this[0]` | When asked | `auto_enable_new_accounts` |
 
-#### Choosing inputs
+### Choosing inputs
 
 | You need | Use |
 | --- | --- |
@@ -38,16 +63,16 @@ Naming the administrator makes AWS create the graph in that account. The call th
 returns the same graph and never makes a second one. Use the same security account as for GuardDuty and Security Hub, so
 that the links between them work.
 
-#### Accounts and Regions
+### Accounts and Regions
 
 | Need | How |
 | --- | --- |
 | Create it in another account | One call in the security account covers the others with `members` and `auto_enable_new_accounts`. Without an organization, one call for each account: `providers = { aws = aws.<alias> }` |
-| Use it from another account | The administrator sees the data of all members. An invited account must accept first, with `aws detective accept-invitation --graph-arn <arn>` |
+| Use it from another account | The administrator sees the data of all members. An invited account, also of another organization, accepts with `accept_invitation_from` and `enabled = false` |
 | Create it in another Region | One call for each Region: `providers = { aws = aws.<alias> }`. That includes naming the administrator |
 | Copy it to other Regions | Not supported by AWS: each Region has its own graph |
 
-#### Argument coverage
+### Argument coverage
 
 Every argument of the four resources in `hashicorp/aws` v6.75.0, and the input that sets it.
 
@@ -66,7 +91,7 @@ Every argument of the four resources in `hashicorp/aws` v6.75.0, and the input t
 `aws_detective_invitation_accepter` is not covered: it runs in the invited account, which normally belongs to somebody
 else. For your own accounts use an organization, which needs no invitation.
 
-#### What this module cannot set
+### What this module cannot set
 
 The Terraform provider has no resource or argument for these settings (checked with 6.75.0 on 2026-12-23).
 
@@ -75,18 +100,18 @@ The Terraform provider has no resource or argument for these settings (checked w
 | Optional source packages, such as EKS audit logs | Console, or `aws detective update-datasource-packages` | EKS audit logs are on by default for a new graph |
 | Integration with Security Lake | Console, with the CloudFormation template that AWS gives you | |
 
-#### What Terraform does not show
+### What Terraform does not show
 
 - Accounts that `auto_enable_new_accounts` or the console added are not in the plan.
 - Whether an invited account accepted is not checked. Look at "Account management" in the console.
 
-### Security & Compliance Guardrails
+## Security & Compliance Guardrails
 
 - The administrator sees the activity of every member. Give access to that account to few people.
 - Emails in `members` are stored in the state and are never an output.
 - **It costs money.** AWS charges for the data it takes in, for every member, after a free trial of 30 days.
 
-#### Baseline features
+### Baseline features
 
 | Feature | Behaviour |
 | --- | --- |
@@ -113,74 +138,12 @@ Tested with Terraform 1.17.3 and provider 6.75.0, without AWS: the sandbox test 
 the resources or arguments was deprecated in the provider, and Amazon Detective was on none of the AWS maintenance,
 sunset or shutdown lists.
 
-## Usage Examples
+## Usage Example
 
-### Minimal Working Example
-
-```hcl
-module "detective" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/detective?ref=<version>"
-
-  application = "security"
-  environment = "prod"
-  name        = "graph"
-}
-```
-
-### Complete Production Example
+The code: [`examples/main.tf`](examples/main.tf).
 
 The management account names the security account, and the security account runs the graph. The second member is outside
 the organization. All IDs and addresses are placeholders.
-
-```hcl
-provider "aws" {
-  region = "us-east-1"
-}
-
-provider "aws" {
-  alias  = "management"
-  region = "us-east-1"
-
-  assume_role {
-    role_arn = "arn:aws:iam::111122223333:role/terraform"
-  }
-}
-
-module "detective_admin" {
-  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/detective?ref=<version>"
-  providers = { aws = aws.management }
-
-  application = "security"
-  environment = "prod"
-  name        = "graph"
-
-  enabled                    = false
-  delegated_admin_account_id = "444455556666"
-}
-
-module "detective" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/detective?ref=<version>"
-
-  application = "security"
-  environment = "prod"
-  name        = "graph"
-  tags        = { Team = "security" }
-
-  auto_enable_new_accounts = true
-
-  members = {
-    "777788889999" = { email = "orders@example.com" }
-
-    "123456789012" = {
-      email      = "partner@example.com"
-      message    = "Please accept, so that we can investigate findings together."
-      send_email = true
-    }
-  }
-
-  depends_on = [module.detective_admin]
-}
-```
 
 `depends_on` is needed here: AWS accepts organization members only after the administrator is named. Add
 `detective.amazonaws.com` to `trusted_services` of the `organization` module.
@@ -190,13 +153,14 @@ module "detective" {
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | --- |
 | `application` | First part of the name. | `string` | `**Required**` | Yes |
-| `environment` | `dev`, `staging` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
+| `environment` | `sandbox`, `dev`, `test`, `qa`, `uat`, `staging`, `preprod` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
 | `name` | Last part of the name. Letters, digits and `_ . -`. | `string` | `**Required**` | Yes |
 | `tags` | Extra tags, at most 46. `Application`, `Environment`, `Name` and `ManagedBy` always win. | `map(string)` | `{}` | No |
 | `delegated_admin_account_id` | Account that manages Detective for the organization. Only in a call for the management account. | `string` | `null` | No |
 | `enabled` | Creates the graph, which turns Detective on. | `bool` | `true` | No |
 | `members` | Account ID to `{ email, message = null, send_email = true }`. AWS uses `message` and `send_email` only for invited accounts. At most 1,200. | `map(object({...}))` | `{}` | No |
 | `auto_enable_new_accounts` | Adds accounts that join the organization later. `null` leaves the setting alone. | `bool` | `null` | No |
+| `accept_invitation_from` | In a member account outside the organization: ARN of the graph whose invitation it accepts. | `string` | `null` | No |
 
 ## Outputs Specification
 
@@ -236,5 +200,5 @@ There is no `id` output: the graph has no other ID.
 
 ## AWS References
 
-- Accounts: https://docs.aws.amazon.com/detective/latest/userguide/accounts.html
-- Organizations: https://docs.aws.amazon.com/detective/latest/userguide/accounts-orgs-transition.html
+- Accounts: <https://docs.aws.amazon.com/detective/latest/userguide/accounts.html>
+- Organizations: <https://docs.aws.amazon.com/detective/latest/userguide/accounts-orgs-transition.html>

@@ -6,7 +6,34 @@ something else.
 With only the required inputs it creates nothing. `repositories = { api = {} }` gives you a private repository with fixed tags, encrypted with your key,
 that deletes images without a tag after 14 days.
 
-### Architecture & Managed Resources
+## At a glance
+
+| Fact | Value |
+| --- | --- |
+| Layer | `account` |
+| Create it | Once for each Region, for the images of all apps and environments |
+| Price while idle | None. You pay for the size of the images |
+
+## Connects to
+
+| Input | From | What for |
+| --- | --- | --- |
+| `pull_through_cache[*].secret_arn` | `security/secrets-manager` `arn` | Login to another registry, such as Docker Hub. Set `secret_name = "ecr-pullthroughcache/..."` there: AWS wants this start |
+| `kms_key_arn` | `security/kms` `arn` | Encrypts the images |
+| `alerts[*].sns_topic_arn` | `integration/sns` `arn` | Who hears of a weak spot in an image |
+
+## Used by
+
+| Output | Goes to |
+| --- | --- |
+| `arns` | `compute/lambda` `deployer.repository_arn.arn` |
+| `repository_urls` | `ai/agentcore/agent` `container.image_uri`, `compute/batch` `job_definitions[*].image`, `compute/ecs` `services[*].image`, `compute/lambda` `code.image.uri` |
+
+## Values by environment
+
+One registry serves all environments: the image that was tested in uat is the one that runs in prod. Accounts of other environments get `pull_from`, and only the pipeline gets `push_from`.
+
+## Architecture & Managed Resources
 
 ```mermaid
 flowchart LR
@@ -35,7 +62,7 @@ flowchart LR
 Settings of the whole registry, such as **scanning and copies to other Regions**, are in [`account-settings/ecr`](../../account-settings/ecr/README.md): they exist once for
 each account and Region.
 
-#### Defaults and overrides
+### Defaults and overrides
 
 - A field in `repositories["<key>"]` wins. A field that you leave out has the value of `defaults`.
 - A list replaces the list of `defaults`. `pull_from = []` means that nobody else may pull from this repository.
@@ -51,23 +78,23 @@ each account and Region.
 | `delete_archived_after_days` | - | 90 or more |
 | `lifecycle_policy_json` | - | Your own rules, in place of the four above |
 | `pull_from`, `push_from` | `[]` | Account IDs, or ARNs of roles and users. `push_from` may also pull |
-| `pull_from_organization_id` | - | Every account of the organization |
+| `pull_from_organization_ids` | - | Every account of these organizations |
 | `pull_from_lambda_in_accounts` | `[]` | Lambda functions in these accounts, also your own |
 | `force_delete` | `false` | Delete the repository also with images |
 
 Only in `repositories`: `repository_name` in place of `<application>-<environment>-<name>/<key>`, `kms_key_arn` and `tags`.
 
-#### Who may use a repository
+### Who may use a repository
 
 - **Your own account:** a role with `pull_policy_json` or `push_policy_json`. No entry in `pull_from` is needed.
 - **Another account:** an entry here, and the policy at the role in that account. With your own key, the key must allow that account too.
 
-#### Public repositories
+### Public repositories
 
 **Everybody on the internet can pull their images, without a login.** Only an entry in `public_repositories` makes one. AWS keeps them in us-east-1, whatever the Region of
 your provider is. They have no scan, no key and no rules for old images.
 
-#### Pull through cache
+### Pull through cache
 
 `docker pull <account>.dkr.ecr.<region>.amazonaws.com/docker-hub/library/nginx:1` copies the image once and then serves it from your registry.
 
@@ -77,16 +104,16 @@ your provider is. They have no scan, no key and no rules for old images.
 
 Creation templates of ECR are not used: this module already is the template.
 
-#### Accounts and Regions
+### Accounts and Regions
 
 | Need | How |
 | --- | --- |
 | Create it in another account | `providers = { aws = aws.<alias> }` |
-| Use it from another account | `pull_from`, `push_from`, `pull_from_organization_id`, `pull_from_lambda_in_accounts` |
-| Create it in another Region | `providers = { aws = aws.<alias> }`. Public ones are always in us-east-1 |
+| Use it from another account | `pull_from`, `push_from`, `pull_from_organization_ids`, `pull_from_lambda_in_accounts` |
+| Create it in another Region | `providers = { aws = aws.<alias> }`. Public ones are always in us-east-1. Public repositories exist once for the whole account, so name them in one of the calls only |
 | Copy it to other Regions | `replication` of `account-settings/ecr`. Make the repository there too, or it gets the defaults of AWS |
 
-#### What this module cannot set
+### What this module cannot set
 
 Checked with provider 6.75.0 on 2026-12-24.
 
@@ -94,7 +121,7 @@ Checked with provider 6.75.0 on 2026-12-24.
 | --- | --- | --- |
 | Signing of images by ECR | Console or CLI | |
 
-### Security & Compliance Guardrails
+## Security & Compliance Guardrails
 
 - **Scan on push is a setting of the registry.** AWS is retiring the setting on the repository, so the module leaves it out, and skips the rule `AWS-0030` of the scanner. Call
   `account-settings/ecr` once: it scans every image.
@@ -102,7 +129,7 @@ Checked with provider 6.75.0 on 2026-12-24.
 - Tags are fixed, so nobody can swap an image that you have tested.
 - A repository with images cannot be deleted by mistake.
 
-#### Baseline features
+### Baseline features
 
 | Feature | Behaviour |
 | --- | --- |
@@ -118,7 +145,7 @@ Checked with provider 6.75.0 on 2026-12-24.
 | Secrets | Only the ARN of your secret, for the cache. |
 | Cost | Storage and traffic. Images without a tag go after 14 days. |
 
-#### Alerts
+### Alerts
 
 | Event | You get a message when |
 | --- | --- |
@@ -135,196 +162,20 @@ Checked with provider 6.75.0 on 2026-12-24.
 
 Checked on 2026-12-24: no resource is deprecated in provider 6.75.0, and ECR is on none of the AWS maintenance, sunset or shutdown lists. The sandbox test has not run in AWS yet.
 
-## Usage Examples
+## Usage Example
 
-### Minimal Working Example
-
-```hcl
-provider "aws" {
-  region = "eu-west-1"
-}
-
-module "ecr" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/compute/ecr?ref=<version>"
-
-  application = "shop"
-  environment = "dev"
-  name        = "images"
-  kms_key_arn = "arn:aws:kms:eu-west-1:111122223333:key/11111111-1111-4111-8111-111111111111"
-
-  repositories = {
-    api    = {}
-    worker = {}
-  }
-}
-```
-
-### Complete Production Example
+The code: [`examples/main.tf`](examples/main.tf).
 
 Six private repositories, two public ones, a cache for Docker Hub, scanning and copies, and a role for the pipeline.
 
 These cannot be combined: `lifecycle_policy_json` and the four fields for old images (it wins); `kms_key_arn` and `encryption = "aws_key"`; `role_arn` and a public registry in `pull_through_cache`.
-
-```hcl
-provider "aws" {
-  region = "eu-west-1"
-}
-
-module "kms" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "images"
-  service_principals = {
-    events = {
-      service            = "events.amazonaws.com"
-      actions            = ["kms:GenerateDataKey", "kms:Decrypt"]
-      encryption_context = { "aws:sns:topicArn" = "arn:aws:sns:eu-west-1:111122223333:shop-prod-image-alerts" }
-    }
-  }
-}
-
-module "alerts" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "image-alerts"
-  kms_key_arn = module.kms.arn
-
-  policy_statements = {
-    EventBridge = {
-      actions            = ["SNS:Publish"]
-      service_principals = ["events.amazonaws.com"]
-      conditions         = [{ test = "StringEquals", variable = "aws:SourceAccount", values = ["111122223333"] }]
-    }
-  }
-}
-
-module "docker_hub_login" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/secrets-manager?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "docker-hub"
-  secret_name = "ecr-pullthroughcache/docker-hub"
-  kms_key_arn = module.kms.arn
-}
-
-module "registry" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/account-settings/ecr?ref=<version>"
-
-  application   = "shop"
-  environment   = "prod"
-  name          = "registry"
-  scanning      = { type = "BASIC", scan_on_push = ["*"] }
-  blob_mounting = true
-
-  replication = {
-    spare = { regions = ["us-east-1"], prefixes = ["shop-prod-"] }
-  }
-}
-
-module "ecr" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/compute/ecr?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "images"
-  encryption  = "customer_key"
-  kms_key_arn = module.kms.arn
-  tags        = { Team = "platform" }
-
-  defaults = {
-    immutable_tags             = true
-    changeable_tags            = ["latest"]
-    delete_untagged_after_days = 7
-    keep_last                  = 50
-    pull_from                  = ["444455556666"]
-  }
-
-  repositories = {
-    api = {}
-    web = { keep_last = 20 }
-    worker = {
-      archive_unused_after_days    = 90
-      delete_archived_after_days   = 180
-      pull_from_lambda_in_accounts = ["111122223333", "444455556666"]
-    }
-    preview = {
-      immutable_tags             = false
-      changeable_tags            = []
-      delete_untagged_after_days = 1
-      pull_from                  = []
-      force_delete               = true
-      tags                       = { Purpose = "pull-requests" }
-    }
-    base = { repository_name = "base/node", pull_from_organization_id = "o-abcdefghij" }
-    nginx = {
-      repository_name = "docker-hub/library/nginx"
-      immutable_tags  = false
-      lifecycle_policy_json = jsonencode({
-        rules = [{
-          rulePriority = 1
-          description  = "Delete copies that nobody pulled for a month"
-          selection    = { tagStatus = "any", countType = "sinceImagePulled", countUnit = "days", countNumber = 30 }
-          action       = { type = "expire" }
-        }]
-      })
-    }
-  }
-
-  public_defaults = {
-    architectures     = ["x86-64", "ARM 64"]
-    operating_systems = ["Linux"]
-  }
-
-  public_repositories = {
-    cli = {
-      description = "Command line tool of the shop"
-      about       = "# Shop CLI"
-      usage       = "docker run public.ecr.aws/example/shop-images-cli"
-    }
-    sdk = { description = "Build image for partners", architectures = ["x86-64"] }
-  }
-
-  pull_through_cache = {
-    docker-hub = { upstream = "docker-hub", secret_arn = module.docker_hub_login.arn }
-    kubernetes = { upstream = "kubernetes" }
-  }
-
-  alerts = {
-    findings = { sns_topic_arn = module.alerts.arn, events = ["critical_findings"] }
-    deleted  = { sns_topic_arn = module.alerts.arn, events = ["image_deleted"], enabled = false }
-  }
-}
-
-module "pipeline_role" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "pipeline"
-  trusted_oidc = {
-    github = {
-      provider_arn = "arn:aws:iam::111122223333:oidc-provider/token.actions.githubusercontent.com"
-      subjects     = ["repo:example/shop:ref:refs/heads/main"]
-    }
-  }
-
-  inline_policies = {
-    push-api = { json = module.ecr.push_policy_json["api"] }
-  }
-}
-```
 
 ## Inputs Specification
 
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | --- |
 | `application` | First part of every name. | `string` | `**Required**` | Yes |
-| `environment` | `dev`, `staging` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
+| `environment` | `sandbox`, `dev`, `test`, `qa`, `uat`, `staging`, `preprod` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
 | `name` | Last part of every name. | `string` | `**Required**` | Yes |
 | `tags` | Extra tags, at most 46. | `map(string)` | `{}` | No |
 | `defaults` | Settings of every private repository. See [the table](#defaults-and-overrides). | `object({...})` | `{}` | No |
@@ -365,8 +216,8 @@ module "pipeline_role" {
 
 ## AWS References
 
-- Tags: https://docs.aws.amazon.com/AmazonECR/latest/userguide/image-tag-mutability.html
-- Rules for old images: https://docs.aws.amazon.com/AmazonECR/latest/userguide/LifecyclePolicies.html
-- Pull through cache: https://docs.aws.amazon.com/AmazonECR/latest/userguide/pull-through-cache.html
-- Scan setting on a repository is being retired: https://docs.aws.amazon.com/AmazonECR/latest/APIReference/API_CreateRepository.html
-- Events: https://docs.aws.amazon.com/AmazonECR/latest/userguide/ecr-eventbridge.html
+- Tags: <https://docs.aws.amazon.com/AmazonECR/latest/userguide/image-tag-mutability.html>
+- Rules for old images: <https://docs.aws.amazon.com/AmazonECR/latest/userguide/LifecyclePolicies.html>
+- Pull through cache: <https://docs.aws.amazon.com/AmazonECR/latest/userguide/pull-through-cache.html>
+- Scan setting on a repository is being retired: <https://docs.aws.amazon.com/AmazonECR/latest/APIReference/API_CreateRepository.html>
+- Events: <https://docs.aws.amazon.com/AmazonECR/latest/userguide/ecr-eventbridge.html>

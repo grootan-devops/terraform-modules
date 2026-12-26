@@ -4,7 +4,44 @@ Use a bucket, or one folder of it, as a normal shared file system for servers, c
 
 With only the required inputs you get an encrypted file system on your bucket with the role that AWS needs for it, an entrance in each of your subnets, and a policy that refuses connections from outside the VPC.
 
-### Architecture & Managed Resources
+## At a glance
+
+| Fact | Value |
+| --- | --- |
+| Layer | `data` |
+| Create it | One for each bucket, or folder of it, that apps need as normal files |
+| Price while idle | None. You pay for the files in the cache and for transfers |
+
+## Connects to
+
+| Input | From | What for |
+| --- | --- | --- |
+| `bucket_arn` | `storage/s3/standard` `ready` | The bucket behind the files. `ready` waits for its settings |
+| `subnets` | `network/vpc` `subnet_ids_by_zone` | A private tier, one subnet for each zone |
+| `security_group_ids` | `network/security-group` `id` | Only the groups of the apps may connect, on port 2049 |
+| `clients[*].role_arns` | `security/iam/role` `arn` | Who may read and write |
+| `blocked_role_arns` | `security/iam/role` `arn` | Who never may |
+| `bucket_kms_key_arns` | `security/kms` `arn` | Key of the bucket, when it is another one |
+| `kms_key_arn` | `security/kms` `arn` | Encrypts the files in the cache |
+| `alarms.sns_topic_arn` | `integration/sns` `arn` | Who gets the alarms |
+
+## Used by
+
+| Output | Goes to |
+| --- | --- |
+| `access_point_arns` | `compute/ecs` `services[*].volumes[*].s3_files.access_point_arn`, `compute/lambda` `file_system.arn` |
+| `arn` | `compute/ecs` `services[*].volumes[*].s3_files.file_system_arn` |
+
+## Values by environment
+
+| Input | dev | uat | preprod | prod |
+| --- | --- | --- | --- | --- |
+| `cache.unused_days` | `3` | `7` | `30` | `30` |
+| `alarms.create` | `false` | `true` | `true` | `true` |
+
+Rights, network and folders are the same in every environment.
+
+## Architecture & Managed Resources
 
 ```mermaid
 flowchart LR
@@ -32,7 +69,7 @@ flowchart LR
 | `terraform_data.region`, `terraform_data.ip_type` | Always | Keep the name of the role, and make new entrances for a new `ip_type` |
 | `module.alarms` ([`observability/cloudwatch/alarm`](../../../observability/cloudwatch/alarm/README.md)) | Off | `alarms.create` |
 
-#### Choosing inputs
+### Choosing inputs
 
 | You need | Use |
 | --- | --- |
@@ -47,7 +84,7 @@ flowchart LR
 
 **The bucket needs versioning, and SSE-S3 or SSE-KMS.** `storage/s3/standard` has both by default. Pass `module.bucket.ready.arn`, not `arn`: it waits until versioning is on.
 
-#### How the files stay the same
+### How the files stay the same
 
 - **A changed file** goes to the bucket after 60 seconds without a new change, as a new version.
 - **A changed object** comes to the file system by itself.
@@ -56,7 +93,7 @@ flowchart LR
 - **Old versions** cost storage. Set `lifecycle_rules` of `storage/s3/standard`.
 - Objects in Glacier Flexible Retrieval, Deep Archive and the archive tiers of Intelligent-Tiering cannot be read here.
 
-#### Who may use the files
+### Who may use the files
 
 AWS always asks for IAM rights and TLS; there is no access without a role.
 
@@ -71,7 +108,7 @@ AWS always asks for IAM rights and TLS; there is no access without a role.
 - **A folder limits only the file system, not S3.** `reader_policy_json` and `writer_policy_json` also allow reading every object below `prefix` directly from the bucket, which makes big reads fast. For a role that may see only one folder, write an own policy with that folder.
 - **A folder that is already in the bucket belongs to root**, so the user of an access point can read it but not write. `uid`, `gid` and `permissions` count only for a new folder. [How to change the owner](https://docs.aws.amazon.com/AmazonS3/latest/userguide/s3-files-posix-permissions.html).
 
-#### Mount it
+### Mount it
 
 ```bash
 sudo mount -t s3files -o accesspoint=<access point ID> <file system ID>:/ /mnt/files
@@ -79,7 +116,7 @@ sudo mount -t s3files -o accesspoint=<access point ID> <file system ID>:/ /mnt/f
 
 It needs `amazon-efs-utils` 3.0.0, or 4.0.0 without a VPC.
 
-#### Accounts and Regions
+### Accounts and Regions
 
 | Need | How |
 | --- | --- |
@@ -88,7 +125,7 @@ It needs `amazon-efs-utils` 3.0.0, or 4.0.0 without a VPC.
 | Create it in another Region | `providers = { aws = aws.<alias> }`. The bucket, the keys and the clients must be there too |
 | Copy it to other Regions | Not supported by AWS. Copy the bucket with `replication` of `storage/s3/standard`, and make a second file system there |
 
-#### What this module cannot set
+### What this module cannot set
 
 Checked with provider 6.75.0 on 2026-12-25.
 
@@ -96,14 +133,14 @@ Checked with provider 6.75.0 on 2026-12-25.
 | --- | --- | --- |
 | Delete with changes that are not in the bucket yet (`forceDelete`) | `aws s3files delete-file-system --force-delete` ([issue](https://github.com/hashicorp/terraform-provider-aws/issues/48725)) | Wait until the bucket has everything. The option loses those files |
 
-#### Not covered
+### Not covered
 
 | Left out | Reason |
 | --- | --- |
 | Fixed addresses of the entrances (`ipv4_address`, `ipv6_address`) | The mount helper finds the entrance by itself |
 | `latest_version_number` | AWS counts it, and Terraform is the only one that changes the rules |
 
-#### Lifecycle and recreation
+### Lifecycle and recreation
 
 | Change | Result |
 | --- | --- |
@@ -112,7 +149,7 @@ Checked with provider 6.75.0 on 2026-12-25.
 | `access_points` | A new access point with a new ARN. The files stay |
 | `cache`, `clients`, `security_group_ids`, `tags`, `alarms` | Changed in place |
 
-### Security & Compliance Guardrails
+## Security & Compliance Guardrails
 
 - Every connection uses TLS and IAM. AWS allows nothing else.
 - Without `allow_outside_vpc` the policy refuses the S3 Files Endpoints for everybody, also for admins.
@@ -120,11 +157,11 @@ Checked with provider 6.75.0 on 2026-12-25.
 - AWS documents the rights of this role with `*` in the actions. The module names each action, without those for ACLs, legal holds and retention. Do not change the role by hand, and leave the EventBridge rule `DO-NOT-DELETE-S3-Files...` alone: without it the file system does not see new objects.
 - `events:ListRules` and similar read actions work on `rule/*` of this account and Region, as AWS asks for it.
 
-#### Key policy
+### Key policy
 
 A key of `security/kms` needs nothing more in the same account. AWS uses the key of the file system through a grant of whoever creates it, who needs `kms:CreateGrant`, `kms:DescribeKey`, `kms:Decrypt` and `kms:GenerateDataKeyWithoutPlaintext`. If the bucket uses a different key, put it in `bucket_kms_key_arns`. A key policy or bucket policy that names single roles must allow `sync_role_arn`.
 
-#### Baseline features
+### Baseline features
 
 | Feature | Behaviour |
 | --- | --- |
@@ -140,7 +177,7 @@ A key of `security/kms` needs nothing more in the same account. AWS uses the key
 | Secrets | None. |
 | Cost | By GB on the fast storage, and by GB read and written there, at least 32 KB each: [prices](https://aws.amazon.com/s3/pricing/). No fixed price. `cache` controls it. |
 
-#### Alarms
+### Alarms
 
 | Alarm | Fires at | What to do |
 | --- | --- | --- |
@@ -160,201 +197,21 @@ A key of `security/kms` needs nothing more in the same account. AWS uses the key
 
 Checked on 2026-12-25: S3 Files is on none of the AWS lists of ending services, and no resource is deprecated in provider 6.75.0. The sandbox test has not run in AWS yet.
 
-## Usage Examples
+## Usage Example
 
-### Minimal Working Example
-
-```hcl
-provider "aws" {
-  region = "eu-west-1"
-}
-
-module "files" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/s3/files?ref=<version>"
-
-  application        = "shop"
-  environment        = "dev"
-  name               = "files"
-  bucket_arn         = "arn:aws:s3:::shop-dev-files"
-  kms_key_arn        = "arn:aws:kms:eu-west-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
-  security_group_ids = ["sg-0123456789abcdef0"]
-
-  subnets = {
-    eu-west-1a = "subnet-0123456789abcdef0"
-    eu-west-1b = "subnet-0123456789abcdef1"
-  }
-
-  access_points = { app = {} }
-}
-```
-
-### Complete Production Example
+The code: [`examples/main.tf`](examples/main.tf).
 
 A bucket with its file system, a server and a function with their own folders, a role that is refused, own rules for two folders, and alarms.
 
 These cannot be combined: `sync_role.role` and its other two fields; a role in `clients` and in `blocked_role_arns`; empty `subnets` without `allow_outside_vpc`.
 
-```hcl
-provider "aws" {
-  region = "eu-west-1"
-}
-
-module "kms" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "files"
-  service_principals = {
-    alarms = {
-      service         = "cloudwatch.amazonaws.com"
-      actions         = ["kms:GenerateDataKey", "kms:Decrypt"]
-      source_accounts = ["111122223333"]
-    }
-  }
-}
-
-module "bucket" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/s3/standard?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "files"
-  kms_key_arn = module.kms.arn
-}
-
-module "vpc" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/vpc?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "files"
-  cidr_block  = "10.0.0.0/16"
-  encryption  = "aws_key"
-
-  subnets = {
-    private = {
-      type        = "private"
-      cidr_blocks = { "eu-west-1a" = "10.0.10.0/24", "eu-west-1b" = "10.0.11.0/24" }
-    }
-  }
-}
-
-module "security_group" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/security-group?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "files"
-  vpc_id      = module.vpc.id
-
-  ingress = {
-    nfs = { cidr_ipv4 = "10.0.10.0/23", from_port = 2049, to_port = 2049, description = "NFS from the private subnets" }
-  }
-}
-
-module "app_role" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
-
-  application             = "shop"
-  environment             = "prod"
-  name                    = "app"
-  create_instance_profile = true
-
-  inline_policies = {
-    use-files = { json = module.files.writer_policy_json }
-  }
-}
-
-module "report_role" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
-
-  application      = "shop"
-  environment      = "prod"
-  name             = "reports"
-  trusted_services = ["lambda.amazonaws.com"]
-}
-
-module "agent_role" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
-
-  application      = "shop"
-  environment      = "prod"
-  name             = "agent"
-  trusted_services = ["lambda.amazonaws.com"]
-}
-
-module "alerts" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "files"
-  kms_key_arn = module.kms.arn
-  publishers  = { alarms = "arn:aws:cloudwatch:eu-west-1:111122223333:alarm:*" }
-}
-
-module "files" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/s3/files?ref=<version>"
-
-  application         = "shop"
-  environment         = "prod"
-  name                = "files"
-  tags                = { Team = "data" }
-  bucket_arn          = module.bucket.ready.arn
-  bucket_kms_key_arns = ["arn:aws:kms:eu-west-1:111122223333:key/1e5c4d8f-9a2b-4c3d-8e4f-6a7b8c9d0e1f"]
-  prefix              = "data/"
-  accept_large_bucket = false
-  encryption          = "customer_key"
-  kms_key_arn         = module.kms.arn
-  subnets             = module.vpc.subnet_ids_by_zone["private"]
-  security_group_ids  = [module.security_group.id]
-  ip_type             = "ipv4"
-  allow_outside_vpc   = true
-
-  cache = {
-    max_bytes   = 131072
-    load_on     = "file"
-    unused_days = 7
-    folders = {
-      "settings/" = { max_bytes = 1048576, load_on = "folder" }
-      "archive/"  = { max_bytes = 0 }
-    }
-  }
-
-  access_points = {
-    app     = { path = "/app", uid = 1000, gid = 1000, permissions = "0750" }
-    reports = { path = "/app/reports", uid = 1001, gid = 1000, secondary_gids = [1002] }
-  }
-
-  clients = {
-    app     = { role_arns = [module.app_role.arn], access_points = ["app"] }
-    reports = { role_arns = [module.report_role.arn], access_points = ["reports"], write = false }
-  }
-
-  blocked_role_arns = [module.agent_role.arn]
-
-  sync_role = {
-    managed_policy_arns      = []
-    permissions_boundary_arn = "arn:aws:iam::111122223333:policy/platform-boundary"
-  }
-
-  alarms = {
-    create        = true
-    sns_topic_arn = module.alerts.arn
-    disabled      = ["import_late"]
-    thresholds    = { stored_bytes = 500000000000 }
-  }
-}
-```
-
 ## Inputs Specification
 
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | --- |
-| `application` | First part of every name <application>-<environment>-<name>. Letters, digits, _ and -. A change makes a new file system and a new role. The files stay in the bucket. | `string` | `**Required**` | Yes |
-| `environment` | Environment label: dev, staging or prod. No default depends on it. | `string` | `**Required**` | Yes |
-| `name` | Last part of every name <application>-<environment>-<name>. Letters, digits, _ and -. A change makes a new file system and a new role. The files stay in the bucket. | `string` | `**Required**` | Yes |
+| `application` | First part of every name `<application>-<environment>-<name>`. Letters, digits, _ and -. A change makes a new file system and a new role. The files stay in the bucket. | `string` | `**Required**` | Yes |
+| `environment` | Environment label: sandbox, dev, test, qa, uat, staging, preprod or prod. No default depends on it. | `string` | `**Required**` | Yes |
+| `name` | Last part of every name `<application>-<environment>-<name>`. Letters, digits, _ and -. A change makes a new file system and a new role. The files stay in the bucket. | `string` | `**Required**` | Yes |
 | `tags` | Additional tags. At most 46. The governance tags Application, Environment, Name and ManagedBy always win. | `map(string)` | `{}` | No |
 | `bucket_arn` | ARN of the bucket to use as a file system, in the same Region and with versioning on. Pass ready.arn of storage/s3/standard, which waits for versioning. A change makes a new file system. | `string` | `**Required**` | Yes |
 | `bucket_kms_key_arns` | Other KMS keys that encrypt files in the bucket. kms_key_arn is always allowed, so leave this empty when the bucket uses the same key. | `list(string)` | `[]` | No |
@@ -367,7 +224,7 @@ module "files" {
 | `ip_type` | Addresses of the entrances: ipv4 (default), ipv6 or dualstack. It must fit the subnets. A change makes the entrances again, and the files cannot be reached for some minutes. | `string` | `"ipv4"` | No |
 | `allow_outside_vpc` | Let clients without a VPC, such as AI agents, connect over the S3 Files Endpoints of AWS on port 443. They still need IAM rights and must run in AWS in the same Region. false (default) refuses this way for everybody. | `bool` | `false` | No |
 | `cache` | What AWS copies to the fast storage, which costs more. Files smaller than max_bytes (131072) are copied, 0 copies none, and bigger ones are read from the bucket. load_on is folder (default, all small files when a folder is opened) or file (only a file that is read). Copies that nobody reads for unused_days (30) go away; the file stays in the bucket. folders sets max_bytes and load_on for up to 9 folders below prefix, such as { "hot/" = { max_bytes = 1048576 } }. | `object({...})` | `{}` | No |
-| `access_points` | Entrances for apps, by a label: each sees only path (default /<label>) and works as user uid and group gid (1000), whoever connects. AWS makes the folder with this owner and permissions (0755) only when it does not exist: a folder that is already in the bucket keeps its owner, mostly root. Lambda needs an access point. A change makes a new access point and keeps the files. | `map(object({...}))` | `{}` | No |
+| `access_points` | Entrances for apps, by a label: each sees only path (default `/<label>`) and works as user uid and group gid (1000), whoever connects. AWS makes the folder with this owner and permissions (0755) only when it does not exist: a folder that is already in the bucket keeps its owner, mostly root. Lambda needs an access point. A change makes a new access point and keeps the files. | `map(object({...}))` | `{}` | No |
 | `clients` | Rights for IAM roles in the policy of the file system, by a label: role_arns, write (true), root (false), which may change every file, and access_points, labels of access_points. With access_points the roles are refused at every other entrance. Roles of other accounts need an entry here. **It does not lock out other roles of this account** that have s3files:ClientMount in their own rights: use blocked_role_arns for those. | `map(object({...}))` | `{}` | No |
 | `blocked_role_arns` | IAM roles that may never use the files, also when their own rights allow it. | `list(string)` | `[]` | No |
 | `sync_role` | Role with which AWS copies between the bucket and the file system. The module creates one. role = { arn } uses your own. managed_policy_arns and permissions_boundary_arn are for the created role. Another role makes a new file system. | `object({...})` | `{}` | No |
@@ -412,10 +269,10 @@ module "files" {
 
 ## AWS References
 
-- What it is: https://docs.aws.amazon.com/AmazonS3/latest/userguide/s3-files.html
-- Role, client and security groups: https://docs.aws.amazon.com/AmazonS3/latest/userguide/s3-files-prereq-policies.html
-- How files stay the same: https://docs.aws.amazon.com/AmazonS3/latest/userguide/s3-files-synchronization.html
-- Rules for the fast storage: https://docs.aws.amazon.com/AmazonS3/latest/userguide/s3-files-synchronization-customizing.html
-- Access points and policies: https://docs.aws.amazon.com/AmazonS3/latest/userguide/s3-files-access-point-policy-examples.html
-- With and without a VPC: https://docs.aws.amazon.com/AmazonS3/latest/userguide/s3-files-networking.html
-- Metrics: https://docs.aws.amazon.com/AmazonS3/latest/userguide/s3-files-monitoring-cloudwatch.html
+- What it is: <https://docs.aws.amazon.com/AmazonS3/latest/userguide/s3-files.html>
+- Role, client and security groups: <https://docs.aws.amazon.com/AmazonS3/latest/userguide/s3-files-prereq-policies.html>
+- How files stay the same: <https://docs.aws.amazon.com/AmazonS3/latest/userguide/s3-files-synchronization.html>
+- Rules for the fast storage: <https://docs.aws.amazon.com/AmazonS3/latest/userguide/s3-files-synchronization-customizing.html>
+- Access points and policies: <https://docs.aws.amazon.com/AmazonS3/latest/userguide/s3-files-access-point-policy-examples.html>
+- With and without a VPC: <https://docs.aws.amazon.com/AmazonS3/latest/userguide/s3-files-networking.html>
+- Metrics: <https://docs.aws.amazon.com/AmazonS3/latest/userguide/s3-files-monitoring-cloudwatch.html>

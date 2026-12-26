@@ -10,7 +10,31 @@ A sender ID, report bucket or log role that somebody set by hand stops the apply
 
 Topics have no account-wide settings. They are in [`integration/sns`](../../integration/sns).
 
-### Architecture & Managed Resources
+## At a glance
+
+| Fact | Value |
+| --- | --- |
+| Layer | `account` |
+| Create it | Once for each account and Region that sends SMS |
+| Price while idle | None. Each SMS has a price |
+
+## Connects to
+
+| Input | From | What for |
+| --- | --- | --- |
+| `usage_report_bucket_name` | `storage/s3/standard` `ready` | A list of all SMS, each day |
+| `kms_key_arn` | `security/kms` `arn` | Encrypts the logs |
+| `alarms.sns_topic_arn` | `integration/sns` `arn` | Who gets the alarms |
+
+## Used by
+
+No other module takes an output of this one yet.
+
+## Values by environment
+
+`monthly_spend_limit` is for all environments of the account together. Keep it at 1 in an account without prod.
+
+## Architecture & Managed Resources
 
 ```mermaid
 flowchart LR
@@ -35,7 +59,7 @@ flowchart LR
 The settings themselves take no name and no tags. `application`, `environment` and `name` are for the role, the log groups and the alarms.
 The settings wait for the log groups and the role (`depends_on`).
 
-#### SNS or AWS End User Messaging?
+### SNS or AWS End User Messaging?
 
 SNS can still send SMS, and AWS has announced no end for it. But since some time SNS only passes the messages on: **AWS End User
 Messaging delivers them and bills them.** For everything around SMS you use that service, and not SNS:
@@ -50,14 +74,14 @@ Messaging delivers them and bills them.** For everything around SMS you use that
 AWS does not say that one must move. For a **new** app that sends many SMS to customers, look at End User Messaging first: it has all
 functions, SNS only the simple ones. No module of this repository covers it yet.
 
-#### Before the first SMS
+### Before the first SMS
 
 1. A new account is in the **SMS sandbox**: it can send only to 10 numbers that you confirmed. Leave it in the console of SNS, for each Region.
 2. The quota of a new account is **1 US dollar a month**. Ask AWS Support for more ("SNS Text Messaging"), wait for the answer, and only
    then raise `monthly_spend_limit`.
 3. Many countries want a registered number or sender ID first, such as the USA. Do it in End User Messaging.
 
-#### Choosing inputs
+### Choosing inputs
 
 | You need | Use |
 | --- | --- |
@@ -72,13 +96,13 @@ functions, SNS only the simple ones. No module of this repository covers it yet.
 - `monthly_spend_limit` starts at 1. The provider does not send 0 for a new setting. To forbid SMS, deny `sns:Publish` in IAM or in an
   SCP, with `NotResource = "arn:aws:sns:*:*:*"`, because an SMS to a number has no topic ARN (not confirmed, try it first).
 
-#### Turning a setting on or off
+### Turning a setting on or off
 
 The provider cannot send "empty" in a change. So when you add or remove `default_sender_id`, `usage_report_bucket_name` or
 `delivery_logs.create`, the module resets **all** SMS settings for a moment and sets them again. The plan shows this as a replacement.
 **In that moment the limit is the quota of the account.** Another value of a setting that stays on is changed in place.
 
-#### Settings that were there before
+### Settings that were there before
 
 Without `default_sender_id`, `usage_report_bucket_name` or `delivery_logs`, a value that somebody set by hand stays in AWS, and each
 plan would show it for ever. The apply stops with a message in place of that. Clear these values once, then apply again:
@@ -89,23 +113,23 @@ aws sns set-sms-attributes --attributes '{"DefaultSenderID":"","UsageReportS3Buc
 
 This is what the provider sends at a destroy. If the message comes right after you turned a setting off, AWS was only slow: apply again.
 
-#### Usage reports
+### Usage reports
 
 SNS writes a file each day to `SMSUsageReports/<region>/` in the bucket, **with all phone numbers**. The policy of the bucket must allow
-it, as in the [complete example](#complete-production-example). AWS recommends a bucket of the same account. The example uses the key of
+it, as in the [complete example](examples/main.tf). AWS recommends a bucket of the same account. The example uses the key of
 S3 for the bucket: what SNS needs on a KMS key of yours is not in the AWS docs.
 
-#### Delivery logs
+### Delivery logs
 
 - SNS has fixed names: `sns/<region>/<account>/DirectPublishToPhoneNumber`, and the same with `/Failure`. The module creates both first,
   so that they have your key and an end date.
 - **The logs have phone numbers and prices.** That is a reason for the short time of 3 days.
-- The key must allow `logs.<region>.amazonaws.com`, as in the [complete example](#complete-production-example).
+- The key must allow `logs.<region>.amazonaws.com`, as in the [complete example](examples/main.tf).
 - The role may write to all log groups `sns/<region>/<account>/*`: for an SMS that goes through a topic, AWS does not name the group (not
   confirmed). If SNS makes one itself, it has no end date. Set 3 days by hand.
 - An entry can take up to 72 hours.
 
-#### Accounts and Regions
+### Accounts and Regions
 
 | Need | How |
 | --- | --- |
@@ -114,7 +138,7 @@ S3 for the bucket: what SNS needs on a KMS key of yours is not in the AWS docs.
 | Create it in another Region | One call for each Region that sends SMS: `providers = { aws = aws.<alias> }`. Not every Region can |
 | Copy it to other Regions | Not supported by AWS: every Region has its own settings |
 
-#### Argument coverage
+### Argument coverage
 
 Every argument of `aws_sns_sms_preferences` in `hashicorp/aws` v6.75.0, and the input that sets it.
 
@@ -126,14 +150,14 @@ Every argument of `aws_sns_sms_preferences` in `hashicorp/aws` v6.75.0, and the 
 | `delivery_status_success_sampling_rate` | `delivery_logs.success_sample_rate` |
 | `region` | Not an input: the Region of the provider |
 
-#### Not covered
+### Not covered
 
 | Left out | Reason |
 | --- | --- |
 | Phone numbers, opt-out lists and configuration sets (`aws_pinpointsmsvoicev2_*`) | They belong to End User Messaging, another service |
 | Settings of topics | [`integration/sns`](../../integration/sns) |
 
-#### What this module cannot set
+### What this module cannot set
 
 Checked with provider 6.75.0 on 2026-12-24.
 
@@ -144,13 +168,13 @@ Checked with provider 6.75.0 on 2026-12-24.
 | Numbers that opted out | `aws sns list-phone-numbers-opted-out` and `aws sns opt-in-phone-number` | |
 | Countries that may get SMS | A protect configuration in the console of End User Messaging, as the default of the account | Allow only the countries that you need |
 
-### Security & Compliance Guardrails
+## Security & Compliance Guardrails
 
 - **The limit is always sent**, so that nobody can send SMS for more than you planned. Fraud with SMS costs a lot of money fast.
 - **The key is checked before the logs are created:** enabled, yours, symmetric, and in the same account and Region.
 - An SMS is not encrypted on its way to the phone. Send no secrets, and codes only with a short life.
 
-#### Baseline features
+### Baseline features
 
 | Feature | Behaviour |
 | --- | --- |
@@ -166,7 +190,7 @@ Checked with provider 6.75.0 on 2026-12-24.
 | Secrets | None |
 | Cost | The settings are free. Each SMS costs money, up to `monthly_spend_limit`. See [prices](https://aws.amazon.com/sns/sms-pricing/) |
 
-#### Alarms
+### Alarms
 
 Off by default. The names are `<application>-<environment>-<name>-sns-sms-<key>`.
 
@@ -187,21 +211,9 @@ Both use the metric without a dimension. The AWS pages differ about that for `SM
 Tested with Terraform 1.17.3 and provider 6.75.0, without AWS: the sandbox test has not run yet. On 2026-12-24 none of the arguments
 in use was deprecated in the provider.
 
-## Usage Examples
+## Usage Example
 
-### Minimal Working Example
-
-```hcl
-module "sms_settings" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/account-settings/sns?ref=<version>"
-
-  application = "platform"
-  environment = "prod"
-  name        = "sms"
-}
-```
-
-### Complete Production Example
+The code: [`examples/main.tf`](examples/main.tf).
 
 Every input, with the key, the topic for the alarms and the bucket for the reports, and a second call for another account and Region.
 
@@ -209,160 +221,12 @@ Every input, with the key, the topic for the alarms and the bucket for the repor
 other account must exist. All IDs are placeholders. `role` cannot be combined with more policies or a boundary, nor `kms_key_arn` with
 `aws_key`.
 
-```hcl
-terraform {
-  required_version = ">= 1.17.0"
-
-  required_providers {
-    aws = {
-      source  = "hashicorp/aws"
-      version = ">= 6.75.0"
-    }
-  }
-}
-
-provider "aws" {
-  region = local.region
-}
-
-provider "aws" {
-  alias  = "workload"
-  region = "eu-west-1"
-
-  assume_role {
-    role_arn = "arn:aws:iam::444455556666:role/terraform"
-  }
-}
-
-locals {
-  account_id = "111122223333"
-  region     = "us-east-1"
-}
-
-module "kms" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-
-  application = "platform"
-  environment = "prod"
-  name        = "sms"
-
-  service_principals = {
-    sns = {
-      service         = "sns.amazonaws.com"
-      actions         = ["kms:Decrypt", "kms:GenerateDataKey"]
-      source_accounts = [local.account_id]
-    }
-
-    alarms = {
-      service         = "cloudwatch.amazonaws.com"
-      actions         = ["kms:Decrypt", "kms:GenerateDataKey"]
-      source_accounts = [local.account_id]
-    }
-  }
-
-  key_policy_statements = {
-    delivery-logs = {
-      principals = { Service = ["logs.${local.region}.amazonaws.com"] }
-      actions = [
-        "kms:Encrypt", "kms:Decrypt", "kms:ReEncryptFrom", "kms:ReEncryptTo", "kms:GenerateDataKey",
-        "kms:GenerateDataKeyWithoutPlaintext", "kms:DescribeKey",
-      ]
-      conditions = [
-        { test = "ArnLike", variable = "kms:EncryptionContext:aws:logs:arn", values = ["arn:aws:logs:${local.region}:${local.account_id}:*"] },
-      ]
-    }
-  }
-}
-
-module "alarm_topic" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
-
-  application = "platform"
-  environment = "prod"
-  name        = "sms-alarms"
-  kms_key_arn = module.kms.arn
-  publishers  = { alarms = "arn:aws:cloudwatch:${local.region}:${local.account_id}:alarm:*" }
-}
-
-module "usage_reports" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/s3/standard?ref=<version>"
-
-  application = "platform"
-  environment = "prod"
-  name        = "sms-reports"
-  encryption  = "aws_key"
-
-  policy_statements = {
-    SnsWritesReports = {
-      actions           = ["s3:PutObject"]
-      resource_suffixes = ["/SMSUsageReports/*"]
-      principals        = [{ type = "Service", identifiers = ["sns.amazonaws.com"] }]
-      conditions        = [{ test = "StringEquals", variable = "aws:SourceAccount", values = [local.account_id] }]
-    }
-
-    SnsReadsBucket = {
-      actions           = ["s3:GetBucketLocation", "s3:ListBucket"]
-      resource_suffixes = [""]
-      principals        = [{ type = "Service", identifiers = ["sns.amazonaws.com"] }]
-      conditions        = [{ test = "StringEquals", variable = "aws:SourceAccount", values = [local.account_id] }]
-    }
-  }
-}
-
-module "sms_settings" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/account-settings/sns?ref=<version>"
-
-  application = "platform"
-  environment = "prod"
-  name        = "sms"
-  tags        = { Team = "platform" }
-
-  monthly_spend_limit      = 50
-  default_sms_type         = "Transactional"
-  default_sender_id        = "MyShop"
-  usage_report_bucket_name = module.usage_reports.ready.name
-
-  encryption  = "customer_key"
-  kms_key_arn = module.kms.arn
-
-  delivery_logs = {
-    create                   = true
-    success_sample_rate      = 10
-    retention_in_days        = 3
-    managed_policy_arns      = ["arn:aws:iam::111122223333:policy/platform-logs-extra"]
-    permissions_boundary_arn = "arn:aws:iam::111122223333:policy/platform-boundary"
-  }
-
-  alarms = {
-    create        = true
-    sns_topic_arn = module.alarm_topic.arn
-    disabled      = []
-    thresholds    = { spend = 40, success_rate = 0.9 }
-  }
-}
-
-module "sms_settings_workload" {
-  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/account-settings/sns?ref=<version>"
-  providers = { aws = aws.workload }
-
-  application = "shop"
-  environment = "prod"
-  name        = "sms"
-  encryption  = "aws_key"
-
-  delivery_logs = {
-    create = true
-    role   = { arn = "arn:aws:iam::444455556666:role/sns-sms-logs" }
-  }
-}
-```
-
 ## Inputs Specification
 
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | --- |
 | `application` | First part of the name of the role and the alarms. Letters, digits, `-` and `_` | `string` | `**Required**` | Yes |
-| `environment` | `dev`, `staging` or `prod`. Changes no default | `string` | `**Required**` | Yes |
+| `environment` | `sandbox`, `dev`, `test`, `qa`, `uat`, `staging`, `preprod` or `prod`. Changes no default | `string` | `**Required**` | Yes |
 | `name` | Last part of the name. All three together have at most 200 characters | `string` | `**Required**` | Yes |
 | `tags` | Extra tags of the role, log groups and alarms, at most 46. The governance tags always win | `map(string)` | `{}` | No |
 | `monthly_spend_limit` | Most US dollars a month, a whole number from 1 | `number` | `1` | No |
@@ -393,7 +257,7 @@ There is no `id` and no `arn`: AWS gives these settings none.
 | `delivery_logs` off | The two log groups are deleted with their entries |
 | Destroy | The provider sends empty values, and AWS uses its own defaults. **The limit is then the quota of the account** |
 
-#### What can fail
+### What can fail
 
 | You see | Cause | Do |
 | --- | --- | --- |
@@ -403,12 +267,12 @@ There is no `id` and no `arn`: AWS gives these settings none.
 | `AWS still has ...` in the apply | Somebody set a value by hand | [Settings that were there before](#settings-that-were-there-before) |
 | Settings change back and forth | Two stacks call this module for one account and Region | Keep one call |
 
-#### Quotas
+### Quotas
 
 1 US dollar a month in a new account, and 20 SMS a second of each type. Both can be raised. See
 [the limits](https://docs.aws.amazon.com/general/latest/gr/sns.html).
 
-#### Sandbox test
+### Sandbox test
 
 `tests/sandbox` changes the SMS settings of the account and Region `us-east-1` that you are logged in to. How to run it:
 [module standard, file 07](../../../../docs/module-standard/07-verification-and-rollout.md#run-the-sandbox-test).
@@ -418,11 +282,11 @@ There is no `id` and no `arn`: AWS gives these settings none.
 
 ## AWS References
 
-- Settings: https://docs.aws.amazon.com/sns/latest/dg/sms_preferences.html
-- API: https://docs.aws.amazon.com/sns/latest/api/API_SetSMSAttributes.html
-- SNS and End User Messaging: https://docs.aws.amazon.com/sns/latest/dg/sns-mobile-phone-number-as-subscriber.html
-- End User Messaging: https://docs.aws.amazon.com/sms-voice/latest/userguide/what-is-service.html
-- Limit and quota: https://docs.aws.amazon.com/sns/latest/dg/channels-sms-awssupport-spend-threshold.html
-- Sandbox: https://docs.aws.amazon.com/sns/latest/dg/sns-sms-sandbox.html
-- Reports: https://docs.aws.amazon.com/sns/latest/dg/sms_stats_usage.html
-- Logs: https://docs.aws.amazon.com/sns/latest/dg/sms_stats_cloudwatch.html
+- Settings: <https://docs.aws.amazon.com/sns/latest/dg/sms_preferences.html>
+- API: <https://docs.aws.amazon.com/sns/latest/api/API_SetSMSAttributes.html>
+- SNS and End User Messaging: <https://docs.aws.amazon.com/sns/latest/dg/sns-mobile-phone-number-as-subscriber.html>
+- End User Messaging: <https://docs.aws.amazon.com/sms-voice/latest/userguide/what-is-service.html>
+- Limit and quota: <https://docs.aws.amazon.com/sns/latest/dg/channels-sms-awssupport-spend-threshold.html>
+- Sandbox: <https://docs.aws.amazon.com/sns/latest/dg/sns-sms-sandbox.html>
+- Reports: <https://docs.aws.amazon.com/sns/latest/dg/sms_stats_usage.html>
+- Logs: <https://docs.aws.amazon.com/sns/latest/dg/sms_stats_cloudwatch.html>

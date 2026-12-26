@@ -10,7 +10,52 @@ makes, without a limit of its own for the requests.
 HTTP and WebSocket are in one module, because the stage, domain, limits, logs, alarms, functions and roles are the same. What works
 with only one of them says so, and a wrong mix fails at plan.
 
-### Architecture & Managed Resources
+## At a glance
+
+| Fact | Value |
+| --- | --- |
+| Layer | `app` |
+| Create it | One for each API. Cheaper and simpler than `rest`. For a private API, WAF, API keys or a cache take `rest` |
+| Price while idle | None. You pay for each request |
+
+## Connects to
+
+| Input | From | What for |
+| --- | --- | --- |
+| `routes[*].lambda.arn` | `compute/lambda` `alias_arn` | Your code behind the route |
+| `routes[*].private.arn` | `network/load-balancer` `listener_arns` | An app in your VPC, such as on ECS |
+| `routes[*].aws_service.arn` | `integration/sqs` `arn`, `integration/step-functions` `arn` | Puts a request in a queue or starts a workflow, without code |
+| `routes[*].aws_service.kms_key_arn` | `security/kms` `arn` | Writes to the encrypted queue |
+| `authorizers[*].jwt.issuer` | `security/cognito` `issuer_url` | Users of Cognito |
+| `authorizers[*].jwt.audiences` | `security/cognito` `client_ids` | Only tokens for this app |
+| `domain.certificate_arn` | `security/acm` `arn` | HTTPS with your name |
+| `vpc_links[*].subnet_ids` | `network/vpc` `subnet_ids` | The private way into the VPC |
+| `vpc_links[*].security_group_ids` | `network/security-group` `id` | Where the API may connect to |
+| `vpc_links[*].existing.id` | `integration/api-gateway/http` `vpc_link_ids` | Shares the way of another API |
+| `domain.ownership_certificate_arn` | `security/acm` `arn` | A public certificate, when yours is imported or private |
+| `kms_key_arn` | `security/kms` `arn` | Encrypts the logs |
+| `alarms.sns_topic_arn` | `integration/sns` `arn` | Who gets the alarms |
+
+## Used by
+
+| Output | Goes to |
+| --- | --- |
+| `domain_target` | `network/route53/zone` `records[*].alias.name` |
+| `domain_zone_id` | `network/route53/zone` `records[*].alias.zone_id` |
+| `vpc_link_ids` | `integration/api-gateway/http` `vpc_links[*].existing.id` |
+
+## Values by environment
+
+| Input | dev | uat | preprod | prod |
+| --- | --- | --- | --- | --- |
+| `access_logs.create` | `true` | `true` | `true` | `true` |
+| `access_logs.retention_in_days` | `3` | `14` | `30` | `90` |
+| `detailed_metrics` | `false` | `false` | `true` | `true` |
+| `alarms.create` | `false` | `true` | `true` | `true` |
+
+The routes and who may call them are the same in every environment. A low `throttling` in dev and uat limits the cost of a loop. In every environment only CloudFront can put a web ACL in front, or take `rest`.
+
+## Architecture & Managed Resources
 
 ```mermaid
 flowchart LR
@@ -45,7 +90,7 @@ flowchart LR
 **AWS deploys each change itself** (`auto_deploy`), also when you remove a route. It is live some seconds after the apply. A deployment
 that AWS refuses does not fail the apply, see [What Terraform does not show](#what-terraform-does-not-show).
 
-#### HTTP, WebSocket or REST
+### HTTP, WebSocket or REST
 
 | You need | HTTP | WebSocket | REST ([`api-gateway/rest`](../rest)) |
 | --- | --- | --- | --- |
@@ -64,7 +109,7 @@ that AWS refuses does not fail the apply, see [What Terraform does not show](#wh
 - WAF is possible in front: put `network/cloudfront` with a web ACL before the API. The API can still be called directly, so let it
   check a header that only CloudFront sends, with a `lambda` authorizer.
 
-#### Routes
+### Routes
 
 The key is the method and path, such as `GET /orders/{id}`. `ANY` is every method, `/files/{proxy+}` everything below, and `$default`
 everything that no other route takes. Each route has exactly one target:
@@ -90,7 +135,7 @@ everything that no other route takes. Each route has exactly one target:
 
 A function gets the event in format 2.0, or 1.0 with WebSocket.
 
-#### Who may call
+### Who may call
 
 | `authorizer` | Who | How |
 | --- | --- | --- |
@@ -120,7 +165,7 @@ authorizers = {
 - A browser cannot send headers with a WebSocket. Take `querystring.<name>` there, with a token that is valid only for a short time.
 - **`none` together with `aws_service` lets everybody write to your queue or start your state machine.** Use it only by intention.
 
-#### AWS services
+### AWS services
 
 `action` has the same name as in IAM. `arn` is the only thing that the role may use.
 
@@ -147,7 +192,7 @@ authorizers = {
   services need more headers: set them in `request_parameters`, such as
   `"integration.request.header.Content-Type" = "'application/x-amz-json-1.1'"`.
 
-#### VPC link
+### VPC link
 
 - `vpc_links` makes a link from your subnets and security groups. The groups must allow the way out to the listener, and the listener
   must allow them. This module makes no security group.
@@ -159,7 +204,7 @@ authorizers = {
 - API, link and load balancer must be in the same account. Without traffic for 60 days AWS pauses the link, and the first requests fail
   for some minutes.
 
-#### WebSocket
+### WebSocket
 
 - `$connect` runs when a client connects, `$disconnect` when it goes. A message goes to the route that its field `action` names, or to
   `$default`. Another field: `route_selection_expression = "$request.body.type"`.
@@ -172,7 +217,7 @@ authorizers = {
 - Logs need the CloudWatch role of the account in this Region first: `account-settings/api-gateway`, once for each account and Region.
   Without it the apply fails. HTTP APIs do not need it.
 
-#### Your own domain
+### Your own domain
 
 | You want | Set |
 | --- | --- |
@@ -190,19 +235,19 @@ authorizers = {
   certificate for the same name.
 - API Gateway does not check if a client certificate was revoked.
 
-#### CORS
+### CORS
 
 Needed only when a website on another domain calls the API from the browser. API Gateway answers `OPTIONS` itself.
 With `$default` and an authorizer, add the route `OPTIONS /{proxy+}` with `authorizer = "none"`, as AWS describes in
 [CORS](https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-cors.html).
 
-#### Key policy
+### Key policy
 
 The API stores no data. The key is only for the log groups, and must allow `logs.<region>.amazonaws.com` to use it for
 `/aws/vendedlogs/api-gateway/<application>-<environment>-<name>/*`, and for `/aws/apigateway/*` with `execution_logs`. The
-[complete example](#complete-production-example) has the statement.
+[complete example](examples/main.tf) has the statement.
 
-#### Accounts and Regions
+### Accounts and Regions
 
 | Need | How |
 | --- | --- |
@@ -211,7 +256,7 @@ The API stores no data. The key is only for the log groups, and must allow `logs
 | Create it in another Region | One call for each Region: `providers = { aws = aws.<alias> }`, with a certificate and key of that Region |
 | Copy it to other Regions | AWS has no copy. Call the module in each Region with the same domain name, and let Route 53 choose the Region |
 
-#### Argument coverage
+### Argument coverage
 
 Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that sets it. The names leave out `aws_apigatewayv2_`.
 
@@ -242,7 +287,7 @@ Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that s
 | `vpc_link` | All | `vpc_links` |
 | All | `region` | Not an input: the Region of the provider |
 
-#### Not covered
+### Not covered
 
 | Left out | Reason |
 | --- | --- |
@@ -258,7 +303,7 @@ Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that s
 | `client_certificate_id`, `content_handling_strategy`, `passthrough_behavior`, `request_parameter`, `operation_name`, `version`, and more than one template or answer for each route | Seldom needed. Do it in a function |
 | Security groups, DNS records, certificates, functions, queues | They belong to other modules. This one takes their ARN or ID |
 
-#### What this module cannot set
+### What this module cannot set
 
 The Terraform provider has no argument for this setting (checked with 6.75.0 on 2026-12-24).
 
@@ -266,12 +311,12 @@ The Terraform provider has no argument for this setting (checked with 6.75.0 on 
 | --- | --- | --- |
 | Deploy a WebSocket API without a check of its schemas (`disableSchemaValidation`) | `aws apigatewayv2 update-api --disable-schema-validation` | Leave it off, and correct the schema |
 
-#### What Terraform does not show
+### What Terraform does not show
 
 - A deployment that AWS refused after the apply, for example because of a wrong `message_schema`. The old version then stays live. Look
   with `aws apigatewayv2 get-stage --api-id <id> --stage-name <stage>` at `LastDeploymentStatusMessage`.
 
-### Security & Compliance Guardrails
+## Security & Compliance Guardrails
 
 - **Every route says who may call it.** An HTTP route, or `$connect`, without `authorizer` fails at plan.
 - **Only encrypted addresses.** TLS 1.2 and 1.3, the newest policy that AWS has for these APIs. `url` must be `https://`.
@@ -285,7 +330,7 @@ The Terraform provider has no argument for this setting (checked with 6.75.0 on 
 - `execution_logs.full_messages` writes whole messages into the log. Leave it off when people send personal data.
 - The scanner `trivy` wants access logs (`AWS-0001`). They are a choice here, so the code skips this rule on the stage.
 
-#### Baseline features
+### Baseline features
 
 | Feature | Behaviour |
 | --- | --- |
@@ -301,7 +346,7 @@ The Terraform provider has no argument for this setting (checked with 6.75.0 on 
 | Secrets | None. A key or token of a caller is checked in your function |
 | Cost | A price for each request, or for messages and minutes with WebSocket. Nothing while nobody calls. `detailed_metrics`, logs and alarms cost more. See [prices](https://aws.amazon.com/api-gateway/pricing/) |
 
-#### Logs
+### Logs
 
 Each access log line is JSON with the route, status, address of the client and the error of the target. `format` changes it, see
 the fields for [HTTP](https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-logging-variables.html) and
@@ -312,7 +357,7 @@ the fields for [HTTP](https://docs.aws.amazon.com/apigateway/latest/developergui
 | `access_logs` | `/aws/vendedlogs/api-gateway/<application>-<environment>-<name>/http-access` |
 | `execution_logs` | `/aws/apigateway/<API ID>/<stage>`. AWS gives this name; that it is this one is not confirmed in the AWS docs |
 
-#### Alarms
+### Alarms
 
 Off by default. Each one looks at 5 minutes. Those without a default exist only with an entry in `thresholds`.
 
@@ -339,45 +384,9 @@ Off by default. Each one looks at 5 minutes. Those without a default exist only 
 Tested with Terraform 1.17.3 and provider 6.75.0, without AWS: the sandbox test has not run yet. On 2026-12-24 none of the arguments
 in use was deprecated in the provider, and API Gateway HTTP and WebSocket APIs were not on the AWS lists of retired services.
 
-## Usage Examples
+## Usage Example
 
-### Minimal Working Example
-
-Only roles and users of AWS with `execute-api:Invoke` can call this API.
-
-```hcl
-terraform {
-  required_version = ">= 1.17.0"
-
-  required_providers {
-    aws = {
-      source  = "hashicorp/aws"
-      version = ">= 6.75.0"
-    }
-  }
-}
-
-provider "aws" {
-  region = "us-east-1"
-}
-
-module "orders_api" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/api-gateway/http?ref=<version>"
-
-  application = "shop"
-  environment = "dev"
-  name        = "orders"
-
-  routes = {
-    "GET /orders" = {
-      lambda     = { arn = "arn:aws:lambda:us-east-1:111122223333:function:list-orders" }
-      authorizer = "iam"
-    }
-  }
-}
-```
-
-### Complete Production Example
+The code: [`examples/main.tf`](examples/main.tf).
 
 1. `orders_api`: users sign in with Cognito, a worker puts jobs into a queue with IAM, `/stock` goes to a load balancer in the VPC, and
    `/weather` is open for everybody.
@@ -390,372 +399,12 @@ must exist, and `account-settings/api-gateway` for the logs of `chat_api`. All I
 These cannot be combined: `role` with `managed_policy_arns` or `permissions_boundary_arn`, `kms_key_arn` with
 `encryption = "aws_key"` or without logs, and `mutual_tls` with `create = false` or `keep_default_endpoint = true`.
 
-```hcl
-terraform {
-  required_version = ">= 1.17.0"
-
-  required_providers {
-    aws = {
-      source  = "hashicorp/aws"
-      version = ">= 6.75.0"
-    }
-  }
-}
-
-provider "aws" {
-  region = local.region
-}
-
-locals {
-  region       = "us-east-1"
-  account_id   = "111122223333"
-  functions    = "arn:aws:lambda:${local.region}:${local.account_id}:function"
-  certificates = "arn:aws:acm:${local.region}:${local.account_id}:certificate"
-  alarm_topic  = "arn:aws:sns:${local.region}:${local.account_id}:shop-prod-api-alarms"
-}
-
-module "kms" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "api"
-
-  key_policy_statements = {
-    logs = {
-      principals = { Service = ["logs.${local.region}.amazonaws.com"] }
-      actions = [
-        "kms:Decrypt", "kms:DescribeKey", "kms:Encrypt", "kms:GenerateDataKey", "kms:GenerateDataKeyWithoutPlaintext",
-        "kms:ReEncryptFrom", "kms:ReEncryptTo",
-      ]
-      conditions = [{
-        test     = "ArnLike"
-        variable = "kms:EncryptionContext:aws:logs:arn"
-        values = [
-          "arn:aws:logs:${local.region}:${local.account_id}:log-group:/aws/vendedlogs/api-gateway/shop-prod-*",
-          "arn:aws:logs:${local.region}:${local.account_id}:log-group:/aws/apigateway/*",
-        ]
-      }]
-    }
-  }
-
-  service_principals = {
-    alarms = {
-      service            = "cloudwatch.amazonaws.com"
-      actions            = ["kms:Decrypt", "kms:GenerateDataKey"]
-      source_accounts    = [local.account_id]
-      encryption_context = { "aws:sns:topicArn" = local.alarm_topic }
-    }
-  }
-}
-
-module "alarm_topic" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "api-alarms"
-  kms_key_arn = module.kms.arn
-
-  policy_statements = {
-    CloudWatch = {
-      actions            = ["SNS:Publish"]
-      service_principals = ["cloudwatch.amazonaws.com"]
-      conditions         = [{ test = "StringEquals", variable = "aws:SourceAccount", values = [local.account_id] }]
-    }
-  }
-}
-
-module "jobs" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sqs?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "jobs"
-  kms_key_arn = module.kms.arn
-}
-
-module "cognito" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/cognito?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "login"
-
-  clients = {
-    web = {}
-  }
-}
-
-module "orders_api" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/api-gateway/http?ref=<version>"
-
-  application      = "shop"
-  environment      = "prod"
-  name             = "orders"
-  description      = "Orders of the shop."
-  tags             = { Team = "orders" }
-  protocol         = "HTTP"
-  stage_name       = "$default"
-  ip_address_type  = "dualstack"
-  detailed_metrics = true
-  throttling       = { rate = 500, burst = 1000 }
-
-  authorizers = {
-    users = {
-      jwt = {
-        issuer    = module.cognito.issuer_url
-        audiences = [module.cognito.client_ids["web"]]
-        sources   = ["header.Authorization"]
-      }
-    }
-  }
-
-  routes = {
-    "GET /orders" = {
-      lambda     = { arn = "${local.functions}:list-orders:live" }
-      authorizer = "users"
-    }
-
-    "POST /orders" = {
-      lambda          = { arn = "${local.functions}:create-order:live" }
-      authorizer      = "users"
-      scopes          = ["aws.cognito.signin.user.admin"]
-      throttling      = { rate = 20, burst = 40 }
-      timeout_seconds = 10
-    }
-
-    "POST /jobs" = {
-      authorizer = "iam"
-      aws_service = {
-        action      = "sqs:SendMessage"
-        arn         = module.jobs.arn
-        parameters  = { MessageBody = "$request.body" }
-        kms_key_arn = module.kms.arn
-      }
-    }
-
-    "ANY /stock/{proxy+}" = {
-      authorizer = "users"
-      private = {
-        arn             = "arn:aws:elasticloadbalancing:${local.region}:${local.account_id}:listener/app/stock/50dc6c495c0c9188/0467ef3c8400ae65"
-        vpc_link        = "main"
-        tls_server_name = "stock.example.com"
-      }
-    }
-
-    "GET /weather/{city}" = {
-      url                 = "https://weather.example.com/v1/{city}"
-      method              = "GET"
-      authorizer          = "none"
-      request_parameters  = { "append:header.x-request-id" = "$context.requestId" }
-      response_parameters = { "500" = { "overwrite:statuscode" = "502" } }
-    }
-  }
-
-  vpc_links = {
-    main = {
-      subnet_ids         = ["subnet-0a1b2c3d4e5f60718", "subnet-0b1c2d3e4f5061728"]
-      security_group_ids = ["sg-0a1b2c3d4e5f60718"]
-    }
-  }
-
-  cors = {
-    allow_origins     = ["https://www.example.com"]
-    allow_methods     = ["GET", "POST"]
-    allow_headers     = ["authorization", "content-type"]
-    expose_headers    = ["x-request-id"]
-    allow_credentials = true
-    max_age_seconds   = 600
-  }
-
-  domain = {
-    name                  = "api.example.com"
-    create                = true
-    certificate_arn       = "${local.certificates}/1a2b3c4d-1a2b-4c3d-8e4f-1a2b3c4d5e6f"
-    base_path             = "orders"
-    keep_default_endpoint = false
-  }
-
-  managed_policy_arns      = ["arn:aws:iam::${local.account_id}:policy/api-extra"]
-  permissions_boundary_arn = "arn:aws:iam::${local.account_id}:policy/boundary"
-
-  encryption  = "customer_key"
-  kms_key_arn = module.kms.arn
-  access_logs = { create = true, retention_in_days = 30 }
-
-  alarms = {
-    create        = true
-    sns_topic_arn = module.alarm_topic.arn
-    disabled      = ["latency"]
-    thresholds    = { server_errors = 10, client_errors = 200, requests = 100000 }
-  }
-}
-
-module "worker_role" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
-
-  application      = "shop"
-  environment      = "prod"
-  name             = "worker"
-  trusted_services = ["ecs-tasks.amazonaws.com"]
-
-  inline_policies = {
-    call-orders-api = { json = module.orders_api.invoke_policy_json }
-  }
-}
-
-module "partner_api" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/api-gateway/http?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "partner"
-
-  authorizers = {
-    partners = {
-      lambda = {
-        arn             = "${local.functions}:check-partner-key"
-        sources         = ["header.X-Api-Key"]
-        simple_response = true
-        cache_seconds   = 60
-      }
-    }
-  }
-
-  routes = {
-    "GET /orders/{id}" = {
-      lambda     = { arn = "arn:aws:lambda:${local.region}:444455556666:function:partner-orders", create_permission = false }
-      authorizer = "partners"
-    }
-
-    "GET /stock" = {
-      authorizer = "partners"
-      private = {
-        arn        = "arn:aws:servicediscovery:${local.region}:${local.account_id}:service/srv-0a1b2c3d4e5f6071"
-        vpc_link   = "orders"
-        plain_http = true
-      }
-    }
-  }
-
-  vpc_links = {
-    orders = { existing = { id = module.orders_api.vpc_link_ids["main"] } }
-  }
-
-  domain = {
-    name            = "partners.example.com"
-    certificate_arn = "${local.certificates}/3c4d5e6f-3c4d-4e5f-8a6b-3c4d5e6f7a8b"
-
-    mutual_tls = {
-      truststore_uri     = "s3://shop-prod-certificates/partners.pem"
-      truststore_version = "3sL4kqtJlcpXroDTDmJ-rmSpXd3dIbrHY"
-    }
-  }
-}
-
-module "chat_api" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/api-gateway/http?ref=<version>"
-
-  application                = "shop"
-  environment                = "prod"
-  name                       = "chat"
-  protocol                   = "WEBSOCKET"
-  route_selection_expression = "$request.body.action"
-
-  authorizers = {
-    ticket = {
-      lambda = {
-        arn     = "${local.functions}:check-chat-ticket"
-        sources = ["querystring.ticket"]
-      }
-    }
-  }
-
-  routes = {
-    "$connect"    = { lambda = { arn = "${local.functions}:chat" }, authorizer = "ticket" }
-    "$disconnect" = { lambda = { arn = "${local.functions}:chat" } }
-
-    "$default" = {
-      mock              = true
-      reply             = true
-      response_template = jsonencode({ error = "Unknown action." })
-    }
-
-    "send" = {
-      lambda = { arn = "${local.functions}:chat" }
-      reply  = true
-      message_schema = jsonencode({
-        "$schema"  = "http://json-schema.org/draft-04/schema#"
-        type       = "object"
-        required   = ["text"]
-        properties = { text = { type = "string", maxLength = 1000 } }
-      })
-    }
-
-    "order" = {
-      aws_service = {
-        action        = "states:StartExecution"
-        arn           = "arn:aws:states:${local.region}:${local.account_id}:stateMachine:chat-order"
-        body_template = <<-EOT
-          {
-            "stateMachineArn": "arn:aws:states:${local.region}:${local.account_id}:stateMachine:chat-order",
-            "input": "$util.escapeJavaScript($input.json('$'))"
-          }
-        EOT
-      }
-    }
-  }
-
-  domain = {
-    name            = "chat.example.com"
-    certificate_arn = "${local.certificates}/2b3c4d5e-2b3c-4d5e-9f60-2b3c4d5e6f70"
-  }
-
-  kms_key_arn    = module.kms.arn
-  access_logs    = { create = true }
-  execution_logs = { create = true, level = "ERROR", full_messages = false }
-
-  alarms = {
-    create        = true
-    sns_topic_arn = module.alarm_topic.arn
-    thresholds    = { connections = 5000 }
-  }
-}
-
-module "chat_function_role" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
-
-  application      = "shop"
-  environment      = "prod"
-  name             = "chat-function"
-  trusted_services = ["lambda.amazonaws.com"]
-
-  inline_policies = {
-    send-to-clients = { json = module.chat_api.send_policy_json }
-  }
-}
-
-output "addresses" {
-  description = "Address of each API, and the DNS names for the alias records in Route 53."
-  value = {
-    orders         = module.orders_api.url
-    orders_target  = module.orders_api.domain_target
-    partner        = module.partner_api.url
-    partner_target = module.partner_api.domain_target
-    chat           = module.chat_api.url
-    chat_target    = module.chat_api.domain_target
-    chat_send      = module.chat_api.send_url
-  }
-}
-```
-
 ## Inputs Specification
 
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | --- |
 | `application` | First part of the name. Lowercase letters, digits and `-` | `string` | `**Required**` | Yes |
-| `environment` | `dev`, `staging` or `prod`. Changes no default | `string` | `**Required**` | Yes |
+| `environment` | `sandbox`, `dev`, `test`, `qa`, `uat`, `staging`, `preprod` or `prod`. Changes no default | `string` | `**Required**` | Yes |
 | `name` | Last part of the name. All three together have at most 90 characters | `string` | `**Required**` | Yes |
 | `routes` | Route key to target and `authorizer`, see [Routes](#routes) | `map(object({...}))` | `**Required**` | Yes |
 | `tags` | Extra tags, at most 46. `Application`, `Environment`, `Name` and `ManagedBy` always win | `map(string)` | `{}` | No |
@@ -809,12 +458,12 @@ output "addresses" {
 | `domain` added | The address of AWS stops at once, before your DNS record is live. Use `keep_default_endpoint = true` for the move |
 | `domain` removed | The address of AWS works again |
 
-#### Move from the older module
+### Move from the older module
 
 The older `integration/api-gateway` had `integrations`, `routes`, `stages`, `custom_domains` and more as separate maps, and was never
 released with HTTP APIs. The new inputs make new resources. The API itself can be imported by its ID to keep its address.
 
-#### What can fail
+### What can fail
 
 | You see | Cause | Do |
 | --- | --- | --- |
@@ -828,7 +477,7 @@ released with HTTP APIs. The new inputs make new resources. The API itself can b
 | `CloudWatch Logs role ARN must be set` | Logs of a WebSocket API without the role of the account | `account-settings/api-gateway` first |
 | The function policy is too large | One permission for each route, and the policy of a function has a limit | Use fewer routes such as `ANY /{proxy+}`, or `create_permission = false` and one permission of your own |
 
-#### Quotas
+### Quotas
 
 | Limit | HTTP | WebSocket | Can be raised |
 | --- | --- | --- | --- |
@@ -845,7 +494,7 @@ See the lists for [HTTP](https://docs.aws.amazon.com/apigateway/latest/developer
 [WebSocket](https://docs.aws.amazon.com/apigateway/latest/developerguide/apigateway-execution-service-websocket-limits-table.html) and
 the [account](https://docs.aws.amazon.com/apigateway/latest/developerguide/limits.html).
 
-#### Sandbox test
+### Sandbox test
 
 `tests/sandbox` creates an HTTP API with every kind of route but `private`, calls it, and removes all options. Then it creates a
 WebSocket API, sends messages, removes a route, and checks that the route does not answer any more. How to run it: [module standard, file 07](../../../../../docs/module-standard/07-verification-and-rollout.md#run-the-sandbox-test).
@@ -856,14 +505,14 @@ WebSocket API, sends messages, removes a route, and checks that the route does n
 
 ## AWS References
 
-- HTTP APIs: https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api.html
-- WebSocket APIs: https://docs.aws.amazon.com/apigateway/latest/developerguide/apigateway-websocket-api.html
-- JWT: https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-jwt-authorizer.html
-- Function as a check: https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-lambda-authorizer.html
-- AWS services: https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-develop-integrations-aws-services-reference.html
-- VPC link: https://docs.aws.amazon.com/apigateway/latest/developerguide/apigateway-vpc-links-v2.html
-- Domain and base path: https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-mappings.html
-- Mutual TLS: https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-mutual-tls.html
-- TLS: https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-ciphers.html
-- Limits: https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-throttling.html
-- Send messages: https://docs.aws.amazon.com/apigateway/latest/developerguide/apigateway-how-to-call-websocket-api-connections.html
+- HTTP APIs: <https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api.html>
+- WebSocket APIs: <https://docs.aws.amazon.com/apigateway/latest/developerguide/apigateway-websocket-api.html>
+- JWT: <https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-jwt-authorizer.html>
+- Function as a check: <https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-lambda-authorizer.html>
+- AWS services: <https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-develop-integrations-aws-services-reference.html>
+- VPC link: <https://docs.aws.amazon.com/apigateway/latest/developerguide/apigateway-vpc-links-v2.html>
+- Domain and base path: <https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-mappings.html>
+- Mutual TLS: <https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-mutual-tls.html>
+- TLS: <https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-ciphers.html>
+- Limits: <https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-throttling.html>
+- Send messages: <https://docs.aws.amazon.com/apigateway/latest/developerguide/apigateway-how-to-call-websocket-api-connections.html>

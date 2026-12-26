@@ -5,7 +5,30 @@ a role.** People sign in through `security/iam/identity-center`; workloads use `
 
 With only `application`, `environment` and `name` set, you get a user with no permissions and no way to sign in.
 
-### Architecture & Managed Resources
+## At a glance
+
+| Fact | Value |
+| --- | --- |
+| Layer | `account` |
+| Create it | Only for a tool that cannot use a role |
+| Price while idle | None |
+
+## Connects to
+
+| Input | From | What for |
+| --- | --- | --- |
+| `groups` | `security/iam/group` `id` | Rights that several users share |
+| `inline_policies[*].json` | `storage/s3/standard` `reader_policy_json`, `integration/ses/sending` `sender_policy_json` | What it may do. Any output that ends with `_policy_json` fits |
+
+## Used by
+
+No other module takes an output of this one yet.
+
+## Values by environment
+
+The same in every environment, with an own user for each.
+
+## Architecture & Managed Resources
 
 ```mermaid
 flowchart LR
@@ -50,7 +73,7 @@ Not covered: access keys (`aws_iam_access_key`) and service credentials such as 
 (`aws_iam_service_specific_credential`). AWS makes these secrets itself, and Terraform would keep them in its state as plain text. Create
 them in the console or with the AWS CLI, and store them with `security/secrets-manager`. Also not covered: MFA devices, and creating a standalone policy, which `managed_policies` in `security/iam/role` does.
 
-#### Choosing inputs
+### Choosing inputs
 
 | You need | Use |
 | --- | --- |
@@ -62,7 +85,7 @@ them in the console or with the AWS CLI, and store them with `security/secrets-m
 | To replace a credential without downtime | Add a second entry, move the tool to it, then remove the first |
 | To block a credential now | `active = false` on its entry |
 
-#### Accounts and Regions
+### Accounts and Regions
 
 | Need | How |
 | --- | --- |
@@ -73,7 +96,7 @@ them in the console or with the AWS CLI, and store them with `security/secrets-m
 
 For people who need many accounts, use `security/iam/identity-center` instead.
 
-#### Argument coverage
+### Argument coverage
 
 Every argument of the seven resources in `hashicorp/aws` v6.75.0, and the input that sets it.
 
@@ -94,9 +117,9 @@ Every argument of the seven resources in `hashicorp/aws` v6.75.0, and the input 
 
 `user`, `user_name` and `username` are always set by the module.
 
-### Security & Compliance Guardrails
+## Security & Compliance Guardrails
 
-#### What ends up in the Terraform state
+### What ends up in the Terraform state
 
 | Credential | In the state |
 | --- | --- |
@@ -105,7 +128,7 @@ Every argument of the seven resources in `hashicorp/aws` v6.75.0, and the input 
 
 **No secret is in the state in plain text.**
 
-#### Checks at plan
+### Checks at plan
 
 - A console password has at least 14 characters.
 - In `statements`, an `Allow` takes exact action names; only a `Deny` may use wildcards. **`json` and
@@ -119,11 +142,11 @@ with its own permissions needs no group. Prefer `groups` when several users shar
 The module cannot require MFA. For a user with a console password, add a policy that denies actions without it;
 the complete example of `security/iam/group` has one.
 
-#### Changes made outside Terraform
+### Changes made outside Terraform
 
 A policy that someone adds by hand, for example in the console, stays, and `terraform plan` does not show it.
 
-#### Baseline features
+### Baseline features
 
 | Feature | Behaviour |
 | --- | --- |
@@ -150,99 +173,11 @@ Tested with Terraform 1.17.3 and provider 6.75.0, without AWS: the sandbox test 
 the resources or arguments was deprecated in the provider, and IAM was on none of the AWS maintenance, sunset or
 shutdown lists.
 
-## Usage Examples
+## Usage Example
 
-### Minimal Working Example
-
-```hcl
-module "user" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/user?ref=<version>"
-
-  application = "orders"
-  environment = "prod"
-  name        = "legacy-tool"
-  groups      = ["orders-prod-support"]
-}
-```
-
-### Complete Production Example
+The code: [`examples/main.tf`](examples/main.tf).
 
 Every input. Bucket, group and policy names are placeholders; the group and the boundary policy must exist.
-
-```hcl
-provider "aws" {
-  region = "us-east-1"
-}
-
-variable "pgp_public_key" {
-  description = "Base64 PGP public key of the person who receives the console password."
-  type        = string
-}
-
-variable "ssh_public_key" {
-  description = "ssh-rsa public key for CodeCommit."
-  type        = string
-}
-
-variable "signing_certificate" {
-  description = "PEM certificate, without its private key."
-  type        = string
-}
-
-data "aws_caller_identity" "current" {}
-
-module "user" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/user?ref=<version>"
-
-  application = "orders"
-  environment = "prod"
-  name        = "legacy-tool"
-  tags        = { Team = "payments" }
-
-  path                     = "/tools/"
-  permissions_boundary_arn = "arn:aws:iam::${data.aws_caller_identity.current.account_id}:policy/workload-boundary"
-  force_destroy            = false
-  groups                   = ["orders-prod-support"]
-
-  inline_policies = {
-    read-exports = {
-      statements = {
-        ReadExports = {
-          actions   = ["s3:GetObject"]
-          resources = ["arn:aws:s3:::my-orders-exports/*"]
-        }
-      }
-    }
-  }
-
-  managed_policy_arns = ["arn:aws:iam::aws:policy/AmazonBedrockLimitedAccess"]
-
-  login_profile = {
-    pgp_key                 = var.pgp_public_key
-    password_length         = 24
-    password_reset_required = true
-  }
-
-  ssh_public_keys = {
-    build-server = {
-      public_key = var.ssh_public_key
-      active     = true
-    }
-  }
-
-  signing_certificates = {
-    current = {
-      certificate_body = var.signing_certificate
-      active           = true
-    }
-  }
-}
-
-output "encrypted_password" {
-  description = "Console password, encrypted for the owner of the PGP key."
-  value       = module.user.encrypted_password
-}
-```
 
 To read the console password, its owner runs:
 
@@ -255,7 +190,7 @@ terraform output -raw encrypted_password | base64 --decode | gpg --decrypt
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | --- |
 | `application` | First part of the name. | `string` | `**Required**` | Yes |
-| `environment` | `dev`, `staging` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
+| `environment` | `sandbox`, `dev`, `test`, `qa`, `uat`, `staging`, `preprod` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
 | `name` | Last part of the name. Letters, digits and `_ + = . @ -`. | `string` | `**Required**` | Yes |
 | `tags` | Extra tags, at most 46. `Application`, `Environment`, `Name` and `ManagedBy` always win. | `map(string)` | `{}` | No |
 | `path` | IAM path. Changes the ARN. | `string` | `"/"` | No |
@@ -325,7 +260,7 @@ terraform output -raw encrypted_password | base64 --decode | gpg --decrypt
 
 ## AWS References
 
-- When to use an IAM user: https://docs.aws.amazon.com/IAM/latest/UserGuide/id_users.html
-- API keys: https://docs.aws.amazon.com/IAM/latest/UserGuide/id_credentials_api_keys_for_aws_services.html
-- Service-specific credentials: https://docs.aws.amazon.com/IAM/latest/APIReference/API_CreateServiceSpecificCredential.html
-- Security best practices: https://docs.aws.amazon.com/IAM/latest/UserGuide/best-practices.html
+- When to use an IAM user: <https://docs.aws.amazon.com/IAM/latest/UserGuide/id_users.html>
+- API keys: <https://docs.aws.amazon.com/IAM/latest/UserGuide/id_credentials_api_keys_for_aws_services.html>
+- Service-specific credentials: <https://docs.aws.amazon.com/IAM/latest/APIReference/API_CreateServiceSpecificCredential.html>
+- Security best practices: <https://docs.aws.amazon.com/IAM/latest/UserGuide/best-practices.html>

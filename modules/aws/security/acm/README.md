@@ -4,7 +4,34 @@ One TLS certificate for one or more domains. The module proves in Route 53 that 
 
 You only need `domain_name` and `zone_id`. The certificate is free.
 
-### Architecture & Managed Resources
+## At a glance
+
+| Fact | Value |
+| --- | --- |
+| Layer | `app` |
+| Create it | One for each load balancer, website or API. In `us-east-1` for CloudFront |
+| Price while idle | None. A certificate with `exportable` has a price |
+
+## Connects to
+
+| Input | From | What for |
+| --- | --- | --- |
+| `zone_id` | `network/route53/zone` `id` | Proves that the name is yours, and renews by itself |
+| `other_zone_ids[*]` | `network/route53/zone` `id` | The same for names in other zones |
+| `alarms.sns_topic_arn` | `integration/sns` `arn` | Who gets the alarms |
+| `alerts[*].sns_topic_arn` | `integration/sns` `arn` | Who hears of a certificate that expires |
+
+## Used by
+
+| Output | Goes to |
+| --- | --- |
+| `arn` | 17 inputs of other modules, such as `analytics/opensearch/domain` `custom_domain.certificate_arn`, `analytics/redshift` `serverless.custom_domain.certificate_arn`, `hosting/amplify` `domains[*].certificate_arn`, `integration/api-gateway/http` `domain.certificate_arn`, `integration/api-gateway/http` `domain.ownership_certificate_arn`, `integration/api-gateway/rest` `domain.certificate_arn`, `integration/api-gateway/rest` `domain.ownership_certificate_arn`, `integration/appsync/events` `domain.certificate_arn`. All are in `catalog.json` |
+
+## Values by environment
+
+The same in every environment. Each has its own names, such as `app.dev.example.com`, and its own certificate.
+
+## Architecture & Managed Resources
 
 ```mermaid
 flowchart LR
@@ -26,7 +53,7 @@ flowchart LR
 | Alarm, by [`alarm`](../../observability/cloudwatch/alarm/README.md) | Off | `alarms` |
 | `aws_cloudwatch_event_rule.alert`, `aws_cloudwatch_event_target.alert` | One per entry | `alerts` |
 
-#### Choosing inputs
+### Choosing inputs
 
 | You need | Use |
 | --- | --- |
@@ -38,13 +65,13 @@ flowchart LR
 | A server outside AWS | `exportable = true`, **paid** |
 | Names that exist only inside your networks | `private_ca`. The authority itself has a high fixed price |
 
-#### A domain at another DNS service
+### A domain at another DNS service
 
 1. Apply with `validation = "dns_elsewhere"` and `wait_minutes = 0`.
 2. Make the records of `validation_records` at your DNS service. **Leave them there for ever:** AWS needs them for each renewal.
 3. Remove `wait_minutes` and apply again. Now the module waits until the certificate is issued.
 
-#### Accounts and Regions
+### Accounts and Regions
 
 | Need | How |
 | --- | --- |
@@ -53,7 +80,7 @@ flowchart LR
 | Create it in another Region | `providers = { aws = aws.<alias> }` |
 | Copy it to other Regions | Not supported by AWS. Call the module once for each Region: the validation record is the same |
 
-#### What this module cannot set
+### What this module cannot set
 
 Checked with provider 6.75.0 on 2026-12-24.
 
@@ -64,12 +91,12 @@ Checked with provider 6.75.0 on 2026-12-24.
 
 Not covered: your own imported certificate, because its private key would have to pass through Terraform.
 
-### Security & Compliance Guardrails
+## Security & Compliance Guardrails
 
 - The private key never leaves AWS, unless you set `exportable`.
 - A new certificate is ready before the old one goes, so a change causes no gap.
 
-#### Baseline features
+### Baseline features
 
 | Feature | Behaviour |
 | --- | --- |
@@ -85,7 +112,7 @@ Not covered: your own imported certificate, because its private key would have t
 | Secrets | None in the state. |
 | Cost | Free. `exportable` and `private_ca` are paid: [prices](https://aws.amazon.com/certificate-manager/pricing/). |
 
-#### Alarms and alerts
+### Alarms and alerts
 
 | Kind | Key | When |
 | --- | --- | --- |
@@ -103,160 +130,20 @@ Not covered: your own imported certificate, because its private key would have t
 
 Checked on 2026-12-24: no resource is deprecated in provider 6.75.0, and ACM is on none of the AWS maintenance, sunset or shutdown lists. The sandbox test has not run in AWS yet.
 
-## Usage Examples
+## Usage Example
 
-### Minimal Working Example
-
-```hcl
-provider "aws" {
-  region = "eu-west-1"
-}
-
-module "certificate" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/acm?ref=<version>"
-
-  application = "shop"
-  environment = "dev"
-  name        = "web"
-  domain_name = "example.com"
-  zone_id     = "Z0123456789ABCDEFGHIJ"
-}
-```
-
-### Complete Production Example
+The code: [`examples/main.tf`](examples/main.tf).
 
 A certificate for names in two zones, one for CloudFront, and one for a domain at another DNS service.
 
 These cannot be combined: `zone_id` with `dns_elsewhere`, `email` or `private_ca`; `exportable` and `private_ca`; `email_domain` without `email`.
-
-```hcl
-provider "aws" {
-  region = "eu-west-1"
-}
-
-provider "aws" {
-  alias  = "us_east_1"
-  region = "us-east-1"
-}
-
-module "kms" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "certificates"
-  service_principals = {
-    alarms = {
-      service         = "cloudwatch.amazonaws.com"
-      actions         = ["kms:GenerateDataKey", "kms:Decrypt"]
-      source_accounts = ["111122223333"]
-    }
-
-    events = {
-      service            = "events.amazonaws.com"
-      actions            = ["kms:GenerateDataKey", "kms:Decrypt"]
-      encryption_context = { "aws:sns:topicArn" = "arn:aws:sns:eu-west-1:111122223333:shop-prod-certificates" }
-    }
-  }
-}
-
-module "alerts" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "certificates"
-  kms_key_arn = module.kms.arn
-  publishers  = { alarms = "arn:aws:cloudwatch:eu-west-1:111122223333:alarm:*" }
-
-  policy_statements = {
-    EventBridge = {
-      actions            = ["SNS:Publish"]
-      service_principals = ["events.amazonaws.com"]
-      conditions         = [{ test = "StringEquals", variable = "aws:SourceAccount", values = ["111122223333"] }]
-    }
-  }
-}
-
-module "zone" {
-  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/route53/zone?ref=<version>"
-  providers = { aws = aws, aws.us_east_1 = aws.us_east_1 }
-
-  application = "shop"
-  environment = "prod"
-  name        = "com"
-  domain_name = "example.com"
-  type        = "public"
-}
-
-module "second_zone" {
-  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/route53/zone?ref=<version>"
-  providers = { aws = aws, aws.us_east_1 = aws.us_east_1 }
-
-  application = "shop"
-  environment = "prod"
-  name        = "net"
-  domain_name = "example.net"
-  type        = "public"
-}
-
-module "certificate" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/acm?ref=<version>"
-
-  application      = "shop"
-  environment      = "prod"
-  name             = "web"
-  tags             = { Team = "web" }
-  domain_name      = "example.com"
-  other_names      = ["*.example.com", "www.example.net"]
-  zone_id          = module.zone.id
-  other_zone_ids   = { "www.example.net" = module.second_zone.id }
-  key_algorithm    = "EC_prime256v1"
-  exportable       = false
-  transparency_log = true
-  wait_minutes     = 60
-
-  alarms = {
-    create        = true
-    sns_topic_arn = module.alerts.arn
-    thresholds    = { days_to_expiry = 25 }
-  }
-
-  alerts = {
-    renewal = { sns_topic_arn = module.alerts.arn, events = ["expiring", "expired", "action_required"] }
-    issued  = { sns_topic_arn = module.alerts.arn, events = ["available"], enabled = false }
-  }
-}
-
-module "cloudfront_certificate" {
-  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/acm?ref=<version>"
-  providers = { aws = aws.us_east_1 }
-
-  application = "shop"
-  environment = "prod"
-  name        = "cdn"
-  domain_name = "cdn.example.com"
-  zone_id     = module.zone.id
-}
-
-module "partner_certificate" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/acm?ref=<version>"
-
-  application  = "shop"
-  environment  = "prod"
-  name         = "partner"
-  domain_name  = "shop.example.org"
-  validation   = "dns_elsewhere"
-  wait_minutes = 0
-}
-```
 
 ## Inputs Specification
 
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | --- |
 | `application` | First part of every name. | `string` | `**Required**` | Yes |
-| `environment` | `dev`, `staging` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
+| `environment` | `sandbox`, `dev`, `test`, `qa`, `uat`, `staging`, `preprod` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
 | `name` | Last part of every name. | `string` | `**Required**` | Yes |
 | `domain_name` | Main name, at most 64 characters. | `string` | `**Required**` | Yes |
 | `tags` | Extra tags, at most 46. | `map(string)` | `{}` | No |
@@ -308,7 +195,7 @@ Pass `-var sandbox_domain=<domain>` and `-var sandbox_zone_id=<ID of its public 
 
 ## AWS References
 
-- DNS validation: https://docs.aws.amazon.com/acm/latest/userguide/dns-validation.html
-- Renewal: https://docs.aws.amazon.com/acm/latest/userguide/managed-renewal.html
-- Export: https://docs.aws.amazon.com/acm/latest/userguide/acm-exportable-certificates.html
-- Events: https://docs.aws.amazon.com/acm/latest/userguide/supported-events.html
+- DNS validation: <https://docs.aws.amazon.com/acm/latest/userguide/dns-validation.html>
+- Renewal: <https://docs.aws.amazon.com/acm/latest/userguide/managed-renewal.html>
+- Export: <https://docs.aws.amazon.com/acm/latest/userguide/acm-exportable-certificates.html>
+- Events: <https://docs.aws.amazon.com/acm/latest/userguide/supported-events.html>

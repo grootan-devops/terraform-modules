@@ -9,7 +9,29 @@ With only `application`, `environment` and `name` set, it creates an empty organ
 > **You already have an organization?** Import it first, see [Start with an existing
 > organization](#start-with-an-existing-organization). Otherwise the apply fails.
 
-### Architecture & Managed Resources
+## At a glance
+
+| Fact | Value |
+| --- | --- |
+| Layer | `account` |
+| Create it | Once, in the management account |
+| Price while idle | None |
+
+## Connects to
+
+Nothing: it takes no output of another module.
+
+## Used by
+
+| Output | Goes to |
+| --- | --- |
+| `account_ids` | `security/iam/identity-center` `accounts[*]` |
+
+## Values by environment
+
+It makes one account for each environment, or for each group of them: this is the strongest wall between dev and prod. Policies of the OU for prod can be stricter, but what protects dev and prod alike belongs at the root.
+
+## Architecture & Managed Resources
 
 ```mermaid
 flowchart TB
@@ -54,7 +76,7 @@ flowchart TB
 
 An OU has one resource per level, because Terraform cannot let a resource point at another copy of itself.
 
-#### Choosing inputs
+### Choosing inputs
 
 | You need | Use |
 | --- | --- |
@@ -76,7 +98,7 @@ An OU has one resource per level, because Terraform cannot let a resource point 
 3. Keep labels and paths the same. A new label for an account means **another account**.
 4. Run no workloads in the management account. SCPs and RCPs do not limit it.
 
-#### Accounts and Regions
+### Accounts and Regions
 
 | Need | How |
 | --- | --- |
@@ -88,7 +110,7 @@ An OU has one resource per level, because Terraform cannot let a resource point 
 To set up something inside a member account, such as its password policy, call that module with a provider for the
 account.
 
-#### From the console to Terraform
+### From the console to Terraform
 
 | Page in the AWS Organizations console | Input |
 | --- | --- |
@@ -150,7 +172,7 @@ Organizations](https://docs.aws.amazon.com/organizations/latest/userguide/orgs_i
 AWS recommends turning most of these on in the service's own console or module first, because that also creates what the
 service needs. Then list it here, so that Terraform keeps it on.
 
-#### What this module cannot set
+### What this module cannot set
 
 The Terraform provider has no resource for these settings (checked with 6.75.0 on 2026-12-23).
 
@@ -163,13 +185,13 @@ The Terraform provider has no resource for these settings (checked with 6.75.0 o
 | Password and MFA of a root user | Console. `root_access_features` lets you delete the root credentials of member accounts instead. |
 | `role_name` and `billing_access` of an account | Only when the account is created. Later changes are ignored. |
 
-#### What Terraform does not show
+### What Terraform does not show
 
 If somebody adds an OU, an account, a policy or an attachment in the console, `terraform plan` stays silent, because
 Terraform checks only what it created. Trusted services and policy types are different: the plan shows a change there,
 and the next apply reverts it.
 
-#### Argument coverage
+### Argument coverage
 
 Every argument of the ten resources in `hashicorp/aws` v6.75.0, and the input that sets it.
 
@@ -195,9 +217,9 @@ Every argument of the ten resources in `hashicorp/aws` v6.75.0, and the input th
 | `aws_iam_organizations_features` | `enabled_features` | `root_access_features` |
 | All with tags | `tags` | `tags`, `accounts[*].tags` and the governance tags |
 
-### Security & Compliance Guardrails
+## Security & Compliance Guardrails
 
-#### Checks at plan
+### Checks at plan
 
 - Every OU path, account label and policy target must exist in the inputs, so a typing error cannot leave a policy
   without effect.
@@ -209,7 +231,7 @@ Every argument of the ten resources in `hashicorp/aws` v6.75.0, and the input th
 The module **cannot** see whether a policy locks people out. A `Deny` without a condition applies to every role in the
 target, your own administrators included. You can always repair it from the management account.
 
-#### What Terraform switches off
+### What Terraform switches off
 
 With `create_organization = true`, the module owns two lists completely:
 
@@ -218,7 +240,7 @@ With `create_organization = true`, the module owns two lists completely:
 | Trusted services | AWS stops trusting that service. For example, IAM Identity Center needs `sso.amazonaws.com`. |
 | Policy types | The type is switched off and **all its policies are detached** everywhere. |
 
-#### Baseline features
+### Baseline features
 
 | Feature | Behaviour |
 | --- | --- |
@@ -245,168 +267,13 @@ The provider must use the management account. Tested with Terraform 1.17.3 and p
 test has not run yet. On 2026-12-23 none of the resources or arguments was deprecated in the provider, and AWS
 Organizations was on none of the AWS maintenance, sunset or shutdown lists.
 
-## Usage Examples
+## Usage Example
 
-### Minimal Working Example
-
-```hcl
-module "organization" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/organization?ref=<version>"
-
-  application = "platform"
-  environment = "prod"
-  name        = "org"
-
-  organizational_units = ["security", "workloads", "workloads/prod"]
-
-  accounts = {
-    orders-prod = { email = "aws-orders-prod@example.com", ou = "workloads/prod" }
-  }
-
-  policies = {
-    protect-organization = {
-      ous        = ["workloads"]
-      statements = { DenyLeave = { actions = ["organizations:LeaveOrganization"] } }
-    }
-  }
-}
-```
-
-### Complete Production Example
+The code: [`examples/main.tf`](examples/main.tf).
 
 Every input. Email addresses, account IDs and the alias are placeholders.
 
-```hcl
-provider "aws" {
-  region = "us-east-1"
-}
-
-module "organization" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/organization?ref=<version>"
-
-  application = "platform"
-  environment = "prod"
-  name        = "org"
-  tags        = { Team = "platform" }
-
-  create_organization = true
-  trusted_services    = ["sso.amazonaws.com", "cloudtrail.amazonaws.com", "backup.amazonaws.com"]
-
-  organizational_units = [
-    "security",
-    "infrastructure",
-    "workloads",
-    "workloads/prod",
-    "workloads/dev",
-    "suspended",
-  ]
-
-  accounts = {
-    audit       = { email = "aws-audit@example.com", ou = "security" }
-    network     = { email = "aws-network@example.com", ou = "infrastructure" }
-    orders-prod = { email = "aws-orders-prod@example.com", ou = "workloads/prod" }
-
-    orders-dev = {
-      email             = "aws-orders-dev@example.com"
-      name              = "Orders Dev"
-      ou                = "workloads/dev"
-      role_name         = "OrganizationAccountAccessRole"
-      billing_access    = false
-      close_on_deletion = false
-      tags              = { Team = "orders" }
-    }
-  }
-
-  policies = {
-    protect-organization = {
-      description = "No account may leave, and only our Regions."
-      ous         = ["infrastructure", "workloads"]
-
-      statements = {
-        DenyLeave = { actions = ["organizations:LeaveOrganization"] }
-
-        DenyOtherRegions = {
-          not_actions = ["iam:*", "organizations:*", "route53:*", "cloudfront:*", "support:*", "sts:*"]
-          conditions = [
-            { test = "StringNotEquals", variable = "aws:RequestedRegion", values = ["us-east-1", "eu-west-1"] },
-          ]
-        }
-      }
-    }
-
-    block-suspended = {
-      ous        = ["suspended"]
-      statements = { DenyAll = { actions = ["*"] } }
-    }
-
-    s3-only-over-tls = {
-      type     = "RESOURCE_CONTROL_POLICY"
-      ous      = ["workloads/prod"]
-      accounts = ["audit"]
-      statements = {
-        DenyPlainHttp = {
-          actions    = ["s3:*"]
-          conditions = [{ test = "BoolIfExists", variable = "aws:SecureTransport", values = ["false"] }]
-        }
-      }
-    }
-
-    tag-values = {
-      type = "TAG_POLICY"
-      root = true
-      json = jsonencode({
-        tags = {
-          Environment = {
-            tag_key   = { "@@assign" = "Environment" }
-            tag_value = { "@@assign" = ["dev", "staging", "prod"] }
-          }
-        }
-      })
-    }
-
-    no-ai-training = {
-      type = "AISERVICES_OPT_OUT_POLICY"
-      root = true
-      json = jsonencode({ services = { default = { opt_out_policy = { "@@assign" = "optOut" } } } })
-    }
-  }
-
-  additional_policy_types = ["BACKUP_POLICY"]
-
-  delegated_administrators = {
-    audit = ["guardduty.amazonaws.com", "config.amazonaws.com"]
-  }
-
-  root_access_features = ["RootCredentialsManagement", "RootSessions"]
-
-  resource_policy_json = jsonencode({
-    Version = "2012-10-17"
-    Statement = [{
-      Sid       = "ReadPolicies"
-      Effect    = "Allow"
-      Principal = { AWS = "arn:aws:iam::444455556666:root" }
-      Action    = ["organizations:DescribePolicy", "organizations:ListPolicies"]
-      Resource  = "*"
-    }]
-  })
-
-  root_tags = { Owner = "platform" }
-
-  management_account_settings = {
-    account_alias               = { enabled = true, name = "my-company" }
-    password_policy             = { minimum_length = 16 }
-    sts_token_version           = "v2Token"
-    outbound_federation_enabled = false
-  }
-}
-
-output "account_ids" {
-  description = "ID of each account."
-  value       = module.organization.account_ids
-}
-```
-
-#### Start with an existing organization
+### Start with an existing organization
 
 Put `import` blocks in your stack. For an account, use its account ID, and copy its real email and name:
 
@@ -445,7 +312,7 @@ then adds OUs, accounts and policies, and changes nothing about the organization
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | --- |
 | `application` | `Application` tag. | `string` | `**Required**` | Yes |
-| `environment` | `dev`, `staging` or `prod`. Only a tag here. | `string` | `**Required**` | Yes |
+| `environment` | `sandbox`, `dev`, `test`, `qa`, `uat`, `staging`, `preprod` or `prod`. Only a tag here. | `string` | `**Required**` | Yes |
 | `name` | Name of the resource policy, and last part of the default account alias. | `string` | `**Required**` | Yes |
 | `tags` | Extra tags, at most 46. `Application`, `Environment`, `Name` and `ManagedBy` always win. | `map(string)` | `{}` | No |
 | `create_organization` | Create or manage the organization. `false` works inside one that something else manages. | `bool` | `true` | No |
@@ -538,10 +405,10 @@ An organization has up to 2,000 OUs, five levels deep.
 
 ## AWS References
 
-- OU best practices: https://docs.aws.amazon.com/organizations/latest/userguide/orgs_manage_ous_best_practices.html
-- SCP syntax: https://docs.aws.amazon.com/organizations/latest/userguide/orgs_manage_policies_scps_syntax.html
-- RCP syntax: https://docs.aws.amazon.com/organizations/latest/userguide/orgs_manage_policies_rcps_syntax.html
-- All policy types: https://docs.aws.amazon.com/organizations/latest/userguide/orgs_manage_policies.html
+- OU best practices: <https://docs.aws.amazon.com/organizations/latest/userguide/orgs_manage_ous_best_practices.html>
+- SCP syntax: <https://docs.aws.amazon.com/organizations/latest/userguide/orgs_manage_policies_scps_syntax.html>
+- RCP syntax: <https://docs.aws.amazon.com/organizations/latest/userguide/orgs_manage_policies_rcps_syntax.html>
+- All policy types: <https://docs.aws.amazon.com/organizations/latest/userguide/orgs_manage_policies.html>
 - Services that work with Organizations:
-  https://docs.aws.amazon.com/organizations/latest/userguide/orgs_integrate_services_list.html
-- Central root access: https://docs.aws.amazon.com/IAM/latest/UserGuide/id_root-enable-root-access.html
+  <https://docs.aws.amazon.com/organizations/latest/userguide/orgs_integrate_services_list.html>
+- Central root access: <https://docs.aws.amazon.com/IAM/latest/UserGuide/id_root-enable-root-access.html>

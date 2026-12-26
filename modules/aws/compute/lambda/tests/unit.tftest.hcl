@@ -326,6 +326,32 @@ mock_provider "archive" {
   }
 }
 
+run "own_name" {
+  command   = apply
+  state_key = "own_name"
+
+  variables {
+    application   = "a-long-name-of-an-application-that-would-not-fit"
+    name          = "check-of-each-connection"
+    function_name = "AWSClientVPN-shop-prod-check"
+  }
+
+  assert {
+    condition     = aws_lambda_function.pipeline[0].function_name == "AWSClientVPN-shop-prod-check" && aws_lambda_function.pipeline[0].logging_config[0].log_group == "/aws/lambda/AWSClientVPN-shop-prod-check" && strcontains(jsonencode(local.function_arn), "function:AWSClientVPN-shop-prod-check")
+    error_message = "The own name must reach the function, its log group and its rights."
+  }
+}
+
+run "own_name_fails" {
+  command = plan
+
+  variables {
+    function_name = "AWSClientVPN check"
+  }
+
+  expect_failures = [var.function_name]
+}
+
 run "defaults" {
   command   = apply
   state_key = "main"
@@ -2005,7 +2031,7 @@ run "wrong_environment_1" {
   command = plan
 
   variables {
-    environment = "test"
+    environment = "production"
   }
 
   expect_failures = [var.environment]

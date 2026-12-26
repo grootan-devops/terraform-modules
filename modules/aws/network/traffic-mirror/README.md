@@ -11,7 +11,36 @@ It has three parts, each optional:
 
 With only the required inputs it creates nothing.
 
-### Architecture & Managed Resources
+## At a glance
+
+| Fact | Value |
+| --- | --- |
+| Layer | `network` |
+| Create it | Only while you look for a problem, or for a security tool that reads packets |
+| Price while idle | Each mirrored network interface by the hour |
+
+## Connects to
+
+| Input | From | What for |
+| --- | --- | --- |
+| `targets[*].network_load_balancer_arn` | `network/load-balancer` `arn` | The tool, behind a load balancer |
+| `targets[*].gateway_load_balancer_endpoint_id` | `network/vpc-endpoint` `ids` | The tool in another VPC or account |
+| `sessions[*].target_id` | `network/traffic-mirror` `target_ids` | A target of another call or account |
+| `sessions[*].filter_id` | `network/traffic-mirror` `filter_ids` | A filter of another call or account |
+| `alarms.sns_topic_arn` | `integration/sns` `arn` | Who gets the alarms |
+
+## Used by
+
+| Output | Goes to |
+| --- | --- |
+| `filter_ids` | `network/traffic-mirror` `sessions[*].filter_id` |
+| `target_ids` | `network/traffic-mirror` `sessions[*].target_id` |
+
+## Values by environment
+
+It costs the same in every environment, so remove the sessions when you are done. `packet_length` keeps only the headers.
+
+## Architecture & Managed Resources
 
 ```mermaid
 flowchart LR
@@ -39,7 +68,7 @@ flowchart LR
 
 AWS gives these resources no name, so the `Name` tag is `<application>-<environment>-<name>-<key>`.
 
-#### Choosing inputs
+### Choosing inputs
 
 | You need | Use |
 | --- | --- |
@@ -53,7 +82,7 @@ AWS gives these resources no name, so the `Name` tag is `<application>-<environm
 
 **No rule means that nothing is copied.** A filter without rules and without `network_services` mirrors no packet, and
 a filter without `egress_rules` mirrors no outgoing packet. To copy everything, add one `accept` rule for `0.0.0.0/0` in
-each direction, as the minimal example does, and one for `::/0` if you use IPv6.
+each direction, and one for `::/0` if you use IPv6.
 
 Rules:
 
@@ -62,7 +91,7 @@ Rules:
 - Ports need `protocol` 6 (TCP) or 17 (UDP).
 - Each packet is copied once. With several sessions, the first `session_number` whose filter matches wins.
 
-#### Which instances can be a source
+### Which instances can be a source
 
 The source is a network interface of type `interface`: of an EC2 instance, or of an Amazon RDS or ElastiCache resource.
 The instance type decides:
@@ -80,7 +109,7 @@ nothing and is billed.
 
 A target instance can be of any type that can run your tool.
 
-#### What the target needs
+### What the target needs
 
 | Target | Needs |
 | --- | --- |
@@ -89,13 +118,13 @@ A target instance can be of any type that can run your tool.
 | Gateway Load Balancer endpoint | A Gateway Load Balancer with healthy appliances. It takes at most 8500 byte packets |
 | Network interface | It cannot be a source at the same time. Out of order packets are less likely than with a load balancer |
 
-#### MTU
+### MTU
 
 VXLAN adds 54 bytes (IPv4) or 74 bytes (IPv6). A packet that is then larger than the MTU of the path is cut. Set the MTU
 of the source that much below the MTU of the target: at most 8947 bytes with IPv4. With `packet_length`, use at least 35
 (IPv4) or 55 (IPv6).
 
-#### Accounts and Regions
+### Accounts and Regions
 
 | Need | How |
 | --- | --- |
@@ -108,7 +137,7 @@ Across accounts or VPCs you also need the network path: VPC peering in the same 
 Load Balancer endpoint. The complete example uses `network/vpc-peering`. In a shared VPC, the owner and the participant
 each manage only their own sessions and targets. A filter cannot be shared.
 
-#### Alarms
+### Alarms
 
 Off by default. AWS has no metric for a session. The metrics of mirroring belong to the **source instance**, so a session
 needs `source_instance = { id = ... }` to get alarms. They count for all interfaces of that instance. Two sessions of
@@ -121,16 +150,16 @@ one instance give two equal alarms: set `source_instance` on one of them.
 
 For the health of the tool, use the alarms of `network/load-balancer`.
 
-#### What this module cannot set
+### What this module cannot set
 
 None known. Checked with provider 6.75.0 on 2026-12-23.
 
-#### What Terraform does not show
+### What Terraform does not show
 
 - A deleted source interface: AWS deletes the session, and the next plan creates it again or fails.
 - A deleted load balancer or instance behind a target: AWS stops the mirroring of its sessions.
 
-#### Cost
+### Cost
 
 - AWS bills **each mirrored interface for each hour** while a session exists, also when the source is stopped or its
   type is changed to an unsupported one. The pricing page counts interfaces and the user guide counts sessions. In the
@@ -138,16 +167,16 @@ None known. Checked with provider 6.75.0 on 2026-12-23.
 - Data transfer between zones, and the processing of the load balancer or endpoint.
 - The tool instances.
 
-Prices: https://aws.amazon.com/vpc/pricing/
+Prices: <https://aws.amazon.com/vpc/pricing/>
 
-### Security & Compliance Guardrails
+## Security & Compliance Guardrails
 
 - **Mirrored packets are the real data**, with everything that is not encrypted by the application. Limit who can create
   sessions and who can reach the target.
 - **VXLAN does not encrypt.** Keep the path private: the same VPC, peering, a transit gateway or an endpoint.
 - Open UDP 4789 on the target only to the source ranges.
 
-#### Baseline features
+### Baseline features
 
 | Point | Behaviour |
 | --- | --- |
@@ -173,63 +202,9 @@ Prices: https://aws.amazon.com/vpc/pricing/
 Tested with Terraform 1.17.3 and provider 6.75.0, without AWS: the sandbox test has not run yet. On 2026-12-23
 Traffic Mirroring was on none of the AWS maintenance, sunset or shutdown lists.
 
-## Usage Examples
+## Usage Example
 
-### Minimal Working Example
-
-A workload account that copies everything of one interface to a target that another team shared.
-
-```hcl
-terraform {
-  required_version = ">= 1.17.0"
-
-  required_providers {
-    aws = {
-      source  = "hashicorp/aws"
-      version = ">= 6.75.0"
-    }
-  }
-}
-
-provider "aws" {
-  region = "us-east-1"
-}
-
-module "traffic_mirror" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/traffic-mirror?ref=<version>"
-
-  application = "shop"
-  environment = "dev"
-  name        = "mirror"
-
-  filters = {
-    all = {
-      ingress_rules = {
-        all = { rule_number = 100, rule_action = "accept", source_cidr_block = "0.0.0.0/0", destination_cidr_block = "0.0.0.0/0" }
-      }
-      egress_rules = {
-        all = { rule_number = 100, rule_action = "accept", source_cidr_block = "0.0.0.0/0", destination_cidr_block = "0.0.0.0/0" }
-      }
-    }
-  }
-
-  sessions = {
-    app = {
-      network_interface_id = "eni-0123456789abcdef0"
-      session_number       = 1
-      filter               = "all"
-      target_id            = "tmt-0123456789abcdef0"
-    }
-  }
-}
-
-output "session_ids" {
-  description = "ID of each mirror session."
-  value       = module.traffic_mirror.session_ids
-}
-```
-
-### Complete Production Example
+The code: [`examples/main.tf`](examples/main.tf).
 
 1. The security account builds a tool instance, a Network Load Balancer with a UDP 4789 listener, a Gateway Load
    Balancer with its endpoint, and three targets. It shares them with the workload account.
@@ -243,437 +218,12 @@ All IDs are placeholders, also the AMI. It expects sharing in the organization t
 Not in one example together: a target takes one of its three fields, and a session takes `target` or `target_id`, and
 `filter` or `filter_id`. The example shows each of them.
 
-```hcl
-terraform {
-  required_version = ">= 1.17.0"
-
-  required_providers {
-    aws = {
-      source  = "hashicorp/aws"
-      version = ">= 6.75.0"
-    }
-  }
-}
-
-provider "aws" {
-  region = "us-east-1"
-}
-
-provider "aws" {
-  alias  = "workload"
-  region = "us-east-1"
-
-  assume_role {
-    role_arn = "arn:aws:iam::444455556666:role/terraform"
-  }
-}
-
-module "vpc_tools" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/vpc?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "tools"
-
-  cidr_block = "10.100.0.0/16"
-  encryption = "aws_key"
-
-  subnets = {
-    private = {
-      type        = "private"
-      cidr_blocks = { "us-east-1a" = "10.100.0.0/20", "us-east-1b" = "10.100.16.0/20" }
-    }
-  }
-}
-
-module "vpc_app" {
-  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/vpc?ref=<version>"
-  providers = { aws = aws.workload }
-
-  application = "shop"
-  environment = "prod"
-  name        = "app"
-
-  cidr_block = "10.10.0.0/16"
-  encryption = "aws_key"
-
-  subnets = {
-    private = {
-      type        = "private"
-      cidr_blocks = { "us-east-1a" = "10.10.0.0/20", "us-east-1b" = "10.10.16.0/20" }
-    }
-  }
-}
-
-module "app_to_tools" {
-  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/vpc-peering?ref=<version>"
-  providers = { aws = aws.workload, aws.accepter = aws }
-
-  application = "shop"
-  environment = "prod"
-  name        = "app-to-tools"
-
-  requester = {
-    vpc_id      = module.vpc_app.id
-    cidr_blocks = module.vpc_app.cidr_blocks
-    routes      = { route_table_ids = module.vpc_app.route_table_ids }
-  }
-
-  accepter = {
-    vpc_id      = module.vpc_tools.id
-    cidr_blocks = module.vpc_tools.cidr_blocks
-    routes      = { route_table_ids = module.vpc_tools.route_table_ids }
-  }
-}
-
-module "sensor_security_group" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/security-group?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "sensor"
-  vpc_id      = module.vpc_tools.id
-
-  ingress = {
-    mirrored      = { protocol = "udp", from_port = 4789, to_port = 4789, cidr_ipv4 = "10.10.0.0/16", description = "Mirrored packets from the application network" }
-    mirrored_gwlb = { protocol = "udp", from_port = 4789, to_port = 4789, cidr_ipv4 = "10.100.0.0/16", description = "Mirrored packets inside the tools network" }
-    health        = { protocol = "tcp", from_port = 8080, to_port = 8080, cidr_ipv4 = "10.100.0.0/16", description = "Health checks of the load balancer" }
-  }
-}
-
-resource "aws_instance" "sensor" {
-  ami                    = "ami-0123456789abcdef0"
-  instance_type          = "m6i.large"
-  subnet_id              = module.vpc_tools.subnet_ids["private"][0]
-  vpc_security_group_ids = [module.sensor_security_group.id]
-
-  metadata_options {
-    http_tokens = "required"
-  }
-
-  root_block_device {
-    encrypted = true
-  }
-}
-
-module "nlb_security_group" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/security-group?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "mirror-nlb"
-  vpc_id      = module.vpc_tools.id
-
-  ingress = {
-    mirrored = { cidr_ipv4 = "10.10.0.0/16", protocol = "udp", from_port = 4789, to_port = 4789, description = "Mirrored packets" }
-  }
-
-  egress = {
-    mirrored = { cidr_ipv4 = "10.100.0.0/16", protocol = "udp", from_port = 4789, to_port = 4789, description = "Sensors" }
-    health   = { cidr_ipv4 = "10.100.0.0/16", from_port = 8080, to_port = 8080, description = "Health checks" }
-  }
-}
-
-module "nlb" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/load-balancer?ref=<version>"
-
-  application        = "shop"
-  environment        = "prod"
-  name               = "mirror"
-  type               = "network"
-  subnet_ids         = module.vpc_tools.subnet_ids["private"]
-  security_group_ids = [module.nlb_security_group.id]
-  vpc_id             = module.vpc_tools.id
-  cross_zone         = true
-
-  target_groups = {
-    sensors = {
-      target_type  = "instance"
-      protocol     = "UDP"
-      port         = 4789
-      health_check = { protocol = "TCP", port = "8080" }
-      targets      = { sensor = { id = aws_instance.sensor.id } }
-    }
-  }
-
-  listeners = {
-    vxlan = { port = 4789, protocol = "UDP", forward_to = "sensors" }
-  }
-}
-
-module "gwlb" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/load-balancer?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "inspect"
-  type        = "gateway"
-  subnet_ids  = module.vpc_tools.subnet_ids["private"]
-  vpc_id      = module.vpc_tools.id
-
-  target_groups = { appliances = { target_type = "instance" } }
-  listeners     = { all = { forward_to = "appliances" } }
-}
-
-module "gwlb_service" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/vpc-endpoint-service?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "inspect"
-
-  gateway_load_balancer_arns = { inspect = module.gwlb.arn }
-  allowed_principals         = { own = "arn:aws:iam::111122223333:root" }
-  acceptance_required        = false
-}
-
-module "gwlb_endpoint" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/vpc-endpoint?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "inspect"
-  vpc_id      = module.vpc_tools.id
-
-  endpoints = {
-    inspect = {
-      type         = "GatewayLoadBalancer"
-      service_name = module.gwlb_service.service_name
-      subnet_ids   = [module.vpc_tools.subnet_ids["private"][0]]
-    }
-  }
-}
-
-module "mirror_targets" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/traffic-mirror?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "sensors"
-  tags        = { Team = "security" }
-
-  targets = {
-    fleet = {
-      network_load_balancer_arn = module.nlb.arn
-      description               = "Sensor fleet"
-    }
-    single = {
-      network_interface_id = aws_instance.sensor.primary_network_interface_id
-    }
-    inline = {
-      gateway_load_balancer_endpoint_id = module.gwlb_endpoint.ids["inspect"]
-    }
-  }
-}
-
-module "ram" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/ram?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "shares"
-
-  shares = {
-    mirror = {
-      resource_arns = values(module.mirror_targets.target_arns)
-      share_with    = ["444455556666"]
-    }
-  }
-}
-
-resource "aws_instance" "app" {
-  provider = aws.workload
-
-  ami           = "ami-0123456789abcdef0"
-  instance_type = "m6i.large"
-  subnet_id     = module.vpc_app.subnet_ids["private"][0]
-
-  metadata_options {
-    http_tokens = "required"
-  }
-
-  root_block_device {
-    encrypted = true
-  }
-}
-
-module "local_sensor_security_group" {
-  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/security-group?ref=<version>"
-  providers = { aws = aws.workload }
-
-  application = "shop"
-  environment = "prod"
-  name        = "local-sensor"
-  vpc_id      = module.vpc_app.id
-
-  ingress = {
-    mirrored = { protocol = "udp", from_port = 4789, to_port = 4789, cidr_ipv4 = "10.10.0.0/16", description = "Mirrored packets" }
-  }
-}
-
-resource "aws_instance" "local_sensor" {
-  provider = aws.workload
-
-  ami                    = "ami-0123456789abcdef0"
-  instance_type          = "m6i.large"
-  subnet_id              = module.vpc_app.subnet_ids["private"][1]
-  vpc_security_group_ids = [module.local_sensor_security_group.id]
-
-  metadata_options {
-    http_tokens = "required"
-  }
-
-  root_block_device {
-    encrypted = true
-  }
-}
-
-module "dns_filters" {
-  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/traffic-mirror?ref=<version>"
-  providers = { aws = aws.workload }
-
-  application = "shop"
-  environment = "prod"
-  name        = "common"
-
-  filters = {
-    dns = {
-      network_services = ["amazon-dns"]
-    }
-  }
-}
-
-module "kms" {
-  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-  providers = { aws = aws.workload }
-
-  application = "shop"
-  environment = "prod"
-  name        = "mirror-alarms"
-
-  service_principals = {
-    alarms = {
-      service         = "cloudwatch.amazonaws.com"
-      actions         = ["kms:GenerateDataKey", "kms:Decrypt"]
-      source_accounts = ["444455556666"]
-    }
-  }
-}
-
-module "alerts" {
-  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
-  providers = { aws = aws.workload }
-
-  application = "shop"
-  environment = "prod"
-  name        = "mirror-alerts"
-  kms_key_arn = module.kms.arn
-  publishers  = { alarms = "arn:aws:cloudwatch:us-east-1:444455556666:alarm:*" }
-}
-
-module "traffic_mirror" {
-  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/traffic-mirror?ref=<version>"
-  providers = { aws = aws.workload }
-
-  application = "shop"
-  environment = "prod"
-  name        = "mirror"
-  tags        = { Team = "platform" }
-
-  targets = {
-    local = { network_interface_id = aws_instance.local_sensor.primary_network_interface_id }
-  }
-
-  filters = {
-    web = {
-      description = "Web traffic without the health checks"
-
-      ingress_rules = {
-        no-health = {
-          rule_number            = 100
-          rule_action            = "reject"
-          protocol               = 6
-          source_cidr_block      = "10.10.0.0/16"
-          destination_cidr_block = "10.10.0.0/16"
-          destination_port_range = { from_port = 8080 }
-          description            = "Health checks"
-        }
-        https = {
-          rule_number            = 200
-          rule_action            = "accept"
-          protocol               = 6
-          source_cidr_block      = "0.0.0.0/0"
-          destination_cidr_block = "10.10.0.0/16"
-          source_port_range      = { from_port = 1024, to_port = 65535 }
-          destination_port_range = { from_port = 443, to_port = 443 }
-        }
-        https-ipv6 = {
-          rule_number            = 300
-          rule_action            = "accept"
-          protocol               = 6
-          source_cidr_block      = "::/0"
-          destination_cidr_block = "::/0"
-          destination_port_range = { from_port = 443 }
-        }
-      }
-
-      egress_rules = {
-        all = {
-          rule_number            = 100
-          rule_action            = "accept"
-          source_cidr_block      = "10.10.0.0/16"
-          destination_cidr_block = "0.0.0.0/0"
-        }
-      }
-    }
-  }
-
-  sessions = {
-    app = {
-      network_interface_id = aws_instance.app.primary_network_interface_id
-      session_number       = 2
-      target_id            = module.mirror_targets.target_ids["fleet"]
-      filter               = "web"
-      packet_length        = 8500
-      virtual_network_id   = 100
-      description          = "Web traffic to the sensor fleet"
-      source_instance      = { id = aws_instance.app.id }
-    }
-    app-dns = {
-      network_interface_id = aws_instance.app.primary_network_interface_id
-      session_number       = 1
-      target               = "local"
-      filter_id            = module.dns_filters.filter_ids["dns"]
-    }
-  }
-
-  alarms = {
-    create        = true
-    sns_topic_arn = module.alerts.arn
-    disabled      = ["app_skipped_out"]
-    thresholds    = { app_skipped_in = 1000000 }
-  }
-
-  depends_on = [module.ram, module.app_to_tools]
-}
-
-output "target_arns" {
-  description = "ARN of each shared target."
-  value       = module.mirror_targets.target_arns
-}
-
-output "session_ids" {
-  description = "ID of each mirror session."
-  value       = module.traffic_mirror.session_ids
-}
-```
-
 ## Inputs Specification
 
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | --- |
 | `application` | First part of the name. | `string` | `**Required**` | Yes |
-| `environment` | `dev`, `staging` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
+| `environment` | `sandbox`, `dev`, `test`, `qa`, `uat`, `staging`, `preprod` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
 | `name` | Last part of the name. Letters, digits and `_ . -`. | `string` | `**Required**` | Yes |
 | `tags` | Extra tags, at most 46. `Application`, `Environment`, `Name` and `ManagedBy` always win. | `map(string)` | `{}` | No |
 | `targets` | Key to `{ network_interface_id, network_load_balancer_arn, gateway_load_balancer_endpoint_id, description }`, exactly one of the first three. | `map(object({...}))` | `{}` | No |
@@ -732,7 +282,7 @@ There is no single `id` or `arn`: the module has no one main resource.
 | Sources for each interface target | 10, or 100 on the largest instance types |
 | Targets, filters and sessions for each account | 10,000 each |
 
-https://docs.aws.amazon.com/vpc/latest/mirroring/traffic-mirroring-quotas.html
+<https://docs.aws.amazon.com/vpc/latest/mirroring/traffic-mirroring-quotas.html>
 
 ### Sandbox test
 
@@ -746,9 +296,9 @@ rules, two sessions and the alarms. A second run replaces targets and filter whi
 
 ## AWS References
 
-- Supported instance types: https://docs.aws.amazon.com/vpc/latest/mirroring/what-is-traffic-mirroring.html
-- Nitro versions: https://docs.aws.amazon.com/ec2/latest/instancetypes/ec2-nitro-instances.html
-- Targets: https://docs.aws.amazon.com/vpc/latest/mirroring/traffic-mirroring-targets.html
-- Filters: https://docs.aws.amazon.com/vpc/latest/mirroring/traffic-mirroring-filters.html
-- Limitations: https://docs.aws.amazon.com/vpc/latest/mirroring/traffic-mirroring-network-limitations.html
-- Metrics: https://docs.aws.amazon.com/vpc/latest/mirroring/traffic-mirror-cloudwatch.html
+- Supported instance types: <https://docs.aws.amazon.com/vpc/latest/mirroring/what-is-traffic-mirroring.html>
+- Nitro versions: <https://docs.aws.amazon.com/ec2/latest/instancetypes/ec2-nitro-instances.html>
+- Targets: <https://docs.aws.amazon.com/vpc/latest/mirroring/traffic-mirroring-targets.html>
+- Filters: <https://docs.aws.amazon.com/vpc/latest/mirroring/traffic-mirroring-filters.html>
+- Limitations: <https://docs.aws.amazon.com/vpc/latest/mirroring/traffic-mirroring-network-limitations.html>
+- Metrics: <https://docs.aws.amazon.com/vpc/latest/mirroring/traffic-mirror-cloudwatch.html>

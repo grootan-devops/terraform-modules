@@ -1,4 +1,4 @@
-## 4. Outputs
+# 4. Outputs
 
 Every module exports `id` and `arn`. Add another output only when another module takes that value as an
 input.
@@ -17,7 +17,7 @@ Examples of outputs that pass this test:
 | `role_arn` from a module that creates a role | The key policy or resource policy that must allow the role |
 | `consumer_policy_json` from `integration/sqs` | `security/iam/role` |
 | `endpoint` from a database | The environment variables of a Lambda function or container |
-| `alarm_arns` | A composite alarm |
+| `alarm_arns` | A composite alarm. Every module with `alarms` has it, and the gate checks this |
 
 - Do not output a value the caller already has: an input such as `kms_key_arn`, or a name built from
   `application`, `environment` and `name`.

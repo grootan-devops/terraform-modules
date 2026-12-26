@@ -3,7 +3,33 @@
 One security group of a VPC, with its inbound and outbound rules. With only the required inputs you get a group with
 **no rule in either direction**: nothing gets in, and nothing gets out. Every rule is one that you wrote.
 
-### Architecture & Managed Resources
+## At a glance
+
+| Fact | Value |
+| --- | --- |
+| Layer | `network` |
+| Create it | One for each kind of thing that takes or makes connections: load balancer, app, database |
+| Price while idle | None |
+
+## Connects to
+
+| Input | From | What for |
+| --- | --- | --- |
+| `vpc_id` | `network/vpc` `id` | The network of the group |
+| `ingress[*].security_group_id` | `network/security-group` `id` | Who may connect. Better than an address range |
+| `egress[*].security_group_id` | `network/security-group` `id` | Where it may connect to |
+
+## Used by
+
+| Output | Goes to |
+| --- | --- |
+| `id` | 39 inputs of other modules, such as `ai/agentcore/agent` `network.security_group_ids`, `analytics/glue` `connections[*].network.security_group_ids`, `analytics/opensearch/domain` `security_group_ids`, `analytics/opensearch/ingestion` `network.security_group_ids`, `analytics/redshift` `security_group_ids`, `compute/batch` `compute_environments[*].security_group_ids`, `compute/ec2` `security_group_ids`, `compute/ecs` `network.security_group_ids`. All are in `catalog.json` |
+
+## Values by environment
+
+The rules are the same in every environment. Only the groups that they name differ.
+
+## Architecture & Managed Resources
 
 ```mermaid
 flowchart LR
@@ -31,7 +57,7 @@ the old one. The `Name` tag, which the console shows, has no suffix.
 Use this module for a group that you manage yourself. Modules of this repository that create a group for their own
 resource keep it.
 
-#### Choosing inputs
+### Choosing inputs
 
 Each rule names **one** source (inbound) or destination (outbound):
 
@@ -39,7 +65,7 @@ Each rule names **one** source (inbound) or destination (outbound):
 | --- | --- |
 | IPv4 addresses | `cidr_ipv4 = "10.0.0.0/16"` |
 | IPv6 addresses | `cidr_ipv6 = "2001:db8::/32"` |
-| Several ranges of your own | A `locals` map and a `for` loop, as in the [complete example](#complete-production-example) |
+| Several ranges of your own | A `locals` map and a `for` loop, as in the [complete example](examples/main.tf) |
 | S3, DynamoDB or CloudFront | `prefix_list_id` of the list that AWS maintains |
 | Another group | `security_group_id = module.app.id` |
 | Members of this group among themselves | `self = true` |
@@ -62,7 +88,7 @@ Each rule names **one** source (inbound) or destination (outbound):
 - A group of another account is written `<account ID>/sg-...`. A group of your own account is written `sg-...`, or
   Terraform shows a change on every plan.
 
-#### Where a group can be named
+### Where a group can be named
 
 | The other group is | Inbound rule | Outbound rule |
 | --- | --- | --- |
@@ -70,7 +96,7 @@ Each rule names **one** source (inbound) or destination (outbound):
 | In a peered VPC, or in a shared VPC | Yes | Yes |
 | In a VPC on the same transit gateway | Yes, with security group referencing on the gateway and on both attachments | No. Use ranges |
 
-#### Accounts and Regions
+### Accounts and Regions
 
 | Need | How |
 | --- | --- |
@@ -87,7 +113,7 @@ subnet of that VPC.
 is yours or has subnets shared with you, and is not a default VPC
 ([Associate security groups with multiple VPCs](https://docs.aws.amazon.com/vpc/latest/userguide/security-group-assoc.html)).
 
-#### Argument coverage
+### Argument coverage
 
 Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that sets it.
 
@@ -109,7 +135,7 @@ Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that s
 
 `aws_security_group_rule` is not used: the provider advises against it.
 
-#### What this module cannot set
+### What this module cannot set
 
 The Terraform provider has no argument for this setting (checked with 6.75.0 on 2026-12-23).
 
@@ -117,13 +143,13 @@ The Terraform provider has no argument for this setting (checked with 6.75.0 on 
 | --- | --- | --- |
 | Max rules (`MaxRules`), a rule limit for one group | Console, or `aws ec2 create-security-group --max-rules` for a new group | Leave it off, and ask for a higher account quota if 60 rules are not enough |
 
-#### What Terraform does not show
+### What Terraform does not show
 
 - With `rules_exclusive = false`, a rule that somebody added by hand stays, and `terraform plan` does not show it.
 - Which resources use the group.
 - A rule that is stale because the group that it names, or the peering, is gone. The console marks it.
 
-### Security & Compliance Guardrails
+## Security & Compliance Guardrails
 
 - **No rule by default**, in either direction. AWS gives a new group a rule that allows everything out; it is removed
   when the group is created. Add your own `egress` rules.
@@ -132,7 +158,7 @@ The Terraform provider has no argument for this setting (checked with 6.75.0 on 
 - A prefix list with a public range makes a rule public, too.
 - Security groups allow, they never deny, and they cannot block the Route 53 Resolver of the VPC.
 
-#### Baseline features
+### Baseline features
 
 | Feature | Behaviour |
 | --- | --- |
@@ -167,147 +193,13 @@ sunset lists.
 
 AWS charges nothing for security groups.
 
-## Usage Examples
+## Usage Example
 
-### Minimal Working Example
-
-```hcl
-module "security_group" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/security-group?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "web"
-  vpc_id      = "vpc-0123456789abcdef0"
-}
-```
-
-### Complete Production Example
+The code: [`examples/main.tf`](examples/main.tf).
 
 A public load balancer, an application and a database, each with its own group, and the groups name each other. A
 local map holds the addresses of partners. A group for agents is used in a second VPC, too. The database group
 removes rules that were added by hand. `network/vpc` provides the rest.
-
-```hcl
-provider "aws" {
-  region = "us-east-1"
-}
-
-module "vpc" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/vpc?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "main"
-  cidr_block  = "10.20.0.0/16"
-  encryption  = "aws_key"
-  nat         = { mode = "regional" }
-
-  subnets = {
-    public   = { type = "public", cidr_blocks = { "us-east-1a" = "10.20.0.0/24", "us-east-1b" = "10.20.1.0/24" } }
-    app      = { type = "private", cidr_blocks = { "us-east-1a" = "10.20.16.0/20", "us-east-1b" = "10.20.32.0/20" } }
-    database = { type = "isolated", cidr_blocks = { "us-east-1a" = "10.20.64.0/24", "us-east-1b" = "10.20.65.0/24" } }
-  }
-}
-
-module "reporting_vpc" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/vpc?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "reporting"
-  cidr_block  = "10.30.0.0/16"
-  encryption  = "aws_key"
-
-  subnets = {
-    reports = { type = "isolated", cidr_blocks = { "us-east-1a" = "10.30.0.0/24", "us-east-1b" = "10.30.1.0/24" } }
-  }
-}
-
-locals {
-  partners = {
-    payments = "203.0.113.0/24"
-    shipping = "198.51.100.0/24"
-  }
-}
-
-module "load_balancer_security_group" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/security-group?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "load-balancer"
-  description = "Public load balancer of the shop"
-  vpc_id      = module.vpc.id
-  tags        = { Team = "shop" }
-
-  ingress = merge(
-    {
-      https      = { cidr_ipv4 = "0.0.0.0/0", from_port = 443, description = "HTTPS from everywhere" }
-      https-ipv6 = { cidr_ipv6 = "::/0", from_port = 443, description = "HTTPS from everywhere" }
-    },
-    { for partner, cidr in local.partners : "callback-${partner}" => { cidr_ipv4 = cidr, from_port = 8443, description = "Callbacks from ${partner}" } },
-  )
-
-  egress = {
-    app = { security_group_id = module.app_security_group.id, from_port = 8080 }
-  }
-}
-
-module "app_security_group" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/security-group?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "app"
-  vpc_id      = module.vpc.id
-
-  ingress = {
-    load-balancer = { security_group_id = module.load_balancer_security_group.id, from_port = 8080 }
-    cluster       = { self = true, protocol = "-1" }
-    ping          = { cidr_ipv4 = module.vpc.cidr_block, protocol = "icmp", from_port = 8, to_port = 0 }
-  }
-
-  egress = merge(
-    {
-      database  = { security_group_id = module.database_security_group.id, from_port = 5432 }
-      cluster   = { self = true, protocol = "-1" }
-      telemetry = { cidr_ipv6 = "2001:db8::/32", protocol = "udp", from_port = 4317, to_port = 4318 }
-    },
-    { for partner, cidr in local.partners : "https-${partner}" => { cidr_ipv4 = cidr, from_port = 443, description = "HTTPS to ${partner}" } },
-  )
-}
-
-module "database_security_group" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/security-group?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "database"
-  vpc_id      = module.vpc.id
-
-  ingress = {
-    app = { security_group_id = module.app_security_group.id, from_port = 5432 }
-  }
-
-  rules_exclusive = true
-}
-
-module "agents_security_group" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/security-group?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "agents"
-  vpc_id      = module.vpc.id
-
-  egress = {
-    s3 = { prefix_list_id = "pl-0123456789abcdef0", from_port = 443, description = "S3, a list that AWS maintains" }
-  }
-
-  vpc_associations = { reporting = module.reporting_vpc.id }
-}
-```
 
 What cannot be combined: a rule takes one source or destination; `protocol = "-1"` and protocol numbers take no ports;
 `vpc_associations` cannot name `vpc_id`.
@@ -317,7 +209,7 @@ What cannot be combined: a rule takes one source or destination; `protocol = "-1
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | --- |
 | `application` | First part of the name. Not starting with `sg-`. | `string` | `**Required**` | Yes |
-| `environment` | `dev`, `staging` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
+| `environment` | `sandbox`, `dev`, `test`, `qa`, `uat`, `staging`, `preprod` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
 | `name` | Last part of the name. Letters, digits and `_ . -`. The full name is at most 128 characters. | `string` | `**Required**` | Yes |
 | `tags` | Extra tags, at most 46. `Application`, `Environment`, `Name` and `ManagedBy` always win. | `map(string)` | `{}` | No |
 | `vpc_id` | VPC of the group. | `string` | `**Required**` | Yes |
@@ -395,6 +287,6 @@ kind of rule, replaces it, and lets two groups name each other. How to run it:
 
 ## AWS References
 
-- Rules, referencing and quotas: https://docs.aws.amazon.com/vpc/latest/userguide/security-group-rules.html
-- Names and characters: https://docs.aws.amazon.com/AWSEC2/latest/APIReference/API_CreateSecurityGroup.html
-- Referencing over a transit gateway: https://docs.aws.amazon.com/vpc/latest/tgw/tgw-vpc-attachments.html
+- Rules, referencing and quotas: <https://docs.aws.amazon.com/vpc/latest/userguide/security-group-rules.html>
+- Names and characters: <https://docs.aws.amazon.com/AWSEC2/latest/APIReference/API_CreateSecurityGroup.html>
+- Referencing over a transit gateway: <https://docs.aws.amazon.com/vpc/latest/tgw/tgw-vpc-attachments.html>

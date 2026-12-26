@@ -24,7 +24,7 @@ locals {
       lifecycle_policy_json        = value.lifecycle_policy_json != null ? value.lifecycle_policy_json : var.defaults.lifecycle_policy_json
       pull_from                    = value.pull_from != null ? value.pull_from : var.defaults.pull_from
       push_from                    = value.push_from != null ? value.push_from : var.defaults.push_from
-      pull_from_organization_id    = value.pull_from_organization_id != null ? value.pull_from_organization_id : var.defaults.pull_from_organization_id
+      pull_from_organization_ids   = value.pull_from_organization_ids != null ? value.pull_from_organization_ids : var.defaults.pull_from_organization_ids
       pull_from_lambda_in_accounts = value.pull_from_lambda_in_accounts != null ? value.pull_from_lambda_in_accounts : var.defaults.pull_from_lambda_in_accounts
       force_delete                 = value.force_delete != null ? value.force_delete : var.defaults.force_delete
     }
@@ -104,13 +104,13 @@ locals {
         Principal = { AWS = [for principal in principals : startswith(principal, "arn:") ? principal : "arn:${data.aws_partition.current.partition}:iam::${principal}:root"] }
         Action    = concat(local.push_actions, local.pull_actions)
       } if length(principals) > 0],
-      [for organization_id in repository.pull_from_organization_id[*] : {
-        Sid       = "PullFromOrganization"
+      [for ids in [sort(repository.pull_from_organization_ids)] : {
+        Sid       = "PullFromOrganizations"
         Effect    = "Allow"
         Principal = { AWS = "*" }
         Action    = local.pull_actions
-        Condition = { StringEquals = { "aws:PrincipalOrgID" = organization_id } }
-      }],
+        Condition = { StringEquals = { "aws:PrincipalOrgID" = ids } }
+      } if length(ids) > 0],
       [for accounts in [repository.pull_from_lambda_in_accounts] : {
         Sid       = "PullByLambda"
         Effect    = "Allow"

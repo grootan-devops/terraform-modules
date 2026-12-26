@@ -1,5 +1,5 @@
 output "database_names" {
-  description = "Label of each database to its name, for SQL, and for database_names of other modules such as analytics/lake-formation."
+  description = "Label of each database, also of linked_databases, to its name here, for SQL, and for database_names of other modules such as analytics/lake-formation."
   type        = map(string)
   value       = local.database_names
 }

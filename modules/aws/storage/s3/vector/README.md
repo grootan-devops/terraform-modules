@@ -11,7 +11,36 @@ calls without TLS. Add indexes with `indexes`.
 > Terraform **deletes the index with all its vectors**. `force_destroy = false` does not stop this. See
 > [Lifecycle and Recreation](#lifecycle-and-recreation).
 
-### Architecture & Managed Resources
+## At a glance
+
+| Fact | Value |
+| --- | --- |
+| Layer | `data` |
+| Create it | One for the vectors of an app |
+| Price while idle | Storage only |
+
+## Connects to
+
+| Input | From | What for |
+| --- | --- | --- |
+| `indexes[*].kms_key_arn` | `security/kms` `arn` | An own key for one index |
+| `kms_key_arn` | `security/kms` `arn` | Encrypts the vectors |
+
+## Used by
+
+| Output | Goes to |
+| --- | --- |
+| `index_arns` | `ai/knowledge-base` `store.s3_vectors.index_arn` |
+
+## Values by environment
+
+| Input | dev | uat | preprod | prod |
+| --- | --- | --- | --- | --- |
+| `force_destroy` | `true` | `false` | `false` | `false` |
+
+An index can never be changed, so test `dimension` and `distance_metric` in dev. Vectors can be made again from the documents: they need no backup.
+
+## Architecture & Managed Resources
 
 ```mermaid
 flowchart LR
@@ -31,7 +60,7 @@ flowchart LR
 | `aws_s3vectors_index.this["<name>"]` | One per entry | `indexes` |
 | `aws_s3vectors_vector_bucket_policy.this` | Always: the TLS deny, plus your statements | `policy_statements` |
 
-#### Choosing inputs
+### Choosing inputs
 
 | You need | Use |
 | --- | --- |
@@ -49,7 +78,7 @@ flowchart LR
 When `indexes` has entries, the two policies name exactly those indexes. Indexes that an app creates itself are then
 not covered.
 
-#### Before you create an index
+### Before you create an index
 
 | Setting | Take it from | If it is wrong |
 | --- | --- | --- |
@@ -60,7 +89,7 @@ not covered.
 To change one of them later: add a second index, fill it, point the app at it, then remove the old entry. Filling it
 costs the model calls again.
 
-#### Bedrock knowledge base
+### Bedrock knowledge base
 
 A Bedrock knowledge base keeps the text of each chunk and its own data in the metadata keys `AMAZON_BEDROCK_TEXT` and
 `AMAZON_BEDROCK_METADATA`. Both must be non-filterable, and they cannot be added after the index exists.
@@ -102,7 +131,7 @@ module "knowledge_base" {
   35 metadata keys for each vector. Large or hierarchical chunks can reach the metadata limit.
 - Not tested with a real knowledge base.
 
-#### Accounts and Regions
+### Accounts and Regions
 
 | Need | How |
 | --- | --- |
@@ -113,7 +142,7 @@ module "knowledge_base" {
 
 The bucket name must be unique only in your account and Region.
 
-#### Argument coverage
+### Argument coverage
 
 Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that sets it.
 
@@ -134,7 +163,7 @@ Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that s
 
 The provider has no data source for S3 Vectors.
 
-#### What this module cannot set
+### What this module cannot set
 
 The Terraform provider has no resource or argument for these settings (checked with 6.75.0 on 2026-12-24).
 
@@ -144,13 +173,13 @@ The Terraform provider has no resource or argument for these settings (checked w
 | Full-text search keys | Console, or `UpdateMetadataConfiguration` on an index that exists | Needed only for hybrid search. Not confirmed that the next plan leaves the index alone: read it before you apply |
 | Index mode | Console or `UpdateIndexMode`. New buckets give `ENHANCED` indexes | Keep `ENHANCED` |
 
-#### What Terraform does not show
+### What Terraform does not show
 
 - Indexes that an app, the console or Bedrock "quick create" made in this bucket. They are not in the plan.
 - The vectors. Terraform does not know how many an index holds before it deletes it.
 - Server access logging, full-text search keys and the index mode.
 
-### Security & Compliance Guardrails
+## Security & Compliance Guardrails
 
 - **Never public.** AWS always has Block Public Access on for vector buckets, and it cannot be turned off.
   `policy_statements` refuses `*` as principal.
@@ -160,10 +189,10 @@ The Terraform provider has no resource or argument for these settings (checked w
 - **Losing an index is one edit away.** Read the plan: a line that destroys or replaces `aws_s3vectors_index` deletes
   vectors.
 
-#### Key policy
+### Key policy
 
 The key needs one statement for the S3 Vectors service, `indexing.s3vectors.amazonaws.com`, with `kms:Decrypt`. The
-[complete example](#complete-production-example) has it, for `key_policy_statements` of `security/kms`. Build its
+[complete example](examples/main.tf) has it, for `key_policy_statements` of `security/kms`. Build its
 `aws:SourceArn` from the account and `bucket/*`, not from an output of this module, or Terraform finds a cycle.
 
 | Who | Needs on the key |
@@ -176,7 +205,7 @@ The key needs one statement for the S3 Vectors service, `indexing.s3vectors.amaz
 `indexes[*].kms_key_arn` needs the same statements on that key. Disabling or deleting a key stops reads, searches and
 writes.
 
-#### Baseline features
+### Baseline features
 
 | Feature | Behaviour |
 | --- | --- |
@@ -206,134 +235,13 @@ or shutdown lists.
 The role that runs Terraform needs `s3vectors:TagResource` in addition to the create actions, because the module always
 sets tags.
 
-## Usage Examples
+## Usage Example
 
-### Minimal Working Example
-
-```hcl
-module "vectors" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/s3/vector?ref=<version>"
-
-  application = "shop"
-  environment = "dev"
-  name        = "knowledge"
-  kms_key_arn = "arn:aws:kms:us-east-1:111122223333:key/1a2b3c4d-1a2b-4c3d-8e4f-1a2b3c4d5e6f"
-
-  indexes = {
-    documents = {
-      dimension       = 1024
-      distance_metric = "cosine"
-    }
-  }
-}
-```
-
-### Complete Production Example
+The code: [`examples/main.tf`](examples/main.tf).
 
 A bucket with an index for a Bedrock knowledge base and an index for product search, a role for the search API, and
 search on the product index from account `444455556666`. All IDs are placeholders. The role of the other account must
 exist before you apply.
-
-```hcl
-terraform {
-  required_version = ">= 1.17.0"
-
-  required_providers {
-    aws = {
-      source  = "hashicorp/aws"
-      version = ">= 6.75.0"
-    }
-  }
-}
-
-provider "aws" {
-  region = "us-east-1"
-}
-
-module "kms" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "knowledge"
-
-  key_policy_statements = {
-    s3vectors-indexing = {
-      principals = { Service = ["indexing.s3vectors.amazonaws.com"] }
-      actions    = ["kms:Decrypt"]
-      conditions = [
-        { test = "ArnLike", variable = "aws:SourceArn", values = ["arn:aws:s3vectors:us-east-1:111122223333:bucket/*"] },
-        { test = "StringEquals", variable = "aws:SourceAccount", values = ["111122223333"] },
-        { test = "ForAnyValue:StringEquals", variable = "kms:EncryptionContextKeys", values = ["aws:s3vectors:arn", "aws:s3vectors:resource-id"] },
-      ]
-    }
-
-    partner-search = {
-      principals = { AWS = ["arn:aws:iam::444455556666:role/partner-search"] }
-      actions    = ["kms:Decrypt"]
-      conditions = [
-        { test = "StringEquals", variable = "kms:ViaService", values = ["s3vectors.us-east-1.amazonaws.com"] },
-      ]
-    }
-  }
-}
-
-module "vectors" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/s3/vector?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "knowledge"
-  tags        = { Team = "search" }
-
-  encryption    = "customer_key"
-  kms_key_arn   = module.kms.arn
-  force_destroy = false
-
-  indexes = {
-    documents = {
-      dimension       = 1024
-      distance_metric = "cosine"
-      for_bedrock     = true
-    }
-
-    products = {
-      dimension                    = 512
-      distance_metric              = "euclidean"
-      data_type                    = "float32"
-      non_filterable_metadata_keys = ["description", "image_url"]
-      encryption                   = "customer_key"
-      kms_key_arn                  = module.kms.arn
-    }
-  }
-
-  policy_statements = {
-    PartnerSearch = {
-      principals = ["arn:aws:iam::444455556666:role/partner-search"]
-      actions    = ["s3vectors:GetIndex", "s3vectors:GetVectors", "s3vectors:QueryVectors"]
-      indexes    = ["products"]
-      conditions = [
-        { test = "StringEquals", variable = "aws:PrincipalAccount", values = ["444455556666"] },
-      ]
-    }
-  }
-}
-
-module "app_role" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
-
-  application      = "shop"
-  environment      = "prod"
-  name             = "search-api"
-  trusted_services = ["lambda.amazonaws.com"]
-
-  inline_policies = {
-    read-vectors = {
-      json = module.vectors.reader_policy_json
-    }
-  }
-}
-```
 
 The example shows every input. These cannot be combined:
 
@@ -351,7 +259,7 @@ settings.
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | --- |
 | `application` | First part of the bucket name. Lowercase letters, digits and `-`. Fixed. | `string` | `**Required**` | Yes |
-| `environment` | `dev`, `staging` or `prod`. Changes no default. Fixed, as it is part of the name. | `string` | `**Required**` | Yes |
+| `environment` | `sandbox`, `dev`, `test`, `qa`, `uat`, `staging`, `preprod` or `prod`. Changes no default. Fixed, as it is part of the name. | `string` | `**Required**` | Yes |
 | `name` | Last part of the bucket name. The whole name has at most 63 characters. Fixed. | `string` | `**Required**` | Yes |
 | `tags` | Extra tags of the bucket and the indexes, at most 46. `Application`, `Environment`, `Name` and `ManagedBy` always win. | `map(string)` | `{}` | No |
 | `encryption` | `customer_key` or `aws_key`. Fixed. | `string` | `"customer_key"` | No |
@@ -422,11 +330,11 @@ policy and two more indexes, adds tags, and then checks that a second plan repla
 
 ## AWS References
 
-- S3 Vectors: https://docs.aws.amazon.com/AmazonS3/latest/userguide/s3-vectors.html
-- Indexes: https://docs.aws.amazon.com/AmazonS3/latest/userguide/s3-vectors-indexes.html
-- Encryption and key policy: https://docs.aws.amazon.com/AmazonS3/latest/userguide/s3-vectors-data-encryption.html
-- IAM actions: https://docs.aws.amazon.com/AmazonS3/latest/userguide/s3-vectors-access-management.html
-- Bedrock: https://docs.aws.amazon.com/bedrock/latest/userguide/knowledge-base-setup.html
-- Bedrock role: https://docs.aws.amazon.com/bedrock/latest/userguide/kb-permissions.html
-- Server access logging: https://docs.aws.amazon.com/AmazonS3/latest/userguide/s3-vectors-server-logs.html
-- VPC endpoints: https://docs.aws.amazon.com/AmazonS3/latest/userguide/s3-vectors-privatelink.html
+- S3 Vectors: <https://docs.aws.amazon.com/AmazonS3/latest/userguide/s3-vectors.html>
+- Indexes: <https://docs.aws.amazon.com/AmazonS3/latest/userguide/s3-vectors-indexes.html>
+- Encryption and key policy: <https://docs.aws.amazon.com/AmazonS3/latest/userguide/s3-vectors-data-encryption.html>
+- IAM actions: <https://docs.aws.amazon.com/AmazonS3/latest/userguide/s3-vectors-access-management.html>
+- Bedrock: <https://docs.aws.amazon.com/bedrock/latest/userguide/knowledge-base-setup.html>
+- Bedrock role: <https://docs.aws.amazon.com/bedrock/latest/userguide/kb-permissions.html>
+- Server access logging: <https://docs.aws.amazon.com/AmazonS3/latest/userguide/s3-vectors-server-logs.html>
+- VPC endpoints: <https://docs.aws.amazon.com/AmazonS3/latest/userguide/s3-vectors-privatelink.html>

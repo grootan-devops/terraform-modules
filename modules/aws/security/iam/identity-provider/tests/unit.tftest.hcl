@@ -543,7 +543,7 @@ run "environment_unknown" {
 
   variables {
     saml_providers = { okta = { metadata_document = "<EntityDescriptor>${replace(format("%1163s", ""), " ", "x")}</EntityDescriptor>" } }
-    environment    = "qa"
+    environment    = "production"
   }
 
   expect_failures = [var.environment]

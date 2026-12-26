@@ -5,7 +5,31 @@ metrics and logs, log pipelines, logs as S3 tables, and traces in CloudWatch (Tr
 
 With only the required inputs it creates nothing. Each input turns on one setting.
 
-### Architecture & Managed Resources
+## At a glance
+
+| Fact | Value |
+| --- | --- |
+| Layer | `account` |
+| Create it | Once for each account and Region |
+| Price while idle | None. Each part has a price by size |
+
+## Connects to
+
+| Input | From | What for |
+| --- | --- | --- |
+| `log_policies[*].document` | `analytics/firehose` `arn`, `security/iam/role` `arn` | Sends all logs of the account to one place |
+| `kms_key_arn` | `security/kms` `arn` | Encrypts the tables with logs |
+| `alarms.sns_topic_arn` | `integration/sns` `arn` | Who gets the alarms |
+
+## Used by
+
+No other module takes an output of this one yet.
+
+## Values by environment
+
+It works on the logs of every environment. `selection_criteria` can leave out log groups by their name, such as those with `-dev-`.
+
+## Architecture & Managed Resources
 
 ```mermaid
 flowchart LR
@@ -43,7 +67,7 @@ flowchart LR
 | `terraform_data.region` | Always. It remembers the Region for the names of roles, so that `depends_on` on the module never makes a new role. Nothing in AWS | - |
 | `module.alarms`: `aws_cloudwatch_metric_alarm` | One per alarm | `alarms` |
 
-#### Choosing inputs
+### Choosing inputs
 
 | You need | Use | Cost |
 | --- | --- | --- |
@@ -64,14 +88,14 @@ that service, so each one has its own log group, key and retention.
 
 Most settings exist once for each account and Region, so call this module once for each account and Region.
 
-#### Log policies
+### Log policies
 
 `document` is JSON, so use `jsonencode`. `selection_criteria` says which log groups are covered. Without it the policy
 covers all.
 
 | `type` | `document` | `selection_criteria` | At most |
 | --- | --- | --- | --- |
-| `DATA_PROTECTION_POLICY` | Two statements, see the [complete example](#complete-production-example) | None | 1 |
+| `DATA_PROTECTION_POLICY` | Two statements, see the [complete example](examples/main.tf) | None | 1 |
 | `SUBSCRIPTION_FILTER_POLICY` | `{ DestinationArn, RoleArn, FilterPattern, Distribution }` or `{ OtlpDestination, FilterPattern }` | `LogGroupName NOT IN ["/a", "/b"]` | 1 |
 | `FIELD_INDEX_POLICY` | `{ Fields = ["a"], FieldsV2 = { b = { type = "FACET" } } }` | `LogGroupNamePrefix="/a"`, or `DataSourceName` and `DataSourceType` joined by `AND` | 1 for all, or 20 for prefixes and 20 for data sources |
 | `TRANSFORMER_POLICY` | `[{ parseJSON = {} }, ...]` | `LogGroupNamePrefix="/a"` | 1 for all, or 20 |
@@ -83,7 +107,7 @@ covers all.
 - Prefixes of two policies of the same type must not overlap: `/a` and `/a/b` do.
 - A log group with its own transformer or index policy ignores the one of the account. Masking and subscriptions add up.
 
-#### Accounts and Regions
+### Accounts and Regions
 
 | Need | How |
 | --- | --- |
@@ -92,7 +116,7 @@ covers all.
 | Create it in another Region | One call for each Region: `providers = { aws = aws.<alias> }`. The key must be in the same Region |
 | Copy it to other Regions | Not supported: AWS has no copy for these settings. Use one call for each Region |
 
-#### Argument coverage
+### Argument coverage
 
 Every argument of the eleven resources in `hashicorp/aws` v6.75.0, and the input that sets it.
 
@@ -120,7 +144,7 @@ Every argument of the eleven resources in `hashicorp/aws` v6.75.0, and the input
 | All | `region` | Not an input: the Region of the provider |
 | All with it | `timeouts` | Not an input: the defaults are enough |
 
-#### What this module cannot set
+### What this module cannot set
 
 AWS has these settings, but provider 6.75.0 does not.
 
@@ -131,11 +155,11 @@ AWS has these settings, but provider 6.75.0 does not.
 | How long traces stay | AWS makes the log groups `aws/spans` and `/aws/application-signals/data`. Set the days by hand: `aws logs put-retention-policy --log-group-name aws/spans --retention-in-days 30` |
 | Free `otel_enrichment` without tags | AWS uses the charged level with tags |
 
-#### What Terraform does not show
+### What Terraform does not show
 
 - The tables. Before Athena can read them, connect S3 Tables to AWS analytics services and grant access in Lake Formation.
 
-### Security & Compliance Guardrails
+## Security & Compliance Guardrails
 
 - **Nothing is on by default.** Settings for a whole account are easy to turn on and hard to notice.
 - **You can extend or limit each role**: `managed_policy_arns` attaches more policies, `permissions_boundary_arn` sets the upper limit. Both
@@ -146,16 +170,16 @@ AWS has these settings, but provider 6.75.0 does not.
 - **A pipeline changes the logs, and the original is lost.** Do not use one on audit logs.
 - Do not put secrets in `pipelines`: AWS does not encrypt the configuration with your key and writes it to CloudTrail.
 
-#### Rights to turn on traces
+### Rights to turn on traces
 
 The role that runs Terraform needs more than usual for `transaction_search`: `xray:GetTraceSegmentDestination`, `xray:UpdateTraceSegmentDestination`,
 `xray:GetIndexingRules`, `xray:UpdateIndexingRule`, `logs:PutResourcePolicy`, `logs:DescribeResourcePolicies`, `logs:DeleteResourcePolicy`,
 `application-signals:StartDiscovery`, `cloudtrail:CreateServiceLinkedChannel`, and the rights to make two log groups and one service-linked role. AWS has the
 [whole policy](https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/Enable-TransactionSearch.html).
 
-#### Key policy
+### Key policy
 
-The key of `s3_tables` must allow two AWS services. The [complete example](#complete-production-example) has both
+The key of `s3_tables` must allow two AWS services. The [complete example](examples/main.tf) has both
 statements, for `key_policy_statements` of `security/kms`:
 
 | Statement | Needed for |
@@ -163,7 +187,7 @@ statements, for `key_policy_statements` of `security/kms`:
 | `system-tables`: service `systemtables.cloudwatch.amazonaws.com`, limited to your account | Writing the tables |
 | `table-maintenance`: service `maintenance.s3tables.amazonaws.com`, limited to the table bucket | Tidying up the tables |
 
-#### Baseline features
+### Baseline features
 
 | Feature | Behaviour |
 | --- | --- |
@@ -189,28 +213,9 @@ statements, for `key_policy_statements` of `security/kms`:
 Tested with Terraform 1.17.3 and provider 6.75.0, without AWS: the sandbox test has not run yet. On 2026-12-23 none of
 the resources was deprecated in the provider, and the module used none of their deprecated arguments.
 
-## Usage Examples
+## Usage Example
 
-### Minimal Working Example
-
-```hcl
-provider "aws" {
-  region = "us-east-1"
-}
-
-module "account_settings" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/account-settings/cloudwatch?ref=<version>"
-
-  application = "platform"
-  environment = "prod"
-  name        = "cloudwatch"
-
-  log_storage_tier     = "INTELLIGENT_TIERING"
-  telemetry_enrichment = true
-}
-```
-
-### Complete Production Example
+The code: [`examples/main.tf`](examples/main.tf).
 
 Every input and every kind of setting, with the key, bucket, Firehose stream, role and alarm topic they need. All names
 and IDs are
@@ -234,263 +239,12 @@ Before you use it:
 
 - `payment-metrics` shows a pipeline with your own configuration, here for OpenTelemetry metrics. It needs no role.
 
-```hcl
-provider "aws" {
-  region = "us-east-1"
-}
-
-module "kms" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-
-  application = "platform"
-  environment = "prod"
-  name        = "account-logs"
-
-  key_policy_statements = {
-    logs = {
-      principals = { Service = ["logs.us-east-1.amazonaws.com"] }
-      actions = [
-        "kms:Encrypt", "kms:Decrypt", "kms:ReEncryptFrom", "kms:ReEncryptTo", "kms:GenerateDataKey",
-        "kms:GenerateDataKeyWithoutPlaintext", "kms:DescribeKey",
-      ]
-      conditions = [
-        { test = "ArnLike", variable = "kms:EncryptionContext:aws:logs:arn", values = ["arn:aws:logs:us-east-1:111122223333:*"] },
-      ]
-    }
-
-    system-tables = {
-      principals = { Service = ["systemtables.cloudwatch.amazonaws.com"] }
-      actions    = ["kms:DescribeKey", "kms:GenerateDataKey", "kms:Decrypt"]
-      conditions = [
-        { test = "StringEquals", variable = "aws:SourceAccount", values = ["111122223333"] },
-      ]
-    }
-
-    table-maintenance = {
-      principals = { Service = ["maintenance.s3tables.amazonaws.com"] }
-      actions    = ["kms:GenerateDataKey", "kms:Decrypt"]
-      conditions = [
-        { test = "StringLike", variable = "kms:EncryptionContext:aws:s3:arn", values = ["arn:aws:s3tables:us-east-1:111122223333:bucket/aws-cloudwatch/*"] },
-      ]
-    }
-  }
-
-  service_principals = {
-    alarms = {
-      service         = "cloudwatch.amazonaws.com"
-      actions         = ["kms:Decrypt", "kms:GenerateDataKey"]
-      source_accounts = ["111122223333"]
-    }
-  }
-}
-
-module "alerts" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
-
-  application = "platform"
-  environment = "prod"
-  name        = "log-alerts"
-  kms_key_arn = module.kms.arn
-  publishers  = { alarms = "arn:aws:cloudwatch:us-east-1:111122223333:alarm:*" }
-}
-
-module "archive_bucket" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/s3/standard?ref=<version>"
-
-  application = "platform"
-  environment = "prod"
-  name        = "log-archive"
-  kms_key_arn = module.kms.arn
-  retention   = { delete_after_days = 365 }
-}
-
-module "archive_stream" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/analytics/firehose?ref=<version>"
-
-  application = "platform"
-  environment = "prod"
-  name        = "log-archive"
-  kms_key_arn = module.kms.arn
-
-  bucket      = { arn = module.archive_bucket.arn }
-  destination = { s3 = { compression = "UNCOMPRESSED" } }
-  error_logs  = { create = true }
-}
-
-module "archive_role" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
-
-  application      = "platform"
-  environment      = "prod"
-  name             = "logs-to-firehose"
-  trusted_services = ["logs.amazonaws.com"]
-
-  trust_conditions = {
-    "logs.amazonaws.com" = { source_arns = ["arn:aws:logs:us-east-1:111122223333:*"] }
-  }
-
-  inline_policies = {
-    firehose = { json = module.archive_stream.producer_policy_json }
-  }
-}
-
-module "account_settings" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/account-settings/cloudwatch?ref=<version>"
-
-  application = "platform"
-  environment = "prod"
-  name        = "cloudwatch"
-  tags        = { Team = "platform" }
-
-  log_storage_tier = "INTELLIGENT_TIERING"
-
-  log_policies = {
-    mask-emails = {
-      type = "DATA_PROTECTION_POLICY"
-      document = jsonencode({
-        Name    = "mask-emails"
-        Version = "2021-06-01"
-        Statement = [
-          {
-            Sid            = "Audit"
-            DataIdentifier = ["arn:aws:dataprotection::aws:data-identifier/EmailAddress"]
-            Operation      = { Audit = { FindingsDestination = {} } }
-          },
-          {
-            Sid            = "Mask"
-            DataIdentifier = ["arn:aws:dataprotection::aws:data-identifier/EmailAddress"]
-            Operation      = { Deidentify = { MaskConfig = {} } }
-          },
-        ]
-      })
-    }
-
-    archive = {
-      type               = "SUBSCRIPTION_FILTER_POLICY"
-      selection_criteria = "LogGroupName NOT IN [\"${module.archive_stream.log_group_name}\"]"
-      document = jsonencode({
-        DestinationArn = module.archive_stream.arn
-        RoleArn        = module.archive_role.arn
-        FilterPattern  = ""
-        Distribution   = "Random"
-      })
-    }
-
-    lambda-index = {
-      type               = "FIELD_INDEX_POLICY"
-      selection_criteria = "LogGroupNamePrefix=\"/aws/lambda/\""
-      document           = jsonencode({ Fields = ["requestId"], FieldsV2 = { level = { type = "FACET" } } })
-    }
-
-    vpc-index = {
-      type               = "FIELD_INDEX_POLICY"
-      selection_criteria = "DataSourceName = \"amazon_vpc\" AND DataSourceType = \"flow\""
-      document           = jsonencode({ Fields = ["srcAddr", "dstAddr"] })
-    }
-
-    orders-json = {
-      type               = "TRANSFORMER_POLICY"
-      selection_criteria = "LogGroupNamePrefix=\"/orders/\""
-      document           = jsonencode([{ parseJSON = {} }, { deleteKeys = { withKeys = ["debug"] } }])
-    }
-
-    no-metrics-from-tests = {
-      type               = "METRIC_EXTRACTION_POLICY"
-      selection_criteria = "LogGroupNamePrefix IN [\"/tests/\"]"
-      document           = jsonencode({ EmbeddedMetricFormat = { Status = "Disabled" } })
-    }
-  }
-
-  telemetry_enrichment = true
-  transaction_search   = { enabled = true, indexed_percent = 1 }
-
-  otel_enrichment = {
-    create  = true
-    include = { "AWS/RDS" = ["CPUUtilization", "DatabaseConnections"], "AWS/EC2" = [] }
-    exclude = { "AWS/EC2" = ["NetworkPacketsIn", "NetworkPacketsOut"] }
-  }
-
-  resource_metrics = {
-    sessions = {
-      resource_arn = "arn:aws:elasticache:us-east-1:111122223333:replicationgroup:sessions"
-      metrics      = ["valkey.memory.used", "valkey.commands.processed"]
-    }
-  }
-
-  pipelines = {
-    vpc-flow-ocsf = {
-      data_source = { name = "amazon_vpc", type = "flow" }
-      processors = jsonencode([
-        { ocsf = { version = "1.5", mapping_version = "1.5.0", schema = { vpc_flow = null } } },
-      ])
-
-      managed_policy_arns      = ["arn:aws:iam::111122223333:policy/platform-prod-logs-extra"]
-      permissions_boundary_arn = "arn:aws:iam::111122223333:policy/platform-prod-boundary"
-    }
-
-    payment-metrics = {
-      body = yamlencode({
-        pipeline = {
-          source = {
-            cloudwatch_metrics = {
-              format = "otlp"
-              selection_criteria = [
-                { match_all = ["resource.attributes[\"service.name\"] == \"payment-service\""] },
-              ]
-            }
-          }
-          processor = [
-            { add_attributes = { attributes = [{ key = "resource.attributes[\"team\"]", value = "payments" }] } },
-          ]
-          sink = [{ cloudwatch_metrics = {} }]
-        }
-      })
-    }
-  }
-
-  encryption  = "customer_key"
-  kms_key_arn = module.kms.arn
-
-  s3_tables = {
-    create  = true
-    sources = [{ name = "amazon_vpc", type = "flow" }]
-
-    managed_policy_arns      = ["arn:aws:iam::111122223333:policy/platform-prod-logs-extra"]
-    permissions_boundary_arn = "arn:aws:iam::111122223333:policy/platform-prod-boundary"
-  }
-
-  alarms = {
-    create        = true
-    sns_topic_arn = module.alerts.arn
-    disabled      = ["payment-metrics_warnings"]
-    thresholds    = { transformation_errors = 100 }
-  }
-
-  depends_on = [module.archive_role]
-}
-
-output "s3_table_bucket_arn" {
-  description = "Table bucket with the logs, for Athena."
-  value       = module.account_settings.s3_table_bucket_arn
-}
-
-output "alarm_arns" {
-  description = "ARN of each alarm."
-  value       = module.account_settings.alarm_arns
-}
-
-output "log_archive_bucket" {
-  description = "Bucket that receives a copy of all logs."
-  value       = module.archive_bucket.name
-}
-```
-
 ## Inputs Specification
 
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | --- |
 | `application` | First part of the name. | `string` | `**Required**` | Yes |
-| `environment` | `dev`, `staging` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
+| `environment` | `sandbox`, `dev`, `test`, `qa`, `uat`, `staging`, `preprod` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
 | `name` | Last part of the name. The whole name has at most 155 characters. | `string` | `**Required**` | Yes |
 | `tags` | Extra tags, at most 46. `Application`, `Environment`, `Name` and `ManagedBy` always win. | `map(string)` | `{}` | No |
 | `encryption` | Key of the S3 table bucket: `customer_key` or `aws_key`. | `string` | `"customer_key"` | No |
@@ -514,7 +268,7 @@ output "log_archive_bucket" {
 | `pipeline_arns` | Pipeline name to its ARN. | No |
 | `s3_table_integration_arn` | ARN of the S3 table integration. Null when off. | No |
 | `s3_table_bucket_arn` | ARN of the table bucket with the logs. Null when off. | No |
-| `role_arns` | Roles that this module creates: s3-tables and pipeline-<name>. | No |
+| `role_arns` | Roles that this module creates: s3-tables and `pipeline-<name>`. | No |
 | `alarm_arns` | Alarm key to ARN. Empty when alarms are off. | No |
 
 ## Lifecycle and Recreation
@@ -538,7 +292,7 @@ output "log_archive_bucket" {
 | No alarms | Nothing, or `create = false` |
 | All but one | `disabled = ["vpc-flow-ocsf_warnings"]` |
 | Another limit | `thresholds = { transformation_errors = 100 }` |
-| A message | `sns_topic_arn`. The topic **and its KMS key** must allow `cloudwatch.amazonaws.com`, as in the [complete example](#complete-production-example) |
+| A message | `sns_topic_arn`. The topic **and its KMS key** must allow `cloudwatch.amazonaws.com`, as in the [complete example](examples/main.tf) |
 
 | Key | Exists with | Goes off when | Default threshold |
 | --- | --- | --- | --- |
@@ -571,11 +325,11 @@ The other settings publish no metric for errors.
 
 ## AWS References
 
-- Log policies: https://docs.aws.amazon.com/AmazonCloudWatchLogs/latest/APIReference/API_PutAccountPolicy.html
-- Intelligent Tiering: https://docs.aws.amazon.com/AmazonCloudWatch/latest/logs/cwl_intelligent_tier.html
-- S3 tables: https://docs.aws.amazon.com/AmazonCloudWatch/latest/logs/s3-tables-integration.html
-- Pipeline permissions: https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/pipeline-iam-reference.html
+- Log policies: <https://docs.aws.amazon.com/AmazonCloudWatchLogs/latest/APIReference/API_PutAccountPolicy.html>
+- Intelligent Tiering: <https://docs.aws.amazon.com/AmazonCloudWatch/latest/logs/cwl_intelligent_tier.html>
+- S3 tables: <https://docs.aws.amazon.com/AmazonCloudWatch/latest/logs/s3-tables-integration.html>
+- Pipeline permissions: <https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/pipeline-iam-reference.html>
 - OTel enrichment filters:
-  https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/CloudWatch-OTelEnrichment-Filtering.html
-- Transaction Search: https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/Enable-TransactionSearch.html
-- Prices: https://aws.amazon.com/cloudwatch/pricing/
+  <https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/CloudWatch-OTelEnrichment-Filtering.html>
+- Transaction Search: <https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/Enable-TransactionSearch.html>
+- Prices: <https://aws.amazon.com/cloudwatch/pricing/>

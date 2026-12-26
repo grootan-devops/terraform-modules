@@ -9,7 +9,34 @@ With only the required inputs you get an app with the branch `main`, ready for t
 > **Good to know:** at the end of 2026 AWS released a new Amplify ("Gen 3") and recommends it for new web apps. The Terraform provider
 > does not support it yet (checked with 6.75.0). This module creates **Amplify Hosting**, which AWS still supports.
 
-### Architecture & Managed Resources
+## At a glance
+
+| Fact | Value |
+| --- | --- |
+| Layer | `app` |
+| Create it | One for each website. Its branches can be the environments |
+| Price while idle | None. You pay for storage and traffic |
+
+## Connects to
+
+| Input | From | What for |
+| --- | --- | --- |
+| `domains[*].certificate_arn` | `security/acm` `arn` | Your own certificate, in `us-east-1`. Without it AWS makes one |
+| `alarms.sns_topic_arn` | `integration/sns` `arn` | Who gets the alarms |
+
+## Used by
+
+No other module takes an output of this one yet.
+
+## Values by environment
+
+| Input | dev | uat | preprod | prod |
+| --- | --- | --- | --- | --- |
+| `alarms.create` | `false` | `true` | `true` | `true` |
+
+One app for each environment keeps the rights of the pipelines apart. The DNS records in `dns_records` go to `network/route53/zone`. Redirects and security headers are the same everywhere.
+
+## Architecture & Managed Resources
 
 ```mermaid
 flowchart LR
@@ -31,7 +58,7 @@ flowchart LR
 
 The app is named `<application>-<environment>-<name>`.
 
-#### Choosing inputs
+### Choosing inputs
 
 | You need | Use |
 | --- | --- |
@@ -42,7 +69,7 @@ The app is named `<application>-<environment>-<name>`.
 | Security headers | `custom_headers` |
 | An open page that keeps working during a deployment | `branches[*].skew_protection` |
 
-#### Several environments
+### Several environments
 
 **Call the module once for each environment.** Redirects, headers and alarms belong to the whole app, so each environment gets its own, and
 a mistake in dev cannot touch prod.
@@ -55,7 +82,7 @@ a mistake in dev cannot touch prod.
 
 Use `branches` only for more versions **inside** one environment, such as `next.example.com`.
 
-#### Redirects and rewrites
+### Redirects and rewrites
 
 The first rule that fits wins, so order matters. `<*>` stands for the rest of the path.
 
@@ -71,9 +98,9 @@ The first rule that fits wins, so order matters. `<*>` stands for the rest of th
 
 A `source` with a domain takes no path. `301` is for ever: browsers remember it. Try a new rule with `302` first.
 
-#### Deploy from your CI/CD
+### Deploy from your CI/CD
 
-1. Give the role of your CI/CD the output `deploy_statements`, as in the [complete example](#complete-production-example).
+1. Give the role of your CI/CD the output `deploy_statements`, as in the [complete example](examples/main.tf).
 2. Build the site, and zip **the contents** of the output folder, not the folder itself:
 
    ```bash
@@ -98,7 +125,7 @@ A `source` with a domain takes no path. `301` is for ever: browsers remember it.
 
 To go back, deploy the ZIP of the last good version again. Settings such as the address of an API go into the files at build time.
 
-#### Fields of a branch
+### Fields of a branch
 
 | Field | Default | Meaning |
 | --- | --- | --- |
@@ -109,7 +136,7 @@ To go back, deploy the ZIP of the last good version again. Settings such as the 
 | `performance_mode` | `false` | Caches longer. A new version may show up to 10 minutes later |
 | `ttl_seconds` | `null` | How long browsers keep content |
 
-#### Accounts and Regions
+### Accounts and Regions
 
 | Need | How |
 | --- | --- |
@@ -118,7 +145,7 @@ To go back, deploy the ZIP of the last good version again. Settings such as the 
 | Create it in another Region | One call for each Region: `providers = { aws = aws.<alias> }`. Visitors everywhere are served from close by with one app |
 | Copy it to other Regions | Not supported by AWS, and rarely needed: AWS serves the site worldwide |
 
-#### Argument coverage
+### Argument coverage
 
 Every argument of the three resources in `hashicorp/aws` v6.75.0, and the input that sets it.
 
@@ -145,7 +172,7 @@ Every argument of the three resources in `hashicorp/aws` v6.75.0, and the input 
 | `access_token`, `oauth_token`, `basic_auth_credentials` | They would be in the Terraform state |
 | `aws_amplify_backend_environment` | It belongs to Amplify Gen 1, which ends on 2027-05-01 |
 
-#### What this module cannot set
+### What this module cannot set
 
 The Terraform provider has no safe argument for these settings (checked with 6.75.0 on 2026-12-23).
 
@@ -154,11 +181,11 @@ The Terraform provider has no safe argument for these settings (checked with 6.7
 | A password for a branch | Console, "Access control" | Use it for dev and staging |
 | Firewall (AWS WAF) | Console, "Firewall" | Turn it on for a shop or a login |
 
-#### What Terraform does not show
+### What Terraform does not show
 
 - What is deployed, and whether a deployment worked. Your CI/CD and the console show it.
 
-### Security & Compliance Guardrails
+## Security & Compliance Guardrails
 
 - **The website is public.** That is what it is for. Everything in the uploaded files can be read by everybody, so never put a secret in
   them, also not in a variable of the build.
@@ -168,7 +195,7 @@ The Terraform provider has no safe argument for these settings (checked with 6.7
   requests to an API with a login.
 - Amplify always uses HTTPS.
 
-#### Baseline features
+### Baseline features
 
 | Feature | Behaviour |
 | --- | --- |
@@ -195,179 +222,12 @@ Tested with Terraform 1.17.3 and provider 6.75.0, without AWS: the sandbox test 
 the resources was deprecated in the provider, the module used none of their deprecated arguments, and Amplify Hosting
 was on none of the AWS maintenance, sunset or shutdown lists. Only Amplify Gen 1 is ending.
 
-## Usage Examples
+## Usage Example
 
-### Minimal Working Example
-
-```hcl
-provider "aws" {
-  region = "us-east-1"
-}
-
-module "website" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/hosting/amplify?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "website"
-}
-```
-
-### Complete Production Example
+The code: [`examples/main.tf`](examples/main.tf).
 
 A single-page app with prod and dev. Prod has two versions, two domains, redirects and alarms. GitHub Actions deploys each environment with
 its own role. All names and IDs are placeholders.
-
-```hcl
-provider "aws" {
-  region = "us-east-1"
-}
-
-locals {
-  headers = yamlencode({
-    customHeaders = [{
-      pattern = "**"
-      headers = [
-        { key = "Strict-Transport-Security", value = "max-age=31536000; includeSubDomains" },
-        { key = "X-Frame-Options", value = "DENY" },
-        { key = "X-Content-Type-Options", value = "nosniff" },
-      ]
-    }]
-  })
-}
-
-module "kms" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "website"
-
-  service_principals = {
-    alarms = {
-      service         = "cloudwatch.amazonaws.com"
-      actions         = ["kms:Decrypt", "kms:GenerateDataKey"]
-      source_accounts = ["111122223333"]
-    }
-  }
-}
-
-module "alerts" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "website-alerts"
-  kms_key_arn = module.kms.arn
-  publishers  = { alarms = "arn:aws:cloudwatch:us-east-1:111122223333:alarm:*" }
-}
-
-module "website" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/hosting/amplify?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "website"
-  tags        = { Team = "web" }
-
-  description      = "Website of the shop"
-  custom_headers   = local.headers
-  cache_by_cookies = false
-
-  redirects = [
-    { source = "https://example.com", target = "https://www.example.com", status = "301" },
-    { source = "/old-shop/<*>", target = "/shop/<*>", status = "301" },
-    { source = "/", target = "/de", status = "302", condition = "<DE>" },
-    { source = "/api/<*>", target = "https://api.example.com/<*>", status = "200" },
-    { source = "/<*>", target = "/index.html", status = "404-200" },
-  ]
-
-  branches = {
-    main = {
-      description     = "Live website"
-      stage           = "PRODUCTION"
-      display_name    = "live"
-      skew_protection = true
-      ttl_seconds     = 60
-    }
-
-    next = {
-      description      = "The next version, to look at before it goes live"
-      stage            = "BETA"
-      performance_mode = false
-    }
-  }
-
-  domains = {
-    "example.com" = {
-      subdomains            = { "" = "main", www = "main", next = "next" }
-      wait_for_verification = true
-    }
-
-    "example.org" = {
-      subdomains            = { www = "main" }
-      certificate_arn       = "arn:aws:acm:us-east-1:111122223333:certificate/0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
-      wait_for_verification = false
-    }
-  }
-
-  alarms = {
-    create        = true
-    sns_topic_arn = module.alerts.arn
-    disabled      = ["client_errors"]
-    thresholds    = { server_errors = 5, latency = 3, requests = 100000 }
-  }
-}
-
-module "website_dev" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/hosting/amplify?ref=<version>"
-
-  application = "shop"
-  environment = "dev"
-  name        = "website"
-
-  custom_headers = local.headers
-  redirects      = [{ source = "/<*>", target = "/index.html", status = "404-200" }]
-  branches       = { main = { stage = "DEVELOPMENT" } }
-  domains        = { "dev.example.com" = { subdomains = { "" = "main" } } }
-}
-
-module "deploy_role" {
-  source   = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
-  for_each = { prod = module.website.deploy_statements, dev = module.website_dev.deploy_statements }
-
-  application = "shop"
-  environment = each.key
-  name        = "website-deploy"
-  description = "Lets GitHub Actions deploy the website to ${each.key}."
-
-  trusted_oidc = {
-    github = {
-      provider_arn = "arn:aws:iam::111122223333:oidc-provider/token.actions.githubusercontent.com"
-      subjects     = ["repo:example/shop-website:environment:${each.key}"]
-    }
-  }
-
-  inline_policies = {
-    deploy = { statements = each.value }
-  }
-}
-
-output "app_ids" {
-  description = "App of each environment, for the deployment."
-  value       = { prod = module.website.id, dev = module.website_dev.id }
-}
-
-output "deploy_role_arns" {
-  description = "Role of each environment, for the CI/CD."
-  value       = { for environment, role in module.deploy_role : environment => role.arn }
-}
-
-output "dns_records" {
-  description = "Records for example.org, whose zone is not in Route 53."
-  value       = module.website.dns_records["example.org"]
-}
-```
 
 - `example.com` has its zone in Route 53 of this account, so Amplify writes the DNS records itself. For `example.org` create the
   records from the output.
@@ -378,7 +238,7 @@ output "dns_records" {
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | --- |
 | `application` | First part of the name. | `string` | `**Required**` | Yes |
-| `environment` | `dev`, `staging` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
+| `environment` | `sandbox`, `dev`, `test`, `qa`, `uat`, `staging`, `preprod` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
 | `name` | Last part of the name. Letters, digits and `_ . -`. | `string` | `**Required**` | Yes |
 | `tags` | Extra tags, at most 46. `Application`, `Environment`, `Name` and `ManagedBy` always win. | `map(string)` | `{}` | No |
 | `description` | What the app is for. | `string` | `null` | No |
@@ -418,7 +278,7 @@ output "dns_records" {
 | No alarms | Nothing, or `create = false` |
 | All but one | `disabled = ["server_errors"]` |
 | Another limit | `thresholds = { server_errors = 5 }` |
-| A message | `sns_topic_arn`. The topic **and its KMS key** must allow `cloudwatch.amazonaws.com`, as in the [complete example](#complete-production-example) |
+| A message | `sns_topic_arn`. The topic **and its KMS key** must allow `cloudwatch.amazonaws.com`, as in the [complete example](examples/main.tf) |
 
 | Key | Goes off when | Default threshold |
 | --- | --- | --- |
@@ -450,8 +310,8 @@ Two of three periods must be bad. The alarms are for the whole app: AWS has no m
 
 ## AWS References
 
-- Deploy without Git: https://docs.aws.amazon.com/amplify/hosting/userguide/manual-deploys.html
-- Redirects and rewrites: https://docs.aws.amazon.com/amplify/hosting/userguide/redirect-rewrite-examples.html
-- The new Amplify and Hosting compared: https://docs.aws.amazon.com/amplify/latest/userguide/amplify-gen3-vs-amplify-hosting.html
-- Metrics: https://docs.aws.amazon.com/amplify/hosting/userguide/monitoring-with-cloudwatch.html
-- Quotas: https://docs.aws.amazon.com/amplify/hosting/userguide/quotas-chapter.html
+- Deploy without Git: <https://docs.aws.amazon.com/amplify/hosting/userguide/manual-deploys.html>
+- Redirects and rewrites: <https://docs.aws.amazon.com/amplify/hosting/userguide/redirect-rewrite-examples.html>
+- The new Amplify and Hosting compared: <https://docs.aws.amazon.com/amplify/latest/userguide/amplify-gen3-vs-amplify-hosting.html>
+- Metrics: <https://docs.aws.amazon.com/amplify/hosting/userguide/monitoring-with-cloudwatch.html>
+- Quotas: <https://docs.aws.amazon.com/amplify/hosting/userguide/quotas-chapter.html>

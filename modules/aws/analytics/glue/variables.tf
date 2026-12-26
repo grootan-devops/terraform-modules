@@ -10,13 +10,13 @@ variable "application" {
 }
 
 variable "environment" {
-  description = "Environment label: dev, staging or prod. No default depends on it."
+  description = "Environment label: sandbox, dev, test, qa, uat, staging, preprod or prod. No default depends on it."
   type        = string
   nullable    = false
 
   validation {
-    condition     = contains(["dev", "staging", "prod"], var.environment)
-    error_message = "environment must be dev, staging or prod. Got \"${var.environment}\"."
+    condition     = contains(["sandbox", "dev", "test", "qa", "uat", "staging", "preprod", "prod"], var.environment)
+    error_message = "environment must be sandbox, dev, test, qa, uat, staging, preprod or prod. Got \"${var.environment}\"."
   }
 }
 
@@ -104,6 +104,33 @@ variable "databases" {
   validation {
     condition     = length([for label, item in var.databases : label if !try(item.location == null ? true : can(regex("^s3://[a-z0-9.-]+/(.*/)?$", item.location)), false)]) == 0
     error_message = "databases[*].location must be an S3 folder, s3://<bucket>/<folder>/. Wrong: ${join(", ", [for label, item in var.databases : label if !try(item.location == null ? true : can(regex("^s3://[a-z0-9.-]+/(.*/)?$", item.location)), false)])}."
+  }
+}
+
+variable "linked_databases" {
+  description = "Databases of another account or Region that shall look like your own, by label (AWS calls this a resource link). account_id is the owner and database the name there, region only for another Region. name is the name here (default <application>_<environment>_<name>_<label>). The owner must share it first. The label works in access of jobs."
+  type = map(object({
+    name       = optional(string, null)
+    account_id = string
+    database   = string
+    region     = optional(string, null)
+  }))
+  default  = {}
+  nullable = false
+
+  validation {
+    condition     = length([for label, item in var.linked_databases : label if !try(can(regex("^[a-z][a-z0-9-]{0,39}$", label)) && !contains(keys(var.databases), label), false)]) == 0
+    error_message = "linked_databases labels start with a lowercase letter, have only lowercase letters, digits and -, at most 40, and are not in databases too. Wrong: ${join(", ", [for label, item in var.linked_databases : label if !try(can(regex("^[a-z][a-z0-9-]{0,39}$", label)) && !contains(keys(var.databases), label), false)])}."
+  }
+
+  validation {
+    condition     = length([for label, item in var.linked_databases : label if !try(alltrue([for name in compact([item.name, item.database]) : can(regex("^[a-z0-9_-]{1,255}$", name))]) && length(item.database) > 0, false)]) == 0
+    error_message = "linked_databases[*].name and database have only lowercase letters, digits, _ and -, at most 255. Wrong: ${join(", ", [for label, item in var.linked_databases : label if !try(alltrue([for name in compact([item.name, item.database]) : can(regex("^[a-z0-9_-]{1,255}$", name))]) && length(item.database) > 0, false)])}."
+  }
+
+  validation {
+    condition     = length([for label, item in var.linked_databases : label if !try(can(regex("^[0-9]{12}$", item.account_id)) && (item.region == null ? true : can(regex("^[a-z]{2}(-[a-z]+)+-[0-9]$", item.region))), false)]) == 0
+    error_message = "linked_databases[*].account_id must be an account ID of 12 digits, and region a Region such as eu-west-1. Wrong: ${join(", ", [for label, item in var.linked_databases : label if !try(can(regex("^[0-9]{12}$", item.account_id)) && (item.region == null ? true : can(regex("^[a-z]{2}(-[a-z]+)+-[0-9]$", item.region))), false)])}."
   }
 }
 

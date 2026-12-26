@@ -10,7 +10,45 @@ with TLS. Your apps log in as the users you name, with IAM. AWS makes a backup e
 > for an empty cache: at least for 100 MB with Valkey, and for 1 GB with the others. **A cluster costs money for every node and every hour, also without
 > traffic.** For tests of a cluster use `cache.t4g.micro` with `replicas = 0`. See [prices](https://aws.amazon.com/elasticache/pricing/).
 
-### Architecture & Managed Resources
+## At a glance
+
+| Fact | Value |
+| --- | --- |
+| Layer | `data` |
+| Create it | One for all apps of an environment, each with its own user and prefix of keys |
+| Price while idle | `serverless`: a small minimum by the hour. `cluster`: each node by the hour |
+
+## Connects to
+
+| Input | From | What for |
+| --- | --- | --- |
+| `subnet_ids` | `network/vpc` `subnet_ids` | A private tier in two or three zones |
+| `security_group_ids` | `network/security-group` `id` | Only the groups of the apps may connect |
+| `users[*].password.secret_arn` | `security/secrets-manager` `arn` | Only for an app that cannot log in with IAM |
+| `notification_topic_arn` | `integration/sns` `arn` | Messages of ElastiCache itself |
+| `global.id` | `database/elasticache` `global_id` | Joins the cache of another Region |
+| `kms_key_arn` | `security/kms` `arn` | Encrypts data and backups |
+| `alarms.sns_topic_arn` | `integration/sns` `arn` | Who gets the alarms |
+| `alerts[*].sns_topic_arn` | `integration/sns` `arn` | Who hears of a failover or a full cache |
+
+## Used by
+
+| Output | Goes to |
+| --- | --- |
+| `global_id` | `database/elasticache` `global.id` |
+
+## Values by environment
+
+| Input | dev | uat | preprod | prod |
+| --- | --- | --- | --- | --- |
+| `usage_limits.storage_gb.max` | `1` | `2` | `10` | `50` |
+| `usage_limits.ecpu_per_second.max` | `1000` | `5000` | `20000` | `50000` |
+| `backup_retention_days` | `0` | `1` | `7` | `7` |
+| `alarms.create` | `false` | `true` | `true` | `true` |
+
+These values are for `type = "serverless"`. With `type = "cluster"`: `cache.t4g.micro` without `replicas` in dev, `cache.t4g.small` with one replica in uat, and a size of the family `r7g` with one or two replicas in preprod and prod. An empty cache must never break the app.
+
+## Architecture & Managed Resources
 
 ```mermaid
 flowchart LR
@@ -48,7 +86,7 @@ flowchart LR
 | `module.log_group` ([`observability/cloudwatch/log-group`](../../observability/cloudwatch/log-group/README.md)) | With `logs.create` | `logs` |
 | `module.alarms` ([`observability/cloudwatch/alarm`](../../observability/cloudwatch/alarm/README.md)) | With `alarms.create` | `alarms` |
 
-#### Serverless or cluster
+### Serverless or cluster
 
 | | `type = "serverless"` (default) | `type = "cluster"` |
 | --- | --- | --- |
@@ -93,7 +131,7 @@ module "orders_cache" {
 }
 ```
 
-#### Engines and versions
+### Engines and versions
 
 | `engine` | `engine_version`, serverless | `engine_version`, cluster | Remarks |
 | --- | --- | --- | --- |
@@ -116,7 +154,7 @@ Valkey is in place and keeps the data. **There is no way back.**
 - If you apply a service update of the type `engine-update`, or change the version in the console, set `engine_version` to the new
   version **before** the next apply.
 
-#### Choosing inputs
+### Choosing inputs
 
 | You need | Use |
 | --- | --- |
@@ -137,7 +175,7 @@ Everything below the first row is for `type = "cluster"`.
 CPU. The module takes the families t3, t4g, m5, m6g, m7g, m8g, r5, r6g, r7g, r8g, c7gn, c8gn, r6gd, r7gd and r8gd. AWS has no m8g, r8g, c8gn, r7gd and
 r8gd for Redis OSS. The older m4 and r4 still exist and are refused. t2 is retired: AWS makes no new ones.
 
-#### One for many, or one each?
+### One for many, or one each?
 
 You pay for the nodes of a cluster, not for each app. Apps can share one cache.
 
@@ -148,7 +186,7 @@ You pay for the nodes of a cluster, not for each app. Apps can share one cache.
 | Memcached | One each. It has no users, so every app can read and delete everything |
 | A small app that is often idle | `type = "serverless"`, one for each app |
 
-#### Limits of a serverless cache
+### Limits of a serverless cache
 
 | Input | At `max` | `min` |
 | --- | --- | --- |
@@ -161,7 +199,7 @@ An ECPU is the unit for work: about 1 KB that is read or written. For the number
 **To take a single number away**, remove the whole `usage_limits`, apply, and set the rest again. AWS keeps a limit that is only left out next to
 others. Removing the whole input removes all limits.
 
-#### Public access of a serverless cache
+### Public access of a serverless cache
 
 `public_access = true` gives the cache an address on the internet, without a VPC. It is off by default. AWS offers it only for Valkey 9 and
 later.
@@ -172,7 +210,7 @@ later.
 - It cannot be changed later, in both directions.
 - For normal apps take the private cache. The public one is for tests from a laptop, or for apps outside AWS.
 
-#### Shards and replicas
+### Shards and replicas
 
 Only for `type = "cluster"`.
 
@@ -190,7 +228,7 @@ Only for `type = "cluster"`.
 - With a replica the nodes are always in more than one zone, so give subnets in at least two.
 - To go from or to `replicas = 0`, set `apply_immediately = true`, because AWS changes the failover first.
 
-#### Auto scaling
+### Auto scaling
 
 Only for `type = "cluster"`.
 
@@ -211,7 +249,7 @@ Only for `type = "cluster"`.
 - AWS makes two alarms for each policy, and the role `AWSServiceRoleForApplicationAutoScaling_ElastiCacheRG`. Do not change them.
 - For `replicas` the target is 35 to 70 percent. We did not find a range for shards.
 
-#### Data tiering
+### Data tiering
 
 Only for `type = "cluster"`.
 
@@ -224,7 +262,7 @@ percent of their data often. The module turns it on by itself, because AWS alway
   within the first three, or within the last two.
 - The alarm `memory` counts memory and disk together.
 
-#### Durability
+### Durability
 
 Only for `type = "cluster"`.
 
@@ -244,7 +282,7 @@ By default a cache can lose the last writes when a node fails. With Valkey 9, `d
   `EffectiveDurability` has the new value. Then set `durability` to the same value: the plan shows no change. Without the command the plan stops and
   prints it.
 
-#### Memcached on nodes
+### Memcached on nodes
 
 | | |
 | --- | --- |
@@ -260,7 +298,7 @@ Inputs that do nothing for Memcached are refused: `cluster_mode`, `shards`, `rep
 
 A serverless cache with Memcached has backups, encryption at rest and always TLS, but no users either.
 
-#### Connect an app
+### Connect an app
 
 1. The security group of the cache allows the port from the app: 6379, or 11211 for Memcached. **A serverless cache needs both ports:** 6379 and 6380, or
    11211 and 11212. Many clients connect to both, also when they read only from the first.
@@ -273,7 +311,7 @@ A serverless cache with Memcached has backups, encryption at rest and always TLS
 Reads at `reader_endpoint` and `reader_port` go to a copy: in the zone of the app for a serverless cache, or to a replica of a cluster. They are faster, but can
 be a little old.
 
-#### Users
+### Users
 
 `users` makes users in ElastiCache and puts them into one group for this cache. The name in AWS is `<name of the cache>-<label>`. Two caches in one Region,
 also of different types, cannot have the same name.
@@ -304,7 +342,7 @@ also of different types, cannot have the same name.
 - **Memcached has no users at all.** Only the network protects it: name the security groups of the apps in the rule of the cache, never an address
   range that others use.
 
-#### Global datastore
+### Global datastore
 
 Only for `type = "cluster"`.
 
@@ -334,7 +372,7 @@ join it. All of them can be in one run, as in the complete example:
   only for a cluster that is not the primary.
 - The copy is a little behind. The alarm `global_lag` shows how much.
 
-#### Accounts and Regions
+### Accounts and Regions
 
 | Need | How |
 | --- | --- |
@@ -343,7 +381,7 @@ join it. All of them can be in one run, as in the complete example:
 | Create it in another Region | One call for each Region: `providers = { aws = aws.<alias> }` |
 | Copy it to other Regions | `global`, see [Global datastore](#global-datastore). Only for `type = "cluster"`, and not for Memcached. AWS cannot copy a serverless cache |
 
-#### Changes that need a new cache
+### Changes that need a new cache
 
 The provider cannot change these inputs in a running cache. A new cache would be empty, so the module never lets Terraform delete the old one for it:
 
@@ -387,7 +425,7 @@ These changes of a cluster are in place, but the apps notice them:
 | From `users` to `user_group_id`, or back | Set `apply_immediately = true`. Else AWS waits for the maintenance window, and Terraform cannot delete the old group |
 | `logs` | Needs `apply_immediately = true` |
 
-#### From Redis OSS to Valkey
+### From Redis OSS to Valkey
 
 The data and the endpoint stay. The user group can change only after the cache, so it needs two steps:
 
@@ -405,7 +443,7 @@ calls with `global.id`, then set `global = null` in the first one. Do the two st
 data from the first. A change of `cluster_mode`, or a major version that was raised in the console, needs the same. A major version that you raise in
 `engine_version` works without it.
 
-#### Backup and restore
+### Backup and restore
 
 - AWS makes a backup each day and keeps it for `backup_retention_days`, 1 by default. **AWS deletes these backups together with the cache.** AWS says
   so for clusters, and nothing for serverless: count on it.
@@ -420,7 +458,7 @@ data from the first. A change of `cluster_mode`, or a major version that was rai
 - `restore` counts only once. Terraform ignores later changes, so you can take it out.
 - For a file in S3, AWS needs the right to read it: see [the steps](https://docs.aws.amazon.com/AmazonElastiCache/latest/dg/backups-seeding-redis.html).
 
-#### Argument coverage
+### Argument coverage
 
 Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that sets it.
 
@@ -478,7 +516,7 @@ Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that s
 | `aws_appautoscaling_target`, `aws_appautoscaling_policy` | Target tracking with the metrics of AWS | `auto_scaling` |
 | All | `tags`, `region` | `tags` plus the governance tags. The Region is the one of the provider |
 
-#### Not covered
+### Not covered
 
 | Left out | Reason |
 | --- | --- |
@@ -497,7 +535,7 @@ Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that s
 | Reserved capacity of a serverless cache | A purchase, not a setting |
 | Logs and own settings of a serverless cache | AWS has none |
 
-#### What this module cannot set
+### What this module cannot set
 
 The Terraform provider has no argument for these settings (checked with 6.75.0 on 2026-12-24).
 
@@ -510,7 +548,7 @@ The Terraform provider has no argument for these settings (checked with 6.75.0 o
 | DynamoDB caching (`Integrations`), Valkey 9 and later | `aws elasticache create-serverless-cache --integrations`, only when the cache is made | For a cache in front of DynamoDB see also `database/dax` |
 | Online move from an own Valkey or Redis server | AWS CLI, see [Online migration](https://docs.aws.amazon.com/AmazonElastiCache/latest/dg/OnlineMigration.html), or [to serverless](https://docs.aws.amazon.com/AmazonElastiCache/latest/dg/migration-to-serverless.html) | |
 
-#### What Terraform does not show
+### What Terraform does not show
 
 - The numbers of `shards` and `replicas` with auto scaling, and which cluster of a global datastore is the primary. Look in the console.
 - A password that somebody changed by hand.
@@ -519,7 +557,7 @@ The Terraform provider has no argument for these settings (checked with 6.75.0 o
 - The minor version of a serverless cache. AWS changes it by itself.
 - Who is logged in. Use the command `ACL WHOAMI` or `CLIENT LIST`.
 
-#### Move from 3.1.0
+### Move from 3.1.0
 
 This module replaces `database/elasticache/valkey` of release 3.1.0. The running cache can stay, because the main resource has the same address. Terraform
 moves it to `[0]` by itself. Do it first with a copy of the cache in a test account.
@@ -550,7 +588,7 @@ moves it to `[0]` by itself. Do it first with a copy of the cache in a test acco
    group is made new under another name, which is fine.
 5. Do this without `auto_scaling` and `global`. Add them in a later apply.
 
-#### What can fail
+### What can fail
 
 | What | How you notice it | What to do |
 | --- | --- | --- |
@@ -570,7 +608,7 @@ moves it to `[0]` by itself. Do it first with a copy of the cache in a test acco
 | The KMS key is disabled or deleted | Alert `snapshot_failed`. Backups fail; the cache cannot recover. With `durability` it stops within 12 hours | Keep the key as long as the cache and its backups |
 | A change waits | The plan is empty, but the version is old | It runs in the maintenance window, or use `apply_immediately` |
 
-#### Quotas
+### Quotas
 
 | Quota | Value | Can be raised |
 | --- | --- | --- |
@@ -586,7 +624,7 @@ moves it to `[0]` by itself. Do it first with a copy of the cache in a test acco
 
 See [quotas](https://docs.aws.amazon.com/AmazonElastiCache/latest/dg/quota-limits.html).
 
-### Security & Compliance Guardrails
+## Security & Compliance Guardrails
 
 - **Private by default.** The module opens no port. Only a serverless cache can have a public address, with `public_access` and only for IAM users.
 - **Never open without a login:** for Valkey and Redis OSS the plan stops without `users` or `user_group_id`.
@@ -597,7 +635,7 @@ See [quotas](https://docs.aws.amazon.com/AmazonElastiCache/latest/dg/quota-limit
 - The scanner `trivy` reports `AWS-0045` and `AWS-0051` (encryption at rest and in transit) for a cluster with `global.id`. The code skips both: the provider refuses the settings
   there, because the cluster takes them from the first one, where both are always on.
 
-#### Encryption
+### Encryption
 
 | `encryption` | Result | `kms_key_arn` |
 | --- | --- | --- |
@@ -615,7 +653,7 @@ See [quotas](https://docs.aws.amazon.com/AmazonElastiCache/latest/dg/quota-limit
   `/aws/vendedlogs/elasticache/<application>-<environment>-<name>/*`. The complete example shows the statement. It uses the names, not an output, so
   key and cache can be made in one run.
 
-#### Baseline features
+### Baseline features
 
 | Feature | Serverless | Cluster |
 | --- | --- | --- |
@@ -631,7 +669,7 @@ See [quotas](https://docs.aws.amazon.com/AmazonElastiCache/latest/dg/quota-limit
 | Secrets | Only the ARN of a secret, read during the apply. Nothing is saved | The same |
 | Cost | No limit by default. `usage_limits` sets one. `min` costs money also without traffic | Each node costs money for each hour. `auto_scaling` has a `max`. Logs end after 3 days |
 
-#### Logs
+### Logs
 
 Only for `type = "cluster"`.
 
@@ -642,7 +680,7 @@ Only for `type = "cluster"`.
 
 Whoever runs Terraform needs `logs:CreateLogDelivery`, `logs:GetLogDelivery`, `logs:UpdateLogDelivery`, `logs:DeleteLogDelivery` and `logs:ListLogDeliveries`.
 
-#### Alarms
+### Alarms
 
 Off by default. `create = true` turns on every alarm with a default. Each one looks at one minute, and fires when three of the last five are above the
 threshold.
@@ -692,7 +730,7 @@ threshold.
 - Memcached has only `cpu`, `evictions` and `connections`, for the whole cluster.
 - An encrypted topic must allow `cloudwatch.amazonaws.com`, also in its key policy. The complete example shows it.
 
-#### Alerts of a serverless cache
+### Alerts of a serverless cache
 
 Messages from EventBridge for things that no metric shows. Each entry makes one rule on the default bus, only for this cache.
 
@@ -709,7 +747,7 @@ Messages from EventBridge for things that no metric shows. Each entry makes one 
 - When Terraform removes the cache and the rule together, `deleted` may not arrive.
 - AWS writes that a new major version also sends an event, but not its name. It is not in the list.
 
-#### Messages of AWS
+### Messages of AWS
 
 Only for `type = "cluster"`.
 
@@ -724,7 +762,7 @@ all messages, also about a failed backup, a new service update and every planned
   AWS does with it. Check with `aws elasticache describe-cache-clusters`, and switch it off with `--notification-topic-status inactive` if needed.
 - The alarms do not need this topic, and work with an encrypted one.
 
-#### Sandbox test
+### Sandbox test
 
 Two files in `tests/sandbox`: `integration.tftest.hcl` for serverless and `cluster.tftest.hcl` for clusters. Run one with
 `-filter=tests/sandbox/<file>`.
@@ -748,7 +786,7 @@ Two files in `tests/sandbox`: `integration.tftest.hcl` for serverless and `clust
   user with a password, no key of yours and no `gd` type.
 - The roles `AWSServiceRoleForElastiCache` and `AWSServiceRoleForApplicationAutoScaling_ElastiCacheRG` stay in the account and cost nothing.
 
-#### AWS references
+### AWS references
 
 **Serverless:**
 
@@ -777,31 +815,9 @@ Two files in `tests/sandbox`: `integration.tftest.hcl` for serverless and `clust
 Tested with Terraform 1.17.3 and provider 6.75.0, without AWS: the sandbox test has not run yet. On 2026-12-24 ElastiCache was in none of the AWS
 lists of retired services, and none of the arguments in use was deprecated in the provider.
 
-## Usage Examples
+## Usage Example
 
-### Minimal Working Example
-
-```hcl
-module "orders_cache" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/elasticache?ref=<version>"
-
-  application        = "shop"
-  environment        = "dev"
-  name               = "orders"
-  engine_version     = "9"
-  subnet_ids         = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"]
-  security_group_ids = ["sg-0a1b2c3d4e5f60001"]
-  kms_key_arn        = "arn:aws:kms:us-east-1:111122223333:key/11111111-1111-4111-8111-111111111111"
-
-  users = {
-    app = { access_string = "on ~* +@all" }
-  }
-}
-```
-
-A minimal cluster is in [Serverless or cluster](#serverless-or-cluster).
-
-### Complete Production Example
+The code: [`examples/main.tf`](examples/main.tf).
 
 1. `orders_cache` is a cluster with every input that fits a single primary: two replicas, backups, logs, alarms, settings, and a global datastore.
    `orders_cache_ireland` is its copy in another Region. `app` and `partner` log in with IAM, and `old-reports` with a password, because its client
@@ -821,491 +837,12 @@ These cannot be combined: inputs of one type with the other type; `users` with `
 `subnet_ids`, `security_group_ids`, passwords, or another engine than Valkey 9; `global` or `gd` types with `durability`; `global` with
 `auto_scaling`; `restore.s3_arns` with `cluster_mode`.
 
-```hcl
-terraform {
-  required_version = ">= 1.17.0"
-
-  required_providers {
-    aws = {
-      source  = "hashicorp/aws"
-      version = ">= 6.75.0"
-    }
-  }
-}
-
-provider "aws" {
-  region = local.region
-}
-
-provider "aws" {
-  alias  = "ireland"
-  region = "eu-west-1"
-}
-
-locals {
-  account_id = "111122223333"
-  region     = "us-east-1"
-  topic_arn  = "arn:aws:sns:${local.region}:${local.account_id}:shop-prod-cache-alerts"
-}
-
-module "vpc" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/vpc?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "main"
-  cidr_block  = "10.20.0.0/16"
-  encryption  = "aws_key"
-
-  subnets = {
-    app   = { type = "isolated", cidr_blocks = { us-east-1a = "10.20.16.0/20", us-east-1b = "10.20.32.0/20", us-east-1c = "10.20.48.0/20" } }
-    cache = { type = "isolated", cidr_blocks = { us-east-1a = "10.20.64.0/24", us-east-1b = "10.20.65.0/24", us-east-1c = "10.20.66.0/24" } }
-  }
-}
-
-module "vpc_ireland" {
-  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/vpc?ref=<version>"
-  providers = { aws = aws.ireland }
-
-  application = "shop"
-  environment = "prod"
-  name        = "main"
-  cidr_block  = "10.30.0.0/16"
-  encryption  = "aws_key"
-
-  subnets = {
-    app   = { type = "isolated", cidr_blocks = { eu-west-1a = "10.30.16.0/20", eu-west-1b = "10.30.32.0/20", eu-west-1c = "10.30.48.0/20" } }
-    cache = { type = "isolated", cidr_blocks = { eu-west-1a = "10.30.64.0/24", eu-west-1b = "10.30.65.0/24", eu-west-1c = "10.30.66.0/24" } }
-  }
-}
-
-module "app_security_group" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/security-group?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "orders-app"
-  description = "Functions of the orders app"
-  vpc_id      = module.vpc.id
-
-  egress = {
-    valkey     = { security_group_id = module.cache_security_group.id, from_port = 6379 }
-    reads      = { security_group_id = module.cache_security_group.id, from_port = 6380 }
-    memcached  = { security_group_id = module.cache_security_group.id, from_port = 11211 }
-    more-reads = { security_group_id = module.cache_security_group.id, from_port = 11212 }
-  }
-}
-
-module "cache_security_group" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/security-group?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "caches"
-  description = "Caches of the shop"
-  vpc_id      = module.vpc.id
-
-  ingress = {
-    valkey     = { security_group_id = module.app_security_group.id, from_port = 6379 }
-    reads      = { security_group_id = module.app_security_group.id, from_port = 6380 }
-    memcached  = { security_group_id = module.app_security_group.id, from_port = 11211 }
-    more-reads = { security_group_id = module.app_security_group.id, from_port = 11212 }
-  }
-}
-
-module "cache_security_group_ireland" {
-  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/security-group?ref=<version>"
-  providers = { aws = aws.ireland }
-
-  application = "shop"
-  environment = "prod"
-  name        = "caches"
-  description = "Caches of the shop"
-  vpc_id      = module.vpc_ireland.id
-
-  ingress = {
-    apps = { cidr_ipv4 = "10.30.0.0/18", from_port = 6379 }
-  }
-}
-
-module "kms" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "caches"
-
-  key_policy_statements = {
-    logs = {
-      principals = { Service = ["logs.${local.region}.amazonaws.com"] }
-      actions = [
-        "kms:Encrypt", "kms:Decrypt", "kms:ReEncryptFrom", "kms:ReEncryptTo", "kms:GenerateDataKey",
-        "kms:GenerateDataKeyWithoutPlaintext", "kms:DescribeKey",
-      ]
-      conditions = [
-        { test = "ArnLike", variable = "kms:EncryptionContext:aws:logs:arn", values = ["arn:aws:logs:${local.region}:${local.account_id}:log-group:/aws/vendedlogs/elasticache/shop-prod-orders/*"] },
-      ]
-    }
-  }
-
-  service_principals = {
-    cloudwatch = {
-      service            = "cloudwatch.amazonaws.com"
-      actions            = ["kms:GenerateDataKey", "kms:Decrypt"]
-      encryption_context = { "aws:sns:topicArn" = local.topic_arn }
-    }
-
-    events = {
-      service            = "events.amazonaws.com"
-      actions            = ["kms:GenerateDataKey", "kms:Decrypt"]
-      encryption_context = { "aws:sns:topicArn" = local.topic_arn }
-    }
-  }
-}
-
-module "kms_ireland" {
-  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-  providers = { aws = aws.ireland }
-
-  application = "shop"
-  environment = "prod"
-  name        = "caches"
-}
-
-module "alerts" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "cache-alerts"
-  kms_key_arn = module.kms.arn
-
-  policy_statements = {
-    AlarmsAndEvents = {
-      actions            = ["SNS:Publish"]
-      service_principals = ["cloudwatch.amazonaws.com", "events.amazonaws.com"]
-      conditions         = [{ test = "StringEquals", variable = "aws:SourceAccount", values = [local.account_id] }]
-    }
-  }
-}
-
-module "orders_cache" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/elasticache?ref=<version>"
-
-  type                   = "cluster"
-  application            = "shop"
-  environment            = "prod"
-  name                   = "orders"
-  cluster_name           = "shop-prod-orders"
-  description            = "Cache of the orders app"
-  tags                   = { Team = "orders" }
-  engine                 = "valkey"
-  engine_version         = "9.1"
-  node_type              = "cache.r7g.large"
-  cluster_mode           = "disabled"
-  replicas               = 2
-  subnet_ids             = module.vpc.subnet_ids["cache"]
-  security_group_ids     = [module.cache_security_group.id]
-  network_type           = "ipv4"
-  port                   = 6379
-  encryption             = "customer_key"
-  kms_key_arn            = module.kms.arn
-  parameters             = { maxmemory-policy = "allkeys-lru" }
-  global                 = { create = true }
-  backup_retention_days  = 7
-  backup_window          = "02:00-03:00"
-  final_snapshot         = true
-  restore                = { snapshot_name = "shop-prod-orders-before-move" }
-  maintenance_window     = "sun:03:00-sun:04:00"
-  apply_immediately      = false
-  notification_topic_arn = "arn:aws:sns:${local.region}:${local.account_id}:cache-messages"
-
-  users = {
-    app     = { access_string = "on ~* +@all" }
-    partner = { access_string = "on ~orders:* -@all +@read +@connection +cluster|slots +cluster|shards" }
-
-    old-reports = {
-      access_string = "on ~reports:* -@all +@read +@write +@connection"
-
-      password = {
-        secret_arn        = "arn:aws:secretsmanager:${local.region}:${local.account_id}:secret:shop-prod-old-reports-AbCdEf"
-        secret_version_id = "11111111-1111-4111-8111-111111111111"
-        password_version  = 1
-      }
-    }
-  }
-
-  logs = {
-    create         = true
-    types          = ["engine", "slow"]
-    retention_days = 3
-  }
-
-  alarms = {
-    create        = true
-    sns_topic_arn = module.alerts.arn
-    disabled      = ["traffic"]
-    thresholds    = { connections = 5000, evictions = 0, memory = 75 }
-  }
-}
-
-module "orders_cache_ireland" {
-  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/elasticache?ref=<version>"
-  providers = { aws = aws.ireland }
-
-  type               = "cluster"
-  application        = "shop"
-  environment        = "prod"
-  name               = "orders"
-  global             = { id = module.orders_cache.global_id }
-  replicas           = 1
-  subnet_ids         = module.vpc_ireland.subnet_ids["cache"]
-  security_group_ids = [module.cache_security_group_ireland.id]
-  kms_key_arn        = module.kms_ireland.arn
-
-  users = {
-    app = { access_string = "on ~* +@all" }
-  }
-
-  alarms = {
-    create     = true
-    thresholds = { global_lag = 5 }
-  }
-}
-
-module "search_cache" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/elasticache?ref=<version>"
-
-  type                  = "serverless"
-  application           = "shop"
-  environment           = "prod"
-  name                  = "search"
-  cluster_name          = "shop-prod-search"
-  description           = "Cache of the search"
-  tags                  = { Team = "search" }
-  engine                = "valkey"
-  engine_version        = "9"
-  encryption            = "customer_key"
-  kms_key_arn           = module.kms.arn
-  network_type          = "ipv4"
-  subnet_ids            = module.vpc.subnet_ids["cache"]
-  security_group_ids    = [module.cache_security_group.id]
-  backup_retention_days = 7
-  backup_window         = "03:00"
-  restore               = { snapshot_arns = ["arn:aws:elasticache:${local.region}:${local.account_id}:serverlesscachesnapshot:shop-prod-search-before-move"] }
-
-  users = {
-    app     = { access_string = "on ~* +@all" }
-    partner = { access_string = "on ~search:* -@all +@read +@connection +cluster|slots +cluster|shards" }
-
-    old-reports = {
-      access_string = "on ~reports:* -@all +@read +@write +@connection"
-
-      password = {
-        secret_arn        = "arn:aws:secretsmanager:${local.region}:${local.account_id}:secret:shop-prod-old-reports-AbCdEf"
-        secret_version_id = "11111111-1111-4111-8111-111111111111"
-        password_version  = 1
-      }
-    }
-  }
-
-  usage_limits = {
-    storage_gb      = { min = 1, max = 100 }
-    ecpu_per_second = { min = 1000, max = 50000 }
-  }
-
-  alarms = {
-    create        = true
-    sns_topic_arn = module.alerts.arn
-    disabled      = ["iam_throttled"]
-    thresholds    = { connections = 5000, evictions = 0, hit_rate = 60 }
-  }
-
-  alerts = {
-    problems = { sns_topic_arn = module.alerts.arn }
-    changes  = { sns_topic_arn = module.alerts.arn, events = ["changed"], enabled = false }
-  }
-}
-
-module "orders_app_role" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
-
-  application         = "shop"
-  environment         = "prod"
-  name                = "orders-app"
-  trusted_services    = ["lambda.amazonaws.com"]
-  managed_policy_arns = ["arn:aws:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole"]
-
-  inline_policies = {
-    connect-to-cache  = { json = module.orders_cache.connect_policy_json["app"] }
-    connect-to-search = { json = module.search_cache.connect_policy_json["app"] }
-  }
-}
-
-module "partner_role" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "partner-reads-cache"
-
-  trusted_principals = {
-    reports = { arns = ["arn:aws:iam::444455556666:role/reports"] }
-  }
-
-  inline_policies = {
-    connect-to-cache  = { json = module.orders_cache.connect_policy_json["partner"] }
-    connect-to-search = { json = module.search_cache.connect_policy_json["partner"] }
-  }
-}
-
-module "sessions_cache" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/elasticache?ref=<version>"
-
-  type               = "cluster"
-  application        = "shop"
-  environment        = "prod"
-  name               = "sessions"
-  engine             = "redis"
-  engine_version     = "7.1"
-  node_type          = "cache.r7g.large"
-  cluster_mode       = "enabled"
-  shards             = 2
-  replicas           = 1
-  subnet_ids         = module.vpc.subnet_ids["cache"]
-  security_group_ids = [module.cache_security_group.id]
-  kms_key_arn        = module.kms.arn
-  user_group_id      = "company-redis-users"
-
-  auto_scaling = {
-    shards = { min = 2, max = 6, metric = "memory", target_percent = 60, scale_in = false }
-
-    replicas = {
-      min            = 1
-      max            = 3
-      target_percent = 60
-
-      schedules = {
-        morning = { expression = "cron(0 7 ? * MON-FRI *)", timezone = "Europe/Berlin", min = 2, max = 3 }
-        evening = { expression = "cron(0 20 * * ? *)", timezone = "Europe/Berlin", min = 1, max = 2 }
-      }
-    }
-  }
-}
-
-module "carts_cache" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/elasticache?ref=<version>"
-
-  type               = "cluster"
-  application        = "shop"
-  environment        = "prod"
-  name               = "carts"
-  engine_version     = "9.1"
-  node_type          = "cache.m7g.large"
-  cluster_mode       = "enabled"
-  durability         = "sync"
-  subnet_ids         = module.vpc.subnet_ids["cache"]
-  security_group_ids = [module.cache_security_group.id]
-  encryption         = "aws_key"
-  parameters         = { maxmemory-policy = "noeviction" }
-
-  users = {
-    app = { access_string = "on ~* +@all" }
-  }
-}
-
-module "pages_cache" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/elasticache?ref=<version>"
-
-  type               = "cluster"
-  application        = "shop"
-  environment        = "prod"
-  name               = "pages"
-  engine             = "memcached"
-  engine_version     = "1.6.22"
-  node_type          = "cache.t4g.medium"
-  memcached          = { nodes = 3, tls = true }
-  encryption         = "off"
-  subnet_ids         = module.vpc.subnet_ids["cache"]
-  security_group_ids = [module.cache_security_group.id]
-}
-
-module "tokens_cache" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/elasticache?ref=<version>"
-
-  application        = "shop"
-  environment        = "prod"
-  name               = "tokens"
-  engine             = "redis"
-  engine_version     = "7"
-  encryption         = "aws_key"
-  subnet_ids         = module.vpc.subnet_ids["cache"]
-  security_group_ids = [module.cache_security_group.id]
-  user_group_id      = "company-redis-users"
-}
-
-module "snippets_cache" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/elasticache?ref=<version>"
-
-  application        = "shop"
-  environment        = "prod"
-  name               = "snippets"
-  engine             = "memcached"
-  engine_version     = "1.6"
-  kms_key_arn        = module.kms.arn
-  subnet_ids         = module.vpc.subnet_ids["cache"]
-  security_group_ids = [module.cache_security_group.id]
-}
-
-module "demo_cache" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/elasticache?ref=<version>"
-
-  application    = "shop"
-  environment    = "dev"
-  name           = "demo"
-  engine_version = "9"
-  kms_key_arn    = module.kms.arn
-  public_access  = true
-
-  users = {
-    laptop = { access_string = "on ~* +@all" }
-  }
-
-  usage_limits = {
-    storage_gb      = { max = 1 }
-    ecpu_per_second = { max = 1000 }
-  }
-}
-
-output "orders_cache" {
-  description = "What the orders app needs to connect."
-  value = {
-    name            = module.orders_cache.id
-    endpoint        = module.orders_cache.endpoint
-    reader_endpoint = module.orders_cache.reader_endpoint
-    port            = module.orders_cache.port
-    user_name       = module.orders_cache.user_names["app"]
-  }
-}
-
-output "search_cache" {
-  description = "What the search needs to connect."
-  value = {
-    name        = module.search_cache.id
-    endpoint    = module.search_cache.endpoint
-    port        = module.search_cache.port
-    reader_port = module.search_cache.reader_port
-    user_name   = module.search_cache.user_names["app"]
-  }
-}
-```
-
 ## Inputs Specification
 
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | :---: |
 | `application` | First part of the name `<application>-<environment>-<name>`. Lowercase letters, digits and -. A change stops the plan: it needs a new cache. | `string` | **Required** | Yes |
-| `environment` | Environment label: dev, staging or prod. No default depends on it. A change stops the plan: it needs a new cache. | `string` | **Required** | Yes |
+| `environment` | Environment label: sandbox, dev, test, qa, uat, staging, preprod or prod. No default depends on it. A change stops the plan: it needs a new cache. | `string` | **Required** | Yes |
 | `name` | Last part of the name `<application>-<environment>-<name>`. Lowercase letters, digits and -. A change stops the plan: it needs a new cache. | `string` | **Required** | Yes |
 | `type` | serverless (default) grows and shrinks by itself and is paid by use, without nodes to choose. cluster has nodes of a size that you choose in node_type, paid by the hour. An input that does not fit the type stops the plan. A change of type stops the plan: it needs a new cache. | `string` | `"serverless"` | No |
 | `cluster_name` | Own name of the cache, for when `<application>-<environment>-<name>` is longer than the 40 characters that AWS allows. It is part of the endpoint, of the user names and of public certificate logs, so never write a secret or customer name in it. A change stops the plan: it needs a new cache. | `string` | `null` | No |
@@ -1333,7 +870,7 @@ output "search_cache" {
 | `port` | Only for type cluster. Port of every node. The default is 6379, or 11211 for Memcached. A change stops the plan: it needs a new cache. | `number` | `null` | No |
 | `parameters` | Only for type cluster. Settings of the engine, by name, such as { maxmemory-policy = "allkeys-lru" }. Most count at once, some only after a restart of the nodes: see the README. cluster-enabled is set by cluster_mode. | `map(string)` | `{}` | No |
 | `durability` | Only for type cluster. Valkey 9 keeps writes also in a log over several zones. sync: no confirmed write is lost, but writes are slower. async: up to 10 seconds can be lost. disabled: off. By default the module sends nothing, and AWS keeps it off. Needs cluster_mode enabled, a replica, and the families m6g, m7g, m8g, r6g, r7g, r8g, c7gn or c8gn. A change stops the plan: see the README. | `string` | `null` | No |
-| `auto_scaling` | Only for type cluster. Changes the number of shards or replicas by itself, off by default. min and max: the limits. target_percent: the use that AWS aims at. shards.metric: cpu (default) or memory. scale_in = false never takes nodes away. Needs cluster_mode enabled, a size of large, xlarge or 2xlarge, and no global datastore. Then shards and replicas are only the numbers at the start. schedules: another min and max at the time in expression, such as cron(0 7 ? * MON-FRI *), in timezone, by a label of yours. | `object({...})` | `{}` | No |
+| `auto_scaling` | Only for type cluster. Changes the number of shards or replicas by itself, off by default. min and max: the limits. target_percent: the use that AWS aims at. shards.metric: cpu (default) or memory. scale_in = false never takes nodes away. Needs cluster_mode enabled, a size of large, xlarge or 2xlarge, and no global datastore. Then shards and replicas are only the numbers at the start. schedules: another min and max at the time in expression, such as cron(0 7 ? *MON-FRI*), in timezone, by a label of yours. | `object({...})` | `{}` | No |
 | `global` | Only for type cluster. Global datastore, off by default: a second cluster in another Region gets a copy of all writes. First call: create = true. Second call, with the provider of the other Region: id, the output global_id of the first call; this cluster can only be read. Needs a node_type of the size large or more, not t3 or t4g, and the same cluster_mode in both calls, both with replicas or both without. Setting or removing id later stops the plan. | `object({...})` | `null` | No |
 | `final_snapshot` | Only for type cluster. true (default): AWS makes a last backup with the name `<name of the cache>`-final-`<8 characters>` when the cache is deleted. It costs money until you delete it. Apply a change of this input before you delete the cache. Not for Memcached. | `bool` | `null` | No |
 | `maintenance_window` | Only for type cluster. Weekly time for updates in UTC, 1 to 24 hours, such as sun:03:00-sun:04:00. By default AWS picks an hour. Removing it later keeps the last window. | `string` | `null` | No |

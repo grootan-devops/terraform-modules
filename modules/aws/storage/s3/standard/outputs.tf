@@ -33,6 +33,18 @@ output "bucket_regional_domain_name" {
   value       = aws_s3_bucket.this.bucket_regional_domain_name
 }
 
+output "reader_policy_json" {
+  description = "IAM policy for a role of this account that lists and reads every file. Attach it with inline_policies of security/iam/role or of a compute module."
+  type        = string
+  value       = local.role_policy_json.reader
+}
+
+output "writer_policy_json" {
+  description = "IAM policy for a role of this account that lists, reads, writes and deletes every file. Old versions stay out of reach. Attach it like reader_policy_json."
+  type        = string
+  value       = local.role_policy_json.writer
+}
+
 output "replication_role_arn" {
   description = "ARN of the role that copies files, for replication_sources of the target and for its key policy. It is built from the name, so it is known before the role exists, and also without replication."
   type        = string

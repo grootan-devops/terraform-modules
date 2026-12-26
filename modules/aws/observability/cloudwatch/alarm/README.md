@@ -5,7 +5,35 @@ and mute rules for planned work. Every service module of this repository uses it
 
 With only the required inputs it creates nothing.
 
-### Architecture & Managed Resources
+## At a glance
+
+| Fact | Value |
+| --- | --- |
+| Layer | `any` |
+| Create it | Only for alarms that no module has. Every service module makes its own with `alarms` |
+| Price while idle | Each alarm by the month |
+
+## Connects to
+
+| Input | From | What for |
+| --- | --- | --- |
+| `sns_topic_arn` | `integration/sns` `arn` | Who gets the alarms |
+| `alarms[*].alarm_actions` | `integration/sns` `arn` | Another receiver for one alarm |
+| `alarms[*].insufficient_data_actions` | `integration/sns` `arn` | Who hears when the numbers stop |
+| `alarms[*].metric_queries[*].expression` | `observability/cloudwatch/dashboard` `insight_rule_names` | An alarm on the top list of a dashboard |
+| `composite_alarms[*].alarm_actions` | `integration/sns` `arn` | One message for several alarms |
+
+## Used by
+
+| Output | Goes to |
+| --- | --- |
+| `alarm_arns` | `integration/sns` `publishers[*]`, `management/appconfig` `environments[*].rollback_alarm_arns`, `network/arc` `zonal_autoshift[*].blocking_alarm_arns`, `network/arc` `zonal_autoshift[*].outcome_alarm_arns`, `observability/cloudwatch/dashboard` `dashboards[*].widgets[*].alarm_arns`, `observability/resilience-hub` `failure_tests[*].stop_alarm_arns` |
+
+## Values by environment
+
+Leave the module out in dev. From uat on the alarms and limits are the same, or prod is the first to test them. `mute_rules` keep planned work quiet.
+
+## Architecture & Managed Resources
 
 ```mermaid
 flowchart LR
@@ -29,7 +57,7 @@ flowchart LR
 
 Everything is named `<application>-<environment>-<name>-<key>`.
 
-#### Choosing inputs
+### Choosing inputs
 
 Each entry of `alarms` has exactly one way to get its number:
 
@@ -54,7 +82,7 @@ Each entry of `alarms` has exactly one way to get its number:
 one of its own `other_alarms`, which holds names or ARNs from elsewhere. You can write `ALARM`, `OK`,
 `INSUFFICIENT_DATA`, `AND`, `OR`, `NOT`, `AT_LEAST(2, ALARM, (a, b, c))` and parentheses.
 
-#### Accounts and Regions
+### Accounts and Regions
 
 | Need | How |
 | --- | --- |
@@ -63,7 +91,7 @@ one of its own `other_alarms`, which holds names or ARNs from elsewhere. You can
 | Create it in another Region | One call for each Region: `providers = { aws = aws.<alias> }`. An alarm sees only metrics of its own Region |
 | Copy it to other Regions | Not supported by AWS. Call the module for each Region with the same inputs |
 
-#### Argument coverage
+### Argument coverage
 
 Every argument of the three resources in `hashicorp/aws` v6.75.0, and the input that sets it.
 
@@ -84,7 +112,7 @@ Every argument of the three resources in `hashicorp/aws` v6.75.0, and the input 
 | | `description`, `start_date`, `expire_date` | Same name in `mute_rules` |
 | All | `region` | Not an input: the provider's Region |
 
-#### What this module cannot set
+### What this module cannot set
 
 The Terraform provider has no resource for these settings (checked with 6.75.0 on 2026-12-23).
 
@@ -92,12 +120,12 @@ The Terraform provider has no resource for these settings (checked with 6.75.0 o
 | --- | --- |
 | Alarms directly on a log query | Console or `aws cloudwatch put-log-alarm`. Or count log lines with `metric_filters` of `log-group` and use an alarm on that metric |
 
-#### What Terraform does not show
+### What Terraform does not show
 
 - Whether a message arrives. CloudWatch does not test the topic: use `aws cloudwatch set-alarm-state` to try it.
 - That an alarm has no data, because of a wrong dimension. It stays in "Insufficient data" in the console.
 
-### Security & Compliance Guardrails
+## Security & Compliance Guardrails
 
 - **An alarm without a topic tells nobody.** With `sns_topic_arn = null` and no actions, only the console shows it.
 - Descriptions, dimensions and queries are not secret. Do not put passwords in them.
@@ -115,7 +143,7 @@ The Terraform provider has no resource for these settings (checked with 6.75.0 o
   }
   ```
 
-#### Baseline features
+### Baseline features
 
 | Feature | Behaviour |
 | --- | --- |
@@ -144,36 +172,9 @@ sunset or shutdown lists.
 
 AWS charges for each alarm. A composite alarm costs more than a metric alarm, and mute rules are free.
 
-## Usage Examples
+## Usage Example
 
-### Minimal Working Example
-
-```hcl
-module "alarms" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/observability/cloudwatch/alarm?ref=<version>"
-
-  application   = "orders"
-  environment   = "prod"
-  name          = "api"
-  sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:orders-prod-alerts"
-
-  alarms = {
-    queue_depth = {
-      description         = "Messages are waiting. Check that the consumer is running."
-      namespace           = "AWS/SQS"
-      metric_name         = "ApproximateNumberOfMessagesVisible"
-      dimensions          = { QueueName = "orders-prod-api" }
-      statistic           = "Maximum"
-      period              = 60
-      evaluation_periods  = 5
-      comparison_operator = "GreaterThanThreshold"
-      threshold           = 1000
-    }
-  }
-}
-```
-
-### Complete Production Example
+The code: [`examples/main.tf`](examples/main.tf).
 
 Everything from start to end: a KMS key that CloudWatch may use, an SNS topic that sends to a chat function, every kind of
 alarm, three composite alarms and two mute rules. All names and IDs are placeholders.
@@ -183,286 +184,12 @@ alarm, three composite alarms and two mute rules. All names and IDs are placehol
 - `orders-prod-deploy-running` and `orders-prod-maintenance` are alarms from elsewhere.
 - `partner_errors` needs the link of `cross-account-observability` to account `444455556666`.
 
-```hcl
-provider "aws" {
-  region = "us-east-1"
-}
-
-module "kms" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-
-  application = "orders"
-  environment = "prod"
-  name        = "alerts"
-
-  service_principals = {
-    cloudwatch = {
-      service         = "cloudwatch.amazonaws.com"
-      actions         = ["kms:GenerateDataKey", "kms:Decrypt"]
-      source_accounts = ["111122223333"]
-    }
-  }
-}
-
-module "alerts" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
-
-  application = "orders"
-  environment = "prod"
-  name        = "alerts"
-  kms_key_arn = module.kms.arn
-
-  publishers = {
-    alarms = "arn:aws:cloudwatch:us-east-1:111122223333:alarm:*"
-  }
-
-  subscriptions = {
-    chat = { endpoint_arn = "arn:aws:lambda:us-east-1:111122223333:function:orders-prod-chat" }
-  }
-}
-
-module "alarms" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/observability/cloudwatch/alarm?ref=<version>"
-
-  application   = "orders"
-  environment   = "prod"
-  name          = "api"
-  sns_topic_arn = module.alerts.arn
-
-  tags = {
-    Team = "payments"
-  }
-
-  alarms = {
-    queue_depth = {
-      description                        = "Messages are waiting in orders-prod-api. Check that the consumer is running and scaled."
-      namespace                          = "AWS/SQS"
-      metric_name                        = "ApproximateNumberOfMessagesVisible"
-      dimensions                         = { QueueName = "orders-prod-api" }
-      statistic                          = "Maximum"
-      period                             = 60
-      evaluation_periods                 = 5
-      datapoints_to_alarm                = 3
-      comparison_operator                = "GreaterThanOrEqualToThreshold"
-      threshold                          = 1000
-      treat_missing_data                 = "notBreaching"
-      warm_up_period_duration_in_minutes = 15
-    }
-
-    latency_p99 = {
-      description                           = "p99 latency is above 2 seconds. Check the slowest dependency in the trace view."
-      namespace                             = "AWS/ApplicationELB"
-      metric_name                           = "TargetResponseTime"
-      dimensions                            = { LoadBalancer = "app/orders-prod/0123456789abcdef" }
-      extended_statistic                    = "p99"
-      evaluate_low_sample_count_percentiles = "ignore"
-      unit                                  = "Seconds"
-      period                                = 300
-      evaluation_periods                    = 3
-      comparison_operator                   = "GreaterThanThreshold"
-      threshold                             = 2
-      alarm_actions                         = []
-      ok_actions                            = []
-    }
-
-    error_rate = {
-      description         = "The 5xx rate is above 5 percent. Check the target group health and the last deploy."
-      comparison_operator = "GreaterThanThreshold"
-      threshold           = 5
-      evaluation_periods  = 2
-      alarm_actions       = []
-      ok_actions          = []
-      metric_queries = {
-        rate = {
-          expression  = "errors / requests * 100"
-          label       = "5xx rate"
-          return_data = true
-        }
-        requests = {
-          namespace   = "AWS/ApplicationELB"
-          metric_name = "RequestCount"
-          dimensions  = { LoadBalancer = "app/orders-prod/0123456789abcdef" }
-          stat        = "Sum"
-          period      = 300
-          unit        = "Count"
-        }
-        errors = {
-          namespace   = "AWS/ApplicationELB"
-          metric_name = "HTTPCode_ELB_5XX_Count"
-          dimensions  = { LoadBalancer = "app/orders-prod/0123456789abcdef" }
-          stat        = "Sum"
-          period      = 300
-          unit        = "Count"
-        }
-      }
-    }
-
-    healthy_hosts = {
-      description         = "No healthy target is left. Check the health check path and the last deploy."
-      namespace           = "AWS/ApplicationELB"
-      metric_name         = "HealthyHostCount"
-      dimensions          = { LoadBalancer = "app/orders-prod/0123456789abcdef", TargetGroup = "targetgroup/orders-prod-api/0123456789abcdef" }
-      statistic           = "Minimum"
-      period              = 60
-      evaluation_periods  = 3
-      comparison_operator = "LessThanThreshold"
-      threshold           = 1
-      treat_missing_data  = "breaching"
-      alarm_actions       = []
-      ok_actions          = []
-    }
-
-    cpu_band = {
-      description         = "CPU is above its usual band. Compare with the deploy history."
-      comparison_operator = "GreaterThanUpperThreshold"
-      threshold_metric_id = "band"
-      evaluation_periods  = 3
-      metric_queries = {
-        band = {
-          expression  = "ANOMALY_DETECTION_BAND(cpu, 2)"
-          label       = "CPU (expected)"
-          return_data = true
-        }
-        cpu = {
-          namespace   = "AWS/EC2"
-          metric_name = "CPUUtilization"
-          dimensions  = { AutoScalingGroupName = "orders-prod-api" }
-          stat        = "Average"
-          period      = 300
-          return_data = true
-        }
-      }
-    }
-
-    oldest_message = {
-      description         = "A message in one of the queues is older than 15 minutes. Find the queue in the console."
-      comparison_operator = "GreaterThanThreshold"
-      threshold           = 900
-      evaluation_periods  = 3
-      metric_queries = {
-        oldest = {
-          expression  = "SELECT MAX(ApproximateAgeOfOldestMessage) FROM SCHEMA(\"AWS/SQS\", QueueName)"
-          label       = "Oldest message"
-          period      = 60
-          return_data = true
-        }
-      }
-    }
-
-    partner_errors = {
-      description         = "The function of the partner account fails. Tell the partner team."
-      comparison_operator = "GreaterThanThreshold"
-      threshold           = 10
-      evaluation_periods  = 1
-      treat_missing_data  = "ignore"
-      metric_queries = {
-        errors = {
-          account_id  = "444455556666"
-          namespace   = "AWS/Lambda"
-          metric_name = "Errors"
-          dimensions  = { FunctionName = "partner-prod-import" }
-          stat        = "Sum"
-          period      = 300
-          return_data = true
-        }
-      }
-    }
-
-    daily_orders = {
-      description               = "Fewer than 100 orders today. Check the checkout flow."
-      namespace                 = "Orders"
-      metric_name               = "OrdersPlaced"
-      statistic                 = "Sum"
-      period                    = 86400
-      evaluation_periods        = 1
-      comparison_operator       = "LessThanThreshold"
-      threshold                 = 100
-      wall_clock_window         = true
-      wall_clock_timezone       = "Europe/Berlin"
-      alarm_actions             = [module.alerts.arn, "arn:aws:lambda:us-east-1:111122223333:function:orders-prod-pager"]
-      ok_actions                = []
-      insufficient_data_actions = [module.alerts.arn]
-    }
-
-    cpu_promql = {
-      description            = "Average CPU is above 80 percent. Scale out or find the slow code."
-      promql_query           = "avg(cpu_utilization_percent) > 80"
-      evaluation_interval    = 60
-      promql_pending_period  = 300
-      promql_recovery_period = 120
-    }
-
-    new_api_errors = {
-      description                                             = "On trial, sends no message yet. The new API answers with errors."
-      namespace                                               = "AWS/ApiGateway"
-      metric_name                                             = "5XXError"
-      dimensions                                              = { ApiName = "orders-prod-v2" }
-      statistic                                               = "Sum"
-      period                                                  = 60
-      evaluation_periods                                      = 5
-      comparison_operator                                     = "GreaterThanThreshold"
-      threshold                                               = 10
-      actions_enabled                                         = false
-      warm_up_period_duration_in_minutes                      = 60
-      warm_up_only_start_evaluating_after_warm_up_period_ends = true
-    }
-  }
-
-  composite_alarms = {
-    unhealthy = {
-      description  = "Customers notice this: errors or slow answers, and no deploy is running. Follow the orders runbook."
-      rule         = "(ALARM(error_rate) OR ALARM(latency_p99)) AND NOT ALARM(deploy)"
-      other_alarms = { deploy = "orders-prod-deploy-running" }
-      suppressor   = { alarm = "orders-prod-maintenance", wait_seconds = 60, extension_seconds = 300 }
-    }
-
-    outage = {
-      description               = "At least two signals are bad at once. Call the person on duty."
-      rule                      = "AT_LEAST(2, ALARM, (error_rate, latency_p99, healthy_hosts))"
-      alarm_actions             = [module.alerts.arn, "arn:aws:lambda:us-east-1:111122223333:function:orders-prod-pager"]
-      ok_actions                = [module.alerts.arn]
-      insufficient_data_actions = [module.alerts.arn]
-    }
-
-    backlog = {
-      description     = "On trial, sends no message yet. Messages wait although targets are healthy."
-      rule            = "ALARM(queue_depth) AND OK(healthy_hosts)"
-      actions_enabled = false
-      suppressor      = { alarm = "cpu_band" }
-    }
-  }
-
-  mute_rules = {
-    weekly_maintenance = {
-      alarm_keys  = ["queue_depth", "unhealthy", "outage"]
-      expression  = "cron(0 2 * * SUN)"
-      duration    = "PT2H"
-      timezone    = "Europe/Berlin"
-      description = "Weekly maintenance window."
-      start_date  = "2030-01-06T00:00:00Z"
-      expire_date = "2030-12-31T23:59:00Z"
-    }
-
-    migration = {
-      alarm_keys = ["oldest_message"]
-      expression = "at(2030-06-15T22:00)"
-      duration   = "PT4H"
-    }
-  }
-}
-
-output "alarm_arns" {
-  description = "ARN of each alarm, by key."
-  value       = module.alarms.alarm_arns
-}
-```
-
 ## Inputs Specification
 
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | --- |
 | `application` | First part of the name. | `string` | `**Required**` | Yes |
-| `environment` | `dev`, `staging` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
+| `environment` | `sandbox`, `dev`, `test`, `qa`, `uat`, `staging`, `preprod` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
 | `name` | Last part of the name. Letters, digits and `_ . -`. | `string` | `**Required**` | Yes |
 | `tags` | Extra tags, at most 46. `Application`, `Environment`, `Name` and `ManagedBy` always win. | `map(string)` | `{}` | No |
 | `sns_topic_arn` | Topic for messages when an alarm starts and ends. | `string` | `null` | No |
@@ -506,6 +233,6 @@ Keys have lowercase letters, digits, `_` and `-`. `alarms` and `composite_alarms
 
 ## AWS References
 
-- Alarms: https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/AlarmThatSendsEmail.html
-- Composite alarms: https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/Create_Composite_Alarm.html
-- Mute rules: https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/alarm-mute-rules.html
+- Alarms: <https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/AlarmThatSendsEmail.html>
+- Composite alarms: <https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/Create_Composite_Alarm.html>
+- Mute rules: <https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/alarm-mute-rules.html>

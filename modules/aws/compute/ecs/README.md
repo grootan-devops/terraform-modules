@@ -6,7 +6,63 @@ With only the required inputs you get an empty cluster without cost. **An app ne
 
 For jobs that start and end, use [`compute/batch`](../batch/README.md), or start one at a time with [`integration/eventbridge/scheduler`](../../integration/eventbridge/scheduler/README.md).
 
-### Architecture & Managed Resources
+## At a glance
+
+| Fact | Value |
+| --- | --- |
+| Layer | `app` |
+| Create it | One cluster for all apps of an environment |
+| Price while idle | None for the cluster. Each running copy by the second |
+
+## Connects to
+
+| Input | From | What for |
+| --- | --- | --- |
+| `network.subnet_ids` | `network/vpc` `subnet_ids` | A private tier |
+| `network.security_group_ids` | `network/security-group` `id` | Who may reach the apps, and where they may connect to |
+| `services[*].volumes[*].s3_files.file_system_arn` | `storage/s3/files` `arn` | A bucket as a folder of the app |
+| `services[*].volumes[*].s3_files.access_point_arn` | `storage/s3/files` `access_point_arns` | One folder of these files |
+| `services[*].secrets_kms_key_arns` | `security/kms` `arn` | Keys of these secrets, when they are not `kms_key_arn` |
+| `cluster_arn` | `compute/ecs` `arn` | More apps on a cluster of another call |
+| `own_servers[*].auto_scaling_group_arn` | `compute/ec2` `arn` | Your own servers |
+| `kms_key_arn` | `security/kms` `arn` | Encrypts logs, disks and shell sessions |
+| `services[*].image` | `compute/ecr` `repository_urls` | The container, with a tag or digest |
+| `services[*].secrets` | `security/secrets-manager` `arn`, `security/ssm/parameter-store` `arns` | Logins and keys as environment variables |
+| `services[*].load_balancers[*].target_group_arn` | `network/load-balancer` `target_group_arns` | Requests of users |
+| `services[*].load_balancers[*].release.listener_rule_arn` | `network/load-balancer` `listener_rule_arns` | Canary, linear and blue/green releases |
+| `services[*].scaling.requests.load_balancer_arn` | `network/load-balancer` `arn` | Copies by the number of requests |
+| `services[*].inline_policies` | `database/rds/aurora` `connect_policy_json`, `storage/s3/standard` `writer_policy_json`, `database/dynamodb` `writer_policy_json`, `integration/sqs` `consumer_policy_json`, `integration/sns` `publisher_policy_json`, `analytics/kinesis` `producer_policy_json` | What the code may use |
+| `services[*].vpc_lattice[*].target_group_arn` | `network/vpc-lattice` `target_group_arns` | Calls from other VPCs and accounts |
+| `services[*].volumes[*].efs.file_system_arn` | `storage/efs` `arn` | Files that several copies share |
+| `services[*].volumes[*].efs.access_point_arn` | `storage/efs` `access_point_arns` | One folder of these files |
+| `alarms.sns_topic_arn` | `integration/sns` `arn` | Who gets the alarms |
+| `alerts[*].sns_topic_arn` | `integration/sns` `arn` | Who hears of failed releases and stopped apps |
+
+## Used by
+
+| Output | Goes to |
+| --- | --- |
+| `alarm_arns` | `observability/cloudwatch/dashboard` `dashboards[*].widgets[*].alarm_arns` |
+| `arn` | `analytics/pipeline` `stages[*].steps[*].ecs.cluster_arn`, `compute/ecs` `cluster_arn`, `integration/step-functions` `access.ecs_tasks[*].cluster_arn` |
+| `execution_role_arns` | `analytics/pipeline` `stages[*].steps[*].ecs.role_arns`, `integration/step-functions` `access.ecs_tasks[*].role_arns` |
+| `role_arns` | `analytics/pipeline` `stages[*].steps[*].ecs.role_arns`, `integration/step-functions` `access.ecs_tasks[*].role_arns` |
+| `task_definition_arns` | `analytics/pipeline` `stages[*].steps[*].ecs.task_definition_arn`, `integration/eventbridge/pipe` `target.task.task_definition_arn`, `integration/step-functions` `access.ecs_tasks[*].task_definition_arn` |
+
+## Values by environment
+
+| Input | dev | uat | preprod | prod |
+| --- | --- | --- | --- | --- |
+| `cluster.default_capacity` | `{ fargate_spot = {} }` | `{ fargate_spot = {} }` | `{ fargate = {} }` | `{ fargate = {} }` |
+| `cluster.container_insights` | `"off"` | `"basic"` | `"enhanced"` | `"enhanced"` |
+| `cluster.log_retention_in_days` | `3` | `14` | `30` | `90` |
+| `services[*].copies.min` | `1` | `2` | `2` | `3` |
+| `services[*].copies.max` | `2` | `4` | `6` | `20` |
+| `services[*].logs.retention_in_days` | `3` | `14` | `30` | `90` |
+| `alarms.create` | `false` | `true` | `true` | `true` |
+
+The image must be in the registry before the first apply, or no copy starts. Set `vcpus` and `memory_mib` by what the app needs, the same in preprod and prod. `alerts` from uat on. In dev a schedule can stop the apps at night: `scaling.schedules` with `min = 0`.
+
+## Architecture & Managed Resources
 
 ```mermaid
 flowchart LR
@@ -41,12 +97,12 @@ flowchart LR
 | `module.alarms`, `aws_cloudwatch_event_rule.alert`, `aws_cloudwatch_event_target.alert` | Off | `alarms`, `alerts` |
 | `terraform_data.region`, `.release_switch`, `.scaling`, `.schedules`, `.spot`, `.group` | Helpers | Keep names stable, and the right order when something is replaced |
 
-#### Choosing inputs
+### Choosing inputs
 
 | You need | Use |
 | --- | --- |
 | A website or API | `port` and `load_balancers` |
-| A worker that reads a queue | Neither. `scaling.queue`, and `copies.min = 0` when it may stop |
+| A worker that reads a queue | Neither. `scaling.queue`, and `copies.min = 0` when it may stop. **For jobs of more than a minute look at [`batch`](../batch/README.md) first**, see [Number of copies](#number-of-copies) |
 | Apps that call each other | `service_connect` |
 | Less cost, when a copy may stop at any time | `capacity = { fargate_spot = {} }`, or a mix with `fargate` and `base` |
 | GPUs, special types, many small apps on few servers | `managed_servers`, and its label in `capacity` |
@@ -56,7 +112,7 @@ flowchart LR
 
 Each service stands alone: adding, changing or removing one does not touch the others.
 
-#### Service fields
+### Service fields
 
 | Field | Default | What it does |
 | --- | --- | --- |
@@ -68,7 +124,7 @@ Each service stands alone: adding, changing or removing one does not touch the o
 | `secrets` | None | Variable to the ARN of a Secrets Manager secret or SSM parameter. `:<json key>::` at the end of a secret takes one field |
 | `secrets_kms_key_arns` | None | Keys of these secrets, when they are not `kms_key_arn` |
 | `read_only` | `true` | The container cannot change its own disk. Mount a volume where it writes, such as `/tmp` |
-| `volumes`, `mounts` | None | See [Volumes](#volumes) |
+| `volumes`, `mounts` | None | `volumes = { tmp = {} }` and `mounts = { tmp = { path = "/tmp" } }` for a folder that the app may write. See [Volumes](#volumes) |
 | `health_check` | None | `command`, `interval_seconds = 30`, `timeout_seconds = 5`, `retries = 3`, `start_period_seconds = 30` |
 | `stop_timeout_seconds` | 30, from AWS | Time to finish work after the stop signal, at most 120 on Fargate. **Take 120 on Spot** |
 | `limits`, `gpus` | None | Such as `nofile = { soft, hard }`. GPUs only on servers |
@@ -86,14 +142,14 @@ Each service stands alone: adding, changing or removing one does not touch the o
 | `release` | Rolling, by Terraform | See [Releases](#releases) |
 | `copies`, `scaling` | 2 copies | See [Number of copies](#number-of-copies) |
 | `shell_access` | `false` | See [A shell in a container](#a-shell-in-a-container) |
-| `role`, `managed_policy_arns`, `inline_policies` | An empty role | What your code may do |
+| `role`, `managed_policy_arns`, `inline_policies` | An empty role | What your code may do. `inline_policies` is a name to a policy as JSON: `{ database = module.database.connect_policy_json }` |
 | `execution_role`, `execution_policy_arns` | Made by the module | Starts the containers |
 | `infrastructure_role`, `infrastructure_policy_arns` | Made when needed | Lets ECS move requests, make volumes and call hooks |
 | `deployer` | None | Role for your pipeline |
 | `logs` | `{ create = true, retention_in_days = 3 }` | `create = false`: then the app must send its logs somewhere itself |
 | `tags` | None | More tags for this service |
 
-#### Sizes on Fargate
+### Sizes on Fargate
 
 [AWS offers these pairs](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/fargate-tasks-services.html), others fail at plan. On servers any size is possible.
 
@@ -108,7 +164,7 @@ Each service stands alone: adding, changing or removing one does not touch the o
 | 16 | 32768 to 122880, in steps of 8192 |
 | 32 | 61440, 122880, 249856 |
 
-#### Number of copies
+### Number of copies
 
 `copies = { min = 2 }` is a fixed number. With `max` above `min`, AWS changes it in between. Two copies are the default, because one zone or one release can then fail without an outage. `min = 1` costs half, and the app is away for a moment when its copy breaks.
 
@@ -128,10 +184,11 @@ Each service stands alone: adding, changing or removing one does not touch the o
 - `expression` has [six fields](https://docs.aws.amazon.com/autoscaling/application/userguide/scheduled-scaling-using-cron-expressions.html), such as `cron(0 7 ? * MON-FRI *)`.
 - `queue` needs `cluster.container_insights = "basic"` or `"enhanced"`, which is paid: AWS counts the running copies only there. With `cluster_arn` the module cannot check it.
 - **`min = 0` stops the app** until messages arrive or a schedule starts it. It needs `queue` or `schedules`, because a stopped app has no CPU number. Use only `queue` then: `cpu` could keep one copy running. That AWS starts the first copy from the queue is tested in the sandbox test, not confirmed yet.
+- **AWS does not look what a copy is doing when it removes one.** The copy gets the stop signal, and is killed after `stop_timeout_seconds`, at most 120. A job that takes longer starts again from the beginning. Let the app [protect itself](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/task-scale-in-protection.html) while it works, or use `compute/batch`: without `spot` it lets every job end.
 - During a release AWS adds copies, but removes none.
 - AWS makes its own CloudWatch alarms for these rules. Do not change them.
 
-#### Releases
+### Releases
 
 **Who releases** (`release.managed_by`):
 
@@ -200,19 +257,21 @@ aws ecs update-service --cluster shop-prod-main --service shop-prod-main-web --t
 
 `lambda_arn` calls a function, which answers `{"hookStatus": "SUCCEEDED"}` or `"FAILED"`. `pause = { timeout_minutes = 1440, on_timeout = "rollback" }` waits for a person or pipeline: the alert `release_waiting` brings the `hookId` for `aws ecs continue-service-deployment --hook-id <id> --action CONTINUE`.
 
-#### Volumes
+### Volumes
 
 | `volumes` | Keeps data | Shared | Good for |
 | --- | --- | --- | --- |
 | `{ tmp = {} }` | No | By the containers of one copy | `/tmp` and exchange with sidecars |
 | `{ files = { efs = { file_system_arn, access_point_arn } } }` | **Yes** | By all copies | Uploads. From [`storage/efs`](../../storage/efs/README.md) |
+| `{ docs = { s3_files = { file_system_arn, access_point_arn } } }` | **Yes, in your bucket** | By all copies, and by everything that uses the bucket | Files that other systems bring or read through S3. From [`storage/s3/files`](../../storage/s3/files/README.md) |
 | `{ index = { ebs = { size_gib } } }` | **No: AWS deletes it with the copy** | No | Much or fast space for one copy. Also `snapshot_id`, `type = "gp3"`, `iops`, `throughput`, `file_system = "xfs"` |
 
-A mount with `read_only = true` also takes the right to write to EFS away. The security group of EFS must allow port 2049 from the app.
+A mount with `read_only = true` also takes the right to write away. The security group of EFS or S3 Files must allow port 2049 from the app.
+For fast reads of big files directly from the bucket, add `reader_policy_json` of `storage/s3/files` to `inline_policies`.
 
 - **Give a service with `ebs` its own `infrastructure_role`**, made outside this module, and delete it last: AWS needs it to delete the volumes. If it goes first, copies hang in `DEPROVISIONING`, and the volumes stay and cost money until the rights are back.
 
-#### Calls between apps
+### Calls between apps
 
 `service_connect = {}` lets an app call others in the same namespace. `endpoints` offers it to them: the key is the name that they use.
 
@@ -229,7 +288,7 @@ Others now reach it at `http://catalog:8080`. More fields: `port`, `listen_port`
 - **The calls are not encrypted**, but stay in your network. The encryption of AWS makes secrets in your account, which this repository does not allow. Use TLS in the app if you need it.
 - `access_logs = true` writes each request to the log group of the app.
 
-#### A shell in a container
+### A shell in a container
 
 `shell_access = true` lets people with the right `ecs:ExecuteCommand` in, as `root`:
 
@@ -239,7 +298,7 @@ aws ecs execute-command --cluster shop-prod-main --task <id> --container app --i
 
 Only containers with `read_only = false` can be opened, because AWS writes files into them. With `cluster.shell_logs = true` all input and output goes to `/aws/ecs/<name>/shell`; the image then needs `script` and `cat`, and the people `kms:GenerateDataKey` on the key. Limit `ecs:ExecuteCommand` to the people who need it.
 
-#### Where containers run
+### Where containers run
 
 | | Fargate | `managed_servers` | `own_servers` |
 | --- | --- | --- | --- |
@@ -251,7 +310,7 @@ Only containers with `read_only = false` can be opened, because AWS writes files
 - One service uses one kind only. **Move it with a new label:** AWS says on [one page](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/capacity-launch-type-comparison.html) that every move is possible, and on [another](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/fargate-capacity-providers.html) that a move between Fargate and own servers is not. With `managed_by = "pipeline"` release a version for the new kind first.
 - On Spot AWS stops a copy after a warning of two minutes, and does not start it on normal capacity instead. `capacity = { fargate = { base = 2, weight = 0 }, fargate_spot = {} }` keeps two copies safe.
 
-#### Managed servers
+### Managed servers
 
 - **Say nothing, and AWS picks** the cheapest type that fits the CPU, memory and architecture of each app. Limit it only when you must.
 - With `vcpus`, `memory_gib` or `gpus`, only current types are used. With `instance_types`, exactly these, also small ones such as `t4g`.
@@ -261,7 +320,7 @@ Only containers with `read_only = false` can be opened, because AWS writes files
 - The disk holds images and data of all apps on the server. AWS encrypts it as the account does for EBS: turn on encryption by default with `account-settings/ec2`. With your own key as that default, `infrastructure_role_arn` probably has to be in its key policy (not confirmed).
 - Keys of `tags` may have only letters, digits and `- _ + = , . @ :`. The same counts for `default_tags` of the provider, which the module cannot check.
 
-#### Own servers
+### Own servers
 
 The group must exist, and its servers must know the cluster. With `compute/ec2`:
 
@@ -294,7 +353,7 @@ and here `own_servers = { ec2 = { auto_scaling_group_arn = module.servers.arn, p
 - Each copy takes a network card of the server. For more copies on a server see `more_tasks_per_server` in [`account-settings/ecs`](../../account-settings/ecs/README.md).
 - `run_on_every_server = true` runs one copy on every server, for agents. It does not scale and has no `copies`. A release stops the old copy first, on half of the servers at a time (`min_healthy` is 50 then).
 
-#### Daemons
+### Daemons
 
 - One copy on each managed server, started before the apps. On Fargate put the agent into `sidecars`, on own servers use `run_on_every_server`.
 - **When a daemon stops or is not healthy, AWS replaces the whole server** and moves the apps. Test a new image first, and set `health_check`.
@@ -303,7 +362,7 @@ and here `own_servers = { ec2 = { auto_scaling_group_arn = module.servers.arn, p
 - `privileged`, `capabilities` and `host_folders` give power over the server and every app on it. All are off by default.
 - The image must fit the processor of the servers. When AWS picks the types, use an image for ARM64 and X86_64.
 
-#### Several calls for one cluster
+### Several calls for one cluster
 
 ```hcl
 module "team_orders" {
@@ -324,7 +383,7 @@ module "team_orders" {
 - `cluster`, `managed_servers`, `own_servers` and `daemons` are refused here: they belong to the call that made the cluster.
 - The key of the cluster encrypts the temporary disk of all apps on Fargate, also those of the second call.
 
-#### Accounts and Regions
+### Accounts and Regions
 
 | Need | How |
 | --- | --- |
@@ -333,7 +392,7 @@ module "team_orders" {
 | Create it in another Region | `providers = { aws = aws.<alias> }`, with a key, a network and images of that Region |
 | Copy it to other Regions | Not supported by AWS. Call the module once in each Region, and share the users with `network/global-accelerator` or `network/route53/zone` |
 
-#### What this module cannot set
+### What this module cannot set
 
 Checked with provider 6.75.0 on 2026-12-25.
 
@@ -350,15 +409,15 @@ Checked with provider 6.75.0 on 2026-12-25.
 | FIPS, Nitro sandbox and tags in the metadata of managed servers | `aws ecs create-capacity-provider` | |
 | Remove the default Service Connect namespace | `aws ecs update-cluster --cluster <name> --service-connect-defaults namespace=""`, and remove `cluster.namespace` | Until then the plan shows the change again and again |
 
-#### Not covered
+### Not covered
 
 - **Other ways to run and release:** ECS Anywhere (your own computers), Express Mode (makes its own load balancer and scaling), `aws_ecs_task_set` and the controllers `EXTERNAL` and `CODE_DEPLOY` (only for tools outside ECS; the four types above replace them), `aws_ecs_tag` (only for clusters made outside Terraform).
 - **Service:** classic load balancers (`elb_name`, `iam_role`), `launch_type` (capacity providers replace it), placement rules (AWS spreads over zones), `platform_version` (always the newest), `force_delete`, `sigint_rollback`, `triggers`, encryption of Service Connect (makes secrets in your account), `volume_initialization_rate`.
-- **Containers:** network modes `bridge` and `host`, Windows, privileged containers, `pid_mode`, `ipc_mode`, App Mesh (`proxy_configuration`, retired), fault injection, Docker volumes, folders of the server, FSx for Windows, S3 Files, FireLens and other log drivers, restart rules, environment files, log-in to registries other than ECR (use a [pull through cache](../ecr/README.md); the first pull needs `ecr:BatchImportUpstreamImage` and `ecr:CreateRepository`, give them with `execution_policy_arns`), EBS types `gp2`, `io1` and `standard` (older generation).
+- **Containers:** network modes `bridge` and `host`, Windows, privileged containers, `pid_mode`, `ipc_mode`, App Mesh (`proxy_configuration`, retired), fault injection, Docker volumes, folders of the server, FSx for Windows, FireLens and other log drivers, restart rules, environment files, log-in to registries other than ECR (use a [pull through cache](../ecr/README.md); the first pull needs `ecr:BatchImportUpstreamImage` and `ecr:CreateRepository`, give them with `execution_policy_arns`), EBS types `gp2`, `io1` and `standard` (older generation).
 - **Scaling:** step scaling (`cpu`, `queue` and the others do it by themselves), forecasts of other numbers than the CPU.
 - **Cluster and servers:** shell logs to S3, capacity reservations, `local_storage_configuration`, the rarer `instance_requirements` (use `instance_types`), step sizes of own servers. Always on: `managed_draining` and `auto_repair_configuration`. A daemon has one container, no shell, and none of the rarer container settings.
 
-### Security & Compliance Guardrails
+## Security & Compliance Guardrails
 
 - Copies have no public address, and the module opens no port and makes no security group. It needs yours: the app must reach ECR, S3, CloudWatch Logs and Secrets Manager, through a NAT gateway or endpoints.
 - Containers cannot change their own disk, and have no rights in AWS until you give them some.
@@ -368,11 +427,11 @@ Checked with provider 6.75.0 on 2026-12-25.
 - `ecs:UpdateService` lets the pipeline change more than the version, such as the network. Give `deployer` only to a pipeline that you trust.
 - Skipped scanner rules: `AWS-0034` on the cluster, because Container Insights cost extra and are your choice. Only in the example: `AWS-0104` (the apps reach any address on port 443), `AWS-0107` and `AWS-0053` (the website is public).
 
-#### Rights
+### Rights
 
 | Role | For | May do | Add more with |
 | --- | --- | --- | --- |
-| `<service>-ecs-app` | Your code | Nothing. Only its EFS folders and the shell when you use them | `inline_policies`, `managed_policy_arns` |
+| `<service>-ecs-app` | Your code | Nothing. Only its folders of EFS and S3 Files, and the shell, when you use them | `inline_policies`, `managed_policy_arns` |
 | `<service>-ecs-start` | AWS, to start the containers | Pull the images, write to the log group, read the given secrets | `execution_policy_arns` |
 | `<service>-ecs-release` | ECS | Change only the given listener rules, their listeners and target groups, call only the given functions, use the key only for volumes. With an EBS volume also the AWS policy `AmazonECSInfrastructureRolePolicyForVolumes` | `infrastructure_policy_arns` |
 | `<service>-ecs-deployer` | Your pipeline | Make versions of this task definition, release this service, push to the given repositories | `deployer.managed_policy_arns` |
@@ -381,7 +440,7 @@ Checked with provider 6.75.0 on 2026-12-25.
 
 `*` as a resource: `ecr:GetAuthorizationToken`, `ecs:DescribeTaskDefinition`, `logs:DescribeLogGroups`, `elasticloadbalancing:Describe...`, `ec2:Describe...` for VPC Lattice and the four `ssmmessages` actions of the shell, because AWS has no resource for them.
 
-#### Key policy
+### Key policy
 
 | Who | Rights | Condition |
 | --- | --- | --- |
@@ -405,7 +464,7 @@ service_principals = {
 - A multi-Region key (`mrk-`) is refused: Fargate does not take it.
 - A new key counts for new copies. Keep the old one until all copies are new.
 
-#### Baseline features
+### Baseline features
 
 | Feature | Behaviour |
 | --- | --- |
@@ -421,7 +480,7 @@ service_principals = {
 | Secrets | Only ARNs, and none is created. A copy gets the value when it starts: **after a change of the secret start a new release.** |
 | Cost | The cluster is free. You pay for [Fargate](https://aws.amazon.com/fargate/pricing/) or [servers](https://aws.amazon.com/ec2/pricing/) while copies run, twice as much during a release. Container Insights and alarms cost extra. |
 
-#### Alarms
+### Alarms
 
 One entry in `alarms` for all services and servers. Average over 5 minutes, three times in a row.
 
@@ -437,7 +496,7 @@ One entry in `alarms` for all services and servers. Average over 5 minutes, thre
 
 Errors and slow answers are numbers of the load balancer: use the alarms of `network/load-balancer`, also for `release.alarm_names`.
 
-#### Alerts
+### Alerts
 
 | Event | When |
 | --- | --- |
@@ -451,7 +510,7 @@ Errors and slow answers are numbers of the load balancer: use the alarms of `net
 
 The topic must allow `events.amazonaws.com`. With `services` an alert has only events of these services.
 
-#### Lifecycle and Recreation
+### Lifecycle and Recreation
 
 | Change | What happens |
 | --- | --- |
@@ -474,7 +533,7 @@ The topic must allow `events.amazonaws.com`. With `services` an alert has only e
 - **Old versions of a task definition stay in AWS**, also after a destroy. They cost nothing, and a way back needs them.
 - Coming from an older version of this module: inputs and names are new. Make the new cluster beside the old one and move the users.
 
-#### If something fails
+### If something fails
 
 | You see | Reason | Do |
 | --- | --- | --- |
@@ -482,7 +541,7 @@ The topic must allow `events.amazonaws.com`. With `services` an alert has only e
 | `ResourceInitializationError` | A secret, its key or the log group cannot be reached | `secrets_kms_key_arns`, endpoints, key policy |
 | No copy starts on Fargate, with a KMS error | Key policy | See [Key policy](#key-policy) |
 | `exec format error` | Image and `architecture` do not match | Build the image for `arm64`, or set `x86_64` |
-| Copies do not start in the zone `use1-az3` | [Fargate has no ARM](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/ecs-arm64.html) and no EBS volumes there | Subnets in other zones of `us-east-1` |
+| The plan names the zone `use1-az3` and stops, or copies with an EBS volume do not start there | [Fargate has no ARM](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/ecs-arm64.html) and no EBS volumes there. Its letter, such as `us-east-1c`, differs in every account | Subnets in other zones of `us-east-1`, or `x86_64` |
 | `Read-only file system` | The app writes outside its volumes | A volume and a mount for this folder |
 | Copies stop shortly after the start | The health check of the load balancer fails | Raise `health_check_grace_seconds`; look at path and security group |
 | `You've reached the limit on the number of vCPUs` | New accounts have only 6 vCPUs on Fargate | Raise the quota |
@@ -494,11 +553,11 @@ The topic must allow `events.amazonaws.com`. With `services` an alert has only e
 
 [Quotas](https://docs.aws.amazon.com/general/latest/gr/ecs-service.html): **6 vCPUs on Fargate and 6 on Fargate Spot in a new account, can be raised.** Fixed: 5,000 services in a cluster, 5,000 copies of a service, 10 containers in a copy, 5 target groups for a service, 300 services in a namespace, 20 capacity providers in a cluster (Fargate takes 2).
 
-#### Sandbox test
+### Sandbox test
 
 `tests/sandbox` makes a VPC, a key, a cluster and small apps on Fargate: a blue/green release with a pause, an EBS volume, a shell, a queue with 0 copies, then a rolling release with a schedule, and at last managed servers with a daemon. A person runs it, only in `us-east-1`, because the zones are in the file. Old task definitions, the service-linked roles, a key that is waiting for deletion, and perhaps the log group of Container Insights stay. It does not test: load balancers, VPC Lattice, own servers and a pipeline.
 
-#### AWS references
+### AWS references
 
 [Releases](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/deployment-type-blue-green.html), [canary](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/canary-deployment.html), [linear](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/deployment-type-linear.html), [hooks](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/deployment-lifecycle-hooks.html), [scaling](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/service-auto-scaling.html), [requests and blue/green](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/service-autoscaling-targettracking.html), [scaling by queue](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/service-autoscaling-queue.html), [forecast](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/predictive-auto-scaling.html), [roles for load balancers](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/AmazonECSInfrastructureRolePolicyForLoadBalancers.html), [EBS volumes](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/ebs-volumes.html), [shell](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/ecs-exec.html), [zones](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/service-rebalancing.html).
 
@@ -511,356 +570,18 @@ The topic must allow `events.amazonaws.com`. With `services` an alert has only e
 
 Tested with Terraform 1.17.3 and provider 6.75.0, without AWS: the sandbox test has not run yet. Checked on 2026-12-25: the module uses nothing that is deprecated in the provider or on the AWS lists of retired services.
 
-## Usage Examples
+## Usage Example
 
-### Minimal Working Example
-
-```hcl
-provider "aws" {
-  region = "eu-west-1"
-}
-
-module "ecs" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/compute/ecs?ref=<version>"
-
-  application = "shop"
-  environment = "dev"
-  name        = "main"
-  kms_key_arn = "arn:aws:kms:eu-west-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
-
-  network = {
-    subnet_ids         = ["subnet-0123456789abcdef0", "subnet-0123456789abcdef1"]
-    security_group_ids = ["sg-0123456789abcdef0"]
-  }
-
-  services = {
-    web = {
-      image          = "111122223333.dkr.ecr.eu-west-1.amazonaws.com/shop/web:1.4.0"
-      port           = 8080
-      load_balancers = { main = { target_group_arn = "arn:aws:elasticloadbalancing:eu-west-1:111122223333:targetgroup/web/0123456789abcdef" } }
-    }
-  }
-}
-```
-
-### Complete Production Example
+The code: [`examples/main.tf`](examples/main.tf).
 
 A website with canary releases behind a load balancer, a worker that a queue starts and stops, and an API on managed servers that a pipeline releases. The certificate, the secret, the namespace, the function and the Auto Scaling group exist already.
-
-```hcl
-provider "aws" {
-  region = "eu-west-1"
-}
-
-module "kms" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "main"
-
-  service_principals = {
-    fargate = {
-      service            = "fargate.amazonaws.com"
-      actions            = ["kms:GenerateDataKeyWithoutPlaintext", "kms:CreateGrant"]
-      encryption_context = { "aws:ecs:clusterAccount" = "111122223333", "aws:ecs:clusterName" = "shop-prod-main" }
-      grant_operations   = ["Decrypt"]
-    }
-    alarms = {
-      service         = "cloudwatch.amazonaws.com"
-      actions         = ["kms:GenerateDataKey", "kms:Decrypt"]
-      source_accounts = ["111122223333"]
-    }
-    alerts = {
-      service            = "events.amazonaws.com"
-      actions            = ["kms:GenerateDataKey", "kms:Decrypt"]
-      encryption_context = { "aws:sns:topicArn" = "arn:aws:sns:eu-west-1:111122223333:shop-prod-ops" }
-    }
-  }
-
-  key_policy_statements = {
-    logs = {
-      principals = { Service = ["logs.eu-west-1.amazonaws.com"] }
-      actions    = ["kms:Encrypt", "kms:Decrypt", "kms:ReEncryptFrom", "kms:ReEncryptTo", "kms:GenerateDataKey", "kms:GenerateDataKeyWithoutPlaintext", "kms:DescribeKey"]
-      conditions = [{
-        test     = "ArnLike"
-        variable = "kms:EncryptionContext:aws:logs:arn"
-        values   = ["arn:aws:logs:eu-west-1:111122223333:log-group:/aws/ecs/shop-prod-main/*", "arn:aws:logs:eu-west-1:111122223333:log-group:/aws/ecs/containerinsights/shop-prod-main/*"]
-      }]
-    }
-  }
-}
-
-module "vpc" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/vpc?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "main"
-  cidr_block  = "10.0.0.0/16"
-  encryption  = "aws_key"
-
-  subnets = {
-    public = {
-      type        = "public"
-      cidr_blocks = { "eu-west-1a" = "10.0.0.0/24", "eu-west-1b" = "10.0.1.0/24" }
-    }
-    private = {
-      type        = "private"
-      cidr_blocks = { "eu-west-1a" = "10.0.10.0/24", "eu-west-1b" = "10.0.11.0/24" }
-    }
-  }
-}
-
-#trivy:ignore:AWS-0104 #trivy:ignore:AWS-0107
-module "balancer_security_group" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/security-group?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "balancer"
-  vpc_id      = module.vpc.id
-  ingress     = { https = { cidr_ipv4 = "0.0.0.0/0", from_port = 443, to_port = 443, description = "Users" } }
-  egress      = { apps = { cidr_ipv4 = "10.0.10.0/23", from_port = 8080, to_port = 8080, description = "Web app" } }
-}
-
-#trivy:ignore:AWS-0104
-module "apps_security_group" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/security-group?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "apps"
-  vpc_id      = module.vpc.id
-
-  ingress = {
-    balancer = { security_group_id = module.balancer_security_group.id, from_port = 8080, to_port = 8080 }
-    apps     = { self = true, from_port = 8080, to_port = 8080 }
-  }
-
-  egress = {
-    https = { cidr_ipv4 = "0.0.0.0/0", from_port = 443, to_port = 443, description = "Images, logs and AWS APIs" }
-    apps  = { self = true, from_port = 8080, to_port = 8080 }
-  }
-}
-
-#trivy:ignore:AWS-0053
-module "load_balancer" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/load-balancer?ref=<version>"
-
-  application        = "shop"
-  environment        = "prod"
-  name               = "web"
-  type               = "application"
-  public             = true
-  subnet_ids         = module.vpc.subnet_ids["public"]
-  security_group_ids = [module.balancer_security_group.id]
-  vpc_id             = module.vpc.id
-  certificate_arn    = "arn:aws:acm:eu-west-1:111122223333:certificate/0a1b2c3d-0a1b-4c2d-8e3f-0a1b2c3d4e5f"
-
-  target_groups = {
-    web_a = { port = 8080, health_path = "/health" }
-    web_b = { port = 8080, health_path = "/health" }
-  }
-
-  listeners = {
-    https = {
-      port     = 443
-      response = { status = 404, body = "Not found" }
-
-      rules = {
-        web = {
-          priority        = 20
-          hosts           = ["shop.example.com"]
-          forward_weights = { web_a = 100, web_b = 0 }
-          ecs_release     = true
-        }
-        test = {
-          priority    = 10
-          hosts       = ["test.shop.example.com"]
-          forward_to  = "web_b"
-          ecs_release = true
-        }
-      }
-    }
-  }
-}
-
-module "orders" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sqs?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "orders"
-  kms_key_arn = module.kms.arn
-}
-
-module "ops" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "ops"
-  kms_key_arn = module.kms.arn
-  publishers  = { alarms = "arn:aws:cloudwatch:eu-west-1:111122223333:alarm:*" }
-
-  policy_statements = {
-    EventBridge = {
-      actions            = ["SNS:Publish"]
-      service_principals = ["events.amazonaws.com"]
-      conditions         = [{ test = "StringEquals", variable = "aws:SourceAccount", values = ["111122223333"] }]
-    }
-  }
-}
-
-module "ecs" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/compute/ecs?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "main"
-  tags        = { Team = "shop" }
-  kms_key_arn = module.kms.arn
-
-  network = {
-    subnet_ids         = module.vpc.subnet_ids["private"]
-    security_group_ids = [module.apps_security_group.id]
-  }
-
-  cluster = {
-    default_capacity      = { fargate = {} }
-    container_insights    = "basic"
-    shell_logs            = true
-    log_retention_in_days = 30
-    namespace             = { arn = "arn:aws:servicediscovery:eu-west-1:111122223333:namespace/ns-0123456789abcdef" }
-  }
-
-  managed_servers = {
-    general = {
-      subnet_ids         = module.vpc.subnet_ids["private"]
-      security_group_ids = [module.apps_security_group.id]
-      idle_seconds       = 600
-    }
-  }
-
-  own_servers = {
-    special = {
-      auto_scaling_group_arn = "arn:aws:autoscaling:eu-west-1:111122223333:autoScalingGroup:0a1b2c3d-0a1b-4c2d-8e3f-0a1b2c3d4e5f:autoScalingGroupName/shop-prod-servers"
-      target_percent         = 90
-    }
-  }
-
-  daemons = {
-    metrics = {
-      image        = "public.ecr.aws/cloudwatch-agent/cloudwatch-agent:latest"
-      host_folders = { proc = { host_path = "/proc", path = "/rootfs/proc" } }
-    }
-  }
-
-  services = {
-    web = {
-      image                 = "111122223333.dkr.ecr.eu-west-1.amazonaws.com/shop/web:1.4.0"
-      port                  = 8080
-      vcpus                 = 0.5
-      memory_mib            = 1024
-      environment_variables = { LOG_LEVEL = "info", CATALOG_URL = "http://catalog:8080" }
-      secrets               = { DATABASE_LOGIN = "arn:aws:secretsmanager:eu-west-1:111122223333:secret:shop-prod-web-AbCdEf" }
-      health_check          = { command = ["CMD-SHELL", "curl -f http://localhost:8080/health || exit 1"] }
-      volumes               = { tmp = {} }
-      mounts                = { tmp = { path = "/tmp" } }
-      service_connect       = {}
-
-      load_balancers = {
-        main = {
-          target_group_arn = module.load_balancer.target_group_arns["web_a"]
-          release = {
-            other_target_group_arn = module.load_balancer.target_group_arns["web_b"]
-            listener_rule_arn      = module.load_balancer.listener_rule_arns["https/web"]
-            test_listener_rule_arn = module.load_balancer.listener_rule_arns["https/test"]
-          }
-        }
-      }
-
-      release = {
-        type             = "canary"
-        canary_percent   = 10
-        wait_minutes     = 15
-        keep_old_minutes = 30
-        alarm_names      = ["shop-prod-web-load-balancer-target_errors"]
-        hooks = {
-          check   = { stages = ["after_test_traffic"], lambda_arn = "arn:aws:lambda:eu-west-1:111122223333:function:shop-prod-release-check:live" }
-          approve = { stages = ["before_traffic"], pause = { timeout_minutes = 120 } }
-        }
-      }
-
-      copies = { min = 2, max = 20 }
-      scaling = {
-        cpu       = 60
-        memory    = 75
-        forecast  = "watch"
-        schedules = { opening = { expression = "cron(0 7 * * ? *)", timezone = "Europe/Dublin", min = 4, max = 20 }, closing = { expression = "cron(0 22 * * ? *)", timezone = "Europe/Dublin", min = 2, max = 20 } }
-      }
-    }
-
-    worker = {
-      image                = "111122223333.dkr.ecr.eu-west-1.amazonaws.com/shop/worker:2.0.1"
-      stop_timeout_seconds = 120
-      capacity             = { fargate_spot = {} }
-      inline_policies      = { read-orders = module.orders.consumer_policy_json }
-
-      copies = { min = 0, max = 10 }
-      scaling = {
-        queue     = { name = "shop-prod-orders", messages_per_copy = 50 }
-        schedules = { night = { expression = "cron(0 1 * * ? *)", min = 0, max = 30 }, morning = { expression = "cron(0 6 * * ? *)", min = 0, max = 10 } }
-      }
-    }
-
-    catalog = {
-      image        = "111122223333.dkr.ecr.eu-west-1.amazonaws.com/shop/catalog:3.1.0"
-      port         = 8080
-      ports        = { "8080" = { app_protocol = "http" } }
-      vcpus        = 2
-      memory_mib   = 4096
-      capacity     = { general = {} }
-      read_only    = false
-      shell_access = true
-      volumes      = { index = { ebs = { size_gib = 50 } } }
-      mounts       = { index = { path = "/index" } }
-
-      sidecars = {
-        prepare = {
-          image     = "111122223333.dkr.ecr.eu-west-1.amazonaws.com/shop/catalog-index:3.1.0"
-          essential = false
-          mounts    = { index = { path = "/index" } }
-        }
-      }
-      depends_on = { prepare = "succeeded" }
-
-      service_connect = { endpoints = { catalog = { request_timeout_seconds = 30 } } }
-      release         = { managed_by = "pipeline" }
-      deployer = {
-        principal_arns  = { github = "arn:aws:iam::111122223333:role/github-catalog" }
-        repository_arns = { catalog = "arn:aws:ecr:eu-west-1:111122223333:repository/shop/catalog" }
-      }
-
-      logs = { retention_in_days = 14 }
-    }
-  }
-
-  alarms = { create = true, sns_topic_arn = module.ops.arn, thresholds = { web_running_copies = 2 } }
-  alerts = {
-    problems = { sns_topic_arn = module.ops.arn }
-    releases = { sns_topic_arn = module.ops.arn, services = ["web"], events = ["release_waiting", "release_done"] }
-  }
-}
-```
 
 ## Inputs Specification
 
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | --- |
 | `application` | First part of every name. A change makes everything new. | `string` | **Required** | Yes |
-| `environment` | `dev`, `staging` or `prod`. Only a label. | `string` | **Required** | Yes |
+| `environment` | `sandbox`, `dev`, `test`, `qa`, `uat`, `staging`, `preprod` or `prod`. Only a label. | `string` | **Required** | Yes |
 | `name` | Last part of every name, also of the cluster. | `string` | **Required** | Yes |
 | `tags` | More tags, at most 46, also for servers, copies and disks. | `map(string)` | `{}` | No |
 | `network` | `{ subnet_ids, security_group_ids, one_zone = false }` for all services. Each can have its own. | `object({...})` | `null` | No |

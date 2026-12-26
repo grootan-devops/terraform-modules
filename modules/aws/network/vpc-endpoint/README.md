@@ -9,7 +9,45 @@ The free gateway endpoints for S3, S3 Express and DynamoDB are not here: `networ
 With only the required inputs it creates nothing. Add entries to `endpoints`. Each endpoint then has private DNS where
 the service has a private name, and a policy that allows only your own account.
 
-### Architecture & Managed Resources
+## At a glance
+
+| Fact | Value |
+| --- | --- |
+| Layer | `network` |
+| Create it | One call for each VPC, or one central VPC that serves many |
+| Price while idle | Each interface endpoint by the hour, for each zone |
+
+## Connects to
+
+| Input | From | What for |
+| --- | --- | --- |
+| `vpc_id` | `network/vpc` `id` | The network that gets the private paths |
+| `subnet_ids` | `network/vpc` `subnet_ids` | A private tier. Each subnet has a price |
+| `security_group.allowed_security_group_ids[*]` | `network/security-group` `id` | Apps that may use the endpoints |
+| `security_group.allowed_cidr_blocks[*]` | `network/vpc` `cidr_block` | Or a whole address range |
+| `endpoints[*].security_group_ids[*]` | `network/security-group` `id` | An own group for one endpoint |
+| `endpoints[*].service_name` | `database/dsql` `vpc_endpoint_service_name`, `network/vpc-endpoint-service` `service_name` | A service of another team or a partner, or the private address of a DSQL cluster |
+| `endpoints[*].service_network.arn` | `network/vpc-lattice` `service_network_arn` | All services of a Lattice network |
+| `endpoints[*].fixed_ips[*].subnet_id` | `network/vpc` `subnet_ids_by_zone` | An address that never changes |
+| `instance_connect.subnet_id` | `network/vpc` `subnet_ids` | Login to servers without a public address |
+| `instance_connect.target_security_group_ids[*]` | `network/security-group` `id` | Servers that you may log in to |
+| `opensearch_endpoints[*].arn` | `analytics/opensearch/domain` `arn`, `analytics/opensearch/ingestion` `arn` | OpenSearch of another account or VPC |
+| `redshift_endpoints[*].cluster_name` | `analytics/redshift` `id` | A Redshift cluster of another account |
+| `notifications.sns_topic_arn` | `integration/sns` `arn` | Who hears of new connections |
+| `alarms.sns_topic_arn` | `integration/sns` `arn` | Who gets the alarms |
+
+## Used by
+
+| Output | Goes to |
+| --- | --- |
+| `arns` | `network/route53/profile` `vpc_endpoints` |
+| `ids` | `analytics/opensearch/serverless` `network.vpc_endpoint_ids`, `integration/api-gateway/rest` `endpoint.vpc_endpoints[*]`, `integration/ses/receiving` `connection.vpc_endpoint.id`, `network/traffic-mirror` `targets[*].gateway_load_balancer_endpoint_id`, `network/vpc-endpoint-service` `accept_connections[*]` |
+
+## Values by environment
+
+The list of endpoints is the same in every environment, so that a missing one shows up in dev. To save money give `subnet_ids` one zone in dev and uat, two or more in preprod and prod. `gateway_endpoints` of `network/vpc` are free: use them for S3 and DynamoDB.
+
+## Architecture & Managed Resources
 
 ```mermaid
 flowchart LR
@@ -30,6 +68,8 @@ flowchart LR
 | Resource | Created | Controlled by |
 | --- | --- | --- |
 | `aws_vpc_endpoint.this["<key>"]` | One per entry | `endpoints` |
+| `aws_opensearch_vpc_endpoint.this["<label>"]`, `aws_osis_pipeline_endpoint.this["<label>"]` | One per entry | `opensearch_endpoints` |
+| `aws_redshift_endpoint_access.this["<label>"]` with its `aws_redshift_subnet_group` | One per entry | `redshift_endpoints` |
 | `module.security_group[0]` (`network/security-group`) | When an Interface or ServiceNetwork endpoint has no own group and `security_group.ids` is empty | `security_group` |
 | `aws_ec2_instance_connect_endpoint.this[0]` | When asked | `instance_connect` |
 | `module.instance_connect_security_group[0]` | With `instance_connect` without `security_group_ids` | `instance_connect` |
@@ -38,7 +78,7 @@ flowchart LR
 
 Each endpoint has the `Name` tag `<application>-<environment>-<name>-<key>`.
 
-#### Choosing inputs
+### Choosing inputs
 
 | You need | Use |
 | --- | --- |
@@ -52,7 +92,7 @@ Each endpoint has the `Name` tag `<application>-<environment>-<name>-<key>`.
 | S3 or DynamoDB from inside the VPC | `network/vpc`, `gateway_endpoints`. It is free |
 | S3 from your offices over VPN or Direct Connect | `{ service = "s3" }` here, and the gateway endpoint in `network/vpc` |
 
-#### Fields of an endpoint
+### Fields of an endpoint
 
 | Field | Meaning | Default |
 | --- | --- | --- |
@@ -76,7 +116,7 @@ Each endpoint has the `Name` tag `<application>-<environment>-<name>-<key>`.
 
 Use one subnet in each Availability Zone, two or more for production. AWS refuses two subnets of the same zone.
 
-#### Service names
+### Service names
 
 - `service = "ssm"`, `"ssmmessages"`, `"logs"`, `"ecr.api"`, `"ecr.dkr"`, `"sts"`, `"secretsmanager"`, `"kms"`, `"s3"`.
   The [list of AWS](https://docs.aws.amazon.com/vpc/latest/privatelink/aws-services-privatelink-support.html) has them all.
@@ -92,7 +132,7 @@ Use one subnet in each Availability Zone, two or more for production. AWS refuse
 The module looks up each Interface service in AWS at plan (`data.aws_vpc_endpoint_service`). The lookup says whether the
 service has a private DNS name and supports policies. A wrong name, or a partner that did not allow you, fails here.
 
-#### Endpoint policy
+### Endpoint policy
 
 A policy limits who can use the endpoint and for what. It gives no permission by itself: IAM must still allow it.
 
@@ -100,8 +140,8 @@ Without `policy`, an Interface endpoint of a service that supports policies gets
 
 | Case | Allows |
 | --- | --- |
-| Without `organization_id` | Principals of this account |
-| With `organization_id` | Principals of the organization |
+| Without `organization_ids` | Principals of this account |
+| With `organization_ids` | Principals of these organizations |
 | `sts` | Also `AssumeRoleWithSAML` and `AssumeRoleWithWebIdentity` for roles of the account or organization |
 | `execute-api`, `appsync-api`, `cognito-idp`, `cognito-identity` | **No policy is sent** (full access) |
 | Services without policy support, such as most partner and own services | No policy is sent |
@@ -116,7 +156,7 @@ The resources are not limited, because AWS services read buckets and documents t
   your VPC (`private_dns.inbound_only = false`), those downloads can be refused. Keep the gateway endpoint of
   `network/vpc` for the VPC, or give your own `policy`.
 - **Credentials of other accounts are refused**, such as keys that a partner gave you. Give your own `policy`.
-- **Central endpoints:** set `organization_id`, or the other accounts are refused.
+- **Central endpoints:** set `organization_ids`, or the other accounts are refused.
 - **STS:** the extra statement keeps sign-in with OIDC and SAML working, such as IAM roles for service accounts on EKS
   ([AWS example](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_sts_vpc_endpoint_policies.html)).
 - **API Gateway, AppSync and Cognito** get no default, because their clients often send a token or nothing, which AWS
@@ -128,7 +168,7 @@ The resources are not limited, because AWS services read buckets and documents t
 To go from the default back to full access, set `policy` to a full access policy. `default_policy = false` on an existing
 endpoint sends nothing, and AWS keeps the old policy.
 
-#### Private DNS
+### Private DNS
 
 With private DNS, the normal name of the service, such as `ssm.us-east-1.amazonaws.com`, leads to your endpoint. No app
 needs a change. The VPC needs DNS support and DNS hostnames (`network/vpc` turns both on).
@@ -146,7 +186,7 @@ needs a change. The VPC needs DNS support and DNS hostnames (`network/vpc` turns
 - Without a gateway endpoint, set `inbound_only = false`, and remember the side effects of the policy.
 - AWS refuses two endpoints of the same service with private DNS in one VPC.
 
-#### Central endpoints for many VPCs
+### Central endpoints for many VPCs
 
 One hub VPC holds the endpoints, and other VPCs reach them over a transit gateway. You pay the endpoints once.
 
@@ -164,7 +204,7 @@ module "endpoints" {
   name            = "central"
   vpc_id          = module.hub_vpc.id
   subnet_ids      = module.hub_vpc.subnet_ids["private"]
-  organization_id = "o-exampleorgid"
+  organization_ids = ["o-exampleorgid"]
 
   security_group = {
     allowed_cidr_blocks = { hub = "10.0.0.0/16", spoke = "10.1.0.0/16" }
@@ -228,7 +268,19 @@ module "spoke_attachment" {
   `existing_zone` and `vpcs`.
 - S3 has many names under its own domain (bucket names). The zone then also needs a `*` record.
 
-#### Security group
+### OpenSearch and Redshift of another account
+
+These two services have their own kind of endpoint. The owner allows your account first, then you make the path in your VPC:
+
+| Service | The owner sets | You set |
+| --- | --- | --- |
+| OpenSearch domain | `clients` and `vpc_endpoint_accounts` of `analytics/opensearch/domain` | `opensearch_endpoints` with its `arn` |
+| OpenSearch ingestion pipeline | `allowed_account_ids` of `analytics/opensearch/ingestion` | `opensearch_endpoints` with its `arn`. Your apps use the address of the owner |
+| Redshift cluster | `cluster.endpoint_accounts` of `analytics/redshift` | `redshift_endpoints`, with a security group that lets your apps in on the port of the cluster |
+
+The addresses are in the output `data_endpoint_addresses`.
+
+### Security group
 
 One group for all endpoints of the call. It allows only inbound 443, only from what you name, and no outbound traffic.
 
@@ -238,7 +290,7 @@ One group for all endpoints of the call. It allows only inbound 443, only from w
 - A `Resource` endpoint listens on the port of the resource, such as 5432. It needs its own `security_group_ids` or
   `security_group.ids`. So does a `ServiceNetwork` endpoint that serves other ports than 443.
 
-#### Instance Connect
+### Instance Connect
 
 - AWS allows one EC2 Instance Connect endpoint per VPC and five per Region, with 20 open connections each.
 - The group of the module allows only outbound traffic on `ports` to your targets. The instances must allow the group
@@ -247,19 +299,19 @@ One group for all endpoints of the call. It allows only inbound 443, only from w
 - `preserve_client_ip` is off: instances see the address of the endpoint. On, their group must allow the address of
   each client, and only IPv4 works.
 
-#### Accounts and Regions
+### Accounts and Regions
 
 | Need | How |
 | --- | --- |
 | Create it in another account | One call for each VPC: `providers = { aws = aws.<alias> }`. In a subnet that is shared with you, AWS does not let you create endpoints: the VPC owner does it |
-| Use it from another account | Over a transit gateway or peering, see [Central endpoints](#central-endpoints-for-many-vpcs), with `organization_id`. In shared subnets the accounts use the endpoints of the owner |
+| Use it from another account | Over a transit gateway or peering, see [Central endpoints](#central-endpoints-for-many-vpcs), with `organization_ids`. In shared subnets the accounts use the endpoints of the owner |
 | Create it in another Region | `providers = { aws = aws.<alias> }` |
 | Copy it to other Regions | Not needed: one call for each Region, or `service_region` for a service of another Region |
 
 `Resource` and `ServiceNetwork` endpoints for another account: the owner shares with `security/ram`, you accept if AWS
 asks, and then give the full ARN.
 
-#### Argument coverage
+### Argument coverage
 
 Every argument of `aws_vpc_endpoint` and `aws_ec2_instance_connect_endpoint` in `hashicorp/aws` v6.75.0.
 
@@ -276,7 +328,7 @@ Every argument of `aws_vpc_endpoint` and `aws_ec2_instance_connect_endpoint` in 
 **Not covered:** endpoints of type `Tunnel` (only for clients that send GENEVE), Route 53 Profiles (`network/route53/profile`), the
 association resources of the provider (the module sets subnets and groups on the endpoint).
 
-#### What this module cannot set
+### What this module cannot set
 
 Checked with `hashicorp/aws` 6.75.0 on 2026-12-23.
 
@@ -284,7 +336,7 @@ Checked with `hashicorp/aws` 6.75.0 on 2026-12-23.
 | --- | --- |
 | "Private DNS only for inbound endpoint" for DynamoDB. The provider sends it only for S3 | Console or `aws ec2 modify-vpc-endpoint` |
 
-### Security & Compliance Guardrails
+## Security & Compliance Guardrails
 
 - **Nothing is open by default.** The group allows only what you name, and only 443.
 - **Only your account or organization** by default, see [Endpoint policy](#endpoint-policy) and its exceptions.
@@ -292,7 +344,7 @@ Checked with `hashicorp/aws` 6.75.0 on 2026-12-23.
 - **Wrong input fails at plan:** a gateway type, two targets, a policy on a type without policies, a subnet count that
   AWS refuses, a group that nothing uses.
 
-#### Baseline features
+### Baseline features
 
 | Feature | Behaviour |
 | --- | --- |
@@ -308,7 +360,7 @@ Checked with `hashicorp/aws` 6.75.0 on 2026-12-23.
 | Secrets | None. |
 | Cost | Nothing without `endpoints`. See [Cost](#cost). |
 
-#### Alarms
+### Alarms
 
 Off by default. `alarms = { create = true, sns_topic_arn = ... }`. Keys are `<endpoint key>_<alarm>`.
 
@@ -318,7 +370,7 @@ Off by default. `alarms = { create = true, sns_topic_arn = ... }`. Keys are `<en
 | `<key>_rst_packets_received` | Interface, GatewayLoadBalancer | `AWS/PrivateLinkEndpoints` `RstPacketsReceived` | None: only with a threshold. Same Region only |
 | `<key>_packets_dropped` | Resource, ServiceNetwork | `AWS/VpcLattice` `PacketsDropped` | 1 in each of 3 periods of 5 minutes |
 
-#### Notifications
+### Notifications
 
 `notifications = { sns_topic_arn = ... }` sends `Connect`, `Accept`, `Reject` and `Delete` events of the Interface and
 GatewayLoadBalancer endpoints. The topic must be in the same Region, and must allow `vpce.amazonaws.com` to publish. A
@@ -336,7 +388,7 @@ Tested with Terraform 1.17.3 and provider 6.75.0, without AWS: the sandbox test 
 
 The role that applies also needs `ec2:DescribeVpcEndpointServices`.
 
-#### Cost
+### Cost
 
 | Item | Billed |
 | --- | --- |
@@ -348,37 +400,9 @@ The role that applies also needs `ec2:DescribeVpcEndpointServices`.
 
 Prices: [PrivateLink](https://aws.amazon.com/privatelink/pricing/), [VPC Lattice](https://aws.amazon.com/vpc/lattice/pricing/).
 
-## Usage Examples
+## Usage Example
 
-### Minimal Working Example
-
-```hcl
-provider "aws" {
-  region = "us-east-1"
-}
-
-module "endpoints" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/vpc-endpoint?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "network"
-
-  vpc_id     = "vpc-0123456789abcdef0"
-  subnet_ids = ["subnet-0123456789abcdef0", "subnet-0123456789abcdef1"]
-
-  security_group = {
-    allowed_cidr_blocks = { vpc = "10.0.0.0/16" }
-  }
-
-  endpoints = {
-    ssm         = { service = "ssm" }
-    ssmmessages = { service = "ssmmessages" }
-  }
-}
-```
-
-### Complete Production Example
+The code: [`examples/main.tf`](examples/main.tf).
 
 Every input, in one account. It creates a VPC with the S3 gateway endpoint, security groups, an encrypted
 topic and every endpoint type.
@@ -390,268 +414,19 @@ the same organization.
 These cannot be combined: `security_group.ids` with `security_group.allowed_*`; `instance_connect.security_group_ids`
 with `instance_connect.target_*`; `service` with `service_name`.
 
-```hcl
-provider "aws" {
-  region = "us-east-1"
-}
-
-data "aws_caller_identity" "current" {}
-
-module "vpc" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/vpc?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "main"
-  cidr_block  = "10.0.0.0/16"
-  encryption  = "aws_key"
-
-  subnets = {
-    private = {
-      type        = "private"
-      cidr_blocks = { "us-east-1a" = "10.0.10.0/24", "us-east-1b" = "10.0.11.0/24" }
-    }
-    inspection = {
-      type        = "isolated"
-      cidr_blocks = { "us-east-1a" = "10.0.20.0/28" }
-    }
-    admin = {
-      type        = "private"
-      cidr_blocks = { "us-east-1a" = "10.0.30.0/28" }
-    }
-  }
-
-  gateway_endpoints = {
-    s3 = { enabled = true }
-  }
-}
-
-module "app_security_group" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/security-group?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "app"
-  vpc_id      = module.vpc.id
-
-  egress = {
-    vpc = { cidr_ipv4 = "10.0.0.0/16", from_port = 443 }
-  }
-}
-
-module "database_security_group" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/security-group?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "orders-db-endpoint"
-  vpc_id      = module.vpc.id
-
-  ingress = {
-    app = { security_group_id = module.app_security_group.id, from_port = 5432 }
-  }
-}
-
-module "topic_key" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "network-events"
-
-  service_principals = {
-    vpce = {
-      service         = "vpce.amazonaws.com"
-      actions         = ["kms:GenerateDataKey", "kms:Decrypt"]
-      source_accounts = [data.aws_caller_identity.current.account_id]
-    }
-    alarms = {
-      service         = "cloudwatch.amazonaws.com"
-      actions         = ["kms:GenerateDataKey", "kms:Decrypt"]
-      source_accounts = [data.aws_caller_identity.current.account_id]
-    }
-  }
-}
-
-module "topic" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "network-events"
-  kms_key_arn = module.topic_key.arn
-
-  publishers = {
-    alarms = "arn:aws:cloudwatch:us-east-1:${data.aws_caller_identity.current.account_id}:alarm:*"
-  }
-
-  policy_statements = {
-    AllowPrivateLink = {
-      actions            = ["SNS:Publish"]
-      service_principals = ["vpce.amazonaws.com"]
-      conditions = [
-        { test = "StringEquals", variable = "aws:SourceAccount", values = [data.aws_caller_identity.current.account_id] },
-      ]
-    }
-  }
-}
-
-data "aws_iam_policy_document" "secrets" {
-  statement {
-    actions   = ["secretsmanager:GetSecretValue", "secretsmanager:DescribeSecret"]
-    resources = ["arn:aws:secretsmanager:us-east-1:${data.aws_caller_identity.current.account_id}:secret:shop/*"]
-
-    principals {
-      type        = "*"
-      identifiers = ["*"]
-    }
-
-    condition {
-      test     = "StringEquals"
-      variable = "aws:PrincipalOrgID"
-      values   = ["o-exampleorgid"]
-    }
-  }
-}
-
-module "endpoints" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/vpc-endpoint?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "network"
-
-  tags = {
-    Team = "platform"
-  }
-
-  vpc_id          = module.vpc.id
-  subnet_ids      = module.vpc.subnet_ids["private"]
-  organization_id = "o-exampleorgid"
-
-  security_group = {
-    allowed_cidr_blocks        = { vpc = module.vpc.cidr_block }
-    allowed_ipv6_cidr_blocks   = { lab = "2001:db8:1234:1a00::/56" }
-    allowed_security_group_ids = { app = module.app_security_group.id }
-    allowed_prefix_list_ids    = { offices = "pl-0123456789abcdef0" }
-  }
-
-  endpoints = {
-    ssm         = { service = "ssm" }
-    ssmmessages = { service = "ssmmessages" }
-    ecr_api     = { service = "ecr.api" }
-    ecr_dkr     = { service = "ecr.dkr" }
-    logs        = { service = "logs" }
-    sts         = { service = "sts" }
-
-    secrets = {
-      service            = "secretsmanager"
-      policy             = data.aws_iam_policy_document.secrets.json
-      ip_address_type    = "ipv4"
-      dns_record_ip_type = "ipv4"
-      fixed_ips = {
-        a = { subnet_id = module.vpc.subnet_ids_by_zone["private"]["us-east-1a"], ipv4 = "10.0.10.10" }
-        b = { subnet_id = module.vpc.subnet_ids_by_zone["private"]["us-east-1b"], ipv4 = "10.0.11.10" }
-      }
-    }
-
-    s3 = {
-      service     = "s3"
-      private_dns = { inbound_only = true }
-    }
-
-    iam = {
-      service_name   = "com.amazonaws.iam"
-      service_region = "us-east-1"
-    }
-
-    kms_frankfurt = {
-      service        = "kms"
-      service_region = "eu-central-1"
-    }
-
-    partner = {
-      service_name   = "com.amazonaws.vpce.us-east-1.vpce-svc-0123456789abcdef0"
-      default_policy = false
-      private_dns    = { enabled = false }
-      auto_accept    = false
-    }
-
-    inspection = {
-      type         = "GatewayLoadBalancer"
-      service_name = "com.amazonaws.vpce.us-east-1.vpce-svc-0fedcba9876543210"
-      subnet_ids   = module.vpc.subnet_ids["inspection"]
-    }
-
-    orders_db = {
-      type                   = "Resource"
-      resource_configuration = { arn = "arn:aws:vpc-lattice:us-east-1:444455556666:resourceconfiguration/rcfg-0123456789abcdef0" }
-      security_group_ids     = { database = module.database_security_group.id }
-    }
-
-    shared = {
-      type            = "ServiceNetwork"
-      service_network = { arn = "arn:aws:vpc-lattice:us-east-1:444455556666:servicenetwork/sn-0123456789abcdef0" }
-      private_dns = {
-        enabled    = true
-        preference = "VERIFIED_DOMAINS_AND_SPECIFIED_DOMAINS"
-        domains    = ["*.internal.example.com"]
-      }
-    }
-  }
-
-  instance_connect = {
-    subnet_id                 = module.vpc.subnet_ids["admin"][0]
-    target_cidr_blocks        = { vpc = module.vpc.cidr_block }
-    target_security_group_ids = { app = module.app_security_group.id }
-    ports                     = [22, 3389]
-    preserve_client_ip        = false
-    ip_address_type           = "ipv4"
-  }
-
-  notifications = {
-    sns_topic_arn = module.topic.arn
-    events        = ["Accept", "Reject", "Delete"]
-  }
-
-  alarms = {
-    create        = true
-    sns_topic_arn = module.topic.arn
-    disabled      = ["inspection_packets_dropped"]
-    thresholds = {
-      ssm_rst_packets_received = 100
-      s3_packets_dropped       = 10
-    }
-  }
-}
-
-output "endpoint_ids" {
-  description = "Endpoint ID by key."
-  value       = module.endpoints.ids
-}
-
-output "dns_entries" {
-  description = "DNS names of the endpoints by key."
-  value       = module.endpoints.dns_entries
-}
-
-output "instance_connect_security_group_id" {
-  description = "Group to allow in the security group of the instances."
-  value       = module.endpoints.instance_connect_security_group_id
-}
-```
-
 ## Inputs Specification
 
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | --- |
 | `application` | First part of the name. Letters, digits and `_ . -`, not starting with `sg-`. | `string` | `**Required**` | Yes |
-| `environment` | `dev`, `staging` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
+| `environment` | `sandbox`, `dev`, `test`, `qa`, `uat`, `staging`, `preprod` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
 | `name` | Last part of the name. The full name has at most 123 characters. | `string` | `**Required**` | Yes |
 | `vpc_id` | VPC of the endpoints. A change replaces every endpoint. | `string` | `**Required**` | Yes |
 | `tags` | Extra tags, at most 46. The governance tags always win. | `map(string)` | `{}` | No |
 | `subnet_ids` | Subnets for every endpoint, one per zone. | `list(string)` | `[]` | No |
-| `organization_id` | The default policy then allows the organization instead of the account. | `string` | `null` | No |
+| `organization_ids` | The default policy then allows these organizations instead of the account. | `set(string)` | `[]` | No |
+| `opensearch_endpoints` | Label to `{ arn, subnet_ids = null, security_group_ids = {} }`, for a domain or ingestion pipeline of another account. | `map(object({...}))` | `{}` | No |
+| `redshift_endpoints` | Label to `{ account_id, cluster_name, subnet_ids = null, security_group_ids }`, for a cluster of another account. | `map(object({...}))` | `{}` | No |
 | `endpoints` | Key to endpoint, see [Fields of an endpoint](#fields-of-an-endpoint). | `map(object({...}))` | `{}` | No |
 | `security_group` | `{ ids, allowed_cidr_blocks, allowed_ipv6_cidr_blocks, allowed_security_group_ids, allowed_prefix_list_ids }`, each label to value. | `object({...})` | `{}` | No |
 | `instance_connect` | `{ subnet_id, security_group_ids, target_cidr_blocks, target_ipv6_cidr_blocks, target_security_group_ids, ports = [22], preserve_client_ip = false, ip_address_type }`. | `object({...})` | `null` | No |
@@ -668,6 +443,7 @@ output "instance_connect_security_group_id" {
 | `security_group_id` | Group that the module made, or null. Used in egress rules of the clients. | No |
 | `instance_connect_endpoint_arn` | For `ec2-instance-connect:OpenTunnel` in `security/iam/role`. Null without one. | No |
 | `instance_connect_security_group_id` | Allow it in the group of the instances. Null without one. | No |
+| `data_endpoint_addresses` | Label of `opensearch_endpoints` and `redshift_endpoints` to the address. | No |
 | `alarm_arns` | Alarm key to ARN, for a composite alarm. | No |
 
 There is no single `id` or `arn`: the module manages several endpoints, so they are the maps `ids` and `arns`.
@@ -713,10 +489,10 @@ S3, STS, API Gateway, Secrets Manager, KMS in another Region, Instance Connect, 
 
 ## AWS References
 
-- Interface endpoints: https://docs.aws.amazon.com/vpc/latest/privatelink/create-interface-endpoint.html
-- Endpoint policies: https://docs.aws.amazon.com/vpc/latest/privatelink/vpc-endpoints-access.html
-- S3 private DNS: https://docs.aws.amazon.com/AmazonS3/latest/userguide/privatelink-interface-endpoints.html
-- Resource endpoints: https://docs.aws.amazon.com/vpc/latest/privatelink/privatelink-access-resources.html
-- Service network endpoints: https://docs.aws.amazon.com/vpc/latest/privatelink/privatelink-access-service-networks.html
-- Metrics: https://docs.aws.amazon.com/vpc/latest/privatelink/privatelink-cloudwatch-metrics.html
-- Instance Connect endpoint: https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/connect-with-ec2-instance-connect-endpoint.html
+- Interface endpoints: <https://docs.aws.amazon.com/vpc/latest/privatelink/create-interface-endpoint.html>
+- Endpoint policies: <https://docs.aws.amazon.com/vpc/latest/privatelink/vpc-endpoints-access.html>
+- S3 private DNS: <https://docs.aws.amazon.com/AmazonS3/latest/userguide/privatelink-interface-endpoints.html>
+- Resource endpoints: <https://docs.aws.amazon.com/vpc/latest/privatelink/privatelink-access-resources.html>
+- Service network endpoints: <https://docs.aws.amazon.com/vpc/latest/privatelink/privatelink-access-service-networks.html>
+- Metrics: <https://docs.aws.amazon.com/vpc/latest/privatelink/privatelink-cloudwatch-metrics.html>
+- Instance Connect endpoint: <https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/connect-with-ec2-instance-connect-endpoint.html>

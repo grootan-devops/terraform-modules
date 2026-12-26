@@ -4,7 +4,27 @@ Settings of Amazon ECS that exist once per AWS account and Region. **Call it onc
 
 With only the required inputs it changes nothing. Each setting is its own input, and `null` means: this module does not touch it.
 
-### Architecture & Managed Resources
+## At a glance
+
+| Fact | Value |
+| --- | --- |
+| Layer | `account` |
+| Create it | Once for each account and Region with ECS |
+| Price while idle | None. `container_insights` has a price for each metric |
+
+## Connects to
+
+Nothing: it takes no output of another module.
+
+## Used by
+
+No other module takes an output of this one yet.
+
+## Values by environment
+
+It sets only defaults. `compute/ecs` sets its own for each cluster, so the environments may differ there.
+
+## Architecture & Managed Resources
 
 ```mermaid
 flowchart LR
@@ -27,7 +47,7 @@ flowchart LR
 
 These settings take no names and no tags, so there is no `tags` input. `application`, `environment` and `name` appear only in an error message.
 
-#### Choosing inputs
+### Choosing inputs
 
 | You want | Use | Good to know |
 | --- | --- | --- |
@@ -39,7 +59,7 @@ These settings take no names and no tags, so there is no `tags` input. `applicat
 | More tasks on each own EC2 server | `more_tasks_per_server = true` | Only new servers and certain types. Each gets one more network card, with the **default security group of the VPC** |
 | No lost log lines, whatever it costs | `default_log_mode = "blocking"` | **An app can stop when its logs cannot be sent.** Better set it for the one container that needs it |
 
-#### Update windows for Fargate
+### Update windows for Fargate
 
 `fargate_update_windows = true` only allows the windows. Make the window and connect it by hand; the tag says what it counts for:
 
@@ -52,7 +72,7 @@ aws ec2 associate-instance-event-window --instance-event-window-id <id> \
 
 Other tags are `aws:ecs:serviceArn` for one service, and `aws:ecs:fargateTask` with the value `true` for all tasks. A window needs at least 4 hours a week, in parts of at least 2 hours. AWS tries to stay inside it, but does not promise it.
 
-#### Destroy and removing a setting
+### Destroy and removing a setting
 
 AWS cannot delete these settings. When you remove an input or destroy the module, the provider writes a fixed value, **not the one from before**:
 
@@ -66,7 +86,7 @@ AWS cannot delete these settings. When you remove an input or destroy the module
 
 To give a setting away without a change, run `terraform state rm 'module.<name>.aws_ecs_account_setting_default.this["<setting>"]'` before the input is removed.
 
-#### Accounts and Regions
+### Accounts and Regions
 
 | Need | How |
 | --- | --- |
@@ -75,7 +95,7 @@ To give a setting away without a change, run `terraform state rm 'module.<name>.
 | Create it in another Region | One call for each Region: `providers = { aws = aws.<alias> }` |
 | Copy it to other Regions | Not supported by AWS: every Region has its own settings |
 
-#### Argument coverage
+### Argument coverage
 
 | Argument of `aws_ecs_account_setting_default` | Input |
 | --- | --- |
@@ -83,7 +103,7 @@ To give a setting away without a change, run `terraform state rm 'module.<name>.
 | `value` | The value of that input |
 | `region` | Not an input: the Region of the provider |
 
-#### What this module cannot set
+### What this module cannot set
 
 Checked with provider 6.75.0 on 2026-12-25.
 
@@ -97,18 +117,18 @@ Checked with provider 6.75.0 on 2026-12-25.
 - `serviceLongArnFormat`, `taskLongArnFormat` and `containerInstanceLongArnFormat`: the long names of resources are always on since April 2021.
 - `tagResourceAuthorization`: the check of `ecs:TagResource` when something is made with tags is on for all accounts since 29 March 2024, and AWS took the setting away.
 
-#### What Terraform does not show
+### What Terraform does not show
 
 - A setting that a user or role has for itself. If the role that runs Terraform has one, the plan shows that value and not the one of the account.
 - Clusters, tasks and servers from before a change. They keep what they had.
 
-### Security & Compliance Guardrails
+## Security & Compliance Guardrails
 
 - **Nothing changes without an input.** No default turns something on, off or paid.
 - FIPS outside GovCloud is refused at plan, because AWS does not offer it there.
 - Only administrators should have `ecs:PutAccountSettingDefault`. Everybody with `ecs:PutAccountSetting` can set a value for themselves.
 
-#### Baseline features
+### Baseline features
 
 | Feature | Behaviour |
 | --- | --- |
@@ -134,102 +154,18 @@ Checked with provider 6.75.0 on 2026-12-25.
 Tested with Terraform 1.17.3 and provider 6.75.0, without AWS: the sandbox test has not run yet.
 On 2026-12-25 neither the resource nor the settings used here were deprecated in the provider, and ECS was on none of the AWS maintenance, sunset or shutdown lists.
 
-## Usage Examples
+## Usage Example
 
-### Minimal Working Example
-
-One setting. All others stay as they are.
-
-```hcl
-terraform {
-  required_version = ">= 1.17.0"
-
-  required_providers {
-    aws = {
-      source  = "hashicorp/aws"
-      version = ">= 6.75.0"
-    }
-  }
-}
-
-provider "aws" {
-  region = "eu-west-1"
-}
-
-module "ecs_settings" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/account-settings/ecs?ref=<version>"
-
-  application = "platform"
-  environment = "prod"
-  name        = "ecs"
-
-  fargate_update_wait_days = 7
-}
-```
-
-### Complete Production Example
+The code: [`examples/main.tf`](examples/main.tf).
 
 Every input, and a second call for another account and Region. The account ID and the role are placeholders. `fargate_fips = true` works only in GovCloud, so it is `false` here.
-
-```hcl
-terraform {
-  required_version = ">= 1.17.0"
-
-  required_providers {
-    aws = {
-      source  = "hashicorp/aws"
-      version = ">= 6.75.0"
-    }
-  }
-}
-
-provider "aws" {
-  region = "eu-west-1"
-}
-
-provider "aws" {
-  alias  = "workload"
-  region = "us-west-2"
-
-  assume_role {
-    role_arn = "arn:aws:iam::444455556666:role/terraform"
-  }
-}
-
-module "ecs_settings" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/account-settings/ecs?ref=<version>"
-
-  application = "platform"
-  environment = "prod"
-  name        = "ecs"
-
-  container_insights       = "enhanced"
-  fargate_update_wait_days = 14
-  fargate_update_windows   = true
-  fargate_fips             = false
-  ipv6_addresses           = true
-  more_tasks_per_server    = true
-  default_log_mode         = "non-blocking"
-}
-
-module "ecs_settings_workload" {
-  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/account-settings/ecs?ref=<version>"
-  providers = { aws = aws.workload }
-
-  application = "shop"
-  environment = "prod"
-  name        = "ecs"
-
-  fargate_update_wait_days = 7
-}
-```
 
 ## Inputs Specification
 
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | --- |
 | `application` | First part of the name in error messages. | `string` | `**Required**` | Yes |
-| `environment` | `dev`, `staging` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
+| `environment` | `sandbox`, `dev`, `test`, `qa`, `uat`, `staging`, `preprod` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
 | `name` | Last part of the name in error messages. | `string` | `**Required**` | Yes |
 | `container_insights` | Default for new clusters: `off`, `basic` or `enhanced`. The last two are paid. | `string` | `null` | No |
 | `fargate_update_wait_days` | Days between the message of AWS and the replacement of Fargate tasks: `0`, `7` or `14`. AWS starts with 7. | `number` | `null` | No |
@@ -271,8 +207,8 @@ There is no quota for these settings.
 
 ## AWS References
 
-- All settings: https://docs.aws.amazon.com/AmazonECS/latest/developerguide/ecs-account-settings.html
-- Values: https://docs.aws.amazon.com/AmazonECS/latest/APIReference/API_PutAccountSettingDefault.html
-- Updates of Fargate tasks: https://docs.aws.amazon.com/AmazonECS/latest/developerguide/prepare-task-retirement.html
-- FIPS on Fargate: https://docs.aws.amazon.com/AmazonECS/latest/developerguide/ecs-fips-compliance.html
-- More network cards: https://docs.aws.amazon.com/AmazonECS/latest/developerguide/container-instance-eni.html
+- All settings: <https://docs.aws.amazon.com/AmazonECS/latest/developerguide/ecs-account-settings.html>
+- Values: <https://docs.aws.amazon.com/AmazonECS/latest/APIReference/API_PutAccountSettingDefault.html>
+- Updates of Fargate tasks: <https://docs.aws.amazon.com/AmazonECS/latest/developerguide/prepare-task-retirement.html>
+- FIPS on Fargate: <https://docs.aws.amazon.com/AmazonECS/latest/developerguide/ecs-fips-compliance.html>
+- More network cards: <https://docs.aws.amazon.com/AmazonECS/latest/developerguide/container-instance-eni.html>

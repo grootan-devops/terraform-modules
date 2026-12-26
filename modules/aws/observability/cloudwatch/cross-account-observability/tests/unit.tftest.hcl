@@ -11,6 +11,22 @@ mock_provider "aws" {
     defaults = { arn = "arn:aws:oam:eu-west-1:999988887777:sink/0123abcd-1234-5678-90ab-cdef01234567" }
   }
 
+  mock_data "aws_partition" {
+    defaults = { partition = "aws", dns_suffix = "amazonaws.com" }
+  }
+
+  mock_resource "aws_cloudwatch_log_destination" {
+    defaults = { arn = "arn:aws:logs:eu-west-1:111122223333:destination:mocked" }
+  }
+
+  mock_resource "aws_iam_role" {
+    defaults = { arn = "arn:aws:iam::111122223333:role/mocked" }
+  }
+
+  mock_resource "aws_observabilityadmin_centralization_rule_for_organization" {
+    defaults = { rule_arn = "arn:aws:observabilityadmin:eu-west-1:111122223333:organization-centralization-rule/mocked" }
+  }
+
   mock_resource "aws_oam_link" {
     defaults = { arn = "arn:aws:oam:eu-west-1:111122223333:link/mocked" }
   }
@@ -26,12 +42,12 @@ run "defaults" {
   command = plan
 
   assert {
-    condition     = length(aws_oam_sink.this) + length(aws_oam_sink_policy.this) + length(aws_oam_link.this) == 0
+    condition     = length(aws_oam_sink.this) + length(aws_oam_sink_policy.this) + length(aws_oam_link.this) + length(aws_cloudwatch_log_destination.this) + length(aws_cloudwatch_log_destination_policy.this) + length(module.receiver_role) + length(aws_observabilityadmin_centralization_rule_for_organization.this) == 0
     error_message = "Nothing may be shared by default."
   }
 
   assert {
-    condition     = output.sink_arn == null && length(output.link_arns) == 0
+    condition     = output.sink_arn == null && length(output.link_arns) + length(output.log_receiver_arns) + length(output.central_log_rule_arns) == 0
     error_message = "Outputs must be empty."
   }
 }
@@ -43,6 +59,10 @@ run "null_inputs" {
     sink  = null
     tags  = null
     links = null
+
+    log_receivers = null
+    receiver_role = null
+    central_logs  = null
   }
 
   assert {
@@ -278,7 +298,7 @@ run "rejects_environment" {
   command = plan
 
   variables {
-    environment = "qa"
+    environment = "production"
   }
 
   expect_failures = [var.environment]
@@ -602,4 +622,283 @@ run "rejects_link_own_account" {
   }
 
   expect_failures = [aws_oam_link.this["m"]]
+}
+
+run "receivers_on" {
+  command   = apply
+  state_key = "receivers"
+
+  variables {
+    tags = { Team = "ops" }
+    log_receivers = {
+      apps     = { target_arn = "arn:aws:firehose:eu-west-1:111122223333:deliverystream/logs", account_ids = ["777788889999", "444455556666"] }
+      partners = { target_arn = "arn:aws:kinesis:eu-west-1:111122223333:stream/logs", organization_ids = ["o-f6g7h8i9j0", "o-a1b2c3d4e5"], kms_key = { arn = "arn:aws:kms:eu-west-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e" } }
+    }
+    receiver_role = { managed_policy_arns = ["arn:aws:iam::111122223333:policy/extra"], permissions_boundary_arn = "arn:aws:iam::111122223333:policy/boundary" }
+  }
+
+  assert {
+    condition     = aws_cloudwatch_log_destination.this["apps"].name == "shop-dev-obs-apps" && aws_cloudwatch_log_destination.this["apps"].target_arn == "arn:aws:firehose:eu-west-1:111122223333:deliverystream/logs" && aws_cloudwatch_log_destination.this["apps"].role_arn == "arn:aws:iam::111122223333:role/mocked" && aws_cloudwatch_log_destination.this["apps"].tags == tomap({ Application = "shop", Environment = "dev", ManagedBy = "Terraform", Name = "shop-dev-obs-apps", Team = "ops" })
+    error_message = "A receiver is a destination with its name, stream, role and tags."
+  }
+
+  assert {
+    condition     = jsondecode(aws_cloudwatch_log_destination_policy.this["apps"].access_policy).Statement == [{ Sid = "AllowAccounts", Effect = "Allow", Principal = { AWS = ["444455556666", "777788889999"] }, Action = "logs:PutSubscriptionFilter", Resource = "arn:aws:logs:eu-west-1:111122223333:destination:mocked" }] && !aws_cloudwatch_log_destination_policy.this["apps"].force_update
+    error_message = "Only the named accounts may send."
+  }
+
+  assert {
+    condition     = jsondecode(aws_cloudwatch_log_destination_policy.this["partners"].access_policy).Statement == [{ Sid = "AllowOrganizations", Effect = "Allow", Principal = "*", Action = "logs:PutSubscriptionFilter", Resource = "arn:aws:logs:eu-west-1:111122223333:destination:mocked", Condition = { StringEquals = { "aws:PrincipalOrgID" = ["o-a1b2c3d4e5", "o-f6g7h8i9j0"] } } }] && aws_cloudwatch_log_destination_policy.this["partners"].force_update
+    error_message = "Several organizations may send, and nobody else."
+  }
+
+  assert {
+    condition     = module.receiver_role[0].name == "shop-dev-obs-log-receivers-eu-west-1" && jsonencode(local.receiver_trust) == jsonencode({ "logs.amazonaws.com" = { source_arns = ["arn:aws:logs:*:111122223333:*", "arn:aws:logs:*:444455556666:*", "arn:aws:logs:*:777788889999:*"] }, "logs.eu-west-1.amazonaws.com" = { source_organization_ids = ["o-a1b2c3d4e5", "o-f6g7h8i9j0"] } })
+    error_message = "The role has the Region in its name, and trusts only the named accounts and organizations."
+  }
+
+  assert {
+    condition     = local.receiver_statements["WriteToFirehose"].resources == ["arn:aws:firehose:eu-west-1:111122223333:deliverystream/logs"] && local.receiver_statements["WriteToKinesis"].resources == ["arn:aws:kinesis:eu-west-1:111122223333:stream/logs"] && local.receiver_statements["UseKey"].actions == ["kms:GenerateDataKey"] && length(local.receiver_statements) == 3
+    error_message = "The role may only write into the named streams."
+  }
+
+  assert {
+    condition     = output.log_receiver_arns["apps"] == "arn:aws:logs:eu-west-1:111122223333:destination:mocked"
+    error_message = "The other accounts need the ARN."
+  }
+}
+
+run "receivers_off" {
+  command   = apply
+  state_key = "receivers"
+
+  assert {
+    condition     = length(aws_cloudwatch_log_destination.this) + length(aws_cloudwatch_log_destination_policy.this) + length(module.receiver_role) == 0
+    error_message = "Without log_receivers nothing of them stays."
+  }
+}
+
+run "receivers_own_role" {
+  command = plan
+
+  variables {
+    log_receivers = { apps = { target_arn = "arn:aws:firehose:eu-west-1:111122223333:deliverystream/logs", account_ids = ["444455556666"] } }
+    receiver_role = { role = { arn = "arn:aws:iam::111122223333:role/own" } }
+  }
+
+  assert {
+    condition     = length(module.receiver_role) == 0 && aws_cloudwatch_log_destination.this["apps"].role_arn == "arn:aws:iam::111122223333:role/own"
+    error_message = "Your own role takes the place of the role of the module."
+  }
+}
+
+run "receivers_of_another_account" {
+  command = plan
+
+  variables {
+    log_receivers = { apps = { target_arn = "arn:aws:firehose:eu-west-1:444455556666:deliverystream/logs", account_ids = ["444455556666"] } }
+  }
+
+  expect_failures = [aws_cloudwatch_log_destination.this]
+}
+
+run "central_logs_defaults" {
+  command   = apply
+  state_key = "central"
+
+  variables {
+    central_logs = { all = { from = ["o-a1b2c3d4e5"], from_regions = ["eu-west-1", "us-east-1"], kms_key_arn = "arn:aws:kms:eu-west-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e" } }
+  }
+
+  assert {
+    condition     = aws_observabilityadmin_centralization_rule_for_organization.this["all"].rule_name == "shop-dev-obs-all" && aws_observabilityadmin_centralization_rule_for_organization.this["all"].rule[0].source[0].scope == "OrganizationId IN ('o-a1b2c3d4e5')" && aws_observabilityadmin_centralization_rule_for_organization.this["all"].rule[0].source[0].regions == toset(["eu-west-1", "us-east-1"])
+    error_message = "The rule reads the named Regions of the organization."
+  }
+
+  assert {
+    condition     = aws_observabilityadmin_centralization_rule_for_organization.this["all"].rule[0].source[0].source_logs_configuration[0].log_group_selection_criteria == "*" && aws_observabilityadmin_centralization_rule_for_organization.this["all"].rule[0].source[0].source_logs_configuration[0].encrypted_log_group_strategy == "ALLOW" && length(aws_observabilityadmin_centralization_rule_for_organization.this["all"].rule[0].source[0].source_metrics_configuration) == 0
+    error_message = "All log groups and no metrics by default."
+  }
+
+  assert {
+    condition     = aws_observabilityadmin_centralization_rule_for_organization.this["all"].rule[0].destination[0].account == "111122223333" && aws_observabilityadmin_centralization_rule_for_organization.this["all"].rule[0].destination[0].region == "eu-west-1" && aws_observabilityadmin_centralization_rule_for_organization.this["all"].rule[0].destination[0].destination_logs_configuration[0].logs_encryption_configuration[0].encryption_strategy == "CUSTOMER_MANAGED" && aws_observabilityadmin_centralization_rule_for_organization.this["all"].rule[0].destination[0].destination_logs_configuration[0].logs_encryption_configuration[0].kms_key_arn == "arn:aws:kms:eu-west-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e" && aws_observabilityadmin_centralization_rule_for_organization.this["all"].rule[0].destination[0].destination_logs_configuration[0].logs_encryption_configuration[0].encryption_scope == "NEW_DESTINATION_LOG_GROUPS"
+    error_message = "The copy goes to this account and Region, with your key."
+  }
+
+  assert {
+    condition     = output.central_log_rule_arns["all"] == "arn:aws:observabilityadmin:eu-west-1:111122223333:organization-centralization-rule/mocked"
+    error_message = "The ARN of the rule is an output."
+  }
+}
+
+run "central_logs_every_field" {
+  command   = apply
+  state_key = "central"
+
+  variables {
+    central_logs = {
+      all = {
+        from              = ["777788889999", "444455556666", "ou-ab12-11111111"]
+        from_regions      = ["us-east-1"]
+        to_account_id     = "222233334444"
+        to_region         = "eu-central-1"
+        log_groups        = "LogGroupName LIKE '/aws/lambda%'"
+        include_encrypted = false
+        log_group_name    = "/central/$${source.accountId}/$${source.logGroup}"
+        encryption        = "aws_key"
+        backup            = { region = "eu-west-1" }
+        metrics           = true
+      }
+    }
+  }
+
+  assert {
+    condition     = aws_observabilityadmin_centralization_rule_for_organization.this["all"].rule[0].source[0].scope == "AccountId IN ('444455556666', '777788889999') OR OrganizationalUnitId IN ('ou-ab12-11111111')" && aws_observabilityadmin_centralization_rule_for_organization.this["all"].rule[0].source[0].source_logs_configuration[0].log_group_selection_criteria == "LogGroupName LIKE '/aws/lambda%'" && aws_observabilityadmin_centralization_rule_for_organization.this["all"].rule[0].source[0].source_logs_configuration[0].encrypted_log_group_strategy == "SKIP" && aws_observabilityadmin_centralization_rule_for_organization.this["all"].rule[0].source[0].source_metrics_configuration[0].metrics_selection_criteria == "*"
+    error_message = "Accounts and units, a filter, no encrypted groups, and metrics."
+  }
+
+  assert {
+    condition     = aws_observabilityadmin_centralization_rule_for_organization.this["all"].rule[0].destination[0].account == "222233334444" && aws_observabilityadmin_centralization_rule_for_organization.this["all"].rule[0].destination[0].region == "eu-central-1" && aws_observabilityadmin_centralization_rule_for_organization.this["all"].rule[0].destination[0].destination_logs_configuration[0].backup_configuration[0].region == "eu-west-1" && aws_observabilityadmin_centralization_rule_for_organization.this["all"].rule[0].destination[0].destination_logs_configuration[0].log_group_name_configuration[0].log_group_name_pattern == "/central/$${source.accountId}/$${source.logGroup}" && aws_observabilityadmin_centralization_rule_for_organization.this["all"].rule[0].destination[0].destination_logs_configuration[0].logs_encryption_configuration[0].encryption_strategy == "AWS_OWNED" && aws_observabilityadmin_centralization_rule_for_organization.this["all"].rule[0].destination[0].destination_metrics_configuration[0].backup_configuration[0].region == "eu-west-1"
+    error_message = "Another account and Region, a second copy, own names, and the key of AWS."
+  }
+}
+
+run "central_logs_off" {
+  command   = apply
+  state_key = "central"
+
+  assert {
+    condition     = length(aws_observabilityadmin_centralization_rule_for_organization.this) == 0
+    error_message = "Without central_logs there is no rule."
+  }
+}
+
+run "rejects_receivers_no_sender" {
+  command = plan
+
+  variables {
+    log_receivers = { apps = { target_arn = "arn:aws:firehose:eu-west-1:111122223333:deliverystream/logs" } }
+  }
+
+  expect_failures = [var.log_receivers]
+}
+
+run "rejects_receivers_bad_target" {
+  command = plan
+
+  variables {
+    log_receivers = { apps = { target_arn = "arn:aws:s3:::logs", account_ids = ["444455556666"] } }
+  }
+
+  expect_failures = [var.log_receivers]
+}
+
+run "rejects_receivers_bad_organization" {
+  command = plan
+
+  variables {
+    log_receivers = { apps = { target_arn = "arn:aws:firehose:eu-west-1:111122223333:deliverystream/logs", organization_ids = ["*"] } }
+  }
+
+  expect_failures = [var.log_receivers]
+}
+
+run "rejects_receivers_bad_key" {
+  command = plan
+
+  variables {
+    log_receivers = { apps = { target_arn = "arn:aws:kinesis:eu-west-1:111122223333:stream/logs", account_ids = ["444455556666"], kms_key = { arn = "alias/x" } } }
+  }
+
+  expect_failures = [var.log_receivers]
+}
+
+run "rejects_receivers_bad_label" {
+  command = plan
+
+  variables {
+    log_receivers = { Apps = { target_arn = "arn:aws:firehose:eu-west-1:111122223333:deliverystream/logs", account_ids = ["444455556666"] } }
+  }
+
+  expect_failures = [var.log_receivers]
+}
+
+run "rejects_receiver_role_both" {
+  command = plan
+
+  variables {
+    receiver_role = { role = { arn = "arn:aws:iam::111122223333:role/own" }, managed_policy_arns = ["arn:aws:iam::111122223333:policy/extra"] }
+  }
+
+  expect_failures = [var.receiver_role]
+}
+
+run "rejects_central_logs_bad_label" {
+  command = plan
+
+  variables {
+    central_logs = { All = { from = ["o-a1b2c3d4e5"], from_regions = ["eu-west-1"], kms_key_arn = "arn:aws:kms:eu-west-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e" } }
+  }
+
+  expect_failures = [var.central_logs]
+}
+
+run "rejects_central_logs_nobody" {
+  command = plan
+
+  variables {
+    central_logs = { all = { from = ["*"], from_regions = ["eu-west-1"], kms_key_arn = "arn:aws:kms:eu-west-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e" } }
+  }
+
+  expect_failures = [var.central_logs]
+}
+
+run "rejects_central_logs_no_region" {
+  command = plan
+
+  variables {
+    central_logs = { all = { from = ["o-a1b2c3d4e5"], from_regions = [], kms_key_arn = "arn:aws:kms:eu-west-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e" } }
+  }
+
+  expect_failures = [var.central_logs]
+}
+
+run "rejects_central_logs_bad_account" {
+  command = plan
+
+  variables {
+    central_logs = { all = { from = ["o-a1b2c3d4e5"], from_regions = ["eu-west-1"], to_account_id = "1", kms_key_arn = "arn:aws:kms:eu-west-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e" } }
+  }
+
+  expect_failures = [var.central_logs]
+}
+
+run "rejects_central_logs_no_key" {
+  command = plan
+
+  variables {
+    central_logs = { all = { from = ["o-a1b2c3d4e5"], from_regions = ["eu-west-1"] } }
+  }
+
+  expect_failures = [var.central_logs]
+}
+
+run "rejects_central_logs_backup_no_key" {
+  command = plan
+
+  variables {
+    central_logs = { all = { from = ["o-a1b2c3d4e5"], from_regions = ["eu-west-1"], kms_key_arn = "arn:aws:kms:eu-west-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e", backup = { region = "eu-central-1" } } }
+  }
+
+  expect_failures = [var.central_logs]
+}
+
+run "rejects_central_logs_bad_filter" {
+  command = plan
+
+  variables {
+    central_logs = { all = { from = ["o-a1b2c3d4e5"], from_regions = ["eu-west-1"], kms_key_arn = "arn:aws:kms:eu-west-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e", log_groups = "/aws/lambda" } }
+  }
+
+  expect_failures = [var.central_logs]
 }

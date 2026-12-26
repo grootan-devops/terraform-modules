@@ -4,7 +4,56 @@ A Kubernetes cluster with everything that AWS runs for it: the control plane, gr
 
 With only the required inputs you get a private cluster with deletion protection, encrypted with your key, two to four nodes with Amazon Linux 2023, seven add-ons, and a role for the Cluster Autoscaler. Only the people in `access` can use it.
 
-### Architecture & Managed Resources
+## At a glance
+
+| Fact | Value |
+| --- | --- |
+| Layer | `app` |
+| Create it | One for each environment, for all its apps. Only when you need Kubernetes itself: `compute/ecs` is simpler and has no price for the cluster |
+| Price while idle | The control plane by the hour, and the nodes |
+
+## Connects to
+
+| Input | From | What for |
+| --- | --- | --- |
+| `subnet_ids` | `network/vpc` `subnet_ids` | A private tier in two zones or more |
+| `security_group_ids` | `network/security-group` `id` | More rules for the control plane |
+| `api.from_security_groups` | `network/security-group` `id` | Who may reach the API, such as the VPN |
+| `access[*].principal_arn` | `security/iam/role` `arn` | People and pipelines, with their rights |
+| `addons[*].buckets[*].arn` | `storage/s3/standard` `arn` | Buckets for the S3 driver |
+| `addons[*].buckets[*].kms_key_arn` | `security/kms` `arn` | Reads these encrypted files |
+| `addons[*].file_system_arns` | `storage/efs` `arn` | Shared files for the EFS driver |
+| `apps[*].inline_policies` | `database/dynamodb` `writer_policy_json`, `integration/sqs` `consumer_policy_json`, `storage/s3/standard` `writer_policy_json` | What an app may use. Any output that ends with `_policy_json` fits |
+| `apps[*].secret_arns` | `security/secrets-manager` `arn` | Secrets that an app may read |
+| `apps[*].kms_key_arns` | `security/kms` `arn` | Keys of these secrets |
+| `backup.plan_id` | `storage/backup` `plan_ids` | Backups of the cluster and its volumes |
+| `backup.role_arn` | `storage/backup` `role_arn` | The role for these backups |
+| `apps[*].parameter_arns` | `security/ssm/parameter-store` `arns` | Settings that the app reads |
+| `apps[*].target_role_arn` | `security/iam/role` `arn` | A role of another account |
+| `kms_key_arn` | `security/kms` `arn` | Encrypts secrets, logs and the disks of nodes |
+| `alarms.sns_topic_arn` | `integration/sns` `arn` | Who gets the alarms |
+| `alerts[*].sns_topic_arn` | `integration/sns` `arn` | Who hears of a problem with nodes or versions |
+
+## Used by
+
+| Output | Goes to |
+| --- | --- |
+| `arn` | `compute/batch` `eks_cluster.arn`, `observability/resilience-hub` `services[*].sources[*].eks.cluster_arn` |
+| `oidc_issuer_url` | `security/iam/identity-provider` `oidc_providers[*].url` |
+
+## Values by environment
+
+| Input | dev | uat | preprod | prod |
+| --- | --- | --- | --- | --- |
+| `deletion_protection` | `false` | `true` | `true` | `true` |
+| `zonal_shift` | `false` | `false` | `true` | `true` |
+| `logs.create` | `true` | `true` | `true` | `true` |
+| `logs.retention_in_days` | `3` | `14` | `30` | `90` |
+| `alarms.create` | `false` | `true` | `true` | `true` |
+
+`node_groups`: `spot = true` and 2 to 3 small nodes in dev and uat, 3 to 6 in preprod, 3 or more in prod, in three zones. Raise `kubernetes_version` in dev first, and in prod last.
+
+## Architecture & Managed Resources
 
 ```mermaid
 flowchart LR
@@ -40,7 +89,7 @@ flowchart LR
 | `aws_cloudwatch_event_rule.alert["<label>"]`, `aws_cloudwatch_event_target.alert["<label>"]` | Off | `alerts` |
 | `terraform_data.region` | Always | Keeps the names of the roles |
 
-#### What your pipeline does
+### What your pipeline does
 
 This module makes AWS resources and nothing inside Kubernetes. Install these yourself, with Argo CD or a pipeline:
 
@@ -53,7 +102,7 @@ This module makes AWS resources and nothing inside Kubernetes. Install these you
 
 **The API is private.** Your pipeline and your team need a way into the VPC, such as `network/client-vpn`, and their range in `api.from_cidrs`.
 
-#### Who may use the cluster
+### Who may use the cluster
 
 | `permissions` | May |
 | --- | --- |
@@ -65,7 +114,7 @@ This module makes AWS resources and nothing inside Kubernetes. Install these you
 
 `{ edit = ["shop"], view = [] }` means: change apps in `shop`, and look at the whole cluster. For SSO take the ARN of the role that IAM Identity Center made in the account, `.../aws-reserved/sso.amazonaws.com/...`. Whoever runs Terraform gets no hidden admin rights: name yourself.
 
-#### Add-ons
+### Add-ons
 
 | Name | Default | Own role with these rights |
 | --- | --- | --- |
@@ -92,7 +141,7 @@ This module makes AWS resources and nothing inside Kubernetes. Install these you
 - A file system also needs a security group that lets the nodes in, and the policy of an EFS file system with `clients` must name the role in `addon_role_arns["efs"]`.
 - **What the add-on `s3` can reach, every pod can reach** that mounts a volume with it. For different rights use an entry in `apps` and the setting `authenticationSource: pod` of the volume.
 
-#### Disks for pods
+### Disks for pods
 
 ```yaml
 apiVersion: storage.k8s.io/v1
@@ -111,7 +160,7 @@ parameters:
 
 A disk of another cluster or one that you made by hand works only with the tag `ebs.csi.aws.com/cluster-name = <id>`.
 
-#### Rights for apps
+### Rights for apps
 
 ```hcl
 apps = {
@@ -126,7 +175,7 @@ apps = {
 
 Pods with this service account get the role, and no other pod does. Pod Identity works on Linux nodes only: not on Fargate and not on Windows. There take `oidc_issuer_url` and `security/iam/identity-provider`.
 
-#### Node groups
+### Node groups
 
 | You want | Do |
 | --- | --- |
@@ -140,7 +189,7 @@ Pods with this service account get the role, and no other pod does. Pod Identity
 
 **`disk` and `metadata` can be weaker for one group** when an app needs it: `disk.encryption = "off"`, `metadata.imdsv2_only = false`. With `hop_limit = 2` every pod on the node can use the rights of the node.
 
-#### Accounts and Regions
+### Accounts and Regions
 
 | Need | How |
 | --- | --- |
@@ -149,7 +198,7 @@ Pods with this service account get the role, and no other pod does. Pod Identity
 | Create it in another Region | `providers = { aws = aws.<alias> }`, with a key and subnets of that Region |
 | Copy it to other Regions | Not supported by AWS. Make a second cluster, and copy the backups with `copy_to` of `storage/backup` |
 
-#### What this module cannot set
+### What this module cannot set
 
 Checked with provider 6.75.0 on 2026-12-25.
 
@@ -159,7 +208,7 @@ Checked with provider 6.75.0 on 2026-12-25.
 
 Not covered: Auto Mode, Outposts and nodes in your own data center, as decided; Karpenter, because it makes nodes outside these groups.
 
-### Security & Compliance Guardrails
+## Security & Compliance Guardrails
 
 - The API is reachable only from inside. `api.public` opens it, and only for `public_cidrs`.
 - Pods cannot reach the metadata of a node, so they cannot take its rights. Tools that ask it for the Region or the VPC need these as settings, such as `region` and `vpcId` of the AWS Load Balancer Controller.
@@ -168,7 +217,7 @@ Not covered: Auto Mode, Outposts and nodes in your own data center, as decided; 
 - The scanner `trivy` reports `AWS-0038` (no control plane logs), and the code skips it: logs are off by default in every module. Turn them on with `logs`.
 - It also reports `AWS-0039` (no encryption), which the code skips: the scanner reads the module without a key, and the module itself refuses that. With `aws_key`, EKS encrypts the same data with a key of AWS.
 
-#### Key policy
+### Key policy
 
 For a cluster with your key and node groups, the key must allow the Auto Scaling role of AWS, or no node starts:
 
@@ -179,7 +228,7 @@ grant_user_arns = { scaling = "arn:aws:iam::111122223333:role/aws-service-role/a
 
 In a new account make this role first: `aws iam create-service-linked-role --aws-service-name autoscaling.amazonaws.com`. With `logs` the key must also allow CloudWatch Logs, see the complete example. **Never delete the key:** the cluster would be broken forever.
 
-#### Baseline features
+### Baseline features
 
 | Feature | Behaviour |
 | --- | --- |
@@ -195,7 +244,7 @@ In a new account make this role first: `aws iam create-service-linked-role --aws
 | Secrets | None in the state, and none is created. |
 | Cost | See [Cost](#cost). |
 
-#### Cost
+### Cost
 
 | You pay for | How |
 | --- | --- |
@@ -206,7 +255,7 @@ In a new account make this role first: `aws iam create-service-linked-role --aws
 | `capabilities` | Each hour, and by what they manage |
 | `logs` and the add-on `cloudwatch` | By data. `audit` writes the most |
 
-#### Alarms
+### Alarms
 
 | Alarm | Fires at | What to do |
 | --- | --- | --- |
@@ -218,7 +267,7 @@ In a new account make this role first: `aws iam create-service-linked-role --aws
 
 The metrics are free. That their dimension is `ClusterName` is not confirmed without a run in AWS.
 
-#### Alerts
+### Alerts
 
 | Event | When |
 | --- | --- |
@@ -227,7 +276,7 @@ The metrics are free. That their dimension is `ClusterName` is not confirmed wit
 
 Without `events` you get the two that failed.
 
-#### Lifecycle and Recreation
+### Lifecycle and Recreation
 
 | Change | What happens |
 | --- | --- |
@@ -244,7 +293,7 @@ Without `events` you get the two that failed.
 - **Do not set `depends_on` on the module.** Terraform would read versions and zones only during the apply.
 - This module replaces `compute/eks/cluster` and `compute/eks/node_group`. A cluster of the old modules cannot move here without being made again.
 
-#### If something fails
+### If something fails
 
 | You see | Reason | Do |
 | --- | --- | --- |
@@ -267,237 +316,18 @@ Quotas: 100 clusters for each Region, 30 node groups for each cluster, 450 nodes
 
 Checked on 2026-12-25: no resource is deprecated in provider 6.75.0. The sandbox test has not run in AWS yet.
 
-## Usage Examples
+## Usage Example
 
-### Minimal Working Example
-
-```hcl
-provider "aws" {
-  region = "eu-west-1"
-}
-
-module "cluster" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/compute/eks?ref=<version>"
-
-  application        = "shop"
-  environment        = "dev"
-  name               = "main"
-  kubernetes_version = "1.36"
-  subnet_ids         = ["subnet-0123456789abcdef0", "subnet-0123456789abcdef1"]
-  kms_key_arn        = "arn:aws:kms:eu-west-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
-
-  access = {
-    admins = {
-      principal_arn = "arn:aws:iam::111122223333:role/platform-admin"
-      permissions   = { cluster_admin = [] }
-    }
-  }
-
-  node_groups = { main = { instance_types = ["m7g.large"] } }
-}
-```
-
-### Complete Production Example
+The code: [`examples/main.tf`](examples/main.tf).
 
 A cluster with two node groups, one of them cheap and for batch work, rights for two teams and a pipeline, a bucket and a file system for pods, one app that reads a secret, Fargate for reports, backup, logs, alarms and messages.
-
-```hcl
-provider "aws" {
-  region = "eu-west-1"
-}
-
-module "kms" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "cluster"
-
-  key_user_arns   = { scaling = "arn:aws:iam::111122223333:role/aws-service-role/autoscaling.amazonaws.com/AWSServiceRoleForAutoScaling" }
-  grant_user_arns = { scaling = "arn:aws:iam::111122223333:role/aws-service-role/autoscaling.amazonaws.com/AWSServiceRoleForAutoScaling" }
-
-  service_principals = {
-    logs = {
-      service            = "logs.eu-west-1.amazonaws.com"
-      actions            = ["kms:Encrypt", "kms:Decrypt", "kms:ReEncryptFrom", "kms:ReEncryptTo", "kms:GenerateDataKey", "kms:GenerateDataKeyWithoutPlaintext", "kms:DescribeKey"]
-      encryption_context = { "aws:logs:arn" = "arn:aws:logs:eu-west-1:111122223333:log-group:/aws/eks/shop-prod-main/cluster" }
-    }
-    alarms = {
-      service         = "cloudwatch.amazonaws.com"
-      actions         = ["kms:GenerateDataKey", "kms:Decrypt"]
-      source_accounts = ["111122223333"]
-    }
-    events = {
-      service            = "events.amazonaws.com"
-      actions            = ["kms:GenerateDataKey", "kms:Decrypt"]
-      encryption_context = { "aws:sns:topicArn" = "arn:aws:sns:eu-west-1:111122223333:shop-prod-cluster" }
-    }
-  }
-}
-
-module "vpc" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/vpc?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "cluster"
-  cidr_block  = "10.0.0.0/16"
-  encryption  = "aws_key"
-
-  subnets = {
-    public = {
-      type        = "public"
-      cidr_blocks = { "eu-west-1a" = "10.0.0.0/24", "eu-west-1b" = "10.0.1.0/24" }
-    }
-    private = {
-      type        = "private"
-      cidr_blocks = { "eu-west-1a" = "10.0.16.0/20", "eu-west-1b" = "10.0.32.0/20" }
-    }
-  }
-}
-
-module "alerts" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "cluster"
-  kms_key_arn = module.kms.arn
-  publishers  = { alarms = "arn:aws:cloudwatch:eu-west-1:111122223333:alarm:*" }
-
-  policy_statements = {
-    EventBridge = {
-      actions            = ["SNS:Publish"]
-      service_principals = ["events.amazonaws.com"]
-      conditions         = [{ test = "StringEquals", variable = "aws:SourceAccount", values = ["111122223333"] }]
-    }
-  }
-}
-
-module "uploads" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/s3/standard?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "uploads"
-  kms_key_arn = module.kms.arn
-}
-
-module "files_security_group" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/security-group?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "files"
-  vpc_id      = module.vpc.id
-  ingress     = { nodes = { cidr_ipv4 = "10.0.0.0/16", from_port = 2049, to_port = 2049, description = "NFS from the nodes" } }
-}
-
-module "files" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/efs?ref=<version>"
-
-  application        = "shop"
-  environment        = "prod"
-  name               = "files"
-  kms_key_arn        = module.kms.arn
-  subnets            = module.vpc.subnet_ids_by_zone["private"]
-  security_group_ids = [module.files_security_group.id]
-}
-
-module "backup" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/backup?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "cluster"
-  kms_key_arn = module.kms.arn
-
-  plans = { daily = { resources = { tags = { Backup = "daily" } } } }
-}
-
-module "cluster" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/compute/eks?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "main"
-  tags        = { Team = "platform" }
-
-  kubernetes_version = "1.36"
-  subnet_ids         = module.vpc.subnet_ids["private"]
-  kms_key_arn        = module.kms.arn
-  zonal_shift        = true
-  control_plane      = { pack_nodes = true }
-
-  api  = { from_cidrs = { vpn = "10.200.0.0/16" } }
-  logs = { create = true, types = ["audit", "authenticator"], retention_in_days = 30 }
-
-  access = {
-    admins = {
-      principal_arn = "arn:aws:iam::111122223333:role/aws-reserved/sso.amazonaws.com/eu-west-1/AWSReservedSSO_PlatformAdmin_0123456789abcdef"
-      permissions   = { cluster_admin = [] }
-    }
-    shop_team = {
-      principal_arn = "arn:aws:iam::111122223333:role/aws-reserved/sso.amazonaws.com/eu-west-1/AWSReservedSSO_ShopTeam_0123456789abcdef"
-      permissions   = { edit = ["shop"], view = [] }
-    }
-    pipeline = {
-      principal_arn = "arn:aws:iam::111122223333:role/shop-pipeline"
-      permissions   = { cluster_admin = [] }
-    }
-  }
-
-  node_groups = {
-    main = {
-      instance_types = ["m7g.large"]
-      min_size       = 2
-      max_size       = 6
-      newest_image   = true
-    }
-    batch = {
-      instance_types = ["m7g.xlarge", "m8g.xlarge", "m6g.xlarge"]
-      spot           = true
-      min_size       = 0
-      max_size       = 20
-      labels         = { work = "batch" }
-      taints         = [{ key = "work", value = "batch", effect = "NO_SCHEDULE" }]
-      disk           = { size = 100, throughput = 250 }
-    }
-  }
-
-  addons = {
-    s3 = {
-      buckets = { uploads = { arn = module.uploads.arn, prefix = "app/", write = true, kms_key_arn = module.kms.arn } }
-    }
-    efs            = { file_system_arns = [module.files.arn] }
-    secrets_store  = {}
-    metrics_server = {}
-    coredns        = { configuration = jsonencode({ replicaCount = 3 }) }
-  }
-
-  apps = {
-    checkout = {
-      namespace       = "shop"
-      service_account = "checkout"
-      secret_arns     = ["arn:aws:secretsmanager:eu-west-1:111122223333:secret:shop-prod-checkout-AbCdEf"]
-      kms_key_arns    = [module.kms.arn]
-    }
-  }
-
-  fargate_profiles = { reports = { selectors = [{ namespace = "reports" }] } }
-
-  backup = { plan_id = module.backup.plan_ids["daily"], role_arn = module.backup.role_arn }
-  alarms = { create = true, sns_topic_arn = module.alerts.arn, thresholds = { api_errors = 10 } }
-  alerts = { cluster = { sns_topic_arn = module.alerts.arn } }
-}
-```
 
 ## Inputs Specification
 
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | --- |
 | `application` | First part of every name. | `string` | `**Required**` | Yes |
-| `environment` | `dev`, `staging` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
+| `environment` | `sandbox`, `dev`, `test`, `qa`, `uat`, `staging`, `preprod` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
 | `name` | Last part of every name. | `string` | `**Required**` | Yes |
 | `tags` | Extra tags, at most 46. | `map(string)` | `{}` | No |
 | `kubernetes_version` | Such as `1.36`. | `string` | `**Required**` | Yes |

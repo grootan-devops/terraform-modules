@@ -45,6 +45,15 @@ resource "aws_ecs_task_definition" "this" {
           }
         }
       }
+
+      dynamic "s3files_volume_configuration" {
+        for_each = volume.value.s3_files[*]
+
+        content {
+          file_system_arn  = s3files_volume_configuration.value.file_system_arn
+          access_point_arn = s3files_volume_configuration.value.access_point_arn
+        }
+      }
     }
   }
 }
@@ -303,6 +312,11 @@ resource "aws_ecs_service" "terraform" {
       error_message = "services[\"${each.key}\"] has subnets in one zone only. Add a subnet in another zone, or set network.one_zone = true."
     }
 
+    precondition {
+      condition     = length(local.zones_without_arm[each.key]) == 0
+      error_message = "services[\"${each.key}\"] has a subnet in ${join(", ", local.zones_without_arm[each.key])}, which is the zone use1-az3 of your account. Fargate has no ARM there. Take subnets in other zones, or build the image for x86_64 and set architecture = \"x86_64\"."
+    }
+
     postcondition {
       condition     = length(each.value.release.alarm_names) > 0 || length([for watch in self.alarms : watch if watch.enable]) == 0
       error_message = "services[\"${each.key}\"] has no release.alarm_names any more, but AWS still watches the old ones: the provider cannot turn this off. Do it once with the AWS CLI, see the README, and plan again."
@@ -556,6 +570,11 @@ resource "aws_ecs_service" "pipeline" {
     precondition {
       condition     = local.service[each.key].one_zone || length(distinct(local.service_zones[each.key])) >= 2
       error_message = "services[\"${each.key}\"] has subnets in one zone only. Add a subnet in another zone, or set network.one_zone = true."
+    }
+
+    precondition {
+      condition     = length(local.zones_without_arm[each.key]) == 0
+      error_message = "services[\"${each.key}\"] has a subnet in ${join(", ", local.zones_without_arm[each.key])}, which is the zone use1-az3 of your account. Fargate has no ARM there. Take subnets in other zones, or build the image for x86_64 and set architecture = \"x86_64\"."
     }
 
     postcondition {

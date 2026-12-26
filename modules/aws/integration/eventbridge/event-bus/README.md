@@ -9,7 +9,44 @@ the account can use it.
 > **This is the new bus (API `eventsv2`), not "Custom Event Bus - Classic".** AWS says that new applications should start with it.
 > The two do not share rules, ARNs or CLI commands. See [Differences to Classic](#differences-to-classic).
 
-### Architecture & Managed Resources
+## At a glance
+
+| Fact | Value |
+| --- | --- |
+| Layer | `app` |
+| Create it | One for each environment, for the events of all its apps |
+| Price while idle | None. You pay for each event |
+
+## Connects to
+
+| Input | From | What for |
+| --- | --- | --- |
+| `existing_bus.arn` | `integration/eventbridge/event-bus` `arn` | Adds subscribers to the bus of another call or account |
+| `subscribers[*].target_arn` | `integration/sqs` `arn`, `compute/lambda` `alias_arn`, `integration/step-functions` `arn`, `integration/sns` `arn`, `analytics/kinesis` `arn` | Who gets the events |
+| `subscribers[*].dead_letter_queue.arn` | `integration/sqs` `arn` | Events that nobody could take |
+| `event_sources[*].dead_letter_queue.arn` | `integration/sqs` `ready_arn` | The same for events of AWS services |
+| `target_kms_key_arns[*]` | `security/kms` `arn` | Writes to encrypted targets |
+| `kms_key_arn` | `security/kms` `arn` | Encrypts the events |
+| `alarms.sns_topic_arn` | `integration/sns` `arn` | Who gets the alarms |
+
+## Used by
+
+| Output | Goes to |
+| --- | --- |
+| `arn` | `integration/eventbridge/event-bus` `existing_bus.arn`, `integration/eventbridge/rules` `rules[*].targets[*].arn`, `observability/cloudwatch/export` `log_sources[*].resource_arn` |
+
+## Values by environment
+
+| Input | dev | uat | preprod | prod |
+| --- | --- | --- | --- | --- |
+| `retention_in_days` | `1` | `3` | `7` | `30` |
+| `subscriber_logs.create` | `true` | `true` | `true` | `true` |
+| `subscriber_logs.retention_in_days` | `3` | `14` | `30` | `90` |
+| `alarms.create` | `false` | `true` | `true` | `true` |
+
+Events and filters are the same in every environment. Never connect the buses of two environments.
+
+## Architecture & Managed Resources
 
 ```mermaid
 flowchart LR
@@ -43,7 +80,7 @@ All three can be created, read, changed and deleted there.
 
 The subscribers wait for the whole role (`depends_on`), so that the first event already finds its rights.
 
-#### Choosing inputs
+### Choosing inputs
 
 | You need | Use |
 | --- | --- |
@@ -63,9 +100,9 @@ The subscribers wait for the whole role (`depends_on`), so that the first event 
 | On | Allow `events.amazonaws.com` | With |
 | --- | --- | --- |
 | The queue, from `integration/sqs` | `sqs:SendMessage` | `producers = { sources = "arn:aws:events:<region>:<account>:rule/*" }`. AWS chooses the name of the rule, so it needs the `*` |
-| Your key of the queue | `kms:Decrypt`, `kms:GenerateDataKey` | `aws:SourceAccount`, as `failed-uploads` in the [complete example](#complete-production-example) |
+| Your key of the queue | `kms:Decrypt`, `kms:GenerateDataKey` | `aws:SourceAccount`, as `failed-uploads` in the [complete example](examples/main.tf) |
 
-#### Differences to Classic
+### Differences to Classic
 
 | | This bus | Classic (`aws_cloudwatch_event_bus`) |
 | --- | --- | --- |
@@ -84,7 +121,7 @@ The subscribers wait for the whole role (`depends_on`), so that the first event 
   [`eventbridge/rules`](../rules/README.md) use the target type `event-bus`, with the key of this bus in its `kms_key_arn`.
 - The CLI is `aws eventsv2`, but IAM actions start with `events:`. A policy with `eventsv2:` gives no rights.
 
-#### Subscribers
+### Subscribers
 
 | Field | Meaning |
 | --- | --- |
@@ -122,7 +159,7 @@ What each target takes:
 - Do not put secrets in `http.headers`. They are in the state. Use an API destination with its connection.
 - The user guide allows up to 500 events for API calls, the CloudFormation type only 1. The module takes 1.
 
-#### Share the bus
+### Share the bus
 
 Two ways, and both also need IAM rights in the other account. AWS recommends RAM; `shared_with` needs no second module.
 
@@ -138,9 +175,9 @@ Two ways, and both also need IAM rights in the other account. AWS recommends RAM
   `aws eventsv2 revoke-resource`. This cannot be undone.
 - With `customer_key` the key policy must also allow the other account, see [Key policy](#key-policy).
 
-#### Key policy
+### Key policy
 
-A key policy for `customer_key`, as in the [complete example](#complete-production-example):
+A key policy for `customer_key`, as in the [complete example](examples/main.tf):
 
 | Who | Actions | Condition |
 | --- | --- | --- |
@@ -155,7 +192,7 @@ A key policy for `customer_key`, as in the [complete example](#complete-producti
 - If the key is off for longer than the retention, events are lost. If it is deleted, no event on the bus can be read again.
 - One AWS page wants `kms:Decrypt` for publishers, another all five actions. `publisher_policy_json` has `kms:Decrypt`. Not confirmed.
 
-#### Webhooks
+### Webhooks
 
 An event source can also receive HTTPS calls from outside. **This module does not offer it.** AWS makes a secret in your account for it,
 and the URL, which AWS treats like a password, would be in the Terraform state. Create it by hand:
@@ -167,7 +204,7 @@ aws eventsv2 create-event-source --name <name> --event-bus-arn <arn> --configura
 What goes in the file and which role it needs: [Webhook Events](https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-custom-bus-webhook-sources.html).
 Delete it by hand before you destroy the bus.
 
-#### Accounts and Regions
+### Accounts and Regions
 
 | Need | How |
 | --- | --- |
@@ -183,7 +220,7 @@ Central, Calgary, Zurich, Milan, Paris, Tel Aviv, UAE, Bahrain, Mexico, São Pau
 With `existing_bus`, `encryption` is only for the log group. The owner decides how the bus is encrypted, so take `aws_key` when you
 need no key of your own.
 
-#### Argument coverage
+### Argument coverage
 
 | Resource | Argument | Input |
 | --- | --- | --- |
@@ -204,7 +241,7 @@ need no key of your own.
 | `AWS::EventsV2::ResourcePolicy` | `PolicyDocument` | `shared_with`, `policy_statements` |
 | All | `region` | Not an input: the Region of the provider |
 
-#### Not covered
+### Not covered
 
 | Left out | Reason |
 | --- | --- |
@@ -214,7 +251,7 @@ need no key of your own.
 | `DelaySeconds`, `Subject`, `MessageStructure`, `ExplicitHashKey`, `TenantId`, `DurableExecutionName`, trace headers, metadata for another bus | Rarely needed. Use `transform`, or an API call with `api_call` |
 | Binary and number attributes of messages | `message_attributes` are text |
 
-#### What this module cannot set
+### What this module cannot set
 
 The Terraform provider has no resource for these (checked with 6.75.0 on 2026-12-24).
 
@@ -223,7 +260,7 @@ The Terraform provider has no resource for these (checked with 6.75.0 on 2026-12
 | Stop a subscriber or event source of another account | `aws eventsv2 revoke-resource` | Cannot be undone. Add a Deny in `policy_statements`, so that it does not come back |
 | Resume a paused subscriber without the events that waited | `aws eventsv2 update-subscriber --state RUNNING --resume-position LATEST` | Then set `paused = false` |
 
-#### What Terraform does not show
+### What Terraform does not show
 
 - **Changes by hand to a subscriber, an event source or the policy.** Cloud Control does not compare them with your code, so the plan
   is empty. Look with `aws eventsv2 describe-subscriber`. The bus itself is compared.
@@ -231,7 +268,7 @@ The Terraform provider has no resource for these (checked with 6.75.0 on 2026-12
 - That a target or role does not exist. AWS looks only at the first delivery.
 - The managed rule on your default Classic bus that AWS makes for each event source.
 
-### Security & Compliance Guardrails
+## Security & Compliance Guardrails
 
 - **Never public.** `*` needs a condition on your organization or on accounts, and AWS refuses a public policy too.
 - **The role can only reach the targets, the dead-letter queues and the keys that you name.**
@@ -241,7 +278,7 @@ The Terraform provider has no resource for these (checked with 6.75.0 on 2026-12
 - **Provider `default_tags` reach only the bus and the role.** Cloud Control has no argument for tags. Use `tags`.
 - The names, `EventGroupId` and tags are not encrypted with your key. Never write a secret there.
 
-#### Baseline features
+### Baseline features
 
 | Feature | Behaviour |
 | --- | --- |
@@ -257,7 +294,7 @@ The Terraform provider has no resource for these (checked with 6.75.0 on 2026-12
 | Secrets | None. Webhooks are left out because of their secret |
 | Cost | You pay for events, deliveries, and stored events. No fixed price for an empty bus. See [prices](https://aws.amazon.com/eventbridge/pricing/) |
 
-#### Alarms
+### Alarms
 
 Off by default. With `create = true` all exist except `<label>_backlog_age`.
 
@@ -288,22 +325,9 @@ The role that runs Terraform needs `cloudformation:DescribeType`, `CreateResourc
 `GetResourceRequestStatus`, the `events:` actions, `iam:PassRole` for the delivery role, and with logs
 `events:AllowVendedLogDeliveryForResource`.
 
-## Usage Examples
+## Usage Example
 
-### Minimal Working Example
-
-```hcl
-module "orders_bus" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/eventbridge/event-bus?ref=<version>"
-
-  application = "shop"
-  environment = "dev"
-  name        = "orders"
-  kms_key_arn = "arn:aws:kms:us-east-1:111122223333:key/1a2b3c4d-1a2b-4c3d-8e4f-1a2b3c4d5e6f"
-}
-```
-
-### Complete Production Example
+The code: [`examples/main.tf`](examples/main.tf).
 
 1. `orders_bus` uses every input except `existing_bus` and `role`. Six subscribers show a queue, a FIFO queue, a function, a stream, an
    API destination and an ECS task.
@@ -316,303 +340,12 @@ send its events to EventBridge. All IDs are placeholders. Only `billing` writes 
 These cannot be combined: `existing_bus` with the settings of the bus, `role` with `managed_policy_arns`, `permissions_boundary_arn`,
 `target_kms_key_arns` or `api_call.permissions`, and `kms_key_arn` with `encryption = "aws_key"`.
 
-```hcl
-terraform {
-  required_version = ">= 1.17.0"
-
-  required_providers {
-    aws = {
-      source  = "hashicorp/aws"
-      version = ">= 6.75.0"
-    }
-  }
-}
-
-provider "aws" {
-  region = local.region
-}
-
-provider "aws" {
-  alias  = "partner"
-  region = local.region
-
-  assume_role {
-    role_arn = "arn:aws:iam::444455556666:role/terraform"
-  }
-}
-
-locals {
-  account_id      = "111122223333"
-  partner_account = "444455556666"
-  region          = "us-east-1"
-  topic_arn       = "arn:aws:sns:${local.region}:${local.account_id}:shop-prod-bus-alarms"
-  bus_context     = "arn:aws:events:${local.region}:${local.account_id}:event-busv2/shop-prod-orders/*"
-}
-
-module "kms" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "events"
-
-  key_policy_statements = {
-    event-bus = {
-      principals = { Service = ["events.amazonaws.com"] }
-      actions    = ["kms:Decrypt", "kms:Encrypt", "kms:GenerateDataKeyWithoutPlaintext", "kms:ReEncryptFrom", "kms:ReEncryptTo"]
-      conditions = [
-        { test = "StringEquals", variable = "aws:SourceAccount", values = [local.account_id] },
-        { test = "StringLike", variable = "kms:EncryptionContext:aws:events:event-busv2:arn", values = [local.bus_context] },
-      ]
-    }
-
-    partner-uses-bus = {
-      principals = { AWS = ["arn:aws:iam::${local.partner_account}:root"] }
-      actions    = ["kms:Decrypt"]
-      conditions = [
-        { test = "StringEquals", variable = "kms:ViaService", values = ["events.${local.region}.amazonaws.com"] },
-        { test = "StringLike", variable = "kms:EncryptionContext:aws:events:event-busv2:arn", values = [local.bus_context] },
-      ]
-    }
-
-    failed-uploads = {
-      principals = { Service = ["events.amazonaws.com"] }
-      actions    = ["kms:Decrypt", "kms:GenerateDataKey"]
-      conditions = [{ test = "StringEquals", variable = "aws:SourceAccount", values = [local.account_id] }]
-    }
-
-    logs = {
-      principals = { Service = ["logs.${local.region}.amazonaws.com"] }
-      actions = [
-        "kms:Encrypt", "kms:Decrypt", "kms:ReEncryptFrom", "kms:ReEncryptTo", "kms:GenerateDataKey",
-        "kms:GenerateDataKeyWithoutPlaintext", "kms:DescribeKey",
-      ]
-      conditions = [
-        { test = "ArnLike", variable = "kms:EncryptionContext:aws:logs:arn", values = ["arn:aws:logs:${local.region}:${local.account_id}:*"] },
-      ]
-    }
-  }
-
-  service_principals = {
-    sns = {
-      service            = "sns.amazonaws.com"
-      actions            = ["kms:GenerateDataKey", "kms:Decrypt"]
-      source_accounts    = [local.account_id]
-      encryption_context = { "aws:sns:topicArn" = local.topic_arn }
-    }
-
-    alarms = {
-      service         = "cloudwatch.amazonaws.com"
-      actions         = ["kms:GenerateDataKey", "kms:Decrypt"]
-      source_accounts = [local.account_id]
-    }
-  }
-}
-
-module "alarm_topic" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "bus-alarms"
-  kms_key_arn = module.kms.arn
-  publishers  = { alarms = "arn:aws:cloudwatch:${local.region}:${local.account_id}:alarm:*" }
-}
-
-module "billing_queue" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sqs?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "billing"
-  kms_key_arn = module.kms.arn
-}
-
-module "undelivered_queue" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sqs?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "undelivered-events"
-  kms_key_arn = module.kms.arn
-  producers   = { uploads = "arn:aws:events:${local.region}:${local.account_id}:rule/*" }
-}
-
-module "orders_bus" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/eventbridge/event-bus?ref=<version>"
-
-  application       = "shop"
-  environment       = "prod"
-  name              = "orders"
-  description       = "Events of orders, for all teams."
-  tags              = { Team = "orders" }
-  encryption        = "customer_key"
-  kms_key_arn       = module.kms.arn
-  retention_in_days = 7
-
-  shared_with = {
-    partner      = { principal = local.partner_account, access = ["subscribe"] }
-    organization = { principal = "o-a1b2c3d4e5", access = ["publish"] }
-  }
-
-  policy_statements = {
-    PartnerMustNameTenant = {
-      effect     = "Deny"
-      actions    = ["events:CreateSubscriber", "events:UpdateSubscriber"]
-      principals = ["arn:aws:iam::${local.partner_account}:root"]
-      conditions = [{ test = "Null", variable = "events:Metadata/tenant", values = ["true"] }]
-    }
-  }
-
-  event_sources = {
-    uploads = {
-      service           = "aws.s3"
-      description       = "New invoices in the bucket."
-      pattern           = jsonencode({ detail-type = ["Object Created"], detail = { bucket = { name = ["shop-prod-invoices"] } } })
-      dead_letter_queue = { arn = module.undelivered_queue.ready_arn }
-    }
-  }
-
-  subscribers = {
-    billing = {
-      target_arn           = module.billing_queue.arn
-      description          = "Orders over 500 for the billing team."
-      dead_letter_queue    = { arn = module.undelivered_queue.arn }
-      transform            = "{% { \"order\": $events.Data.detail.orderId, \"total\": $events.Data.detail.total } %}"
-      message_attributes   = { source = "{% $events.SystemMetadata.\"aws:Source\" %}" }
-      batch_size           = 10
-      batch_window_seconds = 5
-      retry                = { max_attempts = 185, max_age_seconds = 86400 }
-
-      filters = {
-        data            = jsonencode({ detail = { total = [{ numeric = [">", 500] }] } })
-        system_metadata = jsonencode({ "aws:Source" = ["com.example.orders"] })
-      }
-    }
-
-    ledger = {
-      target_arn               = "arn:aws:sqs:${local.region}:${local.account_id}:shop-prod-ledger.fifo"
-      dead_letter_queue        = { arn = "arn:aws:sqs:${local.region}:${local.account_id}:shop-prod-ledger-failed.fifo" }
-      fifo                     = true
-      message_group_id         = "{% $events.SystemMetadata.EventGroupId %}"
-      message_deduplication_id = "{% $events.SystemMetadata.\"aws:EventId\" %}"
-      replay                   = {}
-    }
-
-    invoices = {
-      target_arn        = "arn:aws:lambda:${local.region}:${local.account_id}:function:read-invoice:live"
-      dead_letter_queue = { arn = module.undelivered_queue.arn }
-      wait_for_result   = true
-      timeout_seconds   = 30
-      batch_size        = 1
-      filters           = { system_metadata = jsonencode({ "aws:Source" = ["aws.s3"] }) }
-    }
-
-    analytics = {
-      target_arn    = "arn:aws:kinesis:${local.region}:${local.account_id}:stream/shop-prod-analytics"
-      partition_key = "{% $events.SystemMetadata.\"aws:EventId\" %}"
-      transform     = "WITH_METADATA"
-      paused        = true
-    }
-
-    carrier = {
-      target_arn        = "arn:aws:events:${local.region}:${local.account_id}:api-destination/carrier/1a2b3c4d-1a2b-4c3d-8e4f-1a2b3c4d5e6f"
-      dead_letter_queue = { arn = module.undelivered_queue.arn }
-
-      http = {
-        path_values = ["shipments"]
-        headers     = { X-Source = "shop" }
-        query       = { mode = "async" }
-      }
-    }
-
-    report = {
-      target_arn        = "arn:aws:events:::aws-sdk:ecs:runTask"
-      dead_letter_queue = { arn = module.undelivered_queue.arn }
-
-      api_call = {
-        input = jsonencode({
-          Cluster              = "shop-prod"
-          TaskDefinition       = "shop-prod-report"
-          LaunchType           = "FARGATE"
-          NetworkConfiguration = { AwsvpcConfiguration = { Subnets = ["subnet-0a1b2c3d4e5f60718"] } }
-        })
-
-        permissions = {
-          run = {
-            actions   = ["ecs:RunTask"]
-            resources = ["arn:aws:ecs:${local.region}:${local.account_id}:task-definition/shop-prod-report:*"]
-          }
-
-          pass-role = {
-            actions   = ["iam:PassRole"]
-            resources = ["arn:aws:iam::${local.account_id}:role/shop-prod-report-task"]
-          }
-        }
-      }
-    }
-  }
-
-  target_kms_key_arns      = { queues = module.kms.arn }
-  managed_policy_arns      = ["arn:aws:iam::${local.account_id}:policy/read-schemas"]
-  permissions_boundary_arn = "arn:aws:iam::${local.account_id}:policy/boundary"
-
-  subscriber_logs = {
-    create            = true
-    level             = "INFO"
-    include_payload   = "ON_ERROR_ONLY"
-    disabled          = ["analytics", "carrier", "invoices", "ledger", "report"]
-    retention_in_days = 3
-  }
-
-  alarms = {
-    create        = true
-    sns_topic_arn = module.alarm_topic.arn
-    disabled      = ["analytics_dropped"]
-    thresholds    = { ledger_backlog_age = 600000, billing_dead_letters = 5 }
-  }
-}
-
-module "publisher_role" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
-
-  application      = "shop"
-  environment      = "prod"
-  name             = "checkout"
-  trusted_services = ["lambda.amazonaws.com"]
-
-  inline_policies = {
-    publish-orders = { json = module.orders_bus.publisher_policy_json }
-  }
-}
-
-module "partner_subscribers" {
-  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/eventbridge/event-bus?ref=<version>"
-  providers = { aws = aws.partner }
-
-  application  = "partner"
-  environment  = "prod"
-  name         = "shop-orders"
-  existing_bus = { arn = module.orders_bus.arn }
-  encryption   = "aws_key"
-  role         = { arn = "arn:aws:iam::${local.partner_account}:role/deliver-events" }
-
-  subscribers = {
-    orders = {
-      target_arn        = "arn:aws:sqs:${local.region}:${local.partner_account}:orders"
-      dead_letter_queue = { arn = "arn:aws:sqs:${local.region}:${local.partner_account}:orders-failed" }
-      filters           = { metadata = jsonencode({ tenant = ["partner"] }) }
-    }
-  }
-}
-```
-
 ## Inputs Specification
 
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | --- |
 | `application` | First part of the name. Lowercase letters, digits and `-`. **A change replaces the bus** | `string` | `**Required**` | Yes |
-| `environment` | `dev`, `staging` or `prod`. Changes no default. **A change replaces the bus** | `string` | `**Required**` | Yes |
+| `environment` | `sandbox`, `dev`, `test`, `qa`, `uat`, `staging`, `preprod` or `prod`. Changes no default. **A change replaces the bus** | `string` | `**Required**` | Yes |
 | `name` | Last part of the name. All three together have at most 90 characters. **A change replaces the bus** | `string` | `**Required**` | Yes |
 | `tags` | Extra tags, at most 46. `Application`, `Environment`, `Name` and `ManagedBy` always win | `map(string)` | `{}` | No |
 | `description` | What the bus is for, at most 512 characters | `string` | `null` | No |
@@ -653,7 +386,7 @@ module "partner_subscribers" {
 | A lower `retention_in_days` | Older events are gone |
 | `event_sources`, `shared_with`, `policy_statements` | In place, or removed. Existing subscribers of others stay |
 
-#### What can fail
+### What can fail
 
 | You see | Cause | Do |
 | --- | --- | --- |
@@ -664,13 +397,13 @@ module "partner_subscribers" {
 | The bus does not delete | Another account has a subscriber or event source, or you made a webhook by hand | Delete or revoke it |
 | Type `AWS::EventsV2::...` not found | The Region does not have this bus | See [Accounts and Regions](#accounts-and-regions) |
 
-#### Quotas
+### Quotas
 
 5 buses for each account and Region, 200 event sources, 10,000 subscribers for each bus and 20,480 bytes for its policy can be raised.
 500,000 events a second for each bus, and 1 MB for each call are fixed. See
 [the quotas](https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-quota.html).
 
-#### Sandbox test
+### Sandbox test
 
 `tests/sandbox` creates a bus with the key of AWS, then one with your key, a policy, an event source, two subscribers, logs and alarms.
 It then removes most of it and pauses a subscriber. How to run it:
@@ -682,14 +415,14 @@ It then removes most of it and pauses a subscriber. How to run it:
 
 ## AWS References
 
-- Custom Event Bus: https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-custom-bus-what-is.html
-- Move from Classic: https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-custom-bus-migrate.html
-- Subscribers: https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-custom-bus-subscribers.html
-- Filters: https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-custom-bus-filtering.html
-- Targets: https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-custom-bus-targets.html
-- Retries: https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-custom-bus-retry.html
-- Event sources: https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-custom-bus-event-sources.html
-- Other accounts: https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-custom-bus-sharing.html
-- Encryption: https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-custom-bus-encryption.html
-- Metrics and logs: https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-custom-bus-observability.html
-- CloudFormation types: https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-custom-bus-cloudformation.html
+- Custom Event Bus: <https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-custom-bus-what-is.html>
+- Move from Classic: <https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-custom-bus-migrate.html>
+- Subscribers: <https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-custom-bus-subscribers.html>
+- Filters: <https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-custom-bus-filtering.html>
+- Targets: <https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-custom-bus-targets.html>
+- Retries: <https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-custom-bus-retry.html>
+- Event sources: <https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-custom-bus-event-sources.html>
+- Other accounts: <https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-custom-bus-sharing.html>
+- Encryption: <https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-custom-bus-encryption.html>
+- Metrics and logs: <https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-custom-bus-observability.html>
+- CloudFormation types: <https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-custom-bus-cloudformation.html>

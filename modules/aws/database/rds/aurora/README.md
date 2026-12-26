@@ -10,7 +10,55 @@ works, and nobody can delete the cluster by accident.
 > **The first connection after a pause waits about 15 seconds, and 30 seconds or more after a day.** Give the app a longer connection timeout and let
 > it try again. For a database that must always answer at once, set `serverless = { min_capacity = 0.5 }` or more, or use a fixed `instance_class`.
 
-### Architecture & Managed Resources
+## At a glance
+
+| Fact | Value |
+| --- | --- |
+| Layer | `data` |
+| Create it | One cluster for the databases of the small apps of an environment, or one for each app with much load |
+| Price while idle | Storage. An instance with `min_capacity = 0` pauses, others by the hour |
+
+## Connects to
+
+| Input | From | What for |
+| --- | --- | --- |
+| `subnet_ids` | `network/vpc` `subnet_ids` | A private or isolated tier in at least two zones |
+| `security_group_ids` | `network/security-group` `id` | Only the group of the app may connect |
+| `kms_key_arn` | `security/kms` `arn` | Encrypts data, backups and insights |
+| `master_user.secret_arn` | `security/secrets-manager` `arn` | Password of the main user |
+| `proxy.secrets[*].arn` | `security/secrets-manager` `arn` | Logins of apps through the proxy |
+| `associated_roles` | `security/iam/role` `arn` | Import from and export to S3 |
+| `integrations[*].target_arn` | `analytics/redshift` `namespace_arn` | Live copy of tables for reports |
+| `alarms.sns_topic_arn` | `integration/sns` `arn` | Who gets the alarms |
+| `alerts[*].sns_topic_arn` | `integration/sns` `arn` | Who hears of a failover or low storage |
+
+## Used by
+
+| Output | Goes to |
+| --- | --- |
+| `alarm_arns` | `observability/cloudwatch/dashboard` `dashboards[*].widgets[*].alarm_arns` |
+| `arn` | `ai/knowledge-base` `store.aurora.cluster_arn`, `analytics/redshift` `allowed_sources.arns`, `integration/appsync/events` `data_sources[*].aurora.cluster_arn`, `integration/appsync/graphql` `data_sources[*].aurora.cluster_arn`, `network/vpc-lattice` `resource_gateways[*].resources[*].rds.arn`, `storage/backup` `plans[*].resources.arns` |
+| `connect_policy_json` | `compute/batch` `job_definitions[*].inline_policies`, `compute/ecs` `services[*].inline_policies`, `compute/lambda` `inline_policies` |
+| `id` | `database/rds/proxy` `target.id` |
+| `resource_id` | `database/rds/proxy` `target.resource_id` |
+
+## Values by environment
+
+| Input | dev | uat | preprod | prod |
+| --- | --- | --- | --- | --- |
+| `instances` | `{ one = {} }` | `{ one = {}, two = {} }` | `{ one = {}, two = {} }` | `{ one = {}, two = {} }` |
+| `serverless.min_capacity` | `0` | `0` | `0.5` | `2` |
+| `serverless.max_capacity` | `2` | `4` | `8` | `16` |
+| `backup_retention_days` | `1` | `7` | `14` | `35` |
+| `deletion_protection` | `false` | `true` | `true` | `true` |
+| `final_snapshot` | `false` | `true` | `true` | `true` |
+| `insights` | `"standard"` | `"standard"` | `"advanced"` | `"advanced"` |
+| `updates.immediately` | `true` | `true` | `false` | `false` |
+| `alarms.create` | `false` | `true` | `true` | `true` |
+
+IAM login, TLS and encryption are the same in every environment. `insights = "advanced"` needs at least 2 ACU to work well: raise `min_capacity` in preprod when you test the load. `alerts` from uat on.
+
+## Architecture & Managed Resources
 
 ```mermaid
 flowchart LR
@@ -54,7 +102,7 @@ flowchart LR
 | `module.alarms` ([`observability/cloudwatch/alarm`](../../../observability/cloudwatch/alarm/README.md)) | With `alarms.create` | `alarms` |
 | `aws_cloudwatch_event_rule.alert[<label>]` and its target | With `alerts` | `alerts` |
 
-#### Choosing inputs
+### Choosing inputs
 
 | You need | Use |
 | --- | --- |
@@ -70,7 +118,7 @@ flowchart LR
 | More writes than the largest instance can take, or more than 256 TiB | `limitless`, see [Limitless](#limitless) |
 | Many short connections, such as from Lambda | `proxy = {}` and `iam_users`, see [Proxy](#proxy). The cluster then never pauses |
 
-#### One for many, or one each?
+### One for many, or one each?
 
 You pay for the instances and the storage, not for each database in the cluster. Small apps can share one.
 
@@ -83,7 +131,7 @@ You pay for the instances and the storage, not for each database in the cluster.
 
 `iam_users` are users of the whole cluster. What each may do in which database, you set with SQL.
 
-#### Before the first apply
+### Before the first apply
 
 **The password must be in the secret first.** Make the secret with `security/secrets-manager` (`terraform apply -target=module.database_password`),
 store the value by hand, then apply the rest. The secret holds `{"password": "..."}`, or only the password: 8 to 41 characters, without spaces,
@@ -99,17 +147,17 @@ password that AWS does not take, every plan stops, also for other changes.
 
 **The security group** must allow the output `port` from the app. The module opens nothing.
 
-#### Instances
+### Instances
 
 - **AWS decides who is the writer**: at the start the first one that is ready, later the one with the lowest `promotion_tier` when the writer
-  fails. Terraform does not care which one it is, so a failover changes nothing in the plan. To choose: `aws rds failover-db-cluster
-  --db-cluster-identifier <name> --target-db-instance-identifier <instance>`.
+  fails. Terraform does not care which one it is, so a failover changes nothing in the plan. To choose:
+  `aws rds failover-db-cluster --db-cluster-identifier <name> --target-db-instance-identifier <instance>`.
 - **Zones:** AWS picks "an appropriate zone" for each instance. If you must be sure, name them with `availability_zone`. With one instance, a
   failure means a wait of some minutes until AWS has made a new one. The data is safe in both cases.
 - Renaming a label makes a new instance and deletes the old one. Add the new one first, in an apply of its own.
 - `db.t3` and `db.t4g` are for tests. A global database, the Data API and the activity stream do not work with them.
 
-#### Serverless
+### Serverless
 
 - One ACU is about 2 GiB of memory with the CPU for it. You pay for what each instance uses, not for `max_capacity`.
 - **PostgreSQL has at most 2,000 connections with a `min_capacity` of 0 or 0.5.** AWS advises at least 2 ACU when you use Database Insights.
@@ -132,7 +180,7 @@ password that AWS does not take, every plan stops, also for other changes.
 A reader with `promotion_tier` 0 or 1, like the default 1, pauses and grows together with the writer. From 2 on, it does so by itself. Jobs of
 `pg_cron` or the MySQL event scheduler do **not** wake up a paused instance: they are skipped.
 
-#### Reader auto scaling
+### Reader auto scaling
 
 - AWS adds readers with names like `application-autoscaling-...`. **Terraform does not know them.** The next plan is empty, and AWS removes only
   readers that it made itself. They get the tags of the writer, but `alerts` do not name them.
@@ -145,7 +193,7 @@ A reader with `promotion_tier` 0 or 1, like the default 1, pauses and grows toge
 - Terraform does not set back what a schedule changed. A new `max_readers`, or another number of `instances`, makes the scaling again with the normal limits, until the next schedule runs. No reader is removed by that.
 - `max_readers` counts all readers. The ones in `instances` always stay: add an entry there for a larger minimum.
 
-#### Several Regions
+### Several Regions
 
 A global database copies everything to other Regions, usually in less than a second. One call of this module is one cluster in one Region:
 
@@ -190,7 +238,7 @@ one. In one `terraform destroy` Terraform does the same by itself. Switch back t
 `global` from all calls, and give the other Regions a `master_user` with the user name of the first cluster. This sets their password again. If AWS
 refuses that while a cluster is still leaving, apply once more. Then turn the protection on again.
 
-#### Upgrades
+### Upgrades
 
 | Upgrade | What to do |
 | --- | --- |
@@ -204,7 +252,7 @@ refuses that while a cluster is still leaving, apply once more. Then turn the pr
   the instances after it.
 - Blue/green deployments are the way with the shortest outage. See [What this module cannot set](#what-this-module-cannot-set).
 
-#### Parameters
+### Parameters
 
 One parameter group for the whole cluster. These change **without a restart**, when the group is already in use:
 
@@ -216,19 +264,21 @@ One parameter group for the whole cluster. These change **without a restart**, w
 
 `ssl_min_protocol_version` and `tls_version` take only TLS 1.2 and 1.3.
 
-**All others wait for a restart of each instance**, also if AWS could change them at once: `aws rds reboot-db-instance --db-instance-identifier
-<instance>`. A new cluster starts with all of them. The module always sets `rds.force_ssl` or `require_secure_transport`, and you cannot turn them off.
+**All others wait for a restart of each instance**, also if AWS could change them at once:
+`aws rds reboot-db-instance --db-instance-identifier <instance>`. A new cluster starts with all of them. The module always sets `rds.force_ssl` or `require_secure_transport`, and you cannot turn them off.
 
-#### Log in with IAM
+### Log in with IAM
 
 1. Name the users in `iam_users`, and give the output `connect_policy_json` to the role of the app.
 2. Make the user in the database. PostgreSQL: `CREATE USER orders_app; GRANT rds_iam TO orders_app;`. MySQL: `CREATE USER orders_app IDENTIFIED WITH
    AWSAuthenticationPlugin AS 'RDS';`.
+   **Nobody can connect to a database in a closed network.** Turn on `data_api = true` and run these commands over HTTPS with
+   `aws rds-data execute-statement`, see [Data API](#data-api).
 3. The app asks for a token (`aws rds generate-db-auth-token`) and uses it as the password, with TLS. It is good for 15 minutes.
 
 An administrator of the account can log in as any such user. IAM login needs 300 to 1000 MiB of memory.
 
-#### Proxy
+### Proxy
 
 `proxy = {}` puts an RDS Proxy in front of the cluster: a pool of open connections that many clients share. It logs in to the database with IAM as the
 users in `iam_users`, so there is no password. Give the app the output `proxy.endpoint`, and its role `proxy.user_connect_policy_json["<user>"]`.
@@ -266,7 +316,7 @@ proxy, or not in every zone.
 All fields are explained in [`database/rds/proxy`](../proxy/README.md). **Use that module by itself** for a second proxy, for a database made elsewhere, for
 IPv6, or when another team owns the proxy.
 
-#### Limitless
+### Limitless
 
 Aurora PostgreSQL Limitless Database is one database whose tables are spread over many instances (shards). Other instances (routers) take the SQL and
 send it to the right shards. AWS makes, grows and replaces all of them. For the app it is one address.
@@ -320,12 +370,12 @@ deployment, `pg_dump` or clone for it.
 `aws rds restore-db-cluster-from-snapshot` or `restore-db-cluster-to-point-in-time`, with the name, subnet group and key that this module uses, then import it
 as `aws_rds_cluster.this`. The next apply adds the shard group. Without a shard group nobody can reach the data.
 
-The versions 16.4, 16.6 and 16.8 are at the end of their support: take 16.11 or later. See [examples/limitless](examples/limitless/main.tf).
+The versions 16.4, 16.6 and 16.8 are at the end of their support: take 16.11 or later. See the code below.
 
-#### Data API
+### Data API
 
-`data_api = true` lets a role run SQL with `aws rds-data execute-statement`, without a connection. The role needs this, and a user and password in a
-secret:
+`data_api = true` lets a role run SQL with `aws rds-data execute-statement`, without a connection. The role needs this, and a secret with
+`{"username": "...", "password": "..."}`. The secret of `master_user` works too when it has both:
 
 | Action | On |
 | --- | --- |
@@ -334,7 +384,7 @@ secret:
 
 It always asks the writer, also for reads. An answer has at most 1 MiB.
 
-#### Roles for other services
+### Roles for other services
 
 - **PostgreSQL:** the key in `associated_roles` is the feature: `s3Import`, `s3Export`, `Lambda`, `Comprehend`, `SageMaker` or `Bedrock`.
 - **MySQL:** the key is a label of yours. Also set the parameter for the service, such as `aws_default_s3_role` or `aws_default_lambda_role`, to the
@@ -342,7 +392,7 @@ It always asks the writer, also for reads. An answer has at most 1 MiB.
 - The role must trust `rds.amazonaws.com`. AWS allows 5 roles for each cluster, and here each one for one feature.
 - The database also needs a network path to the service, such as an endpoint from `network/vpc-endpoint`.
 
-#### Zero-ETL
+### Zero-ETL
 
 - The target must be ready first: Redshift with `enable_case_sensitive_identifier`, and this cluster (output `arn`) as an authorized source.
 - The module sets the replication parameters. **In a running cluster, restart the writer first:** apply the parameters (set them in `parameters`),
@@ -352,7 +402,7 @@ It always asks the writer, also for reads. An answer has at most 1 MiB.
 - Versions: at least PostgreSQL 16.4, 17.4 or 18.3, or MySQL 3.05.2. MySQL 8.4 does not work.
 - An integration cannot be repaired: change the target, and Terraform makes a new one. It copies everything again.
 
-#### Activity stream
+### Activity stream
 
 - Every login and statement goes to a Kinesis stream that AWS makes and encrypts with your key: output `activity_stream_name`. The reader needs
   `kms:Decrypt` on the key.
@@ -360,7 +410,7 @@ It always asks the writer, also for reads. An answer has at most 1 MiB.
 - `sync` waits until each event is stored. `async` is faster, and can lose events when something fails.
 - In a global database, turn it on in each call. Not available in China and GovCloud.
 
-#### Restore
+### Restore
 
 1. Add a second call with another `name`, and `restore` with a snapshot, or with the old cluster and a `time`. Another `cluster_name` alone is not
    enough: roles, alarms and alerts are called `<application>-<environment>-<name>`. A second role with the same name fails, and the second call
@@ -376,7 +426,7 @@ It always asks the writer, also for reads. An answer has at most 1 MiB.
   `security/ram`.
 - A cluster from a point in time or clone is in Extended Support. The plan warns you, with the command to turn it off.
 
-#### Accounts and Regions
+### Accounts and Regions
 
 | Need | How |
 | --- | --- |
@@ -387,7 +437,7 @@ It always asks the writer, also for reads. An answer has at most 1 MiB.
 
 A global database works only inside one account. A snapshot can be shared with another account by hand, and restored there with `restore`.
 
-#### Lifecycle and recreation
+### Lifecycle and recreation
 
 **The module never replaces a running cluster.** The provider would do it for these changes, and would delete the instances before AWS refuses to
 delete the cluster. So the plan stops with a message, and nothing changes:
@@ -428,7 +478,7 @@ The final snapshot is
 `<cluster name>-final-<8 characters>`. The characters are new for each cluster, so a second delete works too. Automatic backups are deleted
 with the cluster.
 
-#### Argument coverage
+### Argument coverage
 
 Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that sets it.
 
@@ -468,7 +518,7 @@ Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that s
 | | `additional_encryption_context` | Always `aurora-cluster = <cluster name>` with your key |
 | All | `region`, `timeouts` | Not inputs: the Region of the provider, and its waiting times |
 
-#### Not covered
+### Not covered
 
 | Left out | Reason |
 | --- | --- |
@@ -491,7 +541,7 @@ Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that s
 | Manual snapshots, copies of them, exports to S3 | Not part of a running database. `storage/backup` makes extra backups |
 | Zero-ETL to S3 Tables | Still a preview |
 
-#### What this module cannot set
+### What this module cannot set
 
 The Terraform provider has no argument for these settings (checked with 6.75.0 on 2026-12-24).
 
@@ -505,14 +555,14 @@ The Terraform provider has no argument for these settings (checked with 6.75.0 o
 | Delete the readers of auto scaling together with the cluster (`DeleteDBInstances`) | `aws rds delete-db-instance` for each one | See [Reader auto scaling](#reader-auto-scaling) |
 | Restart, failover, switchover | `aws rds reboot-db-instance`, `failover-db-cluster`, `switchover-global-cluster` | |
 
-#### What Terraform does not show
+### What Terraform does not show
 
 - Readers of auto scaling, and which instance is the writer.
 - `global.write_forwarding`: the provider does not read it back. If somebody changes it by hand, the plan stays empty.
 - A higher `engine_version` that waits for the maintenance window: `aws rds describe-db-clusters --query "DBClusters[].PendingModifiedValues"`.
 - Users, databases and grants inside the database.
 
-#### What can fail
+### What can fail
 
 | What | How you notice it | What to do |
 | --- | --- | --- |
@@ -528,7 +578,7 @@ The Terraform provider has no argument for these settings (checked with 6.75.0 o
 | Not enough capacity in a zone | The apply fails | Another `instance_class`, or serverless |
 | First use of auto scaling or RDS in the account | An error about a service-linked role | `iam:CreateServiceLinkedRole` for the role that runs Terraform |
 
-#### Quotas
+### Quotas
 
 | Quota | Value | Can be raised |
 | --- | --- | --- |
@@ -546,7 +596,7 @@ The Terraform provider has no argument for these settings (checked with 6.75.0 o
 
 See [Aurora quotas](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/CHAP_Limits.html).
 
-### Security & Compliance Guardrails
+## Security & Compliance Guardrails
 
 - **TLS is always forced** and encryption at rest cannot be off.
 - **Private by default.** `public_access = true` gives public addresses, and then only the security groups stand between the internet and the login.
@@ -558,20 +608,20 @@ See [Aurora quotas](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide
 - The code skips two rules of the scanner `trivy`: `AWS-0133` (insights of an instance), because `insights` belongs to the whole cluster, and
   `AWS-0343` (deletion protection), because it is on by default and `deletion_protection` is your choice.
 
-#### Key policy
+### Key policy
 
 The key must let IAM policies of the account decide, as `security/kms` does. The role that runs Terraform then lets RDS use the key
 (`kms:CreateGrant`, `kms:DescribeKey`). More is needed for:
 
 | With | Principal | Actions | Condition |
 | --- | --- | --- | --- |
-| `logs`, `proxy` | `logs.<Region>.amazonaws.com` | `kms:Encrypt`, `Decrypt`, `ReEncrypt*`, `GenerateDataKey*`, `DescribeKey` | `kms:EncryptionContext:aws:logs:arn` like `...:log-group:/aws/rds/cluster/<cluster name>/*`, and `...:/aws/rds/proxy/<proxy name>` |
+| `logs`, `proxy` | `logs.<Region>.amazonaws.com` | `kms:Encrypt`, `kms:Decrypt`, `kms:ReEncryptFrom`, `kms:ReEncryptTo`, `kms:GenerateDataKey`, `kms:GenerateDataKeyWithoutPlaintext`, `kms:DescribeKey` | `kms:EncryptionContext:aws:logs:arn` like `...:log-group:/aws/rds/cluster/<cluster name>/*`, and `...:/aws/rds/proxy/<proxy name>` |
 | `integrations` | `redshift.amazonaws.com` | `kms:CreateGrant` | `kms:EncryptionContext:aurora-cluster` is `<cluster name>` |
-| `alarms`, `alerts` with an encrypted topic | `cloudwatch.amazonaws.com`, `events.amazonaws.com` | `kms:GenerateDataKey`, `kms:Decrypt` | `kms:EncryptionContext:aws:sns:topicArn` is the topic |
+| `alarms`, `alerts` with an encrypted topic | See [`integration/sns`](../../../integration/sns/README.md#key-policy) | | |
 
 `security/kms` adds `kms:GrantIsForAWSResource` to the statement for Redshift. The AWS example does not have it: not confirmed that it works.
 
-#### Baseline features
+### Baseline features
 
 | Feature | Behaviour |
 | --- | --- |
@@ -591,7 +641,7 @@ The key must let IAM policies of the account decide, as `security/kms` does. The
 and this module does not set how long it keeps data: set it once by hand with `aws logs put-retention-policy`. No AWS page says if readers of auto
 scaling send this data too.
 
-#### Alarms
+### Alarms
 
 Off by default. `create = true` turns on every alarm with a default that fits the cluster. Each one looks at the busiest or worst instance, and fires
 after 15 minutes.
@@ -611,7 +661,7 @@ after 15 minutes.
 
 The thresholds are our choice, AWS gives no numbers for them.
 
-#### Alerts
+### Alerts
 
 Rules on the default event bus, for the cluster and the instances in `instances`. AWS sends these events "on a best effort basis".
 
@@ -626,7 +676,7 @@ Rules on the default event bus, for the cluster and the instances in `instances`
 | `recovery` | AWS repairs an instance |
 | `configuration_change` | A new password, class or parameter group, or the activity stream |
 
-#### Sandbox test
+### Sandbox test
 
 - Runs in `us-east-1` and `eu-west-1`. It makes four clusters, which cost money while the test runs. That can take two hours.
 - It creates networks, keys, a secret with a test password, and removes everything. The keys stay for 7 days, as waiting for deletion.
@@ -639,7 +689,7 @@ Rules on the default event bus, for the cluster and the instances in `instances`
 - It does not check a login, a failover between Regions, the activity stream, zero-ETL, auto scaling and major upgrades.
 - The service-linked roles of RDS and the log group `RDSOSMetrics` stay in the account.
 
-#### AWS references
+### AWS references
 
 - [Serverless limits](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/aurora-serverless-v2.setting-capacity.html), [the pause](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/aurora-serverless-v2-auto-pause.html), [reader auto scaling](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/Aurora.Integrating.AutoScaling.html), [custom endpoints](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/Aurora.Endpoints.Custom.html)
 - [Global database](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/aurora-global-database.html), [switchover and failover](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/aurora-global-database-disaster-recovery.html), [upgrades](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/aurora-global-database-upgrade.html)
@@ -658,27 +708,21 @@ Tested with Terraform 1.17.3 and provider 6.75.0, without AWS: the sandbox test 
 `engine_version` has no default, because the parameter group depends on it. The module refuses versions that are in Extended Support, or will be
 within a year: PostgreSQL 14 and older, MySQL 5.7. `17.7` and `8.0.mysql_aurora.3.10.0` have long-term support.
 
-## Usage Examples
+## Usage Example
 
-### Minimal Working Example
+The code: [`examples/main.tf`](examples/main.tf).
 
-```hcl
-module "orders_database" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/rds/aurora?ref=<version>"
+1. `orders_database` in Virginia uses every feature of PostgreSQL with fixed instances, and has a proxy with its own security group. `orders_database_ireland` joins it as the second Region.
+2. `orders_database_test` is a serverless clone for tests, with one instance that pauses.
+3. `orders_app_role` may log in as `orders_app`, to the cluster and to the proxy.
 
-  application        = "shop"
-  environment        = "dev"
-  name               = "orders"
-  engine             = "aurora-postgresql"
-  engine_version     = "17.7"
-  subnet_ids         = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"]
-  security_group_ids = ["sg-0a1b2c3d4e5f60001"]
-  kms_key_arn        = "arn:aws:kms:us-east-1:111122223333:key/11111111-1111-4111-8111-111111111111"
-  master_user        = { name = "root1", secret_arn = "arn:aws:secretsmanager:us-east-1:111122223333:secret:shop-dev-orders-AbCdEf" }
-}
-```
+Store the value of `database_password` before the clusters are made: see [Before the first apply](#before-the-first-apply). The policies
+`company-baseline` and `company-boundary`, the bucket `shop-prod-imports`, the secret of the user `reports` and the Redshift namespace must exist. All IDs are placeholders.
 
-#### MySQL
+These cannot be combined: `global` with `restore`; `serverless` with `reader_auto_scaling` or `activity_stream`;
+`encryption = "aws_key"` with `activity_stream`.
+
+### MySQL
 
 A cluster with an audit log and files from S3:
 
@@ -707,7 +751,7 @@ module "catalog_database" {
 }
 ```
 
-#### Limitless Database
+### Limitless Database
 
 ```hcl
 module "ledger_database" {
@@ -727,420 +771,12 @@ module "ledger_database" {
 }
 ```
 
-### Complete Production Example
-
-1. `orders_database` in Virginia uses every feature of PostgreSQL with fixed instances, and has a proxy with its own security group. `orders_database_ireland` joins it as the second Region.
-2. `orders_database_test` is a serverless clone for tests, with one instance that pauses.
-3. `orders_app_role` may log in as `orders_app`, to the cluster and to the proxy.
-
-Store the value of `database_password` before the clusters are made: see [Before the first apply](#before-the-first-apply). The policies
-`company-baseline` and `company-boundary`, the bucket `shop-prod-imports`, the secret of the user `reports` and the Redshift namespace must exist. All IDs are placeholders.
-
-These cannot be combined: `global` with `restore`; `serverless` with `reader_auto_scaling` or `activity_stream`;
-`encryption = "aws_key"` with `activity_stream`.
-
-```hcl
-terraform {
-  required_version = ">= 1.17.0"
-
-  required_providers {
-    aws = {
-      source  = "hashicorp/aws"
-      version = ">= 6.75.0"
-    }
-  }
-}
-
-provider "aws" {
-  region = local.region
-}
-
-provider "aws" {
-  alias  = "ireland"
-  region = "eu-west-1"
-}
-
-locals {
-  account_id = "111122223333"
-  region     = "us-east-1"
-  topic_arn  = "arn:aws:sns:${local.region}:${local.account_id}:shop-prod-database-alerts"
-
-  log_actions = [
-    "kms:Encrypt", "kms:Decrypt", "kms:ReEncryptFrom", "kms:ReEncryptTo", "kms:GenerateDataKey",
-    "kms:GenerateDataKeyWithoutPlaintext", "kms:DescribeKey",
-  ]
-}
-
-module "vpc" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/vpc?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "main"
-  cidr_block  = "10.20.0.0/16"
-  encryption  = "aws_key"
-
-  subnets = {
-    app      = { type = "isolated", cidr_blocks = { us-east-1a = "10.20.16.0/20", us-east-1b = "10.20.32.0/20", us-east-1c = "10.20.48.0/20" } }
-    database = { type = "isolated", cidr_blocks = { us-east-1a = "10.20.64.0/24", us-east-1b = "10.20.65.0/24", us-east-1c = "10.20.66.0/24" } }
-  }
-}
-
-module "vpc_ireland" {
-  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/vpc?ref=<version>"
-  providers = { aws = aws.ireland }
-
-  application = "shop"
-  environment = "prod"
-  name        = "main"
-  cidr_block  = "10.30.0.0/16"
-  encryption  = "aws_key"
-
-  subnets = {
-    database = { type = "isolated", cidr_blocks = { eu-west-1a = "10.30.64.0/24", eu-west-1b = "10.30.65.0/24" } }
-  }
-}
-
-module "app_security_group" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/security-group?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "orders-app"
-  description = "Functions of the orders app"
-  vpc_id      = module.vpc.id
-
-  egress = {
-    database = { security_group_id = module.database_security_group.id, from_port = 5432 }
-    proxy    = { security_group_id = module.proxy_security_group.id, from_port = 5432 }
-  }
-}
-
-module "proxy_security_group" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/security-group?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "orders-proxy"
-  description = "RDS Proxy of the orders database"
-  vpc_id      = module.vpc.id
-
-  ingress = {
-    app = { security_group_id = module.app_security_group.id, from_port = 5432 }
-  }
-
-  egress = {
-    database = { security_group_id = module.database_security_group.id, from_port = 5432 }
-  }
-}
-
-module "database_security_group" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/security-group?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "orders-database"
-  description = "Database of the orders app"
-  vpc_id      = module.vpc.id
-
-  ingress = {
-    app   = { security_group_id = module.app_security_group.id, from_port = 5432 }
-    proxy = { security_group_id = module.proxy_security_group.id, from_port = 5432 }
-  }
-}
-
-module "database_security_group_ireland" {
-  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/security-group?ref=<version>"
-  providers = { aws = aws.ireland }
-
-  application = "shop"
-  environment = "prod"
-  name        = "orders-database"
-  description = "Database of the orders app"
-  vpc_id      = module.vpc_ireland.id
-
-  ingress = {
-    vpc = { cidr_ipv4 = "10.30.0.0/16", from_port = 5432 }
-  }
-}
-
-module "kms" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "orders"
-
-  key_policy_statements = {
-    logs = {
-      principals = { Service = ["logs.${local.region}.amazonaws.com"] }
-      actions    = local.log_actions
-      conditions = [{ test = "ArnLike", variable = "kms:EncryptionContext:aws:logs:arn", values = ["arn:aws:logs:${local.region}:${local.account_id}:log-group:/aws/rds/*/shop-*"] }]
-    }
-  }
-
-  service_principals = {
-    redshift = {
-      service            = "redshift.amazonaws.com"
-      actions            = ["kms:CreateGrant"]
-      encryption_context = { aurora-cluster = "shop-prod-orders-virginia" }
-    }
-
-    cloudwatch = {
-      service            = "cloudwatch.amazonaws.com"
-      actions            = ["kms:GenerateDataKey", "kms:Decrypt"]
-      encryption_context = { "aws:sns:topicArn" = local.topic_arn }
-    }
-
-    events = {
-      service            = "events.amazonaws.com"
-      actions            = ["kms:GenerateDataKey", "kms:Decrypt"]
-      encryption_context = { "aws:sns:topicArn" = local.topic_arn }
-    }
-  }
-}
-
-module "kms_ireland" {
-  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-  providers = { aws = aws.ireland }
-
-  application = "shop"
-  environment = "prod"
-  name        = "orders"
-
-  key_policy_statements = {
-    logs = {
-      principals = { Service = ["logs.eu-west-1.amazonaws.com"] }
-      actions    = local.log_actions
-      conditions = [{ test = "ArnLike", variable = "kms:EncryptionContext:aws:logs:arn", values = ["arn:aws:logs:eu-west-1:${local.account_id}:log-group:/aws/rds/cluster/shop-*"] }]
-    }
-  }
-}
-
-module "alerts" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "database-alerts"
-  kms_key_arn = module.kms.arn
-
-  policy_statements = {
-    AlarmsAndEvents = {
-      actions            = ["SNS:Publish"]
-      service_principals = ["cloudwatch.amazonaws.com", "events.amazonaws.com"]
-      conditions         = [{ test = "StringEquals", variable = "aws:SourceAccount", values = [local.account_id] }]
-    }
-  }
-}
-
-module "database_password" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/secrets-manager?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "orders-database"
-  description = "Main user of the orders database. Store the value by hand before the database is made."
-  kms_key_arn = module.kms.arn
-}
-
-module "import_role" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
-
-  application      = "shop"
-  environment      = "prod"
-  name             = "orders-database-import"
-  description      = "Lets the orders database read import files."
-  trusted_services = ["rds.amazonaws.com"]
-  trust_conditions = { "rds.amazonaws.com" = { source_accounts = [local.account_id] } }
-
-  inline_policies = {
-    read-files = {
-      statements = {
-        ListBucket = { actions = ["s3:ListBucket"], resources = ["arn:aws:s3:::shop-prod-imports"] }
-        ReadFiles  = { actions = ["s3:GetObject"], resources = ["arn:aws:s3:::shop-prod-imports/*"] }
-      }
-    }
-  }
-}
-
-module "orders_database" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/rds/aurora?ref=<version>"
-
-  application        = "shop"
-  environment        = "prod"
-  name               = "orders"
-  cluster_name       = "shop-prod-orders-virginia"
-  tags               = { Team = "orders" }
-  engine             = "aurora-postgresql"
-  engine_version     = "17.7"
-  database_name      = "orders"
-  subnet_ids         = module.vpc.subnet_ids["database"]
-  security_group_ids = [module.database_security_group.id]
-  port               = 5432
-  public_access      = false
-  encryption         = "customer_key"
-  kms_key_arn        = module.kms.arn
-  master_user        = { name = "root1", secret_arn = module.database_password.arn, password_version = 1 }
-  iam_login          = true
-  iam_users          = ["orders_app"]
-  data_api           = true
-  instance_class     = "db.r8g.large"
-
-  instances = {
-    one     = { promotion_tier = 0, availability_zone = "us-east-1a" }
-    two     = { promotion_tier = 0, availability_zone = "us-east-1b" }
-    reports = { promotion_tier = 15, availability_zone = "us-east-1c", instance_class = "db.r8g.xlarge" }
-  }
-
-  reader_auto_scaling = {
-    max_readers = 5
-    cpu_percent = 60
-
-    schedules = {
-      morning = { expression = "cron(0 7 ? * MON-FRI *)", timezone = "Europe/Berlin", min = 3, max = 5 }
-      evening = { expression = "cron(0 20 * * ? *)", timezone = "Europe/Berlin", min = 2, max = 2 }
-    }
-  }
-
-  endpoints = {
-    app     = { type = "reader", excluded_instances = ["reports"] }
-    reports = { type = "any", instances = ["reports"] }
-  }
-
-  global                = { create = true, write_forwarding = true }
-  io_optimized          = true
-  backup_retention_days = 14
-  backup_window         = "02:00-03:00"
-  maintenance_window    = "sun:03:30-sun:04:30"
-  deletion_protection   = true
-  final_snapshot        = true
-  updates               = { auto_minor = true, allow_major = false, immediately = false }
-
-  parameters = {
-    log_min_duration_statement = "1000"
-    shared_preload_libraries   = "pg_stat_statements,pg_cron"
-  }
-
-  associated_roles = { s3Import = module.import_role.arn }
-  activity_stream  = "async"
-
-  proxy = {
-    name                        = "shop-prod-orders"
-    iam_users                   = ["orders_app"]
-    secrets                     = { reports = { arn = "arn:aws:secretsmanager:${local.region}:${local.account_id}:secret:shop-prod-reports-AbCdEf", iam_login = false } }
-    subnet_ids                  = module.vpc.subnet_ids["database"]
-    security_group_ids          = [module.proxy_security_group.id]
-    managed_policy_arns         = ["arn:aws:iam::${local.account_id}:policy/company-baseline"]
-    permissions_boundary_arn    = "arn:aws:iam::${local.account_id}:policy/company-boundary"
-    endpoints                   = { reader = { role = "read_only" } }
-    pool                        = { max_connections_percent = 80, max_idle_connections_percent = 40, borrow_timeout_seconds = 30 }
-    idle_client_timeout_seconds = 900
-    logs                        = { retention_days = 14 }
-    alarms                      = { create = true, sns_topic_arn = module.alerts.arn, thresholds = { pinned = 20 } }
-    alerts                      = { problems = { sns_topic_arn = module.alerts.arn } }
-  }
-
-  integrations = {
-    sales = {
-      target_arn  = "arn:aws:redshift-serverless:${local.region}:${local.account_id}:namespace/11111111-1111-4111-8111-111111111111"
-      data_filter = "include: orders.public.*"
-    }
-  }
-
-  insights = "advanced"
-
-  enhanced_monitoring      = { interval_seconds = 30 }
-  managed_policy_arns      = ["arn:aws:iam::${local.account_id}:policy/company-baseline"]
-  permissions_boundary_arn = "arn:aws:iam::${local.account_id}:policy/company-boundary"
-
-  logs = {
-    create         = true
-    types          = ["iam-db-auth-error", "postgresql"]
-    retention_days = 14
-  }
-
-  alarms = {
-    create        = true
-    sns_topic_arn = module.alerts.arn
-    disabled      = ["memory"]
-    thresholds    = { connections = 800, cpu = 70 }
-  }
-
-  alerts = {
-    problems = { sns_topic_arn = module.alerts.arn }
-    changes  = { sns_topic_arn = module.alerts.arn, events = ["configuration_change", "maintenance"], enabled = false }
-  }
-}
-
-module "orders_database_ireland" {
-  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/rds/aurora?ref=<version>"
-  providers = { aws = aws.ireland }
-
-  application        = "shop"
-  environment        = "prod"
-  name               = "orders"
-  cluster_name       = "shop-prod-orders-ireland"
-  engine             = "aurora-postgresql"
-  engine_version     = "17.7"
-  instance_class     = "db.r8g.large"
-  subnet_ids         = module.vpc_ireland.subnet_ids["database"]
-  security_group_ids = [module.database_security_group_ireland.id]
-  kms_key_arn        = module.kms_ireland.arn
-  global             = { id = module.orders_database.global_id, primary_region = local.region, write_forwarding = true }
-}
-
-module "orders_database_test" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/rds/aurora?ref=<version>"
-
-  application         = "shop"
-  environment         = "dev"
-  name                = "orders"
-  engine              = "aurora-postgresql"
-  engine_version      = "17.7"
-  instances           = { one = {} }
-  serverless          = { min_capacity = 0, max_capacity = 2, pause_after_seconds = 600 }
-  subnet_ids          = module.vpc.subnet_ids["database"]
-  security_group_ids  = [module.database_security_group.id]
-  kms_key_arn         = module.kms.arn
-  restore             = { source_cluster_id = module.orders_database.id, clone = true }
-  deletion_protection = false
-  final_snapshot      = false
-}
-
-module "orders_app_role" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
-
-  application         = "shop"
-  environment         = "prod"
-  name                = "orders-app"
-  trusted_services    = ["lambda.amazonaws.com"]
-  managed_policy_arns = ["arn:aws:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole"]
-
-  inline_policies = {
-    log-in-to-cluster = { json = module.orders_database.connect_policy_json }
-    log-in-to-proxy   = { json = module.orders_database.proxy.user_connect_policy_json["orders_app"] }
-  }
-}
-
-output "orders_database_endpoints" {
-  description = "Give them to the orders app: writer in any Region, writer and readers in this Region, the reports, and the proxy for functions."
-  value = {
-    global  = module.orders_database.global_endpoint
-    writer  = module.orders_database.endpoint
-    readers = module.orders_database.custom_endpoints["app"]
-    reports = module.orders_database.custom_endpoints["reports"]
-    proxy   = module.orders_database.proxy.endpoint
-  }
-}
-```
-
 ## Inputs Specification
 
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | :---: |
 | `application` | First part of the name `<application>-<environment>-<name>`. Lowercase letters, digits and -. Cannot change for a running cluster. | `string` | **Required** | Yes |
-| `environment` | Environment label: dev, staging or prod. No default depends on it. Cannot change for a running cluster. | `string` | **Required** | Yes |
+| `environment` | Environment label: sandbox, dev, test, qa, uat, staging, preprod or prod. No default depends on it. Cannot change for a running cluster. | `string` | **Required** | Yes |
 | `name` | Last part of the name `<application>-<environment>-<name>`. Lowercase letters, digits and -. Cannot change for a running cluster. | `string` | **Required** | Yes |
 | `cluster_name` | Own name of the cluster, for when `<application>-<environment>-<name>` is too long, or to keep the name of an older cluster. Each cluster of a global database needs another name, also in another Region. It is part of the endpoint. Cannot change for a running cluster. | `string` | `null` | No |
 | `tags` | Additional tags for everything that takes tags. At most 46. The governance tags Application, Environment, Name and ManagedBy always win. | `map(string)` | `{}` | No |
@@ -1150,7 +786,7 @@ output "orders_database_endpoints" {
 | `instances` | The instances, by a label of yours: 1 to 16, two by default (a and b). AWS makes one the writer and the others readers, and changes that when the writer fails. instance_class: for this one only. promotion_tier: 0 to 15, the lowest becomes the writer first; serverless readers in 0 and 1 have the size of the writer. availability_zone: AWS picks one if not set; a change makes a new instance. | `map(object({...}))` | `null` | No |
 | `serverless` | Limits for every db.serverless instance, in ACU (about 2 GiB of memory each), in steps of 0.5. min_capacity 0 pauses an instance without connections after pause_after_seconds (300 to 86400, 300 by default); the next connection waits about 15 seconds. 0.5 or more never pauses. Older versions cannot pause, and the plan says so. | `object({...})` | `null` | No |
 | `limitless` | Aurora PostgreSQL Limitless Database: one database whose tables are spread over many instances that AWS manages. Off by default. min_capacity (16) to max_capacity (16 to 6144) in ACU for all of them together; the minimum always runs and costs money. standby_copies: 0, 1 or 2 more copies in other zones, each costs the full compute again. Only for a new cluster, forever. The module then turns on io_optimized, insights with 31 days, enhanced_monitoring and the PostgreSQL log, because AWS needs them. | `object({...})` | `null` | No |
-| `reader_auto_scaling` | AWS adds and removes readers, off by default. max_readers counts all readers, also those in instances, which always stay. cpu_percent: the CPU to keep, as the average of all readers. New readers have the class of the writer. Not with db.serverless. schedules: another min and max number of readers at the time in expression, such as cron(0 7 ? * MON-FRI *), in timezone, by a label of yours. | `object({...})` | `null` | No |
+| `reader_auto_scaling` | AWS adds and removes readers, off by default. max_readers counts all readers, also those in instances, which always stay. cpu_percent: the CPU to keep, as the average of all readers. New readers have the class of the writer. Not with db.serverless. schedules: another min and max number of readers at the time in expression, such as cron(0 7 ? *MON-FRI*), in timezone, by a label of yours. | `object({...})` | `null` | No |
 | `endpoints` | Extra addresses for a part of the instances, by a label of yours. type: reader (default) or any, which can also reach the writer. instances: only these labels of instances. excluded_instances: all but these, also readers that come later. Without both: all. | `map(object({...}))` | `{}` | No |
 | `subnet_ids` | Your private subnets, in at least two zones of one VPC. The module cannot move a running cluster to another VPC. | `list(string)` | **Required** | Yes |
 | `security_group_ids` | Your security groups for the database. They must allow the output port from the apps. The module opens nothing itself. | `list(string)` | **Required** | Yes |

@@ -10,13 +10,13 @@ variable "application" {
 }
 
 variable "environment" {
-  description = "Environment label: dev, staging or prod. No default depends on it."
+  description = "Environment label: sandbox, dev, test, qa, uat, staging, preprod or prod. No default depends on it."
   type        = string
   nullable    = false
 
   validation {
-    condition     = contains(["dev", "staging", "prod"], var.environment)
-    error_message = "environment must be dev, staging or prod. Got \"${var.environment}\"."
+    condition     = contains(["sandbox", "dev", "test", "qa", "uat", "staging", "preprod", "prod"], var.environment)
+    error_message = "environment must be sandbox, dev, test, qa, uat, staging, preprod or prod. Got \"${var.environment}\"."
   }
 }
 
@@ -275,6 +275,23 @@ variable "rules" {
   }
 }
 
+variable "upload_paths" {
+  description = "Paths that take files or bodies above 8 KB, by how they start, such as /upload. WAF blocks such bodies everywhere else, and all other rules still count on these paths. Empty blocks them on every path as long as the rule set common is on."
+  type        = list(string)
+  default     = []
+  nullable    = false
+
+  validation {
+    condition     = alltrue([for path in var.upload_paths : can(regex("^/[!-~]{0,199}$", path))]) && length(distinct(var.upload_paths)) == length(var.upload_paths)
+    error_message = "upload_paths must be different paths that start with /, such as /upload, with at most 200 characters. Got ${jsonencode(var.upload_paths)}."
+  }
+
+  validation {
+    condition     = length(var.upload_paths) == 0 || !contains(keys(var.rules), "large-bodies")
+    error_message = "upload_paths makes a rule with the name large-bodies. Give your own rule another name."
+  }
+}
+
 variable "ip_sets" {
   description = "Lists of address ranges for conditions of rules, by a key."
   type        = map(list(string))
@@ -347,7 +364,7 @@ variable "block_page" {
 }
 
 variable "body_limit_kb" {
-  description = "How much of a body WAF looks at, for CloudFront, API Gateway and Cognito: 16, 32, 48 or 64. PAID above 16. An application load balancer always has 8."
+  description = "How much of a body WAF looks at, for CloudFront, API Gateway and Cognito: 16, 32, 48 or 64. PAID above 16. An application load balancer has 8, which the provider cannot change yet."
   type        = number
   default     = 16
   nullable    = false

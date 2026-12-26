@@ -7,7 +7,50 @@ logins for the systems behind it, and the policies that say who may call which t
 With only the required inputs you get an MCP gateway without tools, encrypted with your KMS key. Only AWS roles that you allow can call
 it. No other account can.
 
-### Architecture & Managed Resources
+## At a glance
+
+| Fact | Value |
+| --- | --- |
+| Layer | `app` |
+| Create it | One for the tools that several agents of an environment share |
+| Price while idle | None. You pay for each call |
+
+## Connects to
+
+| Input | From | What for |
+| --- | --- | --- |
+| `targets[*].lambda.arn` | `compute/lambda` `arn` | A function as a tool |
+| `targets[*].openapi.s3.kms_key_arn` | `security/kms` `arn` | Reads an encrypted description of an API |
+| `targets[*].smithy.s3.kms_key_arn` | `security/kms` `arn` | The same for the other format |
+| `api_keys[*].secret_arn` | `security/secrets-manager` `arn` | Logins of other systems. You write the value |
+| `api_keys[*].kms_key_arn` | `security/kms` `arn` | Reads these encrypted secrets |
+| `oauth_clients[*].secret_arn` | `security/secrets-manager` `arn` | Logins with OAuth |
+| `oauth_clients[*].kms_key_arn` | `security/kms` `arn` | Reads these encrypted secrets |
+| `interceptors.request.function_arn` | `compute/lambda` `arn` | Your own check before each call |
+| `role.arn` | `security/iam/role` `arn` | Your own role in place of the one of the module |
+| `kms_key_arn` | `security/kms` `arn` | Encrypts the settings, policies and logs |
+| `alarms.sns_topic_arn` | `integration/sns` `arn` | Who gets the alarms |
+
+## Used by
+
+| Output | Goes to |
+| --- | --- |
+| `arn` | `ai/agentcore/agent` `gateways[*].arn` |
+
+## Values by environment
+
+| Input | dev | uat | preprod | prod |
+| --- | --- | --- | --- | --- |
+| `policy_mode` | `"ENFORCE"` | `"ENFORCE"` | `"ENFORCE"` | `"ENFORCE"` |
+| `logs.create` | `true` | `true` | `true` | `true` |
+| `logs.retention_in_days` | `3` | `14` | `30` | `90` |
+| `error_details` | `true` | `true` | `false` | `false` |
+| `traces` | `false` | `true` | `true` | `true` |
+| `alarms.create` | `false` | `true` | `true` | `true` |
+
+Who may call which tool is the same in every environment. Use `policy_mode = "LOG_ONLY"` only for some days, while you write a new policy.
+
+## Architecture & Managed Resources
 
 ```mermaid
 flowchart LR
@@ -45,7 +88,7 @@ flowchart LR
 The gateway and its targets wait for the whole role (`depends_on`), because AWS checks the rights when it creates them. The policies wait
 for the targets, because AWS checks them against the tools.
 
-#### Choosing inputs
+### Choosing inputs
 
 | You need | Use |
 | --- | --- |
@@ -61,7 +104,7 @@ for the targets, because AWS checks them against the tools.
 **Decide these before the first apply.** A later change makes a new gateway with a **new address**, and every agent must get it:
 `application`, `environment`, `name`, `gateway_name`, `protocol`, `authorizer` and `mcp.tool_search`.
 
-#### Targets
+### Targets
 
 The label is the name of the target, and the first part of each tool: `orders___get_order`. Many models take only 64 characters for a
 tool name, so keep labels short. Each target has exactly one of these:
@@ -93,7 +136,7 @@ tool name, so keep labels short. Each target has exactly one of these:
   `security_group_ids`, or `resource_configuration_arn` of your own Lattice resource. AWS makes network interfaces, and you pay for
   the data. The certificate must be a public one.
 
-#### Logins
+### Logins
 
 | `login.type` | The gateway logs in with | Also set |
 | --- | --- | --- |
@@ -116,7 +159,7 @@ tool name, so keep labels short. Each target has exactly one of these:
 AWS keeps tokens in the token vault of the account, encrypted with its own key. The setting for your key is in
 `account-settings/bedrock`. If a secret of another account works is not confirmed: use one of this account and Region.
 
-#### MCP servers: the list of tools is read once
+### MCP servers: the list of tools is read once
 
 AWS reads the tools of an MCP server when the target is created or changed, and keeps the list. **New tools on the server do not appear
 by themselves.** Read the list again with:
@@ -130,7 +173,7 @@ aws bedrock-agentcore-control synchronize-gateway-targets --gateway-identifier <
 | `live_list = true`: AWS asks the server each time | Servers that change often | `mcp.tool_search`, `authorization_code`. If the server is down, no agent gets a list of tools |
 | `tool_schema` or `s3`: your own fixed list | Servers that show tools only after the login of a user | The command above |
 
-#### Another agent as a tool
+### Another agent as a tool
 
 An agent can call another agent through the gateway in two ways:
 
@@ -142,7 +185,7 @@ An agent can call another agent through the gateway in two ways:
 
 A gateway with `protocol = "http"` is something else: apps call the agents by it. It does not make tools of them.
 
-#### Policies
+### Policies
 
 A policy is a text in [Cedar](https://docs.cedarpolicy.com). Write one `permit` or `forbid` in each entry. `{gateway_arn}` in the text
 becomes the ARN of this gateway. Do not use the output `arn` of the module for this.
@@ -172,7 +215,7 @@ becomes the ARN of this gateway. Do not use the output `arn` of the module for t
   for the same tool.
 - `terraform apply` needs `bedrock-agentcore:InvokeGateway` on the gateway. Without it the policy ends in `CREATE_FAILED`.
 
-#### Rate limits
+### Rate limits
 
 `by` says what to count: `target`, `tool`, `caller` (the AWS role, or `sub` in the token), `$.context.iam.sourceIdentity`, or a claim
 such as `$.context.jwt.team`. In `limits`, `match` names the values. What you leave out is `*`: **each value has its own count**. Only
@@ -181,12 +224,12 @@ the last names in `by` can be left out. A request must pass all limits. Write a 
 **A rate limit is no security border.** If AWS cannot check it, the request goes through. A new limit also lets some more through at
 first. The access is decided by `policies`.
 
-#### Rules
+### Rules
 
 Only with `protocol = "http"`. Callers use `<url>/<target>/invocations`. The rule with the lowest `priority` that fits decides which
 runtime gets the request. `split = { v1 = 90, v2 = 10 }` sends one request in ten to the new version.
 
-#### Use the gateway from another account
+### Use the gateway from another account
 
 With `authorizer = "iam"` both sides must allow it:
 
@@ -202,7 +245,7 @@ With `authorizer = "iam"` both sides must allow it:
   identity provider.
 - A Lambda function in another account can be a target. Its owner must allow the output `role_arn` to call it.
 
-#### Key policy
+### Key policy
 
 A key of [`security/kms`](../../../security/kms/README.md) lets the IAM policies of the account decide, so the gateway and the policy
 engine need no statement. Another key policy must allow:
@@ -216,7 +259,7 @@ engine need no statement. Another key policy must allow:
 
 If the key is off or gone, the gateway and its policies cannot be read any more, and AWS denies the calls.
 
-#### Rights of the role
+### Rights of the role
 
 For an own `role`. The trust policy allows `bedrock-agentcore.amazonaws.com`, with `aws:SourceAccount` and `aws:SourceArn` like
 `arn:aws:bedrock-agentcore:<region>:<account>:gateway/<name>-*`.
@@ -237,7 +280,7 @@ The role of the module has exactly these, only for what you use. The right on it
 the first policy, it would come too late and AWS would refuse the engine. `bedrock:AgenticRetrieveStream` needs `*`, because AWS has no
 resource for it.
 
-#### Accounts and Regions
+### Accounts and Regions
 
 | Need | How |
 | --- | --- |
@@ -251,7 +294,7 @@ resource for it.
   Elsewhere the plan fails.
 - API Gateway, knowledge base and saved logins must be in the account and Region of the gateway.
 
-#### Argument coverage
+### Argument coverage
 
 | Resource | Argument | Input |
 | --- | --- | --- |
@@ -279,7 +322,7 @@ resource for it.
 | | `Tokens` in an entry | Not used: only for models behind a gateway |
 | All | `region`, `timeouts` | Not inputs: the Region of the provider, and its waiting times |
 
-#### Not covered
+### Not covered
 
 | Left out | Reason |
 | --- | --- |
@@ -292,7 +335,7 @@ resource for it.
 | Login with a signed token in place of a client secret (`PRIVATE_KEY_JWT`, `AWS_IAM_ID_TOKEN_JWT`) | Rarely needed |
 | An identity provider in your VPC | Rarely needed |
 
-#### What this module cannot set
+### What this module cannot set
 
 The Terraform provider has no argument for these (checked with 6.75.0 on 2026-12-25).
 
@@ -306,13 +349,13 @@ The Terraform provider has no argument for these (checked with 6.75.0 on 2026-12
 | Private certificate authority of a target | `aws bedrock-agentcore-control update-gateway-target` | Use a public certificate |
 | Workload identity of IAM, `JWT_SVID` logins | Preview | Wait until it is final |
 
-#### What Terraform does not show
+### What Terraform does not show
 
 - **Changes by hand to a rate limit.** Cloud Control does not compare them with your code.
 - New tools on an MCP server, and a new file under the same S3 name.
 - That a user has not agreed yet with `authorization_code`: the target then waits in `CREATE_PENDING_AUTH`, and Terraform goes on.
 
-### Security & Compliance Guardrails
+## Security & Compliance Guardrails
 
 - **The address is on the internet, but nobody gets in without a login.** For private traffic add a VPC endpoint with
   [`network/vpc-endpoint`](../../../network/vpc-endpoint/README.md).
@@ -323,7 +366,7 @@ The Terraform provider has no argument for these (checked with 6.75.0 on 2026-12
 - `pass_headers` gives your function the token of the caller. Do not write it into a log.
 - The key is checked before anything is created: enabled, yours, symmetric, and in the same account and Region.
 
-#### Personal data
+### Personal data
 
 | What | Where | How long | Key |
 | --- | --- | --- | --- |
@@ -331,7 +374,7 @@ The Terraform provider has no argument for these (checked with 6.75.0 on 2026-12
 | Tool names, times and errors | The traces in `aws/spans`, if `traces` is on | The setting of that log group in the account | That of the log group |
 | Tokens of users | Token vault of the account | Managed by AWS | `account-settings/bedrock` |
 
-#### Baseline features
+### Baseline features
 
 | Feature | Behaviour |
 | --- | --- |
@@ -347,7 +390,7 @@ The Terraform provider has no argument for these (checked with 6.75.0 on 2026-12
 | Secrets | Only ARNs of your secrets |
 | Cost | You pay for calls, also for tool lists. Extra: `mcp.tool_search` for each tool and search, `web_search`, `agentic`, the policy checks, logs and traces. No fixed price. See [prices](https://aws.amazon.com/bedrock/agentcore/pricing/) |
 
-#### Alarms
+### Alarms
 
 Off by default. With `create = true` the first two exist.
 
@@ -397,33 +440,9 @@ The role that runs Terraform needs the `bedrock-agentcore:` actions for gateways
 `traces` needs CloudWatch Transaction Search in the account: `transaction_search` in
 [`account-settings/cloudwatch`](../../../account-settings/cloudwatch/README.md).
 
-## Usage Examples
+## Usage Example
 
-### Minimal Working Example
-
-```hcl
-module "tools" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/ai/agentcore/gateway?ref=<version>"
-
-  application = "shop"
-  environment = "dev"
-  name        = "tools"
-  kms_key_arn = "arn:aws:kms:us-east-1:111122223333:key/11111111-1111-4111-8111-111111111111"
-
-  targets = {
-    orders = {
-      lambda = {
-        arn = "arn:aws:lambda:us-east-1:111122223333:function:shop-dev-orders"
-        tools = {
-          list_orders = { description = "Lists the open orders of the shop." }
-        }
-      }
-    }
-  }
-}
-```
-
-### Complete Production Example
+The code: [`examples/main.tf`](examples/main.tf).
 
 1. `tools` is an MCP gateway with every kind of target, both kinds of saved login, two policies in `LOG_ONLY`, limits, interceptors, a
    log, traces and alarms.
@@ -438,402 +457,12 @@ These cannot be combined: `runtime`, `rules` with `protocol = "mcp"`; `mcp` and 
 and `principals` with `jwt`; `jwt`, `token` and `token_exchange` with `iam`; `role` with `managed_policy_arns` or
 `permissions_boundary_arn`; `live_list` with `tool_search`.
 
-```hcl
-terraform {
-  required_version = ">= 1.17.0"
-
-  required_providers {
-    aws = {
-      source  = "hashicorp/aws"
-      version = ">= 6.75.0"
-    }
-  }
-}
-
-provider "aws" {
-  region = local.region
-}
-
-provider "aws" {
-  alias  = "partner"
-  region = local.region
-
-  assume_role {
-    role_arn = "arn:aws:iam::444455556666:role/terraform"
-  }
-}
-
-locals {
-  account_id   = "111122223333"
-  region       = "us-east-1"
-  topic_arn    = "arn:aws:sns:${local.region}:${local.account_id}:shop-prod-agent-alarms"
-  partner_role = "arn:aws:iam::444455556666:role/partner-prod-support-agent"
-  agent_arn    = "arn:aws:bedrock-agentcore:${local.region}:${local.account_id}:runtime/reports-AbCdEfGhIj"
-}
-
-module "kms" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "agents"
-
-  key_policy_statements = {
-    logs = {
-      principals = { Service = ["logs.${local.region}.amazonaws.com"] }
-      actions = [
-        "kms:Encrypt", "kms:Decrypt", "kms:ReEncryptFrom", "kms:ReEncryptTo", "kms:GenerateDataKey",
-        "kms:GenerateDataKeyWithoutPlaintext", "kms:DescribeKey",
-      ]
-      conditions = [
-        { test = "ArnLike", variable = "kms:EncryptionContext:aws:logs:arn", values = ["arn:aws:logs:${local.region}:${local.account_id}:*"] },
-      ]
-    }
-
-    log-delivery = {
-      principals = { Service = ["delivery.logs.amazonaws.com"] }
-      actions    = ["kms:GenerateDataKey", "kms:Decrypt"]
-      conditions = [
-        { test = "StringLike", variable = "kms:EncryptionContext:SourceArn", values = ["arn:aws:logs:${local.region}:${local.account_id}:*"] },
-      ]
-    }
-  }
-
-  service_principals = {
-    sns = {
-      service            = "sns.amazonaws.com"
-      actions            = ["kms:GenerateDataKey", "kms:Decrypt"]
-      source_accounts    = [local.account_id]
-      encryption_context = { "aws:sns:topicArn" = local.topic_arn }
-    }
-
-    alarms = {
-      service         = "cloudwatch.amazonaws.com"
-      actions         = ["kms:GenerateDataKey", "kms:Decrypt"]
-      source_accounts = [local.account_id]
-    }
-  }
-}
-
-module "alarm_topic" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "agent-alarms"
-  kms_key_arn = module.kms.arn
-  publishers  = { alarms = "arn:aws:cloudwatch:${local.region}:${local.account_id}:alarm:*" }
-}
-
-module "parts_key" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/secrets-manager?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "parts-api-key"
-  description = "JSON with the field api_key. Write the value by hand."
-  kms_key_arn = module.kms.arn
-}
-
-module "crm_client" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/secrets-manager?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "crm-client"
-  description = "JSON with the field client_secret. Write the value by hand."
-  kms_key_arn = module.kms.arn
-}
-
-module "tools" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/ai/agentcore/gateway?ref=<version>"
-
-  application   = "shop"
-  environment   = "prod"
-  name          = "tools"
-  description   = "Tools for the agents of the shop"
-  tags          = { Team = "agents" }
-  kms_key_arn   = module.kms.arn
-  error_details = false
-
-  managed_policy_arns      = ["arn:aws:iam::${local.account_id}:policy/shop-prod-agent-tools"]
-  permissions_boundary_arn = "arn:aws:iam::${local.account_id}:policy/workload-boundary"
-
-  mcp = {
-    instructions            = "Look into the handbook first. Search the web only for prices of other shops."
-    tool_search             = true
-    versions                = ["2025-06-18", "2025-11-25"]
-    streaming               = true
-    session_timeout_seconds = 3600
-  }
-
-  api_keys = {
-    parts = { secret_arn = module.parts_key.arn, json_key = "api_key", kms_key_arn = module.kms.arn }
-  }
-
-  oauth_clients = {
-    crm = {
-      client_id     = "shop-gateway"
-      secret_arn    = module.crm_client.arn
-      kms_key_arn   = module.kms.arn
-      discovery_url = "https://login.example.com/.well-known/openid-configuration"
-    }
-  }
-
-  targets = {
-    orders = {
-      description = "Orders of the shop"
-
-      lambda = {
-        arn = "arn:aws:lambda:${local.region}:${local.account_id}:function:shop-prod-orders"
-
-        tools = {
-          get_order = {
-            description = "Gets one order with its lines."
-            input_schema = jsonencode({
-              type       = "object"
-              properties = { order_id = { type = "string", description = "Number of the order, such as 1042" } }
-              required   = ["order_id"]
-            })
-          }
-
-          refund_order = {
-            description = "Pays money back for an order."
-            input_schema = jsonencode({
-              type = "object"
-              properties = {
-                order_id = { type = "string", description = "Number of the order" }
-                amount   = { type = "integer", description = "Whole euros" }
-              }
-              required = ["order_id", "amount"]
-            })
-          }
-        }
-      }
-    }
-
-    parts = {
-      description = "Parts of the supplier, over his API"
-      openapi     = { s3 = { uri = "s3://shop-prod-schemas/parts.json", bucket_owner = local.account_id, kms_key_arn = module.kms.arn } }
-      login       = { type = "api_key", label = "parts", header = "x-api-key" }
-      forward     = { request_headers = ["x-correlation-id"] }
-    }
-
-    crm = {
-      description = "Customers, from the MCP server of the CRM"
-      mcp_server  = { url = "https://crm.example.com/mcp" }
-      login       = { type = "oauth", label = "crm", scopes = ["customers/read"] }
-    }
-
-    reports = {
-      description = "The reports agent, an MCP server on AgentCore Runtime"
-      mcp_server  = { url = "https://bedrock-agentcore.${local.region}.amazonaws.com/runtimes/${urlencode(local.agent_arn)}/invocations?qualifier=DEFAULT" }
-      login       = { service = "bedrock-agentcore", resource_arns = [local.agent_arn] }
-    }
-
-    warehouse = {
-      description = "Server in the VPC"
-      mcp_server  = { url = "https://warehouse.internal.example.com/mcp" }
-      login       = { type = "none" }
-
-      private_network = {
-        vpc_id             = "vpc-0a1b2c3d4e5f60001"
-        subnet_ids         = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"]
-        security_group_ids = ["sg-0a1b2c3d4e5f60001"]
-      }
-    }
-
-    stock = {
-      description = "Stock, from API Gateway"
-
-      api_gateway = {
-        rest_api_id = "a1b2c3d4e5"
-        stage       = "prod"
-        methods     = { "/items/{id}" = ["GET"] }
-        tool_names  = { get_item = { path = "/items/{id}", method = "GET", description = "Gets the stock of one item." } }
-      }
-    }
-
-    carts = {
-      description = "Open carts in DynamoDB"
-
-      smithy = {
-        s3        = { uri = "s3://shop-prod-schemas/dynamodb.json", kms_key_arn = module.kms.arn }
-        actions   = ["dynamodb:GetItem"]
-        resources = ["arn:aws:dynamodb:${local.region}:${local.account_id}:table/shop-prod-carts"]
-      }
-    }
-
-    handbook = {
-      knowledge_base = {
-        arn         = "arn:aws:bedrock:${local.region}:${local.account_id}:knowledge-base/ABCDEFGHIJ"
-        description = "Handbook and rules of the shop"
-        results     = 5
-        agentic     = { max_steps = 3 }
-      }
-    }
-
-    web = {
-      web_search = { exclude_domains = ["example.net"] }
-    }
-  }
-
-  policy_mode   = "LOG_ONLY"
-  policy_checks = "schema"
-
-  policies = {
-    read_everything = <<-EOT
-      permit(
-        principal is AgentCore::IamEntity,
-        action in [
-          AgentCore::Action::"orders",
-          AgentCore::Action::"parts",
-          AgentCore::Action::"crm",
-          AgentCore::Action::"handbook",
-          AgentCore::Action::"web"
-        ],
-        resource == AgentCore::Gateway::"{gateway_arn}"
-      );
-    EOT
-
-    no_large_refunds = <<-EOT
-      forbid(
-        principal,
-        action == AgentCore::Action::"orders___refund_order",
-        resource == AgentCore::Gateway::"{gateway_arn}"
-      )
-      when { context.input.amount > 100 };
-    EOT
-  }
-
-  interceptors = {
-    request  = { function_arn = "arn:aws:lambda:${local.region}:${local.account_id}:function:shop-prod-check-request", pass_headers = true }
-    response = { function_arn = "arn:aws:lambda:${local.region}:${local.account_id}:function:shop-prod-hide-names" }
-  }
-
-  rate_limits = {
-    per-target = {
-      description = "Protects the systems behind the tools"
-      by          = ["target"]
-      limits = [
-        { match = { target = "crm" }, requests_per_second = 5, connections = 10 },
-        { requests_per_second = 50 },
-      ]
-    }
-
-    per-caller = {
-      by     = ["caller", "tool"]
-      limits = [{ requests_per_minute = 120 }]
-    }
-  }
-
-  shared_with = {
-    partner = { role_arn = local.partner_role }
-  }
-
-  logs   = { create = true, retention_in_days = 7 }
-  traces = true
-
-  alarms = {
-    create        = true
-    sns_topic_arn = module.alarm_topic.arn
-    disabled      = ["throttled"]
-    thresholds    = { user_errors = 50, latency = 5000, denied = 10 }
-  }
-}
-
-module "support_agent_role" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
-
-  application      = "shop"
-  environment      = "prod"
-  name             = "support-agent"
-  trusted_services = ["bedrock-agentcore.amazonaws.com"]
-  trust_conditions = { "bedrock-agentcore.amazonaws.com" = { source_accounts = [local.account_id] } }
-  inline_policies  = { call-tools = { json = module.tools.invoke_policy_json } }
-}
-
-module "partner_agent_role" {
-  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
-  providers = { aws = aws.partner }
-
-  application      = "partner"
-  environment      = "prod"
-  name             = "support-agent"
-  trusted_services = ["bedrock-agentcore.amazonaws.com"]
-  trust_conditions = { "bedrock-agentcore.amazonaws.com" = { source_accounts = ["444455556666"] } }
-  inline_policies  = { call-tools = { json = module.tools.invoke_policy_json } }
-}
-
-module "agents_role" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
-
-  application      = "shop"
-  environment      = "prod"
-  name             = "agents-gateway"
-  trusted_services = ["bedrock-agentcore.amazonaws.com"]
-  trust_conditions = {
-    "bedrock-agentcore.amazonaws.com" = {
-      source_accounts = [local.account_id]
-      source_arns     = ["arn:aws:bedrock-agentcore:${local.region}:${local.account_id}:gateway/shop-prod-agents-*"]
-    }
-  }
-
-  inline_policies = {
-    call-agents = {
-      statements = {
-        CallAgents = {
-          actions   = ["bedrock-agentcore:InvokeAgentRuntime"]
-          resources = [for name in ["support_v1-AbCdEfGhIj", "support_v2-AbCdEfGhIj"] : "arn:aws:bedrock-agentcore:${local.region}:${local.account_id}:runtime/${name}*"]
-        }
-      }
-    }
-  }
-}
-
-module "agents" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/ai/agentcore/gateway?ref=<version>"
-
-  application  = "shop"
-  environment  = "prod"
-  name         = "agents-for-the-customers-of-the-shop"
-  gateway_name = "shop-prod-agents"
-  description  = "One address for the support agents"
-  protocol     = "http"
-  encryption   = "aws_key"
-  role         = { arn = module.agents_role.arn }
-
-  authorizer = "jwt"
-  jwt = {
-    discovery_url = "https://login.example.com/.well-known/openid-configuration"
-    audiences     = ["shop-agents"]
-    clients       = ["shop-app"]
-    scopes        = ["agents/use"]
-    claims        = { groups = { any_of = ["customers", "staff"] } }
-  }
-
-  targets = {
-    support-v1 = { runtime = { arn = "arn:aws:bedrock-agentcore:${local.region}:${local.account_id}:runtime/support_v1-AbCdEfGhIj" } }
-    support-v2 = { runtime = { arn = "arn:aws:bedrock-agentcore:${local.region}:${local.account_id}:runtime/support_v2-AbCdEfGhIj", endpoint = "DEFAULT" } }
-  }
-
-  rules = {
-    try-v2 = {
-      priority    = 100
-      description = "One request in ten goes to the new version"
-      paths       = ["support-v1"]
-      split       = { support-v1 = 90, support-v2 = 10 }
-    }
-  }
-}
-```
-
 ## Inputs Specification
 
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | --- |
 | `application` | First part of the name. Lowercase letters, digits and `-`, a letter first. **A change makes a new gateway** | `string` | `**Required**` | Yes |
-| `environment` | `dev`, `staging` or `prod`. Changes no default. **A change makes a new gateway** | `string` | `**Required**` | Yes |
+| `environment` | `sandbox`, `dev`, `test`, `qa`, `uat`, `staging`, `preprod` or `prod`. Changes no default. **A change makes a new gateway** | `string` | `**Required**` | Yes |
 | `name` | Last part of the name. The module takes at most 48 characters for all three together. **A change makes a new gateway** | `string` | `**Required**` | Yes |
 | `gateway_name` | Own name, when the normal one is too long. **A change makes a new gateway** | `string` | `null` | No |
 | `tags` | Extra tags, at most 46. `Application`, `Environment`, `Name` and `ManagedBy` always win | `map(string)` | `{}` | No |
@@ -892,7 +521,7 @@ module "agents" {
 | Two rules swap their `priority` | Not in one step: AWS allows each number once. Give one of them a free number first |
 | Taking a target away that a policy or rule names | Take it out of `policies` and `rules` first, in an apply of its own. AWS may refuse it otherwise |
 
-#### What can fail
+### What can fail
 
 | You see | Cause | Do |
 | --- | --- | --- |
@@ -904,14 +533,14 @@ module "agents" {
 | `Policy evaluation failed`, all calls blocked | An own `role` has no rights on the policy engine | See [Rights of the role](#rights-of-the-role) |
 | No tool list for any agent | A server with `live_list` is down | Take it out, or use the stored list |
 
-#### Quotas
+### Quotas
 
 For each gateway: 100 targets, 1,000 tools for each target, 20 rules, 50 rate limits, 15 minutes for a call. For each account and Region:
 1,000 gateways, 50 API keys and 50 OAuth clients. A schema has at most 1 MB in the code and 10 MB in S3, a policy 10 KB. The inline
 policy of a role has at most 10,240 characters: with very many targets use an own `role`. See
 [the quotas](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/bedrock-agentcore-limits.html).
 
-#### Sandbox test
+### Sandbox test
 
 `tests/sandbox` creates a gateway with the key of AWS, then one with your key, a web search, an API with a saved key, an OAuth client, a
 policy, a rate limit, sharing, a log and alarms. It then enforces another policy and takes away the rest. A third gateway is replaced
@@ -924,19 +553,19 @@ together with its rate limit. How to run it:
 
 ## AWS References
 
-- Gateway: https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/gateway.html
-- Targets: https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/gateway-supported-targets.html
-- MCP servers and their tools: https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/gateway-target-MCPservers.html
-- Agent runtimes: https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/gateway-target-http-runtime.html
-- Login of callers: https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/gateway-inbound-auth.html
-- Login at targets: https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/gateway-outbound-auth.html
-- Rights: https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/gateway-prerequisites-permissions.html
-- Policies: https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/policy.html
-- Rate limits: https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/gateway-rate-limits.html
-- Rules: https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/gateway-rules.html
-- Interceptors: https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/gateway-interceptors.html
-- Other accounts: https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/resource-based-policies.html
-- Encryption: https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/gateway-encryption.html
-- Encryption of policies: https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/policy-encryption.html
-- Private servers: https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/gateway-vpc-egress.html
-- Metrics and logs: https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/observability-gateway-metrics.html
+- Gateway: <https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/gateway.html>
+- Targets: <https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/gateway-supported-targets.html>
+- MCP servers and their tools: <https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/gateway-target-MCPservers.html>
+- Agent runtimes: <https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/gateway-target-http-runtime.html>
+- Login of callers: <https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/gateway-inbound-auth.html>
+- Login at targets: <https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/gateway-outbound-auth.html>
+- Rights: <https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/gateway-prerequisites-permissions.html>
+- Policies: <https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/policy.html>
+- Rate limits: <https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/gateway-rate-limits.html>
+- Rules: <https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/gateway-rules.html>
+- Interceptors: <https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/gateway-interceptors.html>
+- Other accounts: <https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/resource-based-policies.html>
+- Encryption: <https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/gateway-encryption.html>
+- Encryption of policies: <https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/policy-encryption.html>
+- Private servers: <https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/gateway-vpc-egress.html>
+- Metrics and logs: <https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/observability-gateway-metrics.html>

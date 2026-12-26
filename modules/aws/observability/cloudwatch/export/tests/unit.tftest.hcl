@@ -242,7 +242,7 @@ run "rejects_environment" {
   command = plan
 
   variables {
-    environment = "test"
+    environment = "production"
   }
 
   expect_failures = [var.environment]
@@ -1863,4 +1863,68 @@ run "stream_own_role_with_policies" {
   }
 
   expect_failures = [var.metric_streams]
+}
+
+run "logs_of_other_accounts" {
+  command   = apply
+  state_key = "accounts"
+
+  variables {
+    log_destinations = { archive = { arn = "arn:aws:s3:::shop-dev-archive", allowed_account_ids = ["777788889999", "444455556666"] } }
+  }
+
+  assert {
+    condition     = aws_cloudwatch_log_delivery_destination_policy.this["archive"].delivery_destination_name == "shop-dev-web-archive" && jsondecode(aws_cloudwatch_log_delivery_destination_policy.this["archive"].delivery_destination_policy).Statement == [{ Sid = "AllowCreateDelivery", Effect = "Allow", Principal = { AWS = ["444455556666", "777788889999"] }, Action = ["logs:CreateDelivery"], Resource = output.log_destination_arns["archive"] }]
+    error_message = "Only the named accounts may send their logs here."
+  }
+}
+
+run "no_other_accounts" {
+  command   = apply
+  state_key = "accounts"
+
+  variables {
+    log_destinations = { archive = { arn = "arn:aws:s3:::shop-dev-archive" } }
+  }
+
+  assert {
+    condition     = length(aws_cloudwatch_log_delivery_destination_policy.this) == 0
+    error_message = "By default no other account may send logs here."
+  }
+}
+
+run "sends_to_another_account" {
+  command = apply
+
+  variables {
+    log_sources    = { app = { resource_arn = "arn:aws:bedrock:us-east-1:111122223333:knowledge-base/ABCDEFGHIJ", log_type = "APPLICATION_LOGS" } }
+    log_deliveries = { out = { source = "app", destination_arn = "arn:aws:logs:us-east-1:444455556666:delivery-destination:archive", field_delimiter = ",", s3 = { suffix_path = "{yyyy}" } } }
+  }
+
+  assert {
+    condition     = aws_cloudwatch_log_delivery.this["out"].delivery_destination_arn == "arn:aws:logs:us-east-1:444455556666:delivery-destination:archive" && length(aws_cloudwatch_log_delivery_destination.this) == 0
+    error_message = "The delivery uses the destination of the other account."
+  }
+}
+
+run "rejects_a_destination_twice" {
+  command = plan
+
+  variables {
+    log_sources      = { app = { resource_arn = "arn:aws:bedrock:us-east-1:111122223333:knowledge-base/ABCDEFGHIJ", log_type = "APPLICATION_LOGS" } }
+    log_destinations = { archive = { arn = "arn:aws:s3:::shop-dev-archive" } }
+    log_deliveries   = { out = { source = "app", destination = "archive", destination_arn = "arn:aws:logs:us-east-1:444455556666:delivery-destination:archive" } }
+  }
+
+  expect_failures = [var.log_deliveries]
+}
+
+run "rejects_every_account" {
+  command = plan
+
+  variables {
+    log_destinations = { archive = { arn = "arn:aws:s3:::shop-dev-archive", allowed_account_ids = ["*"] } }
+  }
+
+  expect_failures = [var.log_destinations]
 }

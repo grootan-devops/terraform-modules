@@ -5,7 +5,36 @@ two. One call makes the connection, accepts it, and adds the routes on both side
 
 With only the required inputs the connection is made and accepted, but no route table is changed and no traffic flows.
 
-### Architecture & Managed Resources
+## At a glance
+
+| Fact | Value |
+| --- | --- |
+| Layer | `network` |
+| Create it | One for each pair of VPCs. For more than about three VPCs take `network/transit-gateway/hub` |
+| Price while idle | None. You pay for traffic between zones and Regions |
+
+## Connects to
+
+| Input | From | What for |
+| --- | --- | --- |
+| `requester.vpc_id` | `network/vpc` `id` | The VPC that asks |
+| `requester.cidr_blocks` | `network/vpc` `cidr_blocks` | Its address ranges, for the routes of the other side |
+| `requester.ipv6_cidr_blocks` | `network/vpc` `ipv6_cidr_block` | The same for IPv6 |
+| `requester.routes.route_table_ids` | `network/vpc` `route_table_ids` | Which of its subnets reach the other VPC |
+| `accepter.vpc_id` | `network/vpc` `id` | The other VPC |
+| `accepter.cidr_blocks` | `network/vpc` `cidr_blocks` | Its address ranges |
+| `accepter.ipv6_cidr_blocks` | `network/vpc` `ipv6_cidr_block` | The same for IPv6 |
+| `accepter.routes.route_table_ids` | `network/vpc` `route_table_ids` | Which of its subnets reach the first VPC |
+
+## Used by
+
+No other module takes an output of this one yet.
+
+## Values by environment
+
+Connect only VPCs of the same level: dev with dev, prod with prod. Security groups still decide who may talk.
+
+## Architecture & Managed Resources
 
 ```mermaid
 flowchart LR
@@ -35,7 +64,7 @@ flowchart LR
 
 The connection has the Name tag `<application>-<environment>-<name>` on both sides.
 
-#### Choosing inputs
+### Choosing inputs
 
 The **requester** asks for the connection. The **accepter** says yes. Which VPC is which changes nothing for the traffic.
 
@@ -96,29 +125,7 @@ module "peering" {
 **Other account.** The provider of the other account gives its account ID and Region. With another Region in the same
 account as `aws.data`, set `accepter.region` as well.
 
-```hcl
-provider "aws" {
-  alias  = "data"
-  region = "eu-west-1"
-
-  assume_role {
-    role_arn = "arn:aws:iam::444455556666:role/terraform-network"
-  }
-}
-
-module "peering" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/vpc-peering?ref=<version>"
-
-  providers = { aws.accepter = aws.data }
-
-  application = "shop"
-  environment = "prod"
-  name        = "app-to-data"
-
-  requester = { vpc_id = "vpc-0123456789abcdef0", cidr_blocks = ["10.10.0.0/16"], routes = { route_table_ids = { private = "rtb-0123456789abcdef0" } } }
-  accepter  = { vpc_id = "vpc-0123456789abcdef1", cidr_blocks = ["10.20.0.0/16"], routes = { route_table_ids = { private = "rtb-0123456789abcdef1" } } }
-}
-```
+See [the example](examples/main.tf).
 
 **The owner accepts by hand.** The module makes the request and the routes of your side.
 
@@ -139,7 +146,7 @@ module "peering" {
 3. Your routes start to work by themselves. Until then AWS shows them as `blackhole`.
 4. Only if you want `dns_resolution`: set it now and apply again. It sets your side only.
 
-#### Routes
+### Routes
 
 - `routes.route_table_ids` is a map of keys that you choose to route table IDs. `network/vpc` gives it as
   `route_table_ids`.
@@ -154,7 +161,7 @@ module "peering" {
   needed.
 - Never write the same destination in a second place, such as another call or a route by hand.
 
-#### Security groups and DNS
+### Security groups and DNS
 
 - The module opens nothing. Add rules to the security groups of both sides.
 - In the **same Region**, a rule can name a security group of the other VPC; for another account write it as
@@ -165,7 +172,7 @@ module "peering" {
   private address. Both VPCs need DNS resolution and DNS hostnames, which `network/vpc` turns on.
 - You cannot ask the DNS server of the other VPC. A private hosted zone must be associated with both VPCs in Route 53.
 
-#### Peering or transit gateway
+### Peering or transit gateway
 
 Use this module for a few pairs of VPCs. Use `network/transit-gateway/hub` with `vpc-attachment` when:
 
@@ -178,7 +185,7 @@ Use this module for a few pairs of VPCs. Use `network/transit-gateway/hub` with 
 
 Peering has no hourly price and no bandwidth limit of its own, so it stays a good choice for one busy pair.
 
-#### Accounts and Regions
+### Accounts and Regions
 
 | Need | How |
 | --- | --- |
@@ -193,7 +200,7 @@ The role behind `aws.accepter` needs `ec2:AcceptVpcPeeringConnection`, `ec2:Desc
 
 A VPC that another account shares with you through `security/ram` cannot be peered by you. Only its owner can.
 
-#### Lifecycle and recreation
+### Lifecycle and recreation
 
 | Change | Effect |
 | --- | --- |
@@ -202,7 +209,7 @@ A VPC that another account shares with you through `security/ram` cannot be peer
 | `dns_resolution` off with `accept = false` | The setting is removed from Terraform but stays on in AWS. Turn it off in the console |
 | Removing the module | The connection and the routes are removed |
 
-#### Traps
+### Traps
 
 - **Not transitive.** If A is peered with B and with C, B does not reach C.
 - **No edge services of the other side:** not its internet gateway, NAT gateway, VPN, Direct Connect, or S3 and
@@ -215,7 +222,7 @@ A VPC that another account shares with you through `security/ram` cannot be peer
   VPC is in the same Region and also enforces without exclusions.
 - **MTU** is 9001 bytes in one Region and 8500 bytes between Regions.
 
-#### Quotas
+### Quotas
 
 | Quota (default) | Value |
 | --- | --- |
@@ -224,7 +231,7 @@ A VPC that another account shares with you through `security/ram` cannot be peer
 | Time to accept a request | 7 days, fixed |
 | Routes in one route table, IPv4 and IPv6 counted apart | 500, can be raised to 1000 |
 
-#### Alarms and logs
+### Alarms and logs
 
 AWS publishes no CloudWatch metric and writes no log for a peering connection, so this module has no `alarms` and no log
 input.
@@ -233,19 +240,19 @@ input.
 - The alarm `peered_address_usage` of `network/vpc` watches the address quota of peered VPCs.
 - CloudTrail records who created, accepted or deleted a connection.
 
-#### Cost
+### Cost
 
 The connection is free. Data inside one Availability Zone is free, also between accounts. Data across zones or Regions is
 charged. See [Amazon EC2 pricing](https://aws.amazon.com/ec2/pricing/on-demand/#Data_Transfer).
 
-### Security & Compliance Guardrails
+## Security & Compliance Guardrails
 
 - The module accepts only the request that it made itself. It never accepts a request of somebody else.
 - No route is added to a table that you did not name.
 - A destination outside the ranges of the other VPC fails at plan, so `0.0.0.0/0` cannot slip in.
 - Overlapping ranges, and `account_id` or `routes` that do not fit `accept`, fail at plan.
 
-#### Baseline features
+### Baseline features
 
 | Feature | Behaviour |
 | --- | --- |
@@ -268,220 +275,11 @@ charged. See [Amazon EC2 pricing](https://aws.amazon.com/ec2/pricing/on-demand/#
 | Terraform | `>= 1.17.0` |
 | `hashicorp/aws` | `>= 6.75.0`, with the alias `aws.accepter` |
 
-## Usage Examples
+## Usage Example
 
-### Minimal Working Example
+The code: [`examples/main.tf`](examples/main.tf).
 
-```hcl
-terraform {
-  required_version = ">= 1.17.0"
-
-  required_providers {
-    aws = {
-      source  = "hashicorp/aws"
-      version = ">= 6.75.0"
-    }
-  }
-}
-
-provider "aws" {
-  region = "us-east-1"
-}
-
-module "peering" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/vpc-peering?ref=<version>"
-
-  providers = { aws.accepter = aws }
-
-  application = "shop"
-  environment = "prod"
-  name        = "app-to-data"
-
-  requester = {
-    vpc_id      = "vpc-0123456789abcdef0"
-    cidr_blocks = ["10.10.0.0/16"]
-    routes      = { route_table_ids = { private = "rtb-0123456789abcdef0" } }
-  }
-
-  accepter = {
-    vpc_id      = "vpc-0123456789abcdef1"
-    cidr_blocks = ["10.20.0.0/16"]
-    routes      = { route_table_ids = { private = "rtb-0123456789abcdef1" } }
-  }
-}
-```
-
-### Complete Production Example
-
-The same code as `examples/complete`: another account and Region, the same account, and a partner who accepts by hand.
-
-```hcl
-terraform {
-  required_version = ">= 1.17.0"
-
-  required_providers {
-    aws = {
-      source  = "hashicorp/aws"
-      version = ">= 6.75.0"
-    }
-  }
-}
-
-provider "aws" {
-  region = "us-east-1"
-}
-
-provider "aws" {
-  alias  = "data"
-  region = "eu-west-1"
-
-  assume_role {
-    role_arn = "arn:aws:iam::444455556666:role/terraform-network"
-  }
-}
-
-module "vpc_app" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/vpc?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "app"
-
-  cidr_block            = "10.10.0.0/16"
-  secondary_cidr_blocks = ["10.11.0.0/16"]
-  ipv6                  = { enabled = true }
-  encryption            = "aws_key"
-
-  subnets = {
-    private = {
-      type                = "private"
-      cidr_blocks         = { "us-east-1a" = "10.10.0.0/20", "us-east-1b" = "10.10.16.0/20" }
-      ipv6_subnet_numbers = { "us-east-1a" = 0, "us-east-1b" = 1 }
-    }
-  }
-}
-
-module "vpc_tools" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/vpc?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "tools"
-
-  cidr_block = "10.30.0.0/16"
-  encryption = "aws_key"
-
-  subnets = {
-    private = {
-      type        = "private"
-      cidr_blocks = { "us-east-1a" = "10.30.0.0/20", "us-east-1b" = "10.30.16.0/20" }
-    }
-  }
-}
-
-module "vpc_data" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/vpc?ref=<version>"
-
-  providers = { aws = aws.data }
-
-  application = "shop"
-  environment = "prod"
-  name        = "data"
-
-  cidr_block = "10.20.0.0/16"
-  ipv6       = { enabled = true }
-  encryption = "aws_key"
-
-  subnets = {
-    private = {
-      type                = "private"
-      cidr_blocks         = { "eu-west-1a" = "10.20.0.0/20", "eu-west-1b" = "10.20.16.0/20" }
-      ipv6_subnet_numbers = { "eu-west-1a" = 0, "eu-west-1b" = 1 }
-    }
-  }
-}
-
-module "app_to_data" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/vpc-peering?ref=<version>"
-
-  providers = { aws.accepter = aws.data }
-
-  application = "shop"
-  environment = "prod"
-  name        = "app-to-data"
-  tags        = { Team = "network" }
-
-  requester = {
-    vpc_id           = module.vpc_app.id
-    cidr_blocks      = module.vpc_app.cidr_blocks
-    ipv6_cidr_blocks = [module.vpc_app.ipv6_cidr_block]
-    region           = "us-east-1"
-
-    routes = {
-      route_table_ids              = module.vpc_app.route_table_ids
-      destination_cidr_blocks      = ["10.20.0.0/20", "10.20.16.0/20"]
-      destination_ipv6_cidr_blocks = [module.vpc_data.ipv6_cidr_block]
-    }
-  }
-
-  accepter = {
-    vpc_id           = module.vpc_data.id
-    cidr_blocks      = module.vpc_data.cidr_blocks
-    ipv6_cidr_blocks = [module.vpc_data.ipv6_cidr_block]
-    region           = "eu-west-1"
-    accept           = true
-
-    routes = { route_table_ids = module.vpc_data.route_table_ids }
-  }
-
-  dns_resolution = true
-}
-
-module "app_to_tools" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/vpc-peering?ref=<version>"
-
-  providers = { aws.accepter = aws }
-
-  application = "shop"
-  environment = "prod"
-  name        = "app-to-tools"
-
-  requester = {
-    vpc_id      = module.vpc_app.id
-    cidr_blocks = module.vpc_app.cidr_blocks
-    routes      = { route_table_ids = module.vpc_app.route_table_ids }
-  }
-
-  accepter = {
-    vpc_id      = module.vpc_tools.id
-    cidr_blocks = module.vpc_tools.cidr_blocks
-    routes      = { route_table_ids = module.vpc_tools.route_table_ids }
-  }
-}
-
-module "app_to_partner" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/vpc-peering?ref=<version>"
-
-  providers = { aws.accepter = aws }
-
-  application = "shop"
-  environment = "prod"
-  name        = "app-to-partner"
-
-  requester = {
-    vpc_id      = module.vpc_app.id
-    cidr_blocks = module.vpc_app.cidr_blocks
-    routes      = { route_table_ids = module.vpc_app.route_table_ids }
-  }
-
-  accepter = {
-    vpc_id      = "vpc-0123456789abcdef2"
-    cidr_blocks = ["10.40.0.0/16"]
-    account_id  = "777788889999"
-    accept      = false
-  }
-}
-```
+The same code as `examples/main.tf`: another account and Region, the same account, and a partner who accepts by hand.
 
 ## Inputs Specification
 
@@ -490,7 +288,7 @@ The fields of `requester` and `accepter` are under [Choosing inputs](#choosing-i
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | --- |
 | `application` | First part of the Name tag | `string` | **Required** | Yes |
-| `environment` | `dev`, `staging` or `prod`. A label only | `string` | **Required** | Yes |
+| `environment` | `sandbox`, `dev`, `test`, `qa`, `uat`, `staging`, `preprod` or `prod`. A label only | `string` | **Required** | Yes |
 | `name` | Last part of the Name tag | `string` | **Required** | Yes |
 | `tags` | Additional tags, at most 46 | `map(string)` | `{}` | No |
 | `requester` | The VPC that asks: `vpc_id`, `cidr_blocks`, `ipv6_cidr_blocks`, `region`, `routes` | `object({...})` | **Required** | Yes |

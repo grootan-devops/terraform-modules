@@ -10,7 +10,46 @@ domain, and runs your rules with a role that has only the rights they need.
 each month, also when `enabled = false`. An endpoint with a password has none. Nothing else with a cost of its own is on by default. See
 [Plans](#plans).
 
-### Architecture & Managed Resources
+## At a glance
+
+| Fact | Value |
+| --- | --- |
+| Layer | `app` |
+| Create it | One for all addresses and domains that get mail |
+| Price while idle | The endpoint by the month, a high price also without mail |
+
+## Connects to
+
+| Input | From | What for |
+| --- | --- | --- |
+| `rules[*].actions[*].s3.bucket_arn` | `storage/s3/standard` `arn` | Stores each mail |
+| `rules[*].actions[*].s3.encrypted_bucket.kms_key_arn` | `security/kms` `arn` | Writes to the encrypted bucket |
+| `rules[*].actions[*].sns.topic_arn` | `integration/sns` `arn` | A message for each mail |
+| `rules[*].actions[*].sns.encrypted_topic.kms_key_arn` | `security/kms` `arn` | Writes to the encrypted topic |
+| `rules[*].actions[*].send.identity_arns` | `integration/ses/sending` `arn` | Passes mail on, or answers it |
+| `rules[*].actions[*].send.configuration_set_arns` | `integration/ses/sending` `configuration_set_arn` | The settings for these mails |
+| `connection.vpc_endpoint.id` | `network/vpc-endpoint` `ids` | A private endpoint |
+| `relays[*].login.secret_arn` | `security/secrets-manager` `arn` | Login to the other mail server |
+| `kms_key_arn` | `security/kms` `arn` | Encrypts the archive |
+| `alarms.sns_topic_arn` | `integration/sns` `arn` | Who gets the alarms |
+
+## Used by
+
+| Output | Goes to |
+| --- | --- |
+| `dns_records` | `network/route53/zone` `records[*].values` |
+
+## Values by environment
+
+| Input | dev | uat | preprod | prod |
+| --- | --- | --- | --- | --- |
+| `mail_logs.create` | `true` | `true` | `true` | `true` |
+| `mail_logs.retention_in_days` | `3` | `14` | `30` | `90` |
+| `alarms.create` | `false` | `true` | `true` | `true` |
+
+Because of the fixed price: one in prod, and one that dev, uat and preprod share, with an own domain such as `mail.test.example.com` and a rule for each of them.
+
+## Architecture & Managed Resources
 
 ```mermaid
 flowchart LR
@@ -45,7 +84,7 @@ An archive or relay cannot be deleted while a rule uses it. So a new one is made
 (`create_before_destroy`). The name of the archive ends with 6 characters that depend on the key, because two archives cannot have the same
 name.
 
-#### Order of work
+### Order of work
 
 1. Verify the domain with [`ses/sending`](../sending) if a rule uses `send` or `bounce`, or a relay without a login.
 2. Store the passwords in their secrets by hand. AWS reads them when it makes the endpoint.
@@ -55,7 +94,7 @@ name.
 
 Test with a subdomain first.
 
-#### Who may send to whom
+### Who may send to whom
 
 Everything is refused unless it is allowed. A mail must match the recipient, the source and the TLS version. A block always wins.
 
@@ -71,7 +110,7 @@ Everything is refused unless it is allowed. A mail must match the recipient, the
 - Refused mail costs nothing.
 - `tls = "optional"` also takes mail from servers that cannot encrypt. That is some of the internet, mostly old servers.
 
-#### How servers connect
+### How servers connect
 
 | `connection.type` | For | Port | Fixed price |
 | --- | --- | --- | --- |
@@ -88,7 +127,7 @@ Everything is refused unless it is allowed. A mail must match the recipient, the
   `network/vpc-endpoint` or by hand.
 - **FIPS:** in Regions of the US and Canada AWS wants it for `certificate` and a public `password`. The module sets it there.
 
-#### Rules
+### Rules
 
 Rules run in order for each recipient. `conditions` must all match. `unless` skips the rule when one matches.
 
@@ -130,7 +169,7 @@ Rules run in order for each recipient. `conditions` must all match. `unless` ski
   [addresses of AWS](https://docs.aws.amazon.com/general/latest/gr/ses.html), and the domain of each recipient must be a verified identity.
 - Topics and functions must be in this account and Region. A bucket can be elsewhere.
 
-#### Secrets
+### Secrets
 
 The module takes only the ARN. Create the secret with `security/secrets-manager`, with your own key, and store the value by hand.
 
@@ -140,9 +179,9 @@ The module takes only the ARN. Create the secret with `security/secrets-manager`
 | `relays[*].login.secret_arn` | `{"username": "...", "password": "..."}` | `GetSecretValue`, `DescribeSecret` | `arn:aws:ses:<region>:<account>:mailmanager-smtp-relay/*` |
 
 Add `aws:SourceAccount` too. The key of the secret must allow `ses.amazonaws.com` to use `kms:Decrypt` and `kms:DescribeKey`, with
-`aws:SourceAccount`. The [complete example](#complete-production-example) has the secret of a relay.
+`aws:SourceAccount`. The [complete example](examples/main.tf) has the secret of a relay.
 
-#### Key policy
+### Key policy
 
 `kms_key_arn` encrypts the archive, the certificates and the logs. It must be a symmetric key with key material of AWS.
 
@@ -162,7 +201,7 @@ and test a search in the archive before you trust it. One key for archive and se
 
 The key of a bucket or topic can be another one: name it in the action, and the role gets the right to use it.
 
-#### Accounts and Regions
+### Accounts and Regions
 
 | Need | How |
 | --- | --- |
@@ -171,7 +210,7 @@ The key of a bucket or topic can be another one: name it in the action, and the 
 | Create it in another Region | One call for each Region: `providers = { aws = aws.<alias> }`, with a key of that Region |
 | Copy it to other Regions | Not supported by AWS. For a second path call the module in two Regions, and create one MX record that has both host names |
 
-#### Plans
+### Plans
 
 A pricing plan belongs to the account and Region, and Terraform cannot choose it. **A new account starts on the paid plan Essentials.** See
 [`account-settings/ses`](../../../account-settings/ses#plans).
@@ -186,7 +225,7 @@ A pricing plan belongs to the account and Region, and Terraform cannot choose it
 The [price page](https://aws.amazon.com/ses/pricing/) names `certificate` with a fixed price without a plan, and as included in each plan.
 No input fails on a lower plan. **A closed endpoint costs the same.** Only removing the module stops the price.
 
-#### Argument coverage
+### Argument coverage
 
 Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that sets it.
 
@@ -205,7 +244,7 @@ Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that s
 | All | `name`, `tags` | `application`, `environment`, `name`, `tags` |
 | All | `region`, `timeouts` | Not inputs: the Region of the provider, and the default times |
 
-#### Not covered
+### Not covered
 
 | Left out | Reason |
 | --- | --- |
@@ -215,7 +254,7 @@ Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that s
 | `smtp_password_wo` | A password as an input. The module takes a secret |
 | `analysis` in conditions | Results of paid Add Ons, which need a subscription by hand |
 
-#### What this module cannot set
+### What this module cannot set
 
 The Terraform provider has no resource or argument for these (checked with 6.75.0 on 2026-12-24).
 
@@ -226,12 +265,12 @@ The Terraform provider has no resource or argument for these (checked with 6.75.
 | The action Reply | `aws mailmanager update-rule-set`. The next apply removes it | Use `lambda` |
 | Archive of the mail that you send | `aws sesv2 put-configuration-set-archiving-options --archive-arn <archive_arn>` | Only when you must keep mails |
 
-#### What Terraform does not show
+### What Terraform does not show
 
 - The mails in the archive, and mails that were refused or lost. Use `mail_logs` and `alarms`.
 - If a secret has a value, and if it is right.
 
-### Security & Compliance Guardrails
+## Security & Compliance Guardrails
 
 - **Refused unless allowed.** The default action is always `DENY`, and a public open endpoint never takes mail for every domain.
 - **TLS 1.2 or newer by default.**
@@ -239,7 +278,7 @@ The Terraform provider has no resource or argument for these (checked with 6.75.
 - **The role has only what the rules name**, and only the rule sets of this account and Region can use it.
 - **SES does not check for viruses here.** Treat each stored file as dangerous.
 
-#### Baseline features
+### Baseline features
 
 | Feature | Behaviour |
 | --- | --- |
@@ -255,7 +294,7 @@ The Terraform provider has no resource or argument for these (checked with 6.75.
 | Secrets | Only ARNs |
 | Cost | A fixed price for each month, see [Plans](#plans). The archive has a retention, 3 months by default. Give buckets a lifecycle rule |
 
-#### Logs
+### Logs
 
 Off by default. `mail_logs = { create = true }` turns all on, `types` chooses. The groups are
 `/aws/vendedlogs/ses/<application>-<environment>-<name>/<type>`. They have mail addresses, which are personal data.
@@ -268,7 +307,7 @@ Off by default. `mail_logs = { create = true }` turns all on, `types` chooses. T
 
 The role that runs Terraform needs `ses:AllowVendedLogDeliveryForResource`.
 
-#### Alarms
+### Alarms
 
 Off by default. An alarm fires above its threshold in 5 minutes.
 
@@ -287,52 +326,9 @@ Off by default. An alarm fires above its threshold in 5 minutes.
 Tested with Terraform 1.17.3 and provider 6.75.0, without AWS: the sandbox test has not run yet. On 2026-12-24 none of the arguments
 in use was deprecated in the provider, and Mail Manager was on none of the AWS lists for maintenance, sunset or shutdown.
 
-## Usage Examples
+## Usage Example
 
-### Minimal Working Example
-
-The bucket and the key must exist. If the bucket uses a key of yours, add `encrypted_bucket`.
-
-```hcl
-terraform {
-  required_version = ">= 1.17.0"
-
-  required_providers {
-    aws = {
-      source  = "hashicorp/aws"
-      version = ">= 6.75.0"
-    }
-  }
-}
-
-provider "aws" {
-  region = "us-east-1"
-}
-
-module "inbox" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/ses/receiving?ref=<version>"
-
-  application        = "shop"
-  environment        = "dev"
-  name               = "inbox"
-  kms_key_arn        = "arn:aws:kms:us-east-1:111122223333:key/1a2b3c4d-1a2b-4c3d-8e4f-1a2b3c4d5e6f"
-  allowed_recipients = ["@dev.example.com"]
-
-  rules = [
-    {
-      name    = "store"
-      actions = [{ s3 = { bucket_arn = "arn:aws:s3:::shop-dev-inbox" } }]
-    },
-  ]
-}
-
-output "dns_records" {
-  description = "Create the MX record last. From then on mail arrives here."
-  value       = module.inbox.dns_records
-}
-```
-
-### Complete Production Example
+The code: [`examples/main.tf`](examples/main.tf).
 
 A public endpoint for `inbox.example.com` with every input:
 
@@ -356,275 +352,12 @@ connection = {
 }
 ```
 
-```hcl
-terraform {
-  required_version = ">= 1.17.0"
-
-  required_providers {
-    aws = {
-      source  = "hashicorp/aws"
-      version = ">= 6.75.0"
-    }
-  }
-}
-
-provider "aws" {
-  region = local.region
-}
-
-variable "relay_login_is_stored" {
-  description = "false on the first apply. Store the user name and password of the relay in its secret by hand, then set true and apply again."
-  type        = bool
-  default     = false
-}
-
-locals {
-  account_id = "111122223333"
-  region     = "us-east-1"
-  domain     = "inbox.example.com"
-  name_arn   = "arn:aws:ses:${local.region}:${local.account_id}"
-  topic_arn  = "arn:aws:sns:${local.region}:${local.account_id}:shop-prod-inbox-events"
-}
-
-data "aws_route53_zone" "example" {
-  name = "example.com"
-}
-
-module "kms" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "inbox"
-
-  key_policy_statements = {
-    archive = {
-      principals = { Service = ["ses.amazonaws.com"] }
-      actions    = ["kms:Decrypt", "kms:DescribeKey", "kms:GenerateDataKey"]
-      conditions = [{ test = "Bool", variable = "aws:PrincipalIsAWSService", values = ["true"] }]
-    }
-
-    logs = {
-      principals = { Service = ["logs.${local.region}.amazonaws.com"] }
-      actions = [
-        "kms:Encrypt", "kms:Decrypt", "kms:ReEncryptFrom", "kms:ReEncryptTo", "kms:GenerateDataKey",
-        "kms:GenerateDataKeyWithoutPlaintext", "kms:DescribeKey",
-      ]
-      conditions = [{
-        test     = "ArnLike"
-        variable = "kms:EncryptionContext:aws:logs:arn"
-        values   = ["arn:aws:logs:${local.region}:${local.account_id}:log-group:/aws/vendedlogs/ses/shop-prod-inbox/*"]
-      }]
-    }
-  }
-
-  service_principals = {
-    cloudwatch = {
-      service            = "cloudwatch.amazonaws.com"
-      actions            = ["kms:GenerateDataKey", "kms:Decrypt"]
-      encryption_context = { "aws:sns:topicArn" = local.topic_arn }
-    }
-  }
-}
-
-module "inbox_events" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "inbox-events"
-  kms_key_arn = module.kms.arn
-
-  policy_statements = {
-    CloudWatchAlarms = {
-      actions            = ["SNS:Publish"]
-      service_principals = ["cloudwatch.amazonaws.com"]
-      conditions         = [{ test = "StringEquals", variable = "aws:SourceAccount", values = [local.account_id] }]
-    }
-  }
-}
-
-module "relay_login" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/secrets-manager?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "inbox-relay-login"
-  kms_key_arn = module.kms.arn
-
-  policy_statements = {
-    MailManagerReads = {
-      actions    = ["secretsmanager:DescribeSecret", "secretsmanager:GetSecretValue"]
-      principals = [{ type = "Service", identifiers = ["ses.amazonaws.com"] }]
-      conditions = [
-        { test = "StringEquals", variable = "aws:SourceAccount", values = [local.account_id] },
-        { test = "ArnLike", variable = "aws:SourceArn", values = ["${local.name_arn}:mailmanager-smtp-relay/*"] },
-      ]
-    }
-  }
-}
-
-module "domain" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/ses/sending?ref=<version>"
-
-  application = "shop"
-  environment = "prod"
-  name        = "inbox"
-  identity    = local.domain
-}
-
-module "inbox" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/ses/receiving?ref=<version>"
-
-  application         = "shop"
-  environment         = "prod"
-  name                = "inbox"
-  tags                = { Team = "shop" }
-  encryption          = "customer_key"
-  kms_key_arn         = module.kms.arn
-  allowed_recipients  = ["@${local.domain}"]
-  allowed_sources     = ["0.0.0.0/0", "::/0"]
-  blocked_sources     = ["198.51.100.0/24"]
-  blocked_recipients  = ["old@${local.domain}"]
-  max_message_size_mb = 25
-  tls                 = "1.2"
-  fips                = false
-  enabled             = true
-
-  connection = {
-    type    = "open"
-    ip_type = "dual_stack"
-  }
-
-  archive = {
-    retention = "ONE_YEAR"
-  }
-
-  relays = merge(
-    {
-      workspace = { server = "aspmx.l.google.com" }
-    },
-    var.relay_login_is_stored ? {
-      gateway = {
-        server = "smtp.gateway.example.net"
-        port   = 587
-        login  = { secret_arn = module.relay_login.arn }
-      }
-    } : {},
-  )
-
-  rules = [
-    {
-      name       = "refuse-forged"
-      conditions = [{ property = "SPF", values = ["FAIL"] }, { property = "DKIM", values = ["FAIL"] }]
-      unless     = [{ property = "SOURCE_IP", values = ["192.0.2.0/24"] }]
-
-      actions = [
-        { bounce = { sender = "postmaster@${local.domain}", reason = "SPF and DKIM failed" } },
-        { drop = true },
-      ]
-    },
-    {
-      name = "keep-everything"
-
-      actions = [
-        { add_header = { name = "X-Route", value = "shop-inbox" } },
-        { archive = {}, on_failure = "drop" },
-      ]
-    },
-    {
-      name       = "orders"
-      conditions = [{ property = "RECIPIENT", values = ["orders@${local.domain}"] }]
-
-      actions = [
-        {
-          s3 = {
-            bucket_arn       = "arn:aws:s3:::shop-prod-inbox"
-            prefix           = "orders"
-            encrypted_bucket = { kms_key_arn = module.kms.arn }
-          }
-          on_failure = "drop"
-        },
-        { sns = { topic_arn = module.inbox_events.arn, headers_only = true, encrypted_topic = { kms_key_arn = module.kms.arn } } },
-        { lambda = { function_arn = "arn:aws:lambda:${local.region}:${local.account_id}:function:shop-prod-orders-inbox" } },
-        { drop = true },
-      ]
-    },
-    {
-      name       = "forward-info"
-      conditions = [{ property = "RECIPIENT", operator = "STARTS_WITH", values = ["info@"] }]
-
-      actions = [
-        { replace_recipients = ["office@${local.domain}"] },
-        { relay = { to = "workspace", keep_mail_from = true } },
-        { drop = true },
-      ]
-    },
-    {
-      name = "own-mail-to-partner"
-
-      conditions = [
-        { property = "RECIPIENT", values = ["partner@${local.domain}"] },
-        { property = "FROM", operator = "ENDS_WITH", values = ["@${local.domain}"] },
-      ]
-
-      actions = [
-        { replace_recipients = ["orders@partner.example.org"] },
-        { send = { identity_arns = [module.domain.arn], configuration_set_arns = [module.domain.configuration_set_arn] } },
-        { drop = true },
-      ]
-    },
-    {
-      name    = "mailboxes"
-      actions = [{ relay = { to = var.relay_login_is_stored ? "gateway" : "workspace", keep_mail_from = true }, on_failure = "continue" }]
-    },
-  ]
-
-  role                     = null
-  managed_policy_arns      = ["arn:aws:iam::${local.account_id}:policy/email-extra"]
-  permissions_boundary_arn = "arn:aws:iam::${local.account_id}:policy/boundary"
-
-  mail_logs = {
-    create            = true
-    types             = ["messages", "policy", "rules"]
-    retention_in_days = 14
-  }
-
-  alarms = {
-    create        = true
-    sns_topic_arn = module.inbox_events.arn
-    disabled      = []
-    thresholds    = { failed_actions = 5 }
-  }
-}
-
-resource "aws_route53_record" "domain" {
-  for_each = module.domain.dns_records
-
-  zone_id = data.aws_route53_zone.example.zone_id
-  name    = each.value.name
-  type    = each.value.type
-  ttl     = each.value.ttl
-  records = each.value.records
-}
-
-resource "aws_route53_record" "inbox" {
-  for_each = module.inbox.dns_records
-
-  zone_id = data.aws_route53_zone.example.zone_id
-  name    = each.value.name
-  type    = each.value.type
-  ttl     = each.value.ttl
-  records = each.value.records
-}
-```
-
 ## Inputs Specification
 
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | --- |
 | `application` | First part of the name. Lowercase letters, digits and `-` | `string` | `**Required**` | Yes |
-| `environment` | `dev`, `staging` or `prod`. Changes no default | `string` | `**Required**` | Yes |
+| `environment` | `sandbox`, `dev`, `test`, `qa`, `uat`, `staging`, `preprod` or `prod`. Changes no default | `string` | `**Required**` | Yes |
 | `name` | Last part of the name. All three together have at most 63 characters | `string` | `**Required**` | Yes |
 | `allowed_recipients` | `@domain`, address, ARN of an address list, or `*`, see [Who may send to whom](#who-may-send-to-whom) | `set(string)` | `**Required**` | Yes |
 | `rules` | List of `{ name, conditions = [], unless = [], actions }`, see [Rules](#rules) | `list(object({...}))` | `**Required**` | Yes |
@@ -654,7 +387,7 @@ resource "aws_route53_record" "inbox" {
 | `id` | ID of the endpoint, and the SMTP user name with a password | No |
 | `arn` | ARN of the endpoint, for the policy of a secret or key | No |
 | `hostname` | SMTP server name. `null` with a `vpc_endpoint` | No |
-| `dns_records` | Key `mx_<domain with _>` to `{ name, type, ttl, records }`, for `aws_route53_record`. Only for a public open endpoint | No |
+| `dns_records` | Key `mx_<domain with _>` to `{ name, type, ttl, records }`, for `records` of `network/route53/zone`. Only for a public open endpoint | No |
 | `archive_arn` | ARN of the archive, for mail that you send. `null` without `archive` | No |
 | `role_arn` | ARN of the role, for the policy of a bucket or key in another account. `null` when the module makes none | No |
 | `alarm_arns` | Alarm key to ARN, for a composite alarm | No |
@@ -671,7 +404,7 @@ resource "aws_route53_record" "inbox" {
 | `application`, `environment`, `name` | Endpoint, policy, rules and relays are renamed. Role and logs are replaced |
 | Everything else | In place |
 
-#### What can fail
+### What can fail
 
 | You see | Cause | Do |
 | --- | --- | --- |
@@ -683,13 +416,13 @@ resource "aws_route53_record" "inbox" {
 | The archive stays empty, but the rule reports success | The key policy has a condition that SES does not send | [Key policy](#key-policy) |
 | The new archive fails with a conflict | You went back to an archive or key that you had in the last 30 days, and the old archive still waits for its deletion. Not confirmed | Wait, or use another key or `name` |
 
-#### Quotas
+### Quotas
 
 10 open endpoints, 50 with a password and 10 with certificates in a Region, 40 rule sets, 40 rules in a set, 10 actions in a rule, 10
 `relay` and `send` actions in a set, 20 statements in the traffic policy, 40 relays, 10 archives, 100 recipients and 40 MB for a mail. AWS
 raises none of these. See [the quotas](https://docs.aws.amazon.com/ses/latest/dg/quotas.html).
 
-#### Sandbox test
+### Sandbox test
 
 `tests/sandbox` creates two open endpoints, three archives, changes the key of one, a role, logs and an alarm, and removes them. How to run it:
 [module standard, file 07](../../../../../docs/module-standard/07-verification-and-rollout.md#run-the-sandbox-test).
@@ -700,16 +433,16 @@ raises none of these. See [the quotas](https://docs.aws.amazon.com/ses/latest/dg
 
 ## AWS References
 
-- Mail Manager: https://docs.aws.amazon.com/ses/latest/dg/eb.html
-- Endpoints: https://docs.aws.amazon.com/ses/latest/dg/eb-ingress.html
-- Traffic policies: https://docs.aws.amazon.com/ses/latest/dg/eb-filters.html
-- Conditions: https://docs.aws.amazon.com/ses/latest/dg/eb-rules-conditions.html
-- Actions: https://docs.aws.amazon.com/ses/latest/dg/eb-rules-actions.html
-- Relays: https://docs.aws.amazon.com/ses/latest/dg/eb-relay.html
-- Archive: https://docs.aws.amazon.com/ses/latest/dg/eb-archiving.html
-- Policies for roles, secrets and keys: https://docs.aws.amazon.com/ses/latest/dg/eb-policies.html
-- Encryption: https://docs.aws.amazon.com/ses/latest/dg/encryption-rest.html
-- Logs: https://docs.aws.amazon.com/ses/latest/dg/eb-logging.html
-- Metrics: https://docs.aws.amazon.com/ses/latest/dg/eb-rules-monitoring.html
-- API: https://docs.aws.amazon.com/sesmailmanager/latest/APIReference/Welcome.html
-- WorkMail and other services that end: https://docs.aws.amazon.com/general/latest/gr/sunset_services.html
+- Mail Manager: <https://docs.aws.amazon.com/ses/latest/dg/eb.html>
+- Endpoints: <https://docs.aws.amazon.com/ses/latest/dg/eb-ingress.html>
+- Traffic policies: <https://docs.aws.amazon.com/ses/latest/dg/eb-filters.html>
+- Conditions: <https://docs.aws.amazon.com/ses/latest/dg/eb-rules-conditions.html>
+- Actions: <https://docs.aws.amazon.com/ses/latest/dg/eb-rules-actions.html>
+- Relays: <https://docs.aws.amazon.com/ses/latest/dg/eb-relay.html>
+- Archive: <https://docs.aws.amazon.com/ses/latest/dg/eb-archiving.html>
+- Policies for roles, secrets and keys: <https://docs.aws.amazon.com/ses/latest/dg/eb-policies.html>
+- Encryption: <https://docs.aws.amazon.com/ses/latest/dg/encryption-rest.html>
+- Logs: <https://docs.aws.amazon.com/ses/latest/dg/eb-logging.html>
+- Metrics: <https://docs.aws.amazon.com/ses/latest/dg/eb-rules-monitoring.html>
+- API: <https://docs.aws.amazon.com/sesmailmanager/latest/APIReference/Welcome.html>
+- WorkMail and other services that end: <https://docs.aws.amazon.com/general/latest/gr/sunset_services.html>
