@@ -86,6 +86,134 @@ class CatalogTests(unittest.TestCase):
         self.assertIn("no value differs", self.ask("values", "prod", "integration/sqs")[1])
         self.assertEqual(self.ask("values", "production", "integration/sqs")[0], 1)
 
+    def with_services(self):
+        changed = json.loads(json.dumps(CATALOG))
+        changed["modules"]["integration/sqs"].update({"service": "SQS", "resources": ["aws_sqs_queue", "aws_sqs_queue_policy"]})
+        changed["modules"]["compute/app"].update({"service": "ECS", "resources": ["aws_ecs_service", "aws_iam_role"]})
+        changed["without_module"] = {
+            "App Runner": {"status": "never", "why": "Closed", "use": "`compute/app`"},
+            "Amazon MSK": {"status": "later", "why": "Kafka", "use": "`integration/sqs`"},
+            "Ground Station": {"status": "left out", "why": "Niche", "use": "-"},
+        }
+        (self.library / catalog.CATALOG).write_text(json.dumps(changed))
+
+    def test_an_aws_service_becomes_our_module(self):
+        self.with_services()
+        for name in ("Amazon SQS", "Amazon Simple Queue Service (SQS)", "AWS::SQS::Queue", "aws_sqs_queue", "SQS standard queue"):
+            code, text = self.ask("map", name)
+            self.assertEqual((code, text.rpartition(": ")[2].strip()), (0, "integration/sqs"), name)
+        self.assertIn("compute/app", self.ask("map", "Amazon ECS on Fargate")[1])
+
+    def test_a_service_without_a_module_is_never_an_option(self):
+        self.with_services()
+        for name, text in (("AWS App Runner", "never use it. Closed. Take compute/app"), ("Kafka", "not built yet. Kafka. Take integration/sqs"),
+                           ("Ground Station", "ask DevOps"), ("Amazon Something", "Do not use another way: ask DevOps")):
+            code, answer = self.ask("map", name)
+            self.assertEqual(code, 1, name)
+            self.assertIn(text, answer)
+        self.assertEqual(self.ask("map", "Amazon SQS", "App Runner")[0], 1)
+
+    def project(self):
+        base = self.library / "project"
+        source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/%s?ref=4.0.0"
+        for name, text in {
+            "stacks/data/main.tf": f'module "jobs" {{\n  source = "{source % "integration/sqs"}"\n}}\n',
+            "stacks/data/outputs.tf": 'output "queue" {\n  value = module.jobs.arn\n}\n',
+            "stacks/app/main.tf": f'module "web" {{\n  source = "{source % "compute/app"}"\n  queue  = var.queue.arn\n}}\n',
+            "layers/data.hcl": "inputs = {\n}\n",
+            "layers/app.hcl": 'dependency "data" {\n}\n\ninputs = {\n  queue = {\n    arn = dependency.data.outputs.queue\n  }\n}\n',
+        }.items():
+            (base / name).parent.mkdir(parents=True, exist_ok=True)
+            (base / name).write_text(text)
+        return str(base)
+
+    def test_the_picture_of_a_project_shows_what_is_connected(self):
+        code, text = self.ask("picture", "--project", self.project())
+        self.assertEqual(code, 0)
+        self.assertIn("subgraph app", text)
+        self.assertEqual([line.strip() for line in text.splitlines() if "-->" in line], ["data_jobs -->|arn| app_web"])
+
+    def test_the_picture_follows_loops_and_locals(self):
+        project = Path(self.project())
+        (project / "stacks/data/outputs.tf").write_text('output "queue" {\n  value = { for name, job in module.jobs : name => { url = job.url } }\n}\n')
+        path = project / "stacks/app/main.tf"
+        path.write_text(
+            'locals {\n  alarms = { sns_topic_arn = var.queue.arn }\n  work = {\n    from = var.queue\n  }\n  all = local.work\n}\n\n'
+            + path.read_text().replace("var.queue.arn", "local.all\n  alarms = local.alarms")
+        )
+        text = self.ask("picture", "--project", str(project))[1]
+        self.assertEqual([line.strip() for line in text.splitlines() if "-->" in line], ["data_jobs -->|url| app_web"])
+
+    def test_the_picture_knows_which_layer_a_label_reads(self):
+        project = Path(self.project())
+        path = project / "layers/app.hcl"
+        path.write_text(path.read_text().replace('dependency "data" {\n', 'dependency "first" {\n  config_path = "${local.root}/envs/prod/data"\n').replace("dependency.data", "dependency.first"))
+        self.assertIn("data_jobs -->|arn| app_web", self.ask("picture", "--project", str(project))[1])
+
+    def test_the_topic_for_alarms_is_not_in_the_picture(self):
+        project = Path(self.project())
+        path = project / "stacks/data/main.tf"
+        source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=4.0.0"
+        path.write_text(path.read_text() + "".join(f'\nmodule "{name}" {{\n  source = "{source}"\n}}\n' for name in ("alarms", "news")))
+        path = project / "stacks/app/main.tf"
+        path.write_text(path.read_text() + (
+            f'\nmodule "other" {{\n  source = "{source.replace("integration/sns", "compute/app")}"\n  alerts = {{ sns_topic_arn = module.web.arn }}\n}}\n'))
+        (project / "stacks/data/outputs.tf").write_text('output "queue" {\n  value = module.news.arn\n}\n')
+        text = self.ask("picture", "--project", str(project))[1]
+        self.assertIn("data_news -->|arn| app_web", text)
+        self.assertNotIn("data_alarms", text)
+        self.assertNotIn("--> app_other", text)
+
+    def test_the_picture_of_modules_shows_what_can_be_connected(self):
+        self.assertIn("network_network_vpc -->|subnet_ids| app_compute_app", self.ask("picture", "compute/app", "network/vpc")[1])
+        self.assertEqual(self.ask("picture")[0], 1)
+
+    def test_the_need_decides_which_pattern_is_near(self):
+        source = 'module "%s" {\n  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/%s?ref=<version>"\n}\n'
+        for pattern, modules in (("blank", ["security/kms"]), ("worker", ["security/kms", "integration/sqs", "compute/app"]),
+                                 ("account", ["integration/sqs"])):
+            path = self.library / "patterns" / pattern
+            (path / "stacks/app").mkdir(parents=True)
+            (path / "project.hcl").write_text("locals {\n}\n")
+            (path / "stacks/app/main.tf").write_text("".join(source % (f"m{i}", name) for i, name in enumerate(modules)))
+        found = catalog.fit(str(self.library), ["integration/sqs", "compute/app"])
+        self.assertEqual([name for name, *_ in found], ["worker", "blank"], "an app never starts from the pattern of an account")
+        self.assertEqual(found[0][1:], (["integration/sqs", "compute/app"], [], []))
+        self.assertEqual(catalog.fit(str(self.library), ["network/vpc"])[0], ("blank", [], ["network/vpc"], []))
+        self.assertEqual([(name, remove) for name, _, _, remove in catalog.fit(str(self.library), ["integration/sqs"])],
+                         [("blank", []), ("worker", ["compute/app"])])
+        text = self.ask("fit", "integration/sqs")[1]
+        self.assertIn("take away: compute/app", text)
+        self.assertIn("  patterns/worker/stacks/app: integration/sqs", text, "blank is the nearest, and worker shows how the queue is wired")
+        self.assertNotIn("wired in", self.ask("fit", "integration/sqs", "compute/app")[1])
+
+    def test_an_error_leads_to_the_readme(self):
+        for name, row in (("compute/app", "| `exec format error` | Wrong processor | Build it again |"),
+                          ("integration/sqs", "| `AccessDenied` on the queue | No right | Add the policy |")):
+            path = self.library / "modules/aws" / name / "README.md"
+            path.parent.mkdir(parents=True)
+            path.write_text(f"# X\n\n| You see | Cause | Do |\n| --- | --- | --- |\n{row}\n")
+        code, text = self.ask("problem", "task failed: exec format error in container")
+        self.assertEqual(code, 0)
+        self.assertTrue(text.startswith("compute/app"))
+        self.assertIn("do: Build it again", text)
+        self.assertEqual(self.ask("problem", "nothing like this")[0], 1)
+
+    def test_a_newer_release_says_what_must_change(self):
+        old, new = self.library / "old", self.library
+        for base, release, inputs in ((old, "4.0.0", ("name", "size")), (new, "4.1.0", ("name", "bytes"))):
+            folder = base / "modules/aws/integration/sqs"
+            folder.mkdir(parents=True)
+            (folder / "variables.tf").write_text("".join(f'variable "{name}" {{\n  type = string\n}}\n\n' for name in inputs))
+            (base / "VERSION").write_text(release)
+        (new / "MIGRATION.md").write_text("## 4.1.0\n\n## 4.0.0\n")
+        code, text = self.ask("changes", "integration/sqs", "--old", str(old))
+        self.assertEqual(code, 1)
+        for part in ("from 4.0.0 to 4.1.0", "inputs gone: size", "now required: bytes", "MIGRATION.md: 4.1.0"):
+            self.assertIn(part, text)
+        self.assertNotIn("MIGRATION.md: 4.0.0", text)
+        self.assertEqual(self.ask("changes", "integration/sqs", "--old", "/nowhere")[0], 1)
+
     def test_unknown_module_and_library_without_catalog(self):
         self.assertEqual(self.ask("show", "compute/none")[0], 1)
         (self.library / catalog.CATALOG).unlink()

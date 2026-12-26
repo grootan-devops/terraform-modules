@@ -1,38 +1,32 @@
 # From "I am building this" to a project
 
-The developer says what they build. You find out the little that you must know, recommend, and after a yes
-write a project that works for every environment. **You never apply anything, and you never call AWS.**
+The developer says what they build. You find out the little that you must know, recommend, and after a yes write a project that works for
+every environment.
 
-## 1. Get the library
+`<library>` is the path that `start.py` printed. Read `patterns/README.md` and `docs/aws-module-guide.md` there. Do not read all modules.
 
-The library is the repository that has this folder. When the Skill was copied to another place, locate it as
-[SKILL.md](../SKILL.md) says: for a remote one, clone the release into a
-temporary folder: `git clone --depth 1 --branch <release> <repository> <folder>`. You need `patterns/new.py`
-and `modules/aws/catalog.json`. If the release does not have them, say so, name the newest release that has
-them, and otherwise compose the project by hand with the guide for consuming modules.
+## 1. Find out what is missing
 
-Read `patterns/README.md` and `docs/aws-module-guide.md` of the library. Do not read all modules.
-
-## 2. Find out what is missing
-
-Look first: the repository of the app often shows the language, a `Dockerfile`, the database and the port.
+Look first: the repository of the app often shows the language, a `Dockerfile`, the database, the port, and which AWS services it calls.
 Then ask **only what you cannot see, all at once, at most six questions, each with a proposal**:
 
 | Question | Why it matters | Proposal when they do not know |
 | --- | --- | --- |
 | What does it do, and who uses it: the internet, the company, or other programs? | Public or private, login, firewall | Private |
 | What does it keep: records, files, tables for reports? Personal data? | Which database, backups, rights | One database, private buckets |
-| How much and how often: always busy, office hours, a few times a day? | Servers or pay by use | Pay by use |
+| How much and how often: always busy, office hours, a few times a day? | Servers or pay by use, and the price | Pay by use |
 | Which environments? | Folders and values | dev, uat, prod |
 | Which AWS account and Region? All environments in one, or some apart? | Where it lives. Every mix works, and names never collide | One account and one Region for all |
-| Which domain? | Certificate and names | None yet: a placeholder |
+| Which domain? | Certificate and names. `web-app` and `serverless-api` cannot start without a real one | None yet: a placeholder, and say that it stops the first start |
 
 Only when it applies, as part of the same questions:
 
 | They have | Ask |
 | --- | --- |
+| Only employees, or an office | How do they reach AWS: a company VPN, and where does it end (transit gateway, VPN connection, client VPN)? Which addresses do they come from? |
 | Users who log in | May anybody sign up, or are they invited? Must everybody use an authenticator app, such as staff who see data of others? Without an answer it stays optional |
 | Mail to people | Which domain and sender, and who reads the answers and bounces? |
+| Events or messages | Who receives them? Without a receiver a message is lost |
 | Files or personal data | How long must it stay, and when must it go? |
 | Files that people send | On which path, and how big? The firewall of `web-app` lets bodies above 8 KB in only on `upload_paths` |
 | Another company or account that needs something | Its account ID, better the ARN of its role, and which environments it really needs |
@@ -46,6 +40,10 @@ Allowed environments: sandbox, dev, test, qa, uat, staging, preprod, prod. `qa` 
 prod, and dev can be left out of the services below. Say it in one sentence, and take what they choose. A hosted zone
 belongs to one account: with two accounts there are two zones, such as `nonprod.example.com` and `example.com`.
 
+**Do the accounts or Regions only live apart, or do they work together?** Apart needs nothing more. Together means a shared network, the same data in two Regions, one place for logs
+and backups, or something that one account offers to another one. Then read `patterns/many-accounts/README.md`: "The four cases" and "Which connection when?" name the module for each need, and
+its stacks show both sides of every connection. Take only the parts that somebody needs: a second Region doubles the price of prod.
+
 **Ask this one separately, and always:** services such as CloudTrail, Config, GuardDuty, Inspector and Security
 Hub watch a **whole account and know no dev or prod**.
 
@@ -54,34 +52,63 @@ Hub watch a **whole account and know no dev or prod**.
   an account with others, say so: only parts can be left out then, such as resource types in Config.
 - They belong to a project of their own, the pattern `account`, never into the project of the app.
 
-## 3. Recommend, and wait for a yes
+## 2. The need decides
 
-Take the nearest pattern of `patterns/README.md`, and add modules for what is missing. One app of one team is one
-project, also when it needs parts of two patterns: extend the nearest one with the stacks of the other. Two systems
-that live apart are two projects.
+Work from what the developer needs, never from what a pattern has.
 
-```bash
-python3 scripts/catalog.py --library <library> find <words>
-python3 scripts/catalog.py --library <library> plan <modules of the pattern> <more modules>
-```
+1. **Write down the needs**, one line each, in their words: "users upload photos", "a report every night". Leave out what nobody asked for.
+2. **Let the [toolkit](./aws-toolkit.md) discover**, when it is there: which AWS services fit each need today, their limits, and if they are in the Region. Ask it about the need, not
+   about our modules. Leave its CDK and CloudFormation answers aside.
+3. **Find our module for each need:**
 
-`plan` shows how they fit together, which rights they offer, what costs money while nobody uses it, and which
-required inputs nobody fills yet. Add what is missing. Then show **one table and stop**:
+   ```bash
+   python3 scripts/catalog.py --library <library> map <service> <service>
+   python3 scripts/catalog.py --library <library> find <words of the need>
+   ```
 
-| What you need | Module | Why this one | Costs while idle |
-| --- | --- | --- | --- |
+   Several fit? "Which one" in the README of the group, and what the developer said about time, load and price, decide. **Our answer wins:** when the toolkit prefers another service
+   than the module that we have for the same need, take ours, and name the difference only when the developer would notice it. A service without a module is not an option.
+4. **Now look for a head start:**
 
-Below it, in short sentences:
+   ```bash
+   python3 scripts/catalog.py --library <library> fit <all modules that you need>
+   ```
 
-- What it does not have, and the next best choice with its price, if there is a real one.
-- What differs between the environments, and that security is the same in all of them.
-- What they must have or do by hand: accounts, domain, image, secrets.
+   It names the nearest pattern, what to add and what to **take away**, and in which stack of a pattern the missing modules are wired already: copy from there. `blank` has only keys, alarms and states: take it when the others have more to take away than they help. Read the
+   README of the pattern too: it may solve the need in another way than you planned. One app of one team is one project, also when it needs parts of two patterns. Two systems that live
+   apart are two projects.
+
+5. See how they fit:
+
+   ```bash
+   python3 scripts/catalog.py --library <library> plan <all modules that you need>
+   ```
+
+   It shows how they connect, which rights they offer, what costs money while nobody uses it, and which required inputs nobody fills yet.
 
 **Work in the background?** "Which one" in `modules/aws/compute/README.md` decides between Lambda, Batch and ECS with a queue. The first
 question is how long one job takes, the second one is if it may be stopped in between.
 
-Few modules are better than many. A module that nobody asked for needs a reason in the table. Never give prices
-in money unless you looked them up for the Region today.
+**Each module needs a need.** One that stands for no line of step 1 goes out, also when the pattern has it: it costs money and somebody must look after it. Keys, alarms, logs, and the
+firewall and certificate of something public are never "not needed".
+
+## 3. Recommend, and wait for a yes
+
+Show this, and stop:
+
+1. **One table:**
+
+   | What you need | Module | Why this one | Costs while idle |
+   | --- | --- | --- | --- |
+
+2. **A picture:** `catalog.py picture <modules>` writes it for Mermaid. Take out arrows that this system does not use. If you cannot show a diagram, leave it out.
+3. **The price of a month** for each environment, from the skill `estimating-aws-workload-costs` of the toolkit. Give it the services, the Region, the sizes from
+   `catalog.py values <environment> <module>`, and how much the app is used. It needs an AWS login that may read prices; the user decides that. Name what you assumed, and say that
+   it is an estimate. **Without the toolkit give no number**, only what costs money while idle, and offer the number for when it is installed.
+4. **In short sentences:** what it does not have, and the next best choice of ours; what differs between the environments, and that security is the same in all of them; what they must
+   have or do by hand, such as accounts, domain, image and secrets.
+
+After the project is written, [the report of the check](./change-project.md#check) has the exact sizes: correct the estimate when it differs.
 
 ## 4. Write the project
 
@@ -101,59 +128,34 @@ python3 <library>/patterns/new.py <pattern> <folder> \
 - The tool lists the values that must be set. Set those that you know. Leave a placeholder for the rest and name
   it in your report. Never invent an account ID, a domain or an ARN.
 - Take the folder of the user. If it is not empty, the tool stops: ask.
+- It also writes `AGENTS.md` and `CLAUDE.md`: rules for every AI tool that works there later. Leave them in.
 
-Add a module that the pattern does not have like this:
+Then fit it to the need: [take away](./change-project.md#take-a-module-away) what `fit` named, and [add](./change-project.md#add-a-module) what is missing. **The sizes too:** the values of a pattern
+are a start. Set them from what the developer said about load, time and money. At the end correct `README.md` of the project: what you added, the steps, what each
+environment has, and the picture from `catalog.py picture --project <folder>`.
 
-1. Decide its layer: `layer` in the catalog. Data never goes into the layer of the app. If two modules would need
-   each other's layer, put both into the earlier one.
-2. Add the module call in `stacks/<layer>/main.tf`, from its `examples/main.tf`, with the same `?ref=`.
-3. Connect it as "Connects to" of its README says. Something from another layer is an output there, a line in
-   `layers/<layer>.hcl` with a mock value, and a variable here.
-4. An output that ends with `_policy_json` goes to `inline_policies` of the role that needs the right.
-5. Read "Key policy" in its README. The KMS key of the layer must allow the AWS service.
-   A README is long: read from the top to "Values by environment", then only the sections that you need.
-6. Values that differ go into **every** `env.hcl`, with the same names in the same order:
-   `python3 scripts/catalog.py --library <library> values <environment> <module>`. Values that belong to the code
-   go into `project.hcl`.
+**Never make security a choice of an environment**, also when it costs a little in dev. To save money in dev:
 
-**Some things need two applies:** a domain that must be verified first, or code that must be released before a queue
-may start it. Make a switch for it in every `env.hcl`, `false` at first, and name it in `second_step` of
-`project.hcl`, as the pattern `worker` does with `take_jobs`. The proof then tries both states. Write in the README
-of the project when a person turns it on.
-
-**The processor of the image** is `architecture`. `compute/ecs` and `compute/lambda` start with `arm64`, `compute/batch` with `x86_64`: keep one
-value in `project.hcl` and give it to all of them.
-
-At the end correct `README.md` of the project: what you added, the steps, and what each environment has.
-
-**Never make security a choice of an environment:** encryption, TLS, private networks, login, rights, firewall
-rules and logs are the same everywhere, also when it costs a little in dev. To save money in dev change sizes,
-numbers of copies, zones, days and schedules.
+- Sizes, numbers of copies, zones, days and schedules.
+- **What costs by the hour counts most:** NAT gateways, load balancers, VPN attachments and copies that always run. Let dev sleep: destroy its layer `app` when nobody works, the data stays. Or make a switch in
+  `env.hcl` that takes these modules away with `count`.
+- Never the things above, and never a network that dev shares with prod.
 
 An account may be shared by all environments. A **network or cluster** may be shared only by lower ones, or by preprod
 and prod. **Never lower with higher**, and only when they ask for it.
 
-**Another account, Region or organization** must reach something? "Accounts and Regions" in the README of the module
-says which input allows it here, and which module and input the other side uses.
-
 ## 5. Prove it
 
-```bash
-python3 <library>/tests/verify_patterns.py --project <folder>
-```
-
-It needs `terraform`, `terragrunt`, `tflint` and `trivy`. It applies every layer of every environment with
-mock answers, compares the names of all environments, and never calls AWS. The answers are invented: when an error speaks of something that is right
-in the project, never weaken the project. Give the right answer in `tests/<layer>.auto.hcl`, as the message shows. **It cannot see a missing right.** So check by hand: each role has the
-`_policy_json` of everything that its code uses, each key allows the services of "Key policy", and each security group
-lets the traffic through. Fix what it finds in the project. A bug in a module goes to its maintainers, as
-[SKILL.md](../SKILL.md) says. If a tool is missing, run what you can and say what did not run.
+1. [Check the project](./change-project.md#check), with `--report`.
+2. [Check the project](./change-project.md#check-the-project-against-the-code) and [the rights](./change-project.md#check-the-rights-against-the-code) against the code, when you can see it. If not, name for the
+   developer the handler, variables, ports and routes that their code must have, and what each role may do.
+3. Write the commands for [the first start](./run-project.md#before-the-first-start).
 
 ## 6. Report
 
 1. What is in the folder: layers, environments, modules with their release.
 2. Placeholders that are left, with file and name.
-3. What a person does now, in order: from `README.md` of the project. The first command, the secrets that they
-   write themselves, the release of their code.
-4. What was proved with mock answers, and that **nothing ran in AWS**.
-5. What costs money while nobody uses it, and how to stop it in dev.
+3. What a person does now, in order: limits first, because they take days, then the steps of `README.md` of the project, the secrets that they
+   write themselves, and the release of their code.
+4. What was proved with invented answers, and that **nothing ran in AWS**.
+5. The estimate, what costs money while nobody uses it, and how to stop it in dev.

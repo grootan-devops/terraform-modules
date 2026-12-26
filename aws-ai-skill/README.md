@@ -1,51 +1,53 @@
 # AWS AI Skill
 
-This Skill creates or updates infrastructure configuration by composing
-existing, versioned Terraform modules. [SKILL.md](./SKILL.md) is the execution
-policy.
+A Skill for AI tools such as Claude Code, Codex, Kiro and Cursor. A developer says "I'm building an API for a phone app, with a login and photo
+uploads", and gets an AWS project made of the modules of this repository. [SKILL.md](./SKILL.md) has the rules for the AI.
 
-## Requests
+## What it does
 
-| Ask for | Result | Asks for, when missing |
-| --- | --- | --- |
-| "I am building this", such as an API with a login | A recommendation: which modules, why, and what costs money while idle. After a yes, a Terragrunt project with one small file of values for each environment, proved with mock answers | who uses it, what it keeps, how much, which environments, Region and accounts, domain; which accounts are watched already |
-| Extend an existing project | The smallest consumer-side change, keeping state addresses and project conventions. | the infrastructure to add and its environment |
+| Ask for | You get |
+| --- | --- |
+| "I'm building this" | Few questions, a table of modules with the reason, a picture, and the price of a month. After your yes the project for every environment, checked without AWS |
+| "Add a queue", "add `uat`", "move to the newest release" | The change in your project, and what you must know before |
+| "Does my app have all rights?" | The rights that your code needs, compared with the role |
+| "What do I need before the first start?" | Commands that only read: domain, image, zones, limits of the account |
+| "Explain this plan" | What is deleted, what stops and what becomes less safe, in plain words |
+| "Why does this fail?" | The cause, from our READMEs and from the logs of your account |
 
-A request works on the project in the current directory when it is one (`root.hcl`,
-`terragrunt.hcl` or `*.tf` files that call modules), and otherwise asks for its path. Module
-sources default to the release the project pins, or the latest release, at an exact version.
-Plans run only on a separate request naming the project and environment.
+## What it never does
 
-The composition rules live in the module library. The Skill reads them at the
-selected ref by following its README documentation index row for consuming modules.
+It never changes AWS and never runs `apply`. It never recommends anything that is not one of our modules. A bug or a missing module goes to DevOps, with a report that
+is ready to send.
 
-A new project comes from a pattern of the module library (`patterns/`), made with its own tool: `stacks/` with what is
-built, `layers/` with the wiring, and `envs/<environment>/env.hcl` with the values that differ. Security is the same in every
-environment and is no value there. Existing projects keep their layout and format unless a migration is requested. Services
-that watch a whole account, such as GuardDuty, get a project of their own: the Skill asks whether an account is left out.
+## Together with the Agent Toolkit for AWS
 
-[`scripts/catalog.py`](./scripts/catalog.py) asks the catalog of the library: which modules fit, how they connect, what is missing,
-and which values fit an environment. Local check of the Skill:
-`python3 -m unittest discover -s aws-ai-skill/scripts/tests`.
+The [toolkit](https://aws.amazon.com/products/developer-tools/agent-toolkit-for-aws/) of AWS is free and knows AWS as it is today: services, limits, Regions, prices, errors. This Skill knows our modules. The
+toolkit finds out, and the Skill takes our module for it and writes. The Skill also works without the toolkit, and recommends it once. It needs it only for prices in money and to look for an error in your account. How they share the work:
+[references/aws-toolkit.md](./references/aws-toolkit.md).
 
-The Skill requires module calls for managed resources, protects existing state
-keys, keeps secrets out of tracked configuration, and validates local changes.
-Only project-specific consumer inputs (module inputs, environment locals, backends,
-and provider wiring) belong in the consumer repository: never override or fork
-module logic, never work around a module or library bug in the consumer stack (even
-after running `plan` or a pipeline), and never substitute external modules or
-workarounds to keep things going. Plans run only on request for a named
-environment. It never applies infrastructure. If a required module capability is
-missing or a module/library fails due to a bug or rendering defect, the Skill stops
-that part and directs the developer to report it to DevOps so the fix goes into the
-module library.
+## Install
 
-## How to use it
+Claude Code: `ln -s "$PWD/aws-ai-skill" ~/.claude/skills/aws-ai-skill` in a checkout of this repository, or copy the folder there. Other tools: tell them to read `aws-ai-skill/SKILL.md`.
 
-Tell your AI tool to read `aws-ai-skill/SKILL.md` of this repository, and say what you build: "I'm building an API for a phone app, with a
-login and photo uploads". For Claude Code link the folder once: `ln -s "$PWD/aws-ai-skill" ~/.claude/skills/aws-ai-skill`.
+It needs `git`, `terraform`, `terragrunt`, `tflint`, `trivy`, `python3` and [`uv`](https://docs.astral.sh/uv/).
+
+**It updates itself** at each use, only from this repository: a copied folder goes to the newest release, a checkout of `main` to the newest `main`. A checkout with your own changes, or on another
+branch, is never touched. When you changed a copied folder, your files are kept in `~/.cache/aws-ai-skill/previous`.
+
+## Parts
+
+| File | For |
+| --- | --- |
+| [`references/new-project.md`](./references/new-project.md) | From the idea to the project |
+| [`references/change-project.md`](./references/change-project.md) | Modules, environments, releases, the check, rights |
+| [`references/run-project.md`](./references/run-project.md) | First start, plans, errors |
+| `scripts/start.py` | Update, library, tools |
+| `scripts/catalog.py` | AWS service to module, search, values, pictures, errors, what a release changes |
+| `scripts/rights.py`, `scripts/plan.py`, `scripts/first_start.py` | Compare rights, explain a plan, commands before the first start |
+
+Check of the Skill: `python3 -m unittest discover -s aws-ai-skill/scripts/tests`.
 
 ## Later
 
-This Skill will move to `grootan-devops/ai-skills`, into `terraform-module-consumer`. Then it needs the update check that every Skill there
-has (`scripts/update_check.py` and its section in `SKILL.md`), and a release of this repository that has `patterns/new.py`.
+This Skill will move to `grootan-devops/ai-skills`, into `terraform-module-consumer`. Then `REPOSITORY` in `scripts/start.py` stays the library, and the update of the Skill itself
+needs the address of its new home. The Skills there ask before an update; this one does it by itself, as decided.

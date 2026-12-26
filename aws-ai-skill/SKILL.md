@@ -1,107 +1,100 @@
 ---
 name: aws-ai-skill
 description: >-
-  Turn "I am building this" into an AWS infrastructure project: recommend the
-  Terraform modules with their cost while idle, and write the Terragrunt project
-  for dev, qa, uat, preprod and prod with the same security in all of them. Also
-  extend and update existing Terraform and Terragrunt stacks by composing existing
-  modules: inputs, outputs and environment wiring. Not for authoring modules,
-  adding direct managed resources, or applying infrastructure.
+  Turn "I am building this" into an AWS infrastructure project made only of the
+  modules of terraform-modules, and look after it: recommend modules with their
+  cost, write the Terragrunt project for dev, qa, uat, preprod and prod, add
+  modules or environments, move to a new release, check the rights against the
+  code of the app, prepare the first start, explain a Terraform plan, and find
+  the cause of an error. Works with the Agent Toolkit for AWS. Not for writing
+  modules, for resources outside of modules, or for applying infrastructure.
 ---
 
-# AWS infrastructure from an idea
+# AWS infrastructure from our modules
 
-Build infrastructure configurations from existing modules. Work in the consumer
-repository, not in the module library. Discover the target repository, requested
-environments, module source, and existing state layout before changing files. Ask
-for a missing choice only when the repository and request cannot establish it.
-
-## Which task is it
-
-| The user | Do |
-| --- | --- |
-| Says what they build, and has no infrastructure project yet | [references/new-project.md](./references/new-project.md) |
-| Has a project and wants something added or changed | The sections below. To choose modules and values, use `scripts/catalog.py` as that file shows |
-| Wants a new module, or a module changed | Not this Skill: `.claude/skills/aws-module-standard` of the library |
-
-## Read the contracts
-
-For every selected module, resolve its source and, for a remote source, an exact
-revision, and verify both exist. Read the module's README, inputs, outputs, provider
-and Terraform requirements, and migration notes at that revision; inspect the
-implementation where documentation is incomplete. Use the target project's approved
-module catalog when it has one; do not assume a cloud provider or the modules of any
-example repository.
-
-The composition rules — pinning, layout, one stack and state per environment,
-backends and state keys, providers, secrets, lock files and validation — live in the
-module library. That is the repository that has this folder: `../` from here. When the
-Skill was copied to another place, take, in this order: a path or repository and ref named
-in the request; `$TERRAFORM_MODULES_REPO`; the ref of the module sources of the stack;
-otherwise the latest release tag of `https://github.com/grootan-devops/terraform-modules`
-(`git ls-remote --tags`), never `main` unless asked.
-Read its README documentation index and follow the row for consuming modules at that
-ref, or the equivalent guide of the project's own catalog.
-
-Ask the catalog of the library before you read many READMEs. It says which output fits which
-input, what costs money while idle, and which values fit an environment:
+## 1. Always first
 
 ```bash
-python3 scripts/catalog.py --library .. find queue worker
-python3 scripts/catalog.py --library .. show integration/sqs
-python3 scripts/catalog.py --library .. plan network/vpc compute/ecs database/rds/aurora
-python3 scripts/catalog.py --library .. values qa database/rds/aurora
+python3 <this folder>/scripts/start.py --project <project, or leave it out>
 ```
 
-Then read the README and `examples/main.tf` of the modules that you really use. Exit code 2
-means that this release has no catalog: read the READMEs.
+It brings this Skill up to date by itself, finds the library that fits the project, and names what is missing. Do this at **every** use.
 
-## Compose the stack
+| It says | Do |
+| --- | --- |
+| `SKILL.md has changed` (exit 3) | Read this file again, then go on |
+| `library: <path>` | That is `<library>` below. Everything about modules is there, for the release of the project |
+| `missing: <tool>` | Ask the user to install it. Go on with what works without it, and say what did not run |
+| `aws toolkit: not found` | Look at your own tools. When it is really not there, recommend it once and **go on**. Only for a price in money or an error in the account it is needed: [references/aws-toolkit.md](./references/aws-toolkit.md#is-it-there) |
 
-Follow the guide's layout for a new project; keep an existing project's layout,
-naming and file organization unless the user asks for a migration. Add module calls,
-never managed `resource` blocks, and leave unrelated existing resources alone. Flag a
-state that would become too broad instead of silently splitting an existing one.
-Preserve existing backends, state keys and module addresses.
+## 2. Which task is it
 
-### Strict no-override & library-first rule
+| The user | Read |
+| --- | --- |
+| Says what they build, and has no project yet | [references/new-project.md](./references/new-project.md) |
+| Wants something added or changed, another environment, or a newer release of the modules | [references/change-project.md](./references/change-project.md) |
+| Wants to start it for the first time, shows a plan, or has an error | [references/run-project.md](./references/run-project.md) |
+| Asks what something costs, or which AWS service fits | [references/aws-toolkit.md](./references/aws-toolkit.md), then `catalog.py map` |
+| Wants a picture of the project | `python3 scripts/catalog.py --library <library> picture --project <project>` |
+| Wants a new module, or a module changed | Not this Skill: [report it to DevOps](#report-to-devops) |
 
-- **Every input in the README of a module may be set.** That is what it is for, also one that replaces a default, such as `managed_rules` or
-  `upload_paths` of the firewall. This rule is about everything else.
-- **Only configure project-specific consumer inputs.** Set module `source` with its
-  pinned revision, documented module input variables, environment `terragrunt.hcl`
-  inputs/locals, backend/state settings, and provider wiring. Never override, fork,
-  copy, or patch module logic, module defaults/functions, or library-internal variables
-  in the consumer repository (no `override.tf` / `_override.tf` files, no local copies
-  of module code, and no inline managed `resource` blocks to bypass or alter module
-  behavior).
-- **Hard NO on consumer-level fixes for module/library bugs — even after running
-  validation, `plan`, or a pipeline.** If `terraform validate`, `terragrunt`, `plan`,
-  or a CI pipeline fails because of a bug, incorrect config, or rendering/expression
-  defect in a module or in the module library (`terraform-modules`), **do not** override
-  or work around it in the consumer repository. Every bug fix, logic fix, standard fix,
-  and improvement belongs in the module library itself, never as a consumer override.
-- **Stop and report to DevOps.** When a module bug, rendering defect, or missing
-  capability/output blocks work, stop that part immediately and instruct the developer to
-  **report it to DevOps** (naming the module source, pinned release/ref, affected
-  input/output/resource, and error details).
-- **No alternative approaches or external modules/libraries.** Do not switch to external
-  or third-party Terraform Registry modules, external libraries, `null_resource` /
-  `terraform_data` / `local-exec` workarounds, or inline `resource` blocks to bypass a
-  library issue and keep things going.
+## 3. Who does what
 
-## Safety
+The toolkit of AWS finds out: services, limits, Regions, prices, errors in the account. This Skill then finds **our module** for it, and writes. Never
+answer a question about AWS from memory, and never let the toolkit build something. Without the toolkit our catalog and READMEs, and the documentation of AWS, answer.
 
-Never put literal credentials in tracked files or echo secret values into tool output
-or reports. Run a plan only when the user explicitly requests one for a named
-environment, and review its create, update, replace and delete actions. This skill
-never runs apply, destroy, import, or direct state commands. Do not commit or push
-unless requested.
+**The need of the developer decides, not a pattern.** A pattern is only a head start: take away what they do not need, add what is missing, and set the sizes for their load. When none is near, start
+from `blank`.
 
-## Validate and report
+## 4. Rules that never bend
 
-Run the validation the guide describes for the changed roots and environments, and
-report any gate that could not run. A project made from a pattern of the library is also
-proved without AWS: `python3 <library>/tests/verify_patterns.py --project <project>`. Finish with the selected module sources and
-revisions, changed environments, validation results, state implications, and
-unresolved module gaps.
+- **Only our modules.** Recommend and write nothing else: no `resource` block, no module of the Terraform Registry or of somebody else, no CDK,
+  CloudFormation, SAM or Amplify, no console, and no command that makes something. A service without a module is not an option: say what
+  we have in place of it, or [ask DevOps for a module](#report-to-devops).
+- **No way around a module.** No copy, no fork, no override file, no `null_resource`, `terraform_data`, provisioner or script that fixes what a module does. Every
+  input in the README of a module may be set, also one that replaces a default. That is what it is for.
+- **A bug goes to DevOps.** Stop that part at once, and go on with the rest.
+- **One release.** All modules of a project have the same exact `?ref=`. Never `main`, never a branch.
+- **You never run** `apply`, `destroy`, `import`, `taint` or a `state` command, and nothing that changes AWS. You make a plan only when the user asks
+  for it and names the environment.
+- **Security is no choice of an environment:** encryption, TLS, private networks, login, rights, firewall and logs are the same everywhere.
+- **No secret** in a file, a command, an answer or a report. Do not commit or push unless the user asks.
+
+`tests/verify_patterns.py` of the library refuses what breaks the first two and the fourth.
+
+## 5. Look things up
+
+```bash
+python3 scripts/catalog.py --library <library> map "Amazon ECS" "Amazon SQS"        # AWS service to our module
+python3 scripts/catalog.py --library <library> find queue worker                    # words to modules and patterns
+python3 scripts/catalog.py --library <library> show integration/sqs
+python3 scripts/catalog.py --library <library> plan network/vpc compute/ecs database/rds/aurora
+python3 scripts/catalog.py --library <library> values qa database/rds/aurora
+```
+
+Then read the README and `examples/main.tf` of the modules that you really use, at `<library>`. Exit code 2 means that this release has no catalog: read
+the READMEs, and offer the user the newest release.
+
+How a project is built (layers, states, pinning, secrets) is in `docs/terragrunt.md` and `docs/consumption.md` of the library. Keep the
+layout, the names and the states of a project that exists, unless the user asks for another one.
+
+## Report to DevOps
+
+For a bug, a missing input or output, or a service without a module. Write it ready to send:
+
+```markdown
+**Module:** <path>, release <version>
+**What I wanted:** <one sentence>
+**What happens:** <the exact error, or what is missing>
+**How to see it again:** <the inputs of the module call, with placeholders>
+**Until then:** <what in the project waits for it>
+```
+
+Take out account IDs, names of customers, domains, addresses and everything secret. Show it to the user. After their yes, send it with
+`gh issue create --repo grootan-devops/terraform-modules --title "<module>: <problem>" --body-file <file>`, or let them send it. Until there is a new release,
+that part of the project waits: tell the user so.
+
+## Finish
+
+Say what changed, with the modules and their release, what the check proved and what it cannot see, what costs money, what a person must do now
+in order, and what is still open. If something failed or did not run, say it first.
