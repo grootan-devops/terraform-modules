@@ -8,7 +8,10 @@ terraform {
 }
 
 inputs = {
-  account_alias = local.env.account_alias
-  data_lake     = local.project.data_lake
-  main_region   = local.env.main_region
+  account_alias   = local.env.account_alias
+  data_lake       = local.project.data_lake
+  uses            = local.project.uses
+  lake_admin_arns = local.env.lake_admin_arns
+  lake_key_arns   = local.env.lake_key_arns
+  main_region     = local.env.main_region
 }

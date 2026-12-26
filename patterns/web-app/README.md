@@ -71,7 +71,7 @@ Later: a new version is a new `image`, and `terragrunt apply` in `app` only.
 | `UPLOADS_BUCKET` | Name of the bucket. The role may read, write and delete there |
 | `APP_SETTINGS` | Your settings as JSON, from the secret |
 
-It must listen to port 8080 and answer 200 on `/health`. Only `/tmp` can be written. `APP_SETTINGS` must have a value before the first
+It must listen to `app_port` and answer 200 on `health_path`, both in `project.hcl`: 8080 and `/health` at first. Only `/tmp` can be written. `APP_SETTINGS` must have a value before the first
 start: with an empty secret no copy starts.
 
 Three things in `project.hcl` and `env.hcl` that belong to your code:

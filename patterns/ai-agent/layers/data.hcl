@@ -1,5 +1,6 @@
 locals {
-  env = read_terragrunt_config(find_in_parent_folders("env.hcl")).locals
+  project = read_terragrunt_config(find_in_parent_folders("project.hcl")).locals
+  env     = read_terragrunt_config(find_in_parent_folders("env.hcl")).locals
 }
 
 terraform {

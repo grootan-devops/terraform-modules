@@ -1,5 +1,6 @@
 locals {
-  env = read_terragrunt_config(find_in_parent_folders("env.hcl")).locals
+  project = read_terragrunt_config(find_in_parent_folders("project.hcl")).locals
+  env     = read_terragrunt_config(find_in_parent_folders("env.hcl")).locals
 }
 
 terraform {
@@ -7,6 +8,7 @@ terraform {
 }
 
 inputs = {
+  app_port              = local.project.app_port
   cidr_block            = local.env.network.cidr_block
   zones                 = local.env.network.zones
   nat_mode              = local.env.network.nat_mode

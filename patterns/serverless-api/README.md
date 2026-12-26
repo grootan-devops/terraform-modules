@@ -39,6 +39,9 @@ You need: an AWS account with a hosted zone in Route 53. The pattern [`account`]
 | Name of the table | `TABLE_NAME`. Keys are `pk` and `sk`. The index `by_type` finds all items with the same `type` |
 | Who asks | `event.requestContext.authorizer.jwt.claims`. API Gateway has checked the token already |
 
+The handler is `index.handler` for Node.js and `lambda_function.handler` for Python: set `handler` in `stacks/app` when yours has another name. For links to files in S3 read
+[this](../../modules/aws/storage/s3/standard/README.md#links-for-uploads-and-downloads) first.
+
 Every route needs a login, except `GET /health`. Change `routes` and `public_routes` in `stacks/app`.
 
 ## Users and mail

@@ -20,6 +20,11 @@ locals {
     }
   }
 
+  # With data_lake: who may grant rights on tables, and the keys of the lakes. Empty leaves the rights to IAM.
+  lake_admin_arns = []
+  lake_key_arns   = {}
+
+  # More that costs by use: detective, macie.
   watch                = ["cloudtrail", "config", "guardduty", "inspector", "security-hub"]
   record_changes_every = "day"
   history_days         = 90

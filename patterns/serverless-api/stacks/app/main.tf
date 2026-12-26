@@ -57,7 +57,7 @@ module "function" {
   timeout     = 25
 
   environment_variables = merge(var.environment_variables, { TABLE_NAME = var.table.name })
-  inline_policies       = { table = var.table.writer_policy_json }
+  inline_policies       = { read-table = var.table.reader_policy_json, write-table = var.table.writer_policy_json }
   reserved_concurrency  = var.function.max_copies
   deployer              = length(var.pipeline_role_arns) == 0 ? null : { principal_arns = var.pipeline_role_arns }
 

@@ -60,6 +60,8 @@ inputs = {
     connect_policy_json = dependency.data.outputs.database_connect_policy_json
   }
 
+  app_port     = local.project.app_port
+  health_path  = local.project.health_path
   architecture = local.project.architecture
   upload_paths = local.project.upload_paths
 

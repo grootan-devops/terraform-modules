@@ -13,8 +13,8 @@ dependency "data" {
   mock_outputs_allowed_terraform_commands = ["init", "validate"]
   mock_outputs = {
     jobs_queue      = { arn = "arn:aws:sqs:eu-west-1:111122223333:jobs", url = "https://sqs.eu-west-1.amazonaws.com/111122223333/jobs", producer_policy_json = "{}" }
-    incoming_bucket = { name = "incoming", reader_policy_json = "{\"Version\":\"2012-10-17\",\"Statement\":[]}", writer_policy_json = "{}" }
-    results_bucket  = { name = "results", reader_policy_json = "{}", writer_policy_json = "{\"Version\":\"2012-10-17\",\"Statement\":[]}" }
+    incoming_bucket = { name = "incoming", reader_policy_json = "{}", writer_policy_json = "{}" }
+    results_bucket  = { name = "results", reader_policy_json = "{}", writer_policy_json = "{}" }
     key_arn         = "arn:aws:kms:eu-west-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
     alarm_topic_arn = "arn:aws:sns:eu-west-1:111122223333:alarms"
   }

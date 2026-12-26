@@ -10,8 +10,18 @@ the environment in it. Give an environment its own Region with @, also the same 
     --accounts 111122223333                     one account for all
     --accounts dev=111122223333,prod=444455556666
 
-A pattern has only what is special about it: stacks, layers, and the values of dev, uat, preprod and prod. This tool adds what
-every project has: root.hcl, one terragrunt.hcl for each layer of each environment, and a .gitignore. It never calls AWS.
+An environment that comes later, for a project that this tool made:
+
+    python3 patterns/new.py add ../shop-infra --envs uat,prod@us-east-1
+
+The pattern many-accounts has places in place of environments: each folder is one account in one Region. It takes all of them:
+
+    python3 patterns/new.py many-accounts ../company --application shop --region eu-west-1 --second-region us-east-1 \
+      --accounts company=111122223333,network=222233334444,security=333344445555,dev=444455556666,prod=555566667777
+
+A pattern has only what is special about it: stacks, layers, sometimes code, and the values of dev, uat, preprod and prod. This tool adds what
+every project has: root.hcl, one terragrunt.hcl for each layer of each environment, rules for AI tools, and a .gitignore. It never
+calls AWS.
 """
 
 import argparse
@@ -33,8 +43,10 @@ LEVEL = {name: level for level, names in LEVELS.items() for name in names}
 # These differ in every project, so the tool lists them at the end.
 OWN_VALUES = (
     "id", "name", "account_id", "region", "state_bucket", "state_region", "account_alias", "domain_name", "image", "cidr_block",
-    "alarm_email", "website_origins", "main_region",
+    "alarm_email", "website_origins", "main_region", "model",
 )
+# So do roles, images and addresses of people, when there are any.
+OWN_KINDS = re.compile(r"_(arns|image|email)$")
 
 
 class ProjectError(Exception):
@@ -43,6 +55,23 @@ class ProjectError(Exception):
 
 def names():
     return sorted(path.parent.name for path in PATTERNS.glob("*/project.hcl"))
+
+
+def layers_of(text):
+    """Layers of a place: a folder that has only some of them, such as the hub of the network account. None for an environment, which has all."""
+    match = re.search(r"(?m)^  layers\s*=\s*\[(.*?)\]", text)
+    return re.findall(r'"([\w-]+)"', match.group(1)) if match else None
+
+
+def has_places(project):
+    """Each folder in envs/ is one account in one Region with its own layers, and they are connected."""
+    return any(layers_of(path.read_text()) is not None for path in (project / "envs").glob("*/env.hcl"))
+
+
+def swapped(text, pairs):
+    """All replacements at once, so that eu-west-1 and us-east-1 can change places."""
+    pairs = {old: new for old, new in pairs.items() if new and old != new}
+    return re.sub("|".join(map(re.escape, pairs)), lambda match: pairs[match.group(0)], text) if pairs else text
 
 
 def environments(pattern):
@@ -110,8 +139,9 @@ def readme(pattern, version, folders):
     """README of the pattern, for these environments. Links into this repository become links to GitHub."""
     text = (pattern / "README.md").read_text()
     listed = r"\[\w+\]\(envs/\w+/env\.hcl\)"
-    text = re.sub(rf"{listed}(?:,\s+{listed})*", ", ".join(f"[{name}](envs/{name}/env.hcl)" for name in folders), text)
-    text = re.sub(r"\bcd envs/\w+/", f"cd envs/{folders[0]}/", text)
+    if not has_places(pattern):
+        text = re.sub(rf"{listed}(?:,\s+{listed})*", ", ".join(f"[{name}](envs/{name}/env.hcl)" for name in folders), text)
+        text = re.sub(r"\bcd envs/\w+/", f"cd envs/{folders[0]}/", text)
 
     def link(match):
         path, _, anchor = match.group(1).partition("#")
@@ -126,7 +156,23 @@ def readme(pattern, version, folders):
     return re.sub(r"\]\((\.\.?/[^)\s]+)\)", link, text)
 
 
-def create(pattern, target, envs=None, application=None, region=None, version="<version>", accounts=None):
+def places_of(pattern, region, second_region, accounts):
+    """(folder to env.hcl, what to replace everywhere) for a pattern whose folders are places. accounts is the name of an account to its ID."""
+    texts = {path.parent.name: path.read_text() for path in sorted((pattern / "envs").glob("*/env.hcl"))}
+    project = (pattern / "project.hcl").read_text()
+    old_home, old_second = value_of(project, "home_region"), value_of(project, "second_region")
+    home, second = region or old_home, second_region or old_second
+    if home == second:
+        raise ProjectError(f"the second Region must be another one than {home}: give --second-region")
+    old = {folder.removesuffix(f"-{old_second}"): value_of(text, "account_id") for folder, text in texts.items()}
+    wrong = [f"{name}={account}" for name, account in accounts.items() if name not in old or not re.fullmatch(r"\d{12}", account)]
+    if wrong:
+        raise ProjectError(f"--accounts takes {', '.join(old)}, each with 12 digits. Got {', '.join(wrong)}")
+    pairs = {old_home: home, old_second: second} | {old[name]: account for name, account in accounts.items()}
+    return {swapped(folder, pairs): swapped(text, pairs) for folder, text in texts.items()}, pairs
+
+
+def create(pattern, target, envs=None, application=None, region=None, version="<version>", accounts=None, second_region=None):
     """Write the project and return the values that somebody must still set, by file.
 
     accounts is environment to account ID, or "*" to the ID of all.
@@ -136,6 +182,13 @@ def create(pattern, target, envs=None, application=None, region=None, version="<
         raise ProjectError(f"no pattern {pattern.name!r}. There are: {', '.join(names())}")
     if target.exists() and any(target.iterdir()):
         raise ProjectError(f"{target} is not empty")
+    if has_places(pattern):
+        if envs:
+            raise ProjectError(f"{pattern.name} has places and no environments, so it takes no --envs. Take a folder out of envs/ when you do not need it")
+        values, pairs = places_of(pattern, region, second_region, accounts)
+        return write_project(pattern, target, values, application, region, version, accounts, pairs)
+    if second_region:
+        raise ProjectError(f"{pattern.name} has no second Region. For two of them write --envs prod@<Region>,prod@<Region>")
     # The folders of the pattern account are accounts, and one is the normal case.
     found = places(envs or (["prod"] if pattern.name == "account" else environments(pattern)), region)
     used = {name for name, _ in found.values()}
@@ -151,22 +204,29 @@ def create(pattern, target, envs=None, application=None, region=None, version="<
         # One bucket for the states of an account, in the Region of its first environment.
         state_region = state_regions.setdefault(account, own)
         values[folder] = in_place(values_of(pattern, name), folder != name, own, state_region, account, "*" in accounts)
-    values = own_ranges(values)
+    first, home = next(iter(found.values()))
+    # The invented outputs in layers/ are in the Region of the pattern, and the check wants them in the one of the project.
+    return write_project(pattern, target, own_ranges(values), application, region, version, accounts, {value_of(values_of(pattern, first), "region"): home})
 
+
+def write_project(pattern, target, values, application, region, version, accounts, pairs):
+    """values is the folder in envs/ to its env.hcl, and pairs are Regions and accounts of the pattern to those of the project."""
+    placed = has_places(pattern)
     target.mkdir(parents=True, exist_ok=True)
     for folder in ("stacks", "layers"):
         shutil.copytree(pattern / folder, target / folder, ignore=shutil.ignore_patterns(".terra*"))
+    # Code of functions and jobs, and the answers that the check needs for some layers.
+    for folder in ("code", "tests"):
+        if (pattern / folder).is_dir():
+            shutil.copytree(pattern / folder, target / folder, ignore=shutil.ignore_patterns("__pycache__"))
     shutil.copy(pattern / "project.hcl", target / "project.hcl")
     shutil.copy(PATTERNS / "project/root.hcl", target / "root.hcl")
     shutil.copy(PATTERNS / "project/gitignore", target / ".gitignore")
+    for name in ("AGENTS.md", "CLAUDE.md"):
+        shutil.copy(PATTERNS / "project" / name, target / name)
     (target / "README.md").write_text(readme(pattern, version, list(values)))
     for name, text in values.items():
-        folder = target / "envs" / name
-        folder.mkdir(parents=True)
-        (folder / "env.hcl").write_text(text)
-        for layer in sorted((pattern / "layers").glob("*.hcl")):
-            (folder / layer.stem).mkdir()
-            shutil.copy(PATTERNS / "project/layer.hcl", folder / layer.stem / "terragrunt.hcl")
+        write_environment(target, name, text)
 
     project = target / "project.hcl"
     old_application = re.search(r'(?m)^  application\s*=\s*"([^"]+)"', project.read_text()).group(1)
@@ -174,30 +234,185 @@ def create(pattern, target, envs=None, application=None, region=None, version="<
         if path.suffix not in (".hcl", ".tf"):
             continue
         content = path.read_text().replace("?ref=<version>", f"?ref={version}")
+        if path.parent.name in ("layers", "tests") or placed and path == project:
+            content = swapped(content, pairs)
         if path.suffix == ".hcl" and application:
             content = re.sub(rf"\b{re.escape(old_application)}\b", application, content)
         path.write_text(content)
+    # At last, because the name of a pattern may have the old application in it: online-shop.
+    project.write_text(re.sub(
+        r'(?m)^(  application = .*)$', rf'\1\n  made_from   = {{ pattern = "{pattern.name}", release = "{version}" }}', project.read_text(), count=1
+    ))
 
-    open_values = {}
-    for path in [project, *sorted((target / "envs").glob("*/env.hcl"))]:
+    return values_to_set(target, [project, *sorted((target / "envs").glob("*/env.hcl"))], application, region, accounts)
+
+
+def write_environment(target, name, text):
+    folder = target / "envs" / name
+    folder.mkdir(parents=True)
+    (folder / "env.hcl").write_text(text)
+    layers = layers_of(text)
+    for layer in sorted((target / "layers").glob("*.hcl")):
+        if layers is not None and layer.stem not in layers:
+            continue
+        (folder / layer.stem).mkdir()
+        shutil.copy(PATTERNS / "project/layer.hcl", folder / layer.stem / "terragrunt.hcl")
+
+
+def values_to_set(target, paths, application=None, region=None, accounts=None):
+    """Values that somebody must look at, by file."""
+    project, open_values = target / "project.hcl", {}
+    for path in paths:
         for space, name, value in re.findall(r"(?m)^( +)(\w+)\s*=\s*(\S.*)$", path.read_text()):
+            if name == "made_from":
+                continue
             # Every value of project.hcl is a decision. In env.hcl most of them are good as they are.
             given = {"application": application, "region": region, "account_id": accounts}.get(name)
             # In us-east-1 one zone has no ARM containers, and its letter differs in every account.
             zones = name == "zones" and "us-east-1" in value
-            if (zones or name in OWN_VALUES or path == project and len(space) == 2) and not given:
+            own = name in OWN_VALUES or OWN_KINDS.search(name) and value not in ("{}", "null")
+            if (zones or own or path == project and len(space) == 2) and not given:
                 open_values.setdefault(path.relative_to(target).as_posix(), []).append(f"{name} = {value}")
     return open_values
 
 
+def settings(text):
+    """Path of each setting on a line of its own, such as database.copies, to (number of the line, value)."""
+    found, blocks = {}, []
+    for number, line in enumerate(text.splitlines()):
+        if re.fullmatch(r"\s*\}", line):
+            blocks = blocks[:-1]
+        match = re.match(r"\s*(\w+)\s*=\s*(\S.*)$", line)
+        if match and match.group(2) == "{":
+            blocks.append(match.group(1))
+        elif match:
+            found[".".join([*blocks, match.group(1)])] = (number, match.group(2))
+        elif line.rstrip().endswith("{"):
+            blocks.append("")
+    return {path.strip("."): value for path, value in found.items()}
+
+
+def fields(value):
+    """{ a = 1, b = "x" } on one line, as a dict. None for everything else."""
+    match = re.fullmatch(r"\{\s*(.*?)\s*\}", value)
+    parts = re.findall(r'(\w+)\s*=\s*("[^"]*"|\[[^\]]*\]|\{[^}]*\}|[^,{}\[\]"]+)(?:,\s*|$)', match.group(1)) if match else []
+    return {key: item.strip() for key, item in parts} or None
+
+
+def value_for(own, old, new):
+    """Value for the new level: that of the pattern where the pattern has another one for this level, else that of the project."""
+    if old == new:
+        return own
+    mine, before, after = fields(own), fields(old), fields(new)
+    if mine and before and after:
+        return "{ " + ", ".join(f"{key} = {after[key] if before.get(key) != after.get(key, before.get(key)) else item}" for key, item in mine.items()) + " }"
+    return new
+
+
+def like(text, source, name, old, new):
+    """env.hcl for a new environment: the settings of an existing one, with the sizes of the pattern for the new level.
+
+    old and new are the settings of the pattern for both levels. What is the same in both is no size, so the project's own value stays.
+    """
+    lines = text.splitlines()
+    for path, (number, value) in settings(text).items():
+        if path in old and path in new and path.rpartition(".")[2] not in OWN_VALUES:
+            wanted = value_for(value, old[path][1], new[path][1])
+            lines[number] = re.sub(r"(=\s*).*$", lambda match: match.group(1) + wanted, lines[number], count=1)
+    return re.sub(rf"\b{source}\b", name, "\n".join(lines) + "\n")
+
+
+def new_domain(domain, source, name):
+    """shop.example.com of prod is uat-shop.example.com in uat, and dev-shop.example.com is shop.example.com in prod."""
+    plain_name = domain.removeprefix(f"{source}-")
+    return plain_name if name == "prod" else f"{name}-{plain_name}"
+
+
+def add(target, envs, region=None, accounts=None):
+    """Add environments to a project. Returns the values to look at, by file."""
+    target, accounts = Path(target), accounts or {}
+    project = target / "project.hcl"
+    if not project.is_file():
+        raise ProjectError(f"{target} has no project.hcl, so patterns/new.py did not make it")
+    if has_places(target):
+        raise ProjectError(f"{target} has places. For one more copy a folder in envs/, change its env.hcl, and leave only the layers that it names in layers")
+    origin = re.search(r'made_from\s*=\s*\{ pattern = "([\w-]+)"', project.read_text())
+    # What a person turns on after the first apply starts turned off.
+    later = re.search(r"(?ms)^  second_step = \{\n(.*?)^  \}", project.read_text())
+    switches = re.findall(r"(?m)^\s+(\w+)\s*=\s*true\s*$", later.group(1)) if later else []
+    texts = {path.parent.name: path.read_text() for path in sorted((target / "envs").glob("*/env.hcl"))}
+    known = {folder: value_of(text, "environment") for folder, text in texts.items()}
+    made = {}
+    for entry in envs:
+        name, _, own = entry.partition("@")
+        if name not in LEVEL:
+            raise ProjectError(f"unknown environment {name}. Allowed: {', '.join(LEVEL)}")
+        same = [folder for folder, there in known.items() if there == name]
+        if same and not own:
+            raise ProjectError(f"{name} is there already. For a second Region write {name}@<Region>")
+        if own and own in [value_of(texts[folder], "region") for folder in same]:
+            raise ProjectError(f"{name} is in {own} already")
+        folder = f"{name}-{own}" if same else name
+        # The nearest one: the same environment, then one of the same level, then the highest.
+        order = sorted(texts, key=lambda item: (known[item] != name, LEVEL[known[item]] != LEVEL[name], -list(LEVEL).index(known[item]), item))
+        source = order[0]
+        text = texts[source]
+        old, new = {}, {}
+        if LEVEL[known[source]] != LEVEL[name] and origin and (PATTERNS / origin.group(1)).is_dir():
+            old, new = (
+                settings(level_text.replace(value_of(level_text, "region"), value_of(text, "region")))
+                for level_text in (values_of(PATTERNS / origin.group(1), item) for item in (known[source], name))
+            )
+        account = accounts.get(name, accounts.get("*", value_of(text, "account_id")))
+        # One bucket for the states of an account, in the Region of its first environment.
+        states = [value_of(item, "state_region") for item in texts.values() if value_of(item, "account_id") == account]
+        place = own or region or value_of(text, "region")
+        domains = re.findall(r'(?m)^  (\w*domain(?:_name)?)\s*=\s*"([^"]+)"', text)
+        text = like(text, known[source], name, old, new)
+        for key, domain in domains:
+            wanted = domain if same else new_domain(domain, known[source], name)
+            # in_place gives a second Region its own domain_name, and the other domains need one too.
+            wanted = re.sub(r"^([\w-]+)", rf"\g<1>-{place}", wanted) if same and key != "domain_name" else wanted
+            text = re.sub(rf'(?m)^(  {key}\s*=\s*)"[^"]*"', rf'\g<1>"{wanted}"', text)
+        for switch in switches:
+            text = re.sub(rf"(?m)^(  {switch}\s*=\s*)true$", r"\g<1>false", text)
+        text = in_place(text, bool(same), place, states[0] if states else place, account, False)
+        texts[folder], known[folder] = text, name
+        made[folder] = text
+    texts = own_ranges(texts)
+    for folder in made:
+        write_environment(target, folder, texts[folder])
+    readme_file = target / "README.md"
+    if readme_file.is_file():
+        listed = r"\[[\w-]+\]\(envs/[\w-]+/env\.hcl\)"
+        more = "".join(f", [{folder}](envs/{folder}/env.hcl)" for folder in made)
+        readme_file.write_text(re.sub(rf"({listed}(?:,\s+{listed})*)", lambda match: match.group(1) + more, readme_file.read_text(), count=1))
+    left = values_to_set(target, [target / "envs" / folder / "env.hcl" for folder in made])
+    # Settings that the project added itself: only a person knows if they fit.
+    listed = settings(values_of(PATTERNS / origin.group(1), "prod")) if origin and (PATTERNS / origin.group(1)).is_dir() else {}
+    for folder in made:
+        name = f"envs/{folder}/env.hcl"
+        shown = {line.partition(" = ")[0] for line in left.get(name, [])}
+        for path, (_, value) in settings(texts[folder]).items():
+            if listed and path not in listed and path.rpartition(".")[2] not in shown:
+                left.setdefault(name, []).append(f"{path} = {value}  (your own setting)")
+    return left
+
+
+def value_of(text, name):
+    match = re.search(rf'(?m)^  {name}\s*=\s*"([^"]*)"', text)
+    return match.group(1) if match else None
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("pattern", help=f"one of: {', '.join(names())}")
-    parser.add_argument("target", help="new or empty folder for the project")
+    parser.add_argument("pattern", help=f"one of: {', '.join(names())}. Or add, for more environments of a project")
+    parser.add_argument("target", help="new or empty folder for the project, or with add the project")
     parser.add_argument(
         "--application", help="name of this project, such as shop. No two projects may have the same: names and states start with it"
     )
     parser.add_argument("--region", help="AWS Region of all environments that name none, such as eu-west-1")
+    parser.add_argument("--second-region", help="only for a pattern with places: the other Region, such as us-east-1")
     parser.add_argument("--envs", help=f"such as dev,uat,prod or prod@us-east-1. Allowed: {', '.join(LEVEL)}")
     parser.add_argument("--accounts", help="one account ID for all, or dev=<ID>,prod=<ID>")
     parser.add_argument("--version", default="<version>", help="release of terraform-modules, such as 4.0.0")
@@ -208,7 +423,12 @@ def main():
         name, _, account = entry.strip().rpartition("=")
         accounts[name or "*"] = account
     try:
-        left = create(args.pattern, args.target, envs, args.application, args.region, args.version, accounts)
+        if args.pattern == "add":
+            if not envs:
+                raise ProjectError("add needs --envs, such as --envs uat")
+            left = add(args.target, envs, args.region, accounts)
+        else:
+            left = create(args.pattern, args.target, envs, args.application, args.region, args.version, accounts, args.second_region)
     except ProjectError as error:
         print(f"ERROR: {error}", file=sys.stderr)
         return 1
@@ -216,7 +436,7 @@ def main():
     for path, values in left.items():
         print(f"\n{path}")
         print("\n".join(f"  {value}" for value in values))
-    if args.version == "<version>":
+    if args.version == "<version>" and args.pattern != "add":
         print("\nIn stacks/**/*.tf, <version> must become a release of terraform-modules, or use --version.")
     print("\nThen follow README.md in the project.")
     return 0

@@ -27,3 +27,26 @@ variable "main_region" {
   type        = bool
   nullable    = false
 }
+
+variable "uses" {
+  description = "What the projects in this account use, and what must be set once for it: inventory finds every resource, zone-shifts tells when AWS moves traffic out of a zone, mail keeps the list of dead addresses, traces brings traces to CloudWatch, and ai logs each call of a model."
+  type        = set(string)
+  nullable    = false
+
+  validation {
+    condition     = length(setsubtract(var.uses, ["ai", "inventory", "mail", "traces", "zone-shifts"])) == 0
+    error_message = "uses takes ai, inventory, mail, traces and zone-shifts. Got ${join(", ", var.uses)}."
+  }
+}
+
+variable "lake_admin_arns" {
+  description = "Roles that may grant everything in the lake, always with the role that runs Terraform. Then Lake Formation decides who sees which table, and every job needs a grant. Empty leaves it to IAM."
+  type        = set(string)
+  nullable    = false
+}
+
+variable "lake_key_arns" {
+  description = "Label to the key of each lake, such as key_arn of the layer data. Lake Formation needs them to read the tables."
+  type        = map(string)
+  nullable    = false
+}

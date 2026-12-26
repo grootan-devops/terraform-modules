@@ -24,7 +24,7 @@ variable "hosted_zone" {
 
 variable "table" {
   description = "Table with the data, from the data stack."
-  type        = object({ name = string, writer_policy_json = string })
+  type        = object({ name = string, reader_policy_json = string, writer_policy_json = string })
   nullable    = false
 }
 

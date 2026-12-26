@@ -17,13 +17,13 @@ variable "security_email" {
 }
 
 variable "watch" {
-  description = "Services that watch this account: cloudtrail, config, guardduty, inspector and security-hub. Leave one out only when the organization runs it for this account, or to save money in an account without real data."
+  description = "Services that watch this account: cloudtrail, config, detective, guardduty, inspector, macie and security-hub. detective shows what happened around a finding, macie looks each week for personal data in the buckets with the tag PersonalData = yes. Leave one out only when the organization runs it for this account, or to save money in an account without real data."
   type        = set(string)
   nullable    = false
 
   validation {
-    condition     = length(setsubtract(var.watch, ["cloudtrail", "config", "guardduty", "inspector", "security-hub"])) == 0
-    error_message = "watch takes cloudtrail, config, guardduty, inspector and security-hub. Got ${join(", ", var.watch)}."
+    condition     = length(setsubtract(var.watch, ["cloudtrail", "config", "detective", "guardduty", "inspector", "macie", "security-hub"])) == 0
+    error_message = "watch takes cloudtrail, config, detective, guardduty, inspector, macie and security-hub. Got ${join(", ", var.watch)}."
   }
 }
 

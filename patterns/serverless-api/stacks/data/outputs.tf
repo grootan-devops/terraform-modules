@@ -1,7 +1,7 @@
 output "table" {
   description = "Name of the table, and the right to read and write it."
-  type        = object({ name = string, writer_policy_json = string })
-  value       = { name = module.table.name, writer_policy_json = module.table.writer_policy_json }
+  type        = object({ name = string, reader_policy_json = string, writer_policy_json = string })
+  value       = { name = module.table.name, reader_policy_json = module.table.reader_policy_json, writer_policy_json = module.table.writer_policy_json }
 }
 
 output "login" {

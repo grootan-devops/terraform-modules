@@ -12,7 +12,7 @@ dependency "data" {
 
   mock_outputs_allowed_terraform_commands = ["init", "validate"]
   mock_outputs = {
-    table           = { name = "main", writer_policy_json = "{\"Version\":\"2012-10-17\",\"Statement\":[]}" }
+    table           = { name = "main", reader_policy_json = "{}", writer_policy_json = "{}" }
     login           = { issuer_url = "https://cognito-idp.eu-west-1.amazonaws.com/eu-west-1_AbCdEfGhI", client_id = "1a2b3c4d5e6f7g8h9i0j1k2l3m", user_pool_id = "eu-west-1_AbCdEfGhI" }
     alarm_topic_arn = "arn:aws:sns:eu-west-1:111122223333:alarms"
   }

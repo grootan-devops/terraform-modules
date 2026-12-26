@@ -113,6 +113,35 @@ module "inspector" {
   name        = "account"
 }
 
+module "detective" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/detective?ref=<version>"
+  count  = contains(var.watch, "detective") ? 1 : 0
+
+  application = var.application
+  environment = var.environment
+  name        = "account"
+}
+
+module "macie" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/macie?ref=<version>"
+  count  = contains(var.watch, "macie") ? 1 : 0
+
+  application = var.application
+  environment = var.environment
+  name        = "account"
+
+  jobs = {
+    personal-data = {
+      description    = "Personal data where we expect it, and where we do not."
+      bucket_tags    = { PersonalData = "yes" }
+      every          = "week"
+      sample_percent = 10
+    }
+  }
+
+  alerts = { security = { sns_topic_arn = module.security_topic.arn } }
+}
+
 module "security_hub" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/security-hub?ref=<version>"
   count  = contains(var.watch, "security-hub") ? 1 : 0

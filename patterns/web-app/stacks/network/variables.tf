@@ -46,7 +46,6 @@ variable "nat_mode" {
 variable "app_port" {
   description = "Port that the app listens to."
   type        = number
-  default     = 8080
   nullable    = false
 }
 

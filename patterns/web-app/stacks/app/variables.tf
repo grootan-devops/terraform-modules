@@ -79,14 +79,12 @@ variable "upload_paths" {
 variable "app_port" {
   description = "Port that the app listens to."
   type        = number
-  default     = 8080
   nullable    = false
 }
 
 variable "health_path" {
   description = "Path that answers 200 when the app works."
   type        = string
-  default     = "/health"
   nullable    = false
 }
 

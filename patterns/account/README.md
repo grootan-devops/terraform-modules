@@ -9,11 +9,12 @@ flowchart LR
   subgraph settings[settings layer]
     s["account-settings/*: iam, s3, ec2, ssm, ecr, api-gateway, backup"]
     catalog["account-settings/data-catalog, only with data_lake"]
+    uses["only with uses: resource-explorer, resilience, ses, cloudwatch, bedrock"]
   end
   subgraph watch[watch layer]
     trail["security/cloudtrail"] --> history["storage/s3/standard"]
     config["security/config"] --> history
-    guard["security/guardduty, inspector"] --> hub["security/security-hub"]
+    guard["security/guardduty, inspector, detective, macie"] --> hub["security/security-hub"]
     guard -->|findings| topic["integration/sns"] --> people((Security mailbox))
   end
   subgraph shared[shared layer]
@@ -58,6 +59,28 @@ These services watch a **whole account and know no dev or prod**. So the questio
 
 **If dev and prod share one account, dev cannot be left out.** To treat it in another way, give it its own account. With several accounts
 watch the one of dev as well: many attacks start there, and the price follows the use, which is low in dev.
+
+Two more are a choice, because they cost more and only help when somebody looks at them:
+
+| Word in `watch` | What it does |
+| --- | --- |
+| `detective` | Shows what happened before and after a finding of GuardDuty: who, from where, and what else |
+| `macie` | Looks once a week into a tenth of each bucket with the tag `PersonalData = "yes"`, and tells when it finds names, card numbers or passwords |
+
+## What do your projects use?
+
+Some services have settings that exist once for an account and Region. Name in `uses` of `project.hcl` what your projects use:
+
+| Word | What it turns on | Price |
+| --- | --- | --- |
+| `inventory` | One search over all resources, in the console and with the AWS CLI | None |
+| `zone-shifts` | An event when AWS moves traffic out of a broken zone, for `network/arc` | None |
+| `mail` | The list of dead addresses, so that nobody writes to them twice | None |
+| `traces` | Traces of functions and workflows in CloudWatch, with a search over all of them | By size, in place of X-Ray |
+| `ai` | A log of each call of a model in Bedrock: who, which model, question and answer. **They can hold personal data**, so they stay 7 days | By size |
+
+`data_lake = true` sets up the catalog for tables in S3. With `lake_admin_arns` in `env.hcl` **Lake Formation decides who sees which table and column, and every job then
+needs a grant**: turn it on before the first lake, as [`online-shop`](../online-shop/README.md) needs it. `lake_key_arns` has the key of each lake.
 
 ## What differs
 

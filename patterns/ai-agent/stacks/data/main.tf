@@ -19,10 +19,15 @@ module "key" {
   deletion_window_in_days = var.protect_data ? 30 : 7
 
   service_principals = {
-    for service in ["cloudwatch", "events"] : service => {
-      service         = "${service}.amazonaws.com"
+    alarms = {
+      service         = "cloudwatch.amazonaws.com"
       actions         = ["kms:GenerateDataKey", "kms:Decrypt"]
       source_accounts = [local.account_id]
+    }
+    alerts = {
+      service            = "events.amazonaws.com"
+      actions            = ["kms:GenerateDataKey", "kms:Decrypt"]
+      encryption_context = { "aws:sns:topicArn" = "arn:${local.partition}:sns:${local.region}:${local.account_id}:${var.application}-${var.environment}-alarms" }
     }
   }
 
