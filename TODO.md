@@ -4,7 +4,8 @@ Only open work. What is built is in the README of each module, in the table "Bas
 
 ## Needs a sandbox run first
 
-- [ ] Run the sandbox test of every module marked "New" once in a test account, before the first release. None has run in AWS yet
+- [ ] Each pattern once in a sandbox account, as in [patterns/SANDBOX.md](patterns/SANDBOX.md). Start with `serverless-api`, then `worker`, `web-app`, `account`, `data-lake`, `ai-agent`
+- [ ] Run the sandbox test of every module once in a test account, before the first release. None has run in AWS yet
 - [ ] `website-monitoring`: AWS creates the log group of a canary with a random name, without our key and end date. Set 3 days by hand after
   the first apply, see its README
 - [ ] `network-monitoring`: confirm that Internet Monitor uses the log groups that the module creates first
@@ -21,6 +22,11 @@ Only open work. What is built is in the README of each module, in the table "Bas
 - [ ] `account-settings/s3`: try the Lake Formation role, and the message when somebody changes the account block
 - [ ] `security/secrets-manager`: look if the messages of a failed rotation and a failed copy arrive (the field `additionalEventData.SecretId` is a
   guess), if AWS takes a rotation on an empty secret, and `*` with `aws:PrincipalOrgID`
+- [ ] `integration/ses/sending`: in the SES sandbox AWS may also check a right on the receiver. Look if `sender_policy_json` is enough there
+- [ ] `cross-account-observability`: send logs from an account that is allowed only through `organization_ids`. AWS documents the trust of the role with account IDs, and
+  the module uses `aws:SourceOrgID` for organizations. Also try `central_logs` with a key of yours and the tag `LogsManaged`
+- [ ] `network/vpc-endpoint`: try `opensearch_endpoints` and `redshift_endpoints` from a second account, and `network/load-balancer` with a Global Accelerator there
+- [ ] `network/waf`: try `upload_paths` behind a load balancer with a file of 5 MB and with JSON of 9 KB, on an upload path and on another one
 - [ ] `security/cognito`: try the secret of Google in the stack, MFA by email without a phone number as the second way to recover, a second plan
   with SAML, and look if alerts and alarms get data
 - [ ] `security/security-lake`: look if the size alarms get data, if AWS returns the key ARN as it was given (else each plan shows a change), and
@@ -61,6 +67,8 @@ Only open work. What is built is in the README of each module, in the table "Bas
 - [ ] `compute/ec2`: a second plan that shows no change, a new image with data disks and termination protection, start and stop by schedule with an own key, a group with an own key, hooks on the first servers, and a rolling update that goes back
 - [ ] `compute/eks`: a second plan that shows no change, all add-ons with their own role, a mount of S3 and EFS, the disk driver with an own key, the autoscaler, an upgrade by one version, `newest_image`, a capability, and if the metrics have the dimension `ClusterName`
 - [ ] `compute/lambda`: a second plan that shows no change, a release by the deployer role, each event source, `capacity_provider` with an own key and without an alias, S3 Files, durable runs with an own key, and if the spillover metric has the dimension `FunctionName` alone
+- [ ] `compute/ecs`: a volume with `s3_files` on Fargate, with a mount that reads and one that writes
+- [ ] `analytics/glue`: `linked_databases` to a second account and a second Region, read by a job and by Athena
 - [ ] `compute/lambda`: `provisioned_scaling` by load and by schedule, a second plan after AWS changed the number, and a higher `provisioned_concurrency` with only schedules
 - [ ] `compute/lambda`: `release` with the deployer role: canary, linear, a test function, an alarm that takes the old version back, and a release together with `provisioned_concurrency`
 - [ ] Scaling with `schedules` in `database/{rds/aurora,neptune,elasticache,dynamodb,keyspaces}`: a schedule that runs, and a second plan after it that shows no change
@@ -202,6 +210,10 @@ Check again after an upgrade. Not possible in 6.75.0:
 - [ ] `management/appconfig`: deletion protection of the account
 - [ ] `security/ssm/patching` and `node-management`: an own role for State Manager (issue 51025). AWS is phasing out the way without it, no date yet
 - [ ] `security/ssm/parameter-store`: changes of a secret without its value (issue 50182)
+
+## Next
+
+- [ ] `terragrunt` in the toolkit image (the owner of the toolkit does it). Until then `.github/workflows/pr.yml` installs it for the patterns
 
 ## To decide
 

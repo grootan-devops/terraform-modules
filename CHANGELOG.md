@@ -5,14 +5,32 @@ All notable changes to this project will be documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [4.0.0] - 2026-12-26
 
 All AWS modules are written again to the [module standard](docs/module-standard/README.md). **Almost every input and output has
 changed, and AWS builds many resources again.** Read the README of a module before you move to this version. The
-[module index](modules/aws/README.md) lists all modules, and the [module guide](docs/aws-module-guide.md) says what each one does.
+[module index](modules/aws/README.md) lists all modules, and the README of each group says what they do.
 
 ### Changed
 
+- `environment` also takes `sandbox`, `test`, `qa`, `uat` and `preprod` in every AWS module.
+- `patterns/`: whole projects with values for dev, uat, preprod and prod: `web-app`, `serverless-api`, `worker`, `data-lake`, `ai-agent`, and `account` for what an
+  AWS account needs once. `patterns/new.py` makes a project from one of them.
+- Other accounts, Regions and organizations: `cross-account-observability` takes logs of other accounts and organizations (`log_receivers`) and copies the logs of an
+  organization (`central_logs`), `cloudwatch/export` delivers logs between accounts, `vpc-endpoint` reaches OpenSearch and Redshift of other accounts,
+  `load-balancer` lets a Global Accelerator of another account in, `detective` accepts an invitation, and `iam/role` limits a service to organizations.
+- **Breaking:** `organization_id` is now `organization_ids` in `vpc-endpoint`, `vpc-lattice` (`access`) and `api-gateway/rest` (`access`), and `pull_from_organization_ids` in `ecr`.
+- `storage/s3/standard`: new outputs `reader_policy_json` and `writer_policy_json`.
+- `network/waf`: `upload_paths` names the paths that may take files and bodies above 8 KB. They stay blocked everywhere else.
+- `analytics/glue`: `linked_databases` makes tables of another account or Region usable like your own.
+- `compute/lambda`: `function_name` sets an own name, for services that want a fixed start, such as the connection check of `network/client-vpn`.
+- `security/cognito`: a second factor at the login is optional by default. `sign_in = { mfa = "required" }` makes it a must. New output `alarm_arns`.
+- `compute/ecs`: volumes with `s3_files` from `storage/s3/files`, and an error at plan for ARM containers in the zone `use1-az3`, where Fargate has none.
+- `modules/aws/catalog.json`: inputs, outputs and connections of every AWS module in one file, for tools and AI. The README of a module gets "At a glance", "Connects to", "Used by" and "Values by environment". The gate plans each module with the values of every environment.
+- One example for each AWS module, `examples/main.tf`, in place of `minimal` and `complete`. The READMEs link to it and no longer repeat it. The gate applies it with mock answers.
+- Each group of modules has a README. `docs/AWS.md` is gone: what it said is in the READMEs of the modules and groups.
+- The guides use the lock file of S3 in place of a DynamoDB table.
+- `patterns/central-firewall`: one AWS Network Firewall for the traffic of all VPCs, before an example of `network/transit-gateway/hub`.
 - **Breaking:** all AWS modules need Terraform `>= 1.17.0` and the provider `hashicorp/aws >= 6.75.0`.
 - **Breaking:** encryption is on by default with a KMS key of yours. `encryption = "aws_key"` uses the key of AWS.
 - **Breaking:** `network/vpc` is new from scratch. Every subnet range is written by hand, tiers have free names, NAT always has fixed

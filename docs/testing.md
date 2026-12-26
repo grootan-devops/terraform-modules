@@ -8,30 +8,18 @@ make verify                                   # everything, for every module
 make contracts                                # contract checks only, no tools required
 ```
 
-`make verify` needs `terraform`, `tflint`, `trivy` and `terraform-docs`. What each step checks is in
+`make verify` needs `terraform`, `tflint`, `trivy` and `terraform-docs`, and `terragrunt` for the patterns. What each step checks is in
 [file 07 of the module standard](module-standard/07-verification-and-rollout.md). Terraform runs in a
-scratch copy, so nothing is written to the working tree. `JOBS=8` checks eight modules at a time.
+scratch copy, so nothing is written to the working tree. `JOBS=8` checks eight modules at a time, and `PART=2/6` only a part of all
+modules, as the pipeline does.
 
-`tests/verify_modules.py` is the gate. For every module it asserts:
+The rules of the gate for AWS modules are only there. For OneUptime (`modules/oneuptime`) these differ:
 
-- `required_version` is at least `>= 1.17.0` on AWS and `>= 1.9.0` on OneUptime, and the provider of its family (`hashicorp/aws`,
-  `oneuptime/oneuptime`) wherever it declares a resource or data source.
-- The family's governance variables are declared: `application` and `environment` on AWS,
-  `application` on OneUptime.
-- A `locals` block carrying naming and tag governance (AWS) or label governance (OneUptime)
-  exists.
-- Data sources declared in root Terraform files are referenced by module logic.
-- A `README.md` exists whose examples use the public Git source with `?ref=<version>` or a
-  stable SemVer tag.
-  An internal submodule — a module inside another module's directory, such as an area of
-  `modules/oneuptime` — needs a README, and takes its governance variables and published
-  examples from the parent.
-- No Markdown in the repository points a module `source` at a relative path. The agent skills in
-  `.claude/skills` are not checked.
-- A native test suite exists under `tests/*.tftest.hcl`.
-- `terraform fmt`, `tflint`, `trivy config`, `terraform validate` and `terraform test` pass, for the
-  module and its examples.
-- The README tables list the inputs and outputs that `terraform-docs` finds in the code.
+- `required_version` is at least `>= 1.9.0`, with the provider `oneuptime/oneuptime`.
+- `application` is the only governance variable, and a `locals` block sets the labels.
+- An internal submodule needs its own README and tests, and takes its variables and published examples from the parent.
+
+No Markdown file may point a module `source` at a relative path: a reader copies it into another repository.
 
 Individual commands, run inside a module directory:
 
@@ -54,29 +42,10 @@ terraform test          # tests/*.tftest.hcl; the suites need Terraform >= 1.10 
 | 5 | Upgrade tests across a `moved` block | Not wired in |
 | 6 | Terraform core and provider version matrix | Not wired in |
 
-Level 2 runs offline in seconds, and `make verify` fails a module without it. What a suite
-covers and the test shapes are below.
-
 ## Native test — `tests/unit.tftest.hcl`
 
-Every module ships one, and `tests/verify_modules.py` fails a module without it. `mock_provider`
-needs no cloud credentials or live API calls; provider installation may still need network
-access. `make verify` runs `terraform test` in every module directory. A test file does not
-raise the module's `required_version`: it loads only under `terraform test`, in the CI toolkit
-image.
-
-A suite covers, for every resource the module manages:
-
-1. **Naming** — `<application>-<environment>-<name>`, the fallback when `name` is null or empty,
-   and any truncation or override the module implements.
-2. **Tags** — `Application`, `Environment` and `Name` on every taggable resource, caller tags
-   kept, and sub-resource `Name` overrides. Assert governance precedence only on a module that
-   merges governance tags last ([mandatory tags](module-standard/12-naming-and-tagging.md#additional-tags-and-merge-order)), and never assert the overwrite.
-3. **Security defaults** — KMS wiring, encryption, TLS, public access, deletion protection,
-   logging and retention: whatever the module enforces.
-4. **Parameters** — the shipped defaults, a run that overrides several optional inputs, and
-   optional features off by default and created when enabled.
-5. **Validation** — one `expect_failures` run per `validation` block.
+Every module has one, and the gate fails without it. `mock_provider` needs no credentials and calls no cloud. What the tests must cover is in
+[file 07](module-standard/07-verification-and-rollout.md#what-the-unit-test-must-cover). The shape:
 
 ```hcl
 mock_provider "aws" {}
@@ -142,7 +111,7 @@ under `modules/oneuptime/<area>/tests/`.
 ## Terratest — `test/<module>_test.go`
 
 For behaviour that the sandbox test of level 4 cannot show, such as an empty second plan. It costs real money and time, so add it on request, not
-by default. It needs a fixture such as `examples/minimal`, which this repository does not ship
+by default. It needs a small fixture, which this repository does not ship
 yet, so the fixture comes with the test.
 
 ```go
@@ -159,7 +128,7 @@ func TestModuleLifecycle(t *testing.T) {
     t.Parallel()
 
     terraformOptions := terraform.WithDefaultRetryableErrors(t, &terraform.Options{
-        TerraformDir: "../examples/minimal",
+        TerraformDir: "./fixture",
         Vars: map[string]interface{}{
             "application": "testapp",
             "environment": "dev",

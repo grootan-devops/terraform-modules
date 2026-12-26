@@ -30,7 +30,7 @@ jobs:
       contents: read
     secrets: inherit
     with:
-      lint-md-files: "**/*.md"
+      lint-md-files: "**/*.md !LICENSE.md !.claude/skills/terraform-*/** !.claude/skills/terrashark/**"
 
   check:
     needs: init
@@ -48,10 +48,61 @@ jobs:
     with:
       full-history: false
 
-  verify:
-    name: Repository Verification
+  verify-modules:
+    name: Modules ${{ matrix.part }}
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-26.04' }}
     timeout-minutes: 60
+    permissions:
+      contents: read
+    container:
+      image: grootantech/toolkit:2.5.0
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ["1/6", "2/6", "3/6", "4/6", "5/6", "6/6"]
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Verify Terraform Modules
+        run: make validate PART=${{ matrix.part }}
+
+  verify-patterns:
+    name: Patterns
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-26.04' }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    container:
+      image: grootantech/toolkit:2.5.0
+    env:
+      TERRAGRUNT_VERSION: 1.2.4
+      TERRAGRUNT_SHA256: 333353b0cf5de257062f8794028f6dafe3c321782776b3ae8462954afa740bf7
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # The toolkit image has no terragrunt yet.
+      - name: Install Terragrunt
+        run: |
+          curl -fsSL "https://github.com/gruntwork-io/terragrunt/releases/download/v${TERRAGRUNT_VERSION}/terragrunt_linux_amd64" -o /tmp/terragrunt
+          echo "${TERRAGRUNT_SHA256}  /tmp/terragrunt" | sha256sum -c -
+          install -m 0755 /tmp/terragrunt /usr/local/bin/terragrunt
+
+      - name: Verify Patterns
+        run: make patterns
+
+  verify:
+    name: Repository Verification
+    needs: [verify-modules, verify-patterns]
+    # A skipped job counts as passed for branch protection, so this one always runs and fails itself.
+    if: ${{ !cancelled() }}
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-26.04' }}
+    timeout-minutes: 10
     permissions:
       contents: read
     container:
@@ -62,5 +113,9 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Verify Terraform Modules
-        run: make verify
+      - name: Every part passed
+        if: ${{ needs.verify-modules.result != 'success' || needs.verify-patterns.result != 'success' }}
+        run: exit 1
+
+      - name: Verify Contracts
+        run: make contracts

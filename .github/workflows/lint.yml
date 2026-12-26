@@ -17,4 +17,4 @@ jobs:
       contents: read
     secrets: inherit
     with:
-      lint-md-files: "**/*.md"
+      lint-md-files: "**/*.md !LICENSE.md !.claude/skills/terraform-*/** !.claude/skills/terrashark/**"

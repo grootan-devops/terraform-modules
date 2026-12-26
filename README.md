@@ -9,12 +9,15 @@ and the OneUptime monitoring that watches it.
 
 | Task | Read |
 | --- | --- |
+| Tell an AI tool what you build, and get a project | [AWS AI skill](aws-ai-skill/README.md) |
+| Start a project for dev, uat and prod | [Patterns](patterns/README.md), [Terragrunt architecture](docs/terragrunt.md) |
+| Use one account or several, one Region or several, or more organizations | [One account or several](docs/terragrunt.md#one-account-or-several-one-region-or-several), [AWS modules](modules/aws/README.md#other-accounts-regions-and-organizations) |
 | See which AWS modules exist, come later or are ignored | [AWS modules](modules/aws/README.md), [AWS module guide](docs/aws-module-guide.md) |
 | Find a module and see how the repository is laid out | [Repository layout](docs/repository-layout.md) |
 | Consume modules in a Terraform or Terragrunt stack | [Consuming modules](docs/consumption.md), [Terragrunt architecture](docs/terragrunt.md) |
 | Design a module's public API | [AWS module standard](docs/module-standard/README.md), [Provider schema](docs/provider-schema.md) |
 | Name resources and emit tags | [AWS naming and tagging](docs/module-standard/12-naming-and-tagging.md), [Other providers](docs/other-providers.md) |
-| Choose security controls | [AWS module standard](docs/module-standard/README.md), [AWS catalog](docs/AWS.md), [OneUptime catalog](docs/ONEUPTIME.md), [Other providers](docs/other-providers.md) |
+| Choose security controls | [AWS module standard](docs/module-standard/README.md), [OneUptime catalog](docs/ONEUPTIME.md), [Other providers](docs/other-providers.md) |
 | Write a module README | [Module README](docs/module-standard/11-module-readme.md) |
 | Classify a change and release it | [Breaking changes and versioning](docs/module-standard/05-state-and-versioning.md), [MIGRATION.md](MIGRATION.md) |
 | Test and verify a module | [Development and testing](docs/testing.md) |
