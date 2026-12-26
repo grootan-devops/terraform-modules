@@ -1,4 +1,4 @@
-// Types and validation live in ../../variables-workflows.tf.
+# Types and validation live in ../../variables-workflows.tf.
 
 variable "workflow_configs" {
   type        = any

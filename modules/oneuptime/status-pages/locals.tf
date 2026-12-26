@@ -1,21 +1,21 @@
 locals {
-  // Status pages follow the same defaulting model as monitors: the industry
-  // standard lives in var.status_page_defaults, the project overrides it once
-  // in the module block, and a page overrides it again only where it genuinely
-  // differs. Precedence, lowest to highest:
-  //
-  //   1. the `default` on var.status_page_defaults - the industry-standard baseline
-  //   2. `status_page_defaults` passed to the module - the project-wide baseline
-  //   3. the page's own entry in status_page_configs - the per-page override
-  //
-  // coalesce() picks the first non-null, and every overridable attribute in
-  // status_page_configs is `optional()` with no default, so it is null unless
-  // the page actually sets it. Attributes that are not defaulted (titles, copy,
-  // branding, SMTP ids) are passed straight through and simply not sent to
-  // OneUptime when omitted.
+  # Status pages follow the same defaulting model as monitors: the industry
+  # standard lives in var.status_page_defaults, the project overrides it once
+  # in the module block, and a page overrides it again only where it genuinely
+  # differs. Precedence, lowest to highest:
+  #
+  #   1. the `default` on var.status_page_defaults - the industry-standard baseline
+  #   2. `status_page_defaults` passed to the module - the project-wide baseline
+  #   3. the page's own entry in status_page_configs - the per-page override
+  #
+  # coalesce() picks the first non-null, and every overridable attribute in
+  # status_page_configs is `optional()` with no default, so it is null unless
+  # the page actually sets it. Attributes that are not defaulted (titles, copy,
+  # branding, SMTP ids) are passed straight through and simply not sent to
+  # OneUptime when omitted.
   status_page_definitions = {
     for key, page in var.status_page_configs : key => {
-      // Access
+      # Access
       is_public_status_page               = coalesce(page.is_public_status_page, var.status_page_defaults.is_public_status_page)
       enable_search_engine_indexing       = coalesce(page.enable_search_engine_indexing, var.status_page_defaults.enable_search_engine_indexing)
       hide_powered_by_one_uptime_branding = coalesce(page.hide_powered_by_one_uptime_branding, var.status_page_defaults.hide_powered_by_one_uptime_branding)
@@ -23,7 +23,7 @@ locals {
       enable_master_password              = coalesce(page.enable_master_password, var.status_page_defaults.enable_master_password)
       require_sso_for_login               = coalesce(page.require_sso_for_login, var.status_page_defaults.require_sso_for_login)
 
-      // What the page shows
+      # What the page shows
       show_incidents_on_status_page                    = coalesce(page.show_incidents_on_status_page, var.status_page_defaults.show_incidents_on_status_page)
       show_incident_labels_on_status_page              = coalesce(page.show_incident_labels_on_status_page, var.status_page_defaults.show_incident_labels_on_status_page)
       show_incident_history_in_days                    = coalesce(page.show_incident_history_in_days, var.status_page_defaults.show_incident_history_in_days)
@@ -39,7 +39,7 @@ locals {
       show_overall_uptime_percent_on_status_page       = coalesce(page.show_overall_uptime_percent_on_status_page, var.status_page_defaults.show_overall_uptime_percent_on_status_page)
       overall_uptime_percent_precision                 = coalesce(page.overall_uptime_percent_precision, var.status_page_defaults.overall_uptime_percent_precision)
 
-      // Subscribers
+      # Subscribers
       show_subscriber_page_on_status_page     = coalesce(page.show_subscriber_page_on_status_page, var.status_page_defaults.show_subscriber_page_on_status_page)
       enable_email_subscribers                = coalesce(page.enable_email_subscribers, var.status_page_defaults.enable_email_subscribers)
       enable_sms_subscribers                  = coalesce(page.enable_sms_subscribers, var.status_page_defaults.enable_sms_subscribers)
@@ -49,20 +49,20 @@ locals {
       allow_subscribers_to_choose_resources   = coalesce(page.allow_subscribers_to_choose_resources, var.status_page_defaults.allow_subscribers_to_choose_resources)
       allow_subscribers_to_choose_event_types = coalesce(page.allow_subscribers_to_choose_event_types, var.status_page_defaults.allow_subscribers_to_choose_event_types)
 
-      // Reporting. Off by default; the rest of the report_* attributes are only
-      // read by OneUptime once is_report_enabled is true.
+      # Reporting. Off by default; the rest of the report_* attributes are only
+      # read by OneUptime once is_report_enabled is true.
       is_report_enabled   = coalesce(page.is_report_enabled, var.status_page_defaults.is_report_enabled)
       report_data_in_days = coalesce(page.report_data_in_days, var.status_page_defaults.report_data_in_days)
 
-      // Branding
+      # Branding
       default_bar_color = coalesce(page.default_bar_color, var.status_page_defaults.default_bar_color)
     }
   }
 
-  // Nested page configuration flattened to "<page key>.<child key>" maps, so
-  // every child resource is driven by a single for_each. `order` falls back to
-  // the child's position in the map (keys are sorted, so it is stable) and a
-  // display name falls back to the map key, keeping a minimal page short.
+  # Nested page configuration flattened to "<page key>.<child key>" maps, so
+  # every child resource is driven by a single for_each. `order` falls back to
+  # the child's position in the map (keys are sorted, so it is stable) and a
+  # display name falls back to the map key, keeping a minimal page short.
   status_page_groups = merge([
     for key, page in var.status_page_configs : {
       for name, group in page.groups : "${key}.${name}" => {
@@ -94,12 +94,12 @@ locals {
         monitor_id       = resource.monitor_id
         monitor_group_id = resource.monitor_group_id
 
-        // A component name from rbac_component_mapping - publishes the monitor
-        // group this module already creates for that component.
+        # A component name from rbac_component_mapping - publishes the monitor
+        # group this module already creates for that component.
         monitor_group_key = resource.monitor_group_key
 
-        // Falls back to the monitor's own display name before the map key, so
-        // a resource can be a one-liner: { monitor_key = "gitlab" }.
+        # Falls back to the monitor's own display name before the map key, so
+        # a resource can be a one-liner: { monitor_key = "gitlab" }.
         display_name = coalesce(
           resource.display_name,
           try(var.monitor_configs[resource.monitor_key].display_name, null),
@@ -121,9 +121,9 @@ locals {
     }
   ]...)
 
-  // Label-driven alternative to listing resources one by one: every monitor
-  // carrying the named labels is published on the page automatically, so a new
-  // monitor shows up without touching the status page config.
+  # Label-driven alternative to listing resources one by one: every monitor
+  # carrying the named labels is published on the page automatically, so a new
+  # monitor shows up without touching the status page config.
   status_page_monitor_rules = merge([
     for key, page in var.status_page_configs : {
       for name, rule in page.monitor_rules : "${key}.${name}" => {
@@ -167,8 +167,8 @@ locals {
     }
   ]...)
 
-  // Colour of each bar in the uptime history chart, by uptime threshold. The
-  // page inherits the shipped green/amber/red bands unless it sets its own.
+  # Colour of each bar in the uptime history chart, by uptime threshold. The
+  # page inherits the shipped green/amber/red bands unless it sets its own.
   status_page_bar_colors = merge([
     for key, page in var.status_page_configs : {
       for i, band in coalesce(page.history_chart_bar_colors, var.status_page_defaults.history_chart_bar_colors) :
@@ -206,8 +206,8 @@ locals {
         is_subscribed_to_all_event_types = coalesce(subscriber.is_subscribed_to_all_event_types, var.status_page_defaults.subscriber.is_subscribed_to_all_event_types)
         send_you_have_subscribed_message = coalesce(subscriber.send_you_have_subscribed_message, var.status_page_defaults.subscriber.send_you_have_subscribed_message)
 
-        // A subscriber added by Terraform is one the operator vouched for, so
-        // it does not have to confirm by email before it is notified.
+        # A subscriber added by Terraform is one the operator vouched for, so
+        # it does not have to confirm by email before it is notified.
         is_subscription_confirmed = coalesce(subscriber.is_subscription_confirmed, true)
       }
     }
@@ -250,9 +250,9 @@ locals {
     }
   ]...)
 
-  // Announcements are project-level in OneUptime (they carry the set of pages
-  // they appear on), so they are configured next to the pages rather than
-  // inside one. An announcement that names no pages appears on all of them.
+  # Announcements are project-level in OneUptime (they carry the set of pages
+  # they appear on), so they are configured next to the pages rather than
+  # inside one. An announcement that names no pages appears on all of them.
   status_page_announcements = {
     for key, announcement in var.status_page_announcements : key => merge(announcement, {
       status_page_keys = length(announcement.status_page_keys) > 0 ? announcement.status_page_keys : toset(keys(var.status_page_configs))

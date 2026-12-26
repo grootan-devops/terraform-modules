@@ -1,4 +1,4 @@
-// Inputs consumed by ./incidents.
+# Inputs consumed by ./incidents.
 
 variable "incident_grouping_rule_config" {
   type = object({
@@ -8,8 +8,8 @@ variable "incident_grouping_rule_config" {
     group_by_incident_title  = bool
     group_by_monitor_labels  = bool
     enable_time_window       = bool
-    // Left unset rather than "": OneUptime drops the empty string and returns
-    // the field as null, which fails the apply as an inconsistent result.
+    # Left unset rather than "": OneUptime drops the empty string and returns
+    # the field as null, which fails the apply as an inconsistent result.
     group_by_fields       = optional(string)
     enable_reopen_window  = bool
     reopen_window_minutes = number

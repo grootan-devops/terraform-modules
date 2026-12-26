@@ -1,9 +1,9 @@
 locals {
   webhook_variable_description = "Microsoft Teams webhook URL. In Teams, open Workflows for the channel, choose \"Send webhook alerts to a channel\", and copy its HTTP POST URL."
 
-  // Every notification this template can build. The five share one shape:
-  // a trigger, an optional step that works out the heading, and one Teams
-  // message.
+  # Every notification this template can build. The five share one shape:
+  # a trigger, an optional step that works out the heading, and one Teams
+  # message.
   all_notifications = {
     "monitor-status-changed" = {
       name        = "${var.project_name} — Teams — Monitor status changed"

@@ -1,13 +1,13 @@
-// Inputs consumed by ./status-pages. See
-// ./status-pages/README.md for the page schema and examples.
+# Inputs consumed by ./status-pages. See
+# ./status-pages/README.md for the page schema and examples.
 
 variable "status_page_defaults" {
   description = "Baseline configuration applied to every status page, overridable per project and per page"
 
   type = object({
-    // Access. Public, indexable and unauthenticated is the common shape for a
-    // customer-facing page; a private page flips is_public_status_page and adds
-    // private_users, a master password or SSO.
+    # Access. Public, indexable and unauthenticated is the common shape for a
+    # customer-facing page; a private page flips is_public_status_page and adds
+    # private_users, a master password or SSO.
     is_public_status_page               = optional(bool, true)
     enable_search_engine_indexing       = optional(bool, true)
     hide_powered_by_one_uptime_branding = optional(bool, false)
@@ -15,9 +15,9 @@ variable "status_page_defaults" {
     enable_master_password              = optional(bool, false)
     require_sso_for_login               = optional(bool, false)
 
-    // What the page shows. Incidents, maintenance and announcements are on;
-    // the internal labels behind them are not, since they mean nothing to a
-    // reader outside the team.
+    # What the page shows. Incidents, maintenance and announcements are on;
+    # the internal labels behind them are not, since they mean nothing to a
+    # reader outside the team.
     show_incidents_on_status_page                    = optional(bool, true)
     show_incident_labels_on_status_page              = optional(bool, false)
     show_incident_history_in_days                    = optional(number, 30)
@@ -30,15 +30,15 @@ variable "status_page_defaults" {
     show_episode_labels_on_status_page               = optional(bool, false)
     show_episode_history_in_days                     = optional(number, 30)
 
-    // 90 days of history and a two-decimal uptime figure is what a page is
-    // usually held to in an SLA conversation. 90 is the server maximum.
+    # 90 days of history and a two-decimal uptime figure is what a page is
+    # usually held to in an SLA conversation. 90 is the server maximum.
     show_uptime_history_in_days                = optional(number, 90)
     show_overall_uptime_percent_on_status_page = optional(bool, true)
     overall_uptime_percent_precision           = optional(string, "99% (No Decimal)")
 
-    // Subscribers. Email is the one channel that needs no extra setup, so it is
-    // the only one on by default; SMS, Slack, Teams and webhooks each need a
-    // configured integration before they work.
+    # Subscribers. Email is the one channel that needs no extra setup, so it is
+    # the only one on by default; SMS, Slack, Teams and webhooks each need a
+    # configured integration before they work.
     show_subscriber_page_on_status_page     = optional(bool, false)
     enable_email_subscribers                = optional(bool, false)
     enable_sms_subscribers                  = optional(bool, false)
@@ -48,16 +48,16 @@ variable "status_page_defaults" {
     allow_subscribers_to_choose_resources   = optional(bool, true)
     allow_subscribers_to_choose_event_types = optional(bool, true)
 
-    // Scheduled reports. Off by default - the remaining report_* attributes are
-    // per-page (interval, period type, timezone) and are only read once a page
-    // turns this on.
+    # Scheduled reports. Off by default - the remaining report_* attributes are
+    # per-page (interval, period type, timezone) and are only read once a page
+    # turns this on.
     is_report_enabled   = optional(bool, false)
     report_data_in_days = optional(number, 7)
 
-    // Colour of an uptime bar that no history_chart_bar_colors band matches.
+    # Colour of an uptime bar that no history_chart_bar_colors band matches.
     default_bar_color = optional(string, "#0F9D58")
 
-    // status_page_groups[*] - applies to every group of every page.
+    # status_page_groups[*] - applies to every group of every page.
     group = optional(object({
       is_expanded_by_default   = optional(bool, true)
       show_current_status      = optional(bool, true)
@@ -66,7 +66,7 @@ variable "status_page_defaults" {
       view_mode                = optional(string, "List")
     }), {})
 
-    // status_page_resources[*] and the monitor rules that generate them.
+    # status_page_resources[*] and the monitor rules that generate them.
     resource = optional(object({
       show_current_status       = optional(bool, true)
       show_status_history_chart = optional(bool, true)
@@ -74,33 +74,33 @@ variable "status_page_defaults" {
       uptime_percent_precision  = optional(string, "99% (No Decimal)")
     }), {})
 
-    // status_page_subscribers[*]. A subscriber added by Terraform is one the
-    // operator vouched for, so it is subscribed to everything unless it says
-    // otherwise.
+    # status_page_subscribers[*]. A subscriber added by Terraform is one the
+    # operator vouched for, so it is subscribed to everything unless it says
+    # otherwise.
     subscriber = optional(object({
       is_subscribed_to_all_resources   = optional(bool, true)
       is_subscribed_to_all_event_types = optional(bool, true)
       send_you_have_subscribed_message = optional(bool, true)
     }), {})
 
-    // status_page_announcements[*].
+    # status_page_announcements[*].
     announcement = optional(object({
       should_status_page_subscribers_be_notified = optional(bool, true)
     }), {})
 
-    // Colour of each bar in the uptime history chart, by the uptime percent it
-    // covers. The bands are read highest threshold first, giving the usual
-    // green / amber / red split.
-    //
-    // Empty by default, which leaves the chart on OneUptime's own colours,
-    // because the provider cannot manage this resource: the API returns
-    // uptimePercentGreaterThanOrEqualTo as a string ("95") while the provider
-    // schema declares it a number, so it reads back as null and every apply
-    // fails with "Provider produced inconsistent result after apply". The rules
-    // are created correctly server-side - only the read-back is broken - so set
-    // the bands here once the provider coerces the value. Verified still broken
-    // in 12.0.26. A threshold of 0 is separately rejected by the API, which
-    // falsy-checks the field; start the bottom band at 0.01.
+    # Colour of each bar in the uptime history chart, by the uptime percent it
+    # covers. The bands are read highest threshold first, giving the usual
+    # green / amber / red split.
+    #
+    # Empty by default, which leaves the chart on OneUptime's own colours,
+    # because the provider cannot manage this resource: the API returns
+    # uptimePercentGreaterThanOrEqualTo as a string ("95") while the provider
+    # schema declares it a number, so it reads back as null and every apply
+    # fails with "Provider produced inconsistent result after apply". The rules
+    # are created correctly server-side - only the read-back is broken - so set
+    # the bands here once the provider coerces the value. Verified still broken
+    # in 12.0.26. A threshold of 0 is separately rejected by the API, which
+    # falsy-checks the field; start the bottom band at 0.01.
     history_chart_bar_colors = optional(list(object({
       uptime_percent_greater_than_or_equal_to = number
       bar_color                               = string
@@ -154,16 +154,16 @@ variable "status_page_configs" {
   default     = {}
 
   type = map(object({
-    // Name shown on the page and in the dashboard. Defaults to the map key.
+    # Name shown on the page and in the dashboard. Defaults to the map key.
     name = optional(string)
-    // Friendly description that helps you remember what this page is for. Internal only.
+    # Friendly description that helps you remember what this page is for. Internal only.
     description = optional(string)
-    // Labels attached to this status page. Must be keys of `labels_config` or
-    // `application`. Defaults to the project label. Give a page its component
-    // label to have the status page owner and label rules pick it up.
+    # Labels attached to this status page. Must be keys of `labels_config` or
+    # `application`. Defaults to the project label. Give a page its component
+    # label to have the status page owner and label rules pick it up.
     label_names = optional(set(string))
 
-    // Copy and SEO
+    # Copy and SEO
     page_title                = optional(string)
     page_description          = optional(string)
     overview_page_description = optional(string)
@@ -172,7 +172,7 @@ variable "status_page_configs" {
     enabled_languages         = optional(string)
     custom_fields             = optional(string)
 
-    // Access - overrides status_page_defaults
+    # Access - overrides status_page_defaults
     is_public_status_page               = optional(bool)
     enable_search_engine_indexing       = optional(bool)
     hide_powered_by_one_uptime_branding = optional(bool)
@@ -182,7 +182,7 @@ variable "status_page_configs" {
     require_sso_for_login               = optional(bool)
     ip_whitelist                        = optional(string)
 
-    // What the page shows - overrides status_page_defaults
+    # What the page shows - overrides status_page_defaults
     show_incidents_on_status_page                    = optional(bool)
     show_incident_labels_on_status_page              = optional(bool)
     show_incident_history_in_days                    = optional(number)
@@ -198,7 +198,7 @@ variable "status_page_configs" {
     show_overall_uptime_percent_on_status_page       = optional(bool)
     overall_uptime_percent_precision                 = optional(string)
 
-    // Subscribers - overrides status_page_defaults
+    # Subscribers - overrides status_page_defaults
     show_subscriber_page_on_status_page                     = optional(bool)
     enable_email_subscribers                                = optional(bool)
     enable_sms_subscribers                                  = optional(bool)
@@ -211,7 +211,7 @@ variable "status_page_configs" {
     subscriber_email_notification_footer_text               = optional(string)
     enable_custom_subscriber_email_notification_footer_text = optional(bool)
 
-    // Embedded badge and scheduled reports
+    # Embedded badge and scheduled reports
     enable_embedded_overall_status = optional(bool)
     embedded_overall_status_token  = optional(string)
     is_report_enabled              = optional(bool)
@@ -221,7 +221,7 @@ variable "status_page_configs" {
     report_start_date_time         = optional(string)
     report_timezone                = optional(string)
 
-    // Branding
+    # Branding
     logo_file_id         = optional(string)
     logo_alt_text        = optional(string)
     favicon_file_id      = optional(string)
@@ -233,21 +233,21 @@ variable "status_page_configs" {
     header_html          = optional(string)
     footer_html          = optional(string)
 
-    // Delivery
+    # Delivery
     smtp_config_id     = optional(string)
     call_sms_config_id = optional(string)
 
-    // Colour bands of the uptime history chart. Replaces the shipped
-    // green/amber/red bands wholesale when set.
+    # Colour bands of the uptime history chart. Replaces the shipped
+    # green/amber/red bands wholesale when set.
     history_chart_bar_colors = optional(list(object({
       uptime_percent_greater_than_or_equal_to = number
       bar_color                               = string
       order                                   = optional(number)
     })))
 
-    // Groups the resources on this page are organised into, keyed by a short
-    // identifier that `resources.group_key` and `monitor_rules.group_key`
-    // refer to. `name` defaults to the key, `order` to the key's position.
+    # Groups the resources on this page are organised into, keyed by a short
+    # identifier that `resources.group_key` and `monitor_rules.group_key`
+    # refer to. `name` defaults to the key, `order` to the key's position.
     groups = optional(map(object({
       name                     = optional(string)
       description              = optional(string)
@@ -256,8 +256,8 @@ variable "status_page_configs" {
       show_current_status      = optional(bool)
       show_uptime_percent      = optional(bool)
       uptime_percent_precision = optional(string)
-      // `List` stacks resources vertically, `Grid` renders them as a matrix
-      // using the row and column axes below.
+      # `List` stacks resources vertically, `Grid` renders them as a matrix
+      # using the row and column axes below.
       view_mode          = optional(string)
       row_axis_label     = optional(string)
       row_axis_values    = optional(string)
@@ -265,16 +265,16 @@ variable "status_page_configs" {
       column_axis_values = optional(string)
     })), {})
 
-    // Monitors published on this page, listed one by one. Exactly one of
-    // monitor_key, monitor_group_key, monitor_id or monitor_group_id must be
-    // set. Prefer monitor_rules below when a whole label should be published.
+    # Monitors published on this page, listed one by one. Exactly one of
+    # monitor_key, monitor_group_key, monitor_id or monitor_group_id must be
+    # set. Prefer monitor_rules below when a whole label should be published.
     resources = optional(map(object({
-      // Key of an entry in monitor_configs.
+      # Key of an entry in monitor_configs.
       monitor_key = optional(string)
-      // Component name from rbac_component_mapping - publishes the monitor
-      // group this module creates for that component.
+      # Component name from rbac_component_mapping - publishes the monitor
+      # group this module creates for that component.
       monitor_group_key = optional(string)
-      // Ids of a monitor or monitor group that exists outside this module.
+      # Ids of a monitor or monitor group that exists outside this module.
       monitor_id       = optional(string)
       monitor_group_id = optional(string)
 
@@ -287,25 +287,25 @@ variable "status_page_configs" {
       show_status_history_chart = optional(bool)
       show_uptime_percent       = optional(bool)
       uptime_percent_precision  = optional(string)
-      // Only read when the group this resource sits in uses `Grid` view_mode;
-      // must match one of the group's row/column axis values.
+      # Only read when the group this resource sits in uses `Grid` view_mode;
+      # must match one of the group's row/column axis values.
       row_axis_value    = optional(string)
       column_axis_value = optional(string)
     })), {})
 
-    // Publishes every monitor matching a filter, so a new monitor appears on
-    // the page without editing it. At least one of label_names,
-    // monitor_name_pattern or monitor_description_pattern must be set.
+    # Publishes every monitor matching a filter, so a new monitor appears on
+    # the page without editing it. At least one of label_names,
+    # monitor_name_pattern or monitor_description_pattern must be set.
     monitor_rules = optional(map(object({
       name        = optional(string)
       description = optional(string)
       is_enabled  = optional(bool)
       group_key   = optional(string)
 
-      // Labels a monitor must carry to be published. Must be keys of
-      // `labels_config` or `application`.
+      # Labels a monitor must carry to be published. Must be keys of
+      # `labels_config` or `application`.
       label_names = optional(set(string))
-      // Case-insensitive regexes. Use ".*" to match every monitor.
+      # Case-insensitive regexes. Use ".*" to match every monitor.
       monitor_name_pattern        = optional(string)
       monitor_description_pattern = optional(string)
 
@@ -315,7 +315,7 @@ variable "status_page_configs" {
       uptime_percent_precision  = optional(string)
     })), {})
 
-    // Links shown in the page header and footer. `title` defaults to the key.
+    # Links shown in the page header and footer. `title` defaults to the key.
     header_links = optional(map(object({
       link  = string
       title = optional(string)
@@ -328,26 +328,26 @@ variable "status_page_configs" {
       order = optional(number)
     })), {})
 
-    // Custom domain this page is served on. The domain must already be added
-    // and verified in the OneUptime project.
+    # Custom domain this page is served on. The domain must already be added
+    # and verified in the OneUptime project.
     domain = optional(object({
-      // ID of the domain in OneUptime (Project Settings, Domains). Provider 14.x
-      // cannot look a domain up by name.
+      # ID of the domain in OneUptime (Project Settings, Domains). Provider 14.x
+      # cannot look a domain up by name.
       domain_id = string
-      // Subdomain label such as "status". Leave blank or "@" for the root.
+      # Subdomain label such as "status". Leave blank or "@" for the root.
       subdomain = optional(string)
     }))
 
-    // Users allowed to log in to a private page.
+    # Users allowed to log in to a private page.
     private_users = optional(map(object({
       email       = string
       password    = optional(string)
       is_sso_user = optional(bool)
     })), {})
 
-    // Subscribers seeded by Terraform - a mailing list, a Slack channel or a
-    // webhook that should always be notified. Set exactly one channel per
-    // entry.
+    # Subscribers seeded by Terraform - a mailing list, a Slack channel or a
+    # webhook that should always be notified. Set exactly one channel per
+    # entry.
     subscribers = optional(map(object({
       subscriber_email                     = optional(string)
       subscriber_phone                     = optional(string)
@@ -357,8 +357,8 @@ variable "status_page_configs" {
       microsoft_teams_workspace_name       = optional(string)
       microsoft_teams_incoming_webhook_url = optional(string)
 
-      // Comma-separated event types, e.g. "Incident,Announcement". Only read
-      // when is_subscribed_to_all_event_types is false.
+      # Comma-separated event types, e.g. "Incident,Announcement". Only read
+      # when is_subscribed_to_all_event_types is false.
       status_page_event_types          = optional(string)
       is_subscribed_to_all_resources   = optional(bool)
       is_subscribed_to_all_event_types = optional(bool)
@@ -367,8 +367,8 @@ variable "status_page_configs" {
       internal_note                    = optional(string)
     })), {})
 
-    // Groups from rbac_team_mapping that own this page, and raw ids of users
-    // that own it (looking users up by name needs a wider API key).
+    # Groups from rbac_team_mapping that own this page, and raw ids of users
+    # that own it (looking users up by name needs a wider API key).
     owner_group_names = optional(set(string), [])
     owner_user_ids    = optional(set(string), [])
   }))
@@ -433,12 +433,12 @@ variable "status_page_announcements" {
   type = map(object({
     title       = string
     description = string
-    // RFC3339 timestamps, e.g. "2026-09-01T09:00:00Z".
+    # RFC3339 timestamps, e.g. "2026-09-01T09:00:00Z".
     show_announcement_at = string
     end_announcement_at  = optional(string)
-    // Keys of status_page_configs. Empty means every page this module manages.
+    # Keys of status_page_configs. Empty means every page this module manages.
     status_page_keys = optional(set(string), [])
-    // Keys of monitor_configs the announcement is about. Empty means the whole page.
+    # Keys of monitor_configs the announcement is about. Empty means the whole page.
     monitor_keys                               = optional(set(string), [])
     should_status_page_subscribers_be_notified = optional(bool)
   }))

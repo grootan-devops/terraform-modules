@@ -1,6 +1,6 @@
-// Inputs are normalized by the parent module: the types, defaults and
-// validations live in modules/oneuptime/variables*.tf, so what arrives here is
-// already complete. See ./README.md for the monitor_configs schema.
+# Inputs are normalized by the parent module: the types, defaults and
+# validations live in modules/oneuptime/variables*.tf, so what arrives here is
+# already complete. See ./README.md for the monitor_configs schema.
 
 variable "application" {
   type        = string

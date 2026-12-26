@@ -1,23 +1,23 @@
-// Criteria are the bulk of a monitor, and across monitor types they are the
-// same shape every time: worst case first, each one flipping the monitor status
-// and optionally opening an incident or an alert. Only the *filters* actually
-// differ per monitor type, and within a type only the threshold values differ
-// per monitor.
-//
-// So the envelope is built once, generically, at the bottom of this file, and
-// the catalogue in the middle carries nothing but the filters. A monitor names
-// the presets it wants (or takes the default set for its type) and supplies
-// values; everything else is derived.
+# Criteria are the bulk of a monitor, and across monitor types they are the
+# same shape every time: worst case first, each one flipping the monitor status
+# and optionally opening an incident or an alert. Only the *filters* actually
+# differ per monitor type, and within a type only the threshold values differ
+# per monitor.
+#
+# So the envelope is built once, generically, at the bottom of this file, and
+# the catalogue in the middle carries nothing but the filters. A monitor names
+# the presets it wants (or takes the default set for its type) and supplies
+# values; everything else is derived.
 
 locals {
-  // -------------------------------------------------------------------------
-  // The catalogue index
-  //
-  // Which presets exist per monitor type, in evaluation order. Doubles as the
-  // default criteria set: a monitor that says nothing gets all of them.
-  // A type that is not listed here has no presets - such a monitor writes its
-  // own monitor_steps.
-  // -------------------------------------------------------------------------
+  # -------------------------------------------------------------------------
+  # The catalogue index
+  #
+  # Which presets exist per monitor type, in evaluation order. Doubles as the
+  # default criteria set: a monitor that says nothing gets all of them.
+  # A type that is not listed here has no presets - such a monitor writes its
+  # own monitor_steps.
+  # -------------------------------------------------------------------------
   criteria_presets_by_type = {
     "API"                    = ["offline", "degraded", "operational"]
     "Website"                = ["offline", "degraded", "operational"]
@@ -37,9 +37,9 @@ locals {
     "Manual"                 = []
   }
 
-  // What a preset means, independent of monitor type. `order` is what makes
-  // criteria evaluate worst-case first no matter which presets a monitor picked
-  // or what order it listed them in - first match wins server-side.
+  # What a preset means, independent of monitor type. `order` is what makes
+  # criteria evaluate worst-case first no matter which presets a monitor picked
+  # or what order it listed them in - first match wins server-side.
   criteria_preset_defaults = {
     offline = {
       order            = 10
@@ -67,11 +67,11 @@ locals {
     }
   }
 
-  // Every value a preset can read, with the project-wide thresholds underneath.
-  // Defaulting them here is what allows the catalogue below to use plain
-  // attribute access - a preset never has to guard against an unset key.
+  # Every value a preset can read, with the project-wide thresholds underneath.
+  # Defaulting them here is what allows the catalogue below to use plain
+  # attribute access - a preset never has to guard against an unset key.
   criteria_param_defaults = merge(var.monitor_defaults.thresholds, {
-    // Envelope overrides, null meaning "derive it".
+    # Envelope overrides, null meaning "derive it".
     name              = null
     description       = null
     filter_condition  = null
@@ -79,8 +79,8 @@ locals {
     body_contains     = null
     remediation_notes = null
 
-    // null, so the preset decides what it creates (see criteria_creates);
-    // `true` here made every preset open an incident and raise an alert.
+    # null, so the preset decides what it creates (see criteria_creates);
+    # `true` here made every preset open an incident and raise an alert.
     incident_severity    = var.monitor_defaults.severities.incident
     incident_title       = null
     incident_description = null
@@ -91,12 +91,12 @@ locals {
     alert_description = null
     create_alerts     = null
 
-    // Last-word escape hatch, merged over the finished criterion.
+    # Last-word escape hatch, merged over the finished criterion.
     overrides = {}
   })
 
-  // One context per (monitor, preset), so the catalogue and the envelope below
-  // are written once against `ctx` rather than once per monitor.
+  # One context per (monitor, preset), so the catalogue and the envelope below
+  # are written once against `ctx` rather than once per monitor.
   criteria_contexts = flatten([
     for key, spec in local.monitor_specs : [
       for preset in spec.criteria_presets : {
@@ -105,8 +105,8 @@ locals {
         preset       = preset
         monitor_type = spec.monitor_type
         display_name = spec.display_name
-        // Three levels, lowest first: the project's thresholds, the
-        // monitor's, then this criterion's own values.
+        # Three levels, lowest first: the project's thresholds, the
+        # monitor's, then this criterion's own values.
         params = merge(
           local.criteria_param_defaults,
           spec.thresholds,
@@ -116,14 +116,14 @@ locals {
     ]
   ])
 
-  // -------------------------------------------------------------------------
-  // The catalogue
-  //
-  // monitor type -> preset -> filters. The only part of a criterion that is
-  // genuinely type-specific. `p` is the monitor's values merged over the
-  // project thresholds, so every threshold below is overridable per monitor
-  // without the catalogue knowing about it.
-  // -------------------------------------------------------------------------
+  # -------------------------------------------------------------------------
+  # The catalogue
+  #
+  # monitor type -> preset -> filters. The only part of a criterion that is
+  # genuinely type-specific. `p` is the monitor's values merged over the
+  # project thresholds, so every threshold below is overridable per monitor
+  # without the catalogue knowing about it.
+  # -------------------------------------------------------------------------
   criteria_filters = {
     for ctx in local.criteria_contexts : ctx.id => try({
       "API" = local.http_criteria_filters[ctx.id]
@@ -233,9 +233,9 @@ locals {
         ]
       }
 
-      // Heartbeats: the monitor is offline when nothing arrived inside the
-      // window, and operational when something did. "Recieved" is misspelled
-      // upstream and has to be passed through as-is.
+      # Heartbeats: the monitor is offline when nothing arrived inside the
+      # window, and operational when something did. "Recieved" is misspelled
+      # upstream and has to be passed through as-is.
       "Incoming Request" = {
         offline = [
           { check_on = "Incoming Request", filter_type = "Not Recieved In Minutes", value = tostring(ctx.params.heartbeat_timeout_minutes) },
@@ -256,8 +256,8 @@ locals {
     }[ctx.monitor_type][ctx.preset], [])
   }
 
-  // API and Website probe the same way, so their filters are shared rather than
-  // written twice. Same for Ping/IP and for the two script-driven types.
+  # API and Website probe the same way, so their filters are shared rather than
+  # written twice. Same for Ping/IP and for the two script-driven types.
   http_criteria_filters = {
     for ctx in local.criteria_contexts : ctx.id => {
       offline = concat(
@@ -266,7 +266,7 @@ locals {
           { check_on = "Response Status Code", filter_type = "Not Equal To", value = tostring(ctx.params.expected_status_code) },
           { check_on = "Is Request Timeout", filter_type = "True" },
         ],
-        // Only worth a filter when the monitor says what a healthy body says.
+        # Only worth a filter when the monitor says what a healthy body says.
         ctx.params.body_contains == null ? [] : [
           { check_on = "Response Body", filter_type = "Not Contains", value = ctx.params.body_contains },
         ],
@@ -321,18 +321,18 @@ locals {
     }
   }
 
-  // -------------------------------------------------------------------------
-  // The envelope
-  //
-  // Identical for every monitor type: name, description, the status flip, and
-  // the incident or alert the preset opens. Built once, here.
-  // -------------------------------------------------------------------------
+  # -------------------------------------------------------------------------
+  # The envelope
+  #
+  # Identical for every monitor type: name, description, the status flip, and
+  # the incident or alert the preset opens. Built once, here.
+  # -------------------------------------------------------------------------
 
-  // What each criterion creates. The preset decides - offline an incident,
-  // degraded an alert - and criteria.<preset>.create_incidents / create_alerts
-  // override it. Operational is the recovery criterion and never creates
-  // either. Resolved once, so the flags and the incidents / alerts blocks
-  // below cannot disagree.
+  # What each criterion creates. The preset decides - offline an incident,
+  # degraded an alert - and criteria.<preset>.create_incidents / create_alerts
+  # override it. Operational is the recovery criterion and never creates
+  # either. Resolved once, so the flags and the incidents / alerts blocks
+  # below cannot disagree.
   criteria_creates = {
     for ctx in local.criteria_contexts : ctx.id => {
       incidents = local.criteria_preset_defaults[ctx.preset].creates != "nothing" && coalesce(
@@ -356,13 +356,13 @@ locals {
         filter_condition = coalesce(ctx.params.filter_condition, local.criteria_preset_defaults[ctx.preset].filter_condition)
         filters          = local.criteria_filters[ctx.id]
 
-        // Every preset maps to a monitor status and must be able to set it.
-        // Excluding `operational` here made recovery impossible: a monitor
-        // could be flipped to Offline or Degraded, but the one criterion that
-        // returns it to healthy was told not to change the status, so it stayed
-        // down for good while the probe reported 200. Suppressing the incident
-        // and the alert for `operational` is the job of criteria_creates,
-        // not of this flag.
+        # Every preset maps to a monitor status and must be able to set it.
+        # Excluding `operational` here made recovery impossible: a monitor
+        # could be flipped to Offline or Degraded, but the one criterion that
+        # returns it to healthy was told not to change the status, so it stayed
+        # down for good while the probe reported 200. Suppressing the incident
+        # and the alert for `operational` is the job of criteria_creates,
+        # not of this flag.
         change_monitor_status = true
         monitor_status_id     = local.monitor_status_ids[local.criteria_preset_defaults[ctx.preset].monitor_status]
 
@@ -372,8 +372,8 @@ locals {
 
       ctx.params.is_enabled == null ? {} : { is_enabled = ctx.params.is_enabled },
 
-      // incidents / alerts are only emitted when the criterion actually creates
-      // one - the provider wants the key absent, not an empty list.
+      # incidents / alerts are only emitted when the criterion actually creates
+      # one - the provider wants the key absent, not an empty list.
       local.criteria_creates[ctx.id].incidents ? {
         incidents = [
           merge(
@@ -409,8 +409,8 @@ locals {
     )
   }
 
-  // Hand-written criteria, evaluated after the offline/degraded presets and
-  // before operational, in the order the monitor listed them.
+  # Hand-written criteria, evaluated after the offline/degraded presets and
+  # before operational, in the order the monitor listed them.
   criteria_rendered_extra = {
     for entry in flatten([
       for key, spec in local.monitor_specs : [
@@ -424,8 +424,8 @@ locals {
 
   criteria_rendered = merge(local.criteria_rendered_presets, local.criteria_rendered_extra)
 
-  // Regrouped per monitor. The id encodes the preset order, so sorting the keys
-  // is what puts the criteria in evaluation order.
+  # Regrouped per monitor. The id encodes the preset order, so sorting the keys
+  # is what puts the criteria in evaluation order.
   monitor_criteria = {
     for key, spec in local.monitor_specs : key => [
       for id in sort([

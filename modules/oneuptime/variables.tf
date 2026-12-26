@@ -1,6 +1,6 @@
-// Inputs shared by every submodule. The domain-specific inputs live next to the
-// submodule that consumes them: variables-monitors.tf, variables-alerts.tf,
-// variables-incidents.tf, variables-oncall.tf, variables-status-pages.tf.
+# Inputs shared by every submodule. The domain-specific inputs live next to the
+# submodule that consumes them: variables-monitors.tf, variables-alerts.tf,
+# variables-incidents.tf, variables-oncall.tf, variables-status-pages.tf.
 
 variable "application" {
   type        = string
@@ -13,7 +13,7 @@ variable "labels_config" {
   default     = {}
 }
 
-// Rbac component and team mapping
+# Rbac component and team mapping
 
 variable "rbac_component_mapping" {
   type        = map(list(string))
@@ -25,6 +25,7 @@ variable "rbac_team_mapping" {
   description = "group -> member emails. Creates one oneuptime_team per group"
 }
 
+# tflint-ignore: terraform_unused_declarations
 variable "custom_fields" {
   type        = string
   default     = null

@@ -25,9 +25,9 @@ resource "oneuptime_workflow_variable" "this" {
   is_secret   = each.value.is_secret
   content     = each.value.content
 
-  // OneUptime never returns the content of a secret variable, so it reads back
-  // as null and could only ever show as a change. It is set on create; rotate
-  // it in the console.
+  # OneUptime never returns the content of a secret variable, so it reads back
+  # as null and could only ever show as a change. It is set on create; rotate
+  # it in the console.
   lifecycle {
     ignore_changes = [content]
   }

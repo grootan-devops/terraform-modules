@@ -8,9 +8,9 @@ terraform {
   }
 }
 
-// Labels and teams are created by this module (labels.tf, teams.tf) because
-// every submodule below needs their ids. Everything else is grouped by the part
-// of OneUptime it configures, so a change to on-call never touches monitors.
+# Labels and teams are created by this module (labels.tf, teams.tf) because
+# every submodule below needs their ids. Everything else is grouped by the part
+# of OneUptime it configures, so a change to on-call never touches monitors.
 
 module "monitors" {
   source = "./monitors"
@@ -65,8 +65,8 @@ module "oncall" {
   team_ids              = local.team_ids
 }
 
-// Status pages publish what the monitors submodule creates, so they take its
-// ids rather than looking monitors up themselves.
+# Status pages publish what the monitors submodule creates, so they take its
+# ids rather than looking monitors up themselves.
 module "status_pages" {
   source = "./status-pages"
 
@@ -83,9 +83,9 @@ module "status_pages" {
   monitor_group_ids     = module.monitors.monitor_group_ids
 }
 
-// Workflows read the ids of what the other areas create: the monitor status
-// ids and the project id are substituted into node arguments (see
-// workflows/README.md).
+# Workflows read the ids of what the other areas create: the monitor status
+# ids and the project id are substituted into node arguments (see
+# workflows/README.md).
 module "workflows" {
   source = "./workflows"
 
