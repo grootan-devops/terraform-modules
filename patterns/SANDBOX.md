@@ -1,0 +1,70 @@
+# Try a pattern in a sandbox account
+
+**A person does this, never an agent or a pipeline.** The gate proves the wiring with mock answers. Only AWS can show that it accepts the
+settings, that the rights are enough, and that alarms arrive. Start with `serverless-api`: it is made in some minutes, and costs almost
+nothing.
+
+You need: a sandbox account without anything important, a hosted zone in it, `terraform`, `terragrunt` and the AWS CLI.
+
+## 1. Make the project
+
+```bash
+export AWS_PROFILE=<sandbox-profile> AWS_REGION=eu-west-1
+aws sts get-caller-identity        # stop if this is not the sandbox account
+
+python3 patterns/new.py serverless-api /tmp/sbx-api --application sbxapi --region eu-west-1 --envs dev \
+  --accounts <sandbox account> --version <commit or release>
+```
+
+`--version` takes a release, or the full ID of a commit that is on GitHub. Set the listed values in `project.hcl` and `envs/dev/env.hcl`. For
+this test also `alarms = true` and `alarm_email`, so that you see an alarm. Leave `protect = false`.
+
+## 2. Apply layer by layer
+
+```bash
+cd /tmp/sbx-api/envs/dev/data && terragrunt apply --backend-bootstrap
+cd ../app && terragrunt apply
+```
+
+Read each plan before you say yes. **An error here is a result:** copy it into [`TODO.md`](../TODO.md) with the module and the message.
+
+## 3. Check
+
+| Check | Expected |
+| --- | --- |
+| `cd .. && terragrunt run --all -- plan -detailed-exitcode` | "No changes" in each layer. A change that comes back at each plan is a bug |
+| `terragrunt state list` in each layer | The resources that the README names |
+| The mail of SNS | It arrives, and the link works |
+| The checks of the pattern below | As written |
+
+| Pattern | Checks |
+| --- | --- |
+| `serverless-api` | `curl -i https://<domain>/health` answers 500: the starter fails on purpose. Any other path answers 401. Release a small function as in [`compute/lambda`](../modules/aws/compute/lambda/README.md), then `/health` answers 200. The function writes an item to `TABLE_NAME`. With a token of a test user another path answers 200 |
+| `worker` | Release a function, set `take_jobs = true`. A file in the bucket `incoming` starts it, and a result is in `results`. A job that fails five times is in the dead-letter queue, and the alarm arrives |
+| `data-lake` | First the pattern `account` with `data_lake = true`. A file in `landing/` and one run: rows are in `gold`, and `SELECT` works in Athena with the workgroup of the pattern |
+| `ai-agent` | First access to the model. A document, one sync, one question: the answer comes from the document. A question that breaks a rule is refused |
+| `web-app` | Steps 1 to 5 of its README. `https://<domain>` answers 200, `http://` leads to HTTPS, the app logs in to the database with IAM and writes a file. A new `image` replaces the copies without an error for users |
+| `account` | **Only in an empty account:** it changes settings of the whole account. Log in as root: a message arrives. Upload an image: the scan result arrives |
+
+## 4. Try prod sizes
+
+Make the project again with `--envs prod` and another application, such as `sbxprod`, and apply only `plan` in each layer whose layers
+before exist. For `web-app` apply it for an hour: three zones, two database copies and `protect = true` are what dev never shows. To remove
+it, set `protect = false`, apply, then destroy.
+
+## 5. Remove everything
+
+```bash
+cd /tmp/sbx-api/envs/dev/app && terragrunt destroy
+cd ../data && terragrunt destroy
+aws resourcegroupstaggingapi get-resources --tag-filters Key=Application,Values=sbxapi --query 'ResourceTagMappingList[].ResourceARN'
+```
+
+The last command must show only KMS keys: they are deleted after 7 days. Delete the bucket of the state by hand.
+
+## 6. Write it down
+
+In [`TODO.md`](../TODO.md): the pattern, the commit, the Region, the date, and what differed from the table. Then the pattern may say "ran in
+AWS" in its README in place of "Nothing of this has run in AWS yet".
+
+[Patterns](README.md)
