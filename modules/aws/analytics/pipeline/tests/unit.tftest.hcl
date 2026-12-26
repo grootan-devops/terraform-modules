@@ -150,7 +150,7 @@ run "every_kind" {
           crawl  = { glue_crawler = { name = "files" }, timeout_minutes = 10 }
           server = { redshift = { sql = "CALL x()", database = "dw", workgroup = { name = "dw", arn = "arn:aws:redshift-serverless:eu-west-1:111122223333:workgroup/a1" } } }
           nodes  = { redshift = { sql = "CALL y()", database = "dw", cluster = { name = "big", arn = "arn:aws:redshift:eu-west-1:111122223333:cluster:big" } } }
-          login  = { redshift = { sql = "CALL z()", database = "dw", cluster = { name = "big", arn = "arn:aws:redshift:eu-west-1:111122223333:cluster:big" }, secret_arn = "arn:aws:secretsmanager:eu-west-1:111122223333:secret:dw-a1b2c3" } }
+          login  = { redshift = { sql = "CALL z()", database = "dw", cluster = { name = "big", arn = "arn:aws:redshift:eu-west-1:111122223333:cluster:big" }, secret = { arn = "arn:aws:secretsmanager:eu-west-1:111122223333:secret:dw-a1b2c3" } } }
           jobs   = { batch = { job_queue_arn = "arn:aws:batch:eu-west-1:111122223333:job-queue/q", job_definition_arn = "arn:aws:batch:eu-west-1:111122223333:job-definition/d", command = ["run"], environment = { DAY = "{% $input.day %}" }, parameters = { a = "b" }, array_size = 5 } }
           plain  = { batch = { job_queue_arn = "arn:aws:batch:eu-west-1:111122223333:job-queue/q", job_definition_arn = "arn:aws:batch:eu-west-1:111122223333:job-definition/d:3" } }
           task   = { ecs = { cluster_arn = "arn:aws:ecs:eu-west-1:111122223333:cluster/c", task_definition_arn = "arn:aws:ecs:eu-west-1:111122223333:task-definition/t", role_arns = ["arn:aws:iam::111122223333:role/t"], subnet_ids = ["subnet-1"], security_group_ids = ["sg-1"], container = "app", command = ["go"], environment = { A = "b" }, spot = true } }

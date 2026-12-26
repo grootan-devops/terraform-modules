@@ -17,10 +17,10 @@ locals {
   region       = data.aws_region.current.region
   function_arn = "arn:${local.partition}:lambda:${local.region}:${local.account_id}:web-function/${local.rendered_name}"
 
-  own_connector = var.network != null && try(var.network.connector, null) == null
+  own_connector = var.network == null ? false : var.network.connector == null
   connector_arn = local.own_connector ? one(aws_lambdacore_network_connector.this[*].latest_version_arn) : try(var.network.connector.version_arn, null)
 
-  own_execution_role = var.execution_role.arn != null
+  own_execution_role = var.execution_role == null ? false : length(var.execution_role.managed_policy_arns) + length(var.execution_role.inline_policies) == 0
   execution_role_arn = local.own_execution_role ? var.execution_role.arn : one(module.execution_role[*].arn)
 
   log_group_name = "/aws/lambda/web/${local.rendered_name}"

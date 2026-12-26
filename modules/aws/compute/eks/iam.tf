@@ -33,7 +33,7 @@ module "node_role" {
   managed_policy_arns = concat(
     ["${local.aws_policy}/AmazonEKSWorkerNodePolicy", "${local.aws_policy}/AmazonEC2ContainerRegistryPullOnly"],
     var.session_manager ? ["${local.aws_policy}/AmazonSSMManagedInstanceCore"] : [],
-    try(var.node_role.managed_policy_arns, []),
+    var.node_role == null ? [] : var.node_role.managed_policy_arns,
   )
 }
 

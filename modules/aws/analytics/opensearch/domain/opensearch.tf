@@ -69,9 +69,9 @@ resource "aws_opensearch_domain" "this" {
         node_type = "coordinator"
 
         node_config {
-          enabled = true
-          type    = node_options.value.type
-          count   = node_options.value.count
+          enabled = node_options.value.enabled
+          type    = node_options.value.enabled ? node_options.value.type : null
+          count   = node_options.value.enabled ? node_options.value.count : null
         }
       }
     }

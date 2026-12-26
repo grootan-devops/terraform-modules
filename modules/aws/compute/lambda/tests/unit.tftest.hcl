@@ -973,7 +973,12 @@ run "s3_files" {
 
   variables {
     network     = { subnet_ids = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"], security_group_ids = ["sg-0a1b2c3d4e5f60001"] }
-    file_system = { arn = "arn:aws:s3files:us-east-1:111122223333:file-system/fs-0123456789abcdef0/access-point/fsap-0123456789abcdef0", path = "/mnt/data", read_only = true, bucket_arn = "arn:aws:s3:::shop-files" }
+    file_system = { arn = "arn:aws:s3files:us-east-1:111122223333:file-system/fs-0123456789abcdef0/access-point/fsap-0123456789abcdef0", path = "/mnt/data", read_only = true, bucket_arn = "arn:aws:s3:::shop-files", bucket_kms_key_arn = "arn:aws:kms:us-east-1:111122223333:key/33333333-3333-4333-8333-333333333333" }
+  }
+
+  assert {
+    condition     = contains(local.read_keys, "arn:aws:kms:us-east-1:111122223333:key/33333333-3333-4333-8333-333333333333")
+    error_message = "A bucket with its own key can be read directly only with a right on this key."
   }
 
   assert {

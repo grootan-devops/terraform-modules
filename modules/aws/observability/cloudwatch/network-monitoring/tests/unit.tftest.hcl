@@ -780,7 +780,7 @@ run "existing_scope" {
   command = apply
 
   variables {
-    flow_scope = { arn = "arn:aws:networkflowmonitor:eu-west-1:111122223333:scope/0a1b" }
+    flow_scope = { existing = { arn = "arn:aws:networkflowmonitor:eu-west-1:111122223333:scope/0a1b" } }
     flow_monitors = {
       all  = { local = ["arn:aws:ec2:eu-west-1:111122223333:vpc/vpc-0a1", "arn:aws:ec2:eu-west-1:111122223333:subnet/subnet-0a1", "arn:aws:eks:eu-west-1:111122223333:cluster/main", "eu-west-1a", "eu-west-1"], remote = ["arn:aws:ec2:eu-west-1:111122223333:vpc/vpc-0a1", "arn:aws:ec2:eu-west-1:111122223333:subnet/subnet-0a1", "eu-west-1-lon-1a", "eu-west-1", "S3", "DynamoDB"] }
       far  = { local = ["arn:aws:ec2:eu-west-1:111122223333:vpc/vpc-0a1"], remote = ["us-east-1"] }
@@ -944,7 +944,7 @@ run "flow_scope_wrong_service" {
   command = plan
 
   variables {
-    flow_scope = { arn = "arn:aws:ec2:eu-west-1:111122223333:vpc/vpc-0a1" }
+    flow_scope = { existing = { arn = "arn:aws:ec2:eu-west-1:111122223333:vpc/vpc-0a1" } }
   }
 
   expect_failures = [var.flow_scope]
@@ -954,7 +954,7 @@ run "flow_scope_targets_with_arn" {
   command = plan
 
   variables {
-    flow_scope = { arn = "arn:aws:networkflowmonitor:eu-west-1:111122223333:scope/0a1b", targets = [{ account_id = "111122223333" }] }
+    flow_scope = { existing = { arn = "arn:aws:networkflowmonitor:eu-west-1:111122223333:scope/0a1b" }, targets = [{ account_id = "111122223333" }] }
   }
 
   expect_failures = [var.flow_scope]

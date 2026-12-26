@@ -173,15 +173,14 @@ variable "http_version" {
 }
 
 variable "origins" {
-  description = "Where the content comes from, by a label. type s3 is a private bucket with domain_name = bucket_regional_domain_name. lambda is a function URL with domain_name, and function_arn, so that only this site may call it. web is any public HTTPS address. private is a load balancer or server without a public address: arn, or vpc_origin_id of one that exists, with domain_name for the certificate. The other fields are optional."
+  description = "Where the content comes from, by a label. type s3 is a private bucket with domain_name = bucket_regional_domain_name. lambda is a function URL with domain_name, and function_arn, so that only this site may call it. A request with a body then needs the header x-amz-content-sha256 with its SHA-256. web is any public HTTPS address. private is a load balancer or server without a public address: arn, or vpc_origin = { id, account_id } of one that exists, with domain_name for the certificate. The other fields are optional."
   type = map(object({
     type                   = string
     domain_name            = string
     path                   = optional(string, null)
     function_arn           = optional(string, null)
     arn                    = optional(string, null)
-    vpc_origin_id          = optional(string, null)
-    vpc_origin_account_id  = optional(string, null)
+    vpc_origin             = optional(object({ id = string, account_id = optional(string, null) }), null)
     protocol               = optional(string, "https")
     http_port              = optional(number, 80)
     https_port             = optional(number, 443)
@@ -208,8 +207,13 @@ variable "origins" {
   }
 
   validation {
-    condition     = length([for key, value in var.origins : key if value.type == "private" ? (value.arn == null) == (value.vpc_origin_id == null) : value.arn != null || value.vpc_origin_id != null || value.vpc_origin_account_id != null]) == 0
-    error_message = "origins of type private need exactly one of arn and vpc_origin_id. Other types take neither. Invalid keys: ${join(", ", [for key, value in var.origins : key if value.type == "private" ? (value.arn == null) == (value.vpc_origin_id == null) : value.arn != null || value.vpc_origin_id != null || value.vpc_origin_account_id != null])}."
+    condition     = length([for key, value in var.origins : key if(value.type == "lambda") != (value.function_arn != null)]) == 0
+    error_message = "origins of type lambda need function_arn, so that this site may call the function. Other types take none. Invalid keys: ${join(", ", [for key, value in var.origins : key if(value.type == "lambda") != (value.function_arn != null)])}."
+  }
+
+  validation {
+    condition     = length([for key, value in var.origins : key if value.type == "private" ? (value.arn == null) == (value.vpc_origin == null) : value.arn != null || value.vpc_origin != null]) == 0
+    error_message = "origins of type private need exactly one of arn and vpc_origin. Other types take neither. Invalid keys: ${join(", ", [for key, value in var.origins : key if value.type == "private" ? (value.arn == null) == (value.vpc_origin == null) : value.arn != null || value.vpc_origin != null])}."
   }
 
   validation {
@@ -562,22 +566,22 @@ variable "web_acl_arn" {
 }
 
 variable "client_certificates" {
-  description = "Only visitors with a certificate of your own get in (mutual TLS): bucket and key of the PEM file with your CA, its region, and version, or trust_store_id of one that exists. mode is required (default) or optional."
+  description = "Only visitors with a certificate of your own get in (mutual TLS): bucket and key of the PEM file with your CA, its region, and version, or trust_store = { id } of one that exists. mode is required (default) or optional."
   type = object({
-    bucket         = optional(string, null)
-    key            = optional(string, null)
-    region         = optional(string, "us-east-1")
-    version        = optional(string, null)
-    trust_store_id = optional(string, null)
-    mode           = optional(string, "required")
-    show_ca_names  = optional(bool, false)
-    allow_expired  = optional(bool, false)
+    bucket        = optional(string, null)
+    key           = optional(string, null)
+    region        = optional(string, "us-east-1")
+    version       = optional(string, null)
+    trust_store   = optional(object({ id = string }), null)
+    mode          = optional(string, "required")
+    show_ca_names = optional(bool, false)
+    allow_expired = optional(bool, false)
   })
   default = null
 
   validation {
-    condition     = try(var.client_certificates == null ? true : (var.client_certificates.trust_store_id != null) != (var.client_certificates.bucket != null && var.client_certificates.key != null) && contains(["required", "optional"], var.client_certificates.mode), false)
-    error_message = "client_certificates needs bucket and key, or trust_store_id, and mode required or optional."
+    condition     = try(var.client_certificates == null ? true : (var.client_certificates.trust_store != null) != (var.client_certificates.bucket != null && var.client_certificates.key != null) && contains(["required", "optional"], var.client_certificates.mode), false)
+    error_message = "client_certificates needs bucket and key, or trust_store, and mode required or optional."
   }
 }
 
@@ -608,10 +612,10 @@ variable "cache_tag_header" {
 }
 
 variable "static_ips" {
-  description = "Fixed IP addresses for the site. VERY EXPENSIVE: a high fixed price for each month. ip_count is 21, or 3 for a domain without www. Or id of a list that exists. Needs edge_locations all."
+  description = "Fixed IP addresses for the site. VERY EXPENSIVE: a high fixed price for each month. ip_count is 21, or 3 for a domain without www. Or existing = { id } of a list that exists. Needs edge_locations all."
   type = object({
     ip_count = optional(number, 21)
-    id       = optional(string, null)
+    existing = optional(object({ id = string }), null)
   })
   default = null
 
@@ -731,11 +735,10 @@ variable "tenants" {
 }
 
 variable "logs" {
-  description = "A line for every request. Off by default, PAID by size. to is cloudwatch (default) or a bucket with bucket_arn: storage/s3/standard with log_delivery cloudfront. format json (default), plain, w3c, or parquet for a bucket."
+  description = "A line for every request. Off by default, PAID by size. They go to CloudWatch (default), or to bucket = { arn, prefix } of storage/s3/standard with log_delivery cloudfront. format json (default), plain, w3c, or parquet for a bucket."
   type = object({
     create            = optional(bool, false)
-    bucket_arn        = optional(string, null)
-    prefix            = optional(string, null)
+    bucket            = optional(object({ arn = string, prefix = optional(string, null) }), null)
     format            = optional(string, "json")
     retention_in_days = optional(number, 3)
   })
@@ -743,8 +746,8 @@ variable "logs" {
   nullable = false
 
   validation {
-    condition     = contains(["json", "plain", "w3c", "parquet"], var.logs.format) && (var.logs.format != "parquet" || var.logs.bucket_arn != null) && (var.logs.prefix == null || var.logs.bucket_arn != null)
-    error_message = "logs.format must be json, plain, w3c or parquet. parquet and prefix need bucket_arn."
+    condition     = contains(["json", "plain", "w3c", "parquet"], var.logs.format) && (var.logs.format != "parquet" || var.logs.bucket != null)
+    error_message = "logs.format must be json, plain, w3c or parquet. parquet needs bucket."
   }
 
   validation {
@@ -776,7 +779,7 @@ variable "kms_key_arn" {
   }
 
   validation {
-    condition     = !(var.logs.create && var.logs.bucket_arn == null) || (var.encryption == "customer_key") == (var.kms_key_arn != null)
+    condition     = !(var.logs.create && var.logs.bucket == null) || (var.encryption == "customer_key") == (var.kms_key_arn != null)
     error_message = "kms_key_arn is needed with encryption customer_key, and must be left out with aws_key."
   }
 }

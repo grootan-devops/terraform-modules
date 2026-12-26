@@ -464,6 +464,19 @@ class RebuiltModuleStandardTests(unittest.TestCase):
         self.assertEqual([item["domain_name"] for item in answer["domain_validation_options"]], ["vpn.dev.example.com", "vpn.example.com"])
         self.assertEqual(verify_modules.own_answer("security/acm", "vpn", '  domain_name = "${local.x}.example.com"\n', text)[1], {})
 
+    def test_ids_of_the_example_can_be_made_in_the_same_apply(self):
+        text = verify_modules.made_in_the_same_apply(
+            'module "key" {\n  source = "../../kms"\n  arn = "arn:aws:kms:eu-west-1:111122223333:key/1"\n}\n\n'
+            'module "own" {\n  source = "../"\n  key_arn = "arn:aws:kms:eu-west-1:111122223333:key/2"\n  policy = "arn:aws:iam::aws:policy/ReadOnlyAccess"\n'
+            '  subnet_ids = ["subnet-0123456789abcdef0", "subnet-0123456789abcdef1"]\n  resources = ["arn:aws:s3:::files"]\n  name = "shop"\n}\n'
+        )
+        self.assertIn('key_arn = terraform_data.made["v0"].output', text)
+        self.assertIn('subnet_ids = [terraform_data.made["v1"].output, terraform_data.made["v2"].output]', text)
+        self.assertIn('    v0 = "arn:aws:kms:eu-west-1:111122223333:key/2"\n', text)
+        for kept in ('"arn:aws:kms:eu-west-1:111122223333:key/1"', '"arn:aws:iam::aws:policy/ReadOnlyAccess"', 'resources = ["arn:aws:s3:::files"]', 'name = "shop"'):
+            self.assertIn(kept, text)
+        self.assertIsNone(verify_modules.made_in_the_same_apply('module "own" {\n  source = "../"\n  name = "shop"\n}\n'))
+
     def test_example_sources_are_localised_only_in_the_scratch_copy(self):
         text = (
             'module "q" {\n  source = "git::https://github.com/grootan-devops/terraform-modules.git//'

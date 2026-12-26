@@ -10,7 +10,7 @@ locals {
 
   resources = merge([
     for key, group in var.groups : {
-      for label, arn in try(group.resource_arns, {}) : "${key}/${label}" => { group = key, arn = arn }
+      for label, arn in group == null ? {} : group.resource_arns : "${key}/${label}" => { group = key, arn = arn }
     }
   ]...)
 }

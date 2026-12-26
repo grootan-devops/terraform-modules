@@ -198,7 +198,7 @@ variable "systems" {
 }
 
 variable "services" {
-  description = "Parts that you assess, by label, each billed every month. regions is where it runs. policy is a label of policies or an ARN. systems maps a label of systems to the names of its user journeys. sources say where the resources are: each has exactly one of tags, terraform_state_url, cloudformation_stack_arn, eks and design_file_url. functions are workflows by name. assertions are facts for the assessment. dependency_discovery costs extra. Without role_name the module creates the role."
+  description = "Parts that you assess, by label, each billed every month. regions is where it runs. policy is a label of policies, or an ARN written as text: with an ARN from the same apply the plan stops. systems maps a label of systems to the names of its user journeys. sources say where the resources are: each has exactly one of tags, terraform_state_url, cloudformation_stack_arn, eks and design_file_url. functions are workflows by name. assertions are facts for the assessment. dependency_discovery costs extra. Without role_name the module creates the role."
   type = map(object({
     regions     = set(string)
     description = optional(string, null)

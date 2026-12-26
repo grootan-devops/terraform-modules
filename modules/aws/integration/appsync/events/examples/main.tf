@@ -124,7 +124,7 @@ module "events" {
   data_sources = {
     messages = {
       description = "Table with all chat messages."
-      dynamodb    = { table_arn = "arn:aws:dynamodb:${local.region}:${local.account_id}:table/chat" }
+      dynamodb    = { table_arn = "arn:aws:dynamodb:${local.region}:${local.account_id}:table/chat", kms_key_arn = module.kms.arn }
     }
 
     bus = { eventbridge = { event_bus_arn = "arn:aws:events:${local.region}:${local.account_id}:event-bus/shop" } }

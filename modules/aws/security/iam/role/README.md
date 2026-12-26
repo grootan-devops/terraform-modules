@@ -161,11 +161,12 @@ Every argument of the five resources in `hashicorp/aws` v6.75.0, and the input t
 | `trusted_services` | `sts:AssumeRole` | `aws:SourceAccount`, `aws:SourceOrgID` and `aws:SourceArn` from `trust_conditions` |
 | `trusted_services` with `pods.eks.amazonaws.com` | `sts:AssumeRole`, `sts:TagSession` | The same |
 | `trusted_services` with `lakeformation.amazonaws.com` | `sts:AssumeRole`, `sts:SetSourceIdentity`, `sts:SetContext` | The same |
-| `trusted_services` with `access-grants.s3.amazonaws.com` | `sts:AssumeRole`, `sts:SetSourceIdentity` | The same |
+| `trusted_services` with `access-grants.s3.amazonaws.com` | `sts:AssumeRole`, `sts:SetSourceIdentity`, and `sts:SetContext` for people of the company directory | The same |
 | `trusted_principals` | `sts:AssumeRole` | `aws:PrincipalOrgID`, `sts:ExternalId`, `aws:MultiFactorAuthPresent`, when set |
 | `trusted_oidc` | `sts:AssumeRoleWithWebIdentity` | `aud` equals one of `audiences`, and `sub` is like one of `subjects` |
 | `trusted_saml` | `sts:AssumeRoleWithSAML` | `SAML:aud` equals one of `audiences` |
 
+- **Services that send these keys**, as AWS documents: EventBridge rules (`aws:SourceArn` = the rule), EventBridge Scheduler (= the schedule group), Step Functions, RDS monitoring, Config and Systems Manager.
 - Set `trust_conditions` for each service that sends these keys: it stops the service from using your role
   for another customer. Services that do not send them, such as EC2, cannot assume the role with the
   condition in place.

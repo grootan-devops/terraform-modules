@@ -412,14 +412,20 @@ variable "alarms" {
 }
 
 variable "opensearch_endpoints" {
-  description = "Private paths to OpenSearch of another account or VPC, by a label: arn of a domain (analytics/opensearch/domain, whose vpc_endpoint_accounts allows yours) or of an ingestion pipeline (analytics/opensearch/ingestion, with allowed_account_ids). subnet_ids and security_group_ids replace those of the module."
+  description = "Private paths to OpenSearch of another account or VPC, by a label: arn of a domain (analytics/opensearch/domain, whose vpc_endpoint_accounts allows yours) or, with kind = \"pipeline\", of an ingestion pipeline (analytics/opensearch/ingestion, with allowed_account_ids). subnet_ids and security_group_ids replace those of the module."
   type = map(object({
     arn                = string
+    kind               = optional(string, "domain")
     subnet_ids         = optional(list(string), null)
     security_group_ids = optional(map(string), {})
   }))
   default  = {}
   nullable = false
+
+  validation {
+    condition     = alltrue([for endpoint in values(var.opensearch_endpoints) : contains(["domain", "pipeline"], endpoint.kind) && strcontains(endpoint.arn, endpoint.kind == "domain" ? ":es:" : ":osis:")])
+    error_message = "opensearch_endpoints[*].kind must be domain or pipeline, and fit the arn. Invalid keys: ${join(", ", [for label, endpoint in var.opensearch_endpoints : label if !(contains(["domain", "pipeline"], endpoint.kind) && strcontains(endpoint.arn, endpoint.kind == "domain" ? ":es:" : ":osis:"))])}."
+  }
 
   validation {
     condition     = alltrue([for label, endpoint in var.opensearch_endpoints : can(regex("^[a-z][a-z0-9-]{0,63}$", label)) && !contains(keys(var.redshift_endpoints), label) && can(regex("^arn:aws[a-z-]*:(es:[a-z0-9-]+:[0-9]{12}:domain|osis:[a-z0-9-]+:[0-9]{12}:pipeline)/.+$", endpoint.arn))])

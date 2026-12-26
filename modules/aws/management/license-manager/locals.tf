@@ -59,7 +59,7 @@ locals {
 
   resources = merge([
     for key, license in var.licenses : {
-      for label, arn in try(license.resource_arns, {}) : "${key}/${label}" => { license = key, arn = arn }
+      for label, arn in license == null ? {} : license.resource_arns == null ? {} : license.resource_arns : "${key}/${label}" => { license = key, arn = arn }
     }
   ]...)
 

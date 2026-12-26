@@ -24,7 +24,7 @@ With only the required inputs it creates nothing.
 | `shared_rules[*].vpc_ids[*]` | `network/vpc` `id` | Networks that use the shared rule |
 | `vpc_settings[*].vpc_id` | `network/vpc` `id` | DNSSEC checks and reverse names of a network |
 | `query_logs.vpc_ids[*]` | `network/vpc` `id` | Networks whose queries are logged |
-| `query_logs.destination.arn` | `storage/s3/standard` `arn`, `analytics/firehose` `arn` | The log in a bucket or stream, in place of CloudWatch |
+| `query_logs.destination.arn` | `storage/s3/standard` `ready`, `analytics/firehose` `arn` | The log in a bucket or stream, in place of CloudWatch |
 | `shared_query_logs[*].config_id` | `network/route53/resolver` `query_log_config_id` | A log that another account owns |
 | `shared_query_logs[*].vpc_ids[*]` | `network/vpc` `id` | Networks that write to it |
 | `kms_key_arn` | `security/kms` `arn` | Encrypts the query log |

@@ -425,7 +425,7 @@
      "from": [
       "integration/sns.arn"
      ],
-     "for": "Who hears of a weak spot in an image"
+     "for": "Who hears when a copy or the cache fails"
     }
    ],
    "used_by": {},
@@ -575,11 +575,11 @@
      "for": "Folders for people of the company"
     },
     {
-     "input": "s3_tables_catalog.kms_key_arns",
+     "input": "s3_tables_catalog.lake_formation.kms_key_arns[*]",
      "from": [
       "security/kms.arn"
      ],
-     "for": "Keys of table buckets"
+     "for": "Keys of table buckets, by a label"
     },
     {
      "input": "kms_key_arn",
@@ -890,7 +890,7 @@
     {
      "input": "gateway.targets[*].lambda.arn",
      "from": [
-      "compute/lambda.arn"
+      "compute/lambda.alias_arn"
      ],
      "for": "Own tools of this agent"
     },
@@ -1053,7 +1053,7 @@
     {
      "input": "targets[*].lambda.arn",
      "from": [
-      "compute/lambda.arn"
+      "compute/lambda.alias_arn"
      ],
      "for": "A function as a tool"
     },
@@ -1102,7 +1102,7 @@
     {
      "input": "interceptors.request.function_arn",
      "from": [
-      "compute/lambda.arn"
+      "compute/lambda.alias_arn"
      ],
      "for": "Your own check before each call"
     },
@@ -1427,7 +1427,7 @@
    ],
    "used_by": {
     "role_arn": [
-     "analytics/opensearch/serverless.reader_arns[*]"
+     "analytics/opensearch/serverless.writer_arns[*]"
     ]
    },
    "values": {
@@ -1540,7 +1540,7 @@
     {
      "input": "data_catalogs[*].function_arn",
      "from": [
-      "compute/lambda.arn"
+      "compute/lambda.alias_arn"
      ],
      "for": "Tables of another database"
     },
@@ -2334,6 +2334,9 @@
      "analytics/opensearch/domain.connections[*].domain_arn",
      "analytics/opensearch/ingestion.sink.domain.arn",
      "network/vpc-endpoint.opensearch_endpoints[*].arn"
+    ],
+    "endpoint": [
+     "analytics/opensearch/ingestion.sink.domain.endpoint"
     ]
    },
    "values": {
@@ -2480,6 +2483,13 @@
      "for": "The same with own servers"
     },
     {
+     "input": "sink.domain.endpoint",
+     "from": [
+      "analytics/opensearch/domain.endpoint"
+     ],
+     "for": "The address for it"
+    },
+    {
      "input": "sink.s3.bucket_arn",
      "from": [
       "storage/s3/standard.arn"
@@ -2623,8 +2633,7 @@
     {
      "input": "reader_arns[*]",
      "from": [
-      "security/iam/role.arn",
-      "ai/knowledge-base.role_arn"
+      "security/iam/role.arn"
      ],
      "for": "Who may search"
     },
@@ -2632,9 +2641,10 @@
      "input": "writer_arns[*]",
      "from": [
       "analytics/opensearch/ingestion.role_arn",
+      "ai/knowledge-base.role_arn",
       "security/iam/role.arn"
      ],
-     "for": "Who may write"
+     "for": "Who may write. A knowledge base writes its vectors"
     },
     {
      "input": "existing_group.name",
@@ -3088,14 +3098,6 @@
       "security/secrets-manager.arn"
      ],
      "for": "Logins to other databases, for queries there"
-    },
-    {
-     "input": "allowed_sources.arns",
-     "from": [
-      "database/rds/aurora.arn",
-      "database/rds/instance.arn"
-     ],
-     "for": "Live copies that `integrations` of the database module starts"
     },
     {
      "input": "serverless.custom_domain.certificate_arn",
@@ -3674,10 +3676,10 @@
     "alarms",
     "alerts",
     "cluster",
-    "cluster_arn",
     "cluster_details",
     "daemons",
     "encryption",
+    "existing_cluster",
     "kms_key_arn",
     "managed_server_roles",
     "managed_servers",
@@ -3689,7 +3691,7 @@
    ],
    "outputs": {
     "id": "ID of the cluster, the same as its ARN.",
-    "arn": "ARN of the cluster, for cluster_arn of a second call. Ready when the capacity providers are attached.",
+    "arn": "ARN of the cluster, for existing_cluster of a second call. Ready when the capacity providers are attached.",
     "name": "Name of the cluster, for the start script of own servers in compute/ec2. Ready before the capacity providers.",
     "cluster_details": "Capacity providers and shell log of the cluster, for cluster_details of a second call. Ready when they are attached and the daemons are there.",
     "infrastructure_role_arn": "ARN of the role that starts managed servers, for the policy of the default EBS key. Null without managed_servers.",
@@ -3756,7 +3758,7 @@
      "for": "Keys of these secrets, when they are not `kms_key_arn`"
     },
     {
-     "input": "cluster_arn",
+     "input": "existing_cluster.arn",
      "from": [
       "compute/ecs.arn"
      ],
@@ -3866,7 +3868,7 @@
     ],
     "arn": [
      "analytics/pipeline.stages[*].steps[*].ecs.cluster_arn",
-     "compute/ecs.cluster_arn",
+     "compute/ecs.existing_cluster.arn",
      "integration/step-functions.access.ecs_tasks[*].cluster_arn"
     ],
     "execution_role_arns": [
@@ -4374,6 +4376,13 @@
      "for": "Reads big files of S3 Files directly from the bucket"
     },
     {
+     "input": "file_system.bucket_kms_key_arn",
+     "from": [
+      "security/kms.arn"
+     ],
+     "for": "The key of this bucket. Without it AWS reads the slow way, and says nothing"
+    },
+    {
      "input": "kms_key_arn",
      "from": [
       "security/kms.arn"
@@ -4397,36 +4406,36 @@
    ],
    "used_by": {
     "alias_arn": [
-     "analytics/firehose.processing.lambda.arn",
-     "analytics/pipeline.stages[*].steps[*].lambda.arn",
-     "integration/api-gateway/http.routes[*].lambda.arn",
-     "integration/api-gateway/rest.functions[*].arn",
-     "integration/eventbridge/event-bus.subscribers[*].target_arn",
-     "integration/eventbridge/pipe.enrichment.arn",
-     "integration/eventbridge/pipe.target.arn",
-     "integration/eventbridge/scheduler.schedules[*].target.arn",
-     "integration/sns.subscriptions[*].endpoint_arn",
-     "network/load-balancer.target_groups[*].targets[*].id",
-     "network/vpc-lattice.services[*].target_groups[*].targets[*].id",
-     "storage/s3/standard.notifications.functions[*].arn"
-    ],
-    "arn": [
      "ai/agentcore/agent.gateway.targets[*].lambda.arn",
      "ai/agentcore/gateway.interceptors.request.function_arn",
      "ai/agentcore/gateway.targets[*].lambda.arn",
      "analytics/athena.data_catalogs[*].function_arn",
-     "analytics/redshift.data_access.function_arns",
+     "analytics/firehose.processing.lambda.arn",
+     "analytics/pipeline.stages[*].steps[*].lambda.arn",
+     "integration/api-gateway/http.routes[*].lambda.arn",
+     "integration/api-gateway/rest.functions[*].arn",
      "integration/appsync/events.authentication[*].function_arn",
      "integration/appsync/events.data_sources[*].lambda.function_arn",
      "integration/appsync/graphql.data_sources[*].lambda.function_arn",
+     "integration/eventbridge/event-bus.subscribers[*].target_arn",
+     "integration/eventbridge/pipe.enrichment.arn",
+     "integration/eventbridge/pipe.target.arn",
      "integration/eventbridge/rules.rules[*].targets[*].arn",
-     "integration/step-functions.access.functions",
-     "management/appconfig.profiles[*].validator_function.arn",
-     "network/client-vpn.client_connect.lambda_arn",
+     "integration/eventbridge/scheduler.schedules[*].target.arn",
+     "integration/sns.subscriptions[*].endpoint_arn",
+     "network/load-balancer.target_groups[*].targets[*].id",
+     "network/vpc-lattice.services[*].target_groups[*].targets[*].id",
      "observability/cloudwatch/log-group.subscription_filters[*].destination_arn",
      "security/cognito.lambda_triggers[*].lambda_arn",
      "security/config.rules[*].lambda_function_arn",
-     "security/secrets-manager.rotation.lambda_arn"
+     "security/secrets-manager.rotation.lambda_arn",
+     "storage/s3/standard.notifications.functions[*].arn"
+    ],
+    "arn": [
+     "analytics/redshift.data_access.function_arns",
+     "integration/step-functions.access.functions",
+     "management/appconfig.profiles[*].validator_function.arn",
+     "network/client-vpn.client_connect.lambda_arn"
     ],
     "role_arn": [
      "analytics/kinesis.consumers[*].principal_arns",
@@ -4539,7 +4548,7 @@
      "from": [
       "security/kms.arn"
      ],
-     "for": "Encrypts the image and the logs"
+     "for": "Encrypts the logs. The image has a key of AWS"
     }
    ],
    "used_by": {},
@@ -5378,13 +5387,6 @@
      "for": "Only for an app that cannot log in with IAM"
     },
     {
-     "input": "notification_topic_arn",
-     "from": [
-      "integration/sns.arn"
-     ],
-     "for": "Messages of ElastiCache itself"
-    },
-    {
      "input": "global.id",
      "from": [
       "database/elasticache.global_id"
@@ -5605,13 +5607,6 @@
       "network/security-group.id"
      ],
      "for": "Only the group of the app may connect, on port 6379"
-    },
-    {
-     "input": "notification_topic_arn",
-     "from": [
-      "integration/sns.arn"
-     ],
-     "for": "Messages of MemoryDB itself"
     },
     {
      "input": "global.id",
@@ -6014,6 +6009,13 @@
      "for": "Logins of apps through the proxy"
     },
     {
+     "input": "proxy.secrets[*].kms_key_arn",
+     "from": [
+      "security/kms.arn"
+     ],
+     "for": "Reads these encrypted secrets. `security/secrets-manager` uses your key by default"
+    },
+    {
      "input": "associated_roles",
      "from": [
       "security/iam/role.arn"
@@ -6048,7 +6050,6 @@
     ],
     "arn": [
      "ai/knowledge-base.store.aurora.cluster_arn",
-     "analytics/redshift.allowed_sources.arns",
      "integration/appsync/events.data_sources[*].aurora.cluster_arn",
      "integration/appsync/graphql.data_sources[*].aurora.cluster_arn",
      "network/vpc-lattice.resource_gateways[*].resources[*].rds.arn",
@@ -6254,6 +6255,13 @@
      "for": "Logins of apps through the proxy"
     },
     {
+     "input": "proxy.secrets[*].kms_key_arn",
+     "from": [
+      "security/kms.arn"
+     ],
+     "for": "Reads these encrypted secrets. `security/secrets-manager` uses your key by default"
+    },
+    {
      "input": "associated_roles[*]",
      "from": [
       "security/iam/role.arn"
@@ -6305,7 +6313,6 @@
    ],
    "used_by": {
     "arn": [
-     "analytics/redshift.allowed_sources.arns",
      "database/rds/instance.replica_of.arn",
      "network/vpc-lattice.resource_gateways[*].resources[*].rds.arn",
      "storage/backup.plans[*].resources.arns"
@@ -6549,7 +6556,7 @@
    ],
    "outputs": {
     "id": "ID of the app. For deployments with aws amplify start-deployment.",
-    "arn": "ARN of the app. For a web ACL of WAF.",
+    "arn": "ARN of the app, for association_arns of network/waf.",
     "branch_urls": "Branch to its address at Amplify.",
     "dns_records": "Domain to the DNS records that you must create when its zone is not in Route 53 of this account: certificate, and one for each prefix.",
     "deploy_statements": "IAM statements for the role of your CI/CD: it may upload and start deployments of this app, and nothing else. Pass them to inline_policies of security/iam/role.",
@@ -7078,7 +7085,7 @@
     {
      "input": "authentication[*].function_arn",
      "from": [
-      "compute/lambda.arn"
+      "compute/lambda.alias_arn"
      ],
      "for": "Your own check"
     },
@@ -7090,9 +7097,16 @@
      "for": "Keeps the messages"
     },
     {
+     "input": "data_sources[*].dynamodb.kms_key_arn",
+     "from": [
+      "security/kms.arn"
+     ],
+     "for": "Reads and writes this encrypted table. Without it every request ends in \"Access denied\""
+    },
+    {
      "input": "data_sources[*].lambda.function_arn",
      "from": [
-      "compute/lambda.arn"
+      "compute/lambda.alias_arn"
      ],
      "for": "Your code for each message"
     },
@@ -7250,9 +7264,16 @@
      "for": "A table, without code between"
     },
     {
+     "input": "data_sources[*].dynamodb.kms_key_arn",
+     "from": [
+      "security/kms.arn"
+     ],
+     "for": "Reads and writes this encrypted table. Without it every request ends in \"Access denied\""
+    },
+    {
      "input": "data_sources[*].lambda.function_arn",
      "from": [
-      "compute/lambda.arn"
+      "compute/lambda.alias_arn"
      ],
      "for": "Your own code"
     },
@@ -7695,7 +7716,7 @@
      "from": [
       "integration/sqs.arn",
       "integration/sns.arn",
-      "compute/lambda.arn",
+      "compute/lambda.alias_arn",
       "integration/step-functions.arn",
       "integration/eventbridge/event-bus.arn",
       "observability/cloudwatch/log-group.arn"
@@ -8125,7 +8146,8 @@
      "security/cognito.email.ses_identity_arn"
     ],
     "configuration_set_arn": [
-     "integration/ses/receiving.rules[*].actions[*].send.configuration_set_arns"
+     "integration/ses/receiving.rules[*].actions[*].send.configuration_set_arns",
+     "integration/sns.publishers[*]"
     ],
     "configuration_set_name": [
      "security/cognito.email.configuration_set"
@@ -8218,7 +8240,8 @@
      "from": [
       "storage/s3/standard.arn",
       "observability/cloudwatch/alarm.alarm_arns",
-      "storage/backup.arn"
+      "storage/backup.arn",
+      "integration/ses/sending.configuration_set_arn"
      ],
      "for": "Services of AWS that may send. EventBridge needs `policy_statements`, see [Who can send](#who-can-send)"
     },
@@ -8286,12 +8309,10 @@
      "database/dynamodb.alerts[*].sns_topic_arn",
      "database/elasticache.alarms.sns_topic_arn",
      "database/elasticache.alerts[*].sns_topic_arn",
-     "database/elasticache.notification_topic_arn",
      "database/keyspaces.alarms.sns_topic_arn",
      "database/keyspaces.alerts[*].sns_topic_arn",
      "database/memorydb.alarms.sns_topic_arn",
      "database/memorydb.alerts[*].sns_topic_arn",
-     "database/memorydb.notification_topic_arn",
      "database/neptune.alarms.sns_topic_arn",
      "database/neptune.alerts[*].sns_topic_arn",
      "database/rds/aurora.alarms.sns_topic_arn",
@@ -8361,11 +8382,9 @@
      "security/acm.alarms.sns_topic_arn",
      "security/acm.alerts[*].sns_topic_arn",
      "security/cloudtrail.alerts[*].sns_topic_arn",
-     "security/cloudtrail.files_topic_arn",
      "security/cognito.alarms.sns_topic_arn",
      "security/cognito.alerts[*].sns_topic_arn",
      "security/config.alerts[*].sns_topic_arn",
-     "security/config.changes_topic_arn",
      "security/guardduty.alerts[*].sns_topic_arn",
      "security/kms.alarms.sns_topic_arn",
      "security/macie.alerts[*].sns_topic_arn",
@@ -8393,6 +8412,7 @@
     ],
     "ready_arn": [
      "integration/ses/sending.event_destinations[*].sns.topic_arn",
+     "security/cloudtrail.files_topic_arn",
      "storage/s3/standard.notifications.topics[*].arn"
     ]
    },
@@ -8915,7 +8935,7 @@
      "from": [
       "integration/sns.arn"
      ],
-     "for": "Who hears when the licenses are used up"
+     "for": "Who hears of a license that expires. Used-up licenses are an alarm"
     }
    ],
    "used_by": {
@@ -9055,6 +9075,13 @@
      "for": "A report of each run, for an audit"
     },
     {
+     "input": "region_switch_plans[*].report.kms_key_arn",
+     "from": [
+      "security/kms.arn"
+     ],
+     "for": "The key of this bucket. Without it no report is written, and `storage/s3/standard` uses your key by default"
+    },
+    {
      "input": "zonal_autoshift[*].outcome_alarm_arns",
      "from": [
       "observability/cloudwatch/alarm.alarm_arns",
@@ -9114,6 +9141,7 @@
    ],
    "optional": [
     "alarms",
+    "allow_single_zone",
     "authorization_rules",
     "client_connect",
     "client_route_enforcement",
@@ -9322,7 +9350,7 @@
     "function_arns": "Label of each function to its ARN.",
     "key_value_store_arns": "Label of each table to its ARN, to fill it another way.",
     "public_key_ids": "Label of each public key to its ID, which your app needs to sign a link.",
-    "vpc_origin_ids": "Label of each private origin to its ID, for vpc_origin_id of another call.",
+    "vpc_origin_ids": "Label of each private origin to its ID, for vpc_origin of another call.",
     "log_group_name": "Name of the log group. Null without logs in CloudWatch.",
     "alarm_arns": "Alarm key to alarm ARN, for a composite alarm. Empty when alarms are off."
    },
@@ -9358,10 +9386,9 @@
     {
      "input": "origins[*].domain_name",
      "from": [
-      "storage/s3/standard.bucket_regional_domain_name",
-      "network/load-balancer.dns_name"
+      "storage/s3/standard.bucket_regional_domain_name"
      ],
-     "for": "Where the content comes from"
+     "for": "Where the content comes from. For a load balancer it is a name in its certificate, see [Origins](#origins)"
     },
     {
      "input": "origins[*].arn",
@@ -9385,9 +9412,9 @@
      "for": "Blocks attacks. The web ACL needs the scope `cloudfront`"
     },
     {
-     "input": "logs.bucket_arn",
+     "input": "logs.bucket.arn",
      "from": [
-      "storage/s3/standard.arn"
+      "storage/s3/standard.ready"
      ],
      "for": "A log of each request, in a bucket"
     },
@@ -9397,6 +9424,13 @@
       "analytics/kinesis.arn"
      ],
      "for": "A log within seconds"
+    },
+    {
+     "input": "realtime_logs[*].kms_key_arn",
+     "from": [
+      "security/kms.arn"
+     ],
+     "for": "Writes to this encrypted stream. `analytics/kinesis` uses your key by default"
     },
     {
      "input": "kms_key_arn",
@@ -9724,7 +9758,7 @@
     {
      "input": "logs.access.bucket",
      "from": [
-      "storage/s3/standard.name"
+      "storage/s3/standard.ready"
      ],
      "for": "A log of each request"
     },
@@ -9797,7 +9831,6 @@
      "observability/cloudwatch/network-monitoring.internet_monitors[*].resource_arns"
     ],
     "dns_name": [
-     "network/cloudfront.origins[*].domain_name",
      "network/route53/zone.records[*].alias.name"
     ],
     "global_accelerator_attachment_arn": [
@@ -10103,7 +10136,7 @@
     {
      "input": "query_logs.destination.arn",
      "from": [
-      "storage/s3/standard.arn",
+      "storage/s3/standard.ready",
       "analytics/firehose.arn"
      ],
      "for": "The log in a bucket or stream, in place of CloudWatch"
@@ -10759,7 +10792,7 @@
     {
      "input": "flow_logs.s3.bucket_arn",
      "from": [
-      "storage/s3/standard.arn"
+      "storage/s3/standard.ready"
      ],
      "for": "Flow logs in a bucket"
     },
@@ -10783,20 +10816,6 @@
       "network/ipam.pool_ids"
      ],
      "for": "Address ranges that never overlap"
-    },
-    {
-     "input": "flow_logs.s3.bucket_arn",
-     "from": [
-      "storage/s3/standard.arn"
-     ],
-     "for": "A second copy of the flow logs"
-    },
-    {
-     "input": "flow_logs.firehose.stream_arn",
-     "from": [
-      "analytics/firehose.arn"
-     ],
-     "for": "Flow logs to another tool"
     },
     {
      "input": "alarms.sns_topic_arn",
@@ -11326,7 +11345,7 @@
     {
      "input": "access_logs.s3.bucket_arn",
      "from": [
-      "storage/s3/standard.arn"
+      "storage/s3/standard.ready"
      ],
      "for": "Who called what, in a bucket"
     },
@@ -11673,7 +11692,7 @@
      "input": "logs.destination.arn",
      "from": [
       "analytics/firehose.arn",
-      "storage/s3/standard.arn"
+      "storage/s3/standard.ready"
      ],
      "for": "The log somewhere else. Set `stream_name` or `bucket_name` there: the name must start with `aws-waf-logs-`"
     },
@@ -12080,7 +12099,8 @@
     "aws_cloudwatch_log_stream",
     "aws_cloudwatch_log_subscription_filter",
     "aws_cloudwatch_log_transformer",
-    "aws_cloudwatch_query_definition"
+    "aws_cloudwatch_query_definition",
+    "aws_lambda_permission"
    ],
    "connects_to": [
     {
@@ -12095,10 +12115,10 @@
      "from": [
       "analytics/firehose.arn",
       "analytics/kinesis.arn",
-      "compute/lambda.arn",
+      "compute/lambda.alias_arn",
       "observability/cloudwatch/cross-account-observability.log_receiver_arns"
      ],
-     "for": "Sends lines on as they arrive, also into another account"
+     "for": "Sends lines on as they arrive, also into another account. A function also needs `function = true`"
     },
     {
      "input": "subscription_filters[*].role_arn",
@@ -12110,9 +12130,9 @@
     {
      "input": "data_protection.audit_destinations.s3_bucket",
      "from": [
-      "storage/s3/standard.name"
+      "storage/s3/standard.ready"
      ],
-     "for": "Report of masked data"
+     "for": "Report of masked data. The bucket needs `log_delivery = [\"cloudwatch_delivery\"]`, or its next apply stops the reports"
     },
     {
      "input": "alarms.sns_topic_arn",
@@ -12183,7 +12203,7 @@
     "probe_monitor_arns": "ARN of each probe monitor, by its label.",
     "probe_monitor_names": "Name of each probe monitor, by its label.",
     "probe_ids": "ID of each probe, by <monitor label>/<probe label>.",
-    "flow_scope_arn": "ARN of the flow scope, created or given. Pass it as flow_scope.arn to the other calls in the same account and Region. null without a scope.",
+    "flow_scope_arn": "ARN of the flow scope, created or given. Pass it as flow_scope.existing.arn to the other calls in the same account and Region. null without a scope.",
     "flow_monitor_arns": "ARN of each flow monitor, by its label.",
     "flow_monitor_names": "Name of each flow monitor, by its label. It is the MonitorName dimension of its metrics.",
     "alarm_arns": "Alarm key to alarm ARN. Empty when alarms.create is false."
@@ -12213,7 +12233,7 @@
      "for": "All measurements"
     },
     {
-     "input": "flow_scope.arn",
+     "input": "flow_scope.existing.arn",
      "from": [
       "observability/cloudwatch/network-monitoring.flow_scope_arn"
      ],
@@ -12236,7 +12256,7 @@
    ],
    "used_by": {
     "flow_scope_arn": [
-     "observability/cloudwatch/network-monitoring.flow_scope.arn"
+     "observability/cloudwatch/network-monitoring.flow_scope.existing.arn"
     ]
    },
    "values": {}
@@ -12610,6 +12630,7 @@
     "name"
    ],
    "optional": [
+    "alert_regions",
     "alerts",
     "all_regions",
     "bucket_prefix",
@@ -12655,9 +12676,9 @@
     {
      "input": "files_topic_arn",
      "from": [
-      "integration/sns.arn"
+      "integration/sns.ready_arn"
      ],
-     "for": "A message for each new file, for tools"
+     "for": "A message for each new file, for tools. The topic must allow the trail, see [Key policy](#key-policy)"
     },
     {
      "input": "kms_key_arn",
@@ -12776,7 +12797,7 @@
     {
      "input": "lambda_triggers[*].lambda_arn",
      "from": [
-      "compute/lambda.arn"
+      "compute/lambda.alias_arn"
      ],
      "for": "Your own code at sign-in or registration"
     },
@@ -12938,16 +12959,9 @@
      "for": "The history. `ready` waits for the bucket policy"
     },
     {
-     "input": "changes_topic_arn",
-     "from": [
-      "integration/sns.arn"
-     ],
-     "for": "Every single change, for tools"
-    },
-    {
      "input": "rules[*].lambda_function_arn",
      "from": [
-      "compute/lambda.arn"
+      "compute/lambda.alias_arn"
      ],
      "for": "Your own check"
     },
@@ -13008,7 +13022,7 @@
    ],
    "connects_to": [
     {
-     "input": "accept_invitation_from",
+     "input": "accept_invitation_from.graph_arn",
      "from": [
       "security/detective.arn"
      ],
@@ -13017,7 +13031,7 @@
    ],
    "used_by": {
     "arn": [
-     "security/detective.accept_invitation_from"
+     "security/detective.accept_invitation_from.graph_arn"
     ]
    },
    "values": {}
@@ -13098,7 +13112,7 @@
      "from": [
       "storage/s3/standard.name"
      ],
-     "for": "Scans new files of users"
+     "for": "Scans new files of users. **With `notifications` or `alerts` on the bucket set `notifications = { eventbridge = true }` there**, or its next apply stops the scan"
     },
     {
      "input": "malware_scans[*].kms_key_arn",
@@ -13228,7 +13242,7 @@
      "from": [
       "security/kms.arn"
      ],
-     "for": "Encrypts names, mail addresses and groups"
+     "for": "Encrypts the log of `sync_error_logs`. The users and groups themselves have a key of AWS"
     }
    ],
    "used_by": {
@@ -13560,7 +13574,7 @@
      "from": [
       "security/iam/role.arn"
      ],
-     "for": "Roles that may encrypt and decrypt, only when they are in another account or the policy must name them"
+     "for": "Roles of this account that may encrypt and decrypt, when the policy must name them. For another account use `key_policy_statements`"
     },
     {
      "input": "decrypt_only_arns",
@@ -13585,7 +13599,7 @@
      "account-settings/data-catalog.password_key.arn",
      "account-settings/ec2.kms_key_arn",
      "account-settings/s3.kms_key_arn",
-     "account-settings/s3.s3_tables_catalog.kms_key_arns",
+     "account-settings/s3.s3_tables_catalog.lake_formation.kms_key_arns[*]",
      "account-settings/sns.kms_key_arn",
      "account-settings/ssm.kms_key_arn",
      "account-settings/ssm.session_manager.output.kms_key_arn",
@@ -13640,6 +13654,7 @@
      "compute/eks.addons[*].buckets[*].kms_key_arn",
      "compute/eks.apps[*].kms_key_arns",
      "compute/eks.kms_key_arn",
+     "compute/lambda.file_system.bucket_kms_key_arn",
      "compute/lambda.kms_key_arn",
      "compute/lambda-microvm.code.kms_key_arn",
      "compute/lambda-microvm.kms_key_arn",
@@ -13655,16 +13670,20 @@
      "database/neptune.analytics_import.kms_key_arn",
      "database/neptune.kms_key_arn",
      "database/rds/aurora.kms_key_arn",
+     "database/rds/aurora.proxy.secrets[*].kms_key_arn",
      "database/rds/instance.backup_copy.kms_key_arn",
      "database/rds/instance.kms_key_arn",
+     "database/rds/instance.proxy.secrets[*].kms_key_arn",
      "database/rds/proxy.kms_key_arn",
      "database/rds/proxy.secrets[*].kms_key_arn",
      "integration/api-gateway/http.kms_key_arn",
      "integration/api-gateway/http.routes[*].aws_service.kms_key_arn",
      "integration/api-gateway/rest.kms_key_arn",
      "integration/api-gateway/rest.routes[*].sqs.kms_key_arn",
+     "integration/appsync/events.data_sources[*].dynamodb.kms_key_arn",
      "integration/appsync/events.kms_key_arn",
      "integration/appsync/graphql.data_sources[*].aurora.secret_kms_key_arn",
+     "integration/appsync/graphql.data_sources[*].dynamodb.kms_key_arn",
      "integration/appsync/graphql.kms_key_arn",
      "integration/eventbridge/event-bus.kms_key_arn",
      "integration/eventbridge/event-bus.target_kms_key_arns[*]",
@@ -13684,8 +13703,10 @@
      "integration/step-functions.kms_key_arn",
      "management/appconfig.kms_key_arn",
      "management/appconfig.roles.retrieval.kms_key_arns",
+     "network/arc.region_switch_plans[*].report.kms_key_arn",
      "network/client-vpn.kms_key_arn",
      "network/cloudfront.kms_key_arn",
+     "network/cloudfront.realtime_logs[*].kms_key_arn",
      "network/route53/resolver.kms_key_arn",
      "network/route53/zone.dnssec.key_signing_keys[*].kms_key_arn",
      "network/route53/zone.kms_key_arn",
@@ -13954,7 +13975,7 @@
     {
      "input": "rotation.lambda_arn",
      "from": [
-      "compute/lambda.arn"
+      "compute/lambda.alias_arn"
      ],
      "for": "Changes the value regularly"
     },
@@ -14187,7 +14208,7 @@
      "from": [
       "security/kms.arn"
      ],
-     "for": "Encrypts that list"
+     "for": "Encrypts that list. The key must allow `ssm.amazonaws.com`: `kms:GenerateDataKey`, with `aws:SourceAccount`, and `aws:SourceArn` like `arn:aws:ssm:*:<account>:resource-data-sync/*`"
     },
     {
      "input": "maintenance_windows[*].tasks[*].output.bucket_name",
@@ -14485,6 +14506,7 @@
     "plan_arns": "Name of each plan to its ARN.",
     "role_arn": "ARN of the role that makes the backups, for backup.role_arn of the same modules and the policy of other keys. Null without plans and restore tests.",
     "air_gapped_vault_arn": "ARN of the air-gapped vault, to share it with security/ram. Null without one.",
+    "reports_role_arn": "ARN of the role with which AWS writes the reports, for the policy of the bucket. It waits for the report plans, because AWS makes the role with the first one. Null without reports.",
     "alarm_arns": "Alarm key to alarm ARN, for a composite alarm. Empty when alarms are off.",
     "alert_rule_arns": "Label of each alert to the ARN of its EventBridge rule. Use it in the policy of the SNS topic."
    },
@@ -14525,7 +14547,7 @@
      "from": [
       "storage/s3/standard.name"
      ],
-     "for": "A list of all backups, for an audit"
+     "for": "A list of all backups, for an audit. The bucket must let `reports_role_arn` in, see [Reports](#reports)"
     },
     {
      "input": "kms_key_arn",
@@ -15167,7 +15189,7 @@
     {
      "input": "replication[*].bucket_arn",
      "from": [
-      "storage/s3/standard.arn"
+      "storage/s3/standard.ready"
      ],
      "for": "A copy in another Region or account"
     },
@@ -15181,7 +15203,7 @@
     {
      "input": "access_logs.bucket.name",
      "from": [
-      "storage/s3/standard.name"
+      "storage/s3/standard.ready"
      ],
      "for": "A log of each request"
     },
@@ -15238,14 +15260,8 @@
      "integration/sns.publishers[*]",
      "integration/sqs.producers[*]",
      "management/appconfig.profiles[*].s3.bucket_arn",
-     "network/cloudfront.logs.bucket_arn",
-     "network/route53/resolver.query_logs.destination.arn",
-     "network/vpc.flow_logs.s3.bucket_arn",
-     "network/vpc-lattice.access_logs.s3.bucket_arn",
-     "network/waf.logs.destination.arn",
      "observability/cloudwatch/export.log_destinations[*].arn",
-     "storage/s3/express.inventories[*].bucket.arn",
-     "storage/s3/standard.replication[*].bucket_arn"
+     "storage/s3/express.inventories[*].bucket.arn"
     ],
     "bucket_regional_domain_name": [
      "network/cloudfront.origins[*].domain_name"
@@ -15262,15 +15278,12 @@
      "compute/lambda.code.s3.bucket",
      "database/dynamodb.import_from_s3.bucket",
      "network/arc.region_switch_plans[*].report.bucket_name",
-     "network/load-balancer.logs.access.bucket",
      "network/load-balancer.trust_stores[*].bucket",
-     "observability/cloudwatch/log-group.data_protection.audit_destinations.s3_bucket",
      "observability/cloudwatch/website-monitoring.artifact_bucket",
      "observability/resilience-hub.failure_tests[*].report.bucket_name",
      "security/guardduty.malware_scans[*].bucket_name",
      "storage/backup.reports.bucket_name",
-     "storage/s3/multi-region-access-point.buckets[*].name",
-     "storage/s3/standard.access_logs.bucket.name"
+     "storage/s3/multi-region-access-point.buckets[*].name"
     ],
     "reader_policy_json": [
      "compute/lambda-microvm.execution_role.inline_policies",
@@ -15284,14 +15297,23 @@
      "analytics/athena.results.bucket_arn",
      "compute/lambda-microvm.code.bucket",
      "compute/lambda-web.revisions[*].code.bucket",
+     "network/cloudfront.logs.bucket.arn",
      "network/global-accelerator.flow_logs.s3_bucket",
+     "network/load-balancer.logs.access.bucket",
+     "network/route53/resolver.query_logs.destination.arn",
+     "network/vpc.flow_logs.s3.bucket_arn",
+     "network/vpc-lattice.access_logs.s3.bucket_arn",
+     "network/waf.logs.destination.arn",
+     "observability/cloudwatch/log-group.data_protection.audit_destinations.s3_bucket",
      "observability/cloudwatch/network-monitoring.internet_monitors[*].s3_delivery.bucket_name",
      "security/cloudtrail.bucket_name",
      "security/config.bucket_name",
      "security/guardduty.findings_export.bucket_name",
      "security/macie.results_export.bucket_name",
      "security/ssm/node-management.data_syncs[*].bucket_name",
-     "storage/s3/files.bucket_arn"
+     "storage/s3/files.bucket_arn",
+     "storage/s3/standard.access_logs.bucket.name",
+     "storage/s3/standard.replication[*].bucket_arn"
     ],
     "replication_role_arn": [
      "storage/s3/standard.replication_sources[*].role_arn"

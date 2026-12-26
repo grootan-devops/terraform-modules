@@ -4,7 +4,7 @@ resource "aws_api_gateway_rest_api" "this" {
   body                         = local.body
   put_rest_api_mode            = "overwrite"
   api_key_source               = var.api_key_source
-  binary_media_types           = length(var.binary_media_types) == 0 ? null : var.binary_media_types
+  binary_media_types           = var.binary_media_types
   minimum_compression_size     = var.compress_above_bytes == null ? "-1" : tostring(var.compress_above_bytes)
   disable_execute_api_endpoint = !local.default_endpoint
   security_policy              = local.security_policy

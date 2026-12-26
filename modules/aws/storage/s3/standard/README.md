@@ -25,9 +25,9 @@ key and reachable only by HTTPS. Old versions of files stay for 30 days.
 | `notifications.queues[*].arn` | `integration/sqs` `ready_arn` | A message for each new file |
 | `notifications.topics[*].arn` | `integration/sns` `ready_arn` | The same, for several receivers |
 | `notifications.functions[*].arn` | `compute/lambda` `alias_arn` | Runs code for each new file |
-| `replication[*].bucket_arn` | `storage/s3/standard` `arn` | A copy in another Region or account |
+| `replication[*].bucket_arn` | `storage/s3/standard` `ready` | A copy in another Region or account |
 | `replication_sources[*].role_arn` | `storage/s3/standard` `replication_role_arn` | On the target of a copy: who may write |
-| `access_logs.bucket.name` | `storage/s3/standard` `name` | A log of each request |
+| `access_logs.bucket.name` | `storage/s3/standard` `ready` | A log of each request |
 | `backup.plan_id` | `storage/backup` `plan_ids` | Backups that nobody can delete |
 | `backup.role_arn` | `storage/backup` `role_arn` | The role for these backups |
 | `alarms.sns_topic_arn` | `integration/sns` `arn` | Who gets the alarms |
@@ -37,12 +37,12 @@ key and reachable only by HTTPS. Old versions of files stay for 30 days.
 
 | Output | Goes to |
 | --- | --- |
-| `arn` | 30 inputs of other modules, such as `account-settings/s3` `storage_lens[*].export.bucket.arn`, `ai/knowledge-base` `data_sources[*].connector.certificate.bucket_arn`, `ai/knowledge-base` `data_sources[*].s3.bucket_arn`, `ai/knowledge-base` `data_sources[*].transformation.bucket_arn`, `ai/knowledge-base` `image_storage.bucket_arn`, `analytics/athena` `access.buckets[*].arn`, `analytics/firehose` `bucket.arn`, `analytics/glue` `jobs[*].access.read_s3`. All are in `catalog.json` |
+| `arn` | 24 inputs of other modules, such as `account-settings/s3` `storage_lens[*].export.bucket.arn`, `ai/knowledge-base` `data_sources[*].connector.certificate.bucket_arn`, `ai/knowledge-base` `data_sources[*].s3.bucket_arn`, `ai/knowledge-base` `data_sources[*].transformation.bucket_arn`, `ai/knowledge-base` `image_storage.bucket_arn`, `analytics/athena` `access.buckets[*].arn`, `analytics/firehose` `bucket.arn`, `analytics/glue` `jobs[*].access.read_s3`. All are in `catalog.json` |
 | `bucket_regional_domain_name` | `network/cloudfront` `origins[*].domain_name` |
 | `id` | `account-settings/ssm` `session_manager.output.bucket_name`, `security/ssm/node-management` `maintenance_windows[*].tasks[*].output.bucket_name`, `security/ssm/patching` `patching.output.bucket_name` |
-| `name` | 15 inputs of other modules, such as `analytics/opensearch/domain` `packages[*].bucket`, `analytics/pipeline` `triggers[*].s3.bucket`, `compute/batch` `events[*].pattern`, `compute/lambda` `code.s3.bucket`, `database/dynamodb` `import_from_s3.bucket`, `network/arc` `region_switch_plans[*].report.bucket_name`, `network/load-balancer` `logs.access.bucket`, `network/load-balancer` `trust_stores[*].bucket`. All are in `catalog.json` |
+| `name` | 12 inputs of other modules, such as `analytics/opensearch/domain` `packages[*].bucket`, `analytics/pipeline` `triggers[*].s3.bucket`, `compute/batch` `events[*].pattern`, `compute/lambda` `code.s3.bucket`, `database/dynamodb` `import_from_s3.bucket`, `network/arc` `region_switch_plans[*].report.bucket_name`, `network/load-balancer` `trust_stores[*].bucket`, `observability/cloudwatch/website-monitoring` `artifact_bucket`. All are in `catalog.json` |
 | `reader_policy_json` | `compute/lambda-microvm` `execution_role.inline_policies`, `security/iam/group` `inline_policies[*].json`, `security/iam/user` `inline_policies[*].json` |
-| `ready` | 14 inputs of other modules, such as `account-settings/bedrock` `invocation_logs.large_data_bucket.name`, `account-settings/bedrock` `invocation_logs.s3_bucket.name`, `account-settings/sns` `usage_report_bucket_name`, `analytics/athena` `results.bucket_arn`, `compute/lambda-microvm` `code.bucket`, `compute/lambda-web` `revisions[*].code.bucket`, `network/global-accelerator` `flow_logs.s3_bucket`, `observability/cloudwatch/network-monitoring` `internet_monitors[*].s3_delivery.bucket_name`. All are in `catalog.json` |
+| `ready` | 23 inputs of other modules, such as `account-settings/bedrock` `invocation_logs.large_data_bucket.name`, `account-settings/bedrock` `invocation_logs.s3_bucket.name`, `account-settings/sns` `usage_report_bucket_name`, `analytics/athena` `results.bucket_arn`, `compute/lambda-microvm` `code.bucket`, `compute/lambda-web` `revisions[*].code.bucket`, `network/cloudfront` `logs.bucket.arn`, `network/global-accelerator` `flow_logs.s3_bucket`. All are in `catalog.json` |
 | `replication_role_arn` | `storage/s3/standard` `replication_sources[*].role_arn` |
 | `writer_policy_json` | `compute/batch` `job_definitions[*].inline_policies`, `compute/ec2` `inline_policies`, `compute/ecs` `services[*].inline_policies`, `compute/eks` `apps[*].inline_policies`, `compute/lambda` `inline_policies`, `compute/lambda-web` `execution_role.inline_policies`, `security/iam/role` `inline_policies[*].json` |
 
@@ -130,7 +130,7 @@ Take it from the output `name`.
 - `bucket_name` replaces `<application>-<environment>-<name>`, for services that want a fixed start. WAF needs
   `aws-waf-logs-`. With `global`, `bucket_name` is the whole name.
 - Bahrain (`me-south-1`) and UAE (`me-central-1`) have only `global`.
-- **Every change of the name replaces the bucket.** See [Lifecycle and recreation](#lifecycle-and-recreation).
+- **A bucket keeps its name for ever**, also when you change these inputs. See [Lifecycle and recreation](#lifecycle-and-recreation).
 
 ### Encryption
 

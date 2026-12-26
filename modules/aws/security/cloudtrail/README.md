@@ -17,7 +17,7 @@ With only the required inputs it records every change and read of settings in ev
 | Input | From | What for |
 | --- | --- | --- |
 | `bucket_name` | `storage/s3/standard` `ready` | The bucket for the files. `ready` waits for its policy. Best in an own account for logs |
-| `files_topic_arn` | `integration/sns` `arn` | A message for each new file, for tools |
+| `files_topic_arn` | `integration/sns` `ready_arn` | A message for each new file, for tools. The topic must allow the trail, see [Key policy](#key-policy) |
 | `kms_key_arn` | `security/kms` `arn` | Encrypts the files. Its policy must allow CloudTrail |
 | `alerts[*].sns_topic_arn` | `integration/sns` `arn` | Who hears of a login as root or a stopped trail |
 
@@ -49,6 +49,7 @@ flowchart LR
 | `module.role` ([`security/iam/role`](../iam/role/README.md)) | With `logs` | Off with `role` |
 | `aws_cloudtrail_organization_delegated_admin_account.this` | Off | `delegated_admin_account_id` |
 | `aws_cloudwatch_event_rule.alert`, `aws_cloudwatch_event_target.alert` | One per entry | `alerts` |
+| `aws_cloudwatch_event_rule.relay`, `aws_cloudwatch_event_target.relay`, `module.relay_role[0]` | One for each other Region, with `alerts` | `alert_regions` |
 | `terraform_data.region` | On. Nothing in AWS: it keeps the name of the role | - |
 
 One trail for each account is enough. **A second trail with the same management events is paid.**
@@ -94,6 +95,11 @@ Checked with provider 6.75.0 on 2026-12-25.
 
 The key needs `cloudtrail.amazonaws.com` with `kms:GenerateDataKey`, `kms:Decrypt` and `kms:DescribeKey`, limited to the ARN of the trail. With `logs` it also needs `logs.<region>.amazonaws.com`. Both are in the complete example.
 
+**`files_topic_arn`:** the topic needs `publishers = { trail = "arn:aws:cloudtrail:<region>:<account>:trail/<application>-<environment>-<name>" }`, and its key `cloudtrail.amazonaws.com` with `kms:GenerateDataKey` and
+`kms:Decrypt`. Write this ARN by hand: the output `arn` of the trail would be a circle.
+
+**Trail of an organization:** its ARN always has the ID of the **management** account, also when the delegated administrator makes it. Use this ARN in the policies of the key and the bucket.
+
 ### Baseline features
 
 | Feature | Behaviour |
@@ -115,12 +121,18 @@ The key needs `cloudtrail.amazonaws.com` with `kms:GenerateDataKey`, `kms:Decryp
 | Event | You get a message when |
 | --- | --- |
 | `trail_changed` (default) | Somebody stops, changes or deletes a trail |
-| `root_used` (default) | Somebody works as root |
+| `root_used` (default) | Somebody signs in as root, or changes something as root |
 | `login_without_mfa` | An IAM user or root signs in to the console without a second factor |
 | `access_key_created` | Somebody makes an access key |
 | `key_deletion` | A KMS key is turned off or will be deleted |
 
-EventBridge sees only calls in its own Region. **Calls of IAM and root arrive in us-east-1:** call the module there too, or send them on with `integration/eventbridge/rules`.
+EventBridge sees only events of its own Region. AWS records **a sign-in as root in us-east-1, us-east-2 or us-west-2**, and calls of IAM in us-east-1. So the module makes a rule in these three Regions too, which
+sends the events to this one: `alert_regions`. The topic stays in your Region.
+
+- **Sign-ins of IAM users** are recorded in us-east-1, us-east-2, eu-north-1, ap-southeast-2, or in the Region of the sign-in address. For `login_without_mfa` add these to `alert_regions`.
+- `key_deletion` counts only in this Region and those of `alert_regions`.
+- Calls that only read, such as `List` and `Describe`, are not seen, also not from root.
+- Does a policy of your organization close some Regions? Then name only the open ones, or the apply is refused.
 
 ## Requirements & Providers
 
@@ -166,6 +178,7 @@ These cannot be combined: `organization` and `all_regions = false`; `call_rate` 
 | `managed_policy_arns` | More policies for the role of the module. | `list(string)` | `[]` | No |
 | `permissions_boundary_arn` | Limits the role of the module. | `string` | `null` | No |
 | `alerts` | Label to `{ sns_topic_arn, events, enabled = true }`. | `map(object({...}))` | `{}` | No |
+| `alert_regions` | Regions whose events reach `alerts` too. By default us-east-1, us-east-2 and us-west-2. | `set(string)` | `null` | No |
 
 ## Outputs Specification
 

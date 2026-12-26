@@ -22,9 +22,11 @@ module "role" {
   description              = "Lets CloudTrail write the events of ${local.rendered_name} to CloudWatch Logs."
   tags                     = var.tags
   trusted_services         = ["cloudtrail.amazonaws.com"]
-  trust_conditions         = { "cloudtrail.amazonaws.com" = { source_accounts = [local.account_id] } }
   managed_policy_arns      = var.managed_policy_arns
   permissions_boundary_arn = var.permissions_boundary_arn
+
+  # A trail of the organization belongs to the management account, also when the delegated administrator makes it.
+  trust_conditions = { "cloudtrail.amazonaws.com" = local.log_role_trust }
 
   inline_policies = {
     write = {

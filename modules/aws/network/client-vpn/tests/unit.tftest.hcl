@@ -1134,3 +1134,18 @@ run "bad_alarm_topic" {
 
   expect_failures = [var.alarms]
 }
+
+run "one_zone_only_when_asked" {
+  command = plan
+
+  variables {
+    transit_gateway   = null
+    allow_single_zone = true
+    vpc               = { id = "vpc-0123456789abcdef0", subnet_ids = { a = "subnet-0123456789abcdef0" }, security_group_ids = ["sg-0123456789abcdef0"] }
+  }
+
+  assert {
+    condition     = length(var.vpc.subnet_ids) == 1
+    error_message = "One zone is enough for dev."
+  }
+}

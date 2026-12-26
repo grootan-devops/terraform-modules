@@ -202,7 +202,7 @@ variable "threat_lists" {
 }
 
 variable "malware_scans" {
-  description = "Scan every new file of a bucket, by a label. PAID by size. Works also without a detector. bucket_name, prefixes (all without it), tag_files, which puts the result on the file (default), kms_key_arn of the bucket, and role as { arn }."
+  description = "Scan every new file of a bucket, by a label. PAID by size. Works also without a detector. bucket_name, prefixes (all without it), tag_files, which puts the result on the file (default), kms_key_arn of the bucket, and role as { arn }. A bucket with notifications or alerts in storage/s3/standard needs notifications = { eventbridge = true } there, or the scan stops at its next apply."
   type = map(object({
     bucket_name = string
     prefixes    = optional(list(string), [])
@@ -322,10 +322,10 @@ variable "permissions_boundary_arn" {
 }
 
 variable "alerts" {
-  description = "Messages to an SNS topic, by a label, off by default. events: critical and high (default), medium and low findings, and infected_file from malware_scans (default). enabled = false pauses it. The topic and its key must allow events.amazonaws.com."
+  description = "Messages to an SNS topic, by a label, off by default. events: critical and high (default), medium and low findings, infected_file from malware_scans (default), and scan_stopped, when AWS cannot scan a bucket any more (default). enabled = false pauses it. The topic and its key must allow events.amazonaws.com."
   type = map(object({
     sns_topic_arn = string
-    events        = optional(set(string), ["critical", "high", "infected_file"])
+    events        = optional(set(string), ["critical", "high", "infected_file", "scan_stopped"])
     enabled       = optional(bool, true)
   }))
   default  = {}
@@ -342,7 +342,7 @@ variable "alerts" {
   }
 
   validation {
-    condition     = length([for key, value in var.alerts : key if length(value.events) == 0 || length(setsubtract(value.events, ["critical", "high", "medium", "low", "infected_file"])) > 0]) == 0
-    error_message = "alerts[*].events must be critical, high, medium, low or infected_file. Invalid keys: ${join(", ", [for key, value in var.alerts : key if length(value.events) == 0 || length(setsubtract(value.events, ["critical", "high", "medium", "low", "infected_file"])) > 0])}."
+    condition     = length([for key, value in var.alerts : key if length(value.events) == 0 || length(setsubtract(value.events, ["critical", "high", "medium", "low", "infected_file", "scan_stopped"])) > 0]) == 0
+    error_message = "alerts[*].events must be critical, high, medium, low, infected_file or scan_stopped. Invalid keys: ${join(", ", [for key, value in var.alerts : key if length(value.events) == 0 || length(setsubtract(value.events, ["critical", "high", "medium", "low", "infected_file", "scan_stopped"])) > 0])}."
   }
 }

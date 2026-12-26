@@ -1,6 +1,6 @@
 #trivy:ignore:AWS-0034
 resource "aws_ecs_cluster" "this" {
-  count = var.cluster_arn == null ? 1 : 0
+  count = var.existing_cluster == null ? 1 : 0
 
   name = local.rendered_name
   tags = local.tags
@@ -47,7 +47,7 @@ resource "aws_ecs_cluster" "this" {
 }
 
 resource "aws_ecs_cluster_capacity_providers" "this" {
-  count = var.cluster_arn == null ? 1 : 0
+  count = var.existing_cluster == null ? 1 : 0
 
   cluster_name = aws_ecs_cluster.this[0].name
 
@@ -77,7 +77,7 @@ resource "aws_ecs_cluster_capacity_providers" "this" {
 
 module "shell_log_group" {
   source = "../../observability/cloudwatch/log-group"
-  count  = var.cluster_arn == null && var.cluster.shell_logs ? 1 : 0
+  count  = var.existing_cluster == null && var.cluster.shell_logs ? 1 : 0
 
   application       = var.application
   environment       = var.environment
@@ -91,7 +91,7 @@ module "shell_log_group" {
 
 module "insights_log_group" {
   source = "../../observability/cloudwatch/log-group"
-  count  = var.cluster_arn == null && var.cluster.container_insights != "off" ? 1 : 0
+  count  = var.existing_cluster == null && var.cluster.container_insights != "off" ? 1 : 0
 
   application       = var.application
   environment       = var.environment

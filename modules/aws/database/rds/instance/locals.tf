@@ -186,7 +186,7 @@ locals {
     "US7ASCII", "UTF8", "VN8MSWIN1258", "WE8ISO8859P1", "WE8ISO8859P15", "WE8ISO8859P9", "WE8MSWIN1252", "ZHS16GBK", "ZHT16HKSCS", "ZHT16MSWIN950", "ZHT32EUC",
   ]
   multi_tenant     = try(var.oracle.multi_tenant, false)
-  tenant_databases = try(var.oracle.tenant_databases, {})
+  tenant_databases = var.oracle == null ? {} : var.oracle.tenant_databases
   character_set    = try(coalesce(try(var.oracle.character_set, null), try(var.sql_server.collation, null)), null)
   nchar_set        = try(var.oracle.national_character_set, null)
   time_zone        = try(coalesce(try(var.sql_server.time_zone, null), try(var.db2.time_zone, null)), null)

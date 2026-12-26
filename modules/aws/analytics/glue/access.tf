@@ -262,7 +262,7 @@ locals {
       } if length(local.crawler_objects[label]) > 0 },
       { for sid in ["ReadQueues"] : sid => {
         effect     = "Allow"
-        actions    = ["sqs:ChangeMessageVisibility", "sqs:DeleteMessage", "sqs:GetQueueAttributes", "sqs:GetQueueUrl", "sqs:ListDeadLetterSourceQueues", "sqs:ListQueueTags", "sqs:ReceiveMessage"]
+        actions    = ["sqs:ChangeMessageVisibility", "sqs:DeleteMessage", "sqs:GetQueueAttributes", "sqs:GetQueueUrl", "sqs:ListDeadLetterSourceQueues", "sqs:ListQueueTags", "sqs:PurgeQueue", "sqs:ReceiveMessage", "sqs:SetQueueAttributes"]
         resources  = [for source in crawler.s3 : source.queue.arn if source.queue != null]
         conditions = []
       } if length([for source in crawler.s3 : source if source.queue != null]) > 0 },

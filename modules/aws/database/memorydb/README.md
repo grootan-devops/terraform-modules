@@ -29,7 +29,6 @@ a snapshot each day for 7 days, and a last snapshot when the cluster is deleted.
 | --- | --- | --- |
 | `subnet_ids` | `network/vpc` `subnet_ids` | A private tier in two zones or more |
 | `security_group_ids` | `network/security-group` `id` | Only the group of the app may connect, on port 6379 |
-| `notification_topic_arn` | `integration/sns` `arn` | Messages of MemoryDB itself |
 | `global.id` | `database/memorydb` `global_id` | Joins the cluster of another Region |
 | `kms_key_arn` | `security/kms` `arn` | Encrypts data and snapshots |
 | `alarms.sns_topic_arn` | `integration/sns` `arn` | Who gets the alarms |

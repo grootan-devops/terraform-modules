@@ -272,9 +272,9 @@ variable "flow_monitors" {
 }
 
 variable "flow_scope" {
-  description = "The scope says whose traffic flow_monitors can see. AWS allows one for each account and Region. null creates it only when flow_monitors has entries. arn uses the scope that exists already. {} creates it also without flow_monitors. targets are the accounts of a new scope: empty means this account in this Region; if you set it, list this account too. region is the Region of the provider if left out."
+  description = "The scope says whose traffic flow_monitors can see. AWS allows one for each account and Region. null creates it only when flow_monitors has entries. existing = { arn } uses the scope that exists already. {} creates it also without flow_monitors. targets are the accounts of a new scope: empty means this account in this Region; if you set it, list this account too. region is the Region of the provider if left out."
   type = object({
-    arn = optional(string, null)
+    existing = optional(object({ arn = string }), null)
     targets = optional(set(object({
       account_id = string
       region     = optional(string, null)
@@ -283,13 +283,13 @@ variable "flow_scope" {
   default = null
 
   validation {
-    condition     = try(var.flow_scope.arn, null) == null ? true : can(regex("^arn:aws[a-z-]*:networkflowmonitor:[a-z0-9-]+:[0-9]{12}:scope/[A-Za-z0-9-]+$", var.flow_scope.arn))
-    error_message = "flow_scope.arn must be the ARN of a Network Flow Monitor scope. Got \"${try(coalesce(var.flow_scope.arn, "null"), "null")}\"."
+    condition     = (var.flow_scope == null ? null : var.flow_scope.existing) == null ? true : can(regex("^arn:aws[a-z-]*:networkflowmonitor:[a-z0-9-]+:[0-9]{12}:scope/[A-Za-z0-9-]+$", var.flow_scope.existing.arn))
+    error_message = "flow_scope.existing.arn must be the ARN of a Network Flow Monitor scope. Got \"${try(var.flow_scope.existing.arn, "null")}\"."
   }
 
   validation {
-    condition     = try(var.flow_scope.arn, null) == null || try(length(var.flow_scope.targets), 0) == 0
-    error_message = "flow_scope.targets belongs to a new scope. With arn set, change the targets where that scope is created."
+    condition     = (var.flow_scope == null ? null : var.flow_scope.existing) == null || try(length(var.flow_scope.targets), 0) == 0
+    error_message = "flow_scope.targets belongs to a new scope. With existing set, change the targets where that scope is created."
   }
 
   validation {

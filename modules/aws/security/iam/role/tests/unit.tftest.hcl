@@ -2663,7 +2663,7 @@ run "access_grants_service" {
   }
 
   assert {
-    condition     = jsonencode(jsondecode(aws_iam_role.this.assume_role_policy).Statement[0].Action) == jsonencode(["sts:AssumeRole", "sts:SetSourceIdentity"]) && jsonencode(jsondecode(aws_iam_role.this.assume_role_policy).Statement[0].Principal) == jsonencode({ Service = ["access-grants.s3.amazonaws.com"] })
-    error_message = "S3 Access Grants also sets the source identity."
+    condition     = jsonencode(jsondecode(aws_iam_role.this.assume_role_policy).Statement[0].Action) == jsonencode(["sts:AssumeRole", "sts:SetSourceIdentity", "sts:SetContext"]) && jsonencode(jsondecode(aws_iam_role.this.assume_role_policy).Statement[0].Principal) == jsonencode({ Service = ["access-grants.s3.amazonaws.com"] })
+    error_message = "S3 Access Grants also sets the source identity, and the context for people of the company directory."
   }
 }

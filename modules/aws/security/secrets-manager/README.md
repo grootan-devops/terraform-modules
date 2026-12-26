@@ -21,7 +21,7 @@ after a delete. Nobody outside the account can read it.
 | `kms_key_arn` | `security/kms` `arn` | Encrypts the value |
 | `reader_arns` | `security/iam/role` `arn` | Roles of other accounts that may read it. Roles of this account use `reader_policy_json`, and `compute/ecs` adds the right by itself |
 | `writer_arns` | `security/iam/role` `arn` | Who may change it |
-| `rotation.lambda_arn` | `compute/lambda` `arn` | Changes the value regularly |
+| `rotation.lambda_arn` | `compute/lambda` `alias_arn` | Changes the value regularly |
 | `alerts[*].sns_topic_arn` | `integration/sns` `arn` | Who hears of a deletion or failed rotation |
 
 ## Used by

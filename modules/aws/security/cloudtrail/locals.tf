@@ -57,4 +57,9 @@ locals {
     access_key_created = { source = ["aws.iam"], "detail-type" = ["AWS API Call via CloudTrail"], detail = { eventName = ["CreateAccessKey"] } }
     key_deletion       = { source = ["aws.kms"], "detail-type" = ["AWS API Call via CloudTrail"], detail = { eventName = ["ScheduleKeyDeletion", "DisableKey"] } }
   }
+
+  log_role_trust = {
+    source_accounts = var.organization ? [] : [local.account_id]
+    source_arns     = var.organization ? ["arn:${data.aws_partition.current.partition}:cloudtrail:*:*:trail/${local.rendered_name}"] : []
+  }
 }

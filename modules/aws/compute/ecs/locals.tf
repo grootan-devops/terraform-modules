@@ -45,7 +45,7 @@ locals {
   }
 
   capacity_kinds   = { for name, provider in local.capacity_providers : name => provider.runs_on }
-  default_capacity = var.cluster_arn == null ? var.cluster.default_capacity : { fargate = { weight = 1, base = 0 } }
+  default_capacity = var.existing_cluster == null ? var.cluster.default_capacity : { fargate = { weight = 1, base = 0 } }
 
   service_containers = {
     for label, item in var.services : label => merge(
@@ -393,9 +393,9 @@ locals {
 
 locals {
   cluster = {
-    arn  = var.cluster_arn == null ? one(aws_ecs_cluster.this[*].arn) : var.cluster_arn
-    id   = var.cluster_arn == null ? one(aws_ecs_cluster.this[*].id) : var.cluster_arn
-    name = var.cluster_arn == null ? local.rendered_name : element(split("/", var.cluster_arn), -1)
+    arn  = var.existing_cluster == null ? one(aws_ecs_cluster.this[*].arn) : var.existing_cluster.arn
+    id   = var.existing_cluster == null ? one(aws_ecs_cluster.this[*].id) : var.existing_cluster.arn
+    name = var.existing_cluster == null ? local.rendered_name : element(split("/", var.existing_cluster.arn), -1)
   }
 
   capacity_providers = merge(
@@ -407,7 +407,7 @@ locals {
 
   default_kinds = distinct([for label in keys(var.cluster.default_capacity) : lookup(local.capacity_providers, label, { name = "unknown", runs_on = "unknown" }).runs_on])
 
-  shell_logs = var.cluster_arn != null ? var.cluster_details.shell_logs : var.cluster.shell_logs ? { log_group_arn = one(module.shell_log_group[*].arn), kms_key_arn = var.kms_key_arn } : null
+  shell_logs = var.existing_cluster != null ? var.cluster_details.shell_logs : var.cluster.shell_logs ? { log_group_arn = one(module.shell_log_group[*].arn), kms_key_arn = var.kms_key_arn } : null
 
   server_labels     = concat(keys(var.managed_servers), keys(var.own_servers))
   server_subnets    = { for label, servers in var.managed_servers : label => [for index in range(length(servers.subnet_ids)) : "${label}:${index}"] }

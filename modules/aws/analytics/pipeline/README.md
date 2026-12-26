@@ -14,7 +14,7 @@ With only the required inputs you get a workflow that runs your stages in order,
 | `glue_job = { name, arguments }` | Runs a Spark job: load, clean, join, check quality | Yes | `run_id`, `seconds` |
 | `glue_crawler = { name }` | Finds new tables and columns | Yes, looks every 30 seconds | `status` |
 | `athena = { query or saved_query, workgroup, database, catalog, parameters }` | Runs SQL on the tables | Yes | `query_id`, `scanned_bytes` |
-| `redshift = { sql, database, workgroup or cluster, secret_arn }` | Runs SQL in Redshift | Yes, looks every 15 seconds | `statement_id`, `rows` |
+| `redshift = { sql, database, workgroup or cluster, secret = { arn } }` | Runs SQL in Redshift | Yes, looks every 15 seconds | `statement_id`, `rows` |
 | `batch = { job_queue_arn, job_definition_arn, ... }` | Runs a long or big job in a container | Yes | `job_id` |
 | `ecs = { cluster_arn, task_definition_arn, ... }` | Runs one Fargate task | Yes | `task_arn` |
 | `pipeline = { arn, input }` | Runs another pipeline or state machine | Yes | Its output |
@@ -228,7 +228,7 @@ With `security/kms` and `execution_logs`, `query` or alarms, the key needs state
 | IAM | A role from your steps, with your boundary and policies, or your own role |
 | Public access | None |
 | High availability | Regional by AWS |
-| Secrets | Only ARNs: `redshift.secret_arn`, and the connection of `http` |
+| Secrets | Only ARNs: `redshift.secret`, and the connection of `http` |
 | Cost | By [state change](https://aws.amazon.com/step-functions/pricing/), mostly 5 to 20 for a run and 3 for each minute of waiting for an older run, and the jobs themselves. No fixed price |
 
 ### Alarms

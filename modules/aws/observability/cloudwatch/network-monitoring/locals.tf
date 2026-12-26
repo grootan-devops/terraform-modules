@@ -22,9 +22,9 @@ locals {
     }
   ]...)
 
-  create_flow_scope = var.flow_scope == null ? length(var.flow_monitors) > 0 : var.flow_scope.arn == null
+  create_flow_scope = var.flow_scope == null ? length(var.flow_monitors) > 0 : var.flow_scope.existing == null
 
-  flow_scope_arn = local.create_flow_scope ? coalesce(aws_networkflowmonitor_scope.this[0].scope_arn) : try(var.flow_scope.arn, null)
+  flow_scope_arn = local.create_flow_scope ? coalesce(aws_networkflowmonitor_scope.this[0].scope_arn) : try(var.flow_scope.existing.arn, null)
 
   flow_scope_targets = try(length(var.flow_scope.targets), 0) > 0 ? var.flow_scope.targets : [
     { account_id = data.aws_caller_identity.current.account_id, region = null }

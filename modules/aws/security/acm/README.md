@@ -116,7 +116,7 @@ Not covered: your own imported certificate, because its private key would have t
 
 | Kind | Key | When |
 | --- | --- | --- |
-| Alarm | `days_to_expiry` | Fewer than 30 days are left. AWS normally renews 60 days before the end |
+| Alarm | `days_to_expiry` | Fewer than 30 days are left. AWS renews a public certificate 45 days before the end, and a private one 60 days |
 | Alert | `expiring`, `expired` | The certificate ends soon, or has ended |
 | Alert | `action_required` | AWS cannot renew it, mostly because the validation record is gone |
 | Alert | `available` | It was issued or renewed |
@@ -148,7 +148,7 @@ These cannot be combined: `zone_id` with `dns_elsewhere`, `email` or `private_ca
 | `domain_name` | Main name, at most 64 characters. | `string` | `**Required**` | Yes |
 | `tags` | Extra tags, at most 46. | `map(string)` | `{}` | No |
 | `other_names` | More names. | `list(string)` | `[]` | No |
-| `validation` | `dns`, `dns_elsewhere` or `email`. | `string` | `"dns"` | No |
+| `validation` | `dns`, `dns_elsewhere` or `email`. **AWS ends `email` during 2027, also for renewals.** | `string` | `"dns"` | No |
 | `zone_id` | Zone for the validation records. **Needed with `dns`.** | `string` | `null` | No |
 | `other_zone_ids` | Name to zone, for names in another zone. | `map(string)` | `{}` | No |
 | `email_domain` | Domain that gets the mail. | `string` | `null` | No |

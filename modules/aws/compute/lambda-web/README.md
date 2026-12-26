@@ -238,7 +238,7 @@ These cannot be combined: `network` and an endpoint in more than one Region; `ex
 | `endpoints` | Label to `{ public = false, weights = {}, type = "HomeRegion", regions = [], max_environments, requests_per_second, description }`. | `map(object({...}))` | `{ live = {} }` | No |
 | `callers` | Label to one of `role_arns`, `account_ids`, `organization_id` and `cloudfront_distribution_arns`, with `endpoints = []`. | `map(object({...}))` | `{}` | No |
 | `network` | `{ subnet_ids, security_group_ids, ipv6 = false, operator_policy_arns = [] }` or `{ connector = { version_arn } }`. | `object({...})` | `null` | No |
-| `execution_role` | `{ managed_policy_arns = [], inline_policies = {} }` or `{ arn }`. | `object({...})` | `{}` | No |
+| `execution_role` | `{ managed_policy_arns = [], inline_policies = {} }` or `{ arn }`. | `object({...})` | `null` | No |
 | `permissions_boundary_arn` | Boundary of the roles. | `string` | `null` | No |
 | `logs` | `{ create = false, retention_in_days = 3, application_level = "INFO", system_level = "INFO" }`. | `object({...})` | `{}` | No |
 | `alarms` | `{ create = false, sns_topic_arn, disabled = [], thresholds = {} }`. | `object({...})` | `{}` | No |

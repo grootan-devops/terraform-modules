@@ -16,12 +16,13 @@ With only the required inputs you get a site for a private S3 bucket: HTTPS only
 
 | Input | From | What for |
 | --- | --- | --- |
-| `origins[*].domain_name` | `storage/s3/standard` `bucket_regional_domain_name`, `network/load-balancer` `dns_name` | Where the content comes from |
+| `origins[*].domain_name` | `storage/s3/standard` `bucket_regional_domain_name` | Where the content comes from. For a load balancer it is a name in its certificate, see [Origins](#origins) |
 | `origins[*].arn` | `network/load-balancer` `arn` | A private load balancer, reached without the internet |
 | `certificate_arn` | `security/acm` `arn` | HTTPS with your names. The certificate must be in `us-east-1` |
 | `web_acl_arn` | `network/waf` `arn` | Blocks attacks. The web ACL needs the scope `cloudfront` |
-| `logs.bucket_arn` | `storage/s3/standard` `arn` | A log of each request, in a bucket |
+| `logs.bucket.arn` | `storage/s3/standard` `ready` | A log of each request, in a bucket |
 | `realtime_logs[*].stream_arn` | `analytics/kinesis` `arn` | A log within seconds |
+| `realtime_logs[*].kms_key_arn` | `security/kms` `arn` | Writes to this encrypted stream. `analytics/kinesis` uses your key by default |
 | `kms_key_arn` | `security/kms` `arn` | Encrypts the log in CloudWatch |
 | `alarms.sns_topic_arn` | `integration/sns` `arn` | Who gets the alarms |
 
@@ -87,9 +88,11 @@ flowchart LR
 | `type` | For | Who else can reach it |
 | --- | --- | --- |
 | `s3` | A private bucket. Add the statement of the complete example to its policy | Nobody |
-| `lambda` | A function URL with `AWS_IAM`. `function_arn` gives this site the right to call it | Nobody |
+| `lambda` | A function URL with `AWS_IAM`. `function_arn` gives this site the right to call it. **A request with a body, such as a form, needs the header `x-amz-content-sha256`** with the SHA-256 of the body, or AWS answers 403. For a normal API take `private` or `web` | Nobody |
 | `private` | A load balancer or server without a public address. Its security group must let in the CloudFront prefix list | Nobody |
 | `web` | Any public HTTPS address, such as an API or another provider | **Everybody who knows the address** |
+
+**For a load balancer `domain_name` is a name in its certificate**, such as `api.example.com`. With `web` this name also needs a DNS record to the load balancer. The name that AWS gives it, `dns_name`, answers every visitor with 502, because it is not in the certificate.
 
 A bucket with your own KMS key also needs `kms:Decrypt` for `cloudfront.amazonaws.com` in the key policy, limited to the ARN of the site.
 
@@ -124,7 +127,7 @@ The domains of a tenant point to `routing_endpoints` of its connection group. **
 | Need | How |
 | --- | --- |
 | Create it in another account | `providers = { aws = aws.<alias> }` |
-| Use it from another account | `vpc_origin_id` and `vpc_origin_account_id` for a private origin of another account, shared with `security/ram` |
+| Use it from another account | `vpc_origin = { id, account_id }` for a private origin of another account, shared with `security/ram` |
 | Create it in another Region | CloudFront is global. **Certificate, web ACL, logs and alarms are always in us-east-1** |
 | Copy it to other Regions | Not needed. `origin_groups` answers from a second origin when the first fails |
 
@@ -210,7 +213,7 @@ These cannot be combined: `single_page_app` and pages for 403 or 404; `only` and
 | `edge_locations` | `all`, `most` or `cheapest`. | `string` | `"all"` | No |
 | `ipv6` | Also answer over IPv6. | `bool` | `true` | No |
 | `http_version` | `http2and3`, `http3`, `http2` or `http1.1`. | `string` | `"http2and3"` | No |
-| `origins` | Label to `{ type, domain_name, path, function_arn, arn, vpc_origin_id, vpc_origin_account_id, protocol = "https", http_port = 80, https_port = 443, ip_type, headers, client_certificate_arn, read_seconds = 30, keepalive_seconds = 5, complete_seconds, connect_attempts = 3, connect_seconds = 10, shield_region }`. | `map(object({...}))` | `**Required**` | Yes |
+| `origins` | Label to `{ type, domain_name, path, function_arn, arn, vpc_origin = { id, account_id }, protocol = "https", http_port = 80, https_port = 443, ip_type, headers, client_certificate_arn, read_seconds = 30, keepalive_seconds = 5, complete_seconds, connect_attempts = 3, connect_seconds = 10, shield_region }`. | `map(object({...}))` | `**Required**` | Yes |
 | `origin_groups` | Label to `{ first, second, on_status = [500, 502, 503, 504] }`. | `map(object({...}))` | `{}` | No |
 | `default_behavior` | `{ origin, methods, cache, forward, response_headers = "security", http = "redirect", compress = true, functions, lambda_functions, key_groups, field_encryption, realtime_logs, grpc = false }`. | `object({...})` | `{}` | No |
 | `behaviors` | List of the same, each with `path`. | `list(object({...}))` | `[]` | No |
@@ -225,16 +228,16 @@ These cannot be combined: `single_page_app` and pages for 403 or 404; `only` and
 | `error_pages` | Status to `{ page, status, cache_seconds = 10 }`. | `map(object({...}))` | `{}` | No |
 | `countries` | `{ only }` or `{ except }`. | `object({...})` | `{}` | No |
 | `web_acl_arn` | Web ACL with scope `cloudfront`. | `string` | `null` | No |
-| `client_certificates` | `{ bucket, key, region = "us-east-1", version, trust_store_id, mode = "required", show_ca_names = false, allow_expired = false }`. | `object({...})` | `null` | No |
+| `client_certificates` | `{ bucket, key, region = "us-east-1", version, trust_store = { id }, mode = "required", show_ca_names = false, allow_expired = false }`. | `object({...})` | `null` | No |
 | `connection_function` | `{ code, comment, key_value_store }`. | `object({...})` | `null` | No |
 | `cache_tag_header` | Header with tags for copies. | `string` | `null` | No |
-| `static_ips` | `{ ip_count = 21, id }`. **Very expensive.** | `object({...})` | `null` | No |
+| `static_ips` | `{ ip_count = 21, existing = { id } }`. **Very expensive.** | `object({...})` | `null` | No |
 | `staging` | This is the test copy of another site. | `bool` | `false` | No |
 | `rollout` | `{ staging_domain_name, percent = 5, header, value, sticky_seconds, enabled = true }`. | `object({...})` | `null` | No |
 | `tenant_parameters` | Name to `{ required = true, default, description }`. | `map(object({...}))` | `{}` | No |
 | `connection_groups` | Label to `{ ipv6 = true, static_ips_id, enabled = true }`. | `map(object({...}))` | `{}` | No |
 | `tenants` | Label to `{ domains, certificate_arn, managed_certificate = false, parameters, connection_group, web_acl_arn, without_waf = false, only_countries, enabled = true }`. | `map(object({...}))` | `{}` | No |
-| `logs` | `{ create = false, bucket_arn, prefix, format = "json", retention_in_days = 3 }`. | `object({...})` | `{}` | No |
+| `logs` | `{ create = false, bucket = { arn, prefix }, format = "json", retention_in_days = 3 }`. | `object({...})` | `{}` | No |
 | `encryption` | Of the logs in CloudWatch: `customer_key` or `aws_key`. | `string` | `"customer_key"` | No |
 | `kms_key_arn` | Your key in us-east-1 for these logs. | `string` | `null` | With such `logs` |
 | `realtime_logs` | Label to `{ stream_arn, sample_percent = 100, fields, kms_key_arn }`. **Paid.** | `map(object({...}))` | `{}` | No |

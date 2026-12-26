@@ -27,13 +27,25 @@ resource "aws_config_config_rule" "catalog" {
 }
 
 resource "aws_lambda_permission" "config" {
-  for_each = { for key, rule in var.rules : key => rule.lambda_function_arn if rule.lambda_function_arn != null }
+  for_each = { for key, rule in var.rules : key => rule.lambda_function_arn if rule.managed_rule == null && rule.policy == null }
 
   statement_id   = "${local.rendered_name}-config-${each.key}"
   action         = "lambda:InvokeFunction"
-  function_name  = each.value
+  function_name  = join(":", slice(split(":", each.value), 0, 7))
+  qualifier      = try(split(":", each.value)[7], null)
   principal      = "config.amazonaws.com"
   source_account = local.account_id
+}
+
+# Every account of the organization calls the function, so no source account can be named.
+resource "aws_lambda_permission" "organization" {
+  for_each = { for key, rule in var.organization_rules : key => rule.lambda_function_arn if rule.managed_rule == null && rule.policy == null }
+
+  statement_id  = "${local.rendered_name}-config-organization-${each.key}"
+  action        = "lambda:InvokeFunction"
+  function_name = join(":", slice(split(":", each.value), 0, 7))
+  qualifier     = try(split(":", each.value)[7], null)
+  principal     = "config.amazonaws.com"
 }
 
 resource "aws_config_config_rule" "own" {

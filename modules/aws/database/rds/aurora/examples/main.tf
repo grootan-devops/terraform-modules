@@ -286,7 +286,7 @@ module "orders_database" {
   proxy = {
     name                        = "shop-prod-orders"
     iam_users                   = ["orders_app"]
-    secrets                     = { reports = { arn = "arn:aws:secretsmanager:${local.region}:${local.account_id}:secret:shop-prod-reports-AbCdEf", iam_login = false } }
+    secrets                     = { reports = { arn = "arn:aws:secretsmanager:${local.region}:${local.account_id}:secret:shop-prod-reports-AbCdEf", iam_login = false, kms_key_arn = module.kms.arn } }
     subnet_ids                  = module.vpc.subnet_ids["database"]
     security_group_ids          = [module.proxy_security_group.id]
     managed_policy_arns         = ["arn:aws:iam::${local.account_id}:policy/company-baseline"]

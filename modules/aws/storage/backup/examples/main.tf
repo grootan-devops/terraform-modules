@@ -77,6 +77,24 @@ module "spare_vault" {
   kms_key_arn = module.kms_spare.arn
 }
 
+module "reports" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/s3/standard?ref=<version>"
+
+  application = "shop"
+  environment = "prod"
+  name        = "backup-reports"
+  encryption  = "aws_key"
+
+  policy_statements = {
+    BackupReports = {
+      actions           = ["s3:PutObject"]
+      resource_suffixes = ["/*"]
+      principals        = [{ type = "AWS", identifiers = [module.backup.reports_role_arn] }]
+      conditions        = [{ test = "StringEquals", variable = "s3:x-amz-acl", values = ["bucket-owner-full-control"] }]
+    }
+  }
+}
+
 module "backup" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/backup?ref=<version>"
 
@@ -91,7 +109,7 @@ module "backup" {
   plans = {
     databases = {
       schedules = {
-        daily   = { continuous = true, copy_to = { spare = { vault_arn = module.spare_vault.arn, keep_days = 14 } } }
+        daily   = { continuous = true, air_gapped = true, copy_to = { spare = { vault_arn = module.spare_vault.arn, keep_days = 14 } } }
         monthly = { every = "month", keep_days = 365, cold_after_days = 30 }
       }
       resources = { tags = { Backup = "database" } }
@@ -102,6 +120,9 @@ module "backup" {
       resources = { arns = ["arn:aws:elasticfilesystem:*:*:file-system/*"] }
     }
   }
+
+  air_gapped_vault = { min_days = 7, max_days = 35 }
+  reports          = { bucket_name = module.reports.name }
 
   restore_tests = {
     orders = { resource_type = "DynamoDB", every = "month" }

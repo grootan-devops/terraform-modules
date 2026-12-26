@@ -47,6 +47,11 @@ resource "aws_cloudfront_cache_policy" "this" {
       }
     }
   }
+
+  # The site stops using it first. AWS refuses to delete what a site still uses.
+  lifecycle {
+    create_before_destroy = true
+  }
 }
 
 resource "aws_cloudfront_origin_request_policy" "this" {
@@ -89,6 +94,11 @@ resource "aws_cloudfront_origin_request_policy" "this" {
         items = query_strings.value
       }
     }
+  }
+
+  # The site stops using it first. AWS refuses to delete what a site still uses.
+  lifecycle {
+    create_before_destroy = true
   }
 }
 
@@ -213,5 +223,10 @@ resource "aws_cloudfront_response_headers_policy" "this" {
       enabled       = true
       sampling_rate = server_timing_headers_config.value
     }
+  }
+
+  # The site stops using it first. AWS refuses to delete what a site still uses.
+  lifecycle {
+    create_before_destroy = true
   }
 }

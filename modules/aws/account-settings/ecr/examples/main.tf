@@ -53,7 +53,7 @@ module "ecr_settings" {
   name            = "registry"
   tags            = { Team = "platform" }
   blob_mounting   = true
-  ignore_pulls_by = ["arn:aws:iam::111122223333:role/image-scanner"]
+  ignore_pulls_by = { scanner = "arn:aws:iam::111122223333:role/image-scanner" }
 
   scanning = {
     type            = "ENHANCED"

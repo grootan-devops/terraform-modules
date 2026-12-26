@@ -280,21 +280,20 @@ variable "execution_role" {
     managed_policy_arns = optional(list(string), [])
     inline_policies     = optional(map(string), {})
   })
-  default  = {}
-  nullable = false
+  default = null
 
   validation {
-    condition     = try(var.execution_role.arn == null ? true : can(regex("^arn:aws[a-z-]*:iam::[0-9]{12}:role/.+$", var.execution_role.arn)) && length(var.execution_role.managed_policy_arns) + length(var.execution_role.inline_policies) == 0, false)
-    error_message = "execution_role.arn must be the ARN of an IAM role, and then managed_policy_arns and inline_policies must be empty: the module changes no role that it did not make."
+    condition     = var.execution_role == null ? true : (var.execution_role.arn == null) == (length(var.execution_role.managed_policy_arns) + length(var.execution_role.inline_policies) > 0) && (var.execution_role.arn == null || can(regex("^arn:aws[a-z-]*:iam::[0-9]{12}:role/.+$", var.execution_role.arn)))
+    error_message = "execution_role needs either arn, the ARN of an IAM role, or managed_policy_arns and inline_policies for the role of the module: it changes no role that it did not make."
   }
 
   validation {
-    condition     = alltrue([for arn in var.execution_role.managed_policy_arns : can(regex("^arn:aws[a-z-]*:iam::(aws|[0-9]{12}):policy/.+$", arn))])
+    condition     = alltrue([for arn in var.execution_role == null ? [] : var.execution_role.managed_policy_arns : can(regex("^arn:aws[a-z-]*:iam::(aws|[0-9]{12}):policy/.+$", arn))])
     error_message = "execution_role.managed_policy_arns must be ARNs of IAM policies."
   }
 
   validation {
-    condition     = alltrue([for name, policy in var.execution_role.inline_policies : name != "write-logs" && can(jsondecode(policy).Statement)])
+    condition     = alltrue([for name, policy in var.execution_role == null ? {} : var.execution_role.inline_policies : name != "write-logs" && can(jsondecode(policy).Statement)])
     error_message = "execution_role.inline_policies must be JSON policies with a Statement, and the name write-logs belongs to the module."
   }
 }

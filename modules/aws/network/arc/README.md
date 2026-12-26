@@ -21,6 +21,7 @@ With only the required inputs it creates nothing and costs nothing.
 | `region_switch_plans[*].workflows[*].steps.approval.role_arn` | `security/iam/role` `arn` | Who approves a step |
 | `region_switch_plans[*].workflows[*].steps.health_check.zone_id` | `network/route53/zone` `id` | Moves the DNS names to the other Region |
 | `region_switch_plans[*].report.bucket_name` | `storage/s3/standard` `name` | A report of each run, for an audit |
+| `region_switch_plans[*].report.kms_key_arn` | `security/kms` `arn` | The key of this bucket. Without it no report is written, and `storage/s3/standard` uses your key by default |
 | `zonal_autoshift[*].outcome_alarm_arns` | `observability/cloudwatch/alarm` `alarm_arns`, `network/load-balancer` `alarm_arns` | A practice run fails when one of them rings |
 | `zonal_autoshift[*].blocking_alarm_arns` | `observability/cloudwatch/alarm` `alarm_arns` | No practice run while one of them rings |
 | `routing_control_cluster.arn` | `network/arc` `cluster_arn` | One cluster for all apps |
@@ -183,7 +184,8 @@ Not covered: the readiness check of ARC. AWS closed it to new customers.
 - `quota_checks = "request"` also lets the plan ask AWS for higher quotas. `warn` only reads.
 - A trigger never starts by itself unless you write it.
 - EKS needs one more step: add `role_arns` to the access entries of both clusters, with the policy `AmazonArcRegionSwitchScalingPolicy`.
-- A report bucket in another account, or with your own key, must allow the role too.
+- A report bucket with your own key needs `report.kms_key_arn`. In another account the policies of the bucket and the key must allow the role too.
+- `rds_create_replica` for a database with your own key: AWS copies the key, but names no right for it. Add a policy with `kms:CreateGrant` and `kms:DescribeKey` on the key in `managed_policy_arns`.
 
 ### Baseline features
 

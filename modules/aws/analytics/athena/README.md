@@ -20,7 +20,7 @@ With only the required inputs you get a workgroup whose settings nobody can chan
 | `access.table_buckets[*].arn` | `storage/s3/table` `arn` | Tables of S3 Tables that people may read |
 | `access.table_buckets[*].kms_key_arn` | `security/kms` `arn` | Reads these encrypted tables |
 | `access.buckets[*].arn` | `storage/s3/standard` `arn` | Files of normal tables |
-| `data_catalogs[*].function_arn` | `compute/lambda` `arn` | Tables of another database |
+| `data_catalogs[*].function_arn` | `compute/lambda` `alias_arn` | Tables of another database |
 | `identity_center.instance_arn` | `security/iam/identity-center` `instance_arn` | People log in with their company account |
 | `identity_center.role.arn` | `security/iam/role` `arn` | The role for them |
 | `kms_key_arn` | `security/kms` `arn` | Encrypts the results |

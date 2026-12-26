@@ -197,14 +197,14 @@ variable "resolver_count_limit" {
 }
 
 variable "data_sources" {
-  description = "What the resolvers can use, by label. Set exactly one of: dynamodb (read_only = true allows no changes), lambda, aurora (Data API with a secret of yours; secret_kms_key_arn when your own key encrypts the secret), eventbridge, opensearch, http (sign = { service, actions, resource_arns } signs calls to an AWS API), bedrock, or none = true for a resolver that only runs code. The module makes a role for each one with rights only for these ARNs. managed_policy_arns adds rights, and role = { arn } uses your own role."
+  description = "What the resolvers can use, by label. Set exactly one of: dynamodb (read_only = true allows no changes; kms_key_arn is the key of the table, which database/dynamodb uses by default), lambda, aurora (Data API with a secret of yours; secret_kms_key_arn when your own key encrypts the secret), eventbridge, opensearch, http (sign = { service, actions, resource_arns } signs calls to an AWS API), bedrock, or none = true for a resolver that only runs code. The module makes a role for each one with rights only for these ARNs. managed_policy_arns adds rights, and role = { arn } uses your own role."
   type = map(object({
     description = optional(string, null)
-    dynamodb    = optional(object({ table_arn = string, read_only = optional(bool, false) }), null)
+    dynamodb    = optional(object({ table_arn = string, read_only = optional(bool, false), kms_key_arn = optional(string, null) }), null)
     lambda      = optional(object({ function_arn = string }), null)
     eventbridge = optional(object({ event_bus_arn = string }), null)
     opensearch  = optional(object({ domain_arn = string, endpoint = string }), null)
-    bedrock     = optional(object({ model_arns = list(string), guardrail_arns = optional(list(string), []) }), null)
+    bedrock     = optional(object({ model_arns = list(string), guardrail_arns = optional(list(string), []), guardrail_kms_key_arn = optional(string, null) }), null)
     aurora = optional(object({
       cluster_arn        = string
       secret_arn         = string
@@ -239,8 +239,8 @@ variable "data_sources" {
   }
 
   validation {
-    condition     = alltrue([for label, item in var.data_sources : try(item.dynamodb == null || can(regex("^arn:aws[a-z-]*:dynamodb:[a-z0-9-]+:[0-9]{12}:table/[A-Za-z0-9_.-]{3,255}$", item.dynamodb.table_arn)), false)])
-    error_message = "data_sources[*].dynamodb.table_arn must be the ARN of a table. Wrong: ${join(", ", [for label, item in var.data_sources : label if !try(item.dynamodb == null || can(regex("^arn:aws[a-z-]*:dynamodb:[a-z0-9-]+:[0-9]{12}:table/[A-Za-z0-9_.-]{3,255}$", item.dynamodb.table_arn)), false)])}."
+    condition     = alltrue([for label, item in var.data_sources : try(item.dynamodb == null || (can(regex("^arn:aws[a-z-]*:dynamodb:[a-z0-9-]+:[0-9]{12}:table/[A-Za-z0-9_.-]{3,255}$", item.dynamodb.table_arn)) && (item.dynamodb.kms_key_arn == null || can(regex("^arn:aws[a-z-]*:kms:[a-z0-9-]+:[0-9]{12}:key/.+$", item.dynamodb.kms_key_arn)))), false)])
+    error_message = "data_sources[*].dynamodb.table_arn must be the ARN of a table, and kms_key_arn the ARN of a KMS key. Wrong: ${join(", ", [for label, item in var.data_sources : label if !try(item.dynamodb == null || (can(regex("^arn:aws[a-z-]*:dynamodb:[a-z0-9-]+:[0-9]{12}:table/[A-Za-z0-9_.-]{3,255}$", item.dynamodb.table_arn)) && (item.dynamodb.kms_key_arn == null || can(regex("^arn:aws[a-z-]*:kms:[a-z0-9-]+:[0-9]{12}:key/.+$", item.dynamodb.kms_key_arn)))), false)])}."
   }
 
   validation {

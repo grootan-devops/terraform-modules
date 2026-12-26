@@ -37,7 +37,7 @@ locals {
   }
 
   single_disks    = var.single == null ? {} : var.data_disks
-  network_cards   = try(var.single.network_cards, {})
+  network_cards   = var.single == null ? {} : var.single.network_cards
   placement_group = var.placement.strategy != null ? one(aws_placement_group.this[*].name) : var.placement.group_name
 
   schedule_actions = {

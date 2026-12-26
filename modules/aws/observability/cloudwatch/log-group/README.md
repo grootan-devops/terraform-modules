@@ -19,9 +19,9 @@ With only the required inputs it creates a log group that is encrypted with your
 | Input | From | What for |
 | --- | --- | --- |
 | `kms_key_arn` | `security/kms` `arn` | Encrypts the log |
-| `subscription_filters[*].destination_arn` | `analytics/firehose` `arn`, `analytics/kinesis` `arn`, `compute/lambda` `arn`, `observability/cloudwatch/cross-account-observability` `log_receiver_arns` | Sends lines on as they arrive, also into another account |
+| `subscription_filters[*].destination_arn` | `analytics/firehose` `arn`, `analytics/kinesis` `arn`, `compute/lambda` `alias_arn`, `observability/cloudwatch/cross-account-observability` `log_receiver_arns` | Sends lines on as they arrive, also into another account. A function also needs `function = true` |
 | `subscription_filters[*].role_arn` | `security/iam/role` `arn` | Needed for Firehose and Kinesis, and for a receiver in another account that allows your whole organization |
-| `data_protection.audit_destinations.s3_bucket` | `storage/s3/standard` `name` | Report of masked data |
+| `data_protection.audit_destinations.s3_bucket` | `storage/s3/standard` `ready` | Report of masked data. The bucket needs `log_delivery = ["cloudwatch_delivery"]`, or its next apply stops the reports |
 | `alarms.sns_topic_arn` | `integration/sns` `arn` | Who gets the alarms |
 
 ## Used by
@@ -74,6 +74,7 @@ flowchart LR
 | `aws_cloudwatch_log_transformer.this[0]` | When asked | `transformer` |
 | `aws_cloudwatch_log_metric_filter.this["<key>"]` | One per entry | `metric_filters` |
 | `aws_cloudwatch_log_subscription_filter.this["<key>"]` | One per entry | `subscription_filters` |
+| `aws_lambda_permission.this["<key>"]` | One per entry with `function = true` | `subscription_filters` |
 | `aws_cloudwatch_log_data_protection_policy.this[0]` | When asked | `data_protection` |
 | `aws_cloudwatch_log_index_policy.this[0]` | When asked | `index_policy` |
 | `aws_cloudwatch_log_anomaly_detector.this[0]` | When asked | `anomaly_detector` |
@@ -237,7 +238,7 @@ The logs of an API from start to end, with everything around them. All names and
 | `producers` | Label to `{ service, source_accounts = [], source_arns = [] }`. | `map(object({...}))` | `{}` | No |
 | `log_streams` | Names of streams to create in advance. | `set(string)` | `[]` | No |
 | `metric_filters` | Label to `{ pattern, metric_name, metric_value, metric_namespace = "<application>-<environment>-<name>", default_value = null, dimensions = {}, unit = "None", apply_on_transformed_logs = false }`. | `map(object({...}))` | `{}` | No |
-| `subscription_filters` | Label to `{ destination_arn, filter_pattern = "", role_arn = null, distribution = null, emit_system_fields = null, apply_on_transformed_logs = false }`. At most 5. | `map(object({...}))` | `{}` | No |
+| `subscription_filters` | Label to `{ destination_arn, filter_pattern = "", role_arn = null, distribution = null, emit_system_fields = null, apply_on_transformed_logs = false, function = null }`. `function = true` for a Lambda function. At most 5. | `map(object({...}))` | `{}` | No |
 | `data_protection` | `{ create = false, description, data_identifiers = [], audit_destinations = {}, custom_data_identifiers = {} }`. | `object({...})` | `{}` | No |
 | `index_policy` | `{ create = false, fields = {} }`. A field is `{ type = "FIELD_INDEX" }` or `FACET`. | `object({...})` | `{}` | No |
 | `anomaly_detector` | `{ create = false, enabled = true, visibility_days = null, evaluation_frequency = null, filter_pattern = null }`. | `object({...})` | `{}` | No |

@@ -59,12 +59,21 @@ locals {
 
   source_statements = merge(
     {
-      for label, source in var.data_sources : label => [{
-        Sid      = "UseTable"
-        Effect   = "Allow"
-        Action   = source.dynamodb.read_only ? local.read_table : concat(local.read_table, local.write_table)
-        Resource = [source.dynamodb.table_arn, "${source.dynamodb.table_arn}/index/*"]
-      }] if source.dynamodb != null
+      for label, source in var.data_sources : label => concat(
+        [{
+          Sid      = "UseTable"
+          Effect   = "Allow"
+          Action   = source.dynamodb.read_only ? local.read_table : concat(local.read_table, local.write_table)
+          Resource = [source.dynamodb.table_arn, "${source.dynamodb.table_arn}/index/*"]
+        }],
+        [for key in [source.dynamodb.kms_key_arn] : {
+          Sid       = "UseKeyOfTable"
+          Effect    = "Allow"
+          Action    = ["kms:Decrypt"]
+          Resource  = [key]
+          Condition = { StringEquals = { "kms:EncryptionContext:aws:dynamodb:tableName" = split("/", source.dynamodb.table_arn)[1] } }
+        } if key != null],
+      ) if source.dynamodb != null
     },
     {
       for label, source in var.data_sources : label => [{
@@ -120,7 +129,7 @@ locals {
         Effect   = "Allow"
         Action   = source.http.sign.actions
         Resource = source.http.sign.resource_arns
-      }] if try(source.http.sign, null) != null
+      }] if source.http == null ? false : source.http.sign != null
     },
     {
       for label, source in var.data_sources : label => concat(
@@ -136,6 +145,12 @@ locals {
           Action   = ["bedrock:ApplyGuardrail"]
           Resource = source.bedrock.guardrail_arns
         }],
+        [for key in [source.bedrock.guardrail_kms_key_arn] : {
+          Sid      = "UseKeyOfGuardrail"
+          Effect   = "Allow"
+          Action   = ["kms:Decrypt"]
+          Resource = [key]
+        } if key != null],
       ) if source.bedrock != null
     },
   )

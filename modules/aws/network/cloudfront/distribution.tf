@@ -3,17 +3,18 @@
 resource "aws_cloudfront_distribution" "this" {
   count = local.standard ? 1 : 0
 
-  enabled                         = var.enabled
-  staging                         = var.staging
-  comment                         = local.comment
-  aliases                         = var.domain_names
-  default_root_object             = local.index_file
-  http_version                    = var.http_version
-  is_ipv6_enabled                 = var.ipv6
-  price_class                     = { all = "PriceClass_All", most = "PriceClass_200", cheapest = "PriceClass_100" }[var.edge_locations]
-  web_acl_id                      = var.web_acl_arn
-  anycast_ip_list_id              = local.static_ips_id
-  continuous_deployment_policy_id = var.rollout == null ? null : aws_cloudfront_continuous_deployment_policy.this[0].id
+  enabled             = var.enabled
+  staging             = var.staging
+  comment             = local.comment
+  aliases             = var.domain_names
+  default_root_object = local.index_file
+  http_version        = var.http_version
+  is_ipv6_enabled     = var.ipv6
+  price_class         = { all = "PriceClass_All", most = "PriceClass_200", cheapest = "PriceClass_100" }[var.edge_locations]
+  web_acl_id          = var.web_acl_arn
+  anycast_ip_list_id  = local.static_ips_id
+  # Empty text and an empty list turn these off again. Without a value the provider keeps what AWS has.
+  continuous_deployment_policy_id = var.rollout == null ? "" : aws_cloudfront_continuous_deployment_policy.this[0].id
   retain_on_delete                = var.keep_on_destroy
   wait_for_deployment             = true
   tags                            = local.tags
@@ -68,7 +69,7 @@ resource "aws_cloudfront_distribution" "this" {
           vpc_origin_id            = vpc_origin_config.value
           origin_read_timeout      = origin.value.read_seconds
           origin_keepalive_timeout = origin.value.keepalive_seconds
-          owner_account_id         = origin.value.vpc_origin_account_id
+          owner_account_id         = origin.value.vpc_origin == null ? null : origin.value.vpc_origin.account_id
         }
       }
 
@@ -117,14 +118,10 @@ resource "aws_cloudfront_distribution" "this" {
       realtime_log_config_arn    = default_cache_behavior.value.realtime_arn
       allowed_methods            = default_cache_behavior.value.allowed
       cached_methods             = length(default_cache_behavior.value.allowed) == 2 ? ["GET", "HEAD"] : ["GET", "HEAD", "OPTIONS"]
-      trusted_key_groups         = length(default_cache_behavior.value.key_group_ids) > 0 ? default_cache_behavior.value.key_group_ids : null
+      trusted_key_groups         = default_cache_behavior.value.key_group_ids
 
-      dynamic "grpc_config" {
-        for_each = default_cache_behavior.value.grpc ? [true] : []
-
-        content {
-          enabled = true
-        }
+      grpc_config {
+        enabled = default_cache_behavior.value.grpc
       }
 
       dynamic "function_association" {
@@ -165,12 +162,8 @@ resource "aws_cloudfront_distribution" "this" {
       cached_methods             = length(ordered_cache_behavior.value.allowed) == 2 ? ["GET", "HEAD"] : ["GET", "HEAD", "OPTIONS"]
       trusted_key_groups         = length(ordered_cache_behavior.value.key_group_ids) > 0 ? ordered_cache_behavior.value.key_group_ids : null
 
-      dynamic "grpc_config" {
-        for_each = ordered_cache_behavior.value.grpc ? [true] : []
-
-        content {
-          enabled = true
-        }
+      grpc_config {
+        enabled = ordered_cache_behavior.value.grpc
       }
 
       dynamic "function_association" {
@@ -226,7 +219,7 @@ resource "aws_cloudfront_distribution" "this" {
       mode = viewer_mtls_config.value.mode
 
       trust_store_config {
-        trust_store_id                 = viewer_mtls_config.value.trust_store_id != null ? viewer_mtls_config.value.trust_store_id : aws_cloudfront_trust_store.this[0].id
+        trust_store_id                 = viewer_mtls_config.value.trust_store != null ? viewer_mtls_config.value.trust_store.id : aws_cloudfront_trust_store.this[0].id
         advertise_trust_store_ca_names = viewer_mtls_config.value.show_ca_names
         ignore_certificate_expiry      = viewer_mtls_config.value.allow_expired
       }
@@ -288,6 +281,11 @@ resource "aws_cloudfront_continuous_deployment_policy" "this" {
         value  = var.rollout.value
       }
     }
+  }
+
+  # The site stops using it first. AWS refuses to delete what a site still uses.
+  lifecycle {
+    create_before_destroy = true
   }
 }
 

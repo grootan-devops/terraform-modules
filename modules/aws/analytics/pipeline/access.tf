@@ -15,7 +15,7 @@ locals {
 
   glue_arn     = "arn:${local.partition}:glue:${local.region}:${local.account_id}"
   batch_arn    = "arn:${local.partition}:batch:${local.region}:${local.account_id}"
-  redshift_dbs = { for key, step in local.allowed.redshift : key => step.redshift if step.redshift.secret_arn == null }
+  redshift_dbs = { for key, step in local.allowed.redshift : key => step.redshift if step.redshift.secret == null }
 
   policy_statements = merge(
     { for sid in ["LookForOlderRuns"] : sid => {
@@ -74,7 +74,7 @@ locals {
       resources = distinct(arns)
     } if length(arns) > 0 },
 
-    { for arns in [[for step in values(local.allowed.redshift) : step.redshift.secret_arn if step.redshift.secret_arn != null]] : "ReadRedshiftSecrets" => {
+    { for arns in [[for step in values(local.allowed.redshift) : step.redshift.secret.arn if step.redshift.secret != null]] : "ReadRedshiftSecrets" => {
       actions   = ["secretsmanager:GetSecretValue"]
       resources = distinct(arns)
     } if length(arns) > 0 },

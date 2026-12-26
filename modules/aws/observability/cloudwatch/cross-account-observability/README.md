@@ -119,7 +119,7 @@ What you can put in `share`, on both sides:
 | You need | Use | Works for |
 | --- | --- | --- |
 | To look at logs and metrics of other accounts | `sink` and `links`. Nothing is copied | Accounts, units and organizations, in one Region |
-| Log lines in a bucket or a tool, as they arrive | `log_receivers`, and `subscription_filters` there | Any account and **several organizations**, also from other Regions |
+| Log lines in a bucket or a tool, as they arrive | `log_receivers`, and `subscription_filters` there | Any account and **several organizations**. Call the module once in each Region that has logs: the receiver must be there, and its stream may be in another Region |
 | A copy of all logs in one account, without work in each account | `central_logs` | **One organization**, many Regions |
 
 **Receive logs.** Give the output `log_receiver_arns` to the other accounts. They set it as `destination_arn` in `subscription_filters` of

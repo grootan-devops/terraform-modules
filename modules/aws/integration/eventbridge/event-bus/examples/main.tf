@@ -59,7 +59,13 @@ module "kms" {
     failed-uploads = {
       principals = { Service = ["events.amazonaws.com"] }
       actions    = ["kms:Decrypt", "kms:GenerateDataKey"]
-      conditions = [{ test = "StringEquals", variable = "aws:SourceAccount", values = [local.account_id] }]
+      conditions = [{ test = "Bool", variable = "aws:PrincipalIsAWSService", values = ["true"] }]
+    }
+
+    subscriber-logs = {
+      principals = { Service = ["events.amazonaws.com", "delivery.logs.amazonaws.com"] }
+      actions    = ["kms:Decrypt", "kms:GenerateDataKey"]
+      conditions = [{ test = "StringLike", variable = "kms:EncryptionContext:SourceArn", values = ["arn:aws:logs:${local.region}:${local.account_id}:*"] }]
     }
 
     logs = {

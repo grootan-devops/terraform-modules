@@ -282,7 +282,7 @@ variable "metric_filters" {
 }
 
 variable "subscription_filters" {
-  description = "Subscription filters keyed by a stable key; each is named <application>-<environment>-<name>-<key>. destination_arn is a Kinesis stream, Firehose stream, Lambda function or CloudWatch Logs destination. role_arn is required for Kinesis and Firehose and must be null for Lambda; a Logs destination needs it only when it allows your account through its organization. Kinesis, Firehose and Lambda destinations must be in the caller's account; a Logs destination must be in the log group's Region. distribution applies to Kinesis destinations only. Needs log_group_class STANDARD. At most 5."
+  description = "Subscription filters keyed by a stable key; each is named <application>-<environment>-<name>-<key>. destination_arn is a Kinesis stream, Firehose stream, Lambda function or CloudWatch Logs destination. A Lambda function needs function = true, which lets CloudWatch Logs call it, or false when you gave this right yourself. role_arn is required for Kinesis and Firehose and must be null for Lambda; a Logs destination needs it only when it allows your account through its organization. Kinesis, Firehose and Lambda destinations must be in the caller's account; a Logs destination must be in the log group's Region. distribution applies to Kinesis destinations only. Needs log_group_class STANDARD. At most 5."
   type = map(object({
     destination_arn           = string
     filter_pattern            = optional(string, "")
@@ -290,6 +290,7 @@ variable "subscription_filters" {
     distribution              = optional(string, null)
     emit_system_fields        = optional(list(string), null)
     apply_on_transformed_logs = optional(bool, false)
+    function                  = optional(bool, null)
   }))
   default  = {}
   nullable = false

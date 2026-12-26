@@ -1147,7 +1147,7 @@ run "aws_key_and_own_parts" {
     placement            = { group_name = "close" }
     data_disks           = { files = { device_name = "/dev/sdf", size = 125, type = "st1" } }
     capacity_reservation = { ids = ["cr-0aaaaaaaaaaaaaaaa"] }
-    single               = { subnet_id = "subnet-0a1b2c3d4e5f60001", elastic_ip = { allocation_id = "eipalloc-0123456789abcdef0" }, final_snapshots = false, schedule = { stop = "cron(0 19 ? * MON-FRI *)" } }
+    single               = { subnet_id = "subnet-0a1b2c3d4e5f60001", elastic_ip = { existing = { allocation_id = "eipalloc-0123456789abcdef0" } }, final_snapshots = false, schedule = { stop = "cron(0 19 ? * MON-FRI *)" } }
   }
 
   assert {
@@ -1558,7 +1558,7 @@ run "refuses_bad_elastic_ip" {
   command   = plan
 
   variables {
-    single = { subnet_id = "subnet-0a1b2c3d4e5f60001", elastic_ip = { allocation_id = "x" } }
+    single = { subnet_id = "subnet-0a1b2c3d4e5f60001", elastic_ip = { existing = { allocation_id = "x" } } }
   }
 
   expect_failures = [var.single]

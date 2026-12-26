@@ -483,7 +483,7 @@ run "accepts_an_invitation" {
 
   variables {
     enabled                = false
-    accept_invitation_from = "arn:aws:detective:us-east-1:444455556666:graph:0123456789abcdef0123456789abcdef"
+    accept_invitation_from = { graph_arn = "arn:aws:detective:us-east-1:444455556666:graph:0123456789abcdef0123456789abcdef" }
   }
 
   assert {
@@ -510,7 +510,7 @@ run "rejects_an_invitation_from_an_account" {
   command = plan
 
   variables {
-    accept_invitation_from = "444455556666"
+    accept_invitation_from = { graph_arn = "444455556666" }
   }
 
   expect_failures = [var.accept_invitation_from]

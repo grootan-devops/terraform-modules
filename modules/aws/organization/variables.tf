@@ -273,7 +273,7 @@ variable "additional_policy_types" {
 }
 
 variable "delegated_administrators" {
-  description = "Member accounts that manage a service for the whole organization: label from accounts, or account ID, to service principals such as guardduty.amazonaws.com. The module switches on trusted access for them."
+  description = "Member accounts that manage a service for the whole organization: label from accounts, or account ID, to service principals such as config.amazonaws.com. The module switches on trusted access for them. Not for GuardDuty, Security Hub, Macie, Inspector and Detective: use delegated_admin_account_id of their module."
   type        = map(set(string))
   default     = {}
   nullable    = false
@@ -285,7 +285,7 @@ variable "delegated_administrators" {
 
   validation {
     condition     = alltrue([for services in values(var.delegated_administrators) : try(length(services) > 0 && alltrue([for service in services : can(regex("^[a-z0-9-]+(\\.[a-z0-9-]+)*\\.amazonaws\\.com$", service))]), false)])
-    error_message = "delegated_administrators values must be service principals such as guardduty.amazonaws.com. Invalid keys: ${join(", ", [for account, services in var.delegated_administrators : account if !try(length(services) > 0 && alltrue([for service in services : can(regex("^[a-z0-9-]+(\\.[a-z0-9-]+)*\\.amazonaws\\.com$", service))]), false)])}."
+    error_message = "delegated_administrators values must be service principals such as config.amazonaws.com. Invalid keys: ${join(", ", [for account, services in var.delegated_administrators : account if !try(length(services) > 0 && alltrue([for service in services : can(regex("^[a-z0-9-]+(\\.[a-z0-9-]+)*\\.amazonaws\\.com$", service))]), false)])}."
   }
 }
 

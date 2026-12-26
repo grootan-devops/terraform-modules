@@ -18,7 +18,7 @@ With only the required inputs you get three rule sets of AWS that block the usua
 | --- | --- | --- |
 | `association_arns` | `network/load-balancer` `arn`, `integration/api-gateway/rest` `stage_arn`, `integration/appsync/graphql` `arn`, `integration/appsync/events` `arn`, `security/cognito` `arn` | What it protects. CloudFront takes the `arn` of the web ACL itself |
 | `kms_key_arn` | `security/kms` `arn` | Encrypts the log |
-| `logs.destination.arn` | `analytics/firehose` `arn`, `storage/s3/standard` `arn` | The log somewhere else. Set `stream_name` or `bucket_name` there: the name must start with `aws-waf-logs-` |
+| `logs.destination.arn` | `analytics/firehose` `arn`, `storage/s3/standard` `ready` | The log somewhere else. Set `stream_name` or `bucket_name` there: the name must start with `aws-waf-logs-` |
 | `alarms.sns_topic_arn` | `integration/sns` `arn` | Who gets the alarms |
 
 ## Used by

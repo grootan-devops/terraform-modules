@@ -639,8 +639,8 @@ run "existing_cluster" {
   state_key = "existing_cluster"
 
   variables {
-    cluster_arn     = "arn:aws:ecs:us-east-1:111122223333:cluster/other"
-    cluster_details = { capacity_providers = { big = { name = "other-big", runs_on = "own_servers" } }, shell_logs = { log_group_arn = "arn:aws:logs:us-east-1:111122223333:log-group:/aws/ecs/other/shell", kms_key_arn = "arn:aws:kms:us-east-1:111122223333:key/22222222-2222-4222-8222-222222222222" } }
+    existing_cluster = { arn = "arn:aws:ecs:us-east-1:111122223333:cluster/other" }
+    cluster_details  = { capacity_providers = { big = { name = "other-big", runs_on = "own_servers" } }, shell_logs = { log_group_arn = "arn:aws:logs:us-east-1:111122223333:log-group:/aws/ecs/other/shell", kms_key_arn = "arn:aws:kms:us-east-1:111122223333:key/22222222-2222-4222-8222-222222222222" } }
     services = {
       web = {
         image        = "111122223333.dkr.ecr.us-east-1.amazonaws.com/shop/web:1.0"

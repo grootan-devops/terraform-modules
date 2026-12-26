@@ -902,3 +902,17 @@ run "rejects_central_logs_bad_filter" {
 
   expect_failures = [var.central_logs]
 }
+
+run "receiver_with_a_stream_in_another_region" {
+  command   = apply
+  state_key = "receiver-region"
+
+  variables {
+    log_receivers = { apps = { target_arn = "arn:aws:firehose:us-east-1:111122223333:deliverystream/logs", account_ids = ["444455556666"] } }
+  }
+
+  assert {
+    condition     = aws_cloudwatch_log_destination.this["apps"].target_arn == "arn:aws:firehose:us-east-1:111122223333:deliverystream/logs"
+    error_message = "The receiver is in the Region of the logs, and the stream may be in another one."
+  }
+}

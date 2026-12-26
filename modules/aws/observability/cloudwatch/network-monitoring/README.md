@@ -22,7 +22,7 @@ Shows if the network is the problem. It has three parts. **Each is off until you
 | --- | --- | --- |
 | `internet_monitors[*].resource_arns` | `network/vpc` `arn`, `network/cloudfront` `arn`, `network/load-balancer` `arn` | What your users reach |
 | `internet_monitors[*].s3_delivery.bucket_name` | `storage/s3/standard` `ready` | All measurements |
-| `flow_scope.arn` | `observability/cloudwatch/network-monitoring` `flow_scope_arn` | Uses the scope of another call |
+| `flow_scope.existing.arn` | `observability/cloudwatch/network-monitoring` `flow_scope_arn` | Uses the scope of another call |
 | `kms_key_arn` | `security/kms` `arn` | Encrypts the logs |
 | `alarms.sns_topic_arn` | `integration/sns` `arn` | Who gets the alarms |
 
@@ -30,7 +30,7 @@ Shows if the network is the problem. It has three parts. **Each is off until you
 
 | Output | Goes to |
 | --- | --- |
-| `flow_scope_arn` | `observability/cloudwatch/network-monitoring` `flow_scope.arn` |
+| `flow_scope_arn` | `observability/cloudwatch/network-monitoring` `flow_scope.existing.arn` |
 
 ## Values by environment
 
@@ -59,7 +59,7 @@ flowchart LR
 | `aws_internetmonitor_monitor.this["<key>"]` | One per entry | `internet_monitors` |
 | `aws_networkmonitor_monitor.this["<key>"]` | One per entry | `probe_monitors` |
 | `aws_networkmonitor_probe.this["<key>/<probe>"]` | One per probe | `probe_monitors[*].probes` |
-| `aws_networkflowmonitor_scope.this[0]` | If `flow_monitors` has entries, or with `flow_scope = {}`. Never with `flow_scope.arn` | `flow_scope`, `flow_monitors` |
+| `aws_networkflowmonitor_scope.this[0]` | If `flow_monitors` has entries, or with `flow_scope = {}`. Never with `flow_scope.existing.arn` | `flow_scope`, `flow_monitors` |
 | `aws_networkflowmonitor_monitor.this["<key>"]` | One per entry | `flow_monitors` |
 | `module.internet_monitor_log_group["<key>/<level>"]` (`observability/cloudwatch/log-group`) | Four for each internet monitor | `internet_monitors`, `internet_monitor_logs` |
 | `module.alarms`: `aws_cloudwatch_metric_alarm` | One per alarm | `alarms` |
@@ -129,8 +129,8 @@ the agent with Systems Manager on EC2 or as an add-on on EKS, and give the role 
 | --- | --- |
 | No flow monitors | Nothing. No scope is created, so this call disturbs no other |
 | One call has all flow monitors | Nothing. The scope comes with the first monitor and goes with the last |
-| Several calls have flow monitors | `flow_scope = {}` in one call. In the others `flow_scope = { arn = <flow_scope_arn of the first> }` |
-| Someone opened Network Flow Monitor in the console before | A scope exists: `flow_scope = { arn = "..." }` |
+| Several calls have flow monitors | `flow_scope = {}` in one call. In the others `flow_scope = { existing = { arn = <flow_scope_arn of the first> } }` |
+| Someone opened Network Flow Monitor in the console before | A scope exists: `flow_scope = { existing = { arn = "..." } }` |
 | Traffic of several accounts | `flow_scope = { targets = [...] }`, with this account in the list |
 
 **Get a message.** Use `alarms`, see [Alarms](#alarms). Internet Monitor also sends health events to EventBridge, with the
@@ -171,7 +171,7 @@ Every argument of the five resources in `hashicorp/aws` v6.75.0, and the input t
 | `aws_networkflowmonitor_scope` | `target` | `flow_scope.targets` |
 | | `tags` | Built from the name and `tags` |
 | `aws_networkflowmonitor_monitor` | `monitor_name`, `tags` | Built from the name, the key and `tags` |
-| | `scope_arn` | The new scope, or `flow_scope.arn` |
+| | `scope_arn` | The new scope, or `flow_scope.existing.arn` |
 | | `local_resource`, `remote_resource` | `flow_monitors[*].local`, `flow_monitors[*].remote` |
 | Both of Flow Monitor | `timeouts` | Not an input: the provider waits 30 minutes |
 | All | `region` | Not an input: the provider's Region |
@@ -262,7 +262,7 @@ scope. All names and IDs are placeholders.
 | `internet_monitors` | Label to `{ resource_arns, enabled = true, traffic_percentage = 100, max_city_networks = 100, health_event_thresholds = { availability = 95, performance = 95 }, s3_delivery = null }`. `resource_arns` takes 1 to 50. `s3_delivery` is `{ bucket_name, prefix = null, enabled = true }`. | `map(object({...}))` | `{}` | No |
 | `probe_monitors` | Label to `{ probes, aggregation_period = 60 }`. `probes` is label to `{ source_subnet_arn, destination, tcp_port = null, packet_size = 56 }`. `destination` is one IP address. | `map(object({...}))` | `{}` | No |
 | `flow_monitors` | Label to `{ local, remote = [] }`. At most 25 entries on each side. | `map(object({...}))` | `{}` | No |
-| `flow_scope` | `{ arn = null, targets = [] }`. `null` creates a scope only if `flow_monitors` has entries, `{}` creates it always, `arn` uses one that exists. A target is `{ account_id, region = null }`, at most 100. | `object({...})` | `null` | No |
+| `flow_scope` | `{ existing = null, targets = [] }`. `null` creates a scope only if `flow_monitors` has entries, `{}` creates it always, `existing = { arn }` uses one that exists. A target is `{ account_id, region = null }`, at most 100. | `object({...})` | `null` | No |
 | `internet_monitor_logs` | `{ retention_in_days = 3 }`. For the log groups of all internet monitors. | `object({...})` | `{}` | No |
 | `encryption` | `customer_key` or `aws_key`, for the log groups. | `string` | `"customer_key"` | No |
 | `kms_key_arn` | Your key for the log groups. Needed with `internet_monitors` while `encryption` is `customer_key`, not allowed with `aws_key`. | `string` | `null` | With `internet_monitors` |
@@ -292,7 +292,7 @@ scope. All names and IDs are placeholders.
 | `tags`, and everything not listed here | In place |
 | Stop S3 delivery | **Needs two applies:** first `s3_delivery.enabled = false`, then remove the block. Removing it at once changes nothing, and AWS keeps writing |
 | `source_subnet_arn`, a key of `probes` | Replaces that probe. It gets a new ID, so alarms on it need a change |
-| `flow_scope.arn` | Replaces the flow monitors. Going from a new scope to an ARN also deletes the scope of the module |
+| `flow_scope.existing.arn` | Replaces the flow monitors. Going from a new scope to an ARN also deletes the scope of the module |
 | Removing the last entry of `flow_monitors` | Deletes the scope too, unless `flow_scope = {}`. Set that if other calls use it |
 
 **Flow Monitor is slow.** AWS needs 20 to 30 minutes for a new scope and about 15 to delete a monitor.
@@ -342,7 +342,7 @@ Import: internet, probe and flow monitors by name, a probe by `<monitor name>,<p
 | `ServiceQuotaExceededException` for a probe | More than 4 probes from one subnet or 24 in one monitor | Ask AWS for more, or use a second monitor |
 | Packet loss is 100% | A firewall, network ACL or missing route | Test the same path from an instance in the subnet |
 | A subnet cannot be deleted | Network interfaces of the probes are still in it | Remove the probes first, and wait some minutes |
-| AWS refuses a second scope | This account has one in this Region | Pass its ARN as `flow_scope.arn`, or import it |
+| AWS refuses a second scope | This account has one in this Region | Pass its ARN as `flow_scope.existing.arn`, or import it |
 | "timeout while waiting" on the scope | AWS needed more than 30 minutes. The scope exists, but Terraform does not know it | Import it by its ID, then apply again |
 | The scope cannot be deleted | A monitor made elsewhere still uses it | Remove that monitor first |
 | A flow monitor has no data | No agent, or its role lacks the policy | See [Choosing inputs](#choosing-inputs) |

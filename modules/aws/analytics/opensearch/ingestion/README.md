@@ -28,6 +28,7 @@ With only the required inputs you get one pipeline with an address in your VPC, 
 | `sink.collection.endpoint` | `analytics/opensearch/serverless` `endpoint` | The address for it |
 | `sink.collection.name` | `analytics/opensearch/serverless` `name` | The name for its access rules |
 | `sink.domain.arn` | `analytics/opensearch/domain` `arn` | The same with own servers |
+| `sink.domain.endpoint` | `analytics/opensearch/domain` `endpoint` | The address for it |
 | `sink.s3.bucket_arn` | `storage/s3/standard` `arn` | A second copy in a bucket |
 | `sink.s3.kms_key_arn` | `security/kms` `arn` | Writes to this encrypted bucket |
 | `failed_records.bucket_arn` | `storage/s3/standard` `arn` | Records that OpenSearch refused |

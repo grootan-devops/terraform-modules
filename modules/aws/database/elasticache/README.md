@@ -25,7 +25,6 @@ with TLS. Your apps log in as the users you name, with IAM. AWS makes a backup e
 | `subnet_ids` | `network/vpc` `subnet_ids` | A private tier in two or three zones |
 | `security_group_ids` | `network/security-group` `id` | Only the groups of the apps may connect |
 | `users[*].password.secret_arn` | `security/secrets-manager` `arn` | Only for an app that cannot log in with IAM |
-| `notification_topic_arn` | `integration/sns` `arn` | Messages of ElastiCache itself |
 | `global.id` | `database/elasticache` `global_id` | Joins the cache of another Region |
 | `kms_key_arn` | `security/kms` `arn` | Encrypts data and backups |
 | `alarms.sns_topic_arn` | `integration/sns` `arn` | Who gets the alarms |

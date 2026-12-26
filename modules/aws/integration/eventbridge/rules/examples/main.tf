@@ -53,7 +53,7 @@ locals {
       events-sends-to-queues = {
         principals = { Service = ["events.amazonaws.com"] }
         actions    = ["kms:Decrypt", "kms:GenerateDataKey"]
-        conditions = [{ test = "StringLike", variable = "kms:EncryptionContext:aws:sqs:arn", values = ["arn:aws:sqs:${region}:${local.account_id}:shop-prod-*"] }]
+        conditions = [{ test = "Bool", variable = "aws:PrincipalIsAWSService", values = ["true"] }]
       }
 
       events-sends-to-topics = {

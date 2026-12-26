@@ -8,8 +8,8 @@ resource "aws_cloudwatch_log_destination" "this" {
 
   lifecycle {
     precondition {
-      condition     = split(":", each.value.target_arn)[3] == data.aws_region.current.region && split(":", each.value.target_arn)[4] == data.aws_caller_identity.current.account_id
-      error_message = "log_receivers[\"${each.key}\"].target_arn must be a stream of this account ${data.aws_caller_identity.current.account_id} in ${data.aws_region.current.region}. Got ${each.value.target_arn}."
+      condition     = split(":", each.value.target_arn)[4] == data.aws_caller_identity.current.account_id
+      error_message = "log_receivers[\"${each.key}\"].target_arn must be a stream of this account ${data.aws_caller_identity.current.account_id}. Got ${each.value.target_arn}."
     }
   }
 }

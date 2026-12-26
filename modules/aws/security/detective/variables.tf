@@ -129,12 +129,12 @@ variable "auto_enable_new_accounts" {
 }
 
 variable "accept_invitation_from" {
-  description = "In a member account outside the organization: ARN of the graph whose invitation this account accepts, from the output arn there. It may then see the activity of this account."
-  type        = string
+  description = "In a member account outside the organization, as { graph_arn }: the graph whose invitation this account accepts, from the output arn there. It may then see the activity of this account."
+  type        = object({ graph_arn = string })
   default     = null
 
   validation {
-    condition     = var.accept_invitation_from == null ? true : can(regex("^arn:aws[a-z-]*:detective:[a-z0-9-]+:[0-9]{12}:graph:[0-9a-f]{32}$", var.accept_invitation_from))
-    error_message = "accept_invitation_from must be the ARN of a Detective graph. Got \"${coalesce(var.accept_invitation_from, "null")}\"."
+    condition     = var.accept_invitation_from == null ? true : can(regex("^arn:aws[a-z-]*:detective:[a-z0-9-]+:[0-9]{12}:graph:[0-9a-f]{32}$", var.accept_invitation_from.graph_arn))
+    error_message = "accept_invitation_from.graph_arn must be the ARN of a Detective graph. Got \"${var.accept_invitation_from == null ? "null" : var.accept_invitation_from.graph_arn}\"."
   }
 }

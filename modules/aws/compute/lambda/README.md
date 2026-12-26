@@ -30,6 +30,7 @@ With only the required inputs you get a function on `arm64` with 128 MB, a small
 | `deployer.artifacts.bucket_arn` | `storage/s3/standard` `arn` | The pipeline may write there |
 | `deployer.repository_arn.arn` | `compute/ecr` `arns` | The pipeline may push images there |
 | `file_system.bucket_arn` | `storage/s3/standard` `arn` | Reads big files of S3 Files directly from the bucket |
+| `file_system.bucket_kms_key_arn` | `security/kms` `arn` | The key of this bucket. Without it AWS reads the slow way, and says nothing |
 | `kms_key_arn` | `security/kms` `arn` | Encrypts code, settings and logs |
 | `alarms.sns_topic_arn` | `integration/sns` `arn` | Who gets the alarms |
 | `alerts[*].sns_topic_arn` | `integration/sns` `arn` | Who hears of a failed release |
@@ -38,8 +39,8 @@ With only the required inputs you get a function on `arm64` with 128 MB, a small
 
 | Output | Goes to |
 | --- | --- |
-| `alias_arn` | 12 inputs of other modules, such as `analytics/firehose` `processing.lambda.arn`, `analytics/pipeline` `stages[*].steps[*].lambda.arn`, `integration/api-gateway/http` `routes[*].lambda.arn`, `integration/api-gateway/rest` `functions[*].arn`, `integration/eventbridge/event-bus` `subscribers[*].target_arn`, `integration/eventbridge/pipe` `enrichment.arn`, `integration/eventbridge/pipe` `target.arn`, `integration/eventbridge/scheduler` `schedules[*].target.arn`. All are in `catalog.json` |
-| `arn` | 16 inputs of other modules, such as `ai/agentcore/agent` `gateway.targets[*].lambda.arn`, `ai/agentcore/gateway` `interceptors.request.function_arn`, `ai/agentcore/gateway` `targets[*].lambda.arn`, `analytics/athena` `data_catalogs[*].function_arn`, `analytics/redshift` `data_access.function_arns`, `integration/appsync/events` `authentication[*].function_arn`, `integration/appsync/events` `data_sources[*].lambda.function_arn`, `integration/appsync/graphql` `data_sources[*].lambda.function_arn`. All are in `catalog.json` |
+| `alias_arn` | 24 inputs of other modules, such as `ai/agentcore/agent` `gateway.targets[*].lambda.arn`, `ai/agentcore/gateway` `interceptors.request.function_arn`, `ai/agentcore/gateway` `targets[*].lambda.arn`, `analytics/athena` `data_catalogs[*].function_arn`, `analytics/firehose` `processing.lambda.arn`, `analytics/pipeline` `stages[*].steps[*].lambda.arn`, `integration/api-gateway/http` `routes[*].lambda.arn`, `integration/api-gateway/rest` `functions[*].arn`. All are in `catalog.json` |
+| `arn` | `analytics/redshift` `data_access.function_arns`, `integration/step-functions` `access.functions`, `management/appconfig` `profiles[*].validator_function.arn`, `network/client-vpn` `client_connect.lambda_arn` |
 | `role_arn` | `analytics/kinesis` `consumers[*].principal_arns`, `integration/ses/sending` `senders[*].arns`, `storage/efs` `clients[*].role_arns` |
 
 ## Values by environment
@@ -106,7 +107,8 @@ flowchart LR
 A release by the pipeline, with the role in `deployer_role_arn`:
 
 ```bash
-aws lambda update-function-code --function-name shop-prod-orders --s3-bucket shop-prod-code --s3-key shop-prod-orders/1.2.0.zip
+aws lambda update-function-code --function-name shop-prod-orders --s3-bucket shop-prod-code --s3-key shop-prod-orders/1.2.0.zip \
+  --source-kms-key-arn arn:aws:kms:eu-west-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e   # your key. Left out, AWS encrypts the code with a key of its own
 aws lambda wait function-updated-v2 --function-name shop-prod-orders
 version=$(aws lambda publish-version --function-name shop-prod-orders --query Version --output text)
 aws lambda wait published-version-active --function-name shop-prod-orders --qualifier "$version"
@@ -328,7 +330,8 @@ Lambda sends events only for durable runs: `RUNNING`, `SUCCEEDED`, `STOPPED`, `F
 | `application`, `environment`, `name`, `tenant_isolation`, zip to image or back, adding or removing `durable`, `capacity_provider` or `gpu_memory` | A new function. **With a pipeline it starts with the first code**, so release again |
 | `code.managed_by` | A new function, unless you move the state first |
 | `release` on, off or changed | The function and the alias stay. Do it while no release runs |
-| `architecture`, `encryption` or `kms_key_arn` with a pipeline | Terraform loads the first code again as the newest code. The alias stays on your release. Release again |
+| `architecture` with a pipeline | Terraform loads the first code again as the newest code. The alias stays on your release. Release again |
+| `encryption` or `kms_key_arn` with a pipeline | The settings and logs get the new key at once. The code gets it with your next release, in `--source-kms-key-arn` |
 | `arn`, `start`, `topic` or `brokers` of a source | A new mapping. With `TRIM_HORIZON` it reads the stream from its start |
 | `runtime_updates.mode = "Manual"` | Blocks a new `runtime`. Set `Auto` first |
 | A layer | A new version. Functions that use the old one go on |
@@ -405,7 +408,7 @@ These cannot be together in one function: `snap_start` with `provisioned_concurr
 | `application_signals_layer_arn` | ARN of the OpenTelemetry layer of AWS for your Region and language. It turns on CloudWatch Application Signals, for a price. Null turns it off. | `string` | `null` | No |
 | `tracing` | Sends traces to X-Ray, for a price. | `bool` | `false` | No |
 | `network` | Puts the function into a VPC: subnet_ids (1 to 16), security_group_ids (1 to 5), ipv6, and multi_az, which asks for two zones. It then has no internet without a NAT gateway. Null runs it outside a VPC. | `object({...})` | `null` | No |
-| `file_system` | Mounts one file system: arn of an access point of EFS or of S3 Files, path below /mnt/, read_only, and bucket_arn of S3 Files for fast reads directly from the bucket. Needs network. | `object({...})` | `null` | No |
+| `file_system` | Mounts one file system: arn of an access point of EFS or of S3 Files, path below /mnt/, read_only, and for S3 Files bucket_arn and bucket_kms_key_arn, for fast reads directly from the bucket. Needs network. | `object({...})` | `null` | No |
 | `capacity_provider` | Runs the function on EC2 servers that Lambda manages (Lambda Managed Instances), which cost money all the time. arn of an existing capacity provider, or create to make one: subnet_ids, security_group_ids, max_vcpus (2 to 15000), instance_types or excluded_instance_types, and cpu_target in percent. memory_per_vcpu (2 to 8 GiB), max_concurrency for each copy, min_copies, max_copies, and gpu_memory in GiB. Adding it makes a new function. | `object({...})` | `null` | No |
 | `event_sources` | Label to a source that Lambda reads for you. type: sqs, dynamodb, kinesis, msk, kafka (your own servers), mq or documentdb. See Event sources in the README for the fields of each type. | `map(object({...}))` | `{}` | No |
 | `async` | What happens to calls that do not wait for an answer: max_age_seconds (60 to 21600), retries (0 to 2), on_failure and on_success, each with arn and, if it has another key than the module, kms_key_arn. Both take a standard SQS queue, a standard SNS topic, a function or an event bus, and on_failure also a bucket. Null leaves what AWS does. | `object({...})` | `null` | No |

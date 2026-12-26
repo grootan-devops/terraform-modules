@@ -281,6 +281,7 @@ Without `events` you get the two that failed.
 | Change | What happens |
 | --- | --- |
 | `application`, `environment`, `name`, `ip_family`, `service_cidr`, `encryption`, `kms_key_arn` | **The plan stops**, because AWS would make a new, empty cluster |
+| Taking away `event_ttl`, `node_ports`, `finished_pods` or `pack_nodes` of `control_plane` | **Nothing changes in AWS.** Write the value that you want in its place |
 | `kubernetes_version` | The control plane first, then the network add-ons, the nodes and the other add-ons. One version at a time |
 | One entry in `instance_types`, `disk`, `metadata`, `user_data` | New nodes step by step |
 | `ami_type`, `spot`, `subnet_ids`, or a change of several `instance_types` of a group | AWS deletes the group and makes it again. **Add a new group first, move the pods, then remove the old one** |

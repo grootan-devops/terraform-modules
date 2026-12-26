@@ -186,7 +186,7 @@ variable "https_delivery" {
 }
 
 variable "publishers" {
-  description = "AWS services that may send to the topic, by your own label (lowercase letters and digits): the ARN of an S3 bucket of this account, CloudWatch alarm, Backup vault, CloudTrail trail, RDS resource, SES identity or budget. * is allowed in the last part, such as alarm:*. For other services, such as EventBridge, use policy_statements. Needs customer_key."
+  description = "AWS services that may send to the topic, by your own label (lowercase letters and digits): the ARN of an S3 bucket of this account, CloudWatch alarm, Backup vault, CloudTrail trail, RDS resource, SES configuration set (events of integration/ses/sending) or budget. * is allowed in the last part, such as alarm:*. For other services, such as EventBridge, use policy_statements. Needs customer_key."
   type        = map(string)
   default     = {}
   nullable    = false
@@ -198,7 +198,7 @@ variable "publishers" {
 
   validation {
     condition     = alltrue([for arn in values(var.publishers) : can(regex(local.publisher_pattern, arn))])
-    error_message = "publishers must be ARNs of an S3 bucket, CloudWatch alarm, Backup vault, CloudTrail trail, RDS resource, SES identity or budget. For other services use policy_statements. Invalid labels: ${join(", ", [for label, arn in var.publishers : label if !can(regex(local.publisher_pattern, arn))])}."
+    error_message = "publishers must be ARNs of an S3 bucket, CloudWatch alarm, Backup vault, CloudTrail trail, RDS resource, SES configuration set or identity, or budget. For other services use policy_statements. Invalid labels: ${join(", ", [for label, arn in var.publishers : label if !can(regex(local.publisher_pattern, arn))])}."
   }
 
   validation {

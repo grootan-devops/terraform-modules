@@ -22,7 +22,7 @@ So it works with groups that come from Okta or Entra ID, and with permission set
 | Input | From | What for |
 | --- | --- | --- |
 | `accounts[*]` | `organization` `account_ids` | Names for the accounts, so that `account_access` is easy to read |
-| `kms_key_arn` | `security/kms` `arn` | Encrypts names, mail addresses and groups |
+| `kms_key_arn` | `security/kms` `arn` | Encrypts the log of `sync_error_logs`. The users and groups themselves have a key of AWS |
 
 ## Used by
 

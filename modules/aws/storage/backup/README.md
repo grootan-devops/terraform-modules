@@ -18,7 +18,7 @@ With only the required inputs you get an empty vault with your key, from which n
 | --- | --- | --- |
 | `plans[*].schedules[*].copy_to[*].vault_arn` | `storage/backup` `arn` | A copy in another Region or account |
 | `plans[*].resources.arns` | `database/rds/aurora` `arn`, `database/rds/instance` `arn`, `database/dynamodb` `arn`, `storage/efs` `arn` | What is backed up. By `tags` is easier |
-| `reports.bucket_name` | `storage/s3/standard` `name` | A list of all backups, for an audit |
+| `reports.bucket_name` | `storage/s3/standard` `name` | A list of all backups, for an audit. The bucket must let `reports_role_arn` in, see [Reports](#reports) |
 | `kms_key_arn` | `security/kms` `arn` | Encrypts the backups |
 | `alarms.sns_topic_arn` | `integration/sns` `arn` | Who gets the alarms |
 | `alerts[*].sns_topic_arn` | `integration/sns` `arn` | Who hears of a failed backup |
@@ -91,7 +91,7 @@ Each plan has one schedule named `daily` until you write your own. All fields ar
 | `cold_after_days` | - | Move to cheaper storage. `keep_days` must be at least 90 more. Only some services can do this |
 | `continuous` | `false` | Go back to any second (RDS, Aurora, S3, SAP HANA). At most 35 days |
 | `copy_to` | `{}` | Label to `{ vault_arn, keep_days, cold_after_days }`. `keep_days` is that of the schedule if you leave it out |
-| `air_gapped` | `false` | Also into the vault of `air_gapped_vault` |
+| `air_gapped` | `false` | A second backup in the vault of `air_gapped_vault`, as long as `keep_days`. AWS copies nothing there that is encrypted with a key of AWS, such as `aws/ebs` or `aws/rds` |
 | `start_within_minutes`, `finish_within_minutes` | `480`, `10080` | The job fails when it is later |
 | `tags` | `{}` | Extra tags of the backups |
 
@@ -112,6 +112,25 @@ Do not select the same resource in both ways, or you pay for two backups.
 | `lock` with `governance` | Also administrators, until somebody with `backup:DeleteBackupVaultLockConfiguration` removes the lock | Yes |
 | `lock` with `compliance` | Everybody, also the root user and AWS | **Never, after `grace_days`. You pay for the backups until their end.** Needs `cannot_be_undone = true` |
 | `air_gapped_vault` | Also the loss of the whole account: the vault is always locked and can be shared with `security/ram` | No, while it has backups |
+
+### Reports
+
+`reports` puts a list of all backups into a bucket each day. AWS writes it with a role of its own, which it makes with the first report plan. The bucket must let this role in, or **no report arrives and nothing says so**:
+
+```hcl
+encryption = "aws_key"
+
+policy_statements = {
+  BackupReports = {
+    actions           = ["s3:PutObject"]
+    resource_suffixes = ["/*"]
+    principals        = [{ type = "AWS", identifiers = [module.backup.reports_role_arn] }]
+    conditions        = [{ test = "StringEquals", variable = "s3:x-amz-acl", values = ["bucket-owner-full-control"] }]
+  }
+}
+```
+
+The output waits for the report plan, so the first apply works. With a key of yours the role also needs `kms:GenerateDataKey` in the key policy, which you can add only after the role exists.
 
 ### Restore tests
 
@@ -252,5 +271,6 @@ These cannot be combined: `existing_vault` with `lock`, `accept_copies_from` or 
 | `plan_arns` | Name of each plan to its ARN. | No |
 | `role_arn` | Role that makes the backups. Null without plans and restore tests. | No |
 | `air_gapped_vault_arn` | Null without one. | No |
+| `reports_role_arn` | Role of AWS that writes the reports, for the policy of the bucket. Null without `reports`. | No |
 | `alarm_arns` | Alarm key to ARN. | No |
 | `alert_rule_arns` | Label of each alert to the ARN of its rule. | No |

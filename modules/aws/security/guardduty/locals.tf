@@ -62,5 +62,6 @@ locals {
     medium        = { "detail-type" = ["GuardDuty Finding"], detail = { severity = [{ numeric = [">=", 4, "<", 7] }] } }
     low           = { "detail-type" = ["GuardDuty Finding"], detail = { severity = [{ numeric = ["<", 4] }] } }
     infected_file = { "detail-type" = ["GuardDuty Malware Protection Object Scan Result"], detail = { scanResultDetails = { scanResultStatus = ["THREATS_FOUND"] } } }
+    scan_stopped  = { "detail-type" = ["GuardDuty Malware Protection Resource Status Error"] }
   }
 }

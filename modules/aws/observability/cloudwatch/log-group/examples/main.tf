@@ -197,6 +197,13 @@ module "log_group" {
       role_arn        = module.send_logs_role.arn
     }
 
+    # function = true lets CloudWatch Logs call the function.
+    error_notes = {
+      destination_arn = "arn:aws:lambda:us-east-1:111122223333:function:orders-prod-error-notes:live"
+      function        = true
+      filter_pattern  = "{ $.level = \"FATAL\" }"
+    }
+
     live_errors = {
       destination_arn           = module.live.arn
       role_arn                  = module.send_logs_role.arn

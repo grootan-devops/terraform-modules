@@ -98,7 +98,7 @@ run "every_feature" {
     origins = {
       files = { type = "s3", domain_name = "files.s3.eu-west-1.amazonaws.com", shield_region = "eu-west-1" }
       api   = { type = "private", domain_name = "api.example.com", arn = "arn:aws:elasticloadbalancing:eu-west-1:111122223333:loadbalancer/app/a/0", protocol = "http", http_port = 8080 }
-      other = { type = "private", domain_name = "b.example.com", vpc_origin_id = "vo_1", vpc_origin_account_id = "444455556666" }
+      other = { type = "private", domain_name = "b.example.com", vpc_origin = { id = "vo_1", account_id = "444455556666" } }
       func  = { type = "lambda", domain_name = "a.lambda-url.eu-central-1.on.aws", function_arn = "arn:aws:lambda:eu-central-1:111122223333:function:f" }
       shop  = { type = "web", domain_name = "shop.example.org", path = "/v1", headers = { X-Origin = "a" }, client_certificate_arn = "arn:aws:acm:us-east-1:111122223333:certificate/a", complete_seconds = 60, ip_type = "dualstack" }
     }
@@ -183,7 +183,7 @@ run "single_page_app_to_a_bucket" {
 
   variables {
     single_page_app = true
-    logs            = { create = true, bucket_arn = "arn:aws:s3:::logs", prefix = "site", format = "parquet" }
+    logs            = { create = true, bucket = { arn = "arn:aws:s3:::logs", prefix = "site" }, format = "parquet" }
     rollout         = { staging_domain_name = "d9.cloudfront.net", header = "aws-cf-cd-test", value = "1" }
   }
 
@@ -771,7 +771,7 @@ run "connection_function_store_fails" {
   command = plan
 
   variables {
-    client_certificates = { trust_store_id = "ts" }
+    client_certificates = { trust_store = { id = "ts" } }
     connection_function = { code = "x", key_value_store = "x" }
   }
 
@@ -1003,4 +1003,24 @@ run "alarms_threshold_fails" {
   }
 
   expect_failures = [var.alarms]
+}
+
+run "what_is_off_is_sent_as_off" {
+  command   = apply
+  state_key = "off"
+
+  assert {
+    condition     = aws_cloudfront_distribution.this[0].continuous_deployment_policy_id == "" && !aws_cloudfront_distribution.this[0].default_cache_behavior[0].grpc_config[0].enabled && length(aws_cloudfront_distribution.this[0].default_cache_behavior[0].trusted_key_groups) == 0
+    error_message = "Without a value the provider keeps an old rollout, gRPC and signed links."
+  }
+}
+
+run "lambda_origin_without_function_fails" {
+  command = plan
+
+  variables {
+    origins = { func = { type = "lambda", domain_name = "a.lambda-url.eu-central-1.on.aws" } }
+  }
+
+  expect_failures = [var.origins]
 }

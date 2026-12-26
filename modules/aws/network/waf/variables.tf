@@ -54,7 +54,7 @@ variable "tags" {
 }
 
 variable "scope" {
-  description = "regional for load balancers, API Gateway, AppSync, Cognito and Amplify. cloudfront for CloudFront, with a provider in us-east-1. A change makes a new web ACL."
+  description = "regional for load balancers, API Gateway, AppSync and Cognito. cloudfront for CloudFront and Amplify, with a provider in us-east-1. A change makes a new web ACL."
   type        = string
   default     = "regional"
   nullable    = false
@@ -66,14 +66,14 @@ variable "scope" {
 }
 
 variable "association_arns" {
-  description = "What the web ACL protects, by a label of your choice: ARNs of an application load balancer, a REST API stage, an AppSync API, a Cognito user pool or an Amplify app. For CloudFront leave it out, and pass the output arn to the distribution."
+  description = "What the web ACL protects, by a label of your choice: ARNs of an application load balancer, a REST API stage, an AppSync API, a Cognito user pool, or with scope cloudfront an Amplify app. For CloudFront leave it out, and pass the output arn to the distribution."
   type        = map(string)
   default     = {}
   nullable    = false
 
   validation {
-    condition     = length(var.association_arns) == 0 || var.scope == "regional"
-    error_message = "association_arns works only with scope regional. Pass the output arn to web_acl_id of the CloudFront distribution."
+    condition     = length([for key, value in var.association_arns : key if strcontains(value, ":amplify:") != (var.scope == "cloudfront")]) == 0
+    error_message = "association_arns takes only Amplify apps with scope cloudfront, and everything else only with scope regional. For CloudFront pass the output arn to web_acl_arn of the site. Invalid keys: ${join(", ", [for key, value in var.association_arns : key if strcontains(value, ":amplify:") != (var.scope == "cloudfront")])}."
   }
 
   validation {

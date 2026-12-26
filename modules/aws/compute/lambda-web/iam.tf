@@ -17,10 +17,10 @@ module "execution_role" {
   name                     = "${var.name}-lambda-web-execution-${terraform_data.region.output}"
   description              = "Code of the web function ${local.rendered_name}."
   trusted_services         = ["lambda.amazonaws.com"]
-  managed_policy_arns      = var.execution_role.managed_policy_arns
+  managed_policy_arns      = (var.execution_role == null ? [] : var.execution_role.managed_policy_arns)
 
   inline_policies = merge(
-    { for name, policy in var.execution_role.inline_policies : name => { json = policy } },
+    { for name, policy in(var.execution_role == null ? {} : var.execution_role.inline_policies) : name => { json = policy } },
     {
       for name in ["write-logs"] : name => {
         statements = local.execution_statements

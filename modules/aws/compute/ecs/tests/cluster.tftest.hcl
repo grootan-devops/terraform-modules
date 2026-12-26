@@ -694,7 +694,7 @@ run "existing_cluster" {
   state_key = "existing_cluster"
 
   variables {
-    cluster_arn = "arn:aws:ecs:us-east-1:111122223333:cluster/platform-prod-shared"
+    existing_cluster = { arn = "arn:aws:ecs:us-east-1:111122223333:cluster/platform-prod-shared" }
     cluster_details = {
       capacity_providers = { fargate = { name = "FARGATE", runs_on = "fargate" }, general = { name = "platform-prod-shared-general", runs_on = "managed_servers" } }
       shell_logs         = { log_group_arn = "arn:aws:logs:us-east-1:111122223333:log-group:/aws/ecs/platform-prod-shared/shell", kms_key_arn = "arn:aws:kms:us-east-1:111122223333:key/11111111-1111-4111-8111-111111111111" }
@@ -722,7 +722,7 @@ run "existing_cluster_alone" {
   state_key = "existing_cluster_alone"
 
   variables {
-    cluster_arn = "arn:aws:ecs:us-east-1:111122223333:cluster/platform-prod-shared"
+    existing_cluster = { arn = "arn:aws:ecs:us-east-1:111122223333:cluster/platform-prod-shared" }
   }
 
   assert {
@@ -759,10 +759,10 @@ run "refuses_cluster_arn_shape" {
   state_key = "refuses_cluster_arn_shape"
 
   variables {
-    cluster_arn = "platform"
+    existing_cluster = { arn = "platform" }
   }
 
-  expect_failures = [var.cluster_arn]
+  expect_failures = [var.existing_cluster]
 }
 
 run "refuses_cluster_arn_with_settings" {
@@ -770,8 +770,8 @@ run "refuses_cluster_arn_with_settings" {
   state_key = "refuses_cluster_arn_with_settings"
 
   variables {
-    cluster_arn = "arn:aws:ecs:us-east-1:111122223333:cluster/platform-prod-shared"
-    cluster     = { shell_logs = true }
+    existing_cluster = { arn = "arn:aws:ecs:us-east-1:111122223333:cluster/platform-prod-shared" }
+    cluster          = { shell_logs = true }
   }
 
   expect_failures = [var.cluster]
@@ -782,8 +782,8 @@ run "refuses_cluster_arn_with_own_servers" {
   state_key = "refuses_cluster_arn_with_own_servers"
 
   variables {
-    cluster_arn = "arn:aws:ecs:us-east-1:111122223333:cluster/platform-prod-shared"
-    own_servers = { ec2 = { auto_scaling_group_arn = "arn:aws:autoscaling:us-east-1:111122223333:autoScalingGroup:0a1b2c3d-0a1b-4c2d-8e3f-0a1b2c3d4e5f:autoScalingGroupName/shop-prod-servers" } }
+    existing_cluster = { arn = "arn:aws:ecs:us-east-1:111122223333:cluster/platform-prod-shared" }
+    own_servers      = { ec2 = { auto_scaling_group_arn = "arn:aws:autoscaling:us-east-1:111122223333:autoScalingGroup:0a1b2c3d-0a1b-4c2d-8e3f-0a1b2c3d4e5f:autoScalingGroupName/shop-prod-servers" } }
   }
 
   expect_failures = [var.own_servers]
@@ -799,8 +799,8 @@ run "refuses_cluster_arn_with_managed_servers" {
   }
 
   variables {
-    cluster_arn     = "arn:aws:ecs:us-east-1:111122223333:cluster/platform-prod-shared"
-    managed_servers = { general = { subnet_ids = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"], security_group_ids = ["sg-0a1b2c3d4e5f60001"] } }
+    existing_cluster = { arn = "arn:aws:ecs:us-east-1:111122223333:cluster/platform-prod-shared" }
+    managed_servers  = { general = { subnet_ids = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"], security_group_ids = ["sg-0a1b2c3d4e5f60001"] } }
   }
 
   expect_failures = [var.managed_servers]
@@ -811,8 +811,8 @@ run "refuses_details_kind" {
   state_key = "refuses_details_kind"
 
   variables {
-    cluster_arn     = "arn:aws:ecs:us-east-1:111122223333:cluster/platform-prod-shared"
-    cluster_details = { capacity_providers = { a = { name = "a", runs_on = "ec2" } } }
+    existing_cluster = { arn = "arn:aws:ecs:us-east-1:111122223333:cluster/platform-prod-shared" }
+    cluster_details  = { capacity_providers = { a = { name = "a", runs_on = "ec2" } } }
   }
 
   expect_failures = [var.cluster_details]
@@ -823,8 +823,8 @@ run "refuses_details_shell_log" {
   state_key = "refuses_details_shell_log"
 
   variables {
-    cluster_arn     = "arn:aws:ecs:us-east-1:111122223333:cluster/platform-prod-shared"
-    cluster_details = { shell_logs = { log_group_arn = "x" } }
+    existing_cluster = { arn = "arn:aws:ecs:us-east-1:111122223333:cluster/platform-prod-shared" }
+    cluster_details  = { shell_logs = { log_group_arn = "x" } }
   }
 
   expect_failures = [var.cluster_details]
@@ -1360,8 +1360,8 @@ run "refuses_cluster_arn_with_daemons" {
   state_key = "refuses_cluster_arn_with_daemons"
 
   variables {
-    cluster_arn = "arn:aws:ecs:us-east-1:111122223333:cluster/platform-prod-shared"
-    daemons     = { agent = { image = "agent:1" } }
+    existing_cluster = { arn = "arn:aws:ecs:us-east-1:111122223333:cluster/platform-prod-shared" }
+    daemons          = { agent = { image = "agent:1" } }
   }
 
   expect_failures = [var.daemons]

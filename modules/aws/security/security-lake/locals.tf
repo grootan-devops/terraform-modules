@@ -43,7 +43,7 @@ locals {
 
   subscriber_regions  = { for label, subscriber in var.subscribers : label => subscriber.region == null ? local.main_region : subscriber.region }
   notifications       = { for label, subscriber in var.subscribers : label => subscriber.notification if subscriber.notification != null }
-  https_notifications = anytrue([for notification in values(local.notifications) : notification.endpoint != null])
+  https_notifications = anytrue([for notification in values(local.notifications) : notification.https != null])
   copies              = anytrue([for settings in values(var.other_regions) : settings.copy_to_main_region])
   copied_regions      = sort([for region, settings in var.other_regions : region if settings.copy_to_main_region])
 

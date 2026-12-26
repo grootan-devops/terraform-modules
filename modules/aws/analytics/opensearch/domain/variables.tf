@@ -139,10 +139,11 @@ variable "master_nodes" {
 }
 
 variable "coordinator_nodes" {
-  description = "Own servers that take the requests and join the answers, for heavy searches: type (m7g.large.search) and count (2). Null (default) lets the data nodes do it. Needs master_nodes."
+  description = "Own servers that take the requests and join the answers, for heavy searches: type (m7g.large.search) and count (2). Null (default) lets the data nodes do it. To take them away again set enabled = false first: when the input only goes, AWS keeps them, and you pay. Needs master_nodes."
   type = object({
-    type  = optional(string, "m7g.large.search")
-    count = optional(number, 2)
+    enabled = optional(bool, true)
+    type    = optional(string, "m7g.large.search")
+    count   = optional(number, 2)
   })
   default = null
 
@@ -425,7 +426,7 @@ variable "identity_center" {
 }
 
 variable "ai" {
-  description = "Features for AI. natural_language lets people ask in plain words, which AWS answers with a model; AWS turns it on by itself for new domains. s3_vectors keeps vectors in S3 for less money. gpu_vectors builds vector indexes on GPUs, paid by use. Null (default) leaves them as they are. To turn one off, set it to false and do not remove ai."
+  description = "Features for AI. natural_language lets people ask in plain words, which AWS answers with a model; AWS turns it on by itself for new domains. s3_vectors keeps vectors in S3 for less money. gpu_vectors builds vector indexes on GPUs, paid by use. Null (default) leaves them as they are. To turn one off, set it to false and do not remove ai. To turn one off again set it to false: when the input only goes, AWS keeps it on."
   type = object({
     natural_language = optional(bool, false)
     s3_vectors       = optional(bool, false)

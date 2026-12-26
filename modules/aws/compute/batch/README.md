@@ -138,6 +138,8 @@ flowchart LR
 
 ### Rights
 
+The `_policy_json` outputs of our modules also bring the right on the key, such as `writer_policy_json` of a bucket. **In a policy of your own add it yourself**, or the job ends in "Access denied".
+
 | Role | For | May do | Add more with |
 | --- | --- | --- | --- |
 | `execution` | AWS, to start the container | Pull the ECR images of these jobs, write to the log group, read the given secrets | `execution_policy_arns`, `execution_inline_policies` |

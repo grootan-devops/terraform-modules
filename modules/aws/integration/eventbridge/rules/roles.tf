@@ -25,7 +25,7 @@ module "target_role" {
 
 module "replication_role" {
   source = "../../../security/iam/role"
-  count  = local.replicates && try(var.global_endpoint.role, null) == null ? 1 : 0
+  count  = var.global_endpoint == null ? 0 : local.replicates && var.global_endpoint.role == null ? 1 : 0
 
   application              = var.application
   environment              = var.environment

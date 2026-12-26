@@ -19,7 +19,7 @@ resource "aws_opensearch_domain_saml_options" "this" {
 
 module "cognito_role" {
   source = "../../../security/iam/role"
-  count  = var.cognito != null && try(var.cognito.role, null) == null ? 1 : 0
+  count  = var.cognito == null ? 0 : var.cognito.role == null ? 1 : 0
 
   application              = var.application
   environment              = var.environment

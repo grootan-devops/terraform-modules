@@ -179,7 +179,7 @@ The Terraform provider has no safe argument for these settings (checked with 6.7
 | Setting | How to set it | Recommendation |
 | --- | --- | --- |
 | A password for a branch | Console, "Access control" | Use it for dev and staging |
-| Firewall (AWS WAF) | Console, "Firewall" | Turn it on for a shop or a login |
+| Firewall (AWS WAF) | [`network/waf`](../../network/waf/README.md) with `scope = "cloudfront"`, a provider in us-east-1 and `association_arns = { site = module.website.arn }` | Turn it on for a shop or a login |
 
 ### What Terraform does not show
 
@@ -254,7 +254,7 @@ its own role. All names and IDs are placeholders.
 | Name | Description | Sensitive |
 | --- | --- | --- |
 | `id` | ID of the app. Needed for `aws amplify` commands. | No |
-| `arn` | ARN of the app. For a web ACL of WAF. | No |
+| `arn` | ARN of the app, for `association_arns` of `network/waf`. | No |
 | `branch_urls` | Branch to its address at Amplify. | No |
 | `dns_records` | Domain to `{ certificate, subdomains }`: records to create when the zone is not in Route 53 of this account. | No |
 | `deploy_statements` | IAM statements for the role of your CI/CD, for `inline_policies` of `security/iam/role`. | No |

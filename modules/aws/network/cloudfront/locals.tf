@@ -36,8 +36,8 @@ locals {
   index_file   = var.index_file != null ? var.index_file : local.origin_types[local.main_origin] == "s3" || var.single_page_app ? "index.html" : null
 
   access_controls = toset([for type in ["s3", "lambda"] : type if contains([for origin in values(var.origins) : origin.type], type)])
-  vpc_origins     = { for label, origin in var.origins : label => origin if origin.type == "private" && origin.vpc_origin_id == null }
-  vpc_origin_ids  = { for label, origin in var.origins : label => origin.vpc_origin_id != null ? origin.vpc_origin_id : aws_cloudfront_vpc_origin.this[label].id if origin.type == "private" }
+  vpc_origins     = { for label, origin in var.origins : label => origin if origin.type == "private" && origin.vpc_origin == null }
+  vpc_origin_ids  = { for label, origin in var.origins : label => origin.vpc_origin != null ? origin.vpc_origin.id : aws_cloudfront_vpc_origin.this[label].id if origin.type == "private" }
   protocols       = { https = "https-only", http = "http-only", same = "match-viewer" }
 
   behaviors = [
@@ -71,7 +71,7 @@ locals {
 
   distribution_id  = local.standard ? aws_cloudfront_distribution.this[0].id : aws_cloudfront_multitenant_distribution.this[0].id
   distribution_arn = local.standard ? aws_cloudfront_distribution.this[0].arn : aws_cloudfront_multitenant_distribution.this[0].arn
-  static_ips_id    = var.static_ips == null ? null : var.static_ips.id != null ? var.static_ips.id : aws_cloudfront_anycast_ip_list.this[0].id
+  static_ips_id    = var.static_ips == null ? null : var.static_ips.existing != null ? var.static_ips.existing.id : aws_cloudfront_anycast_ip_list.this[0].id
 
   alarm_catalog = merge(
     {

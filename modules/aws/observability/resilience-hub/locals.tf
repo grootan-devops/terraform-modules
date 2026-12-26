@@ -44,25 +44,25 @@ locals {
 
   journeys = merge([
     for key, system in var.systems : {
-      for name, journey in try(system.user_journeys, {}) : "${key}/${name}" => merge(journey, { system = key, name = name })
+      for name, journey in system == null ? {} : system.user_journeys : "${key}/${name}" => merge(journey, { system = key, name = name })
     }
   ]...)
 
   functions = merge([
     for key, service in var.services : {
-      for name, item in try(service.functions, {}) : "${key}/${name}" => merge(item, { service = key, name = name })
+      for name, item in service == null ? {} : service.functions : "${key}/${name}" => merge(item, { service = key, name = name })
     }
   ]...)
 
   assertions = merge([
     for key, service in var.services : {
-      for label, text in try(service.assertions, {}) : "${key}/${label}" => { service = key, text = text }
+      for label, text in service == null ? {} : service.assertions : "${key}/${label}" => { service = key, text = text }
     }
   ]...)
 
   sources = merge([
     for key, service in var.services : {
-      for label, source in try(service.sources, {}) : "${key}/${label}" => merge(source, { service = key })
+      for label, source in service == null ? {} : service.sources : "${key}/${label}" => merge(source, { service = key })
     }
   ]...)
 

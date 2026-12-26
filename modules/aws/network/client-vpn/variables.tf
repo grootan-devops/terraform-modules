@@ -132,7 +132,7 @@ variable "authentication" {
 }
 
 variable "vpc" {
-  description = "Connect the endpoint to a VPC: id; subnet_ids, one subnet per zone by a label that you choose, at least two, each /27 or larger; security_group_ids, 1 to 5 groups of that VPC whose outbound rules say what connected people can reach. Set this or transit_gateway. Changing to the other one replaces the endpoint."
+  description = "Connect the endpoint to a VPC: id; subnet_ids, one subnet per zone by a label that you choose, at least two or one with allow_single_zone, each /27 or larger; security_group_ids, 1 to 5 groups of that VPC whose outbound rules say what connected people can reach. Set this or transit_gateway. Changing to the other one replaces the endpoint."
   type = object({
     id                 = string
     subnet_ids         = map(string)
@@ -151,8 +151,8 @@ variable "vpc" {
   }
 
   validation {
-    condition     = var.vpc == null || try(length(var.vpc.subnet_ids) >= 2, false)
-    error_message = "vpc.subnet_ids needs subnets in at least two zones."
+    condition     = var.vpc == null || try(length(var.vpc.subnet_ids) >= (var.allow_single_zone ? 1 : 2), false)
+    error_message = "vpc.subnet_ids needs subnets in at least two zones, or one with allow_single_zone = true."
   }
 
   validation {
@@ -489,4 +489,11 @@ variable "alarms" {
     condition     = var.alarms.sns_topic_arn == null || can(regex("^arn:aws[a-z-]*:sns:[a-z0-9-]+:[0-9]{12}:[A-Za-z0-9_-]{1,256}$", var.alarms.sns_topic_arn))
     error_message = "alarms.sns_topic_arn must be the ARN of a standard SNS topic. Got \"${coalesce(var.alarms.sns_topic_arn, "null")}\"."
   }
+}
+
+variable "allow_single_zone" {
+  description = "Allow only one zone in vpc.subnet_ids. Each zone has a price by the hour, so one is enough for dev. When this zone fails, nobody can connect."
+  type        = bool
+  default     = false
+  nullable    = false
 }

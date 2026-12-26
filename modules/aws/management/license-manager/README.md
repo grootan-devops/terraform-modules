@@ -19,7 +19,7 @@ With only the required inputs it creates nothing.
 | --- | --- | --- |
 | `accept_grants[*]` | `management/license-manager` `grant_arns` | Licenses that another account passes on |
 | `alarms.sns_topic_arn` | `integration/sns` `arn` | Who gets the alarms |
-| `alerts[*].sns_topic_arn` | `integration/sns` `arn` | Who hears when the licenses are used up |
+| `alerts[*].sns_topic_arn` | `integration/sns` `arn` | Who hears of a license that expires. Used-up licenses are an alarm |
 
 ## Used by
 

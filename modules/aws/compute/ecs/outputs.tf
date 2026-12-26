@@ -6,7 +6,7 @@ output "id" {
 }
 
 output "arn" {
-  description = "ARN of the cluster, for cluster_arn of a second call. Ready when the capacity providers are attached."
+  description = "ARN of the cluster, for existing_cluster of a second call. Ready when the capacity providers are attached."
   type        = string
   value       = "arn:${trimprefix(local.cluster.arn, "arn:")}"
   depends_on  = [aws_ecs_cluster_capacity_providers.this]
@@ -15,7 +15,7 @@ output "arn" {
 output "name" {
   description = "Name of the cluster, for the start script of own servers in compute/ec2. Ready before the capacity providers."
   type        = string
-  value       = var.cluster_arn == null ? one(aws_ecs_cluster.this[*].name) : local.cluster.name
+  value       = var.existing_cluster == null ? one(aws_ecs_cluster.this[*].name) : local.cluster.name
 }
 
 output "cluster_details" {

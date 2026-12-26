@@ -1,5 +1,5 @@
 variable "application" {
-  description = "First part of the bucket name. Lowercase letters, digits and -. A change replaces the bucket."
+  description = "First part of the bucket name. Lowercase letters, digits and -. An existing bucket keeps its name after a change."
   type        = string
   nullable    = false
 
@@ -10,7 +10,7 @@ variable "application" {
 }
 
 variable "environment" {
-  description = "Environment label: sandbox, dev, test, qa, uat, staging, preprod or prod. Changes no default. A change replaces the bucket."
+  description = "Environment label: sandbox, dev, test, qa, uat, staging, preprod or prod. Changes no default. An existing bucket keeps its name after a change."
   type        = string
   nullable    = false
 
@@ -21,7 +21,7 @@ variable "environment" {
 }
 
 variable "name" {
-  description = "Last part of the bucket name <application>-<environment>-<name>. Lowercase letters, digits and -. A change replaces the bucket."
+  description = "Last part of the bucket name <application>-<environment>-<name>. Lowercase letters, digits and -. An existing bucket keeps its name after a change."
   type        = string
   nullable    = false
 
@@ -49,7 +49,7 @@ variable "tags" {
 }
 
 variable "bucket_name" {
-  description = "Own name in place of <application>-<environment>-<name>, for services that want a fixed start such as aws-waf-logs-. With bucket_namespace account-regional the account and Region still follow; with global this is the whole name. A change replaces the bucket."
+  description = "Own name in place of <application>-<environment>-<name>, for services that want a fixed start such as aws-waf-logs-. With bucket_namespace account-regional the account and Region still follow; with global this is the whole name. An existing bucket keeps its name after a change."
   type        = string
   default     = null
 
@@ -65,7 +65,7 @@ variable "bucket_name" {
 }
 
 variable "bucket_namespace" {
-  description = "account-regional: the name ends in -<account>-<region>-an, and no other account can ever take it. global: the name has no suffix and must be free in the whole world. A change replaces the bucket."
+  description = "account-regional: the name ends in -<account>-<region>-an, and no other account can ever take it. global: the name has no suffix and must be free in the whole world. An existing bucket keeps its name after a change."
   type        = string
   default     = "account-regional"
   nullable    = false

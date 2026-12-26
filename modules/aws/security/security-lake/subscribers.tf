@@ -55,13 +55,13 @@ resource "aws_securitylake_subscriber_notification" "this" {
 
   configuration {
     dynamic "sqs_notification_configuration" {
-      for_each = each.value.endpoint == null ? [each.key] : []
+      for_each = each.value.https == null ? [each.key] : []
 
       content {}
     }
 
     dynamic "https_notification_configuration" {
-      for_each = each.value.endpoint == null ? [] : [each.value]
+      for_each = each.value.https[*]
 
       content {
         endpoint        = https_notification_configuration.value.endpoint

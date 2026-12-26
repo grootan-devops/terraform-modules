@@ -242,8 +242,8 @@ variable "sink" {
   }
 
   validation {
-    condition     = try(var.sink.domain, null) == null ? true : can(regex("^arn:aws[a-z-]*:es:[a-z0-9-]+:[0-9]{12}:domain/[a-z][a-z0-9-]{2,27}$", var.sink.domain.arn)) && startswith(var.sink.domain.endpoint, "https://")
-    error_message = "sink.domain needs the arn of a domain and its endpoint with https:// before it. AWS does not take a custom address."
+    condition     = try(var.sink.domain, null) == null ? true : can(regex("^arn:aws[a-z-]*:es:[a-z0-9-]+:[0-9]{12}:domain/[a-z][a-z0-9-]{2,27}$", var.sink.domain.arn)) && can(regex("^(https://)?[a-z0-9][a-z0-9.-]*[.][a-z0-9.-]+$", var.sink.domain.endpoint))
+    error_message = "sink.domain needs the arn of a domain and its endpoint, with or without https:// before it. AWS does not take a custom address."
   }
 
   validation {

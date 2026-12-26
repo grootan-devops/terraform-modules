@@ -17,7 +17,7 @@ With only the required inputs nothing is created. A rule with a function, queue 
 
 | Input | From | What for |
 | --- | --- | --- |
-| `rules[*].targets[*].arn` | `integration/sqs` `arn`, `integration/sns` `arn`, `compute/lambda` `arn`, `integration/step-functions` `arn`, `integration/eventbridge/event-bus` `arn`, `observability/cloudwatch/log-group` `arn` | Who gets the events |
+| `rules[*].targets[*].arn` | `integration/sqs` `arn`, `integration/sns` `arn`, `compute/lambda` `alias_arn`, `integration/step-functions` `arn`, `integration/eventbridge/event-bus` `arn`, `observability/cloudwatch/log-group` `arn` | Who gets the events |
 | `rules[*].targets[*].dead_letter_queue.arn` | `integration/sqs` `arn` | Events that nobody could take |
 | `rules[*].targets[*].kms_key_arn` | `security/kms` `arn` | Writes to an encrypted target |
 | `bus_name` | `integration/eventbridge/rules` `bus_name` | Adds rules to the bus of another call |
@@ -165,7 +165,7 @@ Some types need more:
 | API of API Gateway | `execute-api:Invoke` for `events.amazonaws.com` with the ARN of the rule, or `use_role = true` |
 | Anything in another account | Your account or `role_arn`, and `use_role = true` here |
 
-**An encrypted queue or topic also needs its key:** `kms:Decrypt` and `kms:GenerateDataKey` for `events.amazonaws.com`.
+**An encrypted queue or topic also needs its key:** `kms:Decrypt` and `kms:GenerateDataKey` for `events.amazonaws.com`. For a topic limit it with `kms:EncryptionContext:aws:sns:topicArn`. For a queue AWS shows no condition: take `aws:PrincipalIsAWSService`, as in the example, and let the policy of the queue decide who sends.
 
 - For a topic only the condition `kms:EncryptionContext:aws:sns:topicArn` works. AWS does not support `aws:SourceAccount` and `aws:SourceArn` in the key
   policy for messages from EventBridge to an encrypted topic, and they would not arrive.

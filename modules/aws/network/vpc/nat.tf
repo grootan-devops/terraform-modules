@@ -3,6 +3,11 @@ resource "aws_eip" "nat" {
 
   domain = "vpc"
   tags   = merge(local.tags, { Name = "${local.rendered_name}-nat-${each.key}" })
+
+  # The gateway gives an address back first. AWS does not release one that is in use.
+  lifecycle {
+    create_before_destroy = true
+  }
 }
 
 resource "aws_nat_gateway" "this" {

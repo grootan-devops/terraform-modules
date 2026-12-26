@@ -100,7 +100,7 @@ The subscribers wait for the whole role (`depends_on`), so that the first event 
 | On | Allow `events.amazonaws.com` | With |
 | --- | --- | --- |
 | The queue, from `integration/sqs` | `sqs:SendMessage` | `producers = { sources = "arn:aws:events:<region>:<account>:rule/*" }`. AWS chooses the name of the rule, so it needs the `*` |
-| Your key of the queue | `kms:Decrypt`, `kms:GenerateDataKey` | `aws:SourceAccount`, as `failed-uploads` in the [complete example](examples/main.tf) |
+| Your key of the queue | `kms:Decrypt`, `kms:GenerateDataKey` | `aws:PrincipalIsAWSService`, as `failed-uploads` in the [complete example](examples/main.tf). AWS shows no other condition for a queue, and the policy of the queue decides who sends |
 
 ### Differences to Classic
 
@@ -154,6 +154,7 @@ What each target takes:
 - With `PutEvents` your fields are under `detail`, in filters (`{ detail = {...} }`) and in expressions (`$events.Data.detail`). With
   `PutRawEvents` they are not. **A filter for the wrong shape gives no error. It matches nothing.**
 - `wait_for_result = false` only hands the event over: an error in the function does not count as a failed delivery.
+- **Any other AWS API:** AWS wants the names of the fields as its API has them. Our example for ECS starts them with a capital letter, as EventBridge Scheduler does. That this bus takes them is **not confirmed**: look at the log of the first call.
 - To trust that an event is from AWS, filter on `aws:Source` in `system_metadata`. Every publisher can write `source` in `data`.
 - In Terraform write a space after `{%`. `%{` starts a template in Terraform.
 - Do not put secrets in `http.headers`. They are in the state. Use an API destination with its connection.
@@ -185,6 +186,7 @@ A key policy for `customer_key`, as in the [complete example](examples/main.tf):
 | Publishers and owners of subscribers in other accounts | `kms:Decrypt` | `kms:ViaService` is `events.<region>.amazonaws.com`, and the same bus |
 | Publishers of this account, and the role of a Classic rule that sends here | `kms:Decrypt` in their IAM policy: `publisher_policy_json`, or `kms_key_arn` of the target in `eventbridge/rules` | A key of `security/kms` needs no statement for them |
 | The role that runs Terraform | The five actions and `kms:DescribeKey` | |
+| `events.amazonaws.com`, `delivery.logs.amazonaws.com`, with `subscriber_logs` | `kms:Decrypt`, `kms:GenerateDataKey` | `kms:EncryptionContext:SourceArn` = `arn:aws:logs:<region>:<account>:*`. AWS documents it for Classic, and for this bus it is **not confirmed** |
 | `logs.<region>.amazonaws.com`, with `subscriber_logs` | See [`log-group`](../../../observability/cloudwatch/log-group/README.md) | |
 
 - Without the first statement the bus ends in `CREATE_FAILED`.

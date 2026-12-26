@@ -17,8 +17,8 @@ With only the required inputs you get an encrypted collection of the newest gene
 | Input | From | What for |
 | --- | --- | --- |
 | `network.vpc_endpoint_ids` | `network/vpc-endpoint` `ids` | The private way in. The endpoint is for OpenSearch Serverless |
-| `reader_arns[*]` | `security/iam/role` `arn`, `ai/knowledge-base` `role_arn` | Who may search |
-| `writer_arns[*]` | `analytics/opensearch/ingestion` `role_arn`, `security/iam/role` `arn` | Who may write |
+| `reader_arns[*]` | `security/iam/role` `arn` | Who may search |
+| `writer_arns[*]` | `analytics/opensearch/ingestion` `role_arn`, `ai/knowledge-base` `role_arn`, `security/iam/role` `arn` | Who may write. A knowledge base writes its vectors |
 | `existing_group.name` | `analytics/opensearch/serverless` `group_name` | Shares the limit of another collection |
 | `kms_key_arn` | `security/kms` `arn` | Encrypts the data |
 | `alarms.sns_topic_arn` | `integration/sns` `arn` | Who gets the alarms |

@@ -133,7 +133,7 @@ module "recovery" {
         }
       }
 
-      report = { bucket_name = "shop-prod-recovery-reports", prefix = "region-switch" }
+      report = { bucket_name = "shop-prod-recovery-reports", prefix = "region-switch", kms_key_arn = module.kms.arn }
 
       workflows = {
         failover = {

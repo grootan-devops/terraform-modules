@@ -18,5 +18,5 @@ resource "aws_detective_member" "this" {
 resource "aws_detective_invitation_accepter" "this" {
   count = var.accept_invitation_from == null ? 0 : 1
 
-  graph_arn = var.accept_invitation_from
+  graph_arn = var.accept_invitation_from.graph_arn
 }

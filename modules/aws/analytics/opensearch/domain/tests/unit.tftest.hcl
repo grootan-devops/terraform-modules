@@ -1254,3 +1254,17 @@ run "alerts_event_fails" {
 
   expect_failures = [var.alerts]
 }
+
+run "coordinator_nodes_off_again" {
+  command = plan
+
+  variables {
+    master_nodes      = {}
+    coordinator_nodes = { enabled = false }
+  }
+
+  assert {
+    condition     = !aws_opensearch_domain.this.cluster_config[0].node_options[0].node_config[0].enabled
+    error_message = "AWS takes these servers away only when it is told so."
+  }
+}

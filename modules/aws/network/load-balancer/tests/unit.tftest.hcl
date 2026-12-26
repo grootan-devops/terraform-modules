@@ -129,8 +129,23 @@ run "application_every_feature" {
   }
 
   assert {
+    condition     = !aws_lb_target_group.this["vm"].stickiness[0].enabled && aws_lb_target_group.this["vm"].target_group_health[0].dns_failover[0].minimum_healthy_targets_count == "1" && aws_lb_target_group.this["vm"].target_group_health[0].unhealthy_state_routing[0].minimum_healthy_targets_count == 1
+    error_message = "A group without sticky and minimum_healthy must get the settings of AWS, or an old setting would stay."
+  }
+
+  assert {
+    condition     = aws_lb_target_group.this["web"].target_group_health[0].dns_failover[0].minimum_healthy_targets_count == "1" && length(aws_lb_target_group.this["fn"].stickiness) == 0
+    error_message = "What minimum_healthy leaves out must stay as AWS has it, and a function has no visitors to keep."
+  }
+
+  assert {
     condition     = aws_lambda_permission.this["fn/live"].qualifier == "live" && aws_lambda_permission.this["fn/live"].function_name == "arn:aws:lambda:eu-west-1:111122223333:function:shop" && aws_lb_target_group_attachment.this["vm/one"].port == 81 && !aws_lb_target_group.this["fn"].health_check[0].enabled && aws_lb_target_group.this["vm"].health_check[0].interval == 10
     error_message = "A function gets its permission, and targets are registered."
+  }
+
+  assert {
+    condition     = aws_lb_listener.this["https"].mutual_authentication[0].mode == "verify" && length(aws_lb_listener.this["plain"].mutual_authentication) == 0
+    error_message = "Only an HTTPS listener can ask for a certificate."
   }
 
   assert {

@@ -416,7 +416,7 @@ These cannot be combined: `replicas` with `provisioned`, `strong_consistency` wi
 | Change | Effect |
 | --- | --- |
 | `application`, `environment`, `name`, `table_name`, `partition_key`, `sort_key`, `local_indexes` | **The plan stops**, because AWS would need a new, empty table. Keep the old name with `table_name`. For other keys make a second table with a new name, copy the items, change the app, then remove the first one. To replace a table that you do not need: `deletion_protection = false`, apply, then plan with `-replace` |
-| `deletion_protection = false` | Apply this alone first, then destroy. The same for a copy |
+| `deletion_protection = false` | Apply this alone first, then destroy. The same for a copy. A table that got a copy in `replicas` less than 24 hours ago cannot be deleted yet |
 | Keys or `attributes` of a global index | AWS deletes the index and builds it again. **Queries on it fail until it is ready**: add a new index under another name, change the app, then remove the old one |
 | The last global index removed | The provider does not remove it, and the plan stops. Delete it with the AWS CLI, as the message says, then apply. An index that uses only the keys of the table or of `local_indexes` stays **without a message**: delete it with the AWS CLI too |
 | Type of a key | Cannot change. Use a new table, or a new index name with a new attribute |

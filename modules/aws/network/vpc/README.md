@@ -19,12 +19,10 @@ of a private tier until you turn on [NAT](#nat-and-fixed-addresses).
 
 | Input | From | What for |
 | --- | --- | --- |
-| `flow_logs.s3.bucket_arn` | `storage/s3/standard` `arn` | Flow logs in a bucket |
+| `flow_logs.s3.bucket_arn` | `storage/s3/standard` `ready` | Flow logs in a bucket |
 | `flow_logs.firehose.stream_arn` | `analytics/firehose` `arn` | Flow logs to other systems |
 | `kms_key_arn` | `security/kms` `arn` | Encrypts the flow logs |
 | `ipam.pool_id` | `network/ipam` `pool_ids` | Address ranges that never overlap |
-| `flow_logs.s3.bucket_arn` | `storage/s3/standard` `arn` | A second copy of the flow logs |
-| `flow_logs.firehose.stream_arn` | `analytics/firehose` `arn` | Flow logs to another tool |
 | `alarms.sns_topic_arn` | `integration/sns` `arn` | Who gets the alarms |
 
 ## Used by
@@ -224,8 +222,8 @@ internet. Write rules for the tier if you need that control to pass.
    Amazon chooses the range, so this is the by-hand part. A number never moves by itself.
 3. `assign_ipv6 = true` gives new instances an address by themselves.
 
-For an own range set `ipam_pool_id` and `cidr_block`. **To turn IPv6 off, use two applies:** first remove
-`ipv6_subnet_numbers`, then `ipv6`. AWS does not take the range away while a subnet uses it.
+For an own range set `ipam_pool_id` and `cidr_block`. **To turn IPv6 off:** first remove `ipv6_subnet_numbers` and apply. Terraform does
+not take the range off the subnets, so do it by hand for each one: `aws ec2 disassociate-subnet-cidr-block --association-id <ID>`. Then remove `ipv6`: AWS does not take the range away while a subnet uses it.
 
 ### S3, S3 Express and DynamoDB endpoints
 

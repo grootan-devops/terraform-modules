@@ -107,7 +107,7 @@ run "every_feature" {
   }
 
   assert {
-    condition     = aws_cloudwatch_event_rule.alert["all"].state == "DISABLED" && length(jsondecode(aws_cloudwatch_event_rule.alert["ops"].event_pattern)["$or"]) == 3
+    condition     = aws_cloudwatch_event_rule.alert["all"].state == "DISABLED" && length(jsondecode(aws_cloudwatch_event_rule.alert["ops"].event_pattern)["$or"]) == 4
     error_message = "Two alerts, one paused."
   }
 }

@@ -2,7 +2,7 @@ locals {
   alarm_kinds = {
     failed     = { metric = "glue.error.ALL", statistic = "Sum", threshold = 1, periods = 1, streaming = false, dimensions = { Type = "count", ObservabilityGroup = "error" }, text = "failed. Look at the log group .../error and at the run in Glue." }
     memory     = { metric = "glue.ALL.memory.heap.used.percentage", statistic = "Average", threshold = null, periods = 3, streaming = false, dimensions = { Type = "gauge", ObservabilityGroup = "resource_utilization" }, text = "is short of memory. Take a bigger worker_type, or more workers." }
-    batch_time = { metric = "glue.driver.streaming.batchProcessingTimeInMs", statistic = "Average", threshold = null, periods = 3, streaming = true, dimensions = { Type = "gauge" }, text = "needs too long for one batch, so the data gets old. Take more workers." }
+    batch_time = { metric = "glue.driver.streaming.batchProcessingTimeInMs", statistic = "Average", threshold = null, periods = 3, streaming = true, dimensions = { Type = "count" }, text = "needs too long for one batch, so the data gets old. Take more workers." }
   }
 
   alarm_catalog = merge([for label, job in var.jobs : { for kind, alarm in local.alarm_kinds : "${label}_${kind}" => { label = label, kind = kind } if !alarm.streaming || job.type == "streaming" }]...)

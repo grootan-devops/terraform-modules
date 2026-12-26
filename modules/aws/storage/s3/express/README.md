@@ -83,7 +83,7 @@ flowchart LR
 | --- | --- |
 | A role of this account that uses all files | `reader_policy_json` or `writer_policy_json` in its `inline_policies` |
 | A role of another account | `allow`, and the same rights in its own policy |
-| A role that reaches only some folders | `access_points` with `prefixes`, and **no** right on the bucket itself |
+| A role that reaches only some folders | `access_points` with `prefixes`, and **no** right on the bucket itself. With your own key the role still needs `kms:Decrypt` and `kms:GenerateDataKey` on it, as in the example |
 | An entrance only for one VPC | `access_points[*].vpc` |
 | Lower costs | `retention.delete_after_days`, or `lifecycle_rules` for some folders |
 

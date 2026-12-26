@@ -19,7 +19,7 @@ With only `application`, `environment` and `name` set, you get an enabled symmet
 
 | Input | From | What for |
 | --- | --- | --- |
-| `key_user_arns` | `security/iam/role` `arn` | Roles that may encrypt and decrypt, only when they are in another account or the policy must name them |
+| `key_user_arns` | `security/iam/role` `arn` | Roles of this account that may encrypt and decrypt, when the policy must name them. For another account use `key_policy_statements` |
 | `decrypt_only_arns` | `security/iam/role` `arn` | Roles that may only read |
 | `alarms.sns_topic_arn` | `integration/sns` `arn` | Who gets the alarms |
 
@@ -27,7 +27,7 @@ With only `application`, `environment` and `name` set, you get an enabled symmet
 
 | Output | Goes to |
 | --- | --- |
-| `arn` | 155 inputs of other modules, such as `account-settings/bedrock` `kms_key_arn`, `account-settings/cloudwatch` `kms_key_arn`, `account-settings/data-catalog` `kms_key_arn`, `account-settings/data-catalog` `password_key.arn`, `account-settings/ec2` `kms_key_arn`, `account-settings/s3` `kms_key_arn`, `account-settings/s3` `s3_tables_catalog.kms_key_arns`, `account-settings/sns` `kms_key_arn`. All are in `catalog.json` |
+| `arn` | 162 inputs of other modules, such as `account-settings/bedrock` `kms_key_arn`, `account-settings/cloudwatch` `kms_key_arn`, `account-settings/data-catalog` `kms_key_arn`, `account-settings/data-catalog` `password_key.arn`, `account-settings/ec2` `kms_key_arn`, `account-settings/s3` `kms_key_arn`, `account-settings/s3` `s3_tables_catalog.lake_formation.kms_key_arns[*]`, `account-settings/sns` `kms_key_arn`. All are in `catalog.json` |
 
 ## Values by environment
 
@@ -410,7 +410,7 @@ module "dnssec_key" {
 | `key_user_arns` | Label to role ARN: use the key. | `map(string)` | `{}` | No |
 | `decrypt_only_arns` | Label to role ARN: decrypt only. | `map(string)` | `{}` | No |
 | `grant_user_arns` | Label to role ARN: manage grants for AWS resources. | `map(string)` | `{}` | No |
-| `service_principals` | Label to `{ service, actions, source_accounts, source_arns, encryption_context, grant_operations }`. At least one of the three before the last. They must match exactly: for a pattern such as `log-group:/aws/ecs/*` use `key_policy_statements` with `ArnLike`. `grant_operations` is for Fargate, see `compute/ecs`. | `map(object({...}))` | `{}` | No |
+| `service_principals` | Label to `{ service, actions, source_accounts, source_arns, encryption_context, grant_operations }`. At least one of the three before the last. `source_arns` may have a `*`. `encryption_context` must match exactly: for a pattern such as `log-group:/aws/ecs/*` use `key_policy_statements` with `ArnLike`. `grant_operations` is for Fargate, see `compute/ecs`. | `map(object({...}))` | `{}` | No |
 | `key_policy_statements` | Label to `{ effect = "Allow", principals, actions, conditions = [], include_replicas = true }`. `principals` is `{ AWS = [...], Service = [...] }`; a condition is `{ test, variable, values }`. | `map(object({...}))` | `{}` | No |
 | `grants` | Grant name to `{ grantee_principal, operations, constraints = null, retiring_principal = null, retire_on_delete = false, grant_creation_tokens = null, replica = null }`. `constraints` is `{ encryption_context_equals }` or `{ encryption_context_subset }`. | `map(object({...}))` | `{}` | No |
 | `replicas` | Label to `{ region, description = null, enabled = true, deletion_window_in_days = 30, bypass_policy_lockout_safety_check = false, tags = {}, service_principals = null }`. Null `service_principals` reuses the primary's. | `map(object({...}))` | `{}` | No |

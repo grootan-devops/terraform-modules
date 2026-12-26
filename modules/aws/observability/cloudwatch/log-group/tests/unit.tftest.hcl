@@ -477,7 +477,8 @@ run "subscription_filters" {
         role_arn        = "arn:aws:iam::111122223333:role/cwl-to-firehose"
       }
       lambda = {
-        destination_arn = "arn:aws:lambda:us-east-1:111122223333:function:log-shipper"
+        destination_arn = "arn:aws:lambda:us-east-1:111122223333:function:log-shipper:live"
+        function        = true
       }
       central = {
         destination_arn = "arn:aws:logs:us-east-1:000000000000:destination:central"
@@ -1156,6 +1157,7 @@ run "subscription_filters_bad_key" {
     subscription_filters = {
       "to-lambda" = {
         destination_arn = "arn:aws:lambda:us-east-1:111122223333:function:log-shipper"
+        function        = true
       }
     }
   }
@@ -1168,6 +1170,7 @@ run "subscription_filters_too_many" {
     subscription_filters = {
       for i in range(6) : "lambda${i}" => {
         destination_arn = "arn:aws:lambda:us-east-1:111122223333:function:log-shipper-${i}"
+        function        = true
       }
     }
   }
@@ -1192,6 +1195,7 @@ run "subscription_filters_pattern_too_long" {
     subscription_filters = {
       lambda = {
         destination_arn = "arn:aws:lambda:us-east-1:111122223333:function:log-shipper"
+        function        = true
         filter_pattern  = format("%01025d", 0)
       }
     }
@@ -1217,6 +1221,7 @@ run "subscription_filters_lambda_with_role" {
     subscription_filters = {
       lambda = {
         destination_arn = "arn:aws:lambda:us-east-1:111122223333:function:log-shipper"
+        function        = true
         role_arn        = "arn:aws:iam::111122223333:role/cwl-to-lambda"
       }
     }
@@ -1296,6 +1301,7 @@ run "subscription_filters_bad_distribution" {
     subscription_filters = {
       lambda = {
         destination_arn = "arn:aws:lambda:us-east-1:111122223333:function:log-shipper"
+        function        = true
         distribution    = "RoundRobin"
       }
     }
@@ -1309,6 +1315,7 @@ run "subscription_filters_bad_system_field" {
     subscription_filters = {
       lambda = {
         destination_arn    = "arn:aws:lambda:us-east-1:111122223333:function:log-shipper"
+        function           = true
         emit_system_fields = ["@aws.account", "@aws.partition"]
       }
     }
@@ -1323,6 +1330,7 @@ run "subscription_filters_not_standard" {
     subscription_filters = {
       lambda = {
         destination_arn = "arn:aws:lambda:us-east-1:111122223333:function:log-shipper"
+        function        = true
       }
     }
   }
@@ -2099,6 +2107,7 @@ run "apply_all_children" {
       }
       lambda = {
         destination_arn = "arn:aws:lambda:us-east-1:111122223333:function:log-shipper"
+        function        = true
       }
     }
     data_protection = {
@@ -2786,7 +2795,7 @@ run "alarms_off" {
   command = plan
 
   variables {
-    subscription_filters = { archive = { destination_arn = "arn:aws:lambda:us-east-1:111122223333:function:logs" } }
+    subscription_filters = { archive = { destination_arn = "arn:aws:lambda:us-east-1:111122223333:function:logs", function = true } }
     transformer          = [{ parse_json = {} }]
     anomaly_detector     = { create = true }
     metric_filters = {
@@ -2805,7 +2814,7 @@ run "alarms_on" {
   command = apply
 
   variables {
-    subscription_filters = { archive = { destination_arn = "arn:aws:lambda:us-east-1:111122223333:function:logs" } }
+    subscription_filters = { archive = { destination_arn = "arn:aws:lambda:us-east-1:111122223333:function:logs", function = true } }
     transformer          = [{ parse_json = {} }]
     anomaly_detector     = { create = true }
     metric_filters = {
@@ -2831,7 +2840,7 @@ run "alarms_with_thresholds" {
   command = plan
 
   variables {
-    subscription_filters = { archive = { destination_arn = "arn:aws:lambda:us-east-1:111122223333:function:logs" } }
+    subscription_filters = { archive = { destination_arn = "arn:aws:lambda:us-east-1:111122223333:function:logs", function = true } }
     transformer          = [{ parse_json = {} }]
     anomaly_detector     = { create = true }
     metric_filters = {
@@ -2867,7 +2876,7 @@ run "alarms_all_disabled" {
   command = plan
 
   variables {
-    subscription_filters = { archive = { destination_arn = "arn:aws:lambda:us-east-1:111122223333:function:logs" } }
+    subscription_filters = { archive = { destination_arn = "arn:aws:lambda:us-east-1:111122223333:function:logs", function = true } }
     transformer          = [{ parse_json = {} }]
     anomaly_detector     = { create = true }
     metric_filters = {
@@ -2888,7 +2897,7 @@ run "alarms_one_disabled" {
   command = plan
 
   variables {
-    subscription_filters = { archive = { destination_arn = "arn:aws:lambda:us-east-1:111122223333:function:logs" } }
+    subscription_filters = { archive = { destination_arn = "arn:aws:lambda:us-east-1:111122223333:function:logs", function = true } }
     transformer          = [{ parse_json = {} }]
     anomaly_detector     = { create = true }
     metric_filters = {
@@ -2909,7 +2918,7 @@ run "alarms_threshold_changed" {
   command = plan
 
   variables {
-    subscription_filters = { archive = { destination_arn = "arn:aws:lambda:us-east-1:111122223333:function:logs" } }
+    subscription_filters = { archive = { destination_arn = "arn:aws:lambda:us-east-1:111122223333:function:logs", function = true } }
     transformer          = [{ parse_json = {} }]
     anomaly_detector     = { create = true }
     metric_filters = {
@@ -2930,7 +2939,7 @@ run "alarms_bad_topic" {
   command = plan
 
   variables {
-    subscription_filters = { archive = { destination_arn = "arn:aws:lambda:us-east-1:111122223333:function:logs" } }
+    subscription_filters = { archive = { destination_arn = "arn:aws:lambda:us-east-1:111122223333:function:logs", function = true } }
     transformer          = [{ parse_json = {} }]
     anomaly_detector     = { create = true }
     metric_filters = {
@@ -2948,7 +2957,7 @@ run "alarms_unknown_disabled" {
   command = plan
 
   variables {
-    subscription_filters = { archive = { destination_arn = "arn:aws:lambda:us-east-1:111122223333:function:logs" } }
+    subscription_filters = { archive = { destination_arn = "arn:aws:lambda:us-east-1:111122223333:function:logs", function = true } }
     transformer          = [{ parse_json = {} }]
     anomaly_detector     = { create = true }
     metric_filters = {
@@ -2966,7 +2975,7 @@ run "alarms_unknown_threshold" {
   command = plan
 
   variables {
-    subscription_filters = { archive = { destination_arn = "arn:aws:lambda:us-east-1:111122223333:function:logs" } }
+    subscription_filters = { archive = { destination_arn = "arn:aws:lambda:us-east-1:111122223333:function:logs", function = true } }
     transformer          = [{ parse_json = {} }]
     anomaly_detector     = { create = true }
     metric_filters = {
@@ -2984,7 +2993,7 @@ run "alarms_zero_threshold" {
   command = plan
 
   variables {
-    subscription_filters = { archive = { destination_arn = "arn:aws:lambda:us-east-1:111122223333:function:logs" } }
+    subscription_filters = { archive = { destination_arn = "arn:aws:lambda:us-east-1:111122223333:function:logs", function = true } }
     transformer          = [{ parse_json = {} }]
     anomaly_detector     = { create = true }
     metric_filters = {
@@ -3002,7 +3011,7 @@ run "alarms_values" {
   command = plan
 
   variables {
-    subscription_filters = { archive = { destination_arn = "arn:aws:lambda:us-east-1:111122223333:function:logs" } }
+    subscription_filters = { archive = { destination_arn = "arn:aws:lambda:us-east-1:111122223333:function:logs", function = true } }
     transformer          = [{ parse_json = {} }]
     anomaly_detector     = { create = true }
     metric_filters = {
@@ -3048,7 +3057,7 @@ run "alarms_filter_with_dimensions" {
   command = plan
 
   variables {
-    subscription_filters = { archive = { destination_arn = "arn:aws:lambda:us-east-1:111122223333:function:logs" } }
+    subscription_filters = { archive = { destination_arn = "arn:aws:lambda:us-east-1:111122223333:function:logs", function = true } }
     transformer          = [{ parse_json = {} }]
     anomaly_detector     = { create = true }
     metric_filters = {
@@ -3079,7 +3088,7 @@ run "alarms_formats_and_volume" {
   command = plan
 
   variables {
-    subscription_filters = { archive = { destination_arn = "arn:aws:lambda:us-east-1:111122223333:function:logs" } }
+    subscription_filters = { archive = { destination_arn = "arn:aws:lambda:us-east-1:111122223333:function:logs", function = true } }
     alarms               = { create = true, thresholds = { archive_forwarded_bytes = 14, emf_parsing_errors = 1, emf_validation_errors = 1 } }
   }
 
@@ -3106,4 +3115,30 @@ run "metric_filter_own_namespace" {
     condition     = aws_cloudwatch_log_metric_filter.this["errors"].metric_transformation[0].namespace == local.rendered_name && strcontains(local.alarms["errors_count"].metric_queries.q1.expression, "FROM \"${local.rendered_name}\"")
     error_message = "Each log group must have its own metric by default."
   }
+}
+
+run "a_function_lets_cloudwatch_call_it" {
+  command = plan
+
+  variables {
+    subscription_filters = {
+      ours   = { destination_arn = "arn:aws:lambda:us-east-1:111122223333:function:log-shipper:live", function = true }
+      theirs = { destination_arn = "arn:aws:lambda:us-east-1:111122223333:function:other", function = false }
+    }
+  }
+
+  assert {
+    condition     = keys(aws_lambda_permission.this) == ["ours"] && aws_lambda_permission.this["ours"].function_name == "arn:aws:lambda:us-east-1:111122223333:function:log-shipper" && aws_lambda_permission.this["ours"].qualifier == "live" && startswith(aws_lambda_permission.this["ours"].principal, "logs.")
+    error_message = "CloudWatch Logs needs a right on the version that it calls, or AWS refuses the subscription."
+  }
+}
+
+run "a_function_needs_an_answer" {
+  command = plan
+
+  variables {
+    subscription_filters = { lambda = { destination_arn = "arn:aws:lambda:us-east-1:111122223333:function:log-shipper" } }
+  }
+
+  expect_failures = [aws_cloudwatch_log_subscription_filter.this]
 }

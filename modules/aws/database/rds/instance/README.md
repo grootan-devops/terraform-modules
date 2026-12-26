@@ -28,6 +28,7 @@ With only the required inputs you get a private database in two zones, encrypted
 | `proxy.subnet_ids` | `network/vpc` `subnet_ids` | The proxy next to the database |
 | `proxy.security_group_ids` | `network/security-group` `id` | Only the group of the app may connect to the proxy |
 | `proxy.secrets[*].arn` | `security/secrets-manager` `arn` | Logins of apps through the proxy |
+| `proxy.secrets[*].kms_key_arn` | `security/kms` `arn` | Reads these encrypted secrets. `security/secrets-manager` uses your key by default |
 | `associated_roles[*]` | `security/iam/role` `arn` | Import from and export to S3 |
 | `backup_copy.kms_key_arn` | `security/kms` `arn` | A key in the other Region |
 | `replica_of.arn` | `database/rds/instance` `arn` | Makes a copy of a database in another Region |
@@ -40,7 +41,7 @@ With only the required inputs you get a private database in two zones, encrypted
 
 | Output | Goes to |
 | --- | --- |
-| `arn` | `analytics/redshift` `allowed_sources.arns`, `database/rds/instance` `replica_of.arn`, `network/vpc-lattice` `resource_gateways[*].resources[*].rds.arn`, `storage/backup` `plans[*].resources.arns` |
+| `arn` | `database/rds/instance` `replica_of.arn`, `network/vpc-lattice` `resource_gateways[*].resources[*].rds.arn`, `storage/backup` `plans[*].resources.arns` |
 | `id` | `database/rds/proxy` `target.id` |
 | `resource_id` | `database/rds/proxy` `target.resource_id` |
 
@@ -594,7 +595,7 @@ users in `iam_users`, so there is no password. Give the app the output `proxy.en
   the database, and a rule in from the app on `proxy.port`. An own group for the proxy is clearer, see the complete example.
 - **New subnets mean a new proxy**, with an outage of some minutes. To change only those of the database, first set `proxy.subnet_ids` to the old ones.
 - `proxy.port` is always 5432, 3306 or 1433, also when the database has another `port`.
-- **Passwords:** `proxy.secrets` for users that have one. The secret needs the keys `username` and `password`. `proxy.role`, `managed_policy_arns` and
+- **Passwords:** `proxy.secrets` for users that have one. A secret with a key of yours, the default of `security/secrets-manager`, also needs its `kms_key_arn`, or nobody can log in. The secret needs the keys `username` and `password`. `proxy.role`, `managed_policy_arns` and
   `permissions_boundary_arn` are only for the role of the proxy, not for the one of Enhanced Monitoring.
 - **SQL Server works only with `proxy.secrets`**, because AWS has no IAM login to the database there. Apps still log in to the proxy with IAM. Users of Active Directory cannot use the proxy.
 - **Restore:** a restored database needs its own proxy, and its address is new. The users come with the data.
@@ -626,7 +627,7 @@ Its `endpoints` and `network_type` do not exist here, and Terraform ignores them
   2. Restart the database.
   3. Add the integration.
 - AWS cannot make two integrations of one database at the same time. Add the second one in an apply of its own.
-- The Redshift side must allow the database as a source, and have case-sensitive names on. Same Region only.
+- The Redshift side must allow the database as a source, and have case-sensitive names on. In `allowed_sources.arns` of [`analytics/redshift`](../../../analytics/redshift/README.md#zero-etl) write the ARN by its name: with the output `arn` the plan ends in `Error: Cycle`. Same Region only.
 - With postgres, a target that does not read lets the disk grow. Watch `free_storage`.
 - Remove integrations before you delete the database.
 
@@ -959,7 +960,7 @@ Standard Edition with the license of AWS, a faster disk, Windows login, backup f
 | `engine_version` | Major version, such as 18 for postgres, 8.4 for mysql, 11.8 for mariadb, 19 for Oracle, 16.00 for SQL Server and 12.1 for Db2. AWS then picks the minor version and keeps it up to date. A full version such as 17.7 needs updates.auto_minor = false. SQL Server with your own media needs the full name of your engine version. Versions at the end of their support are refused. A higher major version is an upgrade, see updates. | `string` | **Required** | Yes |
 | `license_model` | Who brings the license, for Oracle, SQL Server and Db2. Required where you have a choice: oracle-se2 and oracle-se2-cdb (license-included or bring-your-own-license), sqlserver-ee and sqlserver-se (license-included or bring-your-own-media), db2-ae and db2-se (bring-your-own-license or marketplace-license). The other engines have only one, see the README. Not with replica_of, which has the one of its source. | `string` | `null` | No |
 | `instance_class` | Size of the database, such as db.r8g.large or db.m8g.large. db.t4g.* is for tests and small apps. Oracle, SQL Server and Db2 run only on Intel and AMD, such as db.r7i.large or db.t3.medium. A change stops the database for some minutes, in the maintenance window by default. | `string` | **Required** | Yes |
-| `database_name` | Name of a first database that AWS makes. Letters, digits and _, starting with a letter. By default MySQL, MariaDB and Db2 have none, PostgreSQL has only postgres, and Oracle has ORCL. For Oracle it is the SID, at most 8 letters and digits, or the name of the first tenant database of a -cdb engine. Not for SQL Server: make databases with SQL. Only for a new database: it can never change. Not with restore and replica_of. | `string` | `null` | No |
+| `database_name` | Name of a first database that AWS makes. Letters, digits and _, starting with a letter. By default MySQL, MariaDB and Db2 have none, PostgreSQL has only postgres, and Oracle has ORCL. For Oracle it is the SID, at most 8 letters and digits, or the name of the first tenant database of a -cdb engine. For Db2 at most 8. Not for SQL Server: make databases with SQL. Only for a new database: it can never change. Not with restore and replica_of. | `string` | `null` | No |
 | `master_user` | Main user of the database: name (1 to 16 letters, digits and _, can never change), secret_arn (a secret of yours in Secrets Manager that already has a value: the password alone, or JSON with the key password), secret_version_id (default: the current value), password_version (raise it to send a new password). The password never gets into the state. Required for a new database, optional with restore, not allowed with replica_of, and with restore not for oracle.multi_tenant. | `object({...})` | `null` | No |
 | `restore` | Fills a new database from a backup. Exactly one of snapshot_id (name or ARN of a snapshot), source_instance (name of a database in this account and Region), source_resource_id (its ID db-..., also when it is deleted) and automated_backup_arn (also a copy from another Region, output backup_copy_arn). time (UTC, such as 2026-12-24T10:00:00Z) is for the last three, default the newest. Users, databases and the KMS key come from the backup. Only for a new database: later changes are ignored. | `object({...})` | `null` | No |
 | `replica_of` | Makes this database a read replica of another one, mostly of a database in another Region. arn: the source. replica_mode: only and required for Oracle and Db2, open-read-only (you can read from it) or mounted (only a standby, needs a smaller license). For replicas in the same Region use replicas. It takes no master_user, database_name, license_model or restore. Give storage at least the size of the source. Removing it makes an own database out of the replica: then set master_user with the name of the main user of the source, and license_model. | `object({ arn })` | `null` | No |

@@ -405,6 +405,11 @@ variable "node_role" {
   default = null
 
   validation {
+    condition     = var.node_role == null ? true : (var.node_role.arn == null) == (length(var.node_role.managed_policy_arns) > 0)
+    error_message = "node_role needs either arn or managed_policy_arns."
+  }
+
+  validation {
     condition     = try(var.node_role.arn, null) == null ? true : can(regex("^arn:aws[a-z-]*:iam::[0-9]{12}:role/.+$", var.node_role.arn)) && length(var.node_role.managed_policy_arns) == 0
     error_message = "node_role.arn must be the ARN of an IAM role, and cannot be used with managed_policy_arns."
   }

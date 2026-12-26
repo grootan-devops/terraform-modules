@@ -275,7 +275,7 @@ These two services have their own kind of endpoint. The owner allows your accoun
 | Service | The owner sets | You set |
 | --- | --- | --- |
 | OpenSearch domain | `clients` and `vpc_endpoint_accounts` of `analytics/opensearch/domain` | `opensearch_endpoints` with its `arn` |
-| OpenSearch ingestion pipeline | `allowed_account_ids` of `analytics/opensearch/ingestion` | `opensearch_endpoints` with its `arn`. Your apps use the address of the owner |
+| OpenSearch ingestion pipeline | `allowed_account_ids` of `analytics/opensearch/ingestion` | `opensearch_endpoints` with its `arn` and `kind = "pipeline"`. Your apps use the address of the owner |
 | Redshift cluster | `cluster.endpoint_accounts` of `analytics/redshift` | `redshift_endpoints`, with a security group that lets your apps in on the port of the cluster |
 
 The addresses are in the output `data_endpoint_addresses`.
@@ -425,7 +425,7 @@ with `instance_connect.target_*`; `service` with `service_name`.
 | `tags` | Extra tags, at most 46. The governance tags always win. | `map(string)` | `{}` | No |
 | `subnet_ids` | Subnets for every endpoint, one per zone. | `list(string)` | `[]` | No |
 | `organization_ids` | The default policy then allows these organizations instead of the account. | `set(string)` | `[]` | No |
-| `opensearch_endpoints` | Label to `{ arn, subnet_ids = null, security_group_ids = {} }`, for a domain or ingestion pipeline of another account. | `map(object({...}))` | `{}` | No |
+| `opensearch_endpoints` | Label to `{ arn, kind = "domain", subnet_ids = null, security_group_ids = {} }`, for a domain or ingestion pipeline of another account. | `map(object({...}))` | `{}` | No |
 | `redshift_endpoints` | Label to `{ account_id, cluster_name, subnet_ids = null, security_group_ids }`, for a cluster of another account. | `map(object({...}))` | `{}` | No |
 | `endpoints` | Key to endpoint, see [Fields of an endpoint](#fields-of-an-endpoint). | `map(object({...}))` | `{}` | No |
 | `security_group` | `{ ids, allowed_cidr_blocks, allowed_ipv6_cidr_blocks, allowed_security_group_ids, allowed_prefix_list_ids }`, each label to value. | `object({...})` | `{}` | No |

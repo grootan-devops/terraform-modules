@@ -45,7 +45,7 @@ its own metrics. Add `data_sources`, and the role may read exactly these. Logs, 
 
 | Output | Goes to |
 | --- | --- |
-| `role_arn` | `analytics/opensearch/serverless` `reader_arns[*]` |
+| `role_arn` | `analytics/opensearch/serverless` `writer_arns[*]` |
 
 ## Values by environment
 

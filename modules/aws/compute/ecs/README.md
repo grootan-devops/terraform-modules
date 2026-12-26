@@ -23,7 +23,7 @@ For jobs that start and end, use [`compute/batch`](../batch/README.md), or start
 | `services[*].volumes[*].s3_files.file_system_arn` | `storage/s3/files` `arn` | A bucket as a folder of the app |
 | `services[*].volumes[*].s3_files.access_point_arn` | `storage/s3/files` `access_point_arns` | One folder of these files |
 | `services[*].secrets_kms_key_arns` | `security/kms` `arn` | Keys of these secrets, when they are not `kms_key_arn` |
-| `cluster_arn` | `compute/ecs` `arn` | More apps on a cluster of another call |
+| `existing_cluster.arn` | `compute/ecs` `arn` | More apps on a cluster of another call |
 | `own_servers[*].auto_scaling_group_arn` | `compute/ec2` `arn` | Your own servers |
 | `kms_key_arn` | `security/kms` `arn` | Encrypts logs, disks and shell sessions |
 | `services[*].image` | `compute/ecr` `repository_urls` | The container, with a tag or digest |
@@ -43,7 +43,7 @@ For jobs that start and end, use [`compute/batch`](../batch/README.md), or start
 | Output | Goes to |
 | --- | --- |
 | `alarm_arns` | `observability/cloudwatch/dashboard` `dashboards[*].widgets[*].alarm_arns` |
-| `arn` | `analytics/pipeline` `stages[*].steps[*].ecs.cluster_arn`, `compute/ecs` `cluster_arn`, `integration/step-functions` `access.ecs_tasks[*].cluster_arn` |
+| `arn` | `analytics/pipeline` `stages[*].steps[*].ecs.cluster_arn`, `compute/ecs` `existing_cluster.arn`, `integration/step-functions` `access.ecs_tasks[*].cluster_arn` |
 | `execution_role_arns` | `analytics/pipeline` `stages[*].steps[*].ecs.role_arns`, `integration/step-functions` `access.ecs_tasks[*].role_arns` |
 | `role_arns` | `analytics/pipeline` `stages[*].steps[*].ecs.role_arns`, `integration/step-functions` `access.ecs_tasks[*].role_arns` |
 | `task_definition_arns` | `analytics/pipeline` `stages[*].steps[*].ecs.task_definition_arn`, `integration/eventbridge/pipe` `target.task.task_definition_arn`, `integration/step-functions` `access.ecs_tasks[*].task_definition_arn` |
@@ -82,7 +82,7 @@ flowchart LR
 
 | Resource | Created | Controlled by |
 | --- | --- | --- |
-| `aws_ecs_cluster.this`, `aws_ecs_cluster_capacity_providers.this` | By default | `cluster`; not with `cluster_arn` |
+| `aws_ecs_cluster.this`, `aws_ecs_cluster_capacity_providers.this` | By default | `cluster`; not with `existing_cluster` |
 | `aws_ecs_task_definition.this["<service>"]` | One per service | `services` |
 | `aws_ecs_service.terraform["<service>"]` or `aws_ecs_service.pipeline["<service>"]` | One per service | `release.managed_by` |
 | `aws_appautoscaling_target.fixed_limits` or `.scheduled` | One per service | `copies`, `scaling.schedules` |
@@ -108,7 +108,7 @@ flowchart LR
 | GPUs, special types, many small apps on few servers | `managed_servers`, and its label in `capacity` |
 | To test a version before all users get it | `release.type = "canary"`, `"linear"` or `"blue_green"` |
 | An image that your pipeline chooses | `release.managed_by = "pipeline"` |
-| Apps of another team in the same cluster | A second call with `cluster_arn`, see [Several calls for one cluster](#several-calls-for-one-cluster) |
+| Apps of another team in the same cluster | A second call with `existing_cluster`, see [Several calls for one cluster](#several-calls-for-one-cluster) |
 
 Each service stands alone: adding, changing or removing one does not touch the others.
 
@@ -182,7 +182,7 @@ Each service stands alone: adding, changing or removing one does not touch the o
 - **A change of `copies` without `schedules` works at once:** AWS moves the number into the new limits.
 - **With `schedules`, AWS changes the limits itself, and Terraform leaves them alone.** A change of `copies` then makes the limits new and starts the scaling rules again. **AWS moves the running number into the new limits at once**, so do it when little is going on, or with a `max` as high as that of the schedule. The new limits count until the next schedule.
 - `expression` has [six fields](https://docs.aws.amazon.com/autoscaling/application/userguide/scheduled-scaling-using-cron-expressions.html), such as `cron(0 7 ? * MON-FRI *)`.
-- `queue` needs `cluster.container_insights = "basic"` or `"enhanced"`, which is paid: AWS counts the running copies only there. With `cluster_arn` the module cannot check it.
+- `queue` needs `cluster.container_insights = "basic"` or `"enhanced"`, which is paid: AWS counts the running copies only there. With `existing_cluster` the module cannot check it.
 - **`min = 0` stops the app** until messages arrive or a schedule starts it. It needs `queue` or `schedules`, because a stopped app has no CPU number. Use only `queue` then: `cpu` could keep one copy running. That AWS starts the first copy from the queue is tested in the sandbox test, not confirmed yet.
 - **AWS does not look what a copy is doing when it removes one.** The copy gets the stop signal, and is killed after `stop_timeout_seconds`, at most 120. A job that takes longer starts again from the beginning. Let the app [protect itself](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/task-scale-in-protection.html) while it works, or use `compute/batch`: without `spot` it lets every job end.
 - During a release AWS adds copies, but removes none.
@@ -341,13 +341,16 @@ module "servers" {
   managed_policy_arns = ["arn:aws:iam::aws:policy/service-role/AmazonEC2ContainerServiceforEC2Role"]
   security_group_ids  = [module.security_group.id]
   group               = { subnet_ids = module.vpc.subnet_ids["private"], min_size = 0, max_size = 6, scale_in_protection = true }
+  scaling             = { cpu = 0 }
+  rolling_update      = { protected_servers = "Refresh" }
 }
 ```
 
 and here `own_servers = { ec2 = { auto_scaling_group_arn = module.servers.arn, protect = true } }`. Both can be in one stack.
 
 - **Keep the tag `AmazonECSManaged` on the group.** ECS adds it. When another tool removes it, ECS cannot scale the group.
-- ECS sets the number of servers. Give the group no `desired_size` and no scaling of its own. `max_size` is the limit.
+- ECS sets the number of servers. Give the group no `desired_size`, and **`scaling = { cpu = 0 }`: without it the group also scales by CPU**, and AWS allows only the rule of ECS. `max_size` is the limit.
+- With `scale_in_protection` a new image reaches only servers that ECS empties. `protected_servers = "Refresh"` replaces the busy ones too, after ECS has moved their tasks.
 - `protect = true` needs `scale_in_protection = true` on the group.
 - **`auto_scaling_group_arn` cannot change**: the plan stops. Add another label. A group can be in one cluster only.
 - Each copy takes a network card of the server. For more copies on a server see `more_tasks_per_server` in [`account-settings/ecs`](../../account-settings/ecs/README.md).
@@ -372,7 +375,7 @@ module "team_orders" {
   environment     = "prod"
   name            = "api"
   kms_key_arn     = module.orders_kms.arn
-  cluster_arn     = module.ecs.arn
+  existing_cluster = { arn = module.ecs.arn }
   cluster_details = module.ecs.cluster_details
   network         = { subnet_ids = module.vpc.subnet_ids["private"], security_group_ids = [module.security_group.id] }
   services        = { api = { image = "111122223333.dkr.ecr.eu-west-1.amazonaws.com/orders/api:1.0.0", port = 8080 } }
@@ -515,7 +518,7 @@ The topic must allow `events.amazonaws.com`. With `services` an alert has only e
 | Change | What happens |
 | --- | --- |
 | `application`, `environment`, `name` | **A new cluster and all apps new.** For a running system make a second call, move the users, then remove the first |
-| The label of a service, `cluster_arn` | The service is new, the old one is deleted |
+| The label of a service, `existing_cluster` | The service is new, the old one is deleted |
 | `release.managed_by`, `run_on_every_server` | **The service is deleted and made again, with an outage.** For `managed_by` see [Releases](#releases) |
 | `image`, size, containers, volumes | A new version. With `managed_by = "terraform"` it is released at once |
 | `network`, `load_balancers`, `capacity`, `service_connect`, `release`, `shell_access` | In place, with new copies |
@@ -590,8 +593,8 @@ A website with canary releases behind a load balancer, a worker that a queue sta
 | `permissions_boundary_arn` | Boundary for all roles of the module. | `string` | `null` | No |
 | `services` | The apps, by your own label. See [Service fields](#service-fields). | `map(object({...}))` | `{}` | No |
 | `cluster` | `{ default_capacity = { fargate = { weight = 1, base = 0 } }, container_insights = "off", shell_logs = false, log_retention_in_days = 3, namespace = { arn } }`. `container_insights` is `off`, `basic` or `enhanced` (paid). | `object({...})` | `{}` | No |
-| `cluster_arn` | ARN of an existing cluster of this account and Region, in place of a new one. | `string` | `null` | No |
-| `cluster_details` | Only with `cluster_arn`: the output `cluster_details` of the call that made the cluster. | `object({...})` | `{}` | No |
+| `existing_cluster` | `{ arn }` of a cluster of this account and Region, in place of a new one. | `object({ arn })` | `null` | No |
+| `cluster_details` | Only with `existing_cluster`: the output `cluster_details` of the call that made the cluster. | `object({...})` | `{}` | No |
 | `managed_servers` | Servers that AWS looks after, by label: `{ subnet_ids, security_group_ids, spot = false, vcpus = { min, max }, memory_gib = { min, max }, gpus = { min, max }, instance_types = [], disk_size_gib = 80, idle_seconds, detailed_monitoring = false, one_zone = false, public_ips = false }`. | `map(object({...}))` | `{}` | No |
 | `managed_server_roles` | `{ infrastructure_role = { arn }, infrastructure_policy_arns = [], server_role = { arn }, server_policy_arns = [] }`. | `object({...})` | `{}` | No |
 | `own_servers` | Your EC2 servers, by label: `{ auto_scaling_group_arn, target_percent = 100, warmup_seconds = 300, protect = false }`. | `map(object({...}))` | `{}` | No |
@@ -604,7 +607,7 @@ A website with canary releases behind a load balancer, a worker that a queue sta
 | Name | Description | Sensitive |
 | --- | --- | --- |
 | `id` | ID of the cluster, the same as its ARN. | No |
-| `arn` | ARN of the cluster, for `cluster_arn` of a second call. | No |
+| `arn` | ARN of the cluster, for `existing_cluster.arn` of a second call. | No |
 | `name` | Name of the cluster, for `user_data` of `compute/ec2` and your pipeline. | No |
 | `cluster_details` | For `cluster_details` of a second call. | No |
 | `infrastructure_role_arn` | Role that starts managed servers, for the key policy of the default EBS key. | No |

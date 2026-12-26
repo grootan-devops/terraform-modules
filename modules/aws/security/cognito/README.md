@@ -23,7 +23,7 @@ It is not for the people who work in your AWS accounts: that is [`security/iam/i
 | `email.ses_identity_arn` | `integration/ses/sending` `arn` | Mail from your own domain. Without it Cognito sends only a few mails a day |
 | `email.configuration_set` | `integration/ses/sending` `configuration_set_name` | Rules and bounces for these mails |
 | `domain.custom.certificate_arn` | `security/acm` `arn` | A sign-in page with your name. The certificate must be in `us-east-1` |
-| `lambda_triggers[*].lambda_arn` | `compute/lambda` `arn` | Your own code at sign-in or registration |
+| `lambda_triggers[*].lambda_arn` | `compute/lambda` `alias_arn` | Your own code at sign-in or registration |
 | `identity_providers[*].client_secret.arn` | `security/secrets-manager` `arn` | Login with Google or another provider. You write the value |
 | `kms_key_arn` | `security/kms` `arn` | Encrypts the secrets of the triggers and the logs |
 | `alarms.sns_topic_arn` | `integration/sns` `arn` | Who gets the alarms |
@@ -250,6 +250,7 @@ No secret is in the Terraform code, plan or state.
 | `required_attributes`, a changed or removed custom attribute | Not possible. The apply fails, or Terraform plans a **new pool without users**. Read the plan |
 | `secret` or `type` of a client | New client with a new ID |
 | Label of a client, group, provider or user | Removed and created again |
+| Taking away the trigger `pre_token_generation`, while others stay | **AWS keeps it, and sign-ins fail**, because the module takes the right to call it away. Take it out in the console first |
 | `email` of a user | New user |
 | `application`, `environment`, `name` | The pool gets a new name and stays. Roles, log groups and secret clients are new |
 

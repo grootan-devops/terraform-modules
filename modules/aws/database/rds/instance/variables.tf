@@ -158,7 +158,7 @@ variable "instance_class" {
 }
 
 variable "database_name" {
-  description = "Name of a first database that AWS makes. Letters, digits and _, starting with a letter. By default MySQL, MariaDB and Db2 have none, PostgreSQL has only postgres, and Oracle has ORCL. For Oracle it is the SID, at most 8 letters and digits, or the name of the first tenant database of a -cdb engine. Not for SQL Server: make databases with SQL. Only for a new database: it can never change. Not with restore and replica_of."
+  description = "Name of a first database that AWS makes. Letters, digits and _, starting with a letter. By default MySQL, MariaDB and Db2 have none, PostgreSQL has only postgres, and Oracle has ORCL. For Oracle it is the SID, at most 8 letters and digits, or the name of the first tenant database of a -cdb engine. For Db2 at most 8. Not for SQL Server: make databases with SQL. Only for a new database: it can never change. Not with restore and replica_of."
   type        = string
   default     = null
 
@@ -169,9 +169,9 @@ variable "database_name" {
       mariadb   = "^[A-Za-z][A-Za-z0-9_]{0,63}$"
       oracle    = "^[A-Za-z][A-Za-z0-9]{0,7}$"
       sqlserver = "^$"
-      db2       = "^[A-Za-z][A-Za-z0-9_]{0,63}$"
+      db2       = "^[A-Za-z][A-Za-z0-9_]{0,7}$"
     }[local.family], var.database_name))
-    error_message = "database_name must start with a letter and have only letters, digits and _, at most 64 characters, 63 for postgres. For Oracle it has 1 to 8 letters and digits. SQL Server takes none. Got \"${coalesce(var.database_name, "null")}\" for ${var.engine}."
+    error_message = "database_name must start with a letter and have only letters, digits and _, at most 64 characters, 63 for postgres. For Oracle and Db2 it has at most 8. SQL Server takes none. Got \"${coalesce(var.database_name, "null")}\" for ${var.engine}."
   }
 
   validation {

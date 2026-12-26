@@ -151,6 +151,8 @@ With several of them the group takes the highest number. **`desired_size` puts t
 
 Each change of the template starts a rolling update: a new server first, then an old one goes. It goes back to the last template when it fails. Terraform does not wait for the end, so use `alerts` to hear about it.
 
+**With `scale_in_protection = true` the update leaves the protected servers out**, and they keep the old image without a message. `protected_servers = "Refresh"` replaces them too, `"Wait"` waits until you take the protection away.
+
 ### Lifecycle hooks
 
 A hook stops a server for a while before it gets traffic (`launch`) or before it is deleted (`terminate`). EventBridge gets an event, and your function does its work and then calls `CompleteLifecycleAction`.
@@ -160,7 +162,7 @@ A hook stops a server for a while before it gets traffic (`launch`) or before it
 
 ### Servers for ECS
 
-Pass `arn` to a capacity provider of ECS. Set `scale_in_protection = true` when ECS protects busy servers, `metadata.hop_limit = 2` when containers read the metadata, and an ECS image in `image.ssm_parameter_name`.
+Pass `arn` to a capacity provider of ECS. Set `scaling = { cpu = 0 }`, because only ECS may scale the group. Set `scale_in_protection = true` and `rolling_update = { protected_servers = "Refresh" }` when ECS protects busy servers, `metadata.hop_limit = 2` when containers read the metadata, and an ECS image in `image.ssm_parameter_name`.
 
 ### Accounts and Regions
 
@@ -258,6 +260,7 @@ The topic must allow `events.amazonaws.com`, see the complete example.
 | Change | What happens |
 | --- | --- |
 | `application`, `environment`, `name` | New servers |
+| Taking away `capacity_reservation`, or the last entry of `target_group_arns` of a group | **Nothing changes in AWS.** Change it there by hand first |
 | `single` to `group` or back | New servers. Data disks of the single server are deleted, after a last snapshot |
 | `image`, `key_name`, `encryption`, `kms_key_arn` with `single` | **A new server. Everything on its system disk is gone.** Its address and data disks stay |
 | `user_data` with `single` | A restart. The script does not run again, unless `replace_on_user_data = true` |
@@ -306,7 +309,7 @@ A web app in a group behind a load balancer, and a single server for reports wit
 | `environment` | `sandbox`, `dev`, `test`, `qa`, `uat`, `staging`, `preprod` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
 | `name` | Last part of every name. | `string` | `**Required**` | Yes |
 | `tags` | Extra tags, at most 46. | `map(string)` | `{}` | No |
-| `single` | `{ subnet_id, private_ip, elastic_ip = { allocation_id }, network_cards, source_dest_check = true, termination_protection = true, recovery = true, final_snapshots = true, replace_on_user_data = false, schedule = { start, stop, timezone = "UTC" } }`. Each network card: `{ index, subnet_id, security_group_ids, private_ip }`. | `object({...})` | `null` | This or `group` |
+| `single` | `{ subnet_id, private_ip, elastic_ip = { existing = { allocation_id } }, network_cards, source_dest_check = true, termination_protection = true, recovery = true, final_snapshots = true, replace_on_user_data = false, schedule = { start, stop, timezone = "UTC" } }`. Each network card: `{ index, subnet_id, security_group_ids, private_ip }`. | `object({...})` | `null` | This or `group` |
 | `group` | `{ subnet_ids, one_zone = false, min_size = 2, max_size = 4, desired_size, other_instance_types = [], public_ips = false, health_check_grace = 300, warmup_seconds = 120, max_age_days = 0, scale_in_protection = false, termination_policies = [], wait_for_capacity = "10m" }`. | `object({...})` | `null` | This or `single` |
 | `instance_type` | Size of the server, such as `t4g.small`. | `string` | `**Required**` | Yes |
 | `image` | `{ id, ssm_parameter_name, owner_id }`. | `object({...})` | `{}` | No |

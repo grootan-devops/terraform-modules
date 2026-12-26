@@ -904,12 +904,12 @@ run "service_control_attachments_at_limit" {
   command = plan
 
   variables {
-    policies = { for i in range(10) : "p${i}" => { type = "SERVICE_CONTROL_POLICY", json = "{}", root = true } }
+    policies = { for i in range(9) : "p${i}" => { type = "SERVICE_CONTROL_POLICY", json = "{}", root = true } }
   }
 
   assert {
-    condition     = length(aws_organizations_policy_attachment.this) == 10
-    error_message = "10 policies on one target must be accepted."
+    condition     = length(aws_organizations_policy_attachment.this) == 9
+    error_message = "9 policies on one target must be accepted. FullAWSAccess of AWS takes the tenth place."
   }
 }
 
@@ -917,7 +917,7 @@ run "service_control_attachments_too_many" {
   command = plan
 
   variables {
-    policies = { for i in range(11) : "p${i}" => { type = "SERVICE_CONTROL_POLICY", json = "{}", root = true } }
+    policies = { for i in range(10) : "p${i}" => { type = "SERVICE_CONTROL_POLICY", json = "{}", root = true } }
   }
 
   expect_failures = [aws_organizations_policy_attachment.this]

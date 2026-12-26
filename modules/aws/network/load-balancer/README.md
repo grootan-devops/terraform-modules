@@ -22,7 +22,7 @@ You give a type, subnets, a security group, target groups and listeners. The loa
 | `security_group_ids` | `network/security-group` `id` | Who may reach it |
 | `certificate_arn` | `security/acm` `arn` | HTTPS |
 | `target_groups[*].targets[*].id` | `compute/ec2` `id`, `compute/lambda` `alias_arn` | Only for servers and functions. ECS and EKS register their own |
-| `logs.access.bucket` | `storage/s3/standard` `name` | A log of each request |
+| `logs.access.bucket` | `storage/s3/standard` `ready` | A log of each request |
 | `trust_stores[*].bucket` | `storage/s3/standard` `name` | Certificates of clients, for mutual TLS |
 | `listeners[*].more_certificate_arns` | `security/acm` `arn` | More domains on one address |
 | `listeners[*].login.user_pool_arn` | `security/cognito` `arn` | Only users who are logged in reach the app |
@@ -37,7 +37,7 @@ You give a type, subnets, a security group, target groups and listeners. The loa
 | --- | --- |
 | `alarm_arns` | `network/arc` `zonal_autoshift[*].outcome_alarm_arns` |
 | `arn` | 12 inputs of other modules, such as `compute/ec2` `scaling.requests.load_balancer_arn`, `compute/ecs` `services[*].scaling.requests.load_balancer_arn`, `integration/api-gateway/rest` `routes[*].http.load_balancer_arn`, `network/arc` `zonal_autoshift[*].resource_arn`, `network/cloudfront` `origins[*].arn`, `network/global-accelerator` `listeners[*].endpoint_groups[*].endpoints[*].id`, `network/traffic-mirror` `targets[*].network_load_balancer_arn`, `network/vpc-endpoint-service` `gateway_load_balancer_arns[*]`. All are in `catalog.json` |
-| `dns_name` | `network/cloudfront` `origins[*].domain_name`, `network/route53/zone` `records[*].alias.name` |
+| `dns_name` | `network/route53/zone` `records[*].alias.name` |
 | `global_accelerator_attachment_arn` | `network/global-accelerator` `listeners[*].endpoint_groups[*].endpoints[*].attachment_arn` |
 | `listener_arns` | `integration/api-gateway/http` `routes[*].private.arn` |
 | `listener_rule_arns` | `compute/ecs` `services[*].load_balancers[*].release.listener_rule_arn` |
@@ -109,7 +109,7 @@ An input that does not fit the type stops the plan and says so.
 | `health_check` | - | `protocol`, `port`, `status_codes`, `interval_seconds`, `timeout_seconds`, `healthy_threshold = 5`, `unhealthy_threshold = 2`, `enabled` |
 | `draining_seconds` | `300` | Time for open requests when a target goes |
 | `sticky` | - | `{}` keeps a visitor on one target. `seconds`, or `cookie_name` of your app |
-| `minimum_healthy` | - | When a zone or group counts as broken: `dns_count`, `dns_percent`, `routing_count`, `routing_percent` |
+| `minimum_healthy` | - | When a zone or group counts as broken: `dns_count`, `dns_percent`, `routing_count`, `routing_percent`. What you leave out stays as AWS has it: 1 healthy target |
 | Only `application` | - | `protocol_version` (`GRPC`, `HTTP2`), `algorithm`, `anomaly_mitigation`, `slow_start_seconds`, `multi_value_headers`, `control_port` |
 | Only `network` | - | `preserve_client_ip`, `proxy_protocol`, `close_connections_on_draining`, `close_unhealthy_connections`, `unhealthy_draining_seconds` |
 | Only `gateway` | - | `rebalance_flows` moves running flows away from a broken appliance |
@@ -277,6 +277,8 @@ These cannot be combined: two actions in one rule; `login` and `jwt`; `fixed_add
 | `port`, `protocol`, `target_type` or `vpc_id` of a target group | A new group is made first, then the old one goes. ECS services must be deployed again |
 | The same for a group of a rule or listener with `ecs_release` | **The apply fails**, because the rule still sends to the old group and Terraform leaves it alone. Add two new groups and a new rule, move the service, then remove the old ones |
 | `port` of a listener, rules, weights, certificates | In place |
+| Taking away a name in `request_header_names`, `tcp_idle_seconds`, `cross_zone` or `preserve_client_ip` | **Nothing changes in AWS.** Write the value of AWS in its place, such as `tcp_idle_seconds = 350` |
+| A target group of a network load balancer that is empty on purpose, such as the second one of a release | Its alarm `<group>_no_healthy_target` rings. Put it into `alarms.disabled` |
 
 A name above 32 characters is shortened and gets a hash.
 

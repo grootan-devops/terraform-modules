@@ -20,8 +20,8 @@ locals {
   service_actions = {
     (local.pod_identity_service)        = ["sts:AssumeRole", "sts:TagSession"]
     "lakeformation.amazonaws.com"       = ["sts:AssumeRole", "sts:SetSourceIdentity", "sts:SetContext"]
-    "access-grants.s3.amazonaws.com"    = ["sts:AssumeRole", "sts:SetSourceIdentity"]
-    "access-grants.s3.amazonaws.com.cn" = ["sts:AssumeRole", "sts:SetSourceIdentity"]
+    "access-grants.s3.amazonaws.com"    = ["sts:AssumeRole", "sts:SetSourceIdentity", "sts:SetContext"]
+    "access-grants.s3.amazonaws.com.cn" = ["sts:AssumeRole", "sts:SetSourceIdentity", "sts:SetContext"]
   }
 
   conditioned_services   = sort([for service in local.trusted_services : service if contains(keys(var.trust_conditions), service)])

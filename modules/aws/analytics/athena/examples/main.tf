@@ -109,6 +109,7 @@ module "pipeline_role" {
   environment      = "prod"
   name             = "pipeline"
   trusted_services = ["states.amazonaws.com"]
+  trust_conditions = { "states.amazonaws.com" = { source_accounts = ["111122223333"] } }
   inline_policies  = { query = { json = module.athena.writer_policy_json } }
 }
 

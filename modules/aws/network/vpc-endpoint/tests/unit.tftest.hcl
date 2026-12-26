@@ -1386,7 +1386,7 @@ run "data_endpoints_of_other_accounts" {
 
     opensearch_endpoints = {
       search = { arn = "arn:aws:es:us-east-1:444455556666:domain/shop-prod-search" }
-      ingest = { arn = "arn:aws:osis:us-east-1:444455556666:pipeline/shop-prod-logs", subnet_ids = ["subnet-0123456789abcdef9"], security_group_ids = { own = "sg-0123456789abcdef9" } }
+      ingest = { arn = "arn:aws:osis:us-east-1:444455556666:pipeline/shop-prod-logs", kind = "pipeline", subnet_ids = ["subnet-0123456789abcdef9"], security_group_ids = { own = "sg-0123456789abcdef9" } }
     }
     redshift_endpoints = {
       reports-of-the-whole-company = { account_id = "444455556666", cluster_name = "shop-prod-reports", security_group_ids = { reports = "sg-0123456789abcdef8" } }
@@ -1477,4 +1477,14 @@ run "rejects_redshift_without_subnets" {
   }
 
   expect_failures = [var.redshift_endpoints]
+}
+
+run "opensearch_kind_must_fit" {
+  command = plan
+
+  variables {
+    opensearch_endpoints = { logs = { arn = "arn:aws:osis:us-east-1:444455556666:pipeline/shop-prod-logs", subnet_ids = ["subnet-0123456789abcdef9"] } }
+  }
+
+  expect_failures = [var.opensearch_endpoints]
 }

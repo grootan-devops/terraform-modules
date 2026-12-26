@@ -184,7 +184,7 @@ run "defaults" {
   }
 
   assert {
-    condition     = [for s in local.role_statements : s.Sid] == ["FindLogGroups", "WriteLogs", "WriteTraces", "GetIdentity", "WriteMetrics", "CallModel", "PullPublicImage"]
+    condition     = [for s in local.role_statements : s.Sid] == ["FindLogGroups", "WriteLogs", "LetTracesIn", "WriteTraces", "GetIdentity", "WriteMetrics", "CallModel", "PullPublicImage"]
     error_message = "The role may only write logs, traces and metrics, get its identity and the image of AWS, and call the model."
   }
 
@@ -405,7 +405,7 @@ run "every_part_off_again" {
   }
 
   assert {
-    condition     = length(aws_bedrockagentcore_memory.this) + length(aws_bedrockagentcore_memory_strategy.this) + length(aws_bedrockagentcore_api_key_credential_provider.this) + length(aws_cloudcontrolapi_resource.endpoint) == 0 && [for s in local.role_statements : s.Sid] == ["FindLogGroups", "WriteLogs", "WriteTraces", "GetIdentity", "WriteMetrics", "CallModel", "PullPublicImage"]
+    condition     = length(aws_bedrockagentcore_memory.this) + length(aws_bedrockagentcore_memory_strategy.this) + length(aws_bedrockagentcore_api_key_credential_provider.this) + length(aws_cloudcontrolapi_resource.endpoint) == 0 && [for s in local.role_statements : s.Sid] == ["FindLogGroups", "WriteLogs", "LetTracesIn", "WriteTraces", "GetIdentity", "WriteMetrics", "CallModel", "PullPublicImage"]
     error_message = "All parts and rights must be gone."
   }
 }
@@ -898,7 +898,7 @@ run "runtime_with_defaults" {
   }
 
   assert {
-    condition     = aws_bedrockagentcore_agent_runtime.this[0].environment_variables == tomap({ AGENT_NAME = "shop_prod_support" }) && [for s in local.role_statements : s.Sid] == ["FindLogGroups", "WriteLogs", "WriteTraces", "GetIdentity", "WriteMetrics", "LogInToEcr", "PullImage"] && jsonencode(one([for s in local.role_statements : s if s.Sid == "PullImage"]).Resource) == jsonencode(["arn:aws:ecr:us-east-1:111122223333:repository/agent"])
+    condition     = aws_bedrockagentcore_agent_runtime.this[0].environment_variables == tomap({ AGENT_NAME = "shop_prod_support" }) && [for s in local.role_statements : s.Sid] == ["FindLogGroups", "WriteLogs", "LetTracesIn", "WriteTraces", "GetIdentity", "WriteMetrics", "LogInToEcr", "PullImage"] && jsonencode(one([for s in local.role_statements : s if s.Sid == "PullImage"]).Resource) == jsonencode(["arn:aws:ecr:us-east-1:111122223333:repository/agent"])
     error_message = "Without other parts the code gets only its name, and the role only the image."
   }
 
@@ -967,7 +967,7 @@ run "runtime_with_every_part" {
   }
 
   assert {
-    condition     = [for s in local.role_statements : s.Sid] == ["FindLogGroups", "WriteLogs", "WriteTraces", "GetIdentity", "WriteMetrics", "CallGateways", "CallModel", "GetApiKeys", "ReadSecrets", "RunCode", "UseBrowser", "UseGuardrail", "UseMemory"]
+    condition     = [for s in local.role_statements : s.Sid] == ["FindLogGroups", "WriteLogs", "LetTracesIn", "WriteTraces", "GetIdentity", "WriteMetrics", "CallGateways", "CallModel", "GetApiKeys", "ReadSecrets", "RunCode", "UseBrowser", "UseGuardrail", "UseMemory"]
     error_message = "The role must have the rights for each part. Got ${jsonencode([for s in local.role_statements : s.Sid])}."
   }
 

@@ -425,3 +425,61 @@ run "alert_with_one_event" {
     error_message = "EventBridge ignores $or with one entry, so one event stands alone."
   }
 }
+
+run "alerts_hear_other_regions" {
+  command   = apply
+  state_key = "relay"
+
+  variables {
+    alerts = { one = { sns_topic_arn = "arn:aws:sns:eu-west-1:111122223333:alerts", events = ["root_used"] } }
+  }
+
+  assert {
+    condition     = { for region, rule in aws_cloudwatch_event_rule.relay : region => rule.region } == { us-east-1 = "us-east-1", us-east-2 = "us-east-2", us-west-2 = "us-west-2" } && aws_cloudwatch_event_target.relay["us-east-2"].arn == "arn:aws:events:eu-west-1:111122223333:event-bus/default"
+    error_message = "A sign-in as root is recorded in one of three Regions, and must reach the topic here."
+  }
+
+  assert {
+    condition     = aws_cloudwatch_event_rule.relay["us-west-2"].event_pattern == aws_cloudwatch_event_rule.alert["one"].event_pattern && length(module.relay_role) == 1
+    error_message = "The other Regions send what the alerts want."
+  }
+}
+
+run "alerts_only_here" {
+  command = plan
+
+  variables {
+    alerts        = { one = { sns_topic_arn = "arn:aws:sns:eu-west-1:111122223333:alerts" } }
+    alert_regions = []
+  }
+
+  assert {
+    condition     = length(aws_cloudwatch_event_rule.relay) + length(module.relay_role) == 0
+    error_message = "[] takes only the events of this Region."
+  }
+}
+
+run "alert_regions_fail" {
+  command = plan
+
+  variables {
+    alert_regions = ["Virginia"]
+  }
+
+  expect_failures = [var.alert_regions]
+}
+
+run "organization_trail_of_a_delegated_administrator" {
+  command   = apply
+  state_key = "organization-role"
+
+  variables {
+    organization = true
+    logs         = { create = true }
+  }
+
+  assert {
+    condition     = jsonencode(local.log_role_trust) == jsonencode({ source_accounts = [], source_arns = ["arn:aws:cloudtrail:*:*:trail/shop-dev-main"] })
+    error_message = "The trail belongs to the management account, so the role must not ask for this account."
+  }
+}

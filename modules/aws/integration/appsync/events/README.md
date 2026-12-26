@@ -20,9 +20,10 @@ private one. Nobody gets in without authentication.
 | --- | --- | --- |
 | `authentication[*].user_pool_id` | `security/cognito` `id` | Users of Cognito |
 | `authentication[*].client_ids` | `security/cognito` `client_ids` | Only tokens for this app |
-| `authentication[*].function_arn` | `compute/lambda` `arn` | Your own check |
+| `authentication[*].function_arn` | `compute/lambda` `alias_arn` | Your own check |
 | `data_sources[*].dynamodb.table_arn` | `database/dynamodb` `arn` | Keeps the messages |
-| `data_sources[*].lambda.function_arn` | `compute/lambda` `arn` | Your code for each message |
+| `data_sources[*].dynamodb.kms_key_arn` | `security/kms` `arn` | Reads and writes this encrypted table. Without it every request ends in "Access denied" |
+| `data_sources[*].lambda.function_arn` | `compute/lambda` `alias_arn` | Your code for each message |
 | `data_sources[*].aurora.cluster_arn` | `database/rds/aurora` `arn` | A database with the Data API |
 | `web_acl.arn` | `network/waf` `arn` | Blocks attacks: this API is always on the internet |
 | `domain.certificate_arn` | `security/acm` `arn` | HTTPS with your name, in `us-east-1` |
@@ -206,8 +207,8 @@ The Terraform provider has no argument for these settings (checked with 6.75.0 o
 ### Key policy
 
 Only the log group uses your key. It must allow CloudWatch Logs, `logs.<region>.amazonaws.com`, limited to the log groups
-`/aws/appsync/apis/*`. The [complete example](examples/main.tf) has the statement. When your own key encrypts a table or model, that
-service says what the role needs: add it with `managed_policy_arns`.
+`/aws/appsync/apis/*`. The [complete example](examples/main.tf) has the statement. When your own key encrypts a table, give it in
+`dynamodb.kms_key_arn`, and for a guardrail in `bedrock.guardrail_kms_key_arn`. For other services add the right with `managed_policy_arns`.
 
 ### Baseline features
 
@@ -289,7 +290,7 @@ channel for partners. All IDs are placeholders. The code is in `examples/main.tf
 | `connect_with` | Types that may open a WebSocket. Null is all. | `set(string)` | `null` | No |
 | `publish_with` | Types that may send. Null is all. | `set(string)` | `null` | No |
 | `subscribe_with` | Types that may listen. Null is all. | `set(string)` | `null` | No |
-| `data_sources` | Label to one of `dynamodb = { table_arn, read_only = false }`, `lambda = { function_arn }`, `aurora = { cluster_arn, secret_arn, secret_kms_key_arn, database, schema }`, `eventbridge = { event_bus_arn }`, `opensearch = { domain_arn, endpoint }`, `http = { endpoint, sign = { service, region, actions, resource_arns } }`, `bedrock = { model_arns, guardrail_arns = [] }`; and `description`, `role = { arn }`, `managed_policy_arns = []`. | `map(object({...}))` | `{}` | No |
+| `data_sources` | Label to one of `dynamodb = { table_arn, read_only = false, kms_key_arn }`, `lambda = { function_arn }`, `aurora = { cluster_arn, secret_arn, secret_kms_key_arn, database, schema }`, `eventbridge = { event_bus_arn }`, `opensearch = { domain_arn, endpoint }`, `http = { endpoint, sign = { service, region, actions, resource_arns } }`, `bedrock = { model_arns, guardrail_arns = [] }`; and `description`, `role = { arn }`, `managed_policy_arns = []`. | `map(object({...}))` | `{}` | No |
 | `permissions_boundary_arn` | Boundary for every role that the module makes. | `string` | `null` | No |
 | `web_acl` | `{ arn }` of a regional web ACL in the same Region. | `object({...})` | `null` | No |
 | `domain` | `{ name, certificate_arn }`, with a certificate in `us-east-1`. | `object({...})` | `null` | No |

@@ -205,7 +205,7 @@ variable "custom_sources" {
 }
 
 variable "subscribers" {
-  description = "Who may read, by your own label. principal is the account and external_id the ID that the subscriber gives you. access: data reads the files, query uses Athena through Lake Formation. sources and custom_sources are keys of the inputs with these names. region: null is the main Region, and a subscriber reads only there. notification, only for data: {} makes an SQS queue, { endpoint, method } calls an HTTPS address for each new file."
+  description = "Who may read, by your own label. principal is the account and external_id the ID that the subscriber gives you. access: data reads the files, query uses Athena through Lake Formation. sources and custom_sources are keys of the inputs with these names. region: null is the main Region, and a subscriber reads only there. notification, only for data: {} makes an SQS queue, { https = { endpoint, method } } calls an HTTPS address for each new file."
   type = map(object({
     principal      = string
     external_id    = string
@@ -215,8 +215,7 @@ variable "subscribers" {
     region         = optional(string, null)
     description    = optional(string, null)
     notification = optional(object({
-      endpoint = optional(string, null)
-      method   = optional(string, "POST")
+      https = optional(object({ endpoint = string, method = optional(string, "POST") }), null)
     }), null)
   }))
   default  = {}
@@ -248,8 +247,8 @@ variable "subscribers" {
   }
 
   validation {
-    condition     = alltrue([for subscriber in values(var.subscribers) : try(subscriber.notification, null) == null || try(subscriber.access == "data" && contains(["POST", "PUT"], subscriber.notification.method) && (subscriber.notification.endpoint == null || can(regex("^https://.+", subscriber.notification.endpoint))), false)])
-    error_message = "subscribers[*].notification works only with access data. endpoint must start with https://, and method is POST or PUT. Wrong for: ${join(", ", [for label, subscriber in var.subscribers : label if !(try(subscriber.notification, null) == null || try(subscriber.access == "data" && contains(["POST", "PUT"], subscriber.notification.method) && (subscriber.notification.endpoint == null || can(regex("^https://.+", subscriber.notification.endpoint))), false))])}."
+    condition     = alltrue([for subscriber in values(var.subscribers) : try(subscriber.notification, null) == null || try(subscriber.access == "data" && (subscriber.notification.https == null || (contains(["POST", "PUT"], subscriber.notification.https.method) && can(regex("^https://.+", subscriber.notification.https.endpoint)))), false)])
+    error_message = "subscribers[*].notification works only with access data. https.endpoint must start with https://, and https.method is POST or PUT. Wrong for: ${join(", ", [for label, subscriber in var.subscribers : label if !(try(subscriber.notification, null) == null || try(subscriber.access == "data" && (subscriber.notification.https == null || (contains(["POST", "PUT"], subscriber.notification.https.method) && can(regex("^https://.+", subscriber.notification.https.endpoint)))), false))])}."
   }
 }
 

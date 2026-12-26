@@ -175,7 +175,7 @@ module "security_lake" {
       principal    = local.siem_account
       external_id  = "archive-20cd"
       sources      = ["WAF"]
-      notification = { endpoint = "https://siem.example.com/new-files", method = "PUT" }
+      notification = { https = { endpoint = "https://siem.example.com/new-files", method = "PUT" } }
     }
 
     analysts = {

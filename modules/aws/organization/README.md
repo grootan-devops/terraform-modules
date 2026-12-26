@@ -86,8 +86,8 @@ An OU has one resource per level, because Terraform cannot let a resource point 
 | To limit who can reach the resources in an account | `policies` with `type = "RESOURCE_CONTROL_POLICY"` |
 | Rules for tags, backups, AI opt-out and so on | `policies` with that `type`, and `json` |
 | To let IAM Identity Center or CloudTrail work in every account | `trusted_services` |
-| A security account that runs GuardDuty for everyone | `delegated_administrators` |
-| A security account for Inspector or Detective | `trusted_services` here, and `delegated_admin_account_id` of `security/inspector` or `security/detective` |
+| A security account for GuardDuty, Security Hub, Macie, Inspector or Detective | `trusted_services` here, and `delegated_admin_account_id` of their module, in each Region. `delegated_administrators` does not do it: these services have a call of their own |
+| A security account for Config or CloudFormation StackSets | `delegated_administrators` |
 | No root passwords in member accounts | `root_access_features` |
 | A password policy or alias for the management account | `management_account_settings` |
 | The same for a member account | Call `account-settings/iam` with a provider for that account |
@@ -376,7 +376,7 @@ Policy types: `SERVICE_CONTROL_POLICY`, `RESOURCE_CONTROL_POLICY`, `TAG_POLICY`,
 
 | Policy type | Largest policy | Policies on one target |
 | --- | --- | --- |
-| SCP | 10,240 characters | 10, including the AWS policy `FullAWSAccess` |
+| SCP | 10,240 characters | 9, because the AWS policy `FullAWSAccess` takes one of the 10 places |
 | RCP | 5,120 characters | 5, one of which AWS uses itself, so 4 |
 | AI opt-out | 2,500 characters | 5 |
 | Chatbot | 10,000 characters | 5 |

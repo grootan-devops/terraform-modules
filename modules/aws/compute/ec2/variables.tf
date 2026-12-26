@@ -54,12 +54,12 @@ variable "tags" {
 }
 
 variable "single" {
-  description = "One server without a launch template. Set this or group. subnet_id: where it runs. private_ip: its address, which AWS picks when null and which stays when the server is replaced. elastic_ip: {} makes a fixed public address, allocation_id uses yours. network_cards: more cards by label, each with an index from 1. source_dest_check = false is for a router or NAT. termination_protection must be false before anything replaces or destroys the server. recovery moves it to healthy hardware. final_snapshots keeps a snapshot of each data disk that Terraform deletes. replace_on_user_data makes a new server when user_data changes, otherwise it only restarts. schedule: start and stop as cron(...) of EventBridge Scheduler."
+  description = "One server without a launch template. Set this or group. subnet_id: where it runs. private_ip: its address, which AWS picks when null and which stays when the server is replaced. elastic_ip: {} makes a fixed public address, existing = { allocation_id } uses yours. network_cards: more cards by label, each with an index from 1. source_dest_check = false is for a router or NAT. termination_protection must be false before anything replaces or destroys the server. recovery moves it to healthy hardware. final_snapshots keeps a snapshot of each data disk that Terraform deletes. replace_on_user_data makes a new server when user_data changes, otherwise it only restarts. schedule: start and stop as cron(...) of EventBridge Scheduler."
   type = object({
     subnet_id  = string
     private_ip = optional(string, null)
     elastic_ip = optional(object({
-      allocation_id = optional(string, null)
+      existing = optional(object({ allocation_id = string }), null)
     }), null)
     network_cards = optional(map(object({
       index              = number
@@ -96,8 +96,8 @@ variable "single" {
   }
 
   validation {
-    condition     = try(var.single.elastic_ip.allocation_id, null) == null ? true : can(regex("^eipalloc-[0-9a-f]{8,17}$", var.single.elastic_ip.allocation_id))
-    error_message = "single.elastic_ip.allocation_id must be the ID of an Elastic IP, eipalloc-..., or null for a new one."
+    condition     = try(var.single.elastic_ip.existing, null) == null ? true : can(regex("^eipalloc-[0-9a-f]{8,17}$", var.single.elastic_ip.existing.allocation_id))
+    error_message = "single.elastic_ip.existing.allocation_id must be the ID of an Elastic IP, eipalloc-..., or null for a new one."
   }
 
   validation {
@@ -188,7 +188,7 @@ variable "instance_type" {
 }
 
 variable "image" {
-  description = "Image of the servers. {} is the newest Amazon Linux 2023 for the processor of instance_type. id is your AMI, ssm_parameter_name a public or own parameter that holds an AMI ID, and owner_id the account that shares the AMI with you. A single server keeps its image until you change this input. A group follows new images."
+  description = "Image of the servers. {} is the newest Amazon Linux 2023 for the processor of instance_type. id is your AMI, ssm_parameter_name a public or own parameter that holds an AMI ID, and owner_id the account that shares the AMI with you. A single server keeps its image until you change this input. A group follows new images. id must be known at plan: text or a data source, not an image that the same apply makes."
   type = object({
     id                 = optional(string, null)
     ssm_parameter_name = optional(string, null)

@@ -88,7 +88,7 @@ locals {
         )
       } if collection != null],
       [for domain in [var.sink == null ? null : var.sink.domain] : {
-        endpoint    = domain.endpoint
+        endpoint    = "https://${trimprefix(domain.endpoint, "https://")}"
         index       = domain.index
         document_id = domain.document_id
         aws         = { region = local.region }
@@ -259,7 +259,7 @@ locals {
     { for key in ["failed_records"] : key => { metric = "main.opensearch.s3.dlqS3RecordsSuccess.count", statistic = "Sum", threshold = 1, period = 60, text = "Records of ${local.pipeline_name} went to the bucket of failed_records and are not in OpenSearch. Correct the cause and send them again." } if local.to_collection || local.to_domain },
     { for key in ["buffer_full"] : key => { metric = "main.BlockingBuffer.bufferUsage.value", statistic = "Average", threshold = 80, period = 900, text = "The buffer of ${local.pipeline_name} is nearly full, and senders will be refused. Raise units.max, or look if OpenSearch is slow." } if var.definition == null && !var.persistent_buffer },
     { for key in ["failed_files"] : key => { metric = "main.s3.s3ObjectsFailed.count", statistic = "Sum", threshold = 1, period = 60, text = "${local.pipeline_name} could not read a file. Look if it still exists, at its format and at the rights of the role." } if local.from_s3 },
-    { for key in ["refused_senders"] : key => { metric = "main.${local.push_plugin}.httpAuthFailure.count", statistic = "Sum", threshold = 1, period = 60, text = "Requests to ${local.pipeline_name} have no valid signature. Give the sender producer_policy_json, and sign with the service name osis." } if local.from_http || local.from_otel },
+    { for key in ["refused_senders"] : key => { metric = "main.osis_sigv4_auth.httpAuthFailure.count", statistic = "Sum", threshold = 1, period = 60, text = "Requests to ${local.pipeline_name} have no valid signature. Give the sender producer_policy_json, and sign with the service name osis." } if local.from_http || local.from_otel },
   )
 
   alarm_keys = sort(keys(local.alarm_catalog))

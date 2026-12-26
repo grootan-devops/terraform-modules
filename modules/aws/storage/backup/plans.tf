@@ -8,15 +8,14 @@ resource "aws_backup_plan" "this" {
     for_each = each.value.schedules
 
     content {
-      rule_name                                    = rule.key
-      target_vault_name                            = local.vault_name
-      target_logically_air_gapped_backup_vault_arn = rule.value.air_gapped ? aws_backup_logically_air_gapped_vault.this[0].arn : null
-      schedule                                     = local.crons["${each.key}/${rule.key}"]
-      schedule_expression_timezone                 = var.timezone
-      start_window                                 = rule.value.start_within_minutes
-      completion_window                            = rule.value.finish_within_minutes
-      enable_continuous_backup                     = rule.value.continuous
-      recovery_point_tags                          = merge(rule.value.tags, local.tags)
+      rule_name                    = rule.key
+      target_vault_name            = local.vault_name
+      schedule                     = local.crons["${each.key}/${rule.key}"]
+      schedule_expression_timezone = var.timezone
+      start_window                 = rule.value.start_within_minutes
+      completion_window            = rule.value.finish_within_minutes
+      enable_continuous_backup     = rule.value.continuous
+      recovery_point_tags          = merge(rule.value.tags, local.tags)
 
       lifecycle {
         delete_after                              = rule.value.keep_days
@@ -33,6 +32,19 @@ resource "aws_backup_plan" "this" {
           lifecycle {
             delete_after       = copy_action.value.keep_days == null ? rule.value.keep_days : copy_action.value.keep_days
             cold_storage_after = copy_action.value.cold_after_days
+          }
+        }
+      }
+
+      # A copy, and not the other target of the rule: AWS would then keep only the backup in the air-gapped vault, where no restore test looks.
+      dynamic "copy_action" {
+        for_each = rule.value.air_gapped ? aws_backup_logically_air_gapped_vault.this[*].arn : []
+
+        content {
+          destination_vault_arn = copy_action.value
+
+          lifecycle {
+            delete_after = rule.value.keep_days
           }
         }
       }

@@ -75,6 +75,7 @@ locals {
     AISERVICES_OPT_OUT_POLICY = 5
     CHATBOT_POLICY            = 5
     RESOURCE_CONTROL_POLICY   = 4
+    SERVICE_CONTROL_POLICY    = 9
   }
 
   policy_attachments = merge(

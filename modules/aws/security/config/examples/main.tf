@@ -68,6 +68,7 @@ module "repair_role" {
   environment         = "prod"
   name                = "config-repair"
   trusted_services    = ["ssm.amazonaws.com"]
+  trust_conditions    = { "ssm.amazonaws.com" = { source_accounts = ["111122223333"] } }
   managed_policy_arns = ["arn:aws:iam::aws:policy/service-role/AmazonSSMAutomationRole"]
 }
 

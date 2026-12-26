@@ -92,7 +92,7 @@ variable "other_names" {
 }
 
 variable "validation" {
-  description = "How you prove that the names are yours. dns (default) writes the records in your Route 53 zone. dns_elsewhere gives you the records in validation_records, for another DNS service. email sends a mail to the owner of the domain; it does not renew by itself, so avoid it."
+  description = "How you prove that the names are yours. dns (default) writes the records in your Route 53 zone. dns_elsewhere gives you the records in validation_records, for another DNS service. email sends a mail to the owner of the domain; it does not renew by itself, and AWS ends it during 2027, also for renewals, so avoid it."
   type        = string
   default     = "dns"
   nullable    = false
@@ -205,7 +205,7 @@ variable "private_ca" {
 }
 
 variable "alarms" {
-  description = "CloudWatch alarm days_to_expiry, off by default: set create = true. It fires when fewer than 30 days are left. AWS renews 60 days before the end, so an alarm means that the renewal does not work. thresholds changes the days."
+  description = "CloudWatch alarm days_to_expiry, off by default: set create = true. It fires when fewer than 30 days are left. AWS renews a public certificate 45 days before the end and a private one 60 days, so an alarm means that the renewal does not work. thresholds changes the days: keep it below 45."
   type = object({
     create        = optional(bool, false)
     sns_topic_arn = optional(string, null)
@@ -232,7 +232,7 @@ variable "alarms" {
 }
 
 variable "alerts" {
-  description = "Messages to an SNS topic, by a label, off by default. events: expiring (each day from 45 days before the end), expired, action_required, when AWS cannot renew by itself, and available, when it is issued or renewed. enabled = false pauses it. The topic and its key must allow events.amazonaws.com."
+  description = "Messages to an SNS topic, by a label, off by default. events: expiring (each day from 30 days before the end, 45 for private and imported ones), expired, action_required, when AWS cannot renew by itself, and available, when it is issued or renewed. enabled = false pauses it. The topic and its key must allow events.amazonaws.com."
   type = map(object({
     sns_topic_arn = string
     events        = optional(set(string), ["expiring", "expired", "action_required"])

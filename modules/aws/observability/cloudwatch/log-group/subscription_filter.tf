@@ -12,6 +12,10 @@ resource "aws_cloudwatch_log_subscription_filter" "this" {
 
   lifecycle {
     precondition {
+      condition     = (each.value.function != null) == can(regex("^arn:[^:]+:lambda:", each.value.destination_arn))
+      error_message = "subscription_filters[\"${each.key}\"]: a Lambda function needs function = true, which lets CloudWatch Logs call it, or false when you gave this right yourself. Other destinations take no function."
+    }
+    precondition {
       condition     = can(regex("^arn:[^:]+:logs:", each.value.destination_arn)) || split(":", each.value.destination_arn)[4] == data.aws_caller_identity.current.account_id
       error_message = "subscription_filters[\"${each.key}\"].destination_arn ${each.value.destination_arn} is in account ${split(":", each.value.destination_arn)[4]}; Kinesis, Firehose and Lambda destinations must be in the caller's account ${data.aws_caller_identity.current.account_id}. Use a CloudWatch Logs destination for cross-account delivery."
     }
@@ -21,5 +25,17 @@ resource "aws_cloudwatch_log_subscription_filter" "this" {
     }
   }
 
-  depends_on = [aws_cloudwatch_log_transformer.this]
+  depends_on = [aws_cloudwatch_log_transformer.this, aws_lambda_permission.this]
+}
+
+resource "aws_lambda_permission" "this" {
+  for_each = { for key, filter in var.subscription_filters : key => filter.destination_arn if filter.function == true }
+
+  statement_id   = "logs-${substr(md5(local.rendered_name), 0, 8)}-${each.key}"
+  action         = "lambda:InvokeFunction"
+  function_name  = join(":", slice(split(":", each.value), 0, 7))
+  qualifier      = try(split(":", each.value)[7], null)
+  principal      = "logs.${data.aws_partition.current.dns_suffix}"
+  source_arn     = "${aws_cloudwatch_log_group.this.arn}:*"
+  source_account = data.aws_caller_identity.current.account_id
 }

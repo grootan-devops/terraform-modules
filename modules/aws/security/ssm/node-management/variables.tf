@@ -438,7 +438,7 @@ variable "task_logs" {
 }
 
 variable "data_syncs" {
-  description = "Resource data syncs: copy the inventory and the patch state of all nodes of this account and Region to an S3 bucket, by label. Off by default. region is the Region of the bucket (default this one), kms_key_arn the key of the bucket. share_with_organization = true lets the bucket take data of all accounts of the organization. The bucket policy must allow ssm.amazonaws.com. A change replaces the sync."
+  description = "Resource data syncs: copy the inventory and the patch state of all nodes of this account and Region to an S3 bucket, by label. Off by default. region is the Region of the bucket (default this one), kms_key_arn the key of the bucket. share_with_organization = true lets the bucket take data of all accounts of the organization. The policies of the bucket and of its key must allow ssm.amazonaws.com. A change replaces the sync."
   type = map(object({
     bucket_name             = string
     region                  = optional(string, null)

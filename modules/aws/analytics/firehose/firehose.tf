@@ -695,6 +695,9 @@ resource "aws_kinesis_firehose_delivery_stream" "this" {
   }
 
   lifecycle {
+    # AWS sets this tag when a service starts to deliver its logs here. Without it the logs stop.
+    ignore_changes = [tags["LogDeliveryEnabled"]]
+
     precondition {
       condition     = local.kind != "iceberg" || local.partition == "aws"
       error_message = "Firehose writes Iceberg tables only in the partition aws, not in ${local.partition}."

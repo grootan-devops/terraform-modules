@@ -6,6 +6,11 @@ resource "aws_lb_trust_store" "this" {
   ca_certificates_bundle_s3_key            = each.value.key
   ca_certificates_bundle_s3_object_version = each.value.version
   tags                                     = merge(local.tags, { Name = "${local.rendered_name}-${each.key}" })
+
+  # The listener lets it go first. AWS does not delete a trust store that is in use.
+  lifecycle {
+    create_before_destroy = true
+  }
 }
 
 resource "aws_lb_trust_store_revocation" "this" {

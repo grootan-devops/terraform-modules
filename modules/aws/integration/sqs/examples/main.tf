@@ -28,7 +28,7 @@ module "kms" {
   name        = "messages"
 
   service_principals = {
-    for service in ["cloudwatch", "events", "s3", "sns"] : service => {
+    for service in ["cloudwatch", "s3", "sns"] : service => {
       service         = "${service}.amazonaws.com"
       actions         = ["kms:Decrypt", "kms:GenerateDataKey"]
       source_accounts = [local.account_id]
@@ -36,6 +36,13 @@ module "kms" {
   }
 
   key_policy_statements = {
+    # AWS documents no source account for EventBridge and a queue. The policy of the queue decides which rule may send.
+    events = {
+      principals = { Service = ["events.amazonaws.com"] }
+      actions    = ["kms:Decrypt", "kms:GenerateDataKey"]
+      conditions = [{ test = "Bool", variable = "aws:PrincipalIsAWSService", values = ["true"] }]
+    }
+
     partner-sends = {
       principals = { AWS = ["arn:aws:iam::${local.partner_account}:role/checkout"] }
       actions    = ["kms:Decrypt", "kms:GenerateDataKey"]

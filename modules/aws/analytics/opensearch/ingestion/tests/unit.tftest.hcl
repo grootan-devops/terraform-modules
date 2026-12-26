@@ -139,7 +139,7 @@ run "every_feature" {
   }
 
   assert {
-    condition     = jsonencode(keys(output.alarm_arns)) == jsonencode(["failed_records", "refused_documents", "refused_senders"]) && local.alarms["failed_records"].threshold == 10 && local.alarms["refused_senders"].metric_name == "main.otel_trace_source.httpAuthFailure.count" && local.alarms["failed_records"].namespace == "AWS/OSIS" && jsonencode(local.alarms["failed_records"].dimensions) == jsonencode({ PipelineName = "shop-dev-logs" })
+    condition     = jsonencode(keys(output.alarm_arns)) == jsonencode(["failed_records", "refused_documents", "refused_senders"]) && local.alarms["failed_records"].threshold == 10 && local.alarms["refused_senders"].metric_name == "main.osis_sigv4_auth.httpAuthFailure.count" && local.alarms["failed_records"].namespace == "AWS/OSIS" && jsonencode(local.alarms["failed_records"].dimensions) == jsonencode({ PipelineName = "shop-dev-logs" })
     error_message = "The alarms fit the source and the sink."
   }
 
@@ -281,7 +281,7 @@ run "table_changes_only" {
   variables {
     source_data = { dynamodb = { table_arn = "arn:aws:dynamodb:eu-west-1:111122223333:table/orders" } }
     network     = {}
-    sink        = { domain = { arn = "arn:aws:es:eu-west-1:111122223333:domain/shop-logs", endpoint = "https://x.eu-west-1.es.amazonaws.com", index = "orders", document_id = "$${number}" } }
+    sink        = { domain = { arn = "arn:aws:es:eu-west-1:111122223333:domain/shop-logs", endpoint = "x.eu-west-1.es.amazonaws.com", index = "orders", document_id = "$${number}" } }
   }
 
   assert {

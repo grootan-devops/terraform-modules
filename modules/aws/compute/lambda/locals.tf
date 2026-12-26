@@ -132,6 +132,7 @@ locals {
     [for source in values(var.event_sources) : source.kms_key_arn if source.kms_key_arn != null],
     [for source in values(var.event_sources) : source.secret_kms_key_arn if source.secret_kms_key_arn != null],
     [for target in local.destinations : target.kms_key_arn if target.kms_key_arn != null],
+    [for system in var.file_system[*] : system.bucket_kms_key_arn if system.bucket_kms_key_arn != null],
   )
 
   write_keys = length(local.destinations) == 0 ? [] : concat(

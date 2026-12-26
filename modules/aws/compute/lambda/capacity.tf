@@ -1,6 +1,6 @@
 module "operator_role" {
   source = "../../security/iam/role"
-  count  = try(var.capacity_provider.create, null) == null ? 0 : 1
+  count  = var.capacity_provider == null ? 0 : var.capacity_provider.create == null ? 0 : 1
 
   application              = var.application
   environment              = var.environment
@@ -13,7 +13,7 @@ module "operator_role" {
 }
 
 resource "aws_lambda_capacity_provider" "this" {
-  count = try(var.capacity_provider.create, null) == null ? 0 : 1
+  count = var.capacity_provider == null ? 0 : var.capacity_provider.create == null ? 0 : 1
 
   name        = local.name
   kms_key_arn = local.kms_key_arn

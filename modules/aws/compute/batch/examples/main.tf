@@ -39,10 +39,13 @@ module "kms" {
       actions            = ["kms:GenerateDataKey", "kms:Decrypt"]
       encryption_context = { "aws:sns:topicArn" = "arn:aws:sns:eu-west-1:111122223333:shop-prod-reports" }
     }
-    failedstarts = {
-      service            = "events.amazonaws.com"
-      actions            = ["kms:GenerateDataKey", "kms:Decrypt"]
-      encryption_context = { "aws:sqs:arn" = "arn:aws:sqs:eu-west-1:111122223333:shop-prod-failed-starts" }
+  }
+
+  key_policy_statements = {
+    failed-starts = {
+      principals = { Service = ["events.amazonaws.com"] }
+      actions    = ["kms:GenerateDataKey", "kms:Decrypt"]
+      conditions = [{ test = "Bool", variable = "aws:PrincipalIsAWSService", values = ["true"] }]
     }
   }
 }
@@ -135,6 +138,15 @@ module "failed_starts" {
   producers         = { events = "arn:aws:events:eu-west-1:111122223333:rule/shop-prod-reports-batch-start-*" }
 }
 
+module "reports_bucket" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/s3/standard?ref=<version>"
+
+  application = "shop"
+  environment = "prod"
+  name        = "reports"
+  kms_key_arn = module.kms.arn
+}
+
 module "jobs" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/compute/batch?ref=<version>"
 
@@ -211,12 +223,7 @@ module "jobs" {
       attempts    = 3
       retry_rules = [{ action = "exit", exit_code = "1" }]
 
-      inline_policies = {
-        write-reports = jsonencode({
-          Version   = "2012-10-17"
-          Statement = [{ Effect = "Allow", Action = ["s3:PutObject"], Resource = ["arn:aws:s3:::shop-prod-reports/daily/*"] }]
-        })
-      }
+      inline_policies = { write-reports = module.reports_bucket.writer_policy_json }
     }
 
     import = {

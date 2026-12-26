@@ -1,6 +1,6 @@
 module "logs" {
   source = "../../observability/cloudwatch/log-group"
-  count  = var.logs.create && var.logs.bucket_arn == null ? 1 : 0
+  count  = var.logs.create && var.logs.bucket == null ? 1 : 0
 
   application       = var.application
   environment       = var.environment
@@ -29,7 +29,7 @@ resource "aws_cloudwatch_log_delivery_destination" "this" {
   tags          = local.tags
 
   delivery_destination_configuration {
-    destination_resource_arn = var.logs.bucket_arn != null ? var.logs.bucket_arn : module.logs[0].arn
+    destination_resource_arn = var.logs.bucket != null ? var.logs.bucket.arn : module.logs[0].arn
   }
 }
 
@@ -40,8 +40,8 @@ resource "aws_cloudwatch_log_delivery" "this" {
   delivery_destination_arn = aws_cloudwatch_log_delivery_destination.this[0].arn
   tags                     = local.tags
 
-  s3_delivery_configuration = var.logs.bucket_arn == null ? null : [{
-    suffix_path                 = "${var.logs.prefix == null ? "" : "${var.logs.prefix}/"}{DistributionId}/{yyyy}/{MM}/{dd}"
+  s3_delivery_configuration = var.logs.bucket == null ? null : [{
+    suffix_path                 = "${var.logs.bucket.prefix == null ? "" : "${var.logs.bucket.prefix}/"}{DistributionId}/{yyyy}/{MM}/{dd}"
     enable_hive_compatible_path = false
   }]
 }
@@ -89,4 +89,9 @@ resource "aws_cloudfront_realtime_log_config" "this" {
   }
 
   depends_on = [module.realtime_role]
+
+  # The site stops using it first. AWS refuses to delete what a site still uses.
+  lifecycle {
+    create_before_destroy = true
+  }
 }

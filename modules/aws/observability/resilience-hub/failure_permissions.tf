@@ -10,8 +10,17 @@ locals {
       suffixes = [""]
     }
 
+    # AWS sends no tag with this one, so a limit by tag would refuse it.
+    AllowOtherRegions = {
+      actions    = ["vpce:AllowMultiRegion"]
+      resources  = ["arn:${local.partition}:ec2:${local.region}:ACCOUNT:vpc-endpoint/*"]
+      conditions = []
+      limit      = "none"
+      suffixes   = [""]
+    }
+
     BlockEndpoints = {
-      actions    = ["ec2:ModifyVpcEndpoint", "vpce:AllowMultiRegion"]
+      actions    = ["ec2:ModifyVpcEndpoint"]
       resources  = ["arn:${local.partition}:ec2:${local.region}:ACCOUNT:vpc-endpoint/*"]
       conditions = []
       limit      = "both"

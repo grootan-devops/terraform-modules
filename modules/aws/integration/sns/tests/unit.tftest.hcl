@@ -195,7 +195,7 @@ run "other_publishers" {
     publishers = {
       budget = "arn:aws:budgets::444455556666:*"
       rds    = "arn:aws:rds:us-east-1:111122223333:db:shop-*"
-      ses    = "arn:aws:ses:us-east-1:111122223333:identity/example.com"
+      ses    = "arn:aws:ses:us-east-1:111122223333:configuration-set/shop-prod-email"
       trail  = "arn:aws:cloudtrail:us-east-1:111122223333:trail/main"
       umlaut = "arn:aws:cloudwatch:us-east-1:444455556666:alarm:Störung"
       vault  = "arn:aws:backup:us-east-1:111122223333:backup-vault:main"
@@ -208,7 +208,7 @@ run "other_publishers" {
   }
 
   assert {
-    condition     = jsondecode(aws_sns_topic_policy.this.policy).Statement[1].Condition == { ArnLike = { "aws:SourceArn" = "arn:aws:budgets::444455556666:*" }, StringEquals = { "aws:SourceAccount" = "444455556666" } } && jsondecode(aws_sns_topic_policy.this.policy).Statement[2].Condition.StringEquals["aws:SourceAccount"] == "111122223333" && jsondecode(aws_sns_topic_policy.this.policy).Statement[3].Condition.ArnLike["aws:SourceArn"] == "arn:aws:ses:us-east-1:111122223333:identity/example.com"
+    condition     = jsondecode(aws_sns_topic_policy.this.policy).Statement[1].Condition == { ArnLike = { "aws:SourceArn" = "arn:aws:budgets::444455556666:*" }, StringEquals = { "aws:SourceAccount" = "444455556666" } } && jsondecode(aws_sns_topic_policy.this.policy).Statement[2].Condition.StringEquals["aws:SourceAccount"] == "111122223333" && jsondecode(aws_sns_topic_policy.this.policy).Statement[3].Condition.ArnLike["aws:SourceArn"] == "arn:aws:ses:us-east-1:111122223333:configuration-set/shop-prod-email"
     error_message = "Budgets, RDS and SES are limited to the ARN and its account, also of another account."
   }
 

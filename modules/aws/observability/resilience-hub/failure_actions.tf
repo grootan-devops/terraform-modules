@@ -366,7 +366,7 @@ locals {
       choose_by   = "any"
       required    = ["duration"]
       optional    = []
-      permissions = ["BlockEndpoints", "UseEndpointGroups", "CreateGroups", "TagGroups", "EditGroups", "DescribeNetwork"]
+      permissions = ["AllowOtherRegions", "BlockEndpoints", "UseEndpointGroups", "CreateGroups", "TagGroups", "EditGroups", "DescribeNetwork"]
     }
 
     "aws:network:route-table-disrupt-cross-region-connectivity" = {

@@ -85,16 +85,16 @@ resource "aws_instance" "this" {
 }
 
 resource "aws_eip" "this" {
-  count = try(var.single.elastic_ip, null) == null ? 0 : var.single.elastic_ip.allocation_id == null ? 1 : 0
+  count = var.single == null ? 0 : var.single.elastic_ip == null ? 0 : var.single.elastic_ip.existing == null ? 1 : 0
 
   domain = "vpc"
   tags   = local.tags
 }
 
 resource "aws_eip_association" "this" {
-  count = try(var.single.elastic_ip, null) == null ? 0 : 1
+  count = var.single == null ? 0 : var.single.elastic_ip == null ? 0 : 1
 
-  allocation_id        = var.single.elastic_ip.allocation_id == null ? aws_eip.this[0].allocation_id : var.single.elastic_ip.allocation_id
+  allocation_id        = var.single.elastic_ip.existing == null ? aws_eip.this[0].allocation_id : var.single.elastic_ip.existing.allocation_id
   network_interface_id = aws_network_interface.this["this"].id
 
   depends_on = [aws_instance.this]

@@ -127,8 +127,8 @@ locals {
   ]
 
   domains = merge(
-    try(var.domain.prefix, null) == null ? {} : { prefix = { domain = var.domain.prefix, certificate_arn = null } },
-    try(var.domain.custom, null) == null ? {} : { custom = { domain = var.domain.custom.name, certificate_arn = var.domain.custom.certificate_arn } },
+    { for prefix in [var.domain == null ? null : var.domain.prefix] : "prefix" => { domain = prefix, certificate_arn = null } if prefix != null },
+    { for custom in [var.domain == null ? null : var.domain.custom] : "custom" => { domain = custom.name, certificate_arn = custom.certificate_arn } if custom != null },
   )
 
   memberships = merge([
@@ -139,7 +139,7 @@ locals {
     var.identity_pool == null ? {} : {
       signed-in = merge(var.identity_pool.signed_in_role, { who = "all signed-in users", amr = "authenticated", tagged = length(var.identity_pool.principal_tags) > 0 })
     },
-    try(var.identity_pool.guest_role, null) == null ? {} : {
+    (var.identity_pool == null ? null : var.identity_pool.guest_role) == null ? {} : {
       guest = merge(var.identity_pool.guest_role, { who = "guests without a sign-in", amr = "unauthenticated", tagged = false })
     },
     {

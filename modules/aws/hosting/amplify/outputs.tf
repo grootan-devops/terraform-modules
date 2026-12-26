@@ -5,7 +5,7 @@ output "id" {
 }
 
 output "arn" {
-  description = "ARN of the app. For a web ACL of WAF."
+  description = "ARN of the app, for association_arns of network/waf."
   type        = string
   value       = aws_amplify_app.this.arn
 }

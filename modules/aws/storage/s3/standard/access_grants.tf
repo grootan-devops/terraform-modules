@@ -1,6 +1,6 @@
 module "access_grants_role" {
   source = "../../../security/iam/role"
-  count  = var.access_grants != null && try(var.access_grants.role, null) == null ? 1 : 0
+  count  = var.access_grants == null ? 0 : var.access_grants.role == null ? 1 : 0
 
   application              = var.application
   environment              = var.environment

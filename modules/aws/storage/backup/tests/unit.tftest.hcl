@@ -144,8 +144,13 @@ run "every_feature" {
   }
 
   assert {
-    condition     = one([for rule in aws_backup_plan.this["main"].rule : rule if rule.rule_name == "daily"]).target_logically_air_gapped_backup_vault_arn == "arn:aws:backup:eu-west-1:111122223333:backup-vault:air" && one([for rule in aws_backup_plan.this["main"].rule : rule if rule.rule_name == "daily"]).enable_continuous_backup
-    error_message = "The daily one also goes to the air-gapped vault."
+    condition     = one(one([for rule in aws_backup_plan.this["main"].rule : rule if rule.rule_name == "daily"]).copy_action).destination_vault_arn == "arn:aws:backup:eu-west-1:111122223333:backup-vault:air" && one([for rule in aws_backup_plan.this["main"].rule : rule if rule.rule_name == "daily"]).target_vault_name == local.vault_name && one([for rule in aws_backup_plan.this["main"].rule : rule if rule.rule_name == "daily"]).enable_continuous_backup
+    error_message = "The daily one stays in the normal vault, and a copy goes to the air-gapped vault."
+  }
+
+  assert {
+    condition     = output.reports_role_arn == "arn:aws:iam::111122223333:role/aws-service-role/reports.backup.amazonaws.com/AWSServiceRoleForBackupReports"
+    error_message = "The policy of the bucket needs the role that writes the reports."
   }
 
   assert {
@@ -751,4 +756,19 @@ run "alert_with_one_event" {
     condition     = !can(jsondecode(aws_cloudwatch_event_rule.alert["one"].event_pattern)["$or"]) && jsondecode(aws_cloudwatch_event_rule.alert["one"].event_pattern).source[0] == "aws.backup" && jsondecode(aws_cloudwatch_event_rule.alert["one"].event_pattern)["detail-type"][0] == "Copy Job State Change"
     error_message = "EventBridge ignores $or with one entry, so one event stands alone."
   }
+}
+
+run "air_gapped_days_fail" {
+  command = plan
+
+  variables {
+    air_gapped_vault = { min_days = 7, max_days = 35 }
+    plans = {
+      long  = { schedules = { daily = { air_gapped = true, keep_days = 365 } }, resources = { tags = { Backup = "yes" } } }
+      short = { schedules = { daily = { air_gapped = true, keep_days = 3 } }, resources = { tags = { Backup = "yes" } } }
+      fine  = { schedules = { daily = { air_gapped = true, keep_days = 35 } }, resources = { tags = { Backup = "yes" } } }
+    }
+  }
+
+  expect_failures = [var.plans]
 }

@@ -539,6 +539,44 @@ def example_test(directory, scratch):
     )
 
 
+# IDs, ARNs and addresses that another module may make in the same apply.
+MADE_ELSEWHERE = re.compile(
+    r'"((?:arn:|(?:vpc|subnet|sg|vol|tgw|tgw-rtb|tgw-attach|eipalloc|igw|rtb|vpce|fs|fsap|lt|pl|eni|i|vgw|cgw|ipam-pool|snap|acl)-[0-9a-f]{8}|https://)'
+    r'[^"\\]*)"(?!\s*=)'
+)
+# Text in JSON, a condition or a search is no value of its own.
+NO_VALUE = re.compile(r"\b(source|description|values|variable|resources|Resource|pattern|schedule|audiences|subjects)\s*=")
+
+
+def made_in_the_same_apply(text):
+    """The example again, with every ID, ARN and address that the module gets unknown until the apply, as in a new project.
+
+    A count or for_each that asks for such a value stops the plan there, and no example with written values shows it.
+    """
+    made = []
+
+    def call(block):
+        head, body, tail = block.groups()
+        # Only the module of this example: it is called through "../", and the others only help.
+        if not re.search(r'(?m)^  source\s*=\s*"\.\./?"', body):
+            return block.group(0)
+
+        def value(found):
+            line = body[body.rfind("\n", 0, found.start()) + 1:found.start()]
+            if NO_VALUE.search(line) or "::aws:" in found.group(1) or "*" in found.group(1):
+                return found.group(0)
+            made.append(found.group(1))
+            return f'terraform_data.made["v{len(made) - 1}"].output'
+
+        return head + MADE_ELSEWHERE.sub(value, body) + tail
+
+    text = re.sub(r'(?ms)^(module "\w+" \{\n)(.*?)(^\}\n?)', call, text)
+    if not made:
+        return None
+    values = "".join(f'    v{index} = "{value}"\n' for index, value in enumerate(made))
+    return f'{text}\nresource "terraform_data" "made" {{\n  for_each = {{\n{values}  }}\n\n  input = each.value\n}}\n'
+
+
 def mock_answers(directory, scratch, text, home=MOCKS_ACCOUNT, zones=()):
     """Mock providers for the provider blocks in text, and an own ID for each network, group and role.
 
@@ -610,6 +648,12 @@ VALIDATE_SKIPS = (
 )
 
 
+NEW_PROJECT_HINT = (
+    "The example does not work when its IDs and ARNs are made in the same apply, as in a new project. A count or for_each must not ask for them: "
+    "ask if an object is null, such as role = { arn }, and not if its ARN is. try() and can() do not help: they are unknown as soon as one value inside is."
+)
+
+
 def tool_steps(module, scratch):
     """Yield each tool check of one module as a callable that raises or returns findings."""
     target = scratch / module.relative_to(ROOT)
@@ -650,6 +694,13 @@ def tool_steps(module, scratch):
         if catalog.has_contract(module):
             example_test(directory, scratch)
             run(["terraform", "test"], directory)
+            text = made_in_the_same_apply((directory / "main.tf").read_text())
+            if text:
+                (directory / "main.tf").write_text(text)
+                try:
+                    run(["terraform", "test"], directory)
+                except AssertionError as error:
+                    raise AssertionError(f"{NEW_PROJECT_HINT}\n{error}") from None
 
     for example in examples:
         yield lambda example=example: example_steps(example)

@@ -86,7 +86,7 @@ flowchart LR
 | Logs of a CloudWatch Logs subscription | `processing = { unzip_logs = true }`, or `destination = { s3 = { compression = "UNCOMPRESSED" } }`, because they arrive zipped |
 | Logs of WAF | `stream_name = "aws-waf-logs-..."` |
 | Logs of a REST API | `stream_name = "amazon-apigateway-..."` |
-| Logs that AWS services deliver themselves | `tags = { LogDeliveryEnabled = "true" }` |
+| Logs that AWS services deliver themselves, such as flow logs of a VPC | `tags = { LogDeliveryEnabled = "true" }` on a new stream. AWS sets this tag by itself when the logs start, and the module leaves it alone |
 | One file, such as a scraped page | Not this module: write it straight to `storage/s3/standard` |
 
 **`bucket` is always needed.** It is the target for `s3`, the place in between for `redshift`, and the place for failed records for all others.

@@ -122,6 +122,15 @@ resource "aws_lb_listener" "this" {
     }
   }
 
+  # Sent as off too: without the block the provider keeps what AWS has, and clients would need a certificate for ever.
+  dynamic "mutual_authentication" {
+    for_each = var.type == "application" && local.listener_encrypted[each.key] && each.value.client_certificates == null ? ["off"] : []
+
+    content {
+      mode = "off"
+    }
+  }
+
   dynamic "mutual_authentication" {
     for_each = each.value.client_certificates[*]
 

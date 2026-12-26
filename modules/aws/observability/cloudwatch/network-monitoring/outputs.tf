@@ -35,7 +35,7 @@ output "probe_ids" {
 }
 
 output "flow_scope_arn" {
-  description = "ARN of the flow scope, created or given. Pass it as flow_scope.arn to the other calls in the same account and Region. null without a scope."
+  description = "ARN of the flow scope, created or given. Pass it as flow_scope.existing.arn to the other calls in the same account and Region. null without a scope."
   type        = string
   value       = local.flow_scope_arn
 }

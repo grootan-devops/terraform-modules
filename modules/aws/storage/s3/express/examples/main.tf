@@ -91,6 +91,13 @@ module "reader_role" {
   environment      = "prod"
   name             = "features"
   trusted_services = ["ecs-tasks.amazonaws.com"]
+
+  # The access point lets this role into its folders. The files are encrypted with the key.
+  inline_policies = {
+    use-key = {
+      statements = { UseKey = { actions = ["kms:Decrypt", "kms:GenerateDataKey"], resources = [module.kms.arn] } }
+    }
+  }
 }
 
 module "alerts" {

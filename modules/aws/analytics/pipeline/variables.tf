@@ -86,11 +86,11 @@ variable "stages" {
       }), null)
 
       redshift = optional(object({
-        sql        = string
-        database   = string
-        workgroup  = optional(object({ name = string, arn = string }), null)
-        cluster    = optional(object({ name = string, arn = string }), null)
-        secret_arn = optional(string, null)
+        sql       = string
+        database  = string
+        workgroup = optional(object({ name = string, arn = string }), null)
+        cluster   = optional(object({ name = string, arn = string }), null)
+        secret    = optional(object({ arn = string }), null)
       }), null)
 
       batch = optional(object({

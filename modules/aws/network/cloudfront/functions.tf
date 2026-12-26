@@ -55,4 +55,9 @@ resource "aws_cloudfront_connection_function" "this" {
       }
     }
   }
+
+  # The site stops using it first. AWS refuses to delete what a site still uses.
+  lifecycle {
+    create_before_destroy = true
+  }
 }

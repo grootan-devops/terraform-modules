@@ -761,3 +761,14 @@ run "alarms_threshold_fails" {
 
   expect_failures = [var.alarms]
 }
+
+run "amplify_needs_the_scope_of_cloudfront" {
+  command = plan
+
+  variables {
+    scope            = "regional"
+    association_arns = { site = "arn:aws:amplify:us-east-1:111122223333:apps/d1a2b3c4e5" }
+  }
+
+  expect_failures = [var.association_arns]
+}

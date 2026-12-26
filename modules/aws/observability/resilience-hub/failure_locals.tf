@@ -228,7 +228,7 @@ locals {
 
   failure_test_accounts = merge([
     for test, item in var.failure_tests : {
-      for label, role in try(item.other_account_roles, {}) : "${test}/${label}" => merge(role, { test = test })
+      for label, role in item == null ? {} : item.other_account_roles : "${test}/${label}" => merge(role, { test = test })
     }
   ]...)
 

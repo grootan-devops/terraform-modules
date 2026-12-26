@@ -17,8 +17,7 @@ With only the required inputs it records everything and stores the history in yo
 | Input | From | What for |
 | --- | --- | --- |
 | `bucket_name` | `storage/s3/standard` `ready` | The history. `ready` waits for the bucket policy |
-| `changes_topic_arn` | `integration/sns` `arn` | Every single change, for tools |
-| `rules[*].lambda_function_arn` | `compute/lambda` `arn` | Your own check |
+| `rules[*].lambda_function_arn` | `compute/lambda` `alias_arn` | Your own check |
 | `remediations[*].role_arn` | `security/iam/role` `arn` | What a repair may do |
 | `kms_key_arn` | `security/kms` `arn` | Encrypts the history in the bucket |
 | `alerts[*].sns_topic_arn` | `integration/sns` `arn` | Who hears of a broken rule |
@@ -255,7 +254,7 @@ These cannot be combined: `create_recorder = false` and `bucket_name`; `role` an
 | `bucket_prefix` | Folder in the bucket. | `string` | `null` | No |
 | `encryption` | `customer_key` or `aws_key`. | `string` | `"customer_key"` | No |
 | `kms_key_arn` | Your key, in the Region of the bucket. | `string` | `null` | With `customer_key` |
-| `changes_topic_arn` | SNS topic for every change, in JSON. | `string` | `null` | No |
+| `changes_topic_arn` | SNS topic for every change, in JSON. It must not be encrypted, so not one of `integration/sns`. | `string` | `null` | No |
 | `recording` | `{ record = "all", resource_types = [], global_resources = true, every = "change", day_types = [], change_types = [], snapshot_every_hours = 24 }`. | `object({...})` | `{}` | No |
 | `retention_days` | How long AWS Config keeps the history: 30 to 2557. | `number` | `null` | No |
 | `resources` | Service to `{ disabled_rules = [], parameters = {} }`. See [Rules by service](#rules-by-service). **Paid.** | `map(object({...}))` | `{}` | No |

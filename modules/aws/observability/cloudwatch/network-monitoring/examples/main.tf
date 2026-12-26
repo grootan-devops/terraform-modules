@@ -208,7 +208,7 @@ module "network_payments" {
   environment = "prod"
   name        = "net"
 
-  flow_scope = { arn = module.network.flow_scope_arn }
+  flow_scope = { existing = { arn = module.network.flow_scope_arn } }
 
   flow_monitors = {
     all = { local = ["arn:aws:ec2:us-east-1:111122223333:subnet/subnet-0123456789abcdef2"] }

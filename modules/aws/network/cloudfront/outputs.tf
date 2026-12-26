@@ -65,7 +65,7 @@ output "public_key_ids" {
 }
 
 output "vpc_origin_ids" {
-  description = "Label of each private origin to its ID, for vpc_origin_id of another call."
+  description = "Label of each private origin to its ID, for vpc_origin of another call."
   type        = map(string)
   value       = { for key, item in aws_cloudfront_vpc_origin.this : key => item.id }
 }

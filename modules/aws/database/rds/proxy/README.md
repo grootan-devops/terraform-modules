@@ -302,7 +302,7 @@ Checked with provider 6.75.0 on 2026-12-24.
 
 | What | How you notice it | What to do |
 | --- | --- | --- |
-| The proxy cannot log in | `TargetHealth` says `AUTH_FAILURE`, alarm `connect_failures` | Compare the secret with the user, or look if the database has IAM login turned on |
+| The proxy cannot log in | `TargetHealth` says `AUTH_FAILURE`, alarm `connect_failures` | Compare the secret with the user, set `kms_key_arn` of the secret when it has a key of yours, or look if the database has IAM login turned on |
 | "This RDS proxy has no credentials for the role" | Error in the app | The user is missing in `secrets` and `iam_users` |
 | The app cannot connect | Timeout | Port 3306 or 5432 in both security groups. The proxy is never reachable from the internet |
 | "This RDS Proxy requires TLS connections" | Error in the app | Turn on TLS in the client |

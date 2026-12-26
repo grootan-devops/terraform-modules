@@ -112,19 +112,19 @@ variable "permissions_boundary_arn" {
   }
 }
 
-variable "cluster_arn" {
-  description = "ARN of an existing ECS cluster of this account and Region, in place of a new one: a second call can add its services to the cluster of the first. cluster, managed_servers, own_servers and daemons then belong to the call that made the cluster. A change makes the services new."
-  type        = string
+variable "existing_cluster" {
+  description = "An ECS cluster of this account and Region in place of a new one, as { arn }: a second call can add its services to the cluster of the first. cluster, managed_servers, own_servers and daemons then belong to the call that made the cluster. A change makes the services new."
+  type        = object({ arn = string })
   default     = null
 
   validation {
-    condition     = var.cluster_arn == null ? true : can(regex("^arn:aws[a-z-]*:ecs:[a-z0-9-]+:[0-9]{12}:cluster/[A-Za-z0-9_-]{1,255}$", var.cluster_arn))
-    error_message = "cluster_arn must be the ARN of an ECS cluster. Got \"${coalesce(var.cluster_arn, "null")}\"."
+    condition     = var.existing_cluster == null ? true : can(regex("^arn:aws[a-z-]*:ecs:[a-z0-9-]+:[0-9]{12}:cluster/[A-Za-z0-9_-]{1,255}$", var.existing_cluster.arn))
+    error_message = "existing_cluster.arn must be the ARN of an ECS cluster. Got \"${var.existing_cluster == null ? "null" : var.existing_cluster.arn}\"."
   }
 }
 
 variable "cluster_details" {
-  description = "Only with cluster_arn: what the services need to know about that cluster. Pass the output cluster_details of the call that made it. capacity_providers: label to name and runs_on (fargate, managed_servers or own_servers), only needed for servers. shell_logs: log_group_arn and kms_key_arn, needed when the cluster writes shell sessions to a log group."
+  description = "Only with existing_cluster: what the services need to know about that cluster. Pass the output cluster_details of the call that made it. capacity_providers: label to name and runs_on (fargate, managed_servers or own_servers), only needed for servers. shell_logs: log_group_arn and kms_key_arn, needed when the cluster writes shell sessions to a log group."
   type = object({
     capacity_providers = optional(map(object({ name = string, runs_on = string })), {})
     shell_logs         = optional(object({ log_group_arn = string, kms_key_arn = optional(string) }))
@@ -143,8 +143,8 @@ variable "cluster_details" {
   }
 
   validation {
-    condition     = var.cluster_arn != null || (length(var.cluster_details.capacity_providers) == 0 && var.cluster_details.shell_logs == null)
-    error_message = "cluster_details is only used with cluster_arn."
+    condition     = var.existing_cluster != null || (length(var.cluster_details.capacity_providers) == 0 && var.cluster_details.shell_logs == null)
+    error_message = "cluster_details is only used with existing_cluster."
   }
 }
 
@@ -161,8 +161,8 @@ variable "cluster" {
   nullable = false
 
   validation {
-    condition     = var.cluster_arn == null || jsonencode(var.cluster) == jsonencode({ container_insights = "off", default_capacity = { fargate = { base = 0, weight = 1 } }, log_retention_in_days = 3, namespace = null, shell_logs = false })
-    error_message = "With cluster_arn, leave out cluster: its settings belong to the call that makes the cluster."
+    condition     = var.existing_cluster == null || jsonencode(var.cluster) == jsonencode({ container_insights = "off", default_capacity = { fargate = { base = 0, weight = 1 } }, log_retention_in_days = 3, namespace = null, shell_logs = false })
+    error_message = "With existing_cluster, leave out cluster: its settings belong to the call that makes the cluster."
   }
 
   validation {
@@ -266,8 +266,8 @@ variable "managed_servers" {
   }
 
   validation {
-    condition     = var.cluster_arn == null || length(var.managed_servers) == 0
-    error_message = "With cluster_arn, leave out managed_servers: they belong to the call that makes the cluster."
+    condition     = var.existing_cluster == null || length(var.managed_servers) == 0
+    error_message = "With existing_cluster, leave out managed_servers: they belong to the call that makes the cluster."
   }
 }
 
@@ -330,8 +330,8 @@ variable "own_servers" {
   }
 
   validation {
-    condition     = var.cluster_arn == null || length(var.own_servers) == 0
-    error_message = "With cluster_arn, leave out own_servers: they belong to the call that makes the cluster."
+    condition     = var.existing_cluster == null || length(var.own_servers) == 0
+    error_message = "With existing_cluster, leave out own_servers: they belong to the call that makes the cluster."
   }
 }
 
@@ -436,8 +436,8 @@ variable "daemons" {
   }
 
   validation {
-    condition     = var.cluster_arn == null || length(var.daemons) == 0
-    error_message = "With cluster_arn, leave out daemons: they belong to the call that makes the cluster."
+    condition     = var.existing_cluster == null || length(var.daemons) == 0
+    error_message = "With existing_cluster, leave out daemons: they belong to the call that makes the cluster."
   }
 }
 
@@ -762,7 +762,7 @@ variable "services" {
 
   validation {
     condition     = length([for label, item in var.services : label if !(item.run_on_every_server || (length((item.capacity == null ? local.default_capacity : item.capacity)) >= 1 && length((item.capacity == null ? local.default_capacity : item.capacity)) <= 20 && alltrue([for name in keys((item.capacity == null ? local.default_capacity : item.capacity)) : contains(keys(local.capacity_providers), name)]) && length(distinct([for name in keys((item.capacity == null ? local.default_capacity : item.capacity)) : lookup(local.capacity_kinds, name, "unknown")])) == 1))]) == 0
-    error_message = "services capacity needs fargate and fargate_spot, or labels of managed_servers, or labels of own_servers, never mixed. With cluster_arn the labels come from cluster_details. It is needed when cluster.default_capacity is {}. Invalid: ${join(", ", [for label, item in var.services : label if !(item.run_on_every_server || (length((item.capacity == null ? local.default_capacity : item.capacity)) >= 1 && length((item.capacity == null ? local.default_capacity : item.capacity)) <= 20 && alltrue([for name in keys((item.capacity == null ? local.default_capacity : item.capacity)) : contains(keys(local.capacity_providers), name)]) && length(distinct([for name in keys((item.capacity == null ? local.default_capacity : item.capacity)) : lookup(local.capacity_kinds, name, "unknown")])) == 1))])}."
+    error_message = "services capacity needs fargate and fargate_spot, or labels of managed_servers, or labels of own_servers, never mixed. With existing_cluster the labels come from cluster_details. It is needed when cluster.default_capacity is {}. Invalid: ${join(", ", [for label, item in var.services : label if !(item.run_on_every_server || (length((item.capacity == null ? local.default_capacity : item.capacity)) >= 1 && length((item.capacity == null ? local.default_capacity : item.capacity)) <= 20 && alltrue([for name in keys((item.capacity == null ? local.default_capacity : item.capacity)) : contains(keys(local.capacity_providers), name)]) && length(distinct([for name in keys((item.capacity == null ? local.default_capacity : item.capacity)) : lookup(local.capacity_kinds, name, "unknown")])) == 1))])}."
   }
 
   validation {
@@ -901,8 +901,8 @@ variable "services" {
   }
 
   validation {
-    condition     = length([for label, item in var.services : label if !(item.scaling.queue == null ? true : item.scaling.queue.messages_per_copy > 0 && can(regex("^[A-Za-z0-9_-]{1,80}([.]fifo)?$", item.scaling.queue.name)) && (var.cluster_arn != null || var.cluster.container_insights != "off"))]) == 0
-    error_message = "services scaling.queue needs the name of an SQS queue, not its ARN or URL, messages_per_copy above 0, and cluster.container_insights basic or enhanced (paid): the number of running copies comes from there. Invalid: ${join(", ", [for label, item in var.services : label if !(item.scaling.queue == null ? true : item.scaling.queue.messages_per_copy > 0 && can(regex("^[A-Za-z0-9_-]{1,80}([.]fifo)?$", item.scaling.queue.name)) && (var.cluster_arn != null || var.cluster.container_insights != "off"))])}."
+    condition     = length([for label, item in var.services : label if !(item.scaling.queue == null ? true : item.scaling.queue.messages_per_copy > 0 && can(regex("^[A-Za-z0-9_-]{1,80}([.]fifo)?$", item.scaling.queue.name)) && (var.existing_cluster != null || var.cluster.container_insights != "off"))]) == 0
+    error_message = "services scaling.queue needs the name of an SQS queue, not its ARN or URL, messages_per_copy above 0, and cluster.container_insights basic or enhanced (paid): the number of running copies comes from there. Invalid: ${join(", ", [for label, item in var.services : label if !(item.scaling.queue == null ? true : item.scaling.queue.messages_per_copy > 0 && can(regex("^[A-Za-z0-9_-]{1,80}([.]fifo)?$", item.scaling.queue.name)) && (var.existing_cluster != null || var.cluster.container_insights != "off"))])}."
   }
 
   validation {
@@ -958,7 +958,7 @@ variable "alarms" {
   nullable = false
 
   validation {
-    condition     = var.cluster_arn != null || var.cluster.container_insights != "off" || length([for key in keys(var.alarms.thresholds) : key if endswith(key, "_running_copies")]) == 0
+    condition     = var.existing_cluster != null || var.cluster.container_insights != "off" || length([for key in keys(var.alarms.thresholds) : key if endswith(key, "_running_copies")]) == 0
     error_message = "alarms.thresholds <service>_running_copies needs cluster.container_insights basic or enhanced (paid): without it the alarm fires all the time."
   }
 

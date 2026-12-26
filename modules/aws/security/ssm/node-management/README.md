@@ -19,7 +19,7 @@ With only the required inputs nothing is created. For patches use [`patching`](.
 | Input | From | What for |
 | --- | --- | --- |
 | `data_syncs[*].bucket_name` | `storage/s3/standard` `ready` | A list of the software on all servers |
-| `data_syncs[*].kms_key_arn` | `security/kms` `arn` | Encrypts that list |
+| `data_syncs[*].kms_key_arn` | `security/kms` `arn` | Encrypts that list. The key must allow `ssm.amazonaws.com`: `kms:GenerateDataKey`, with `aws:SourceAccount`, and `aws:SourceArn` like `arn:aws:ssm:*:<account>:resource-data-sync/*` |
 | `maintenance_windows[*].tasks[*].output.bucket_name` | `storage/s3/standard` `id` | What a task printed |
 | `maintenance_windows[*].tasks[*].output.kms_key_arn` | `security/kms` `arn` | Encrypts it |
 | `kms_key_arn` | `security/kms` `arn` | Encrypts the log of the tasks |

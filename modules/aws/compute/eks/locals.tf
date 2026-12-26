@@ -50,7 +50,7 @@ locals {
     )
   }
 
-  own_node_role = try(var.node_role.arn, null) != null
+  own_node_role = var.node_role == null ? false : length(var.node_role.managed_policy_arns) == 0
   node_role_arn = local.own_node_role ? var.node_role.arn : one(module.node_role[*].arn)
 
   addon_catalog = {
@@ -83,8 +83,8 @@ locals {
       version          = try(coalesce(var.addons[key].version), "default")
       configuration    = try(jsondecode(var.addons[key].configuration), {})
       service_accounts = setunion(try(local.addon_catalog[key].service_accounts, []), try(var.addons[key].service_accounts, []))
-      managed          = concat(lookup(local.addon_managed_policies, key, []), try(var.addons[key].managed_policy_arns, []))
-      inline           = try(var.addons[key].inline_policies, {})
+      managed          = concat(lookup(local.addon_managed_policies, key, []), contains(keys(var.addons), key) ? var.addons[key].managed_policy_arns : [])
+      inline           = contains(keys(var.addons), key) ? var.addons[key].inline_policies : {}
     } if try(var.addons[key].enabled, true)
   }
 
@@ -95,7 +95,7 @@ locals {
     network_flow_monitor = ["${local.aws_policy}/CloudWatchNetworkFlowMonitorAgentPublishPolicy"]
   }
 
-  ebs_key_arns = concat(var.encryption == "customer_key" ? [var.kms_key_arn] : [], try(var.addons["ebs"].kms_key_arns, []))
+  ebs_key_arns = concat(var.encryption == "customer_key" ? [var.kms_key_arn] : [], contains(keys(var.addons), "ebs") ? var.addons["ebs"].kms_key_arns : [])
 
   addon_statements = {
     vpc_cni = var.ip_family == "ipv4" ? [] : [
@@ -299,7 +299,7 @@ locals {
     api_errors       = { metric = "apiserver_request_total_5XX", statistic = "Sum", threshold = 1, periods = 5, points = 3, text = "The Kubernetes API of ${local.rendered_name} answers with errors. Look at the health of the cluster in EKS and at the logs api and audit, often a webhook is the reason." }
     api_throttled    = { metric = "apiserver_request_total_429", statistic = "Sum", threshold = 1, periods = 5, points = 3, text = "The Kubernetes API of ${local.rendered_name} refuses requests, because there are too many. Find the client in the log audit." }
     scheduler_errors = { metric = "scheduler_schedule_attempts_ERROR", statistic = "Sum", threshold = 1, periods = 5, points = 3, text = "Kubernetes cannot place pods in ${local.rendered_name} because of an internal error. Look at the log scheduler, and ask AWS if it stays." }
-    waiting_pods     = { metric = "scheduler_pending_pods_UNSCHEDULABLE", statistic = "Maximum", threshold = 1, periods = 5, points = 5, text = "Pods of ${local.rendered_name} find no room. Look at max_size of the node groups, at the autoscaler, and at labels and taints." }
+    waiting_pods     = { metric = "scheduler_pending_pods_UNSCHEDULABLE", statistic = "Sum", threshold = 1, periods = 5, points = 5, text = "Pods of ${local.rendered_name} find no room. Look at max_size of the node groups, at the autoscaler, and at labels and taints." }
     database_size    = { metric = "etcd_mvcc_db_total_size_in_use_in_bytes", statistic = "Maximum", threshold = local.database_limits[var.control_plane.tier] * 750000000, periods = 3, points = 3, text = "The database of ${local.rendered_name} is nearly full, and a full one takes no changes. Delete old objects, such as finished jobs and unused secrets." }
   }
 

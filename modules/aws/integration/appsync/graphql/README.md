@@ -21,7 +21,8 @@ schema through it. It can also join the APIs of several teams, see [Merged APIs]
 | `authentication[*].user_pool_id` | `security/cognito` `id` | Users of Cognito |
 | `authentication[*].client_ids` | `security/cognito` `client_ids` | Only tokens for this app |
 | `data_sources[*].dynamodb.table_arn` | `database/dynamodb` `arn` | A table, without code between |
-| `data_sources[*].lambda.function_arn` | `compute/lambda` `arn` | Your own code |
+| `data_sources[*].dynamodb.kms_key_arn` | `security/kms` `arn` | Reads and writes this encrypted table. Without it every request ends in "Access denied" |
+| `data_sources[*].lambda.function_arn` | `compute/lambda` `alias_arn` | Your own code |
 | `data_sources[*].aurora.cluster_arn` | `database/rds/aurora` `arn` | A database with the Data API |
 | `data_sources[*].aurora.secret_arn` | `security/secrets-manager` `arn` | The login for it |
 | `data_sources[*].aurora.secret_kms_key_arn` | `security/kms` `arn` | Reads this encrypted secret |
@@ -272,8 +273,8 @@ The Terraform provider has no argument for these settings (checked with 6.75.0 o
 ### Key policy
 
 Only the log group uses your key. It must allow CloudWatch Logs, `logs.<region>.amazonaws.com`, limited to the log groups
-`/aws/appsync/apis/*`. The [complete example](examples/main.tf) has the statement. When your own key encrypts a table, queue or
-model, that service says what the role needs: add it with `managed_policy_arns`.
+`/aws/appsync/apis/*`. The [complete example](examples/main.tf) has the statement. When your own key encrypts a table, give it in
+`dynamodb.kms_key_arn`, and for a guardrail in `bedrock.guardrail_kms_key_arn`. For other services add the right with `managed_policy_arns`.
 
 ### Baseline features
 
@@ -359,7 +360,7 @@ Two things cannot be combined in one call: `merged_api` with a schema of its own
 | `introspection` | Callers can read the schema. | `bool` | `false` | No |
 | `query_depth_limit` | Levels in one query, 1 to 75. 0 is no limit. | `number` | `0` | No |
 | `resolver_count_limit` | Resolvers in one request, 1 to 10000. 0 is the limit of AWS. | `number` | `0` | No |
-| `data_sources` | Label to one of `dynamodb = { table_arn, read_only = false }`, `lambda = { function_arn }`, `aurora = { cluster_arn, secret_arn, secret_kms_key_arn, database, schema }`, `eventbridge = { event_bus_arn }`, `opensearch = { domain_arn, endpoint }`, `http = { endpoint, sign = { service, region, actions, resource_arns } }`, `bedrock = { model_arns, guardrail_arns = [] }`, `none = true`; and `description`, `role = { arn }`, `managed_policy_arns = []`. | `map(object({...}))` | `{}` | No |
+| `data_sources` | Label to one of `dynamodb = { table_arn, read_only = false, kms_key_arn }`, `lambda = { function_arn }`, `aurora = { cluster_arn, secret_arn, secret_kms_key_arn, database, schema }`, `eventbridge = { event_bus_arn }`, `opensearch = { domain_arn, endpoint }`, `http = { endpoint, sign = { service, region, actions, resource_arns } }`, `bedrock = { model_arns, guardrail_arns = [] }`, `none = true`; and `description`, `role = { arn }`, `managed_policy_arns = []`. | `map(object({...}))` | `{}` | No |
 | `functions` | Name to `{ data_source, code, description, max_batch_size }`. `code` can be left out for `lambda`. | `map(object({...}))` | `{}` | No |
 | `resolvers` | `"Type.field"` to `{ data_source }` or `{ functions }`, with `code`, `max_batch_size` and `cache = { ttl_seconds, keys = [], without_full_identity = false }`. See [Cache](#cache). | `map(object({...}))` | `{}` | No |
 | `cache` | `{ type = "SMALL", behavior = "PER_RESOLVER_CACHING", ttl_seconds = 300 }`. Costs money for each hour. | `object({...})` | `null` | No |
@@ -411,7 +412,7 @@ Two things cannot be combined in one call: `merged_api` with a schema of its own
 | The field is `null`, without an error | It has no resolver | Add it to `resolvers` |
 | `Unauthorized` on some fields | The type of sign-in is not the first one, and the field has no directive | Add the directive, such as `@aws_iam`, to the field **and** to the type that it returns |
 | `MappingTemplate` or `Code` errors | The code throws, or returns the wrong shape | Turn on `api_logs`, or use `aws appsync evaluate-code` |
-| Access denied in an answer | The role has no right on the table, key or model | `managed_policy_arns` for your own KMS keys, and the policy of the other side |
+| Access denied in an answer | The role has no right on the table, key or model | `dynamodb.kms_key_arn` or `aurora.secret_kms_key_arn` for your own key, and the policy of the other side |
 | No logs arrive | The role is not accepted | See [Not confirmed](#not-confirmed) |
 | `ResourceAlreadyExistsException` for the log group | Somebody turned on logs by hand before | Import it, or delete it |
 | The domain does not answer | No DNS record | Alias record with `domain_target` and `domain_zone_id` |

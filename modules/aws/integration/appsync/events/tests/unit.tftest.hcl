@@ -299,7 +299,7 @@ run "data_sources" {
 
   variables {
     data_sources = {
-      orders   = { description = "Orders", dynamodb = { table_arn = "arn:aws:dynamodb:eu-west-1:111122223333:table/orders" } }
+      orders   = { description = "Orders", dynamodb = { table_arn = "arn:aws:dynamodb:eu-west-1:111122223333:table/orders", kms_key_arn = "arn:aws:kms:eu-west-1:111122223333:key/22222222-2222-4222-8222-222222222222" } }
       read     = { dynamodb = { table_arn = "arn:aws:dynamodb:us-east-1:111122223333:table/orders", read_only = true } }
       fn       = { lambda = { function_arn = "arn:aws:lambda:us-east-1:111122223333:function:stock:live" }, managed_policy_arns = ["arn:aws:iam::111122223333:policy/more"] }
       db       = { aurora = { cluster_arn = "arn:aws:rds:us-east-1:111122223333:cluster:db", secret_arn = "arn:aws:secretsmanager:us-east-1:111122223333:secret:db-AbCdEf", secret_kms_key_arn = "arn:aws:kms:us-east-1:111122223333:key/11111111-1111-4111-8111-111111111111", database = "main", schema = "public" } }
@@ -318,6 +318,11 @@ run "data_sources" {
   assert {
     condition     = { for label, source in aws_appsync_datasource.this : label => source.type } == { orders = "AMAZON_DYNAMODB", read = "AMAZON_DYNAMODB", fn = "AWS_LAMBDA", db = "RELATIONAL_DATABASE", db_plain = "RELATIONAL_DATABASE", bus = "AMAZON_EVENTBRIDGE", search = "AMAZON_OPENSEARCH_SERVICE", steps = "HTTP", far = "HTTP", web = "HTTP", ai = "AMAZON_BEDROCK_RUNTIME", own = "AWS_LAMBDA" }
     error_message = "Each block gives its type."
+  }
+
+  assert {
+    condition     = local.source_statements["orders"][1] == { Sid = "UseKeyOfTable", Effect = "Allow", Action = ["kms:Decrypt"], Resource = ["arn:aws:kms:eu-west-1:111122223333:key/22222222-2222-4222-8222-222222222222"], Condition = { StringEquals = { "kms:EncryptionContext:aws:dynamodb:tableName" = "orders" } } } && length(local.source_statements["read"]) == 1
+    error_message = "A table with your own key needs a right on this key, only for this table."
   }
 
   assert {

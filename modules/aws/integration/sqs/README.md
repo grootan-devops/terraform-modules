@@ -179,8 +179,8 @@ service_principals = {
 }
 ```
 
-The same for `s3.amazonaws.com` and `events.amazonaws.com`. For one queue only, use `encryption_context = { "aws:sqs:arn" = "<ARN of the queue>" }` in place of
-`source_accounts`: both are safe, and the second one is narrower. Without a statement the messages are lost, or go to the dead-letter queue of the
+The same for `s3.amazonaws.com`. **For `events.amazonaws.com` AWS shows no condition**, and refuses `aws:SourceAccount` for a topic: take a statement in
+`key_policy_statements` with `aws:PrincipalIsAWSService`, as in the example, and let `producers` decide who sends. Without a statement the messages are lost, or go to the dead-letter queue of the
 sender. Use one key for a queue and its dead-letter queue: who reads failed messages needs `kms:Decrypt` on the key of the source.
 A topic that uses the same key needs a statement of its own for `events.amazonaws.com`, only with the encryption context
 `aws:sns:topicArn`: AWS does not support `aws:SourceAccount` and `aws:SourceArn` between EventBridge and an encrypted topic.

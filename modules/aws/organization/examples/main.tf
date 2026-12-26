@@ -22,7 +22,7 @@ module "organization" {
   tags        = { Team = "platform" }
 
   create_organization = true
-  trusted_services    = ["sso.amazonaws.com", "cloudtrail.amazonaws.com", "backup.amazonaws.com"]
+  trusted_services    = ["sso.amazonaws.com", "cloudtrail.amazonaws.com", "backup.amazonaws.com", "guardduty.amazonaws.com"]
 
   organizational_units = [
     "security",
@@ -106,7 +106,7 @@ module "organization" {
   additional_policy_types = ["BACKUP_POLICY"]
 
   delegated_administrators = {
-    audit = ["guardduty.amazonaws.com", "config.amazonaws.com"]
+    audit = ["config.amazonaws.com", "config-multiaccountsetup.amazonaws.com"]
   }
 
   root_access_features = ["RootCredentialsManagement", "RootSessions"]

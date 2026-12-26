@@ -20,7 +20,7 @@ users of your account can send to it.
 | --- | --- | --- |
 | `subscriptions[*].endpoint_arn` | `integration/sqs` `ready_arn`, `compute/lambda` `alias_arn`, `analytics/firehose` `arn` | Who gets the messages |
 | `subscriptions[*].dead_letter_queue_arn` | `integration/sqs` `ready_arn` | Messages that nobody could take |
-| `publishers[*]` | `storage/s3/standard` `arn`, `observability/cloudwatch/alarm` `alarm_arns`, `storage/backup` `arn` | Services of AWS that may send. EventBridge needs `policy_statements`, see [Who can send](#who-can-send) |
+| `publishers[*]` | `storage/s3/standard` `arn`, `observability/cloudwatch/alarm` `alarm_arns`, `storage/backup` `arn`, `integration/ses/sending` `configuration_set_arn` | Services of AWS that may send. EventBridge needs `policy_statements`, see [Who can send](#who-can-send) |
 | `kms_key_arn` | `security/kms` `arn` | Encrypts the messages. For alarms its policy must allow `cloudwatch.amazonaws.com` |
 | `alarms.sns_topic_arn` | `integration/sns` `arn` | Who gets the alarms |
 
@@ -28,9 +28,9 @@ users of your account can send to it.
 
 | Output | Goes to |
 | --- | --- |
-| `arn` | 146 inputs of other modules, such as `account-settings/bedrock` `alarms.sns_topic_arn`, `account-settings/cloudwatch` `alarms.sns_topic_arn`, `account-settings/data-catalog` `alerts[*].sns_topic_arn`, `account-settings/ecr` `alerts[*].sns_topic_arn`, `account-settings/s3` `alerts[*].sns_topic_arn`, `account-settings/ses` `alarms.sns_topic_arn`, `account-settings/sns` `alarms.sns_topic_arn`, `ai/agentcore/agent` `alarms.sns_topic_arn`. All are in `catalog.json` |
+| `arn` | 142 inputs of other modules, such as `account-settings/bedrock` `alarms.sns_topic_arn`, `account-settings/cloudwatch` `alarms.sns_topic_arn`, `account-settings/data-catalog` `alerts[*].sns_topic_arn`, `account-settings/ecr` `alerts[*].sns_topic_arn`, `account-settings/s3` `alerts[*].sns_topic_arn`, `account-settings/ses` `alarms.sns_topic_arn`, `account-settings/sns` `alarms.sns_topic_arn`, `ai/agentcore/agent` `alarms.sns_topic_arn`. All are in `catalog.json` |
 | `publisher_policy_json` | `compute/ecs` `services[*].inline_policies`, `compute/lambda` `inline_policies`, `security/iam/role` `inline_policies[*].json` |
-| `ready_arn` | `integration/ses/sending` `event_destinations[*].sns.topic_arn`, `storage/s3/standard` `notifications.topics[*].arn` |
+| `ready_arn` | `integration/ses/sending` `event_destinations[*].sns.topic_arn`, `security/cloudtrail` `files_topic_arn`, `storage/s3/standard` `notifications.topics[*].arn` |
 
 ## Values by environment
 
@@ -98,7 +98,7 @@ them at once. The topic waits for the log groups and their role.
 | Sender | On the topic | On your KMS key |
 | --- | --- | --- |
 | Role or user of this account | `publisher_policy_json` | In `publisher_policy_json` |
-| CloudWatch alarms, S3, Backup, CloudTrail, RDS, SES, Budgets | `publishers` | A statement for the service, see [Key policy](#key-policy) |
+| CloudWatch alarms, S3, Backup, CloudTrail, RDS, SES (its configuration set), Budgets | `publishers` | A statement for the service, see [Key policy](#key-policy) |
 | EventBridge and other services | `policy_statements` with `service_principals` and a condition | The same |
 | Another account | `policy_statements` with `aws_principals`, **and** an IAM policy there | `kms:Decrypt` and `kms:GenerateDataKey` in the key policy, **and** in its IAM policy |
 | Your organization | `policy_statements` with `*` and `aws:PrincipalOrgID` | The same condition in the key policy |

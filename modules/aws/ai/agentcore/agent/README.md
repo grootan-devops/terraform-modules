@@ -32,7 +32,7 @@ nothing, may use no tool except a to-do list, and costs nothing while nobody cal
 | `guardrail.version` | `ai/bedrock` `guardrail_version` | The version of the guardrail |
 | `guardrail.kms_key_arn` | `security/kms` `arn` | Reads the encrypted guardrail |
 | `gateways[*].arn` | `ai/agentcore/gateway` `arn` | Tools that several agents share |
-| `gateway.targets[*].lambda.arn` | `compute/lambda` `arn` | Own tools of this agent |
+| `gateway.targets[*].lambda.arn` | `compute/lambda` `alias_arn` | Own tools of this agent |
 | `network.subnet_ids` | `network/vpc` `subnet_ids` | Only when it needs something private, such as a database |
 | `network.security_group_ids` | `network/security-group` `id` | Where it may connect to |
 | `api_keys[*].secret_arn` | `security/secrets-manager` `arn` | Logins of other systems. You write the value |

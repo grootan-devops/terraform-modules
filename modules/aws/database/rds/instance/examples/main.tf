@@ -109,7 +109,11 @@ module "kms" {
       conditions = [{
         test     = "ArnLike"
         variable = "kms:EncryptionContext:aws:logs:arn"
-        values   = ["arn:aws:logs:${local.region}:${local.account_id}:log-group:/aws/rds/*/shop-prod-orders*"]
+        values = [
+          "arn:aws:logs:${local.region}:${local.account_id}:log-group:/aws/rds/*/shop-prod-orders*",
+          "arn:aws:logs:${local.region}:${local.account_id}:log-group:/aws/rds/instance/shop-prod-billing*",
+          "arn:aws:logs:${local.region}:${local.account_id}:log-group:/aws/rds/instance/shop-prod-erp*",
+        ]
       }]
     }
   }
@@ -257,7 +261,7 @@ module "orders_database" {
   proxy = {
     name                        = "shop-prod-orders"
     iam_users                   = ["orders_app"]
-    secrets                     = { reports = { arn = "${local.secrets}:shop-prod-reports-AbCdEf", iam_login = false } }
+    secrets                     = { reports = { arn = "${local.secrets}:shop-prod-reports-AbCdEf", iam_login = false, kms_key_arn = module.kms.arn } }
     subnet_ids                  = module.vpc.subnet_ids["database"]
     security_group_ids          = [module.proxy_security_group.id]
     managed_policy_arns         = ["arn:aws:iam::${local.account_id}:policy/company-baseline"]

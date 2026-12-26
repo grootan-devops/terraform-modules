@@ -17,10 +17,10 @@ module "build_role" {
   name                     = "${var.name}-lambda-microvm-build-${terraform_data.region.output}"
   description              = "Builds the MicroVM image ${local.rendered_name}."
   trusted_services         = ["lambda.amazonaws.com"]
-  managed_policy_arns      = var.build_role.managed_policy_arns
+  managed_policy_arns      = (var.build_role == null ? [] : var.build_role.managed_policy_arns)
 
   inline_policies = merge(
-    { for name, policy in var.build_role.inline_policies : name => { json = policy } },
+    { for name, policy in(var.build_role == null ? {} : var.build_role.inline_policies) : name => { json = policy } },
     { build-image = { statements = local.build_statements } },
     {
       for name in ["write-logs"] : name => {
@@ -41,10 +41,10 @@ module "execution_role" {
   name                     = "${var.name}-lambda-microvm-execution-${terraform_data.region.output}"
   description              = "MicroVMs of the image ${local.rendered_name}."
   trusted_services         = ["lambda.amazonaws.com"]
-  managed_policy_arns      = var.execution_role.managed_policy_arns
+  managed_policy_arns      = (var.execution_role == null ? [] : var.execution_role.managed_policy_arns)
 
   inline_policies = merge(
-    { for name, policy in var.execution_role.inline_policies : name => { json = policy } },
+    { for name, policy in(var.execution_role == null ? {} : var.execution_role.inline_policies) : name => { json = policy } },
     {
       for name in ["write-logs"] : name => {
         statements = local.log_statements

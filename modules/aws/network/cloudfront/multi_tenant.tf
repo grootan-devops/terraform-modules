@@ -241,6 +241,11 @@ resource "aws_cloudfront_connection_group" "this" {
   ipv6_enabled       = each.value.ipv6
   anycast_ip_list_id = each.value.static_ips_id
   tags               = merge(local.tags, { Name = "${local.rendered_name}-${each.key}" })
+
+  # The tenants stop using it first. AWS refuses to delete what a tenant still uses.
+  lifecycle {
+    create_before_destroy = true
+  }
 }
 
 resource "aws_cloudfront_distribution_tenant" "this" {

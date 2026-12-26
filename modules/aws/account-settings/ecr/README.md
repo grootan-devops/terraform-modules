@@ -17,7 +17,7 @@ With only the required inputs, every pushed image is scanned for known vulnerabi
 
 | Input | From | What for |
 | --- | --- | --- |
-| `alerts[*].sns_topic_arn` | `integration/sns` `arn` | Who hears of a weak spot in an image |
+| `alerts[*].sns_topic_arn` | `integration/sns` `arn` | Who hears when a copy or the cache fails |
 
 ## Used by
 
@@ -46,7 +46,7 @@ flowchart LR
 | `aws_ecr_account_setting.this` | Always: the current scanner and the current policy version | `blob_mounting` adds one |
 | `aws_ecr_replication_configuration.this` | Off | `replication` |
 | `aws_ecr_registry_policy.this` | Off | `replicate_from`, `registry_statements` |
-| `aws_ecr_pull_time_update_exclusion.this["<arn>"]` | One per entry | `ignore_pulls_by` |
+| `aws_ecr_pull_time_update_exclusion.this["<label>"]` | One per entry | `ignore_pulls_by` |
 | `aws_cloudwatch_event_rule.alert`, `aws_cloudwatch_event_target.alert` | One per entry | `alerts` |
 
 ### Copies
@@ -143,7 +143,7 @@ The code: [`examples/main.tf`](examples/main.tf).
 | `replicate_from` | Account ID to `{ prefixes = [] }`. | `map(object({...}))` | `{}` | No |
 | `registry_statements` | Sid to `{ principal_arns, actions, prefixes = [] }`. | `map(object({...}))` | `{}` | No |
 | `blob_mounting` | Share layers between repositories. | `bool` | `null` | No |
-| `ignore_pulls_by` | Roles and users whose pulls do not count. | `set(string)` | `[]` | No |
+| `ignore_pulls_by` | Roles and users whose pulls do not count: a label to the ARN. | `map(string)` | `{}` | No |
 | `alerts` | Label to `{ sns_topic_arn, events = ["cache_failed"], enabled = true }`. | `map(object({...}))` | `{}` | No |
 
 ## Outputs Specification

@@ -1,5 +1,5 @@
 resource "aws_opensearch_vpc_endpoint" "this" {
-  for_each = { for label, endpoint in var.opensearch_endpoints : label => endpoint if local.opensearch_kinds[label] == "es" }
+  for_each = { for label, endpoint in var.opensearch_endpoints : label => endpoint if endpoint.kind == "domain" }
 
   domain_arn = each.value.arn
 
@@ -10,7 +10,7 @@ resource "aws_opensearch_vpc_endpoint" "this" {
 }
 
 resource "aws_osis_pipeline_endpoint" "this" {
-  for_each = { for label, endpoint in var.opensearch_endpoints : label => endpoint if local.opensearch_kinds[label] == "osis" }
+  for_each = { for label, endpoint in var.opensearch_endpoints : label => endpoint if endpoint.kind == "pipeline" }
 
   pipeline_arn = each.value.arn
 

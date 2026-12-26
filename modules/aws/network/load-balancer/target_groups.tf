@@ -33,11 +33,12 @@ resource "aws_lb_target_group" "this" {
     unhealthy_threshold = each.value.health.unhealthy
   }
 
+  # These two are also sent when nobody asks for them: without a block the provider keeps what AWS has, and an old setting would stay.
   dynamic "stickiness" {
-    for_each = each.value.sticky[*]
+    for_each = each.value.sticky != null || contains(local.groups_with_attributes, each.key) ? [each.value.sticky == null ? { seconds = 86400, cookie_name = null, type = null } : each.value.sticky] : []
 
     content {
-      enabled         = true
+      enabled         = each.value.sticky != null
       type            = coalesce(stickiness.value.type, var.type == "network" ? "source_ip" : var.type == "gateway" ? "source_ip_dest_ip" : stickiness.value.cookie_name == null ? "lb_cookie" : "app_cookie")
       cookie_duration = var.type == "application" ? stickiness.value.seconds : null
       cookie_name     = stickiness.value.cookie_name
@@ -63,11 +64,11 @@ resource "aws_lb_target_group" "this" {
   }
 
   dynamic "target_group_health" {
-    for_each = each.value.minimum_healthy[*]
+    for_each = var.type != "gateway" && (each.value.minimum_healthy != null || contains(local.groups_with_attributes, each.key)) ? [each.value.minimum_healthy == null ? { dns_count = null, dns_percent = null, routing_count = null, routing_percent = null } : each.value.minimum_healthy] : []
 
     content {
       dns_failover {
-        minimum_healthy_targets_count      = target_group_health.value.dns_count == null ? "off" : tostring(target_group_health.value.dns_count)
+        minimum_healthy_targets_count      = tostring(coalesce(target_group_health.value.dns_count, 1))
         minimum_healthy_targets_percentage = target_group_health.value.dns_percent == null ? "off" : tostring(target_group_health.value.dns_percent)
       }
 

@@ -34,7 +34,7 @@ resource "aws_config_organization_custom_policy_rule" "this" {
 }
 
 resource "aws_config_organization_custom_rule" "this" {
-  for_each = { for key, rule in var.organization_rules : key => rule if rule.lambda_function_arn != null }
+  for_each = { for key, rule in var.organization_rules : key => rule if rule.managed_rule == null && rule.policy == null }
 
   name                        = "${local.rendered_name}-${each.key}"
   lambda_function_arn         = each.value.lambda_function_arn
@@ -48,7 +48,7 @@ resource "aws_config_organization_custom_rule" "this" {
   tag_value_scope             = each.value.tag_value
   maximum_execution_frequency = each.value.every_hours == null ? null : local.frequencies[tostring(each.value.every_hours)]
 
-  depends_on = [aws_config_configuration_recorder.this]
+  depends_on = [aws_config_configuration_recorder.this, aws_lambda_permission.organization]
 }
 
 resource "aws_config_organization_conformance_pack" "this" {

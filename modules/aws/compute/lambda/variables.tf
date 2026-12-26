@@ -549,12 +549,13 @@ variable "network" {
 }
 
 variable "file_system" {
-  description = "Mounts one file system: arn of an access point of EFS or of S3 Files, path below /mnt/, read_only, and bucket_arn of S3 Files for fast reads directly from the bucket. Needs network."
+  description = "Mounts one file system: arn of an access point of EFS or of S3 Files, path below /mnt/, read_only, and for S3 Files bucket_arn and bucket_kms_key_arn, for fast reads directly from the bucket. Needs network."
   type = object({
-    arn        = string
-    path       = string
-    read_only  = optional(bool, false)
-    bucket_arn = optional(string)
+    arn                = string
+    path               = string
+    read_only          = optional(bool, false)
+    bucket_arn         = optional(string)
+    bucket_kms_key_arn = optional(string)
   })
   default = null
 
@@ -571,6 +572,11 @@ variable "file_system" {
   validation {
     condition     = var.file_system == null ? true : var.file_system.bucket_arn == null || (can(regex("^arn:aws[a-z-]*:s3:::[a-z0-9.-]+$", var.file_system.bucket_arn)) && strcontains(var.file_system.arn, ":s3files:"))
     error_message = "file_system.bucket_arn must be the ARN of a bucket, and is only for S3 Files."
+  }
+
+  validation {
+    condition     = var.file_system == null ? true : var.file_system.bucket_kms_key_arn == null || (var.file_system.bucket_arn != null && can(regex("^arn:aws[a-z-]*:kms:[a-z0-9-]+:[0-9]{12}:key/.+$", var.file_system.bucket_kms_key_arn)))
+    error_message = "file_system.bucket_kms_key_arn must be the ARN of a KMS key, and needs bucket_arn."
   }
 
   validation {

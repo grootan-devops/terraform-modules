@@ -21,7 +21,7 @@ With only the required inputs you get the image, built from your Dockerfile, a r
 | `network.subnet_ids` | `network/vpc` `subnet_ids` | Only when it needs something private |
 | `network.security_group_ids` | `network/security-group` `id` | Where it may connect to |
 | `execution_role.inline_policies` | `storage/s3/standard` `reader_policy_json`, `security/secrets-manager` `reader_policy_json` | What the code inside may use. Leave it empty for code of customers |
-| `kms_key_arn` | `security/kms` `arn` | Encrypts the image and the logs |
+| `kms_key_arn` | `security/kms` `arn` | Encrypts the logs. The image has a key of AWS |
 
 ## Used by
 
@@ -237,8 +237,8 @@ These cannot be combined: `arn` and the other fields of `build_role` or `executi
 | `environment_variables` | Settings for all MicroVMs, at most 100. No secrets. | `map(string)` | `{}` | No |
 | `all_os_capabilities` | All Linux capabilities inside the MicroVM. | `bool` | `false` | No |
 | `ecr_repository_arns` | Private base images of the Dockerfile. | `list(string)` | `[]` | No |
-| `build_role` | `{ managed_policy_arns = [], inline_policies = {} }` or `{ arn }`. | `object({...})` | `{}` | No |
-| `execution_role` | `{ managed_policy_arns = [], inline_policies = {} }` or `{ arn }`. | `object({...})` | `{}` | No |
+| `build_role` | `{ managed_policy_arns = [], inline_policies = {} }` or `{ arn }`. | `object({...})` | `null` | No |
+| `execution_role` | `{ managed_policy_arns = [], inline_policies = {} }` or `{ arn }`. | `object({...})` | `null` | No |
 | `permissions_boundary_arn` | Boundary of the roles. | `string` | `null` | No |
 | `network` | `{ subnet_ids, security_group_ids, ipv6 = false, operator_policy_arns = [], for_build = false }` or `{ connector = { arn }, for_build = false }`. | `object({...})` | `null` | No |
 | `logs` | `{ create = false, retention_in_days = 3 }`. | `object({...})` | `{}` | No |

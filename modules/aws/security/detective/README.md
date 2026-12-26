@@ -16,13 +16,13 @@ this account, in this Region.
 
 | Input | From | What for |
 | --- | --- | --- |
-| `accept_invitation_from` | `security/detective` `arn` | A member outside the organization joins the graph of the security account |
+| `accept_invitation_from.graph_arn` | `security/detective` `arn` | A member outside the organization joins the graph of the security account |
 
 ## Used by
 
 | Output | Goes to |
 | --- | --- |
-| `arn` | `security/detective` `accept_invitation_from` |
+| `arn` | `security/detective` `accept_invitation_from.graph_arn` |
 
 ## Values by environment
 
@@ -74,7 +74,7 @@ that the links between them work.
 
 ### Argument coverage
 
-Every argument of the four resources in `hashicorp/aws` v6.75.0, and the input that sets it.
+Every argument of the five resources in `hashicorp/aws` v6.75.0, and the input that sets it.
 
 | Resource | Argument | Input |
 | --- | --- | --- |
@@ -83,13 +83,11 @@ Every argument of the four resources in `hashicorp/aws` v6.75.0, and the input t
 | | `email_address`, `message` | `members[*].email`, `.message` |
 | | `disable_email_notification` | The opposite of `members[*].send_email` |
 | | `graph_arn` | Set by the module |
+| `aws_detective_invitation_accepter` | `graph_arn` | `accept_invitation_from` |
 | `aws_detective_organization_admin_account` | `account_id` | `delegated_admin_account_id` |
 | `aws_detective_organization_configuration` | `auto_enable` | `auto_enable_new_accounts` |
 | | `graph_arn` | Set by the module |
 | All | `region` | Not an input: the provider's Region |
-
-`aws_detective_invitation_accepter` is not covered: it runs in the invited account, which normally belongs to somebody
-else. For your own accounts use an organization, which needs no invitation.
 
 ### What this module cannot set
 
@@ -160,7 +158,7 @@ the organization. All IDs and addresses are placeholders.
 | `enabled` | Creates the graph, which turns Detective on. | `bool` | `true` | No |
 | `members` | Account ID to `{ email, message = null, send_email = true }`. AWS uses `message` and `send_email` only for invited accounts. At most 1,200. | `map(object({...}))` | `{}` | No |
 | `auto_enable_new_accounts` | Adds accounts that join the organization later. `null` leaves the setting alone. | `bool` | `null` | No |
-| `accept_invitation_from` | In a member account outside the organization: ARN of the graph whose invitation it accepts. | `string` | `null` | No |
+| `accept_invitation_from` | `{ graph_arn }`. In a member account outside the organization: ARN of the graph whose invitation it accepts. | `object({ graph_arn })` | `null` | No |
 
 ## Outputs Specification
 

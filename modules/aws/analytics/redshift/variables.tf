@@ -514,7 +514,7 @@ variable "role_arns" {
 }
 
 variable "integrations" {
-  description = "Zero-ETL into this warehouse, by your own label: source_arn of a DynamoDB table, or of an S3 bucket whose new files are loaded by themselves. The table needs a policy for redshift.amazonaws.com, see the README. RDS and Aurora start theirs with integrations of their own module: name them in allowed_sources. Another source_arn or KMS key copies everything again."
+  description = "Zero-ETL into this warehouse, by your own label: source_arn of a DynamoDB table, or of an S3 bucket whose new files are loaded by themselves. Both need a policy for redshift.amazonaws.com, see the README. RDS and Aurora start theirs with integrations of their own module: name them in allowed_sources. Another source_arn or KMS key copies everything again."
   type = map(object({
     source_arn = string
   }))
@@ -522,8 +522,8 @@ variable "integrations" {
   nullable = false
 
   validation {
-    condition     = alltrue([for label, integration in var.integrations : can(regex("^[a-z][a-z0-9]*(-[a-z0-9]+)*$", label)) && can(regex("^arn:aws[a-z-]*:(dynamodb:[a-z0-9-]+:[0-9]{12}:table/[^/]+|s3:::[a-z0-9.-]{3,63})$", integration.source_arn))])
-    error_message = "integrations: labels have lowercase letters, digits and single -, and source_arn is the ARN of a DynamoDB table or a bucket. Got ${jsonencode(var.integrations)}."
+    condition     = alltrue([for label, integration in var.integrations : can(regex("^[a-z][a-z0-9]*(-[a-z0-9]+)*$", label)) && can(regex("^arn:aws[a-z-]*:(dynamodb:[a-z0-9-]+:[0-9]{12}:table/[^/]+|s3:::[a-z0-9-]{3,63})$", integration.source_arn))])
+    error_message = "integrations: labels have lowercase letters, digits and single -, and source_arn is the ARN of a DynamoDB table, or of a bucket without a period in its name. Got ${jsonencode(var.integrations)}."
   }
 }
 

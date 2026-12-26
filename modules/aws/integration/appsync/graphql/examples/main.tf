@@ -140,7 +140,7 @@ module "orders" {
   data_sources = {
     orders = {
       description = "Table with all orders."
-      dynamodb    = { table_arn = "arn:aws:dynamodb:${local.region}:${local.account_id}:table/orders" }
+      dynamodb    = { table_arn = "arn:aws:dynamodb:${local.region}:${local.account_id}:table/orders", kms_key_arn = module.kms.arn }
     }
 
     stock = {
@@ -311,7 +311,7 @@ module "catalog" {
 
   data_sources = {
     products = {
-      dynamodb = { table_arn = "arn:aws:dynamodb:${local.region}:444455556666:table/products", read_only = true }
+      dynamodb = { table_arn = "arn:aws:dynamodb:${local.region}:444455556666:table/products", read_only = true, kms_key_arn = "arn:aws:kms:${local.region}:444455556666:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e" }
     }
   }
 

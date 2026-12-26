@@ -24,7 +24,7 @@ locals {
     sqs        = "^arn:aws[a-z-]*:sqs:[a-z0-9-]+:[0-9]{12}:([A-Za-z0-9_-]{1,80}|[A-Za-z0-9_-]{1,75}\\.fifo)$"
   }
 
-  publisher_pattern = "^arn:aws[a-z-]*:(s3:::[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]|cloudwatch:[a-z0-9-]+:[0-9]{12}:alarm:.+|backup:[a-z0-9-]+:[0-9]{12}:backup-vault:[A-Za-z0-9_.-]{2,50}|cloudtrail:[a-z0-9-]+:[0-9]{12}:trail/.+|rds:[a-z0-9-]+:[0-9]{12}:[a-z-]+:.+|ses:[a-z0-9-]+:[0-9]{12}:identity/.+|budgets::[0-9]{12}:.+)$"
+  publisher_pattern = "^arn:aws[a-z-]*:(s3:::[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]|cloudwatch:[a-z0-9-]+:[0-9]{12}:alarm:.+|backup:[a-z0-9-]+:[0-9]{12}:backup-vault:[A-Za-z0-9_.-]{2,50}|cloudtrail:[a-z0-9-]+:[0-9]{12}:trail/.+|rds:[a-z0-9-]+:[0-9]{12}:[a-z-]+:.+|ses:[a-z0-9-]+:[0-9]{12}:(configuration-set|identity)/.+|budgets::[0-9]{12}:.+)$"
 
   raw_content_types = [
     "application/atom+xml", "application/json", "application/octet-stream", "application/soap+xml", "application/x-www-form-urlencoded",

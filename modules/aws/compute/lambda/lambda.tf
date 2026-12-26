@@ -141,7 +141,8 @@ resource "aws_lambda_function" "pipeline" {
   depends_on = [module.role]
 
   lifecycle {
-    ignore_changes = [filename, image_uri, s3_bucket, s3_key, s3_object_version, source_code_hash]
+    # A release without --source-kms-key-arn must not bring the first code back.
+    ignore_changes = [filename, image_uri, s3_bucket, s3_key, s3_object_version, source_code_hash, source_kms_key_arn]
 
     precondition {
       condition     = var.network == null ? true : !var.network.multi_az || length(distinct(data.aws_subnet.this[*].availability_zone)) >= 2

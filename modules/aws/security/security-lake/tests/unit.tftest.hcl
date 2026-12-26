@@ -368,7 +368,7 @@ run "subscribers" {
     sources = { ROUTE53 = {}, WAF = { regions = ["us-east-1"], version = "1.0" } }
     subscribers = {
       siem     = { principal = "777788889999", external_id = "siem-1", sources = ["ROUTE53", "WAF"], custom_sources = ["OKTA"], description = "SIEM", notification = {} }
-      web      = { principal = "777788889999", external_id = "web-1", sources = ["WAF"], notification = { endpoint = "https://siem.example.com/files", method = "PUT" } }
+      web      = { principal = "777788889999", external_id = "web-1", sources = ["WAF"], notification = { https = { endpoint = "https://siem.example.com/files", method = "PUT" } } }
       analysts = { principal = "444455556666", external_id = "analysts-1", sources = ["ROUTE53"], access = "query", region = "eu-west-1" }
     }
   }
@@ -441,7 +441,7 @@ run "own_roles" {
     sources = { ROUTE53 = {}, WAF = { regions = ["us-east-1"], version = "1.0" } }
     subscribers = {
       siem     = { principal = "777788889999", external_id = "siem-1", sources = ["ROUTE53", "WAF"], custom_sources = ["OKTA"], description = "SIEM", notification = {} }
-      web      = { principal = "777788889999", external_id = "web-1", sources = ["WAF"], notification = { endpoint = "https://siem.example.com/files", method = "PUT" } }
+      web      = { principal = "777788889999", external_id = "web-1", sources = ["WAF"], notification = { https = { endpoint = "https://siem.example.com/files", method = "PUT" } } }
       analysts = { principal = "444455556666", external_id = "analysts-1", sources = ["ROUTE53"], access = "query", region = "eu-west-1" }
     }
     roles = { metastore = { role = { arn = "arn:aws:iam::111122223333:role/own-metastore" } }, replication = { role = { arn = "arn:aws:iam::111122223333:role/own-replication" } }, crawler = { role = { arn = "arn:aws:iam::111122223333:role/own-crawler" } }, notification = { role = { arn = "arn:aws:iam::111122223333:role/own-notification" } } }
@@ -473,7 +473,7 @@ run "extended_roles" {
     sources = { ROUTE53 = {}, WAF = { regions = ["us-east-1"], version = "1.0" } }
     subscribers = {
       siem     = { principal = "777788889999", external_id = "siem-1", sources = ["ROUTE53", "WAF"], custom_sources = ["OKTA"], description = "SIEM", notification = {} }
-      web      = { principal = "777788889999", external_id = "web-1", sources = ["WAF"], notification = { endpoint = "https://siem.example.com/files", method = "PUT" } }
+      web      = { principal = "777788889999", external_id = "web-1", sources = ["WAF"], notification = { https = { endpoint = "https://siem.example.com/files", method = "PUT" } } }
       analysts = { principal = "444455556666", external_id = "analysts-1", sources = ["ROUTE53"], access = "query", region = "eu-west-1" }
     }
     roles = { metastore = { managed_policy_arns = ["arn:aws:iam::aws:policy/ReadOnlyAccess"], permissions_boundary_arn = "arn:aws:iam::111122223333:policy/boundary" }, replication = { managed_policy_arns = ["arn:aws:iam::aws:policy/ReadOnlyAccess"], permissions_boundary_arn = "arn:aws:iam::111122223333:policy/boundary" }, crawler = { managed_policy_arns = ["arn:aws:iam::aws:policy/ReadOnlyAccess"], permissions_boundary_arn = "arn:aws:iam::111122223333:policy/boundary" }, notification = { managed_policy_arns = ["arn:aws:iam::aws:policy/ReadOnlyAccess"], permissions_boundary_arn = "arn:aws:iam::111122223333:policy/boundary" } }
@@ -974,7 +974,7 @@ run "wrong_subscriber_http" {
 
   variables {
     sources     = { WAF = {} }
-    subscribers = { siem = { principal = "444455556666", external_id = "okta-1", sources = ["WAF"], notification = { endpoint = "http://a.example.com" } } }
+    subscribers = { siem = { principal = "444455556666", external_id = "okta-1", sources = ["WAF"], notification = { https = { endpoint = "http://a.example.com" } } } }
   }
 
   expect_failures = [var.subscribers]
@@ -985,7 +985,7 @@ run "wrong_subscriber_method" {
 
   variables {
     sources     = { WAF = {} }
-    subscribers = { siem = { principal = "444455556666", external_id = "okta-1", sources = ["WAF"], notification = { endpoint = "https://a.example.com", method = "GET" } } }
+    subscribers = { siem = { principal = "444455556666", external_id = "okta-1", sources = ["WAF"], notification = { https = { endpoint = "https://a.example.com", method = "GET" } } } }
   }
 
   expect_failures = [var.subscribers]

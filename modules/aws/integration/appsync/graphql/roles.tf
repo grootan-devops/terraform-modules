@@ -42,7 +42,7 @@ module "log_role" {
 
 module "merge_role" {
   source = "../../../security/iam/role"
-  count  = try(var.merged_api.role, null) == null && var.merged_api != null ? 1 : 0
+  count  = var.merged_api == null ? 0 : var.merged_api.role == null ? 1 : 0
 
   application              = var.application
   environment              = var.environment

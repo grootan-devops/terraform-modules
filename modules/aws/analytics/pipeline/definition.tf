@@ -190,7 +190,7 @@ locals {
             { Sql = step.redshift.sql, Database = step.redshift.database, StatementName = "${local.rendered_name}-${replace(key, "/", "-")}" },
             { for workgroup in [step.redshift.workgroup] : "WorkgroupName" => workgroup.name if workgroup != null },
             { for cluster in [step.redshift.cluster] : "ClusterIdentifier" => cluster.name if cluster != null },
-            { for secret in [step.redshift.secret_arn] : "SecretArn" => secret if secret != null },
+            { for secret in step.redshift.secret[*] : "SecretArn" => secret.arn },
           )
           Assign = { started = "{% $millis() %}", statement = "{% $states.result.Id %}" }
           Next   = "${key} wait"

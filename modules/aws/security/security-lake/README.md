@@ -134,7 +134,7 @@ Use one source for each kind of event. After you remove a source, delete its cra
 - At most 10 sources for each.
 - For `query`, the account needs version 2 or 3 of the cross-account settings of Lake Formation, and the subscriber makes a resource link
   to the shared database. The role that runs Terraform must be a data lake administrator.
-- `notification = {}` makes an SQS queue. With `endpoint`, EventBridge calls your HTTPS address.
+- `notification = {}` makes an SQS queue. With `https = { endpoint, method = "POST" }`, EventBridge calls your HTTPS address.
 - **An API key for the HTTPS address is not possible here**, because the provider would save it in the state. Use the queue, or set
   the key in the console.
 
@@ -288,7 +288,7 @@ more policies.
 | `other_regions` | Region to `{ kms_key_arn, copy_to_main_region = false, retention = null }` | `map(object({...}))` | `{}` | No |
 | `sources` | Source to `{ accounts = null, regions = null, version = "2.0" }`. `null` means all, see [Sources](#sources) | `map(object({...}))` | `{}` | No |
 | `custom_sources` | Name to `{ principal, external_id, event_classes = null, regions = null, version = "1.0" }`, see [Custom sources](#custom-sources) | `map(object({...}))` | `{}` | No |
-| `subscribers` | Label to `{ principal, external_id, access = "data", sources, custom_sources, region = null, description, notification = { endpoint = null, method = "POST" } }`, see [Subscribers](#subscribers) | `map(object({...}))` | `{}` | No |
+| `subscribers` | Label to `{ principal, external_id, access = "data", sources, custom_sources, region = null, description, notification = { https = { endpoint, method = "POST" } } }`, see [Subscribers](#subscribers) | `map(object({...}))` | `{}` | No |
 | `roles` | `metastore`, `replication`, `crawler` and `notification`, each `{ role = { arn }, managed_policy_arns = [], permissions_boundary_arn = null }` | `object({...})` | `{}` | No |
 | `alarms` | `{ create = false, sns_topic_arn, disabled = [], thresholds = {} }`, see [Alarms](#alarms) | `object({...})` | `{}` | No |
 

@@ -36,7 +36,7 @@ resource "aws_organizations_policy_attachment" "this" {
   lifecycle {
     precondition {
       condition     = local.attachment_counts["${var.policies[each.value.policy].type}/${each.value.target}"] <= lookup(local.policy_attachment_limits, var.policies[each.value.policy].type, 10)
-      error_message = "${each.value.target} has ${local.attachment_counts["${var.policies[each.value.policy].type}/${each.value.target}"]} policies of type ${var.policies[each.value.policy].type}. Allowed: at most ${lookup(local.policy_attachment_limits, var.policies[each.value.policy].type, 10)}. Merge some of them."
+      error_message = "${each.value.target} has ${local.attachment_counts["${var.policies[each.value.policy].type}/${each.value.target}"]} policies of type ${var.policies[each.value.policy].type}. Allowed: at most ${lookup(local.policy_attachment_limits, var.policies[each.value.policy].type, 10)}. For SCPs and RCPs the policy of AWS that allows everything takes one more place. Merge some of them."
     }
   }
 }

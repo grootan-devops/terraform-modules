@@ -155,13 +155,13 @@ variable "blob_mounting" {
 }
 
 variable "ignore_pulls_by" {
-  description = "ARNs of roles and users whose pulls do not count, such as the role of a scanner. Without this an image that only a scanner pulls never looks unused."
-  type        = set(string)
-  default     = []
+  description = "Roles and users whose pulls do not count, such as the role of a scanner: a label of yours to its ARN. Without this an image that only a scanner pulls never looks unused."
+  type        = map(string)
+  default     = {}
   nullable    = false
 
   validation {
-    condition     = alltrue([for arn in var.ignore_pulls_by : can(regex("^arn:aws[a-z-]*:iam::[0-9]{12}:(role|user)/.+$", arn))])
+    condition     = alltrue([for arn in values(var.ignore_pulls_by) : can(regex("^arn:aws[a-z-]*:iam::[0-9]{12}:(role|user)/.+$", arn))])
     error_message = "ignore_pulls_by must be ARNs of IAM roles or users."
   }
 }

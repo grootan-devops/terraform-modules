@@ -14,7 +14,7 @@ resource "aws_dynamodb_resource_policy" "this" {
 }
 
 resource "aws_dynamodb_resource_policy" "stream" {
-  count = length(try(var.stream.reader_arns, {})) > 0 ? 1 : 0
+  count = (var.stream == null ? 0 : length(var.stream.reader_arns)) > 0 ? 1 : 0
 
   resource_arn = aws_dynamodb_table.this.stream_arn
 

@@ -31,7 +31,7 @@ bounced or complained, and bounces by email. Nothing with a fixed price is on.
 | Output | Goes to |
 | --- | --- |
 | `arn` | `integration/ses/receiving` `rules[*].actions[*].send.identity_arns`, `security/cognito` `email.ses_identity_arn` |
-| `configuration_set_arn` | `integration/ses/receiving` `rules[*].actions[*].send.configuration_set_arns` |
+| `configuration_set_arn` | `integration/ses/receiving` `rules[*].actions[*].send.configuration_set_arns`, `integration/sns` `publishers[*]` |
 | `configuration_set_name` | `security/cognito` `email.configuration_set` |
 | `dns_records` | `network/route53/zone` `records[*].values` |
 | `sender_policy_json` | `compute/lambda` `inline_policies`, `security/iam/user` `inline_policies[*].json` |

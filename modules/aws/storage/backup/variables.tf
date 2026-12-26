@@ -170,6 +170,11 @@ variable "plans" {
   }
 
   validation {
+    condition     = var.air_gapped_vault == null ? true : length([for key, value in var.plans : key if length([for schedule in values(value.schedules) : schedule if schedule.air_gapped && (schedule.keep_days < var.air_gapped_vault.min_days || schedule.keep_days > var.air_gapped_vault.max_days)]) > 0]) == 0
+    error_message = "plans[*].schedules[*].keep_days does not fit air_gapped_vault: AWS would copy nothing there. Invalid keys: ${var.air_gapped_vault == null ? "" : join(", ", [for key, value in var.plans : key if length([for schedule in values(value.schedules) : schedule if schedule.air_gapped && (schedule.keep_days < var.air_gapped_vault.min_days || schedule.keep_days > var.air_gapped_vault.max_days)]) > 0])}."
+  }
+
+  validation {
     condition     = length([for key, value in var.plans : key if length([for schedule in values(value.schedules) : schedule if schedule.start_within_minutes < 60 || schedule.finish_within_minutes < schedule.start_within_minutes + 60]) > 0]) == 0
     error_message = "plans[*].schedules[*].start_within_minutes must be 60 or more, and finish_within_minutes at least 60 more. Invalid keys: ${join(", ", [for key, value in var.plans : key if length([for schedule in values(value.schedules) : schedule if schedule.start_within_minutes < 60 || schedule.finish_within_minutes < schedule.start_within_minutes + 60]) > 0])}."
   }
@@ -301,7 +306,7 @@ variable "restore_tests" {
 }
 
 variable "reports" {
-  description = "Daily reports in a bucket: bucket_name, prefix, formats CSV or JSON, and about: backups, copies, restores, and with audit also compliance."
+  description = "Daily reports in a bucket: bucket_name (this bucket needs a policy for reports_role_arn, see the README), prefix, formats CSV or JSON, and about: backups, copies, restores, and with audit also compliance."
   type = object({
     bucket_name = string
     prefix      = optional(string, null)

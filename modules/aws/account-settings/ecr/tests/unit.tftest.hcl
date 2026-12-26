@@ -55,7 +55,7 @@ run "every_feature" {
     }
     replicate_from      = { "555566667777" = { prefixes = ["base/"] }, "666677778888" = {} }
     registry_statements = { Cache = { principal_arns = ["arn:aws:iam::111122223333:role/nodes"], actions = ["ecr:BatchImportUpstreamImage", "ecr:CreateRepository"], prefixes = ["docker-hub/"] } }
-    ignore_pulls_by     = ["arn:aws:iam::111122223333:role/scanner"]
+    ignore_pulls_by     = { scanner = "arn:aws:iam::111122223333:role/scanner" }
     alerts              = { cache = { sns_topic_arn = "arn:aws:sns:eu-west-1:111122223333:alerts" }, all = { sns_topic_arn = "arn:aws:sns:eu-west-1:111122223333:alerts", events = ["image_replicated", "cache_updated", "cache_failed"], enabled = false } }
   }
 
@@ -269,7 +269,7 @@ run "ignore_pulls_by_fails" {
   command = plan
 
   variables {
-    ignore_pulls_by = ["x"]
+    ignore_pulls_by = { a = "x" }
   }
 
   expect_failures = [var.ignore_pulls_by]

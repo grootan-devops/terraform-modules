@@ -23,7 +23,7 @@ overwrites what the account has now, and destroy removes the block instead of br
 | --- | --- | --- |
 | `storage_lens[*].export.bucket.arn` | `storage/s3/standard` `arn` | The numbers of each day |
 | `access_grants.identity_center_arn` | `security/iam/identity-center` `instance_arn` | Folders for people of the company |
-| `s3_tables_catalog.kms_key_arns` | `security/kms` `arn` | Keys of table buckets |
+| `s3_tables_catalog.lake_formation.kms_key_arns[*]` | `security/kms` `arn` | Keys of table buckets, by a label |
 | `kms_key_arn` | `security/kms` `arn` | Encrypts this export |
 | `alerts[*].sns_topic_arn` | `integration/sns` `arn` | Who hears of a changed setting |
 

@@ -27,7 +27,6 @@ With only the required inputs you get an encrypted, private serverless warehouse
 | `data_access.stream_arns` | `analytics/kinesis` `arn` | Reads a stream directly |
 | `data_access.function_arns` | `compute/lambda` `arn` | Functions that SQL may call |
 | `data_access.secret_arns` | `security/secrets-manager` `arn` | Logins to other databases, for queries there |
-| `allowed_sources.arns` | `database/rds/aurora` `arn`, `database/rds/instance` `arn` | Live copies that `integrations` of the database module starts |
 | `serverless.custom_domain.certificate_arn` | `security/acm` `arn` | Your own address |
 | `backup.plan_id` | `storage/backup` `plan_ids` | Backups that nobody can delete |
 | `backup.role_arn` | `storage/backup` `role_arn` | The role for these backups |
@@ -174,9 +173,29 @@ To give data to another warehouse without a copy, use a datashare (`shares`).
 ### Zero-ETL
 
 1. Set `case_sensitive = true` before the first integration. A running cluster needs a restart after it.
-2. **RDS, Aurora:** put the ARN of the database into `allowed_sources.arns`, and `namespace_arn` into `integrations[*].target_arn` there. `namespace_arn` waits for the policy.
+2. **RDS, Aurora:** put `namespace_arn` into `integrations[*].target_arn` of the database. It waits for the policy. Into `allowed_sources.arns` **write the ARN of the database by its name**:
+   `"arn:aws:rds:<region>:<account>:cluster:shop-prod-orders"` for Aurora, `:db:shop-prod-orders` for an instance. The output `arn` of the database ends in `Error: Cycle`, because both sides would wait for each other.
 3. **DynamoDB:** turn on point-in-time recovery, and allow `redshift.amazonaws.com` with `policy_statements` of `database/dynamodb`: `dynamodb:DescribeTable` and `dynamodb:ExportTableToPointInTime` on the table, `dynamodb:DescribeExport` on `<table>/export/*`, with `aws:SourceAccount` and `aws:SourceArn` `arn:aws:redshift:*:<account>:integration:*`.
 4. In SQL: `CREATE DATABASE orders FROM INTEGRATION '<integration ID>'`.
+
+**New files of a bucket** (`source_arn` of `storage/s3/standard`) also need a policy, or the apply fails. Give the bucket:
+
+```hcl
+policy_statements = {
+  RedshiftNewFiles = {
+    actions           = ["s3:GetBucketLocation", "s3:GetBucketNotification", "s3:PutBucketNotification"]
+    resource_suffixes = [""]
+    principals        = [{ type = "Service", identifiers = ["redshift.amazonaws.com"] }]
+    conditions = [
+      { test = "StringEquals", variable = "aws:SourceAccount", values = ["<account>"] },
+      { test = "ArnLike", variable = "aws:SourceArn", values = ["arn:aws:redshift:<region>:<account>:integration:*"] },
+    ]
+  }
+}
+```
+
+- **The bucket may have no `notifications`**, now or later: AWS refuses a second one for new files, and an apply of the bucket would take the one of Redshift away.
+- The files are loaded by a job that you write in SQL: `COPY ... JOB CREATE <name> AUTO ON`, see [COPY jobs](https://docs.aws.amazon.com/redshift/latest/dg/loading-data-copy-job.html).
 
 ### Accounts and Regions
 

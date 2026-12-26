@@ -17,7 +17,7 @@ module "role" {
   tags                     = var.tags
   trusted_services         = ["ec2.amazonaws.com"]
   managed_policy_arns      = local.managed_policy_arns
-  inline_policies          = { for name, policy in var.inline_policies : name => { json = policy } }
+  inline_policies          = { for name, policy in var.inline_policies : name => { json = policy } if policy != null }
   permissions_boundary_arn = var.permissions_boundary_arn
 }
 

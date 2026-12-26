@@ -19,14 +19,14 @@ it. No other account can.
 
 | Input | From | What for |
 | --- | --- | --- |
-| `targets[*].lambda.arn` | `compute/lambda` `arn` | A function as a tool |
+| `targets[*].lambda.arn` | `compute/lambda` `alias_arn` | A function as a tool |
 | `targets[*].openapi.s3.kms_key_arn` | `security/kms` `arn` | Reads an encrypted description of an API |
 | `targets[*].smithy.s3.kms_key_arn` | `security/kms` `arn` | The same for the other format |
 | `api_keys[*].secret_arn` | `security/secrets-manager` `arn` | Logins of other systems. You write the value |
 | `api_keys[*].kms_key_arn` | `security/kms` `arn` | Reads these encrypted secrets |
 | `oauth_clients[*].secret_arn` | `security/secrets-manager` `arn` | Logins with OAuth |
 | `oauth_clients[*].kms_key_arn` | `security/kms` `arn` | Reads these encrypted secrets |
-| `interceptors.request.function_arn` | `compute/lambda` `arn` | Your own check before each call |
+| `interceptors.request.function_arn` | `compute/lambda` `alias_arn` | Your own check before each call |
 | `role.arn` | `security/iam/role` `arn` | Your own role in place of the one of the module |
 | `kms_key_arn` | `security/kms` `arn` | Encrypts the settings, policies and logs |
 | `alarms.sns_topic_arn` | `integration/sns` `arn` | Who gets the alarms |

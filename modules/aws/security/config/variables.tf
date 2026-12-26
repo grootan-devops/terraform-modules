@@ -116,7 +116,7 @@ variable "kms_key_arn" {
 }
 
 variable "changes_topic_arn" {
-  description = "SNS topic for every single change and every check, in JSON. That is a lot. For messages to people use alerts."
+  description = "SNS topic for every single change and every check, in JSON. That is a lot. AWS Config supports no encrypted topic, and integration/sns always encrypts, so this must be a topic of your own. For messages to people use alerts."
   type        = string
   default     = null
 

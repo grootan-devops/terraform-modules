@@ -36,6 +36,13 @@ output "air_gapped_vault_arn" {
   value       = one(aws_backup_logically_air_gapped_vault.this[*].arn)
 }
 
+output "reports_role_arn" {
+  description = "ARN of the role with which AWS writes the reports, for the policy of the bucket. It waits for the report plans, because AWS makes the role with the first one. Null without reports."
+  type        = string
+  value       = var.reports == null ? null : "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:role/aws-service-role/reports.backup.amazonaws.com/AWSServiceRoleForBackupReports"
+  depends_on  = [aws_backup_report_plan.this]
+}
+
 output "alarm_arns" {
   description = "Alarm key to alarm ARN, for a composite alarm. Empty when alarms are off."
   type        = map(string)

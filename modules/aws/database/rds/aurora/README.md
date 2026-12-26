@@ -27,6 +27,7 @@ works, and nobody can delete the cluster by accident.
 | `kms_key_arn` | `security/kms` `arn` | Encrypts data, backups and insights |
 | `master_user.secret_arn` | `security/secrets-manager` `arn` | Password of the main user |
 | `proxy.secrets[*].arn` | `security/secrets-manager` `arn` | Logins of apps through the proxy |
+| `proxy.secrets[*].kms_key_arn` | `security/kms` `arn` | Reads these encrypted secrets. `security/secrets-manager` uses your key by default |
 | `associated_roles` | `security/iam/role` `arn` | Import from and export to S3 |
 | `integrations[*].target_arn` | `analytics/redshift` `namespace_arn` | Live copy of tables for reports |
 | `alarms.sns_topic_arn` | `integration/sns` `arn` | Who gets the alarms |
@@ -37,7 +38,7 @@ works, and nobody can delete the cluster by accident.
 | Output | Goes to |
 | --- | --- |
 | `alarm_arns` | `observability/cloudwatch/dashboard` `dashboards[*].widgets[*].alarm_arns` |
-| `arn` | `ai/knowledge-base` `store.aurora.cluster_arn`, `analytics/redshift` `allowed_sources.arns`, `integration/appsync/events` `data_sources[*].aurora.cluster_arn`, `integration/appsync/graphql` `data_sources[*].aurora.cluster_arn`, `network/vpc-lattice` `resource_gateways[*].resources[*].rds.arn`, `storage/backup` `plans[*].resources.arns` |
+| `arn` | `ai/knowledge-base` `store.aurora.cluster_arn`, `integration/appsync/events` `data_sources[*].aurora.cluster_arn`, `integration/appsync/graphql` `data_sources[*].aurora.cluster_arn`, `network/vpc-lattice` `resource_gateways[*].resources[*].rds.arn`, `storage/backup` `plans[*].resources.arns` |
 | `connect_policy_json` | `compute/batch` `job_definitions[*].inline_policies`, `compute/ecs` `services[*].inline_policies`, `compute/lambda` `inline_policies` |
 | `id` | `database/rds/proxy` `target.id` |
 | `resource_id` | `database/rds/proxy` `target.resource_id` |
@@ -296,7 +297,7 @@ users in `iam_users`, so there is no password. Give the app the output `proxy.en
 - **Security groups:** the proxy uses those of the database, if you set none, and takes at most 5. Then this group needs a rule in and a rule out for itself, on the port of
   the database, and a rule in from the app on `proxy.port`. An own group for the proxy is clearer, see the complete example.
 - `proxy.port` is always 5432 or 3306, also when the database has another `port`.
-- **Passwords:** `proxy.secrets` for users that have one. `proxy.role`, `managed_policy_arns` and `permissions_boundary_arn` are only for the role of
+- **Passwords:** `proxy.secrets` for users that have one. A secret with a key of yours, the default of `security/secrets-manager`, also needs its `kms_key_arn`, or nobody can log in. `proxy.role`, `managed_policy_arns` and `permissions_boundary_arn` are only for the role of
   the proxy, not for the one of Enhanced Monitoring.
 - **Endpoints:** `proxy.endpoint` goes to the writer. For reads add `endpoints = { reader = {} }`: it needs a second instance. A proxy uses all readers: the
   parts in the input `endpoints` of the cluster do not work through it.
@@ -394,7 +395,7 @@ It always asks the writer, also for reads. An answer has at most 1 MiB.
 
 ### Zero-ETL
 
-- The target must be ready first: Redshift with `enable_case_sensitive_identifier`, and this cluster (output `arn`) as an authorized source.
+- The target must be ready first: Redshift with `enable_case_sensitive_identifier`, and this cluster as an authorized source. In `allowed_sources.arns` of [`analytics/redshift`](../../../analytics/redshift/README.md#zero-etl) write the ARN by its name: with the output `arn` the plan ends in `Error: Cycle`.
 - The module sets the replication parameters. **In a running cluster, restart the writer first:** apply the parameters (set them in `parameters`),
   restart, then move to `integrations`. In a new cluster nothing is needed.
 - AWS makes only one integration at a time. Add them one by one, or run `terraform apply -parallelism=1`.

@@ -189,9 +189,15 @@ locals {
           datapoints_to_alarm = 3
           comparison_operator = alarm.compare
           threshold           = lookup(var.alarms.thresholds, "${group}_${key}", alarm.threshold)
-          treat_missing_data  = "notBreaching"
+          # A network load balancer sends no number at all when no target is registered.
+          treat_missing_data = key == "no_healthy_target" && var.type == "network" ? "breaching" : "notBreaching"
         } if !contains(var.alarms.disabled, "${group}_${key}")
       }
     ]...),
   )
+}
+
+locals {
+  # Groups that take the settings for sticky visitors and for a healthy zone also when both are off. AWS documents neither for QUIC.
+  groups_with_attributes = [for key, group in local.target_groups : key if contains(["instance", "ip"], group.target_type) && !strcontains(coalesce(group.protocol, "-"), "QUIC")]
 }

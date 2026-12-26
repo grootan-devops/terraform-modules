@@ -17,11 +17,11 @@ locals {
   region            = data.aws_region.current.region
   managed_connector = "arn:${local.partition}:lambda:${local.region}:aws:network-connector:aws-network-connector"
 
-  own_connector = var.network != null && try(var.network.connector, null) == null
+  own_connector = var.network == null ? false : var.network.connector == null
   connector_arn = local.own_connector ? one(aws_lambdacore_network_connector.this[*].arn) : try(var.network.connector.arn, null)
 
-  own_build_role     = var.build_role.arn != null
-  own_execution_role = var.execution_role.arn != null
+  own_build_role     = var.build_role == null ? false : length(var.build_role.managed_policy_arns) + length(var.build_role.inline_policies) == 0
+  own_execution_role = var.execution_role == null ? false : length(var.execution_role.managed_policy_arns) + length(var.execution_role.inline_policies) == 0
   execution_role_arn = local.own_execution_role ? var.execution_role.arn : one(module.execution_role[*].arn)
 
   log_group_name = "/aws/lambda-microvms/${local.rendered_name}"

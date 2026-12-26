@@ -220,7 +220,7 @@ variable "logs" {
 }
 
 variable "files_topic_arn" {
-  description = "SNS topic that gets a message for each new log file, for tools that read them. For messages to people use alerts."
+  description = "SNS topic that gets a message for each new log file, for tools that read them. The topic and its key must allow cloudtrail.amazonaws.com, see the README. For messages to people use alerts."
   type        = string
   default     = null
 
@@ -288,7 +288,7 @@ variable "permissions_boundary_arn" {
 }
 
 variable "alerts" {
-  description = "Messages to an SNS topic, by a label, off by default. events: trail_changed (default), when somebody stops, changes or deletes a trail, root_used (default), login_without_mfa, access_key_created and key_deletion, when a KMS key is turned off or deleted. enabled = false pauses it. IAM and root events arrive only in us-east-1. The topic and its key must allow events.amazonaws.com."
+  description = "Messages to an SNS topic, by a label, off by default. events: trail_changed (default), when somebody stops, changes or deletes a trail, root_used (default), login_without_mfa, access_key_created and key_deletion, when a KMS key is turned off or deleted. enabled = false pauses it. alert_regions says from where. The topic and its key must allow events.amazonaws.com."
   type = map(object({
     sns_topic_arn = string
     events        = optional(set(string), ["trail_changed", "root_used"])
@@ -310,5 +310,16 @@ variable "alerts" {
   validation {
     condition     = length([for key, value in var.alerts : key if length(value.events) == 0 || length(setsubtract(value.events, ["trail_changed", "root_used", "login_without_mfa", "access_key_created", "key_deletion"])) > 0]) == 0
     error_message = "alerts[*].events must be trail_changed, root_used, login_without_mfa, access_key_created or key_deletion. Invalid keys: ${join(", ", [for key, value in var.alerts : key if length(value.events) == 0 || length(setsubtract(value.events, ["trail_changed", "root_used", "login_without_mfa", "access_key_created", "key_deletion"])) > 0])}."
+  }
+}
+
+variable "alert_regions" {
+  description = "Regions whose events reach alerts too. AWS records a sign-in as root in us-east-1, us-east-2 or us-west-2, and every call of IAM in us-east-1: these three are the default, and none in China and GovCloud. For login_without_mfa add the Regions where your people sign in, such as eu-north-1 and ap-southeast-2. A rule in each one sends the events to this Region. [] is only this Region."
+  type        = set(string)
+  default     = null
+
+  validation {
+    condition     = var.alert_regions == null ? true : alltrue([for region in var.alert_regions : can(regex("^[a-z]{2}(-[a-z]+)+-[0-9]$", region))])
+    error_message = "alert_regions must be names of Regions such as us-east-1. Got ${var.alert_regions == null ? "null" : join(", ", var.alert_regions)}."
   }
 }

@@ -41,7 +41,7 @@ With `service_network = {}` alone you get an empty network that checks every req
 | `resource_gateways[*].subnet_ids` | `network/vpc` `subnet_ids` | Two zones close to the database |
 | `resource_gateways[*].security_group_ids` | `network/security-group` `id` | What the gateway may reach |
 | `resource_gateways[*].resources[*].rds.arn` | `database/rds/aurora` `arn`, `database/rds/instance` `arn` | A database for other VPCs |
-| `access_logs.s3.bucket_arn` | `storage/s3/standard` `arn` | Who called what, in a bucket |
+| `access_logs.s3.bucket_arn` | `storage/s3/standard` `ready` | Who called what, in a bucket |
 | `access_logs.firehose.stream_arn` | `analytics/firehose` `arn` | The same, to another tool |
 | `kms_key_arn` | `security/kms` `arn` | Encrypts the access logs |
 | `alarms.sns_topic_arn` | `integration/sns` `arn` | Who gets the alarms |

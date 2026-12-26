@@ -42,7 +42,7 @@ network**: you add one authorization rule for each network and group. Connection
 | `connection_logs.retention_in_days` | `3` | `14` | `30` | `90` |
 | `alarms.create` | `false` | `true` | `true` | `true` |
 
-Often one VPN for dev, uat and preprod is enough, with an authorization rule for each group and network, and an own one for prod. Give `vpc.subnet_ids` one zone in dev and two in prod: each has a price by the hour.
+Often one VPN for dev, uat and preprod is enough, with an authorization rule for each group and network, and an own one for prod. Give `vpc.subnet_ids` one zone in dev, with `allow_single_zone = true`, and two in prod: each has a price by the hour.
 
 ## Architecture & Managed Resources
 
@@ -272,6 +272,7 @@ gateway with a certificate and Active Directory. The inputs of the two cannot be
 | `client_cidr` | IPv4 range of connected people, /12 to /22. | `string` | **Required** | Yes |
 | `authentication` | `saml` (`provider_arn`, `self_service_provider_arn`), `certificate` (`root_certificate_chain_arn`), `active_directory` (`directory_id`). | `object({...})` | **Required** | Yes |
 | `vpc` | `id`, `subnet_ids` (label to subnet, at least two), `security_group_ids` (1 to 5). This or `transit_gateway`. | `object({...})` | `null` | No |
+| `allow_single_zone` | Allow only one zone. | `bool` | `false` | No |
 | `transit_gateway` | `id`, `availability_zones` (2 to 5). This or `vpc`. | `object({...})` | `null` | No |
 | `authorization_rules` | Key to `cidr`, `group_id` or `all_users`, `description`. | `map(object({...}))` | `{}` | No |
 | `routes` | Key to `cidr`, `description`. | `map(object({...}))` | `{}` | No |

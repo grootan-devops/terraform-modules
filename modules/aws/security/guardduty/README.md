@@ -18,7 +18,7 @@ With only the required inputs GuardDuty is on, and **all paid extras are off**, 
 | --- | --- | --- |
 | `findings_export.bucket_name` | `storage/s3/standard` `ready` | Keeps findings for longer than 90 days |
 | `findings_export.kms_key_arn` | `security/kms` `arn` | Encrypts them |
-| `malware_scans[*].bucket_name` | `storage/s3/standard` `name` | Scans new files of users |
+| `malware_scans[*].bucket_name` | `storage/s3/standard` `name` | Scans new files of users. **With `notifications` or `alerts` on the bucket set `notifications = { eventbridge = true }` there**, or its next apply stops the scan |
 | `malware_scans[*].kms_key_arn` | `security/kms` `arn` | Reads and tags the encrypted files |
 | `alerts[*].sns_topic_arn` | `integration/sns` `arn` | Who hears of a finding |
 
@@ -68,7 +68,7 @@ flowchart LR
 | `s3_events` | Strange access to files |
 | `eks_audit_logs` | Attacks on Kubernetes |
 | `ec2_malware` | Malware on the disks of a server that has a finding |
-| `rds_logins`, `rds_data_risk` | Strange logins to databases |
+| `rds_logins`, `rds_data_risk` | Strange logins to databases. To stop `rds_data_risk` set it to `false`: when it only goes, AWS keeps it on, and you pay |
 | `lambda_network` | Functions that talk to bad addresses |
 | `runtime_monitoring` | What happens inside servers and containers. `runtime_agents` lets AWS install the agent |
 | `ai_protection`, `ai_analyst` | Threats to AI apps, and help with a finding. Not in every Region: with `null` the module does not touch them |
@@ -137,6 +137,7 @@ The key of `findings_export` needs `guardduty.amazonaws.com` with `kms:GenerateD
 | `critical`, `high` (default) | A finding has this severity: 9 and more, 7 to 8.9 |
 | `medium`, `low` | 4 to 6.9, below 4 |
 | `infected_file` (default) | `malware_scans` finds malware in a new file |
+| `scan_stopped` (default) | AWS cannot scan a bucket any more, for example after somebody turned off EventBridge there |
 
 ## Requirements & Providers
 

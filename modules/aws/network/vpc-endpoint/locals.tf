@@ -151,8 +151,6 @@ locals {
 }
 
 locals {
-  opensearch_kinds = { for label, endpoint in var.opensearch_endpoints : label => split(":", endpoint.arn)[2] }
-
   data_endpoints = merge(
     { for label, endpoint in var.opensearch_endpoints : label => { subnet_ids = endpoint.subnet_ids, security_group_ids = endpoint.security_group_ids } },
     { for label, endpoint in var.redshift_endpoints : label => { subnet_ids = endpoint.subnet_ids, security_group_ids = endpoint.security_group_ids } },
