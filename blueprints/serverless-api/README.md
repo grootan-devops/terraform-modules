@@ -1,4 +1,4 @@
-# Serverless API pattern
+# Serverless API blueprint
 
 An API for a website or phone app: a function, a table and a login for users. **It costs almost nothing while nobody uses it**, and it
 grows by itself. No network, no servers and no password for the database.
@@ -24,7 +24,7 @@ Each layer has its own KMS key and its own state.
 
 ## Start
 
-You need: an AWS account with a hosted zone in Route 53. The pattern [`account`](../account/README.md) makes the zone.
+You need: an AWS account with a hosted zone in Route 53. The blueprint [`account`](../account/README.md) makes the zone.
 
 1. Make the project with [`new.py`](../new.py), and set the values that it lists.
 2. `cd envs/dev/data && terragrunt apply --backend-bootstrap`. The option makes the bucket for the state, once for each account. With
@@ -70,7 +70,7 @@ Two keys and the alarms by the month. All else is paid by use.
 - **A web firewall.** An HTTP API cannot have one. Put [`network/cloudfront`](../../modules/aws/network/cloudfront/README.md) with
   [`network/waf`](../../modules/aws/network/waf/README.md) in front, or take
   [`api-gateway/rest`](../../modules/aws/integration/api-gateway/rest/README.md).
-- Work that takes longer than 30 seconds: add the pattern [`worker`](../worker/README.md).
-- Services of the whole account: the pattern [`account`](../account/README.md).
+- Work that takes longer than 30 seconds: add the blueprint [`worker`](../worker/README.md).
+- Services of the whole account: the blueprint [`account`](../account/README.md).
 
 Nothing of this has run in AWS yet. The check applies every layer of every environment with mock answers.

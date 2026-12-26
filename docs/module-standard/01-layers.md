@@ -3,11 +3,11 @@
 | Layer | Location | Audience | Purpose |
 | --- | --- | --- | --- |
 | 1. Service module | `modules/aws/<category>/<service>` | Platform and power users | One resource family, typed `object()` inputs with `optional(type, default)`. |
-| 2. Pattern | `patterns/<name>` | Product developers, and the AI skill that writes projects | A tested project for one kind of system, such as `patterns/web-app`: layers with their own state, wired from Layer 1 modules, with values for each environment. The pattern is the caller that supplies the keys (section 3.3). |
+| 2. Blueprint | `blueprints/<name>` | Product developers, and the AI skill that writes projects | A tested project for one kind of system, such as `blueprints/web-app`: layers with their own state, wired from Layer 1 modules, with values for each environment. The blueprint is the caller that supplies the keys (section 3.3). |
 
-Modules meet only through outputs and inputs (file 11, Connects to). The wiring is in patterns and projects, never inside a module.
+Modules meet only through outputs and inputs (file 11, Connects to). The wiring is in blueprints and projects, never inside a module.
 
-Developers use Layer 2 by default and drop to Layer 1 only for options a pattern does not expose.
+Developers use Layer 2 by default and drop to Layer 1 only for options a blueprint does not expose.
 A Layer 1 module never creates a stateful resource owned by another module. Integrations are
 passed in as contracts (section 8.2).
 A module never creates a resource from another family for convenience: a compute module, for example,

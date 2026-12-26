@@ -187,7 +187,7 @@ class ContractTests(unittest.TestCase):
         self.assertIn('nat = { mode = "regional" }', runs)
         self.assertEqual(runs.count("key = 1"), 4)
 
-    def test_paths_into_maps_are_left_to_the_patterns(self):
+    def test_paths_into_maps_are_left_to_the_blueprints(self):
         item = catalog.contract(self.vpc, self.root)
         item["values"] = [["`services[*].copies`", "`1`", "`2`", "`2`", "`3`"]]
         self.assertEqual(catalog.level_inputs(item, "prod"), {})

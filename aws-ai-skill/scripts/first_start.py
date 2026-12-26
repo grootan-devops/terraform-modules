@@ -4,7 +4,7 @@
     python3 first_start.py --project <project> [--report report.json]
 
 It writes the commands and what they should show. It runs none of them: the developer does, or the AWS toolkit after a yes.
-With the report of tests/verify_patterns.py it also adds up what the project needs of the limits of the account.
+With the report of tests/verify_blueprints.py it also adds up what the project needs of the limits of the account.
 """
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ from typing import Any, Dict, List, Optional, Tuple
 IMAGE = re.compile(r"^(\d{12})\.dkr\.ecr\.([\w-]+)\.amazonaws\.com(?:\.cn)?/([\w./-]+?)(?::([\w.-]+)|@(sha256:[0-9a-f]+))?$")
 
 
-# Values of the patterns that a real project must not have any more.
+# Values of the blueprints that a real project must not have any more.
 PLACEHOLDERS = ("example.com", "111122223333", "Z0123456789ABCDEFGHIJ", "0123456789abcdef")
 
 
@@ -144,7 +144,7 @@ def checks(project: Path, report: Optional[Dict[str, Any]] = None) -> List[Tuple
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--project", required=True)
-    parser.add_argument("--report", help="file of verify_patterns.py --report, for the limits")
+    parser.add_argument("--report", help="file of verify_blueprints.py --report, for the limits")
     args = parser.parse_args(argv)
     project = Path(args.project).expanduser()
     if not environments(project):
@@ -154,7 +154,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     for number, (what, command, wanted) in enumerate(checks(project, report), 1):
         print(f"{number}. {what}\n   {command}\n   you want to see: {wanted}")
     if not report:
-        print("\nThe limits of the account are missing here: give the report of verify_patterns.py with --report")
+        print("\nThe limits of the account are missing here: give the report of verify_blueprints.py with --report")
     return 0
 
 

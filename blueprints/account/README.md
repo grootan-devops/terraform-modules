@@ -1,4 +1,4 @@
-# Account pattern
+# Account blueprint
 
 What every AWS account needs **once**, before the first app: settings that close what AWS leaves open, services that watch the account, a
 zone for names, a registry for images, and roles for pipelines without keys. The platform team has this project; the projects of the apps
@@ -28,7 +28,7 @@ flowchart LR
 **A folder in `envs/` is an account and a Region here, not an environment of an app.** With one account for everything you have one folder:
 `envs/prod`, which `new.py` makes by default. All your environments then live in this account.
 
-| You have | `patterns/new.py account ...` |
+| You have | `blueprints/new.py account ...` |
 | --- | --- |
 | One account, one Region | `--accounts 111122223333` |
 | One account, two Regions | `--envs prod@eu-west-1,prod@us-east-1`. The second one gets `main_region = false`: what the whole account shares is made once |

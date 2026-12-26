@@ -1,4 +1,4 @@
-# Web app pattern
+# Web app blueprint
 
 A web app or API in containers, with a PostgreSQL database and a bucket for files. HTTPS, a web firewall, encryption with your own keys,
 private networks and least rights are always on. You choose only the size.
@@ -35,7 +35,7 @@ Each layer has its own KMS key and its own state.
 
 ## Start
 
-You need: an AWS account with a hosted zone in Route 53, and an image in ECR. The pattern
+You need: an AWS account with a hosted zone in Route 53, and an image in ECR. The blueprint
 [`account`](../account/README.md) makes the last two.
 
 1. Make the project with [`new.py`](../new.py), and set the values that it lists.
@@ -99,7 +99,7 @@ To save more in dev, destroy the `app` layer when you do not need it: the data s
 
 ## What is not here
 
-- Services of the whole account, such as GuardDuty and CloudTrail: the pattern [`account`](../account/README.md).
+- Services of the whole account, such as GuardDuty and CloudTrail: the blueprint [`account`](../account/README.md).
 - Backups in another account or Region: add `backup` of `storage/backup` in the data layer of prod.
 - A pipeline for releases: see `deployer` and `release` in [`compute/ecs`](../../modules/aws/compute/ecs/README.md).
 

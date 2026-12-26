@@ -1,4 +1,4 @@
-# Try a pattern in a sandbox account
+# Try a blueprint in a sandbox account
 
 **A person does this, never an agent or a pipeline.** The gate proves the wiring with mock answers. Only AWS can show that it accepts the
 settings, that the rights are enough, and that alarms arrive. Start with `serverless-api`: it is made in some minutes, and costs almost
@@ -12,7 +12,7 @@ You need: a sandbox account without anything important, a hosted zone in it, `te
 export AWS_PROFILE=<sandbox-profile> AWS_REGION=eu-west-1
 aws sts get-caller-identity        # stop if this is not the sandbox account
 
-python3 patterns/new.py serverless-api /tmp/sbx-api --application sbxapi --region eu-west-1 --envs dev \
+python3 blueprints/new.py serverless-api /tmp/sbx-api --application sbxapi --region eu-west-1 --envs dev \
   --accounts <sandbox account> --version <commit or release>
 ```
 
@@ -35,13 +35,13 @@ Read each plan before you say yes. **An error here is a result:** copy it into [
 | `cd .. && terragrunt run --all -- plan -detailed-exitcode` | "No changes" in each layer. A change that comes back at each plan is a bug |
 | `terragrunt state list` in each layer | The resources that the README names |
 | The mail of SNS | It arrives, and the link works |
-| The checks of the pattern below | As written |
+| The checks of the blueprint below | As written |
 
-| Pattern | Checks |
+| Blueprint | Checks |
 | --- | --- |
 | `serverless-api` | `curl -i https://<domain>/health` answers 500: the starter fails on purpose. Any other path answers 401. Release a small function as in [`compute/lambda`](../modules/aws/compute/lambda/README.md), then `/health` answers 200. The function writes an item to `TABLE_NAME`. With a token of a test user another path answers 200 |
 | `worker` | Release a function, set `take_jobs = true`. A file in the bucket `incoming` starts it, and a result is in `results`. A job that fails five times is in the dead-letter queue, and the alarm arrives |
-| `data-lake` | First the pattern `account` with `data_lake = true`. A file in `landing/` and one run: rows are in `gold`, and `SELECT` works in Athena with the workgroup of the pattern |
+| `data-lake` | First the blueprint `account` with `data_lake = true`. A file in `landing/` and one run: rows are in `gold`, and `SELECT` works in Athena with the workgroup of the blueprint |
 | `ai-agent` | First access to the model. A document, one sync, one question: the answer comes from the document. A question that breaks a rule is refused |
 | `web-app` | Steps 1 to 5 of its README. `https://<domain>` answers 200, `http://` leads to HTTPS, the app logs in to the database with IAM and writes a file. A new `image` replaces the copies without an error for users |
 | `online-shop` | **Only for some hours: it costs money by the hour.** First `account`, as in its README. Then with `envs dev` steps 1 to 7: an `OrderPaid` event on the bus sends a mail with the invoice and writes a file into `invoices/`, a price list with key and token changes a product, the assistant answers from a manual, `nightly` ends without an error, and `terragrunt output` of `reports` names the workgroup for analysts, where `SELECT email` fails. With `envs prod` try a VPN device in place of a warehouse |
@@ -66,7 +66,7 @@ The last command must show only KMS keys: they are deleted after 7 days. Delete 
 
 ## 6. Write it down
 
-In [`TODO.md`](../TODO.md): the pattern, the commit, the Region, the date, and what differed from the table. Then the pattern may say "ran in
+In [`TODO.md`](../TODO.md): the blueprint, the commit, the Region, the date, and what differed from the table. Then the blueprint may say "ran in
 AWS" in its README in place of "Nothing of this has run in AWS yet".
 
-[Patterns](README.md)
+[Blueprints](README.md)

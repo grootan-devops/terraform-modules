@@ -8,7 +8,7 @@ make verify                                   # everything, for every module
 make contracts                                # contract checks only, no tools required
 ```
 
-`make verify` needs `terraform`, `tflint`, `trivy` and `terraform-docs`, and `terragrunt` for the patterns. What each step checks is in
+`make verify` needs `terraform`, `tflint`, `trivy` and `terraform-docs`, and `terragrunt` for the blueprints. What each step checks is in
 [file 07 of the module standard](module-standard/07-verification-and-rollout.md). Terraform runs in a
 scratch copy, so nothing is written to the working tree. `JOBS=8` checks eight modules at a time, and `PART=2/6` only a part of all
 modules, as the pipeline does.

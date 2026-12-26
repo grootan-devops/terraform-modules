@@ -60,7 +60,7 @@ How to work on a module, in which order and what never to do: the skill
 
 | File | Covers |
 | --- | --- |
-| [01-layers.md](01-layers.md) | Service modules and patterns, when to split or remove a module |
+| [01-layers.md](01-layers.md) | Service modules and blueprints, when to split or remove a module |
 | [02-consumer-contract.md](02-consumer-contract.md) | What a developer sets, defaults |
 | [03-baseline-features.md](03-baseline-features.md) | What is mandatory where supported: KMS, IAM, backup, deletion protection, logging, alarms, HA |
 | [04-outputs.md](04-outputs.md) | Output contract |

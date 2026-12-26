@@ -3,7 +3,7 @@
 The developer says what they build. You find out the little that you must know, recommend, and after a yes write a project that works for
 every environment.
 
-`<library>` is the path that `start.py` printed. Read `patterns/README.md` and `docs/aws-module-guide.md` there. Do not read all modules.
+`<library>` is the path that `start.py` printed. Read `blueprints/README.md` and `docs/aws-module-guide.md` there. Do not read all modules.
 
 ## 1. Find out what is missing
 
@@ -41,7 +41,7 @@ prod, and dev can be left out of the services below. Say it in one sentence, and
 belongs to one account: with two accounts there are two zones, such as `nonprod.example.com` and `example.com`.
 
 **Do the accounts or Regions only live apart, or do they work together?** Apart needs nothing more. Together means a shared network, the same data in two Regions, one place for logs
-and backups, or something that one account offers to another one. Then read `patterns/many-accounts/README.md`: "The four cases" and "Which connection when?" name the module for each need, and
+and backups, or something that one account offers to another one. Then read `blueprints/many-accounts/README.md`: "The four cases" and "Which connection when?" name the module for each need, and
 its stacks show both sides of every connection. Take only the parts that somebody needs: a second Region doubles the price of prod.
 
 **Ask this one separately, and always:** services such as CloudTrail, Config, GuardDuty, Inspector and Security
@@ -50,11 +50,11 @@ Hub watch a **whole account and know no dev or prod**.
 - "Are they set up already for these accounts?" If yes, leave them out.
 - "Should an environment be left out, such as dev?" That works only when it has its own account. If dev shares
   an account with others, say so: only parts can be left out then, such as resource types in Config.
-- They belong to a project of their own, the pattern `account`, never into the project of the app.
+- They belong to a project of their own, the blueprint `account`, never into the project of the app.
 
 ## 2. The need decides
 
-Work from what the developer needs, never from what a pattern has.
+Work from what the developer needs, never from what a blueprint has.
 
 1. **Write down the needs**, one line each, in their words: "users upload photos", "a report every night". Leave out what nobody asked for.
 2. **Let the [toolkit](./aws-toolkit.md) discover**, when it is there: which AWS services fit each need today, their limits, and if they are in the Region. Ask it about the need, not
@@ -74,8 +74,8 @@ Work from what the developer needs, never from what a pattern has.
    python3 scripts/catalog.py --library <library> fit <all modules that you need>
    ```
 
-   It names the nearest pattern, what to add and what to **take away**, and in which stack of a pattern the missing modules are wired already: copy from there. `blank` has only keys, alarms and states: take it when the others have more to take away than they help. Read the
-   README of the pattern too: it may solve the need in another way than you planned. One app of one team is one project, also when it needs parts of two patterns. Two systems that live
+   It names the nearest blueprint, what to add and what to **take away**, and in which stack of a blueprint the missing modules are wired already: copy from there. `blank` has only keys, alarms and states: take it when the others have more to take away than they help. Read the
+   README of the blueprint too: it may solve the need in another way than you planned. One app of one team is one project, also when it needs parts of two blueprints. Two systems that live
    apart are two projects.
 
 5. See how they fit:
@@ -89,7 +89,7 @@ Work from what the developer needs, never from what a pattern has.
 **Work in the background?** "Which one" in `modules/aws/compute/README.md` decides between Lambda, Batch and ECS with a queue. The first
 question is how long one job takes, the second one is if it may be stopped in between.
 
-**Each module needs a need.** One that stands for no line of step 1 goes out, also when the pattern has it: it costs money and somebody must look after it. Keys, alarms, logs, and the
+**Each module needs a need.** One that stands for no line of step 1 goes out, also when the blueprint has it: it costs money and somebody must look after it. Keys, alarms, logs, and the
 firewall and certificate of something public are never "not needed".
 
 ## 3. Recommend, and wait for a yes
@@ -113,7 +113,7 @@ After the project is written, [the report of the check](./change-project.md#chec
 ## 4. Write the project
 
 ```bash
-python3 <library>/patterns/new.py <pattern> <folder> \
+python3 <library>/blueprints/new.py <blueprint> <folder> \
   --application <name> --region <region> --envs dev,qa,prod --accounts <account ID> --version <release>
 ```
 
@@ -130,7 +130,7 @@ python3 <library>/patterns/new.py <pattern> <folder> \
 - Take the folder of the user. If it is not empty, the tool stops: ask.
 - It also writes `AGENTS.md` and `CLAUDE.md`: rules for every AI tool that works there later. Leave them in.
 
-Then fit it to the need: [take away](./change-project.md#take-a-module-away) what `fit` named, and [add](./change-project.md#add-a-module) what is missing. **The sizes too:** the values of a pattern
+Then fit it to the need: [take away](./change-project.md#take-a-module-away) what `fit` named, and [add](./change-project.md#add-a-module) what is missing. **The sizes too:** the values of a blueprint
 are a start. Set them from what the developer said about load, time and money. At the end correct `README.md` of the project: what you added, the steps, what each
 environment has, and the picture from `catalog.py picture --project <folder>`.
 

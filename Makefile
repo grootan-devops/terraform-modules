@@ -1,4 +1,4 @@
-.PHONY: contracts validate patterns test verify catalog
+.PHONY: contracts validate blueprints test verify catalog
 
 # One or more module paths, for example MODULE=modules/aws/security/kms. Empty means every module.
 MODULE ?=
@@ -15,11 +15,11 @@ contracts:
 validate:
 	$(VERIFY) --jobs $(JOBS)
 
-patterns:
-	python3 tests/verify_patterns.py
+blueprints:
+	python3 tests/verify_blueprints.py
 
-# The patterns use many modules, so a check of one module leaves them out.
-test: validate $(if $(MODULE),,patterns)
+# The blueprints use many modules, so a check of one module leaves them out.
+test: validate $(if $(MODULE),,blueprints)
 
 # After a change of "Connects to", "Values by environment", a variable or an output.
 catalog:

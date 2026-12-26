@@ -11,7 +11,7 @@ knows our modules. So they share the work, and nobody does the other's:
 | Which rights the code of the app needs | A tool of AWS | `iam-policy-autopilot`, on this computer. It works without the toolkit and without an AWS login |
 | What is wrong in the account | Toolkit | Its skill `aws-investigation` |
 | **Which of our modules does it, or what to take in place of it** | **This Skill** | `scripts/catalog.py map` |
-| **Writing, changing and checking the project** | **This Skill** | `patterns/new.py`, `tests/verify_patterns.py` |
+| **Writing, changing and checking the project** | **This Skill** | `blueprints/new.py`, `tests/verify_blueprints.py` |
 
 ## Is it there?
 

@@ -22,7 +22,7 @@ Take `rds/aurora` with PostgreSQL: it grows and shrinks, pauses when nobody uses
 `rds/instance` for MariaDB, Oracle, SQL Server or Db2, or for a small load that never pauses. Take `dsql` for an app that can live without
 some features of PostgreSQL and wants no servers, sizes or networks at all.
 
-A project with an app and Aurora, wired from start to end: [`patterns/web-app`](../../../patterns/web-app/README.md).
+A project with an app and Aurora, wired from start to end: [`blueprints/web-app`](../../../blueprints/web-app/README.md).
 
 ## How they fit together
 

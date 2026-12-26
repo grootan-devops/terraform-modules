@@ -67,7 +67,7 @@ Every fact has one place, and all others link to it. An AI that finds two versio
 | Where an input comes from | "Connects to" of the module that takes it. The other direction is written by `tests/catalog.py` |
 | What a module does, in one line | The README of its group |
 | Which modules belong together, what to create only once, alternatives to a missing service | [`docs/aws-module-guide.md`](../aws-module-guide.md) |
-| A whole project | [`patterns/`](../../patterns/README.md) |
+| A whole project | [`blueprints/`](../../blueprints/README.md) |
 
 ## Accounts and Regions
 

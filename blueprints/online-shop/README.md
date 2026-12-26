@@ -1,4 +1,4 @@
-# Online shop pattern
+# Online shop blueprint
 
 **A whole company in AWS, from the first click to the tax office.** A shop sells outdoor gear on the internet. It has a team at home, and a
 warehouse with its own network, its own DNS and one old program. 67 of our modules work together here (the database proxy comes with Aurora), and with
@@ -130,7 +130,7 @@ file in `layers/`, and their settings in `project.hcl` and `env.hcl`.
 
 - **The load balancer keeps the rule `only-warehouse`** until your app has no path `/warehouse` any more. Without the rule everybody on the internet could confirm a parcel.
 - **Without a warehouse nobody tells how many pieces are left.** `sample_stock = true` writes invented numbers, only to try the shop. In prod let the function `stock` ask your own system.
-- The check `python3 <terraform-modules>/tests/verify_patterns.py --project .` finds variables, settings and invented outputs that nobody uses, and wires that lead to nothing. **It does not find** a
+- The check `python3 <terraform-modules>/tests/verify_blueprints.py --project .` finds variables, settings and invented outputs that nobody uses, and wires that lead to nothing. **It does not find** a
   security group, an output, a file system or code that nobody needs: search for those by name.
 
 **Or take another part in its place:**

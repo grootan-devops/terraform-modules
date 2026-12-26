@@ -4,7 +4,7 @@
 The needs come from the code of the app: `uvx iam-policy-autopilot@latest generate-policies ...` of AWS reads it and writes a policy.
 The rights come from the check of the project, which never calls AWS:
 
-    python3 <library>/tests/verify_patterns.py --project <project> --report report.json
+    python3 <library>/tests/verify_blueprints.py --project <project> --report report.json
 
     python3 rights.py --report report.json --environment dev                       every role, and which services it may use
     python3 rights.py --report report.json --environment dev --role ecs-app --needs policy.json

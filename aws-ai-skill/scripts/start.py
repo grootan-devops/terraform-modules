@@ -210,7 +210,7 @@ def main(argv: Optional[List[str]] = None) -> int:
           if pinned else "project: none that uses the modules")
     if library and library.is_dir():
         catalog = (library / "modules/aws/catalog.json").is_file()
-        print(f"library: {library}" + ("" if catalog else "  (this release has no catalog and no patterns: read its READMEs)"))
+        print(f"library: {library}" + ("" if catalog else "  (this release has no catalog and no blueprints: read its READMEs)"))
     else:
         print(f"library: not found. Clone {REPOSITORY} and set TERRAFORM_MODULES_REPO to its folder")
 

@@ -1,18 +1,18 @@
 #!/usr/bin/env python3
-"""Validate the patterns: every layer of every environment, wired by Terragrunt, without AWS.
+"""Validate the blueprints: every layer of every environment, wired by Terragrunt, without AWS.
 
-patterns/new.py makes a project from the pattern, as a developer does. For each environment, Terragrunt
+blueprints/new.py makes a project from the blueprint, as a developer does. For each environment, Terragrunt
 renders the inputs of a layer with its mock outputs. Terraform then applies the stack with these inputs
 and the mock answers in tests/mocks. Nothing calls AWS.
 
-A pattern with only a main.tf exists once, not for each environment. It is applied as it is.
+A blueprint with only a main.tf exists once, not for each environment. It is applied as it is.
 
 All environments are in one account, and prod is in two Regions: no two of them may make a resource with the same name.
 
---project checks a project that patterns/new.py made, after you changed it, with the modules of this checkout. The application gets
+--project checks a project that blueprints/new.py made, after you changed it, with the modules of this checkout. The application gets
 another name of the same length, so names that are too long for AWS fail too:
 
-    python3 tests/verify_patterns.py --project ../shop-infra
+    python3 tests/verify_blueprints.py --project ../shop-infra
 """
 
 import argparse
@@ -28,9 +28,9 @@ from pathlib import Path
 
 import verify_modules as verify
 
-PATTERNS = verify.ROOT / "patterns"
-sys.path.insert(0, PATTERNS.as_posix())
-import new  # noqa: E402  patterns/new.py
+BLUEPRINTS = verify.ROOT / "blueprints"
+sys.path.insert(0, BLUEPRINTS.as_posix())
+import new  # noqa: E402  blueprints/new.py
 
 
 # Security is the same in every environment, so a stack must not offer it as a choice.
@@ -49,29 +49,29 @@ def hcl(value, indent=4):
     return text.replace("${", "$${").replace("%{", "%%{") if isinstance(value, str) else text
 
 
-def environments(pattern):
-    return sorted(path.parent.name for path in (pattern / "envs").glob("*/env.hcl"))
+def environments(blueprint):
+    return sorted(path.parent.name for path in (blueprint / "envs").glob("*/env.hcl"))
 
 
-def is_project(pattern):
-    return (pattern / "project.hcl").is_file()
+def is_project(blueprint):
+    return (blueprint / "project.hcl").is_file()
 
 
-def static_checks(pattern):
-    """What is only true for a pattern of this repository, and then the shape of its project."""
-    rel = pattern.relative_to(verify.ROOT)
+def static_checks(blueprint):
+    """What is only true for a blueprint of this repository, and then the shape of its project."""
+    rel = blueprint.relative_to(verify.ROOT)
     errors = []
-    if f"]({pattern.name}/README.md)" not in (pattern.parent / "README.md").read_text():
-        errors.append(f"{rel.parent}/README.md: does not list {pattern.name}")
-    if not (pattern / "README.md").is_file():
+    if f"]({blueprint.name}/README.md)" not in (blueprint.parent / "README.md").read_text():
+        errors.append(f"{rel.parent}/README.md: does not list {blueprint.name}")
+    if not (blueprint / "README.md").is_file():
         errors.append(f"{rel}: README.md is missing")
-    if not is_project(pattern):
+    if not is_project(blueprint):
         return errors
-    # The environments of the pattern account are accounts: one for the lower environments, one for the higher.
-    levels = ["dev", "prod"] if pattern.name == "account" else list(new.LEVELS)
-    if not new.has_places(pattern) and environments(pattern) != sorted(levels):
-        errors.append(f"{rel}/envs: has {environments(pattern)}, and must have {sorted(levels)}")
-    return errors + shape_checks(pattern, rel)
+    # The environments of the blueprint account are accounts: one for the lower environments, one for the higher.
+    levels = ["dev", "prod"] if blueprint.name == "account" else list(new.LEVELS)
+    if not new.has_places(blueprint) and environments(blueprint) != sorted(levels):
+        errors.append(f"{rel}/envs: has {environments(blueprint)}, and must have {sorted(levels)}")
+    return errors + shape_checks(blueprint, rel)
 
 
 def sources_of(text):
@@ -83,17 +83,17 @@ def sources_of(text):
     return found | {label: label for label in re.findall(r'(?m)^dependency "(\w+)"', text) if label not in found}
 
 
-def shape_checks(pattern, rel):
+def shape_checks(blueprint, rel):
     """The environments must have the same shape: only values may differ. Places with the same layers must have it too."""
     errors = []
     keys = {}
     parts = {}
-    stacks = {path.name for path in (pattern / "stacks").iterdir() if path.is_dir()}
-    layers = {path.stem for path in (pattern / "layers").glob("*.hcl")}
+    stacks = {path.name for path in (blueprint / "stacks").iterdir() if path.is_dir()}
+    layers = {path.stem for path in (blueprint / "layers").glob("*.hcl")}
     if layers != stacks:
         errors.append(f"{rel}/layers: has {sorted(layers)}, and the stacks are {sorted(stacks)}")
-    for name in environments(pattern):
-        folder = pattern / "envs" / name
+    for name in environments(blueprint):
+        folder = blueprint / "envs" / name
         text = (folder / "env.hcl").read_text()
         keys[name] = re.findall(r"(?m)^\s+(\w+)\s*=", text)
         parts[name] = new.layers_of(text)
@@ -112,23 +112,23 @@ def shape_checks(pattern, rel):
         if found != keys[first]:
             errors.append(f"{rel}/envs/{name}/env.hcl: must have the same settings as {first}, in the same order")
     # Mock outputs hide a renamed output, so compare each wire with the stack that it comes from.
-    for path in sorted((pattern / "layers").glob("*.hcl")):
+    for path in sorted((blueprint / "layers").glob("*.hcl")):
         labels = sources_of(path.read_text())
         for label, output in sorted(set(re.findall(r"dependency\.(\w+)\.outputs\.(\w+)", path.read_text()))):
             layer = labels.get(label, label)
-            outputs = pattern / "stacks" / layer / "outputs.tf"
+            outputs = blueprint / "stacks" / layer / "outputs.tf"
             if not outputs.is_file() or f'output "{output}"' not in outputs.read_text():
-                errors.append(f"{rel}/{path.relative_to(pattern)}: the stack {layer} has no output {output!r}")
-    for path in sorted((pattern / "stacks").glob("*/variables.tf")):
+                errors.append(f"{rel}/{path.relative_to(blueprint)}: the stack {layer} has no output {output!r}")
+    for path in sorted((blueprint / "stacks").glob("*/variables.tf")):
         for name in re.findall(r'(?m)^variable "(\w+)"', path.read_text()):
             if SECURITY_SWITCH.search(name):
-                errors.append(f"{rel}/{path.relative_to(pattern)}: {name} makes security a choice of an environment")
-    for path in sorted((pattern / "stacks").glob("*/main.tf")):
-        errors += [f"{rel}/{path.relative_to(pattern)}: {error}" for error in verify.alert_key_errors(path.read_text())]
-    return errors + leftovers(pattern, rel) + only_modules(pattern, rel)
+                errors.append(f"{rel}/{path.relative_to(blueprint)}: {name} makes security a choice of an environment")
+    for path in sorted((blueprint / "stacks").glob("*/main.tf")):
+        errors += [f"{rel}/{path.relative_to(blueprint)}: {error}" for error in verify.alert_key_errors(path.read_text())]
+    return errors + leftovers(blueprint, rel) + only_modules(blueprint, rel)
 
 
-# root.hcl and patterns/new.py read these, and alarms and log_retention_in_days wait for the first module that needs them.
+# root.hcl and blueprints/new.py read these, and alarms and log_retention_in_days wait for the first module that needs them.
 KNOWN_SETTINGS = {
     "environment", "account_id", "region", "state_bucket", "state_region", "application", "made_from", "second_step", "alarms", "log_retention_in_days",
     "layers", "deploy_role_arn", "home_region", "second_region",
@@ -209,14 +209,14 @@ def scan(directory):
     )
 
 
-def single_checks(pattern, scratch):
-    directory = scratch / "patterns" / pattern.name
+def single_checks(blueprint, scratch):
+    directory = scratch / "blueprints" / blueprint.name
     scan(directory)
     answers = verify.mock_answers(directory, scratch, (directory / "main.tf").read_text())
     extra = directory / "tests/main.auto.hcl"
     if extra.is_file():
         answers.append(extra.read_text())
-    (directory / "pattern.tftest.hcl").write_text("\n".join([*answers, 'run "pattern" {\n  command = apply\n}\n']))
+    (directory / "blueprint.tftest.hcl").write_text("\n".join([*answers, 'run "blueprint" {\n  command = apply\n}\n']))
     verify.run(["terraform", "init", "-backend=false", "-input=false"], directory)
     verify.run(["terraform", "validate"], directory)
     verify.run(["terraform", "test"], directory)
@@ -294,13 +294,13 @@ def collisions(places):
     return found
 
 
-def hard_case(pattern):
-    """Everything at once: all environments in one account, and prod in two Regions. The pattern account has two accounts. Places stay as they are."""
-    if new.has_places(pattern):
+def hard_case(blueprint):
+    """Everything at once: all environments in one account, and prod in two Regions. The blueprint account has two accounts. Places stay as they are."""
+    if new.has_places(blueprint):
         return None, {}
-    home = re.search(r'(?m)^  region\s*=\s*"([^"]+)"', (pattern / "envs/prod/env.hcl").read_text()).group(1)
-    envs = [name for name in environments(pattern) if name != "prod"] + [f"prod@{home}", "prod@us-east-1"]
-    return envs, {"dev": "444455556666", "prod": "111122223333"} if pattern.name == "account" else {"*": "111122223333"}
+    home = re.search(r'(?m)^  region\s*=\s*"([^"]+)"', (blueprint / "envs/prod/env.hcl").read_text()).group(1)
+    envs = [name for name in environments(blueprint) if name != "prod"] + [f"prod@{home}", "prod@us-east-1"]
+    return envs, {"dev": "444455556666", "prod": "111122223333"} if blueprint.name == "account" else {"*": "111122223333"}
 
 
 def test_states(directory):
@@ -535,12 +535,12 @@ def zones_in(value, name=""):
     return value if name == "zones" and isinstance(value, list) else []
 
 
-def stack_checks(pattern, scratch, layer, chain=None):
+def stack_checks(blueprint, scratch, layer, chain=None):
     """Apply one layer of every environment.
 
     chain keeps the state of each layer, by environment. With it a layer gets the real policies of the layers before.
     """
-    project = scratch / "patterns" / pattern.name
+    project = scratch / "blueprints" / blueprint.name
     stack = project / "stacks" / layer
     groups, homes, texts, zones = {}, {}, {}, {}
     placed = new.has_places(project)
@@ -553,7 +553,7 @@ def stack_checks(pattern, scratch, layer, chain=None):
         homes[name] = home
         # The mock outputs of the layers before are all in one place. Move them to the place of this environment.
         first = next(iter(homes.values()))
-        # In a project of another Region they are still in the one of the pattern.
+        # In a project of another Region they are still in the one of the blueprint.
         moved = json.dumps(config["inputs"])
         if not placed:
             moved = moved.replace(first[1], home[1]).replace(verify.MOCKS_REGION, home[1]).replace(verify.MOCKS_ACCOUNT, home[0])
@@ -579,7 +579,7 @@ def stack_checks(pattern, scratch, layer, chain=None):
         )
     # The answers need the values of all environments, such as the names of their certificates.
     known = "\n".join(f'variable "{key}" {{\n  default = {" ".join(found)}\n}}\n' for key, found in texts.items())
-    extra = pattern / "tests" / f"{layer}.auto.hcl"
+    extra = blueprint / "tests" / f"{layer}.auto.hcl"
     scan(stack)
     # Each account and Region answers for itself, so it has a test file of its own.
     for (account, region), (providers, runs) in groups.items():
@@ -611,24 +611,24 @@ def stack_checks(pattern, scratch, layer, chain=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--pattern", action="append", default=[], help="name; repeatable. Default: all")
-    parser.add_argument("--project", help="folder of a project that patterns/new.py made")
+    parser.add_argument("--blueprint", action="append", default=[], help="name; repeatable. Default: all")
+    parser.add_argument("--project", help="folder of a project that blueprints/new.py made")
     parser.add_argument("--report", help="with --project: file for what each environment gets and what each role may do")
     parser.add_argument("--static-only", action="store_true", help="no tools")
     args = parser.parse_args()
     if args.report and (not args.project or args.static_only):
         parser.error("--report needs --project, and not --static-only")
     chain = {}
-    # project/ has the files that every project gets from patterns/new.py.
-    found = [p for p in sorted(PATTERNS.iterdir()) if p.is_dir() and p.name not in ("project", "__pycache__")]
-    patterns = [p for p in found if not args.pattern or p.name in args.pattern]
-    failures = [f"no pattern {name!r}" for name in args.pattern if name not in [p.name for p in found]]
+    # project/ has the files that every project gets from blueprints/new.py.
+    found = [p for p in sorted(BLUEPRINTS.iterdir()) if p.is_dir() and p.name not in ("project", "__pycache__")]
+    blueprints = [p for p in found if not args.blueprint or p.name in args.blueprint]
+    failures = [f"no blueprint {name!r}" for name in args.blueprint if name not in [p.name for p in found]]
     if args.project:
-        patterns = [Path(args.project).resolve()]
-        if not is_project(patterns[0]) or not environments(patterns[0]):
+        blueprints = [Path(args.project).resolve()]
+        if not is_project(blueprints[0]) or not environments(blueprints[0]):
             print(f"ERROR: {args.project} has no project.hcl and envs/*/env.hcl", file=sys.stderr)
             return 1
-    failures += shape_checks(patterns[0], patterns[0].name) if args.project else [error for pattern in patterns for error in static_checks(pattern)]
+    failures += shape_checks(blueprints[0], blueprints[0].name) if args.project else [error for blueprint in blueprints for error in static_checks(blueprint)]
     if not args.static_only and not failures:
         missing = [tool for tool in ("terraform", "terragrunt", "tflint", "trivy") if not shutil.which(tool)]
         if missing:
@@ -637,38 +637,38 @@ def main():
             with tempfile.TemporaryDirectory() as directory:
                 scratch = Path(directory).resolve()
                 verify.scratch_copy(scratch)
-                for pattern in patterns:
-                    target = scratch / "patterns" / pattern.name
+                for blueprint in blueprints:
+                    target = scratch / "blueprints" / blueprint.name
                     if args.project:
-                        shutil.copytree(pattern, target, ignore=shutil.ignore_patterns(".terra*", ".git"))
+                        shutil.copytree(blueprint, target, ignore=shutil.ignore_patterns(".terra*", ".git"))
                         # Mock answers have names of a shop. With its own name the project cannot look like them.
                         text = (target / "project.hcl").read_text()
                         (target / "project.hcl").write_text(
                             re.sub(r'(?m)^(  application\s*=\s*)"([^"]+)"', lambda found: f'{found[1]}"{stand_in(found[2])}"', text)
                         )
-                    elif is_project(pattern):
-                        envs, accounts = hard_case(pattern)
-                        new.create(pattern.name, target, envs, APPLICATION, accounts=accounts)
+                    elif is_project(blueprint):
+                        envs, accounts = hard_case(blueprint)
+                        new.create(blueprint.name, target, envs, APPLICATION, accounts=accounts)
                     else:
-                        shutil.copytree(pattern, target, ignore=shutil.ignore_patterns(".terra*"))
-                for tf in (scratch / "patterns").rglob("*.tf"):
+                        shutil.copytree(blueprint, target, ignore=shutil.ignore_patterns(".terra*"))
+                for tf in (scratch / "blueprints").rglob("*.tf"):
                     tf.write_text(verify.localise_sources(tf.read_text(), scratch, tf.parent))
                 verify.prepare_tools(scratch)
 
                 def check(job):
-                    pattern, layer = job
+                    blueprint, layer = job
                     try:
                         if not layer:
-                            single_checks(pattern, scratch)
+                            single_checks(blueprint, scratch)
                             return []
-                        found = stack_checks(pattern, scratch, layer, chain if args.project else None)
-                        return [f"{pattern.name}/{layer}: {item}" for item in collisions(found)]
+                        found = stack_checks(blueprint, scratch, layer, chain if args.project else None)
+                        return [f"{blueprint.name}/{layer}: {item}" for item in collisions(found)]
                     except AssertionError as exc:
-                        return [f"{pattern.name}/{layer or 'main.tf'}: {exc}"]
+                        return [f"{blueprint.name}/{layer or 'main.tf'}: {exc}"]
 
                 def check_project(project):
                     """Each layer needs the policies of the ones before."""
-                    copy, found = scratch / "patterns" / project.name, []
+                    copy, found = scratch / "blueprints" / project.name, []
                     for path in (copy / "layers").glob("*.hcl"):
                         path.write_text(mark_policies(path.read_text()))
                     with ThreadPoolExecutor(3) as pool:
@@ -676,19 +676,19 @@ def main():
                             found += [item for items in pool.map(check, [(project, layer) for layer in layers]) for item in items]
                     return found
 
-                jobs = [(p, None) for p in patterns if not is_project(p)]
+                jobs = [(p, None) for p in blueprints if not is_project(p)]
                 jobs += [
-                    (p, layer.name) for p in patterns if is_project(p)
+                    (p, layer.name) for p in blueprints if is_project(p)
                     for layer in sorted((p / "stacks").iterdir()) if layer.is_dir()
                 ]
-                for pattern in patterns:
+                for blueprint in blueprints:
                     try:
-                        verify.run(["terraform", "fmt", "-check", "-recursive", "."], scratch / "patterns" / pattern.name)
-                        verify.run(["terragrunt", "hcl", "fmt", "--check", "--log-disable"], scratch / "patterns" / pattern.name)
+                        verify.run(["terraform", "fmt", "-check", "-recursive", "."], scratch / "blueprints" / blueprint.name)
+                        verify.run(["terragrunt", "hcl", "fmt", "--check", "--log-disable"], scratch / "blueprints" / blueprint.name)
                     except AssertionError as exc:
                         failures.append(str(exc))
                 if args.project:
-                    failures.extend(check_project(patterns[0]))
+                    failures.extend(check_project(blueprints[0]))
                 else:
                     with ThreadPoolExecutor(6) as pool:
                         failures.extend(item for found in pool.map(check, jobs) for item in found)
@@ -698,9 +698,9 @@ def main():
             print(MOCK_HINT, file=sys.stderr)
         return 1
     if args.report:
-        Path(args.report).write_text(report_of(patterns[0], chain))
+        Path(args.report).write_text(report_of(blueprints[0], chain))
         print(f"What each environment gets is in {args.report}")
-    print(f"Validated {len(patterns)} {'project' if args.project else 'patterns'}: " + ", ".join(f"{p.name} ({', '.join(environments(p)) or 'once'})" for p in patterns))
+    print(f"Validated {len(blueprints)} {'project' if args.project else 'blueprints'}: " + ", ".join(f"{p.name} ({', '.join(environments(p)) or 'once'})" for p in blueprints))
     return 0
 
 

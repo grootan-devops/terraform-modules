@@ -1,4 +1,4 @@
-# Data lake pattern
+# Data lake blueprint
 
 Files come in, two jobs clean them, and people ask questions with SQL. The data goes through the layers landing, bronze, silver and gold.
 **Nothing runs and almost nothing costs money between two runs.** A failed run sends a message.
@@ -35,7 +35,7 @@ Each layer of the project has its own KMS key and its own state.
 
 You need an AWS account. In each account and Region **once**, before the first apply:
 [`account-settings/s3`](../../modules/aws/account-settings/s3/README.md) with `s3_tables_catalog = { create = true }`, and
-[`account-settings/data-catalog`](../../modules/aws/account-settings/data-catalog/README.md). The pattern [`account`](../account/README.md)
+[`account-settings/data-catalog`](../../modules/aws/account-settings/data-catalog/README.md). The blueprint [`account`](../account/README.md)
 has both, with `data_lake = true`.
 
 1. Make the project with [`new.py`](../new.py), and set the values that it lists. The tables, the SQL for gold and the time are in

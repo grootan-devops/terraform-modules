@@ -167,8 +167,8 @@ Two hubs know each other through a peering. One asks, the other accepts, also in
 ### One central firewall
 
 Off by default. All traffic between VPCs and to the internet can pass one
-AWS Network Firewall in a VPC of its own. There is no module for the firewall, so the pattern
-[`central-firewall`](../../../../../patterns/central-firewall/README.md) makes it with plain resources.
+AWS Network Firewall in a VPC of its own. There is no module for the firewall, so the blueprint
+[`central-firewall`](../../../../../blueprints/central-firewall/README.md) makes it with plain resources.
 
 ```mermaid
 flowchart LR

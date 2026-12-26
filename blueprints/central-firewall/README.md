@@ -1,7 +1,7 @@
-# Central firewall pattern
+# Central firewall blueprint
 
 All traffic between VPCs, and from them to the internet, goes through one AWS Network Firewall in a VPC of its own. It exists **once for
-each Region**, in the account of the network team, and not for each environment. There is no module for the firewall yet, so this pattern
+each Region**, in the account of the network team, and not for each environment. There is no module for the firewall yet, so this blueprint
 makes it with plain resources.
 
 ```mermaid

@@ -5,7 +5,7 @@ What we have, what may come later, and what we ignore. The README of each area s
 
 - Open the README of a module to see how to use it. Do not write plain resources for something that a module does.
 - **A service is not under "Available"? Ask first**, and do not build it without a decision.
-- A whole project, wired and with values for dev to prod: [`patterns/`](../../patterns/README.md). For tools and AI:
+- A whole project, wired and with values for dev to prod: [`blueprints/`](../../blueprints/README.md). For tools and AI:
   [`catalog.json`](catalog.json) has the inputs, outputs and connections of every module.
 - How everything connects:
   - "Connects to" in each README says which output of which module fits an input.

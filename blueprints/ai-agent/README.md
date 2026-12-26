@@ -1,4 +1,4 @@
-# AI agent pattern
+# AI agent blueprint
 
 An assistant that answers from your own documents, remembers, and can use your functions as tools. AWS runs it: you write a prompt and no
 server. A guardrail checks what goes in and out. **You pay for each question, and almost nothing while nobody asks.**
@@ -32,7 +32,7 @@ You need an AWS account, with access to the model in
    [`ai/knowledge-base`](../../modules/aws/ai/knowledge-base/README.md).
 4. `cd ../app && terragrunt apply`.
 5. Give your app the output `invoke_policy_json` in `inline_policies`, and call the agent with `agent_arn`. For an app with a login take
-   the pattern [`serverless-api`](../serverless-api/README.md) or [`web-app`](../web-app/README.md).
+   the blueprint [`serverless-api`](../serverless-api/README.md) or [`web-app`](../web-app/README.md).
 
 ## Tools
 

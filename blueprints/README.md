@@ -1,9 +1,9 @@
-# Patterns
+# Blueprints
 
 Whole projects for common systems, wired from the modules, with values for dev, uat, preprod and prod. This makes one for you:
 
 ```bash
-python3 patterns/new.py web-app ../shop-infra --application shop --region eu-west-1 --envs dev,qa,prod --version 4.0.0
+python3 blueprints/new.py web-app ../shop-infra --application shop --region eu-west-1 --envs dev,qa,prod --version 4.0.0
 ```
 
 All environments may live in one account and one Region, or each in its own: see
@@ -13,7 +13,7 @@ The tool adds what every project has, `root.hcl` and one folder for each layer o
 as the account and the domain. Then follow the `README.md` in the new project. How such a project is built:
 [Terragrunt architecture](../docs/terragrunt.md).
 
-| You build | Pattern | It has |
+| You build | Blueprint | It has |
 | --- | --- | --- |
 | An API for a website or phone app, with users and a table, without servers | [`serverless-api`](serverless-api/README.md) | API Gateway, Lambda, DynamoDB, Cognito, alarms |
 | Work in the background, for new files, messages or at a time | [`worker`](worker/README.md) | S3, SQS, Lambda, schedules, alarms |
@@ -23,12 +23,12 @@ as the account and the domain. Then follow the `README.md` in the new project. H
 | **A whole company in AWS**, or parts of it: a shop with EKS, events, AI, search, reports, a VPN to a warehouse and all the security around it | [`online-shop`](online-shop/README.md) | 67 modules in 12 layers, with code. Big and expensive: take it as an example, or take layers away |
 | Something that none of them fits | [`blank`](blank/README.md) | Only keys, a topic for alarms, states and environments. You add the modules |
 
-**A pattern is a head start and no limit.** What you need decides: take away the modules that you do not need, and add the ones that are missing.
+**A blueprint is a head start and no limit.** What you need decides: take away the modules that you do not need, and add the ones that are missing.
 `python3 aws-ai-skill/scripts/catalog.py --library . fit <modules that you need>` says which start is the nearest.
 
 These exist once, not for each environment:
 
-| You need | Pattern | It has |
+| You need | Blueprint | It has |
 | --- | --- | --- |
 | The base of each AWS account: settings, security services, zone, images, logins of pipelines. **Start here** | [`account`](account/README.md) | IAM, S3 and EC2 settings, CloudTrail, Config, GuardDuty, Inspector, Security Hub, Route 53, ECR |
 | **Several accounts and Regions that work together:** one organization, a shared network, one place for logs and backups, and prod in two Regions | [`many-accounts`](many-accounts/README.md) | Organization, transit gateway, IPAM, RAM, VPC peering, VPC Lattice, PrivateLink, Aurora and DynamoDB in two Regions, Global Accelerator, Security Lake |
@@ -43,13 +43,13 @@ with it. What one gives to the other is an output, such as the queue of `worker`
 - **Security is the same in every environment.** A stack has no input that turns it off, and the gate refuses one.
 - Environments differ only in `env.hcl`, and all of them have the same settings. What belongs to the code is in `project.hcl`.
 - Each layer has its own state, and gets what it needs from the outputs of the layers before.
-- A pattern has only what is special about it. What every project has is in [`project/`](project).
-- `python3 tests/verify_patterns.py` makes a project from each pattern, and applies every layer of every environment with mock answers. It never calls AWS. **It finds a role that sends
+- A blueprint has only what is special about it. What every project has is in [`project/`](project).
+- `python3 tests/verify_blueprints.py` makes a project from each blueprint, and applies every layer of every environment with mock answers. It never calls AWS. **It finds a role that sends
   or reads encrypted data without a key, and a log group that the key does not allow, but no other missing right:** read "Key policy" in the README of each module that you add, and give each role the `_policy_json` that its code needs.
-- After you changed your own project, `python3 tests/verify_patterns.py --project <folder>` does the same for it. It also refuses a `resource` block and any module that is not ours, and
+- After you changed your own project, `python3 tests/verify_blueprints.py --project <folder>` does the same for it. It also refuses a `resource` block and any module that is not ours, and
   gives each layer the real rights of the layers before. `--report <file>` writes what each environment gets and what each role may do.
-- An environment that comes later: `python3 patterns/new.py add <folder> --envs uat`.
+- An environment that comes later: `python3 blueprints/new.py add <folder> --envs uat`.
 - Each project has an `AGENTS.md` with rules for AI tools: only our modules, and the AWS toolkit only reads.
-- What AWS itself says about a pattern shows only [a try in a sandbox account](SANDBOX.md). No pattern had one yet.
+- What AWS itself says about a blueprint shows only [a try in a sandbox account](SANDBOX.md). No blueprint had one yet.
 
 [Documentation index](../README.md#documentation)

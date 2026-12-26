@@ -12,7 +12,7 @@ connects to, what it costs while nobody uses it, and which values fit which envi
     python3 catalog.py --library <path> map "Amazon ECS" AWS::SQS::Queue "App Runner"
                                                                the module of an AWS service, or what to take in its place
     python3 catalog.py --library <path> fit compute/lambda integration/sqs
-                                                               the pattern that is the nearest start, what to add and what to take away
+                                                               the blueprint that is the nearest start, what to add and what to take away
     python3 catalog.py --library <path> picture network/vpc compute/ecs
     python3 catalog.py --library <path> picture --project .    a Mermaid diagram of modules, or of a project
     python3 catalog.py --library <path> problem "exec format error" [--project .]
@@ -49,10 +49,10 @@ def top(path: str) -> str:
     return re.split(r"[.\[]", path)[0]
 
 
-def find(catalog: Dict, phrases: List[str], patterns: Optional[Dict[str, str]] = None) -> List[str]:
-    """Modules and patterns with most of the words first. A phrase in quotes is several words."""
+def find(catalog: Dict, phrases: List[str], blueprints: Optional[Dict[str, str]] = None) -> List[str]:
+    """Modules and blueprints with most of the words first. A phrase in quotes is several words."""
     words = [word for phrase in phrases for word in re.findall(r"[a-z0-9]+", phrase.lower())]
-    texts = {f"pattern {name}": text.lower() for name, text in (patterns or {}).items()}
+    texts = {f"blueprint {name}": text.lower() for name, text in (blueprints or {}).items()}
     for name, module in catalog["modules"].items():
         uses = " ".join(row["for"] for row in module.get("connects_to", []))
         texts[name] = f"{name} {module.get('title', '')} {module.get('summary', '')} {module.get('create', '')} {uses}".lower()
@@ -66,9 +66,9 @@ def find(catalog: Dict, phrases: List[str], patterns: Optional[Dict[str, str]] =
     return [name for _, _, name in sorted(scores)]
 
 
-def pattern_texts(library: str) -> Dict[str, str]:
-    """Name of each pattern to its title and the first text of its README."""
-    folder = Path(library).expanduser() / "patterns"
+def blueprint_texts(library: str) -> Dict[str, str]:
+    """Name of each blueprint to its title and the first text of its README."""
+    folder = Path(library).expanduser() / "blueprints"
     texts = {}
     for path in sorted(folder.glob("*/README.md")):
         parts = path.read_text(encoding="utf-8").split("\n\n")
@@ -403,13 +403,13 @@ BASE = {"security/kms", "integration/sns"}
 
 
 def fit(library: str, wanted: List[str]) -> List[Tuple[str, List[str], List[str], List[str]]]:
-    """(pattern, what it has of the wanted modules, what to add, what to take away), the least work first.
+    """(blueprint, what it has of the wanted modules, what to add, what to take away), the least work first.
 
     Taking away weighs more than adding: a part that nobody needs costs money and must be looked after.
     """
     found = []
     need = [name for name in dict.fromkeys(wanted) if name not in BASE]
-    for folder in sorted((Path(library).expanduser() / "patterns").glob("*/project.hcl")):
+    for folder in sorted((Path(library).expanduser() / "blueprints").glob("*/project.hcl")):
         if folder.parent.name in NO_START:
             continue
         there = list(dict.fromkeys(name for names in modules_of(str(folder.parent)).values() for name in names if name not in BASE))
@@ -419,15 +419,15 @@ def fit(library: str, wanted: List[str]) -> List[Tuple[str, List[str], List[str]
 
 
 def wired_in(library: str, wanted: List[str]) -> Dict[str, List[str]]:
-    """Stack of a pattern to the wanted modules that are wired there, so that nobody writes them from nothing. The pattern with the most of them first."""
-    patterns = {
+    """Stack of a blueprint to the wanted modules that are wired there, so that nobody writes them from nothing. The blueprint with the most of them first."""
+    blueprints = {
         folder.parent.name: modules_of(str(folder.parent))
-        for folder in sorted((Path(library).expanduser() / "patterns").glob("*/project.hcl"))
+        for folder in sorted((Path(library).expanduser() / "blueprints").glob("*/project.hcl"))
     }
-    order = sorted(patterns, key=lambda name: (name in NO_START, -len({module for modules in patterns[name].values() for module in modules} & set(wanted)), name))
+    order = sorted(blueprints, key=lambda name: (name in NO_START, -len({module for modules in blueprints[name].values() for module in modules} & set(wanted)), name))
     found: Dict[str, List[str]] = {}
     for module in wanted:
-        place = next((f"patterns/{name}/stacks/{layer}" for name in order for layer, modules in patterns[name].items() if module in modules), None)
+        place = next((f"blueprints/{name}/stacks/{layer}" for name in order for layer, modules in blueprints[name].items() if module in modules), None)
         if place:
             found.setdefault(place, []).append(module)
     return found
@@ -575,13 +575,13 @@ def main(argv: Optional[List[str]] = None) -> int:
         return 2
 
     if args.command == "find":
-        texts = pattern_texts(args.library)
+        texts = blueprint_texts(args.library)
         names = find(catalog, args.words, texts)
         for name in names[:12]:
-            text = texts[name[8:]] if name.startswith("pattern ") else catalog["modules"][name].get("summary", "")
+            text = texts[name[10:]] if name.startswith("blueprint ") else catalog["modules"][name].get("summary", "")
             print(f"{name}: {text[:240]}")
         if not names:
-            print("no module or pattern has these words. Try others, such as the name of the AWS service", file=sys.stderr)
+            print("no module or blueprint has these words. Try others, such as the name of the AWS service", file=sys.stderr)
         return 0 if names else 1
 
     if args.command == "map":

@@ -17,7 +17,7 @@ terraform-modules/
 │   ├── terragrunt.md                   # The Terragrunt live-repository layout
 │   └── testing.md                      # make verify, the gate, test levels and test shapes
 ├── aws-ai-skill/                       # Skill for AI tools: makes a project from "I am building this", and looks after it
-├── patterns/                           # Whole projects for common systems, and new.py, which makes a project from one
+├── blueprints/                         # Whole projects for common systems, and new.py, which makes a project from one
 ├── tests/                              # The gate, the catalog of contracts, and mock answers of AWS
 └── modules/
     ├── aws/                            # AWS infrastructure modules. README.md lists all, catalog.json has their contracts

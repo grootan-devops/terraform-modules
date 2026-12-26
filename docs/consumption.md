@@ -35,7 +35,7 @@ module "s3" {
 
 ## Composition
 
-- A new project starts from a pattern in [`patterns/`](../patterns/README.md) and uses the [Terragrunt layout](terragrunt.md): one
+- A new project starts from a blueprint in [`blueprints/`](../blueprints/README.md) and uses the [Terragrunt layout](terragrunt.md): one
   `stacks/` folder for each layer, `layers/` with the wiring, and one `env.hcl` for each environment. A project already on native
   Terraform keeps its layout unless a migration is asked for.
 - Each layer of each environment has its own state. Never split or join an existing state silently: raise the trade-off first.
@@ -64,7 +64,7 @@ module "s3" {
 
 ## Validation
 
-A project made with `patterns/new.py`: `python3 tests/verify_patterns.py --project <folder>` in a checkout of this repository applies every
+A project made with `blueprints/new.py`: `python3 tests/verify_blueprints.py --project <folder>` in a checkout of this repository applies every
 layer of every environment with mock answers. It never calls AWS.
 
 Format and check the changed Terraform and Terragrunt files. Where dependencies are available,

@@ -1,10 +1,10 @@
-# Many accounts and Regions pattern
+# Many accounts and Regions blueprint
 
 **One company, five AWS accounts, two Regions, and everything works together.** The shop has customers in Europe and America. dev and prod are apart, networks
 are shared, and nobody who breaks into one account can delete the logs and backups. 14 modules exist only for connections like these, and all of them have a job here.
 
 > **For one account and one Region you need nothing of this.** Take [`web-app`](../web-app/README.md) or [`online-shop`](../online-shop/README.md): all environments may live side by side
-> in one account. Take this pattern when several teams or accounts must share something, or when one Region is not enough.
+> in one account. Take this blueprint when several teams or accounts must share something, or when one Region is not enough.
 
 ## The four cases
 
@@ -85,7 +85,7 @@ You log in to the company account. Each other `env.hcl` names a role in `deploy_
 
 You need: an AWS account that becomes the company account and has nothing else in it, one mail address for each new account, and the domain of the company.
 
-1. **Make the project** with only the company account: `python3 patterns/new.py many-accounts ../first --application shop --region eu-west-1 --second-region us-east-1 --accounts company=<ID>
+1. **Make the project** with only the company account: `python3 blueprints/new.py many-accounts ../first --application shop --region eu-west-1 --second-region us-east-1 --accounts company=<ID>
    --version 4.0.0`. Set the mail addresses.
 2. **Make the accounts:** `cd ../first/envs/company/organization && terragrunt apply --backend-bootstrap`. The output `account_ids` has the new IDs.
 3. **Make the project again** in another folder, with the same values and all five IDs in `--accounts`. The state is the same, so nothing is made twice. Create the public zone of the

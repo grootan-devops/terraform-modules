@@ -15536,7 +15536,7 @@
   "Network Firewall": {
    "status": "later",
    "why": "A firewall for all traffic of a VPC. Costs money per hour",
-   "use": "`network/security-group`, `network/route53/dns-firewall`. For all VPCs of an organization the pattern [`central-firewall`](../patterns/central-firewall/README.md)"
+   "use": "`network/security-group`, `network/route53/dns-firewall`. For all VPCs of an organization the blueprint [`central-firewall`](../blueprints/central-firewall/README.md)"
   },
   "DocumentDB elastic clusters": {
    "status": "later",

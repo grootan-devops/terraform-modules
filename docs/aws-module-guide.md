@@ -7,22 +7,22 @@ in the README of its group: [the overview](../modules/aws/README.md) links to th
 
 | You need | Use |
 | --- | --- |
-| A serverless API | The pattern [`serverless-api`](../patterns/serverless-api/README.md) |
-| A web app or API in containers with a database | The pattern [`web-app`](../patterns/web-app/README.md), wired and with values for dev to prod |
+| A serverless API | The blueprint [`serverless-api`](../blueprints/serverless-api/README.md) |
+| A web app or API in containers with a database | The blueprint [`web-app`](../blueprints/web-app/README.md), wired and with values for dev to prod |
 | Kubernetes | `network/vpc`, `compute/eks`, and `network/client-vpn` to reach it |
 | A website with files in S3 | `storage/s3/standard`, `network/cloudfront`, `network/waf`, `security/acm`, `network/route53/zone` |
 | Backups of many resources, with copies elsewhere | `account-settings/backup`, `storage/backup` |
-| To see how many modules work together in one company, with EKS, events, AI, reports and a VPN | The pattern [`online-shop`](../patterns/online-shop/README.md) |
-| Work in the background | The pattern [`worker`](../patterns/worker/README.md) |
+| To see how many modules work together in one company, with EKS, events, AI, reports and a VPN | The blueprint [`online-shop`](../blueprints/online-shop/README.md) |
+| Work in the background | The blueprint [`worker`](../blueprints/worker/README.md) |
 | To send email | `integration/ses/sending`, `network/route53/zone` |
 | A server, or a group of servers | `compute/ec2`, with `network/vpc`, `network/security-group` and `security/kms` |
 | Servers with the newest patches | `security/ssm/patching`. For your own rules on every server: `account-settings/ssm` |
 | Logs and alarms | `observability/cloudwatch/log-group`, `observability/cloudwatch/alarm`, `integration/sns` |
 | Many VPCs, accounts or offices connected | `network/ipam`, `network/transit-gateway/hub`, `network/transit-gateway/vpc-attachment`, `network/vpn`, `security/ram` |
-| Many AWS accounts, or one system in two Regions | The pattern [`many-accounts`](../patterns/many-accounts/README.md): `organization`, `security/iam/identity-center`, `security/ram` and all that connects them |
-| Basic security for an account, a zone, a registry and logins for pipelines | The pattern [`account`](../patterns/account/README.md) |
-| A data lake | The pattern [`data-lake`](../patterns/data-lake/README.md), and for rights on single columns or rows `analytics/lake-formation` |
-| An AI agent with tools and memory, or answers from your own documents | The pattern [`ai-agent`](../patterns/ai-agent/README.md) |
+| Many AWS accounts, or one system in two Regions | The blueprint [`many-accounts`](../blueprints/many-accounts/README.md): `organization`, `security/iam/identity-center`, `security/ram` and all that connects them |
+| Basic security for an account, a zone, a registry and logins for pipelines | The blueprint [`account`](../blueprints/account/README.md) |
+| A data lake | The blueprint [`data-lake`](../blueprints/data-lake/README.md), and for rights on single columns or rows `analytics/lake-formation` |
+| An AI agent with tools and memory, or answers from your own documents | The blueprint [`ai-agent`](../blueprints/ai-agent/README.md) |
 
 ### What to create only once
 
@@ -62,7 +62,7 @@ We would build these when a project needs them.
 
 | Service | What it is | Until then |
 | --- | --- | --- |
-| Network Firewall | A firewall for all traffic of a VPC. Costs money per hour | `network/security-group`, `network/route53/dns-firewall`. For all VPCs of an organization the pattern [`central-firewall`](../patterns/central-firewall/README.md) |
+| Network Firewall | A firewall for all traffic of a VPC. Costs money per hour | `network/security-group`, `network/route53/dns-firewall`. For all VPCs of an organization the blueprint [`central-firewall`](../blueprints/central-firewall/README.md) |
 | DocumentDB elastic clusters | DocumentDB with shards, for very many writes | `database/documentdb`, or `database/dynamodb` for very many writes |
 | Route 53 Global Resolver | DNS for clients anywhere, with filters. The provider has no resource for it yet. Would be a new module, `network/route53/global-resolver` | `network/route53/resolver` for DNS of a VPC |
 | Amazon Managed Grafana | Grafana dashboards | `observability/cloudwatch/dashboard` |

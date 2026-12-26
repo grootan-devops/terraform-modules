@@ -62,11 +62,11 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual(self.ask("find", "blockchain")[0], 1)
         self.assertTrue(self.ask("find", "queues for work")[1].startswith("integration/sqs"))
 
-    def test_find_also_knows_the_patterns(self):
-        readme = self.library / "patterns/worker/README.md"
+    def test_find_also_knows_the_blueprints(self):
+        readme = self.library / "blueprints/worker/README.md"
         readme.parent.mkdir(parents=True)
-        readme.write_text("# Worker pattern\n\nWork in the background.\n")
-        self.assertTrue(self.ask("find", "background")[1].startswith("pattern worker: # Worker pattern Work in"))
+        readme.write_text("# Worker blueprint\n\nWork in the background.\n")
+        self.assertTrue(self.ask("find", "background")[1].startswith("blueprint worker: # Worker blueprint Work in"))
 
     def test_plan_shows_connections_and_what_is_missing(self):
         code, text = self.ask("plan", "compute/app", "integration/sqs")
@@ -168,23 +168,23 @@ class CatalogTests(unittest.TestCase):
         self.assertIn("network_network_vpc -->|subnet_ids| app_compute_app", self.ask("picture", "compute/app", "network/vpc")[1])
         self.assertEqual(self.ask("picture")[0], 1)
 
-    def test_the_need_decides_which_pattern_is_near(self):
+    def test_the_need_decides_which_blueprint_is_near(self):
         source = 'module "%s" {\n  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/%s?ref=<version>"\n}\n'
-        for pattern, modules in (("blank", ["security/kms"]), ("worker", ["security/kms", "integration/sqs", "compute/app"]),
+        for blueprint, modules in (("blank", ["security/kms"]), ("worker", ["security/kms", "integration/sqs", "compute/app"]),
                                  ("account", ["integration/sqs"])):
-            path = self.library / "patterns" / pattern
+            path = self.library / "blueprints" / blueprint
             (path / "stacks/app").mkdir(parents=True)
             (path / "project.hcl").write_text("locals {\n}\n")
             (path / "stacks/app/main.tf").write_text("".join(source % (f"m{i}", name) for i, name in enumerate(modules)))
         found = catalog.fit(str(self.library), ["integration/sqs", "compute/app"])
-        self.assertEqual([name for name, *_ in found], ["worker", "blank"], "an app never starts from the pattern of an account")
+        self.assertEqual([name for name, *_ in found], ["worker", "blank"], "an app never starts from the blueprint of an account")
         self.assertEqual(found[0][1:], (["integration/sqs", "compute/app"], [], []))
         self.assertEqual(catalog.fit(str(self.library), ["network/vpc"])[0], ("blank", [], ["network/vpc"], []))
         self.assertEqual([(name, remove) for name, _, _, remove in catalog.fit(str(self.library), ["integration/sqs"])],
                          [("blank", []), ("worker", ["compute/app"])])
         text = self.ask("fit", "integration/sqs")[1]
         self.assertIn("take away: compute/app", text)
-        self.assertIn("  patterns/worker/stacks/app: integration/sqs", text, "blank is the nearest, and worker shows how the queue is wired")
+        self.assertIn("  blueprints/worker/stacks/app: integration/sqs", text, "blank is the nearest, and worker shows how the queue is wired")
         self.assertNotIn("wired in", self.ask("fit", "integration/sqs", "compute/app")[1])
 
     def test_an_error_leads_to_the_readme(self):

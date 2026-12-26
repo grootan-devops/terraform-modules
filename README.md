@@ -10,7 +10,7 @@ and the OneUptime monitoring that watches it.
 | Task | Read |
 | --- | --- |
 | Tell an AI tool what you build, and get a project | [AWS AI skill](aws-ai-skill/README.md) |
-| Start a project for dev, uat and prod | [Patterns](patterns/README.md), [Terragrunt architecture](docs/terragrunt.md) |
+| Start a project for dev, uat and prod | [Blueprints](blueprints/README.md), [Terragrunt architecture](docs/terragrunt.md) |
 | Use one account or several, one Region or several, or more organizations | [One account or several](docs/terragrunt.md#one-account-or-several-one-region-or-several), [AWS modules](modules/aws/README.md#other-accounts-regions-and-organizations) |
 | See which AWS modules exist, come later or are ignored | [AWS modules](modules/aws/README.md), [AWS module guide](docs/aws-module-guide.md) |
 | Find a module and see how the repository is laid out | [Repository layout](docs/repository-layout.md) |

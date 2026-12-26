@@ -183,7 +183,7 @@ def contract_errors(item, interfaces):
 
 
 def level_inputs(item, level):
-    """Input to HCL for one level. Paths into a map or list ([*]) are checked by the patterns."""
+    """Input to HCL for one level. Paths into a map or list ([*]) are checked by the blueprints."""
     tree = {}
     for row in item["values"]:
         path, value = code(row[0]), code(row[1 + LEVELS.index(level)])

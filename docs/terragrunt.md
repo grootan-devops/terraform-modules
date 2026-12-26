@@ -1,14 +1,14 @@
 # Terragrunt architecture
 
 How a project splits its infrastructure, so that an environment is one small file and a change in one part cannot reach another.
-[`patterns/`](../patterns/README.md) has complete projects with this layout, and `patterns/new.py` makes one for you. Do not start from nothing.
+[`blueprints/`](../blueprints/README.md) has complete projects with this layout, and `blueprints/new.py` makes one for you. Do not start from nothing.
 
 ```text
 infra-live/
 ├── project.hcl            # What all environments share: the application, and what belongs to the code
 ├── root.hcl               # Remote state and providers, the same for every layer
 ├── stacks/                # Terraform: what is built. One folder for each layer
-│   ├── network/           # VPC, security groups, alarm topic. This is web-app: other patterns have other layers
+│   ├── network/           # VPC, security groups, alarm topic. This is web-app: other blueprints have other layers
 │   ├── secrets/           # Secrets without values
 │   ├── data/              # Database, buckets, and their key
 │   └── app/               # Load balancer, WAF, containers, DNS name
@@ -30,7 +30,7 @@ infra-live/
   same settings in the same order, and none of them is about security: that is the same everywhere.
 - **Secrets are a layer of their own**, because somebody must store the values before the database can be made.
 - **What serves the whole account is not here.** GuardDuty, Config, CloudTrail, Security Hub and `account-settings/*` are a project of
-  the platform team, once for each account and Region: the pattern [`account`](../patterns/account/README.md). See [layers of a project](module-standard/01-layers.md#layers-of-a-project).
+  the platform team, once for each account and Region: the blueprint [`account`](../blueprints/account/README.md). See [layers of a project](module-standard/01-layers.md#layers-of-a-project).
 
 ## State and accounts
 
@@ -53,13 +53,13 @@ config = {
 
 `env.hcl` of each environment has its `account_id` and `region`, so every mix works:
 
-| You want | `patterns/new.py` |
+| You want | `blueprints/new.py` |
 | --- | --- |
 | Everything in one account and one Region | `--envs dev,uat,prod --region eu-west-1 --accounts 111122223333` |
 | One account, each environment in its own Region | `--envs dev@eu-west-1,prod@eu-central-1 --accounts 111122223333` |
 | One environment in two Regions | `--envs dev,prod@eu-west-1,prod@us-east-1`. The second one gets the folder `envs/prod-us-east-1` and its own domain name |
 | An account for each group of environments | `--accounts dev=111122223333,prod=444455556666` |
-| Accounts and Regions **that work together**: a shared network, one place for logs and backups, the same data in two Regions | The pattern [`many-accounts`](../patterns/many-accounts/README.md), with `--second-region` |
+| Accounts and Regions **that work together**: a shared network, one place for logs and backups, the same data in two Regions | The blueprint [`many-accounts`](../blueprints/many-accounts/README.md), with `--second-region` |
 
 The first four are separate copies: they share no network and no data.
 
@@ -69,7 +69,7 @@ The first four are separate copies: they share no network and no data.
 | --- | --- |
 | One account, or a profile for each | `AWS_PROFILE=shop-prod terragrunt apply`. Make the profiles once with `aws configure sso` |
 | One login for several accounts | `deploy_role_arn = "arn:aws:iam::<account>:role/<role>"` in `env.hcl`. Terragrunt takes this role first, also to read outputs of a folder in another account. The role must trust your login |
-| A pipeline | A role without keys: `pipelines` of the pattern [`account`](../patterns/account/README.md) |
+| A pipeline | A role without keys: `pipelines` of the blueprint [`account`](../blueprints/account/README.md) |
 
 Never write an access key into a file: it never expires, and the file is in Git.
 

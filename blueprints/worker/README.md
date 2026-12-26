@@ -1,4 +1,4 @@
-# Worker pattern
+# Worker blueprint
 
 Work in the background: a new file in a bucket, a message of another app or a schedule becomes a job, and a function does it. **It costs
 almost nothing while there is no work.** A job that fails five times is kept aside, and you get an alarm.
@@ -60,6 +60,6 @@ whether schedules run. **The same everywhere:** encryption with your keys, priva
 | A container of your own, jobs longer than 15 minutes, or much memory | [`compute/batch`](../../modules/aws/compute/batch/README.md). Its input `events` starts one job for each new file, `schedules` at a time. It costs nothing while idle, and AWS stops no job that runs, except with `spot` |
 | Many short messages all day, in a container | [`compute/ecs`](../../modules/aws/compute/ecs/README.md) with `scaling.queue`. AWS may stop a copy while it works, after 2 minutes at most |
 | Several steps with decisions and waiting | [`integration/step-functions`](../../modules/aws/integration/step-functions/README.md) between the queue and the functions |
-| Work for tables and reports | The pattern [`data-lake`](../data-lake/README.md) |
+| Work for tables and reports | The blueprint [`data-lake`](../data-lake/README.md) |
 
 Nothing of this has run in AWS yet. The check applies every layer of every environment with mock answers.

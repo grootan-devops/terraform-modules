@@ -51,7 +51,7 @@ AWS makes many resources again.** So changing `?ref=` is not enough. OneUptime h
 
 ### Recommended
 
-- Start new projects with [`patterns/`](patterns/README.md): `patterns/new.py` makes one for all environments.
+- Start new projects with [`blueprints/`](blueprints/README.md): `blueprints/new.py` makes one for all environments.
 - Use the lock file of S3 (`use_lockfile = true`) in place of the DynamoDB table.
 
 ### Verify

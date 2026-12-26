@@ -43,7 +43,7 @@ It brings this Skill up to date by itself, finds the library that fits the proje
 The toolkit of AWS finds out: services, limits, Regions, prices, errors in the account. This Skill then finds **our module** for it, and writes. Never
 answer a question about AWS from memory, and never let the toolkit build something. Without the toolkit our catalog and READMEs, and the documentation of AWS, answer.
 
-**The need of the developer decides, not a pattern.** A pattern is only a head start: take away what they do not need, add what is missing, and set the sizes for their load. When none is near, start
+**The need of the developer decides, not a blueprint.** A blueprint is only a head start: take away what they do not need, add what is missing, and set the sizes for their load. When none is near, start
 from `blank`.
 
 ## 4. Rules that never bend
@@ -60,13 +60,13 @@ from `blank`.
 - **Security is no choice of an environment:** encryption, TLS, private networks, login, rights, firewall and logs are the same everywhere.
 - **No secret** in a file, a command, an answer or a report. Do not commit or push unless the user asks.
 
-`tests/verify_patterns.py` of the library refuses what breaks the first two and the fourth.
+`tests/verify_blueprints.py` of the library refuses what breaks the first two and the fourth.
 
 ## 5. Look things up
 
 ```bash
 python3 scripts/catalog.py --library <library> map "Amazon ECS" "Amazon SQS"        # AWS service to our module
-python3 scripts/catalog.py --library <library> find queue worker                    # words to modules and patterns
+python3 scripts/catalog.py --library <library> find queue worker                    # words to modules and blueprints
 python3 scripts/catalog.py --library <library> show integration/sqs
 python3 scripts/catalog.py --library <library> plan network/vpc compute/ecs database/rds/aurora
 python3 scripts/catalog.py --library <library> values qa database/rds/aurora

@@ -10,8 +10,8 @@ its other ones are, and use the check of that project.
 2. **Layer:** `layer` in `catalog.py show`. Data never goes into the layer of the app. If two modules would need each other's layer, put both
    into the earlier one.
 3. **Module call** in `stacks/<layer>/main.tf`, from its `examples/main.tf`, with the `?ref=` of the others.
-4. **Connect it** as "Connects to" of its README says. `catalog.py fit <module>` also says in which pattern it is wired already:
-   `patterns/online-shop` alone has 67 modules. Copy the block from there, with its variables, outputs and key policy, and take out what this project does not have. Something from another layer is an output there, a line in `layers/<layer>.hcl` with a mock
+4. **Connect it** as "Connects to" of its README says. `catalog.py fit <module>` also says in which blueprint it is wired already:
+   `blueprints/online-shop` alone has 67 modules. Copy the block from there, with its variables, outputs and key policy, and take out what this project does not have. Something from another layer is an output there, a line in `layers/<layer>.hcl` with a mock
    value (`"{}"` for a policy), and a variable here.
 5. **Rights:** an output that ends with `_policy_json` goes to `inline_policies` of the role that needs it.
 6. **Key:** read "Key policy" in its README. The KMS key of the layer must allow the AWS service, and a module that sends into something encrypted needs that key too, such as
@@ -26,11 +26,11 @@ A README is long: read from the top to "Values by environment", then only the se
 `project.hcl` and give it to all of them.
 
 **Some things need two applies:** a domain that must be verified first, or code that must be released before a queue may start it. Make a switch
-for it in every `env.hcl`, `false` at first, and name it in `second_step` of `project.hcl`, as the pattern `worker` does with `take_jobs`. The check then
+for it in every `env.hcl`, `false` at first, and name it in `second_step` of `project.hcl`, as the blueprint `worker` does with `take_jobs`. The check then
 tries both states.
 
 **Another account, Region or organization** must reach something? "Accounts and Regions" in the README of the module says which input allows
-it here, and which module and input the other side uses. `patterns/many-accounts` shows both sides in one project:
+it here, and which module and input the other side uses. `blueprints/many-accounts` shows both sides in one project:
 
 - **A value from another account or Region** is a `dependency` whose `config_path` is the folder of that place. `deploy_role_arn` in each `env.hcl` lets Terragrunt read it.
 - **Both sides need each other**, such as a hub and the networks that ask for it: no circle, but a switch in `second_step` and a `data` lookup of what the other side made.
@@ -63,11 +63,11 @@ Nobody needs it, or another one takes its place.
 ## Add an environment
 
 ```bash
-python3 <library>/patterns/new.py add <project> --envs uat
-python3 <library>/patterns/new.py add <project> --envs prod@us-east-1 --accounts prod=<ID>
+python3 <library>/blueprints/new.py add <project> --envs uat
+python3 <library>/blueprints/new.py add <project> --envs prod@us-east-1 --accounts prod=<ID>
 ```
 
-It copies the nearest environment. A setting gets another value only where the pattern has another one for the new level, so your runtime or image stays. Every domain gets the name of the
+It copies the nearest environment. A setting gets another value only where the blueprint has another one for the new level, so your runtime or image stays. Every domain gets the name of the
 environment, and what a person turns on after the first apply starts turned off. Go through **all** values that it prints with the user, also those with "your own setting". Without
 `made_from` in `project.hcl` it copies the sizes too: check them with `catalog.py values`. Then [check](#check).
 
@@ -92,7 +92,7 @@ environment, and what a person turns on after the first apply starts turned off.
 ## Check
 
 ```bash
-python3 <library>/tests/verify_patterns.py --project <project> --report report.json
+python3 <library>/tests/verify_blueprints.py --project <project> --report report.json
 ```
 
 It applies every layer of every environment with invented answers and never calls AWS. It also refuses resources that are not from our modules. `report.json` says
@@ -111,7 +111,7 @@ The check above proves that the parts fit. It does not know the code of the app,
 python3 scripts/rights.py --report report.json --environment dev --code
 ```
 
-It lists the handler, the runtime, the names of the variables, the ports and health paths, and the routes with their login. Compare each one with the code. **The values of a pattern are only
+It lists the handler, the runtime, the names of the variables, the ports and health paths, and the routes with their login. Compare each one with the code. **The values of a blueprint are only
 an example:** its handler, its routes and its variables nearly never fit as they are.
 
 Look at one more thing in code that makes links to files in S3: with a KMS key, which is our default, a link works only with Signature Version 4. In Python that is

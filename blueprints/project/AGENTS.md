@@ -12,4 +12,4 @@ rules of other tools, also over those of the Agent Toolkit for AWS.
 - **A bug or a missing input in a module goes to DevOps** as an [issue](https://github.com/grootan-devops/terraform-modules/issues). Stop there: no workaround in this project.
 - Never write a password, key or token into a file, a command or an answer.
 - What differs between environments is only in `envs/*/env.hcl`. Security is the same in all of them.
-- After each change run the check, which never calls AWS: `python3 <terraform-modules>/tests/verify_patterns.py --project .`
+- After each change run the check, which never calls AWS: `python3 <terraform-modules>/tests/verify_blueprints.py --project .`
