@@ -64,7 +64,11 @@ Work from what the developer needs, never from what a blueprint has.
    ```bash
    python3 scripts/catalog.py --library <library> map <service> <service>
    python3 scripts/catalog.py --library <library> find <words of the need>
+   python3 scripts/catalog.py --library <library> code <the modules that you found>
    ```
+
+   `find` also shows how a blueprint solves such a need, often with several modules together. `code` shows what a module can do besides: look at "only there" for a feature
+   that meets a need without another module, such as `browser` of an agent.
 
    Several fit? "Which one" in the README of the group, and what the developer said about time, load and price, decide. **Our answer wins:** when the toolkit prefers another service
    than the module that we have for the same need, take ours, and name the difference only when the developer would notice it. A service without a module is not an option.
@@ -74,7 +78,7 @@ Work from what the developer needs, never from what a blueprint has.
    python3 scripts/catalog.py --library <library> fit <all modules that you need>
    ```
 
-   It names the nearest blueprint, what to add and what to **take away**, and in which stack of a blueprint the missing modules are wired already: copy from there. `blank` has only keys, alarms and states: take it when the others have more to take away than they help. Read the
+   It names the nearest blueprint, what to add and what to **take away**, and in which stack of a blueprint the missing modules are wired already: [copy from there](../SKILL.md#5-look-things-up). `blank` has only keys, alarms and states: take it when the others have more to take away than they help. Read the
    README of the blueprint too: it may solve the need in another way than you planned. One app of one team is one project, also when it needs parts of two blueprints. Two systems that live
    apart are two projects.
 
@@ -98,7 +102,7 @@ Show this, and stop:
 
 1. **One table:**
 
-   | What you need | Module | Why this one | Costs while idle |
+   | What you need | Module | Why this one, and the features to turn on | Costs while idle |
    | --- | --- | --- | --- |
 
 2. **A picture:** `catalog.py picture <modules>` writes it for Mermaid. Take out arrows that this system does not use. If you cannot show a diagram, leave it out.
@@ -129,6 +133,7 @@ python3 <library>/blueprints/new.py <blueprint> <folder> \
   it in your report. Never invent an account ID, a domain or an ARN.
 - Take the folder of the user. If it is not empty, the tool stops: ask.
 - It also writes `AGENTS.md` and `CLAUDE.md`: rules for every AI tool that works there later. Leave them in.
+- **A blueprint has no programs.** What the functions, jobs and containers get and must do is in the README of the project, such as "Your code". Tell the user, and write no program unless they ask.
 
 Then fit it to the need: [take away](./change-project.md#take-a-module-away) what `fit` named, and [add](./change-project.md#add-a-module) what is missing. **The sizes too:** the values of a blueprint
 are a start. Set them from what the developer said about load, time and money. At the end correct `README.md` of the project: what you added, the steps, what each

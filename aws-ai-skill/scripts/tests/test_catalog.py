@@ -187,6 +187,55 @@ class CatalogTests(unittest.TestCase):
         self.assertIn("  blueprints/worker/stacks/app: integration/sqs", text, "blank is the nearest, and worker shows how the queue is wired")
         self.assertNotIn("wired in", self.ask("fit", "integration/sqs", "compute/app")[1])
 
+    def write_code(self):
+        """A queue that a blueprint wires, and its example with one more input."""
+        call = 'module "jobs" {\n  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sqs?ref=<version>"\n\n%s}\n'
+        wired = "  name        = \"jobs\"\n  kms_key_arn = module.key.arn\n\n  # How long a job may take.\n  timeout = var.timeout\n"
+        files = {
+            "blueprints/worker/project.hcl": "locals {\n}\n",
+            "blueprints/worker/stacks/app/main.tf": "locals {\n}\n\n" + call % wired,
+            "blueprints/worker/stacks/data/main.tf": call % '  name        = "other"\n  kms_key_arn = module.key.arn\n',
+            "modules/aws/integration/sqs/examples/main.tf": call % '  name    = "jobs"\n  timeout = 30\n\n  redrive = {\n    count = 3\n  }\n',
+            "modules/aws/integration/sqs/variables.tf": "".join(
+                f'variable "{name}" {{\n  default = null\n}}\n' for name in ("name", "kms_key_arn", "timeout", "redrive", "fifo")),
+        }
+        for name, text in files.items():
+            (self.library / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.library / name).write_text(text)
+
+    def test_code_says_what_a_blueprint_and_what_only_the_example_shows(self):
+        self.write_code()
+        code, text = self.ask("code", "integration/sqs")
+        self.assertEqual(code, 0)
+        self.assertIn("  blueprints/worker/stacks/app/main.tf:4: kms_key_arn, timeout\n  and 1 more, with the same inputs", text)
+        self.assertIn("example: modules/aws/integration/sqs/examples/main.tf:1\n  only there: redrive\nonly in the README: fifo", text)
+        self.assertIn("nowhere. Take its example", self.ask("code", "compute/app")[1])
+
+    def test_code_shows_the_text_of_an_input(self):
+        self.write_code()
+        text = self.ask("code", "integration/sqs", "--input", "timeout", "redrive", "fifo")[1]
+        self.assertIn("# blueprints/worker/stacks/app/main.tf:4\n  timeout = var.timeout\n# modules/aws/integration/sqs/examples/main.tf:1\n  timeout = 30\n", text)
+        self.assertIn("  redrive = {\n    count = 3\n  }\n# fifo: no blueprint and no example has it", text)
+        self.assertIn("  kms_key_arn = module.key.arn\n#", self.ask("code", "integration/sqs", "--input", "kms_key_arn", "fifo")[1], "without the comment of the next input")
+        self.assertEqual(self.ask("code", "integration/sqs", "--input", "color")[0], 1)
+
+    def test_find_shows_how_a_blueprint_solves_a_need(self):
+        readme = self.library / "blueprints/shop/README.md"
+        readme.parent.mkdir(parents=True)
+        readme.write_text("# Shop\n\nText.\n\n| # | Story | Modules |\n| --- | --- | --- |\n| 1 | **Pay:** the card is charged later | `sqs`, `app` |\n\n"
+                          "| You need | Add |\n| --- | --- |\n| Many parcels | [`integration/sqs`](x). Its input `app` |\n\n| Layer | Needs |\n| --- | --- |\n| parcels | `kms` |\n")
+        self.assertIn("  shop: integration/sqs, compute/app  (Pay: the card is charged later)", self.ask("find", "charge", "the", "card")[1])
+        text = self.ask("find", "parcels")[1]
+        self.assertIn("  shop: integration/sqs  (Many parcels)", text, "a word next to a link is an input and no module")
+        self.assertNotIn("security/kms  (", text, "a table that does not say what to take")
+        self.assertNotIn("A blueprint solves", self.ask("find", "card", "blue", "green", "queue")[1], "one word of four is too little")
+
+    def test_find_reads_the_list_of_blueprints(self):
+        for name, text in (("web/README.md", "# Web\n\nText.\n"), ("README.md", "| You build | Blueprint | It has |\n| --- | --- | --- |\n| Photos of guests | [`web`](web/README.md) | S3 |\n")):
+            (self.library / "blueprints" / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.library / "blueprints" / name).write_text(text)
+        self.assertIn("blueprint web:", self.ask("find", "photos")[1])
+
     def test_an_error_leads_to_the_readme(self):
         for name, row in (("compute/app", "| `exec format error` | Wrong processor | Build it again |"),
                           ("integration/sqs", "| `AccessDenied` on the queue | No right | Add the policy |")):

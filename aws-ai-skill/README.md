@@ -42,7 +42,7 @@ branch, is never touched. When you changed a copied folder, your files are kept 
 | [`references/change-project.md`](./references/change-project.md) | Modules, environments, releases, the check, rights |
 | [`references/run-project.md`](./references/run-project.md) | First start, plans, errors |
 | `scripts/start.py` | Update, library, tools |
-| `scripts/catalog.py` | AWS service to module, search, values, pictures, errors, what a release changes |
+| `scripts/catalog.py` | AWS service to module, search, where to copy a module from, values, pictures, errors, what a release changes |
 | `scripts/rights.py`, `scripts/plan.py`, `scripts/first_start.py` | Compare rights, explain a plan, commands before the first start |
 
 Check of the Skill: `python3 -m unittest discover -s aws-ai-skill/scripts/tests`.

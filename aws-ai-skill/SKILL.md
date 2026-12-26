@@ -66,14 +66,26 @@ from `blank`.
 
 ```bash
 python3 scripts/catalog.py --library <library> map "Amazon ECS" "Amazon SQS"        # AWS service to our module
-python3 scripts/catalog.py --library <library> find queue worker                    # words to modules and blueprints
+python3 scripts/catalog.py --library <library> find queue worker                    # words of the need to modules, and how a blueprint solves it
 python3 scripts/catalog.py --library <library> show integration/sqs
 python3 scripts/catalog.py --library <library> plan network/vpc compute/ecs database/rds/aurora
 python3 scripts/catalog.py --library <library> values qa database/rds/aurora
+python3 scripts/catalog.py --library <library> code database/rds/aurora             # where to copy it from
+python3 scripts/catalog.py --library <library> code database/rds/aurora --input proxy endpoints  # the text of these inputs
 ```
 
-Then read the README and `examples/main.tf` of the modules that you really use, at `<library>`. Exit code 2 means that this release has no catalog: read
-the READMEs, and offer the user the newest release.
+**For each module use both, the blueprint and the example.** `code` names them:
+
+| Take from | What | Why |
+| --- | --- | --- |
+| The **blueprint** | The call, how it is connected, its key policy, variables, and the values of each environment | It works together with the other modules, and is checked for dev to prod |
+| The **example** of the module, `examples/main.tf` | A feature that the need asks for and no blueprint has | It shows nearly every feature of one module, checked too |
+| The **README** of the module | What an input means, limits, "Key policy", "Connects to", and what neither of them has | It decides when they differ |
+
+Read the example before you say that a module cannot do something. **Never copy an example as a whole:** it turns on everything, for one invented prod.
+Leave out its features that nobody asked for, its `provider` blocks, and every fixed name, account, Region and ARN. A module that no blueprint wires comes from its example.
+
+Exit code 2 means that this release has no catalog: read the READMEs, and offer the user the newest release.
 
 How a project is built (layers, states, pinning, secrets) is in `docs/terragrunt.md` and `docs/consumption.md` of the library. Keep the
 layout, the names and the states of a project that exists, unless the user asks for another one.
@@ -90,9 +102,9 @@ For a bug, a missing input or output, or a service without a module. Write it re
 **Until then:** <what in the project waits for it>
 ```
 
-Take out account IDs, names of customers, domains, addresses and everything secret. Show it to the user. After their yes, send it with
-`gh issue create --repo grootan-devops/terraform-modules --title "<module>: <problem>" --body-file <file>`, or let them send it. Until there is a new release,
-that part of the project waits: tell the user so.
+Take out account IDs, names of customers, domains, addresses and everything secret. Show it to the user. **They send it by mail** to `platform-engineering@grootan.com` with the subject
+`[BUG][terraform-modules] <module>: <problem>`, as [CONTRIBUTING.md](https://github.com/grootan-devops/terraform-modules/blob/main/CONTRIBUTING.md) says. The repository is public and takes no
+issues. Until there is a new release, that part of the project waits: tell the user so.
 
 ## Finish
 

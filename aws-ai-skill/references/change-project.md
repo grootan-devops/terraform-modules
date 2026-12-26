@@ -9,10 +9,13 @@ its other ones are, and use the check of that project.
    costs while idle. Wait for a yes.
 2. **Layer:** `layer` in `catalog.py show`. Data never goes into the layer of the app. If two modules would need each other's layer, put both
    into the earlier one.
-3. **Module call** in `stacks/<layer>/main.tf`, from its `examples/main.tf`, with the `?ref=` of the others.
-4. **Connect it** as "Connects to" of its README says. `catalog.py fit <module>` also says in which blueprint it is wired already:
-   `blueprints/online-shop` alone has 67 modules. Copy the block from there, with its variables, outputs and key policy, and take out what this project does not have. Something from another layer is an output there, a line in `layers/<layer>.hcl` with a mock
+3. **Module call** in `stacks/<layer>/main.tf`, with the `?ref=` of the others. `catalog.py code <module>` says where to copy it from: the call from a blueprint, with its variables, outputs and
+   key policy, and [a feature that only the example has](../SKILL.md#5-look-things-up) from there. Take out what this project does not have.
+4. **Connect it** as "Connects to" of its README says. Something from another layer is an output there, a line in `layers/<layer>.hcl` with a mock
    value (`"{}"` for a policy), and a variable here.
+   - **Who calls a function gets `alias_arn`**, the released version. `arn` is the newest code, and only for policies.
+   - `Error: Cycle` means that both sides wait for each other. The README of one of them says which ARN to write by its name.
+   - `Invalid for_each argument` or `Invalid count argument`, "cannot be determined until apply", is a [bug of the module](../SKILL.md#report-to-devops). No `-target`.
 5. **Rights:** an output that ends with `_policy_json` goes to `inline_policies` of the role that needs it.
 6. **Key:** read "Key policy" in its README. The KMS key of the layer must allow the AWS service, and a module that sends into something encrypted needs that key too, such as
    `target_kms_key_arns` of a bus. The check finds a role without any key and a log group that the key does not allow, and nothing else of this kind.
@@ -51,13 +54,14 @@ Nobody needs it, or another one takes its place.
    | `stacks/` | The module call, and what only it used: variables, outputs, locals, rights in `inline_policies`, statements in the key policy, security groups and their rules, secrets, add-ons, alarms, widgets, words in descriptions |
    | `layers/*.hcl` | The `dependency`, its mocks and the inputs |
    | `project.hcl`, **every** `env.hcl` | Settings, entries in `second_step`, switches |
-   | `code/` | Functions and callers, volumes in Kubernetes files, scripts, files that somebody uploads |
+   | The code of the app, when it is there | Functions and callers, volumes in Kubernetes files, scripts, files that somebody uploads |
 
-4. A layer that is empty now goes too: its folder in `stacks/` and in each `envs/*/`, and its file in `layers/`.
-5. **Something that closes a door stays**, such as a rule that answers 403 for a path, until the app has no such path any more. Say that you left it, and why.
-6. **Does the app now get invented, old or no data?** Say that first: it matters more than the list of files.
-7. **Never take away** for less money: encryption, the firewall of something public, logs, alarms in prod, private networks. Make them smaller, or choose another service.
-8. [Check it](#check) and correct `README.md`. The check names variables, settings and mocks that nobody uses. It does not see a security group, an output or code that nobody needs. In
+4. **Does only one setting go, and the module stays?** Read "Lifecycle" in its README: some settings stay on in AWS until you set them to `false`, and may cost money.
+5. A layer that is empty now goes too: its folder in `stacks/` and in each `envs/*/`, and its file in `layers/`.
+6. **Something that closes a door stays**, such as a rule that answers 403 for a path, until the app has no such path any more. Say that you left it, and why.
+7. **Does the app now get invented, old or no data?** Say that first: it matters more than the list of files.
+8. **Never take away** for less money: encryption, the firewall of something public, logs, alarms in prod, private networks. Make them smaller, or choose another service.
+9. [Check it](#check) and correct `README.md`. The check names variables, settings and mocks that nobody uses. It does not see a security group, an output or code that nobody needs. In
    `catalog.py picture --project <project>` look at each box that you do not know: a group of settings such as `security_group_ids` draws an arrow also to somebody who does not use it.
 
 ## Add an environment

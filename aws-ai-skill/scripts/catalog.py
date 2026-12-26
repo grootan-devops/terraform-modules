@@ -4,7 +4,7 @@
 The library writes modules/aws/catalog.json from its READMEs: what each module is for, what it
 connects to, what it costs while nobody uses it, and which values fit which environment.
 
-    python3 catalog.py --library <path> find queue worker      modules whose text has a word
+    python3 catalog.py --library <path> find queue worker      modules whose text has a word, and how a blueprint solves such a need
     python3 catalog.py --library <path> show compute/ecs       one or more modules in short
     python3 catalog.py --library <path> plan network/vpc compute/ecs database/rds/aurora
                                                                how these fit together, what is missing
@@ -13,6 +13,8 @@ connects to, what it costs while nobody uses it, and which values fit which envi
                                                                the module of an AWS service, or what to take in its place
     python3 catalog.py --library <path> fit compute/lambda integration/sqs
                                                                the blueprint that is the nearest start, what to add and what to take away
+    python3 catalog.py --library <path> code compute/lambda [--input network failures]
+                                                               where a blueprint wires a module, what only its example shows, and the text of an input
     python3 catalog.py --library <path> picture network/vpc compute/ecs
     python3 catalog.py --library <path> picture --project .    a Mermaid diagram of modules, or of a project
     python3 catalog.py --library <path> problem "exec format error" [--project .]
@@ -49,15 +51,24 @@ def top(path: str) -> str:
     return re.split(r"[.\[]", path)[0]
 
 
+# They are in every sentence and say nothing about the need.
+SMALL_WORDS = set("a an and are as at be by can do every for from has have i in into is it its me my need needs of on one or our so that the their them they this to us want we when who with you your".split())
+
+
+def stems_of(phrases: List[str]) -> List[str]:
+    """The words that say something. "photos" also finds "photo", and "uploads" finds "upload"."""
+    words = [word for phrase in phrases for word in re.findall(r"[a-z0-9]+", phrase.lower())]
+    words = [word for word in dict.fromkeys(words) if word not in SMALL_WORDS] or words
+    return [word[:-1] if len(word) > 3 and word.endswith("s") else word for word in words]
+
+
 def find(catalog: Dict, phrases: List[str], blueprints: Optional[Dict[str, str]] = None) -> List[str]:
     """Modules and blueprints with most of the words first. A phrase in quotes is several words."""
-    words = [word for phrase in phrases for word in re.findall(r"[a-z0-9]+", phrase.lower())]
     texts = {f"blueprint {name}": text.lower() for name, text in (blueprints or {}).items()}
     for name, module in catalog["modules"].items():
         uses = " ".join(row["for"] for row in module.get("connects_to", []))
         texts[name] = f"{name} {module.get('title', '')} {module.get('summary', '')} {module.get('create', '')} {uses}".lower()
-    # "photos" also finds "photo", and "uploads" finds "upload".
-    stems = [word[:-1] if len(word) > 3 and word.endswith("s") else word for word in words]
+    stems = stems_of(phrases)
     scores = []
     for name, text in texts.items():
         hits = [min(3, text.count(stem)) + 3 * (stem in name) for stem in stems]
@@ -67,13 +78,52 @@ def find(catalog: Dict, phrases: List[str], blueprints: Optional[Dict[str, str]]
 
 
 def blueprint_texts(library: str) -> Dict[str, str]:
-    """Name of each blueprint to its title and the first text of its README."""
+    """Name of each blueprint to its title, the first text of its README, and its line in the list of all."""
     folder = Path(library).expanduser() / "blueprints"
+    listed = (folder / "README.md").read_text(encoding="utf-8") if (folder / "README.md").is_file() else ""
     texts = {}
     for path in sorted(folder.glob("*/README.md")):
         parts = path.read_text(encoding="utf-8").split("\n\n")
-        texts[path.parent.name] = " ".join(" ".join(parts[:2]).split())
+        line = re.search(rf"(?m)^\| (.*) \| \[`{path.parent.name}`\]\([^)]*\) \| (.*) \|$", listed)
+        texts[path.parent.name] = " ".join(" ".join([*parts[:2], *(line.groups() if line else ())]).split())
     return texts
+
+
+def full_name(catalog: Dict, short: str) -> Optional[str]:
+    """Path of a module that a README names in short, such as aurora or s3/table."""
+    found = [name for name in catalog["modules"] if name == short or name.endswith(f"/{short}")]
+    # sns is the topic, and not the settings of the account for it.
+    found = [name for name in found if not name.startswith("account-settings/")] or found
+    return found[0] if len(found) == 1 else None
+
+
+def needs(catalog: Dict, library: str) -> List[Tuple[str, str, List[str]]]:
+    """(blueprint, need, its modules) from each table of a blueprint that says what to take for a need."""
+    found = []
+    for path in sorted((Path(library).expanduser() / "blueprints").glob("*/README.md")):
+        for table in re.findall(r"(?m)(?:^\|.*\|$\n?)+", path.read_text(encoding="utf-8")):
+            rows = [[cell.strip() for cell in re.split(r"(?<!\\)\|", line.strip()[1:-1])] for line in table.splitlines()]
+            column = next((place for place, title in enumerate(rows[0]) if title in ("Modules", "Take", "Add")), None)
+            for row in rows[2:] if column else ():
+                # A cell with links names its modules there. Other words in backticks are inputs then.
+                shorts = re.findall(r"\[`([\w/-]+)`\]\(", row[column]) or re.findall(r"`([\w/-]+)`", row[column])
+                names = [full_name(catalog, short) for short in shorts]
+                names = [name for name in dict.fromkeys(names) if name]
+                if names:
+                    text = " ".join(cell for cell in row[:column] if not cell.isdigit() and "](" not in cell)
+                    found.append((path.parent.name, text.replace("**", ""), names))
+    return found
+
+
+def solved(catalog: Dict, library: str, phrases: List[str]) -> List[Tuple[str, str, List[str]]]:
+    """The needs of the blueprints that are most like this one. At least half of the words must be there."""
+    stems = stems_of(phrases)
+    scores = []
+    for place, (blueprint, text, names) in enumerate(needs(catalog, library)):
+        hits = sum(1 for stem in stems if re.search(rf"\b{re.escape(stem)}", text.lower()))
+        if hits and 2 * hits >= len(stems):
+            scores.append((-hits, place, (blueprint, text, names)))
+    return [row for _, _, row in sorted(scores)]
 
 
 def level(catalog: Dict, environment: str) -> Optional[str]:
@@ -433,6 +483,69 @@ def wired_in(library: str, wanted: List[str]) -> Dict[str, List[str]]:
     return found
 
 
+def arguments(body: str) -> Dict[str, str]:
+    """Input to its text in a module call. terraform fmt puts each one at two spaces."""
+    marks = list(re.finditer(r"(?m)^  (\w+)\s*=", body))
+    ends = [mark.start() for mark in marks[1:]] + [len(body)]
+    return {mark.group(1): re.sub(r"(\n\s*#[^\n]*)+$", "", body[mark.start():end].rstrip()) for mark, end in zip(marks, ends)}
+
+
+def calls_of(library: str, module: str) -> Tuple[List[Tuple[str, Dict[str, str]]], List[Tuple[str, Dict[str, str]]]]:
+    """(calls in blueprints, calls in the example of the module), each as (file:line, inputs). The smallest blueprint first."""
+    base = Path(library).expanduser()
+
+    def read(path: Path) -> List[Tuple[str, Dict[str, str]]]:
+        text = path.read_text(encoding="utf-8")
+        known = inputs_of(library, module) or {}
+        return [
+            (f'{path.relative_to(base).as_posix()}:{text.count(chr(10), 0, text.index(f'module "{label}" {{')) + 1}',
+             {name: value for name, value in arguments(body).items() if name in known})
+            for label, (name, body) in calls_in(text).items() if name == module
+        ]
+
+    folders = [path.parent for path in (base / "blueprints").glob("*/project.hcl")]
+    size = {folder: len({name for names in modules_of(str(folder)).values() for name in names}) for folder in folders}
+    order = sorted(folders, key=lambda folder: (folder.name in NO_START, size[folder], folder.name))
+    example = base / "modules/aws" / module / "examples/main.tf"
+    return ([call for folder in order for path in sorted(folder.glob("stacks/*/*.tf")) for call in read(path)],
+            read(example) if example.is_file() else [])
+
+
+# Every call has them, so they tell nothing.
+EVERYWHERE = {"application", "environment", "name", "tags"}
+
+
+def code(library: str, module: str, wanted: Optional[List[str]] = None) -> List[str]:
+    """Where to copy a module from: its wiring from a blueprint, a feature from its example. With wanted: the text of these inputs."""
+    wired, shown = calls_of(library, module)
+    if wanted:
+        lines = [f"## {module}"]
+        for name in wanted:
+            for calls in (wired, shown):
+                # The longest text shows the most of it.
+                place, text = max(((place, values[name]) for place, values in calls if name in values), key=lambda call: len(call[1]), default=("", ""))
+                lines += [f"# {place}", text] if place else []
+            if not any(name in values for _, values in (*wired, *shown)):
+                lines.append(f"# {name}: no blueprint and no example has it. Read the README")
+        return lines
+    used = {name for _, values in wired for name in values}
+    only = sorted({name for _, values in shown for name in values} - used - EVERYWHERE)
+    rest = sorted(set(inputs_of(library, module) or {}) - used - {name for _, values in shown for name in values} - EVERYWHERE)
+    lines = [f"## {module}", "wired in a blueprint:" if wired else "wired in a blueprint: nowhere. Take its example, and \"Connects to\" of its README"]
+    seen, more = set(), 0
+    for place, values in wired:
+        names = [name for name in values if name not in EVERYWHERE]
+        if seen and set(names) <= seen:
+            more += 1
+            continue
+        seen.update(names)
+        lines.append(f"  {place}: {', '.join(names)}")
+    lines += [f"  and {more} more, with the same inputs"] if more else []
+    lines.append(f"example: {shown[0][0] if shown else 'none'}")
+    lines += [f"  only there: {', '.join(only)}"] if only else []
+    return lines + ([f"only in the README: {', '.join(rest)}"] if rest else [])
+
+
 TROUBLE = {"you see", "what you see", "problem", "error", "symptom"}
 
 
@@ -536,6 +649,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     of_values = commands.add_parser("values")
     of_values.add_argument("environment")
     of_values.add_argument("modules", nargs="+")
+    of_code = commands.add_parser("code")
+    of_code.add_argument("modules", nargs="+")
+    of_code.add_argument("--input", nargs="+", default=[], help="show the text of these inputs")
     commands.add_parser("map").add_argument("services", nargs="+")
     of_picture = commands.add_parser("picture")
     of_picture.add_argument("modules", nargs="*")
@@ -578,11 +694,15 @@ def main(argv: Optional[List[str]] = None) -> int:
         texts = blueprint_texts(args.library)
         names = find(catalog, args.words, texts)
         for name in names[:12]:
-            text = texts[name[10:]] if name.startswith("blueprint ") else catalog["modules"][name].get("summary", "")
+            text = texts[name.partition(" ")[2]] if name.startswith("blueprint ") else catalog["modules"][name].get("summary", "")
             print(f"{name}: {text[:240]}")
-        if not names:
+        rows = solved(catalog, args.library, args.words)
+        if rows:
+            print("\nA blueprint solves something like this with:")
+            print("\n".join(f"  {blueprint}: {', '.join(modules)}  ({text})" for blueprint, text, modules in rows[:4]))
+        if not names and not rows:
             print("no module or blueprint has these words. Try others, such as the name of the AWS service", file=sys.stderr)
-        return 0 if names else 1
+        return 0 if names or rows else 1
 
     if args.command == "map":
         answers = [map_service(catalog, service) for service in args.services]
@@ -611,6 +731,16 @@ def main(argv: Optional[List[str]] = None) -> int:
             print(f"\nWhat {starts[0][0]} does not have is wired in these places. Copy the block from there, with its variables, outputs and key policy:")
             print("\n".join(f"  {place}: {', '.join(modules)}" for place, modules in places.items()))
         return 0 if starts else 1
+    if args.command == "code":
+        wrong = [name for name in args.input if not any(name in (inputs_of(args.library, module) or {}) for module in args.modules)]
+        if wrong:
+            print(f"no such input: {', '.join(wrong)}", file=sys.stderr)
+            return 1
+        for module in args.modules:
+            own = [name for name in args.input if name in (inputs_of(args.library, module) or {})]
+            if own or not args.input:
+                print("\n".join([*code(args.library, module, own), ""]))
+        return 0
     if args.command == "plan":
         print("\n".join(plan(catalog, args.modules)))
     for name in args.modules if args.command in ("show", "values") else ():
