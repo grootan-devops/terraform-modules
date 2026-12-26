@@ -321,6 +321,26 @@ class RebuiltModuleStandardTests(unittest.TestCase):
         self.add("alarms.tf", 'module "alarms" {\n  source = "../../observability/cloudwatch/alarm"\n}\n')
         self.assertTrue(any("alarm_arns" in error for error in self.findings()))
 
+    def test_a_key_must_let_alerts_through(self):
+        topic = (
+            'module "topic" {\n  source      = "x//modules/aws/integration/sns?ref=1"\n  kms_key_arn = module.key.arn\n'
+            '  policy_statements = {\n    a = {\n      service_principals = ["events.amazonaws.com"]\n    }\n  }\n}\n'
+        )
+
+        def key(rules):
+            return f'module "key" {{\n  source = "x//modules/aws/security/kms?ref=1"\n\n  service_principals = {{\n{rules}  }}\n}}\n'
+
+        alarms = '    alarms = {\n      service         = "cloudwatch.amazonaws.com"\n      source_accounts = [local.account_id]\n    }\n'
+        good = '    alerts = {\n      service            = "events.amazonaws.com"\n      encryption_context = { "aws:sns:topicArn" = local.arn }\n    }\n'
+        loop = (
+            '    for service in ["cloudwatch", "events"] : service => {\n      service         = "${service}.amazonaws.com"\n'
+            '      source_accounts = [local.account_id]\n    }\n'
+        )
+        self.assertEqual(verify_modules.alert_key_errors(key(alarms + good) + topic), [])
+        for bad in (loop, good.replace('encryption_context = { "aws:sns:topicArn" = local.arn }', "source_accounts = [local.account_id]")):
+            self.assertEqual(len(verify_modules.alert_key_errors(key(alarms + bad if bad is not loop else bad) + topic)), 1)
+        self.assertEqual(verify_modules.alert_key_errors(key(loop)), [], "without a topic there is no alert")
+
     def test_standard_requires_name_variable(self):
         self.add("variables.tf", 'variable "application" {}\nvariable "environment" {}\n')
         self.assertTrue(any("'name'" in item for item in self.findings()))
@@ -428,6 +448,21 @@ class RebuiltModuleStandardTests(unittest.TestCase):
         names = verify_modules.own_answer("security/acm", "site", "  domain_name = local.site\n", text)[1]
         self.assertEqual(names["domain_validation_options"][0]["domain_name"], "www.example.com")
         self.assertIsNone(verify_modules.own_answer("network/waf", "web", '  scope = "regional"\n', text))
+
+    def test_no_tool_finds_a_login_for_aws(self):
+        environment = {"PATH": "/bin", "AWS_PROFILE": "mine", "AWS_SESSION_TOKEN": "x", "AWS_ACCESS_KEY_ID": "real", "TG_IAM_ASSUME_ROLE": "arn"}
+        verify_modules.without_aws(environment)
+        self.assertEqual(environment["PATH"], "/bin")
+        for name in ("AWS_PROFILE", "AWS_SESSION_TOKEN", "TG_IAM_ASSUME_ROLE"):
+            self.assertNotIn(name, environment)
+        self.assertEqual((environment["AWS_ACCESS_KEY_ID"], environment["AWS_ENDPOINT_URL"]), ("none", "http://127.0.0.1:9"))
+        self.assertEqual(verify_modules.os.environ["AWS_ENDPOINT_URL"], "http://127.0.0.1:9", "importing the check is enough")
+
+    def test_a_certificate_below_the_domain_of_each_environment_gets_an_answer(self):
+        text = 'variable "domain_name" {\n  default = "dev.example.com" "example.com"\n}\n'
+        answer = verify_modules.own_answer("security/acm", "vpn", '  domain_name = "vpn.${var.domain_name}"\n', text)[1]
+        self.assertEqual([item["domain_name"] for item in answer["domain_validation_options"]], ["vpn.dev.example.com", "vpn.example.com"])
+        self.assertEqual(verify_modules.own_answer("security/acm", "vpn", '  domain_name = "${local.x}.example.com"\n', text)[1], {})
 
     def test_example_sources_are_localised_only_in_the_scratch_copy(self):
         text = (

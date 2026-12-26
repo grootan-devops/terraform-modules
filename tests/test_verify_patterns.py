@@ -23,7 +23,8 @@ class PatternBase(unittest.TestCase):
         (self.pattern.parent / "README.md").write_text("[`web`](web/README.md)\n")
         (self.pattern / "project.hcl").write_text('locals {\n  application = "shop"\n}\n')
         (self.pattern / "layers").mkdir()
-        (self.pattern / "layers/app.hcl").write_text("inputs = {}\n")
+        (self.pattern / "layers/app.hcl").write_text("inputs = {\n" + "".join(
+            f"  {name} = local.env.{name}\n" for name in ("copies", "domain_name", "zones", "image", "cidr_block")) + "}\n")
         for name, copies in (("dev", 1), ("uat", 2), ("preprod", 2), ("prod", 3)):
             folder = self.pattern / "envs" / name
             folder.mkdir(parents=True)
@@ -67,9 +68,24 @@ class PatternTests(PatternBase):
     def test_a_wire_needs_a_real_output(self):
         (self.pattern / "layers/app.hcl").write_text("x = dependency.app.outputs.url\ny = dependency.app.outputs.name\n")
         (self.pattern / "stacks/app/outputs.tf").write_text('output "url" {}\n')
-        found = verify_patterns.static_checks(self.pattern)
+        found = [item for item in verify_patterns.static_checks(self.pattern) if "no layer uses" not in item]
         self.assertEqual(len(found), 1)
         self.assertIn("the stack app has no output 'name'", found[0])
+
+    def test_what_nobody_reads_any_more_is_found(self):
+        path = self.pattern / "project.hcl"
+        path.write_text('locals {\n  application = "shop"\n  prompt = "x"\n  base = "a"\n  url = "${local.base}/b"\n}\n')
+        for name in ("dev", "uat", "preprod", "prod"):
+            env = self.pattern / "envs" / name / "env.hcl"
+            env.write_text(env.read_text().replace("\n}\n", '\n  model = "x"\n}\n'))
+        path = self.pattern / "layers/app.hcl"
+        path.write_text(
+            'dependency "data" {\n  config_path = "../data"\n  mock_outputs = {\n    a = "1"\n    b = { c = 1 }\n    b = { c = 1 }\n  }\n}\n\n'
+            + path.read_text().replace("inputs = {\n", "inputs = {\n  b = dependency.data.outputs.b\n  url = local.project.url\n"))
+        found = "\n".join(verify_patterns.leftovers(self.pattern, "web"))
+        for text in ("no layer uses prompt", "no layer uses model", "has b twice", "has a, and no input takes it"):
+            self.assertIn(text, found)
+        self.assertEqual(len(found.splitlines()), 4, found)
 
     def test_security_is_no_choice(self):
         (self.pattern / "stacks/app/variables.tf").write_text('variable "enable_waf" {}\nvariable "tls_policy" {}\n')
@@ -95,9 +111,225 @@ class PatternTests(PatternBase):
         self.assertEqual(verify_patterns.stand_in("invoices"), "gatexxxx")
         self.assertEqual(verify_patterns.stand_in("app"), "gate")
 
+    def test_a_project_has_only_our_modules_of_one_release(self):
+        source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sqs?ref="
+        main = self.pattern / "stacks/app/main.tf"
+        main.write_text(f'module "queue" {{\n  source = "{source}4.0.0"\n}}\n')
+        self.assertEqual(verify_patterns.only_modules(self.pattern, "web"), [])
+        main.write_text(
+            f'module "queue" {{\n  source = "{source}4.0.0"\n}}\n\nmodule "old" {{\n  source = "{source}3.1.0"\n}}\n\n'
+            'module "other" {\n  source = "terraform-aws-modules/sqs/aws"\n}\n\nresource "aws_sqs_queue" "mine" {}\n'
+        )
+        (self.pattern / "stacks/app/fix_override.tf").write_text('module "queue" {}\n')
+        found = "\n".join(verify_patterns.only_modules(self.pattern, "web"))
+        for text in ("aws_sqs_queue.mine", "terraform-aws-modules", "3.1.0, 4.0.0", "override file"):
+            self.assertIn(text, found)
+        self.assertIn("aws_sqs_queue.mine", "\n".join(verify_patterns.shape_checks(self.pattern, "web")))
+
+    def test_a_layer_gets_the_real_policy_of_the_layer_before(self):
+        text = (
+            'dependency "data" {\n  mock_outputs = {\n    connect_policy_json = "{}"\n'
+            '    bucket              = { name = "x", writer_policy_json = "{}" }\n    more = {\n      reader_policy_json = "{}"\n    }\n  }\n}\n'
+        )
+        marked = verify_patterns.mark_policies(text)
+        places = [mark.replace("\\", "") for mark in verify_patterns.re.findall(r'\{\\"from\\":\\"([\w.]+)', marked)]
+        self.assertEqual(places, ["data.connect_policy_json", "data.bucket.writer_policy_json", "data.more.reader_policy_json"])
+        states = {"data": {"outputs": {"bucket": {"value": {"writer_policy_json": '{"Statement":[]}'}}}}}
+        value = {"a": ['{"from":"data.bucket.writer_policy_json"}'], "b": '{"from":"data.connect_policy_json"}', "c": "x"}
+        self.assertEqual(verify_patterns.real_policies(value, states), {"a": ['{"Statement":[]}'], "b": "{}", "c": "x"})
+
+    def test_a_policy_in_a_mock_does_not_hide_the_real_one(self):
+        text = 'dependency "data" {\n  mock_outputs = {\n    table = { name = "main", writer_policy_json = "{\\"Statement\\":[]}" }\n  }\n}\n'
+        marked = verify_patterns.mark_policies(text)
+        self.assertIn("data.table.writer_policy_json", marked)
+        self.assertNotIn("Statement", marked)
+        self.assertIn('name = "main"', marked)
+
+    def test_a_label_with_a_hyphen_keeps_its_policy(self):
+        text = 'dependency "data" {\n  mock_outputs = {\n    tables = {\n      best-sellers = { name = "x", reader_policy_json = "{}" }\n    }\n  }\n}\n'
+        marked = verify_patterns.mark_policies(text)
+        self.assertIn("data.tables.best-sellers.reader_policy_json", marked)
+        states = {"data": {"outputs": {"tables": {"value": {"best-sellers": {"reader_policy_json": "real"}}}}}}
+        self.assertEqual(verify_patterns.real_policies('{"from":"data.tables.best-sellers.reader_policy_json"}', states), "real")
+
+    def test_two_environments_cannot_have_the_same_domain(self):
+        def state(kind, **values):
+            return {"resources": [{"mode": "managed", "type": kind, "values": values}]}
+
+        mail = verify_patterns.names_in(state("aws_sesv2_email_identity", email_identity="mail.example.com"))
+        places = {"uat": ("1", "eu-west-1", mail), "prod": ("1", "eu-west-1", mail)}
+        self.assertEqual(len(verify_patterns.collisions(places)), 1)
+        self.assertEqual(verify_patterns.collisions({**places, "prod": ("2", "eu-west-1", mail)}), [])
+        first = verify_patterns.names_in(state("aws_route53_record", name="a.example.com", type="A", zone_id="Z1"))
+        self.assertEqual(len(verify_patterns.collisions({"uat": ("1", "eu-west-1", first), "prod": ("1", "us-east-1", first)})), 1)
+
+    def test_the_report_says_what_the_code_must_match(self):
+        state = {"resources": [
+            {"mode": "managed", "type": "aws_lambda_function", "address": "f",
+             "values": {"handler": "a.b", "runtime": "python3.14", "environment": [{"variables": {"TABLE": "secret-value"}}]}},
+            {"mode": "managed", "type": "aws_apigatewayv2_route", "address": "r", "values": {"route_key": "GET /x", "authorization_type": "JWT"}},
+            {"mode": "managed", "type": "aws_ecs_task_definition", "address": "t", "values": {"container_definitions": verify_patterns.json.dumps(
+                [{"name": "app", "portMappings": [{"containerPort": 8080}], "environment": [{"name": "A", "value": "v"}], "secrets": [{"name": "B"}]}])}},
+        ]}
+        found = verify_patterns.expected_of(state)
+        self.assertEqual(found[0], {"address": "f", "handler": "a.b", "runtime": "python3.14", "variables": ["TABLE"]})
+        self.assertEqual(found[1]["route"], "GET /x")
+        self.assertEqual(found[2]["containers"], {"app": {"ports": [8080], "variables": ["A", "B"]}})
+        self.assertNotIn("secret-value", str(found))
+
+    def test_layers_come_after_those_that_they_need(self):
+        (self.pattern / "layers/app.hcl").write_text('dependency "data" {}\ndependency "network" {}\n')
+        (self.pattern / "layers/data.hcl").write_text('dependency "network" {}\n')
+        (self.pattern / "layers/network.hcl").write_text("inputs = {}\n")
+        self.assertEqual(verify_patterns.layers_in_order(self.pattern), [["network"], ["data"], ["app"]])
+        (self.pattern / "layers/app.hcl").write_text('dependency "network" {}\n')
+        self.assertEqual(verify_patterns.layers_in_order(self.pattern), [["network"], ["app", "data"]])
+        (self.pattern / "layers/network.hcl").write_text('dependency "app" {}\n')
+        with self.assertRaises(AssertionError):
+            verify_patterns.layers_in_order(self.pattern)
+
+    def test_the_report_says_how_big_things_are_and_what_roles_may_do(self):
+        policy = '{"Statement": [{"Effect": "Allow", "Action": "s3:GetObject", "Resource": "*"}]}'
+        role = {"name": "gate-dev-app", "assume_role_policy": '{"Statement": [{"Principal": {"Service": "lambda.amazonaws.com"}}]}'}
+        state = {
+            "resources": [{"mode": "managed", "type": "aws_lambda_function", "address": "f", "values": {"memory_size": 512, "role": "x"}}],
+            "child_modules": [{"address": "module.role", "resources": [
+                {"mode": "managed", "type": "aws_iam_role", "address": "r", "values": role},
+                {"mode": "managed", "type": "aws_iam_role_policy", "address": "p", "values": {"policy": policy}},
+                {"mode": "managed", "type": "aws_iam_role_policy_attachment", "address": "m",
+                 "values": {"policy_arn": "arn:aws:iam::aws:policy/ReadOnlyAccess"}},
+            ]}],
+        }
+        chain = {"dev": {"account": "111122223333", "region": "eu-west-1", "layers": {"app": state}}}
+        report = verify_patterns.json.loads(verify_patterns.report_of(self.pattern, chain))
+        layer = report["environments"]["dev"]["layers"]["app"]
+        self.assertEqual(layer["resources"][0], {"address": "f", "type": "aws_lambda_function", "size": {"memory_size": [512]}})
+        self.assertEqual(layer["roles"][0]["name"], "shop-dev-app")
+        self.assertEqual(layer["roles"][0]["statements"][0]["Action"], "s3:GetObject")
+        self.assertEqual(layer["roles"][0]["managed_policies"], ["arn:aws:iam::aws:policy/ReadOnlyAccess"])
+
+    def test_a_role_that_sends_into_something_encrypted_needs_its_key(self):
+        def state(*actions):
+            policy = verify_patterns.json.dumps({"Statement": [{"Effect": "Allow", "Action": list(actions), "Resource": "*"}]})
+            return {"child_modules": [{"address": "module.bus", "child_modules": [{"address": "module.bus.module.role[0]", "resources": [
+                {"mode": "managed", "type": "aws_iam_role", "address": "r", "values": {"name": "bus", "assume_role_policy": "{}"}},
+                {"mode": "managed", "type": "aws_iam_role_policy", "address": "p", "values": {"policy": policy}},
+            ]}]}]}
+
+        self.assertIn("the role bus of module.bus may use sqs:SendMessage", verify_patterns.without_key(state("sqs:SendMessage"), "")[0])
+        self.assertTrue(verify_patterns.without_key(state("s3:Get*"), ""))
+        self.assertEqual(verify_patterns.without_key(state("sqs:SendMessage", "kms:GenerateDataKey"), ""), [])
+        self.assertEqual(verify_patterns.without_key(state("logs:PutLogEvents"), ""), [])
+        self.assertEqual(verify_patterns.without_key(state("sqs:SendMessage"), "# no key needed: bus"), [])
+
+    def test_the_key_must_allow_each_log_group(self):
+        def state(name, *arns):
+            condition = {"ArnLike": {"kms:EncryptionContext:aws:logs:arn": list(arns)}} if arns else {}
+            policy = {"Statement": [{"Principal": {"Service": "logs.eu-west-1.amazonaws.com"}, "Condition": condition}, {"Principal": "*"}]}
+            return {"resources": [
+                {"mode": "managed", "type": "aws_kms_key_policy", "address": "k", "values": {"policy": verify_patterns.json.dumps(policy)}},
+                {"mode": "managed", "type": "aws_cloudwatch_log_group", "address": "l", "values": {"name": name, "kms_key_id": "arn"}},
+            ]}
+
+        arn = "arn:aws:logs:eu-west-1:111122223333:log-group:/aws/lambda/shop-*"
+        self.assertEqual(verify_patterns.logs_without_key(state("/aws/lambda/shop-pay", arn)), [])
+        self.assertIn("/aws/glue/shop", verify_patterns.logs_without_key(state("/aws/glue/shop", arn))[0])
+        self.assertEqual(verify_patterns.logs_without_key(state("/aws/glue/shop", arn, "arn:aws:logs:eu-west-1:111122223333:*")), [])
+        self.assertEqual(verify_patterns.logs_without_key(state("/aws/glue/shop")), [])
+        self.assertEqual(verify_patterns.logs_without_key({"resources": state("/aws/glue/shop", arn)["resources"][1:]}), [], "the key is of another layer")
+
+    def test_zones_may_be_inside_another_input(self):
+        self.assertEqual(verify_patterns.zones_in({"zones": ["a"], "network": {"zones": ["b"], "size": 1}, "names": ["c"]}), ["a", "b"])
+
     def test_values_become_hcl(self):
         self.assertEqual(verify_patterns.hcl({"a": [1, "x"], "b": {}}), '{\n      "a" = [1, "x"]\n      "b" = {}\n    }')
         self.assertEqual(verify_patterns.hcl("${x}"), '"$${x}"')
+
+
+class PlacesTests(PatternBase):
+    """Folders in envs/ that are one account in one Region, each with its own layers."""
+
+    def setUp(self):
+        super().setUp()
+        original = verify_patterns.new.PATTERNS
+        verify_patterns.new.PATTERNS = self.pattern.parent
+        self.addCleanup(setattr, verify_patterns.new, "PATTERNS", original)
+        source = Path(__file__).resolve().parents[1] / "patterns/project"
+        verify_patterns.shutil.copytree(source, self.pattern.parent / "project")
+        base = self.pattern.with_name("company")
+        root = '${dirname(find_in_parent_folders("root.hcl"))}'
+        files = {
+            "README.md": "# Company\n\n`cd envs/prod/app`\n",
+            "project.hcl": 'locals {\n  application   = "shop"\n  home_region   = "eu-west-1"\n  second_region = "us-east-1"\n  hub_account = "222233334444"\n}\n',
+            "layers/hub.hcl": "inputs = {\n  size = local.env.size\n}\n",
+            "layers/app.hcl": (
+                'locals {\n  root = "' + root + '"\n}\n\ndependency "first" {\n  enabled     = local.env.copy\n  config_path = "${local.root}/envs/prod/app"\n\n'
+                '  mock_outputs = {\n    policy_json = "{}"\n  }\n}\n\ndependency "way" {\n  config_path = "${local.root}/envs/network/hub"\n\n'
+                '  mock_outputs = {\n    id = "eu-west-1 222233334444"\n  }\n}\n\n'
+                "inputs = {\n  id     = dependency.way.outputs.id\n  policy = dependency.first.outputs.policy_json\n  hub    = local.project.hub_account\n}\n"
+            ),
+            "stacks/hub/outputs.tf": 'output "id" {}\n',
+            "stacks/app/outputs.tf": 'output "policy_json" {}\n',
+            "tests/app.auto.hcl": "# eu-west-1\n",
+        }
+        for folder, account, region, layers, own in (
+            ("network", "222233334444", "eu-west-1", ["hub"], "size = 1"), ("prod", "333344445555", "eu-west-1", ["app"], "copy = false"),
+            ("prod-us-east-1", "333344445555", "us-east-1", ["app"], "copy = true"),
+        ):
+            files[f"envs/{folder}/env.hcl"] = (
+                f"locals {{\n  layers = {verify_patterns.json.dumps(layers)}\n  environment = \"prod\"\n  account_id = \"{account}\"\n  region = \"{region}\"\n"
+                f'  state_bucket = "shop-state-{account}"\n  state_region = "eu-west-1"\n  {own}\n}}\n'
+            )
+        for name, text in files.items():
+            (base / name).parent.mkdir(parents=True, exist_ok=True)
+            (base / name).write_text(text)
+        self.places, self.target = base, self.pattern.parent.parent / "infra"
+
+    def test_places_have_only_their_own_layers(self):
+        self.assertEqual(verify_patterns.shape_checks(self.places, "company"), [])
+        (self.places / "stacks/lost").mkdir()
+        (self.places / "layers/lost.hcl").write_text("inputs = {}\n")
+        env = self.places / "envs/network/env.hcl"
+        env.write_text(env.read_text().replace('["hub"]', '["hub", "nothing"]').replace("size = 1", "size = 1\n  copy = true"))
+        found = "\n".join(verify_patterns.shape_checks(self.places, "company"))
+        for text in ("stacks/lost: no place has it", "there is no layer nothing", "envs/network/env.hcl: no layer uses copy"):
+            self.assertIn(text, found)
+
+    def test_a_label_may_differ_from_the_layer_that_it_reads(self):
+        text = (self.places / "layers/app.hcl").read_text()
+        self.assertEqual(verify_patterns.sources_of(text), {"first": "app", "way": "hub"})
+        self.assertIn("app.policy_json", verify_patterns.mark_policies(text))
+        self.assertEqual(verify_patterns.layers_in_order(self.places), [["hub"], ["app"]], "the same layer of another place is no circle")
+        (self.places / "stacks/hub/outputs.tf").write_text("")
+        self.assertIn("the stack hub has no output 'id'", "\n".join(verify_patterns.shape_checks(self.places, "company")))
+
+    def test_a_project_gets_its_accounts_and_regions(self):
+        verify_patterns.new.create(
+            "company", self.target, application="acme", region="us-east-1", version="4.0.0",
+            accounts={"network": "100000000001", "prod": "100000000002"}, second_region="eu-west-1",
+        )
+        self.assertEqual(verify_patterns.environments(self.target), ["network", "prod", "prod-eu-west-1"], "the two Regions changed places")
+        text = (self.target / "envs/prod-eu-west-1/env.hcl").read_text()
+        for wanted in ('account_id = "100000000002"', 'region = "eu-west-1"', 'state_region = "us-east-1"', '"acme-state-100000000002"'):
+            self.assertIn(wanted, text)
+        self.assertIn('hub_account = "100000000001"', (self.target / "project.hcl").read_text())
+        self.assertIn("us-east-1 100000000001", (self.target / "layers/app.hcl").read_text())
+        self.assertIn("us-east-1", (self.target / "tests/app.auto.hcl").read_text())
+        self.assertIn("cd envs/prod/app", (self.target / "README.md").read_text())
+        self.assertTrue((self.target / "envs/network/hub/terragrunt.hcl").is_file())
+        self.assertFalse((self.target / "envs/network/app").exists())
+        self.assertEqual(verify_patterns.shape_checks(self.target, "infra"), [])
+        with self.assertRaises(verify_patterns.new.ProjectError):
+            verify_patterns.new.add(self.target, ["dev"])
+
+    def test_what_does_not_fit_places_is_refused(self):
+        for arguments in (
+            {"envs": ["dev"]}, {"region": "us-east-1"}, {"accounts": {"dev": "100000000001"}}, {"accounts": {"prod": "12"}},
+        ):
+            with self.subTest(arguments=arguments), self.assertRaises(verify_patterns.new.ProjectError):
+                verify_patterns.new.create("company", self.target, **arguments)
+        with self.assertRaises(verify_patterns.new.ProjectError):
+            verify_patterns.new.create("web", self.target, ["dev"], second_region="us-east-1")
 
 
 class NewProjectTests(PatternBase):
@@ -109,7 +341,7 @@ class NewProjectTests(PatternBase):
         verify_patterns.new.PATTERNS = self.pattern.parent
         self.addCleanup(setattr, verify_patterns.new, "PATTERNS", original)
         shutil.copytree(original / "project", self.pattern.parent / "project")
-        (self.pattern / "stacks/app/main.tf").write_text('module "a" {\n  source = "git::x//y?ref=<version>"\n}\n')
+        (self.pattern / "stacks/app/main.tf").write_text('module "a" {\n  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/x?ref=<version>"\n}\n')
         (self.pattern / "README.md").write_text("[a](../../modules/aws/network/vpc/README.md#b) [c](envs/dev/env.hcl)\n")
         self.target = self.pattern.parent.parent / "infra"
 
@@ -150,10 +382,91 @@ class NewProjectTests(PatternBase):
         self.assertIn("10.31.0.0/16", second)
         self.assertEqual(verify_patterns.shape_checks(self.target, "infra"), [])
 
+    def test_invented_outputs_move_to_the_region_of_the_project(self):
+        path = self.pattern / "layers/app.hcl"
+        old = verify_patterns.new.value_of((self.pattern / "envs/dev/env.hcl").read_text(), "region")
+        path.write_text(path.read_text() + f"# {old}\n")
+        verify_patterns.new.create("web", self.target, ["dev"], region="ap-south-1")
+        self.assertIn("# ap-south-1", (self.target / "layers/app.hcl").read_text())
+
+    def test_code_and_answers_of_the_check_come_along(self):
+        for name in ("code/functions/pay/lambda_function.py", "code/functions/pay/__pycache__/x.pyc", "tests/app.auto.hcl"):
+            (self.pattern / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.pattern / name).write_text("x")
+        verify_patterns.new.create("web", self.target, ["dev"])
+        self.assertTrue((self.target / "code/functions/pay/lambda_function.py").is_file())
+        self.assertTrue((self.target / "tests/app.auto.hcl").is_file())
+        self.assertFalse(list(self.target.rglob("__pycache__")))
+
+    def test_roles_images_and_people_need_a_look(self):
+        path = self.pattern / "envs/dev/env.hcl"
+        path.write_text(path.read_text().replace("\n}\n", '\n  team_arns = {}\n  admin_arns = { a = "arn" }\n  job_image = "x:1"\n  model = "eu.x"\n}\n'))
+        left = "\n".join(verify_patterns.new.create("web", self.target, ["dev"])["envs/dev/env.hcl"])
+        for name in ("admin_arns", "job_image", "model"):
+            self.assertIn(f"{name} = ", left)
+        self.assertNotIn("team_arns", left)
+
     def test_zones_of_us_east_1_need_a_look(self):
         left = verify_patterns.new.create("web", self.target, ["dev", "prod@us-east-1"], "invoices", "eu-west-1", "4.0.0")
         self.assertFalse([value for value in left["envs/dev/env.hcl"] if value.startswith("zones")])
         self.assertTrue([value for value in left["envs/prod/env.hcl"] if value.startswith("zones")])
+
+    def test_a_project_knows_its_pattern_and_has_rules_for_ai_tools(self):
+        verify_patterns.new.create("web", self.target, ["dev"], version="4.0.0")
+        self.assertIn('made_from   = { pattern = "web", release = "4.0.0" }', (self.target / "project.hcl").read_text())
+        self.assertIn("only reads", (self.target / "AGENTS.md").read_text())
+        self.assertIn("\n@AGENTS.md\n", (self.target / "CLAUDE.md").read_text())
+
+    def test_the_name_of_the_pattern_stays_when_the_application_changes(self):
+        application = verify_patterns.new.value_of((self.pattern / "project.hcl").read_text(), "application")
+        verify_patterns.shutil.copytree(self.pattern, self.pattern.with_name(f"online-{application}"))
+        verify_patterns.new.create(f"online-{application}", self.target, ["dev"], "orders")
+        self.assertIn(f'pattern = "online-{application}"', (self.target / "project.hcl").read_text())
+        self.assertIn('application = "orders"', (self.target / "project.hcl").read_text())
+
+    def test_an_environment_that_comes_later(self):
+        verify_patterns.new.create("web", self.target, ["dev", "prod"], "orders", "eu-central-1", "4.0.0", {"*": "444455556666"})
+        prod = self.target / "envs/prod/env.hcl"
+        prod.write_text(prod.read_text().replace("example.com", "orders.test").replace("}\n", '  own = "mine"\n}\n'))
+        dev = self.target / "envs/dev/env.hcl"
+        dev.write_text(dev.read_text().replace("}\n", '  own = "mine"\n}\n'))
+        layer = self.target / "layers/app.hcl"
+        layer.write_text(layer.read_text().replace("inputs = {\n", "inputs = {\n  own = local.env.own\n"))
+        left = verify_patterns.new.add(self.target, ["uat", "prod@us-east-1"])
+        self.assertEqual(sorted(left), ["envs/prod-us-east-1/env.hcl", "envs/uat/env.hcl"])
+        uat = (self.target / "envs/uat/env.hcl").read_text()
+        for text in ('environment = "uat"', "copies = 2", 'account_id = "444455556666"', 'own = "mine"', '"uat-', 'zones = ["eu-central-1a"]'):
+            self.assertIn(text, uat)
+        second = (self.target / "envs/prod-us-east-1/env.hcl").read_text()
+        for text in ("copies = 3", 'region = "us-east-1"', 'state_region = "eu-central-1"', 'environment = "prod"'):
+            self.assertIn(text, second)
+        self.assertTrue((self.target / "envs/uat/app/terragrunt.hcl").is_file())
+        ranges = {verify_patterns.re.search(r'cidr_block = "([^"]+)"', p.read_text()).group(1) for p in self.target.glob("envs/*/env.hcl")}
+        self.assertEqual(len(ranges), 4)
+        self.assertEqual(verify_patterns.shape_checks(self.target, "infra"), [])
+        for envs in (["uat"], ["prod@us-east-1"], ["live"]):
+            with self.assertRaises(verify_patterns.new.ProjectError):
+                verify_patterns.new.add(self.target, envs)
+
+    def test_a_new_environment_keeps_what_is_no_size(self):
+        for name, text in (("dev", '{ runtime = "nodejs", memory = 1 }'), ("uat", '{ runtime = "nodejs", memory = 2 }'),
+                           ("preprod", '{ runtime = "nodejs", memory = 3 }'), ("prod", '{ runtime = "nodejs", memory = 3 }')):
+            path = self.pattern / "envs" / name / "env.hcl"
+            path.write_text(path.read_text().replace("}\n", f"  function = {text}\n  ready = false\n}}\n"))
+        verify_patterns.new.create("web", self.target, ["prod"], "orders", "eu-west-1", "4.0.0")
+        project = self.target / "project.hcl"
+        project.write_text(project.read_text().replace("\n}\n", "\n\n  second_step = {\n    ready = true\n  }\n}\n"))
+        prod = self.target / "envs/prod/env.hcl"
+        text = prod.read_text().replace('"nodejs"', '"python"').replace("ready = false", "ready = true")
+        prod.write_text(text.replace("}\n", '  mail_domain = "mail.example.com"\n}\n') if text.count("}\n") == 1 else text[:-2] + '  mail_domain = "mail.example.com"\n}\n')
+        left = verify_patterns.new.add(self.target, ["uat", "prod@us-east-1"])
+        uat = (self.target / "envs/uat/env.hcl").read_text()
+        for part in ('{ runtime = "python", memory = 2 }', "ready = false", '"uat-mail.example.com"'):
+            self.assertIn(part, uat)
+        self.assertIn('mail_domain = "uat-mail.example.com"  (your own setting)', left["envs/uat/env.hcl"])
+        second = (self.target / "envs/prod-us-east-1/env.hcl").read_text()
+        self.assertIn('"mail-us-east-1.example.com"', second)
+        self.assertIn("memory = 3", second)
 
     def test_an_account_for_each_environment(self):
         verify_patterns.new.create("web", self.target, ["dev", "prod"], accounts={"dev": "111122223333", "prod": "444455556666"})

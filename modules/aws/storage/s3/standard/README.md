@@ -221,6 +221,16 @@ policy_statements = {
 - The outputs `bucket_policy_statements` of `security/guardduty` and `security/macie` fit here.
 - Another account also needs an IAM policy for its own role, and with `customer_key` a statement in your key.
 
+### Links for uploads and downloads
+
+A link that your app signs (presigned URL) lets a browser or phone read or write one file for some minutes, without passing your app.
+
+- The role of the app needs the same right as for the call itself: `reader_policy_json` for downloads, `writer_policy_json` for uploads.
+- **With `customer_key` the link must use Signature Version 4.** Not every SDK does this by itself. In Python: `boto3.client("s3", config=Config(signature_version="s3v4"))`.
+  In Java and .NET [set it too](https://docs.aws.amazon.com/AmazonS3/latest/userguide/specifying-kms-encryption.html).
+- A link for `PUT` has no limit of size. For uploads of strangers sign a POST with `content-length-range`, which has one.
+- The browser needs `cors_rules` with the address of your website. A phone app needs none.
+
 ### Share files with a partner
 
 A company with its own account and organization reads your files. Put them into a bucket of their own with a key of its own, because the partner may read
@@ -390,7 +400,12 @@ replication = {
 
 ### Object Lock
 
-A locked version cannot be changed or deleted before its time is over.
+A locked version cannot be changed or deleted before its time is over. Three traps when "nobody may delete it" is the need:
+
+- **A delete without a version hides the file.** S3 then puts a delete marker on top: the file is still there, but nobody sees it. `writer_policy_json` allows such a delete. Refuse it for everybody with a Deny on
+  `s3:DeleteObject` in `policy_statements`.
+- **A key that is deleted makes locked files unreadable.** For files that must last for years use `encryption = "aws_key"`, or a key that nobody may delete.
+- **`COMPLIANCE` cannot be taken back**, also not for a wrong file or a test. Try it with `GOVERNANCE` and few days first.
 
 | `object_lock` | Result |
 | --- | --- |

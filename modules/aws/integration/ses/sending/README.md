@@ -14,7 +14,7 @@ bounced or complained, and bounces by email. Nothing with a fixed price is on.
 | --- | --- |
 | Layer | `data` |
 | Create it | One for each domain that sends mail. Two environments in one account need two domains, such as `dev.example.com` and `qa.example.com` |
-| Price while idle | None. `dedicated_ips`, `deliverability_manager` and `global_endpoint` have a price |
+| Price while idle | None of the module itself. The plan of the account may have a monthly price, see [Plans](#plans). `dedicated_ips`, `deliverability_manager` and `global_endpoint` have one too |
 
 ## Connects to
 
@@ -43,7 +43,7 @@ bounced or complained, and bounces by email. Nothing with a fixed price is on.
 | `reputation_metrics` | `false` | `false` | `true` | `true` |
 | `alarms.create` | `false` | `true` | `true` | `true` |
 
-A domain for each environment also keeps a mistake in dev from hurting the good name of prod. The DNS records in `dns_records` go to `records` of `network/route53/zone`. Bounces need a mailbox or an entry in `event_destinations`. AWS lets a new account send only to verified addresses: keep it like that for dev and uat, and ask for more only for prod.
+A domain for each environment also keeps a mistake in dev from hurting the good name of prod. The DNS records in `dns_records` go to `records` of `network/route53/zone`. Bounces need a mailbox or an entry in `event_destinations`. AWS lets a new account send only to verified addresses (the sandbox of SES). **This counts for the whole account and Region**: with all environments in one, dev can send to everybody as soon as prod can. With an account for each, keep it on for dev and uat.
 
 ## Architecture & Managed Resources
 

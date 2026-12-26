@@ -54,6 +54,23 @@ PUBLIC_SOURCE = re.compile(
 )
 
 
+def without_aws(environment):
+    """Take every login for AWS out of these variables, and send calls to a closed door on this computer.
+
+    The checks use mock providers only. If one is ever missing, Terraform must not find the login of the person who runs the check.
+    """
+    for name in [name for name in environment if name.startswith(("AWS_", "TG_IAM_", "TG_AUTH_"))]:
+        del environment[name]
+    environment.update({
+        "AWS_ACCESS_KEY_ID": "none", "AWS_SECRET_ACCESS_KEY": "none", "AWS_CONFIG_FILE": os.devnull, "AWS_SHARED_CREDENTIALS_FILE": os.devnull,
+        "AWS_EC2_METADATA_DISABLED": "true", "AWS_MAX_ATTEMPTS": "1", "AWS_ENDPOINT_URL": "http://127.0.0.1:9",
+    })
+
+
+# Terraform, Terragrunt and all other tools get these variables from here.
+without_aws(os.environ)
+
+
 def modules():
     # An examples/ folder is not a module; its parent module owns the checks.
     return sorted(
@@ -176,6 +193,25 @@ def code_lines(text):
     return [" ".join(line.split()) for line in text.splitlines() if line.strip()]
 
 
+def alert_key_errors(text):
+    """Topics that EventBridge sends to, with a key that keeps it out: AWS supports no aws:SourceAccount there."""
+    calls = dict(re.findall(r'(?ms)^module "([\w-]+)" \{\n(.*?)^\}', text))
+    wrong = set()
+    for name, body in calls.items():
+        # The innermost blocks: one rule each.
+        for entry in re.findall(r"(?s)(?:=|=>) \{\n((?:(?!\{\n).)*?)\n *\}", body):
+            loop = re.search(rf'for \w+ in \[([^\]]*)\] : \w+ => \{{\n{re.escape(entry)}', body)
+            events = "events.amazonaws.com" in entry or loop and '"events"' in loop.group(1)
+            if "security/kms" in body and events and "source_accounts" in entry:
+                wrong.add(name)
+    return [
+        f"the topic {name!r} gets alerts of EventBridge, and its key {key!r} allows events.amazonaws.com with source_accounts, which AWS does "
+        'not support: no alert arrives. Use encryption_context = { "aws:sns:topicArn" = <ARN> }'
+        for name, body in calls.items() for key in sorted(wrong)
+        if "integration/sns" in body and f"module.{key}.arn" in body and "events.amazonaws.com" in body
+    ]
+
+
 def example_checks(module):
     """One complete example in examples/main.tf. The README links to it and never repeats it (file 07)."""
     rel = module.relative_to(ROOT)
@@ -186,6 +222,7 @@ def example_checks(module):
         f"{rel}: examples/{directory.name} is not allowed: the one example is examples/main.tf"
         for directory in example_directories(module)[1:]
     ]
+    errors += [f"{rel}/examples/main.tf: {error}" for error in alert_key_errors((examples / "main.tf").read_text())]
     readme = module / "README.md"
     if not readme.exists():
         return errors
@@ -379,7 +416,14 @@ def literal(body, key, text):
         value = "".join(re.findall(
             rf'(?ms)^variable "{kept.group(2)}" \{{\n(?:(?!^\}}).)*?^  default\s*=\s*([^\n]*)', text
         ))
-    return re.findall(r'"([^"]*)"', value)
+    return [name for found in re.findall(r'"([^"]*)"', value) for name in spelled_out(found, text)]
+
+
+def spelled_out(value, text):
+    """vpn.${var.domain_name} as one name for each default of the variable. Everything else stays as it is."""
+    inside = re.search(r"\$\{var\.(\w+)\}", value)
+    names = literal(f"  it = var.{inside.group(1)}\n", "it", text) if inside else []
+    return [value.replace(inside.group(0), name) for name in names] or [value]
 
 
 def own_answer(module, name, body, text):
@@ -495,8 +539,11 @@ def example_test(directory, scratch):
     )
 
 
-def mock_answers(directory, scratch, text, home=MOCKS_ACCOUNT):
-    """Mock providers for the provider blocks in text, and an own ID for each network, group and role."""
+def mock_answers(directory, scratch, text, home=MOCKS_ACCOUNT, zones=()):
+    """Mock providers for the provider blocks in text, and an own ID for each network, group and role.
+
+    zones are those of a project, where the stack calculates the address ranges and does not name the zones.
+    """
     shared = "\n".join(re.findall(r"(?ms)^locals \{\n(.*?)^\}", text))
     parts = []
     homes = {}
@@ -517,6 +564,8 @@ def mock_answers(directory, scratch, text, home=MOCKS_ACCOUNT):
         called = path.partition("/modules/aws/")[2]
         alias = re.search(r"aws\s*=\s*aws\.(\w+)", body)
         region, account = homes.get(alias and alias.group(1), (MOCKS_REGION, home))
+        # One module that is there or not: its only instance has the number 0.
+        instance = f"module.{name}[0]" if re.search(r"(?m)^  count\s*=", body) else f"module.{name}"
         answer = own_answer(called, name, body, text)
         if answer and answer[1]:
             target, values = answer
@@ -524,15 +573,15 @@ def mock_answers(directory, scratch, text, home=MOCKS_ACCOUNT):
                 at_home(f"    {key} = {json.dumps(value)}", region, account) for key, value in values.items()
             )
             parts.append(
-                f"override_resource {{\n  target = module.{name}.{target}\n  values = {{\n{lines}\n  }}\n}}\n"
+                f"override_resource {{\n  target = {instance}.{target}\n  values = {{\n{lines}\n  }}\n}}\n"
             )
-        parts += second_zones(Path(path), f"module.{name}.", region, body)
+        parts += second_zones(Path(path), f"{instance}.", region, body)
         # Each subnet has its own ID: several modules want different ones.
-        for tier, zones in re.findall(r"(?s)([\w-]+)\s*=\s*\{\s*type\s*=.*?cidr_blocks\s*=\s*\{(.*?)\}", body):
-            for zone in re.findall(r'"?\b([a-z]{2}-[a-z]+-\d[a-z])\b"?\s*=', zones):
+        for tier, ranges in re.findall(r"(?s)([\w-]+)\s*=\s*\{\s*type\s*=.*?cidr_blocks\s*=\s*(\{.*?\}|[^\n}]+)", body):
+            for zone in re.findall(r'"?\b([a-z]{2}-[a-z]+-\d[a-z])\b"?\s*=', ranges) or zones:
                 own = hashlib.md5(f"{name}/{tier}/{zone}".encode()).hexdigest()[:17]
                 parts.append(
-                    f'override_resource {{\n  target = module.{name}.aws_subnet.this["{tier}/{zone}"]\n'
+                    f'override_resource {{\n  target = {instance}.aws_subnet.this["{tier}/{zone}"]\n'
                     f'  values = {{ id = "subnet-{own}" }}\n}}\n'
                 )
     return parts

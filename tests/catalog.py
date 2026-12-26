@@ -242,13 +242,60 @@ def plain(description):
     return re.sub(r"\s+", " ", description or "").strip()
 
 
+def names_of(cell):
+    """AWS services of a cell: "A (note), B, C". A comma inside brackets does not split."""
+    return [
+        re.sub(r"\s*\(.*?\)|\*\*|`", "", part).strip()
+        for part in re.split(r",\s+(?![^(]*\))", cell) if part.strip() not in ("", "-")
+    ]
+
+
+def services(root):
+    """Module to the AWS service that its group README names."""
+    found = {}
+    for readme in sorted((root / "modules/aws").glob("*/README.md")):
+        for header, rows in tables(readme.read_text()):
+            if header[:2] == ["Module", "Service"]:
+                for row in rows:
+                    path = re.search(r"\]\(([\w/-]+)/README\.md\)", row[0])
+                    if path:
+                        found[f"{readme.parent.name}/{path.group(1)}"] = row[1]
+    return found
+
+
+def tables(text):
+    """Every Markdown table as (header, rows)."""
+    found = [table(block) for block in re.findall(r"(?m)(?:^\|.*\n)+", text)]
+    return [(header, rows) for header, rows in found if header]
+
+
+def without_module(root):
+    """AWS service to why it has no module, and what to take in its place, from docs/aws-module-guide.md."""
+    guide = root / "docs/aws-module-guide.md"
+    found = {}
+    for header, rows in tables(guide.read_text() if guide.is_file() else ""):
+        for row in rows:
+            if header == ["Status", "Services"]:
+                for entry in re.split(r",\s+(?![^(]*\))", row[1]):
+                    use = re.search(r"\(use (.*?)\)", entry)
+                    for name in names_of(entry):
+                        found[name] = {"status": "never", "why": f"{row[0]} by AWS", "use": use.group(1) if use else "-"}
+            elif header == ["Service", "Why", "Use instead"]:
+                found |= {name: {"status": "left out", "why": row[1], "use": row[2]} for name in names_of(row[0])}
+            elif header == ["Service", "What it is", "Until then"]:
+                found |= {name: {"status": "later", "why": row[1], "use": row[2]} for name in names_of(row[0])}
+    return found
+
+
 def described(body):
     match = re.search(r'(?m)^\s*description\s*=\s*"((?:[^"\\]|\\.)*)"', body)
     return plain(match.group(1).replace('\\"', '"')) if match else ""
 
 
-def catalog(contracts, interfaces):
+def catalog(contracts, interfaces, root=None):
+    root = root or ROOT
     users = used_by(contracts)
+    service = services(root)
     modules = {}
     for name, (inputs, outputs) in interfaces.items():
         entry = {
@@ -260,11 +307,16 @@ def catalog(contracts, interfaces):
                 key for key, body in inputs.items() if re.search(r"(?m)^\s{2}default\s*=", body)
             ),
             "outputs": {key: described(body) for key, body in outputs.items()},
+            "resources": sorted({
+                kind for path in (root / "modules/aws" / name).glob("*.tf")
+                for kind in re.findall(r'(?m)^resource "(aws_\w+)"', path.read_text())
+            }),
         }
         item = contracts.get(name)
         if item:
             entry = {
                 "title": item["title"],
+                "service": service.get(name, ""),
                 "summary": item["summary"],
                 "layer": code(item["facts"].get("Layer", "")),
                 "create": item["facts"].get("Create it", ""),
@@ -303,6 +355,7 @@ def catalog(contracts, interfaces):
         },
         "layers": list(LAYERS),
         "modules": modules,
+        "without_module": without_module(root),
     }
 
 
@@ -313,7 +366,7 @@ def render(root=None):
     users = used_by(contracts)
     files = {
         root / "modules/aws/catalog.json":
-            json.dumps(catalog(contracts, interfaces), indent=1, ensure_ascii=False) + "\n"
+            json.dumps(catalog(contracts, interfaces, root), indent=1, ensure_ascii=False) + "\n"
     }
     for name in contracts:
         path = root / "modules/aws" / name / "README.md"

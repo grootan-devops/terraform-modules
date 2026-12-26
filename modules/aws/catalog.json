@@ -34,6 +34,7 @@
  "modules": {
   "account-settings/api-gateway": {
    "title": "AWS API Gateway Account Settings Module",
+   "service": "API Gateway",
    "summary": "Gives API Gateway a role so that it can write the logs of REST and WebSocket APIs to CloudWatch. AWS keeps this setting once for each account and Region. **Call it once per account and Region**, before you turn on logs in [`integration/api-gateway/rest`](../../integration/api-gateway/rest/README.md).",
    "layer": "account",
    "create": "Once for each account and Region, before the first log of a REST or WebSocket API",
@@ -52,6 +53,9 @@
    "outputs": {
     "role_arn": "Role that writes the logs, when API Gateway is ready to use it. For role of a call in another Region."
    },
+   "resources": [
+    "aws_api_gateway_account"
+   ],
    "connects_to": [
     {
      "input": "role.arn",
@@ -70,6 +74,7 @@
   },
   "account-settings/backup": {
    "title": "AWS Backup Account Settings Module",
+   "service": "AWS Backup",
    "summary": "Turns on the services that AWS Backup may back up in a Region, and the settings of the organization. **Call it once for each account and Region.** A second call in the same Region would overwrite the first. Vaults and plans are in [`storage/backup`](../../storage/backup/README.md).",
    "layer": "account",
    "create": "Once for each account and Region, before the first plan of `storage/backup`",
@@ -88,12 +93,17 @@
     "id": "ID of the account that has these settings.",
     "services": "Names of the services that AWS Backup may back up in this Region."
    },
+   "resources": [
+    "aws_backup_global_settings",
+    "aws_backup_region_settings"
+   ],
    "connects_to": [],
    "used_by": {},
    "values": {}
   },
   "account-settings/bedrock": {
    "title": "AWS Bedrock Account Settings Module",
+   "service": "Bedrock, AgentCore",
    "summary": "Amazon Bedrock settings that exist once for an account, or once for each Region of it: the form and the terms of models, logs of all model calls, a guardrail that nobody can skip, and the key of the AgentCore token vault.",
    "layer": "account",
    "create": "Once for each account and Region with AI models",
@@ -122,6 +132,13 @@
     "log_role_arn": "Role that the module made for Bedrock to write the logs, for a key policy or bucket policy that names it. Null with your own role and without CloudWatch.",
     "alarm_arns": "Alarm key to alarm ARN, for a composite alarm. Empty while alarms.create is false."
    },
+   "resources": [
+    "aws_bedrock_enforced_guardrail_configuration",
+    "aws_bedrock_foundation_model_agreement",
+    "aws_bedrock_model_invocation_logging_configuration",
+    "aws_bedrock_use_case_for_model_access",
+    "aws_bedrockagentcore_token_vault_cmk"
+   ],
    "connects_to": [
     {
      "input": "invocation_logs.large_data_bucket.name",
@@ -171,6 +188,7 @@
   },
   "account-settings/cloudwatch": {
    "title": "AWS CloudWatch Account Settings Module",
+   "service": "CloudWatch",
    "summary": "CloudWatch settings that apply to a whole account in one Region: policies for all log groups, cheaper log storage, tags on metrics and logs, log pipelines, logs as S3 tables, and traces in CloudWatch (Transaction Search).",
    "layer": "account",
    "create": "Once for each account and Region",
@@ -203,6 +221,19 @@
     "role_arns": "Roles that this module creates: s3-tables and pipeline-<name>.",
     "alarm_arns": "Alarm key to alarm ARN. Empty when alarms.create is false."
    },
+   "resources": [
+    "aws_cloudwatch_log_account_policy",
+    "aws_cloudwatch_log_resource_policy",
+    "aws_cloudwatch_log_s3_table_integration_source",
+    "aws_cloudwatch_log_storage_tier_policy",
+    "aws_cloudwatch_otel_enrichment",
+    "aws_cloudwatch_resource_metrics_configuration",
+    "aws_observabilityadmin_s3_table_integration",
+    "aws_observabilityadmin_telemetry_enrichment",
+    "aws_observabilityadmin_telemetry_pipeline",
+    "aws_xray_indexing_rule",
+    "aws_xray_trace_segment_destination"
+   ],
    "connects_to": [
     {
      "input": "log_policies[*].document",
@@ -232,6 +263,7 @@
   },
   "account-settings/data-catalog": {
    "title": "AWS Data Catalog Account Settings Module",
+   "service": "Glue, Lake Formation",
    "summary": "Settings of the AWS Glue Data Catalog and AWS Lake Formation that exist **once per account and Region**: encryption of the catalog and of connection passwords, admins and defaults of Lake Formation, IAM Identity Center, and sharing the catalog with other accounts. The catalog is the list of all tables that Glue, Athena, Redshift and EMR use.",
    "layer": "account",
    "create": "Once for each account and Region with Glue, Athena or Redshift, before the first table",
@@ -260,6 +292,14 @@
     "identity_center_application_arn": "ARN of the application that Lake Formation has in IAM Identity Center. Null without identity_center.",
     "alert_rule_arns": "Label of each alert to the ARN of its EventBridge rule. Use it in the policy of the SNS topic."
    },
+   "resources": [
+    "aws_cloudwatch_event_rule",
+    "aws_cloudwatch_event_target",
+    "aws_glue_data_catalog_encryption_settings",
+    "aws_glue_resource_policy",
+    "aws_lakeformation_data_lake_settings",
+    "aws_lakeformation_identity_center_configuration"
+   ],
    "connects_to": [
     {
      "input": "password_key.arn",
@@ -302,6 +342,7 @@
   },
   "account-settings/ec2": {
    "title": "AWS EC2 Account Settings Module",
+   "service": "EC2, EBS, VPC",
    "summary": "EC2, EBS and VPC settings that exist once per AWS account and Region. **Call it once per account and Region.**",
    "layer": "account",
    "create": "Once for each account and Region",
@@ -322,6 +363,15 @@
     "vpc_block_public_access"
    ],
    "outputs": {},
+   "resources": [
+    "aws_ebs_default_kms_key",
+    "aws_ebs_encryption_by_default",
+    "aws_ebs_snapshot_block_public_access",
+    "aws_ec2_image_block_public_access",
+    "aws_ec2_instance_metadata_defaults",
+    "aws_ec2_serial_console_access",
+    "aws_vpc_block_public_access_options"
+   ],
    "connects_to": [
     {
      "input": "kms_key_arn",
@@ -336,6 +386,7 @@
   },
   "account-settings/ecr": {
    "title": "AWS ECR Account Settings Module",
+   "service": "ECR",
    "summary": "Settings of a whole container registry: scanning, copies to other Regions and accounts, and who may write into it. **Call it once for each account and Region.** A second call in the same Region would overwrite the first. The repositories are in [`compute/ecr`](../../compute/ecr/README.md).",
    "layer": "account",
    "create": "Once for each account and Region with images",
@@ -359,6 +410,15 @@
     "id": "ID of the registry, which is the ID of the account. Another account uses it in replication.accounts.",
     "alert_rule_arns": "Label of each alert to the ARN of its EventBridge rule. Use it in the policy of the SNS topic."
    },
+   "resources": [
+    "aws_cloudwatch_event_rule",
+    "aws_cloudwatch_event_target",
+    "aws_ecr_account_setting",
+    "aws_ecr_pull_time_update_exclusion",
+    "aws_ecr_registry_policy",
+    "aws_ecr_registry_scanning_configuration",
+    "aws_ecr_replication_configuration"
+   ],
    "connects_to": [
     {
      "input": "alerts[*].sns_topic_arn",
@@ -373,6 +433,7 @@
   },
   "account-settings/ecs": {
    "title": "AWS ECS Account Settings Module",
+   "service": "ECS",
    "summary": "Settings of Amazon ECS that exist once per AWS account and Region. **Call it once per account and Region.**",
    "layer": "account",
    "create": "Once for each account and Region with ECS",
@@ -392,12 +453,16 @@
     "more_tasks_per_server"
    ],
    "outputs": {},
+   "resources": [
+    "aws_ecs_account_setting_default"
+   ],
    "connects_to": [],
    "used_by": {},
    "values": {}
   },
   "account-settings/iam": {
    "title": "AWS IAM Account Module",
+   "service": "IAM",
    "summary": "Sets the IAM settings that exist once per AWS account: the sign-in alias, the password policy, the STS token version and outbound identity federation. **Call it once per account.**",
    "layer": "account",
    "create": "Once for each account. For the management account take `organization`",
@@ -416,12 +481,19 @@
    "outputs": {
     "outbound_federation_issuer_url": "Issuer URL that the service outside AWS must trust. Null when outbound_federation_enabled is false."
    },
+   "resources": [
+    "aws_iam_account_alias",
+    "aws_iam_account_password_policy",
+    "aws_iam_outbound_web_identity_federation",
+    "aws_iam_security_token_service_preferences"
+   ],
    "connects_to": [],
    "used_by": {},
    "values": {}
   },
   "account-settings/resilience": {
    "title": "AWS Resilience Account Settings Module",
+   "service": "ARC, FIS",
    "summary": "Two switches that exist once for each account and Region: messages about problems of a zone, and the emergency stop for failure tests. **Call it once for each account and Region.** A second call in the same Region would overwrite the first.",
    "layer": "account",
    "create": "Once for each account and Region",
@@ -439,12 +511,17 @@
     "id": "ID of the account that has these settings.",
     "failure_tests_stopped": "True while safety_lever stops every failure test, false when it allows them. Null when the module does not touch it."
    },
+   "resources": [
+    "aws_arczonalshift_autoshift_observer_notification_status",
+    "aws_fis_safety_lever_state"
+   ],
    "connects_to": [],
    "used_by": {},
    "values": {}
   },
   "account-settings/s3": {
    "title": "AWS S3 Account Settings Module",
+   "service": "S3",
    "summary": "Settings of Amazon S3 that exist once per AWS account: Block Public Access for the whole account and Storage Lens dashboards. It can also create the Glue catalog that shows S3 Tables to Athena, Redshift and EMR, which exists once per account **and Region**.",
    "layer": "account",
    "create": "Once for each account. The catalog of S3 Tables and the alerts once for each Region",
@@ -472,6 +549,16 @@
     "access_grants_user_policy_json": "IAM policy for a role that asks S3 Access Grants for access. What it gets is decided by the grants. Attach it with inline_policies of security/iam/role. Null when S3 Access Grants is off.",
     "alert_rule_arns": "Label of each alert to the ARN of its EventBridge rule. Use it in the policy of the SNS topic."
    },
+   "resources": [
+    "aws_cloudwatch_event_rule",
+    "aws_cloudwatch_event_target",
+    "aws_glue_catalog",
+    "aws_lakeformation_resource",
+    "aws_s3_account_public_access_block",
+    "aws_s3control_access_grants_instance",
+    "aws_s3control_access_grants_instance_resource_policy",
+    "aws_s3control_storage_lens_configuration"
+   ],
    "connects_to": [
     {
      "input": "storage_lens[*].export.bucket.arn",
@@ -518,6 +605,7 @@
   },
   "account-settings/ses": {
    "title": "AWS SES Account Settings Module",
+   "service": "SES",
    "summary": "Amazon SES settings that exist once for each AWS account and Region. **Call it once for each account and Region.**",
    "layer": "account",
    "create": "Once for each account and Region that sends mail",
@@ -536,6 +624,10 @@
    "outputs": {
     "alarm_arns": "Alarm key to alarm ARN, for a composite alarm. Empty while alarms.create is false."
    },
+   "resources": [
+    "aws_sesv2_account_suppression_attributes",
+    "aws_sesv2_account_vdm_attributes"
+   ],
    "connects_to": [
     {
      "input": "alarms.sns_topic_arn",
@@ -550,6 +642,7 @@
   },
   "account-settings/sns": {
    "title": "AWS SNS Account Settings Module",
+   "service": "SNS",
    "summary": "Settings for text messages (SMS) that exist once per AWS account and Region. **Call it once per account and Region.**",
    "layer": "account",
    "create": "Once for each account and Region that sends SMS",
@@ -573,6 +666,9 @@
    "outputs": {
     "alarm_arns": "Alarm key to alarm ARN, for a composite alarm. Empty when alarms are off."
    },
+   "resources": [
+    "aws_sns_sms_preferences"
+   ],
    "connects_to": [
     {
      "input": "usage_report_bucket_name",
@@ -601,6 +697,7 @@
   },
   "account-settings/ssm": {
    "title": "AWS Systems Manager Account Settings Module",
+   "service": "Systems Manager",
    "summary": "Settings of Systems Manager that exist once per AWS account and Region. **Call it once per account and Region.**",
    "layer": "account",
    "create": "Once for each account and Region",
@@ -631,6 +728,11 @@
     "session_user_policies_json": "Label of session_access to an IAM policy: start sessions on the nodes with these tags, only with these settings, and end only the own ones. For inline_policies of security/iam/role or a permission set.",
     "automation_log_policy_json": "Lets a runbook write the output of its scripts to the log group. For inline_policies of the role of the runbook. Null without automation_logs."
    },
+   "resources": [
+    "aws_ssm_default_patch_baseline",
+    "aws_ssm_document",
+    "aws_ssm_service_setting"
+   ],
    "connects_to": [
     {
      "input": "session_manager.output.bucket_name",
@@ -666,6 +768,7 @@
   },
   "ai/agentcore/agent": {
    "title": "AWS Bedrock AgentCore Agent Module",
+   "service": "Bedrock AgentCore",
    "summary": "One AI agent on Amazon Bedrock AgentCore, with its role and everything that it uses: memory, tools, a gateway, a browser, a code interpreter, scores and fixed addresses. Two kinds:",
    "layer": "app",
    "create": "One for each agent",
@@ -727,6 +830,20 @@
     "code_interpreter_arn": "ARN of the code interpreter that the agent uses. Null without it. For code_interpreter.existing of another agent.",
     "alarm_arns": "Alarm key to its ARN, for a composite alarm. Empty when alarms are off."
    },
+   "resources": [
+    "aws_bedrockagentcore_agent_runtime",
+    "aws_bedrockagentcore_agent_runtime_endpoint",
+    "aws_bedrockagentcore_api_key_credential_provider",
+    "aws_bedrockagentcore_browser",
+    "aws_bedrockagentcore_code_interpreter",
+    "aws_bedrockagentcore_evaluator",
+    "aws_bedrockagentcore_harness",
+    "aws_bedrockagentcore_memory",
+    "aws_bedrockagentcore_memory_strategy",
+    "aws_bedrockagentcore_online_evaluation_config",
+    "aws_bedrockagentcore_resource_policy",
+    "aws_cloudcontrolapi_resource"
+   ],
    "connects_to": [
     {
      "input": "model.id",
@@ -871,6 +988,7 @@
   },
   "ai/agentcore/gateway": {
    "title": "AWS Bedrock AgentCore Gateway Module",
+   "service": "Bedrock AgentCore",
    "summary": "Creates one gateway for AI agents: a single address behind which your agents find all their tools. A tool can be a Lambda function, an API, an MCP server, a knowledge base, the web search of AWS, or another agent. The module also makes the role of the gateway, the saved logins for the systems behind it, and the policies that say who may call which tool.",
    "layer": "app",
    "create": "One for the tools that several agents of an environment share",
@@ -920,6 +1038,17 @@
     "policy_engine_arn": "ARN of the policy engine. Null without policies.",
     "alarm_arns": "Alarm key to its ARN. For a composite alarm."
    },
+   "resources": [
+    "aws_bedrockagentcore_api_key_credential_provider",
+    "aws_bedrockagentcore_gateway",
+    "aws_bedrockagentcore_gateway_rule",
+    "aws_bedrockagentcore_gateway_target",
+    "aws_bedrockagentcore_oauth2_credential_provider",
+    "aws_bedrockagentcore_policy",
+    "aws_bedrockagentcore_policy_engine",
+    "aws_bedrockagentcore_resource_policy",
+    "aws_cloudcontrolapi_resource"
+   ],
    "connects_to": [
     {
      "input": "targets[*].lambda.arn",
@@ -1045,6 +1174,7 @@
   },
   "ai/bedrock": {
    "title": "AWS Bedrock Guardrail and Model Profiles Module",
+   "service": "Bedrock",
    "summary": "Creates two things for apps that use AI models on Amazon Bedrock:",
    "layer": "app",
    "create": "One guardrail for each kind of app, and one profile for each app and model",
@@ -1073,6 +1203,12 @@
     "model_invoke_arns": "Label to every ARN that a caller needs for bedrock:InvokeModel: the profile, and the model in each Region where it runs. For model.invoke_arns of ai/agentcore/agent, or a policy in security/iam/role.",
     "alarm_arns": "Alarm key to alarm ARN, for a composite alarm. Empty when alarms are off."
    },
+   "resources": [
+    "aws_bedrock_guardrail",
+    "aws_bedrock_guardrail_resource_policy",
+    "aws_bedrock_guardrail_version",
+    "aws_bedrock_inference_profile"
+   ],
    "connects_to": [
     {
      "input": "kms_key_arn",
@@ -1116,6 +1252,7 @@
   },
   "ai/knowledge-base": {
    "title": "AWS Bedrock Knowledge Base Module",
+   "service": "Bedrock Knowledge Bases",
    "summary": "Creates one Amazon Bedrock knowledge base and its data sources. It reads your documents, and an app or AI agent finds the passages that answer a question.",
    "layer": "data",
    "create": "One for the documents of an app, or of a group of people with the same rights",
@@ -1152,6 +1289,14 @@
     "role_arn": "Role of the knowledge base. Pass it to the policy of a bucket in another account, to the key policy of a bucket or secret, and to writer_arns of analytics/opensearch/serverless.",
     "alarm_arns": "Alarm key to alarm ARN, for a composite alarm. Empty when alarms are off."
    },
+   "resources": [
+    "aws_bedrockagent_data_source",
+    "aws_bedrockagent_knowledge_base",
+    "aws_cloudcontrolapi_resource",
+    "aws_cloudwatch_log_delivery",
+    "aws_cloudwatch_log_delivery_destination",
+    "aws_cloudwatch_log_delivery_source"
+   ],
    "connects_to": [
     {
      "input": "data_sources[*].s3.bucket_arn",
@@ -1314,6 +1459,7 @@
   },
   "analytics/athena": {
    "title": "Amazon Athena Module",
+   "service": "Athena",
    "summary": "A place to run SQL on files in S3, on tables of the Glue catalog and on S3 Tables, without a server. One call makes one workgroup with its limits, saved queries, alarms and the IAM policies for the people and apps that use it.",
    "layer": "data",
    "create": "One for each team or app that asks questions with SQL",
@@ -1353,6 +1499,15 @@
     "alarm_arns": "Alarm key to alarm ARN, for a composite alarm. Empty when alarms are off.",
     "alert_rule_arns": "Label of each alert to the ARN of its EventBridge rule. Use it in the policy of the SNS topic."
    },
+   "resources": [
+    "aws_athena_data_catalog",
+    "aws_athena_named_query",
+    "aws_athena_prepared_statement",
+    "aws_athena_workgroup",
+    "aws_cloudcontrolapi_resource",
+    "aws_cloudwatch_event_rule",
+    "aws_cloudwatch_event_target"
+   ],
    "connects_to": [
     {
      "input": "results.bucket_arn",
@@ -1449,6 +1604,7 @@
   },
   "analytics/firehose": {
    "title": "Amazon Data Firehose Module",
+   "service": "Data Firehose",
    "summary": "One stream that collects records and delivers them by itself: to S3, Iceberg tables, Redshift, OpenSearch, Splunk or an HTTPS address. There are no servers and no code to run.",
    "layer": "data",
    "create": "One for each kind of record and destination",
@@ -1483,6 +1639,9 @@
     "log_group_name": "Name of the log group with failed deliveries, for example to leave it out of an account-wide subscription. Null while error_logs is off.",
     "alarm_arns": "Alarm key to alarm ARN, for a composite alarm. Empty when alarms are off."
    },
+   "resources": [
+    "aws_kinesis_firehose_delivery_stream"
+   ],
    "connects_to": [
     {
      "input": "bucket.arn",
@@ -1637,6 +1796,7 @@
   },
   "analytics/glue": {
    "title": "AWS Glue Module",
+   "service": "Glue",
    "summary": "Gets data out of files, databases, streams and other systems, cleans and joins it, checks its quality, and keeps the list of tables. It is the transform part of a data lake with the layers landing, bronze, silver and gold.",
    "layer": "data",
    "create": "One for the jobs and tables of a data domain, such as orders",
@@ -1682,6 +1842,22 @@
     "alarm_arns": "Alarm key to alarm ARN, for a composite alarm. Empty when alarms are off.",
     "alert_rule_arns": "Rule of each alert to its ARN, <label>-<kind>. Use it in the policy of the SNS topic."
    },
+   "resources": [
+    "aws_cloudwatch_event_rule",
+    "aws_cloudwatch_event_target",
+    "aws_glue_catalog_database",
+    "aws_glue_catalog_table",
+    "aws_glue_catalog_table_optimizer",
+    "aws_glue_connection",
+    "aws_glue_crawler",
+    "aws_glue_data_quality_ruleset",
+    "aws_glue_job",
+    "aws_glue_registry",
+    "aws_glue_schema",
+    "aws_glue_security_configuration",
+    "aws_glue_trigger",
+    "aws_glue_workflow"
+   ],
    "connects_to": [
     {
      "input": "jobs[*].access.read_s3",
@@ -1809,6 +1985,7 @@
   },
   "analytics/kinesis": {
    "title": "Amazon Kinesis Data Streams Module",
+   "service": "Kinesis",
    "summary": "A stream for live data: many apps write records, and several apps read the same records, each at its own pace. Records stay for 24 hours or longer, so a reader can stop and catch up.",
    "layer": "data",
    "create": "One for each kind of event that several apps read",
@@ -1841,6 +2018,11 @@
     "consumer_policy_jsons": "Label of each consumer to the IAM policy of the role that reads with it, with the key. Attach it with inline_policies of security/iam/role.",
     "alarm_arns": "Alarm key to alarm ARN, for a composite alarm. Empty when alarms are off."
    },
+   "resources": [
+    "aws_kinesis_resource_policy",
+    "aws_kinesis_stream",
+    "aws_kinesis_stream_consumer"
+   ],
    "connects_to": [
     {
      "input": "consumers[*].principal_arns",
@@ -1914,6 +2096,7 @@
   },
   "analytics/lake-formation": {
    "title": "AWS Lake Formation Module",
+   "service": "Lake Formation",
    "summary": "Decides **who may see which table, column or row** of your data lake: for Athena, Glue, Redshift and EMR, in one place. It also registers the folders in S3 that Lake Formation guards, and puts tags such as `layer = gold` on your data.",
    "layer": "data",
    "create": "One for each data domain, after `account-settings/data-catalog`",
@@ -1936,6 +2119,14 @@
     "location_role_arn": "ARN of the role with which Lake Formation uses the locations. A bucket policy or key policy that names single roles must allow it. Null without locations.",
     "user_policy_json": "IAM policy that every role with a grant needs, next to its rights on the Glue Data Catalog: it lets it ask Lake Formation for data. What it gets is decided by the grants. Attach it with inline_policies of security/iam/role."
    },
+   "resources": [
+    "aws_lakeformation_data_cells_filter",
+    "aws_lakeformation_lf_tag",
+    "aws_lakeformation_opt_in",
+    "aws_lakeformation_permissions",
+    "aws_lakeformation_resource",
+    "aws_lakeformation_resource_lf_tags"
+   ],
    "connects_to": [
     {
      "input": "locations[*].bucket_arn",
@@ -1971,6 +2162,7 @@
   },
   "analytics/opensearch/domain": {
    "title": "Amazon OpenSearch Service Module",
+   "service": "OpenSearch Service",
    "summary": "A search engine for texts, logs and vectors, on servers that you choose, with dashboards.",
    "layer": "data",
    "create": "One for several small apps of an environment, each with its own indexes and role",
@@ -2030,6 +2222,18 @@
     "alarm_arns": "Alarm key to alarm ARN, for a composite alarm. Empty when alarms are off.",
     "alert_rule_arns": "Label of each alert to the ARN of its EventBridge rule. Use it in the policy of the SNS topic."
    },
+   "resources": [
+    "aws_cloudwatch_event_rule",
+    "aws_cloudwatch_event_target",
+    "aws_opensearch_authorize_vpc_endpoint_access",
+    "aws_opensearch_domain",
+    "aws_opensearch_domain_saml_options",
+    "aws_opensearch_inbound_connection_accepter",
+    "aws_opensearch_outbound_connection",
+    "aws_opensearch_package",
+    "aws_opensearch_package_association",
+    "aws_opensearch_vpc_endpoint"
+   ],
    "connects_to": [
     {
      "input": "subnets",
@@ -2161,6 +2365,7 @@
   },
   "analytics/opensearch/ingestion": {
    "title": "Amazon OpenSearch Ingestion Module",
+   "service": "OpenSearch Ingestion",
    "summary": "Collects records, changes them on the way and loads them into OpenSearch, and a copy into S3, without own servers or code.",
    "layer": "data",
    "create": "One for each way of records into OpenSearch",
@@ -2198,6 +2403,11 @@
     "producer_policy_json": "IAM policy for a role that sends records to the pipeline. Attach it with inline_policies of security/iam/role. Null for sources that the pipeline reads.",
     "alarm_arns": "Alarm key to alarm ARN, for a composite alarm. Empty when alarms are off."
    },
+   "resources": [
+    "aws_osis_pipeline",
+    "aws_osis_pipeline_endpoint",
+    "aws_osis_resource_policy"
+   ],
    "connects_to": [
     {
      "input": "network.subnet_ids",
@@ -2361,6 +2571,7 @@
   },
   "analytics/opensearch/serverless": {
    "title": "Amazon OpenSearch Serverless Module",
+   "service": "OpenSearch Serverless",
    "summary": "A place for search, logs or vectors (a collection) that grows and shrinks by itself, without servers to size.",
    "layer": "data",
    "create": "One collection for each kind of data. Collections of one type share a group with `existing_group`",
@@ -2395,6 +2606,12 @@
     "user_policy_json": "IAM policy that each role in reader_arns, writer_arns and admin_arns also needs. What it may do is decided by the three inputs. Attach it with inline_policies of security/iam/role.",
     "alarm_arns": "Alarm key to alarm ARN, for a composite alarm. Empty when alarms are off."
    },
+   "resources": [
+    "aws_opensearchserverless_access_policy",
+    "aws_opensearchserverless_collection",
+    "aws_opensearchserverless_collection_group",
+    "aws_opensearchserverless_security_policy"
+   ],
    "connects_to": [
     {
      "input": "network.vpc_endpoint_ids",
@@ -2487,6 +2704,7 @@
   },
   "analytics/pipeline": {
    "title": "AWS Data Pipeline Module",
+   "service": "Step Functions, EventBridge, Athena",
    "summary": "Put blocks from other modules together to one pipeline, like stages in GitLab CI: scrape, load, clean, sum up, tell the team. To change a block, change its line.",
    "layer": "app",
    "create": "One for each chain of steps, such as \"orders of yesterday\"",
@@ -2525,6 +2743,9 @@
     "query_user_policy_json": "IAM policy for people and apps that query the results in this workgroup. Attach it with inline_policies of security/iam/role. Null without the query section.",
     "alarm_arns": "Alarm key to alarm ARN of the runs, for a composite alarm. Empty when alarms are off."
    },
+   "resources": [
+    "aws_iam_policy"
+   ],
    "connects_to": [
     {
      "input": "stages[*].steps[*].glue_job.name",
@@ -2705,6 +2926,7 @@
   },
   "analytics/redshift": {
    "title": "Amazon Redshift Module",
+   "service": "Redshift",
    "summary": "A data warehouse for SQL on much data. `type` chooses how it runs: `serverless`, which you pay only while queries run, or `cluster`, with nodes that you choose.",
    "layer": "data",
    "create": "One for the reports of an environment. A second one only when teams must not slow each other down",
@@ -2761,6 +2983,33 @@
     "endpoint_addresses": "Label of each entry of endpoints to its host name.",
     "alarm_arns": "Alarm key to alarm ARN, for a composite alarm. Empty when alarms are off."
    },
+   "resources": [
+    "aws_backup_selection",
+    "aws_redshift_cluster",
+    "aws_redshift_cluster_snapshot",
+    "aws_redshift_data_share_authorization",
+    "aws_redshift_data_share_consumer_association",
+    "aws_redshift_endpoint_access",
+    "aws_redshift_endpoint_authorization",
+    "aws_redshift_event_subscription",
+    "aws_redshift_integration",
+    "aws_redshift_logging",
+    "aws_redshift_parameter_group",
+    "aws_redshift_resource_policy",
+    "aws_redshift_scheduled_action",
+    "aws_redshift_snapshot_copy",
+    "aws_redshift_snapshot_copy_grant",
+    "aws_redshift_snapshot_schedule",
+    "aws_redshift_snapshot_schedule_association",
+    "aws_redshift_subnet_group",
+    "aws_redshift_usage_limit",
+    "aws_redshiftserverless_custom_domain_association",
+    "aws_redshiftserverless_endpoint_access",
+    "aws_redshiftserverless_namespace",
+    "aws_redshiftserverless_snapshot",
+    "aws_redshiftserverless_usage_limit",
+    "aws_redshiftserverless_workgroup"
+   ],
    "connects_to": [
     {
      "input": "subnet_ids",
@@ -2944,6 +3193,7 @@
   },
   "compute/batch": {
    "title": "AWS Batch Module",
+   "service": "Batch",
    "summary": "Runs container jobs that start, do their work and end, such as reports, imports and calculations. AWS starts the computing power when a job waits, and stops it afterwards.",
    "layer": "app",
    "create": "One for the jobs of an app. Several kinds of jobs share the queues",
@@ -2986,6 +3236,19 @@
     "submit_policy_json": "IAM policy that starts the jobs of this module and reads their state. For inline_policies of compute/lambda, compute/ec2 and security/iam/role. Null without a queue and a job definition.",
     "alarm_arns": "Alarm key to alarm ARN, for a composite alarm. Empty when alarms are off."
    },
+   "resources": [
+    "aws_batch_compute_environment",
+    "aws_batch_job_definition",
+    "aws_batch_job_queue",
+    "aws_batch_scheduling_policy",
+    "aws_cloudwatch_event_rule",
+    "aws_cloudwatch_event_target",
+    "aws_eks_access_policy_association",
+    "aws_iam_instance_profile",
+    "aws_launch_template",
+    "aws_scheduler_schedule",
+    "aws_scheduler_schedule_group"
+   ],
    "connects_to": [
     {
      "input": "compute_environments[*].subnet_ids",
@@ -3135,6 +3398,7 @@
   },
   "compute/ec2": {
    "title": "Amazon EC2 Module",
+   "service": "EC2",
    "summary": "Servers: either **one server** that keeps its address and its data disks, or a **group** that grows, shrinks and replaces its servers by itself.",
    "layer": "app",
    "create": "One for each kind of server. Take `compute/ecs` first: it needs no patches and no login",
@@ -3187,6 +3451,28 @@
     "data_disk_ids": "Label to ID of each data disk of a single server. Empty for a group.",
     "alarm_arns": "Alarm key to alarm ARN, for a composite alarm. Empty when alarms are off."
    },
+   "resources": [
+    "aws_autoscaling_group",
+    "aws_autoscaling_lifecycle_hook",
+    "aws_autoscaling_policy",
+    "aws_autoscaling_schedule",
+    "aws_backup_selection",
+    "aws_cloudwatch_event_rule",
+    "aws_cloudwatch_event_target",
+    "aws_ebs_volume",
+    "aws_ec2_capacity_reservation",
+    "aws_eip",
+    "aws_eip_association",
+    "aws_iam_instance_profile",
+    "aws_instance",
+    "aws_launch_template",
+    "aws_lb_target_group_attachment",
+    "aws_network_interface",
+    "aws_network_interface_attachment",
+    "aws_placement_group",
+    "aws_scheduler_schedule",
+    "aws_volume_attachment"
+   ],
    "connects_to": [
     {
      "input": "single.subnet_id",
@@ -3296,6 +3582,7 @@
   },
   "compute/ecr": {
    "title": "AWS ECR Module",
+   "service": "ECR",
    "summary": "Many container repositories in one call, private and public. You set the rules once in `defaults`, and change them only where one repository needs something else.",
    "layer": "account",
    "create": "Once for each Region, for the images of all apps and environments",
@@ -3325,6 +3612,16 @@
     "push_policy_json": "Key of repositories to a policy that lets a role push and pull, such as the role of your pipeline, for inline_policies of security/iam/role.",
     "alert_rule_arns": "Label of each alert to the ARN of its EventBridge rule. Use it in the policy of the SNS topic."
    },
+   "resources": [
+    "aws_cloudwatch_event_rule",
+    "aws_cloudwatch_event_target",
+    "aws_ecr_lifecycle_policy",
+    "aws_ecr_pull_through_cache_rule",
+    "aws_ecr_repository",
+    "aws_ecr_repository_policy",
+    "aws_ecrpublic_repository",
+    "aws_ecrpublic_repository_policy"
+   ],
    "connects_to": [
     {
      "input": "pull_through_cache[*].secret_arn",
@@ -3363,6 +3660,7 @@
   },
   "compute/ecs": {
    "title": "AWS ECS Module",
+   "service": "ECS",
    "summary": "Runs your containers as apps that are always there: websites, APIs and workers. One call makes the cluster and all its apps. AWS starts the copies, replaces broken ones, adds more under load and brings out new versions.",
    "layer": "app",
    "create": "One cluster for all apps of an environment",
@@ -3406,6 +3704,21 @@
     "log_group_names": "Service label to its log group, for observability/cloudwatch/export. Only services with logs.create.",
     "alarm_arns": "Alarm key to alarm ARN, for a composite alarm. Empty when alarms are off."
    },
+   "resources": [
+    "aws_appautoscaling_policy",
+    "aws_appautoscaling_scheduled_action",
+    "aws_appautoscaling_target",
+    "aws_cloudwatch_event_rule",
+    "aws_cloudwatch_event_target",
+    "aws_ecs_capacity_provider",
+    "aws_ecs_cluster",
+    "aws_ecs_cluster_capacity_providers",
+    "aws_ecs_daemon",
+    "aws_ecs_daemon_task_definition",
+    "aws_ecs_service",
+    "aws_ecs_task_definition",
+    "aws_iam_instance_profile"
+   ],
    "connects_to": [
     {
      "input": "network.subnet_ids",
@@ -3617,6 +3930,7 @@
   },
   "compute/eks": {
    "title": "Amazon EKS Module",
+   "service": "EKS",
    "summary": "A Kubernetes cluster with everything that AWS runs for it: the control plane, groups of nodes, add-ons, rights for people and rights for apps.",
    "layer": "app",
    "create": "One for each environment, for all its apps. Only when you need Kubernetes itself: `compute/ecs` is simpler and has no price for the cluster",
@@ -3670,6 +3984,25 @@
     "argocd_url": "Page of Argo CD. Null without capabilities.argocd.",
     "alarm_arns": "Alarm key to alarm ARN, for a composite alarm. Empty when alarms are off."
    },
+   "resources": [
+    "aws_backup_selection",
+    "aws_cloudwatch_event_rule",
+    "aws_cloudwatch_event_target",
+    "aws_eks_access_entry",
+    "aws_eks_access_policy_association",
+    "aws_eks_addon",
+    "aws_eks_capability",
+    "aws_eks_cluster",
+    "aws_eks_fargate_profile",
+    "aws_eks_identity_provider_config",
+    "aws_eks_node_group",
+    "aws_eks_pod_identity_association",
+    "aws_iam_role",
+    "aws_iam_role_policy",
+    "aws_iam_role_policy_attachment",
+    "aws_launch_template",
+    "aws_vpc_security_group_ingress_rule"
+   ],
    "connects_to": [
     {
      "input": "subnet_ids",
@@ -3837,6 +4170,7 @@
   },
   "compute/lambda": {
    "title": "AWS Lambda Module",
+   "service": "Lambda",
    "summary": "One function that runs your code when something happens: with its role, its logs, a fixed address for callers and everything that starts it.",
    "layer": "app",
    "create": "One for each function",
@@ -3907,6 +4241,31 @@
     "layer_arns": "Label to ARN of the layers that the module made, for layer_arns of other functions.",
     "alarm_arns": "Alarm key to ARN, for a composite alarm."
    },
+   "resources": [
+    "aws_appautoscaling_policy",
+    "aws_appautoscaling_scheduled_action",
+    "aws_appautoscaling_target",
+    "aws_cloudwatch_event_rule",
+    "aws_cloudwatch_event_target",
+    "aws_codedeploy_app",
+    "aws_codedeploy_deployment_config",
+    "aws_codedeploy_deployment_group",
+    "aws_lambda_alias",
+    "aws_lambda_capacity_provider",
+    "aws_lambda_event_source_mapping",
+    "aws_lambda_function",
+    "aws_lambda_function_event_invoke_config",
+    "aws_lambda_function_recursion_config",
+    "aws_lambda_function_scaling_config",
+    "aws_lambda_function_url",
+    "aws_lambda_invocation",
+    "aws_lambda_layer_version",
+    "aws_lambda_layer_version_permission",
+    "aws_lambda_permission",
+    "aws_lambda_provisioned_concurrency_config",
+    "aws_lambda_resource_policy",
+    "aws_lambda_runtime_management_config"
+   ],
    "connects_to": [
     {
      "input": "network.subnet_ids",
@@ -4098,6 +4457,7 @@
   },
   "compute/lambda-microvm": {
    "title": "AWS Lambda MicroVM Module",
+   "service": "Lambda MicroVMs",
    "summary": "Everything that your app needs to start small, separate computers on demand, for example to run code of a customer or of an AI. Each user or job gets an own one, which starts in moments from a prepared image and keeps its state for up to 8 hours.",
    "layer": "app",
    "create": "One for each kind of small computer that your app starts",
@@ -4133,6 +4493,10 @@
     "connector_arn": "ARN of the network connector. For network.connector of another call. Null without network.",
     "log_group_name": "Name of the log group of the builds and the MicroVMs, for subscriptions and metric filters. Null without logs."
    },
+   "resources": [
+    "aws_lambdacore_network_connector",
+    "aws_lambdamicrovms_image"
+   ],
    "connects_to": [
     {
      "input": "code.bucket",
@@ -4196,6 +4560,7 @@
   },
   "compute/lambda-web": {
    "title": "AWS Lambda Web Function Module",
+   "service": "Lambda Web Functions",
    "summary": "A web app or API on Lambda: your normal HTTP server in Node.js or Python, with an HTTPS address, without servers to look after. It grows with the traffic and goes down to zero.",
    "layer": "app",
    "create": "One for each web app or API in Node.js or Python",
@@ -4229,6 +4594,14 @@
     "connector_version_arn": "ARN of the newest version of the network connector, for network.connector of another call. Null without network.",
     "alarm_arns": "Key of each alarm to its ARN, for a composite alarm."
    },
+   "resources": [
+    "aws_cloudwatch_log_group",
+    "aws_lambdacore_network_connector",
+    "aws_lambdaweb_function",
+    "aws_lambdaweb_function_endpoint",
+    "aws_lambdaweb_function_revision",
+    "aws_lambdaweb_resource_policy"
+   ],
    "connects_to": [
     {
      "input": "revisions[*].code.bucket",
@@ -4313,6 +4686,7 @@
   },
   "database/dax": {
    "title": "AWS DynamoDB Accelerator (DAX) Module",
+   "service": "DynamoDB Accelerator",
    "summary": "Creates one DAX cluster: a cache in your VPC in front of DynamoDB tables. Apps use the DAX client in place of the DynamoDB client and read items they already read before in microseconds, without a call to the table.",
    "layer": "data",
    "create": "One for all DynamoDB tables that an app reads very often",
@@ -4349,6 +4723,11 @@
     "writer_policy_json": "IAM policy that writes through the cluster, to all its tables with read_write. It cannot read: use both policies for that. For inline_policies of security/iam/role.",
     "alarm_arns": "Alarm key to alarm ARN, for a composite alarm. Empty when alarms are off."
    },
+   "resources": [
+    "aws_dax_cluster",
+    "aws_dax_parameter_group",
+    "aws_dax_subnet_group"
+   ],
    "connects_to": [
     {
      "input": "tables[*].arn",
@@ -4404,6 +4783,7 @@
   },
   "database/documentdb": {
    "title": "Amazon DocumentDB Module",
+   "service": "DocumentDB",
    "summary": "A database for documents (JSON) that apps use with the MongoDB drivers. AWS runs the servers and the storage.",
    "layer": "data",
    "create": "One for the databases of several small apps of an environment, or one for each app with much load",
@@ -4459,6 +4839,15 @@
     "snapshot_arns": "Label of each snapshot to its ARN, for restore.snapshot_id of another call.",
     "alarm_arns": "Alarm key to alarm ARN, for a composite alarm. Empty when alarms are off."
    },
+   "resources": [
+    "aws_docdb_cluster",
+    "aws_docdb_cluster_instance",
+    "aws_docdb_cluster_parameter_group",
+    "aws_docdb_cluster_snapshot",
+    "aws_docdb_event_subscription",
+    "aws_docdb_global_cluster",
+    "aws_docdb_subnet_group"
+   ],
    "connects_to": [
     {
      "input": "subnet_ids",
@@ -4574,6 +4963,7 @@
   },
   "database/dsql": {
    "title": "AWS Aurora DSQL Module",
+   "service": "Aurora DSQL",
    "summary": "Creates one Aurora DSQL cluster: a serverless SQL database for apps that speak PostgreSQL. It has no instances, no password and no maintenance window. Two calls of the module make one database in two Regions, and both Regions can write.",
    "layer": "data",
    "create": "One for each app and environment",
@@ -4614,6 +5004,15 @@
     "stream_arns": "Label to ARN of each entry in streams.",
     "alarm_arns": "Alarm key to alarm ARN, for a composite alarm. Empty when alarms are off."
    },
+   "resources": [
+    "aws_backup_selection",
+    "aws_cloudwatch_event_rule",
+    "aws_cloudwatch_event_target",
+    "aws_dsql_cluster",
+    "aws_dsql_cluster_peering",
+    "aws_dsql_cluster_policy",
+    "aws_dsql_stream"
+   ],
    "connects_to": [
     {
      "input": "vpc_ids",
@@ -4701,6 +5100,7 @@
   },
   "database/dynamodb": {
    "title": "AWS DynamoDB Module",
+   "service": "DynamoDB",
    "summary": "Creates one DynamoDB table with its indexes, and if you want: copies in other Regions, a stream of changes, access for other accounts, auto scaling, alarms and alerts.",
    "layer": "data",
    "create": "One for each table",
@@ -4750,6 +5150,17 @@
     "stream_reader_policy_json": "IAM policy that reads the stream, for the role of a Lambda function or pipe. null without a stream.",
     "alarm_arns": "Alarm key to ARN, for a composite alarm. Empty without alarms."
    },
+   "resources": [
+    "aws_appautoscaling_policy",
+    "aws_appautoscaling_scheduled_action",
+    "aws_appautoscaling_target",
+    "aws_cloudwatch_event_rule",
+    "aws_cloudwatch_event_target",
+    "aws_dynamodb_contributor_insights",
+    "aws_dynamodb_kinesis_streaming_destination",
+    "aws_dynamodb_resource_policy",
+    "aws_dynamodb_table"
+   ],
    "connects_to": [
     {
      "input": "kinesis_stream.arn",
@@ -4870,6 +5281,7 @@
   },
   "database/elasticache": {
    "title": "AWS ElastiCache Module",
+   "service": "ElastiCache",
    "summary": "Creates one ElastiCache cache: a cache in memory with Valkey, Redis OSS or Memcached. `type` says if it grows by itself (`serverless`, the default) or runs on nodes of a size that you choose (`cluster`).",
    "layer": "data",
    "create": "One for all apps of an environment, each with its own user and prefix of keys",
@@ -4928,6 +5340,21 @@
     "global_id": "ID of the global datastore, for global.id of a second call in another Region. Null without global.create.",
     "alarm_arns": "Alarm key to alarm ARN, for a composite alarm. The key is <alarm>_<number of the node> for alarms of one node of a cluster. Empty when alarms are off."
    },
+   "resources": [
+    "aws_appautoscaling_policy",
+    "aws_appautoscaling_scheduled_action",
+    "aws_appautoscaling_target",
+    "aws_cloudwatch_event_rule",
+    "aws_cloudwatch_event_target",
+    "aws_elasticache_cluster",
+    "aws_elasticache_global_replication_group",
+    "aws_elasticache_parameter_group",
+    "aws_elasticache_replication_group",
+    "aws_elasticache_serverless_cache",
+    "aws_elasticache_subnet_group",
+    "aws_elasticache_user",
+    "aws_elasticache_user_group"
+   ],
    "connects_to": [
     {
      "input": "subnet_ids",
@@ -5020,6 +5447,7 @@
   },
   "database/keyspaces": {
    "title": "AWS Keyspaces Module",
+   "service": "Keyspaces",
    "summary": "Creates one keyspace in Amazon Keyspaces with its tables, for apps that use Apache Cassandra drivers. There are no servers. It can also add tables to a keyspace that another call owns, and copy a keyspace to other Regions.",
    "layer": "data",
    "create": "One for each app and environment",
@@ -5050,6 +5478,15 @@
     "writer_policy_json": "IAM policy that reads, writes and deletes rows in the tables of this call, otherwise the same as reader_policy_json. It cannot change or delete a table. For inline_policies of security/iam/role.",
     "alarm_arns": "Alarm key <table>_<alarm> to ARN, for a composite alarm. Empty without alarms."
    },
+   "resources": [
+    "aws_appautoscaling_policy",
+    "aws_appautoscaling_scheduled_action",
+    "aws_appautoscaling_target",
+    "aws_cloudwatch_event_rule",
+    "aws_cloudwatch_event_target",
+    "aws_keyspaces_keyspace",
+    "aws_keyspaces_table"
+   ],
    "connects_to": [
     {
      "input": "keyspace_name",
@@ -5096,6 +5533,7 @@
   },
   "database/memorydb": {
    "title": "AWS MemoryDB Module",
+   "service": "MemoryDB",
    "summary": "Creates one MemoryDB cluster: a database in memory that speaks the language of Valkey or Redis OSS. Unlike a cache, it is safe as the main place of your data: AWS writes every change to a log in several zones before it answers. One cluster can also run in up to five Regions.",
    "layer": "data",
    "create": "One for each app that keeps its main data in memory. For a cache take `database/elasticache`",
@@ -5143,6 +5581,16 @@
     "global_id": "Name of the multi-Region cluster in AWS, with the letters that AWS puts in front. Pass it to global.id of this module in another Region. Null without global.",
     "alarm_arns": "Alarm key to alarm ARN, for a composite alarm. Empty when alarms are off."
    },
+   "resources": [
+    "aws_cloudwatch_event_rule",
+    "aws_cloudwatch_event_target",
+    "aws_memorydb_acl",
+    "aws_memorydb_cluster",
+    "aws_memorydb_multi_region_cluster",
+    "aws_memorydb_parameter_group",
+    "aws_memorydb_subnet_group",
+    "aws_memorydb_user"
+   ],
    "connects_to": [
     {
      "input": "subnet_ids",
@@ -5228,6 +5676,7 @@
   },
   "database/neptune": {
    "title": "AWS Neptune Module",
+   "service": "Neptune",
    "summary": "Creates one Neptune cluster: a graph database that you ask with Gremlin, openCypher or SPARQL. The size is serverless or fixed. It also gives a private endpoint, IAM policies and alarms to graphs of Neptune Analytics, which you make with the AWS CLI.",
    "layer": "data",
    "create": "One for all apps that use the same graph",
@@ -5290,6 +5739,20 @@
     "analytics_import_role_arn": "Role that reads your files for an import, for --role-arn of the AWS CLI. Pass it to the key policy of the bucket key in security/kms, if that key names each role. Null without analytics_import.",
     "analytics_import_policy_json": "IAM policy for whoever loads files from S3 into the empty graphs in analytics_graphs, with start-import-task. For inline_policies of security/iam/role. Null without analytics_import, and when no graph has the type provisioned."
    },
+   "resources": [
+    "aws_appautoscaling_policy",
+    "aws_appautoscaling_scheduled_action",
+    "aws_appautoscaling_target",
+    "aws_neptune_cluster",
+    "aws_neptune_cluster_endpoint",
+    "aws_neptune_cluster_instance",
+    "aws_neptune_cluster_parameter_group",
+    "aws_neptune_event_subscription",
+    "aws_neptune_global_cluster",
+    "aws_neptune_parameter_group",
+    "aws_neptune_subnet_group",
+    "aws_neptunegraph_private_graph_endpoint"
+   ],
    "connects_to": [
     {
      "input": "subnet_ids",
@@ -5427,6 +5890,7 @@
   },
   "database/rds/aurora": {
    "title": "AWS Aurora Module",
+   "service": "Aurora",
    "summary": "Creates one Aurora cluster in one Region, with PostgreSQL or MySQL. All instances share one storage that keeps the data in three zones and grows by itself. A second call in another Region makes a global database.",
    "layer": "data",
    "create": "One cluster for the databases of the small apps of an environment, or one for each app with much load",
@@ -5496,6 +5960,23 @@
     "activity_stream_name": "Kinesis stream with the database activity, for integration/eventbridge/pipe or a function. Null when it is off.",
     "alarm_arns": "Alarm key to alarm ARN, for a composite alarm. Empty when alarms are off."
    },
+   "resources": [
+    "aws_appautoscaling_policy",
+    "aws_appautoscaling_scheduled_action",
+    "aws_appautoscaling_target",
+    "aws_cloudwatch_event_rule",
+    "aws_cloudwatch_event_target",
+    "aws_db_subnet_group",
+    "aws_rds_cluster",
+    "aws_rds_cluster_activity_stream",
+    "aws_rds_cluster_endpoint",
+    "aws_rds_cluster_instance",
+    "aws_rds_cluster_parameter_group",
+    "aws_rds_cluster_role_association",
+    "aws_rds_global_cluster",
+    "aws_rds_integration",
+    "aws_rds_shard_group"
+   ],
    "connects_to": [
     {
      "input": "subnet_ids",
@@ -5644,6 +6125,7 @@
   },
   "database/rds/instance": {
    "title": "AWS RDS Instance Module",
+   "service": "RDS",
    "summary": "Creates one database on Amazon RDS, with any of its engines: PostgreSQL, MySQL, MariaDB, Oracle, SQL Server or Db2. AWS runs, patches and backs up the server. Read replicas, a copy of the backups in another Region, a proxy, roles, logs, alarms and data feeds to Redshift are optional parts of the same call.",
    "layer": "data",
    "create": "One for the databases of the small apps of an environment, or one for each app with much load",
@@ -5716,6 +6198,18 @@
     "backup_copy_arn": "ARN of the backups in the other Region, for restore.automated_backup_arn of this module there. null without backup_copy.",
     "alarm_arns": "Alarm key to alarm ARN, for a composite alarm. Empty when alarms are off."
    },
+   "resources": [
+    "aws_cloudwatch_event_rule",
+    "aws_cloudwatch_event_target",
+    "aws_db_instance",
+    "aws_db_instance_automated_backups_replication",
+    "aws_db_instance_role_association",
+    "aws_db_option_group",
+    "aws_db_parameter_group",
+    "aws_db_subnet_group",
+    "aws_rds_integration",
+    "aws_rds_tenant_database"
+   ],
    "connects_to": [
     {
      "input": "subnet_ids",
@@ -5882,6 +6376,7 @@
   },
   "database/rds/proxy": {
    "title": "AWS RDS Proxy Module",
+   "service": "RDS Proxy",
    "summary": "Creates one RDS Proxy: a pool of database connections between your apps and one database: an RDS instance with MySQL, MariaDB, PostgreSQL or SQL Server, or an Aurora cluster. Many short connections, for example from Lambda, then share a few long ones, and a failover of the database is shorter for the app.",
    "layer": "data",
    "create": "One for each database with many short connections, such as from Lambda. Easier: `proxy` of `database/rds/aurora` or `rds/instance`",
@@ -5925,6 +6420,14 @@
     "user_connect_policy_json": "Database user to an IAM policy for this user only, so that each app gets just its own. For inline_policies of security/iam/role.",
     "alarm_arns": "Alarm key to alarm ARN, for a composite alarm. Empty when alarms are off."
    },
+   "resources": [
+    "aws_cloudwatch_event_rule",
+    "aws_cloudwatch_event_target",
+    "aws_db_proxy",
+    "aws_db_proxy_default_target_group",
+    "aws_db_proxy_endpoint",
+    "aws_db_proxy_target"
+   ],
    "connects_to": [
     {
      "input": "target.id",
@@ -6024,6 +6527,7 @@
   },
   "hosting/amplify": {
    "title": "AWS Amplify Hosting Module",
+   "service": "Amplify Hosting",
    "summary": "Hosts a static website or single-page app, such as React, Vue, Angular or plain HTML. **Your CI/CD builds the site and uploads the finished files; Amplify only serves them**, worldwide and with HTTPS. AWS runs everything behind it: you need no S3 bucket and no CloudFront distribution.",
    "layer": "app",
    "create": "One for each website. Its branches can be the environments",
@@ -6051,6 +6555,11 @@
     "deploy_statements": "IAM statements for the role of your CI/CD: it may upload and start deployments of this app, and nothing else. Pass them to inline_policies of security/iam/role.",
     "alarm_arns": "Alarm key to alarm ARN. Empty when alarms.create is false."
    },
+   "resources": [
+    "aws_amplify_app",
+    "aws_amplify_branch",
+    "aws_amplify_domain_association"
+   ],
    "connects_to": [
     {
      "input": "domains[*].certificate_arn",
@@ -6079,6 +6588,7 @@
   },
   "integration/api-gateway/http": {
    "title": "AWS API Gateway HTTP and WebSocket Module",
+   "service": "API Gateway",
    "summary": "Creates one HTTP API or one WebSocket API in API Gateway: its routes, who may call them, one stage, and if you want your own domain, logs and alarms.",
    "layer": "app",
    "create": "One for each API. Cheaper and simpler than `rest`. For a private API, WAF, API keys or a cache take `rest`",
@@ -6124,6 +6634,20 @@
     "vpc_link_ids": "Label to ID of each VPC link, for vpc_links[*].existing of another API.",
     "alarm_arns": "Alarm key to alarm ARN, for a composite alarm. Empty while the alarms are off."
    },
+   "resources": [
+    "aws_apigatewayv2_api",
+    "aws_apigatewayv2_api_mapping",
+    "aws_apigatewayv2_authorizer",
+    "aws_apigatewayv2_domain_name",
+    "aws_apigatewayv2_integration",
+    "aws_apigatewayv2_integration_response",
+    "aws_apigatewayv2_model",
+    "aws_apigatewayv2_route",
+    "aws_apigatewayv2_route_response",
+    "aws_apigatewayv2_stage",
+    "aws_apigatewayv2_vpc_link",
+    "aws_lambda_permission"
+   ],
    "connects_to": [
     {
      "input": "routes[*].lambda.arn",
@@ -6258,6 +6782,7 @@
   },
   "integration/api-gateway/rest": {
    "title": "AWS API Gateway REST Module",
+   "service": "API Gateway",
    "summary": "Makes a web API that calls your Lambda functions, HTTP backends, private load balancers or AWS services such as SQS. You write the routes in a simple list, or bring your own OpenAPI document. One call makes one API with one stage, its permissions, and if you want its domain, limits, logs and alarms.",
    "layer": "app",
    "create": "One for each API that must be private or needs WAF, API keys, a cache or checks of requests",
@@ -6321,6 +6846,24 @@
     "backend_certificate": "Public certificate (PEM) that your backends must trust, when backend_certificate.create is true. Null without.",
     "alarm_arns": "Alarm key to alarm ARN, for a composite alarm. Empty when alarms are off."
    },
+   "resources": [
+    "aws_api_gateway_base_path_mapping",
+    "aws_api_gateway_client_certificate",
+    "aws_api_gateway_deployment",
+    "aws_api_gateway_documentation_version",
+    "aws_api_gateway_domain_name",
+    "aws_api_gateway_domain_name_access_association",
+    "aws_api_gateway_method_settings",
+    "aws_api_gateway_rest_api",
+    "aws_api_gateway_rest_api_policy",
+    "aws_api_gateway_stage",
+    "aws_api_gateway_usage_plan",
+    "aws_apigatewayv2_routing_rule",
+    "aws_apigatewayv2_vpc_link",
+    "aws_cloudcontrolapi_resource",
+    "aws_lambda_permission",
+    "aws_wafv2_web_acl_association"
+   ],
    "connects_to": [
     {
      "input": "functions[*].arn",
@@ -6467,6 +7010,7 @@
   },
   "integration/appsync/events": {
    "title": "AWS AppSync Events Module",
+   "service": "AppSync",
    "summary": "Creates an Event API in AWS AppSync: a WebSocket service for live messages without GraphQL. A backend or an app sends an event to a channel such as `/orders/123`, and everybody who listens to this channel gets it at once. AWS keeps all the connections. There is no server.",
    "layer": "app",
    "create": "One for the live messages of an app",
@@ -6505,6 +7049,17 @@
     "data_source_role_arns": "Label of each data source to the ARN of its role. For the policy of a table, function, domain or key in another account. Without unsigned http.",
     "alarm_arns": "Alarm key to alarm ARN, for a composite alarm. Empty when alarms are off."
    },
+   "resources": [
+    "aws_appsync_api",
+    "aws_appsync_channel_namespace",
+    "aws_appsync_datasource",
+    "aws_appsync_domain_name",
+    "aws_appsync_domain_name_api_association",
+    "aws_cloudwatch_event_rule",
+    "aws_cloudwatch_event_target",
+    "aws_lambda_permission",
+    "aws_wafv2_web_acl_association"
+   ],
    "connects_to": [
     {
      "input": "authentication[*].user_pool_id",
@@ -6612,6 +7167,7 @@
   },
   "integration/appsync/graphql": {
    "title": "AWS AppSync GraphQL Module",
+   "service": "AppSync",
    "summary": "Creates a GraphQL API in AWS AppSync: one address where an app asks for exactly the data that it needs, from several databases and services at once. You bring the schema and the code. The module connects them and makes the roles.",
    "layer": "app",
    "create": "One for the data of an app. `merged_api` joins the APIs of several teams",
@@ -6657,6 +7213,20 @@
     "data_source_role_arns": "Label of each data source to the ARN of its role. For the policy of a table, function, domain or key in another account. Without none and unsigned http.",
     "alarm_arns": "Alarm key to alarm ARN, for a composite alarm. Empty when alarms are off."
    },
+   "resources": [
+    "aws_appsync_api_cache",
+    "aws_appsync_datasource",
+    "aws_appsync_domain_name",
+    "aws_appsync_domain_name_api_association",
+    "aws_appsync_function",
+    "aws_appsync_graphql_api",
+    "aws_appsync_resolver",
+    "aws_appsync_source_api_association",
+    "aws_cloudwatch_event_rule",
+    "aws_cloudwatch_event_target",
+    "aws_lambda_permission",
+    "aws_wafv2_web_acl_association"
+   ],
    "connects_to": [
     {
      "input": "authentication[*].user_pool_id",
@@ -6800,6 +7370,7 @@
   },
   "integration/eventbridge/event-bus": {
    "title": "AWS EventBridge Custom Event Bus Module",
+   "service": "EventBridge",
    "summary": "Creates one event bus, the subscribers that send its events to queues, functions and other targets, and the event sources that bring in events of AWS services. It can share the bus with other accounts, or attach subscribers to a bus of another account.",
    "layer": "app",
    "create": "One for each environment, for the events of all its apps",
@@ -6834,6 +7405,10 @@
     "role_arn": "ARN of the role that delivers events, for the key policy of an encrypted target. Null without subscribers and without role.",
     "alarm_arns": "ARN of each alarm by key, for a composite alarm. Empty while alarms.create is false."
    },
+   "resources": [
+    "aws_cloudcontrolapi_resource",
+    "aws_eventbridgev2_event_bus"
+   ],
    "connects_to": [
     {
      "input": "existing_bus.arn",
@@ -6925,6 +7500,7 @@
   },
   "integration/eventbridge/pipe": {
    "title": "AWS EventBridge Pipe Module",
+   "service": "EventBridge Pipes",
    "summary": "Creates one pipe. It reads events from one source, such as a queue or a stream, can filter them and add data, and sends them to one target. No Lambda function is needed in between.",
    "layer": "app",
    "create": "One for each way from a source to a target",
@@ -6956,6 +7532,9 @@
     "role_arn": "ARN of the role of the pipe, for the policy of a queue, topic, secret or key that must allow it.",
     "alarm_arns": "ARN of each alarm by key, for a composite alarm. Empty while alarms.create is false."
    },
+   "resources": [
+    "aws_pipes_pipe"
+   ],
    "connects_to": [
     {
      "input": "event_source.arn",
@@ -7059,6 +7638,7 @@
   },
   "integration/eventbridge/rules": {
    "title": "AWS EventBridge Rules Module",
+   "service": "EventBridge",
    "summary": "Creates EventBridge rules: when an event happens, such as a new image in ECR, a rule sends it to up to 5 targets, such as a Lambda function, a queue or a workflow. The rules are on the `default` bus, where AWS services send their events, or on a classic bus of your own.",
    "layer": "app",
    "create": "One for the rules of an app",
@@ -7096,6 +7676,19 @@
     "publisher_policy_json": "IAM policy that sends events to this bus, also through the global endpoint. For inline_policies of security/iam/role.",
     "alarm_arns": "Alarm key to alarm ARN, for a composite alarm. Empty when alarms are off."
    },
+   "resources": [
+    "aws_cloudwatch_event_api_destination",
+    "aws_cloudwatch_event_archive",
+    "aws_cloudwatch_event_bus",
+    "aws_cloudwatch_event_bus_policy",
+    "aws_cloudwatch_event_endpoint",
+    "aws_cloudwatch_event_rule",
+    "aws_cloudwatch_event_target",
+    "aws_cloudwatch_log_delivery",
+    "aws_cloudwatch_log_delivery_destination",
+    "aws_cloudwatch_log_delivery_source",
+    "aws_lambda_permission"
+   ],
    "connects_to": [
     {
      "input": "rules[*].targets[*].arn",
@@ -7185,6 +7778,7 @@
   },
   "integration/eventbridge/scheduler": {
    "title": "AWS EventBridge Scheduler Module",
+   "service": "EventBridge Scheduler",
    "summary": "Creates one schedule group with any number of schedules. A schedule starts something at a time: a Lambda function, a container, a workflow, a message, or any other AWS API call. It runs every few minutes, at a time of day in your time zone, or once.",
    "layer": "app",
    "create": "One for the schedules of an app",
@@ -7211,6 +7805,10 @@
     "role_arn": "Role that reaches the targets, for the policy of a target or key in another account. null without schedules.",
     "alarm_arns": "Alarm key to alarm ARN, for a composite alarm. Empty when alarms are off."
    },
+   "resources": [
+    "aws_scheduler_schedule",
+    "aws_scheduler_schedule_group"
+   ],
    "connects_to": [
     {
      "input": "schedules[*].target.arn",
@@ -7270,6 +7868,7 @@
   },
   "integration/ses/receiving": {
    "title": "AWS SES Receiving Module",
+   "service": "SES Mail Manager",
    "summary": "Receives mail with Amazon SES Mail Manager: an SMTP endpoint, a list of who gets mail, and rules that store, forward or refuse each mail. It does not use the older receipt rules of SES (API v1).",
    "layer": "app",
    "create": "One for all addresses and domains that get mail",
@@ -7310,6 +7909,16 @@
     "role_arn": "ARN of the role that runs the rules, for the policy of a bucket or key in another account. null when the module makes none.",
     "alarm_arns": "Alarm key to alarm ARN, for a composite alarm. Empty while alarms.create is false."
    },
+   "resources": [
+    "aws_cloudwatch_log_delivery",
+    "aws_cloudwatch_log_delivery_destination",
+    "aws_cloudwatch_log_delivery_source",
+    "aws_mailmanager_archive",
+    "aws_mailmanager_ingress_point",
+    "aws_mailmanager_relay",
+    "aws_mailmanager_rule_set",
+    "aws_mailmanager_traffic_policy"
+   ],
    "connects_to": [
     {
      "input": "rules[*].actions[*].s3.bucket_arn",
@@ -7410,10 +8019,11 @@
   },
   "integration/ses/sending": {
    "title": "AWS SES Sending Module",
+   "service": "SES",
    "summary": "Lets a domain or an email address send mail with Amazon SES: the identity with DKIM, one configuration set with safe settings, the list of DNS records that you must create, and the rights for your app.",
    "layer": "data",
    "create": "One for each domain that sends mail. Two environments in one account need two domains, such as `dev.example.com` and `qa.example.com`",
-   "price_while_idle": "None. `dedicated_ips`, `deliverability_manager` and `global_endpoint` have a price",
+   "price_while_idle": "None of the module itself. The plan of the account may have a monthly price, see [Plans](#plans). `dedicated_ips`, `deliverability_manager` and `global_endpoint` have one too",
    "required": [
     "application",
     "environment",
@@ -7456,6 +8066,21 @@
     "global_endpoint_id": "ID that your app gives as EndpointId when it sends. null without global_endpoint.",
     "alarm_arns": "Alarm key to alarm ARN, for a composite alarm. Empty while alarms.create is false."
    },
+   "resources": [
+    "aws_cloudcontrolapi_resource",
+    "aws_sesv2_configuration_set",
+    "aws_sesv2_configuration_set_event_destination",
+    "aws_sesv2_contact_list",
+    "aws_sesv2_dedicated_ip_assignment",
+    "aws_sesv2_dedicated_ip_pool",
+    "aws_sesv2_email_identity",
+    "aws_sesv2_email_identity_feedback_attributes",
+    "aws_sesv2_email_identity_mail_from_attributes",
+    "aws_sesv2_email_identity_policy",
+    "aws_sesv2_multi_region_endpoint",
+    "aws_sesv2_tenant",
+    "aws_sesv2_tenant_resource_association"
+   ],
    "connects_to": [
     {
      "input": "event_destinations[*].sns.topic_arn",
@@ -7530,6 +8155,7 @@
   },
   "integration/sns": {
    "title": "AWS SNS Topic Module",
+   "service": "SNS",
    "summary": "Creates one SNS topic, standard or FIFO, decides who may send to it, and sends each message to queues, functions, Firehose streams, HTTPS addresses, email and phones. It is also the topic for the alarms and alerts of the other modules.",
    "layer": "data",
    "create": "One for each kind of message. One for the alarms of each environment",
@@ -7564,6 +8190,12 @@
     "publisher_policy_json": "IAM policy that sends messages to this topic, with the rights on your key. For inline_policies of security/iam/role.",
     "alarm_arns": "Alarm key to alarm ARN, for a composite alarm. Empty when alarms are off."
    },
+   "resources": [
+    "aws_lambda_permission",
+    "aws_sns_topic",
+    "aws_sns_topic_policy",
+    "aws_sns_topic_subscription"
+   ],
    "connects_to": [
     {
      "input": "subscriptions[*].endpoint_arn",
@@ -7787,6 +8419,7 @@
   },
   "integration/sqs": {
    "title": "AWS SQS Module",
+   "service": "SQS",
    "summary": "Creates one queue and its own dead-letter queue, and decides who may send and receive. The same module makes a dead-letter queue on its own, for EventBridge, SNS, Lambda or several other queues.",
    "layer": "data",
    "create": "One for each kind of work. Its dead-letter queue is part of it",
@@ -7828,6 +8461,12 @@
     "producer_policy_json": "IAM policy that sends messages to this queue, with the rights on your key. For inline_policies of security/iam/role.",
     "alarm_arns": "Alarm key to ARN, for a composite alarm. Empty without alarms."
    },
+   "resources": [
+    "aws_sqs_queue",
+    "aws_sqs_queue_policy",
+    "aws_sqs_queue_redrive_allow_policy",
+    "aws_sqs_queue_redrive_policy"
+   ],
    "connects_to": [
     {
      "input": "producers[*]",
@@ -7926,6 +8565,7 @@
   },
   "integration/step-functions": {
    "title": "AWS Step Functions Module",
+   "service": "Step Functions",
    "summary": "Creates one Step Functions workflow (a state machine) from your definition, with a role that may use only what you name. It can publish versions and aliases for gradual changes, make activities for your own workers, write logs, and warn you.",
    "layer": "app",
    "create": "One for each workflow",
@@ -7967,6 +8607,13 @@
     "log_group_arn": "ARN of the log group, for example for observability/cloudwatch/export. null without execution_logs.",
     "alarm_arns": "Alarm key to alarm ARN, for example for rollback alarms of management/appconfig. Empty while alarms.create is false."
    },
+   "resources": [
+    "aws_cloudwatch_event_rule",
+    "aws_cloudwatch_event_target",
+    "aws_sfn_activity",
+    "aws_sfn_alias",
+    "aws_sfn_state_machine"
+   ],
    "connects_to": [
     {
      "input": "access.functions",
@@ -8101,6 +8748,7 @@
   },
   "management/appconfig": {
    "title": "AWS AppConfig Module",
+   "service": "AppConfig",
    "summary": "Creates one AppConfig application: feature flags and settings that your apps read while they run, so that you change them without a new release of the app. New content rolls out by itself, step by step, and CloudWatch alarms can take it back.",
    "layer": "app",
    "create": "One for each app, in each environment",
@@ -8132,6 +8780,19 @@
     "reader_policy_json": "Environment to the IAM policy that reads all configurations of this environment only. For inline_policies of security/iam/role: reader_policy_json[\"prod\"].",
     "retrieval_role_arn": "ARN of the role that reads S3, parameters and secrets, for the policy of a bucket or key. null when every profile is hosted."
    },
+   "resources": [
+    "aws_appconfig_application",
+    "aws_appconfig_configuration_profile",
+    "aws_appconfig_deployment",
+    "aws_appconfig_deployment_strategy",
+    "aws_appconfig_environment",
+    "aws_appconfig_extension",
+    "aws_appconfig_extension_association",
+    "aws_appconfig_hosted_configuration_version",
+    "aws_cloudwatch_event_rule",
+    "aws_cloudwatch_event_target",
+    "aws_lambda_permission"
+   ],
    "connects_to": [
     {
      "input": "environments[*].rollback_alarm_arns",
@@ -8202,6 +8863,7 @@
   },
   "management/license-manager": {
    "title": "AWS License Manager Module",
+   "service": "License Manager",
    "summary": "Counts how many software licenses you use on AWS, such as Windows Server, SQL Server or Oracle that you bought yourself, and can stop new servers when they are used up. It also passes licenses from AWS Marketplace on to other accounts.",
    "layer": "account",
    "create": "Once for the organization, in the account that holds the licenses",
@@ -8225,6 +8887,14 @@
     "alarm_arns": "Alarm key to alarm ARN. Empty when alarms.create is false.",
     "alert_rule_arns": "Alert and event, such as team/expired, to the ARN of the EventBridge rule."
    },
+   "resources": [
+    "aws_cloudwatch_event_rule",
+    "aws_cloudwatch_event_target",
+    "aws_licensemanager_association",
+    "aws_licensemanager_grant",
+    "aws_licensemanager_grant_accepter",
+    "aws_licensemanager_license_configuration"
+   ],
    "connects_to": [
     {
      "input": "accept_grants[*]",
@@ -8257,6 +8927,7 @@
   },
   "management/resource-explorer": {
    "title": "AWS Resource Explorer Module",
+   "service": "Resource Explorer",
    "summary": "Finds your AWS resources by name, type or tag, like a search engine: in one Region, in all Regions, or in all accounts of the organization. With only the required inputs it makes the resources of one Region searchable.",
    "layer": "account",
    "create": "Once for each account, or once for the organization",
@@ -8277,12 +8948,17 @@
     "other_index_arns": "Region to the ARN of its index, for other_regions.",
     "view_arns": "Label of each view to its ARN. For searches, for IAM policies, and for shares of security/ram."
    },
+   "resources": [
+    "aws_resourceexplorer2_index",
+    "aws_resourceexplorer2_view"
+   ],
    "connects_to": [],
    "used_by": {},
    "values": {}
   },
   "management/resource-group": {
    "title": "AWS Resource Group Module",
+   "service": "Resource Groups",
    "summary": "Gives a name to a set of resources, such as \"everything of the orders app in production\". You see them on one page in the console, and services such as Systems Manager can work on the whole group, for example to patch all its servers.",
    "layer": "any",
    "create": "One for each app and environment that you want to see on one page",
@@ -8300,12 +8976,17 @@
     "group_arns": "Label of each group to its ARN.",
     "group_names": "Label of each group to its name. For Systems Manager, and other services that take a resource group."
    },
+   "resources": [
+    "aws_resourcegroups_group",
+    "aws_resourcegroups_resource"
+   ],
    "connects_to": [],
    "used_by": {},
    "values": {}
   },
   "network/arc": {
    "title": "AWS Application Recovery Controller Module",
+   "service": "",
    "summary": "Moves the traffic of an app away from a problem. Three tools of Amazon Application Recovery Controller (ARC) in one module: out of a broken **zone** (free, by itself), into another **Region** step by step, and with **switches** that work even when a Region is down.",
    "layer": "app",
    "create": "One for each app that must leave a broken zone or Region by itself",
@@ -8334,6 +9015,16 @@
     "routing_control_arns": "Routing control as <panel>/<control> to its ARN, for health_checks[*].routing_control.arn of network/route53/zone.",
     "alert_rule_arns": "Label of each alert to the ARN of its EventBridge rule. Use it in the policy of the SNS topic."
    },
+   "resources": [
+    "aws_arcregionswitch_plan",
+    "aws_arczonalshift_zonal_autoshift_configuration",
+    "aws_cloudwatch_event_rule",
+    "aws_cloudwatch_event_target",
+    "aws_route53recoverycontrolconfig_cluster",
+    "aws_route53recoverycontrolconfig_control_panel",
+    "aws_route53recoverycontrolconfig_routing_control",
+    "aws_route53recoverycontrolconfig_safety_rule"
+   ],
    "connects_to": [
     {
      "input": "zonal_autoshift[*].resource_arn",
@@ -8408,6 +9099,7 @@
   },
   "network/client-vpn": {
    "title": "AWS Client VPN Module",
+   "service": "",
    "summary": "A VPN for people, run by AWS. A person signs in on their device and reaches networks of a VPC, or everything behind a transit gateway. With only the required inputs you get an endpoint that people can sign in to, with **no access to any network**: you add one authorization rule for each network and group. Connection logs and alarms are off.",
    "layer": "network",
    "create": "One for all people and all networks of an account. Rules decide who reaches what",
@@ -8449,6 +9141,12 @@
     "transit_gateway_attachment_id": "Attachment on the transit gateway. Pass it to attachments[*].id of network/transit-gateway/hub, with type client-vpn. Null with vpc.",
     "alarm_arns": "ARN of each alarm, by key. Pass one to a composite alarm."
    },
+   "resources": [
+    "aws_ec2_client_vpn_authorization_rule",
+    "aws_ec2_client_vpn_endpoint",
+    "aws_ec2_client_vpn_network_association",
+    "aws_ec2_client_vpn_route"
+   ],
    "connects_to": [
     {
      "input": "server_certificate_arn",
@@ -8556,6 +9254,7 @@
   },
   "network/cloudfront": {
    "title": "Amazon CloudFront Module",
+   "service": "",
    "summary": "Brings a website, an app or an API close to its visitors, over HTTPS, and keeps copies of files all over the world. One module makes a normal site, or one setup for many customers.",
    "layer": "app",
    "create": "One for each website or app with its own names",
@@ -8627,6 +9326,34 @@
     "log_group_name": "Name of the log group. Null without logs in CloudWatch.",
     "alarm_arns": "Alarm key to alarm ARN, for a composite alarm. Empty when alarms are off."
    },
+   "resources": [
+    "aws_cloudfront_anycast_ip_list",
+    "aws_cloudfront_cache_policy",
+    "aws_cloudfront_connection_function",
+    "aws_cloudfront_connection_group",
+    "aws_cloudfront_continuous_deployment_policy",
+    "aws_cloudfront_distribution",
+    "aws_cloudfront_distribution_tenant",
+    "aws_cloudfront_field_level_encryption_config",
+    "aws_cloudfront_field_level_encryption_profile",
+    "aws_cloudfront_function",
+    "aws_cloudfront_key_group",
+    "aws_cloudfront_key_value_store",
+    "aws_cloudfront_monitoring_subscription",
+    "aws_cloudfront_multitenant_distribution",
+    "aws_cloudfront_origin_access_control",
+    "aws_cloudfront_origin_request_policy",
+    "aws_cloudfront_public_key",
+    "aws_cloudfront_realtime_log_config",
+    "aws_cloudfront_response_headers_policy",
+    "aws_cloudfront_trust_store",
+    "aws_cloudfront_vpc_origin",
+    "aws_cloudfrontkeyvaluestore_keys_exclusive",
+    "aws_cloudwatch_log_delivery",
+    "aws_cloudwatch_log_delivery_destination",
+    "aws_cloudwatch_log_delivery_source",
+    "aws_lambda_permission"
+   ],
    "connects_to": [
     {
      "input": "origins[*].domain_name",
@@ -8734,6 +9461,7 @@
   },
   "network/global-accelerator": {
    "title": "AWS Global Accelerator Module",
+   "service": "",
    "summary": "Creates a standard AWS Global Accelerator: two fixed IP addresses that take your users onto the AWS network close to them and on to the closest healthy endpoint. Endpoints are Application or Network Load Balancers, EC2 instances and Elastic IP addresses, in one Region or many, in one account or many.",
    "layer": "app",
    "create": "One for several apps on different ports. Only when users need two fixed addresses, or a switch between Regions within seconds",
@@ -8762,6 +9490,12 @@
     "flow_logs_bucket_policy_statements": "Statements that the flow log bucket needs. Pass them to policy_statements of storage/s3/standard. Empty while flow_logs is null.",
     "alarm_arns": "ARN of each alarm by key, in us-west-2. Empty while alarms are off."
    },
+   "resources": [
+    "aws_cloudwatch_metric_alarm",
+    "aws_globalaccelerator_accelerator",
+    "aws_globalaccelerator_endpoint_group",
+    "aws_globalaccelerator_listener"
+   ],
    "connects_to": [
     {
      "input": "listeners[*].endpoint_groups[*].endpoints[*].id",
@@ -8812,6 +9546,7 @@
   },
   "network/ipam": {
    "title": "AWS IPAM Module",
+   "service": "",
    "summary": "One address plan for all accounts and Regions, with Amazon VPC IP Address Manager (IPAM). You write the ranges by hand, as a tree of pools. IPAM records which network uses which range, and refuses a range that somebody already has.",
    "layer": "account",
    "create": "One for the whole organization, in the account of the network team",
@@ -8847,6 +9582,16 @@
     "resource_discovery_arn": "ARN of the resource discovery. Null without resource_discovery. Pass it to shares[*].resource_arns of security/ram.",
     "alarm_arns": "ARN of each alarm, by alarm key. For a composite alarm."
    },
+   "resources": [
+    "aws_vpc_ipam",
+    "aws_vpc_ipam_organization_admin_account",
+    "aws_vpc_ipam_pool",
+    "aws_vpc_ipam_pool_cidr",
+    "aws_vpc_ipam_pool_cidr_allocation",
+    "aws_vpc_ipam_resource_discovery",
+    "aws_vpc_ipam_resource_discovery_association",
+    "aws_vpc_ipam_scope"
+   ],
    "connects_to": [
     {
      "input": "resource_discovery_ids[*]",
@@ -8878,6 +9623,7 @@
   },
   "network/load-balancer": {
    "title": "AWS Load Balancer Module",
+   "service": "",
    "summary": "One module for every load balancer of AWS. `type` says which one: `application` for websites and APIs, `network` for databases and other TCP or UDP, `gateway` for firewall appliances. It also makes target groups without a load balancer.",
    "layer": "app",
    "create": "One for several apps of an environment, with a rule for each name or path",
@@ -8926,6 +9672,18 @@
     "alarm_arns": "Alarm key to alarm ARN, for a composite alarm. Empty when alarms are off.",
     "global_accelerator_attachment_arn": "For attachment_arn of network/global-accelerator in the accounts of global_accelerator_account_ids. Null without them."
    },
+   "resources": [
+    "aws_globalaccelerator_cross_account_attachment",
+    "aws_lambda_permission",
+    "aws_lb",
+    "aws_lb_listener",
+    "aws_lb_listener_certificate",
+    "aws_lb_listener_rule",
+    "aws_lb_target_group",
+    "aws_lb_target_group_attachment",
+    "aws_lb_trust_store",
+    "aws_lb_trust_store_revocation"
+   ],
    "connects_to": [
     {
      "input": "vpc_id",
@@ -9076,6 +9834,7 @@
   },
   "network/route53/dns-firewall": {
    "title": "AWS Route 53 Resolver DNS Firewall Module",
+   "service": "",
    "summary": "Blocks or reports DNS queries of your VPCs. You write rule groups and rules, and say which VPC each group filters. A rule matches your own domains, a domain list that AWS manages, or a threat that AWS detects, such as DNS tunneling.",
    "layer": "network",
    "create": "One set of rule groups for all VPCs of a Region",
@@ -9099,6 +9858,15 @@
     "alarm_arns": "Alarm key to alarm ARN, for a composite alarm. Empty when alarms are off.",
     "alert_rule_arns": "Label of each alert to the ARN of its EventBridge rule. Use it in the policy of the SNS topic."
    },
+   "resources": [
+    "aws_cloudwatch_event_rule",
+    "aws_cloudwatch_event_target",
+    "aws_route53_resolver_firewall_config",
+    "aws_route53_resolver_firewall_domain_list",
+    "aws_route53_resolver_firewall_rule",
+    "aws_route53_resolver_firewall_rule_group",
+    "aws_route53_resolver_firewall_rule_group_association"
+   ],
    "connects_to": [
     {
      "input": "associations[*].vpc_id",
@@ -9149,6 +9917,7 @@
   },
   "network/route53/profile": {
    "title": "Amazon Route 53 Profile Module",
+   "service": "",
    "summary": "One set of DNS settings for many VPCs, also in other accounts. You put private zones, Resolver rules, DNS Firewall rule groups, interface endpoints and query logs into one profile, and each VPC gets all of them with one connection.",
    "layer": "network",
    "create": "One for all VPCs and accounts of a Region that need the same DNS settings",
@@ -9172,6 +9941,11 @@
     "id": "ID of the profile, rp-..., for existing_profile.id of another call or account. Ready when all settings are in it.",
     "arn": "ARN of the profile. Share it with resource_arns of security/ram. Null with existing_profile."
    },
+   "resources": [
+    "aws_route53profiles_association",
+    "aws_route53profiles_profile",
+    "aws_route53profiles_resource_association"
+   ],
    "connects_to": [
     {
      "input": "existing_profile.id",
@@ -9235,6 +10009,7 @@
   },
   "network/route53/resolver": {
    "title": "AWS Route 53 Resolver Module",
+   "service": "",
    "summary": "Connects the DNS of your VPCs with the DNS of your data centre: endpoints, forwarding rules, DNS query logs and DNS settings of a VPC. Each part works alone, so a VPC can have query logs without a paid endpoint.",
    "layer": "network",
    "create": "Query logs and settings for each VPC. `endpoints` once for all VPCs of a Region",
@@ -9266,6 +10041,15 @@
     "query_log_group_name": "Name of the log group, for metric filters and observability/cloudwatch/dashboard. Null when the module makes none.",
     "alarm_arns": "Alarm key to alarm ARN, for a composite alarm. Empty when alarms are off."
    },
+   "resources": [
+    "aws_route53_resolver_config",
+    "aws_route53_resolver_dnssec_config",
+    "aws_route53_resolver_endpoint",
+    "aws_route53_resolver_query_log_config",
+    "aws_route53_resolver_query_log_config_association",
+    "aws_route53_resolver_rule",
+    "aws_route53_resolver_rule_association"
+   ],
    "connects_to": [
     {
      "input": "endpoints[*].subnet_ids",
@@ -9385,6 +10169,7 @@
   },
   "network/route53/zone": {
    "title": "AWS Route 53 Zone Module",
+   "service": "",
    "summary": "Creates a DNS zone, public or private, with its records, health checks and DNSSEC. Every record needs a `description` that says why it exists. The module can also add records and VPCs to a zone that exists already, for app teams and other accounts.",
    "layer": "any",
    "create": "A public zone once for each domain, in the layer `account`. A private zone in the layer `network`. The layer `app` adds its records with `existing_zone`",
@@ -9426,6 +10211,20 @@
     "ds_records": "Name of each signing key to its DS record. Put it at your registrar, or in a DS record of the parent zone. Empty without DNSSEC.",
     "alarm_arns": "Alarm key to alarm ARN, for a composite alarm. The alarms are in us-east-1. Empty when alarms are off."
    },
+   "resources": [
+    "aws_route53_cidr_collection",
+    "aws_route53_cidr_location",
+    "aws_route53_delegation_set",
+    "aws_route53_health_check",
+    "aws_route53_hosted_zone_dnssec",
+    "aws_route53_key_signing_key",
+    "aws_route53_query_log",
+    "aws_route53_record",
+    "aws_route53_records_exclusive",
+    "aws_route53_vpc_association_authorization",
+    "aws_route53_zone",
+    "aws_route53_zone_association"
+   ],
    "connects_to": [
     {
      "input": "existing_zone.id",
@@ -9539,6 +10338,7 @@
   },
   "network/security-group": {
    "title": "AWS Security Group Module",
+   "service": "",
    "summary": "One security group of a VPC, with its inbound and outbound rules. With only the required inputs you get a group with **no rule in either direction**: nothing gets in, and nothing gets out. Every rule is one that you wrote.",
    "layer": "network",
    "create": "One for each kind of thing that takes or makes connections: load balancer, app, database",
@@ -9561,6 +10361,13 @@
     "id": "ID of the security group. Pass it to the security group inputs of other modules and to the rules of other groups.",
     "arn": "ARN of the security group. Pass it to security/ram to share the group."
    },
+   "resources": [
+    "aws_security_group",
+    "aws_vpc_security_group_egress_rule",
+    "aws_vpc_security_group_ingress_rule",
+    "aws_vpc_security_group_rules_exclusive",
+    "aws_vpc_security_group_vpc_association"
+   ],
    "connects_to": [
     {
      "input": "vpc_id",
@@ -9631,6 +10438,7 @@
   },
   "network/traffic-mirror": {
    "title": "AWS Traffic Mirroring Module",
+   "service": "",
    "summary": "Copies the packets of network interfaces and sends them to a monitoring or security tool, with AWS VPC Traffic Mirroring. Nothing runs on the source instance.",
    "layer": "network",
    "create": "Only while you look for a problem, or for a security tool that reads packets",
@@ -9654,6 +10462,12 @@
     "session_ids": "ID of each sessions entry, by key.",
     "alarm_arns": "ARN of each alarm by key. Empty while alarms are off."
    },
+   "resources": [
+    "aws_ec2_traffic_mirror_filter",
+    "aws_ec2_traffic_mirror_filter_rule",
+    "aws_ec2_traffic_mirror_session",
+    "aws_ec2_traffic_mirror_target"
+   ],
    "connects_to": [
     {
      "input": "targets[*].network_load_balancer_arn",
@@ -9703,6 +10517,7 @@
   },
   "network/transit-gateway/hub": {
    "title": "AWS Transit Gateway Hub Module",
+   "service": "",
    "summary": "Creates a transit gateway, the hub that connects VPCs, offices, remote users and other Regions, and **all routing inside it**. One table in the code shows who can reach whom.",
    "layer": "account",
    "create": "One for each Region, in the account of the network team. All VPCs, offices and other Regions meet there",
@@ -9742,6 +10557,20 @@
     "accepted_attachment_ids": "Attachment ID of each entry of attachments with accept = true, by label, once it is accepted. Pass it to attachments[*].id of the hub that asked for the peering.",
     "alarm_arns": "ARN of each alarm, by key. Pass one to a composite alarm."
    },
+   "resources": [
+    "aws_ec2_transit_gateway",
+    "aws_ec2_transit_gateway_metering_policy",
+    "aws_ec2_transit_gateway_metering_policy_entry",
+    "aws_ec2_transit_gateway_peering_attachment",
+    "aws_ec2_transit_gateway_peering_attachment_accepter",
+    "aws_ec2_transit_gateway_prefix_list_reference",
+    "aws_ec2_transit_gateway_route",
+    "aws_ec2_transit_gateway_route_table",
+    "aws_ec2_transit_gateway_route_table_association",
+    "aws_ec2_transit_gateway_route_table_propagation",
+    "aws_ec2_transit_gateway_vpc_attachment_accepter",
+    "aws_flow_log"
+   ],
    "connects_to": [
     {
      "input": "attachments[*].id",
@@ -9789,6 +10618,7 @@
   },
   "network/transit-gateway/vpc-attachment": {
    "title": "AWS Transit Gateway VPC Attachment Module",
+   "service": "",
    "summary": "Connects one VPC to a transit gateway, and sends traffic of that VPC to it. Use it in the account that owns the VPC, once for each VPC.",
    "layer": "network",
    "create": "One for each VPC that joins the hub, in the account of the VPC",
@@ -9814,6 +10644,10 @@
     "id": "ID of the attachment. Pass it to attachments[*].id of network/transit-gateway/hub.",
     "arn": "ARN of the attachment."
    },
+   "resources": [
+    "aws_ec2_transit_gateway_vpc_attachment",
+    "aws_route"
+   ],
    "connects_to": [
     {
      "input": "transit_gateway_id",
@@ -9853,6 +10687,7 @@
   },
   "network/vpc": {
    "title": "AWS VPC Module",
+   "service": "",
    "summary": "Creates one network (VPC) with subnets, route tables, internet access, network ACLs and flow logs. All other network modules build on it.",
    "layer": "network",
    "create": "Once for each environment. Lower environments may share one, and preprod and prod may share another. Never lower with higher",
@@ -9897,6 +10732,29 @@
     "flow_log_group_name": "Name of the log group of the flow logs, for metric filters, queries and observability/cloudwatch/export. Null when flow_logs.cloudwatch is off.",
     "alarm_arns": "Alarm key to alarm ARN, for a composite alarm. Empty when alarms.create is false."
    },
+   "resources": [
+    "aws_default_network_acl",
+    "aws_default_route_table",
+    "aws_default_security_group",
+    "aws_ec2_subnet_cidr_reservation",
+    "aws_egress_only_internet_gateway",
+    "aws_eip",
+    "aws_flow_log",
+    "aws_internet_gateway",
+    "aws_nat_gateway",
+    "aws_network_acl",
+    "aws_route",
+    "aws_route_table",
+    "aws_route_table_association",
+    "aws_subnet",
+    "aws_vpc",
+    "aws_vpc_block_public_access_exclusion",
+    "aws_vpc_dhcp_options",
+    "aws_vpc_dhcp_options_association",
+    "aws_vpc_encryption_control",
+    "aws_vpc_endpoint",
+    "aws_vpc_ipv4_cidr_block_association"
+   ],
    "connects_to": [
     {
      "input": "flow_logs.s3.bucket_arn",
@@ -10074,6 +10932,7 @@
   },
   "network/vpc-endpoint": {
    "title": "AWS VPC Endpoint Module",
+   "service": "",
    "summary": "Private paths from your VPC to AWS services, partner services and resources of other accounts, without internet or NAT. It creates the endpoints that have a network interface and, for most types, an hourly price: `Interface`, `GatewayLoadBalancer`, `Resource` and `ServiceNetwork`. It can also create the EC2 Instance Connect endpoint.",
    "layer": "network",
    "create": "One call for each VPC, or one central VPC that serves many",
@@ -10106,6 +10965,15 @@
     "alarm_arns": "Alarm key to alarm ARN. Empty when alarms.create is false.",
     "data_endpoint_addresses": "Label of opensearch_endpoints and redshift_endpoints to the address for your apps. A pipeline keeps the address of its owner."
    },
+   "resources": [
+    "aws_ec2_instance_connect_endpoint",
+    "aws_opensearch_vpc_endpoint",
+    "aws_osis_pipeline_endpoint",
+    "aws_redshift_endpoint_access",
+    "aws_redshift_subnet_group",
+    "aws_vpc_endpoint",
+    "aws_vpc_endpoint_connection_notification"
+   ],
    "connects_to": [
     {
      "input": "vpc_id",
@@ -10224,6 +11092,7 @@
   },
   "network/vpc-endpoint-service": {
    "title": "AWS VPC Endpoint Service Module",
+   "service": "",
    "summary": "Offers your service behind a Network or Gateway Load Balancer to other VPCs and accounts through AWS PrivateLink. The consumers create an endpoint with `network/vpc-endpoint`. No VPC peering, no routes and no overlapping address problems.",
    "layer": "app",
    "create": "One for each service that you offer to other VPCs or accounts",
@@ -10255,6 +11124,13 @@
     "private_dns_name_configuration": "The record that proves you own private_dns.name: name, type, value and state. Null without private_dns.",
     "alarm_arns": "Alarm key to alarm ARN. Empty when alarms.create is false."
    },
+   "resources": [
+    "aws_vpc_endpoint_connection_accepter",
+    "aws_vpc_endpoint_connection_notification",
+    "aws_vpc_endpoint_service",
+    "aws_vpc_endpoint_service_allowed_principal",
+    "aws_vpc_endpoint_service_private_dns_verification"
+   ],
    "connects_to": [
     {
      "input": "network_load_balancer_arns[*]",
@@ -10308,6 +11184,7 @@
   },
   "network/vpc-lattice": {
    "title": "AWS VPC Lattice Module",
+   "service": "",
    "summary": "VPC Lattice is a network service of AWS that lets apps call HTTP services, and open private databases, in other VPCs and accounts by name, without connecting the networks to each other. Use it when several teams, VPCs or accounts share single services or databases, and use peering, a transit gateway or a load balancer when you need whole networks or visitors from the internet.",
    "layer": "app",
    "create": "One service network for each environment. Each team adds its own services to it",
@@ -10347,6 +11224,24 @@
     "log_group_names": "Name of each log group, for metric filters, queries and observability/cloudwatch/export: service_network, the label of each service, and resource_gateways for all resources. Empty when access_logs.cloudwatch is off.",
     "alarm_arns": "Alarm key to alarm ARN, for a composite alarm. Empty when alarms.create is false."
    },
+   "resources": [
+    "aws_lambda_permission",
+    "aws_route53_record",
+    "aws_vpclattice_access_log_subscription",
+    "aws_vpclattice_auth_policy",
+    "aws_vpclattice_domain_verification",
+    "aws_vpclattice_listener",
+    "aws_vpclattice_listener_rule",
+    "aws_vpclattice_resource_configuration",
+    "aws_vpclattice_resource_gateway",
+    "aws_vpclattice_service",
+    "aws_vpclattice_service_network",
+    "aws_vpclattice_service_network_resource_association",
+    "aws_vpclattice_service_network_service_association",
+    "aws_vpclattice_service_network_vpc_association",
+    "aws_vpclattice_target_group",
+    "aws_vpclattice_target_group_attachment"
+   ],
    "connects_to": [
     {
      "input": "service_network.vpcs[*].vpc_id",
@@ -10490,6 +11385,7 @@
   },
   "network/vpc-peering": {
    "title": "AWS VPC Peering Module",
+   "service": "",
    "summary": "Connects two VPCs directly, so that they reach each other on private addresses: in one account or two, in one Region or two. One call makes the connection, accepts it, and adds the routes on both sides.",
    "layer": "network",
    "create": "One for each pair of VPCs. For more than about three VPCs take `network/transit-gateway/hub`",
@@ -10509,6 +11405,12 @@
     "id": "ID of the peering connection, pcx-... Give it to the owner of the other side when accept is false.",
     "arn": "ARN of the peering connection in the account and Region of the requester, for IAM policies."
    },
+   "resources": [
+    "aws_route",
+    "aws_vpc_peering_connection",
+    "aws_vpc_peering_connection_accepter",
+    "aws_vpc_peering_connection_options"
+   ],
    "connects_to": [
     {
      "input": "requester.vpc_id",
@@ -10572,6 +11474,7 @@
   },
   "network/vpn": {
    "title": "AWS Site-to-Site VPN Module",
+   "service": "",
    "summary": "Connects offices and data centres to AWS over encrypted tunnels. One call is one place where the VPN ends in AWS, with a map of connections, so ten offices need one call. Each connection has two tunnels.",
    "layer": "network",
    "create": "One for each place where the VPN ends in AWS, with all offices in it",
@@ -10600,6 +11503,20 @@
     "vpn_gateway_id": "ID of the virtual private gateway, for a Direct Connect gateway that uses the same VPC. Null with the other targets.",
     "alarm_arns": "ARN of each alarm, by key. Pass one to a composite alarm."
    },
+   "resources": [
+    "aws_cloudformation_stack",
+    "aws_cloudwatch_event_rule",
+    "aws_cloudwatch_event_target",
+    "aws_customer_gateway",
+    "aws_ec2_tag",
+    "aws_networkmanager_site_to_site_vpn_attachment",
+    "aws_route",
+    "aws_vpn_concentrator",
+    "aws_vpn_connection_route",
+    "aws_vpn_gateway",
+    "aws_vpn_gateway_attachment",
+    "aws_vpn_gateway_route_propagation"
+   ],
    "connects_to": [
     {
      "input": "target.vpc_id",
@@ -10680,6 +11597,7 @@
   },
   "network/waf": {
    "title": "AWS WAF Module",
+   "service": "",
    "summary": "A web ACL that stops bad requests before they reach your app. It protects load balancers, API Gateway, AppSync, Cognito, Amplify and CloudFront.",
    "layer": "app",
    "create": "One for all load balancers and APIs of an environment that take the same rules",
@@ -10723,6 +11641,15 @@
     "log_group_name": "Name of the log group, for metric filters and observability/cloudwatch/dashboard. Null when the module makes none.",
     "alarm_arns": "Alarm key to alarm ARN, for a composite alarm. Empty when alarms are off."
    },
+   "resources": [
+    "aws_wafv2_api_key",
+    "aws_wafv2_ip_set",
+    "aws_wafv2_rule_group",
+    "aws_wafv2_web_acl",
+    "aws_wafv2_web_acl_association",
+    "aws_wafv2_web_acl_logging_configuration",
+    "aws_wafv2_web_acl_rule"
+   ],
    "connects_to": [
     {
      "input": "association_arns",
@@ -10789,6 +11716,7 @@
   },
   "observability/cloudwatch/alarm": {
    "title": "AWS CloudWatch Alarm Module",
+   "service": "CloudWatch",
    "summary": "Creates CloudWatch alarms and sends their messages to an SNS topic: metric alarms, composite alarms that combine others, and mute rules for planned work. Every service module of this repository uses it for its own alarms.",
    "layer": "any",
    "create": "Only for alarms that no module has. Every service module makes its own with `alarms`",
@@ -10809,6 +11737,11 @@
     "alarm_arns": "ARN of each alarm by key, of alarms and composite_alarms together.",
     "alarm_names": "Name of each alarm by key, of alarms and composite_alarms together. Pass one to other_alarms of another call."
    },
+   "resources": [
+    "aws_cloudwatch_alarm_mute_rule",
+    "aws_cloudwatch_composite_alarm",
+    "aws_cloudwatch_metric_alarm"
+   ],
    "connects_to": [
     {
      "input": "sns_topic_arn",
@@ -10860,6 +11793,7 @@
   },
   "observability/cloudwatch/cross-account-observability": {
    "title": "AWS CloudWatch Cross-Account Observability Module",
+   "service": "CloudWatch",
    "summary": "Shows the metrics, logs and traces of many accounts in one **monitoring account**, so that nobody has to switch accounts to find a problem. It uses the CloudWatch Observability Access Manager (OAM).",
    "layer": "account",
    "create": "The sink, receivers and central logs once in the account that looks, a link in each other account",
@@ -10883,6 +11817,14 @@
     "log_receiver_arns": "Label of log_receivers to the ARN of its destination. The other accounts use it as destination_arn in subscription_filters of observability/cloudwatch/log-group.",
     "central_log_rule_arns": "Label of central_logs to the ARN of its rule."
    },
+   "resources": [
+    "aws_cloudwatch_log_destination",
+    "aws_cloudwatch_log_destination_policy",
+    "aws_oam_link",
+    "aws_oam_sink",
+    "aws_oam_sink_policy",
+    "aws_observabilityadmin_centralization_rule_for_organization"
+   ],
    "connects_to": [
     {
      "input": "links[*].sink_arn",
@@ -10926,6 +11868,7 @@
   },
   "observability/cloudwatch/dashboard": {
    "title": "AWS CloudWatch Dashboard Module",
+   "service": "CloudWatch",
    "summary": "Creates CloudWatch dashboards, and Contributor Insights rules to show on them.",
    "layer": "app",
    "create": "One for each app and environment",
@@ -10947,6 +11890,11 @@
     "insight_rule_arns": "ARN of each rule: by key for insight_rules, and by <key>/<template> for managed_insight_rules.",
     "insight_rule_names": "Name of each rule, with the same keys as insight_rule_arns. Use it in INSIGHT_RULE_METRIC for alarms and dashboards."
    },
+   "resources": [
+    "aws_cloudwatch_contributor_insight_rule",
+    "aws_cloudwatch_contributor_managed_insight_rule",
+    "aws_cloudwatch_dashboard"
+   ],
    "connects_to": [
     {
      "input": "dashboards[*].widgets[*].alarm_arns",
@@ -10989,6 +11937,7 @@
   },
   "observability/cloudwatch/export": {
    "title": "AWS CloudWatch Export Module",
+   "service": "CloudWatch",
    "summary": "Sends data out of AWS services and CloudWatch. It has two parts, and you can use one or both:",
    "layer": "any",
    "create": "One for each service or tool that gets logs or metrics",
@@ -11017,6 +11966,13 @@
     "metric_stream_role_arns": "Label to the ARN of the role that writes to Firehose. Add it to the policy of the KMS key of the Firehose stream.",
     "alarm_arns": "Alarm key (<stream>_publish_errors) to alarm ARN. Empty when alarms.create is false."
    },
+   "resources": [
+    "aws_cloudwatch_log_delivery",
+    "aws_cloudwatch_log_delivery_destination",
+    "aws_cloudwatch_log_delivery_destination_policy",
+    "aws_cloudwatch_log_delivery_source",
+    "aws_cloudwatch_metric_stream"
+   ],
    "connects_to": [
     {
      "input": "log_sources[*].resource_arn",
@@ -11074,6 +12030,7 @@
   },
   "observability/cloudwatch/log-group": {
    "title": "AWS CloudWatch Log Group Module",
+   "service": "CloudWatch",
    "summary": "Creates one encrypted CloudWatch log group, and everything that belongs to it: metrics from log lines, sending logs on, masking of personal data, search indexes, structured logs and saved queries. Every service module of this repository uses it for its own logs.",
    "layer": "any",
    "create": "One for each kind of log. Many modules make their own: look there first",
@@ -11113,6 +12070,18 @@
     "anomaly_detector_arn": "Anomaly detector ARN. Null when anomaly_detector.create is false.",
     "alarm_arns": "Alarm key to alarm ARN. Empty when alarms.create is false."
    },
+   "resources": [
+    "aws_cloudwatch_log_anomaly_detector",
+    "aws_cloudwatch_log_data_protection_policy",
+    "aws_cloudwatch_log_group",
+    "aws_cloudwatch_log_index_policy",
+    "aws_cloudwatch_log_metric_filter",
+    "aws_cloudwatch_log_resource_policy",
+    "aws_cloudwatch_log_stream",
+    "aws_cloudwatch_log_subscription_filter",
+    "aws_cloudwatch_log_transformer",
+    "aws_cloudwatch_query_definition"
+   ],
    "connects_to": [
     {
      "input": "kms_key_arn",
@@ -11186,6 +12155,7 @@
   },
   "observability/cloudwatch/network-monitoring": {
    "title": "AWS CloudWatch Network Monitoring Module",
+   "service": "CloudWatch",
    "summary": "Shows if the network is the problem. It has three parts. **Each is off until you use its input**, and none needs another.",
    "layer": "network",
    "create": "One for each environment whose network you must watch",
@@ -11218,6 +12188,13 @@
     "flow_monitor_names": "Name of each flow monitor, by its label. It is the MonitorName dimension of its metrics.",
     "alarm_arns": "Alarm key to alarm ARN. Empty when alarms.create is false."
    },
+   "resources": [
+    "aws_internetmonitor_monitor",
+    "aws_networkflowmonitor_monitor",
+    "aws_networkflowmonitor_scope",
+    "aws_networkmonitor_monitor",
+    "aws_networkmonitor_probe"
+   ],
    "connects_to": [
     {
      "input": "internet_monitors[*].resource_arns",
@@ -11266,6 +12243,7 @@
   },
   "observability/cloudwatch/website-monitoring": {
    "title": "AWS CloudWatch Website Monitoring Module",
+   "service": "CloudWatch",
    "summary": "Shows whether your website works, in two ways. Each part is off until you add an entry, and one works without the other.",
    "layer": "app",
    "create": "One for each website or API that people outside use",
@@ -11304,6 +12282,13 @@
     "log_group_names": "App monitor key to the log group with the copy of its events. Only monitors with copy_to_logs.",
     "alarm_arns": "Alarm key (<canary>_failing, <app monitor>_js_errors, <app monitor>_http_5xx) to alarm ARN. Empty when alarms.create is false."
    },
+   "resources": [
+    "aws_rum_app_monitor",
+    "aws_rum_metrics_destination",
+    "aws_synthetics_canary",
+    "aws_synthetics_group",
+    "aws_synthetics_group_association"
+   ],
    "connects_to": [
     {
      "input": "artifact_bucket",
@@ -11360,6 +12345,7 @@
   },
   "observability/resilience-hub": {
    "title": "AWS Resilience Hub Module",
+   "service": "Resilience Hub, Fault Injection Service",
    "summary": "Checks whether your app survives a failure. You say what you expect, such as \"back after 5 minutes when a data center fails\", and where the resources of the app are. Resilience Hub reads them, and an AI assessment tells you what would go wrong and how to fix it.",
    "layer": "app",
    "create": "One for each app that must survive a failure",
@@ -11393,6 +12379,20 @@
     "alarm_arns": "Alarm key to alarm ARN. Empty when alarms.create is false.",
     "alert_rule_arns": "Alert and event, such as team/test, to the ARN of the EventBridge rule."
    },
+   "resources": [
+    "aws_cloudwatch_event_rule",
+    "aws_cloudwatch_event_target",
+    "aws_fis_experiment_template",
+    "aws_fis_target_account_configuration",
+    "aws_resiliencehubv2_assertion",
+    "aws_resiliencehubv2_input_source",
+    "aws_resiliencehubv2_policy",
+    "aws_resiliencehubv2_service",
+    "aws_resiliencehubv2_service_function",
+    "aws_resiliencehubv2_system",
+    "aws_resiliencehubv2_user_journey",
+    "aws_scheduler_schedule"
+   ],
    "connects_to": [
     {
      "input": "services[*].sources[*].eks.cluster_arn",
@@ -11449,6 +12449,7 @@
   },
   "organization": {
    "title": "AWS Organization Module",
+   "service": "",
    "summary": "One place for a whole AWS organization: the organization itself, the OU tree, the member accounts, every kind of organization policy (SCP, RCP, tag, backup and more), trusted services, delegated administrators, and central root access. **Call it once, in the management account.**",
    "layer": "account",
    "create": "Once, in the management account",
@@ -11480,6 +12481,18 @@
     "organizational_unit_arns": "ARN of each OU, by path. Pass one to security/ram or management/resource-explorer.",
     "outbound_federation_issuer_url": "Issuer URL of the management account for services outside AWS. Null unless management_account_settings turns outbound federation on."
    },
+   "resources": [
+    "aws_iam_organizations_features",
+    "aws_organizations_account",
+    "aws_organizations_aws_service_access",
+    "aws_organizations_delegated_administrator",
+    "aws_organizations_organization",
+    "aws_organizations_organizational_unit",
+    "aws_organizations_policy",
+    "aws_organizations_policy_attachment",
+    "aws_organizations_resource_policy",
+    "aws_organizations_tag"
+   ],
    "connects_to": [],
    "used_by": {
     "account_ids": [
@@ -11490,6 +12503,7 @@
   },
   "security/acm": {
    "title": "AWS ACM Certificate Module",
+   "service": "",
    "summary": "One TLS certificate for one or more domains. The module proves in Route 53 that the domains are yours, and waits until AWS has issued the certificate. AWS renews it by itself.",
    "layer": "app",
    "create": "One for each load balancer, website or API. In `us-east-1` for CloudFront",
@@ -11522,6 +12536,13 @@
     "alarm_arns": "Alarm key to alarm ARN, for a composite alarm. Empty when alarms are off.",
     "alert_rule_arns": "Label of each alert to the ARN of its EventBridge rule. Use it in the policy of the SNS topic."
    },
+   "resources": [
+    "aws_acm_certificate",
+    "aws_acm_certificate_validation",
+    "aws_cloudwatch_event_rule",
+    "aws_cloudwatch_event_target",
+    "aws_route53_record"
+   ],
    "connects_to": [
     {
      "input": "zone_id",
@@ -11577,6 +12598,7 @@
   },
   "security/cloudtrail": {
    "title": "AWS CloudTrail Module",
+   "service": "",
    "summary": "One trail that records who did what in the account, in all Regions. The files go to your bucket, encrypted with your key.",
    "layer": "account",
    "create": "Once for each account, or once for the whole organization with `organization = true`",
@@ -11616,6 +12638,12 @@
     "role_arn": "ARN of the role that writes to CloudWatch Logs. Null without logs.",
     "alert_rule_arns": "Label of each alert to the ARN of its EventBridge rule. Use it in the policy of the SNS topic."
    },
+   "resources": [
+    "aws_cloudtrail",
+    "aws_cloudtrail_organization_delegated_admin_account",
+    "aws_cloudwatch_event_rule",
+    "aws_cloudwatch_event_target"
+   ],
    "connects_to": [
     {
      "input": "bucket_name",
@@ -11651,6 +12679,7 @@
   },
   "security/cognito": {
    "title": "AWS Cognito Module",
+   "service": "",
    "summary": "Creates a user pool in Amazon Cognito: the sign-in for the users of **your own app**. It can also sign them in through Google, Apple, a company login and more, protect your APIs with tokens, and give users temporary AWS credentials.",
    "layer": "data",
    "create": "One for the users of each app and environment. Several apps may share one with an own client each",
@@ -11698,6 +12727,30 @@
     "role_arns": "ARN of each role of the identity pool: signed-in, guest and group-<name>. For the policies of buckets and keys.",
     "alarm_arns": "Alarm key to alarm ARN, for a composite alarm. Empty when alarms are off."
    },
+   "resources": [
+    "aws_cloudformation_stack",
+    "aws_cloudwatch_event_rule",
+    "aws_cloudwatch_event_target",
+    "aws_cognito_identity_pool",
+    "aws_cognito_identity_pool_provider_principal_tag",
+    "aws_cognito_identity_pool_roles_attachment",
+    "aws_cognito_identity_provider",
+    "aws_cognito_log_delivery_configuration",
+    "aws_cognito_managed_login_branding",
+    "aws_cognito_managed_user_pool_client",
+    "aws_cognito_resource_server",
+    "aws_cognito_risk_configuration",
+    "aws_cognito_user",
+    "aws_cognito_user_group",
+    "aws_cognito_user_in_group",
+    "aws_cognito_user_pool",
+    "aws_cognito_user_pool_client",
+    "aws_cognito_user_pool_domain",
+    "aws_iam_role",
+    "aws_iam_role_policy",
+    "aws_iam_role_policy_attachment",
+    "aws_lambda_permission"
+   ],
    "connects_to": [
     {
      "input": "email.ses_identity_arn",
@@ -11811,6 +12864,7 @@
   },
   "security/config": {
    "title": "AWS Config Module",
+   "service": "",
    "summary": "Records the settings of your resources, and checks them with rules. You name a service, and **all** rules of AWS for it are on. You can leave single ones out.",
    "layer": "account",
    "create": "Once for each account and Region. Rules for all accounts once, in the account that manages them",
@@ -11856,6 +12910,25 @@
     "azure_connector_arns": "Label of each Azure connector to its ARN, for Security Hub.",
     "alert_rule_arns": "Label of each alert to the ARN of its EventBridge rule. Use it in the policy of the SNS topic."
    },
+   "resources": [
+    "aws_cloudwatch_event_rule",
+    "aws_cloudwatch_event_target",
+    "aws_config_aggregate_authorization",
+    "aws_config_config_rule",
+    "aws_config_configuration_aggregator",
+    "aws_config_configuration_recorder",
+    "aws_config_configuration_recorder_status",
+    "aws_config_conformance_pack",
+    "aws_config_connector",
+    "aws_config_delivery_channel",
+    "aws_config_organization_conformance_pack",
+    "aws_config_organization_custom_policy_rule",
+    "aws_config_organization_custom_rule",
+    "aws_config_organization_managed_rule",
+    "aws_config_remediation_configuration",
+    "aws_config_retention_configuration",
+    "aws_lambda_permission"
+   ],
    "connects_to": [
     {
      "input": "bucket_name",
@@ -11905,6 +12978,7 @@
   },
   "security/detective": {
    "title": "AWS Detective Module",
+   "service": "",
    "summary": "Turns on Amazon Detective, which helps to find out what happened after a security finding. It collects CloudTrail events, VPC flow logs and GuardDuty findings into one behavior graph. With only the required inputs it does that for this account, in this Region.",
    "layer": "account",
    "create": "Once for each Region, in the account that manages security",
@@ -11925,6 +12999,13 @@
    "outputs": {
     "arn": "ARN of the behavior graph. Null when enabled is false. A member account needs it to accept an invitation."
    },
+   "resources": [
+    "aws_detective_graph",
+    "aws_detective_invitation_accepter",
+    "aws_detective_member",
+    "aws_detective_organization_admin_account",
+    "aws_detective_organization_configuration"
+   ],
    "connects_to": [
     {
      "input": "accept_invitation_from",
@@ -11943,6 +13024,7 @@
   },
   "security/guardduty": {
    "title": "AWS GuardDuty Module",
+   "service": "",
    "summary": "Finds threats, such as a stolen key in use or a server that mines coins. It reads events of the account, the traffic of the VPCs and DNS, without anything to install.",
    "layer": "account",
    "create": "Once for each account and Region, best for the whole organization from one account",
@@ -11979,6 +13061,23 @@
     "scan_role_arns": "Label of each scan to the ARN of its role, for the policy of the key.",
     "alert_rule_arns": "Label of each alert to the ARN of its EventBridge rule. Use it in the policy of the SNS topic."
    },
+   "resources": [
+    "aws_cloudwatch_event_rule",
+    "aws_cloudwatch_event_target",
+    "aws_guardduty_detector",
+    "aws_guardduty_detector_feature",
+    "aws_guardduty_filter",
+    "aws_guardduty_invite_accepter",
+    "aws_guardduty_ipset",
+    "aws_guardduty_malware_protection_plan",
+    "aws_guardduty_member",
+    "aws_guardduty_member_detector_feature",
+    "aws_guardduty_organization_admin_account",
+    "aws_guardduty_organization_configuration",
+    "aws_guardduty_organization_configuration_feature",
+    "aws_guardduty_publishing_destination",
+    "aws_guardduty_threatintelset"
+   ],
    "connects_to": [
     {
      "input": "findings_export.bucket_name",
@@ -12021,6 +13120,7 @@
   },
   "security/iam/group": {
    "title": "AWS IAM Group Module",
+   "service": "",
    "summary": "Creates one IAM group with its inline policies and attached policies. Users join it through the `groups` input of `security/iam/user`.",
    "layer": "account",
    "create": "Only for users of `security/iam/user`",
@@ -12039,6 +13139,11 @@
     "id": "Group ID, which is the group name. Pass it to groups of security/iam/user.",
     "arn": "Group ARN."
    },
+   "resources": [
+    "aws_iam_group",
+    "aws_iam_group_policy",
+    "aws_iam_group_policy_attachment"
+   ],
    "connects_to": [
     {
      "input": "inline_policies[*].json",
@@ -12058,6 +13163,7 @@
   },
   "security/iam/identity-center": {
    "title": "AWS IAM Identity Center Module",
+   "service": "",
    "summary": "Controls who in your company gets into which AWS account, and what they may do there. It manages users, groups, permission sets, account access, your own applications, and the settings of the Identity Center instance. **Call it once per organization.**",
    "layer": "account",
    "create": "Once for the whole organization",
@@ -12091,6 +13197,24 @@
     "trusted_token_issuer_arns": "ARN of each trusted token issuer, by label. For the grant of an application.",
     "log_group_name": "Log group of the module. Null while sync_error_logs.create is false."
    },
+   "resources": [
+    "aws_identitystore_group",
+    "aws_identitystore_group_membership",
+    "aws_identitystore_user",
+    "aws_ssoadmin_account_assignment",
+    "aws_ssoadmin_application",
+    "aws_ssoadmin_application_access_scope",
+    "aws_ssoadmin_application_assignment",
+    "aws_ssoadmin_application_assignment_configuration",
+    "aws_ssoadmin_customer_managed_policy_attachment",
+    "aws_ssoadmin_instance_access_control_attributes",
+    "aws_ssoadmin_managed_policy_attachment",
+    "aws_ssoadmin_permission_set",
+    "aws_ssoadmin_permission_set_inline_policy",
+    "aws_ssoadmin_permissions_boundary_attachment",
+    "aws_ssoadmin_region",
+    "aws_ssoadmin_trusted_token_issuer"
+   ],
    "connects_to": [
     {
      "input": "accounts[*]",
@@ -12119,6 +13243,7 @@
   },
   "security/iam/identity-provider": {
    "title": "AWS IAM Identity Provider Module",
+   "service": "",
    "summary": "Registers outside identity providers with IAM, so that their users or workloads can assume a role without an AWS key: OIDC providers such as GitHub Actions, GitLab or an EKS cluster, and SAML providers such as Okta or Entra ID. One call can create many.",
    "layer": "account",
    "create": "Once for each account and provider, such as GitHub, GitLab or an EKS cluster",
@@ -12137,6 +13262,10 @@
     "oidc_provider_arns": "ARN of each oidc_providers entry, by key. Pass one to trusted_oidc of security/iam/role.",
     "saml_provider_arns": "ARN of each saml_providers entry, by key. Pass one to trusted_saml of security/iam/role."
    },
+   "resources": [
+    "aws_iam_openid_connect_provider",
+    "aws_iam_saml_provider"
+   ],
    "connects_to": [
     {
      "input": "oidc_providers[*].url",
@@ -12160,6 +13289,7 @@
   },
   "security/iam/role": {
    "title": "AWS IAM Role Module",
+   "service": "",
    "summary": "Creates one IAM role with everything that belongs to it: who may assume it, its inline policies, new standalone policies, attached existing policies, and an instance profile for EC2.",
    "layer": "any",
    "create": "One for each app, function or person that needs its own rights. Most compute modules make their role themselves: look there first",
@@ -12195,6 +13325,13 @@
     "policy_arns": "ARN of each policy in managed_policies, by key. Pass one to managed_policy_arns of another role to share it.",
     "instance_profile_name": "Instance profile name for iam_instance_profile of an EC2 instance. Null when create_instance_profile is false."
    },
+   "resources": [
+    "aws_iam_instance_profile",
+    "aws_iam_policy",
+    "aws_iam_role",
+    "aws_iam_role_policy",
+    "aws_iam_role_policy_attachment"
+   ],
    "connects_to": [
     {
      "input": "trusted_oidc[*].provider_arn",
@@ -12277,6 +13414,7 @@
   },
   "security/iam/user": {
    "title": "AWS IAM User Module",
+   "service": "",
    "summary": "Creates one IAM user with its groups, policies and optional credentials. **Use it only for a tool that cannot use a role.** People sign in through `security/iam/identity-center`; workloads use `security/iam/role`.",
    "layer": "account",
    "create": "Only for a tool that cannot use a role",
@@ -12304,6 +13442,15 @@
     "encrypted_password": "Console password, encrypted with login_profile.pgp_key and base64 encoded. Give it to the person who holds the private key. Null without a login profile.",
     "ssh_key_ids": "ID of each ssh_public_keys entry, by key. It is the SSH user name for CodeCommit."
    },
+   "resources": [
+    "aws_iam_signing_certificate",
+    "aws_iam_user",
+    "aws_iam_user_group_membership",
+    "aws_iam_user_login_profile",
+    "aws_iam_user_policy",
+    "aws_iam_user_policy_attachment",
+    "aws_iam_user_ssh_key"
+   ],
    "connects_to": [
     {
      "input": "groups",
@@ -12326,6 +13473,7 @@
   },
   "security/inspector": {
    "title": "AWS Inspector Module",
+   "service": "",
    "summary": "Turns on Amazon Inspector, which looks for known vulnerabilities in EC2 instances, container images and Lambda functions. With only the required inputs it scans this account, in this Region. It can also scan the other accounts of the organization, and save filters or hide findings that you accept.",
    "layer": "account",
    "create": "Once for each account and Region, best for the whole organization from one account",
@@ -12346,12 +13494,20 @@
    "outputs": {
     "filter_arns": "ARN of each filters entry, by key."
    },
+   "resources": [
+    "aws_inspector2_delegated_admin_account",
+    "aws_inspector2_enabler",
+    "aws_inspector2_filter",
+    "aws_inspector2_member_association",
+    "aws_inspector2_organization_configuration"
+   ],
    "connects_to": [],
    "used_by": {},
    "values": {}
   },
   "security/kms": {
    "title": "AWS KMS Key Module",
+   "service": "",
    "summary": "Creates one customer managed AWS KMS key with its alias, key policy, grants and multi-Region replicas. Call it at the root of a stack and pass its `arn` to the `kms_key_arn` input of other modules. Service modules never call it; each one checks the key it is given (module standard 3.3).",
    "layer": "any",
    "create": "One for each app, environment and layer that keeps data. Never one key for two environments",
@@ -12391,6 +13547,13 @@
     "alias": "Alias name of the key, alias/<application>-<environment>-<name> by default. For application code that names the key in SDK calls.",
     "alarm_arns": "Alarm key to alarm ARN. Empty when alarms.create is false."
    },
+   "resources": [
+    "aws_kms_alias",
+    "aws_kms_grant",
+    "aws_kms_key",
+    "aws_kms_key_policy",
+    "aws_kms_replica_key"
+   ],
    "connects_to": [
     {
      "input": "key_user_arns",
@@ -12584,6 +13747,7 @@
   },
   "security/macie": {
    "title": "Amazon Macie Module",
+   "service": "",
    "summary": "Finds personal data in S3, such as names, card numbers and passwords, and warns when a bucket becomes public.",
    "layer": "account",
    "create": "Once for each account and Region, best for the whole organization from one account",
@@ -12615,6 +13779,19 @@
     "data_identifier_ids": "Label of each own pattern to its ID.",
     "alert_rule_arns": "Label of each alert to the ARN of its EventBridge rule. Use it in the policy of the SNS topic."
    },
+   "resources": [
+    "aws_cloudwatch_event_rule",
+    "aws_cloudwatch_event_target",
+    "aws_macie2_account",
+    "aws_macie2_classification_export_configuration",
+    "aws_macie2_classification_job",
+    "aws_macie2_custom_data_identifier",
+    "aws_macie2_findings_filter",
+    "aws_macie2_invitation_accepter",
+    "aws_macie2_member",
+    "aws_macie2_organization_admin_account",
+    "aws_macie2_organization_configuration"
+   ],
    "connects_to": [
     {
      "input": "results_export.bucket_name",
@@ -12643,6 +13820,7 @@
   },
   "security/ram": {
    "title": "AWS RAM Module",
+   "service": "",
    "summary": "Shares resources with other accounts through AWS Resource Access Manager (RAM), so that you build something once and every account uses it: a transit gateway, subnets, DNS rules, IP address pools and about 80 other types. Each share says **what** (`resource_arns`), **with whom** (`share_with`), and if you want, **what they may do** (`permissions`).",
    "layer": "account",
    "create": "One for each group of things that are shared with the same accounts",
@@ -12664,6 +13842,15 @@
     "share_arns": "ARN of each shares entry, by key. An account outside the organization passes one to accept_shares.",
     "alert_rule_arns": "Label of each alert to the ARN of its EventBridge rule. Use it in the policy of the SNS topic."
    },
+   "resources": [
+    "aws_cloudwatch_event_rule",
+    "aws_cloudwatch_event_target",
+    "aws_ram_permission",
+    "aws_ram_resource_share",
+    "aws_ram_resource_share_accepter",
+    "aws_ram_resource_share_associations_exclusive",
+    "aws_ram_sharing_with_organization"
+   ],
    "connects_to": [
     {
      "input": "shares[*].resource_arns",
@@ -12702,6 +13889,7 @@
   },
   "security/secrets-manager": {
    "title": "AWS Secrets Manager Module",
+   "service": "",
    "summary": "Creates one empty secret in Secrets Manager, and decides who may read it, with which key it is encrypted, where copies are and how it rotates. **It never takes, reads or changes the value.** You store the value yourself, and other modules get the ARN.",
    "layer": "data",
    "create": "One for each login or set of values that the same readers may see",
@@ -12733,6 +13921,14 @@
     "reader_policy_json": "IAM policy that reads the value here and in the replicas, with kms:Decrypt on your keys. For inline_policies of security/iam/role.",
     "writer_policy_json": "IAM policy that stores a new value, but cannot read it, with the rights on your key. For inline_policies of security/iam/role."
    },
+   "resources": [
+    "aws_cloudwatch_event_rule",
+    "aws_cloudwatch_event_target",
+    "aws_lambda_permission",
+    "aws_secretsmanager_secret",
+    "aws_secretsmanager_secret_policy",
+    "aws_secretsmanager_secret_rotation"
+   ],
    "connects_to": [
     {
      "input": "kms_key_arn",
@@ -12817,6 +14013,7 @@
   },
   "security/security-hub": {
    "title": "AWS Security Hub Module",
+   "service": "",
    "summary": "Turns on AWS Security Hub, which shows the findings of GuardDuty, Inspector and Macie in one place and can change them as they arrive. With only the required inputs it turns Security Hub on in this account and Region, on the free plan.",
    "layer": "account",
    "create": "Once for each account and Region, with `aggregation` in one Region",
@@ -12843,6 +14040,14 @@
     "alert_rule_arns": "Label of each alert to the ARN of its EventBridge rule. Use it in the policy of the SNS topic.",
     "log_group_name": "Log group of the module. Null while finding_logs.create is false."
    },
+   "resources": [
+    "aws_cloudcontrolapi_resource",
+    "aws_cloudwatch_event_rule",
+    "aws_cloudwatch_event_target",
+    "aws_securityhub_aggregator_v2",
+    "aws_securityhub_automation_rule_v2",
+    "aws_securityhub_feature_v2"
+   ],
    "connects_to": [
     {
      "input": "kms_key_arn",
@@ -12864,6 +14069,7 @@
   },
   "security/security-lake": {
    "title": "AWS Security Lake Module",
+   "service": "",
    "summary": "Collects the security logs of all your accounts and Regions in buckets of one account, all in the same format (OCSF), and lets other accounts and tools read them. One call sets up the data lake, the logs to collect, the readers and all roles.",
    "layer": "account",
    "create": "Once for the organization, in the account for logs",
@@ -12893,6 +14099,13 @@
     "subscribers": "What each subscriber needs: role_arn to read files, resource_share_arn and resource_share_name to accept in RAM for queries, and endpoint, the SQS queue or HTTPS address of its messages. Fields that do not apply are null.",
     "alarm_arns": "Alarm key to alarm ARN, for a composite alarm. Empty when alarms are off."
    },
+   "resources": [
+    "aws_securitylake_aws_log_source",
+    "aws_securitylake_custom_log_source",
+    "aws_securitylake_data_lake",
+    "aws_securitylake_subscriber",
+    "aws_securitylake_subscriber_notification"
+   ],
    "connects_to": [
     {
      "input": "other_regions[*].kms_key_arn",
@@ -12921,6 +14134,7 @@
   },
   "security/ssm/node-management": {
    "title": "AWS Systems Manager Node Management Module",
+   "service": "",
    "summary": "Runs work on servers: your own documents, State Manager associations, maintenance windows, and the copy of the inventory to S3. The servers can be EC2 instances, or machines anywhere that are registered with Systems Manager. AWS calls them managed nodes.",
    "layer": "account",
    "create": "One for each account and Region with servers",
@@ -12950,6 +14164,16 @@
     "role_arns": "ARN of the role of the maintenance windows (maintenance_window) and of the runbooks (automation), as far as they are in use. For key policies and resource policies.",
     "node_policy_json": "What the role of the nodes needs besides AmazonSSMManagedInstanceCore: the log group of the tasks, the S3 places of the output and the keys of these buckets. For inline_policies of security/iam/role. Null when nothing is needed."
    },
+   "resources": [
+    "aws_cloudwatch_event_rule",
+    "aws_cloudwatch_event_target",
+    "aws_ssm_association",
+    "aws_ssm_document",
+    "aws_ssm_maintenance_window",
+    "aws_ssm_maintenance_window_target",
+    "aws_ssm_maintenance_window_task",
+    "aws_ssm_resource_data_sync"
+   ],
    "connects_to": [
     {
      "input": "data_syncs[*].bucket_name",
@@ -13006,6 +14230,7 @@
   },
   "security/ssm/parameter-store": {
    "title": "AWS Systems Manager Parameter Store Module",
+   "service": "",
    "summary": "Stores settings and secrets of one application below one path, `/<application>/<environment>/<name>/`, and gives you the IAM policy to read them. **It never takes, reads into the state or changes the value of a secret.** You store that value yourself.",
    "layer": "data",
    "create": "One for the settings of each app and environment",
@@ -13029,6 +14254,12 @@
     "reader_policy_json": "IAM policy that reads everything below the path of this module, with kms:Decrypt on your key when there are secrets. For inline_policies of security/iam/role.",
     "secret_writer_policy_json": "IAM policy that stores the values of the secrets, but cannot read them. For the person or CI/CD role that stores them. Null without secrets."
    },
+   "resources": [
+    "aws_cloudcontrolapi_resource",
+    "aws_cloudwatch_event_rule",
+    "aws_cloudwatch_event_target",
+    "aws_ssm_parameter"
+   ],
    "connects_to": [
     {
      "input": "kms_key_arn",
@@ -13058,6 +14289,7 @@
   },
   "security/ssm/patching": {
    "title": "AWS Systems Manager Patching Module",
+   "service": "",
    "summary": "Keeps the servers of one account and Region patched: it looks every day what is missing, and installs patches at the time you choose. The servers can be EC2 instances, or machines anywhere that are registered with Systems Manager. AWS calls them managed nodes.",
    "layer": "account",
    "create": "One for each group of servers with the same time for patches",
@@ -13079,6 +14311,12 @@
     "patch_baselines_json": "All patch baselines of this module as one JSON list. Store it in S3 and name the file in patching.baseline_override, for nodes that need other rules than the default.",
     "node_policy_json": "What the role of the nodes needs for patching besides AmazonSSMManagedInstanceCore: the bucket of the output, the file with the rules, and the keys of these buckets. For inline_policies of security/iam/role. Null when nothing is needed."
    },
+   "resources": [
+    "aws_cloudwatch_event_rule",
+    "aws_cloudwatch_event_target",
+    "aws_ssm_association",
+    "aws_ssm_patch_baseline"
+   ],
    "connects_to": [
     {
      "input": "patching.output.bucket_name",
@@ -13135,6 +14373,7 @@
   },
   "security/verified-permissions": {
    "title": "AWS Verified Permissions Module",
+   "service": "",
    "summary": "Creates a policy store in Amazon Verified Permissions. It keeps the rules of **your own app**, such as \"customers see only their own orders\", outside the code of the app. The app asks \"may Jane view order 1?\" and gets allow or deny. The rules are written in [Cedar](https://docs.cedarpolicy.com).",
    "layer": "data",
    "create": "One for each app and environment",
@@ -13161,6 +14400,14 @@
     "arn": "ARN of the policy store. Use it in the policy of the role that the app runs with.",
     "policy_template_ids": "ID of each policy_templates entry, by key. An app that adds grants while it runs needs it."
    },
+   "resources": [
+    "aws_cloudcontrolapi_resource",
+    "aws_verifiedpermissions_identity_source",
+    "aws_verifiedpermissions_policy",
+    "aws_verifiedpermissions_policy_store",
+    "aws_verifiedpermissions_policy_template",
+    "aws_verifiedpermissions_schema"
+   ],
    "connects_to": [
     {
      "input": "identity_source.cognito.user_pool_arn",
@@ -13196,6 +14443,7 @@
   },
   "storage/backup": {
    "title": "AWS Backup Module",
+   "service": "AWS Backup",
    "summary": "A vault, and plans that say what goes into it, when, and for how long. A plan with only a tag makes a backup **every day at 03:00 UTC and keeps it for 35 days**.",
    "layer": "data",
    "create": "One vault and its plans for each environment. For copies a second one, best in another account",
@@ -13240,6 +14488,20 @@
     "alarm_arns": "Alarm key to alarm ARN, for a composite alarm. Empty when alarms are off.",
     "alert_rule_arns": "Label of each alert to the ARN of its EventBridge rule. Use it in the policy of the SNS topic."
    },
+   "resources": [
+    "aws_backup_framework",
+    "aws_backup_logically_air_gapped_vault",
+    "aws_backup_plan",
+    "aws_backup_report_plan",
+    "aws_backup_restore_testing_plan",
+    "aws_backup_restore_testing_selection",
+    "aws_backup_selection",
+    "aws_backup_vault",
+    "aws_backup_vault_lock_configuration",
+    "aws_backup_vault_policy",
+    "aws_cloudwatch_event_rule",
+    "aws_cloudwatch_event_target"
+   ],
    "connects_to": [
     {
      "input": "plans[*].schedules[*].copy_to[*].vault_arn",
@@ -13330,6 +14592,7 @@
   },
   "storage/efs": {
    "title": "Amazon EFS Module",
+   "service": "EFS",
    "summary": "A shared file system for servers, containers and functions. Many can read and write the same files at the same time, over several zones.",
    "layer": "data",
    "create": "One for the files that several servers, containers or functions of an app share. For one user of the files take a bucket",
@@ -13367,6 +14630,14 @@
     "replica_id": "ID of the copy. Null without replica.",
     "alarm_arns": "Alarm key to alarm ARN, for a composite alarm. Empty when alarms are off."
    },
+   "resources": [
+    "aws_efs_access_point",
+    "aws_efs_backup_policy",
+    "aws_efs_file_system",
+    "aws_efs_file_system_policy",
+    "aws_efs_mount_target",
+    "aws_efs_replication_configuration"
+   ],
    "connects_to": [
     {
      "input": "subnets",
@@ -13442,6 +14713,7 @@
   },
   "storage/s3/express": {
    "title": "Amazon S3 Express One Zone Module",
+   "service": "S3 Express One Zone",
    "summary": "A directory bucket: S3 in one zone, next to your servers, with answers in a few milliseconds and very many requests per second. For caches, machine learning and other data that you can make again.",
    "layer": "data",
    "create": "One for each cache or set of files that you can make again",
@@ -13476,6 +14748,17 @@
     "access_point_arns": "Label of each access point to its ARN, for policies of roles.",
     "alarm_arns": "Alarm key to alarm ARN, for a composite alarm. Empty when alarms are off."
    },
+   "resources": [
+    "aws_s3_access_point",
+    "aws_s3_bucket_inventory",
+    "aws_s3_bucket_lifecycle_configuration",
+    "aws_s3_bucket_metric",
+    "aws_s3_bucket_policy",
+    "aws_s3_bucket_server_side_encryption_configuration",
+    "aws_s3_directory_bucket",
+    "aws_s3control_access_point_policy",
+    "aws_s3control_directory_bucket_access_point_scope"
+   ],
    "connects_to": [
     {
      "input": "access_points[*].vpc.id",
@@ -13545,6 +14828,7 @@
   },
   "storage/s3/files": {
    "title": "Amazon S3 Files Module",
+   "service": "S3 Files",
    "summary": "Use a bucket, or one folder of it, as a normal shared file system for servers, containers and functions. Apps open and save files; AWS keeps the bucket and the file system the same in both directions.",
    "layer": "data",
    "create": "One for each bucket, or folder of it, that apps need as normal files",
@@ -13584,6 +14868,13 @@
     "sync_role_arn": "ARN of the role with which AWS copies between bucket and file system. A bucket policy or key policy that names roles must allow it.",
     "alarm_arns": "Alarm key to alarm ARN, for a composite alarm. Empty when alarms are off."
    },
+   "resources": [
+    "aws_s3files_access_point",
+    "aws_s3files_file_system",
+    "aws_s3files_file_system_policy",
+    "aws_s3files_mount_target",
+    "aws_s3files_synchronization_configuration"
+   ],
    "connects_to": [
     {
      "input": "bucket_arn",
@@ -13668,6 +14959,7 @@
   },
   "storage/s3/multi-region-access-point": {
    "title": "Amazon S3 Multi-Region Access Point Module",
+   "service": "S3",
    "summary": "One address for buckets in several Regions. AWS sends each request to the nearest bucket, and you can take a Region out when it fails, without a change in the apps.",
    "layer": "data",
    "create": "One for each set of buckets with the same files in several Regions",
@@ -13692,6 +14984,11 @@
     "reader_policy_json": "IAM policy for a role that lists and reads files through the access point, with the keys of buckets. Attach it with inline_policies of security/iam/role.",
     "writer_policy_json": "IAM policy for a role that lists, reads, writes and deletes files through the access point, with the keys of buckets. It includes what reader_policy_json allows."
    },
+   "resources": [
+    "aws_s3control_multi_region_access_point",
+    "aws_s3control_multi_region_access_point_policy",
+    "aws_s3control_multi_region_access_point_routes"
+   ],
    "connects_to": [
     {
      "input": "buckets[*].name",
@@ -13727,6 +15024,7 @@
   },
   "storage/s3/standard": {
    "title": "AWS S3 Module",
+   "service": "S3",
    "summary": "Creates one S3 bucket and everything that is set on it: encryption, access, clean-up, copies, messages and logs.",
    "layer": "data",
    "create": "One for each kind of data: uploads, exports, logs",
@@ -13781,6 +15079,34 @@
     "access_point_arns": "Label of access_points to ARN, for the IAM policies of the apps that use it. An app can use the ARN in place of a bucket name.",
     "alarm_arns": "Alarm key to ARN, for a composite alarm. Empty while alarms are off."
    },
+   "resources": [
+    "aws_backup_selection",
+    "aws_cloudwatch_log_delivery",
+    "aws_cloudwatch_log_delivery_destination",
+    "aws_cloudwatch_log_delivery_source",
+    "aws_lambda_permission",
+    "aws_s3_access_point",
+    "aws_s3_bucket",
+    "aws_s3_bucket_abac",
+    "aws_s3_bucket_accelerate_configuration",
+    "aws_s3_bucket_cors_configuration",
+    "aws_s3_bucket_intelligent_tiering_configuration",
+    "aws_s3_bucket_inventory",
+    "aws_s3_bucket_lifecycle_configuration",
+    "aws_s3_bucket_logging",
+    "aws_s3_bucket_metric",
+    "aws_s3_bucket_notification",
+    "aws_s3_bucket_object_lock_configuration",
+    "aws_s3_bucket_ownership_controls",
+    "aws_s3_bucket_policy",
+    "aws_s3_bucket_public_access_block",
+    "aws_s3_bucket_replication_configuration",
+    "aws_s3_bucket_server_side_encryption_configuration",
+    "aws_s3_bucket_versioning",
+    "aws_s3control_access_grant",
+    "aws_s3control_access_grants_location",
+    "aws_s3control_access_point_policy"
+   ],
    "connects_to": [
     {
      "input": "access_points[*].allow[*].principal_arns",
@@ -14003,6 +15329,7 @@
   },
   "storage/s3/table": {
    "title": "AWS S3 Tables Module",
+   "service": "S3 Tables",
    "summary": "Creates an S3 table bucket, its namespaces and its Apache Iceberg tables, their policies and the replication to other table buckets. A table bucket stores tables that Athena, Redshift, EMR and Spark query with SQL. AWS compacts the files and removes old snapshots by itself.",
    "layer": "data",
    "create": "One table bucket for the data of a team or topic, with many tables",
@@ -14038,6 +15365,17 @@
     "alarm_arns": "Alarm key to alarm ARN, for a composite alarm. Empty when alarms are off.",
     "alert_rule_arns": "Label of each alert to the ARN of its EventBridge rule. Use it in the policy of the SNS topic."
    },
+   "resources": [
+    "aws_cloudwatch_event_rule",
+    "aws_cloudwatch_event_target",
+    "aws_s3tables_namespace",
+    "aws_s3tables_table",
+    "aws_s3tables_table_bucket",
+    "aws_s3tables_table_bucket_policy",
+    "aws_s3tables_table_bucket_replication",
+    "aws_s3tables_table_policy",
+    "aws_s3tables_table_replication"
+   ],
    "connects_to": [
     {
      "input": "existing_table_bucket.arn",
@@ -14133,6 +15471,7 @@
   },
   "storage/s3/vector": {
    "title": "AWS S3 Vectors Module",
+   "service": "S3 Vectors",
    "summary": "Creates an S3 vector bucket, its vector indexes and its bucket policy. A vector index stores embeddings and finds the nearest ones, for search by meaning and for retrieval augmented generation (RAG). There is no server to run.",
    "layer": "data",
    "create": "One for the vectors of an app",
@@ -14157,6 +15496,11 @@
     "reader_policy_json": "IAM policy for a role that searches and reads vectors in the indexes, with kms:Decrypt on your keys. Without indexes it covers every index of the bucket. Attach it with inline_policies of security/iam/role.",
     "writer_policy_json": "IAM policy for a role that writes and deletes vectors in the indexes, with kms:Decrypt on your keys. It does not read: attach reader_policy_json too if the role also searches."
    },
+   "resources": [
+    "aws_s3vectors_index",
+    "aws_s3vectors_vector_bucket",
+    "aws_s3vectors_vector_bucket_policy"
+   ],
    "connects_to": [
     {
      "input": "indexes[*].kms_key_arn",
@@ -14186,6 +15530,758 @@
      "prod": "false"
     }
    }
+  }
+ },
+ "without_module": {
+  "Network Firewall": {
+   "status": "later",
+   "why": "A firewall for all traffic of a VPC. Costs money per hour",
+   "use": "`network/security-group`, `network/route53/dns-firewall`. For all VPCs of an organization the pattern [`central-firewall`](../patterns/central-firewall/README.md)"
+  },
+  "DocumentDB elastic clusters": {
+   "status": "later",
+   "why": "DocumentDB with shards, for very many writes",
+   "use": "`database/documentdb`, or `database/dynamodb` for very many writes"
+  },
+  "Route 53 Global Resolver": {
+   "status": "later",
+   "why": "DNS for clients anywhere, with filters. The provider has no resource for it yet. Would be a new module, `network/route53/global-resolver`",
+   "use": "`network/route53/resolver` for DNS of a VPC"
+  },
+  "Amazon Managed Grafana": {
+   "status": "later",
+   "why": "Grafana dashboards",
+   "use": "`observability/cloudwatch/dashboard`"
+  },
+  "Amazon Managed Service for Prometheus": {
+   "status": "later",
+   "why": "Prometheus metrics",
+   "use": "CloudWatch metrics"
+  },
+  "Amazon MSK": {
+   "status": "later",
+   "why": "Apache Kafka",
+   "use": "`integration/sns` for simple messages to several receivers, `integration/eventbridge/event-bus` for events of apps, `analytics/kinesis` for streams that are read again"
+  },
+  "Managed Service for Apache Flink": {
+   "status": "later",
+   "why": "Calculations on streams",
+   "use": "`analytics/kinesis` with `compute/lambda`, or `analytics/glue`"
+  },
+  "Amazon EMR": {
+   "status": "later",
+   "why": "Spark, Hadoop, Trino and Hive",
+   "use": "`analytics/glue`, `analytics/athena` or `analytics/redshift`"
+  },
+  "Amazon Timestream for InfluxDB": {
+   "status": "later",
+   "why": "Time series. The other kind, LiveAnalytics, is closed to new customers",
+   "use": "-"
+  },
+  "Amazon FSx": {
+   "status": "later",
+   "why": "Ready-made file systems: Windows File Server, Lustre, NetApp ONTAP and OpenZFS",
+   "use": "`storage/efs` or `storage/s3/files` for Linux"
+  },
+  "Amazon AppFlow": {
+   "status": "later",
+   "why": "Copies data between SaaS apps, such as Salesforce, Zendesk or SAP, and AWS without code. Build it when a project needs one of them, because Terraform cannot make these connections in Glue yet",
+   "use": "A script in `analytics/glue` or `compute/lambda` that reads the API"
+  },
+  "AWS End User Messaging": {
+   "status": "later",
+   "why": "Sends SMS, voice and WhatsApp messages from an app",
+   "use": "`integration/ses/sending` for email"
+  },
+  "Amazon MQ": {
+   "status": "later",
+   "why": "RabbitMQ and ActiveMQ",
+   "use": "`integration/sqs`, `integration/sns` or `integration/eventbridge/event-bus`"
+  },
+  "Managed Workflows for Apache Airflow": {
+   "status": "later",
+   "why": "Airflow",
+   "use": "`integration/step-functions`"
+  },
+  "SageMaker AI": {
+   "status": "later",
+   "why": "Train and run your own models",
+   "use": "`ai/bedrock` for ready-made models"
+  },
+  "SageMaker Unified Studio": {
+   "status": "later",
+   "why": "One web app for data and AI teams",
+   "use": "`analytics/athena`, `analytics/glue` and `ai/bedrock`"
+  },
+  "Security Hub CSPM": {
+   "status": "left out",
+   "why": "Paid for each check, and overlaps with AWS Config rules",
+   "use": "`security/config`, `security/security-hub`"
+  },
+  "Shield": {
+   "status": "left out",
+   "why": "Standard is free and always on. Advanced is a paid subscription",
+   "use": "`network/waf`"
+  },
+  "Network Security Manager": {
+   "status": "left out",
+   "why": "Central WAF rules, paid for each account and protected resource",
+   "use": "`network/waf`"
+  },
+  "Firewall Manager": {
+   "status": "left out",
+   "why": "Security rules for many accounts at once. No project needs it",
+   "use": "`network/waf`, `network/security-group`"
+  },
+  "Private Certificate Authority": {
+   "status": "left out",
+   "why": "Own private certificates. No project needs it",
+   "use": "`security/acm` for public certificates"
+  },
+  "CloudHSM": {
+   "status": "left out",
+   "why": "Own hardware for keys. No project needs it",
+   "use": "`security/kms`"
+  },
+  "Directory Service": {
+   "status": "left out",
+   "why": "Microsoft Active Directory. No project needs it",
+   "use": "`security/iam/identity-center`"
+  },
+  "Artifact": {
+   "status": "left out",
+   "why": "Niche. No project needs them",
+   "use": "-"
+  },
+  "Continuum": {
+   "status": "left out",
+   "why": "Niche. No project needs them",
+   "use": "-"
+  },
+  "Payment Cryptography": {
+   "status": "left out",
+   "why": "Niche. No project needs them",
+   "use": "-"
+  },
+  "Security Agent": {
+   "status": "left out",
+   "why": "Niche. No project needs them",
+   "use": "-"
+  },
+  "Security Incident Response": {
+   "status": "left out",
+   "why": "Niche. No project needs them",
+   "use": "-"
+  },
+  "Signer": {
+   "status": "left out",
+   "why": "Niche. No project needs them",
+   "use": "-"
+  },
+  "Verified Access": {
+   "status": "left out",
+   "why": "Access to single web apps without a VPN, paid for each app and hour. No project needs it",
+   "use": "`network/client-vpn`"
+  },
+  "CloudWatch Omni": {
+   "status": "left out",
+   "why": "A separate web app on top of CloudWatch, with its own alerts and dashboards",
+   "use": "The CloudWatch modules"
+  },
+  "Direct Connect": {
+   "status": "left out",
+   "why": "A private line to your data centre. No project needs it",
+   "use": "`network/vpn`"
+  },
+  "VPC Route Server": {
+   "status": "left out",
+   "why": "Routes from your own network appliances with BGP. Costs money per hour, and no project needs it",
+   "use": "Routes in `network/vpc` and `network/transit-gateway/hub`"
+  },
+  "Cloud WAN": {
+   "status": "left out",
+   "why": "A network over many Regions with one policy. No project needs it",
+   "use": "`network/transit-gateway/hub` with peering"
+  },
+  "Cloud Map": {
+   "status": "left out",
+   "why": "A list of services and their addresses. No project needs it",
+   "use": "`network/vpc-lattice`, `network/route53/zone`"
+  },
+  "Data Transfer Terminal": {
+   "status": "left out",
+   "why": "Niche. No project needs them",
+   "use": "-"
+  },
+  "RTB Fabric": {
+   "status": "left out",
+   "why": "Niche. No project needs them",
+   "use": "-"
+  },
+  "Lightsail": {
+   "status": "left out",
+   "why": "Simpler ways to run an app, with less control",
+   "use": "`compute/ecs`, `compute/lambda`, `compute/ec2`"
+  },
+  "Elastic Beanstalk": {
+   "status": "left out",
+   "why": "Simpler ways to run an app, with less control",
+   "use": "`compute/ecs`, `compute/lambda`, `compute/ec2`"
+  },
+  "Serverless Application Repository": {
+   "status": "left out",
+   "why": "Simpler ways to run an app, with less control",
+   "use": "`compute/ecs`, `compute/lambda`, `compute/ec2`"
+  },
+  "Outposts": {
+   "status": "left out",
+   "why": "Niche. No project needs them",
+   "use": "`compute/batch`, `compute/eks`"
+  },
+  "Parallel Computing Service": {
+   "status": "left out",
+   "why": "Niche. No project needs them",
+   "use": "`compute/batch`, `compute/eks`"
+  },
+  "Red Hat OpenShift Service on AWS": {
+   "status": "left out",
+   "why": "Niche. No project needs them",
+   "use": "`compute/batch`, `compute/eks`"
+  },
+  "EC2 Image Builder": {
+   "status": "left out",
+   "why": "Makes server images. We only use images",
+   "use": "`compute/ec2`"
+  },
+  "Recycle Bin": {
+   "status": "left out",
+   "why": "Niche. No project needs them",
+   "use": "`storage/backup`, `storage/s3/standard`"
+  },
+  "Storage Gateway": {
+   "status": "left out",
+   "why": "Niche. No project needs them",
+   "use": "`storage/backup`, `storage/s3/standard`"
+  },
+  "Oracle Database@AWS": {
+   "status": "left out",
+   "why": "Niche. No project needs it",
+   "use": "`database/rds/instance`"
+  },
+  "Simple Workflow Service": {
+   "status": "left out",
+   "why": "Niche. No project needs them",
+   "use": "`integration/step-functions`"
+  },
+  "B2B Data Interchange": {
+   "status": "left out",
+   "why": "Niche. No project needs them",
+   "use": "`integration/step-functions`"
+  },
+  "Database Migration Service": {
+   "status": "left out",
+   "why": "For migrations. No project needs them",
+   "use": "-"
+  },
+  "DataSync": {
+   "status": "left out",
+   "why": "For migrations. No project needs them",
+   "use": "-"
+  },
+  "Transfer Family": {
+   "status": "left out",
+   "why": "For migrations. No project needs them",
+   "use": "-"
+  },
+  "AWS Transform": {
+   "status": "left out",
+   "why": "For migrations. No project needs them",
+   "use": "-"
+  },
+  "Elastic VMware Service": {
+   "status": "left out",
+   "why": "For migrations. No project needs them",
+   "use": "-"
+  },
+  "Control Tower": {
+   "status": "left out",
+   "why": "Sets up and rules many accounts. No project needs it",
+   "use": "`organization`"
+  },
+  "Compute Optimizer": {
+   "status": "left out",
+   "why": "Advice about the size of servers. No project needs it",
+   "use": "-"
+  },
+  "CloudFormation": {
+   "status": "left out",
+   "why": "Other ways to create resources. We use Terraform. `network/vpn` and `security/cognito` use a small CloudFormation stack inside",
+   "use": "The modules on this page"
+  },
+  "Service Catalog": {
+   "status": "left out",
+   "why": "Other ways to create resources. We use Terraform. `network/vpn` and `security/cognito` use a small CloudFormation stack inside",
+   "use": "The modules on this page"
+  },
+  "Launch Wizard": {
+   "status": "left out",
+   "why": "Other ways to create resources. We use Terraform. `network/vpn` and `security/cognito` use a small CloudFormation stack inside",
+   "use": "The modules on this page"
+  },
+  "Amazon Q Developer in chat applications": {
+   "status": "left out",
+   "why": "Tools for the console or the account. No project needs a module",
+   "use": "-"
+  },
+  "AWS Health Dashboard": {
+   "status": "left out",
+   "why": "Tools for the console or the account. No project needs a module",
+   "use": "-"
+  },
+  "Service Quotas": {
+   "status": "left out",
+   "why": "Tools for the console or the account. No project needs a module",
+   "use": "-"
+  },
+  "Trusted Advisor": {
+   "status": "left out",
+   "why": "Tools for the console or the account. No project needs a module",
+   "use": "-"
+  },
+  "User Notifications": {
+   "status": "left out",
+   "why": "Tools for the console or the account. No project needs a module",
+   "use": "-"
+  },
+  "Well-Architected Tool": {
+   "status": "left out",
+   "why": "Tools for the console or the account. No project needs a module",
+   "use": "-"
+  },
+  "Elastic Disaster Recovery": {
+   "status": "left out",
+   "why": "For servers outside AWS or in another Region. No project needs it",
+   "use": "`storage/backup`"
+  },
+  "Device Farm": {
+   "status": "left out",
+   "why": "Niche. No project needs them",
+   "use": "-"
+  },
+  "Location Service": {
+   "status": "left out",
+   "why": "Niche. No project needs them",
+   "use": "-"
+  },
+  "Lambda@Edge": {
+   "status": "left out",
+   "why": "Code at the edge locations of CloudFront. Slow to change, and without most settings of Lambda",
+   "use": "Functions of `network/cloudfront`"
+  },
+  "CodeBuild": {
+   "status": "left out",
+   "why": "Developer tools. Pipelines run in GitHub or GitLab, and get their rights without keys",
+   "use": "`security/iam/identity-provider` and `security/iam/role` for the pipeline"
+  },
+  "CodePipeline": {
+   "status": "left out",
+   "why": "Developer tools. Pipelines run in GitHub or GitLab, and get their rights without keys",
+   "use": "`security/iam/identity-provider` and `security/iam/role` for the pipeline"
+  },
+  "CodeCommit": {
+   "status": "left out",
+   "why": "Developer tools. Pipelines run in GitHub or GitLab, and get their rights without keys",
+   "use": "`security/iam/identity-provider` and `security/iam/role` for the pipeline"
+  },
+  "CodeArtifact": {
+   "status": "left out",
+   "why": "Developer tools. Pipelines run in GitHub or GitLab, and get their rights without keys",
+   "use": "`security/iam/identity-provider` and `security/iam/role` for the pipeline"
+  },
+  "Connect": {
+   "status": "left out",
+   "why": "For call centres and desktops. No project needs them",
+   "use": "-"
+  },
+  "Chime SDK": {
+   "status": "left out",
+   "why": "For call centres and desktops. No project needs them",
+   "use": "-"
+  },
+  "WorkSpaces": {
+   "status": "left out",
+   "why": "For call centres and desktops. No project needs them",
+   "use": "-"
+  },
+  "AppStream": {
+   "status": "left out",
+   "why": "For call centres and desktops. No project needs them",
+   "use": "-"
+  },
+  "IoT Core": {
+   "status": "left out",
+   "why": "Internet of Things. No project needs them",
+   "use": "-"
+  },
+  "IoT Greengrass": {
+   "status": "left out",
+   "why": "Internet of Things. No project needs them",
+   "use": "-"
+  },
+  "IoT SiteWise": {
+   "status": "left out",
+   "why": "Internet of Things. No project needs them",
+   "use": "-"
+  },
+  "Comprehend": {
+   "status": "left out",
+   "why": "Ready-made AI services that an app calls directly. Bedrock can do most of it",
+   "use": "`ai/bedrock`, or `security/iam/role` for the permission"
+  },
+  "Lex": {
+   "status": "left out",
+   "why": "Ready-made AI services that an app calls directly. Bedrock can do most of it",
+   "use": "`ai/bedrock`, or `security/iam/role` for the permission"
+  },
+  "Personalize": {
+   "status": "left out",
+   "why": "Ready-made AI services that an app calls directly. Bedrock can do most of it",
+   "use": "`ai/bedrock`, or `security/iam/role` for the permission"
+  },
+  "Polly": {
+   "status": "left out",
+   "why": "Ready-made AI services that an app calls directly. Bedrock can do most of it",
+   "use": "`ai/bedrock`, or `security/iam/role` for the permission"
+  },
+  "Rekognition": {
+   "status": "left out",
+   "why": "Ready-made AI services that an app calls directly. Bedrock can do most of it",
+   "use": "`ai/bedrock`, or `security/iam/role` for the permission"
+  },
+  "Textract": {
+   "status": "left out",
+   "why": "Ready-made AI services that an app calls directly. Bedrock can do most of it",
+   "use": "`ai/bedrock`, or `security/iam/role` for the permission"
+  },
+  "Transcribe": {
+   "status": "left out",
+   "why": "Ready-made AI services that an app calls directly. Bedrock can do most of it",
+   "use": "`ai/bedrock`, or `security/iam/role` for the permission"
+  },
+  "Translate": {
+   "status": "left out",
+   "why": "Ready-made AI services that an app calls directly. Bedrock can do most of it",
+   "use": "`ai/bedrock`, or `security/iam/role` for the permission"
+  },
+  "AWS Agent Registry": {
+   "status": "left out",
+   "why": "Niche AI services. No project needs them",
+   "use": "`ai/agentcore/agent`, `ai/knowledge-base`"
+  },
+  "Amazon Nova Act": {
+   "status": "left out",
+   "why": "Niche AI services. No project needs them",
+   "use": "`ai/agentcore/agent`, `ai/knowledge-base`"
+  },
+  "Amazon Q": {
+   "status": "left out",
+   "why": "Niche AI services. No project needs them",
+   "use": "`ai/agentcore/agent`, `ai/knowledge-base`"
+  },
+  "Claude Platform on AWS": {
+   "status": "left out",
+   "why": "A second way to use Claude models",
+   "use": "`ai/bedrock`"
+  },
+  "Bio Discovery": {
+   "status": "left out",
+   "why": "Only for health and science data. No project needs them",
+   "use": "-"
+  },
+  "Comprehend Medical": {
+   "status": "left out",
+   "why": "Only for health and science data. No project needs them",
+   "use": "-"
+  },
+  "HealthImaging": {
+   "status": "left out",
+   "why": "Only for health and science data. No project needs them",
+   "use": "-"
+  },
+  "HealthLake": {
+   "status": "left out",
+   "why": "Only for health and science data. No project needs them",
+   "use": "-"
+  },
+  "HealthOmics": {
+   "status": "left out",
+   "why": "Only for health and science data. No project needs them",
+   "use": "-"
+  },
+  "Amazon Quick": {
+   "status": "left out",
+   "why": "Niche. No project needs them",
+   "use": "-"
+  },
+  "AWS Context": {
+   "status": "left out",
+   "why": "Niche. No project needs them",
+   "use": "-"
+  },
+  "Clean Rooms": {
+   "status": "left out",
+   "why": "Niche. No project needs them",
+   "use": "`analytics/glue`, `analytics/lake-formation`"
+  },
+  "DataZone": {
+   "status": "left out",
+   "why": "Niche. No project needs them",
+   "use": "`analytics/glue`, `analytics/lake-formation`"
+  },
+  "Entity Resolution": {
+   "status": "left out",
+   "why": "Niche. No project needs them",
+   "use": "`analytics/glue`, `analytics/lake-formation`"
+  },
+  "Glue DataBrew": {
+   "status": "left out",
+   "why": "Niche. No project needs them",
+   "use": "`analytics/glue`, `analytics/lake-formation`"
+  },
+  "App Runner": {
+   "status": "never",
+   "why": "Closed to new customers by AWS",
+   "use": "`compute/ecs`"
+  },
+  "Application Discovery Service": {
+   "status": "never",
+   "why": "Closed to new customers by AWS",
+   "use": "-"
+  },
+  "Audit Manager": {
+   "status": "never",
+   "why": "Closed to new customers by AWS",
+   "use": "-"
+  },
+  "Augmented AI": {
+   "status": "never",
+   "why": "Closed to new customers by AWS",
+   "use": "-"
+  },
+  "Bedrock Agents Classic": {
+   "status": "never",
+   "why": "Closed to new customers by AWS",
+   "use": "`ai/agentcore/agent`"
+  },
+  "Cloud9": {
+   "status": "never",
+   "why": "Closed to new customers by AWS",
+   "use": "-"
+  },
+  "CloudSearch": {
+   "status": "never",
+   "why": "Closed to new customers by AWS",
+   "use": "`analytics/opensearch`"
+  },
+  "CloudTrail Lake": {
+   "status": "never",
+   "why": "Closed to new customers by AWS",
+   "use": "-"
+  },
+  "CodeCatalyst": {
+   "status": "never",
+   "why": "Closed to new customers by AWS",
+   "use": "-"
+  },
+  "CodeGuru Reviewer": {
+   "status": "never",
+   "why": "Closed to new customers by AWS",
+   "use": "-"
+  },
+  "Forecast": {
+   "status": "never",
+   "why": "Closed to new customers by AWS",
+   "use": "-"
+  },
+  "Fraud Detector": {
+   "status": "never",
+   "why": "Closed to new customers by AWS",
+   "use": "-"
+  },
+  "Glue for Ray": {
+   "status": "never",
+   "why": "Closed to new customers by AWS",
+   "use": "-"
+  },
+  "IoT FleetWise": {
+   "status": "never",
+   "why": "Closed to new customers by AWS",
+   "use": "-"
+  },
+  "Kendra": {
+   "status": "never",
+   "why": "Closed to new customers by AWS",
+   "use": "`ai/knowledge-base`"
+  },
+  "Mainframe Modernization": {
+   "status": "never",
+   "why": "Closed to new customers by AWS",
+   "use": "-"
+  },
+  "Migration Hub": {
+   "status": "never",
+   "why": "Closed to new customers by AWS",
+   "use": "-"
+  },
+  "Monitron": {
+   "status": "never",
+   "why": "Closed to new customers by AWS",
+   "use": "-"
+  },
+  "Q Business": {
+   "status": "never",
+   "why": "Closed to new customers by AWS",
+   "use": "-"
+  },
+  "S3 Glacier vaults": {
+   "status": "never",
+   "why": "Closed to new customers by AWS",
+   "use": "`lifecycle_rules` of `storage/s3/standard`"
+  },
+  "S3 Object Lambda": {
+   "status": "never",
+   "why": "Closed to new customers by AWS",
+   "use": "-"
+  },
+  "S3 Select": {
+   "status": "never",
+   "why": "Closed to new customers by AWS",
+   "use": "-"
+  },
+  "Simple AD": {
+   "status": "never",
+   "why": "Closed to new customers by AWS",
+   "use": "-"
+  },
+  "SNS message data protection": {
+   "status": "never",
+   "why": "Closed to new customers by AWS",
+   "use": "-"
+  },
+  "Systems Manager Application Manager": {
+   "status": "never",
+   "why": "Closed to new customers by AWS",
+   "use": "-"
+  },
+  "Change Manager and Incident Manager": {
+   "status": "never",
+   "why": "Closed to new customers by AWS",
+   "use": "-"
+  },
+  "Timestream for LiveAnalytics": {
+   "status": "never",
+   "why": "Closed to new customers by AWS",
+   "use": "-"
+  },
+  "WorkSpaces Secure Browser": {
+   "status": "never",
+   "why": "Closed to new customers by AWS",
+   "use": "-"
+  },
+  "Data Exchange": {
+   "status": "never",
+   "why": "Ending, with a date by AWS",
+   "use": "-"
+  },
+  "DevOps Guru": {
+   "status": "never",
+   "why": "Ending, with a date by AWS",
+   "use": "-"
+  },
+  "Firehose to Snowflake": {
+   "status": "never",
+   "why": "Ending, with a date by AWS",
+   "use": "-"
+  },
+  "Managed Blockchain": {
+   "status": "never",
+   "why": "Ending, with a date by AWS",
+   "use": "-"
+  },
+  "RDS Custom for Oracle": {
+   "status": "never",
+   "why": "Ending, with a date by AWS",
+   "use": "-"
+  },
+  "re:Post Private": {
+   "status": "never",
+   "why": "Ending, with a date by AWS",
+   "use": "-"
+  },
+  "WorkMail": {
+   "status": "never",
+   "why": "Ending, with a date by AWS",
+   "use": "-"
+  },
+  "WorkSpaces Thin Client": {
+   "status": "never",
+   "why": "Ending, with a date by AWS",
+   "use": "-"
+  },
+  "App Mesh": {
+   "status": "never",
+   "why": "Shut down by AWS",
+   "use": "-"
+  },
+  "Chime": {
+   "status": "never",
+   "why": "Shut down by AWS",
+   "use": "-"
+  },
+  "CloudWatch Evidently": {
+   "status": "never",
+   "why": "Shut down by AWS",
+   "use": "`management/appconfig`"
+  },
+  "Infrastructure Composer in the console": {
+   "status": "never",
+   "why": "Shut down by AWS",
+   "use": "-"
+  },
+  "Kinesis Data Analytics for SQL": {
+   "status": "never",
+   "why": "Shut down by AWS",
+   "use": "-"
+  },
+  "MediaStore": {
+   "status": "never",
+   "why": "Shut down by AWS",
+   "use": "-"
+  },
+  "Pinpoint": {
+   "status": "never",
+   "why": "Shut down by AWS",
+   "use": "-"
+  },
+  "Proton": {
+   "status": "never",
+   "why": "Shut down by AWS",
+   "use": "-"
+  },
+  "Snow Family": {
+   "status": "never",
+   "why": "Shut down by AWS",
+   "use": "-"
+  },
+  "WAF Classic": {
+   "status": "never",
+   "why": "Shut down by AWS",
+   "use": "`network/waf`"
+  },
+  "WorkDocs": {
+   "status": "never",
+   "why": "Shut down by AWS",
+   "use": "-"
   }
  }
 }

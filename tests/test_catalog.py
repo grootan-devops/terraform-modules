@@ -99,6 +99,27 @@ class ContractTests(unittest.TestCase):
         self.assertIn(old, path.read_text())
         path.write_text(path.read_text().replace(old, new))
 
+    def test_the_catalog_knows_the_aws_service_and_what_has_no_module(self):
+        (self.root / "modules/aws/compute/README.md").write_text(
+            "| Module | Service | What it does |\n| --- | --- | --- |\n| [`app`](app/README.md) | ECS | Runs it |\n"
+        )
+        (self.app / "main.tf").write_text('resource "aws_ecs_service" "this" {\n}\n\nresource "aws_ecs_cluster" "this" {\n}\n')
+        (self.root / "docs").mkdir()
+        (self.root / "docs/aws-module-guide.md").write_text(
+            "| Service | What it is | Until then |\n| --- | --- | --- |\n| Amazon MSK | Kafka | `analytics/kinesis` |\n\n"
+            "| Service | Why | Use instead |\n| --- | --- | --- |\n| Lightsail, Outposts (racks, servers) | Niche | - |\n\n"
+            "| Status | Services |\n| --- | --- |\n| Closed to new customers | App Runner (use `compute/ecs`), Cloud9 |\n"
+        )
+        self.write()
+        found = json.loads((self.root / "modules/aws/catalog.json").read_text())
+        self.assertEqual(found["modules"]["compute/app"]["service"], "ECS")
+        self.assertEqual(found["modules"]["compute/app"]["resources"], ["aws_ecs_cluster", "aws_ecs_service"])
+        without = found["without_module"]
+        self.assertEqual(without["Amazon MSK"], {"status": "later", "why": "Kafka", "use": "`analytics/kinesis`"})
+        self.assertEqual(sorted(without), ["Amazon MSK", "App Runner", "Cloud9", "Lightsail", "Outposts"])
+        self.assertEqual(without["App Runner"]["status"], "never")
+        self.assertEqual(without["App Runner"]["use"], "`compute/ecs`")
+
     def test_used_by_and_catalog_follow_from_connects_to(self):
         self.write()
         self.assertEqual(catalog.errors(self.root), [])
