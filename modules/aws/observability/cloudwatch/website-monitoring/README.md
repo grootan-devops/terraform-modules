@@ -291,7 +291,8 @@ sets the cost. `copy_to_logs` and `tracing` cost extra.
 The code: [`examples/main.tf`](examples/main.tf).
 
 A shop with four canaries and two app monitors, and everything that they need: the key, the bucket for the results, the
-alarm topic, the identity pool and the role of the visitors. All names and IDs are placeholders.
+alarm topic, the identity pool and the role of the visitors. A second call checks the login of partners with a role of
+your own, `canary_role`, which excludes `canary_policy_arns` and `permissions_boundary_arn`. All names and IDs are placeholders.
 
 ## Inputs Specification
 

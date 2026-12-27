@@ -191,6 +191,8 @@ A reader with `promotion_tier` 0 or 1, like the default 1, pauses and grows toge
   that still has one. Look for them too when you only turn the scaling off.
 - **By time:** `schedules` set another `min` and `max` at a time, such as more in the morning and less at night. They stay until the next schedule. A higher `min` works at once, without waiting for load,
   and a lower `max` takes readers that AWS made away. `expression` is `cron(...)` with six fields, `rate(...)` or `at(...)` for one time.
+  `start` and `end` limit a schedule to some weeks, such as a sale. After `end` nothing sets the limits back: add a schedule for that.
+- **Waiting time:** after a change AWS waits 300 seconds before the next one. `wait_after_adding_seconds` and `wait_after_removing_seconds` change that. A long wait before readers go keeps them for the next peak.
 - Terraform does not set back what a schedule changed. A new `max_readers`, or another number of `instances`, makes the scaling again with the normal limits, until the next schedule runs. No reader is removed by that.
 - `max_readers` counts all readers. The ones in `instances` always stay: add an entry there for a larger minimum.
 
@@ -535,10 +537,19 @@ Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that s
 | `network_type` = `DUAL` (IPv6) | Niche. Apps in the VPC reach IPv4 |
 | `ca_cert_identifier` | The default certificate of AWS is right. Another one restarts each new instance |
 | `monitoring_interval`, `monitoring_role_arn` of the cluster, except with `limitless` | AWS lets either the cluster or its instances manage this. The provider has 0 as the default for each instance, so with only the cluster every plan would show a change |
-| Scaling by connections, own cooldowns | Only you could know a good number of connections. The defaults of AWS wait 300 seconds |
+| Scaling by connections or another number (`customized_metric_specification`, `resource_label`) | Only you could know a good number of connections. CPU fits most databases |
+| `step_scaling_policy_configuration`, `predictive_scaling_policy_configuration` | Aurora readers scale to a target. `schedules` are for a load that you know before |
+| `disable_scale_in`, `suspended_state` | Readers that AWS added would stay and cost money. `schedules` with a higher `min` keep them for a time |
 | A second cluster of a global database without instances ("headless") | It saves money, but it needs an instance before it can take over |
 | `delete_automated_backups` | Always deleted with the cluster. The final snapshot stays |
 | `iam_roles`, `cluster_members` | The module uses separate resources |
+| `performance_insights_enabled`, `performance_insights_kms_key_id`, `performance_insights_retention_period` of an instance | `insights` sets them once for the whole cluster |
+| `source_cluster_resource_id` | It restores a deleted cluster from backups that AWS kept. Here they are deleted with the cluster, and the final snapshot is for that |
+| `warning_event_categories` | It shows events only while Terraform runs. `alerts` sends them at any time |
+| `cluster_identifier_prefix`, `identifier_prefix` | Names are fixed |
+| `master_user_secret_kms_key_id` | Only for a secret that AWS makes |
+| `ca_certificate_identifier` | Only for a Multi-AZ DB cluster |
+| `db_system_id`, `custom_iam_instance_profile`, `engine_native_audit_fields_included` | Only for RDS Custom and Oracle |
 | Manual snapshots, copies of them, exports to S3 | Not part of a running database. `storage/backup` makes extra backups |
 | Zero-ETL to S3 Tables | Still a preview |
 
@@ -683,12 +694,14 @@ Rules on the default event bus, for the cluster and the instances in `instances`
 - It creates networks, keys, a secret with a test password, and removes everything. The keys stay for 7 days, as waiting for deletion.
 - It checks the defaults and that a second plan keeps the cluster, all options in a running cluster, a global database from a running cluster and its second Region,
   MySQL with its logs, and a clone.
+- The MySQL cluster has a second small instance, for reader auto scaling with waiting times and schedules. One reader is the least and the most, and the schedules start in 2035, so AWS adds no reader
+  and the test does not show that readers come and go.
 - It puts a proxy in front of the running cluster and removes it again.
 - **Limitless is a test of its own**, because it runs 16 ACU or more all the time: `terraform init -test-directory=tests/sandbox/limitless`, then
   `terraform test -verbose -test-directory=tests/sandbox/limitless`. It runs in
   `us-east-2`, makes the smallest one, looks that a second plan keeps it, and grows it.
-- It does not check a login, a failover between Regions, the activity stream, zero-ETL, auto scaling and major upgrades.
-- The service-linked roles of RDS and the log group `RDSOSMetrics` stay in the account.
+- It does not check a login, a failover between Regions, the activity stream, zero-ETL and major upgrades.
+- The service-linked roles of RDS and of its auto scaling, and the log group `RDSOSMetrics` stay in the account.
 
 ### AWS references
 
@@ -715,12 +728,13 @@ The code: [`examples/main.tf`](examples/main.tf).
 
 1. `orders_database` in Virginia uses every feature of PostgreSQL with fixed instances, and has a proxy with its own security group. `orders_database_ireland` joins it as the second Region.
 2. `orders_database_test` is a serverless clone for tests, with one instance that pauses.
-3. `orders_app_role` may log in as `orders_app`, to the cluster and to the proxy.
+3. `ledger_database` is a [Limitless](#limitless) Database: 16 ACU or more run all the time, so take it out when you do not need it.
+4. `orders_app_role` may log in as `orders_app`, to the cluster and to the proxy.
 
 Store the value of `database_password` before the clusters are made: see [Before the first apply](#before-the-first-apply). The policies
-`company-baseline` and `company-boundary`, the bucket `shop-prod-imports`, the secret of the user `reports` and the Redshift namespace must exist. All IDs are placeholders.
+`company-baseline` and `company-boundary`, the bucket `shop-prod-imports`, the secrets of the user `reports` and of the ledger, the role `rds-monitoring` and the Redshift namespace must exist. All IDs are placeholders.
 
-These cannot be combined: `global` with `restore`; `serverless` with `reader_auto_scaling` or `activity_stream`;
+These cannot be combined: `global` with `restore`; `role` with `managed_policy_arns` or `permissions_boundary_arn`; `limitless` with [many others](#limitless); `serverless` with `reader_auto_scaling` or `activity_stream`;
 `encryption = "aws_key"` with `activity_stream`.
 
 ### MySQL
@@ -752,26 +766,6 @@ module "catalog_database" {
 }
 ```
 
-### Limitless Database
-
-```hcl
-module "ledger_database" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/rds/aurora?ref=<version>"
-
-  application        = "shop"
-  environment        = "prod"
-  name               = "ledger"
-  engine             = "aurora-postgresql"
-  engine_version     = "16.11-limitless"
-  subnet_ids         = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002", "subnet-0a1b2c3d4e5f60003"]
-  security_group_ids = ["sg-0a1b2c3d4e5f60001"]
-  kms_key_arn        = "arn:aws:kms:us-east-1:111122223333:key/11111111-1111-4111-8111-111111111111"
-  master_user        = { name = "root1", secret_arn = "arn:aws:secretsmanager:us-east-1:111122223333:secret:shop-prod-ledger-AbCdEf" }
-  iam_users          = ["ledger_app"]
-  limitless          = { min_capacity = 16, max_capacity = 400, standby_copies = 1 }
-}
-```
-
 ## Inputs Specification
 
 | Name | Description | Type | Default | Required |
@@ -787,7 +781,7 @@ module "ledger_database" {
 | `instances` | The instances, by a label of yours: 1 to 16, two by default (a and b). AWS makes one the writer and the others readers, and changes that when the writer fails. instance_class: for this one only. promotion_tier: 0 to 15, the lowest becomes the writer first; serverless readers in 0 and 1 have the size of the writer. availability_zone: AWS picks one if not set; a change makes a new instance. | `map(object({...}))` | `null` | No |
 | `serverless` | Limits for every db.serverless instance, in ACU (about 2 GiB of memory each), in steps of 0.5. min_capacity 0 pauses an instance without connections after pause_after_seconds (300 to 86400, 300 by default); the next connection waits about 15 seconds. 0.5 or more never pauses. Older versions cannot pause, and the plan says so. | `object({...})` | `null` | No |
 | `limitless` | Aurora PostgreSQL Limitless Database: one database whose tables are spread over many instances that AWS manages. Off by default. min_capacity (16) to max_capacity (16 to 6144) in ACU for all of them together; the minimum always runs and costs money. standby_copies: 0, 1 or 2 more copies in other zones, each costs the full compute again. Only for a new cluster, forever. The module then turns on io_optimized, insights with 31 days, enhanced_monitoring and the PostgreSQL log, because AWS needs them. | `object({...})` | `null` | No |
-| `reader_auto_scaling` | AWS adds and removes readers, off by default. max_readers counts all readers, also those in instances, which always stay. cpu_percent: the CPU to keep, as the average of all readers. New readers have the class of the writer. Not with db.serverless. schedules: another min and max number of readers at the time in expression, such as `cron(0 7 ? * MON-FRI *)`, in timezone, by a label of yours. | `object({...})` | `null` | No |
+| `reader_auto_scaling` | AWS adds and removes readers, off by default. max_readers counts all readers, also those in instances, which always stay. cpu_percent: the CPU to keep, as the average of all readers. New readers have the class of the writer. wait_after_adding_seconds and wait_after_removing_seconds: how long AWS waits after it added or removed a reader, 300 by default. Not with db.serverless. schedules: another min and max number of readers at the time in expression, such as `cron(0 7 ? * MON-FRI *)`, in timezone, by a label of yours, and only between start and end when you set them. | `object({...})` | `null` | No |
 | `endpoints` | Extra addresses for a part of the instances, by a label of yours. type: reader (default) or any, which can also reach the writer. instances: only these labels of instances. excluded_instances: all but these, also readers that come later. Without both: all. | `map(object({...}))` | `{}` | No |
 | `subnet_ids` | Your private subnets, in at least two zones of one VPC. The module cannot move a running cluster to another VPC. | `list(string)` | **Required** | Yes |
 | `security_group_ids` | Your security groups for the database. They must allow the output port from the apps. The module opens nothing itself. | `list(string)` | **Required** | Yes |

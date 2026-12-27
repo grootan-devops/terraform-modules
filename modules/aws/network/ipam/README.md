@@ -26,7 +26,7 @@ you pay for. **An address plan for private IPv4 needs `tier = "advanced"`, which
 | Output | Goes to |
 | --- | --- |
 | `pool_arns` | `security/ram` `shares[*].resource_arns` |
-| `pool_ids` | `network/vpc` `ipam.pool_id` |
+| `pool_ids` | `compute/ec2` `single.elastic_ip.ipam_pool_id`, `network/vpc` `ipam.pool_id` |
 | `resource_discovery_id` | `network/ipam` `resource_discovery_ids[*]` |
 
 ## Values by environment

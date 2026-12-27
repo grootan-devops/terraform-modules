@@ -193,7 +193,7 @@ variable "resources" {
 }
 
 variable "rules" {
-  description = "Your own rules, by a name. Exactly one of managed_rule, an identifier of AWS that is in none of the services, policy, a text in Guard language, and lambda_function_arn. Limit it with resource_types and resource_id, or tag_key and tag_value. on_change (default) checks after a change, every_hours checks on a schedule."
+  description = "Your own rules, by a name. Exactly one of managed_rule, an identifier of AWS that is in none of the services, policy, a text in Guard language, and lambda_function_arn. Limit it with resource_types and resource_id, or tag_key and tag_value. on_change (default) checks after a change, every_hours checks on a schedule. before_deploy = true also lets a pipeline ask the rule about a resource that does not exist yet."
   type = map(object({
     description         = optional(string, null)
     managed_rule        = optional(string, null)
@@ -206,6 +206,7 @@ variable "rules" {
     tag_value           = optional(string, null)
     on_change           = optional(bool, true)
     every_hours         = optional(number, null)
+    before_deploy       = optional(bool, false)
     debug_logs          = optional(bool, false)
   }))
   default  = {}
@@ -296,7 +297,7 @@ variable "conformance_packs" {
 }
 
 variable "organization_rules" {
-  description = "Rules for every account of the organization, by a name. Only in the management account or the delegated administrator. excluded_accounts leaves some out. Each account needs a recorder. Exactly one of managed_rule, an identifier of AWS, policy, a text in Guard language, and lambda_function_arn. Limit it with resource_types and resource_id, or tag_key and tag_value. on_change (default) checks after a change, every_hours checks on a schedule."
+  description = "Rules for every account of the organization, by a name. Only in the management account or the delegated administrator. excluded_accounts leaves some out. Each account needs a recorder. Exactly one of managed_rule, an identifier of AWS, policy, a text in Guard language, and lambda_function_arn. Limit it with resource_types and resource_id, or tag_key and tag_value. on_change (default) checks after a change, every_hours checks on a schedule. debug_accounts names the accounts that write debug logs of a policy."
   type = map(object({
     description         = optional(string, null)
     managed_rule        = optional(string, null)
@@ -310,6 +311,7 @@ variable "organization_rules" {
     on_change           = optional(bool, true)
     every_hours         = optional(number, null)
     excluded_accounts   = optional(set(string), [])
+    debug_accounts      = optional(set(string), [])
   }))
   default  = {}
   nullable = false
@@ -352,6 +354,11 @@ variable "organization_rules" {
   validation {
     condition     = length([for key, value in var.organization_rules : key if length([for account in value.excluded_accounts : account if !can(regex("^[0-9]{12}$", account))]) > 0]) == 0
     error_message = "organization_rules[*].excluded_accounts must be 12-digit account IDs. Invalid keys: ${join(", ", [for key, value in var.organization_rules : key if length([for account in value.excluded_accounts : account if !can(regex("^[0-9]{12}$", account))]) > 0])}."
+  }
+
+  validation {
+    condition     = length([for key, value in var.organization_rules : key if value.policy == null && length(value.debug_accounts) > 0 || length([for account in value.debug_accounts : account if !can(regex("^[0-9]{12}$", account))]) > 0]) == 0
+    error_message = "organization_rules[*].debug_accounts must be 12-digit account IDs, and works only with policy. Invalid keys: ${join(", ", [for key, value in var.organization_rules : key if value.policy == null && length(value.debug_accounts) > 0 || length([for account in value.debug_accounts : account if !can(regex("^[0-9]{12}$", account))]) > 0])}."
   }
 }
 

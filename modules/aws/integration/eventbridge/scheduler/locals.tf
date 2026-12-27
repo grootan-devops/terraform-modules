@@ -12,6 +12,9 @@ locals {
 
   tags = merge(var.tags, local.governance_tags)
 
+  # jsonencode writes < and > as \u003c and \u003e, and AWS does not find its placeholders then.
+  inputs = { for label, schedule in var.schedules : label => schedule.target.input == null ? null : replace(schedule.target.input, "/\\\\u003c(aws\\.scheduler\\.[a-z-]+)\\\\u003e/", "<$1>") }
+
   target_types = {
     codebuild          = { arn = "codebuild:[a-z0-9-]+:[0-9]{12}:project/[A-Za-z0-9_-]+", actions = ["codebuild:StartBuild"] }
     codepipeline       = { arn = "codepipeline:[a-z0-9-]+:[0-9]{12}:[A-Za-z0-9.@_-]+", actions = ["codepipeline:StartPipelineExecution"] }

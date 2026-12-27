@@ -106,11 +106,14 @@ module "files" {
   application        = "shop"
   environment        = "prod"
   name               = "files"
+  tags               = { Team = "shop" }
   kms_key_arn        = module.kms.arn
   subnets            = module.vpc.subnet_ids_by_zone["private"]
   security_group_ids = [module.security_group.id]
   move_unused_files  = { after_days = 30, archive_after_days = 90, back_on_access = true }
   automatic_backup   = true
+  ip_type            = "ipv4"
+  fixed_ips          = { "eu-west-1a" = { ipv4 = "10.0.10.10" }, "eu-west-1b" = { ipv4 = "10.0.11.10" } }
 
   access_points = {
     app     = { path = "/app", uid = 1000, gid = 1000, permissions = "0750" }
@@ -125,4 +128,44 @@ module "files" {
   replica = { region = "eu-central-1", kms_key_arn = module.kms_spare.arn }
 
   alarms = { create = true, sns_topic_arn = module.alerts.arn, thresholds = { stored_bytes = 500000000000 } }
+}
+
+module "cache" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/efs?ref=<version>"
+
+  application        = "shop"
+  environment        = "prod"
+  name               = "cache"
+  encryption         = "aws_key"
+  one_zone           = "eu-west-1a"
+  subnets            = { "eu-west-1a" = module.vpc.subnet_ids_by_zone["private"]["eu-west-1a"] }
+  security_group_ids = [module.security_group.id]
+  throughput         = { mode = "provisioned", mib_per_second = 20 }
+  allow_root         = true
+  automatic_backup   = false
+}
+
+module "archive_spare" {
+  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/efs?ref=<version>"
+  providers = { aws = aws.spare }
+
+  application            = "shop"
+  environment            = "prod"
+  name                   = "archive-spare"
+  kms_key_arn            = module.kms_spare.arn
+  subnets                = { "eu-central-1a" = "subnet-0123456789abcdef0", "eu-central-1b" = "subnet-0123456789abcdef1" }
+  security_group_ids     = ["sg-0123456789abcdef0"]
+  allow_becoming_replica = true
+}
+
+module "archive" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/efs?ref=<version>"
+
+  application        = "shop"
+  environment        = "prod"
+  name               = "archive"
+  kms_key_arn        = module.kms.arn
+  subnets            = module.vpc.subnet_ids_by_zone["private"]
+  security_group_ids = [module.security_group.id]
+  replica            = { region = "eu-central-1", file_system_id = module.archive_spare.id }
 }

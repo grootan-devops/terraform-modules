@@ -61,6 +61,7 @@ resource "aws_redshift_cluster" "this" {
   iam_roles                            = local.all_role_arns
   default_iam_role_arn                 = local.default_role_arn
   automated_snapshot_retention_period  = local.cluster.backup_retention_days
+  manual_snapshot_retention_period     = local.cluster.manual_snapshot_days
   preferred_maintenance_window         = local.cluster.maintenance_window
   maintenance_track_name               = var.track
   skip_final_snapshot                  = !local.cluster.final_snapshot

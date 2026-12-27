@@ -9,7 +9,10 @@ locals {
   })
 
   stored_exports = anytrue([
-    for dashboard in values(var.storage_lens) : dashboard == null ? false : dashboard.export == null ? false : dashboard.export.bucket != null || dashboard.export.table
+    for dashboard in values(var.storage_lens) : dashboard == null ? false : anytrue([
+      dashboard.export == null ? false : dashboard.export.bucket != null || dashboard.export.table,
+      dashboard.all_prefixes_export == null ? false : dashboard.all_prefixes_export.bucket != null || dashboard.all_prefixes_export.table,
+    ])
   ])
 
   storage_lens_home_regions = [

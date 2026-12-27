@@ -52,6 +52,15 @@ resource "aws_s3_bucket_object_lock_configuration" "this" {
         mode  = rule.value.mode
         days  = rule.value.days
         years = rule.value.years
+
+        dynamic "default_event_hold" {
+          for_each = rule.value.event_hold[*]
+
+          content {
+            days  = default_event_hold.value.days
+            years = default_event_hold.value.years
+          }
+        }
       }
     }
   }

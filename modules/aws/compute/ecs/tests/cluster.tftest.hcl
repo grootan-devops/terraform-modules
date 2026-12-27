@@ -540,6 +540,11 @@ run "daemon_fields" {
         user                  = "1000"
         read_only             = false
         capabilities          = ["SYS_PTRACE", "NET_ADMIN"]
+        drop_capabilities     = ["NET_RAW", "MKNOD"]
+        temp_folders          = { "/tmp" = 64 }
+        limits                = { nofile = { soft = 1024, hard = 4096 } }
+        stop_timeout_seconds  = 90
+        restart               = { after_seconds = 120, ignored_exit_codes = [3] }
         host_folders          = { logs = { host_path = "/var/log", path = "/host/log" } }
         drain_percent         = 50
         wait_minutes          = 5
@@ -573,6 +578,16 @@ run "daemon_fields" {
   }
 
   assert {
+    condition     = jsonencode(aws_ecs_daemon_task_definition.this["agent"].container_definition[0].linux_parameters[0].capabilities[0].drop) == jsonencode(["MKNOD", "NET_RAW"]) && one(aws_ecs_daemon_task_definition.this["agent"].container_definition[0].linux_parameters[0].tmpfs).container_path == "/tmp" && one(aws_ecs_daemon_task_definition.this["agent"].container_definition[0].linux_parameters[0].tmpfs).size == 64 && one(aws_ecs_daemon_task_definition.this["agent"].container_definition[0].ulimit).name == "nofile" && one(aws_ecs_daemon_task_definition.this["agent"].container_definition[0].ulimit).soft_limit == 1024 && one(aws_ecs_daemon_task_definition.this["agent"].container_definition[0].ulimit).hard_limit == 4096
+    error_message = "Dropped rights, folders in memory and limits reach the container."
+  }
+
+  assert {
+    condition     = aws_ecs_daemon_task_definition.this["agent"].container_definition[0].stop_timeout == 90 && aws_ecs_daemon_task_definition.this["agent"].container_definition[0].restart_policy[0].enabled && aws_ecs_daemon_task_definition.this["agent"].container_definition[0].restart_policy[0].restart_attempt_period == 120 && jsonencode(aws_ecs_daemon_task_definition.this["agent"].container_definition[0].restart_policy[0].ignored_exit_codes) == jsonencode([3])
+    error_message = "The agent gets time to stop, and starts again by itself."
+  }
+
+  assert {
     condition     = aws_ecs_daemon.this["agent"].deployment_configuration[0].drain_percent == 50 && aws_ecs_daemon.this["agent"].deployment_configuration[0].bake_time_in_minutes == 5 && aws_ecs_daemon.this["agent"].deployment_configuration[0].alarms[0].alarm_names[0] == "agent-errors" && aws_ecs_daemon.this["agent"].deployment_configuration[0].alarms[0].enable && join(",", local.daemon_servers["agent"]) == "spare"
     error_message = "Updates and servers are as asked."
   }
@@ -600,6 +615,11 @@ run "daemon_without_logs_own_roles" {
   assert {
     condition     = length(aws_ecs_daemon_task_definition.this["agent"].container_definition[0].log_configuration) == 0 && aws_ecs_daemon_task_definition.this["agent"].container_definition[0].privileged && aws_ecs_daemon_task_definition.this["agent"].container_definition[0].health_check[0].command[0] == "CMD-SHELL" && aws_ecs_daemon_task_definition.this["agent"].task_role_arn == "arn:aws:iam::111122223333:role/agent" && aws_ecs_daemon_task_definition.this["agent"].execution_role_arn == "arn:aws:iam::111122223333:role/start"
     error_message = "Own roles, no log and full rights."
+  }
+
+  assert {
+    condition     = length(aws_ecs_daemon_task_definition.this["agent"].container_definition[0].linux_parameters) + length(aws_ecs_daemon_task_definition.this["agent"].container_definition[0].restart_policy) + length(aws_ecs_daemon_task_definition.this["agent"].container_definition[0].ulimit) == 0 && aws_ecs_daemon_task_definition.this["agent"].container_definition[0].stop_timeout == null
+    error_message = "Without these fields AWS decides."
   }
 
   assert {
@@ -1390,6 +1410,111 @@ run "refuses_daemon_without_servers" {
 
   variables {
     daemons = { agent = { image = "agent:1" } }
+  }
+
+  expect_failures = [var.daemons]
+}
+
+run "daemon_fields_alone" {
+  command   = plan
+  state_key = "daemon_fields_alone"
+
+  override_data {
+    target = data.aws_subnet.servers["general:1"]
+    values = { availability_zone = "us-east-1b", map_public_ip_on_launch = false }
+  }
+
+  variables {
+    managed_servers = { general = { subnet_ids = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"], security_group_ids = ["sg-0a1b2c3d4e5f60001"] } }
+    daemons         = { agent = { image = "agent:1", temp_folders = { "/tmp" = 32 }, restart = {} } }
+  }
+
+  assert {
+    condition     = length(aws_ecs_daemon_task_definition.this["agent"].container_definition[0].linux_parameters[0].capabilities) == 0 && one(aws_ecs_daemon_task_definition.this["agent"].container_definition[0].linux_parameters[0].tmpfs).size == 32 && aws_ecs_daemon_task_definition.this["agent"].container_definition[0].restart_policy[0].restart_attempt_period == 300 && aws_ecs_daemon_task_definition.this["agent"].container_definition[0].restart_policy[0].ignored_exit_codes == null
+    error_message = "Each field must work alone, with the times of AWS."
+  }
+}
+
+run "refuses_daemon_drop" {
+  command   = plan
+  state_key = "refuses_daemon_drop"
+
+  override_data {
+    target = data.aws_subnet.servers["general:1"]
+    values = { availability_zone = "us-east-1b", map_public_ip_on_launch = false }
+  }
+
+  variables {
+    managed_servers = { general = { subnet_ids = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"], security_group_ids = ["sg-0a1b2c3d4e5f60001"] } }
+    daemons         = { agent = { image = "agent:1", capabilities = ["NET_RAW"], drop_capabilities = ["NET_RAW"] } }
+  }
+
+  expect_failures = [var.daemons]
+}
+
+run "refuses_daemon_temp_folders" {
+  command   = plan
+  state_key = "refuses_daemon_temp_folders"
+
+  override_data {
+    target = data.aws_subnet.servers["general:1"]
+    values = { availability_zone = "us-east-1b", map_public_ip_on_launch = false }
+  }
+
+  variables {
+    managed_servers = { general = { subnet_ids = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"], security_group_ids = ["sg-0a1b2c3d4e5f60001"] } }
+    daemons         = { agent = { image = "agent:1", temp_folders = { "tmp" = 64 } } }
+  }
+
+  expect_failures = [var.daemons]
+}
+
+run "refuses_daemon_limits" {
+  command   = plan
+  state_key = "refuses_daemon_limits"
+
+  override_data {
+    target = data.aws_subnet.servers["general:1"]
+    values = { availability_zone = "us-east-1b", map_public_ip_on_launch = false }
+  }
+
+  variables {
+    managed_servers = { general = { subnet_ids = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"], security_group_ids = ["sg-0a1b2c3d4e5f60001"] } }
+    daemons         = { agent = { image = "agent:1", limits = { nofile = { soft = 2, hard = 1 } } } }
+  }
+
+  expect_failures = [var.daemons]
+}
+
+run "refuses_daemon_stop" {
+  command   = plan
+  state_key = "refuses_daemon_stop"
+
+  override_data {
+    target = data.aws_subnet.servers["general:1"]
+    values = { availability_zone = "us-east-1b", map_public_ip_on_launch = false }
+  }
+
+  variables {
+    managed_servers = { general = { subnet_ids = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"], security_group_ids = ["sg-0a1b2c3d4e5f60001"] } }
+    daemons         = { agent = { image = "agent:1", stop_timeout_seconds = 1 } }
+  }
+
+  expect_failures = [var.daemons]
+}
+
+run "refuses_daemon_restart" {
+  command   = plan
+  state_key = "refuses_daemon_restart"
+
+  override_data {
+    target = data.aws_subnet.servers["general:1"]
+    values = { availability_zone = "us-east-1b", map_public_ip_on_launch = false }
+  }
+
+  variables {
+    managed_servers = { general = { subnet_ids = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"], security_group_ids = ["sg-0a1b2c3d4e5f60001"] } }
+    daemons         = { agent = { image = "agent:1", restart = { after_seconds = 10 } } }
   }
 
   expect_failures = [var.daemons]

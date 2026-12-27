@@ -88,6 +88,41 @@ resource "aws_wafv2_web_acl_rule" "rule_group" {
   statement {
     rule_group_reference_statement {
       arn = each.value.arn
+
+      dynamic "rule_action_override" {
+        for_each = each.value.actions
+
+        content {
+          name = rule_action_override.key
+
+          action_to_use {
+            dynamic "allow" {
+              for_each = rule_action_override.value == "allow" ? [true] : []
+              content {}
+            }
+
+            dynamic "block" {
+              for_each = rule_action_override.value == "block" ? [true] : []
+              content {}
+            }
+
+            dynamic "captcha" {
+              for_each = rule_action_override.value == "captcha" ? [true] : []
+              content {}
+            }
+
+            dynamic "challenge" {
+              for_each = rule_action_override.value == "challenge" ? [true] : []
+              content {}
+            }
+
+            dynamic "count" {
+              for_each = rule_action_override.value == "count" ? [true] : []
+              content {}
+            }
+          }
+        }
+      }
     }
   }
 

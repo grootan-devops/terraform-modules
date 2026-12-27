@@ -141,7 +141,7 @@ sunset or shutdown lists.
 The code: [`examples/main.tf`](examples/main.tf).
 
 The management account names the security account, and the security account runs the graph. The second member is outside
-the organization. All IDs and addresses are placeholders.
+the organization: `detective_partner` runs in that account and accepts the invitation. All IDs and addresses are placeholders.
 
 `depends_on` is needed here: AWS accepts organization members only after the administrator is named. Add
 `detective.amazonaws.com` to `trusted_services` of the `organization` module.

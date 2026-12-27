@@ -5,9 +5,18 @@ resource "aws_eks_addon" "first" {
   addon_name                  = each.value.name
   addon_version               = each.value.version
   configuration_values        = each.value.values
+  preserve                    = each.value.preserve ? true : null
   resolve_conflicts_on_create = "OVERWRITE"
   resolve_conflicts_on_update = "OVERWRITE"
   tags                        = local.tags
+
+  dynamic "namespace_config" {
+    for_each = each.value.namespace[*]
+
+    content {
+      namespace = namespace_config.value
+    }
+  }
 
   dynamic "pod_identity_association" {
     for_each = each.value.service_accounts
@@ -28,9 +37,18 @@ resource "aws_eks_addon" "main" {
   addon_name                  = each.value.name
   addon_version               = each.value.version
   configuration_values        = each.value.values
+  preserve                    = each.value.preserve ? true : null
   resolve_conflicts_on_create = "OVERWRITE"
   resolve_conflicts_on_update = "OVERWRITE"
   tags                        = local.tags
+
+  dynamic "namespace_config" {
+    for_each = each.value.namespace[*]
+
+    content {
+      namespace = namespace_config.value
+    }
+  }
 
   dynamic "pod_identity_association" {
     for_each = each.value.service_accounts
@@ -51,9 +69,18 @@ resource "aws_eks_addon" "last" {
   addon_name                  = each.value.name
   addon_version               = each.value.version
   configuration_values        = each.value.values
+  preserve                    = each.value.preserve ? true : null
   resolve_conflicts_on_create = "OVERWRITE"
   resolve_conflicts_on_update = "OVERWRITE"
   tags                        = local.tags
+
+  dynamic "namespace_config" {
+    for_each = each.value.namespace[*]
+
+    content {
+      namespace = namespace_config.value
+    }
+  }
 
   dynamic "pod_identity_association" {
     for_each = each.value.service_accounts

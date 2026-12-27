@@ -213,12 +213,78 @@ run "sharded_scaling" {
     encryption         = "aws_key"
     subnet_ids         = run.setup_vpc.subnet_ids["cache"]
     security_group_ids = [run.setup_security_group.id]
-    auto_scaling       = { shards = { min = 1, max = 2 }, replicas = { min = 1, max = 2 } }
+
+    auto_scaling = {
+      shards = {
+        min                         = 1
+        max                         = 2
+        wait_after_adding_seconds   = 300
+        wait_after_removing_seconds = 1800
+        schedules                   = { sale = { expression = "cron(0 7 * * ? *)", timezone = "Europe/Berlin", min = 1, max = 2, start = "2035-01-01T00:00:00Z", end = "2035-02-01T00:00:00Z" } }
+      }
+
+      replicas = {
+        min                         = 1
+        max                         = 2
+        wait_after_adding_seconds   = 0
+        wait_after_removing_seconds = 86400
+        schedules                   = { later = { expression = "rate(1 day)", min = 1, max = 2, start = "2035-01-01T00:00:00Z" } }
+      }
+    }
   }
 
   assert {
     condition     = aws_elasticache_replication_group.this[0].num_node_groups == 1 && length(aws_appautoscaling_policy.this) == 2
     error_message = "AWS must accept the auto scaling and keep the number of shards."
+  }
+
+  assert {
+    condition     = aws_appautoscaling_policy.this["shards"].target_tracking_scaling_policy_configuration[0].scale_out_cooldown == 300 && aws_appautoscaling_policy.this["shards"].target_tracking_scaling_policy_configuration[0].scale_in_cooldown == 1800 && aws_appautoscaling_policy.this["replicas"].target_tracking_scaling_policy_configuration[0].scale_in_cooldown == 86400
+    error_message = "AWS must keep the waiting times."
+  }
+
+  assert {
+    condition     = startswith(aws_appautoscaling_scheduled_action.this["replicas/later"].arn, "arn:") && aws_appautoscaling_scheduled_action.this["shards/sale"].start_time == "2035-01-01T00:00:00Z" && aws_appautoscaling_scheduled_action.this["shards/sale"].end_time == "2035-02-01T00:00:00Z"
+    error_message = "AWS must accept the schedules and return their dates in UTC."
+  }
+}
+
+run "sharded_scaling_no_change" {
+  command   = plan
+  state_key = "sharded"
+
+  variables {
+    name               = "shards"
+    engine_version     = "9.1"
+    node_type          = "cache.m7g.large"
+    cluster_mode       = "enabled"
+    durability         = "async"
+    encryption         = "aws_key"
+    subnet_ids         = run.setup_vpc.subnet_ids["cache"]
+    security_group_ids = [run.setup_security_group.id]
+
+    auto_scaling = {
+      shards = {
+        min                         = 1
+        max                         = 2
+        wait_after_adding_seconds   = 300
+        wait_after_removing_seconds = 1800
+        schedules                   = { sale = { expression = "cron(0 7 * * ? *)", timezone = "Europe/Berlin", min = 1, max = 2, start = "2035-01-01T00:00:00Z", end = "2035-02-01T00:00:00Z" } }
+      }
+
+      replicas = {
+        min                         = 1
+        max                         = 2
+        wait_after_adding_seconds   = 0
+        wait_after_removing_seconds = 86400
+        schedules                   = { later = { expression = "rate(1 day)", min = 1, max = 2, start = "2035-01-01T00:00:00Z" } }
+      }
+    }
+  }
+
+  assert {
+    condition     = output.arn == run.sharded.arn && length(aws_appautoscaling_scheduled_action.this) == 2
+    error_message = "A second plan must keep the cache, its scaling and its schedules."
   }
 }
 

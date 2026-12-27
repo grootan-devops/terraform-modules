@@ -13,6 +13,10 @@ provider "aws" {
   region = "eu-west-1"
 }
 
+locals {
+  revision_arns = [for name in ["web", "landing-page"] : "arn:aws:lambda:eu-west-1:111122223333:web-function/shop-prod-${name}/revision/*"]
+}
+
 module "kms" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
 
@@ -24,7 +28,7 @@ module "kms" {
     revisions = {
       service     = "lambda.amazonaws.com"
       actions     = ["kms:Decrypt"]
-      source_arns = ["arn:aws:lambda:eu-west-1:111122223333:web-function/shop-prod-web/revision/*"]
+      source_arns = local.revision_arns
     }
     alarms = {
       service         = "cloudwatch.amazonaws.com"
@@ -55,7 +59,7 @@ module "releases" {
       actions           = ["s3:GetObject", "s3:GetObjectVersion"]
       resource_suffixes = ["/*"]
       principals        = [{ type = "Service", identifiers = ["lambda.amazonaws.com"] }]
-      conditions        = [{ test = "ArnLike", variable = "aws:SourceArn", values = ["arn:aws:lambda:eu-west-1:111122223333:web-function/shop-prod-web/revision/*"] }]
+      conditions        = [{ test = "ArnLike", variable = "aws:SourceArn", values = local.revision_arns }]
     }
   }
 }
@@ -169,6 +173,19 @@ module "shop" {
     sns_topic_arn = module.alerts.arn
     thresholds    = { live_errors = 20, live_requests = 1000000 }
     disabled      = ["test_errors"]
+  }
+}
+
+module "landing_page" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/compute/lambda-web?ref=<version>"
+
+  application = "shop"
+  environment = "prod"
+  name        = "landing-page"
+  encryption  = "aws_key"
+
+  revisions = {
+    v1 = { code = { bucket = module.releases.ready.name, key = "landing-page/1.0.0.zip" } }
   }
 }
 

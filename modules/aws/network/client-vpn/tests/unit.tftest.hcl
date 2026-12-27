@@ -234,6 +234,59 @@ run "saml_with_certificate" {
   }
 }
 
+run "ip_types" {
+  command = plan
+
+  variables {
+    ip_types            = { endpoint = "dual-stack", traffic = "dual-stack" }
+    authorization_rules = { vpc = { cidr = "2001:db8:1::/56", all_users = true } }
+    routes              = { office = { cidr = "2001:db8:2::/56" }, internet = { cidr = "::/0" }, lab = { cidr = "10.9.0.0/16" } }
+  }
+
+  assert {
+    condition     = aws_ec2_client_vpn_endpoint.this.endpoint_ip_address_type == "dual-stack" && aws_ec2_client_vpn_endpoint.this.traffic_ip_address_type == "dual-stack" && aws_ec2_client_vpn_endpoint.this.client_cidr_block == "172.16.0.0/22"
+    error_message = "IPv6 must work next to IPv4."
+  }
+
+  assert {
+    condition     = aws_ec2_client_vpn_authorization_rule.this["vpc"].target_network_cidr == "2001:db8:1::/56" && aws_ec2_client_vpn_route.this["office/a"].destination_cidr_block == "2001:db8:2::/56" && length(aws_ec2_client_vpn_route.this) == 6
+    error_message = "Rules and routes must take IPv6 networks."
+  }
+}
+
+run "ip_types_back_to_ipv4" {
+  command = plan
+
+  variables {
+    ip_types = { endpoint = "ipv4", traffic = "ipv4" }
+  }
+
+  assert {
+    condition     = aws_ec2_client_vpn_endpoint.this.endpoint_ip_address_type == "ipv4" && aws_ec2_client_vpn_endpoint.this.traffic_ip_address_type == "ipv4"
+    error_message = "ipv4 must be sent to AWS, or dual-stack would stay."
+  }
+}
+
+run "bad_ip_type" {
+  command = plan
+
+  variables {
+    ip_types = { endpoint = "ipv6" }
+  }
+
+  expect_failures = [var.ip_types]
+}
+
+run "ipv6_rule_needs_dual_stack" {
+  command = plan
+
+  variables {
+    authorization_rules = { a = { cidr = "2001:db8::/56", all_users = true } }
+  }
+
+  expect_failures = [var.authorization_rules]
+}
+
 run "transit_gateway" {
   command = plan
 

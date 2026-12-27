@@ -56,7 +56,7 @@ flowchart LR
 
 | Resource | Created | Controlled by |
 | --- | --- | --- |
-| `aws_wafv2_web_acl.this` | Once | `scope`, `default_action`, `token_domains`, `body_limit_kb` |
+| `aws_wafv2_web_acl.this` | Once | `scope`, `default_action`, `token_domains`, `token_valid_seconds`, `body_limit_kb`, `hidden_data`, `block_page` |
 | `aws_wafv2_web_acl_rule.managed["<set>"]` | One per entry | `managed_rules` |
 | `aws_wafv2_rule_group.own`, `aws_wafv2_web_acl_rule.own` | With an own rule | `allowed_ips`, `blocked_ips`, countries, `rate_limits`, `rules`, `upload_paths`, `block_page` |
 | `aws_wafv2_ip_set.this["<list>"]` | One per list and IP version | `allowed_ips`, `blocked_ips`, `ip_sets` |
@@ -104,26 +104,54 @@ flowchart LR
 - A wrong rule name in `actions` is ignored by AWS without a message. Copy it from the [list](https://docs.aws.amazon.com/waf/latest/developerguide/aws-managed-rule-groups-list.html).
 - **Units:** up to 1500 are in the price, from 2027-02-01 up to 2500. 5000 is the limit. `own_rules_capacity` counts too, 500 by default. The plan stops above 5000.
 
-Settings of single sets: `bot_control = { level = "COMMON" | "TARGETED", machine_learning }`, `anti_ddos = { block_sensitivity, challenge, challenge_sensitivity }`, and `login = { path, payload, username_field, password_field, email_field, registration_page }`
-for `account_takeover` and `account_creation`.
+- **Only some paths:** `paths = ["/login"]` looks only at requests whose path starts with one of them, and `except_paths = ["/health"]` at all others. Large and small letters are the same. This lowers the price of the sets that
+  you pay by request, such as `bot_control`.
+
+Settings of single sets:
+
+| Setting | Fields |
+| --- | --- |
+| `bot_control` | `level = "COMMON"` or `"TARGETED"`, `machine_learning = true` |
+| `anti_ddos` | `block_sensitivity = "LOW"`, `challenge = true`, `challenge_sensitivity = "HIGH"`, `challenge_exempt` |
+| `login`, for `account_takeover` and `account_creation` | `path`, `payload = "JSON"`, `username_field`, `password_field`, `regex = false`, `response` |
+| `login`, only for `account_creation` | `registration_page`, `email_field`, `address_fields`, `phone_fields`, in the order of your form |
+
+- `challenge_exempt` has 1 to 5 regular expressions for requests that cannot take a challenge. AWS compares them with the name of the host followed by the path, so `^/api/` never matches. The default is the one
+  that AWS recommends: paths with `/api`, and files such as pictures and scripts.
+- `regex = true` reads `path` and `registration_page` as regular expressions.
+- `response` tells WAF which answers of your app are a failed login, so that it can stop who fails too often: `success_codes` and `failure_codes`, or `success_texts` and `failure_texts`. AWS offers it only for
+  CloudFront.
 
 ### Own rules
 
 | `field` | `compare` | `values` |
 | --- | --- | --- |
-| `path`, `query`, `method`, `body`, `cookies`, `header:<name>` | `equals`, `starts_with`, `ends_with`, `contains`, `contains_word`, `regex` | Texts. One match is enough |
+| `path`, `query`, `query:<name>`, `method`, `body`, `cookies`, `header:<name>` | `equals`, `starts_with`, `ends_with`, `contains`, `contains_word`, `regex` | Texts. One match is enough |
 | The same | `larger_than` | Bytes |
 | The same | `sql_injection`, `cross_site_scripting` | None |
+| `ja4` | As `path`, without the last two | Fingerprints of TLS clients, from the log. Finds one tool behind many addresses. Only for CloudFront and application load balancers |
 | `ip` | `equals` | Keys of `ip_sets` |
 | `country`, `asn`, `label` | `equals` | `DE`; the number of a network; a label of an earlier rule |
 
 All conditions of a rule must match. `not = true` turns one around. For "this or that" write two rules.
+
+`insert_headers = { partner = "yes" }` tells your app what the rule found. The app gets the header `x-amzn-waf-partner`. It works with every action except `block`.
 
 Actions: `block`, `allow`, `count`, `captcha` (a puzzle) and `challenge` (a silent check of the browser). `captcha` and `challenge` work only for browsers, not for apps and APIs, and cost extra per request until 2027-01-31.
 
 ### CloudFront
 
 Call the module with `scope = "cloudfront"` and a provider in us-east-1. Leave out `association_arns`, and give the output `arn` to the distribution.
+
+### Logs and hidden data
+
+| You want | Use |
+| --- | --- |
+| Only some requests in the log | `logs.actions`, `logs.labels`. One match is enough |
+| Parts of a request not in the log | `logs.hidden_headers`, `logs.hide_query`, `logs.hide_path` |
+| Parts of a request nowhere, also not in the sampled requests of the console | `hidden_data = { login = { field = "header", keys = ["authorization"] } }` |
+
+Everybody who may read the sampled requests sees the headers of real visitors. Use `hidden_data` for each header, cookie or query argument that holds a secret. The rules still see the real value.
 
 ### Accounts and Regions
 
@@ -143,7 +171,41 @@ Checked with provider 6.75.0 on 2026-12-24.
 | Rules over all accounts of an organization | AWS Firewall Manager | |
 | More than 8 KB of a body behind a load balancer | `aws wafv2 update-web-acl --association-config`, up to 64 KB. The provider has no field for it yet | Leave it at 8. The next change by Terraform may take it back |
 
-Not covered: payments by bots (`monetization_config`), hiding data in samples (`data_protection_config`), and the answer check of the login sets.
+### Argument coverage
+
+Checked with `hashicorp/aws` 6.75.0. Where the name of an argument and an input are not the same:
+
+| Argument | Input |
+| --- | --- |
+| `captcha_config`, `challenge_config` | `token_valid_seconds` |
+| `data_protection_config` | `hidden_data` |
+| `custom_response`, `custom_response_body` | `block_page` |
+| `override_action` | `managed_rules[*].count_only`, `rule_groups[*].count_only` |
+| `single_query_argument`, `query_string`, `single_header`, `ja4_fingerprint` | `rules[*].conditions[*].field`: `query:<name>`, `query`, `header:<name>`, `ja4` |
+| `custom_request_handling` | `rules[*].insert_headers` |
+| `rule_label` | `rules[*].labels` |
+| `scope_down_statement` | `managed_rules[*].paths` and `except_paths`, `rate_limits[*].paths` |
+| `response_inspection`, `enable_regex_in_path` | `managed_rules[*].login.response` and `regex` |
+| `address_fields`, `phone_number_fields` | `managed_rules[*].login.address_fields` and `phone_fields` |
+| `label_name_condition`, `uri_path` of the log | `logs.labels`, `logs.hide_path` |
+| `and_statement`, `or_statement`, `not_statement`, `byte_match_statement`, `regex_match_statement`, `size_constraint_statement`, `sqli_match_statement`, `xss_match_statement`, `geo_match_statement`, `asn_match_statement`, `ip_set_reference_statement`, `label_match_statement`, `rate_based_statement` | `rules`, `rate_limits`, countries and addresses. The module writes them into its rule group |
+
+Not covered:
+
+| Left out | Why |
+| --- | --- |
+| `monetization_config`, `monetize` | Payments by bots are a product of their own, not protection |
+| `rule_json` | It replaces all rules of the web ACL with one text, and the provider sees no change by hand in it |
+| `regex_pattern_set_reference_statement` | `compare = "regex"` takes several patterns in `values` |
+| `all_query_arguments`, `json_body` | `query` and `body` look at the same text |
+| `ja3_fingerprint`, `header_order` | `ja4` finds the same clients |
+| `uri_fragment` | Browsers never send the part after `#` |
+| `excluded_rule` | `rule_groups[*].actions` does the same with `count`, and more |
+| `captcha_config` and `challenge_config` of a single rule | `token_valid_seconds` sets the time once for all rules |
+| `header` and `json` of `response_inspection` | A status code or a text of the answer says the same |
+| `exclude_rate_based_details` and `exclude_rule_match_details` of `data_protection_config` | They show the hidden value again in the details of a rule |
+| `app_runner_service` in `body_limit_kb` | AWS App Runner takes no new customers |
+| `description` of the address lists and the rule group | Their names say what they hold |
 
 ### What Terraform does not show
 
@@ -154,7 +216,7 @@ Not covered: payments by bots (`monetization_config`), hiding data in samples (`
 
 - `/0` is refused in every list: it would let everybody in, or nobody.
 - `client_ip_header` believes a header that everybody can write. Use it only when the app cannot be reached without your proxy.
-- The log hides `authorization` and `cookie`.
+- The log hides `authorization` and `cookie`. The sampled requests show them, unless you set `hidden_data`.
 - An address that is allowed skips all rules, also the ones against attacks.
 
 ### Baseline features
@@ -186,9 +248,11 @@ Checked on 2026-12-24: no argument used here is deprecated in provider 6.75.0. O
 
 The code: [`examples/main.tf`](examples/main.tf).
 
-A web ACL for a load balancer with every kind of own rule, and one for CloudFront.
+- `waf`: a load balancer with every kind of own rule, hidden data, a log and alarms.
+- `partner_api`: an API behind a proxy that blocks everything except two countries and known partners, and uses the rule group of `waf` again.
+- `cloudfront_waf`: a website with a login, bot control only where it is needed, and a larger body.
 
-These cannot be combined: `blocked_countries` and `only_countries`; `scope = "cloudfront"` and `association_arns`; `logs.destination` and `kms_key_arn`.
+These cannot be combined: `blocked_countries` and `only_countries`; `scope = "cloudfront"` and `association_arns`; `logs.destination` and `kms_key_arn`; `paths` and `except_paths` of one set; `login.response` and `scope = "regional"`; `block_page.for_default_action` and `default_action = "allow"`.
 
 ## Inputs Specification
 
@@ -201,23 +265,25 @@ These cannot be combined: `blocked_countries` and `only_countries`; `scope = "cl
 | `scope` | `regional` or `cloudfront`. | `string` | `"regional"` | No |
 | `association_arns` | Label to the ARN of what is protected. | `map(string)` | `{}` | No |
 | `default_action` | `allow` or `block`, when no rule matches. | `string` | `"allow"` | No |
-| `managed_rules` | Name of a set to `{ count_only = false, actions = {}, version }` and its settings. See [the table](#rule-sets-of-aws). | `map(object({...}))` | `common`, `known_bad_inputs`, `ip_reputation` | No |
+| `managed_rules` | Name of a set to `{ count_only = false, actions = {}, version, paths = [], except_paths = [] }` and its settings. See [the table](#rule-sets-of-aws). | `map(object({...}))` | `common`, `known_bad_inputs`, `ip_reputation` | No |
 | `allowed_ips` | Ranges that always get in. | `list(string)` | `[]` | No |
 | `blocked_ips` | Ranges that never get in. | `list(string)` | `[]` | No |
 | `blocked_countries` | Codes such as `KP`, at most 50. | `set(string)` | `[]` | No |
 | `only_countries` | Only these get in, at most 50. | `set(string)` | `[]` | No |
 | `rate_limits` | Name to `{ limit, window_seconds = 300, paths = [], action = "block" }`. At most 4. | `map(object({...}))` | `{}` | No |
-| `rules` | Name to `{ priority, action = "block", labels = [], conditions }`. See [Own rules](#own-rules). | `map(object({...}))` | `{}` | No |
+| `rules` | Name to `{ priority, action = "block", labels = [], insert_headers = {}, conditions }`. See [Own rules](#own-rules). | `map(object({...}))` | `{}` | No |
 | `upload_paths` | Paths that take bodies above 8 KB, by how they start, such as `/upload`. Blocked everywhere else. | `list(string)` | `[]` | No |
 | `ip_sets` | Key to ranges, for `rules`. | `map(list(string))` | `{}` | No |
 | `own_rules_capacity` | Room for your own rules. | `number` | `500` | No |
-| `rule_groups` | Label to `{ arn, priority, count_only = false }`. | `map(object({...}))` | `{}` | No |
+| `rule_groups` | Label to `{ arn, priority, count_only = false, actions = {} }`. `actions` changes single rules of the group. | `map(object({...}))` | `{}` | No |
 | `client_ip_header` | Header with the address of the visitor. | `string` | `null` | No |
-| `block_page` | `{ body, status = 403, content_type = "TEXT_HTML" }` for your own rules. | `object({...})` | `null` | No |
+| `block_page` | `{ body, status = 403, content_type = "TEXT_HTML", headers = {}, for_default_action = false }` for your own rules, and if you want for `default_action`. | `object({...})` | `null` | No |
 | `body_limit_kb` | How much of a body WAF reads: 16, 32, 48 or 64. Paid above 16 until 2027-01-31. A load balancer has 8. | `number` | `16` | No |
 | `token_domains` | Domains that share the token of captcha and challenge. | `set(string)` | `[]` | No |
+| `token_valid_seconds` | `{ captcha, challenge }`: how long nobody asks the visitor again. `null` is 300, the value of AWS. | `object({...})` | `{}` | No |
+| `hidden_data` | Label to `{ field, keys = [], hash = false }`. `field` is `header`, `cookie`, `query_argument`, `query` or `body`. See [Logs and hidden data](#logs-and-hidden-data). | `map(object({...}))` | `{}` | No |
 | `captcha_key_domains` | Domains that show the captcha on their own page. | `set(string)` | `[]` | No |
-| `logs` | `{ create = false, retention_in_days = 3, destination = { arn }, actions = [], hidden_headers = ["authorization", "cookie"], hide_query = false }`. | `object({...})` | `{}` | No |
+| `logs` | `{ create = false, retention_in_days = 3, destination = { arn }, actions = [], hidden_headers = ["authorization", "cookie"], hide_query = false, hide_path = false, labels = [] }`. | `object({...})` | `{}` | No |
 | `encryption` | `customer_key` or `aws_key`, for the log group. | `string` | `"customer_key"` | No |
 | `kms_key_arn` | Your key for the log group. | `string` | `null` | No |
 | `alarms` | `{ create = false, sns_topic_arn, disabled = [], thresholds = {} }`. | `object({...})` | `{}` | No |
@@ -251,7 +317,18 @@ These cannot be combined: `blocked_countries` and `only_countries`; `scope = "cl
 
 ### Sandbox test
 
-`tests/sandbox` makes a web ACL with own rules and a log, then removes lists that are in use. How to run it: [module standard, file 07](../../../../docs/module-standard/07-verification-and-rollout.md#run-the-sandbox-test). It does not cover the paid sets.
+`tests/sandbox` has three files. How to run them: [module standard, file 07](../../../../docs/module-standard/07-verification-and-rollout.md#run-the-sandbox-test).
+
+| File | What it does | Cost |
+| --- | --- | --- |
+| `integration.tftest.hcl` | A web ACL with own rules, `bot_control` for one path, hidden data and a log, then without the lists in use. A second one blocks by default and takes the rule group of the first | Web ACLs, rules and the paid set `bot_control`, all by the hour while it runs |
+| `anti_ddos.tftest.hcl` | `anti_ddos` with the default pattern, own patterns and no challenge | **Paid set** until 2027-01-31, by the hour while it runs |
+| `login_sets.tftest.hcl` | `account_takeover` and `account_creation` with answer checks, for CloudFront in `us-east-1` | **Paid sets.** Until 2027-01-31 a monthly fee for each. The price page does not say that a short run costs less, as it does for the other sets |
+
+Without a filter all three run. For one file: `terraform test -verbose -test-directory=tests/sandbox -filter=tests/sandbox/anti_ddos.tftest.hcl`.
+
+- No resource is protected and no request is sent. So it proves that AWS accepts the rules, not that they stop anybody.
+- Nothing stays behind.
 
 ## AWS References
 
@@ -259,4 +336,7 @@ These cannot be combined: `blocked_countries` and `only_countries`; `scope = "cl
 - Rate limits: <https://docs.aws.amazon.com/waf/latest/developerguide/waf-rule-statement-type-rate-based.html>
 - Units: <https://docs.aws.amazon.com/waf/latest/developerguide/aws-waf-capacity-units.html>
 - Logs: <https://docs.aws.amazon.com/waf/latest/developerguide/logging.html>
+- Hidden data: <https://docs.aws.amazon.com/waf/latest/developerguide/data-protection-masking.html>
+- Headers for your app: <https://docs.aws.amazon.com/waf/latest/developerguide/customizing-the-incoming-request.html>
+- Requests without a challenge: <https://docs.aws.amazon.com/waf/latest/APIReference/API_ClientSideAction.html>
 - Metrics: <https://docs.aws.amazon.com/waf/latest/developerguide/waf-metrics.html>

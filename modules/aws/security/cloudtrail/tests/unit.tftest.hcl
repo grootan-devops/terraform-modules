@@ -102,6 +102,22 @@ run "every_feature" {
   }
 }
 
+run "arn_endings" {
+  command = plan
+
+  variables {
+    data_events = {
+      tables = { type = "AWS::S3::Object", arn_endings = [".csv", ".parquet"], except_arn_endings = ["_test.csv"] }
+      both   = { type = "AWS::S3::Object", arns = ["arn:aws:s3:::a/"], except_arn_endings = [".tmp"] }
+    }
+  }
+
+  assert {
+    condition     = jsonencode({ for selector in aws_cloudtrail.this.advanced_event_selector : selector.name => one([for field in selector.field_selector : [field.starts_with, field.not_starts_with, field.ends_with, field.not_ends_with] if field.field == "resources.ARN"]) if selector.name != "Management events" }) == jsonencode({ tables = [null, null, [".csv", ".parquet"], ["_test.csv"]], both = [["arn:aws:s3:::a/"], null, null, [".tmp"]] })
+    error_message = "Each list must reach its own comparison, and an empty list is left out."
+  }
+}
+
 run "one_region_own_role" {
   command   = apply
   state_key = "role"
@@ -299,6 +315,16 @@ run "bucket_prefix_fails" {
   }
 
   expect_failures = [var.bucket_prefix]
+}
+
+run "data_events_ending_fails" {
+  command = plan
+
+  variables {
+    data_events = { a = { type = "AWS::S3::Object", arn_endings = [""] } }
+  }
+
+  expect_failures = [var.data_events]
 }
 
 run "organization_fails" {

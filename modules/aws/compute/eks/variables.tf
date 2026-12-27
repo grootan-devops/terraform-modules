@@ -118,9 +118,10 @@ variable "service_cidr" {
 }
 
 variable "api" {
-  description = "Who reaches the Kubernetes API over the network. Inside the VPC it is always open for the nodes. from_cidrs and from_security_groups, by your own label, let others in the VPC or in connected networks use it, such as a pipeline or a VPN. public = true opens it to the internet too, only for public_cidrs. Everybody still has to log in, see access."
+  description = "Who reaches the Kubernetes API over the network. Inside the VPC it is always open for the nodes. from_cidrs, from_prefix_lists and from_security_groups, by your own label, let others in the VPC or in connected networks use it, such as a pipeline or a VPN. public = true opens it to the internet too, only for public_cidrs. IPv6 ranges work with ip_family ipv6. Everybody still has to log in, see access."
   type = object({
     from_cidrs           = optional(map(string), {})
+    from_prefix_lists    = optional(map(string), {})
     from_security_groups = optional(map(string), {})
     public               = optional(bool, false)
     public_cidrs         = optional(list(string), [])
@@ -129,8 +130,13 @@ variable "api" {
   nullable = false
 
   validation {
-    condition     = alltrue([for range in concat(values(var.api.from_cidrs), var.api.public_cidrs) : can(cidrnetmask(range))])
-    error_message = "api.from_cidrs and public_cidrs must be IPv4 ranges such as 10.0.0.0/16."
+    condition     = alltrue([for range in concat(values(var.api.from_cidrs), var.api.public_cidrs) : can(cidrnetmask(range)) || (var.ip_family == "ipv6" && can(cidrhost(range, 0)))])
+    error_message = "api.from_cidrs and public_cidrs must be IPv4 ranges such as 10.0.0.0/16. IPv6 ranges need ip_family ipv6."
+  }
+
+  validation {
+    condition     = alltrue([for id in values(var.api.from_prefix_lists) : can(regex("^pl-[0-9a-f]{8,17}$", id))])
+    error_message = "api.from_prefix_lists must be prefix list IDs, pl-..."
   }
 
   validation {
@@ -187,13 +193,16 @@ variable "zonal_shift" {
 }
 
 variable "control_plane" {
-  description = "Settings of the control plane. tier: standard grows by itself, and tier-xl, tier-2xl, tier-4xl or tier-8xl always hold more room at a much higher price. event_ttl: how long Kubernetes keeps events, 10m to 60m. node_ports: range for services of the type NodePort, 10260 to 32767. finished_pods: how many ended pods stay, 10000 to 12500 (the default of AWS), only with a tier above standard. pack_nodes = true fills nodes before it uses empty ones, which saves money with cluster_autoscaler."
+  description = "Settings of the control plane. tier: standard grows by itself, and tier-xl, tier-2xl, tier-4xl or tier-8xl always hold more room at a much higher price. event_ttl: how long Kubernetes keeps events, 10m to 60m. node_ports: range for services of the type NodePort, 10260 to 32767. finished_pods: how many ended pods stay, 10000 to 12500 (the default of AWS), only with a tier above standard. pack_nodes = true fills nodes before it uses empty ones, which saves money with cluster_autoscaler. pod_scaling_interval: how often Kubernetes looks if an app needs more pods, 10s to 15s (the default of AWS), only with a tier above standard. force_update = true raises kubernetes_version even when the upgrade checks of AWS find a problem. own_egress = true sends webhook and login calls of the control plane through your subnets, such as to a firewall, and cannot go back."
   type = object({
-    tier          = optional(string, "standard")
-    event_ttl     = optional(string, null)
-    node_ports    = optional(object({ from = number, to = number }), null)
-    finished_pods = optional(number, null)
-    pack_nodes    = optional(bool, false)
+    tier                 = optional(string, "standard")
+    event_ttl            = optional(string, null)
+    node_ports           = optional(object({ from = number, to = number }), null)
+    finished_pods        = optional(number, null)
+    pack_nodes           = optional(bool, false)
+    force_update         = optional(bool, false)
+    own_egress           = optional(bool, false)
+    pod_scaling_interval = optional(string, null)
   })
   default  = {}
   nullable = false
@@ -216,6 +225,11 @@ variable "control_plane" {
   validation {
     condition     = var.control_plane.finished_pods == null ? true : try(var.control_plane.finished_pods >= 10000 && var.control_plane.finished_pods <= 12500 && (var.control_plane.tier != "standard" || var.control_plane.finished_pods == 12500), false)
     error_message = "control_plane.finished_pods must be 10000 to 12500, and below 12500 it needs a tier above standard. Got ${coalesce(var.control_plane.finished_pods, "null")} with tier ${var.control_plane.tier}."
+  }
+
+  validation {
+    condition     = var.control_plane.pod_scaling_interval == null ? true : can(regex("^1[0-5]s$", var.control_plane.pod_scaling_interval)) && var.control_plane.tier != "standard"
+    error_message = "control_plane.pod_scaling_interval must be 10s to 15s, and needs a tier above standard. Got \"${coalesce(var.control_plane.pod_scaling_interval, "null")}\" with tier ${var.control_plane.tier}."
   }
 }
 
@@ -292,7 +306,7 @@ variable "oidc_provider" {
 }
 
 variable "node_groups" {
-  description = "Groups of nodes by name, at least one. instance_types: one is easy to change later, several are good for spot. ami_type: null takes Amazon Linux 2023 for ARM or Intel as the first type needs. image_id is your own AMI, which then needs user_data that joins the cluster. user_data is MIME multi-part text for Amazon Linux and TOML for Bottlerocket, not a plain script. newest_image follows new images of Amazon Linux 2023. desired_size counts only at the start. labels and taints decide which pods run here. disk: encryption is customer_key, aws_key or off, null as the module. metadata: imdsv2_only and hop_limit, where 2 lets every pod use the rights of the node. update_percent: how many nodes change at once. force_update removes pods that refuse to move. repair replaces broken nodes. warm_pool keeps prepared nodes, not with spot or image_id."
+  description = "Groups of nodes by name, at least one. instance_types: one is easy to change later, several are good for spot. ami_type: null takes Amazon Linux 2023 for ARM or Intel as the first type needs. image_id is your own AMI, which then needs user_data that joins the cluster. user_data is MIME multi-part text for Amazon Linux and TOML for Bottlerocket, not a plain script. newest_image follows new images of Amazon Linux 2023. desired_size counts only at the start. labels and taints decide which pods run here. disk: encryption is customer_key, aws_key or off, null as the module. metadata: imdsv2_only and hop_limit, where 2 lets every pod use the rights of the node. snapshot_id fills the disk for containers of Bottlerocket with images from a snapshot, so that pods start faster. update_percent: how many nodes change at once, or update_count as a number. update_strategy MINIMAL ends old nodes before new ones start, for rare servers such as GPUs. force_update removes pods that refuse to move. repair replaces broken nodes, and repair_settings limits it: how many at once (parallel_), when to stop because too many are broken (stop_above_), and rules for single problems. capacity_reservation uses reserved room, by id or resource_group_arn. placement: group_name of a placement group, and tenancy dedicated for hardware of your own. cpu: cores and threads_per_core for software that is paid by core, and nested_virtualization for virtual machines in pods. cpu_credits is for t types, where standard never costs extra. warm_pool keeps prepared nodes, not with spot or image_id."
   type = map(object({
     instance_types      = list(string)
     subnet_ids          = optional(list(string), null)
@@ -318,14 +332,38 @@ variable "node_groups" {
       encryption  = optional(string, null)
       kms_key_arn = optional(string, null)
       device_name = optional(string, null)
+      snapshot_id = optional(string, null)
     }), {})
     metadata = optional(object({
       imdsv2_only = optional(bool, true)
       hop_limit   = optional(number, 1)
     }), {})
-    update_percent = optional(number, 33)
-    force_update   = optional(bool, false)
-    repair         = optional(bool, true)
+    update_percent  = optional(number, 33)
+    update_count    = optional(number, null)
+    update_strategy = optional(string, null)
+    force_update    = optional(bool, false)
+    repair          = optional(bool, true)
+    repair_settings = optional(object({
+      parallel_count     = optional(number, null)
+      parallel_percent   = optional(number, null)
+      stop_above_count   = optional(number, null)
+      stop_above_percent = optional(number, null)
+      rules              = optional(list(object({ condition = string, reason = string, wait_minutes = number, action = string })), [])
+    }), {})
+    capacity_reservation = optional(object({
+      id                 = optional(string, null)
+      resource_group_arn = optional(string, null)
+    }), null)
+    placement = optional(object({
+      group_name = optional(string, null)
+      tenancy    = optional(string, "default")
+    }), null)
+    cpu = optional(object({
+      cores                 = optional(number, null)
+      threads_per_core      = optional(number, null)
+      nested_virtualization = optional(bool, false)
+    }), null)
+    cpu_credits = optional(string, null)
     warm_pool = optional(object({
       state        = optional(string, "STOPPED")
       min_size     = optional(number, 0)
@@ -399,6 +437,61 @@ variable "node_groups" {
     condition     = alltrue([for group in values(var.node_groups) : group.warm_pool == null ? true : group.image_id == null && !(startswith(coalesce(group.ami_type, "-"), "BOTTLEROCKET") && (group.warm_pool.state == "HIBERNATED" || group.warm_pool.reuse))])
     error_message = "node_groups warm_pool does not work with image_id, and with Bottlerocket not with state HIBERNATED or reuse = true. Invalid: ${join(", ", [for name, group in var.node_groups : name if group.warm_pool == null ? false : !(group.image_id == null && !(startswith(coalesce(group.ami_type, "-"), "BOTTLEROCKET") && (group.warm_pool.state == "HIBERNATED" || group.warm_pool.reuse)))])}."
   }
+
+  validation {
+    condition     = length([for name, group in var.node_groups : name if group.update_count == null ? false : try(floor(group.update_count) != group.update_count || group.update_count < 1 || group.update_count > 100, true)]) == 0
+    error_message = "node_groups update_count must be a whole number from 1 to 100. Invalid: ${join(", ", [for name, group in var.node_groups : name if group.update_count == null ? false : try(floor(group.update_count) != group.update_count || group.update_count < 1 || group.update_count > 100, true)])}."
+  }
+
+  validation {
+    condition     = length([for name, group in var.node_groups : name if !contains(["DEFAULT", "MINIMAL"], coalesce(group.update_strategy, "DEFAULT"))]) == 0
+    error_message = "node_groups update_strategy must be DEFAULT or MINIMAL. Invalid: ${join(", ", [for name, group in var.node_groups : name if !contains(["DEFAULT", "MINIMAL"], coalesce(group.update_strategy, "DEFAULT"))])}."
+  }
+
+  validation {
+    condition     = length([for name, group in var.node_groups : name if(group.repair_settings.parallel_count != null && group.repair_settings.parallel_percent != null) || (group.repair_settings.stop_above_count != null && group.repair_settings.stop_above_percent != null) || (!group.repair && (length(group.repair_settings.rules) > 0 || anytrue([for value in [group.repair_settings.parallel_count, group.repair_settings.parallel_percent, group.repair_settings.stop_above_count, group.repair_settings.stop_above_percent] : value != null])))]) == 0
+    error_message = "node_groups repair_settings takes a count or a percent, not both, and needs repair = true. Invalid: ${join(", ", [for name, group in var.node_groups : name if(group.repair_settings.parallel_count != null && group.repair_settings.parallel_percent != null) || (group.repair_settings.stop_above_count != null && group.repair_settings.stop_above_percent != null) || (!group.repair && (length(group.repair_settings.rules) > 0 || anytrue([for value in [group.repair_settings.parallel_count, group.repair_settings.parallel_percent, group.repair_settings.stop_above_count, group.repair_settings.stop_above_percent] : value != null])))])}."
+  }
+
+  validation {
+    condition     = length([for name, group in var.node_groups : name if anytrue([for value in [group.repair_settings.parallel_count, group.repair_settings.parallel_percent, group.repair_settings.stop_above_count, group.repair_settings.stop_above_percent] : value == null ? false : floor(value) != value || value < 1]) || anytrue([for value in [group.repair_settings.parallel_percent, group.repair_settings.stop_above_percent] : value == null ? false : value > 100])]) == 0
+    error_message = "node_groups repair_settings must be whole numbers from 1, and percents at most 100. Invalid: ${join(", ", [for name, group in var.node_groups : name if anytrue([for value in [group.repair_settings.parallel_count, group.repair_settings.parallel_percent, group.repair_settings.stop_above_count, group.repair_settings.stop_above_percent] : value == null ? false : floor(value) != value || value < 1]) || anytrue([for value in [group.repair_settings.parallel_percent, group.repair_settings.stop_above_percent] : value == null ? false : value > 100])])}."
+  }
+
+  validation {
+    condition     = length([for name, group in var.node_groups : name if anytrue([for rule in group.repair_settings.rules : !contains(["Replace", "Reboot", "NoAction"], rule.action) || rule.wait_minutes % 10 != 0 || rule.wait_minutes < 10 || rule.wait_minutes > 120])]) == 0
+    error_message = "node_groups repair_settings.rules need an action of Replace, Reboot or NoAction, and wait_minutes from 10 to 120 in steps of 10. Invalid: ${join(", ", [for name, group in var.node_groups : name if anytrue([for rule in group.repair_settings.rules : !contains(["Replace", "Reboot", "NoAction"], rule.action) || rule.wait_minutes % 10 != 0 || rule.wait_minutes < 10 || rule.wait_minutes > 120])])}."
+  }
+
+  validation {
+    condition     = length([for name, group in var.node_groups : name if group.capacity_reservation == null ? false : group.spot || (group.capacity_reservation.id == null) == (group.capacity_reservation.resource_group_arn == null) || !can(regex("^cr-[0-9a-f]{8,17}$", coalesce(group.capacity_reservation.id, "cr-00000000"))) || !can(regex("^arn:aws[a-z-]*:resource-groups:[a-z0-9-]+:[0-9]{12}:group/.+$", coalesce(group.capacity_reservation.resource_group_arn, "arn:aws:resource-groups:x:000000000000:group/x")))]) == 0
+    error_message = "node_groups capacity_reservation needs either id (cr-...) or the resource_group_arn of a resource group, and does not work with spot. Invalid: ${join(", ", [for name, group in var.node_groups : name if group.capacity_reservation == null ? false : group.spot || (group.capacity_reservation.id == null) == (group.capacity_reservation.resource_group_arn == null) || !can(regex("^cr-[0-9a-f]{8,17}$", coalesce(group.capacity_reservation.id, "cr-00000000"))) || !can(regex("^arn:aws[a-z-]*:resource-groups:[a-z0-9-]+:[0-9]{12}:group/.+$", coalesce(group.capacity_reservation.resource_group_arn, "arn:aws:resource-groups:x:000000000000:group/x")))])}."
+  }
+
+  validation {
+    condition     = length([for name, group in var.node_groups : name if group.cpu == null ? false : (group.cpu.cores == null) != (group.cpu.threads_per_core == null) || (group.cpu.cores == null && !group.cpu.nested_virtualization) || !contains([1, 2], coalesce(group.cpu.threads_per_core, 1)) || coalesce(group.cpu.cores, 1) < 1 || (group.cpu.cores != null && length(group.instance_types) != 1)]) == 0
+    error_message = "node_groups cpu needs cores together with threads_per_core (1 or 2) and exactly one entry in instance_types, or nested_virtualization = true. Invalid: ${join(", ", [for name, group in var.node_groups : name if group.cpu == null ? false : (group.cpu.cores == null) != (group.cpu.threads_per_core == null) || (group.cpu.cores == null && !group.cpu.nested_virtualization) || !contains([1, 2], coalesce(group.cpu.threads_per_core, 1)) || coalesce(group.cpu.cores, 1) < 1 || (group.cpu.cores != null && length(group.instance_types) != 1)])}."
+  }
+
+  validation {
+    condition     = length([for name, group in var.node_groups : name if group.cpu == null ? false : group.cpu.nested_virtualization && !alltrue([for type in group.instance_types : can(regex("^[a-z]+([7-9]|[1-9][0-9])i[a-z-]*\\.", type))])]) == 0
+    error_message = "node_groups cpu.nested_virtualization works only with Intel types from generation 7, such as m7i, c8i or r8i-flex. Invalid: ${join(", ", [for name, group in var.node_groups : name if group.cpu == null ? false : group.cpu.nested_virtualization && !alltrue([for type in group.instance_types : can(regex("^[a-z]+([7-9]|[1-9][0-9])i[a-z-]*\\.", type))])])}."
+  }
+
+  validation {
+    condition     = length([for name, group in var.node_groups : name if group.cpu_credits == null ? false : !contains(["standard", "unlimited"], group.cpu_credits) || !alltrue([for type in group.instance_types : can(regex("^t[0-9]", type))])]) == 0
+    error_message = "node_groups cpu_credits must be standard or unlimited, and works only with t types. Invalid: ${join(", ", [for name, group in var.node_groups : name if group.cpu_credits == null ? false : !contains(["standard", "unlimited"], group.cpu_credits) || !alltrue([for type in group.instance_types : can(regex("^t[0-9]", type))])])}."
+  }
+
+  validation {
+    condition     = length([for name, group in var.node_groups : name if group.placement == null ? false : !contains(["default", "dedicated"], group.placement.tenancy) || (group.placement.group_name == null && group.placement.tenancy == "default") || length(coalesce(group.placement.group_name, "x")) > 255]) == 0
+    error_message = "node_groups placement needs a group_name, or tenancy = dedicated. Invalid: ${join(", ", [for name, group in var.node_groups : name if group.placement == null ? false : !contains(["default", "dedicated"], group.placement.tenancy) || (group.placement.group_name == null && group.placement.tenancy == "default") || length(coalesce(group.placement.group_name, "x")) > 255])}."
+  }
+
+  validation {
+    condition     = length([for name, group in var.node_groups : name if group.disk.snapshot_id == null ? false : !can(regex("^snap-[0-9a-f]{8,17}$", group.disk.snapshot_id)) || !startswith(coalesce(group.ami_type, "-"), "BOTTLEROCKET")]) == 0
+    error_message = "node_groups disk.snapshot_id must be snap-... and works only with an ami_type of BOTTLEROCKET, whose images and containers are on a second disk. Invalid: ${join(", ", [for name, group in var.node_groups : name if group.disk.snapshot_id == null ? false : !can(regex("^snap-[0-9a-f]{8,17}$", group.disk.snapshot_id)) || !startswith(coalesce(group.ami_type, "-"), "BOTTLEROCKET")])}."
+  }
 }
 
 variable "node_role" {
@@ -428,11 +521,13 @@ variable "session_manager" {
 }
 
 variable "addons" {
-  description = "Add-ons of EKS by a short name. On by default: vpc_cni, kube_proxy, coredns, pod_identity_agent, ebs, snapshot_controller, node_monitoring. Off until you name them: s3, efs, fsx, instance_store, secrets_store, private_ca, cert_manager, cloudwatch, network_flow_monitor, guardduty, adot, sriov_metrics, metrics_server. Any other add-on works with its full name in EKS. enabled = false switches one off. version: null follows the default of AWS for your Kubernetes version, latest the newest, or an exact one. configuration is JSON. Each add-on that needs rights gets its own role: s3 only for buckets, efs and fsx for file_system_arns, private_ca for certificate_authority_arns, ebs for the disks of this cluster and kms_key_arns. service_accounts, managed_policy_arns and inline_policies add rights of your own."
+  description = "Add-ons of EKS by a short name. On by default: vpc_cni, kube_proxy, coredns, pod_identity_agent, ebs, snapshot_controller, node_monitoring. Off until you name them: s3, efs, fsx, instance_store, secrets_store, private_ca, cert_manager, cloudwatch, network_flow_monitor, guardduty, adot, sriov_metrics, metrics_server. Any other add-on works with its full name in EKS. enabled = false switches one off. version: null follows the default of AWS for your Kubernetes version, latest the newest, or an exact one. configuration is JSON. namespace installs it in another namespace, and cannot change later. preserve = true leaves its software in the cluster when you take the add-on away. Each add-on that needs rights gets its own role: s3 only for buckets, efs and fsx for file_system_arns, private_ca for certificate_authority_arns, ebs for the disks of this cluster and kms_key_arns. service_accounts, managed_policy_arns and inline_policies add rights of your own."
   type = map(object({
     enabled       = optional(bool, true)
     version       = optional(string, null)
     configuration = optional(string, null)
+    namespace     = optional(string, null)
+    preserve      = optional(bool, false)
     buckets = optional(map(object({
       arn         = string
       prefix      = optional(string, "")
@@ -467,6 +562,11 @@ variable "addons" {
   validation {
     condition     = alltrue([for addon in values(var.addons) : addon.configuration == null ? true : can(keys(jsondecode(addon.configuration)))])
     error_message = "addons configuration must be a JSON object, such as jsonencode({ replicaCount = 3 })."
+  }
+
+  validation {
+    condition     = alltrue([for addon in values(var.addons) : addon.namespace == null ? true : can(regex("^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$", addon.namespace))])
+    error_message = "addons namespace must be a Kubernetes namespace: lowercase letters, digits and -, at most 63."
   }
 
   validation {
@@ -516,7 +616,7 @@ variable "addons" {
 }
 
 variable "apps" {
-  description = "Rights for your apps through Pod Identity, by your own label: pods with this service_account in this namespace get a role of their own. secret_arns and parameter_arns: what the app may read, also with the add-on secrets_store. kms_key_arns: keys of these secrets. role = { arn } uses your own role, which must trust pods.eks.amazonaws.com. target_role_arn is a role in another account."
+  description = "Rights for your apps through Pod Identity, by your own label: pods with this service_account in this namespace get a role of their own. secret_arns and parameter_arns: what the app may read, also with the add-on secrets_store. kms_key_arns: keys of these secrets. role = { arn } uses your own role, which must trust pods.eks.amazonaws.com. target_role_arn is a role in another account. session_tags = false sends no tags about the cluster and pod to IAM, for the error PackedPolicyTooLarge."
   type = map(object({
     namespace           = string
     service_account     = string
@@ -527,6 +627,7 @@ variable "apps" {
     kms_key_arns        = optional(list(string), [])
     role                = optional(object({ arn = string }), null)
     target_role_arn     = optional(string, null)
+    session_tags        = optional(bool, true)
   }))
   default  = {}
   nullable = false

@@ -200,6 +200,15 @@ The role behind `aws.accepter` needs `ec2:AcceptVpcPeeringConnection`, `ec2:Desc
 
 A VPC that another account shares with you through `security/ram` cannot be peered by you. Only its owner can.
 
+### Not covered
+
+| Left out | Why |
+| --- | --- |
+| Routes to `destination_prefix_list_id` | The module checks at plan that each route stays inside the other VPC, and it cannot look into a prefix list |
+| Routes to another target: `gateway_id`, `nat_gateway_id`, `egress_only_gateway_id`, `transit_gateway_id`, `vpc_endpoint_id`, `network_interface_id`, `carrier_gateway_id`, `local_gateway_id`, `core_network_arn`, `odb_network_arn` | The routes here lead only into the peering. `network/vpc` and the module of the target make the others |
+| `auto_accept` of the connection itself | It works only in one account and Region. The module accepts with a resource of its own, which works everywhere: `accepter.accept` |
+| `allow_remote_vpc_dns_resolution` in the connection | The provider has a resource of its own for it, which waits until the connection is active: `dns_resolution` |
+
 ### Lifecycle and recreation
 
 | Change | Effect |

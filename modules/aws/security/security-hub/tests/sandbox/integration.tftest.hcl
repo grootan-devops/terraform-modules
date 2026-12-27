@@ -59,6 +59,11 @@ run "aggregation_and_rule" {
   }
 
   assert {
+    condition     = startswith(aws_securityhub_automation_rule_v2.this["hide"].arn, "arn:") && aws_securityhub_automation_rule_v2.this["hide"].action[0].type == "FINDING_FIELDS_UPDATE"
+    error_message = "Security Hub must accept the rule that changes findings."
+  }
+
+  assert {
     condition     = can(regex(":rule/securityhub-sbx-dev-hub-critical$", output.alert_rule_arns["critical"]))
     error_message = "EventBridge must accept the rule and its target."
   }

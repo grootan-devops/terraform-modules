@@ -275,7 +275,7 @@ run "every_kind_of_target" {
     }
 
     oauth_clients = {
-      crm = { client_id = "gateway", secret_arn = "arn:aws:secretsmanager:us-east-1:111122223333:secret:shop/crm-AbCdEf", discovery_url = "https://login.example.com/.well-known/openid-configuration" }
+      crm = { client_id = "gateway", secret_arn = "arn:aws:secretsmanager:us-east-1:111122223333:secret:shop/crm-AbCdEf", client_authentication = "CLIENT_SECRET_POST", discovery_url = "https://login.example.com/.well-known/openid-configuration" }
       code = {
         client_id  = "gateway"
         secret_arn = "arn:aws:secretsmanager:us-east-1:111122223333:secret:shop/code-AbCdEf"
@@ -402,6 +402,11 @@ run "every_kind_of_target" {
   assert {
     condition     = aws_bedrockagentcore_oauth2_credential_provider.this["crm"].oauth2_provider_config[0].custom_oauth2_provider_config[0].client_secret_source == "EXTERNAL" && aws_bedrockagentcore_oauth2_credential_provider.this["crm"].oauth2_provider_config[0].custom_oauth2_provider_config[0].client_secret == null && aws_bedrockagentcore_oauth2_credential_provider.this["crm"].oauth2_provider_config[0].custom_oauth2_provider_config[0].client_secret_config[0].json_key == "client_secret" && aws_bedrockagentcore_oauth2_credential_provider.this["crm"].oauth2_provider_config[0].custom_oauth2_provider_config[0].oauth_discovery[0].discovery_url == "https://login.example.com/.well-known/openid-configuration" && aws_bedrockagentcore_oauth2_credential_provider.this["code"].oauth2_provider_config[0].custom_oauth2_provider_config[0].oauth_discovery[0].authorization_server_metadata[0].token_endpoint == "https://code.example.com/token" && aws_bedrockagentcore_oauth2_credential_provider.this["code"].oauth2_provider_config[0].custom_oauth2_provider_config[0].client_secret_config[0].json_key == "value"
     error_message = "Only the ARN of the client secret goes to AWS."
+  }
+
+  assert {
+    condition     = aws_bedrockagentcore_oauth2_credential_provider.this["crm"].oauth2_provider_config[0].custom_oauth2_provider_config[0].client_authentication_method == "CLIENT_SECRET_POST" && aws_bedrockagentcore_oauth2_credential_provider.this["code"].oauth2_provider_config[0].custom_oauth2_provider_config[0].client_authentication_method == null
+    error_message = "How the client secret is sent must reach AWS, and is left to AWS when not set."
   }
 
   assert {
@@ -2217,4 +2222,14 @@ run "rejects_knowledge_base_in_other_account" {
   }
 
   expect_failures = [aws_bedrockagentcore_gateway_target.this]
+}
+
+run "oauth_client_authentication_fails" {
+  command = plan
+
+  variables {
+    oauth_clients = { shop = { client_id = "app", secret_arn = "arn:aws:secretsmanager:us-east-1:111122223333:secret:shop/api-AbCdEf", discovery_url = "https://login.example.com/.well-known/openid-configuration", client_authentication = "PRIVATE_KEY_JWT" } }
+  }
+
+  expect_failures = [var.oauth_clients]
 }

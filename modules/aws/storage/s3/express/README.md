@@ -124,8 +124,12 @@ Checked with provider 6.75.0 on 2026-12-25: no missing setting found for a direc
 | Left out | Reason |
 | --- | --- |
 | Versions, Object Lock, replication, event messages, access logs, tags on files, website, transfer to cheaper storage, Access Grants | [Not supported by AWS](https://docs.aws.amazon.com/AmazonS3/latest/userguide/s3-express-differences.html) for directory buckets |
-| Public access block | Always on, and AWS does not let you change it |
-| Access points on buckets of other accounts | No project needs it |
+| In a clean-up: `noncurrent_version_expiration`, `expired_object_delete_marker`, `transition`, `noncurrent_version_transition`, `transition_default_minimum_object_size`, `tag` | They need versions, cheaper storage or tags on files, which do not exist here |
+| `date` in a clean-up | One fixed day. `delete_after_days` works for every file |
+| `filter` of the metrics | The alarms count the whole bucket |
+| `blocked_encryption_types` | It blocks SSE-C, which directory buckets do not support |
+| Public access block (`public_access_block_configuration`) | Always on, and AWS does not let you change it |
+| Access points on buckets of other accounts (`bucket_account_id`) | No project needs it |
 | Own policy statements | A session is the only right that a bucket policy can give, and `allow` covers it |
 
 ### Lifecycle and recreation

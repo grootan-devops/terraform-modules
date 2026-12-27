@@ -31,20 +31,14 @@ resource "aws_glue_catalog_database" "link" {
 resource "terraform_data" "iceberg_table" {
   for_each = local.iceberg_tables
 
-  input = jsonencode({
-    database     = lookup(local.wanted_database_names, each.value.database, each.value.database)
-    name         = local.table_names[each.key]
-    location     = each.value.location
-    columns      = each.value.columns
-    partition_by = each.value.partition_by
-  })
+  input = local.iceberg_first[each.key]
 
   lifecycle {
     ignore_changes = [input]
 
     postcondition {
-      condition     = self.output == jsonencode({ database = lookup(local.wanted_database_names, each.value.database, each.value.database), name = local.table_names[each.key], location = each.value.location, columns = each.value.columns, partition_by = each.value.partition_by })
-      error_message = "tables[\"${each.key}\"]: database, name, location, columns and partition_by of an Iceberg table are only for the first time. Take the old values back, and change the table with ALTER TABLE in a job or in Athena."
+      condition     = self.output == local.iceberg_first[each.key]
+      error_message = "tables[\"${each.key}\"]: database, name, location, columns, partition_by, sort_by and key_columns of an Iceberg table are only for the first time. Take the old values back, and change the table with ALTER TABLE in a job or in Athena."
     }
   }
 }
@@ -67,7 +61,8 @@ resource "aws_glue_catalog_table" "iceberg" {
         properties = each.value.properties
 
         schema {
-          type = "struct"
+          type                 = "struct"
+          identifier_field_ids = length(each.value.key_columns) == 0 ? null : [for name in each.value.key_columns : index([for column in each.value.columns : column.name], name) + 1]
 
           dynamic "fields" {
             for_each = each.value.columns
@@ -93,6 +88,25 @@ resource "aws_glue_catalog_table" "iceberg" {
                 name      = fields.value.transform == "identity" ? fields.value.column : "${fields.value.column}_${replace(replace(fields.value.transform, "[", "_"), "]", "")}"
                 source_id = index([for column in each.value.columns : column.name], fields.value.column) + 1
                 transform = fields.value.transform
+              }
+            }
+          }
+        }
+
+        dynamic "sort_order" {
+          for_each = length(each.value.sort_by) > 0 ? [each.value.sort_by] : []
+
+          content {
+            order_id = 1
+
+            dynamic "fields" {
+              for_each = sort_order.value
+
+              content {
+                source_id  = index([for column in each.value.columns : column.name], fields.value.column) + 1
+                direction  = fields.value.direction
+                null_order = "nulls-${fields.value.nulls}"
+                transform  = fields.value.transform
               }
             }
           }
@@ -159,6 +173,18 @@ resource "aws_glue_catalog_table_optimizer" "compaction" {
   configuration {
     enabled  = true
     role_arn = module.optimizer_role[0].arn
+
+    dynamic "compaction_configuration" {
+      for_each = each.value.optimize.compaction == null ? [] : [each.value.optimize.compaction]
+
+      content {
+        iceberg_configuration {
+          strategy              = compaction_configuration.value.strategy
+          min_input_files       = compaction_configuration.value.min_files
+          delete_file_threshold = compaction_configuration.value.min_deletes
+        }
+      }
+    }
   }
 
   depends_on = [module.optimizer_role]
@@ -181,6 +207,7 @@ resource "aws_glue_catalog_table_optimizer" "retention" {
         snapshot_retention_period_in_days = each.value.optimize.snapshot_days
         number_of_snapshots_to_retain     = each.value.optimize.keep_snapshots
         clean_expired_files               = true
+        run_rate_in_hours                 = each.value.optimize.every_hours
       }
     }
   }
@@ -203,6 +230,7 @@ resource "aws_glue_catalog_table_optimizer" "orphan_files" {
     orphan_file_deletion_configuration {
       iceberg_configuration {
         orphan_file_retention_period_in_days = each.value.optimize.orphan_days
+        run_rate_in_hours                    = each.value.optimize.every_hours
       }
     }
   }

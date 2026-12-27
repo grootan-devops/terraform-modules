@@ -76,10 +76,11 @@ variable "description" {
 }
 
 variable "code" {
-  description = "The code. managed_by says who releases it: pipeline (Terraform makes the function once and then ignores its code and the alias) or terraform (each change of the code here is a release). One of file (path of a .zip or .jar), s3 (bucket, key, version) or image (uri of a private ECR image in the Region of the function, command, entry_point, working_directory). Without one, the module makes a small starter function for nodejs and python. Changing between zip and image, or changing managed_by, makes a new function."
+  description = "The code. managed_by says who releases it: pipeline (Terraform makes the function once and then ignores its code and the alias) or terraform (each change of the code here is a release). One of file (path of a .zip or .jar, with file_hash when Terraform makes the zip itself), s3 (bucket, key, version) or image (uri of a private ECR image in the Region of the function, command, entry_point, working_directory). Without one, the module makes a small starter function for nodejs and python. Changing between zip and image, or changing managed_by, makes a new function."
   type = object({
     managed_by = optional(string, "pipeline")
     file       = optional(string)
+    file_hash  = optional(string)
     s3 = optional(object({
       bucket  = string
       key     = string
@@ -113,6 +114,11 @@ variable "code" {
   validation {
     condition     = var.code.file == null ? true : can(regex("\\.(zip|jar)$", var.code.file))
     error_message = "code.file must be the path of a .zip or .jar file. Got \"${coalesce(var.code.file, "null")}\"."
+  }
+
+  validation {
+    condition     = var.code.file_hash == null ? true : var.code.file != null && var.code.managed_by == "terraform" && can(regex("^[A-Za-z0-9+/]{43}=$", var.code.file_hash))
+    error_message = "code.file_hash needs file and managed_by = \"terraform\", and is a SHA256 in base64, such as output_base64sha256 of archive_file. Got \"${coalesce(var.code.file_hash, "null")}\"."
   }
 
   validation {
@@ -297,16 +303,20 @@ variable "provisioned_concurrency" {
 }
 
 variable "provisioned_scaling" {
-  description = "Changes the number of warm copies by itself, from provisioned_concurrency (the smallest number) to max. By load: AWS keeps target_percent (10 to 90) of the copies busy; by_load = false turns this off. By time: schedules, by label, set a new min and max at the time in expression, such as cron(0 8 ? * MON-FRI *), in the timezone. Null keeps the number fixed."
+  description = "Changes the number of warm copies by itself, from provisioned_concurrency (the smallest number) to max. By load: AWS keeps target_percent (10 to 90) of the copies busy; by_load = false turns this off. wait_after_adding_seconds and wait_after_removing_seconds (0 to 3600) are pauses before the next change of the same kind; null does not wait. By time: schedules, by label, set a new min and max at the time in expression, such as cron(0 8 ? * MON-FRI *), in the timezone, and only between start_time and end_time when you set them, such as 2026-11-20T00:00:00Z. Null keeps the number fixed."
   type = object({
-    max            = number
-    by_load        = optional(bool, true)
-    target_percent = optional(number, 70)
+    max                         = number
+    by_load                     = optional(bool, true)
+    target_percent              = optional(number, 70)
+    wait_after_adding_seconds   = optional(number)
+    wait_after_removing_seconds = optional(number)
     schedules = optional(map(object({
       expression = string
       timezone   = optional(string, "UTC")
       min        = number
       max        = number
+      start_time = optional(string)
+      end_time   = optional(string)
     })), {})
   })
   default = null
@@ -324,6 +334,16 @@ variable "provisioned_scaling" {
   validation {
     condition     = var.provisioned_scaling == null ? true : try(var.provisioned_scaling.target_percent >= 10 && var.provisioned_scaling.target_percent <= 90, false)
     error_message = "provisioned_scaling.target_percent must be 10 to 90. Got ${jsonencode(try(var.provisioned_scaling.target_percent, null))}."
+  }
+
+  validation {
+    condition     = var.provisioned_scaling == null ? true : alltrue([for seconds in [var.provisioned_scaling.wait_after_adding_seconds, var.provisioned_scaling.wait_after_removing_seconds] : seconds == null ? true : var.provisioned_scaling.by_load && floor(seconds) == seconds && seconds >= 0 && seconds <= 3600])
+    error_message = "provisioned_scaling.wait_after_adding_seconds and wait_after_removing_seconds must be whole numbers from 0 to 3600, and need by_load. Got ${jsonencode(try([var.provisioned_scaling.wait_after_adding_seconds, var.provisioned_scaling.wait_after_removing_seconds], null))}."
+  }
+
+  validation {
+    condition     = var.provisioned_scaling == null ? true : alltrue([for schedule in values(var.provisioned_scaling.schedules) : try(alltrue([for time in [schedule.start_time, schedule.end_time] : time == null ? true : can(timeadd(time, "0s"))]) && (schedule.start_time == null || schedule.end_time == null ? true : timecmp(schedule.start_time, schedule.end_time) < 0), false)])
+    error_message = "provisioned_scaling.schedules[*].start_time and end_time must be times such as 2026-11-20T00:00:00Z, with start_time before end_time. Got ${jsonencode({ for label, schedule in try(var.provisioned_scaling.schedules, {}) : label => try([schedule.start_time, schedule.end_time], null) })}."
   }
 
   validation {
@@ -438,7 +458,7 @@ variable "code_signing_config_arn" {
 }
 
 variable "layers" {
-  description = "Label to a layer that the module makes: file (path of a zip) or s3, description, runtimes, license, and who else may use it: accounts, or organization_id for a whole organization."
+  description = "Label to a layer that the module makes: file (path of a zip) or s3, description, runtimes, license, and who else may use it: accounts, or organization_id for a whole organization. A change makes a new version and deletes the old one; keep_old_versions = true keeps them, for functions that still name them."
   type = map(object({
     file = optional(string)
     s3 = optional(object({
@@ -451,6 +471,8 @@ variable "layers" {
     license         = optional(string)
     accounts        = optional(set(string), [])
     organization_id = optional(string)
+
+    keep_old_versions = optional(bool, false)
   }))
   default  = {}
   nullable = false
@@ -533,12 +555,14 @@ variable "tracing" {
 }
 
 variable "network" {
-  description = "Puts the function into a VPC: subnet_ids (1 to 16), security_group_ids (1 to 5), ipv6, and multi_az, which asks for two zones. It then has no internet without a NAT gateway. Null runs it outside a VPC."
+  description = "Puts the function into a VPC: subnet_ids (1 to 16), security_group_ids (1 to 5), ipv6, and multi_az, which asks for two zones. It then has no internet without a NAT gateway. security_group_ids_on_destroy (up to 5) take the place of the groups just before the function is deleted, so that its own groups can be deleted at once. Null runs it outside a VPC."
   type = object({
     subnet_ids         = list(string)
     security_group_ids = list(string)
     ipv6               = optional(bool, false)
     multi_az           = optional(bool, true)
+
+    security_group_ids_on_destroy = optional(list(string), [])
   })
   default = null
 
@@ -550,6 +574,11 @@ variable "network" {
   validation {
     condition     = var.network == null ? true : length(var.network.security_group_ids) >= 1 && length(var.network.security_group_ids) <= 5 && alltrue([for id in var.network.security_group_ids : can(regex("^sg-[0-9a-f]{8,17}$", id))])
     error_message = "network.security_group_ids needs 1 to 5 security group IDs."
+  }
+
+  validation {
+    condition     = var.network == null ? true : length(var.network.security_group_ids_on_destroy) <= 5 && alltrue([for id in var.network.security_group_ids_on_destroy : can(regex("^sg-[0-9a-f]{8,17}$", id))])
+    error_message = "network.security_group_ids_on_destroy takes at most 5 security group IDs."
   }
 
   validation {
@@ -697,6 +726,15 @@ variable "event_sources" {
     database                = optional(string)
     collection              = optional(string)
     full_document           = optional(bool, false)
+
+    schema_registry = optional(object({
+      uri                = string
+      validate           = optional(set(string), ["VALUE"])
+      format             = optional(string, "JSON")
+      login              = optional(string)
+      secret_arn         = optional(string)
+      root_ca_secret_arn = optional(string)
+    }))
   }))
   default  = {}
   nullable = false
@@ -811,6 +849,26 @@ variable "event_sources" {
   validation {
     condition     = alltrue([for source in values(var.event_sources) : alltrue([for arn in [source.secret_arn, source.root_ca_secret_arn] : arn == null ? true : can(regex("^arn:aws[a-z-]*:secretsmanager:[a-z0-9-]+:[0-9]{12}:secret:.+$", arn))])])
     error_message = "event_sources secret_arn and root_ca_secret_arn must be ARNs of secrets in Secrets Manager."
+  }
+
+  validation {
+    condition     = alltrue([for source in values(var.event_sources) : source.schema_registry == null ? true : contains(["msk", "kafka"], source.type) && source.pollers != null && can(regex("^(https://.+|arn:aws[a-z-]*:glue:[a-z0-9-]+:[0-9]{12}:registry/.+)$", source.schema_registry.uri))])
+    error_message = "event_sources schema_registry is only for msk and kafka with pollers, and uri must be the ARN of a Glue schema registry or the https address of a Confluent one."
+  }
+
+  validation {
+    condition     = alltrue([for source in values(var.event_sources) : source.schema_registry == null ? true : length(source.schema_registry.validate) > 0 && length(setsubtract(source.schema_registry.validate, ["KEY", "VALUE"])) == 0 && contains(["JSON", "SOURCE"], source.schema_registry.format)])
+    error_message = "event_sources schema_registry.validate must be KEY, VALUE or both, and format JSON or SOURCE."
+  }
+
+  validation {
+    condition     = alltrue([for source in values(var.event_sources) : source.schema_registry == null ? true : (source.schema_registry.login == null) == (source.schema_registry.secret_arn == null) && contains(["BASIC_AUTH", "CLIENT_CERTIFICATE_TLS_AUTH", "OAUTHBEARER_AUTH"], coalesce(source.schema_registry.login, "BASIC_AUTH")) && (startswith(source.schema_registry.uri, "https://") || (source.schema_registry.login == null && source.schema_registry.root_ca_secret_arn == null))])
+    error_message = "event_sources schema_registry.login must be BASIC_AUTH, CLIENT_CERTIFICATE_TLS_AUTH or OAUTHBEARER_AUTH, and goes together with secret_arn. A Glue schema registry takes no login and no root_ca_secret_arn: the role is enough."
+  }
+
+  validation {
+    condition     = alltrue([for source in values(var.event_sources) : source.schema_registry == null ? true : alltrue([for arn in [source.schema_registry.secret_arn, source.schema_registry.root_ca_secret_arn] : arn == null ? true : can(regex("^arn:aws[a-z-]*:secretsmanager:[a-z0-9-]+:[0-9]{12}:secret:.+$", arn))])])
+    error_message = "event_sources schema_registry.secret_arn and root_ca_secret_arn must be ARNs of secrets in Secrets Manager."
   }
 
   validation {
@@ -962,11 +1020,12 @@ variable "function_url" {
 }
 
 variable "invocation" {
-  description = "Calls the function once after it is made: input as JSON, and triggers, whose change calls it again. every_change = true also calls it at each change and before it is destroyed. The answer is in the Terraform state, so it must hold no secret. Null calls nothing."
+  description = "Calls the function once after it is made: input as JSON, and triggers, whose change calls it again. every_change = true also calls it at each change and before it is destroyed. tenant_id is the tenant of the call, needed with tenant_isolation. The answer is in the Terraform state, so it must hold no secret. Null calls nothing."
   type = object({
     input        = optional(string, "{}")
     triggers     = optional(map(string), {})
     every_change = optional(bool, false)
+    tenant_id    = optional(string)
   })
   default = null
 
@@ -976,13 +1035,18 @@ variable "invocation" {
   }
 
   validation {
-    condition     = var.invocation == null || !var.tenant_isolation
-    error_message = "invocation does not work with tenant_isolation, because it has no tenant ID."
+    condition     = var.invocation == null ? true : var.tenant_isolation == (var.invocation.tenant_id != null)
+    error_message = "invocation.tenant_id is needed with tenant_isolation and only there."
+  }
+
+  validation {
+    condition     = try(var.invocation.tenant_id, null) == null ? true : can(regex("^[a-zA-Z0-9._:/=+@ -]{1,256}$", var.invocation.tenant_id))
+    error_message = "invocation.tenant_id must have 1 to 256 letters, digits, spaces and . _ : / = + @ -."
   }
 }
 
 variable "release" {
-  description = "Moves the traffic to a new version with AWS CodeDeploy, when your pipeline releases the code. type: canary (canary_percent of the calls first, 10 by default, and the rest after wait_minutes), linear (step_percent more, 20 by default, after each wait_minutes) or blue_green (all at once). wait_minutes is 10 by default. It goes back when it fails or when one of alarm_names fires, unless auto_rollback = false. hook_arns: functions that your pipeline calls as a test before or after. Null lets the pipeline move the alias by itself."
+  description = "Moves the traffic to a new version with AWS CodeDeploy, when your pipeline releases the code. type: canary (canary_percent of the calls first, 10 by default, and the rest after wait_minutes), linear (step_percent more, 20 by default, after each wait_minutes) or blue_green (all at once). wait_minutes is 10 by default. It goes back when it fails or when one of alarm_names fires, unless auto_rollback = false. hook_arns: functions that your pipeline calls as a test before or after. alerts: label to an SNS topic (sns_topic_arn, and kms_key_arn of its key) that hears of events: failed, stopped and rolled_back by default, and started and succeeded. Null lets the pipeline move the alias by itself."
   type = object({
     type           = optional(string, "canary")
     canary_percent = optional(number)
@@ -991,6 +1055,12 @@ variable "release" {
     auto_rollback  = optional(bool, true)
     alarm_names    = optional(set(string), [])
     hook_arns      = optional(map(string), {})
+
+    alerts = optional(map(object({
+      sns_topic_arn = string
+      kms_key_arn   = optional(string)
+      events        = optional(set(string), ["failed", "stopped", "rolled_back"])
+    })), {})
   })
   default = null
 
@@ -1027,6 +1097,16 @@ variable "release" {
   validation {
     condition     = try(var.release == null ? true : alltrue([for arn in values(var.release.hook_arns) : can(regex("^arn:aws[a-z-]*:lambda:[a-z0-9-]+:[0-9]{12}:function:[A-Za-z0-9_-]+$", arn))]), false)
     error_message = "release.hook_arns must be ARNs of functions, without a version or alias."
+  }
+
+  validation {
+    condition     = try(var.release == null ? true : length(var.release.alerts) <= 10 && alltrue([for label, alert in var.release.alerts : can(regex("^[a-z][a-z0-9-]{0,31}$", label)) && length(alert.events) > 0 && length(setsubtract(alert.events, ["started", "succeeded", "failed", "stopped", "rolled_back"])) == 0]), false)
+    error_message = "release.alerts takes at most 10 labels of lowercase letters, digits and -, and events of started, succeeded, failed, stopped and rolled_back."
+  }
+
+  validation {
+    condition     = try(var.release == null ? true : alltrue([for alert in values(var.release.alerts) : can(regex("^arn:aws[a-z-]*:sns:[a-z0-9-]+:[0-9]{12}:[A-Za-z0-9_-]{1,256}$", alert.sns_topic_arn)) && (alert.kms_key_arn == null ? true : can(regex("^arn:aws[a-z-]*:kms:[a-z0-9-]+:[0-9]{12}:key/.+$", alert.kms_key_arn)))]), false)
+    error_message = "release.alerts[*].sns_topic_arn must be the ARN of a standard SNS topic, and kms_key_arn the ARN of a KMS key."
   }
 }
 

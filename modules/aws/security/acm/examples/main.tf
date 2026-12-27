@@ -128,3 +128,30 @@ module "partner_certificate" {
   validation   = "dns_elsewhere"
   wait_minutes = 0
 }
+
+module "mail_certificate" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/acm?ref=<version>"
+
+  application  = "shop"
+  environment  = "prod"
+  name         = "old-shop"
+  domain_name  = "old.example.org"
+  validation   = "email"
+  email_domain = "example.org"
+  wait_minutes = 0
+}
+
+module "internal_certificate" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/acm?ref=<version>"
+
+  application      = "shop"
+  environment      = "prod"
+  name             = "internal"
+  domain_name      = "orders.shop.internal"
+  transparency_log = false
+
+  private_ca = {
+    arn               = "arn:aws:acm-pca:eu-west-1:111122223333:certificate-authority/0a1b2c3d-1111-4222-8333-444455556666"
+    renew_days_before = 60
+  }
+}

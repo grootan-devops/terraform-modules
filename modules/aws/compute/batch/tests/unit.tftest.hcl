@@ -587,8 +587,8 @@ run "servers" {
   }
 
   assert {
-    condition     = aws_launch_template.this["servers"].metadata_options[0].http_tokens == "required" && aws_launch_template.this["servers"].metadata_options[0].http_put_response_hop_limit == 1 && aws_launch_template.this["servers"].key_name == null
-    error_message = "Only IMDSv2."
+    condition     = aws_launch_template.this["servers"].metadata_options[0].http_tokens == "required" && aws_launch_template.this["servers"].metadata_options[0].http_put_response_hop_limit == 1 && aws_launch_template.this["servers"].key_name == null && length(aws_launch_template.this["servers"].monitoring) == 0
+    error_message = "Only IMDSv2, no SSH key, and no paid monitoring."
   }
 
   assert {
@@ -1169,9 +1169,9 @@ run "null_inputs" {
     alarms                    = null
     alerts                    = null
     encryption                = null
-    compute_environments      = { main = { subnet_ids = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"], security_group_ids = ["sg-0a1b2c3d4e5f60001"], runs_on = null, max_vcpus = null, spot = null, enabled = null, instance_types = null, min_vcpus = null, image_id = null, user_data = null, root_disk = null, update = null, one_zone = null, public_ips = null, gpu = null } }
+    compute_environments      = { main = { subnet_ids = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"], security_group_ids = ["sg-0a1b2c3d4e5f60001"], runs_on = null, max_vcpus = null, spot = null, enabled = null, instance_types = null, min_vcpus = null, image_id = null, user_data = null, root_disk = null, update = null, one_zone = null, public_ips = null, gpu = null, detailed_monitoring = null } }
     job_queues                = { main = { compute_environments = ["main"], priority = null, scheduling_policy = null, cancel_stuck_after = null, enabled = null } }
-    job_definitions           = { daily = { image = "111122223333.dkr.ecr.us-east-1.amazonaws.com/shop/reports:1", runs_on = null, command = null, vcpus = null, memory_mib = null, volumes = null, sidecars = null, nodes = null, timeout_seconds = null, attempts = null, retry_rules = null, role = null, user = null } }
+    job_definitions           = { daily = { image = "111122223333.dkr.ecr.us-east-1.amazonaws.com/shop/reports:1", runs_on = null, command = null, vcpus = null, memory_mib = null, volumes = null, sidecars = null, nodes = null, timeout_seconds = null, attempts = null, retry_rules = null, role = null, user = null, run_as_non_root = null } }
   }
 
   assert {
@@ -3335,3 +3335,164 @@ run "refuses_old_eks_access" {
   expect_failures = [data.aws_eks_cluster.this]
 }
 
+run "kubernetes_user_group_and_memory_disk" {
+  state_key = "kubernetes_user_group"
+  command   = apply
+
+  override_data {
+    target = data.aws_subnet.this["cluster:0"]
+    values = { availability_zone = "us-east-1a", map_public_ip_on_launch = false }
+  }
+
+  override_data {
+    target = data.aws_subnet.this["cluster:1"]
+    values = { availability_zone = "us-east-1b", map_public_ip_on_launch = false }
+  }
+
+  variables {
+    compute_environments = { cluster = { subnet_ids = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"], security_group_ids = ["sg-0a1b2c3d4e5f60001"], runs_on = "eks", detailed_monitoring = true } }
+    eks_cluster          = { arn = "arn:aws:eks:us-east-1:111122223333:cluster/shop-prod-main", namespace = "batch-jobs", node_role_arn = "arn:aws:iam::111122223333:role/nodes" }
+    job_queues           = { main = { compute_environments = ["cluster"] } }
+    job_definitions = {
+      locked = { image = "111122223333.dkr.ecr.us-east-1.amazonaws.com/shop/reports:1", runs_on = "eks", user = "1000:2000", run_as_non_root = true, volumes = { shm = { path = "/dev/shm", size_gib = 2, in_memory = true } } }
+      plain  = { image = "111122223333.dkr.ecr.us-east-1.amazonaws.com/shop/reports:1", runs_on = "eks", user = "1000", volumes = { scratch = { path = "/tmp" } } }
+    }
+  }
+
+  assert {
+    condition     = aws_batch_job_definition.this["locked"].eks_properties[0].pod_properties[0].containers[0].security_context[0].run_as_user == 1000 && aws_batch_job_definition.this["locked"].eks_properties[0].pod_properties[0].containers[0].security_context[0].run_as_group == 2000 && aws_batch_job_definition.this["locked"].eks_properties[0].pod_properties[0].containers[0].security_context[0].run_as_non_root
+    error_message = "User, group and the ban on root must reach the pod."
+  }
+
+  assert {
+    condition     = aws_batch_job_definition.this["locked"].eks_properties[0].pod_properties[0].volumes[0].empty_dir[0].medium == "Memory" && aws_batch_job_definition.this["locked"].eks_properties[0].pod_properties[0].volumes[0].empty_dir[0].size_limit == "2Gi"
+    error_message = "The volume must be in memory."
+  }
+
+  assert {
+    condition     = aws_batch_job_definition.this["plain"].eks_properties[0].pod_properties[0].containers[0].security_context[0].run_as_user == 1000 && aws_batch_job_definition.this["plain"].eks_properties[0].pod_properties[0].containers[0].security_context[0].run_as_group == null && aws_batch_job_definition.this["plain"].eks_properties[0].pod_properties[0].containers[0].security_context[0].run_as_non_root == null && coalesce(aws_batch_job_definition.this["plain"].eks_properties[0].pod_properties[0].volumes[0].empty_dir[0].medium, "disk") == "disk"
+    error_message = "Without the new fields nothing is sent."
+  }
+
+  assert {
+    condition     = aws_launch_template.this["cluster"].monitoring[0].enabled
+    error_message = "Detailed monitoring must reach the template."
+  }
+}
+
+run "refuses_monitoring_on_fargate" {
+  state_key = "refuse"
+  command   = plan
+
+  override_data {
+    target = data.aws_subnet.this["main:0"]
+    values = { availability_zone = "us-east-1a", map_public_ip_on_launch = false }
+  }
+
+  override_data {
+    target = data.aws_subnet.this["main:1"]
+    values = { availability_zone = "us-east-1b", map_public_ip_on_launch = false }
+  }
+
+  variables {
+    compute_environments = { main = { subnet_ids = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"], security_group_ids = ["sg-0a1b2c3d4e5f60001"], detailed_monitoring = true } }
+    job_queues           = { main = { compute_environments = ["main"] } }
+    job_definitions      = { daily = { image = "111122223333.dkr.ecr.us-east-1.amazonaws.com/shop/reports:1" } }
+  }
+
+  expect_failures = [var.compute_environments]
+}
+
+run "refuses_non_root_on_fargate" {
+  state_key = "refuse"
+  command   = plan
+
+  override_data {
+    target = data.aws_subnet.this["main:0"]
+    values = { availability_zone = "us-east-1a", map_public_ip_on_launch = false }
+  }
+
+  override_data {
+    target = data.aws_subnet.this["main:1"]
+    values = { availability_zone = "us-east-1b", map_public_ip_on_launch = false }
+  }
+
+  variables {
+    compute_environments = { main = { subnet_ids = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"], security_group_ids = ["sg-0a1b2c3d4e5f60001"] } }
+    job_queues           = { main = { compute_environments = ["main"] } }
+    job_definitions      = { daily = { image = "111122223333.dkr.ecr.us-east-1.amazonaws.com/shop/reports:1", run_as_non_root = true } }
+  }
+
+  expect_failures = [var.job_definitions]
+}
+
+run "refuses_memory_disk_on_fargate" {
+  state_key = "refuse"
+  command   = plan
+
+  override_data {
+    target = data.aws_subnet.this["main:0"]
+    values = { availability_zone = "us-east-1a", map_public_ip_on_launch = false }
+  }
+
+  override_data {
+    target = data.aws_subnet.this["main:1"]
+    values = { availability_zone = "us-east-1b", map_public_ip_on_launch = false }
+  }
+
+  variables {
+    compute_environments = { main = { subnet_ids = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"], security_group_ids = ["sg-0a1b2c3d4e5f60001"] } }
+    job_queues           = { main = { compute_environments = ["main"] } }
+    job_definitions      = { daily = { image = "111122223333.dkr.ecr.us-east-1.amazonaws.com/shop/reports:1", volumes = { shm = { path = "/dev/shm", size_gib = 1, in_memory = true } } } }
+  }
+
+  expect_failures = [var.job_definitions]
+}
+
+run "refuses_memory_disk_larger_than_memory" {
+  state_key = "refuse"
+  command   = plan
+
+  override_data {
+    target = data.aws_subnet.this["cluster:0"]
+    values = { availability_zone = "us-east-1a", map_public_ip_on_launch = false }
+  }
+
+  override_data {
+    target = data.aws_subnet.this["cluster:1"]
+    values = { availability_zone = "us-east-1b", map_public_ip_on_launch = false }
+  }
+
+  variables {
+    compute_environments = { cluster = { subnet_ids = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"], security_group_ids = ["sg-0a1b2c3d4e5f60001"], runs_on = "eks" } }
+    eks_cluster          = { arn = "arn:aws:eks:us-east-1:111122223333:cluster/shop-prod-main", namespace = "batch-jobs", node_role_arn = "arn:aws:iam::111122223333:role/nodes" }
+    job_queues           = { main = { compute_environments = ["cluster"] } }
+    job_definitions      = { daily = { image = "111122223333.dkr.ecr.us-east-1.amazonaws.com/shop/reports:1", runs_on = "eks", volumes = { shm = { path = "/dev/shm", size_gib = 3, in_memory = true } } } }
+  }
+
+  expect_failures = [var.job_definitions]
+}
+
+run "refuses_group_name_on_eks" {
+  state_key = "refuse"
+  command   = plan
+
+  override_data {
+    target = data.aws_subnet.this["cluster:0"]
+    values = { availability_zone = "us-east-1a", map_public_ip_on_launch = false }
+  }
+
+  override_data {
+    target = data.aws_subnet.this["cluster:1"]
+    values = { availability_zone = "us-east-1b", map_public_ip_on_launch = false }
+  }
+
+  variables {
+    compute_environments = { cluster = { subnet_ids = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"], security_group_ids = ["sg-0a1b2c3d4e5f60001"], runs_on = "eks" } }
+    eks_cluster          = { arn = "arn:aws:eks:us-east-1:111122223333:cluster/shop-prod-main", namespace = "batch-jobs", node_role_arn = "arn:aws:iam::111122223333:role/nodes" }
+    job_queues           = { main = { compute_environments = ["cluster"] } }
+    job_definitions      = { daily = { image = "111122223333.dkr.ecr.us-east-1.amazonaws.com/shop/reports:1", runs_on = "eks", user = "1000:staff" } }
+  }
+
+  expect_failures = [var.job_definitions]
+}

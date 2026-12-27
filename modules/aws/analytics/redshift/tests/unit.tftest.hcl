@@ -1281,8 +1281,9 @@ run "cluster_every_feature" {
       endpoint_accounts     = { partner = { account_id = "444455556666", vpc_ids = ["vpc-0a1b2c3d4e5f60001"] }, all = { account_id = "777788889999" } }
       maintenance_window    = "sun:03:00-sun:04:00"
       backup_retention_days = 35
+      manual_snapshot_days  = 90
       backup_schedule       = ["rate(12 hours)"]
-      backup_copy           = { region = "eu-central-1", kms_key_arn = "arn:aws:kms:eu-central-1:111122223333:key/11111111-1111-4111-8111-111111111111" }
+      backup_copy           = { region = "eu-central-1", kms_key_arn = "arn:aws:kms:eu-central-1:111122223333:key/11111111-1111-4111-8111-111111111111", manual_snapshot_days = 60 }
       final_snapshot        = false
     }
   }
@@ -1315,6 +1316,11 @@ run "cluster_every_feature" {
   assert {
     condition     = aws_redshift_snapshot_schedule_association.this[0].schedule_identifier == "shop-prod-reports" && jsonencode(aws_redshift_snapshot_schedule.this[0].definitions) == jsonencode(["rate(12 hours)"]) && aws_redshift_snapshot_copy.this[0].destination_region == "eu-central-1" && aws_redshift_snapshot_copy.this[0].retention_period == 7 && aws_redshift_snapshot_copy_grant.this[0].region == "eu-central-1" && aws_redshift_snapshot_copy_grant.this[0].kms_key_id == var.cluster.backup_copy.kms_key_arn && aws_redshift_snapshot_copy.this[0].snapshot_copy_grant_name == "shop-prod-reports"
     error_message = "Snapshots must follow the schedule and go to the other Region with its key."
+  }
+
+  assert {
+    condition     = aws_redshift_cluster.this[0].manual_snapshot_retention_period == 90 && aws_redshift_snapshot_copy.this[0].manual_snapshot_retention_period == 60
+    error_message = "Snapshots made by hand must end after their days, here and in the other Region."
   }
 
   assert {
@@ -1375,8 +1381,18 @@ run "cluster_schedules" {
   variables {
     type = "cluster"
     cluster = {
-      schedules = { evening = { action = "pause", schedule = "cron(0 20 ? * MON-FRI *)" }, morning = { action = "resume", schedule = "cron(0 5 ? * MON-FRI *)", enabled = false } }
+      schedules = { evening = { action = "pause", schedule = "cron(0 20 ? * MON-FRI *)" }, morning = { action = "resume", schedule = "cron(0 5 ? * MON-FRI *)", enabled = false, start_time = "2027-01-01T00:00:00Z", end_time = "2027-12-31T00:00:00Z" } }
     }
+  }
+
+  assert {
+    condition     = aws_redshift_scheduled_action.this["morning"].start_time == "2027-01-01T00:00:00Z" && aws_redshift_scheduled_action.this["morning"].end_time == "2027-12-31T00:00:00Z" && aws_redshift_scheduled_action.this["evening"].start_time == null && aws_redshift_scheduled_action.this["evening"].end_time == null
+    error_message = "A schedule must count only between its two times."
+  }
+
+  assert {
+    condition     = aws_redshift_cluster.this[0].manual_snapshot_retention_period == -1
+    error_message = "Without a number, snapshots made by hand stay for ever, as in AWS."
   }
 
   assert {
@@ -2010,7 +2026,7 @@ run "empty_cluster_is_the_default" {
   }
 
   assert {
-    condition     = jsonencode(local.cluster) == jsonencode({ backup_copy = null, backup_retention_days = 7, backup_schedule = [], change_zone = true, endpoint_accounts = {}, final_snapshot = true, maintenance_window = null, multi_az = false, node_type = "rg.large", nodes = 1, restore = null, schedule_role = { managed_policy_arns = [], permissions_boundary_arn = null }, schedules = {} })
+    condition     = jsonencode(local.cluster) == jsonencode({ backup_copy = null, backup_retention_days = 7, backup_schedule = [], change_zone = true, endpoint_accounts = {}, final_snapshot = true, maintenance_window = null, manual_snapshot_days = -1, multi_az = false, node_type = "rg.large", nodes = 1, restore = null, schedule_role = { managed_policy_arns = [], permissions_boundary_arn = null }, schedules = {} })
     error_message = "The defaults of the input and of the module must be the same."
   }
 }
@@ -2035,4 +2051,48 @@ run "no_serverless_with_cluster" {
     condition     = length(aws_redshiftserverless_namespace.this) + length(aws_redshiftserverless_workgroup.this) == 0 && length(aws_redshift_cluster.this) == 1
     error_message = "cluster must not make a serverless warehouse."
   }
+}
+
+run "cluster_manual_snapshot_days_fails" {
+  command = plan
+
+  variables {
+    type    = "cluster"
+    cluster = { manual_snapshot_days = 0 }
+  }
+
+  expect_failures = [var.cluster]
+}
+
+run "cluster_copy_manual_snapshot_days_fails" {
+  command = plan
+
+  variables {
+    type    = "cluster"
+    cluster = { backup_copy = { region = "eu-central-1", kms_key_arn = "arn:aws:kms:eu-central-1:111122223333:key/11111111-1111-4111-8111-111111111111", manual_snapshot_days = 4000 } }
+  }
+
+  expect_failures = [var.cluster]
+}
+
+run "cluster_schedule_time_fails" {
+  command = plan
+
+  variables {
+    type    = "cluster"
+    cluster = { schedules = { evening = { action = "pause", schedule = "cron(0 20 ? * MON-FRI *)", start_time = "tomorrow" } } }
+  }
+
+  expect_failures = [var.cluster]
+}
+
+run "cluster_schedule_order_fails" {
+  command = plan
+
+  variables {
+    type    = "cluster"
+    cluster = { schedules = { evening = { action = "pause", schedule = "cron(0 20 ? * MON-FRI *)", start_time = "2027-02-01T00:00:00Z", end_time = "2027-01-01T00:00:00Z" } } }
+  }
+
+  expect_failures = [var.cluster]
 }

@@ -16,6 +16,7 @@ locals {
     endpoint_accounts     = {}
     maintenance_window    = null
     backup_retention_days = 7
+    manual_snapshot_days  = -1
     backup_schedule       = []
     backup_copy           = null
     final_snapshot        = true

@@ -252,12 +252,15 @@ module "orders_database" {
   }
 
   reader_auto_scaling = {
-    max_readers = 5
-    cpu_percent = 60
+    max_readers                 = 5
+    cpu_percent                 = 60
+    wait_after_adding_seconds   = 120
+    wait_after_removing_seconds = 900
 
     schedules = {
       morning = { expression = "cron(0 7 ? * MON-FRI *)", timezone = "Europe/Berlin", min = 3, max = 5 }
       evening = { expression = "cron(0 20 * * ? *)", timezone = "Europe/Berlin", min = 2, max = 2 }
+      sale    = { expression = "cron(0 6 * * ? *)", timezone = "Europe/Berlin", min = 5, max = 5, start = "2027-11-20T00:00:00Z", end = "2027-11-30T00:00:00Z" }
     }
   }
 
@@ -335,17 +338,19 @@ module "orders_database_ireland" {
   source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/rds/aurora?ref=<version>"
   providers = { aws = aws.ireland }
 
-  application        = "shop"
-  environment        = "prod"
-  name               = "orders"
-  cluster_name       = "shop-prod-orders-ireland"
-  engine             = "aurora-postgresql"
-  engine_version     = "17.7"
-  instance_class     = "db.r8g.large"
-  subnet_ids         = module.vpc_ireland.subnet_ids["database"]
-  security_group_ids = [module.database_security_group_ireland.id]
-  kms_key_arn        = module.kms_ireland.arn
-  global             = { id = module.orders_database.global_id, primary_region = local.region, write_forwarding = true }
+  application         = "shop"
+  environment         = "prod"
+  name                = "orders"
+  cluster_name        = "shop-prod-orders-ireland"
+  engine              = "aurora-postgresql"
+  engine_version      = "17.7"
+  instance_class      = "db.r8g.large"
+  subnet_ids          = module.vpc_ireland.subnet_ids["database"]
+  security_group_ids  = [module.database_security_group_ireland.id]
+  kms_key_arn         = module.kms_ireland.arn
+  enhanced_monitoring = { interval_seconds = 60 }
+  role                = { arn = "arn:aws:iam::${local.account_id}:role/rds-monitoring" }
+  global              = { id = module.orders_database.global_id, primary_region = local.region, write_forwarding = true }
 }
 
 module "orders_database_test" {
@@ -364,6 +369,22 @@ module "orders_database_test" {
   restore             = { source_cluster_id = module.orders_database.id, clone = true }
   deletion_protection = false
   final_snapshot      = false
+}
+
+module "ledger_database" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/rds/aurora?ref=<version>"
+
+  application        = "shop"
+  environment        = "prod"
+  name               = "ledger"
+  engine             = "aurora-postgresql"
+  engine_version     = "16.11-limitless"
+  subnet_ids         = module.vpc.subnet_ids["database"]
+  security_group_ids = [module.database_security_group.id]
+  kms_key_arn        = module.kms.arn
+  master_user        = { name = "root1", secret_arn = "arn:aws:secretsmanager:${local.region}:${local.account_id}:secret:shop-prod-ledger-AbCdEf" }
+  iam_users          = ["ledger_app"]
+  limitless          = { min_capacity = 16, max_capacity = 400, standby_copies = 1 }
 }
 
 module "orders_app_role" {

@@ -46,6 +46,7 @@ module "vpc" {
   cidr_block  = "10.0.0.0/16"
   encryption  = "aws_key"
   nat         = { mode = "regional" }
+  ipv6        = { enabled = true }
 
   subnets = {
     public = {
@@ -55,6 +56,8 @@ module "vpc" {
     private = {
       type        = "private"
       cidr_blocks = { "eu-west-1a" = "10.0.10.0/24", "eu-west-1b" = "10.0.11.0/24" }
+
+      ipv6_subnet_numbers = { "eu-west-1a" = 10, "eu-west-1b" = 11 }
     }
   }
 }
@@ -128,6 +131,24 @@ module "backup" {
   plans = { daily = { resources = { tags = { Backup = "daily" } } } }
 }
 
+module "files" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/s3/standard?ref=<version>"
+
+  application = "shop"
+  environment = "prod"
+  name        = "web-files"
+  kms_key_arn = module.kms.arn
+}
+
+module "signing_role" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
+
+  application      = "shop"
+  environment      = "prod"
+  name             = "signing"
+  trusted_services = ["ec2.amazonaws.com"]
+}
+
 module "web" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/compute/ec2?ref=<version>"
 
@@ -143,6 +164,15 @@ module "web" {
   root_disk          = { size = 30, iops = 4000, throughput = 250 }
   data_disks         = { cache = { device_name = "/dev/sdf", size = 50 } }
 
+  detailed_monitoring = true
+  metadata            = { hop_limit = 2, tags = true }
+  ipv6                = { addresses = 1, primary = true }
+  connection_tracking = { tcp_established = 3600 }
+
+  managed_policy_arns      = ["arn:aws:iam::aws:policy/CloudWatchAgentServerPolicy"]
+  inline_policies          = { files = module.files.writer_policy_json }
+  permissions_boundary_arn = "arn:aws:iam::111122223333:policy/servers-boundary"
+
   user_data = <<-EOT
     #!/bin/bash
     dnf install -y nginx
@@ -156,13 +186,16 @@ module "web" {
     max_size             = 10
     other_instance_types = ["m8g.large", "m6g.large"]
     max_age_days         = 30
+    on_abandoned_hook    = "retain"
   }
 
   spot = { percent = 50, on_demand_base = 2 }
 
   scaling = {
-    cpu      = 50
-    forecast = "watch"
+    cpu                   = 50
+    forecast              = "watch"
+    forecast_lead_seconds = 600
+    metrics               = { memory = { target = 70, namespace = "CWAgent", name = "mem_used_percent" } }
     requests = {
       per_server        = 1000
       load_balancer_arn = module.load_balancer.arn
@@ -180,7 +213,7 @@ module "web" {
   }
 
   lifecycle_hooks = {
-    copy-logs = { on = "terminate", wait_seconds = 300, if_no_answer = "CONTINUE" }
+    copy-logs = { on = "terminate", wait_seconds = 300, if_no_answer = "ABANDON" }
   }
 
   alarms = { create = true, sns_topic_arn = module.alerts.arn, thresholds = { cpu = 85 } }
@@ -215,4 +248,51 @@ module "reports" {
 
   alarms = { create = true, sns_topic_arn = module.alerts.arn, disabled = ["disk_check"] }
   alerts = { state = { sns_topic_arn = module.alerts.arn, events = ["terminated"] } }
+}
+
+module "simulation" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/compute/ec2?ref=<version>"
+
+  application = "shop"
+  environment = "prod"
+  name        = "simulation"
+
+  instance_type        = "c8i.4xlarge"
+  image                = { ssm_parameter_name = "/aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id" }
+  cpu_options          = { cores = 8, threads_per_core = 1 }
+  security_group_ids   = [module.server_security_group.id]
+  encryption           = "aws_key"
+  placement            = { strategy = "cluster" }
+  capacity_reservation = { create = true, servers_per_subnet = 2 }
+  warm_pool            = { min_size = 1, max_prepared = 4, reuse = true }
+
+  group = {
+    subnet_ids          = [module.vpc.subnet_ids["private"][0]]
+    one_zone            = true
+    min_size            = 2
+    max_size            = 4
+    bandwidth_weighting = "vpc-1"
+    license_arns        = ["arn:aws:license-manager:eu-west-1:111122223333:license-configuration:lic-0123456789abcdef0123456789abcdef"]
+  }
+}
+
+module "signing" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/compute/ec2?ref=<version>"
+
+  application = "shop"
+  environment = "prod"
+  name        = "signing"
+
+  instance_type      = "m7g.xlarge"
+  nitro_enclaves     = true
+  key_name           = "operations"
+  session_manager    = false
+  role               = { arn = module.signing_role.arn }
+  security_group_ids = [module.server_security_group.id]
+  kms_key_arn        = module.kms.arn
+
+  single = {
+    subnet_id       = module.vpc.subnet_ids["private"][1]
+    stop_protection = true
+  }
 }

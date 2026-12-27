@@ -19,11 +19,14 @@ run "setup_vpc" {
 
   variables {
     cidr_block = "10.99.0.0/16"
+    ipv6       = { enabled = true }
     flow_logs  = { cloudwatch = { enabled = false } }
     subnets = {
       vpn = {
         type        = "isolated"
         cidr_blocks = { "${split(":", var.server_certificate_arn)[3]}a" = "10.99.0.0/27", "${split(":", var.server_certificate_arn)[3]}b" = "10.99.0.32/27" }
+
+        ipv6_subnet_numbers = { "${split(":", var.server_certificate_arn)[3]}a" = 0, "${split(":", var.server_certificate_arn)[3]}b" = 1 }
       }
     }
   }
@@ -69,6 +72,7 @@ run "setup_kms" {
 run "every_feature" {
   variables {
     client_cidr = "172.16.0.0/22"
+    ip_types    = { endpoint = "dual-stack", traffic = "dual-stack" }
 
     authentication = {
       certificate = { root_certificate_chain_arn = var.server_certificate_arn }
@@ -81,11 +85,13 @@ run "every_feature" {
     }
 
     authorization_rules = {
-      vpc = { cidr = "10.99.0.0/16", all_users = true }
+      vpc      = { cidr = "10.99.0.0/16", all_users = true }
+      vpc-ipv6 = { cidr = run.setup_vpc.ipv6_cidr_block, all_users = true }
     }
 
     routes = {
-      other = { cidr = "10.100.0.0/16" }
+      other      = { cidr = "10.100.0.0/16" }
+      other-ipv6 = { cidr = "2001:db8:1::/48" }
     }
 
     client_route_enforcement = true
@@ -102,7 +108,12 @@ run "every_feature" {
   }
 
   assert {
-    condition     = length(aws_ec2_client_vpn_route.this) == 2 && length(output.alarm_arns) == 2
+    condition     = length(aws_ec2_client_vpn_route.this) == 4 && length(output.alarm_arns) == 2
     error_message = "AWS must accept the routes and the alarms."
+  }
+
+  assert {
+    condition     = aws_ec2_client_vpn_endpoint.this.endpoint_ip_address_type == "dual-stack" && aws_ec2_client_vpn_endpoint.this.traffic_ip_address_type == "dual-stack"
+    error_message = "AWS must keep IPv4 and IPv6 for the way to the endpoint and for the traffic."
   }
 }

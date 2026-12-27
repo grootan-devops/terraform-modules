@@ -228,7 +228,7 @@ It runs in `us-east-1`, and nothing stays behind.
 
 The code: [`examples/main.tf`](examples/main.tf).
 
-Two releases with 10 percent of the traffic on the new one, a test address, callers of another account and of the organization, a way into the VPC, logs and alarms. The `.zip` files must be in the bucket before the function is made: create the bucket first, or upload them from your pipeline.
+Two releases with 10 percent of the traffic on the new one, a test address, callers of another account and of the organization, a way into the VPC, logs and alarms. `landing_page` is the smallest call, with a key of AWS. The `.zip` files must be in the bucket before the function is made: create the bucket first, or upload them from your pipeline.
 
 These cannot be combined: `network` and an endpoint in more than one Region; `execution_role.arn` and the other fields of `execution_role`; `network.connector` and its other fields; `callers` for an endpoint that is `public`.
 

@@ -308,3 +308,113 @@ run "accept_invitation_from_fails" {
 
   expect_failures = [var.accept_invitation_from]
 }
+
+run "bucket_rules" {
+  command   = apply
+  state_key = "rules"
+
+  variables {
+    jobs = {
+      shared = {
+        bucket_tags      = { Data = "x" }
+        bucket_accounts  = ["444455556666", "111122223333"]
+        bucket_access    = ["public", "unknown"]
+        bucket_sharing   = ["external"]
+        skip_buckets     = ["website", "assets"]
+        object_tags      = { Checked = "no" }
+        skip_object_tags = { Kind = "test" }
+        skip_prefixes    = ["tmp/"]
+      }
+    }
+  }
+
+  assert {
+    condition = jsonencode([
+      for rule in aws_macie2_classification_job.this["shared"].s3_job_definition[0].bucket_criteria[0].includes[0].and : { key = rule.simple_criterion[0].key, comparator = rule.simple_criterion[0].comparator, values = rule.simple_criterion[0].values } if length(rule.simple_criterion) > 0
+      ]) == jsonencode([
+      { key = "ACCOUNT_ID", comparator = "EQ", values = ["111122223333", "444455556666"] },
+      { key = "S3_BUCKET_EFFECTIVE_PERMISSION", comparator = "EQ", values = ["PUBLIC", "UNKNOWN"] },
+      { key = "S3_BUCKET_SHARED_ACCESS", comparator = "EQ", values = ["EXTERNAL"] },
+    ])
+    error_message = "Each rule must reach AWS in its words."
+  }
+
+  assert {
+    condition     = length(aws_macie2_classification_job.this["shared"].s3_job_definition[0].bucket_criteria[0].includes[0].and) == 4 && aws_macie2_classification_job.this["shared"].s3_job_definition[0].bucket_criteria[0].includes[0].and[0].tag_criterion[0].tag_values[0].value == "x" && length(aws_macie2_classification_job.this["shared"].s3_job_definition[0].bucket_definitions) == 0
+    error_message = "Tags and rules must work together."
+  }
+
+  assert {
+    condition     = aws_macie2_classification_job.this["shared"].s3_job_definition[0].bucket_criteria[0].excludes[0].and[0].simple_criterion[0].key == "S3_BUCKET_NAME" && jsonencode(aws_macie2_classification_job.this["shared"].s3_job_definition[0].bucket_criteria[0].excludes[0].and[0].simple_criterion[0].values) == jsonencode(["assets", "website"])
+    error_message = "The named buckets must be left out."
+  }
+
+  assert {
+    condition     = aws_macie2_classification_job.this["shared"].s3_job_definition[0].scoping[0].includes[0].and[0].tag_scope_term[0].tag_values[0].key == "Checked" && aws_macie2_classification_job.this["shared"].s3_job_definition[0].scoping[0].includes[0].and[0].tag_scope_term[0].target == "S3_OBJECT" && length(aws_macie2_classification_job.this["shared"].s3_job_definition[0].scoping[0].excludes[0].and) == 2 && aws_macie2_classification_job.this["shared"].s3_job_definition[0].scoping[0].excludes[0].and[1].tag_scope_term[0].tag_values[0].value == "test"
+    error_message = "Files must be chosen by their tags."
+  }
+}
+
+run "bucket_rules_off" {
+  command   = apply
+  state_key = "rules"
+
+  variables {
+    jobs = { shared = { buckets = ["a-bucket"], bucket_accounts = null, bucket_access = null, bucket_sharing = null, skip_buckets = null, object_tags = null, skip_object_tags = null } }
+  }
+
+  assert {
+    condition     = length(aws_macie2_classification_job.this["shared"].s3_job_definition[0].bucket_criteria) == 0 && length(aws_macie2_classification_job.this["shared"].s3_job_definition[0].scoping) == 0
+    error_message = "Without rules a job must read only its named buckets."
+  }
+}
+
+run "jobs_both_kinds_fails" {
+  command = plan
+
+  variables {
+    jobs = { a = { buckets = ["a"], bucket_access = ["public"] } }
+  }
+
+  expect_failures = [var.jobs]
+}
+
+run "jobs_skip_buckets_fails" {
+  command = plan
+
+  variables {
+    jobs = { a = { buckets = ["a"], skip_buckets = ["b"] } }
+  }
+
+  expect_failures = [var.jobs]
+}
+
+run "jobs_bucket_access_fails" {
+  command = plan
+
+  variables {
+    jobs = { a = { bucket_access = ["open"] } }
+  }
+
+  expect_failures = [var.jobs]
+}
+
+run "jobs_bucket_sharing_fails" {
+  command = plan
+
+  variables {
+    jobs = { a = { bucket_sharing = ["partner"] } }
+  }
+
+  expect_failures = [var.jobs]
+}
+
+run "jobs_bucket_accounts_fails" {
+  command = plan
+
+  variables {
+    jobs = { a = { bucket_accounts = ["1"] } }
+  }
+
+  expect_failures = [var.jobs]
+}

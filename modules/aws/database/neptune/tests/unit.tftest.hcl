@@ -228,7 +228,7 @@ run "null_fields" {
   variables {
     instances           = { a = { instance_class = null, promotion_tier = null }, b = {} }
     serverless          = { min_capacity = null, max_capacity = null }
-    reader_auto_scaling = { max_readers = 3, cpu_percent = null }
+    reader_auto_scaling = { max_readers = 3, cpu_percent = null, scale_in = null }
     updates             = { immediately = null, auto_minor = null, allow_major = null }
     endpoints           = { reports = { type = null, instances = ["a"], excluded_instances = null } }
     global              = { create = null, id = null }
@@ -379,6 +379,26 @@ run "auto_scaling_on" {
   assert {
     condition     = aws_appautoscaling_policy.readers[0].name == "shop-prod-graph-neptune-readers" && aws_appautoscaling_policy.readers[0].policy_type == "TargetTrackingScaling" && aws_appautoscaling_policy.readers[0].target_tracking_scaling_policy_configuration[0].target_value == 70 && aws_appautoscaling_policy.readers[0].target_tracking_scaling_policy_configuration[0].scale_in_cooldown == 300 && aws_appautoscaling_policy.readers[0].target_tracking_scaling_policy_configuration[0].scale_out_cooldown == 300 && aws_appautoscaling_policy.readers[0].target_tracking_scaling_policy_configuration[0].predefined_metric_specification[0].predefined_metric_type == "NeptuneReaderAverageCPUUtilization"
     error_message = "The policy must follow the CPU of the readers."
+  }
+
+  assert {
+    condition     = !aws_appautoscaling_policy.readers[0].target_tracking_scaling_policy_configuration[0].disable_scale_in
+    error_message = "Readers must go again when the CPU is low."
+  }
+}
+
+run "auto_scaling_only_adds" {
+  command   = apply
+  state_key = "scaling"
+
+  variables {
+    reader_auto_scaling = { max_readers = 15, scale_in = false }
+    instances           = { a = {}, b = {}, c = {} }
+  }
+
+  assert {
+    condition     = aws_appautoscaling_policy.readers[0].target_tracking_scaling_policy_configuration[0].disable_scale_in
+    error_message = "scale_in = false must keep the readers."
   }
 }
 

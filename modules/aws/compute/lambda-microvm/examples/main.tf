@@ -106,6 +106,18 @@ module "runner" {
   logs = { create = true, retention_in_days = 30 }
 }
 
+module "runner_dev" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/compute/lambda-microvm?ref=<version>"
+
+  application = "shop"
+  environment = "dev"
+  name        = "runner"
+  code        = { bucket = module.releases.ready.name, key = "runner/1.0.0.zip", kms_key_arn = module.kms.arn }
+  base_image  = { name = "al2023-1" }
+  encryption  = "aws_key"
+  logs        = { create = true }
+}
+
 module "app_role" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
 

@@ -43,8 +43,16 @@ resource "aws_wafv2_web_acl_logging_configuration" "this" {
     }
   }
 
+  dynamic "redacted_fields" {
+    for_each = var.logs.hide_path ? [true] : []
+
+    content {
+      uri_path {}
+    }
+  }
+
   dynamic "logging_filter" {
-    for_each = length(var.logs.actions) == 0 ? [] : [var.logs.actions]
+    for_each = length(var.logs.actions) + length(var.logs.labels) == 0 ? [] : [var.logs]
 
     content {
       default_behavior = "DROP"
@@ -54,11 +62,21 @@ resource "aws_wafv2_web_acl_logging_configuration" "this" {
         requirement = "MEETS_ANY"
 
         dynamic "condition" {
-          for_each = logging_filter.value
+          for_each = logging_filter.value.actions
 
           content {
             action_condition {
               action = condition.value
+            }
+          }
+        }
+
+        dynamic "condition" {
+          for_each = logging_filter.value.labels
+
+          content {
+            label_name_condition {
+              label_name = condition.value
             }
           }
         }

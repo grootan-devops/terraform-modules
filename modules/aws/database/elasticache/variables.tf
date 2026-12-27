@@ -616,31 +616,39 @@ variable "durability" {
 }
 
 variable "auto_scaling" {
-  description = "Only for type cluster. Changes the number of shards or replicas by itself, off by default. min and max: the limits. target_percent: the use that AWS aims at. shards.metric: cpu (default) or memory. scale_in = false never takes nodes away. Needs cluster_mode enabled, a size of large, xlarge or 2xlarge, and no global datastore. Then shards and replicas are only the numbers at the start. schedules: another min and max at the time in expression, such as cron(0 7 ? * MON-FRI *), in timezone, by a label of yours."
+  description = "Only for type cluster. Changes the number of shards or replicas by itself, off by default. min and max: the limits. target_percent: the use that AWS aims at. shards.metric: cpu (default) or memory. scale_in = false never takes nodes away. wait_after_adding_seconds and wait_after_removing_seconds: how long AWS waits after a change, 0 to 86400, 600 by default of 600. Needs cluster_mode enabled, a size of large, xlarge or 2xlarge, and no global datastore. Then shards and replicas are only the numbers at the start. schedules: another min and max at the time in expression, such as cron(0 7 ? * MON-FRI *), in timezone, by a label of yours. start and end, in UTC such as 2027-11-20T00:00:00Z, limit a schedule to these dates."
   type = object({
     shards = optional(object({
-      min            = number
-      max            = number
-      metric         = optional(string, "cpu")
-      target_percent = optional(number, 60)
-      scale_in       = optional(bool, true)
+      min                         = number
+      max                         = number
+      metric                      = optional(string, "cpu")
+      target_percent              = optional(number, 60)
+      wait_after_adding_seconds   = optional(number, 600)
+      wait_after_removing_seconds = optional(number, 600)
+      scale_in                    = optional(bool, true)
       schedules = optional(map(object({
         expression = string
         timezone   = optional(string, "UTC")
         min        = number
         max        = number
+        start      = optional(string, null)
+        end        = optional(string, null)
       })), {})
     }), null)
     replicas = optional(object({
-      min            = number
-      max            = number
-      target_percent = optional(number, 60)
-      scale_in       = optional(bool, true)
+      min                         = number
+      max                         = number
+      target_percent              = optional(number, 60)
+      wait_after_adding_seconds   = optional(number, 600)
+      wait_after_removing_seconds = optional(number, 600)
+      scale_in                    = optional(bool, true)
       schedules = optional(map(object({
         expression = string
         timezone   = optional(string, "UTC")
         min        = number
         max        = number
+        start      = optional(string, null)
+        end        = optional(string, null)
       })), {})
     }), null)
   })
@@ -670,6 +678,16 @@ variable "auto_scaling" {
   validation {
     condition     = alltrue(flatten([for part, limit in { shards = 500, replicas = 5 } : [for label, item in try(var.auto_scaling[part].schedules, {}) : try(can(regex("^[a-z0-9]+(-[a-z0-9]+)*$", label)) && length(label) <= 64 && can(regex("^(cron|rate|at)[(].+[)]$", item.expression)) && can(regex("^[A-Za-z0-9_+/-]{1,50}$", item.timezone)) && floor(item.min) == item.min && floor(item.max) == item.max && item.min <= item.max && item.min >= 1 && item.max <= limit, false)]]))
     error_message = "auto_scaling.shards.schedules and replicas.schedules need labels of lowercase letters, digits and single -, expression cron(...), rate(...) or at(...), a timezone such as Europe/Berlin, and whole numbers min and max: 1 to 500 for shards, 1 to 5 for replicas. Got ${jsonencode({ for part in ["shards", "replicas"] : part => try(var.auto_scaling[part].schedules, null) })}."
+  }
+
+  validation {
+    condition     = alltrue(flatten([for scaling in [for part in ["shards", "replicas"] : var.auto_scaling[part] if var.auto_scaling[part] != null] : [for item in values(scaling.schedules) : alltrue([for time in [item.start, item.end] : time == null ? true : can(regex("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$", time)) && can(formatdate("YYYY", time))]) && (item.start == null || item.end == null ? true : try(timecmp(item.start, item.end) < 0, false))]]))
+    error_message = "auto_scaling.shards.schedules and replicas.schedules take start and end in UTC, such as 2027-11-20T00:00:00Z, and start must be before end. Got ${jsonencode({ for part in ["shards", "replicas"] : part => try(var.auto_scaling[part].schedules, null) })}."
+  }
+
+  validation {
+    condition     = alltrue([for scaling in [for part in ["shards", "replicas"] : var.auto_scaling[part] if var.auto_scaling[part] != null] : alltrue([for seconds in [scaling.wait_after_adding_seconds, scaling.wait_after_removing_seconds] : seconds == null ? true : seconds >= 0 && seconds <= 86400 && floor(seconds) == seconds])])
+    error_message = "auto_scaling wait_after_adding_seconds and wait_after_removing_seconds must be whole numbers from 0 to 86400. Got ${jsonencode(var.auto_scaling)}."
   }
 
   validation {

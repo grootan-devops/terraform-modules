@@ -145,6 +145,13 @@ locals {
         Condition = { ArnEquals = { "ecs:cluster" = var.target.arn } }
       },
       ], [
+      for tagged in [task.propagate_tags || task.managed_tags] : {
+        Effect    = "Allow"
+        Action    = ["ecs:TagResource"]
+        Resource  = ["${replace(var.target.arn, ":cluster/", ":task/")}/*"]
+        Condition = { StringEquals = { "ecs:CreateAction" = "RunTask" } }
+      } if tagged
+      ], [
       for arns in [values(task.role_arns)] : {
         Effect    = "Allow"
         Action    = ["iam:PassRole"]

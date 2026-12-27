@@ -538,3 +538,41 @@ module "billing_database" {
     time_zone = "W. Europe Standard Time"
   }
 }
+
+module "ledger_database" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/rds/instance?ref=<version>"
+
+  application        = "shop"
+  environment        = "prod"
+  name               = "ledger"
+  engine             = "db2-se"
+  engine_version     = "12.1"
+  license_model      = "bring-your-own-license"
+  instance_class     = "db.r7i.large"
+  database_name      = "ledger"
+  subnet_ids         = module.vpc.subnet_ids["database"]
+  security_group_ids = [module.ledger_security_group.id]
+  kms_key_arn        = module.kms.arn
+
+  master_user = {
+    name       = "ledgeradmin"
+    secret_arn = "${local.secrets}:shop-prod-ledger-db-AbCdEf"
+  }
+
+  db2 = {
+    customer_id = "1234567"
+    site_id     = "1234567890"
+    tls_port    = 50443
+    time_zone   = "Europe/Berlin"
+  }
+}
+
+module "ledger_security_group" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/security-group?ref=<version>"
+
+  application = "shop"
+  environment = "prod"
+  name        = "ledger-database"
+  vpc_id      = module.vpc.id
+  ingress     = { app = { security_group_id = module.app_security_group.id, from_port = 50443 } }
+}

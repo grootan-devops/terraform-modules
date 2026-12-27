@@ -157,11 +157,13 @@ Checked with provider 6.75.0 on 2026-12-25.
 | Left out | Reason |
 | --- | --- |
 | Engine DuckDB | Still a preview of AWS |
-| Spark workgroups and their logs | `analytics/glue` runs Spark, with the newest versions. Athena for Spark needs SageMaker Unified Studio or an own client |
+| Spark workgroups, their logs (`monitoring_configuration`) and their encryption (`customer_content_encryption_configuration`) | `analytics/glue` runs Spark, with the newest versions. Athena for Spark needs SageMaker Unified Studio or an own client |
 | `aws_athena_database` | Databases belong to `analytics/glue` |
 | Own Hive metastore (`HIVE`) | For old Hadoop clusters. Use the Glue catalog |
-| Client-side encryption (`CSE_KMS`), ACLs for results | Every reader needs a special client, and AWS recommends to keep ACLs off |
+| Client-side encryption (`CSE_KMS`), ACLs for results (`acl_configuration`) | Every reader needs a special client, and AWS recommends to keep ACLs off |
 | Settings that a client may change | `enforce_workgroup_configuration` is always on, or a client could switch the encryption off |
+| `enable_minimum_encryption_configuration` | It is for workgroups where a client chooses the encryption. Here the workgroup decides |
+| `role_arn`, `schema` and `type_version_id` of the resource for `capacity` | The role that runs Terraform makes it, and the provider reads the current version of the type |
 
 ### Lifecycle and recreation
 

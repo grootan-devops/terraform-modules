@@ -89,6 +89,14 @@ resource "aws_config_config_rule" "own" {
     }
   }
 
+  dynamic "evaluation_mode" {
+    for_each = each.value.before_deploy ? ["DETECTIVE", "PROACTIVE"] : ["DETECTIVE"]
+
+    content {
+      mode = evaluation_mode.value
+    }
+  }
+
   dynamic "scope" {
     for_each = length(each.value.resource_types) > 0 || each.value.tag_key != null ? [each.value] : []
 

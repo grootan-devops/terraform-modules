@@ -954,6 +954,11 @@ run "single_defaults" {
   }
 
   assert {
+    condition     = !aws_instance.this["this"].enclave_options[0].enabled && !aws_instance.this["this"].disable_api_stop && local.primary_ipv6 == null && local.cpu_switches.sev_snp == null && aws_instance.this["this"].metadata_options[0].http_protocol_ipv6 == "disabled"
+    error_message = "Extra settings of the processor and the network must be off."
+  }
+
+  assert {
     condition     = one(aws_instance.this["this"].primary_network_interface[*].network_interface_id) == aws_network_interface.this["this"].id && aws_network_interface.this["this"].subnet_id == "subnet-0a1b2c3d4e5f60001" && aws_network_interface.this["this"].security_groups == toset(["sg-0a1b2c3d4e5f60001"])
     error_message = "The server must use its own network card with the security group."
   }
@@ -1553,6 +1558,194 @@ run "fast_disks" {
   assert {
     condition     = aws_instance.this["this"].root_block_device[0].throughput == 2000 && aws_ebs_volume.this["small"].iops == 3000 && aws_ebs_volume.this["fast"].iops == 10000
     error_message = "The fastest disks of AWS must be possible."
+  }
+}
+
+run "single_with_processor_and_network" {
+  state_key = "processor"
+  command   = apply
+
+  variables {
+    instance_type       = "m8g.xlarge"
+    cpu_options         = { cores = 2, threads_per_core = 1, nested_virtualization = true, sev_snp = false }
+    nitro_enclaves      = true
+    ipv6                = { addresses = 2, primary = true }
+    connection_tracking = { tcp_established = 3600, udp_stream = 120, udp = 60 }
+    metadata            = { ipv6 = true }
+    placement           = { strategy = "partition", partitions = 3, partition_number = 3 }
+    data_disks          = { old = { device_name = "/dev/sdf", snapshot_id = "snap-0123456789abcdef0", initialization_rate = 300 } }
+    single              = { subnet_id = "subnet-0a1b2c3d4e5f60001", elastic_ip = { ipam_pool_id = "ipam-pool-0123456789abcdef0" }, stop_protection = true, schedule = { start = "cron(0 7 ? * MON-FRI *)" } }
+  }
+
+  override_data {
+    target = data.aws_ec2_instance_type.this
+    values = { supported_architectures = ["arm64"], supported_usages_classes = ["on-demand", "spot"], valid_cores = [1, 2, 4], valid_threads_per_core = [1, 2], supported_cpu_features = ["nested-virtualization"], nitro_enclaves_support = "supported", bandwidth_weightings = ["default", "vpc-1", "ebs-1"] }
+  }
+
+  assert {
+    condition     = aws_instance.this["this"].cpu_options[0].core_count == 2 && aws_instance.this["this"].cpu_options[0].threads_per_core == 1 && aws_instance.this["this"].cpu_options[0].nested_virtualization == "enabled" && aws_instance.this["this"].cpu_options[0].amd_sev_snp == "disabled"
+    error_message = "The processor settings must reach the server."
+  }
+
+  assert {
+    condition     = aws_instance.this["this"].enclave_options[0].enabled && aws_instance.this["this"].disable_api_stop && aws_instance.this["this"].placement_partition_number == 3 && aws_instance.this["this"].metadata_options[0].http_protocol_ipv6 == "enabled" && aws_instance.this["this"].metadata_options[0].http_tokens == "required"
+    error_message = "Enclaves, the stop protection, the partition and the metadata address must be set."
+  }
+
+  assert {
+    condition     = aws_network_interface.this["this"].ipv6_address_count == 2 && aws_network_interface.this["this"].enable_primary_ipv6
+    error_message = "The first card must have its IPv6 addresses."
+  }
+
+  assert {
+    condition     = aws_network_interface.this["this"].connection_tracking_specification[0].tcp_established_timeout == 3600 && aws_network_interface.this["this"].connection_tracking_specification[0].udp_stream_timeout == 120 && aws_network_interface.this["this"].connection_tracking_specification[0].udp_timeout == 60
+    error_message = "The first card must forget quiet connections earlier."
+  }
+
+  assert {
+    condition     = aws_ebs_volume.this["old"].volume_initialization_rate == 300 && aws_eip.this[0].ipam_pool_id == "ipam-pool-0123456789abcdef0"
+    error_message = "The disk must load at its speed, and the address come from the pool."
+  }
+}
+
+run "single_without_processor_and_network" {
+  state_key = "processor"
+  command   = apply
+
+  variables {
+    instance_type = "m8g.xlarge"
+    metadata      = { ipv6 = false }
+  }
+
+  assert {
+    condition     = !aws_instance.this["this"].enclave_options[0].enabled && !aws_instance.this["this"].disable_api_stop && aws_instance.this["this"].metadata_options[0].http_protocol_ipv6 == "disabled"
+    error_message = "Taking the settings away must turn them off."
+  }
+
+  assert {
+    condition     = length(aws_eip.this) == 0 && length(aws_ebs_volume.this) == 0 && length(aws_placement_group.this) == 0
+    error_message = "Nothing extra may stay."
+  }
+}
+
+run "group_with_processor_and_network" {
+  state_key = "group_processor"
+  command   = apply
+
+  variables {
+    single              = null
+    instance_type       = "m8g.xlarge"
+    cpu_options         = { nested_virtualization = true }
+    nitro_enclaves      = true
+    ipv6                = { addresses = 1, primary = true }
+    connection_tracking = { tcp_established = 600 }
+    metadata            = { ipv6 = false }
+    data_disks          = { old = { device_name = "/dev/sdf", snapshot_id = "snap-0123456789abcdef0", initialization_rate = 100 } }
+    lifecycle_hooks     = { logs = { on = "terminate", wait_seconds = 60, if_no_answer = "ABANDON" } }
+    rolling_update      = { standby_servers = "Wait" }
+    group = {
+      subnet_ids          = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"]
+      bandwidth_weighting = "ebs-1"
+      license_arns        = ["arn:aws:license-manager:us-east-1:111122223333:license-configuration:lic-0123456789abcdef0123456789abcdef"]
+      suspended_processes = ["AZRebalance"]
+      on_abandoned_hook   = "retain"
+    }
+    scaling = {
+      scale_in              = false
+      forecast              = "watch"
+      forecast_lead_seconds = 600
+      queue                 = { name = "orders", messages_per_server = 20 }
+      metrics = {
+        memory = { target = 70, namespace = "CWAgent", name = "mem_used_percent" }
+        jobs   = { target = 5, namespace = "Shop", name = "Jobs", statistic = "Maximum", dimensions = { Queue = "print" }, unit = "Count", period = 10 }
+      }
+    }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[0]
+    values = { availability_zone = "us-east-1a" }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[1]
+    values = { availability_zone = "us-east-1b" }
+  }
+
+  override_data {
+    target = data.aws_ec2_instance_type.this
+    values = { supported_architectures = ["arm64"], supported_usages_classes = ["on-demand", "spot"], valid_cores = [1, 2, 4], valid_threads_per_core = [1, 2], supported_cpu_features = ["nested-virtualization"], nitro_enclaves_support = "supported", bandwidth_weightings = ["default", "vpc-1", "ebs-1"] }
+  }
+
+  assert {
+    condition     = aws_launch_template.this["this"].cpu_options[0].nested_virtualization == "enabled" && aws_launch_template.this["this"].cpu_options[0].amd_sev_snp == null && aws_launch_template.this["this"].enclave_options[0].enabled && aws_launch_template.this["this"].network_performance_options[0].bandwidth_weighting == "ebs-1" && one(aws_launch_template.this["this"].license_specification[*].license_configuration_arn) == var.group.license_arns[0]
+    error_message = "The template must hold the processor, enclaves, bandwidth and license."
+  }
+
+  assert {
+    condition     = aws_launch_template.this["this"].network_interfaces[0].ipv6_address_count == 1 && aws_launch_template.this["this"].network_interfaces[0].primary_ipv6 == "true" && aws_launch_template.this["this"].network_interfaces[0].connection_tracking_specification[0].tcp_established_timeout == 600 && aws_launch_template.this["this"].metadata_options[0].http_protocol_ipv6 == "disabled"
+    error_message = "The template must hold the network settings."
+  }
+
+  assert {
+    condition     = one([for mapping in aws_launch_template.this["this"].block_device_mappings : mapping.ebs[0].volume_initialization_rate if mapping.device_name == "/dev/sdf"]) == 100
+    error_message = "The disk must load at its speed."
+  }
+
+  assert {
+    condition     = jsonencode(aws_autoscaling_group.this["this"].suspended_processes) == jsonencode(["AZRebalance"]) && aws_autoscaling_group.this["this"].instance_lifecycle_policy[0].retention_triggers[0].terminate_hook_abandon == "retain" && aws_autoscaling_group.this["this"].instance_refresh[0].preferences[0].standby_instances == "Wait"
+    error_message = "The settings must reach the group."
+  }
+
+  assert {
+    condition     = aws_autoscaling_policy.cpu["this"].target_tracking_configuration[0].disable_scale_in && aws_autoscaling_policy.queue[0].target_tracking_configuration[0].disable_scale_in && aws_autoscaling_policy.metric["memory"].target_tracking_configuration[0].disable_scale_in
+    error_message = "No target may take servers away."
+  }
+
+  assert {
+    condition     = aws_autoscaling_policy.metric["memory"].name == "metric-memory" && aws_autoscaling_policy.metric["memory"].target_tracking_configuration[0].target_value == 70 && one(aws_autoscaling_policy.metric["memory"].target_tracking_configuration[0].customized_metric_specification[0].metric_dimension[*].value) == "shop-prod-web" && aws_autoscaling_policy.metric["memory"].target_tracking_configuration[0].customized_metric_specification[0].statistic == "Average"
+    error_message = "A metric without dimensions must be about this group."
+  }
+
+  assert {
+    condition     = alltrue([for metric in aws_autoscaling_policy.metric["jobs"].target_tracking_configuration[0].customized_metric_specification : metric.namespace == "Shop" && metric.metric_name == "Jobs" && metric.statistic == "Maximum" && metric.unit == "Count" && metric.period == 10 && one(metric.metric_dimension[*].name) == "Queue"])
+    error_message = "Every field of a metric must reach its policy."
+  }
+
+  assert {
+    condition     = aws_autoscaling_policy.forecast[0].predictive_scaling_configuration[0].scheduling_buffer_time == "600"
+    error_message = "The forecast must start servers earlier."
+  }
+}
+
+run "group_without_processor_and_network" {
+  state_key = "group_processor"
+  command   = apply
+
+  variables {
+    single        = null
+    instance_type = "m8g.xlarge"
+    group         = { subnet_ids = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"], on_abandoned_hook = "terminate" }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[0]
+    values = { availability_zone = "us-east-1a" }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[1]
+    values = { availability_zone = "us-east-1b" }
+  }
+
+  assert {
+    condition     = length(aws_launch_template.this["this"].cpu_options) == 0 && length(aws_launch_template.this["this"].enclave_options) == 0 && length(aws_launch_template.this["this"].network_performance_options) == 0 && length(aws_launch_template.this["this"].license_specification) == 0 && length(aws_launch_template.this["this"].network_interfaces[0].connection_tracking_specification) == 0 && aws_launch_template.this["this"].network_interfaces[0].primary_ipv6 == null
+    error_message = "Without the inputs the template must stay as it was."
+  }
+
+  assert {
+    condition     = aws_autoscaling_group.this["this"].suspended_processes == null && aws_autoscaling_group.this["this"].instance_lifecycle_policy[0].retention_triggers[0].terminate_hook_abandon == "terminate" && aws_autoscaling_group.this["this"].instance_refresh[0].preferences[0].standby_instances == "Ignore" && length(aws_autoscaling_policy.metric) == 0 && !aws_autoscaling_policy.cpu["this"].target_tracking_configuration[0].disable_scale_in
+    error_message = "The group must go back to its defaults."
   }
 }
 
@@ -2998,4 +3191,497 @@ run "refuses_key_of_another_region" {
   }
 
   expect_failures = [data.aws_kms_key.this]
+}
+
+run "refuses_bad_address_pool" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    single = { subnet_id = "subnet-0a1b2c3d4e5f60001", elastic_ip = { ipam_pool_id = "x" } }
+  }
+
+  expect_failures = [var.single]
+}
+
+run "refuses_address_pool_with_own_address" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    single = { subnet_id = "subnet-0a1b2c3d4e5f60001", elastic_ip = { ipam_pool_id = "ipam-pool-0123456789abcdef0", existing = { allocation_id = "eipalloc-0123456789abcdef0" } } }
+  }
+
+  expect_failures = [var.single]
+}
+
+run "refuses_stop_protection_with_stop_schedule" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    single = { subnet_id = "subnet-0a1b2c3d4e5f60001", stop_protection = true, schedule = { stop = "cron(0 19 ? * MON-FRI *)" } }
+  }
+
+  expect_failures = [var.single]
+}
+
+run "refuses_bad_bandwidth_weighting" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    single = null
+    group  = { subnet_ids = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"], bandwidth_weighting = "disks" }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[0]
+    values = { availability_zone = "us-east-1a" }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[1]
+    values = { availability_zone = "us-east-1b" }
+  }
+
+  expect_failures = [var.group]
+}
+
+run "refuses_bad_license" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    single = null
+    group  = { subnet_ids = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"], license_arns = ["lic-1"] }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[0]
+    values = { availability_zone = "us-east-1a" }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[1]
+    values = { availability_zone = "us-east-1b" }
+  }
+
+  expect_failures = [var.group]
+}
+
+run "refuses_group_that_cannot_launch" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    single = null
+    group  = { subnet_ids = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"], suspended_processes = ["Launch"] }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[0]
+    values = { availability_zone = "us-east-1a" }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[1]
+    values = { availability_zone = "us-east-1b" }
+  }
+
+  expect_failures = [var.group]
+}
+
+run "refuses_retain_without_hook" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    single = null
+    group  = { subnet_ids = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"], on_abandoned_hook = "retain" }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[0]
+    values = { availability_zone = "us-east-1a" }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[1]
+    values = { availability_zone = "us-east-1b" }
+  }
+
+  expect_failures = [var.lifecycle_hooks]
+}
+
+run "refuses_bad_abandoned_hook" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    single = null
+    group  = { subnet_ids = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"], on_abandoned_hook = "stop" }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[0]
+    values = { availability_zone = "us-east-1a" }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[1]
+    values = { availability_zone = "us-east-1b" }
+  }
+
+  expect_failures = [var.group]
+}
+
+run "refuses_initialization_rate_without_snapshot" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    data_disks = { a = { device_name = "/dev/sdf", size = 5, initialization_rate = 100 } }
+  }
+
+  expect_failures = [var.data_disks]
+}
+
+run "refuses_bad_initialization_rate" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    data_disks = { a = { device_name = "/dev/sdf", snapshot_id = "snap-0123456789abcdef0", initialization_rate = 301 } }
+  }
+
+  expect_failures = [var.data_disks]
+}
+
+run "refuses_cores_without_threads" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    cpu_options = { cores = 2 }
+  }
+
+  expect_failures = [var.cpu_options]
+}
+
+run "refuses_three_threads" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    cpu_options = { cores = 2, threads_per_core = 3 }
+  }
+
+  expect_failures = [var.cpu_options]
+}
+
+run "refuses_sev_snp_with_nested_virtualization" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    cpu_options = { sev_snp = true, nested_virtualization = true }
+  }
+
+  expect_failures = [var.cpu_options]
+}
+
+run "refuses_sev_snp_with_enclaves" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    cpu_options    = { sev_snp = true }
+    nitro_enclaves = true
+  }
+
+  expect_failures = [var.cpu_options]
+}
+
+run "refuses_empty_ipv6" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    ipv6 = {}
+  }
+
+  expect_failures = [var.ipv6]
+}
+
+run "refuses_zero_ipv6_addresses" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    ipv6 = { addresses = 0 }
+  }
+
+  expect_failures = [var.ipv6]
+}
+
+run "refuses_empty_connection_tracking" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    connection_tracking = {}
+  }
+
+  expect_failures = [var.connection_tracking]
+}
+
+run "refuses_short_tcp_tracking" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    connection_tracking = { tcp_established = 59 }
+  }
+
+  expect_failures = [var.connection_tracking]
+}
+
+run "refuses_long_udp_tracking" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    connection_tracking = { udp = 61 }
+  }
+
+  expect_failures = [var.connection_tracking]
+}
+
+run "refuses_partition_number_without_partitions" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    placement = { partition_number = 1 }
+  }
+
+  expect_failures = [var.placement]
+}
+
+run "refuses_partition_number_above_partitions" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    placement = { strategy = "partition", partition_number = 3 }
+  }
+
+  expect_failures = [var.placement]
+}
+
+run "refuses_partition_number_for_group" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    single    = null
+    group     = { subnet_ids = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"] }
+    placement = { strategy = "partition", partition_number = 1 }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[0]
+    values = { availability_zone = "us-east-1a" }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[1]
+    values = { availability_zone = "us-east-1b" }
+  }
+
+  expect_failures = [var.placement]
+}
+
+run "refuses_lead_without_forecast" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    single  = null
+    group   = { subnet_ids = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"] }
+    scaling = { forecast_lead_seconds = 60 }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[0]
+    values = { availability_zone = "us-east-1a" }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[1]
+    values = { availability_zone = "us-east-1b" }
+  }
+
+  expect_failures = [var.scaling]
+}
+
+run "refuses_lead_of_an_hour" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    single  = null
+    group   = { subnet_ids = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"] }
+    scaling = { forecast = "on", forecast_lead_seconds = 3600 }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[0]
+    values = { availability_zone = "us-east-1a" }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[1]
+    values = { availability_zone = "us-east-1b" }
+  }
+
+  expect_failures = [var.scaling]
+}
+
+run "refuses_bad_scaling_metric" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    single  = null
+    group   = { subnet_ids = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"] }
+    scaling = { metrics = { memory = { target = 70, namespace = "CWAgent", name = "mem_used_percent", period = 20 } } }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[0]
+    values = { availability_zone = "us-east-1a" }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[1]
+    values = { availability_zone = "us-east-1b" }
+  }
+
+  expect_failures = [var.scaling]
+}
+
+run "refuses_bad_standby_servers" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    single         = null
+    group          = { subnet_ids = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"] }
+    rolling_update = { standby_servers = "Refresh" }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[0]
+    values = { availability_zone = "us-east-1a" }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[1]
+    values = { availability_zone = "us-east-1b" }
+  }
+
+  expect_failures = [var.rolling_update]
+}
+
+run "refuses_cores_that_the_type_does_not_have" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    cpu_options = { cores = 4, threads_per_core = 1 }
+  }
+
+  override_data {
+    target = data.aws_ec2_instance_type.this
+    values = { supported_architectures = ["arm64"], supported_usages_classes = ["on-demand", "spot"], valid_cores = [1, 2], valid_threads_per_core = [1], supported_cpu_features = [], nitro_enclaves_support = "unsupported", bandwidth_weightings = [] }
+  }
+
+  expect_failures = [data.aws_ec2_instance_type.this]
+}
+
+run "refuses_threads_that_the_type_does_not_have" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    cpu_options = { cores = 2, threads_per_core = 2 }
+  }
+
+  override_data {
+    target = data.aws_ec2_instance_type.this
+    values = { supported_architectures = ["arm64"], supported_usages_classes = ["on-demand", "spot"], valid_cores = [1, 2], valid_threads_per_core = [1], supported_cpu_features = [], nitro_enclaves_support = "unsupported", bandwidth_weightings = [] }
+  }
+
+  expect_failures = [data.aws_ec2_instance_type.this]
+}
+
+run "refuses_sev_snp_that_the_type_does_not_have" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    cpu_options = { sev_snp = true }
+  }
+
+  override_data {
+    target = data.aws_ec2_instance_type.this
+    values = { supported_architectures = ["arm64"], supported_usages_classes = ["on-demand", "spot"], valid_cores = [1, 2], valid_threads_per_core = [1], supported_cpu_features = [], nitro_enclaves_support = "unsupported", bandwidth_weightings = [] }
+  }
+
+  expect_failures = [data.aws_ec2_instance_type.this]
+}
+
+run "refuses_enclaves_that_the_type_does_not_have" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    nitro_enclaves = true
+  }
+
+  override_data {
+    target = data.aws_ec2_instance_type.this
+    values = { supported_architectures = ["arm64"], supported_usages_classes = ["on-demand", "spot"], valid_cores = [1, 2], valid_threads_per_core = [1], supported_cpu_features = [], nitro_enclaves_support = "unsupported", bandwidth_weightings = [] }
+  }
+
+  expect_failures = [data.aws_ec2_instance_type.this]
+}
+
+run "refuses_bandwidth_weighting_that_the_type_does_not_have" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    single = null
+    group  = { subnet_ids = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"], bandwidth_weighting = "vpc-1" }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[0]
+    values = { availability_zone = "us-east-1a" }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[1]
+    values = { availability_zone = "us-east-1b" }
+  }
+
+  override_data {
+    target = data.aws_ec2_instance_type.this
+    values = { supported_architectures = ["arm64"], supported_usages_classes = ["on-demand", "spot"], valid_cores = [1, 2], valid_threads_per_core = [1], supported_cpu_features = [], nitro_enclaves_support = "unsupported", bandwidth_weightings = [] }
+  }
+
+  expect_failures = [data.aws_ec2_instance_type.this]
 }

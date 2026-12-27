@@ -71,7 +71,9 @@ resource "aws_batch_job_definition" "this" {
             allow_privilege_escalation = false
             privileged                 = false
             read_only_root_file_system = eks_properties.value.readonly_root_filesystem
-            run_as_user                = eks_properties.value.user == null ? null : tonumber(eks_properties.value.user)
+            run_as_user                = eks_properties.value.user == null ? null : tonumber(split(":", eks_properties.value.user)[0])
+            run_as_group               = eks_properties.value.user == null ? null : try(tonumber(split(":", eks_properties.value.user)[1]), null)
+            run_as_non_root            = eks_properties.value.run_as_non_root ? true : null
           }
 
           dynamic "volume_mounts" {
@@ -96,6 +98,7 @@ resource "aws_batch_job_definition" "this" {
             name = volumes.key
 
             empty_dir {
+              medium     = volumes.value.in_memory ? "Memory" : null
               size_limit = "${volumes.value.size_gib}Gi"
             }
           }

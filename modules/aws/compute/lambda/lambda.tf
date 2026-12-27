@@ -40,6 +40,9 @@ resource "aws_lambda_function" "pipeline" {
   source_kms_key_arn             = local.zip ? local.kms_key_arn : null
   tags                           = local.tags
 
+  replace_security_groups_on_destroy = local.replaces_groups ? true : null
+  replacement_security_group_ids     = local.replaces_groups ? var.network.security_group_ids_on_destroy : null
+
   ephemeral_storage {
     size = var.ephemeral_storage
   }
@@ -174,7 +177,7 @@ resource "aws_lambda_function" "terraform" {
   package_type            = local.zip ? "Zip" : "Image"
   image_uri               = try(var.code.image.uri, null)
   filename                = local.file
-  source_code_hash        = var.code.file == null ? null : filebase64sha256(var.code.file)
+  source_code_hash        = var.code.file == null || var.code.file_hash != null ? var.code.file_hash : filebase64sha256(var.code.file)
   s3_bucket               = try(var.code.s3.bucket, null)
   s3_key                  = try(var.code.s3.key, null)
   s3_object_version       = try(var.code.s3.version, null)
@@ -192,6 +195,9 @@ resource "aws_lambda_function" "terraform" {
   kms_key_arn                    = local.kms_key_arn
   source_kms_key_arn             = local.zip ? local.kms_key_arn : null
   tags                           = local.tags
+
+  replace_security_groups_on_destroy = local.replaces_groups ? true : null
+  replacement_security_group_ids     = local.replaces_groups ? var.network.security_group_ids_on_destroy : null
 
   ephemeral_storage {
     size = var.ephemeral_storage
@@ -375,4 +381,5 @@ resource "aws_lambda_invocation" "this" {
   input           = var.invocation.input
   triggers        = var.invocation.triggers
   lifecycle_scope = var.invocation.every_change ? "CRUD" : "CREATE_ONLY"
+  tenant_id       = var.invocation.tenant_id
 }

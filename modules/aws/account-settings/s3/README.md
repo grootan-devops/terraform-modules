@@ -153,6 +153,7 @@ Each entry of `storage_lens` is one dashboard. Its name is `<application>-<envir
 | A daily file in your bucket | `export.bucket` |
 | SQL over the numbers | `export.table = true`: AWS writes to its own table bucket `aws-s3` |
 | Graphs and alarms in CloudWatch | `export.cloudwatch = true`, advanced only |
+| The numbers of every folder, not only the large ones | `all_prefixes_export`, to a bucket or a table, advanced only. **Costs money** |
 
 - **AWS has no filter for single accounts.** A dashboard covers this account, or with `organization` the whole
   organization. For some accounts only, call the module in each of them.
@@ -286,7 +287,16 @@ Checked with provider 6.75.0 on 2026-12-24.
 | Publishing to AWS Billing and Cost Management | Console or AWS CLI | None |
 | Intelligent-Tiering access tier metrics | AWS CLI (`IntAccessTiers`) | None |
 
-**Not covered:** the expanded prefixes report of Storage Lens, and permissions of Lake Formation.
+### Not covered
+
+| Left out | Reason |
+| --- | --- |
+| Permissions of Lake Formation | `grants` of [`analytics/lake-formation`](../../analytics/lake-formation/README.md) |
+| `hybrid_access_enabled` of the registration | You choose one way: IAM alone, or Lake Formation |
+| `use_service_linked_role` of the registration | AWS registers table buckets with a normal role, see [S3 Tables catalog](#s3-tables-catalog) |
+| `catalog_properties`, `target_redshift_catalog` and `parameters` of the catalog | For catalogs of Redshift, and for Iceberg tables in normal buckets. S3 Tables have their own clean-up, in `storage/s3/table` |
+| `connection_type` of the catalog | The connection `aws:s3tables` says it |
+| `overwrite_child_resource_permissions_with_default` | It would take away rights that somebody gave on databases and tables |
 
 ### What Terraform does not show
 
@@ -353,7 +363,7 @@ organization, the bucket, the key and the policies are placeholders.
 | `name` | Last part of the names. | `string` | `**Required**` | Yes |
 | `tags` | More tags for dashboards, catalog, role and alerts. | `map(string)` | `{}` | No |
 | `block_public_access` | `block_public_acls`, `block_public_policy`, `ignore_public_acls`, `restrict_public_buckets`, each `true`. `null` leaves the account setting alone. | `object({...})` | `{}` | No |
-| `storage_lens` | Dashboards by label: `enabled` (`true`), `tier` (`"free"`), `advanced_metrics` (`activity`, `cost_optimization`, `data_protection`, `performance`, `status_code`), `prefix_metrics` (`min_storage_bytes_percentage` 1, `max_depth` 5, `delimiter` `/`), `organization` (`arn`), `include` or `exclude` (`bucket_arns`, `regions`), `export` (`bucket` with `arn`, `account_id`, `prefix`, `format` `Parquet` or `CSV`; `table`; `cloudwatch`). | `map(object({...}))` | `{}` | No |
+| `storage_lens` | Dashboards by label: `enabled` (`true`), `tier` (`"free"`), `advanced_metrics` (`activity`, `cost_optimization`, `data_protection`, `performance`, `status_code`), `prefix_metrics` (`min_storage_bytes_percentage` 1, `max_depth` 5, `delimiter` `/`), `organization` (`arn`), `include` or `exclude` (`bucket_arns`, `regions`), `export` (`bucket` with `arn`, `account_id`, `prefix`, `format` `Parquet` or `CSV`; `table`; `cloudwatch`), `all_prefixes_export` (`bucket` and `table` as in `export`, `delimiter`). | `map(object({...}))` | `{}` | No |
 | `encryption` | Encryption of the exports: `customer_key` or `aws_key`. | `string` | `"customer_key"` | No |
 | `kms_key_arn` | Key ARN. Needed while a dashboard exports to a bucket or a table with `customer_key`, not allowed otherwise. | `string` | `null` | No |
 | `s3_tables_catalog` | `create` (`false`), `external_engine_access` (`false`), `lake_formation` (`create`, `role`, `kms_key_arns`, `managed_policy_arns`, `permissions_boundary_arn`). | `object({...})` | `{}` | No |
@@ -403,9 +413,10 @@ The module has several main resources and some calls create none of them, so the
 
 - **Use an account without public buckets and without an S3 integration of S3 Tables.** At the end the Block Public
   Access of the account is removed: set it again by hand if the account had it.
-- It uses an advanced dashboard for a short time, which costs money.
+- It uses an advanced dashboard with the report of every folder for a short time, which costs money. The dashboard covers only an empty bucket of the test, so this is little.
 - The table bucket `aws-s3` and the service-linked role of Storage Lens can stay. The KMS key stays for 7 days.
-- It does not test the export to your own bucket.
+- It checks that AWS takes `all_prefixes_export` to a bucket and to a table with the key of AWS. It does not wait for the first report, which takes up to 48 hours, so it does not show that the policy
+  of the bucket is right. It does not test `export.bucket`, and no export with your own key.
 - It does not work where an `S3_POLICY` applies, or in a Region without a Storage Lens home.
 
 ## AWS References

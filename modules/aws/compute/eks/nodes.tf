@@ -30,12 +30,51 @@ resource "aws_launch_template" "node" {
       ebs {
         encrypted             = tostring(each.value.encryption != "off")
         kms_key_id            = each.value.disk_key
+        snapshot_id           = block_device_mappings.value.snapshot
         volume_size           = block_device_mappings.value.size
         volume_type           = each.value.disk.type
         iops                  = each.value.disk.iops
         throughput            = each.value.disk.throughput
         delete_on_termination = "true"
       }
+    }
+  }
+
+  dynamic "capacity_reservation_specification" {
+    for_each = each.value.capacity_reservation[*]
+
+    content {
+      capacity_reservation_target {
+        capacity_reservation_id                 = capacity_reservation_specification.value.id
+        capacity_reservation_resource_group_arn = capacity_reservation_specification.value.resource_group_arn
+      }
+    }
+  }
+
+  dynamic "cpu_options" {
+    for_each = each.value.cpu[*]
+
+    content {
+      core_count            = cpu_options.value.cores
+      threads_per_core      = cpu_options.value.threads_per_core
+      nested_virtualization = cpu_options.value.nested_virtualization ? "enabled" : null
+    }
+  }
+
+  dynamic "credit_specification" {
+    for_each = each.value.cpu_credits[*]
+
+    content {
+      cpu_credits = credit_specification.value
+    }
+  }
+
+  dynamic "placement" {
+    for_each = each.value.placement[*]
+
+    content {
+      group_name = placement.value.group_name
+      tenancy    = placement.value.tenancy
     }
   }
 
@@ -77,11 +116,28 @@ resource "aws_eks_node_group" "this" {
   }
 
   update_config {
-    max_unavailable_percentage = each.value.update_percent
+    max_unavailable            = each.value.update_count
+    max_unavailable_percentage = each.value.update_count == null ? each.value.update_percent : null
+    update_strategy            = each.value.update_strategy
   }
 
   node_repair_config {
-    enabled = each.value.repair
+    enabled                                 = each.value.repair
+    max_parallel_nodes_repaired_count       = each.value.repair_settings.parallel_count
+    max_parallel_nodes_repaired_percentage  = each.value.repair_settings.parallel_percent
+    max_unhealthy_node_threshold_count      = each.value.repair_settings.stop_above_count
+    max_unhealthy_node_threshold_percentage = each.value.repair_settings.stop_above_percent
+
+    dynamic "node_repair_config_overrides" {
+      for_each = each.value.repair_settings.rules
+
+      content {
+        node_monitoring_condition = node_repair_config_overrides.value.condition
+        node_unhealthy_reason     = node_repair_config_overrides.value.reason
+        min_repair_wait_time_mins = node_repair_config_overrides.value.wait_minutes
+        repair_action             = node_repair_config_overrides.value.action
+      }
+    }
   }
 
   dynamic "taint" {

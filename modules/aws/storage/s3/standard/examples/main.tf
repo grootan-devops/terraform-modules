@@ -382,6 +382,16 @@ module "logs" {
   log_source_accounts = ["444455556666"]
 }
 
+module "contracts" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/s3/standard?ref=<version>"
+
+  application = "shop"
+  environment = "prod"
+  name        = "contracts"
+  kms_key_arn = module.kms.arn
+  object_lock = { mode = "GOVERNANCE", days = 30, event_hold = { days = 7 } }
+}
+
 module "waf_logs" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/s3/standard?ref=<version>"
 
@@ -404,6 +414,17 @@ module "downloads" {
   name        = "downloads"
   encryption  = "aws_key"
   public_read = { paths = ["public/*"] }
+
+  files = {
+    "public/prices.json" = { content = jsonencode({ currency = "EUR" }), cache_control = "max-age=300" }
+
+    "public/countries.json" = {
+      content_base64      = base64gzip(jsonencode(["AT", "DE"]))
+      content_encoding    = "gzip"
+      content_disposition = "attachment; filename=countries.json"
+      content_language    = "en"
+    }
+  }
 }
 
 output "uploads_bucket" {

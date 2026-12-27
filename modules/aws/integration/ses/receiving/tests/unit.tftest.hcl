@@ -240,6 +240,11 @@ run "defaults" {
   command = apply
 
   assert {
+    condition     = output.rule_set_arn == aws_mailmanager_rule_set.this.arn
+    error_message = "The output must name the rule set."
+  }
+
+  assert {
     condition     = aws_mailmanager_ingress_point.this.name == "shop-prod-inbox" && aws_mailmanager_ingress_point.this.type == "OPEN" && aws_mailmanager_ingress_point.this.tls_policy == "REQUIRED" && aws_mailmanager_ingress_point.this.status_to_update == "ACTIVE" && length(aws_mailmanager_ingress_point.this.ingress_point_configuration) == 0 && aws_mailmanager_ingress_point.this.network_configuration[0].public_network_configuration[0].ip_type == "IPV4" && length(aws_mailmanager_ingress_point.this.network_configuration[0].private_network_configuration) == 0 && aws_mailmanager_ingress_point.this.rule_set_id == "rs-0123456789abcdef" && aws_mailmanager_ingress_point.this.traffic_policy_id == "tp-0123456789abcdef"
     error_message = "The endpoint must be open, need TLS and use the rules and policy of this module."
   }

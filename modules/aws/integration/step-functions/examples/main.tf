@@ -345,6 +345,47 @@ module "order_flow" {
   }
 }
 
+module "cleanup_role" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
+
+  application      = "shop"
+  environment      = "prod"
+  name             = "cleanup"
+  trusted_services = ["states.amazonaws.com"]
+
+  inline_policies = {
+    delete-orders = {
+      statements = {
+        DeleteOrders = { actions = ["dynamodb:DeleteItem"], resources = [local.table_arn] }
+      }
+    }
+  }
+}
+
+module "cleanup" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/step-functions?ref=<version>"
+
+  application = "shop"
+  environment = "prod"
+  name        = "cleanup"
+  encryption  = "aws_key"
+  role        = { arn = module.cleanup_role.arn }
+
+  definition = jsonencode({
+    QueryLanguage = "JSONata"
+    StartAt       = "DeleteOrder"
+
+    States = {
+      DeleteOrder = {
+        Type      = "Task"
+        Resource  = "arn:aws:states:::dynamodb:deleteItem"
+        Arguments = { TableName = "shop-prod-orders", Key = { id = { S = "{% $states.input.id %}" } } }
+        End       = true
+      }
+    }
+  })
+}
+
 module "shop_role" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
 

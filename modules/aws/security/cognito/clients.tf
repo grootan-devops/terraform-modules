@@ -137,6 +137,7 @@ resource "aws_cognito_managed_user_pool_client" "this" {
   supported_identity_providers = concat(each.value.cognito_users ? ["COGNITO"] : [], [for label in each.value.identity_providers : local.provider_names[label]])
   access_token_validity        = each.value.access_token_minutes
   id_token_validity            = each.value.id_token_minutes
+  refresh_token_validity       = each.value.refresh_token_days
 
   token_validity_units {
     access_token  = "minutes"

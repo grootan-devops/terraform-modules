@@ -169,13 +169,14 @@ module "jobs" {
       spot               = true
     }
     servers = {
-      runs_on            = "ec2"
-      subnet_ids         = module.vpc.subnet_ids["private"]
-      security_group_ids = [module.security_group.id]
-      max_vcpus          = 128
-      instance_types     = ["c7i", "m7i"]
-      root_disk          = { size = 100, iops = 4000, throughput = 250 }
-      update             = { wait_minutes = 120 }
+      runs_on             = "ec2"
+      subnet_ids          = module.vpc.subnet_ids["private"]
+      security_group_ids  = [module.security_group.id]
+      max_vcpus           = 128
+      instance_types      = ["c7i", "m7i"]
+      detailed_monitoring = true
+      root_disk           = { size = 100, iops = 4000, throughput = 250 }
+      update              = { wait_minutes = 120 }
     }
     cluster = {
       runs_on            = "eks"
@@ -250,8 +251,11 @@ module "jobs" {
     training = {
       image           = "111122223333.dkr.ecr.eu-west-1.amazonaws.com/shop/training:1.1.0"
       runs_on         = "eks"
+      memory_mib      = 8192
       service_account = "training"
-      user            = "1000"
+      user            = "1000:1000"
+      run_as_non_root = true
+      volumes         = { shared-memory = { path = "/dev/shm", size_gib = 2, in_memory = true } }
     }
   }
 
@@ -280,9 +284,58 @@ module "jobs" {
     }
   }
 
+  execution_policy_arns    = ["arn:aws:iam::111122223333:policy/company-baseline"]
+  secrets_kms_key_arns     = ["arn:aws:kms:eu-west-1:111122223333:key/11111111-1111-4111-8111-111111111111"]
+  server_policy_arns       = ["arn:aws:iam::111122223333:policy/company-baseline"]
+  session_manager          = false
+  start_policy_arns        = ["arn:aws:iam::111122223333:policy/company-baseline"]
+  permissions_boundary_arn = "arn:aws:iam::111122223333:policy/company-boundary"
+
+  execution_inline_policies = {
+    fill-image-cache = jsonencode({
+      Version = "2012-10-17"
+      Statement = [{
+        Effect   = "Allow"
+        Action   = ["ecr:BatchImportUpstreamImage"]
+        Resource = ["arn:aws:ecr:eu-west-1:111122223333:repository/docker-hub/*"]
+      }]
+    })
+  }
+
   dead_letter_queue = { arn = module.failed_starts.arn, kms_key_arn = module.kms.arn }
   logs              = { retention_in_days = 30 }
 
   alarms = { create = true, sns_topic_arn = module.alerts.arn, thresholds = { reports_long_jobs = 3600000 } }
   alerts = { failed = { sns_topic_arn = module.alerts.arn, job_queues = ["reports", "heavy"] } }
+}
+
+module "jobs_with_own_roles" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/compute/batch?ref=<version>"
+
+  application = "shop"
+  environment = "dev"
+  name        = "reports"
+  encryption  = "aws_key"
+
+  execution_role = { arn = "arn:aws:iam::111122223333:role/shop-dev-start-containers" }
+  server_role    = { arn = "arn:aws:iam::111122223333:role/shop-dev-ecs-servers" }
+
+  compute_environments = {
+    servers = {
+      runs_on            = "ec2"
+      subnet_ids         = module.vpc.subnet_ids["private"]
+      security_group_ids = [module.security_group.id]
+      max_vcpus          = 4
+    }
+  }
+
+  job_queues = { reports = { compute_environments = ["servers"] } }
+
+  job_definitions = {
+    daily = {
+      image   = "111122223333.dkr.ecr.eu-west-1.amazonaws.com/shop/reports:1.4.0"
+      runs_on = "ec2"
+      role    = { arn = "arn:aws:iam::111122223333:role/shop-dev-reports" }
+    }
+  }
 }

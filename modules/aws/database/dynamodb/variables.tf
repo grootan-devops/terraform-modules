@@ -190,7 +190,7 @@ variable "local_indexes" {
 }
 
 variable "capacity" {
-  description = "How the table handles load. mode on_demand (default) scales by itself and costs per request; max_read_units and max_write_units limit it and the cost, and -1 takes a limit away again. mode provisioned costs per hour and is for steady load: read and write are { min, max, target_percent = 70 }, and auto scaling moves between min and max. For a fixed number set min and max to the same. schedules in read and write set another min and max at the time in expression, such as cron(0 7 ? * MON-FRI *), in timezone, by a label of yours."
+  description = "How the table handles load. mode on_demand (default) scales by itself and costs per request; max_read_units and max_write_units limit it and the cost, and -1 takes a limit away again. mode provisioned costs per hour and is for steady load: read and write are { min, max, target_percent = 70 }, and auto scaling moves between min and max. wait_after_adding_seconds and wait_after_removing_seconds (0 to 3600) are pauses before the next change of the same kind; null does not wait. For a fixed number set min and max to the same. schedules in read and write set another min and max at the time in expression, such as cron(0 7 ? * MON-FRI *), in timezone, by a label of yours, and only between start_time and end_time when you set them, such as 2026-11-20T00:00:00Z."
   type = object({
     mode            = optional(string, "on_demand")
     max_read_units  = optional(number, null)
@@ -199,22 +199,34 @@ variable "capacity" {
       min            = number
       max            = number
       target_percent = optional(number, 70)
+
+      wait_after_adding_seconds   = optional(number)
+      wait_after_removing_seconds = optional(number)
+
       schedules = optional(map(object({
         expression = string
         timezone   = optional(string, "UTC")
         min        = number
         max        = number
+        start_time = optional(string)
+        end_time   = optional(string)
       })), {})
     }), null)
     write = optional(object({
       min            = number
       max            = number
       target_percent = optional(number, 70)
+
+      wait_after_adding_seconds   = optional(number)
+      wait_after_removing_seconds = optional(number)
+
       schedules = optional(map(object({
         expression = string
         timezone   = optional(string, "UTC")
         min        = number
         max        = number
+        start_time = optional(string)
+        end_time   = optional(string)
       })), {})
     }), null)
   })
@@ -239,6 +251,16 @@ variable "capacity" {
   validation {
     condition     = alltrue(flatten([for scaling in [var.capacity.read, var.capacity.write] : [for label, item in try(scaling.schedules, {}) : try(can(regex("^[a-z0-9]+(-[a-z0-9]+)*$", label)) && length(label) <= 64 && can(regex("^(cron|rate|at)[(].+[)]$", item.expression)) && can(regex("^[A-Za-z0-9_+/-]{1,50}$", item.timezone)) && floor(item.min) == item.min && floor(item.max) == item.max && item.min <= item.max && item.min >= 1, false)]]))
     error_message = "capacity.read.schedules and capacity.write.schedules need labels of lowercase letters, digits and single -, expression cron(...), rate(...) or at(...), a timezone such as Europe/Berlin, and whole numbers min and max from 1. Got ${jsonencode({ read = try(var.capacity.read.schedules, null), write = try(var.capacity.write.schedules, null) })}."
+  }
+
+  validation {
+    condition     = alltrue(flatten([for scaling in [var.capacity.read, var.capacity.write] : [for seconds in(scaling == null ? [] : [scaling.wait_after_adding_seconds, scaling.wait_after_removing_seconds]) : seconds == null ? true : floor(seconds) == seconds && seconds >= 0 && seconds <= 3600]]))
+    error_message = "capacity.read and capacity.write take whole numbers from 0 to 3600 in wait_after_adding_seconds and wait_after_removing_seconds."
+  }
+
+  validation {
+    condition     = alltrue(flatten([for scaling in [var.capacity.read, var.capacity.write] : [for item in values(try(scaling.schedules, {})) : try(alltrue([for time in [item.start_time, item.end_time] : time == null ? true : can(timeadd(time, "0s"))]) && (item.start_time == null || item.end_time == null ? true : timecmp(item.start_time, item.end_time) < 0), false)]]))
+    error_message = "capacity.read.schedules and capacity.write.schedules take start_time and end_time such as 2026-11-20T00:00:00Z, with start_time before end_time."
   }
 
   validation {
@@ -626,5 +648,39 @@ variable "alerts" {
   validation {
     condition     = alltrue([for alert in values(var.alerts) : try(length(alert.events) > 0 && length(setsubtract(alert.events, ["backup_changed", "changed", "deleted", "policy_changed"])) == 0, false)])
     error_message = "alerts[*].events takes deleted, backup_changed, policy_changed and changed, at least one. Got ${jsonencode({ for label, alert in var.alerts : label => try(alert.events, null) })}."
+  }
+}
+
+variable "items" {
+  description = "Small and important items that belong to the infrastructure, such as a mapping, by your own label. Each is JSON from jsonencode({...}) with the keys of the table. Values are text, numbers, true or false, null, and lists or maps of these. Terraform sets these attributes back at each apply, and taking an entry away deletes the item. They are in the Terraform state: no secrets and no personal data."
+  type        = map(string)
+  default     = {}
+  nullable    = false
+
+  validation {
+    condition     = alltrue([for text in values(var.items) : can(keys(jsondecode(text)))])
+    error_message = "Each entry of items must be one JSON object, from jsonencode({...}). Wrong: ${join(", ", [for label, text in var.items : label if !can(keys(jsondecode(text)))])}."
+  }
+
+  validation {
+    condition     = alltrue([for text in values(var.items) : length(text) <= 300000])
+    error_message = "items has an entry with more than 300,000 characters. AWS allows 400 KB for an item, and such data does not belong into Terraform."
+  }
+
+  validation {
+    condition = alltrue([for text in values(var.items) : alltrue([for key in concat([var.partition_key], var.sort_key == null ? [] : [var.sort_key]) :
+      try(can(regex(key.type == "S" ? "^\".+\"$" : key.type == "N" ? "^-?[0-9]" : "^$", jsonencode(jsondecode(text)[key.name]))), false)
+    ])])
+    error_message = "Each entry of items needs a value for ${join(" and ", concat([var.partition_key.name], var.sort_key == null ? [] : [var.sort_key.name]))}: text for type S, and a number without quotes for type N. Tables with a binary key take no items."
+  }
+
+  validation {
+    condition     = length(distinct([for text in values(var.items) : try(jsonencode([jsondecode(text)[var.partition_key.name], var.sort_key == null ? null : jsondecode(text)[var.sort_key.name]]), text)])) == length(var.items)
+    error_message = "Two entries of items have the same key. They would overwrite each other."
+  }
+
+  validation {
+    condition     = alltrue(flatten([for text in values(var.items) : [for value in try(values(jsondecode(text)), []) : try([for part in value : !can(regex("^[\\[{]", jsonencode(part)))], [true])]]))
+    error_message = "items takes lists and maps only one level deep. Let the app write items with deeper data, or keep that part as text with jsonencode."
   }
 }

@@ -13,6 +13,24 @@ provider "aws" {
   region = "eu-west-1"
 }
 
+provider "aws" {
+  alias  = "management"
+  region = "eu-west-1"
+
+  assume_role {
+    role_arn = "arn:aws:iam::444455556666:role/terraform"
+  }
+}
+
+provider "aws" {
+  alias  = "partner"
+  region = "eu-west-1"
+
+  assume_role {
+    role_arn = "arn:aws:iam::777788889999:role/terraform"
+  }
+}
+
 module "kms" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
 
@@ -62,12 +80,28 @@ module "alerts" {
   }
 }
 
+module "delegation" {
+  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/guardduty?ref=<version>"
+  providers = { aws = aws.management }
+
+  application                = "shop"
+  environment                = "prod"
+  name                       = "delegation"
+  delegated_admin_account_id = "111122223333"
+}
+
 module "guardduty" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/guardduty?ref=<version>"
 
   application = "shop"
   environment = "prod"
   name        = "main"
+  tags        = { Team = "security" }
+
+  enabled                  = true
+  update_minutes           = 15
+  permissions_boundary_arn = "arn:aws:iam::111122223333:policy/boundary"
+
   features = {
     s3_events          = true
     ec2_malware        = true
@@ -93,6 +127,10 @@ module "guardduty" {
     partner = { location = "s3://shop-prod-lists/bad-addresses.txt" }
   }
 
+  trusted_ip_lists = {
+    offices = { location = "s3://shop-prod-lists/offices.txt" }
+  }
+
   malware_scans = {
     uploads = { bucket_name = "shop-prod-uploads", prefixes = ["incoming/"], kms_key_arn = module.kms.arn }
   }
@@ -102,5 +140,37 @@ module "guardduty" {
     features    = { s3_events = true }
   }
 
+  members = {
+    partner = { account_id = "777788889999", email = "aws@example.com", invite = true, message = "Please let our security team watch this account" }
+  }
+
   alerts = { security = { sns_topic_arn = module.alerts.arn } }
+}
+
+module "partner" {
+  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/guardduty?ref=<version>"
+  providers = { aws = aws.partner }
+
+  application            = "shop"
+  environment            = "prod"
+  name                   = "partner"
+  accept_invitation_from = "111122223333"
+}
+
+module "app_scan" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/guardduty?ref=<version>"
+
+  application          = "shop"
+  environment          = "dev"
+  name                 = "app"
+  create_detector      = false
+  existing_detector_id = "0123456789abcdef0123456789abcdef"
+
+  filters = {
+    test-servers = { criteria = { "resource.instanceDetails.tags.value" = { equals = ["test"] } } }
+  }
+
+  malware_scans = {
+    uploads = { bucket_name = "shop-dev-uploads" }
+  }
 }

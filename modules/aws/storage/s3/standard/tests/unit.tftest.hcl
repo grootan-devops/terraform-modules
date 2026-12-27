@@ -1231,6 +1231,95 @@ run "object_lock_without_default" {
   }
 }
 
+run "object_lock_event_hold" {
+  command = plan
+
+  variables {
+    object_lock = { mode = "GOVERNANCE", event_hold = { years = 7 } }
+  }
+
+  assert {
+    condition     = aws_s3_bucket_object_lock_configuration.this[0].rule[0].default_retention[0].default_event_hold[0].years == 7 && aws_s3_bucket_object_lock_configuration.this[0].rule[0].default_retention[0].default_event_hold[0].days == null && aws_s3_bucket_object_lock_configuration.this[0].rule[0].default_retention[0].days == null && aws_s3_bucket_object_lock_configuration.this[0].rule[0].default_retention[0].years == null && aws_s3_bucket_object_lock_configuration.this[0].rule[0].default_retention[0].mode == "GOVERNANCE"
+    error_message = "A file must stay locked until it is released."
+  }
+}
+
+run "object_lock_event_hold_with_days" {
+  command = plan
+
+  variables {
+    object_lock = { mode = "COMPLIANCE", years = 1, event_hold = { days = 365 } }
+  }
+
+  assert {
+    condition     = aws_s3_bucket_object_lock_configuration.this[0].rule[0].default_retention[0].default_event_hold[0].days == 365 && aws_s3_bucket_object_lock_configuration.this[0].rule[0].default_retention[0].years == 1
+    error_message = "Both times must reach the bucket."
+  }
+}
+
+run "object_lock_without_event_hold" {
+  command = plan
+
+  variables {
+    object_lock = { mode = "GOVERNANCE", days = 1 }
+  }
+
+  assert {
+    condition     = length(aws_s3_bucket_object_lock_configuration.this[0].rule[0].default_retention[0].default_event_hold) == 0
+    error_message = "Without event_hold files have a fixed time."
+  }
+}
+
+run "refuses_event_hold_without_mode" {
+  command = plan
+
+  variables {
+    object_lock = { event_hold = { days = 1 } }
+  }
+
+  expect_failures = [var.object_lock]
+}
+
+run "refuses_event_hold_without_time" {
+  command = plan
+
+  variables {
+    object_lock = { mode = "GOVERNANCE", event_hold = {} }
+  }
+
+  expect_failures = [var.object_lock]
+}
+
+run "refuses_event_hold_with_both" {
+  command = plan
+
+  variables {
+    object_lock = { mode = "GOVERNANCE", event_hold = { days = 1, years = 1 } }
+  }
+
+  expect_failures = [var.object_lock]
+}
+
+run "refuses_event_hold_too_long" {
+  command = plan
+
+  variables {
+    object_lock = { mode = "GOVERNANCE", event_hold = { years = 101 } }
+  }
+
+  expect_failures = [var.object_lock]
+}
+
+run "refuses_event_hold_above_days" {
+  command = plan
+
+  variables {
+    object_lock = { mode = "GOVERNANCE", days = 6, event_hold = { days = 7 } }
+  }
+
+  expect_failures = [var.object_lock]
+}
+
 run "object_lock_days" {
   command = plan
 
@@ -2677,4 +2766,139 @@ run "access_grants_wrong_policy" {
   }
 
   expect_failures = [var.access_grants]
+}
+
+run "files" {
+  command = apply
+
+  variables {
+    files = {
+      "settings/prices.json" = { content = "{}", cache_control = "no-cache", metadata = { owner = "shop" } }
+      "notes/README.MD"      = { source = "versions.tf" }
+      "made/later.zip"       = { source = "not-there-yet.zip", source_hash = "abc" }
+      "own/type"             = { content = "a", content_type = "text/x-own" }
+      "own/other"            = { content = "a" }
+    }
+  }
+
+  assert {
+    condition     = { for path, file in aws_s3_object.this : path => file.content_type } == { "settings/prices.json" = "application/json", "notes/README.MD" = "text/markdown", "made/later.zip" = "application/zip", "own/type" = "text/x-own", "own/other" = "application/octet-stream" }
+    error_message = "The type must follow the end of the path."
+  }
+
+  assert {
+    condition     = aws_s3_object.this["notes/README.MD"].source_hash == filemd5("versions.tf") && aws_s3_object.this["made/later.zip"].source_hash == "abc" && aws_s3_object.this["settings/prices.json"].content == "{}" && aws_s3_object.this["settings/prices.json"].cache_control == "no-cache" && aws_s3_object.this["settings/prices.json"].metadata == tomap({ owner = "shop" })
+    error_message = "Content, checksum and settings must reach the file."
+  }
+
+  assert {
+    condition     = length(output.file_versions) == 5
+    error_message = "Each file must have its version in the output."
+  }
+}
+
+run "file_from_base64" {
+  command = plan
+
+  variables {
+    files = {
+      "a.json" = { content_base64 = "YQ==", content_encoding = "gzip", content_disposition = "attachment", content_language = "de" }
+      "b.json" = { content = "b" }
+    }
+  }
+
+  assert {
+    condition     = aws_s3_object.this["a.json"].content_base64 == "YQ==" && aws_s3_object.this["a.json"].content == null && aws_s3_object.this["a.json"].content_encoding == "gzip" && aws_s3_object.this["a.json"].content_disposition == "attachment" && aws_s3_object.this["a.json"].content_language == "de"
+    error_message = "Packed files need their headers."
+  }
+
+  assert {
+    condition     = aws_s3_object.this["b.json"].content_base64 == null && aws_s3_object.this["b.json"].content_encoding == null && aws_s3_object.this["b.json"].content_disposition == null && aws_s3_object.this["b.json"].content_language == null
+    error_message = "A plain file has none of them."
+  }
+}
+
+run "refuses_file_with_text_and_base64" {
+  command = plan
+
+  variables {
+    files = { a = { content = "a", content_base64 = "YQ==" } }
+  }
+
+  expect_failures = [var.files]
+}
+
+run "files_off_again" {
+  command = apply
+
+  variables {
+    files = null
+  }
+
+  assert {
+    condition     = length(aws_s3_object.this) == 0
+    error_message = "Without files there must be none."
+  }
+}
+
+run "refuses_file_path" {
+  command = plan
+
+  variables {
+    files = { "/a" = { content = "a" } }
+  }
+
+  expect_failures = [var.files]
+}
+
+run "refuses_file_without_content" {
+  command = plan
+
+  variables {
+    files = { a = {} }
+  }
+
+  expect_failures = [var.files]
+}
+
+run "refuses_file_with_both" {
+  command = plan
+
+  variables {
+    files = { a = { content = "a", source = "versions.tf" } }
+  }
+
+  expect_failures = [var.files]
+}
+
+run "refuses_file_metadata" {
+  command = plan
+
+  variables {
+    files = { a = { content = "a", metadata = { Owner = "a" } } }
+  }
+
+  expect_failures = [var.files]
+}
+
+run "refuses_files_with_object_lock" {
+  command = plan
+
+  variables {
+    files       = { a = { content = "a" } }
+    object_lock = {}
+  }
+
+  expect_failures = [var.files]
+}
+
+run "refuses_files_that_retention_deletes" {
+  command = plan
+
+  variables {
+    files     = { a = { content = "a" } }
+    retention = { delete_after_days = 3 }
+  }
+
+  expect_failures = [var.files]
 }

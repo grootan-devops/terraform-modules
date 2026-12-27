@@ -85,7 +85,7 @@ run "services" {
         volumes      = { data = { ebs = { size_gib = 1 } } }
         mounts       = { data = { path = "/data" } }
         copies       = { min = 1, max = 2 }
-        scaling      = { forecast = "watch" }
+        scaling      = { forecast = "watch", forecast_lead_seconds = 600, only_add = true }
         release      = { type = "blue_green", keep_old_minutes = 0, wait_until_done = true, hooks = { check = { stages = ["before_traffic"], pause = { timeout_minutes = 1, on_timeout = "continue" } } } }
       }
       worker = {
@@ -109,6 +109,11 @@ run "services" {
     condition     = length(aws_appautoscaling_policy.queue["worker"].alarm_arns) == 2
     error_message = "AWS must accept the expression for a queue with 0 copies."
   }
+
+  assert {
+    condition     = startswith(aws_appautoscaling_policy.forecast["web"].arn, "arn:") && startswith(aws_appautoscaling_policy.cpu["web"].arn, "arn:")
+    error_message = "AWS must accept the forecast with its lead time, and scaling that only adds copies."
+  }
 }
 
 run "new_release_and_schedules" {
@@ -129,7 +134,7 @@ run "new_release_and_schedules" {
         volumes   = { data = { ebs = { size_gib = 1 } } }
         mounts    = { data = { path = "/data" } }
         copies    = { min = 1, max = 2 }
-        scaling   = { schedules = { yearly = { expression = "cron(0 0 1 1 ? *)", min = 1, max = 1 } } }
+        scaling   = { paused = true, schedules = { yearly = { expression = "cron(0 0 1 1 ? *)", start_time = "2040-01-01T00:00:00Z", end_time = "2042-01-01T00:00:00Z", min = 1, max = 1 } } }
         release   = { wait_until_done = true }
       }
     }
@@ -144,6 +149,29 @@ run "new_release_and_schedules" {
     condition     = aws_appautoscaling_target.scheduled["web"].min_capacity == 1 && aws_appautoscaling_target.scheduled["web"].max_capacity == 2
     error_message = "The target for schedules must take over."
   }
+
+  assert {
+    condition     = aws_appautoscaling_target.scheduled["web"].suspended_state[0].scheduled_scaling_suspended && startswith(aws_appautoscaling_scheduled_action.this["web/yearly"].arn, "arn:")
+    error_message = "The scaling must be paused, and AWS must accept a schedule with a start and an end."
+  }
+}
+
+run "setup_servers" {
+  state_key = "own_servers"
+
+  module {
+    source = "../ec2"
+  }
+
+  variables {
+    name               = "servers"
+    tags               = { AmazonECSManaged = "true" }
+    instance_type      = "t4g.small"
+    encryption         = "aws_key"
+    security_group_ids = [run.setup_security_group.id]
+    scaling            = { cpu = 0 }
+    group              = { subnet_ids = run.setup_vpc.subnet_ids["public"], min_size = 0, max_size = 1, wait_for_capacity = "0" }
+  }
 }
 
 run "servers" {
@@ -154,12 +182,39 @@ run "servers" {
     network         = { subnet_ids = run.setup_vpc.subnet_ids["public"], security_group_ids = [run.setup_security_group.id] }
     cluster         = { container_insights = "basic", shell_logs = true }
     managed_servers = { general = { subnet_ids = run.setup_vpc.subnet_ids["public"], security_group_ids = [run.setup_security_group.id], public_ips = true, idle_seconds = 0 } }
-    daemons         = { agent = { image = "public.ecr.aws/docker/library/busybox:stable", command = ["sleep", "3600"] } }
-    services        = {}
+    own_servers     = { fleet = { auto_scaling_group_arn = run.setup_servers.arn } }
+
+    daemons = {
+      agent = {
+        image                = "public.ecr.aws/docker/library/busybox:stable"
+        command              = ["sleep", "3600"]
+        drop_capabilities    = ["ALL"]
+        temp_folders         = { "/tmp" = 16 }
+        limits               = { nofile = { soft = 1024, hard = 4096 } }
+        stop_timeout_seconds = 10
+        restart              = { after_seconds = 60, ignored_exit_codes = [0] }
+      }
+    }
+
+    services = {
+      jobs = {
+        image     = "public.ecr.aws/docker/library/busybox:stable"
+        command   = ["sleep", "3600"]
+        capacity  = { fleet = {} }
+        placement = { pack_by = "memory", only_on = ["attribute:ecs.instance-type =~ t4g.*"] }
+        copies    = { min = 0, max = 1 }
+        scaling   = { queue = { name = "sbx-ecs-none", messages_per_copy = 1 } }
+      }
+    }
   }
 
   assert {
     condition     = aws_ecs_daemon.this["agent"].status == "ACTIVE" && startswith(output.arn, "arn:")
     error_message = "AWS must accept the managed servers and the daemon."
+  }
+
+  assert {
+    condition     = aws_ecs_daemon_task_definition.this["agent"].status == "ACTIVE" && startswith(output.service_arns["jobs"], "arn:")
+    error_message = "AWS must accept the limits of the daemon, and the placement of the service on own servers."
   }
 }

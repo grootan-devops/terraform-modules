@@ -265,8 +265,11 @@ what no rule matches stays with the sender.
 | Policy tables (routing by port or protocol) | A second way to route, instead of the route tables |
 | `dynamic_routing` of a peering | AWS says that a peering takes only static routes |
 | Default route tables | Always off, so that a new attachment reaches nothing by accident |
-| Flow logs to S3 or Firehose, or for one attachment | Use `aws_flow_log` with the `id` of the hub |
-| Your own format of the flow logs | The default format already has every field up to version 6 |
+| Flow logs to S3 or Firehose (`destination_options`, `deliver_cross_account_role`), or for one attachment | Use `aws_flow_log` with the `id` of the hub |
+| Your own format of the flow logs (`log_format`) | The default format already has every field up to version 6 |
+| `vpc_id`, `subnet_id`, `eni_id`, `regional_nat_gateway_id`, `traffic_type` of the flow logs | For flow logs of a VPC. See `network/vpc` |
+| `tag_field_specification` | It adds tags of servers and network interfaces to the logs of a VPC. It needs an own format |
+| `replace_existing_association` | It takes an attachment out of another route table without asking. Here no attachment has a table by default |
 
 ### What this module cannot set
 

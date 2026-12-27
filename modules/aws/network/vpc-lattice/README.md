@@ -350,8 +350,14 @@ them into `other_services` or `other_resources`.
 
 ### Not covered
 
-- **Whole address ranges** (type `CIDR`). They need an endpoint of type `Tunnel` in the VPC of the client, which
+- **Whole address ranges** (type `CIDR`, `cidr_resource`). They need an endpoint of type `Tunnel` in the VPC of the client, which
   `network/vpc-endpoint` does not have.
+- **Several answers for one name**: `weighted_routing_policy`, `latency_routing_policy`, `failover_routing_policy`, `geolocation_routing_policy`,
+  `geoproximity_routing_policy`, `cidr_routing_policy` and `multivalue_answer_routing_policy` of the DNS records, with their `set_identifier` and
+  `health_check_id`. The module makes one plain record for each own name. For more leave the zone out here, and make the records with
+  [`network/route53/zone`](../route53/zone/README.md). To share requests between versions use the weights in `forward`.
+- **Taking over a DNS record that exists** (`allow_overwrite`). It could replace a record of another app without a message.
+- `service_arn` of a listener. It names the same service as `service_identifier`, which the module sets.
 
 ### What this module cannot set
 

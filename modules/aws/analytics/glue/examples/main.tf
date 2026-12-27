@@ -154,9 +154,19 @@ module "glue" {
       location     = "${local.files}/audit/"
       columns      = [{ name = "job", type = "string", required = true }, { name = "ended_at", type = "timestamptz" }]
       partition_by = [{ column = "ended_at", transform = "month" }]
+      sort_by      = [{ column = "job", direction = "asc", nulls = "last" }]
+      key_columns  = ["job"]
       properties   = { "write.parquet.compression-codec" = "zstd" }
-      optimize     = { enabled = true, snapshot_days = 7, keep_snapshots = 3, orphan_days = 7 }
       kms_key      = { arn = module.kms.arn }
+
+      optimize = {
+        enabled        = true
+        snapshot_days  = 7
+        keep_snapshots = 3
+        orphan_days    = 7
+        every_hours    = 48
+        compaction     = { strategy = "sort", min_files = 50, min_deletes = 10 }
+      }
     }
   }
 
@@ -194,7 +204,7 @@ module "glue" {
       on_change        = "update"
       on_delete        = "log"
       new_folders_only = false
-      jdbc             = [{ connection = "shop-db", path = "shop/public/%", exclude = ["tmp_*"] }]
+      jdbc             = [{ connection = "shop-db", path = "shop/public/%", exclude = ["tmp_*"], metadata = ["COMMENTS"] }]
     }
 
     partner-files = {
@@ -220,17 +230,20 @@ module "glue" {
     }
 
     silver = {
-      description    = "Cleans, removes duplicates and checks the quality. Bad rows go to quarantine"
-      script         = "${local.code}/silver.py"
-      workers        = 10
-      retries        = 1
-      python_modules = ["pandera==0.27.0"]
-      python_files   = ["${local.code}/shared.zip"]
+      description        = "Cleans, removes duplicates and checks the quality. Bad rows go to quarantine"
+      script             = "${local.code}/silver.py"
+      workers            = 10
+      retries            = 1
+      late_after_minutes = 45
+      python_modules     = ["pandera==0.27.0"]
+      python_files       = ["${local.code}/shared.zip"]
 
       arguments = {
         "--quarantine" = "${local.files}/quarantine/"
         "--rules"      = "shop-prod-lake-orders"
       }
+
+      fixed_arguments = { "--environment" = "prod" }
 
       access = {
         write_s3      = ["${module.files.arn}/quarantine/"]
@@ -324,7 +337,7 @@ module "glue" {
   alerts = {
     data-team = {
       sns_topic_arn = module.alerts.arn
-      events        = ["job_failed", "job_timeout", "crawler_failed", "quality_failed"]
+      events        = ["job_failed", "job_timeout", "job_late", "crawler_failed", "quality_failed"]
       enabled       = true
     }
   }

@@ -13,6 +13,24 @@ provider "aws" {
   region = "eu-west-1"
 }
 
+provider "aws" {
+  alias  = "management"
+  region = "eu-west-1"
+
+  assume_role {
+    role_arn = "arn:aws:iam::444455556666:role/terraform"
+  }
+}
+
+provider "aws" {
+  alias  = "partner"
+  region = "eu-west-1"
+
+  assume_role {
+    role_arn = "arn:aws:iam::777788889999:role/terraform"
+  }
+}
+
 module "kms" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
 
@@ -62,12 +80,25 @@ module "alerts" {
   }
 }
 
+module "macie_admin" {
+  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/macie?ref=<version>"
+  providers = { aws = aws.management }
+
+  application                = "shop"
+  environment                = "prod"
+  name                       = "main"
+  enabled                    = false
+  delegated_admin_account_id = "111122223333"
+}
+
 module "macie" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/macie?ref=<version>"
 
   application    = "shop"
   environment    = "prod"
   name           = "main"
+  tags           = { Team = "security" }
+  update_minutes = 60
   results_export = { bucket_name = module.results.ready.name, kms_key_arn = module.kms.arn, prefix = "macie" }
 
   data_identifiers = {
@@ -94,6 +125,16 @@ module "macie" {
       every          = "month"
       sample_percent = 20
     }
+
+    public = {
+      bucket_access    = ["public"]
+      bucket_sharing   = ["external"]
+      bucket_accounts  = ["111122223333", "555566667777"]
+      skip_buckets     = ["shop-prod-website"]
+      skip_object_tags = { Kind = "marketing" }
+      every            = "month"
+      on_day           = 15
+    }
   }
 
   filters = {
@@ -105,5 +146,24 @@ module "macie" {
 
   organization = { auto_enable = true }
 
+  members = {
+    orders  = { account_id = "555566667777", email = "orders@example.com" }
+    partner = { account_id = "777788889999", email = "partner@example.com", invite = true, message = "Please accept, so that we can look for personal data together." }
+  }
+
   alerts = { security = { sns_topic_arn = module.alerts.arn } }
+
+  depends_on = [module.macie_admin]
+}
+
+module "macie_partner" {
+  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/macie?ref=<version>"
+  providers = { aws = aws.partner }
+
+  application            = "partner"
+  environment            = "prod"
+  name                   = "main"
+  accept_invitation_from = "111122223333"
+
+  depends_on = [module.macie]
 }

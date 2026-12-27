@@ -49,6 +49,8 @@ resource "aws_efs_mount_target" "this" {
   subnet_id       = each.value
   security_groups = var.security_group_ids
   ip_address_type = { ipv4 = "IPV4_ONLY", ipv6 = "IPV6_ONLY", dualstack = "DUAL_STACK" }[var.ip_type]
+  ip_address      = try(var.fixed_ips[each.key].ipv4, null)
+  ipv6_address    = try(var.fixed_ips[each.key].ipv6, null)
 }
 
 resource "aws_efs_access_point" "this" {

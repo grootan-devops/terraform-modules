@@ -22,6 +22,12 @@ output "dns_records" {
   value       = local.dns_records
 }
 
+output "rule_set_arn" {
+  description = "ARN of the rule set, to send its log to another place with observability/cloudwatch/export."
+  type        = string
+  value       = aws_mailmanager_rule_set.this.arn
+}
+
 output "archive_arn" {
   description = "ARN of the archive, to archive also the mail that you send. null without archive."
   type        = string

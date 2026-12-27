@@ -2,6 +2,8 @@ resource "aws_ec2_client_vpn_endpoint" "this" {
   description                   = local.rendered_name
   server_certificate_arn        = var.server_certificate_arn
   client_cidr_block             = var.client_cidr
+  endpoint_ip_address_type      = var.ip_types.endpoint
+  traffic_ip_address_type       = var.ip_types.traffic
   split_tunnel                  = var.split_tunnel
   transport_protocol            = var.transport_protocol
   vpn_port                      = var.vpn_port

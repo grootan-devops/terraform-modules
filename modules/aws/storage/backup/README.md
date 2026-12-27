@@ -103,8 +103,10 @@ Each plan has one schedule named `daily` until you write your own. All fields ar
 ### What is backed up
 
 - `tags`: a resource must have **all** of them. A new resource with the tags is in from the next backup.
+- `tags_like`: the same with `*` in the value, such as `{ Backup = "daily*" }`. Upper and lower case count.
 - `arns`: these resources, or a pattern such as `arn:aws:dynamodb:*:*:table/shop-*`.
-- With both, everything from `tags` and everything from `arns` is backed up. `except` leaves out some of them.
+- With both, everything from `tags` and everything from `arns` is backed up. `except` leaves out some ARNs. `except_tags`, and `except_tags_like` with `*`, leave out resources with this value of a tag. **AWS describes this only for [resources that have tags](https://docs.aws.amazon.com/aws-backup/latest/devguide/API_Conditions.html): one without any tag may get no backup.** Tag everything, or name such a resource in `arns` of a plan without `except_tags`.
+- For "one tag or the other" write two plans.
 
 Modules such as `database/dsql` and `storage/s3/standard` can also add themselves: `backup = { plan_id = module.backup.plan_ids["daily"], role_arn = module.backup.role_arn }`.
 **Buckets need `include_s3 = true` here**, also those that a tag selects, that join this way or that an EKS cluster uses. Without it each of their backups fails.
@@ -138,10 +140,18 @@ policy_statements = {
 
 The output waits for the report plan, so the first apply works. With a key of yours the role also needs `kms:GenerateDataKey` in the key policy, which you can add only after the role exists.
 
+**The whole organization in one report:** in the management account, or one with [delegated rights](https://docs.aws.amazon.com/aws-backup/latest/devguide/manage-cross-account.html), set `accounts = ["ROOT"]`, or single `accounts` or
+`organization_units`. `regions = ["*"]` takes all Regions, then only as `CSV`. The report about `compliance` is always about one account.
+
+### A key of yours for the air-gapped vault
+
+By default a key that AWS owns encrypts it, and AWS recommends that. If your rules want a key of yours, set `air_gapped_vault.kms_key`. **Take a key of another account**, best in an organization only for recovery: whoever
+destroys the key destroys the backups, and a key in the same account falls with it. The key can never be changed: another one makes a new vault, and taking `kms_key` away changes nothing. [Key policy of AWS](https://docs.aws.amazon.com/aws-backup/latest/devguide/logicallyairgappedvault.html).
+
 ### Restore tests
 
 A backup that nobody has restored may not work. `restore_tests` restores the newest one, waits `keep_hours`, and deletes the copy.
-**You pay a [fixed price](https://aws.amazon.com/backup/pricing/) for each resource in each test**, the restored GB, and the copy while it runs. By default a test takes every resource of its type: name a few in `arns`.
+**You pay a [fixed price](https://aws.amazon.com/backup/pricing/) for each resource in each test**, the restored GB, and the copy while it runs. By default a test takes every resource of its type: name a few in `arns`, or choose them with `tags` and `except_tags`. To change a test from `arns` to `tags`, also give it a new name: Terraform keeps the old ARNs otherwise.
 A restored database or server needs a network: give it in `settings`, such as `{ dbSubnetGroupName = "..." }`. The names are in the
 [AWS list](https://docs.aws.amazon.com/aws-backup/latest/devguide/restore-testing-inferred-metadata.html).
 
@@ -164,18 +174,29 @@ Checked with provider 6.75.0 on 2026-12-24.
 | Approval by several people for an air-gapped vault | Console or CLI | Turn it on first with `multi_party_approval` of `account-settings/backup` |
 | Legal hold | Console or CLI | Set it only when a lawyer asks |
 
-`aws_backup_vault_notifications` is left out: it knows only one topic for each vault. `alerts` can send to many topics.
+### Not covered
+
+| Left out | Reason |
+| --- | --- |
+| `aws_backup_vault_notifications` | It knows only one topic for each vault. `alerts` can send to many topics |
+| `target_logically_air_gapped_backup_vault_arn` of a schedule | `air_gapped` makes a copy instead. With the argument, AWS keeps some backups only in the air-gapped vault, where `restore_tests` do not look |
+| `selection_tag` | It takes a resource with any one of the tags. Two plans do the same and are easier to read |
+| `exclude_vaults` of a restore test | The tests look only into the vault of this module |
+| `compliance_resource_ids` of a check | A check of one single resource. Give it a tag, and use `audit.only_tags` |
 
 ## Security & Compliance Guardrails
 
 - The role trusts only AWS Backup, and gets the restore policy only with `restore_tests` and the S3 policies only with `include_s3`.
 - The policies of AWS for this role reach all resources of the account. AWS has no smaller ones; `permissions_boundary_arn` can limit them.
+- With `air_gapped_vault.kms_key` the role may also use this key, only through AWS Backup.
 - A schedule that does not fit `lock` fails at plan. In AWS each backup would fail.
 
 ### Key policy
 
 The key must let the role use it. A key of `security/kms` does: it leaves the decision to IAM. For copies from another account, that account needs `kms:Decrypt`, `kms:DescribeKey`, `kms:GenerateDataKey`, `kms:ReEncrypt*` and
 `kms:CreateGrant` on the key of the vault that gets them.
+
+The key in `air_gapped_vault.kms_key` must allow the backup role `kms:Encrypt`, `kms:Decrypt`, `kms:ReEncrypt*`, `kms:GenerateDataKey*`, `kms:DescribeKey` and `kms:CreateGrant`, and the role that runs Terraform `kms:DescribeKey` and `kms:CreateGrant`.
 
 Some services, such as EBS and RDS, keep the key of the resource for the backup. For a copy to another account this must be a key of yours, **and its key policy must allow the account that gets the copy**: `kms:DescribeKey`, `kms:Encrypt`,
 `kms:Decrypt`, `kms:ReEncrypt*`, `kms:GenerateDataKey*`, and `kms:CreateGrant` with `kms:GrantIsForAWSResource`.
@@ -221,6 +242,22 @@ Some services, such as EBS and RDS, keep the key of the resource for the backup.
 2. Restore it in the console or with `aws backup start-restore-job`. AWS makes a **new** resource. The role needs `restore_tests` or the policy `AWSBackupServiceRolePolicyForRestores` in `managed_policy_arns`.
 3. Check the data, then point the application to the new resource, and import it into Terraform.
 
+### Sandbox test
+
+`tests/sandbox` has two files. How to run them: [module standard, file 07](../../../../docs/module-standard/07-verification-and-rollout.md#run-the-sandbox-test).
+
+| File | What it does |
+| --- | --- |
+| `integration.tftest.hcl` | A key, a bucket for reports, and a vault with a plan that chooses by tags and ARNs, restore tests, an air-gapped vault with your key, reports about several Regions and alarms. Then only the vault, with its policy and a lock |
+| `audit.tftest.hcl` | The checks of `audit` for one tag, then for some types |
+
+- **`audit.tftest.hcl` needs AWS Config, which must record in the Region.** Otherwise leave it out with `-filter=tests/sandbox/integration.tftest.hcl`.
+- No resource fits the plan, so there is no backup. AWS Config and the checks cost a little. A run over 03:00 or 05:00 UTC changes nothing.
+- The Region must have air-gapped vaults, and `us-east-1` and `eu-west-1` must be on in the account.
+- Not covered: `reports.accounts` and `organization_units`, which need the management account of an organization; a key of another account for the air-gapped vault; a lock with
+  `compliance`, which can never be removed; `malware_scan`; a real backup, copy or restore; and a report that arrives, because the bucket has no policy for it.
+- The KMS key stays in "Pending deletion" for 7 days. The roles that AWS makes for AWS Backup and its reports stay in the account.
+
 ## Requirements & Providers
 
 | Name | Version |
@@ -234,9 +271,11 @@ Checked on 2026-12-24: no resource is deprecated in provider 6.75.0. The sandbox
 
 The code: [`examples/main.tf`](examples/main.tf).
 
-Databases every day with a copy in another Region, a second backup each day for the air-gapped vault and one a month for a year, files every week, a lock that can be removed, a restore test, alarms and alerts.
+1. `backup`: databases every day with a copy in another Region, a second backup each day for the air-gapped vault and one a month for a year, files every week, servers by a tag with `*`, a lock that can be removed, a restore test, checks, reports, a scan for malware, alarms and alerts.
+2. `spare_vault`: the vault for the copies. Another account may copy into it too.
+3. `warehouse_plans`: only plans, for a vault and a role that exist.
 
-These cannot be combined: `existing_vault` with `lock`, `accept_copies_from` or `force_delete`; `lock` with `force_delete`; `role` with `managed_policy_arns`, `permissions_boundary_arn` or `include_s3`; `continuous` with more than 35 days.
+These cannot be combined: `existing_vault` with `lock`, `accept_copies_from` or `force_delete`; `lock` with `force_delete`; `role` with `managed_policy_arns`, `permissions_boundary_arn` or `include_s3`; `continuous` with more than 35 days; `arns` with `tags` in a restore test; `only_tags` with `only_types`.
 
 ## Inputs Specification
 
@@ -249,16 +288,16 @@ These cannot be combined: `existing_vault` with `lock`, `accept_copies_from` or 
 | `encryption` | `customer_key` or `aws_key`. **A change makes a new vault.** | `string` | `"customer_key"` | No |
 | `kms_key_arn` | Your key for the vault. With `existing_vault`, the key of that vault. | `string` | `null` | With `customer_key` |
 | `existing_vault` | `{ arn }` of a vault to use in place of a new one. | `object({...})` | `null` | No |
-| `plans` | Name to `{ schedules, resources = { tags, arns, except } }`. See [Schedules](#schedules). | `map(object({...}))` | `{}` | No |
+| `plans` | Name to `{ schedules, resources = { tags, tags_like, arns, except, except_tags, except_tags_like } }`. See [Schedules](#schedules). | `map(object({...}))` | `{}` | No |
 | `timezone` | Time zone of every `at`. | `string` | `"Etc/UTC"` | No |
 | `lock` | `{ mode = "governance", min_days, max_days, grace_days = 3, cannot_be_undone = false }`. | `object({...})` | `null` | No |
 | `stop_manual_deletion` | Nobody deletes backups by hand. | `bool` | `true` | No |
 | `may_delete` | ARNs of roles and users that still may. | `list(string)` | `[]` | No |
 | `accept_copies_from` | Label to `{ account_id }` or `{ organization_id }`. | `map(object({...}))` | `{}` | No |
-| `air_gapped_vault` | `{ min_days = 7, max_days = 35 }`. | `object({...})` | `null` | No |
-| `restore_tests` | Name to `{ resource_type, every = "week", at = "05:00", on_weekday, on_day, arns = ["*"], from_last_days = 30, keep_hours = 1, continuous = false, settings = {} }`. | `map(object({...}))` | `{}` | No |
-| `reports` | `{ bucket_name, prefix, formats = ["CSV"], about = ["backups", "copies", "restores"] }`. | `object({...})` | `null` | No |
-| `audit` | `{ keep_days = 35, last_backup_hours = 24, in_a_plan = true, encrypted = true, no_manual_deletion = true, locked = false, other_region = false, other_account = false }`. **Paid**, needs AWS Config. | `object({...})` | `null` | No |
+| `air_gapped_vault` | `{ min_days = 7, max_days = 35, kms_key = { arn } }`. | `object({...})` | `null` | No |
+| `restore_tests` | Name to `{ resource_type, every = "week", at = "05:00", on_weekday, on_day, arns = ["*"], tags = {}, except_tags = {}, from_last_days = 30, keep_hours = 1, continuous = false, settings = {} }`. | `map(object({...}))` | `{}` | No |
+| `reports` | `{ bucket_name, prefix, formats = ["CSV"], about = ["backups", "copies", "restores"], accounts = [], organization_units = [], regions = [] }`. | `object({...})` | `null` | No |
+| `audit` | `{ keep_days = 35, last_backup_hours = 24, in_a_plan = true, encrypted = true, no_manual_deletion = true, locked = false, other_region = false, other_account = false, only_tags = {}, only_types = [] }`. The last two limit the checks to some resources. **Paid**, needs AWS Config. | `object({...})` | `null` | No |
 | `role` | `{ arn }` of your own role. | `object({...})` | `null` | No |
 | `include_s3` | The role may back up S3 buckets. Needed for each plan with a bucket. | `bool` | `false` | No |
 | `managed_policy_arns` | More policies for the role of the module. | `list(string)` | `[]` | No |

@@ -110,7 +110,8 @@ EventBridge are legacy: this module replaces them.
 | `universal` | None | `universal`, needed | JSON, the parameters of the API call |
 
 - `input` can have `<aws.scheduler.scheduled-time>`, `<aws.scheduler.schedule-arn>`, `<aws.scheduler.execution-id>` and
-  `<aws.scheduler.attempt-number>`. AWS fills them in.
+  `<aws.scheduler.attempt-number>`. AWS fills them in, also inside `jsonencode`: the module turns `\u003c` back into `<` for them.
+- **A FIFO queue drops a message with the same text for 5 minutes.** For a schedule that runs more often, put `<aws.scheduler.scheduled-time>` into `input`.
 - `kms_key_arn` in `target` is the key of the queue, topic or stream. The role may then use it.
 - **ECS** needs the execution role and the task role of the task definition in `pass_role_arns`, or the task does not start.
 
@@ -323,7 +324,8 @@ after its run. The rights of the role have at most 10,240 characters: for very m
 ### Sandbox test
 
 `tests/sandbox` creates four schedules with your key: a queue every minute, a topic, the `default` event bus and a universal target. Then it goes back
-to one schedule with the key of AWS. It does not test ECS, another account, or if the messages arrive. The KMS key stays for 7 days. How to run it:
+to one schedule with the key of AWS. The texts have the placeholders of AWS, such as `<aws.scheduler.execution-id>`, in `jsonencode` and in a plain text, and the test checks
+that AWS keeps them. It cannot see that a message has the real value in their place. It does not test ECS, another account, or if the messages arrive. The KMS key stays for 7 days. How to run it:
 [Run the sandbox test](../../../../../docs/module-standard/07-verification-and-rollout.md#run-the-sandbox-test).
 
 ### AWS references

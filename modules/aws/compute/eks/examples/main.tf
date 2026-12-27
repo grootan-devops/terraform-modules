@@ -198,3 +198,66 @@ module "cluster" {
   alarms = { create = true, sns_topic_arn = module.alerts.arn, thresholds = { api_errors = 10 } }
   alerts = { cluster = { sns_topic_arn = module.alerts.arn } }
 }
+
+module "firewall_access" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/security-group?ref=<version>"
+
+  application = "shop"
+  environment = "test"
+  name        = "control-plane"
+  vpc_id      = module.vpc.id
+  ingress     = { tools = { cidr_ipv4 = "10.0.16.0/20", from_port = 443, to_port = 443, description = "Kubernetes API for the tools" } }
+}
+
+module "test_cluster" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/compute/eks?ref=<version>"
+
+  application = "shop"
+  environment = "test"
+  name        = "main"
+
+  kubernetes_version       = "1.36"
+  extended_support         = true
+  subnet_ids               = module.vpc.subnet_ids["private"]
+  security_group_ids       = [module.firewall_access.id]
+  ip_family                = "ipv4"
+  service_cidr             = "172.20.0.0/16"
+  encryption               = "aws_key"
+  deletion_protection      = false
+  session_manager          = false
+  permissions_boundary_arn = "arn:aws:iam::111122223333:policy/shop-boundary"
+
+  access = {
+    admins = {
+      principal_arn = "arn:aws:iam::111122223333:role/aws-reserved/sso.amazonaws.com/eu-west-1/AWSReservedSSO_PlatformAdmin_0123456789abcdef"
+      permissions   = { cluster_admin = [] }
+    }
+  }
+
+  oidc_provider = {
+    name           = "company"
+    issuer_url     = "https://login.example.com"
+    client_id      = "kubernetes"
+    username_claim = "email"
+    groups_claim   = "groups"
+  }
+
+  node_role          = { managed_policy_arns = ["arn:aws:iam::aws:policy/CloudWatchAgentServerPolicy"] }
+  cluster_autoscaler = { namespace = "autoscaler", service_account = "cluster-autoscaler" }
+
+  node_groups = {
+    main = {
+      instance_types  = ["t4g.large"]
+      cpu_credits     = "standard"
+      update_count    = 1
+      repair_settings = { parallel_count = 1, stop_above_percent = 50 }
+    }
+  }
+
+  capabilities = {
+    argocd = {
+      identity_center_arn = "arn:aws:sso:::instance/ssoins-0123456789abcdef"
+      admins              = { groups = ["a1b2c3d4-5678-90ab-cdef-111122223333"] }
+    }
+  }
+}

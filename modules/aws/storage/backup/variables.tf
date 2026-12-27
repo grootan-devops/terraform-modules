@@ -98,7 +98,7 @@ variable "existing_vault" {
 }
 
 variable "plans" {
-  description = "What to back up and when, by a name. schedules: every day (default), hour, week, month or year, at a time such as 03:00 (default), keep_days (35), and cold_after_days for cheap storage, at least 90 days before the end. on_weekday (SUN), on_day (1) and in_month (1) choose the day, or cron sets everything. Two schedules of a plan must not overlap between at and at + start_within_minutes (480), or AWS makes only the backup with the longer keep_days. continuous = true lets you go back to any second, for at most 35 days; AWS Backup then owns the automatic backups of RDS and Aurora. copy_to makes copies in other vaults, by a label: vault_arn, keep_days and cold_after_days. resources: tags, which must all match, and arns, or both together; except leaves some out."
+  description = "What to back up and when, by a name. schedules: every day (default), hour, week, month or year, at a time such as 03:00 (default), keep_days (35), and cold_after_days for cheap storage, at least 90 days before the end. on_weekday (SUN), on_day (1) and in_month (1) choose the day, or cron sets everything. Two schedules of a plan must not overlap between at and at + start_within_minutes (480), or AWS makes only the backup with the longer keep_days. continuous = true lets you go back to any second, for at most 35 days; AWS Backup then owns the automatic backups of RDS and Aurora. copy_to makes copies in other vaults, by a label: vault_arn, keep_days and cold_after_days. resources: tags, which must all match, and arns, or both together. tags_like is the same with * in the value, such as { Backup = \"daily*\" }. except leaves out ARNs, and except_tags and except_tags_like those with one of these values."
   type = map(object({
     schedules = optional(map(object({
       every                 = optional(string, "day")
@@ -121,9 +121,12 @@ variable "plans" {
       })), {})
     })), { daily = {} })
     resources = object({
-      tags   = optional(map(string), {})
-      arns   = optional(list(string), [])
-      except = optional(list(string), [])
+      tags             = optional(map(string), {})
+      tags_like        = optional(map(string), {})
+      arns             = optional(list(string), [])
+      except           = optional(list(string), [])
+      except_tags      = optional(map(string), {})
+      except_tags_like = optional(map(string), {})
     })
   }))
   default  = {}
@@ -135,8 +138,13 @@ variable "plans" {
   }
 
   validation {
-    condition     = length([for key, value in var.plans : key if length(value.resources.tags) + length(value.resources.arns) == 0]) == 0
-    error_message = "plans[*].resources needs tags or arns. Invalid keys: ${join(", ", [for key, value in var.plans : key if length(value.resources.tags) + length(value.resources.arns) == 0])}."
+    condition     = length([for key, value in var.plans : key if length(value.resources.tags) + length(value.resources.tags_like) + length(value.resources.arns) == 0]) == 0
+    error_message = "plans[*].resources needs tags, tags_like or arns. Invalid keys: ${join(", ", [for key, value in var.plans : key if length(value.resources.tags) + length(value.resources.tags_like) + length(value.resources.arns) == 0])}."
+  }
+
+  validation {
+    condition     = length([for key, value in var.plans : key if !alltrue(flatten([for tags in [value.resources.tags_like, value.resources.except_tags_like] : [for text in values(tags) : try(strcontains(text, "*"), false)]]))]) == 0
+    error_message = "plans[*].resources.tags_like and except_tags_like need a * in each value, such as daily*. For an exact value use tags or except_tags. Invalid keys: ${join(", ", [for key, value in var.plans : key if !alltrue(flatten([for tags in [value.resources.tags_like, value.resources.except_tags_like] : [for text in values(tags) : try(strcontains(text, "*"), false)]]))])}."
   }
 
   validation {
@@ -274,10 +282,11 @@ variable "accept_copies_from" {
 }
 
 variable "air_gapped_vault" {
-  description = "A second vault that is always locked and separate from your account, against ransomware, for schedules with air_gapped = true. min_days (7) and max_days (35) are the limits for keep_days there. It cannot be deleted while it has backups."
+  description = "A second vault that is always locked and separate from your account, against ransomware, for schedules with air_gapped = true. min_days (7) and max_days (35) are the limits for keep_days there. It cannot be deleted while it has backups. kms_key = { arn } encrypts it with your key, best one of another account; null uses a key that AWS owns, which AWS recommends. The key can never be changed: another one makes a new vault."
   type = object({
     min_days = optional(number, 7)
     max_days = optional(number, 35)
+    kms_key  = optional(object({ arn = string }))
   })
   default = null
 
@@ -285,10 +294,15 @@ variable "air_gapped_vault" {
     condition     = try(var.air_gapped_vault == null ? true : var.air_gapped_vault.min_days >= 7 && var.air_gapped_vault.max_days >= var.air_gapped_vault.min_days && var.air_gapped_vault.max_days <= 36500, false)
     error_message = "air_gapped_vault.min_days must be 7 or more, and max_days not less, at most 36500."
   }
+
+  validation {
+    condition     = try(var.air_gapped_vault.kms_key, null) == null ? true : can(regex("^arn:aws[a-z-]*:kms:[a-z0-9-]+:[0-9]{12}:key/(mrk-[0-9a-f]{32}|[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12})$", var.air_gapped_vault.kms_key.arn))
+    error_message = "air_gapped_vault.kms_key.arn must be the ARN of a KMS key, not an alias."
+  }
 }
 
 variable "restore_tests" {
-  description = "Tests that restore a backup by themselves, check it and delete the copy, by a name. PAID for each resource that is tested, for the restored GB, and like the real resource while the copy runs. resource_type such as Aurora, DynamoDB, EBS, EC2, EFS, RDS or S3; every week (default), day or month, at, on_weekday and on_day; arns (all by default); from_last_days (30); keep_hours (1) before it is deleted; and settings, such as the subnet group of a database."
+  description = "Tests that restore a backup by themselves, check it and delete the copy, by a name. PAID for each resource that is tested, for the restored GB, and like the real resource while the copy runs. resource_type such as Aurora, DynamoDB, EBS, EC2, EFS, RDS or S3; every week (default), day or month, at, on_weekday and on_day; arns (all by default), or tags, which must all match, and except_tags; from_last_days (30); keep_hours (1) before it is deleted; and settings, such as the subnet group of a database."
   type = map(object({
     resource_type  = string
     every          = optional(string, "week")
@@ -296,6 +310,8 @@ variable "restore_tests" {
     on_weekday     = optional(string, "SUN")
     on_day         = optional(number, 1)
     arns           = optional(list(string), ["*"])
+    tags           = optional(map(string), {})
+    except_tags    = optional(map(string), {})
     from_last_days = optional(number, 30)
     keep_hours     = optional(number, 1)
     continuous     = optional(bool, false)
@@ -315,18 +331,27 @@ variable "restore_tests" {
   }
 
   validation {
+    condition     = length([for key, value in var.restore_tests : key if length(value.arns) > 30 || (length(value.tags) + length(value.except_tags) > 0 && (length(value.arns) != 1 || !contains(value.arns, "*")))]) == 0
+    error_message = "restore_tests take either arns, at most 30, or tags and except_tags. Invalid keys: ${join(", ", [for key, value in var.restore_tests : key if length(value.arns) > 30 || (length(value.tags) + length(value.except_tags) > 0 && (length(value.arns) != 1 || !contains(value.arns, "*")))])}."
+  }
+
+  validation {
     condition     = var.include_s3 || var.role != null || length(var.managed_policy_arns) > 0 || length([for key, value in var.restore_tests : key if value.resource_type == "S3"]) == 0
     error_message = "restore_tests with resource_type S3 need include_s3 = true: without it the role has no right on buckets, and every test fails. Keys with S3: ${join(", ", [for key, value in var.restore_tests : key if value.resource_type == "S3"])}."
   }
 }
 
 variable "reports" {
-  description = "Daily reports in a bucket: bucket_name (this bucket needs a policy for reports_role_arn, see the README), prefix, formats CSV or JSON, and about: backups, copies, restores, and with audit also compliance."
+  description = "Daily reports in a bucket: bucket_name (this bucket needs a policy for reports_role_arn, see the README), prefix, formats CSV or JSON, and about: backups, copies, restores, and with audit also compliance. In the management account of the organization, or one with delegated rights, accounts (IDs, or ROOT for all) and organization_units add other accounts. regions adds other Regions, * for all. compliance is always about this account and Region only."
   type = object({
     bucket_name = string
     prefix      = optional(string, null)
     formats     = optional(set(string), ["CSV"])
     about       = optional(set(string), ["backups", "copies", "restores"])
+
+    accounts           = optional(set(string), [])
+    organization_units = optional(set(string), [])
+    regions            = optional(set(string), [])
   })
   default = null
 
@@ -339,10 +364,20 @@ variable "reports" {
     condition     = try(var.reports == null ? true : !contains(var.reports.about, "compliance"), false) || var.audit != null
     error_message = "reports about compliance need audit."
   }
+
+  validation {
+    condition     = try(var.reports == null ? true : alltrue([for account in var.reports.accounts : can(regex("^([0-9]{12}|ROOT)$", account))]) && alltrue([for unit in var.reports.organization_units : can(regex("^ou-[0-9a-z]{4,32}-[a-z0-9]{8,32}$", unit))]) && alltrue([for region in var.reports.regions : can(regex("^([a-z]{2}(-[a-z]+)+-[0-9]|[*])$", region))]), false)
+    error_message = "reports.accounts must be IDs with 12 digits or ROOT, organization_units look like ou-ab12-c3d4e5f6, and regions are names such as eu-west-1, or *."
+  }
+
+  validation {
+    condition     = try(var.reports == null ? true : !contains(var.reports.formats, "JSON") || (length(var.reports.regions) <= 1 && !contains(var.reports.regions, "*")), false)
+    error_message = "reports about more than one Region can only be CSV."
+  }
 }
 
 variable "audit" {
-  description = "Checks every day if your backups follow the rules. Needs AWS Config in the Region, and is PAID for each check. keep_days (35) is the shortest time, last_backup_hours (24) the oldest age of the newest backup. in_a_plan, encrypted, no_manual_deletion, locked, other_region and other_account turn on single checks."
+  description = "Checks every day if your backups follow the rules. Needs AWS Config in the Region, and is PAID for each check. keep_days (35) is the shortest time, last_backup_hours (24) the oldest age of the newest backup. in_a_plan, encrypted, no_manual_deletion, locked, other_region and other_account turn on single checks. By default they look at every resource of the account: only_tags, one tag, or only_types, such as [\"RDS\", \"S3\"], limits last_backup_hours, in_a_plan, locked, other_region and other_account."
   type = object({
     keep_days          = optional(number, 35)
     last_backup_hours  = optional(number, 24)
@@ -352,12 +387,19 @@ variable "audit" {
     locked             = optional(bool, false)
     other_region       = optional(bool, false)
     other_account      = optional(bool, false)
+    only_tags          = optional(map(string), {})
+    only_types         = optional(set(string), [])
   })
   default = null
 
   validation {
     condition     = try(var.audit == null ? true : var.audit.keep_days >= 1 && var.audit.last_backup_hours >= 1 && var.audit.last_backup_hours <= 744, false)
     error_message = "audit.keep_days must be 1 or more, and last_backup_hours from 1 to 744."
+  }
+
+  validation {
+    condition     = try(var.audit == null ? true : length(var.audit.only_tags) <= 1 && (length(var.audit.only_tags) == 0 || length(var.audit.only_types) == 0) && alltrue([for value in values(var.audit.only_tags) : length(value) > 0]) && alltrue([for type in var.audit.only_types : can(regex("^[A-Za-z][A-Za-z0-9 ]+$", type))]), false)
+    error_message = "audit takes one tag with a value in only_tags, or only_types such as RDS and S3, and not both."
   }
 }
 

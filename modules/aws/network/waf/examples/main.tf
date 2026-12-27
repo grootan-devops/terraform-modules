@@ -80,13 +80,21 @@ module "waf" {
   blocked_countries  = ["KP"]
   ip_sets            = { office = ["203.0.113.0/24", "2001:db8::/32"] }
   own_rules_capacity = 500
-  token_domains      = ["example.com"]
-  block_page         = { body = "<h1>Not allowed</h1>" }
+  block_page         = { body = "<h1>Not allowed</h1>", headers = { Cache-Control = "no-store" } }
+
+  token_domains       = ["example.com"]
+  token_valid_seconds = { captcha = 600, challenge = 900 }
+  captcha_key_domains = ["shop.example.com"]
+
+  hidden_data = {
+    login   = { field = "header", keys = ["authorization", "x-api-key"] }
+    session = { field = "cookie", keys = ["session"], hash = true }
+  }
 
   managed_rules = {
     ip_reputation    = {}
     known_bad_inputs = {}
-    common           = { actions = { NoUserAgent_HEADER = "count" } }
+    common           = { actions = { NoUserAgent_HEADER = "count" }, except_paths = ["/health"] }
     sql_database     = {}
     php              = { count_only = true }
   }
@@ -107,10 +115,11 @@ module "waf" {
       ]
     }
     count-tools = {
-      priority   = 20
-      action     = "count"
-      labels     = ["tool"]
-      conditions = [{ field = "header:user-agent", compare = "contains", values = ["curl", "python"] }]
+      priority       = 20
+      action         = "count"
+      labels         = ["tool"]
+      insert_headers = { visitor = "tool" }
+      conditions     = [{ field = "header:user-agent", compare = "contains", values = ["curl", "python"] }]
     }
     no-tools-at-checkout = {
       priority = 30
@@ -136,6 +145,36 @@ module "waf" {
   }
 }
 
+module "partner_api_waf" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/waf?ref=<version>"
+
+  application      = "shop"
+  environment      = "prod"
+  name             = "partner-api"
+  association_arns = { api = "arn:aws:apigateway:eu-west-1::/restapis/a1b2c3d4e5/stages/live" }
+  default_action   = "block"
+  only_countries   = ["AT", "DE"]
+  client_ip_header = "X-Forwarded-For"
+  ip_sets          = { partners = ["198.51.100.0/24"] }
+  block_page       = { body = "{\"message\":\"Not allowed\"}", content_type = "APPLICATION_JSON", for_default_action = true }
+
+  rules = {
+    partners = {
+      priority       = 10
+      action         = "allow"
+      insert_headers = { partner = "yes" }
+      conditions     = [{ field = "ip", values = ["partners"] }]
+    }
+  }
+
+  rule_groups = {
+    shop = { arn = module.waf.own_rule_group_arn, priority = 500, actions = { count-tools = "block" } }
+  }
+
+  encryption = "aws_key"
+  logs       = { create = true, retention_in_days = 3 }
+}
+
 module "cloudfront_waf" {
   source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/waf?ref=<version>"
   providers = { aws = aws.us_east_1 }
@@ -145,9 +184,15 @@ module "cloudfront_waf" {
   name        = "cdn"
   scope       = "cloudfront"
 
+  body_limit_kb = 32
+
   managed_rules = {
     ip_reputation    = {}
     known_bad_inputs = {}
     common           = {}
+    bot_control      = { paths = ["/checkout", "/login"] }
+    account_takeover = {
+      login = { path = "/login", response = { success_codes = [200], failure_codes = [401, 403] } }
+    }
   }
 }

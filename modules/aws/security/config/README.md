@@ -158,6 +158,8 @@ configurations, origin access identities and CloudTrail Lake. For another servic
 | `policy` | A short text in the [Guard language](https://docs.aws.amazon.com/cfn-guard/latest/ug/writing-rules.html). No function needed |
 | `lambda_function_arn` | A check that needs code |
 
+**`before_deploy = true`** also lets a pipeline ask the rule about a resource that does not exist yet, with `aws configservice start-resource-evaluation`. The answer stops nothing by itself. Only [some rules of AWS and types of resources](https://docs.aws.amazon.com/config/latest/developerguide/evaluate-config_components.html#evaluate-config_use-managed-rules-proactive-detective) support it.
+
 ### Repairs
 
 `remediations` starts a runbook of Systems Manager for a resource that breaks a rule. By default a person clicks on it in the console. **With `automatic = true` AWS changes your resources by itself**, also
@@ -192,8 +194,14 @@ Checked with provider 6.75.0 on 2026-12-25.
 
 | Setting | How to set it | Recommendation |
 | --- | --- | --- |
-| Checks before a resource is made (proactive mode) | Console or CLI | |
 | Saved queries | Console or CLI | |
+
+### Not covered
+
+| Left out | Reason |
+| --- | --- |
+| `event_source` of a rule | AWS has only one value, and it is the default |
+| `maximum_execution_frequency` of a `policy` in `organization_rules` | The provider starts such a rule only after a change, and never on a schedule |
 
 ## Security & Compliance Guardrails
 
@@ -239,17 +247,19 @@ Checked on 2026-12-25: no resource is deprecated in provider 6.75.0. The sandbox
 
 ### Sandbox test
 
-`tests/sandbox` makes a key, a bucket, a recorder for queues and the rules of three services. How to run it:
+`tests/sandbox` makes a key, a bucket, a recorder for queues, the rules of three services, an own rule with `before_deploy` and an own `policy`. How to run it:
 [module standard, file 07](../../../../docs/module-standard/07-verification-and-rollout.md#run-the-sandbox-test).
 
 - **Use an account and Region where AWS Config is off.** AWS allows only one recorder. Control Tower makes one, and Security Hub needs one.
+- It asks no rule about a resource that does not exist yet.
+- It does not test `organization_rules` with `debug_accounts`: they need the management account of an organization, or its delegated administrator.
 - It costs a few cents. The key stays in "Pending deletion" for 7 days.
 
 ## Usage Example
 
 The code: [`examples/main.tf`](examples/main.tf).
 
-Seven services with their rules, two own rules, a repair by click, a view over two accounts and alerts.
+Seven services with their rules, three own rules, one of them also for pipelines, a repair by click, a view over two accounts and alerts. `config_frankfurt` records a second Region with a role of your own. `organization_config` has no recorder: only the rules and packs for the organization, a pack for this account, the permission for a view in another account, and Azure.
 
 These cannot be combined: `create_recorder = false` and `bucket_name`; `role` and `managed_policy_arns` or `permissions_boundary_arn`; `account_ids` and `organization`; two of `managed_rule`, `policy` and `lambda_function_arn`.
 
@@ -270,10 +280,10 @@ These cannot be combined: `create_recorder = false` and `bucket_name`; `role` an
 | `recording` | `{ record = "all", resource_types = [], global_resources = true, every = "change", day_types = [], change_types = [], snapshot_every_hours = 24 }`. | `object({...})` | `{}` | No |
 | `retention_days` | How long AWS Config keeps the history: 30 to 2557. | `number` | `null` | No |
 | `resources` | Service to `{ disabled_rules = [], parameters = {} }`. See [Rules by service](#rules-by-service). **Paid.** | `map(object({...}))` | `{}` | No |
-| `rules` | Name to `{ description, managed_rule, policy, lambda_function_arn, parameters, resource_types, resource_id, tag_key, tag_value, on_change = true, every_hours, debug_logs = false }`. | `map(object({...}))` | `{}` | No |
+| `rules` | Name to `{ description, managed_rule, policy, lambda_function_arn, parameters, resource_types, resource_id, tag_key, tag_value, on_change = true, every_hours, before_deploy = false, debug_logs = false }`. | `map(object({...}))` | `{}` | No |
 | `remediations` | Name of a rule to `{ document, document_version, automatic = false, role_arn, resource_parameter, parameters, list_parameters, resource_type, attempts = 5, retry_seconds = 60, parallel_percent = 10, error_percent = 50 }`. | `map(object({...}))` | `{}` | No |
 | `conformance_packs` | Name to `{ template, template_s3_uri, parameters, bucket_name, bucket_prefix }`. | `map(object({...}))` | `{}` | No |
-| `organization_rules` | As `rules`, with `excluded_accounts` and without `debug_logs`. | `map(object({...}))` | `{}` | No |
+| `organization_rules` | As `rules`, with `excluded_accounts`, and `debug_accounts` in place of `debug_logs`. Without `before_deploy`. | `map(object({...}))` | `{}` | No |
 | `organization_conformance_packs` | As `conformance_packs`, with `excluded_accounts`. | `map(object({...}))` | `{}` | No |
 | `aggregator` | `{ account_ids }` or `{ organization = true }`, with `regions` (all when empty). | `object({...})` | `null` | No |
 | `allow_aggregation_by` | Label to `{ account_id, region }`. | `map(object({...}))` | `{}` | No |

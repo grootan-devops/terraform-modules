@@ -57,14 +57,14 @@ run "customer_key" {
         expression              = "rate(1 minute)"
         flexible_window_minutes = 1
         dead_letter_queue       = { arn = run.setup_queue.arn, kms_key_arn = run.setup_kms.arn }
-        target                  = { type = "sqs", arn = run.setup_queue.arn, kms_key_arn = run.setup_kms.arn, input = "<aws.scheduler.scheduled-time>" }
+        target                  = { type = "sqs", arn = run.setup_queue.arn, kms_key_arn = run.setup_kms.arn, input = jsonencode({ planned = "<aws.scheduler.scheduled-time>", run = "<aws.scheduler.execution-id>", text = "a < b" }) }
       }
 
       topic = {
         expression = "cron(0 2 ? * MON-FRI *)"
         timezone   = "Europe/Berlin"
         end_date   = "2099-01-01T00:00:00Z"
-        target     = { type = "sns", arn = run.setup_topic.arn, kms_key_arn = run.setup_kms.arn, input = "Good morning" }
+        target     = { type = "sns", arn = run.setup_topic.arn, kms_key_arn = run.setup_kms.arn, input = "Good morning, it is <aws.scheduler.scheduled-time>" }
       }
 
       bus = {
@@ -95,12 +95,17 @@ run "customer_key" {
     condition     = length(output.schedule_arns) == 4 && strcontains(output.schedule_arns["queue"], ":schedule/ebs-sbx-dev-main/ebs-sbx-dev-main-queue") && startswith(output.role_arn, "arn:")
     error_message = "AWS must accept the schedules, the key and the role that trusts only this group."
   }
+
+  assert {
+    condition     = strcontains(aws_scheduler_schedule.this["queue"].target[0].input, "<aws.scheduler.scheduled-time>") && strcontains(aws_scheduler_schedule.this["queue"].target[0].input, "<aws.scheduler.execution-id>") && strcontains(aws_scheduler_schedule.this["topic"].target[0].input, "<aws.scheduler.scheduled-time>")
+    error_message = "AWS must keep its placeholders, inside JSON and in a plain text. Got ${aws_scheduler_schedule.this["queue"].target[0].input}."
+  }
 }
 
 run "aws_key" {
   variables {
     encryption = "aws_key"
-    schedules  = { queue = { expression = "rate(1 day)", target = { type = "sqs", arn = run.setup_queue.arn, kms_key_arn = run.setup_kms.arn } } }
+    schedules  = { queue = { expression = "rate(1 day)", target = { type = "sqs", arn = run.setup_queue.arn, kms_key_arn = run.setup_kms.arn, input = jsonencode({ run = "<aws.scheduler.execution-id>" }) } } }
   }
 
   assert {
@@ -119,7 +124,7 @@ run "no_change" {
 
   variables {
     encryption = "aws_key"
-    schedules  = { queue = { expression = "rate(1 day)", target = { type = "sqs", arn = run.setup_queue.arn, kms_key_arn = run.setup_kms.arn } } }
+    schedules  = { queue = { expression = "rate(1 day)", target = { type = "sqs", arn = run.setup_queue.arn, kms_key_arn = run.setup_kms.arn, input = jsonencode({ run = "<aws.scheduler.execution-id>" }) } } }
   }
 
   assert {

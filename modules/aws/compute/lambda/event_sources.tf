@@ -78,18 +78,70 @@ resource "aws_lambda_event_source_mapping" "this" {
   }
 
   dynamic "amazon_managed_kafka_event_source_config" {
-    for_each = each.value.type == "msk" ? each.value.consumer_group_id[*] : []
+    for_each = each.value.type == "msk" && (each.value.consumer_group_id != null || each.value.schema_registry != null) ? [each.value] : []
 
     content {
-      consumer_group_id = amazon_managed_kafka_event_source_config.value
+      consumer_group_id = amazon_managed_kafka_event_source_config.value.consumer_group_id
+
+      dynamic "schema_registry_config" {
+        for_each = amazon_managed_kafka_event_source_config.value.schema_registry[*]
+
+        content {
+          schema_registry_uri = schema_registry_config.value.uri
+          event_record_format = schema_registry_config.value.format
+
+          dynamic "schema_validation_config" {
+            for_each = schema_registry_config.value.validate
+
+            content {
+              attribute = schema_validation_config.value
+            }
+          }
+
+          dynamic "access_config" {
+            for_each = local.registry_access[each.key]
+
+            content {
+              type = access_config.value.type
+              uri  = access_config.value.uri
+            }
+          }
+        }
+      }
     }
   }
 
   dynamic "self_managed_kafka_event_source_config" {
-    for_each = each.value.type == "kafka" ? each.value.consumer_group_id[*] : []
+    for_each = each.value.type == "kafka" && (each.value.consumer_group_id != null || each.value.schema_registry != null) ? [each.value] : []
 
     content {
-      consumer_group_id = self_managed_kafka_event_source_config.value
+      consumer_group_id = self_managed_kafka_event_source_config.value.consumer_group_id
+
+      dynamic "schema_registry_config" {
+        for_each = self_managed_kafka_event_source_config.value.schema_registry[*]
+
+        content {
+          schema_registry_uri = schema_registry_config.value.uri
+          event_record_format = schema_registry_config.value.format
+
+          dynamic "schema_validation_config" {
+            for_each = schema_registry_config.value.validate
+
+            content {
+              attribute = schema_validation_config.value
+            }
+          }
+
+          dynamic "access_config" {
+            for_each = local.registry_access[each.key]
+
+            content {
+              type = access_config.value.type
+              uri  = access_config.value.uri
+            }
+          }
+        }
+      }
     }
   }
 

@@ -85,6 +85,7 @@ flowchart LR
 | Many VPCs and offices behind one hub | `transit_gateway` |
 | Reach the VPC of the endpoint | Only a rule. AWS adds the route |
 | Reach a peered VPC or an office through the VPC | A route, a rule, and a way there in the route table of the subnet |
+| People connect over IPv6, or reach IPv6 networks | `ip_types` |
 | Reach the internet through the VPN | `split_tunnel = false`, a route and a rule for `0.0.0.0/0`, a NAT gateway and an outbound rule |
 
 What AWS does **not** allow, so the module stops at plan:
@@ -176,13 +177,21 @@ Checked with provider 6.75.0 on 2026-12-23.
 | Setting | How to set it | Recommendation |
 | --- | --- | --- |
 | Client certificate revocation list | Console, or `aws ec2 import-client-vpn-client-certificate-revocation-list` | With certificates, import one, and import it again before it expires |
+| IPv6 addresses of DNS servers | Console or AWS CLI, `--dns-server-ipv6` | The IPv4 servers of `dns_servers` also answer with IPv6 addresses |
 | Authorization policy (Cedar) | Console or AWS CLI | Only if rules by network and group are not enough |
 | Device posture (CrowdStrike, Jamf, JumpCloud) | Console or AWS CLI | |
 
 `terraform plan` does not show these, or a rule or route that somebody added by hand.
 
-Not covered by this module: IPv6 and dual-stack endpoints, traffic between two connected people, a log stream name of
-your own (AWS makes one), and certificates and keys of people.
+### Not covered
+
+| Left out | Why |
+| --- | --- |
+| Endpoints with IPv6 only | Many home networks still have only IPv4. `ip_types` takes both: it sets `endpoint_ip_address_type` and `traffic_ip_address_type` |
+| Traffic between two connected people | AWS drops it for IPv6, and people should reach servers, not each other |
+| `cloudwatch_log_stream` | AWS makes one |
+| `availability_zone_ids` of a transit gateway | `availability_zones` says the same with names |
+| Certificates and keys of people | A private key must not reach the Terraform state |
 
 ## Security & Compliance Guardrails
 
@@ -256,8 +265,8 @@ AWS charges ([prices](https://aws.amazon.com/vpn/pricing/)):
 
 The code: [`examples/main.tf`](examples/main.tf). Without `authorization_rules` people can sign in and reach nothing.
 
-Two endpoints, so that every input appears: one in a VPC with SAML and the self-service portal, and one on a transit
-gateway with a certificate and Active Directory. The inputs of the two cannot be combined in one call, see
+Three endpoints, so that every input appears: one in a VPC with SAML and the self-service portal, one on a transit
+gateway with a certificate and Active Directory, and a cheap one for dev in one zone, with IPv6. The inputs of the first two cannot be combined in one call, see
 [Choosing inputs](#choosing-inputs). A real stack needs only one of them.
 
 ## Inputs Specification
@@ -270,6 +279,7 @@ gateway with a certificate and Active Directory. The inputs of the two cannot be
 | `tags` | Additional tags, at most 46. | `map(string)` | `{}` | No |
 | `server_certificate_arn` | ACM certificate of the endpoint, RSA 2048, same account and Region. | `string` | **Required** | Yes |
 | `client_cidr` | IPv4 range of connected people, /12 to /22. | `string` | **Required** | Yes |
+| `ip_types` | `{ endpoint, traffic }`, each `ipv4` or `dual-stack`. `null` is `ipv4`. | `object({...})` | `{}` | No |
 | `authentication` | `saml` (`provider_arn`, `self_service_provider_arn`), `certificate` (`root_certificate_chain_arn`), `active_directory` (`directory_id`). | `object({...})` | **Required** | Yes |
 | `vpc` | `id`, `subnet_ids` (label to subnet, at least two), `security_group_ids` (1 to 5). This or `transit_gateway`. | `object({...})` | `null` | No |
 | `allow_single_zone` | Allow only one zone. | `bool` | `false` | No |
@@ -307,6 +317,7 @@ gateway with a certificate and Active Directory. The inputs of the two cannot be
 **These changes replace the endpoint. It gets a new address, so everybody needs a new client file:**
 
 - `client_cidr`
+- `ip_types`. Taking `dual-stack` away changes nothing: write `ipv4` to go back
 - anything in `authentication`
 - `transport_protocol`
 - from `vpc` to `transit_gateway` or back
@@ -346,13 +357,16 @@ a change of the route table resets all connections. Removing a subnet disconnect
 - Quotas by default: 5 endpoints per Region, 200 rules per endpoint, 100 routes per subnet, and connections by number
   of subnets: 1 gives 7,000, 2 give 36,500 ([AWS](https://docs.aws.amazon.com/vpn/latest/clientvpn-admin/limits.html)).
   A person can be in 200 groups; more are ignored.
+- `ip_types.traffic = "dual-stack"` needs subnets with an IPv6 range, and `client_route_enforcement` then needs the AWS client 5.3.0
+  ([AWS](https://docs.aws.amazon.com/vpn/latest/clientvpn-admin/ipv6-considerations.html)).
 - Subnets must be /27 or larger with 20 free addresses, each in a zone of its own
   ([AWS](https://docs.aws.amazon.com/vpn/latest/clientvpn-admin/cvpn-working-target.html)).
 
 ## Sandbox test
 
-`tests/sandbox` creates a VPC, a security group, a key and an endpoint with certificate authentication, routes, rules,
-logs and alarms. A person runs it, in a sandbox account only. It costs money while it runs.
+`tests/sandbox` creates a VPC with IPv6, a security group, a key and an endpoint with certificate authentication, IPv4 and IPv6
+(`ip_types`), routes, rules, logs and alarms. A person runs it, in a sandbox account only. It costs money while it runs: the endpoint is paid
+for each subnet and hour. Nobody connects, so it does not show that IPv6 traffic arrives.
 
 It needs one thing that it does not create, because the private key would be in a state: a server certificate from your
 own certificate authority, imported into ACM by hand. It is also used as the certificate of the clients.

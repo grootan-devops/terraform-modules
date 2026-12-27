@@ -223,6 +223,7 @@ module "workload_resolver" {
   application = "shop"
   environment = "prod"
   name        = "dns"
+  encryption  = "aws_key"
 
   shared_rules = {
     corp = { rule_id = module.resolver.rule_ids["corp"], vpc_ids = { app = module.workload_vpc.id } }

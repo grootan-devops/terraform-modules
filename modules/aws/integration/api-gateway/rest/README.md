@@ -304,6 +304,7 @@ Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that s
 | `aws_api_gateway_usage_plan` | All but the next two | `usage_plans` |
 | | `api_stages.throttle` | Not used: `throttling` of the route |
 | | `product_code` | Not used: only for sellers on AWS Marketplace |
+| `aws_cloudcontrolapi_resource` | `type_version_id`, `role_arn`, `schema` | Not used: AWS takes its current version of the type, and the role that runs Terraform makes the resource |
 | `aws_api_gateway_documentation_version`, `aws_api_gateway_client_certificate` | All | `documentation`, `backend_certificate` |
 | All | `region`, `timeouts` | Not inputs: the Region of the provider, and the defaults |
 
@@ -429,10 +430,12 @@ Not confirmed without AWS:
 
 The code: [`examples/main.tf`](examples/main.tf).
 
-Two APIs of a shop. All IDs and ARNs are placeholders.
+Three APIs of a shop. All IDs and ARNs are placeholders.
 
 1. `orders` is public, with every kind of route and authorizer, its own domain, limits for partners, logs and alarms.
 2. `prices` is private, and written as an OpenAPI document.
+3. `parcels` uses a role of your own, and sends one request in ten to a new version. **Leave `canary` out of the first apply**, then put the noted output
+   `version` in place of the invented one.
 
 Before the first apply: call `account-settings/api-gateway`, make the API key by hand, and let the other account allow the call of its
 function `shared-check`. The policy `platform-boundary` must exist.

@@ -94,7 +94,8 @@ flowchart LR
 | Left out | Reason |
 | --- | --- |
 | Association and propagation | They belong to the owner of the hub, in `attachments` |
-| Default route table of the hub | The hub module has none. With a hub of somebody else, its settings decide |
+| Default route table of the hub (`transit_gateway_default_route_table_association`, `transit_gateway_default_route_table_propagation`) | The hub module has none. With a hub of somebody else, its settings decide |
+| Routes to anything else (`gateway_id`, `nat_gateway_id`, `egress_only_gateway_id`, `vpc_peering_connection_id`, `vpc_endpoint_id`, `network_interface_id`, `carrier_gateway_id`, `local_gateway_id`, `core_network_arn`, `odb_network_arn`) | The routes here lead only to the hub. `network/vpc` makes those to the internet and to NAT, and `network/vpc-peering` those to a peer |
 
 ### What this module cannot set
 

@@ -793,6 +793,7 @@
     "gateway",
     "gateways",
     "guardrail",
+    "inline_policies",
     "jwt",
     "kms_key_arn",
     "limits",
@@ -928,6 +929,15 @@
       "security/kms.arn"
      ],
      "for": "Reads encrypted skills"
+    },
+    {
+     "input": "inline_policies",
+     "from": [
+      "database/dynamodb.writer_policy_json",
+      "storage/s3/standard.reader_policy_json",
+      "integration/sqs.producer_policy_json"
+     ],
+     "for": "What the code or a call of the agent may use besides. Any output that ends with `_policy_json` fits"
     },
     {
      "input": "browser.recording.kms_key_arn",
@@ -1770,7 +1780,8 @@
      "observability/cloudwatch/cross-account-observability.log_receivers[*].target_arn",
      "observability/cloudwatch/export.log_destinations[*].arn",
      "observability/cloudwatch/export.metric_streams[*].firehose_arn",
-     "observability/cloudwatch/log-group.subscription_filters[*].destination_arn"
+     "observability/cloudwatch/log-group.subscription_filters[*].destination_arn",
+     "security/cognito.user_pool_logs.sign_ins_destination.arn"
     ]
    },
    "values": {
@@ -2108,6 +2119,7 @@
    ],
    "optional": [
     "data_tags",
+    "database_creators",
     "grants",
     "location_role",
     "locations",
@@ -3417,18 +3429,22 @@
     "alerts",
     "backup",
     "capacity_reservation",
+    "connection_tracking",
     "cpu_credits",
+    "cpu_options",
     "data_disks",
     "detailed_monitoring",
     "encryption",
     "group",
     "image",
     "inline_policies",
+    "ipv6",
     "key_name",
     "kms_key_arn",
     "lifecycle_hooks",
     "managed_policy_arns",
     "metadata",
+    "nitro_enclaves",
     "permissions_boundary_arn",
     "placement",
     "role",
@@ -3512,6 +3528,13 @@
      "for": "Servers by the number of requests"
     },
     {
+     "input": "role.arn",
+     "from": [
+      "security/iam/role.arn"
+     ],
+     "for": "Your own role in place of the one that the module makes"
+    },
+    {
      "input": "inline_policies",
      "from": [
       "storage/s3/standard.writer_policy_json",
@@ -3541,6 +3564,20 @@
       "security/kms.arn"
      ],
      "for": "Encrypts the disks"
+    },
+    {
+     "input": "single.elastic_ip.ipam_pool_id",
+     "from": [
+      "network/ipam.pool_ids"
+     ],
+     "for": "A fixed public address from your own pool"
+    },
+    {
+     "input": "group.license_arns",
+     "from": [
+      "management/license-manager.license_arns"
+     ],
+     "for": "Counts the servers of a group for a license"
     },
     {
      "input": "alarms.sns_topic_arn",
@@ -5129,6 +5166,7 @@
     "encryption",
     "global_indexes",
     "import_from_s3",
+    "items",
     "kinesis_stream",
     "kms_key_arn",
     "local_indexes",
@@ -5168,7 +5206,8 @@
     "aws_dynamodb_contributor_insights",
     "aws_dynamodb_kinesis_streaming_destination",
     "aws_dynamodb_resource_policy",
-    "aws_dynamodb_table"
+    "aws_dynamodb_table",
+    "aws_dynamodb_table_item"
    ],
    "connects_to": [
     {
@@ -5246,6 +5285,7 @@
      "integration/eventbridge/pipe.event_source.arn"
     ],
     "writer_policy_json": [
+     "ai/agentcore/agent.inline_policies",
      "compute/batch.job_definitions[*].inline_policies",
      "compute/ec2.inline_policies",
      "compute/ecs.services[*].inline_policies",
@@ -7926,6 +7966,7 @@
     "arn": "ARN of the ingress endpoint, for the policy of a secret or key.",
     "hostname": "Host name that mail servers connect to. null with a vpc_endpoint: use the DNS name of the VPC endpoint.",
     "dns_records": "One MX record for each domain in allowed_recipients, by the key mx_<domain with _>. Each one is { name, type, ttl, records }, for records of network/route53/zone. Create them last: from then on mail arrives here. Empty for a password, certificate or VPC endpoint.",
+    "rule_set_arn": "ARN of the rule set, to send its log to another place with observability/cloudwatch/export.",
     "archive_arn": "ARN of the archive, to archive also the mail that you send. null without archive.",
     "role_arn": "ARN of the role that runs the rules, for the policy of a bucket or key in another account. null when the module makes none.",
     "alarm_arns": "Alarm key to alarm ARN, for a composite alarm. Empty while alarms.create is false."
@@ -8563,6 +8604,7 @@
      "compute/eks.apps[*].inline_policies"
     ],
     "producer_policy_json": [
+     "ai/agentcore/agent.inline_policies",
      "compute/lambda.inline_policies",
      "security/iam/role.inline_policies[*].json"
     ],
@@ -8941,6 +8983,9 @@
    "used_by": {
     "grant_arns": [
      "management/license-manager.accept_grants[*]"
+    ],
+    "license_arns": [
+     "compute/ec2.group.license_arns"
     ]
    },
    "values": {}
@@ -9149,6 +9194,7 @@
     "disconnect_on_session_timeout",
     "dns_servers",
     "encryption",
+    "ip_types",
     "kms_key_arn",
     "login_banner",
     "routes",
@@ -9647,6 +9693,7 @@
      "security/ram.shares[*].resource_arns"
     ],
     "pool_ids": [
+     "compute/ec2.single.elastic_ip.ipam_pool_id",
      "network/vpc.ipam.pool_id"
     ],
     "resource_discovery_id": [
@@ -11638,6 +11685,7 @@
     "client_ip_header",
     "default_action",
     "encryption",
+    "hidden_data",
     "ip_sets",
     "kms_key_arn",
     "logs",
@@ -11650,6 +11698,7 @@
     "scope",
     "tags",
     "token_domains",
+    "token_valid_seconds",
     "upload_paths"
    ],
    "outputs": {
@@ -12809,6 +12858,14 @@
      "for": "Login with Google or another provider. You write the value"
     },
     {
+     "input": "user_pool_logs.sign_ins_destination.arn",
+     "from": [
+      "storage/s3/standard.ready",
+      "analytics/firehose.arn"
+     ],
+     "for": "The log of sign-ins in a bucket or stream, in place of CloudWatch. The bucket needs `log_delivery = [\"cloudwatch_delivery\"]`"
+    },
+    {
      "input": "kms_key_arn",
      "from": [
       "security/kms.arn"
@@ -13394,6 +13451,7 @@
      "analytics/opensearch/domain.clients[*].principal_arns",
      "analytics/opensearch/serverless.reader_arns[*]",
      "analytics/opensearch/serverless.writer_arns[*]",
+     "compute/ec2.role.arn",
      "compute/eks.access[*].principal_arn",
      "compute/eks.apps[*].target_role_arn",
      "compute/lambda.deployer.principal_arns",
@@ -14634,6 +14692,7 @@
     "automatic_backup",
     "clients",
     "encryption",
+    "fixed_ips",
     "ip_type",
     "kms_key_arn",
     "move_unused_files",
@@ -15070,6 +15129,7 @@
     "bucket_namespace",
     "cors_rules",
     "encryption",
+    "files",
     "force_destroy",
     "inventories",
     "kms_key_arn",
@@ -15097,6 +15157,7 @@
     "bucket_regional_domain_name": "DNS name of the bucket in its Region, for the origin of network/cloudfront.",
     "reader_policy_json": "IAM policy for a role of this account that lists and reads every file. Attach it with inline_policies of security/iam/role or of a compute module.",
     "writer_policy_json": "IAM policy for a role of this account that lists, reads, writes and deletes every file. Old versions stay out of reach. Attach it like reader_policy_json.",
+    "file_versions": "Path in files to the version ID of the file, for code.s3.version of compute/lambda and other settings that name one version. It waits until the file is there.",
     "replication_role_arn": "ARN of the role that copies files, for replication_sources of the target and for its key policy. It is built from the name, so it is known before the role exists, and also without replication.",
     "access_point_arns": "Label of access_points to ARN, for the IAM policies of the apps that use it. An app can use the ARN in place of a bucket name.",
     "alarm_arns": "Alarm key to ARN, for a composite alarm. Empty while alarms are off."
@@ -15125,6 +15186,7 @@
     "aws_s3_bucket_replication_configuration",
     "aws_s3_bucket_server_side_encryption_configuration",
     "aws_s3_bucket_versioning",
+    "aws_s3_object",
     "aws_s3control_access_grant",
     "aws_s3control_access_grants_location",
     "aws_s3control_access_point_policy"
@@ -15286,6 +15348,7 @@
      "storage/s3/multi-region-access-point.buckets[*].name"
     ],
     "reader_policy_json": [
+     "ai/agentcore/agent.inline_policies",
      "compute/lambda-microvm.execution_role.inline_policies",
      "security/iam/group.inline_policies[*].json",
      "security/iam/user.inline_policies[*].json"
@@ -15307,6 +15370,7 @@
      "observability/cloudwatch/log-group.data_protection.audit_destinations.s3_bucket",
      "observability/cloudwatch/network-monitoring.internet_monitors[*].s3_delivery.bucket_name",
      "security/cloudtrail.bucket_name",
+     "security/cognito.user_pool_logs.sign_ins_destination.arn",
      "security/config.bucket_name",
      "security/guardduty.findings_export.bucket_name",
      "security/macie.results_export.bucket_name",

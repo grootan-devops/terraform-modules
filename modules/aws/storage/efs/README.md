@@ -58,7 +58,7 @@ flowchart LR
 | --- | --- | --- |
 | `aws_efs_file_system.this` | Always | The inputs below |
 | `aws_efs_file_system_policy.this` | Always | `clients`, `allow_root` |
-| `aws_efs_mount_target.this["<zone>"]` | One per subnet | `subnets`, `security_group_ids`, `ip_type` |
+| `aws_efs_mount_target.this["<zone>"]` | One per subnet | `subnets`, `security_group_ids`, `ip_type`, `fixed_ips` |
 | `aws_efs_access_point.this["<label>"]` | One per entry | `access_points` |
 | `aws_efs_backup_policy.this` | On | `automatic_backup` |
 | `aws_efs_replication_configuration.this` | Off | `replica` |
@@ -106,7 +106,13 @@ Checked with provider 6.75.0 on 2026-12-25.
 | --- | --- | --- |
 | Two copies of one file system | Not supported by the provider | Use `copy_to` of `storage/backup` |
 
-The old performance mode `maxIO` is left out: it is slower for each operation, and does not work with `elastic`.
+### Not covered
+
+| Left out | Reason |
+| --- | --- |
+| The performance mode `maxIO` | It is slower for each operation, and does not work with `elastic` |
+| `creation_token` | It only stops a second file system by the same request. The provider makes one by itself |
+| `bypass_policy_lockout_safety_check` | It would let a policy through that locks Terraform out of the policy |
 
 ## Security & Compliance Guardrails
 
@@ -143,6 +149,16 @@ A key of `security/kms` needs nothing more for this account. AWS uses it through
 | `burst_credits`, with `bursting` | Below 1 TB of credits | Change to `elastic` |
 | `replica_late`, with `replica` | 1 hour behind | Look at the replication in EFS |
 
+### Sandbox test
+
+`tests/sandbox` creates a VPC with IPv6, a security group, a key, and a file system with an entrance, an access point and alarms. Then it lets in only one role,
+and at last gives the entrance own IPv4 and IPv6 addresses (`fixed_ips`). It checks that the files stay. How to run it: [module standard, file 07](../../../../docs/module-standard/07-verification-and-rollout.md#run-the-sandbox-test).
+
+- Pass `-var sandbox_zone=<zone of your Region>` and `-var sandbox_principal_arn=<ARN of an IAM role>`.
+- It costs very little: the file system is empty.
+- Not covered: `replica`, `one_zone`, provisioned `throughput`, and a client that mounts the files.
+- The KMS key stays in "Pending deletion" for 7 days.
+
 ## Requirements & Providers
 
 | Name | Version |
@@ -156,7 +172,9 @@ Checked on 2026-12-25: no resource is deprecated in provider 6.75.0. The sandbox
 
 The code: [`examples/main.tf`](examples/main.tf).
 
-A network, two apps with their folders and rights, a copy in another Region and alarms.
+- `files`: two apps with their folders and rights, a copy in another Region that AWS makes, fixed addresses and alarms.
+- `cache`: files that may be lost, in one zone, with the key of AWS and a fixed speed.
+- `archive` copies into `archive_spare`, a file system of your own in the other Region, which allows it with `allow_becoming_replica`.
 
 These cannot be combined: `one_zone` and more than one subnet; `allow_root` and `clients`; `file_system_id` and `kms_key_arn` or `one_zone` in `replica`. `archive_after_days` counts only with `elastic` and without `one_zone`.
 
@@ -173,6 +191,7 @@ These cannot be combined: `one_zone` and more than one subnet; `allow_root` and 
 | `subnets` | Zone name to subnet ID. | `map(string)` | `**Required**` | Yes |
 | `security_group_ids` | 1 to 16 groups that allow port 2049. More than 5 need a higher quota of the VPC. | `list(string)` | `**Required**` | Yes |
 | `ip_type` | `ipv4`, `ipv6` or `dualstack`. | `string` | `"ipv4"` | No |
+| `fixed_ips` | Zone name to `{ ipv4, ipv6 }`: own addresses of the entrances. A change makes the entrance again. Without the entry it keeps its address. | `map(object({...}))` | `{}` | No |
 | `one_zone` | Keep the files in one zone only. | `string` | `null` | No |
 | `throughput` | `{ mode = "elastic", mib_per_second }`. | `object({...})` | `{}` | No |
 | `move_unused_files` | `{ after_days = 30, archive_after_days = 90, back_on_access = false }`. `archive_after_days = 0` means never, and null switches all off. | `object({...})` | `{}` | No |

@@ -166,6 +166,33 @@ module "bedrock_account_settings" {
   }
 }
 
+module "ireland_logs_role" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
+
+  application      = "platform"
+  environment      = "prod"
+  name             = "ai-logs-ireland"
+  trusted_services = ["bedrock.amazonaws.com"]
+
+  trust_conditions = {
+    "bedrock.amazonaws.com" = {
+      source_accounts = ["111122223333"]
+      source_arns     = ["arn:aws:bedrock:eu-west-1:111122223333:*"]
+    }
+  }
+
+  inline_policies = {
+    write-logs = {
+      statements = {
+        WriteLogs = {
+          actions   = ["logs:CreateLogStream", "logs:PutLogEvents"]
+          resources = ["arn:aws:logs:eu-west-1:111122223333:log-group:/aws/bedrock/platform-prod-ai/model-invocations:log-stream:aws/bedrock/modelinvocations"]
+        }
+      }
+    }
+  }
+}
+
 module "bedrock_account_settings_ireland" {
   source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/account-settings/bedrock?ref=<version>"
   providers = { aws = aws.ireland }
@@ -175,4 +202,5 @@ module "bedrock_account_settings_ireland" {
   name            = "ai"
   encryption      = "aws_key"
   invocation_logs = { create = true }
+  role            = { arn = module.ireland_logs_role.arn }
 }

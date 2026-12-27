@@ -83,6 +83,26 @@ data "aws_ec2_instance_type" "this" {
       condition     = var.spot == null || contains(self.supported_usages_classes, "spot")
       error_message = "${each.value} is not offered as Spot."
     }
+
+    postcondition {
+      condition     = try(var.cpu_options.cores, null) == null ? true : contains(self.valid_cores, var.cpu_options.cores) && contains(self.valid_threads_per_core, var.cpu_options.threads_per_core)
+      error_message = "cpu_options does not fit ${each.value}. It allows ${join(", ", self.valid_cores)} cores and ${join(" or ", self.valid_threads_per_core)} threads for each core."
+    }
+
+    postcondition {
+      condition     = length(setsubtract([for feature, on in { amd-sev-snp = try(var.cpu_options.sev_snp, null), nested-virtualization = try(var.cpu_options.nested_virtualization, null) } : feature if coalesce(on, false)], self.supported_cpu_features)) == 0
+      error_message = "cpu_options asks for something that ${each.value} does not have. It offers: ${join(", ", self.supported_cpu_features)}."
+    }
+
+    postcondition {
+      condition     = !var.nitro_enclaves || self.nitro_enclaves_support == "supported"
+      error_message = "${each.value} does not support nitro_enclaves."
+    }
+
+    postcondition {
+      condition     = try(var.group.bandwidth_weighting, null) == null ? true : contains(self.bandwidth_weightings, var.group.bandwidth_weighting)
+      error_message = "${each.value} does not support this group.bandwidth_weighting. It allows: ${join(", ", self.bandwidth_weightings)}."
+    }
   }
 }
 

@@ -571,12 +571,13 @@ variable "groups" {
 }
 
 variable "users" {
-  description = "A few fixed users, such as the first administrators, by your own label. Cognito sends each one an email with a temporary password, which Terraform never sees. attributes are more attributes, with custom: for your own. Names and addresses are in the Terraform state. A new email makes a new user."
+  description = "A few fixed users, such as the first administrators, by your own label. Cognito sends each one an email with a temporary password, which Terraform never sees. attributes are more attributes, with custom: for your own. invitation = false sends no email: these users sign in with email_otp of sign_in, or an administrator sets their password. It counts only when the user is made. Names and addresses are in the Terraform state. A new email makes a new user."
   type = map(object({
     email      = string
     groups     = optional(set(string), [])
     attributes = optional(map(string), {})
     enabled    = optional(bool, true)
+    invitation = optional(bool, true)
   }))
   default  = {}
   nullable = false
@@ -602,7 +603,7 @@ variable "users" {
 }
 
 variable "threat_protection" {
-  description = "Checks each sign-in for stolen passwords and strange places. null (default) is off. Needs the paid plan plus. mode is enforced, or audit, which only counts. The answers to a low, medium and high risk are allow, mfa_if_set_up, mfa_required or block. notify_users sends an email about a risky sign-in and needs email. blocked_ip_ranges can never sign in, and trusted_ip_ranges are not checked."
+  description = "Checks each sign-in for stolen passwords and strange places. null (default) is off. Needs the paid plan plus. mode is enforced, or audit, which only counts. The answers to a low, medium and high risk are allow, mfa_if_set_up, mfa_required or block. notify_users sends an email about a risky sign-in and needs email. emails has your own subject, text and html for it: allowed, second_factor and blocked say what happened to the sign-in, and AWS writes the ones that you leave out. blocked_ip_ranges can never sign in, and trusted_ip_ranges are not checked."
   type = object({
     mode                   = optional(string, "enforced")
     custom_auth_mode       = optional(string, "audit")
@@ -613,6 +614,11 @@ variable "threat_protection" {
     notify_users           = optional(bool, false)
     blocked_ip_ranges      = optional(set(string), [])
     trusted_ip_ranges      = optional(set(string), [])
+    emails = optional(object({
+      allowed       = optional(object({ subject = string, text = string, html = string }), null)
+      second_factor = optional(object({ subject = string, text = string, html = string }), null)
+      blocked       = optional(object({ subject = string, text = string, html = string }), null)
+    }), {})
   })
   default = null
   validation {
@@ -638,6 +644,21 @@ variable "threat_protection" {
   validation {
     condition     = var.threat_protection == null || try(alltrue([for range in setunion(var.threat_protection.blocked_ip_ranges, var.threat_protection.trusted_ip_ranges) : can(cidrhost(range, 0))]) && length(var.threat_protection.blocked_ip_ranges) <= 200 && length(var.threat_protection.trusted_ip_ranges) <= 200, false)
     error_message = "threat_protection.blocked_ip_ranges and trusted_ip_ranges must be ranges such as 192.0.2.0/24, at most 200 each."
+  }
+
+  validation {
+    condition     = var.threat_protection == null ? true : length([for mail in [var.threat_protection.emails.allowed, var.threat_protection.emails.second_factor, var.threat_protection.emails.blocked] : mail if mail != null]) == 0 || var.threat_protection.notify_users
+    error_message = "threat_protection.emails needs notify_users = true. Without it nobody gets them."
+  }
+
+  validation {
+    condition     = var.threat_protection == null ? true : try(alltrue([for mail in [for mail in [var.threat_protection.emails.allowed, var.threat_protection.emails.second_factor, var.threat_protection.emails.blocked] : mail if mail != null] : length(mail.subject) >= 1 && length(mail.subject) <= 140 && length(mail.text) >= 6 && length(mail.text) <= 20000 && length(mail.html) >= 6 && length(mail.html) <= 20000]), false)
+    error_message = "threat_protection.emails need a subject of 1 to 140 characters, and text and html of 6 to 20000."
+  }
+
+  validation {
+    condition     = var.threat_protection == null ? true : var.domain != null || !anytrue([for mail in [for mail in [var.threat_protection.emails.allowed, var.threat_protection.emails.second_factor, var.threat_protection.emails.blocked] : mail if mail != null] : try(strcontains("${mail.text}${mail.html}", "{one-click-link-"), false)])
+    error_message = "threat_protection.emails with {one-click-link-valid} or {one-click-link-invalid} needs domain, where these links lead."
   }
 }
 
@@ -680,16 +701,23 @@ variable "identity_pool" {
 }
 
 variable "aws_service_clients" {
-  description = "App clients that an AWS service made in this user pool, such as Amazon OpenSearch Service, by your own label. The module takes over the one client whose name starts with name_prefix. It must exist, so add the entry in a second apply. Removing the entry leaves the client as it is."
+  description = "App clients that an AWS service made in this user pool, such as Amazon OpenSearch Service, by your own label. The module takes over the one client whose name starts with name_prefix. It must exist, so add the entry in a second apply. refresh_token_days is 1 to 3650, and the value of the service when left out. Removing the entry leaves the client as it is."
   type = map(object({
     name_prefix          = string
     cognito_users        = optional(bool, true)
     identity_providers   = optional(set(string), [])
     access_token_minutes = optional(number, 60)
     id_token_minutes     = optional(number, 60)
+    refresh_token_days   = optional(number, null)
   }))
   default  = {}
   nullable = false
+
+  validation {
+    condition     = length([for key, item in var.aws_service_clients : key if !try(item.refresh_token_days == null ? true : floor(item.refresh_token_days) == item.refresh_token_days && item.refresh_token_days >= 1 && item.refresh_token_days <= 3650, false)]) == 0
+    error_message = "aws_service_clients[*].refresh_token_days must be a whole number from 1 to 3650. Invalid keys: ${join(", ", [for key, item in var.aws_service_clients : key if !try(item.refresh_token_days == null ? true : floor(item.refresh_token_days) == item.refresh_token_days && item.refresh_token_days >= 1 && item.refresh_token_days <= 3650, false)])}."
+  }
+
   validation {
     condition     = length([for key, item in var.aws_service_clients : key if !try(length(item.name_prefix) > 0 && floor(item.access_token_minutes) == item.access_token_minutes && item.access_token_minutes >= 5 && item.access_token_minutes <= 1440 && floor(item.id_token_minutes) == item.id_token_minutes && item.id_token_minutes >= 5 && item.id_token_minutes <= 1440, false)]) == 0
     error_message = "aws_service_clients need name_prefix, and access_token_minutes and id_token_minutes from 5 to 1440. Invalid keys: ${join(", ", [for key, item in var.aws_service_clients : key if !try(length(item.name_prefix) > 0 && floor(item.access_token_minutes) == item.access_token_minutes && item.access_token_minutes >= 5 && item.access_token_minutes <= 1440 && floor(item.id_token_minutes) == item.id_token_minutes && item.id_token_minutes >= 5 && item.id_token_minutes <= 1440, false)])}."
@@ -702,11 +730,12 @@ variable "aws_service_clients" {
 }
 
 variable "user_pool_logs" {
-  description = "Logs to CloudWatch Logs, off by default: set create = true. types: message_errors for emails that could not be sent, and sign_ins for each sign-in with its risk, which needs threat_protection. retention_in_days is 3."
+  description = "Logs to CloudWatch Logs, off by default: set create = true. types: message_errors for emails that could not be sent, and sign_ins for each sign-in with its risk, which needs threat_protection. retention_in_days is 3. sign_ins_destination, as { arn }, sends sign_ins to a bucket or a Firehose stream of yours in place of CloudWatch. AWS sends message_errors only to CloudWatch."
   type = object({
-    create            = optional(bool, false)
-    types             = optional(set(string), ["message_errors"])
-    retention_in_days = optional(number, 3)
+    create               = optional(bool, false)
+    types                = optional(set(string), ["message_errors"])
+    retention_in_days    = optional(number, 3)
+    sign_ins_destination = optional(object({ arn = string }), null)
   })
   default  = {}
   nullable = false
@@ -718,6 +747,16 @@ variable "user_pool_logs" {
   validation {
     condition     = !var.user_pool_logs.create || !contains(var.user_pool_logs.types, "sign_ins") || var.threat_protection != null
     error_message = "user_pool_logs type sign_ins needs threat_protection, which needs the paid plan plus."
+  }
+
+  validation {
+    condition     = var.user_pool_logs.sign_ins_destination == null || (var.user_pool_logs.create && contains(var.user_pool_logs.types, "sign_ins"))
+    error_message = "user_pool_logs.sign_ins_destination needs create = true and sign_ins in types."
+  }
+
+  validation {
+    condition     = var.user_pool_logs.sign_ins_destination == null ? true : can(regex("^arn:aws[a-z-]*:(s3:::[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]|firehose:[a-z0-9-]+:[0-9]{12}:deliverystream/[A-Za-z0-9_.-]+)$", var.user_pool_logs.sign_ins_destination.arn))
+    error_message = "user_pool_logs.sign_ins_destination.arn must be the ARN of an S3 bucket, without a folder, or of a Firehose stream. Got \"${try(coalesce(var.user_pool_logs.sign_ins_destination.arn, "null"), "null")}\"."
   }
 
   validation {

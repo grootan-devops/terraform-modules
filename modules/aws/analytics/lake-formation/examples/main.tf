@@ -95,6 +95,8 @@ module "data_access" {
     }
   }
 
+  database_creators = { etl = module.etl_role.arn }
+
   location_role = {
     managed_policy_arns      = []
     permissions_boundary_arn = "arn:aws:iam::111122223333:policy/platform-boundary"

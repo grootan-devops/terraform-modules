@@ -126,12 +126,14 @@ module "vpc" {
   environment = "prod"
   name        = "main"
   cidr_block  = "10.20.0.0/16"
+  ipv6        = { enabled = true }
   kms_key_arn = module.kms.arn
 
   subnets = {
     vpn = {
-      type        = "isolated"
-      cidr_blocks = { eu-central-1a = "10.20.0.0/27", eu-central-1b = "10.20.0.32/27" }
+      type                = "isolated"
+      cidr_blocks         = { eu-central-1a = "10.20.0.0/27", eu-central-1b = "10.20.0.32/27" }
+      ipv6_subnet_numbers = { eu-central-1a = 0, eu-central-1b = 1 }
     }
     app = {
       type        = "isolated"
@@ -225,6 +227,30 @@ module "client_vpn" {
     create        = true
     sns_topic_arn = module.alarm_topic.arn
     thresholds    = { authentication_failures = 20, active_connections = 200 }
+  }
+}
+
+module "client_vpn_dev" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/client-vpn?ref=<version>"
+
+  application            = "platform"
+  environment            = "dev"
+  name                   = "remote-access"
+  server_certificate_arn = module.server_certificate.arn
+  client_cidr            = "172.18.0.0/22"
+  ip_types               = { endpoint = "dual-stack", traffic = "dual-stack" }
+  authentication         = { saml = { provider_arn = module.login.saml_provider_arns["vpn"] } }
+  allow_single_zone      = true
+
+  vpc = {
+    id                 = module.vpc.id
+    subnet_ids         = { eu-central-1a = module.vpc.subnet_ids_by_zone["vpn"]["eu-central-1a"] }
+    security_group_ids = [module.vpn_security_group.id]
+  }
+
+  authorization_rules = {
+    engineers      = { cidr = "10.20.0.0/16", group_id = "engineers" }
+    engineers-ipv6 = { cidr = module.vpc.ipv6_cidr_block, group_id = "engineers" }
   }
 }
 

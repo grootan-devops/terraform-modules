@@ -2318,3 +2318,34 @@ run "alarms_wrong_2" {
 
   expect_failures = [var.alarms]
 }
+
+run "target_task_tags" {
+  command = apply
+
+  variables {
+    target = { arn = "arn:aws:ecs:us-east-1:111122223333:cluster/shop", task = { task_definition_arn = "arn:aws:ecs:us-east-1:111122223333:task-definition/report", subnet_ids = ["subnet-0a1b2c3d"], propagate_tags = true, managed_tags = true } }
+  }
+
+  assert {
+    condition     = aws_pipes_pipe.this.target_parameters[0].ecs_task_parameters[0].propagate_tags == "TASK_DEFINITION" && aws_pipes_pipe.this.target_parameters[0].ecs_task_parameters[0].enable_ecs_managed_tags
+    error_message = "The task must get its tags."
+  }
+
+  assert {
+    condition     = jsonencode(local.task_statements[1]) == jsonencode({ Effect = "Allow", Action = ["ecs:TagResource"], Resource = ["arn:aws:ecs:us-east-1:111122223333:task/shop/*"], Condition = { StringEquals = { "ecs:CreateAction" = "RunTask" } } }) && length(local.task_statements) == 2
+    error_message = "The role may set tags only on the tasks that it starts."
+  }
+}
+
+run "target_task_without_tags" {
+  command = apply
+
+  variables {
+    target = { arn = "arn:aws:ecs:us-east-1:111122223333:cluster/shop", task = { task_definition_arn = "arn:aws:ecs:us-east-1:111122223333:task-definition/report", subnet_ids = ["subnet-0a1b2c3d"] } }
+  }
+
+  assert {
+    condition     = aws_pipes_pipe.this.target_parameters[0].ecs_task_parameters[0].propagate_tags == null && !aws_pipes_pipe.this.target_parameters[0].ecs_task_parameters[0].enable_ecs_managed_tags && length(local.task_statements) == 1
+    error_message = "Without the fields the task gets no tags, and the role no right for them."
+  }
+}

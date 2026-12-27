@@ -83,6 +83,7 @@ module "vpc" {
       cidr_blocks          = local.app_ranges
       ipv6_subnet_numbers  = { us-east-1a = 16, us-east-1b = 17, us-east-1c = 18 }
       assign_ipv6          = true
+      resource_name_dns    = true
       route_table_per_zone = true
       tags                 = { "kubernetes.io/role/internal-elb" = "1" }
     }

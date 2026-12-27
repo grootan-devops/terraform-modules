@@ -290,7 +290,7 @@ Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that s
 | Left out | Reason |
 | --- | --- |
 | `aws_sns_topic_data_protection_policy` | Closed to new customers since April 30, 2026. AWS recommends a Lambda function with Bedrock Guardrails |
-| `aws_sns_platform_application`, protocol `application`, `application_*` | Messages to apps on phones. The provider keeps the private key of the app in the Terraform state, and has no write-only argument. See below |
+| `aws_sns_platform_application`, protocol `application`, `application_success_feedback_role_arn`, `application_failure_feedback_role_arn`, `application_success_feedback_sample_rate` | Messages to apps on phones. The provider keeps the private key of the app in the Terraform state, and has no write-only argument. See below |
 | Protocol `http` | Not encrypted |
 | `policy` on the topic, `name_prefix` | The separate policy resource shows changes better, and names are fixed |
 | No encryption | Possible in AWS, but the module always encrypts |

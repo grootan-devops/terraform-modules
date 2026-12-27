@@ -82,6 +82,16 @@ module "alerts" {
   }
 }
 
+module "sign_in_logs" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/s3/standard?ref=<version>"
+
+  application  = "shop"
+  environment  = "prod"
+  name         = "sign-in-logs"
+  encryption   = "aws_key"
+  log_delivery = ["cloudwatch_delivery"]
+}
+
 module "login" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/cognito?ref=<version>"
 
@@ -291,6 +301,12 @@ module "login" {
       attributes = { given_name = "Jane", "custom:customer_number" = "1" }
       enabled    = true
     }
+
+    auditor = {
+      email      = "audit@shop.example.com"
+      attributes = { given_name = "Audit", "custom:customer_number" = "2" }
+      invitation = false
+    }
   }
 
   threat_protection = {
@@ -303,6 +319,14 @@ module "login" {
     notify_users           = true
     blocked_ip_ranges      = ["198.51.100.0/24"]
     trusted_ip_ranges      = ["192.0.2.0/24"]
+
+    emails = {
+      blocked = {
+        subject = "We stopped a sign-in to your Shop account"
+        text    = "Somebody tried to sign in from {city}, {country} at {login-time}. If it was you: {one-click-link-valid}"
+        html    = "<p>Somebody tried to sign in from {city}, {country} at {login-time}. If it was you: {one-click-link-valid}</p>"
+      }
+    }
   }
 
   identity_pool = {
@@ -331,9 +355,10 @@ module "login" {
   }
 
   user_pool_logs = {
-    create            = true
-    types             = ["message_errors", "sign_ins"]
-    retention_in_days = 14
+    create               = true
+    types                = ["message_errors", "sign_ins"]
+    retention_in_days    = 14
+    sign_ins_destination = { arn = module.sign_in_logs.ready.arn }
   }
 
   alarms = {
@@ -378,6 +403,7 @@ module "search_login" {
       name_prefix          = "AmazonOpenSearchService-shop-prod-search"
       access_token_minutes = 30
       id_token_minutes     = 30
+      refresh_token_days   = 1
     }
   }
 }

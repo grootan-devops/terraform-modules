@@ -13,6 +13,15 @@ provider "aws" {
   region = "eu-west-1"
 }
 
+provider "aws" {
+  alias  = "management"
+  region = "eu-west-1"
+
+  assume_role {
+    role_arn = "arn:aws:iam::444455556666:role/terraform"
+  }
+}
+
 module "kms" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
 
@@ -69,19 +78,39 @@ module "alerts" {
   }
 }
 
+module "new_files" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sns?ref=<version>"
+
+  application = "shop"
+  environment = "prod"
+  name        = "trail-new-files"
+  kms_key_arn = module.kms.arn
+  publishers  = { trail = "arn:aws:cloudtrail:eu-west-1:111122223333:trail/shop-prod-main" }
+}
+
 module "trail" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/cloudtrail?ref=<version>"
 
-  application       = "shop"
-  environment       = "prod"
-  name              = "main"
-  bucket_name       = module.files.ready.name
-  kms_key_arn       = module.kms.arn
-  management_events = { exclude = ["rds_data"] }
-  insights          = ["error_rate"]
+  application           = "shop"
+  environment           = "prod"
+  name                  = "main"
+  tags                  = { Team = "security" }
+  bucket_name           = module.files.ready.name
+  bucket_prefix         = "trail"
+  encryption            = "customer_key"
+  kms_key_arn           = module.kms.arn
+  enabled               = true
+  all_regions           = true
+  management_events     = { exclude = ["rds_data"] }
+  insights              = ["error_rate"]
+  files_topic_arn       = module.new_files.ready_arn
+  record_own_deliveries = false
+
+  managed_policy_arns      = ["arn:aws:iam::111122223333:policy/shop-prod-trail"]
+  permissions_boundary_arn = "arn:aws:iam::111122223333:policy/boundary"
 
   data_events = {
-    customer-files = { type = "AWS::S3::Object", arns = ["arn:aws:s3:::shop-prod-customer-files/"] }
+    customer-files = { type = "AWS::S3::Object", arns = ["arn:aws:s3:::shop-prod-customer-files/"], except_arn_endings = [".tmp"] }
     order-changes  = { type = "AWS::DynamoDB::Table", arns = ["arn:aws:dynamodb:eu-west-1:111122223333:table/orders"], only = "write" }
   }
 
@@ -91,4 +120,21 @@ module "trail" {
 
   logs   = { create = true, retention_in_days = 3 }
   alerts = { security = { sns_topic_arn = module.alerts.arn, events = ["trail_changed", "root_used", "login_without_mfa", "key_deletion"] } }
+
+  alert_regions = ["us-east-1", "us-east-2", "us-west-2", "eu-north-1", "ap-southeast-2"]
+}
+
+module "organization_trail" {
+  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/cloudtrail?ref=<version>"
+  providers = { aws = aws.management }
+
+  application                = "company"
+  environment                = "prod"
+  name                       = "organization"
+  organization               = true
+  delegated_admin_account_id = "222233334444"
+  bucket_name                = "company-prod-organization-trail"
+  encryption                 = "aws_key"
+  logs                       = { create = true, retention_in_days = 3 }
+  role                       = { arn = "arn:aws:iam::444455556666:role/organization-trail" }
 }

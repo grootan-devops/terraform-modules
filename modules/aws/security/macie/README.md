@@ -61,6 +61,9 @@ flowchart LR
 ### Jobs
 
 - A job reads the files that you choose, and pays by size: [prices](https://aws.amazon.com/macie/pricing/). Begin with a small `sample_percent`.
+- **Name the buckets, or let rules choose them.** Rules look again at each run, so a new bucket is read too: `bucket_tags`, `bucket_accounts`, `bucket_access = ["public"]` and `bucket_sharing = ["external"]`. A bucket must match all rules that you give. `skip_buckets` takes some out.
+- **`skip_prefixes`, `skip_extensions` and `skip_object_tags` together leave out only files that match all of them**, because [AWS joins conditions with AND](https://docs.aws.amazon.com/macie/latest/APIReference/jobs.html). For "one or the other" use only one of them, or two jobs.
+- **Take the last `skip_` field, or the last choice of files, away only together with a new name for the job.** The provider keeps the old one and the plan shows nothing.
 - A repeated job (`every`) reads only files that are new since the last time.
 - **Nearly every change makes a new job.** With `scan_existing = true` it reads and costs everything again.
 - A one-time job stays in the list of AWS after it ends. Taking it out of `jobs` changes nothing in the findings.
@@ -134,19 +137,23 @@ Checked on 2026-12-25: no resource is deprecated in provider 6.75.0. The sandbox
 
 ### Sandbox test
 
-`tests/sandbox` turns on Macie with a pattern and a filter. How to run it:
+`tests/sandbox` turns on Macie with a pattern, a filter and a monthly job that chooses buckets and files by rules. A second plan must keep the job. How to run it:
 [module standard, file 07](../../../../docs/module-standard/07-verification-and-rollout.md#run-the-sandbox-test).
 
 - **Use an account and Region where Macie is off.** At the end the test turns Macie off, and AWS deletes the findings.
-- It reads no file with a job, and needs no organization. Look in the console if automated discovery is on.
+- Pass `-var sandbox_account_id=<account ID>`.
+- The job costs nothing, because it reads only buckets with the tag `macie-sbx = none`. **Have no bucket with this tag.** So the test does not show that the rules find the right buckets and files.
+- It needs no organization. Look in the console if automated discovery is on.
 
 ## Usage Example
 
 The code: [`examples/main.tf`](examples/main.tf).
 
-Two repeated jobs, an own pattern, an export, a filter, new accounts of the organization and alerts.
+- `macie_admin`, in the management account, names the security account and has Macie paused.
+- `macie`, in the security account: repeated jobs for named buckets, for tagged and for public ones, an own pattern, an export, a filter, accounts of the organization and one outside, and alerts.
+- `macie_partner`, in the account outside the organization, accepts the invitation.
 
-These cannot be combined: `buckets` or `buckets_of_accounts` with `bucket_tags`.
+These cannot be combined: `buckets` or `buckets_of_accounts` with the rules `bucket_tags`, `bucket_accounts`, `bucket_access` and `bucket_sharing`; `skip_buckets` without a rule. `macie_partner` needs the invitation first, so apply it after `macie`.
 
 ## Inputs Specification
 
@@ -159,7 +166,7 @@ These cannot be combined: `buckets` or `buckets_of_accounts` with `bucket_tags`.
 | `enabled` | `false` pauses Macie. | `bool` | `true` | No |
 | `update_minutes` | 15, 60 or 360: how often a repeated finding is sent. | `number` | `15` | No |
 | `results_export` | `{ bucket_name, kms_key_arn, prefix }`. | `object({...})` | `null` | No |
-| `jobs` | Name to `{ description, buckets, buckets_of_accounts, bucket_tags, every = "once", on_weekday = "MONDAY", on_day = 1, scan_existing = true, sample_percent = 100, prefixes, extensions, skip_prefixes, skip_extensions, identifiers, paused = false }`. **Paid.** | `map(object({...}))` | `{}` | No |
+| `jobs` | Name to `{ description, buckets, buckets_of_accounts, bucket_tags, bucket_accounts, bucket_access, bucket_sharing, skip_buckets, every = "once", on_weekday = "MONDAY", on_day = 1, scan_existing = true, sample_percent = 100, prefixes, extensions, skip_prefixes, skip_extensions, object_tags, skip_object_tags, identifiers, paused = false }`. **Paid.** | `map(object({...}))` | `{}` | No |
 | `data_identifiers` | Label to `{ regex, description, keywords, max_distance = 50, ignore_words }`. | `map(object({...}))` | `{}` | No |
 | `filters` | Name to `{ description, archive = false, position, criteria }`. | `map(object({...}))` | `{}` | No |
 | `delegated_admin_account_id` | Account that manages the organization. | `string` | `null` | No |

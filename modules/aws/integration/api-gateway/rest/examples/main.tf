@@ -264,6 +264,29 @@ module "prices_api" {
   domain   = { name = "prices.internal.example.com", certificate_arn = local.certificate_arn }
 }
 
+module "parcels_api" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/api-gateway/rest?ref=<version>"
+
+  application = "shop"
+  environment = "prod"
+  name        = "parcels"
+  description = "Parcels of the shop, with a new version for one request in ten"
+  encryption  = "aws_key"
+  role        = { arn = "arn:aws:iam::${local.account_id}:role/shop-prod-parcels-api" }
+
+  routes = {
+    "POST /parcels" = { authorizer = "iam", sqs = { queue_arn = "arn:aws:sqs:${local.region}:${local.account_id}:shop-prod-parcels" } }
+  }
+
+  endpoint = { type = "REGIONAL" }
+
+  canary = {
+    percent_traffic = 10
+    stable_version  = "0123456789abcdef0123456789abcdef01234567"
+    variables       = { color = "green" }
+  }
+}
+
 output "domain_target" {
   description = "Name for the alias record of api.example.com."
   value       = module.orders_api.domain_target

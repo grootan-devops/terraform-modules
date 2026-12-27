@@ -120,6 +120,21 @@ variable "ip_type" {
   }
 }
 
+variable "fixed_ips" {
+  description = "Own addresses of the entrances, by zone name of subnets: ipv4, and ipv6 with ip_type ipv6 or dualstack. They must be free and in the range of the subnet. For clients that cannot use the DNS name, such as servers in your data centre. Without an entry AWS takes a free address. A change makes the entrance again."
+  type = map(object({
+    ipv4 = optional(string, null)
+    ipv6 = optional(string, null)
+  }))
+  default  = {}
+  nullable = false
+
+  validation {
+    condition     = length([for zone, ip in var.fixed_ips : zone if !contains(keys(var.subnets), zone) || !((ip.ipv4 != null || ip.ipv6 != null) && (ip.ipv4 == null ? true : can(cidrhost("${ip.ipv4}/32", 0)) && can(regex("^[0-9.]+$", ip.ipv4)) && var.ip_type != "ipv6") && (ip.ipv6 == null ? true : can(cidrhost("${ip.ipv6}/128", 0)) && can(regex(":", ip.ipv6)) && var.ip_type != "ipv4"))]) == 0
+    error_message = "fixed_ips keys must be zones of subnets, each with ipv4 (not with ip_type ipv6) or ipv6 (not with ip_type ipv4), an address without a mask. Invalid keys: ${join(", ", [for zone, ip in var.fixed_ips : zone if !contains(keys(var.subnets), zone) || !((ip.ipv4 != null || ip.ipv6 != null) && (ip.ipv4 == null ? true : can(cidrhost("${ip.ipv4}/32", 0)) && can(regex("^[0-9.]+$", ip.ipv4)) && var.ip_type != "ipv6") && (ip.ipv6 == null ? true : can(cidrhost("${ip.ipv6}/128", 0)) && can(regex(":", ip.ipv6)) && var.ip_type != "ipv4"))])}."
+  }
+}
+
 variable "one_zone" {
   description = "Name of a zone, such as eu-west-1a, to keep the files only there. About half the price, but the files are lost when the zone is lost. Null (default) keeps them in three zones. A change makes a new, empty file system."
   type        = string

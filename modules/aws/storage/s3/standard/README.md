@@ -41,8 +41,8 @@ key and reachable only by HTTPS. Old versions of files stay for 30 days.
 | `bucket_regional_domain_name` | `network/cloudfront` `origins[*].domain_name` |
 | `id` | `account-settings/ssm` `session_manager.output.bucket_name`, `security/ssm/node-management` `maintenance_windows[*].tasks[*].output.bucket_name`, `security/ssm/patching` `patching.output.bucket_name` |
 | `name` | 12 inputs of other modules, such as `analytics/opensearch/domain` `packages[*].bucket`, `analytics/pipeline` `triggers[*].s3.bucket`, `compute/batch` `events[*].pattern`, `compute/lambda` `code.s3.bucket`, `database/dynamodb` `import_from_s3.bucket`, `network/arc` `region_switch_plans[*].report.bucket_name`, `network/load-balancer` `trust_stores[*].bucket`, `observability/cloudwatch/website-monitoring` `artifact_bucket`. All are in `catalog.json` |
-| `reader_policy_json` | `compute/lambda-microvm` `execution_role.inline_policies`, `security/iam/group` `inline_policies[*].json`, `security/iam/user` `inline_policies[*].json` |
-| `ready` | 23 inputs of other modules, such as `account-settings/bedrock` `invocation_logs.large_data_bucket.name`, `account-settings/bedrock` `invocation_logs.s3_bucket.name`, `account-settings/sns` `usage_report_bucket_name`, `analytics/athena` `results.bucket_arn`, `compute/lambda-microvm` `code.bucket`, `compute/lambda-web` `revisions[*].code.bucket`, `network/cloudfront` `logs.bucket.arn`, `network/global-accelerator` `flow_logs.s3_bucket`. All are in `catalog.json` |
+| `reader_policy_json` | `ai/agentcore/agent` `inline_policies`, `compute/lambda-microvm` `execution_role.inline_policies`, `security/iam/group` `inline_policies[*].json`, `security/iam/user` `inline_policies[*].json` |
+| `ready` | 24 inputs of other modules, such as `account-settings/bedrock` `invocation_logs.large_data_bucket.name`, `account-settings/bedrock` `invocation_logs.s3_bucket.name`, `account-settings/sns` `usage_report_bucket_name`, `analytics/athena` `results.bucket_arn`, `compute/lambda-microvm` `code.bucket`, `compute/lambda-web` `revisions[*].code.bucket`, `network/cloudfront` `logs.bucket.arn`, `network/global-accelerator` `flow_logs.s3_bucket`. All are in `catalog.json` |
 | `replication_role_arn` | `storage/s3/standard` `replication_sources[*].role_arn` |
 | `writer_policy_json` | `compute/batch` `job_definitions[*].inline_policies`, `compute/ec2` `inline_policies`, `compute/ecs` `services[*].inline_policies`, `compute/eks` `apps[*].inline_policies`, `compute/lambda` `inline_policies`, `compute/lambda-web` `execution_role.inline_policies`, `security/iam/role` `inline_policies[*].json` |
 
@@ -93,6 +93,7 @@ flowchart LR
 | `module.access_grants_role[0]` ([`security/iam/role`](../../../security/iam/role/README.md)) | With `access_grants`, without its `role` | `access_grants` |
 | `aws_s3_access_point.this["<label>"]`, `aws_s3control_access_point_policy.this["<label>"]` | When asked | `access_points` |
 | `aws_s3_bucket_cors_configuration.this[0]` | When asked | `cors_rules` |
+| `aws_s3_object.this["<path>"]` | One for each entry | `files` |
 | `aws_s3_bucket_inventory.this["<label>"]` | When asked | `inventories` |
 | `aws_s3_bucket_accelerate_configuration.this[0]`, `aws_s3_bucket_abac.this[0]` | When asked | `transfer_acceleration`, `abac` |
 | `aws_backup_selection.this[0]` | When asked | `backup` |
@@ -113,6 +114,7 @@ flowchart LR
 | Something happens when a file arrives | [`notifications`](#notifications) |
 | Uploads from a web page | `cors_rules` |
 | Files that nobody can delete for some time | [`object_lock`](#object-lock) |
+| Small files that belong to the infrastructure | [`files`](#files-from-terraform) |
 | Delete or move files after some days | [`retention`, `lifecycle_rules`](#clean-up) |
 
 ### Name of the bucket
@@ -413,7 +415,11 @@ A locked version cannot be changed or deleted before its time is over. Three tra
 | --- | --- |
 | `{}` | On, without a time. The app sets it for each file |
 | `{ mode = "GOVERNANCE", days = 30 }` | Every new file. A role with `s3:BypassGovernanceRetention` can still delete |
+| `{ mode = "GOVERNANCE", event_hold = { years = 7 } }` | Every new file, until your app says that something has happened, such as the end of a contract, and then for 7 more years |
 | `{ mode = "COMPLIANCE", years = 7 }` | Every new file. **Nobody can delete it, not even the root user or AWS Support** |
+
+With `event_hold` a file stays locked **for ever** until a role with `s3:PutObjectRetention` releases it with `aws s3api put-object-retention`. `days` or `years` next to it are the shortest time in any case, and must not
+be shorter than those of `event_hold`. `retention` and `lifecycle_rules` cannot remove the locked version before.
 
 **It cannot be turned off again**, and versioning can then not be paused. Try `GOVERNANCE` with one day first.
 
@@ -478,6 +484,26 @@ Both are off by default. Alarms watch a number, alerts report a single file.
 | Create it in another Region | One call for each Region, with its provider and a key of that Region. The name has the Region, so the same inputs work |
 | Copy it to other Regions | `replication`, to a second call of this module |
 
+### Files from Terraform
+
+`files` uploads small files together with the bucket: rules, settings, templates, or the skills of an agent.
+
+```hcl
+files = merge(
+  { "settings/prices.json" = { content = jsonencode({ currency = "EUR" }) } },
+  { for path in fileset(path.module, "skills/*/SKILL.md") : path => { source = "${path.module}/${path}" } },
+)
+```
+
+- A changed file is uploaded again at the next apply. With versions, the old one stays as an old version.
+- **Taking an entry away deletes the file with all its old versions.**
+- When somebody else deletes the file, the next apply brings it back. A `lifecycle_rules` entry with `delete_after_days` must not match it.
+- `content_base64 = base64gzip(file("big.json"))` with `content_encoding = "gzip"` uploads a packed file that browsers unpack. `content_disposition = "attachment; filename=prices.json"` makes them save it.
+- **`content` and `content_base64` are in the Terraform state**, so they must not hold a secret. Of `source` only the path and a checksum are there.
+- `source_hash` is needed when Terraform makes the file in the same apply, such as `output_md5` of `archive_file`.
+- The role that runs Terraform needs `s3:PutObject`, `s3:GetObject`, `s3:GetObjectTagging`, `s3:DeleteObject`, `s3:ListBucketVersions` and `s3:DeleteObjectVersion`, and on your key `kms:GenerateDataKey` and `kms:Decrypt`.
+- The code of an app, and big or many files, belong into a pipeline with `aws s3 sync`: each file is one more resource in every plan.
+
 ### What this module cannot set
 
 The Terraform provider has no argument for these settings (checked with 6.75.0 on 2026-12-24).
@@ -495,14 +521,26 @@ The Terraform provider has no argument for these settings (checked with 6.75.0 o
 | Left out | Why |
 | --- | --- |
 | Website hosting of S3 | It has no HTTPS. Use `network/cloudfront` or `hosting/amplify` |
-| Files (`aws_s3_object`) | Files do not belong into the state. Upload them with `aws s3 sync` |
-| ACLs | AWS recommends to keep them off. Policies do the same |
+| Encryption, storage class, tags and Object Lock of single `files`: `server_side_encryption`, `kms_key_id`, `bucket_key_enabled`, `object_lock_mode`, `object_lock_retain_until_date`, `object_lock_legal_hold_status`, `object_lock_event_hold`, `object_lock_event_hold_duration_days`, `object_lock_event_hold_duration_years` | The bucket decides, and `files` does not go with `object_lock`. For data of an app use `aws s3 sync` |
+| `etag` of `files` | `source_hash` finds changes too, also with a KMS key, where `etag` does not work |
+| `checksum_algorithm` of `files` | S3 adds a checksum to each upload by itself |
+| `website_redirect` of `files` | Only for website hosting of S3 |
+| ACLs, also `acl` of `files` and `target_grant` of the access logs | AWS recommends to keep them off. Policies do the same |
 | Requester pays | For selling data. It breaks log delivery and anonymous reading |
 | Storage class analysis | `INTELLIGENT_TIERING` or Storage Lens in `account-settings/s3` does more |
 | Metadata tables | They live in a bucket that AWS manages, and stay when you remove them |
 | Directory buckets (S3 Express One Zone) | Other rules for almost everything. Use [`storage/s3/express`](../express/README.md) |
 | Object Lambda | Closed to new customers |
-| MFA delete | Only the root user can set it, and lifecycle rules then do not work |
+| MFA delete (`mfa`, `mfa_delete`) | Only the root user can set it, and lifecycle rules then do not work |
+| `date` in a lifecycle rule | S3 keeps applying it after that day, also to newer files. Days count from each upload |
+| `transition_default_minimum_object_size` | `larger_than_bytes` sets the smallest size for each rule |
+| `simple_prefix` of the access logs | The log files are sorted by account, bucket and day, so that Athena reads less |
+| `filter` of the request metrics | The alarms watch the whole bucket |
+| `existing_object_replication` | S3 refuses it. Use S3 Batch Replication |
+| `token` of Object Lock and replication | A code from AWS Support for buckets that did not have Object Lock |
+| `object_lock_enabled` | `object_lock` turns it on with a resource of its own, also for a bucket that exists |
+| `bucket_prefix` | It gives a random name. Names are fixed here |
+| `skip_destroy` of the public access block | It would leave the block in AWS when Terraform removes it |
 
 ## Security & Compliance Guardrails
 
@@ -559,7 +597,8 @@ A shop with every input of the module. All buckets are created in one apply:
 - `uploads`: the bucket of the app, with everything that can be combined.
 - `uploads_ireland`: a two-way copy in another Region. `vault`: a one-way copy of invoices in the account `444455556666`.
 - `logs`: a bucket for logs of AWS services. `waf_logs`: one with the fixed name that WAF wants.
-- `downloads`: public files.
+- `contracts`: files that stay locked until the app releases them.
+- `downloads`: public files, two of them from Terraform.
 
 **Before you apply it:** the VPC, the queue, the topic `deleted-files`, the function, the backup plan with its role, the two IAM policies,
 the role in the other account and the organization are placeholders. Object Lock stays on forever, and it keeps each file for 7 days.
@@ -592,7 +631,7 @@ These cannot be combined in one bucket:
 | `retention` | `{ delete_after_days, delete_old_versions_after_days = 30, keep_old_versions, abort_uploads_after_days = 7 }`. See [Clean-up](#clean-up). | `object({...})` | `{}` | No |
 | `lifecycle_rules` | Label to `{ enabled = true, prefix, tags, larger_than_bytes, smaller_than_bytes, move_after_days = {}, move_old_versions_after_days = {}, delete_after_days, delete_old_versions_after_days, keep_old_versions }`. | `map(object({...}))` | `{}` | No |
 | `archive_tiers` | Label to `{ enabled = true, prefix, tags, archive_after_days, deep_archive_after_days }`. Only for `INTELLIGENT_TIERING`. | `map(object({...}))` | `{}` | No |
-| `object_lock` | `{ mode, days, years }`, or `{}`. **Cannot be turned off.** See [Object Lock](#object-lock). | `object({...})` | `null` | No |
+| `object_lock` | `{ mode, days, years, event_hold = { days, years } }`, or `{}`. **Cannot be turned off.** See [Object Lock](#object-lock). | `object({...})` | `null` | No |
 | `public_read` | `{ paths = ["*"] }`. See [Public files](#public-files). | `object({...})` | `null` | No |
 | `log_delivery` | AWS services that may write logs. See [Log buckets](#log-buckets). | `set(string)` | `[]` | No |
 | `log_source_accounts` | Other accounts whose services may write logs. | `set(string)` | `[]` | No |
@@ -612,6 +651,7 @@ These cannot be combined in one bucket:
 | `backup` | `{ plan_id, role_arn }` of an existing plan. Turns on EventBridge, because continuous backups stop without it. It is [paid](https://aws.amazon.com/eventbridge/pricing/) for each event. | `object({...})` | `null` | No |
 | `alarms` | `{ create = false, sns_topic_arn, disabled = [], thresholds = {} }`. See [Alarms and alerts](#alarms-and-alerts). | `object({...})` | `{}` | No |
 | `alerts` | Label to `{ sns_topic_arn, events = ["replication_failed"], enabled = true }`. | `map(object({...}))` | `{}` | No |
+| `files` | Path in the bucket to `{ source, source_hash, content, content_base64, content_type, content_encoding, content_disposition, content_language, cache_control, metadata = {} }`. See [Files from Terraform](#files-from-terraform). | `map(object({...}))` | `{}` | No |
 
 ## Outputs Specification
 
@@ -624,6 +664,7 @@ These cannot be combined in one bucket:
 | `bucket_regional_domain_name` | DNS name, for the origin of `network/cloudfront`. | No |
 | `reader_policy_json` | Policy for a role of this account that lists and reads every file, with the key. For `inline_policies` of `security/iam/role` and of the compute modules. | No |
 | `writer_policy_json` | The same, and writes and deletes files. It cannot delete old versions. | No |
+| `file_versions` | Path in `files` to the version ID of the file, for `code.s3.version` of `compute/lambda`. | No |
 | `replication_role_arn` | Role that copies files, for `replication_sources` and the key policy of the target. Known before the role exists, and also without `replication`. | No |
 | `access_point_arns` | Label of `access_points` to ARN. For the IAM policies of `security/iam/role`, and for apps in place of the bucket name. | No |
 | `alarm_arns` | Alarm key to ARN. For a composite alarm. | No |
@@ -635,6 +676,7 @@ These cannot be combined in one bucket:
 | `application`, `environment`, `name`, `bucket_name`, `bucket_namespace` | **The bucket keeps its name**, so that no change can delete your files. Only tags, roles and alarms get the new name. For a new name, make a second bucket and copy the files |
 | `encryption`, `kms_key_arn` | For new files only. Old files need the old key |
 | `versioning` to `false` | Old versions stay until `retention` deletes them. Fails with `object_lock` or a replication |
+| Entry of `files` removed, or its path changed | **Deletes the file with all its old versions** |
 | Removing `object_lock` | Object Lock stays on. Only the default time goes |
 | Label or VPC of an access point | Replaces it. Its ARN stays the same for the same label |
 | Removing `replication` | Stops new copies. Files in the target stay |
@@ -661,13 +703,14 @@ rules and 100 notifications for each bucket, 20 KB for the policy. The module ch
 
 ### Sandbox test
 
-`tests/sandbox` creates a log bucket for every service, a target for copies, and a bucket that goes from the defaults to almost every
-feature. How to run it:
+`tests/sandbox` creates a log bucket for every service, a target for copies, a bucket that goes from the defaults to almost every
+feature, a bucket with `files`, where one file changes, and an empty bucket with `object_lock` and `event_hold`. How to run it:
 [module standard, file 07](../../../../../docs/module-standard/07-verification-and-rollout.md#run-the-sandbox-test).
 
 - It works only in the normal `aws` partition, and not in Bahrain and UAE.
-- Not covered: `public_read`, because the account may block it; `object_lock`, because it stays; another account; queues, functions
+- Not covered: `public_read`, because the account may block it; files in a bucket with `object_lock`, because they stay; another account; queues, functions
   and `backup`.
+- **Put no file into the bucket with `locked` in its name.** It is locked until somebody releases it, and the bucket then stays.
 - It makes the instance of S3 Access Grants, so the Region must not have one yet. Pass `-var sandbox_principal_arn=<ARN of an IAM role>`.
 - The KMS key stays in "Pending deletion" for 7 days.
 

@@ -132,10 +132,11 @@ module "tools" {
 
   oauth_clients = {
     crm = {
-      client_id     = "shop-gateway"
-      secret_arn    = module.crm_client.arn
-      kms_key_arn   = module.kms.arn
-      discovery_url = "https://login.example.com/.well-known/openid-configuration"
+      client_id             = "shop-gateway"
+      secret_arn            = module.crm_client.arn
+      kms_key_arn           = module.kms.arn
+      client_authentication = "CLIENT_SECRET_BASIC"
+      discovery_url         = "https://login.example.com/.well-known/openid-configuration"
     }
   }
 

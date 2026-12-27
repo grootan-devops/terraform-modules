@@ -431,6 +431,36 @@ run "service_client" {
   }
 }
 
+run "service_client_refresh_token" {
+  command = plan
+
+  variables {
+    aws_service_clients = {
+      kept = { name_prefix = "AmazonOpenSearchService-x" }
+      low  = { name_prefix = "AmazonOpenSearchService-y", refresh_token_days = 1 }
+      high = { name_prefix = "AmazonOpenSearchService-z", refresh_token_days = 3650 }
+    }
+  }
+
+  assert {
+    condition     = aws_cognito_managed_user_pool_client.this["low"].refresh_token_validity == 1 && aws_cognito_managed_user_pool_client.this["high"].refresh_token_validity == 3650 && local.log_receiver == "none"
+    error_message = "The days must reach the client."
+  }
+}
+
+run "users_with_and_without_invitation" {
+  command = plan
+
+  variables {
+    users = { invited = { email = "a@example.com" }, silent = { email = "b@example.com", invitation = false } }
+  }
+
+  assert {
+    condition     = aws_cognito_user.this["invited"].message_action == null && aws_cognito_user.this["silent"].message_action == "SUPPRESS"
+    error_message = "Only a user with invitation = false gets no email."
+  }
+}
+
 run "identity_pool" {
   command = apply
 
@@ -565,6 +595,82 @@ run "plan_plus" {
   assert {
     condition     = toset(keys(output.alarm_arns)) == toset(["sign_in_throttles", "sign_up_throttles", "token_refresh_throttles", "stolen_passwords", "account_takeover"])
     error_message = "plus must add the alarms of threat protection."
+  }
+}
+
+run "sign_ins_to_a_bucket" {
+  command   = apply
+  state_key = "sign_ins"
+
+  variables {
+    email          = { ses_identity_arn = "arn:aws:ses:us-east-1:111122223333:identity/example.com", from = "login@example.com" }
+    plan           = "plus"
+    kms_key_arn    = "arn:aws:kms:us-east-1:111122223333:key/11111111-1111-4111-8111-111111111111"
+    domain         = { prefix = "shop-dev-login" }
+    user_pool_logs = { create = true, types = ["message_errors", "sign_ins"], sign_ins_destination = { arn = "arn:aws:s3:::shop-dev-logs" } }
+    threat_protection = {
+      notify_users = true
+      emails = {
+        allowed       = { subject = "New sign-in", text = "It was allowed", html = "<p>It was allowed</p>" }
+        second_factor = { subject = "Second factor", text = "We asked for a code", html = "<p>We asked for a code</p>" }
+        blocked       = { subject = "Stopped", text = "Was it you? {one-click-link-valid}", html = "<p>Was it you?</p>" }
+      }
+    }
+  }
+
+  assert {
+    condition     = keys(module.log_group) == ["message_errors"] && aws_cognito_log_delivery_configuration.this[0].log_configurations[1].s3_configuration[0].bucket_arn == "arn:aws:s3:::shop-dev-logs" && length(aws_cognito_log_delivery_configuration.this[0].log_configurations[1].cloud_watch_logs_configuration) == 0 && length(aws_cognito_log_delivery_configuration.this[0].log_configurations[1].firehose_configuration) == 0 && length(aws_cognito_log_delivery_configuration.this[0].log_configurations[0].cloud_watch_logs_configuration) == 1
+    error_message = "Sign-ins go to the bucket, and message errors stay in CloudWatch."
+  }
+
+  assert {
+    condition = [
+      for mail in [
+        aws_cognito_risk_configuration.this[0].account_takeover_risk_configuration[0].notify_configuration[0].no_action_email[0],
+        aws_cognito_risk_configuration.this[0].account_takeover_risk_configuration[0].notify_configuration[0].mfa_email[0],
+        aws_cognito_risk_configuration.this[0].account_takeover_risk_configuration[0].notify_configuration[0].block_email[0],
+      ] : "${mail.subject}|${mail.text_body}|${mail.html_body}"
+    ] == ["New sign-in|It was allowed|<p>It was allowed</p>", "Second factor|We asked for a code|<p>We asked for a code</p>", "Stopped|Was it you? {one-click-link-valid}|<p>Was it you?</p>"]
+    error_message = "Each email must reach its own case."
+  }
+}
+
+run "sign_ins_to_a_stream_without_a_key" {
+  command   = apply
+  state_key = "sign_ins"
+
+  variables {
+    email             = { ses_identity_arn = "arn:aws:ses:us-east-1:111122223333:identity/example.com", from = "login@example.com" }
+    plan              = "plus"
+    threat_protection = { notify_users = true }
+    user_pool_logs    = { create = true, types = ["sign_ins"], sign_ins_destination = { arn = "arn:aws:firehose:us-east-1:111122223333:deliverystream/shop-dev-logs" } }
+  }
+
+  assert {
+    condition     = length(module.log_group) + length(data.aws_kms_key.this) == 0 && aws_cognito_log_delivery_configuration.this[0].log_configurations[0].firehose_configuration[0].stream_arn == "arn:aws:firehose:us-east-1:111122223333:deliverystream/shop-dev-logs" && length(aws_cognito_log_delivery_configuration.this[0].log_configurations[0].s3_configuration) == 0
+    error_message = "A stream needs no log group and no key."
+  }
+
+  assert {
+    condition     = length(aws_cognito_risk_configuration.this[0].account_takeover_risk_configuration[0].notify_configuration[0].no_action_email) + length(aws_cognito_risk_configuration.this[0].account_takeover_risk_configuration[0].notify_configuration[0].mfa_email) + length(aws_cognito_risk_configuration.this[0].account_takeover_risk_configuration[0].notify_configuration[0].block_email) == 0
+    error_message = "Without emails AWS writes the text."
+  }
+}
+
+run "sign_ins_back_to_cloudwatch" {
+  command   = apply
+  state_key = "sign_ins"
+
+  variables {
+    plan              = "plus"
+    encryption        = "aws_key"
+    threat_protection = {}
+    user_pool_logs    = { create = true, types = ["sign_ins"] }
+  }
+
+  assert {
+    condition     = keys(module.log_group) == ["sign_ins"] && length(aws_cognito_log_delivery_configuration.this[0].log_configurations[0].cloud_watch_logs_configuration) == 1 && length(aws_cognito_log_delivery_configuration.this[0].log_configurations[0].firehose_configuration) == 0
+    error_message = "Without a destination the log goes to CloudWatch again."
   }
 }
 
@@ -1656,4 +1762,73 @@ run "wrong_key_other_account" {
   }
 
   expect_failures = [data.aws_kms_key.this]
+}
+
+run "wrong_service_client_refresh_token" {
+  command = plan
+
+  variables {
+    aws_service_clients = { a = { name_prefix = "x", refresh_token_days = 0 } }
+  }
+
+  expect_failures = [var.aws_service_clients]
+}
+
+run "wrong_sign_ins_destination_without_sign_ins" {
+  command = plan
+
+  variables {
+    encryption     = "aws_key"
+    user_pool_logs = { create = true, sign_ins_destination = { arn = "arn:aws:s3:::shop-dev-logs" } }
+  }
+
+  expect_failures = [var.user_pool_logs]
+}
+
+run "wrong_sign_ins_destination_arn" {
+  command = plan
+
+  variables {
+    plan              = "plus"
+    encryption        = "aws_key"
+    threat_protection = {}
+    user_pool_logs    = { create = true, types = ["sign_ins"], sign_ins_destination = { arn = "arn:aws:s3:::shop-dev-logs/folder" } }
+  }
+
+  expect_failures = [var.user_pool_logs]
+}
+
+run "wrong_threat_emails_without_notify" {
+  command = plan
+
+  variables {
+    plan              = "plus"
+    threat_protection = { emails = { blocked = { subject = "Stopped", text = "We stopped it", html = "<p>We stopped it</p>" } } }
+  }
+
+  expect_failures = [var.threat_protection]
+}
+
+run "wrong_threat_emails_text" {
+  command = plan
+
+  variables {
+    email             = { ses_identity_arn = "arn:aws:ses:us-east-1:111122223333:identity/example.com", from = "login@example.com" }
+    plan              = "plus"
+    threat_protection = { notify_users = true, emails = { blocked = { subject = "", text = "We stopped it", html = "<p>We stopped it</p>" } } }
+  }
+
+  expect_failures = [var.threat_protection]
+}
+
+run "wrong_threat_emails_link_without_domain" {
+  command = plan
+
+  variables {
+    email             = { ses_identity_arn = "arn:aws:ses:us-east-1:111122223333:identity/example.com", from = "login@example.com" }
+    plan              = "plus"
+    threat_protection = { notify_users = true, emails = { blocked = { subject = "Stopped", text = "Was it you? {one-click-link-valid}", html = "<p>Was it you?</p>" } } }
+  }
+
+  expect_failures = [var.threat_protection]
 }

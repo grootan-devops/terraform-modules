@@ -111,6 +111,7 @@ run "nulls" {
     contributor_insights   = null
     alarms                 = null
     alerts                 = null
+    items                  = null
   }
 
   assert {
@@ -1936,4 +1937,192 @@ run "alert_with_one_event" {
     condition     = !can(jsondecode(aws_cloudwatch_event_rule.alert["one"].event_pattern).detail["$or"]) && jsondecode(aws_cloudwatch_event_rule.alert["one"].event_pattern).detail.eventName[0] == "DeleteTable" && jsondecode(aws_cloudwatch_event_rule.alert["one"].event_pattern).detail.eventSource[0] == "dynamodb.amazonaws.com"
     error_message = "EventBridge ignores $or with one entry, so one event stands alone."
   }
+}
+
+run "items" {
+  command   = apply
+  state_key = "items"
+
+  variables {
+    sort_key = { name = "position", type = "N" }
+    items = {
+      first  = jsonencode({ customer_id = "a \"b\" <c>", position = 1, rate = 1.5, active = true, looks_like_bool = "true", looks_like_number = "7", nothing = null, tags = ["x", 2, false], owner = { team = "shop", size = 3 }, none = [], empty = {} })
+      second = jsonencode({ customer_id = "a", position = 2 })
+    }
+  }
+
+  assert {
+    condition = jsondecode(aws_dynamodb_table_item.this["first"].item) == {
+      customer_id = { S = "a \"b\" <c>" }, position = { N = "1" }, rate = { N = "1.5" }, active = { BOOL = true }, looks_like_bool = { S = "true" }, looks_like_number = { S = "7" }, nothing = { NULL = true }
+      tags        = { L = [{ S = "x" }, { N = "2" }, { BOOL = false }] }, owner = { M = { team = { S = "shop" }, size = { N = "3" } } }, none = { L = [] }, empty = { M = {} }
+    }
+    error_message = "Each value must get its type in DynamoDB."
+  }
+
+  assert {
+    condition     = length(aws_dynamodb_table_item.this) == 2 && aws_dynamodb_table_item.this["second"].hash_key == "customer_id" && aws_dynamodb_table_item.this["second"].range_key == "position" && aws_dynamodb_table_item.this["second"].table_name == "shop-dev-orders"
+    error_message = "The item must go into this table, with its keys."
+  }
+}
+
+run "refuses_item_without_json" {
+  command = plan
+
+  variables {
+    items = { a = "x" }
+  }
+
+  expect_failures = [var.items]
+}
+
+run "refuses_item_without_key" {
+  command = plan
+
+  variables {
+    items = { a = jsonencode({ x = "a" }) }
+  }
+
+  expect_failures = [var.items]
+}
+
+run "refuses_item_with_other_key_type" {
+  command = plan
+
+  variables {
+    items = { a = jsonencode({ customer_id = 1 }) }
+  }
+
+  expect_failures = [var.items]
+}
+
+run "refuses_item_with_empty_key" {
+  command = plan
+
+  variables {
+    items = { a = jsonencode({ customer_id = "" }) }
+  }
+
+  expect_failures = [var.items]
+}
+
+run "refuses_items_with_binary_key" {
+  command = plan
+
+  variables {
+    partition_key = { name = "customer_id", type = "B" }
+    items         = { a = jsonencode({ customer_id = "a" }) }
+  }
+
+  expect_failures = [var.items]
+}
+
+run "refuses_items_with_the_same_key" {
+  command = plan
+
+  variables {
+    items = { a = jsonencode({ customer_id = "a", x = 1 }), b = jsonencode({ customer_id = "a", x = 2 }) }
+  }
+
+  expect_failures = [var.items]
+}
+
+run "refuses_deep_items" {
+  command = plan
+
+  variables {
+    items = { a = jsonencode({ customer_id = "a", x = { y = { z = 1 } } }) }
+  }
+
+  expect_failures = [var.items]
+}
+
+run "refuses_huge_items" {
+  command = plan
+
+  variables {
+    items = { a = jsonencode({ customer_id = "a", x = join("", [for i in range(1000) : format("%0400d", i)]) }) }
+  }
+
+  expect_failures = [var.items]
+}
+
+run "scaling_waits_and_seasons" {
+  command   = apply
+  state_key = "scaling_waits"
+
+  variables {
+    capacity = {
+      mode  = "provisioned"
+      read  = { min = 5, max = 100, wait_after_adding_seconds = 60, wait_after_removing_seconds = 900, schedules = { sale = { expression = "cron(0 7 * * ? *)", min = 50, max = 400, start_time = "2026-11-20T00:00:00Z", end_time = "2026-12-01T00:00:00Z" } } }
+      write = { min = 2, max = 50, wait_after_removing_seconds = 0 }
+    }
+  }
+
+  assert {
+    condition     = { for key, policy in aws_appautoscaling_policy.this : key => jsonencode([policy.target_tracking_scaling_policy_configuration[0].scale_out_cooldown, policy.target_tracking_scaling_policy_configuration[0].scale_in_cooldown]) } == { read = "[60,900]", write = "[null,0]" }
+    error_message = "The pauses must reach the policies."
+  }
+
+  assert {
+    condition     = aws_appautoscaling_scheduled_action.this["read/sale"].start_time == "2026-11-20T00:00:00Z" && aws_appautoscaling_scheduled_action.this["read/sale"].end_time == "2026-12-01T00:00:00Z"
+    error_message = "The season must reach the schedule."
+  }
+}
+
+run "scaling_without_waits_and_seasons" {
+  command   = apply
+  state_key = "scaling_waits"
+
+  variables {
+    capacity = {
+      mode  = "provisioned"
+      read  = { min = 5, max = 100, schedules = { sale = { expression = "cron(0 7 * * ? *)", min = 50, max = 400 } } }
+      write = { min = 2, max = 50 }
+    }
+  }
+
+  assert {
+    condition     = alltrue([for policy in aws_appautoscaling_policy.this : policy.target_tracking_scaling_policy_configuration[0].scale_out_cooldown == null && policy.target_tracking_scaling_policy_configuration[0].scale_in_cooldown == null]) && aws_appautoscaling_scheduled_action.this["read/sale"].start_time == null && aws_appautoscaling_scheduled_action.this["read/sale"].end_time == null
+    error_message = "Without the fields nothing is sent."
+  }
+}
+
+run "refuse_capacity_wait" {
+  command = plan
+
+  variables {
+    capacity = { mode = "provisioned", read = { min = 1, max = 2 }, write = { min = 1, max = 2, wait_after_adding_seconds = 3601 } }
+  }
+
+  expect_failures = [var.capacity]
+}
+
+run "refuse_capacity_wait_part" {
+  command = plan
+
+  variables {
+    capacity = { mode = "provisioned", read = { min = 1, max = 2 }, write = { min = 1, max = 2, wait_after_removing_seconds = 1.5 } }
+  }
+
+  expect_failures = [var.capacity]
+}
+
+run "refuse_schedule_start_time" {
+  command = plan
+
+  variables {
+    capacity = { mode = "provisioned", read = { min = 1, max = 2 }, write = { min = 1, max = 2, schedules = { day = { expression = "cron(0 7 ? * MON-FRI *)", min = 1, max = 5, start_time = "tomorrow" } } } }
+  }
+
+  expect_failures = [var.capacity]
+}
+
+run "refuse_schedule_end_before_start" {
+  command = plan
+
+  variables {
+    capacity = { mode = "provisioned", read = { min = 1, max = 2 }, write = { min = 1, max = 2, schedules = { day = { expression = "cron(0 7 ? * MON-FRI *)", min = 1, max = 5, start_time = "2026-12-01T00:00:00Z", end_time = "2026-11-01T00:00:00Z" } } } }
+  }
+
+  expect_failures = [var.capacity]
 }

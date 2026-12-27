@@ -26,6 +26,7 @@ With only the required inputs it creates nothing.
 | Output | Goes to |
 | --- | --- |
 | `grant_arns` | `management/license-manager` `accept_grants[*]` |
+| `license_arns` | `compute/ec2` `group.license_arns` |
 
 ## Values by environment
 

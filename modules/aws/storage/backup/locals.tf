@@ -33,8 +33,8 @@ locals {
   }
 
   selections = merge(
-    { for key, plan in var.plans : "${key}-arns" => { plan = key, arns = plan.resources.arns, tags = {}, except = plan.resources.except } if length(plan.resources.arns) > 0 },
-    { for key, plan in var.plans : "${key}-tags" => { plan = key, arns = ["*"], tags = plan.resources.tags, except = plan.resources.except } if length(plan.resources.tags) > 0 },
+    { for key, plan in var.plans : "${key}-arns" => merge(plan.resources, { plan = key, tags = {}, tags_like = {} }) if length(plan.resources.arns) > 0 },
+    { for key, plan in var.plans : "${key}-tags" => merge(plan.resources, { plan = key, arns = ["*"] }) if length(plan.resources.tags) + length(plan.resources.tags_like) > 0 },
   )
 
   role_policies = concat(
@@ -43,6 +43,47 @@ locals {
     var.include_s3 ? ["${local.policy_prefix}AWSBackupServiceRolePolicyForS3Backup"] : [],
     var.include_s3 && length(var.restore_tests) > 0 ? ["${local.policy_prefix}AWSBackupServiceRolePolicyForS3Restore"] : [],
     var.managed_policy_arns,
+  )
+
+  role_statements = merge(
+    var.encryption == "customer_key" ? {
+      use-key = {
+        statements = {
+          UseVaultKey = {
+            actions   = ["kms:Decrypt", "kms:DescribeKey", "kms:GenerateDataKey"]
+            resources = [data.aws_kms_key.this[0].arn]
+          }
+          GrantVaultKey = {
+            actions   = ["kms:CreateGrant"]
+            resources = [data.aws_kms_key.this[0].arn]
+            conditions = [
+              { test = "Bool", variable = "kms:GrantIsForAWSResource", values = ["true"] },
+              { test = "StringLike", variable = "kms:ViaService", values = ["backup.*.amazonaws.com"] },
+              { test = "ForAnyValue:StringEquals", variable = "kms:EncryptionContextKeys", values = ["aws:backup:backup-vault"] },
+            ]
+          }
+        }
+      }
+    } : {},
+    {
+      for name, key in { use-air-gapped-key = var.air_gapped_vault == null ? null : var.air_gapped_vault.kms_key } : name => {
+        statements = {
+          UseAirGappedKey = {
+            actions    = ["kms:Decrypt", "kms:DescribeKey", "kms:Encrypt", "kms:GenerateDataKey", "kms:GenerateDataKeyWithoutPlaintext", "kms:ReEncryptFrom", "kms:ReEncryptTo"]
+            resources  = [key.arn]
+            conditions = [{ test = "StringLike", variable = "kms:ViaService", values = ["backup.*.amazonaws.com"] }]
+          }
+          GrantAirGappedKey = {
+            actions   = ["kms:CreateGrant"]
+            resources = [key.arn]
+            conditions = [
+              { test = "Bool", variable = "kms:GrantIsForAWSResource", values = ["true"] },
+              { test = "StringLike", variable = "kms:ViaService", values = ["backup.*.amazonaws.com"] },
+            ]
+          }
+        }
+      } if key != null
+    },
   )
 
   vault_statements = concat(
@@ -81,6 +122,16 @@ locals {
     BACKUP_RESOURCES_PROTECTED_BY_CROSS_REGION      = { on = var.audit.other_region, parameters = {} }
     BACKUP_RESOURCES_PROTECTED_BY_CROSS_ACCOUNT     = { on = var.audit.other_account, parameters = {} }
   } : control => settings.parameters if settings.on }
+
+  audit_scope = var.audit == null ? [] : [for scope in [{ tags = var.audit.only_tags, types = var.audit.only_types }] : scope if length(scope.tags) + length(scope.types) > 0]
+
+  audit_scoped_controls = [
+    "BACKUP_LAST_RECOVERY_POINT_CREATED",
+    "BACKUP_RESOURCES_PROTECTED_BY_BACKUP_PLAN",
+    "BACKUP_RESOURCES_PROTECTED_BY_BACKUP_VAULT_LOCK",
+    "BACKUP_RESOURCES_PROTECTED_BY_CROSS_REGION",
+    "BACKUP_RESOURCES_PROTECTED_BY_CROSS_ACCOUNT",
+  ]
 
   copy_labels     = distinct(flatten([for plan_key, plan in var.plans : [for name, schedule in plan.schedules : [for label in keys(schedule.copy_to) : "${plan_key}_${name}_${label}"]]]))
   copies_by_label = merge(flatten([for plan_key, plan in var.plans : [for name, schedule in plan.schedules : { for label, copy in schedule.copy_to : "${plan_key}_${name}_${label}" => copy.vault_arn }]])...)

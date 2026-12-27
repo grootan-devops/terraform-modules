@@ -25,7 +25,8 @@ locals {
   qualifier = local.managed ? null : local.alias.name
   target    = local.managed ? local.function.arn : local.alias.arn
 
-  scales = var.provisioned_concurrency != null && var.provisioned_scaling != null
+  scales          = var.provisioned_concurrency != null && var.provisioned_scaling != null
+  replaces_groups = var.network == null ? false : length(var.network.security_group_ids_on_destroy) > 0
 
   zip     = var.code.image == null
   starter = local.zip && var.code.file == null && var.code.s3 == null
@@ -78,6 +79,15 @@ locals {
     )
   }
 
+  registries = [for source in values(var.event_sources) : source.schema_registry if source.schema_registry != null]
+
+  registry_access = {
+    for label, source in var.event_sources : label => source.schema_registry == null ? [] : concat(
+      source.schema_registry.login == null ? [] : [{ type = source.schema_registry.login, uri = source.schema_registry.secret_arn }],
+      source.schema_registry.root_ca_secret_arn == null ? [] : [{ type = "SERVER_ROOT_CA_CERTIFICATE", uri = source.schema_registry.root_ca_secret_arn }],
+    )
+  }
+
   dead_letter = var.durable == null || var.async == null ? null : var.async.on_failure
 
   function_url_principals = var.function_url == null ? {} : var.function_url.principals
@@ -124,6 +134,8 @@ locals {
     values(var.secrets)[*].arn,
     [for source in values(var.event_sources) : source.secret_arn if source.secret_arn != null],
     [for source in values(var.event_sources) : source.root_ca_secret_arn if source.root_ca_secret_arn != null],
+    [for registry in local.registries : registry.secret_arn if registry.secret_arn != null],
+    [for registry in local.registries : registry.root_ca_secret_arn if registry.root_ca_secret_arn != null],
   )
 
   uses_key = var.encryption == "customer_key" && (length(local.read_secrets) + length(local.destinations) + length(var.event_sources) > 0 || var.durable != null)
@@ -185,6 +197,8 @@ locals {
         "kafka-cluster:DescribeGroup" = "${replace(source.resource, ":cluster/", ":group/")}/${coalesce(source.consumer_group_id, "*")}"
       } : { Effect = "Allow", Action = [action], Resource = resource }
     ] if source.type == "msk" && source.login == "IAM"]),
+    [for uris in [distinct([for registry in local.registries : registry.uri if startswith(registry.uri, "arn:")])] : { Sid = "ReadSchemaRegistry", Effect = "Allow", Action = ["glue:GetRegistry"], Resource = uris } if length(uris) > 0],
+    [for on in [anytrue([for registry in local.registries : startswith(registry.uri, "arn:")])] : { Sid = "ReadSchemas", Effect = "Allow", Action = ["glue:GetSchemaVersion"], Resource = "*" } if on],
     [for on in [anytrue([for source in values(var.event_sources) : contains(["msk", "mq", "documentdb"], source.type) || length(source.subnet_ids) > 0])] : { Sid = "ReachSources", Effect = "Allow", Action = local.poller_actions, Resource = "*" } if on],
     [for on in [var.network != null] : { Sid = "UseNetwork", Effect = "Allow", Action = local.network_actions, Resource = "*" } if on],
     [for service, actions in local.destination_actions : {
@@ -245,12 +259,23 @@ locals {
   all_at_once     = "CodeDeployDefault.LambdaAllAtOnce"
   codedeploy_arn  = "arn:${local.partition}:codedeploy:${local.region}:${local.account_id}"
 
+  release_alerts = try(values(var.release.alerts), [])
+  release_events = {
+    started     = "DeploymentStart"
+    succeeded   = "DeploymentSuccess"
+    failed      = "DeploymentFailure"
+    stopped     = "DeploymentStop"
+    rolled_back = "DeploymentRollback"
+  }
+
   release_statements = concat(
     [
       { Sid = "MoveAlias", Effect = "Allow", Action = ["lambda:GetAlias", "lambda:UpdateAlias", "lambda:GetProvisionedConcurrencyConfig"], Resource = [local.function_arn, "${local.function_arn}:*"] },
       { Sid = "ReadAlarms", Effect = "Allow", Action = ["cloudwatch:DescribeAlarms"], Resource = "*" },
     ],
     [for arns in [try(values(var.release.hook_arns), [])] : { Sid = "RunTests", Effect = "Allow", Action = ["lambda:InvokeFunction"], Resource = flatten([for arn in arns : [arn, "${arn}:*"]]) } if length(arns) > 0],
+    [for arns in [distinct(local.release_alerts[*].sns_topic_arn)] : { Sid = "SendAlerts", Effect = "Allow", Action = ["sns:Publish"], Resource = arns } if length(arns) > 0],
+    [for arns in [distinct([for alert in local.release_alerts : alert.kms_key_arn if alert.kms_key_arn != null])] : { Sid = "UseAlertKeys", Effect = "Allow", Action = ["kms:Decrypt", "kms:GenerateDataKey"], Resource = arns } if length(arns) > 0],
   )
 
   artifacts       = try(var.deployer.artifacts, null)

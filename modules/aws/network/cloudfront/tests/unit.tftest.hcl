@@ -124,6 +124,7 @@ run "every_feature" {
     connection_function       = { code = "function connectionHandler(c) { c.allow(); }", key_value_store = "free" }
     cache_tag_header          = "Cache-Tag"
     static_ips                = { ip_count = 3 }
+    ipv6                      = false
     rollout                   = { staging_domain_name = "d9.cloudfront.net", percent = 10, sticky_seconds = 300 }
     logs                      = { create = true, retention_in_days = 30 }
     kms_key_arn               = "arn:aws:kms:us-east-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
@@ -891,6 +892,19 @@ run "static_ips_fails" {
   }
 
   expect_failures = [var.static_ips]
+}
+
+run "static_ips_of_an_existing_list_with_ipv6" {
+  command = plan
+
+  variables {
+    static_ips = { existing = { id = "aip_1" } }
+  }
+
+  assert {
+    condition     = length(aws_cloudfront_anycast_ip_list.this) == 0 && aws_cloudfront_distribution.this[0].anycast_ip_list_id == "aip_1" && aws_cloudfront_distribution.this[0].is_ipv6_enabled
+    error_message = "A list with both kinds of addresses must work with IPv6."
+  }
 }
 
 run "staging_fails" {

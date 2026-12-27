@@ -5,7 +5,8 @@ resource "aws_s3control_storage_lens_configuration" "this" {
   tags      = merge(local.tags, { Name = "${local.rendered_name}-${each.key}" })
 
   storage_lens_configuration {
-    enabled = each.value.enabled
+    enabled          = each.value.enabled
+    prefix_delimiter = each.value.all_prefixes_export == null ? null : coalesce(each.value.all_prefixes_export.delimiter, try(each.value.prefix_metrics.delimiter, null), "/")
 
     account_level {
       dynamic "activity_metrics" {
@@ -175,6 +176,64 @@ resource "aws_s3control_storage_lens_configuration" "this" {
 
         dynamic "storage_lens_table_destination" {
           for_each = data_export.value.table ? [true] : []
+
+          content {
+            enabled = storage_lens_table_destination.value
+
+            encryption {
+              dynamic "sse_kms" {
+                for_each = var.encryption == "customer_key" ? [var.kms_key_arn] : []
+
+                content {
+                  key_id = sse_kms.value
+                }
+              }
+
+              dynamic "sse_s3" {
+                for_each = var.encryption == "aws_key" ? [true] : []
+
+                content {}
+              }
+            }
+          }
+        }
+      }
+    }
+
+    dynamic "expanded_prefixes_data_export" {
+      for_each = each.value.all_prefixes_export != null ? [each.value.all_prefixes_export] : []
+
+      content {
+        dynamic "s3_bucket_destination" {
+          for_each = expanded_prefixes_data_export.value.bucket != null ? [expanded_prefixes_data_export.value.bucket] : []
+
+          content {
+            account_id            = coalesce(s3_bucket_destination.value.account_id, data.aws_caller_identity.current.account_id)
+            arn                   = s3_bucket_destination.value.arn
+            format                = s3_bucket_destination.value.format
+            output_schema_version = "V_1"
+            prefix                = s3_bucket_destination.value.prefix
+
+            encryption {
+              dynamic "sse_kms" {
+                for_each = var.encryption == "customer_key" ? [var.kms_key_arn] : []
+
+                content {
+                  key_id = sse_kms.value
+                }
+              }
+
+              dynamic "sse_s3" {
+                for_each = var.encryption == "aws_key" ? [true] : []
+
+                content {}
+              }
+            }
+          }
+        }
+
+        dynamic "storage_lens_table_destination" {
+          for_each = expanded_prefixes_data_export.value.table ? [true] : []
 
           content {
             enabled = storage_lens_table_destination.value

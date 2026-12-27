@@ -63,6 +63,9 @@ One trail for each account is enough. **A second trail with the same management 
 | Calls through VPC endpoints | `network_events` | None | For each event |
 | Unusual numbers of calls or errors | `insights` | None | By the number of events |
 
+In `data_events`, `arns` and `except_arns` compare the start of an ARN, and `arn_endings` and `except_arn_endings` its end, such as `.csv`. **With both `arns` and `arn_endings`, one match is enough:** a file is recorded when
+it is in the folder or has the ending. What an `except_` list names is never recorded. See [how CloudTrail compares](https://docs.aws.amazon.com/awscloudtrail/latest/userguide/filtering-data-events.html).
+
 To search the files use [`analytics/athena`](../../analytics/athena/README.md). **CloudTrail Lake (`aws_cloudtrail_event_data_store`) is not in this module:** AWS closed it for new customers on 2026-05-31.
 
 ### Accounts and Regions
@@ -75,6 +78,12 @@ To search the files use [`analytics/athena`](../../analytics/athena/README.md). 
 | Copy it to other Regions | `replication` of the bucket in `storage/s3/standard` |
 
 For `organization = true` the bucket needs one more statement in `policy_statements` of `storage/s3/standard`: `cloudtrail.amazonaws.com` may `s3:PutObject` to `AWSLogs/<organization ID>/*`.
+
+### Not covered
+
+| Left out | Reason |
+| --- | --- |
+| `event_selector` | `data_events` and `management_events` use the advanced selectors. They know more kinds of resources and filters, and AWS takes only one of the two |
 
 ### What this module cannot set
 
@@ -136,11 +145,13 @@ sends the events to this one: `alert_regions`. The topic stays in your Region.
 
 ### Sandbox test
 
-`tests/sandbox` makes a key, a bucket and a trail for one Region that records changes and the writes to one folder. How to run it: [module standard, file 07](../../../../docs/module-standard/07-verification-and-rollout.md#run-the-sandbox-test).
+`tests/sandbox` makes a key, a bucket and a trail for one Region that records changes, the writes to one folder without a part of it, and the writes to files with some endings. How to run it: [module standard, file 07](../../../../docs/module-standard/07-verification-and-rollout.md#run-the-sandbox-test).
 
 - Pass `-var sandbox_account_id=<account ID>`.
 - It costs a little if the account has a trail already, because a second one with the same events is paid.
 - The key stays in "Pending deletion" for 7 days.
+- The endings are not limited to a bucket, so they are names that no real file has, such as `.trail-sbx-csv`.
+- It writes no files, so it does not show which ones CloudTrail records.
 - It does not test an organization, `logs`, `insights`, `network_events` and `alerts`.
 
 ## Requirements & Providers
@@ -156,7 +167,10 @@ Checked on 2026-12-25: no resource is deprecated in provider 6.75.0. The sandbox
 
 The code: [`examples/main.tf`](examples/main.tf).
 
-All settings, two kinds of data events, calls through the S3 endpoint, a copy in CloudWatch Logs and alerts.
+- `trail`: one account. All settings, two kinds of data events, calls through the S3 endpoint, a copy in CloudWatch Logs, a message for each file and alerts.
+- `organization_trail`: every account, made in the management account, into a bucket of the account for logs. It uses the key of AWS and your own role, and lets the account 222233334444 manage it.
+
+Take one of them for the changes of settings: **a second trail with the same events is paid.**
 
 These cannot be combined: `organization` and `all_regions = false`; `call_rate` and `record = "read"`; `role` and `managed_policy_arns` or `permissions_boundary_arn`.
 
@@ -176,7 +190,7 @@ These cannot be combined: `organization` and `all_regions = false`; `call_rate` 
 | `all_regions` | Every Region, also new ones. | `bool` | `true` | No |
 | `organization` | Every account of the organization. | `bool` | `false` | No |
 | `management_events` | `{ record = "all", exclude = [] }`. | `object({...})` | `{}` | No |
-| `data_events` | Label to `{ type, arns = [], except_arns = [], event_names = [], only }`. **Paid.** | `map(object({...}))` | `{}` | No |
+| `data_events` | Label to `{ type, arns = [], arn_endings = [], except_arns = [], except_arn_endings = [], event_names = [], only }`. **Paid.** | `map(object({...}))` | `{}` | No |
 | `network_events` | Label to `{ service, event_names = [] }`. **Paid.** | `map(object({...}))` | `{}` | No |
 | `insights` | `call_rate`, `error_rate`. **Paid.** | `set(string)` | `[]` | No |
 | `logs` | `{ create = false, retention_in_days = 3 }`. | `object({...})` | `{}` | No |

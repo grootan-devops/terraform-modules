@@ -100,6 +100,10 @@ module "recovery" {
   environment = "prod"
   name        = "recovery"
   tags        = { Team = "platform" }
+
+  managed_policy_arns      = ["arn:aws:iam::111122223333:policy/recovery-key"]
+  permissions_boundary_arn = "arn:aws:iam::111122223333:policy/boundary"
+
   zonal_autoshift = {
     web = {
       resource_arn        = "arn:aws:elasticloadbalancing:eu-west-1:111122223333:loadbalancer/app/shop-prod-web/0123456789abcdef"

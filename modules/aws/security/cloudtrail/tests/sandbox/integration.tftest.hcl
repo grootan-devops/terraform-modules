@@ -46,11 +46,26 @@ run "trail" {
     kms_key_arn       = run.setup_kms.arn
     all_regions       = false
     management_events = { record = "write" }
-    data_events       = { files = { type = "AWS::S3::Object", arns = ["${run.setup_bucket.arn}/none/"], only = "write" } }
+
+    data_events = {
+      files = {
+        type               = "AWS::S3::Object"
+        arns               = ["${run.setup_bucket.arn}/none/"]
+        except_arns        = ["${run.setup_bucket.arn}/none/skip/"]
+        arn_endings        = [".trail-sbx-csv", ".trail-sbx-json"]
+        except_arn_endings = [".trail-sbx-tmp"]
+        only               = "write"
+      }
+    }
   }
 
   assert {
     condition     = can(regex("trail/trail-sbx-dev-test$", output.arn))
     error_message = "AWS must accept the bucket, the key and the events."
+  }
+
+  assert {
+    condition     = anytrue(flatten([for selector in aws_cloudtrail.this.advanced_event_selector : [for field in selector.field_selector : try(contains(field.ends_with, ".trail-sbx-csv") && contains(field.not_ends_with, ".trail-sbx-tmp"), false)]]))
+    error_message = "AWS must keep the endings next to the starts of the ARNs."
   }
 }

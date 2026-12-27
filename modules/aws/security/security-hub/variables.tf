@@ -113,17 +113,18 @@ variable "aggregation" {
 }
 
 variable "automation_rules" {
-  description = "Rules that change findings as they arrive. Per label: order, lowest first; criteria_json, the OCSF filter; update, the new severity_id, status_id and comment."
+  description = "Rules that change findings as they arrive. Per label: order, lowest first; criteria_json, the OCSF filter; and either update, the new severity_id, status_id and comment, or ticket_connector_arn, a connector of Security Hub to Jira Cloud or ServiceNow, which then opens a ticket."
   type = map(object({
     description   = string
     order         = number
     enabled       = optional(bool, true)
     criteria_json = string
-    update = object({
+    update = optional(object({
       severity_id = optional(number, null)
       status_id   = optional(number, null)
       comment     = optional(string, null)
-    })
+    }), null)
+    ticket_connector_arn = optional(string, null)
   }))
   default  = {}
   nullable = false
@@ -154,8 +155,13 @@ variable "automation_rules" {
   }
 
   validation {
-    condition     = alltrue([for key, rule in var.automation_rules : rule == null || try(try(length([for value in values(rule.update) : value if value != null]) > 0 && (rule.update.severity_id == null || contains([0, 1, 2, 3, 4, 5, 6, 99], rule.update.severity_id)) && (rule.update.status_id == null || contains([0, 1, 2, 3, 4, 5, 6, 99], rule.update.status_id)), false), false)])
-    error_message = "automation_rules[*].update needs severity_id, status_id or comment. The IDs are 0 to 6 or 99. Invalid keys: ${join(", ", [for key, rule in var.automation_rules : key if !(rule == null || try(try(length([for value in values(rule.update) : value if value != null]) > 0 && (rule.update.severity_id == null || contains([0, 1, 2, 3, 4, 5, 6, 99], rule.update.severity_id)) && (rule.update.status_id == null || contains([0, 1, 2, 3, 4, 5, 6, 99], rule.update.status_id)), false), false))])}."
+    condition     = alltrue([for key, rule in var.automation_rules : rule == null || try(rule.update == null && rule.ticket_connector_arn != null, false) || try(try(length([for value in values(rule.update) : value if value != null]) > 0 && (rule.update.severity_id == null || contains([0, 1, 2, 3, 4, 5, 6, 99], rule.update.severity_id)) && (rule.update.status_id == null || contains([0, 1, 2, 3, 4, 5, 6, 99], rule.update.status_id)), false), false)])
+    error_message = "automation_rules[*].update needs severity_id, status_id or comment, or use ticket_connector_arn in its place. The IDs are 0 to 6 or 99. Invalid keys: ${join(", ", [for key, rule in var.automation_rules : key if !(rule == null || try(rule.update == null && rule.ticket_connector_arn != null, false) || try(try(length([for value in values(rule.update) : value if value != null]) > 0 && (rule.update.severity_id == null || contains([0, 1, 2, 3, 4, 5, 6, 99], rule.update.severity_id)) && (rule.update.status_id == null || contains([0, 1, 2, 3, 4, 5, 6, 99], rule.update.status_id)), false), false))])}."
+  }
+
+  validation {
+    condition     = length([for key, rule in var.automation_rules : key if rule == null ? false : rule.ticket_connector_arn == null ? false : rule.update != null || !can(regex("^arn:aws[a-z-]*:securityhub:[a-z0-9-]+:[0-9]{12}:.+$", rule.ticket_connector_arn))]) == 0
+    error_message = "automation_rules[*].ticket_connector_arn must be the ARN of a connector of Security Hub, and cannot be used with update, because AWS allows one action for each rule. Invalid keys: ${join(", ", [for key, rule in var.automation_rules : key if rule == null ? false : rule.ticket_connector_arn == null ? false : rule.update != null || !can(regex("^arn:aws[a-z-]*:securityhub:[a-z0-9-]+:[0-9]{12}:.+$", rule.ticket_connector_arn))])}."
   }
 
   validation {

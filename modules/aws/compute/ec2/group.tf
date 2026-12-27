@@ -14,6 +14,7 @@ resource "aws_autoscaling_group" "this" {
   protect_from_scale_in     = each.value.scale_in_protection
   termination_policies      = length(each.value.termination_policies) > 0 ? each.value.termination_policies : null
   wait_for_capacity_timeout = each.value.wait_for_capacity
+  suspended_processes       = length(each.value.suspended_processes) > 0 ? each.value.suspended_processes : null
   capacity_rebalance        = var.spot != null
   metrics_granularity       = "1Minute"
   enabled_metrics           = ["GroupDesiredCapacity", "GroupInServiceInstances", "GroupMaxSize", "GroupMinSize", "GroupPendingInstances", "GroupStandbyInstances", "GroupTerminatingInstances", "GroupTotalInstances"]
@@ -25,6 +26,16 @@ resource "aws_autoscaling_group" "this" {
   instance_maintenance_policy {
     min_healthy_percentage = var.rolling_update.min_healthy
     max_healthy_percentage = var.rolling_update.max_healthy
+  }
+
+  dynamic "instance_lifecycle_policy" {
+    for_each = each.value.on_abandoned_hook[*]
+
+    content {
+      retention_triggers {
+        terminate_hook_abandon = instance_lifecycle_policy.value
+      }
+    }
   }
 
   dynamic "launch_template" {
@@ -102,6 +113,7 @@ resource "aws_autoscaling_group" "this" {
         checkpoint_percentages       = try(instance_refresh.value.checkpoints.percentages, null)
         checkpoint_delay             = try(tostring(instance_refresh.value.checkpoints.wait_seconds), null)
         scale_in_protected_instances = instance_refresh.value.protected_servers
+        standby_instances            = instance_refresh.value.standby_servers
 
         dynamic "alarm_specification" {
           for_each = length(instance_refresh.value.alarm_names) > 0 ? [instance_refresh.value.alarm_names] : []

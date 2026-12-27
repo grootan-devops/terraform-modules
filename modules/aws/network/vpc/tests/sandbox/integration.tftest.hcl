@@ -73,8 +73,8 @@ run "every_feature_on_the_same_vpc" {
     alarms                        = { create = true, thresholds = { nat_connections = 40000, nat_bytes_out = 1000000000, flow_log_bytes = 1000000000 } }
 
     subnets = {
-      public   = { type = "public", cidr_blocks = { (var.sandbox_zone_a) = "10.20.0.0/24" }, ipv6_subnet_numbers = { (var.sandbox_zone_a) = 0 } }
-      app      = { type = "private", cidr_blocks = { (var.sandbox_zone_a) = "10.20.16.0/24", (var.sandbox_zone_b) = "10.20.17.0/24" }, ipv6_subnet_numbers = { (var.sandbox_zone_a) = 16, (var.sandbox_zone_b) = 17 } }
+      public   = { type = "public", cidr_blocks = { (var.sandbox_zone_a) = "10.20.0.0/24" }, ipv6_subnet_numbers = { (var.sandbox_zone_a) = 0 }, resource_name_dns = true }
+      app      = { type = "private", cidr_blocks = { (var.sandbox_zone_a) = "10.20.16.0/24", (var.sandbox_zone_b) = "10.20.17.0/24" }, ipv6_subnet_numbers = { (var.sandbox_zone_a) = 16, (var.sandbox_zone_b) = 17 }, resource_name_dns = true }
       pods     = { type = "private", route_table_per_zone = true, cidr_blocks = { (var.sandbox_zone_a) = "100.64.0.0/18" }, ipv6_subnet_numbers = { (var.sandbox_zone_a) = 32 }, cidr_reservations = { prefixes = { zone = var.sandbox_zone_a, cidr_block = "100.64.32.0/19" } } }
       database = { type = "isolated", cidr_blocks = { (var.sandbox_zone_a) = "10.20.64.0/24" }, ipv6_subnet_numbers = { (var.sandbox_zone_a) = 48 } }
     }
@@ -123,6 +123,11 @@ run "every_feature_on_the_same_vpc" {
     condition     = can(cidrhost(output.ipv6_cidr_block, 0)) && length(output.cidr_blocks) == 2
     error_message = "The VPC must have an IPv6 range and two IPv4 ranges."
   }
+
+  assert {
+    condition     = aws_subnet.this["app/${var.sandbox_zone_a}"].private_dns_hostname_type_on_launch == "resource-name" && aws_subnet.this["app/${var.sandbox_zone_a}"].enable_resource_name_dns_aaaa_record_on_launch
+    error_message = "AWS must turn on names from the ID, with IPv6, in a subnet that exists."
+  }
 }
 
 run "one_nat_zone_keeps_its_address" {
@@ -136,12 +141,17 @@ run "one_nat_zone_keeps_its_address" {
 
     subnets = {
       public = { type = "public", cidr_blocks = { (var.sandbox_zone_a) = "10.20.0.0/24" } }
-      app    = { type = "private", cidr_blocks = { (var.sandbox_zone_a) = "10.20.16.0/24", (var.sandbox_zone_b) = "10.20.17.0/24" } }
+      app    = { type = "private", resource_name_dns = true, cidr_blocks = { (var.sandbox_zone_a) = "10.20.16.0/24", (var.sandbox_zone_b) = "10.20.17.0/24" } }
     }
   }
 
   assert {
     condition     = output.nat_public_ips[0] == run.every_feature_on_the_same_vpc.nat_public_ips[0] && output.id == run.defaults.id
     error_message = "A mode change must keep the address of the zone that stays."
+  }
+
+  assert {
+    condition     = aws_subnet.this["public/${var.sandbox_zone_a}"].private_dns_hostname_type_on_launch == "ip-name" && !aws_subnet.this["app/${var.sandbox_zone_a}"].enable_resource_name_dns_aaaa_record_on_launch
+    error_message = "AWS must take the names from the ID back, and drop only the AAAA record when a subnet loses its IPv6 range."
   }
 }

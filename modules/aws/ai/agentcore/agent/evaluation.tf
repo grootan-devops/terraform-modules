@@ -24,6 +24,16 @@ resource "aws_bedrockagentcore_evaluator" "this" {
         model_config {
           bedrock_evaluator_model_config {
             model_id = llm_as_a_judge.value.model.id
+
+            dynamic "inference_config" {
+              for_each = llm_as_a_judge.value.model.max_tokens == null && llm_as_a_judge.value.model.temperature == null && llm_as_a_judge.value.model.top_p == null ? [] : [llm_as_a_judge.value.model]
+
+              content {
+                max_tokens  = inference_config.value.max_tokens
+                temperature = inference_config.value.temperature
+                top_p       = inference_config.value.top_p
+              }
+            }
           }
         }
 
@@ -82,7 +92,7 @@ resource "aws_bedrockagentcore_online_evaluation_config" "this" {
   data_source_config {
     cloudwatch_logs {
       log_group_names = local.scored_log_groups
-      service_names   = ["${local.runtime_name}.${local.online.endpoint}"]
+      service_names   = [coalesce(local.online.service_name, "${local.runtime_name}.${local.online.endpoint}")]
     }
   }
 
@@ -101,6 +111,21 @@ resource "aws_bedrockagentcore_online_evaluation_config" "this" {
 
     session_config {
       session_timeout_minutes = local.online.session_timeout_minutes
+    }
+
+    dynamic "filter" {
+      for_each = local.online.filters
+
+      content {
+        key      = filter.value.key
+        operator = filter.value.operator
+
+        value {
+          string_value  = filter.value.text
+          double_value  = filter.value.number
+          boolean_value = filter.value.flag
+        }
+      }
     }
   }
 

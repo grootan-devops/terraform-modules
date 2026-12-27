@@ -157,10 +157,11 @@ variable "serverless" {
 }
 
 variable "reader_auto_scaling" {
-  description = "AWS adds and removes readers by their CPU, off by default. max_readers counts all readers, also those in instances, which always stay. cpu_percent: the target for the average of all readers. Needs two instances. Not with global.id. New readers are not in Terraform: delete them before you delete the cluster, see the README. schedules: another min and max number of readers at the time in expression, such as cron(0 7 ? * MON-FRI *), in timezone, by a label of yours."
+  description = "AWS adds and removes readers by their CPU, off by default. max_readers counts all readers, also those in instances, which always stay. cpu_percent: the target for the average of all readers. scale_in = false only adds readers and never removes one by CPU. Needs two instances. Not with global.id. New readers are not in Terraform: delete them before you delete the cluster, see the README. schedules: another min and max number of readers at the time in expression, such as cron(0 7 ? * MON-FRI *), in timezone, by a label of yours."
   type = object({
     max_readers = number
     cpu_percent = optional(number, 60)
+    scale_in    = optional(bool, true)
     schedules = optional(map(object({
       expression = string
       timezone   = optional(string, "UTC")

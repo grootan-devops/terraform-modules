@@ -22,7 +22,31 @@ resource "aws_backup_restore_testing_selection" "this" {
   restore_testing_plan_name  = aws_backup_restore_testing_plan.this[each.key].name
   iam_role_arn               = local.role_arn
   protected_resource_type    = each.value.resource_type
-  protected_resource_arns    = each.value.arns
+  protected_resource_arns    = length(each.value.tags) + length(each.value.except_tags) > 0 ? null : each.value.arns
   validation_window_hours    = each.value.keep_hours
   restore_metadata_overrides = length(each.value.settings) == 0 ? null : each.value.settings
+
+  dynamic "protected_resource_conditions" {
+    for_each = length(each.value.tags) + length(each.value.except_tags) > 0 ? [each.value] : []
+
+    content {
+      dynamic "string_equals" {
+        for_each = protected_resource_conditions.value.tags
+
+        content {
+          key   = "aws:ResourceTag/${string_equals.key}"
+          value = string_equals.value
+        }
+      }
+
+      dynamic "string_not_equals" {
+        for_each = protected_resource_conditions.value.except_tags
+
+        content {
+          key   = "aws:ResourceTag/${string_not_equals.key}"
+          value = string_not_equals.value
+        }
+      }
+    }
+  }
 }

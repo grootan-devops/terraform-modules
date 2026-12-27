@@ -146,6 +146,12 @@ module "s3_account_settings" {
         table      = true
         cloudwatch = true
       }
+
+      all_prefixes_export = {
+        bucket    = { arn = local.export_bucket_arn, prefix = "lens/all-prefixes" }
+        table     = true
+        delimiter = "/"
+      }
     }
 
     organization = {

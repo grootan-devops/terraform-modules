@@ -1191,3 +1191,85 @@ run "access_grants_wrong_account" {
 
   expect_failures = [var.access_grants]
 }
+
+run "every_prefix_with_customer_key" {
+  command = plan
+
+  variables {
+    kms_key_arn  = "arn:aws:kms:us-east-1:111122223333:key/1a2b3c4d-1a2b-4c3d-8e4f-1a2b3c4d5e6f"
+    storage_lens = { all = { tier = "advanced", advanced_metrics = ["activity"], prefix_metrics = { delimiter = "|" }, all_prefixes_export = { bucket = { arn = "arn:aws:s3:::lens-reports", prefix = "all" } } } }
+  }
+
+  assert {
+    condition     = aws_s3control_storage_lens_configuration.this["all"].storage_lens_configuration[0].expanded_prefixes_data_export[0].s3_bucket_destination[0].arn == "arn:aws:s3:::lens-reports" && aws_s3control_storage_lens_configuration.this["all"].storage_lens_configuration[0].expanded_prefixes_data_export[0].s3_bucket_destination[0].account_id == "111122223333" && aws_s3control_storage_lens_configuration.this["all"].storage_lens_configuration[0].expanded_prefixes_data_export[0].s3_bucket_destination[0].prefix == "all" && aws_s3control_storage_lens_configuration.this["all"].storage_lens_configuration[0].expanded_prefixes_data_export[0].s3_bucket_destination[0].format == "Parquet" && length(aws_s3control_storage_lens_configuration.this["all"].storage_lens_configuration[0].expanded_prefixes_data_export[0].storage_lens_table_destination) == 0 && length(aws_s3control_storage_lens_configuration.this["all"].storage_lens_configuration[0].data_export) == 0
+    error_message = "The report of every prefix must go to the bucket, and only there."
+  }
+
+  assert {
+    condition     = aws_s3control_storage_lens_configuration.this["all"].storage_lens_configuration[0].expanded_prefixes_data_export[0].s3_bucket_destination[0].encryption[0].sse_kms[0].key_id == var.kms_key_arn && length(data.aws_kms_key.this) == 1 && aws_s3control_storage_lens_configuration.this["all"].storage_lens_configuration[0].prefix_delimiter == "|"
+    error_message = "It uses the checked key, and the delimiter of prefix_metrics."
+  }
+}
+
+run "every_prefix_with_aws_key" {
+  command = plan
+
+  variables {
+    encryption   = "aws_key"
+    storage_lens = { all = { tier = "advanced", advanced_metrics = ["activity"], all_prefixes_export = { table = true, delimiter = "." } }, plain = {} }
+  }
+
+  assert {
+    condition     = aws_s3control_storage_lens_configuration.this["all"].storage_lens_configuration[0].expanded_prefixes_data_export[0].storage_lens_table_destination[0].enabled && length(aws_s3control_storage_lens_configuration.this["all"].storage_lens_configuration[0].expanded_prefixes_data_export[0].storage_lens_table_destination[0].encryption[0].sse_s3) == 1 && aws_s3control_storage_lens_configuration.this["all"].storage_lens_configuration[0].prefix_delimiter == "."
+    error_message = "The table is encrypted by S3, and the delimiter reaches AWS."
+  }
+
+  assert {
+    condition     = length(aws_s3control_storage_lens_configuration.this["plain"].storage_lens_configuration[0].expanded_prefixes_data_export) == 0 && aws_s3control_storage_lens_configuration.this["plain"].storage_lens_configuration[0].prefix_delimiter == null
+    error_message = "Without the input there is no such report."
+  }
+}
+
+run "every_prefix_free_fails" {
+  command = plan
+
+  variables {
+    encryption   = "aws_key"
+    storage_lens = { all = { all_prefixes_export = { table = true } } }
+  }
+
+  expect_failures = [var.storage_lens]
+}
+
+run "every_prefix_nowhere_fails" {
+  command = plan
+
+  variables {
+    encryption   = "aws_key"
+    storage_lens = { all = { tier = "advanced", advanced_metrics = ["activity"], all_prefixes_export = {} } }
+  }
+
+  expect_failures = [var.storage_lens]
+}
+
+run "every_prefix_two_delimiters_fails" {
+  command = plan
+
+  variables {
+    encryption   = "aws_key"
+    storage_lens = { all = { tier = "advanced", advanced_metrics = ["activity"], prefix_metrics = {}, all_prefixes_export = { table = true, delimiter = "." } } }
+  }
+
+  expect_failures = [var.storage_lens]
+}
+
+run "every_prefix_bucket_fails" {
+  command = plan
+
+  variables {
+    encryption   = "aws_key"
+    storage_lens = { all = { tier = "advanced", advanced_metrics = ["activity"], all_prefixes_export = { bucket = { arn = "lens-reports" } } } }
+  }
+
+  expect_failures = [var.storage_lens]
+}

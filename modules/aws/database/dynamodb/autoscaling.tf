@@ -30,7 +30,9 @@ resource "aws_appautoscaling_policy" "this" {
   scalable_dimension = aws_appautoscaling_target.this[each.key].scalable_dimension
 
   target_tracking_scaling_policy_configuration {
-    target_value = each.value.target_percent
+    target_value       = each.value.target_percent
+    scale_out_cooldown = each.value.wait_after_adding_seconds
+    scale_in_cooldown  = each.value.wait_after_removing_seconds
 
     predefined_metric_specification {
       predefined_metric_type = "DynamoDB${each.value.label}CapacityUtilization"
@@ -57,6 +59,8 @@ resource "aws_appautoscaling_scheduled_action" "this" {
   scalable_dimension = aws_appautoscaling_target.this[each.value.scaling].scalable_dimension
   schedule           = each.value.expression
   timezone           = each.value.timezone
+  start_time         = each.value.start_time
+  end_time           = each.value.end_time
 
   scalable_target_action {
     min_capacity = each.value.min

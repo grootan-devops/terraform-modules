@@ -67,12 +67,13 @@ locals {
     query   = "{\"QueryString\":{}}"
     method  = "{\"Method\":{}}"
     body    = "{\"Body\":{\"OversizeHandling\":\"CONTINUE\"}}"
+    ja4     = "{\"JA4Fingerprint\":{\"FallbackBehavior\":\"NO_MATCH\"}}"
     cookies = "{\"Cookies\":{\"MatchPattern\":{\"All\":{}},\"MatchScope\":\"VALUE\",\"OversizeHandling\":\"CONTINUE\"}}"
   }
 
   field_json = merge([
     for name, rule in var.rules : {
-      for position, condition in rule.conditions : "${name}/${position}" => "\"FieldToMatch\":${startswith(condition.field, "header:") ? jsonencode({ SingleHeader = { Name = lower(trimprefix(condition.field, "header:")) } }) : lookup(local.fields, condition.field, "{}")},\"TextTransformations\":[{\"Priority\":0,\"Type\":\"${condition.case_sensitive || condition.compare == "larger_than" ? "NONE" : "LOWERCASE"}\"}]"
+      for position, condition in rule.conditions : "${name}/${position}" => "\"FieldToMatch\":${startswith(condition.field, "header:") ? jsonencode({ SingleHeader = { Name = lower(trimprefix(condition.field, "header:")) } }) : startswith(condition.field, "query:") ? jsonencode({ SingleQueryArgument = { Name = lower(trimprefix(condition.field, "query:")) } }) : lookup(local.fields, condition.field, "{}")},\"TextTransformations\":[{\"Priority\":0,\"Type\":\"${condition.case_sensitive || condition.compare == "larger_than" || condition.field == "ja4" ? "NONE" : "LOWERCASE"}\"}]"
     }
   ]...)
 
@@ -100,7 +101,16 @@ locals {
     ])
   }
 
-  block_json = var.block_page == null ? "{\"Block\":{}}" : jsonencode({ Block = { CustomResponse = { ResponseCode = var.block_page.status, CustomResponseBodyKey = "block-page" } } })
+  block_json = var.block_page == null ? "{\"Block\":{}}" : jsonencode({
+    Block = {
+      CustomResponse = merge(
+        { ResponseCode = var.block_page.status, CustomResponseBodyKey = "block-page" },
+        { for key in ["ResponseHeaders"] : key => [for name, text in var.block_page.headers : { Name = name, Value = text }] if length(var.block_page.headers) > 0 },
+      )
+    }
+  })
+
+  default_block_page = [for page in var.block_page[*] : page if page.for_default_action]
 
   actions = {
     block     = local.block_json
@@ -111,18 +121,19 @@ locals {
   }
 
   own_rules = concat(
-    [for key in ["allowed-ipv4", "allowed-ipv6"] : { name = key, action = "allow", labels = [], statement = try(local.ip_statements[key], "") } if contains(keys(local.ip_lists), key)],
-    [for key in ["blocked-ipv4", "blocked-ipv6"] : { name = key, action = "block", labels = [], statement = try(local.ip_statements[key], "") } if contains(keys(local.ip_lists), key)],
-    length(var.blocked_countries) == 0 ? [] : [{ name = "blocked-countries", action = "block", labels = [], statement = "{\"GeoMatchStatement\":{\"CountryCodes\":${jsonencode(sort(var.blocked_countries))}${local.geo_header_json}}}" }],
-    length(var.only_countries) == 0 ? [] : [{ name = "only-countries", action = "block", labels = [], statement = "{\"NotStatement\":{\"Statement\":{\"GeoMatchStatement\":{\"CountryCodes\":${jsonencode(sort(var.only_countries))}${local.geo_header_json}}}}}" }],
-    [for name, limit in var.rate_limits : { name = "rate-${name}", action = limit.action, labels = [], statement = local.rate_statements[name] }],
+    [for key in ["allowed-ipv4", "allowed-ipv6"] : { name = key, action = "allow", labels = [], headers = {}, statement = try(local.ip_statements[key], "") } if contains(keys(local.ip_lists), key)],
+    [for key in ["blocked-ipv4", "blocked-ipv6"] : { name = key, action = "block", labels = [], headers = {}, statement = try(local.ip_statements[key], "") } if contains(keys(local.ip_lists), key)],
+    length(var.blocked_countries) == 0 ? [] : [{ name = "blocked-countries", action = "block", labels = [], headers = {}, statement = "{\"GeoMatchStatement\":{\"CountryCodes\":${jsonencode(sort(var.blocked_countries))}${local.geo_header_json}}}" }],
+    length(var.only_countries) == 0 ? [] : [{ name = "only-countries", action = "block", labels = [], headers = {}, statement = "{\"NotStatement\":{\"Statement\":{\"GeoMatchStatement\":{\"CountryCodes\":${jsonencode(sort(var.only_countries))}${local.geo_header_json}}}}}" }],
+    [for name, limit in var.rate_limits : { name = "rate-${name}", action = limit.action, labels = [], headers = {}, statement = local.rate_statements[name] }],
     [for entry in sort([for name, rule in var.rules : format("%010d|%s", rule.priority, name)]) : {
       name      = split("|", entry)[1]
       action    = var.rules[split("|", entry)[1]].action
       labels    = var.rules[split("|", entry)[1]].labels
+      headers   = var.rules[split("|", entry)[1]].insert_headers
       statement = length(local.condition_statements[split("|", entry)[1]]) == 1 ? local.condition_statements[split("|", entry)[1]][0] : "{\"AndStatement\":{\"Statements\":[${join(",", local.condition_statements[split("|", entry)[1]])}]}}"
     }],
-    length(var.upload_paths) == 0 ? [] : [{ name = "large-bodies", action = try(var.managed_rules.common.count_only, false) ? "count" : "block", labels = [], statement = local.large_body_statement }],
+    length(var.upload_paths) == 0 ? [] : [{ name = "large-bodies", action = try(var.managed_rules.common.count_only, false) ? "count" : "block", labels = [], headers = {}, statement = local.large_body_statement }],
   )
 
   upload_path_statements = [
@@ -137,13 +148,24 @@ locals {
     "}}]}}",
   ])
 
+  anti_ddos_defaults = {
+    block_sensitivity     = "LOW"
+    challenge             = true
+    challenge_sensitivity = "HIGH"
+    challenge_exempt      = ["\\/api(\\/|$)|\\.(aac|avi|css|gif|jpe?g|js|mp[34]|ogg|otf|pdf|png|tiff?|ttf|webm|webp|woff2?)$"]
+  }
+
+  scope_patterns = {
+    for key, set in var.managed_rules : key => "^(${join("|", [for path in concat(set.paths, set.except_paths) : replace(lower(path), ".", "\\.")])})" if length(set.paths) + length(set.except_paths) > 0
+  }
+
   managed_actions = {
     for key, set in var.managed_rules : key => merge(key == "common" && length(var.upload_paths) > 0 ? { SizeRestrictions_BODY = "count" } : {}, set.actions)
   }
 
   own_rules_json = "[${join(",", [
     for position, rule in local.own_rules : join("", [
-      "{\"Name\":${jsonencode(rule.name)},\"Priority\":${position},\"Action\":${local.actions[rule.action]},\"Statement\":${rule.statement},",
+      "{\"Name\":${jsonencode(rule.name)},\"Priority\":${position},\"Action\":${length(rule.headers) == 0 ? local.actions[rule.action] : jsonencode({ (title(rule.action)) = { CustomRequestHandling = { InsertHeaders = [for name, text in rule.headers : { Name = name, Value = text }] } } })},\"Statement\":${rule.statement},",
       length(rule.labels) == 0 ? "" : "\"RuleLabels\":${jsonencode([for label in rule.labels : { Name = label }])},",
       "\"VisibilityConfig\":${jsonencode({ CloudWatchMetricsEnabled = true, MetricName = rule.name, SampledRequestsEnabled = true })}}",
     ])
@@ -151,7 +173,7 @@ locals {
 
   has_own_rules = length(var.allowed_ips) + length(var.blocked_ips) + length(var.blocked_countries) + length(var.only_countries) + length(var.rate_limits) + length(var.rules) + length(var.upload_paths) > 0
 
-  capacity = sum(concat([0], [for key in keys(var.managed_rules) : local.managed_rule_sets[key].capacity], local.has_own_rules ? [var.own_rules_capacity] : []))
+  capacity = sum(concat([0], [for key in keys(var.managed_rules) : local.managed_rule_sets[key].capacity], [for key in keys(local.scope_patterns) : 13], local.has_own_rules ? [var.own_rules_capacity] : []))
 
   alarm_keys = ["allowed_requests", "blocked_requests"]
 

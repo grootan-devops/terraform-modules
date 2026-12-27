@@ -272,13 +272,15 @@ say if a search still finds the old copy.
 | | `storage_configuration`, all eight kinds | `store` |
 | | `s3_vectors_configuration.index_name`, `vector_bucket_arn` | Not used: `index_arn` says the same |
 | | `audio`, `video` of the model | Not used: deprecated by AWS |
-| | `kendra_`, `sql_knowledge_base_configuration` | Not covered, see below |
+| | `kendra_knowledge_base_configuration`, `sql_knowledge_base_configuration` | Not covered, see below |
 | Data source | `name`, `description` | The label, `description` |
 | | `s3_configuration`, `managed_knowledge_base_connector_configuration` | `s3`, `connector`, `custom`, `media`, `sync`, `max_delete_percent` |
-| | `confluence_`, `salesforce_`, `share_point_`, `web_configuration` | Not used: closed by AWS |
+| | `confluence_configuration`, `salesforce_configuration`, `share_point_configuration`, `web_configuration` | Not used: closed by AWS |
 | | `data_deletion_policy` | `keep_vectors` |
 | | `server_side_encryption_configuration` | `kms_key_arn` with `vector` |
 | | `vector_ingestion_configuration` | `chunking`, `parsing`, `transformation`, `store.neptune_analytics` |
+| Sharing (Cloud Control API) | `type_name`, `desired_state` | `shared_with` |
+| | `schema`, `type_version_id` | Not used: the provider gets the schema itself, and AWS uses its current version |
 | All | `region`, `timeouts` | Not inputs: the Region of the provider, and its 30 minutes are enough |
 
 ### Not covered
@@ -288,7 +290,7 @@ say if a search still finds the old copy.
 | Kendra (`KENDRA`) | Kendra is closed to new customers since June 30, 2026 |
 | Tables and SQL (`SQL`, Redshift) | Current, but another thing: it turns a question into SQL, has no vectors and no documents, needs other rights in Redshift and Glue, and has no logs. It would get a module of its own |
 | Confluence, SharePoint, Salesforce and websites with `vector` | AWS takes no new ones since September 30, 2026. Use `managed` |
-| Bedrock Data Automation as the parser | AWS pages disagree if it is still a preview, and in which Regions. `managed` reads pictures, sound and video itself |
+| Bedrock Data Automation as the parser (`bedrock_data_automation_configuration`) | AWS pages disagree if it is still a preview, and in which Regions. `managed` reads pictures, sound and video itself |
 | The store, its index and its rules | They belong to `storage/s3/vector`, `analytics/opensearch/*` and `database/rds/aurora` |
 
 ### What this module cannot set
@@ -445,10 +447,11 @@ the AWS lists of retired services, and none of the arguments in use was deprecat
 
 The code: [`examples/main.tf`](examples/main.tf).
 
-Two knowledge bases with one key, topic and bucket:
+Three knowledge bases with one key, topic and bucket:
 
 - `handbook` is `managed`: a bucket with access lists, SharePoint, a website and documents of an app, shared with a role in another account.
 - `products` is `vector` on S3 Vectors: a bucket of a partner, a model that reads pictures, and a function that adds data. A schedule starts its sync.
+- `rules` is a small `managed` one with your own `role`. The role and its rights must exist.
 
 These cannot be combined, so they are not in one call: `store`, `image_storage`, `parsing`, `transformation`, `keep_vectors`, `hierarchical` and `semantic` with
 `managed`; `shared_with`, `tracing`, `connector`, `access_lists`, `media`, `sync` and `max_delete_percent` with `vector`; `role` with `managed_policy_arns` and

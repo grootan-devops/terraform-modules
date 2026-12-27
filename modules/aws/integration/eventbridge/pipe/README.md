@@ -111,7 +111,7 @@ target gets only its answer. An empty answer, such as `{}` or `[]`, stops the ev
 | Classic event bus in the same account and Region | `event = { source, detail_type, resources, time }` | `events:PutEvents` | 10 |
 | CloudWatch log group | `log = { stream_name, timestamp }` | `logs:CreateLogStream`, `logs:PutLogEvents` | 10,000 |
 | API destination, API Gateway | `http = { path_value, headers, query }` | `events:InvokeApiDestination`, `execute-api:Invoke` | 1 |
-| ECS task: `arn` is the cluster | `task`, needed | `ecs:RunTask` only in this cluster, `iam:PassRole` for `role_arns` | 1 |
+| ECS task: `arn` is the cluster | `task`, needed. `propagate_tags = true` gives each task the tags of the task definition, and `managed_tags = true` the tag of the cluster, so that the bill can show them | `ecs:RunTask` only in this cluster, `iam:PassRole` for `role_arns`, `ecs:TagResource` with one of the two tags | 1 |
 | Batch: `arn` is the job queue | `job`, needed | `batch:SubmitJob` | 1 |
 | Redshift cluster or workgroup | `sql`, needed | `redshift-data:` to run statements, and the secret | 1 |
 | SageMaker pipeline | `pipeline_parameters` | `sagemaker:StartPipelineExecution` | 1 |
@@ -177,8 +177,11 @@ On 2026-12-24 Pipes did not exist in Taipei, Melbourne, Malaysia, Thailand, Calg
 | `inference_accelerator_override` of an ECS task | AWS has deprecated it in the ECS API |
 | `db_user` of Redshift | It needs the right to make database logins. A secret is safer |
 | `endpoint_id` of a global endpoint | Rarely needed |
-| ECS: `placement_*`, `ephemeral_storage`, `environment_file`, memory and CPU of a single container, tags, `reference_id` | Set them in the task definition or the cluster |
-| Batch: `depends_on`, `instance_type` | A pipe does not know the IDs of other jobs, and the job definition has the instance type |
+| ECS: `placement_constraint`, `placement_strategy` | Only for tasks on own servers. Rules for the server can stand in the task definition |
+| ECS: `execution_role_arn`, `task_role_arn` | Set the roles in the task definition, and let the pipe pass them with `role_arns` |
+| ECS: `ephemeral_storage`, `environment_file`, `memory_reservation`, memory and CPU of a single container | Set them in the task definition |
+| ECS: `tags`, `reference_id` | `propagate_tags` takes the tags of the task definition. `reference_id` is rarely needed |
+| Batch: `depends_on` with `job_id`, `instance_type` | A pipe does not know the IDs of other jobs, and the job definition has the instance type |
 | Logs to S3 or Firehose | One log is enough. Send the log group on with `observability/cloudwatch/log-group` |
 | A Kinesis consumer with enhanced fan-out as the source | AWS says that it is possible, but not which ARN the pipe takes. The role already has the right, `kinesis:SubscribeToShard` |
 
@@ -322,13 +325,14 @@ the target takes less, and 5 minutes for each execution. See
 
 ### Sandbox test
 
-`tests/sandbox` creates a pipe from a stream to a queue, and one between two queues with a key, filter, template, log and alarms. Then it
+`tests/sandbox` creates a pipe from a stream to a queue, one from a queue to an ECS task with `propagate_tags` and `managed_tags`, and one between two queues with a key, filter, template, log and alarms. Then it
 removes these again, pauses the pipe and checks that a second plan keeps it. How to run it:
 [module standard, file 07](../../../../../docs/module-standard/07-verification-and-rollout.md#run-the-sandbox-test).
 
-- It uses `us-east-1`. A helper makes two queues and a Kinesis stream, which costs money for each hour.
+- It uses `us-east-1`. A helper makes two queues, an ECS cluster, a task definition and a Kinesis stream, which costs money for each hour. The cluster and a VPC cost nothing while no task runs.
 - The KMS key stays in "Pending deletion" for 7 days.
-- It sends no events, and does not test Kafka, MQ, ECS, Batch, Redshift or SageMaker.
+- It sends no events. So no task starts, and the right of the role to set tags on a task is not tried.
+- It does not test Kafka, MQ, Batch, Redshift or SageMaker.
 
 ## AWS References
 

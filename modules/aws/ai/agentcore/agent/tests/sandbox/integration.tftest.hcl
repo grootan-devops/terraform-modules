@@ -105,9 +105,11 @@ run "harness_with_parts" {
     shared_with      = { caller = { role_arn = run.setup_caller.arn } }
     logs             = { create = true }
     alarms           = { create = true }
+    inline_policies  = { read-files = run.setup_bucket.reader_policy_json }
 
     memory = {
       retention_days = 7
+      messages       = 10
       search         = "facts"
       model          = { id = "amazon.nova-micro-v1:0" }
       shared_with    = { caller = { role_arn = run.setup_caller.arn, write = true } }
@@ -123,11 +125,22 @@ run "harness_with_parts" {
       evaluators = {
         polite = {
           instructions = "Read {context}. Was the answer polite?"
-          model        = { id = "amazon.nova-micro-v1:0" }
+          model        = { id = "amazon.nova-micro-v1:0", max_tokens = 256, temperature = 0, top_p = 0.9 }
           ratings      = { yes = { definition = "Polite", value = 1 }, no = { definition = "Rude", value = 0 } }
         }
       }
-      online = { enabled = false, builtin = ["Builtin.Helpfulness"], sampling_percent = 1 }
+
+      online = {
+        enabled          = false
+        builtin          = ["Builtin.Helpfulness"]
+        sampling_percent = 1
+
+        filters = [
+          { key = "environment", text = "dev" },
+          { key = "turns", operator = "GreaterThan", number = 2 },
+          { key = "test", operator = "NotEquals", flag = true },
+        ]
+      }
     }
   }
 
@@ -144,6 +157,11 @@ run "harness_with_parts" {
   assert {
     condition     = output.caller_role_arn != null && aws_bedrockagentcore_online_evaluation_config.this[0].execution_status == "DISABLED"
     error_message = "The role for other accounts and the paused scores must exist."
+  }
+
+  assert {
+    condition     = aws_bedrockagentcore_harness.this[0].memory[0].agentcore_memory_configuration[0].messages_count == 10 && length(aws_bedrockagentcore_online_evaluation_config.this[0].rule[0].filter) == 3 && can(regex(":evaluator/", aws_bedrockagentcore_evaluator.this["polite"].evaluator_arn))
+    error_message = "AWS must keep the number of messages and the three filters, and take the settings of the model that scores."
   }
 }
 
@@ -163,9 +181,11 @@ run "harness_with_parts_has_no_change" {
     shared_with      = { caller = { role_arn = run.setup_caller.arn } }
     logs             = { create = true }
     alarms           = { create = true }
+    inline_policies  = { read-files = run.setup_bucket.reader_policy_json }
 
     memory = {
       retention_days = 7
+      messages       = 10
       search         = "facts"
       model          = { id = "amazon.nova-micro-v1:0" }
       shared_with    = { caller = { role_arn = run.setup_caller.arn, write = true } }
@@ -181,11 +201,22 @@ run "harness_with_parts_has_no_change" {
       evaluators = {
         polite = {
           instructions = "Read {context}. Was the answer polite?"
-          model        = { id = "amazon.nova-micro-v1:0" }
+          model        = { id = "amazon.nova-micro-v1:0", max_tokens = 256, temperature = 0, top_p = 0.9 }
           ratings      = { yes = { definition = "Polite", value = 1 }, no = { definition = "Rude", value = 0 } }
         }
       }
-      online = { enabled = false, builtin = ["Builtin.Helpfulness"], sampling_percent = 1 }
+
+      online = {
+        enabled          = false
+        builtin          = ["Builtin.Helpfulness"]
+        sampling_percent = 1
+
+        filters = [
+          { key = "environment", text = "dev" },
+          { key = "turns", operator = "GreaterThan", number = 2 },
+          { key = "test", operator = "NotEquals", flag = true },
+        ]
+      }
     }
   }
 
@@ -296,6 +327,7 @@ run "runtime_from_code" {
     logs          = { create = true }
     endpoints     = { live = { version = 1 } }
     shared_with   = { caller = { role_arn = run.setup_caller.arn } }
+    evaluation    = { online = { enabled = false, builtin = ["Builtin.Helpfulness"], log_group_names = ["aws/spans"], service_name = "own-app.sandbox" } }
   }
 
   assert {
@@ -306,6 +338,11 @@ run "runtime_from_code" {
   assert {
     condition     = output.endpoint_arns["live"] == replace(output.endpoint_arns["DEFAULT"], "/DEFAULT$/", "live")
     error_message = "The ARN of DEFAULT must have the same form as the ARN that AWS gives. Got ${output.endpoint_arns["live"]}."
+  }
+
+  assert {
+    condition     = startswith(aws_bedrockagentcore_online_evaluation_config.this[0].online_evaluation_config_arn, "arn:") && aws_bedrockagentcore_online_evaluation_config.this[0].execution_status == "DISABLED"
+    error_message = "AWS must take scores for the traces of an own app."
   }
 }
 
@@ -323,6 +360,7 @@ run "runtime_has_no_change" {
     logs          = { create = true }
     endpoints     = { live = { version = 1 } }
     shared_with   = { caller = { role_arn = run.setup_caller.arn } }
+    evaluation    = { online = { enabled = false, builtin = ["Builtin.Helpfulness"], log_group_names = ["aws/spans"], service_name = "own-app.sandbox" } }
   }
 
   assert {

@@ -227,3 +227,14 @@ output "consumer_dns_entries" {
   description = "DNS names of the endpoint of the consumer."
   value       = module.consumer_endpoints.dns_entries["orders"]
 }
+
+module "firewall_service" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/vpc-endpoint-service?ref=<version>"
+
+  application = "network"
+  environment = "prod"
+  name        = "firewall"
+
+  gateway_load_balancer_arns = { main = "arn:aws:elasticloadbalancing:us-east-1:111122223333:loadbalancer/gwy/network-prod-firewall/0123456789abcdef" }
+  allowed_principals         = { spoke = "arn:aws:iam::444455556666:root" }
+}

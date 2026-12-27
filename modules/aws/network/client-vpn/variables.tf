@@ -84,6 +84,21 @@ variable "client_cidr" {
   }
 }
 
+variable "ip_types" {
+  description = "Use IPv6 next to IPv4. endpoint = dual-stack lets people connect over IPv6 from their provider. traffic = dual-stack also sends IPv6 through the VPN, with an address from AWS: the subnets then need IPv6 ranges, and routes and authorization_rules can have IPv6 networks. Null is ipv4. A change replaces the endpoint. To go back, write ipv4: null changes nothing."
+  type = object({
+    endpoint = optional(string, null)
+    traffic  = optional(string, null)
+  })
+  default  = {}
+  nullable = false
+
+  validation {
+    condition     = alltrue([for type in values(var.ip_types) : type == null ? true : contains(["ipv4", "dual-stack"], type)])
+    error_message = "ip_types.endpoint and ip_types.traffic must be ipv4 or dual-stack. Got ${jsonencode(var.ip_types)}."
+  }
+}
+
 variable "authentication" {
   description = "How people sign in. saml: provider_arn, the IAM SAML provider of your login provider, and self_service_provider_arn, a second one for the self-service portal if the login provider takes only one reply URL per app. certificate: root_certificate_chain_arn, a certificate in ACM from your own certificate authority. active_directory: directory_id from Directory Service. Use one, or certificate together with saml or active_directory; people then need both. Any change replaces the endpoint."
   type = object({
@@ -220,8 +235,8 @@ variable "authorization_rules" {
   }
 
   validation {
-    condition     = alltrue([for key, rule in var.authorization_rules : rule == null || try(!strcontains(rule.cidr, ":") && cidrsubnet(rule.cidr, 0, 0) == rule.cidr, false)])
-    error_message = "authorization_rules[*].cidr must be an IPv4 network address, such as 10.0.0.0/16. Invalid keys: ${join(", ", [for key, rule in var.authorization_rules : key if !(rule == null || try(!strcontains(rule.cidr, ":") && cidrsubnet(rule.cidr, 0, 0) == rule.cidr, false))])}."
+    condition     = alltrue([for key, rule in var.authorization_rules : rule == null || try((!strcontains(rule.cidr, ":") || var.ip_types.traffic == "dual-stack") && cidrsubnet(rule.cidr, 0, 0) == rule.cidr, false)])
+    error_message = "authorization_rules[*].cidr must be an IPv4 network address, such as 10.0.0.0/16. IPv6 needs ip_types.traffic = \"dual-stack\". Invalid keys: ${join(", ", [for key, rule in var.authorization_rules : key if !(rule == null || try((!strcontains(rule.cidr, ":") || var.ip_types.traffic == "dual-stack") && cidrsubnet(rule.cidr, 0, 0) == rule.cidr, false))])}."
   }
 
   validation {
@@ -270,8 +285,8 @@ variable "routes" {
   }
 
   validation {
-    condition     = alltrue([for key, route in var.routes : route == null || try(!strcontains(route.cidr, ":") && cidrsubnet(route.cidr, 0, 0) == route.cidr, false)])
-    error_message = "routes[*].cidr must be an IPv4 network address, such as 10.10.0.0/16. Invalid keys: ${join(", ", [for key, route in var.routes : key if !(route == null || try(!strcontains(route.cidr, ":") && cidrsubnet(route.cidr, 0, 0) == route.cidr, false))])}."
+    condition     = alltrue([for key, route in var.routes : route == null || try((!strcontains(route.cidr, ":") || var.ip_types.traffic == "dual-stack") && cidrsubnet(route.cidr, 0, 0) == route.cidr, false)])
+    error_message = "routes[*].cidr must be an IPv4 network address, such as 10.10.0.0/16. IPv6 needs ip_types.traffic = \"dual-stack\". Invalid keys: ${join(", ", [for key, route in var.routes : key if !(route == null || try((!strcontains(route.cidr, ":") || var.ip_types.traffic == "dual-stack") && cidrsubnet(route.cidr, 0, 0) == route.cidr, false))])}."
   }
 
   validation {

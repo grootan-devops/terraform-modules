@@ -71,10 +71,12 @@ resource "aws_kinesis_firehose_delivery_stream" "this" {
           input_format_configuration {
             deserializer {
               dynamic "open_x_json_ser_de" {
-                for_each = length(data_format_conversion_configuration.value.timestamp_formats) == 0 ? [data_format_conversion_configuration.value.key_mappings] : []
+                for_each = length(data_format_conversion_configuration.value.timestamp_formats) == 0 ? [data_format_conversion_configuration.value] : []
 
                 content {
-                  column_to_json_key_mappings = length(open_x_json_ser_de.value) == 0 ? null : open_x_json_ser_de.value
+                  case_insensitive                         = !open_x_json_ser_de.value.case_sensitive
+                  column_to_json_key_mappings              = length(open_x_json_ser_de.value.key_mappings) == 0 ? null : open_x_json_ser_de.value.key_mappings
+                  convert_dots_in_json_keys_to_underscores = open_x_json_ser_de.value.dots_to_underscores
                 }
               }
 
@@ -113,6 +115,7 @@ resource "aws_kinesis_firehose_delivery_stream" "this" {
             catalog_id    = data_format_conversion_configuration.value.catalog_id
             database_name = data_format_conversion_configuration.value.database
             table_name    = data_format_conversion_configuration.value.table
+            version_id    = data_format_conversion_configuration.value.table_version
           }
         }
       }
@@ -195,9 +198,10 @@ resource "aws_kinesis_firehose_delivery_stream" "this" {
         for_each = iceberg_configuration.value.tables
 
         content {
-          database_name = destination_table_configuration.value.database
-          table_name    = destination_table_configuration.value.table
-          unique_keys   = length(destination_table_configuration.value.unique_keys) == 0 ? null : destination_table_configuration.value.unique_keys
+          database_name          = destination_table_configuration.value.database
+          table_name             = destination_table_configuration.value.table
+          unique_keys            = length(destination_table_configuration.value.unique_keys) == 0 ? null : destination_table_configuration.value.unique_keys
+          s3_error_output_prefix = destination_table_configuration.value.error_path
         }
       }
 

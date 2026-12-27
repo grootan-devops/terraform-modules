@@ -36,6 +36,36 @@ resource "aws_cognito_risk_configuration" "this" {
         source_arn = notify_configuration.value.ses_identity_arn
         from       = notify_configuration.value.from
         reply_to   = notify_configuration.value.reply_to
+
+        dynamic "no_action_email" {
+          for_each = var.threat_protection.emails.allowed[*]
+
+          content {
+            subject   = no_action_email.value.subject
+            text_body = no_action_email.value.text
+            html_body = no_action_email.value.html
+          }
+        }
+
+        dynamic "mfa_email" {
+          for_each = var.threat_protection.emails.second_factor[*]
+
+          content {
+            subject   = mfa_email.value.subject
+            text_body = mfa_email.value.text
+            html_body = mfa_email.value.html
+          }
+        }
+
+        dynamic "block_email" {
+          for_each = var.threat_protection.emails.blocked[*]
+
+          content {
+            subject   = block_email.value.subject
+            text_body = block_email.value.text
+            html_body = block_email.value.html
+          }
+        }
       }
     }
   }

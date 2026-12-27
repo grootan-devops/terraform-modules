@@ -332,9 +332,10 @@ shutdown lists.
 
 The code: [`examples/main.tf`](examples/main.tf).
 
-Every input except `custom_key_store_id` and `xks_key_id`, which do not work with `multi_region`. It has an alarm with
-its topic. The topic is encrypted with the same key. The organization ID is a
-placeholder.
+1. `kms`: every input except the two below. It has an alarm with its topic. The topic is encrypted with the same key. The
+   organization ID is a placeholder.
+2. `external_key`: a key in an external key store, with `custom_key_store_id` and `xks_key_id`, which do not work with
+   `multi_region`. The key store must exist and be connected.
 
 ### Use the key in another module
 

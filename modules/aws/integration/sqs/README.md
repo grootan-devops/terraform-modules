@@ -31,7 +31,7 @@ that keeps failed messages for 14 days. Both use your KMS key and refuse calls w
 | --- | --- |
 | `arn` | 22 inputs of other modules, such as `analytics/glue` `crawlers[*].s3[*].queue.arn`, `analytics/opensearch/ingestion` `source_data.s3.queue.arn`, `analytics/pipeline` `stages[*].steps[*].sqs.queue_arn`, `analytics/pipeline` `triggers[*].queue.arn`, `compute/batch` `dead_letter_queue.arn`, `compute/lambda` `async.on_failure.arn`, `compute/lambda` `event_sources[*].arn`, `compute/lambda` `event_sources[*].on_failure.arn`. All are in `catalog.json` |
 | `consumer_policy_json` | `compute/ecs` `services[*].inline_policies`, `compute/eks` `apps[*].inline_policies` |
-| `producer_policy_json` | `compute/lambda` `inline_policies`, `security/iam/role` `inline_policies[*].json` |
+| `producer_policy_json` | `ai/agentcore/agent` `inline_policies`, `compute/lambda` `inline_policies`, `security/iam/role` `inline_policies[*].json` |
 | `ready_arn` | `integration/eventbridge/event-bus` `event_sources[*].dead_letter_queue.arn`, `integration/sns` `subscriptions[*].dead_letter_queue_arn`, `integration/sns` `subscriptions[*].endpoint_arn`, `integration/sqs` `dead_letter_queue.existing.arn`, `storage/s3/standard` `notifications.queues[*].arn` |
 
 ## Values by environment

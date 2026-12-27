@@ -125,6 +125,7 @@ flowchart LR
 | `ipv6_subnet_numbers` | `{}` | Zone name to the number of the /64. All zones of the tier, or none |
 | `assign_public_ipv4` | `false` | New instances get a public address. Only for `public` |
 | `assign_ipv6` | `false` | New instances get an IPv6 address |
+| `resource_name_dns` | `false` | New instances get a private DNS name from their ID, `i-0123....<region>.compute.internal`, and not from their IPv4 address. With IPv6 in the tier the name has an AAAA record too |
 | `route_table_per_zone` | `false` | One route table for each zone instead of one for the tier |
 | `cidr_reservations` | `{}` | Key to `zone`, `cidr_block`, `type` (`prefix` for Kubernetes, `explicit` for addresses that you give out by hand) and `description`. IPv4 only |
 | `tags` | `{}` | Tags of the subnets, such as `kubernetes.io/role/elb` |
@@ -317,14 +318,27 @@ What is not an input, in `hashicorp/aws` v6.75.0, and why. All other arguments h
 | | `instance_tenancy` | Dedicated hardware has a high fixed price for each Region. Choose it on the instance |
 | | `ipv6_cidr_block_network_border_group` | Only for Local Zones |
 | `aws_subnet` | `ipv6_native`, `enable_dns64` | Every subnet has an IPv4 range |
-| | `private_dns_hostname_type_on_launch` and the two DNS record settings | AWS default. Choose them on the instance |
-| | Outposts and customer-owned addresses | Only for AWS hardware in your own building |
+| | `ipv4_ipam_pool_id`, `ipv6_ipam_pool_id` | Ranges are written by hand. IPAM records the ranges of the VPC |
+| | `availability_zone_id` | The keys of `cidr_blocks` are zone names |
+| | `outpost_arn`, `customer_owned_ipv4_pool`, `map_customer_owned_ip_on_launch`, `enable_lni_at_device_index` | Only for Outposts, which is AWS hardware in your own building |
 | `aws_nat_gateway` | `connectivity_type` | Always `public`. Private NAT is not covered |
-| | `private_ip` and the secondary private addresses | AWS chooses them |
+| | `private_ip`, `secondary_private_ip_addresses`, `secondary_private_ip_address_count` | AWS chooses them |
+| | `availability_zone_id` | The keys of `allocation_ids` are zone names |
 | `aws_eip` | `public_ipv4_pool`, `ipam_pool_id`, `address` | For own public ranges. Create the address yourself and use `allocation_ids` |
-| `aws_flow_log` | `eni_id`, `subnet_id`, `transit_gateway_*` | The log is for the whole VPC |
+| | `network_interface`, `associate_with_private_ip` | The NAT gateway takes the address |
+| | `network_border_group`, `customer_owned_ipv4_pool` | Only for Local Zones and Outposts |
+| `aws_flow_log` | `eni_id`, `subnet_id` | The log is for the whole VPC |
+| | `transit_gateway_id`, `transit_gateway_attachment_id` | `flow_logs` of `network/transit-gateway/hub` |
 | | `tag_field_specification` | Not covered: only for tags inside log lines |
-| `aws_vpc_dhcp_options` | `netbios_*` | Only for very old Windows networks |
+| `aws_vpc_dhcp_options` | `netbios_name_servers`, `netbios_node_type` | Only for very old Windows networks |
+| `aws_route` | `transit_gateway_id`, `vpc_peering_connection_id`, `destination_prefix_list_id` | The module of the connection makes the route, see [above](#choosing-inputs) |
+| | `vpc_endpoint_id`, `network_interface_id` | For a firewall. Its endpoint needs a subnet of this VPC first, so make the route next to it, as the blueprint [`central-firewall`](../../../../blueprints/central-firewall/README.md) does |
+| | `core_network_arn`, `odb_network_arn` | For Cloud WAN and Oracle Database@AWS, for which there is no module |
+| | `carrier_gateway_id`, `local_gateway_id` | Only for Wavelength Zones and Outposts |
+| `aws_route_table`, `aws_default_route_table` | `propagating_vgws` | `routes` of `network/vpn` does it, for a virtual private gateway. The default table stays empty |
+| `aws_route_table_association` | `gateway_id` | Only to lead traffic from the internet through a firewall first. Make it next to the firewall |
+| `aws_default_security_group` | `revoke_rules_on_delete` | The group has no rules |
+| `aws_vpc_endpoint` | `private_dns_enabled`, `dns_options`, `security_group_ids`, `subnet_configuration`, `service_region`, `auto_accept`, `resource_configuration_arn`, `service_network_arn` | Not for gateway endpoints. All other endpoints are in `network/vpc-endpoint` |
 
 ### What this module cannot set
 
@@ -515,7 +529,8 @@ has no internet for that time.
 ### Sandbox test
 
 `tests/sandbox` creates a VPC with one tier, then turns on almost every feature, and then goes from a regional NAT gateway to
-one zone. It checks that the VPC, the first subnet and the address stay. How to run it:
+one zone. It checks that the VPC, the first subnet and the address stay, and that `resource_name_dns` can be turned on and off in a
+subnet that exists. How to run it:
 [module standard, file 07](../../../../docs/module-standard/07-verification-and-rollout.md#run-the-sandbox-test).
 
 - Give two zones of your Region: `-var sandbox_zone_a=us-east-1a -var sandbox_zone_b=us-east-1b`. Both must support a

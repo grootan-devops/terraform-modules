@@ -54,23 +54,24 @@ variable "tags" {
 }
 
 variable "compute_environments" {
-  description = "Where jobs run, by your own label. runs_on: fargate (no servers), ec2 (own servers) or eks (own servers in eks_cluster). subnet_ids: in two zones, or one_zone = true. max_vcpus: the limit for all jobs together, also of the cost. spot = true is cheaper, but AWS can stop a job at any time. enabled = false takes no new jobs. The rest is only for ec2 and eks: instance_types (types, families, default_x86_64 or default_arm64), min_vcpus (always running, always paid), gpu, image_id, root_disk, user_data in the MIME multi-part format, placement_group, max_price_percent (of the normal price, for spot), public_ips allows subnets that give public addresses, and update says what happens to running jobs when the servers are replaced."
+  description = "Where jobs run, by your own label. runs_on: fargate (no servers), ec2 (own servers) or eks (own servers in eks_cluster). subnet_ids: in two zones, or one_zone = true. max_vcpus: the limit for all jobs together, also of the cost. spot = true is cheaper, but AWS can stop a job at any time. enabled = false takes no new jobs. The rest is only for ec2 and eks: instance_types (types, families, default_x86_64 or default_arm64), min_vcpus (always running, always paid), gpu, detailed_monitoring (numbers of each server every minute, which costs money), image_id, root_disk, user_data in the MIME multi-part format, placement_group, max_price_percent (of the normal price, for spot), public_ips allows subnets that give public addresses, and update says what happens to running jobs when the servers are replaced."
   type = map(object({
-    runs_on            = optional(string, "fargate")
-    subnet_ids         = list(string)
-    security_group_ids = list(string)
-    max_vcpus          = optional(number, 16)
-    spot               = optional(bool, false)
-    enabled            = optional(bool, true)
-    one_zone           = optional(bool, false)
-    public_ips         = optional(bool, false)
-    instance_types     = optional(set(string), ["default_x86_64"])
-    min_vcpus          = optional(number, 0)
-    gpu                = optional(bool, false)
-    image_id           = optional(string, null)
-    user_data          = optional(string, null)
-    placement_group    = optional(string, null)
-    max_price_percent  = optional(number, null)
+    runs_on             = optional(string, "fargate")
+    subnet_ids          = list(string)
+    security_group_ids  = list(string)
+    max_vcpus           = optional(number, 16)
+    spot                = optional(bool, false)
+    enabled             = optional(bool, true)
+    one_zone            = optional(bool, false)
+    public_ips          = optional(bool, false)
+    instance_types      = optional(set(string), ["default_x86_64"])
+    min_vcpus           = optional(number, 0)
+    gpu                 = optional(bool, false)
+    detailed_monitoring = optional(bool, false)
+    image_id            = optional(string, null)
+    user_data           = optional(string, null)
+    placement_group     = optional(string, null)
+    max_price_percent   = optional(number, null)
     root_disk = optional(object({
       device_name = optional(string, "/dev/xvda")
       size        = optional(number, 30)
@@ -115,8 +116,8 @@ variable "compute_environments" {
   }
 
   validation {
-    condition     = length([for label, item in var.compute_environments : label if !(item.runs_on != "fargate" || (item.min_vcpus == 0 && !item.gpu && !item.public_ips && item.image_id == null && item.user_data == null && item.placement_group == null && item.max_price_percent == null && item.instance_types == toset(["default_x86_64"])))]) == 0
-    error_message = "compute_environments on fargate have no servers: leave out instance_types, min_vcpus, gpu, public_ips, image_id, user_data, placement_group and max_price_percent. Invalid: ${join(", ", [for label, item in var.compute_environments : label if !(item.runs_on != "fargate" || (item.min_vcpus == 0 && !item.gpu && !item.public_ips && item.image_id == null && item.user_data == null && item.placement_group == null && item.max_price_percent == null && item.instance_types == toset(["default_x86_64"])))])}."
+    condition     = length([for label, item in var.compute_environments : label if !(item.runs_on != "fargate" || (item.min_vcpus == 0 && !item.gpu && !item.detailed_monitoring && !item.public_ips && item.image_id == null && item.user_data == null && item.placement_group == null && item.max_price_percent == null && item.instance_types == toset(["default_x86_64"])))]) == 0
+    error_message = "compute_environments on fargate have no servers: leave out instance_types, min_vcpus, gpu, detailed_monitoring, public_ips, image_id, user_data, placement_group and max_price_percent. Invalid: ${join(", ", [for label, item in var.compute_environments : label if !(item.runs_on != "fargate" || (item.min_vcpus == 0 && !item.gpu && !item.detailed_monitoring && !item.public_ips && item.image_id == null && item.user_data == null && item.placement_group == null && item.max_price_percent == null && item.instance_types == toset(["default_x86_64"])))])}."
   }
 
   validation {
@@ -250,7 +251,7 @@ variable "job_queues" {
 }
 
 variable "job_definitions" {
-  description = "What runs, by your own label. runs_on must match the environment. vcpus and memory_mib: for fargate only the pairs of the README. environment: no secrets. secrets: variable to the ARN of a secret or an SSM parameter. volumes: empty space by default, or efs. sidecars: more containers of the same job. nodes above 1 runs one job on several servers at once, only on ec2. timeout_seconds = 0 is no limit. retry_rules: up to 5, the first match counts. role, managed_policy_arns and inline_policies are the rights of your code. For eks, service_account gives the rights. See the README for each field."
+  description = "What runs, by your own label. runs_on must match the environment. vcpus and memory_mib: for fargate only the pairs of the README. environment: no secrets. secrets: variable to the ARN of a secret or an SSM parameter. volumes: empty space by default, in memory with in_memory (only eks), or efs. run_as_non_root: Kubernetes refuses to start the container as root (only eks). sidecars: more containers of the same job. nodes above 1 runs one job on several servers at once, only on ec2. timeout_seconds = 0 is no limit. retry_rules: up to 5, the first match counts. role, managed_policy_arns and inline_policies are the rights of your code. For eks, service_account gives the rights. See the README for each field."
   type = map(object({
     image                    = string
     runs_on                  = optional(string, "fargate")
@@ -260,6 +261,7 @@ variable "job_definitions" {
     gpus                     = optional(number, 0)
     architecture             = optional(string, "x86_64")
     user                     = optional(string, null)
+    run_as_non_root          = optional(bool, false)
     readonly_root_filesystem = optional(bool, true)
     environment              = optional(map(string), {})
     secrets                  = optional(map(string), {})
@@ -268,6 +270,7 @@ variable "job_definitions" {
       path      = string
       read_only = optional(bool, false)
       size_gib  = optional(number, 10)
+      in_memory = optional(bool, false)
       efs = optional(object({
         file_system_arn  = string
         access_point_arn = string
@@ -351,6 +354,11 @@ variable "job_definitions" {
   }
 
   validation {
+    condition     = length([for label, item in var.job_definitions : label if !(length([for volume in values(item.volumes) : volume if volume.in_memory]) == 0 || (item.runs_on == "eks" && sum([for volume in values(item.volumes) : volume.in_memory ? volume.size_gib : 0]) * 1024 <= item.memory_mib))]) == 0
+    error_message = "job_definitions volumes with in_memory are only for eks, and their size_gib together must fit into memory_mib, because it counts as memory of the container. Invalid: ${join(", ", [for label, item in var.job_definitions : label if !(length([for volume in values(item.volumes) : volume if volume.in_memory]) == 0 || (item.runs_on == "eks" && sum([for volume in values(item.volumes) : volume.in_memory ? volume.size_gib : 0]) * 1024 <= item.memory_mib))])}."
+  }
+
+  validation {
     condition     = length([for label, item in var.job_definitions : label if !(alltrue([for volume in values(item.volumes) : volume.efs == null ? true : item.runs_on != "eks" && can(regex("^arn:aws[a-z-]*:elasticfilesystem:[a-z0-9-]+:[0-9]{12}:file-system/fs-[0-9a-f]+$", volume.efs.file_system_arn)) && can(regex("^arn:aws[a-z-]*:elasticfilesystem:[a-z0-9-]+:[0-9]{12}:access-point/fsap-[0-9a-f]+$", volume.efs.access_point_arn))]))]) == 0
     error_message = "job_definitions volumes efs needs the ARNs of a file system and an access point, and is not for eks. Invalid: ${join(", ", [for label, item in var.job_definitions : label if !(alltrue([for volume in values(item.volumes) : volume.efs == null ? true : item.runs_on != "eks" && can(regex("^arn:aws[a-z-]*:elasticfilesystem:[a-z0-9-]+:[0-9]{12}:file-system/fs-[0-9a-f]+$", volume.efs.file_system_arn)) && can(regex("^arn:aws[a-z-]*:elasticfilesystem:[a-z0-9-]+:[0-9]{12}:access-point/fsap-[0-9a-f]+$", volume.efs.access_point_arn))]))])}."
   }
@@ -376,8 +384,8 @@ variable "job_definitions" {
   }
 
   validation {
-    condition     = length([for label, item in var.job_definitions : label if !(item.runs_on == "eks" ? length(item.secrets) == 0 && item.role == null && length(item.managed_policy_arns) == 0 && length(item.inline_policies) == 0 && (item.user == null ? true : can(regex("^[0-9]+$", item.user))) : item.service_account == null)]) == 0
-    error_message = "job_definitions on eks take their rights and secrets from service_account, and user must be a number. service_account is only for eks. Invalid: ${join(", ", [for label, item in var.job_definitions : label if !(item.runs_on == "eks" ? length(item.secrets) == 0 && item.role == null && length(item.managed_policy_arns) == 0 && length(item.inline_policies) == 0 && (item.user == null ? true : can(regex("^[0-9]+$", item.user))) : item.service_account == null)])}."
+    condition     = length([for label, item in var.job_definitions : label if !(item.runs_on == "eks" ? length(item.secrets) == 0 && item.role == null && length(item.managed_policy_arns) == 0 && length(item.inline_policies) == 0 && (item.user == null ? true : can(regex("^[0-9]+(:[0-9]+)?$", item.user))) : item.service_account == null && !item.run_as_non_root)]) == 0
+    error_message = "job_definitions on eks take their rights and secrets from service_account, and user must be a number, or user:group with two numbers. service_account and run_as_non_root are only for eks. Invalid: ${join(", ", [for label, item in var.job_definitions : label if !(item.runs_on == "eks" ? length(item.secrets) == 0 && item.role == null && length(item.managed_policy_arns) == 0 && length(item.inline_policies) == 0 && (item.user == null ? true : can(regex("^[0-9]+(:[0-9]+)?$", item.user))) : item.service_account == null && !item.run_as_non_root)])}."
   }
 
   validation {

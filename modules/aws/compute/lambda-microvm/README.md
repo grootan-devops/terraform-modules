@@ -217,6 +217,7 @@ It runs in `us-east-1` and starts no MicroVM. Nothing stays behind.
 The code: [`examples/main.tf`](examples/main.tf).
 
 An image with a private base image, a way into the VPC, logs, more rights for the build and the MicroVMs, and the role and setting of the app that starts them. The `.zip` must be in the bucket before the image is made.
+`runner_dev` is the same image for dev with the smallest settings. Its logs have the key of AWS.
 
 These cannot be combined: `arn` and the other fields of `build_role` or `execution_role`; `network.connector` and the fields that make a new one.
 

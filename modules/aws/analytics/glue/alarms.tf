@@ -27,6 +27,8 @@ locals {
 
   job_states = { job_failed = "FAILED", job_timeout = "TIMEOUT", job_stopped = "STOPPED", job_succeeded = "SUCCEEDED" }
 
+  late_jobs = [for label, job in var.jobs : label if job.late_after_minutes != null]
+
   alert_patterns = merge([for label, alert in var.alerts : {
     for kind, rule in {
       jobs = {
@@ -38,6 +40,16 @@ locals {
         }
         paths    = { name = "$.detail.jobName", state = "$.detail.state", run = "$.detail.jobRunId", message = "$.detail.message" }
         template = "\"The Glue job <name> is <state>. Run <run>: <message>\""
+      }
+      late = {
+        on = length(local.late_jobs) > 0 && contains(alert.events, "job_late")
+        pattern = {
+          source        = ["aws.glue"]
+          "detail-type" = ["Glue Job Run Status"]
+          detail        = { jobName = [for job in local.late_jobs : "${local.rendered_name}-${job}"], state = ["RUNNING"] }
+        }
+        paths    = { name = "$.detail.jobName", run = "$.detail.jobRunId" }
+        template = "\"The Glue job <name> still runs, longer than expected. Run <run>\""
       }
       crawlers = {
         on = length(var.crawlers) > 0 && contains(alert.events, "crawler_failed")

@@ -190,7 +190,8 @@ sunset or shutdown lists. The sandbox test has not run in AWS yet.
 
 The code: [`examples/main.tf`](examples/main.tf).
 
-The network account has the endpoints in a hub VPC, a private zone that the data centre can use, and shares its rule and its query log with a workload account.
+The network account has the endpoints in a hub VPC, a private zone that the data centre can use, and shares its rule and its query log with a workload account. The workload account has no log group of its own, so it
+takes `encryption = "aws_key"` and needs no key.
 
 These cannot be combined: `endpoint` and `endpoint_id`; `SYSTEM` with `targets`; `DoH` and `DoH-FIPS`; `encryption = "aws_key"` and `kms_key_arn`.
 

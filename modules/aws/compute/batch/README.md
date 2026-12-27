@@ -121,9 +121,10 @@ flowchart LR
 | `command`, `parameters` | None | `Ref::day` in the command takes the parameter `day` |
 | `vcpus`, `memory_mib`, `gpus` | 1, 2048, 0 | Size. No GPUs on Fargate |
 | `architecture` | `x86_64` | Or `arm64`, which costs less. Only for Fargate, servers follow `instance_types`. **`compute/ecs` and `compute/lambda` start with `arm64`:** set it for an image that both run |
-| `user`, `readonly_root_filesystem` | From the image, `true` | With a read-only disk give the job a volume for `/tmp` |
+| `user`, `readonly_root_filesystem` | From the image, `true` | User, or `user:group`, on EKS as numbers such as `1000:1000`. With a read-only disk give the job a volume for `/tmp` |
+| `run_as_non_root` | `false` | Only EKS: Kubernetes does not start the container when it would run as root |
 | `environment`, `secrets` | None | Plain values, and the ARN of a secret or SSM parameter |
-| `volumes` | None | `{ path }` is empty space for one run. `efs` keeps files. `size_gib` is only for EKS |
+| `volumes` | None | `{ path }` is empty space for one run. `efs` keeps files. `size_gib` and `in_memory` are only for EKS. `in_memory = true` is fast and counts as memory of the job, for example for `/dev/shm`: set `size_gib` below `memory_mib` |
 | `sidecars` | None | More containers of the same job. The job ends with the main one |
 | `nodes` | 1 | One job on so many servers, all with the same container. The first one is the main one. Needs `ec2` without `spot` |
 | `ephemeral_storage_gib` | 20, from AWS | 21 to 200 on Fargate |
@@ -190,7 +191,30 @@ Checked with provider 6.75.0 on 2026-12-25.
 | Container Insights | Console or CLI | Costs extra |
 | Access entry of an EKS cluster in the mode `API_AND_CONFIG_MAP` | CLI | Use the mode `API`, as `compute/eks` does. The plan stops otherwise |
 
-Not covered: `UNMANAGED` environments, because you would have to run the ECS servers yourself; SageMaker jobs; Windows; privileged containers; the Spot Fleet role, which only the old strategy `BEST_FIT` needs; different containers on the nodes of one job; log-in to registries other than ECR.
+### Not covered
+
+| Left out | Reason |
+| --- | --- |
+| `UNMANAGED` environments, `unmanaged_vcpus` | You would have to run the ECS servers yourself |
+| `spot_iam_fleet_role` | Only the old strategy `BEST_FIT` needs it |
+| `service_role` | Batch uses its own role `AWSServiceRoleForBatch` |
+| `desired_vcpus` | Batch changes it all the time. Use `min_vcpus` and `max_vcpus` |
+| `launch_template_name`, `security_group_names`, `default_version` | The same as the ID and the newest version, which the module uses |
+| `ec2_key_pair`, `key_name` | No SSH keys. `session_manager` is the way in |
+| `instance_type`, `instance_requirements`, `iam_instance_profile`, `vpc_security_group_ids`, `network_interfaces`, `placement` of the launch template | `instance_types`, the role, the network and `placement_group` belong to the environment, and [its values win](https://docs.aws.amazon.com/batch/latest/userguide/launch-templates.html) |
+| `instance_market_options`, `disable_api_termination` | Batch ignores them, because it starts and ends the servers itself |
+| `disable_api_stop`, `instance_initiated_shutdown_behavior`, `hibernation_options`, `maintenance_options` | For servers that live long. These live only while jobs run |
+| `capacity_reservation_specification` | Servers use an open reservation that fits by themselves |
+| `credit_specification`, `ebs_optimized` | The default of each instance type is right |
+| `cpu_options`, `enclave_options`, `license_specification`, `network_performance_options`, `secondary_interfaces`, `private_dns_name_options` | Only for special servers |
+| `instance_metadata_tags`, `http_protocol_ipv6` | Off by default in AWS. A job does not need them |
+| `kernel_id`, `ram_disk_id`, `virtual_name`, `no_device` | For old kinds of images and disks |
+| `snapshot_id`, `volume_initialization_rate` | The root disk comes from the image |
+| `host_path` | A job could read and change files of the server |
+| `image_pull_secret`, log-in to registries other than ECR | Copy the image to `compute/ecr`, or use its cache for other registries |
+| `init_containers`, `share_process_namespace` | A job on EKS has one container here. `sidecars` are for `fargate` and `ec2` |
+| `requests` | Batch takes the size from `limits`. Two values for one job are easy to get wrong |
+| SageMaker jobs, Windows, privileged containers, different containers on the nodes of one job | Rare, or too many rights |
 
 ## Security & Compliance Guardrails
 
@@ -227,7 +251,7 @@ The complete example has all of them. `encryption = "aws_key"` uses keys of AWS.
 | Public access | None. `public_ip` gives a job a public address, `public_ips` allows public subnets for servers. |
 | High availability | Two zones are required, or `one_zone = true`. |
 | Secrets | Only ARNs, and none is created. The container gets the value when it starts. |
-| Cost | Batch is free. You pay for [Fargate](https://aws.amazon.com/fargate/pricing/) or [servers](https://aws.amazon.com/ec2/pricing/) while jobs run. `max_vcpus` and `timeout_seconds` are the limits. `min_vcpus` above 0 always costs. |
+| Cost | Batch is free. You pay for [Fargate](https://aws.amazon.com/fargate/pricing/) or [servers](https://aws.amazon.com/ec2/pricing/) while jobs run. `max_vcpus` and `timeout_seconds` are the limits. `min_vcpus` above 0 always costs. `detailed_monitoring` costs [CloudWatch metrics](https://aws.amazon.com/cloudwatch/pricing/) for each server. |
 
 ### Alarms
 
@@ -251,7 +275,7 @@ AWS sends the Batch numbers as well as it can, and one can be missing. A job tha
 | --- | --- |
 | `application`, `environment`, `name`, or the label of a queue | **A new queue. Waiting jobs are lost** |
 | `max_vcpus`, `min_vcpus`, `enabled`, and subnets or security groups on Fargate | At once, running jobs stay |
-| `instance_types`, `image_id`, `root_disk`, `user_data`, `gpu`, `max_price_percent`, subnets, security groups, or `spot` with `ec2` and `eks` | The environment stays, AWS replaces the servers. **Running jobs get `update.wait_minutes` (30), and are then stopped** |
+| `instance_types`, `image_id`, `root_disk`, `user_data`, `gpu`, `detailed_monitoring`, `max_price_percent`, subnets, security groups, or `spot` with `ec2` and `eks` | The environment stays, AWS replaces the servers. **Running jobs get `update.wait_minutes` (30), and are then stopped** |
 | `runs_on`, `placement_group`, `eks_cluster`, the label of an environment, or `spot` with Fargate | A new environment first, then the queue moves to it, then the old one goes |
 | Anything in a job definition | A new revision. Running jobs keep the old one. Schedules and events use the new one |
 | `scheduling_policy` from or to null | AWS refuses it. Make a queue with a new label |
@@ -277,7 +301,7 @@ Quotas for each Region: 50 queues, 50 environments, 3 environments for each queu
 
 ### Sandbox test
 
-`tests/sandbox` makes a VPC, two environments, two queues, three job definitions, a schedule that is off and a rule. It starts no job and no server. A person runs it, only in `us-east-1`, because the zones are in the file. The role `AWSServiceRoleForBatch` stays. It does not test: running jobs, EKS, and your key on servers.
+`tests/sandbox` makes a VPC, two environments, one of them with `detailed_monitoring`, two queues, four job definitions, a schedule that is off and a rule. One job definition is for EKS, with a user and group, `run_as_non_root` and a volume in memory: AWS takes it without a cluster. The test starts no job and no server, so it costs nearly nothing. A person runs it, only in `us-east-1`, because the zones are in the file. The role `AWSServiceRoleForBatch` stays. It does not test: running jobs, an environment on EKS, because it needs a cluster, and your key on servers. So it does not show that Kubernetes starts the container with these settings, or that the metrics come each minute.
 
 ### AWS references
 
@@ -296,7 +320,12 @@ Checked on 2026-12-25: the module uses no deprecated resource or argument of pro
 
 The code: [`examples/main.tf`](examples/main.tf).
 
-Reports at night on Spot, an import for each new file, a calculation on four servers with fair sharing, and a job in an EKS cluster. The bucket, the secret and the cluster exist already.
+1. `jobs`: reports at night on Spot, an import for each new file, a calculation on four servers with fair sharing, and a job in an EKS cluster.
+2. `jobs_with_own_roles`: servers with roles that you made yourself, and keys of AWS.
+
+The upload bucket, the secret and its key, the cluster, the policies `company-baseline` and `company-boundary` and the roles of the second call exist already.
+
+These cannot be combined: `execution_role` with `execution_policy_arns` or `execution_inline_policies`; `server_role` with `server_policy_arns`; `kms_key_arn` with `encryption = "aws_key"`; `role` of a job with `managed_policy_arns`, `inline_policies`, `execute_command` or `efs`.
 
 ## Inputs Specification
 
@@ -306,7 +335,7 @@ Reports at night on Spot, an import for each new file, a calculation on four ser
 | `environment` | `sandbox`, `dev`, `test`, `qa`, `uat`, `staging`, `preprod` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
 | `name` | Last part of every name. | `string` | `**Required**` | Yes |
 | `tags` | Extra tags, at most 46. | `map(string)` | `{}` | No |
-| `compute_environments` | By label: `{ subnet_ids, security_group_ids, runs_on = "fargate", max_vcpus = 16, spot = false, enabled = true, one_zone = false }`. For `ec2` and `eks` also `{ instance_types = ["default_x86_64"], min_vcpus = 0, gpu = false, image_id, user_data, placement_group, max_price_percent, public_ips = false, root_disk = { device_name = "/dev/xvda", size = 30, iops = 3000, throughput = 125 }, update = { stop_jobs = false, wait_minutes = 30 } }`. | `map(object({...}))` | `**Required**` | Yes |
+| `compute_environments` | By label: `{ subnet_ids, security_group_ids, runs_on = "fargate", max_vcpus = 16, spot = false, enabled = true, one_zone = false }`. For `ec2` and `eks` also `{ instance_types = ["default_x86_64"], min_vcpus = 0, gpu = false, detailed_monitoring = false, image_id, user_data, placement_group, max_price_percent, public_ips = false, root_disk = { device_name = "/dev/xvda", size = 30, iops = 3000, throughput = 125 }, update = { stop_jobs = false, wait_minutes = 30 } }`. | `map(object({...}))` | `**Required**` | Yes |
 | `eks_cluster` | `{ arn, namespace, node_role_arn, manage_access = true }`. | `object({...})` | `null` | With `runs_on = "eks"` |
 | `scheduling_policies` | By label: `{ weights = {}, decay_seconds = 3600, reserve_percent = 0 }`. | `map(object({...}))` | `{}` | No |
 | `job_queues` | By label: `{ compute_environments, priority = 1, scheduling_policy, cancel_stuck_after = { no_capacity, too_big, wrong_requirements }, enabled = true }`. | `map(object({...}))` | `**Required**` | Yes |

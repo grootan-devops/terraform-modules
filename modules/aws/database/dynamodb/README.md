@@ -44,7 +44,7 @@ you can restore to any second of the last 35 days. Only your own account can use
 | `arn` | `analytics/opensearch/ingestion` `source_data.dynamodb.table_arn`, `analytics/redshift` `integrations[*].source_arn`, `database/dax` `tables[*].arn`, `integration/appsync/events` `data_sources[*].dynamodb.table_arn`, `integration/appsync/graphql` `data_sources[*].dynamodb.table_arn`, `integration/step-functions` `access.tables`, `storage/backup` `plans[*].resources.arns` |
 | `reader_policy_json` | `security/iam/group` `inline_policies[*].json` |
 | `stream_arn` | `compute/lambda` `event_sources[*].arn`, `integration/eventbridge/pipe` `event_source.arn` |
-| `writer_policy_json` | `compute/batch` `job_definitions[*].inline_policies`, `compute/ec2` `inline_policies`, `compute/ecs` `services[*].inline_policies`, `compute/eks` `apps[*].inline_policies`, `compute/lambda` `inline_policies`, `compute/lambda-web` `execution_role.inline_policies`, `security/iam/role` `inline_policies[*].json` |
+| `writer_policy_json` | `ai/agentcore/agent` `inline_policies`, `compute/batch` `job_definitions[*].inline_policies`, `compute/ec2` `inline_policies`, `compute/ecs` `services[*].inline_policies`, `compute/eks` `apps[*].inline_policies`, `compute/lambda` `inline_policies`, `compute/lambda-web` `execution_role.inline_policies`, `security/iam/role` `inline_policies[*].json` |
 
 ## Values by environment
 
@@ -82,6 +82,7 @@ flowchart LR
 | `aws_dynamodb_resource_policy.stream[0]` | With `stream.reader_arns` | `stream` |
 | `aws_dynamodb_kinesis_streaming_destination.this[0]` | With `kinesis_stream` | `kinesis_stream` |
 | `aws_dynamodb_contributor_insights.this["table"]`, `["index/<name>"]` | When enabled | `contributor_insights` |
+| `aws_dynamodb_table_item.this["<label>"]` | One for each entry | `items` |
 | `aws_cloudwatch_event_rule.alert["<label>"]` and its target | One for each entry | `alerts` |
 | Alarms, through `observability/cloudwatch/alarm` | With `alarms.create` | `alarms` |
 
@@ -95,6 +96,7 @@ flowchart LR
 | An upper limit for the cost | `capacity.max_read_units` and `max_write_units` |
 | A big sale at a known time | Warm the table up once, see [Prepare for a peak](#prepare-for-a-peak) |
 | Old items deleted by themselves | `ttl` |
+| A small mapping that belongs to the infrastructure | [`items`](#items-from-terraform) |
 | Code that runs after each change | `stream` |
 | Changes for longer than 24 hours, or many readers | `kinesis_stream` |
 | The same table near users of another Region | `replicas` |
@@ -116,6 +118,8 @@ flowchart LR
   number set `min` and `max` to the same.
 - **By time:** `schedules` set another `min` and `max` at a time, such as more in the morning and less at night. They stay until the next schedule. A higher `min` works at once, without waiting for load,
   and a lower `max` takes units away. `expression` is `cron(...)` with six fields, `rate(...)` or `at(...)` for one time.
+  `start_time` and `end_time`, in UTC, limit a schedule to some weeks, such as a sale.
+- `wait_after_adding_seconds` and `wait_after_removing_seconds` are pauses after a change. AWS does not wait without them. A pause after removing keeps a load that goes up and down from changing the table again and again.
 - Terraform does not set back what a schedule changed. A new `min` or `max` makes the scaling again with the normal limits, until the next schedule runs. The units of the table stay as they are.
 - **From on-demand to provisioned:** Terraform starts the table with 1 unit, and auto scaling lifts it to `min` some minutes later. Until
   then AWS refuses most requests. For a table in use, change it with the AWS CLI first, then set `capacity.mode` and apply:
@@ -195,6 +199,24 @@ The condition `kms:EncryptionContext:aws:dynamodb:tableName` limits a right to o
   new one, look at the data, then let the app use it.
 - For a table that exists use *bulk put items* of AWS, see [What this module cannot set](#what-this-module-cannot-set).
 
+### Items from Terraform
+
+`items` writes a few important items together with the table, such as which team owns a cluster.
+
+```hcl
+items = {
+  midgard = jsonencode({ cluster = "midgard", team = "platform", max_replicas = 10, regions = ["ap-south-1"] })
+}
+```
+
+- The module writes the types of DynamoDB for you: text, numbers, `true` and `false`, `null`, and lists or maps of these, one level deep. Sets and binary values are for the app.
+- **An item that exists already stops the apply**, so nothing is overwritten by accident. Remove it, or import it.
+- Terraform owns the whole item. What an app changes in it goes back at the next apply, and what an app adds is deleted. Do not use `items` for data that the app writes.
+- Taking an entry away deletes the item. Another key deletes it and makes a new one.
+- With `ttl`, do not give such an item an end time: it would come back at each apply.
+- **Items are in the Terraform state.** No secrets and no personal data.
+- The role that runs Terraform needs `dynamodb:PutItem`, `GetItem`, `UpdateItem` and `DeleteItem`, and `kms:Decrypt` on your key.
+
 ### Save the table to S3
 
 An export is a single action, so it is not in this module. One time:
@@ -249,6 +271,7 @@ Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that s
 | | `confirm_remove_self_resource_access` | Not used: it lets you lock yourself out |
 | `aws_dynamodb_kinesis_streaming_destination` | All | `kinesis_stream` |
 | `aws_dynamodb_contributor_insights` | All | `contributor_insights` |
+| `aws_dynamodb_table_item` | `item`, `hash_key`, `range_key`, `table_name` | `items`, and the keys and name of the table |
 | All | `region` | Not an input: the Region of the provider. The module sets it for the policies of copies |
 
 ### Not covered
@@ -258,9 +281,14 @@ Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that s
 | `aws_dynamodb_global_table` | **Old.** It is for global tables of 2017, which AWS calls legacy. `replicas` makes the present ones |
 | `aws_dynamodb_table_replica` | The same as `replicas`, and the provider does not allow both |
 | `aws_dynamodb_global_secondary_index` | The same as `global_indexes`, and the provider does not allow both. Several new indexes at once would get in each other's way |
-| `aws_dynamodb_table_item` | Data belongs to the app. It would also be readable in the Terraform state |
 | `aws_dynamodb_table_export` | A single action, see [Save the table to S3](#save-the-table-to-s3) |
 | `aws_dynamodb_tag` | For tables that somebody else made. This module sets all tags of its own table |
+| `customized_metric_specification`, `step_scaling_policy_configuration` | Auto scaling aims at `target_percent` of the units in use, which is the metric that AWS made for this |
+| `predictive_scaling_policy_configuration` | AWS supports it only for ECS |
+| `resource_label` | Only for metrics of a load balancer |
+| `disable_scale_in` | The units would never go down again, and you pay for them all the time |
+| `suspended_state` | A pause for an incident. Set it with the AWS CLI |
+| `role_arn` of auto scaling | AWS uses its own role for DynamoDB, and ignores another one |
 | AWS Backup | The table has its own backup. For copies in another account use `storage/backup` with the ARN of the table |
 
 ### What this module cannot set
@@ -285,7 +313,7 @@ The Terraform provider has no argument for these settings (checked with 6.75.0 o
   see the top of this page.
 - **Never public.** `*` needs a condition on your organization or accounts.
 - **The keys are checked before anything is created:** enabled, yours, symmetric, and in the right Region, also for copies.
-- **No data in the state.** The module never reads or writes items.
+- **No data in the state, except `items`.** The module reads and writes no other items.
 - The scanner `trivy` wants your own key on every table (`AWS-0025`). It is the default here, and `aws_key` is a choice, so the code skips the rule.
 
 ### Baseline features
@@ -375,7 +403,7 @@ These cannot be combined: `replicas` with `provisioned`, `strong_consistency` wi
 | `sort_key` | `{ name, type = "S" }`. A change stops the plan | `object({...})` | `null` | No |
 | `global_indexes` | Index name to `{ partition_keys, sort_keys = [], attributes = null, read_units, write_units, max_read_units, max_write_units }`. `attributes`: `null` copies all, `[]` only the keys | `map(object({...}))` | `{}` | No |
 | `local_indexes` | Index name to `{ sort_key, attributes = null }`. Every later change stops the plan | `map(object({...}))` | `{}` | No |
-| `capacity` | `{ mode = "on_demand", max_read_units, max_write_units, read = { min, max, target_percent = 70, schedules = { <label> = { expression, timezone = "UTC", min, max } } }, write = {...} }`, see [Capacity](#capacity) | `object({...})` | `{}` | No |
+| `capacity` | `{ mode = "on_demand", max_read_units, max_write_units, read = { min, max, target_percent = 70, wait_after_adding_seconds, wait_after_removing_seconds, schedules = { <label> = { expression, timezone = "UTC", min, max, start_time, end_time } } }, write = {...} }`, see [Capacity](#capacity) | `object({...})` | `{}` | No |
 | `table_class` | `STANDARD` or `STANDARD_INFREQUENT_ACCESS` | `string` | `"STANDARD"` | No |
 | `ttl` | `{ attribute_name, enabled = true }`. To turn it off set `enabled = false` and apply before you remove it | `object({...})` | `null` | No |
 | `deletion_protection` | Stops every delete of the table | `bool` | `true` | No |
@@ -394,6 +422,7 @@ These cannot be combined: `replicas` with `provisioned`, `strong_consistency` wi
 | `contributor_insights` | `{ enabled = false, mode = "THROTTLED_KEYS", indexes = [] }`. Costs money | `object({...})` | `{}` | No |
 | `alarms` | `{ create = false, sns_topic_arn, disabled = [], thresholds = {} }`, see [Alarms](#alarms) | `object({...})` | `{}` | No |
 | `alerts` | Label to `{ sns_topic_arn, events, enabled = true }`, see [Alerts](#alerts) | `map(object({...}))` | `{}` | No |
+| `items` | Label to one item as JSON, from `jsonencode({...})`, see [Items from Terraform](#items-from-terraform) | `map(string)` | `{}` | No |
 
 ## Outputs Specification
 
@@ -433,6 +462,7 @@ These cannot be combined: `replicas` with `provisioned`, `strong_consistency` wi
 | `aws_key` to `customer_key`, and the first copy | **In two applies:** first the key, then `replicas`. In one apply AWS refuses it, because of [an error of the provider](https://github.com/hashicorp/terraform-provider-aws/issues/49651) |
 | `stream.view_type` | A new stream with a new ARN. Changes that nobody read yet stay in the old one for 24 hours |
 | `import_from_s3`, `restore` | No effect after the table is created |
+| Entry of `items` removed | Deletes the item. A new key deletes it and makes a new one |
 
 ### Move from 3.1.0
 
@@ -477,9 +507,12 @@ and the new one off and on without an order.
 ### Sandbox test
 
 `tests/sandbox` creates a table, adds keys, an index, a policy, alarms and a copy in another Region, removes the copy, changes to provisioned
-capacity, and restores it into a second table in two applies. How to run it: [module standard, file 07](../../../../docs/module-standard/07-verification-and-rollout.md#run-the-sandbox-test).
+capacity with pauses and schedules, and restores it into a second table in two applies. It also writes two items with every type of value, changes them and takes them away. How to run it: [module standard, file 07](../../../../docs/module-standard/07-verification-and-rollout.md#run-the-sandbox-test).
 
 - It uses `us-east-1` and `us-west-2`. The KMS keys stay in "Pending deletion" for 7 days.
+- `own_key_no_change` and `provisioned_no_change` must say "No changes". The item `small` has a very small number: if AWS writes it in another way, the plan shows a change there.
+- The schedules start in 2035, so none runs, and the pauses only show that AWS keeps them. The items and the schedules cost next to nothing.
+- The role `AWSServiceRoleForApplicationAutoScaling_DynamoDBTable` stays and costs nothing.
 - The restore can fail when the backup of the new table is not ready yet. Run the test again.
 - It does not test another account, S3 import, Kinesis, strong consistency, or if messages arrive.
 

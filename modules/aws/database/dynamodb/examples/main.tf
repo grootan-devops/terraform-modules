@@ -181,7 +181,7 @@ module "sessions" {
 
   capacity = {
     mode  = "provisioned"
-    write = { min = 10, max = 50, target_percent = 70 }
+    write = { min = 10, max = 50, target_percent = 70, wait_after_adding_seconds = 0, wait_after_removing_seconds = 300 }
 
     read = {
       min            = 20
@@ -191,6 +191,7 @@ module "sessions" {
       schedules = {
         morning = { expression = "cron(0 7 ? * MON-FRI *)", timezone = "Europe/Berlin", min = 100, max = 400 }
         evening = { expression = "cron(0 20 * * ? *)", timezone = "Europe/Berlin", min = 20, max = 100 }
+        sale    = { expression = "cron(0 6 * * ? *)", timezone = "Europe/Berlin", min = 200, max = 400, start_time = "2027-11-20T00:00:00Z", end_time = "2027-12-01T00:00:00Z" }
       }
     }
   }
@@ -206,6 +207,10 @@ module "payments" {
   partition_key      = { name = "payment_id" }
   replicas           = { eu-west-1 = { kms_key_arn = module.kms_ireland.arn } }
   strong_consistency = { witness_region = "eu-west-2" }
+
+  items = {
+    test-payment = jsonencode({ payment_id = "test", provider = "demo", currencies = ["EUR", "USD"], enabled = true })
+  }
 }
 
 module "products" {

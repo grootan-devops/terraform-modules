@@ -118,6 +118,12 @@ They need a CloudTrail trail in the Region ([`security/cloudtrail`](../../securi
 | Create it in another Region | One call for each Region: `providers = { aws = aws.<alias> }`, with a key of that Region |
 | Copy it to other Regions | Not supported by AWS: each Region has its own catalog |
 
+### Not covered
+
+| Left out | Reason |
+| --- | --- |
+| `catalog_id` | The module always sets up the catalog of the account of its provider. For another account pass its provider |
+
 ### What this module cannot set
 
 Checked with provider 6.75.0 on 2026-12-25.

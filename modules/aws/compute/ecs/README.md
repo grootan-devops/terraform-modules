@@ -134,6 +134,7 @@ Each service stands alone: adding, changing or removing one does not touch the o
 | `ephemeral_storage_gib` | 20, from AWS | Temporary disk on Fargate, 21 to 200 |
 | `capacity` | `cluster.default_capacity` | `fargate`, `fargate_spot`, or labels of servers, each with `weight = 1` and `base = 0`. One kind only |
 | `run_on_every_server` | `false` | One copy on each server of `own_servers` |
+| `placement` | Spread over the zones | Only on `own_servers`: `pack_by = "memory"` or `"cpu"` fills one server before the next, so that fewer run. `only_on` limits the servers, see [Own servers](#own-servers) |
 | `network` | `network` of the module | Own `subnet_ids`, `security_group_ids`, `one_zone`, and `public_ip = false` |
 | `load_balancers` | None | Up to 5: `{ <label> = { target_group_arn, port, release } }`, see [Releases](#releases) |
 | `health_check_grace_seconds` | 60 | So long AWS ignores failed checks of a new copy behind `load_balancers` or `vpc_lattice` |
@@ -175,7 +176,14 @@ Each service stands alone: adding, changing or removing one does not touch the o
 | `requests = { per_copy, load_balancer_arn }` | So many requests a minute for each copy of an application load balancer | Websites. Only with rolling releases |
 | `queue = { name, messages_per_copy }` | So many waiting messages for each copy. Take the time that a message may wait, divided by the time to work on one | Workers |
 | `forecast` | Learns the pattern of the CPU and starts copies before the rush: `watch` only shows it, `on` acts. Needs a day of data | A daily or weekly rush |
-| `schedules` | At a time, sets a new `min` and `max` | Office hours, nights |
+| `schedules` | At a time, sets a new `min` and `max`. Only between `start_time` and `end_time`, such as `2027-11-20T00:00:00Z`, when you give them | Office hours, nights, a sale |
+
+| More in `scaling` | What it does |
+| --- | --- |
+| `forecast_lead_seconds` | How much earlier than the rush the copies of `forecast` start: 300, as in AWS, at most 3600. Take more for an app that starts slowly |
+| `only_add = true` | `cpu`, `memory`, `requests` and `queue` add copies, but never remove one. **Then only `schedules` bring the number down**, by a lower `max` |
+| `paused = true` | [Stops all rules and schedules](https://docs.aws.amazon.com/autoscaling/application/userguide/application-auto-scaling-suspend-resume-scaling.html), for example while you look for a fault. The number of copies stays as it is. Not confirmed for `forecast` |
+| `wait_after_adding_seconds`, `wait_after_removing_seconds` | Rest between two steps: 300 |
 
 - Several can be on. AWS adds copies when one asks for it, and removes them only when all agree.
 - **Terraform never sets the running number**, only the limits. So a plan never undoes what scaling did.
@@ -359,12 +367,16 @@ and here `own_servers = { ec2 = { auto_scaling_group_arn = module.servers.arn, p
 - `protect = true` needs `scale_in_protection = true` on the group.
 - **`auto_scaling_group_arn` cannot change**: the plan stops. Add another label. A group can be in one cluster only.
 - Each copy takes a network card of the server. For more copies on a server see `more_tasks_per_server` in [`account-settings/ecs`](../../account-settings/ecs/README.md).
+- `placement = { pack_by = "memory" }` spreads the copies over the zones first, and then fills the servers one by one. `only_on = ["attribute:ecs.instance-type =~ m7g.*"]` takes only servers that match all [rules](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/task-placement-constraints.html). **When no server matches, the copies wait.**
 - `run_on_every_server = true` runs one copy on every server, for agents. It does not scale and has no `copies`. A release stops the old copy first, on half of the servers at a time (`min_healthy` is 50 then).
 
 ### Daemons
 
 - One copy on each managed server, started before the apps. On Fargate put the agent into `sidecars`, on own servers use `run_on_every_server`.
 - **When a daemon stops or is not healthy, AWS replaces the whole server** and moves the apps. Test a new image first, and set `health_check`.
+- **`restart = {}` avoids most of that:** AWS starts the container again by itself, when it ran for at least `after_seconds` (300) before. `ignored_exit_codes` are left alone.
+- The agent cannot change its own disk. `temp_folders = { "/tmp" = 64 }` gives it folders in memory, with their size in MiB.
+- `drop_capabilities = ["ALL"]` takes away the rights of Linux that Docker gives to every container. `limits` and `stop_timeout_seconds` are the same as for services.
 - An update replaces the servers step by step, `drain_percent` at a time, and goes back by itself when it fails. Terraform does not wait for the end: use `alerts`.
 - All daemons on a server share one network: each needs its own port. Apps reach them at `169.254.172.2`.
 - `privileged`, `capabilities` and `host_folders` give power over the server and every app on it. All are off by default.
@@ -420,10 +432,16 @@ Checked with provider 6.75.0 on 2026-12-25.
 ### Not covered
 
 - **Other ways to run and release:** ECS Anywhere (your own computers), Express Mode (makes its own load balancer and scaling), `aws_ecs_task_set` and the controllers `EXTERNAL` and `CODE_DEPLOY` (only for tools outside ECS; the four types above replace them), `aws_ecs_tag` (only for clusters made outside Terraform).
-- **Service:** classic load balancers (`elb_name`, `iam_role`), `launch_type` (capacity providers replace it), placement rules (AWS spreads over zones), `platform_version` (always the newest), `force_delete`, `sigint_rollback`, `triggers`, encryption of Service Connect (makes secrets in your account), `volume_initialization_rate`.
-- **Containers:** network modes `bridge` and `host`, Windows, privileged containers, `pid_mode`, `ipc_mode`, App Mesh (`proxy_configuration`, retired), fault injection, Docker volumes, folders of the server, FSx for Windows, FireLens and other log drivers, restart rules, environment files, log-in to registries other than ECR (use a [pull through cache](../ecr/README.md); the first pull needs `ecr:BatchImportUpstreamImage` and `ecr:CreateRepository`, give them with `execution_policy_arns`), EBS types `gp2`, `io1` and `standard` (older generation).
-- **Scaling:** step scaling (`cpu`, `queue` and the others do it by themselves), forecasts of other numbers than the CPU.
-- **Cluster and servers:** shell logs to S3, capacity reservations, `local_storage_configuration`, the rarer `instance_requirements` (use `instance_types`), step sizes of own servers. Always on: `managed_draining` and `auto_repair_configuration`. A daemon has one container, no shell, and none of the rarer container settings.
+- **Service:** classic load balancers (`elb_name`, `iam_role`), `launch_type` (capacity providers replace it), `deployment_controller` (always ECS itself, see above), one copy for each server (`distinctInstance`: AWS lists it only for a new service, not for a change), `ingress_port_override` (AWS picks the port of the proxy), `platform_version` (always the newest), `force_delete`, `sigint_rollback`, `triggers`, encryption of Service Connect (`tls`, makes secrets in your account), `volume_initialization_rate`.
+- **Containers:** network modes `bridge` and `host`, Windows, privileged containers, `pid_mode`, `ipc_mode`, App Mesh (`proxy_configuration`, retired), fault injection (`enable_fault_injection`, only for tests that break the app on purpose), Docker volumes (`docker_volume_configuration`) and folders of the server, FSx for Windows (`fsx_windows_file_server_volume_configuration`), FireLens (`firelens_configuration`) and other log drivers with their `secret_option`, restart rules of services, environment files (`environment_file`, use `environment_variables` and `secrets`), log-in to registries other than ECR (`repository_credentials`; use a [pull through cache](../ecr/README.md); the first pull needs `ecr:BatchImportUpstreamImage` and `ecr:CreateRepository`, give them with `execution_policy_arns`), EBS types `gp2`, `io1` and `standard` (older generation), `root_directory` of a volume (the access point decides the folder), `transit_encryption_port` (AWS picks it), `placement_constraints` of the task definition (`placement` of the service does it), `track_latest` (Terraform compares with its own version, so that versions of a pipeline are no change).
+- **Scaling:** `step_scaling_policy_configuration` (`cpu`, `queue` and the others do it by themselves), own numbers with `statistic` and `unit` (`queue` calculates its own), forecasts of other numbers than the CPU (`predefined_load_metric_specification`, `predefined_scaling_metric_specification`, `customized_load_metric_specification`, `customized_scaling_metric_specification`, `customized_capacity_metric_specification`), `max_capacity_buffer` (`copies.max` stays the limit, also for a forecast), `role_arn` (AWS ignores it for ECS and uses its own role).
+- **Cluster:** shell logs to S3 (`s3_bucket_name`, `s3_key_prefix`, `s3_bucket_encryption_enabled`): CloudWatch has the key and the retention.
+- **Servers:** `capacity_reservations` (only for servers that you reserved in EC2), `local_storage_configuration`, step sizes of own servers (`minimum_scaling_step_size`, `maximum_scaling_step_size`; `max_size` of the group is the limit). `instance_types` chooses the servers, so these rarer limits are left out:
+  - Processor and GPU: `cpu_manufacturers`, `accelerator_manufacturers`, `accelerator_names`, `accelerator_total_memory_mib`, `memory_gib_per_vcpu`, `bare_metal`, `excluded_instance_types`, `require_hibernate_support`.
+  - Disk and network: `local_storage`, `local_storage_types`, `total_local_storage_gb`, `baseline_ebs_bandwidth_mbps`, `network_bandwidth_gbps`, `network_interface_count`.
+  - Price: `on_demand_max_price_percentage_over_lowest_price`, `spot_max_price_percentage_over_lowest_price`, `max_spot_price_as_percentage_of_optimal_on_demand_price`. AWS already takes the cheapest fitting type.
+- **Daemons:** a shell (`enable_execute_command`, `init_process_enabled`, `pseudo_terminal`), because it would give power over every app on the server; `device` and `system_control` for the same reason; dependencies (`condition`, `container_name`, `start_timeout`), because a daemon has one container; `memory_reservation` (`memory_mib` is the limit); `mount_options` of folders in memory.
+- **Servers, always on:** `managed_draining` and `auto_repair_configuration`.
 
 ## Security & Compliance Guardrails
 
@@ -564,7 +582,7 @@ The topic must allow `events.amazonaws.com`. With `services` an alert has only e
 
 ### Sandbox test
 
-`tests/sandbox` makes a VPC, a key, a cluster and small apps on Fargate: a blue/green release with a pause, an EBS volume, a shell, a queue with 0 copies, then a rolling release with a schedule, and at last managed servers with a daemon. A person runs it, only in `us-east-1`, because the zones are in the file. Old task definitions, the service-linked roles, a key that is waiting for deletion, and perhaps the log group of Container Insights stay. It does not test: load balancers, VPC Lattice, own servers and a pipeline.
+`tests/sandbox` makes a VPC, a key, a cluster and small apps on Fargate: a blue/green release with a pause, an EBS volume, a shell, a queue with 0 copies, and scaling with `only_add` and `forecast_lead_seconds`. Then a rolling release with `paused` scaling and a schedule with `start_time` and `end_time`. At last managed servers with a daemon that has `drop_capabilities`, `temp_folders`, `limits`, `stop_timeout_seconds` and `restart`, and an empty group of own servers for a service with `placement`. This service has 0 copies, so no own server starts. A person runs it, only in `us-east-1`, because the zones are in the file. Old task definitions, the service-linked roles, a key that is waiting for deletion, and perhaps the log group of Container Insights stay. It does not test: load balancers, VPC Lattice, a pipeline, and copies that run on own servers. So it shows that AWS takes the rules of `placement`, but not where the copies land. A schedule must start in the future: change the years in the file after 2039.
 
 ### AWS references
 
@@ -583,7 +601,10 @@ Tested with Terraform 1.17.3 and provider 6.75.0, without AWS: the sandbox test 
 
 The code: [`examples/main.tf`](examples/main.tf).
 
-A website with canary releases behind a load balancer, a worker that a queue starts and stops, and an API on managed servers that a pipeline releases. The certificate, the secret, the namespace, the function and the Auto Scaling group exist already.
+- `ecs` makes the cluster with managed and own servers, an agent on each managed server, and four services: a website with canary releases behind a load balancer, a worker that a queue starts and stops, an API on managed servers that a pipeline releases, and reports packed on own servers.
+- `partner_apps` adds the app of another team to this cluster with `existing_cluster`. Its logs use the key of AWS.
+
+The certificate, the secret, the namespace, the function and the Auto Scaling group exist already.
 
 ## Inputs Specification
 
@@ -604,7 +625,7 @@ A website with canary releases behind a load balancer, a worker that a queue sta
 | `managed_servers` | Servers that AWS looks after, by label: `{ subnet_ids, security_group_ids, spot = false, vcpus = { min, max }, memory_gib = { min, max }, gpus = { min, max }, instance_types = [], disk_size_gib = 80, idle_seconds, detailed_monitoring = false, one_zone = false, public_ips = false }`. | `map(object({...}))` | `{}` | No |
 | `managed_server_roles` | `{ infrastructure_role = { arn }, infrastructure_policy_arns = [], server_role = { arn }, server_policy_arns = [] }`. | `object({...})` | `{}` | No |
 | `own_servers` | Your EC2 servers, by label: `{ auto_scaling_group_arn, target_percent = 100, warmup_seconds = 300, protect = false }`. | `map(object({...}))` | `{}` | No |
-| `daemons` | Agents on every managed server, by label: `{ image, servers, vcpus = 0.25, memory_mib = 512, command = [], environment_variables = {}, secrets = {}, secrets_kms_key_arns = [], health_check = { command, interval_seconds = 30, timeout_seconds = 5, retries = 3, start_period_seconds = 30 }, user, read_only = true, privileged = false, capabilities = [], host_folders = { <name> = { host_path, path, read_only = true } }, drain_percent = 25, wait_minutes = 0, alarm_names = [], managed_policy_arns = [], inline_policies = {}, role = { arn }, execution_role = { arn }, execution_policy_arns = [], logs = { create = true, retention_in_days = 3 } }`. | `map(object({...}))` | `{}` | No |
+| `daemons` | Agents on every managed server, by label: `{ image, servers, vcpus = 0.25, memory_mib = 512, command = [], environment_variables = {}, secrets = {}, secrets_kms_key_arns = [], health_check = { command, interval_seconds = 30, timeout_seconds = 5, retries = 3, start_period_seconds = 30 }, user, read_only = true, privileged = false, capabilities = [], drop_capabilities = [], temp_folders = { <path> = <MiB> }, limits = { <name> = { soft, hard } }, stop_timeout_seconds, restart = { after_seconds = 300, ignored_exit_codes = [] }, host_folders = { <name> = { host_path, path, read_only = true } }, drain_percent = 25, wait_minutes = 0, alarm_names = [], managed_policy_arns = [], inline_policies = {}, role = { arn }, execution_role = { arn }, execution_policy_arns = [], logs = { create = true, retention_in_days = 3 } }`. | `map(object({...}))` | `{}` | No |
 | `alarms` | `{ create = false, sns_topic_arn, disabled = [], thresholds = {} }`. See [Alarms](#alarms). | `object({...})` | `{}` | No |
 | `alerts` | Label to `{ sns_topic_arn, events, services, enabled = true }`. See [Alerts](#alerts). | `map(object({...}))` | `{}` | No |
 

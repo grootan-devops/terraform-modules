@@ -216,6 +216,9 @@ module "ecs" {
   tags        = { Team = "shop" }
   kms_key_arn = module.kms.arn
 
+  permissions_boundary_arn = "arn:aws:iam::111122223333:policy/platform-boundary"
+  managed_server_roles     = { server_policy_arns = ["arn:aws:iam::111122223333:policy/server-inventory"] }
+
   network = {
     subnet_ids         = module.vpc.subnet_ids["private"]
     security_group_ids = [module.apps_security_group.id]
@@ -248,6 +251,11 @@ module "ecs" {
     metrics = {
       image                 = "public.ecr.aws/cloudwatch-agent/cloudwatch-agent:latest"
       read_only             = false
+      temp_folders          = { "/tmp" = 64 }
+      drop_capabilities     = ["NET_RAW"]
+      limits                = { nofile = { soft = 4096, hard = 8192 } }
+      stop_timeout_seconds  = 30
+      restart               = { after_seconds = 120 }
       host_folders          = { proc = { host_path = "/proc", path = "/rootfs/proc" } }
       managed_policy_arns   = ["arn:aws:iam::aws:policy/CloudWatchAgentServerPolicy"]
       environment_variables = { CW_CONFIG_CONTENT = jsonencode({ metrics = { metrics_collected = { statsd = {} } } }) }
@@ -296,10 +304,11 @@ module "ecs" {
 
       copies = { min = 2, max = 20 }
       scaling = {
-        cpu       = 60
-        memory    = 75
-        forecast  = "watch"
-        schedules = { opening = { expression = "cron(0 7 * * ? *)", timezone = "Europe/Dublin", min = 4, max = 20 }, closing = { expression = "cron(0 22 * * ? *)", timezone = "Europe/Dublin", min = 2, max = 20 } }
+        cpu                   = 60
+        memory                = 75
+        forecast              = "on"
+        forecast_lead_seconds = 600
+        schedules             = { opening = { expression = "cron(0 7 * * ? *)", timezone = "Europe/Dublin", min = 4, max = 20 }, closing = { expression = "cron(0 22 * * ? *)", timezone = "Europe/Dublin", min = 2, max = 20 }, sale = { expression = "cron(0 6 * * ? *)", timezone = "Europe/Dublin", start_time = "2027-11-20T00:00:00Z", end_time = "2027-12-01T00:00:00Z", min = 10, max = 20 } }
       }
     }
 
@@ -346,11 +355,43 @@ module "ecs" {
 
       logs = { retention_in_days = 14 }
     }
+
+    reports = {
+      image     = "111122223333.dkr.ecr.eu-west-1.amazonaws.com/shop/reports:1.2.0"
+      capacity  = { special = {} }
+      placement = { pack_by = "memory", only_on = ["attribute:ecs.instance-type =~ m7g.*"] }
+      copies    = { min = 2, max = 6 }
+      scaling   = { cpu = 70, only_add = false, paused = false }
+    }
   }
 
   alarms = { create = true, sns_topic_arn = module.ops.arn, thresholds = { web_running_copies = 2 } }
   alerts = {
     problems = { sns_topic_arn = module.ops.arn }
     releases = { sns_topic_arn = module.ops.arn, services = ["web"], events = ["release_waiting", "release_done"] }
+  }
+}
+
+module "partner_apps" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/compute/ecs?ref=<version>"
+
+  application      = "loyalty"
+  environment      = "prod"
+  name             = "main"
+  encryption       = "aws_key"
+  existing_cluster = { arn = module.ecs.arn }
+  cluster_details  = module.ecs.cluster_details
+
+  network = {
+    subnet_ids         = module.vpc.subnet_ids["private"]
+    security_group_ids = [module.apps_security_group.id]
+  }
+
+  services = {
+    points = {
+      image    = "111122223333.dkr.ecr.eu-west-1.amazonaws.com/loyalty/points:1.0.0"
+      port     = 8080
+      capacity = { general = {} }
+    }
   }
 }

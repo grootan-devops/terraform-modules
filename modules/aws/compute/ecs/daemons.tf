@@ -18,6 +18,7 @@ resource "aws_ecs_daemon_task_definition" "this" {
     user                     = each.value.user
     privileged               = each.value.privileged
     readonly_root_filesystem = each.value.read_only
+    stop_timeout             = each.value.stop_timeout_seconds
 
     dynamic "environment" {
       for_each = each.value.environment_variables
@@ -50,12 +51,46 @@ resource "aws_ecs_daemon_task_definition" "this" {
     }
 
     dynamic "linux_parameters" {
-      for_each = length(each.value.capabilities) > 0 ? [sort(each.value.capabilities)] : []
+      for_each = length(each.value.capabilities) + length(each.value.drop_capabilities) + length(each.value.temp_folders) > 0 ? [each.value] : []
 
       content {
-        capabilities {
-          add = linux_parameters.value
+        dynamic "capabilities" {
+          for_each = length(linux_parameters.value.capabilities) + length(linux_parameters.value.drop_capabilities) > 0 ? [linux_parameters.value] : []
+
+          content {
+            add  = length(capabilities.value.capabilities) > 0 ? sort(capabilities.value.capabilities) : null
+            drop = length(capabilities.value.drop_capabilities) > 0 ? sort(capabilities.value.drop_capabilities) : null
+          }
         }
+
+        dynamic "tmpfs" {
+          for_each = linux_parameters.value.temp_folders
+
+          content {
+            container_path = tmpfs.key
+            size           = tmpfs.value
+          }
+        }
+      }
+    }
+
+    dynamic "restart_policy" {
+      for_each = each.value.restart[*]
+
+      content {
+        enabled                = true
+        restart_attempt_period = restart_policy.value.after_seconds
+        ignored_exit_codes     = length(restart_policy.value.ignored_exit_codes) > 0 ? restart_policy.value.ignored_exit_codes : null
+      }
+    }
+
+    dynamic "ulimit" {
+      for_each = each.value.limits
+
+      content {
+        name       = ulimit.key
+        soft_limit = ulimit.value.soft
+        hard_limit = ulimit.value.hard
       }
     }
 

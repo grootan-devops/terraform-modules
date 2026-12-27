@@ -263,11 +263,15 @@ variable "archive_tiers" {
 }
 
 variable "object_lock" {
-  description = "Object Lock: nobody can change or delete a file version before its time is over. {} turns it on, and the app sets the time for each file. mode with days or years sets it for every new file: GOVERNANCE lets special roles delete, COMPLIANCE lets nobody, not even the root user. It cannot be turned off again."
+  description = "Object Lock: nobody can change or delete a file version before its time is over. {} turns it on, and the app sets the time for each file. mode with days or years sets it for every new file: GOVERNANCE lets special roles delete, COMPLIANCE lets nobody, not even the root user. event_hold with days or years locks every new file until your app releases it, and for this time after that; it needs a mode. It cannot be turned off again."
   type = object({
     mode  = optional(string, null)
     days  = optional(number, null)
     years = optional(number, null)
+    event_hold = optional(object({
+      days  = optional(number, null)
+      years = optional(number, null)
+    }), null)
   })
   default = null
 
@@ -282,8 +286,8 @@ variable "object_lock" {
   }
 
   validation {
-    condition     = var.object_lock == null || try(length([for time in [var.object_lock.days, var.object_lock.years] : time if time != null]) == (var.object_lock.mode == null ? 0 : 1), false)
-    error_message = "object_lock takes either days or years together with mode, and neither without mode. Got ${jsonencode(var.object_lock)}."
+    condition     = var.object_lock == null || try(contains(var.object_lock.mode == null ? [0] : var.object_lock.event_hold == null ? [1] : [0, 1], length([for time in [var.object_lock.days, var.object_lock.years] : time if time != null])) && (var.object_lock.mode != null || var.object_lock.event_hold == null), false)
+    error_message = "object_lock takes either days or years together with mode, and neither without mode. event_hold needs a mode too, and can replace days and years. Got ${jsonencode(var.object_lock)}."
   }
 
   validation {
@@ -294,6 +298,16 @@ variable "object_lock" {
   validation {
     condition     = try(var.object_lock.years, null) == null || try(var.object_lock.years >= 1 && var.object_lock.years <= 100 && floor(var.object_lock.years) == var.object_lock.years, false)
     error_message = "object_lock.years must be 1 to 100. Got ${jsonencode(try(var.object_lock.years, null))}."
+  }
+
+  validation {
+    condition     = try(var.object_lock.event_hold, null) == null || try(length([for time in [[var.object_lock.event_hold.days, 36500], [var.object_lock.event_hold.years, 100]] : time if time[0] != null]) == 1 && alltrue([for time in [[var.object_lock.event_hold.days, 36500], [var.object_lock.event_hold.years, 100]] : time[0] == null || try(time[0] >= 1 && time[0] <= time[1] && floor(time[0]) == time[0], false)]), false)
+    error_message = "object_lock.event_hold needs either days from 1 to 36500 or years from 1 to 100. Got ${jsonencode(try(var.object_lock.event_hold, null))}."
+  }
+
+  validation {
+    condition     = try(coalesce(var.object_lock.days, try(var.object_lock.years * 365, null)) >= coalesce(var.object_lock.event_hold.days, try(var.object_lock.event_hold.years * 365, null)), true)
+    error_message = "object_lock.days or years must not be shorter than event_hold. Got ${jsonencode(var.object_lock)}."
   }
 }
 
@@ -859,5 +873,43 @@ variable "alerts" {
       (!contains(alert.events, "replication_late") || anytrue([for rule in values(var.replication) : rule.time_control]))
     )])
     error_message = "alerts with replication_failed need a replication with metrics or time_control, and replication_late needs time_control."
+  }
+}
+
+variable "files" {
+  description = "Small files that belong to the infrastructure, by their path in the bucket: rules, settings, templates. source is a file on this computer, content is the text itself, and content_base64 is binary data such as base64gzip(\"...\"), which needs content_encoding = \"gzip\". content_disposition says if a browser shows the file or saves it, and under which name. source_hash is needed when Terraform makes the file in the same apply. content_type null follows the end of the path. Taking an entry away deletes the file with all its old versions. content and content_base64 are in the Terraform state: no secrets. For big or many files use aws s3 sync."
+  type = map(object({
+    source              = optional(string)
+    content_base64      = optional(string)
+    content_encoding    = optional(string)
+    content_disposition = optional(string)
+    content_language    = optional(string)
+    source_hash         = optional(string)
+    content             = optional(string)
+    content_type        = optional(string)
+    cache_control       = optional(string)
+    metadata            = optional(map(string), {})
+  }))
+  default  = {}
+  nullable = false
+
+  validation {
+    condition     = alltrue([for path in keys(var.files) : length(path) >= 1 && length(path) <= 1024 && !can(regex("^/|/$|//|(^|/)\\.\\.?(/|$)", path))])
+    error_message = "files are named by their path in the bucket: 1 to 1024 characters, no / at the start or end, no // and no folder named . or .. . Got ${join(", ", keys(var.files))}."
+  }
+
+  validation {
+    condition     = alltrue([for file in values(var.files) : try(length([for part in [file.source, file.content, file.content_base64] : part if part != null]) == 1 && (file.source_hash == null || file.source != null), false)])
+    error_message = "Each entry of files needs one of source, content and content_base64, and source_hash only goes with source. Wrong: ${join(", ", [for path, file in var.files : path if !try(length([for part in [file.source, file.content, file.content_base64] : part if part != null]) == 1 && (file.source_hash == null || file.source != null), false)])}."
+  }
+
+  validation {
+    condition     = alltrue(flatten([for file in values(var.files) : [for name in keys(try(file.metadata, {})) : can(regex("^[a-z0-9-]+$", name))]]))
+    error_message = "files[*].metadata takes names with lowercase letters, digits and -."
+  }
+
+  validation {
+    condition     = length(var.files) == 0 || (var.object_lock == null && var.retention.delete_after_days == null)
+    error_message = "files does not go with object_lock, which stops Terraform from deleting them, or with retention.delete_after_days, which deletes them so that each apply uploads them again. Use a second bucket."
   }
 }

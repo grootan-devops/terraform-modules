@@ -23,6 +23,48 @@ resource "aws_wafv2_web_acl_rule" "managed" {
       vendor_name = "AWS"
       version     = each.value.version
 
+      dynamic "scope_down_statement" {
+        for_each = length(each.value.paths) == 0 ? [] : [local.scope_patterns[each.key]]
+
+        content {
+          regex_match_statement {
+            regex_string = scope_down_statement.value
+
+            field_to_match {
+              uri_path {}
+            }
+
+            text_transformation {
+              priority = 0
+              type     = "LOWERCASE"
+            }
+          }
+        }
+      }
+
+      dynamic "scope_down_statement" {
+        for_each = length(each.value.except_paths) == 0 ? [] : [local.scope_patterns[each.key]]
+
+        content {
+          not_statement {
+            statement {
+              regex_match_statement {
+                regex_string = scope_down_statement.value
+
+                field_to_match {
+                  uri_path {}
+                }
+
+                text_transformation {
+                  priority = 0
+                  type     = "LOWERCASE"
+                }
+              }
+            }
+          }
+        }
+      }
+
       dynamic "rule_action_override" {
         for_each = local.managed_actions[each.key]
 
@@ -70,7 +112,7 @@ resource "aws_wafv2_web_acl_rule" "managed" {
       }
 
       dynamic "managed_rule_group_configs" {
-        for_each = each.key == "anti_ddos" ? [each.value.anti_ddos != null ? each.value.anti_ddos : { block_sensitivity = "LOW", challenge = true, challenge_sensitivity = "HIGH" }] : []
+        for_each = each.key == "anti_ddos" ? [each.value.anti_ddos != null ? each.value.anti_ddos : local.anti_ddos_defaults] : []
 
         content {
           aws_managed_rules_anti_ddos_rule_set {
@@ -80,6 +122,14 @@ resource "aws_wafv2_web_acl_rule" "managed" {
               challenge {
                 usage_of_action = managed_rule_group_configs.value.challenge ? "ENABLED" : "DISABLED"
                 sensitivity     = managed_rule_group_configs.value.challenge ? managed_rule_group_configs.value.challenge_sensitivity : null
+
+                dynamic "exempt_uri_regular_expression" {
+                  for_each = managed_rule_group_configs.value.challenge ? managed_rule_group_configs.value.challenge_exempt : []
+
+                  content {
+                    regex_string = exempt_uri_regular_expression.value
+                  }
+                }
               }
             }
           }
@@ -91,7 +141,8 @@ resource "aws_wafv2_web_acl_rule" "managed" {
 
         content {
           aws_managed_rules_atp_rule_set {
-            login_path = managed_rule_group_configs.value.path
+            login_path           = managed_rule_group_configs.value.path
+            enable_regex_in_path = managed_rule_group_configs.value.regex
 
             request_inspection {
               payload_type = managed_rule_group_configs.value.payload
@@ -102,6 +153,30 @@ resource "aws_wafv2_web_acl_rule" "managed" {
 
               password_field {
                 identifier = managed_rule_group_configs.value.password_field
+              }
+            }
+
+            dynamic "response_inspection" {
+              for_each = managed_rule_group_configs.value.response[*]
+
+              content {
+                dynamic "status_code" {
+                  for_each = length(response_inspection.value.success_codes) == 0 ? [] : [response_inspection.value]
+
+                  content {
+                    success_codes = status_code.value.success_codes
+                    failure_codes = status_code.value.failure_codes
+                  }
+                }
+
+                dynamic "body_contains" {
+                  for_each = length(response_inspection.value.success_texts) == 0 ? [] : [response_inspection.value]
+
+                  content {
+                    success_strings = body_contains.value.success_texts
+                    failure_strings = body_contains.value.failure_texts
+                  }
+                }
               }
             }
           }
@@ -115,6 +190,7 @@ resource "aws_wafv2_web_acl_rule" "managed" {
           aws_managed_rules_acfp_rule_set {
             creation_path          = managed_rule_group_configs.value.path
             registration_page_path = managed_rule_group_configs.value.registration_page
+            enable_regex_in_path   = managed_rule_group_configs.value.regex
 
             request_inspection {
               payload_type = managed_rule_group_configs.value.payload
@@ -129,6 +205,46 @@ resource "aws_wafv2_web_acl_rule" "managed" {
 
               email_field {
                 identifier = managed_rule_group_configs.value.email_field
+              }
+
+              dynamic "address_fields" {
+                for_each = length(managed_rule_group_configs.value.address_fields) == 0 ? [] : [managed_rule_group_configs.value.address_fields]
+
+                content {
+                  identifiers = address_fields.value
+                }
+              }
+
+              dynamic "phone_number_fields" {
+                for_each = length(managed_rule_group_configs.value.phone_fields) == 0 ? [] : [managed_rule_group_configs.value.phone_fields]
+
+                content {
+                  identifiers = phone_number_fields.value
+                }
+              }
+            }
+
+            dynamic "response_inspection" {
+              for_each = managed_rule_group_configs.value.response[*]
+
+              content {
+                dynamic "status_code" {
+                  for_each = length(response_inspection.value.success_codes) == 0 ? [] : [response_inspection.value]
+
+                  content {
+                    success_codes = status_code.value.success_codes
+                    failure_codes = status_code.value.failure_codes
+                  }
+                }
+
+                dynamic "body_contains" {
+                  for_each = length(response_inspection.value.success_texts) == 0 ? [] : [response_inspection.value]
+
+                  content {
+                    success_strings = body_contains.value.success_texts
+                    failure_strings = body_contains.value.failure_texts
+                  }
+                }
               }
             }
           }

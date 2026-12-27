@@ -14,6 +14,12 @@ resource "aws_appautoscaling_target" "fixed_limits" {
   max_capacity       = local.service[each.key].max
   tags               = local.service[each.key].tags
 
+  suspended_state {
+    dynamic_scaling_in_suspended  = each.value.scaling.paused
+    dynamic_scaling_out_suspended = each.value.scaling.paused
+    scheduled_scaling_suspended   = each.value.scaling.paused
+  }
+
   lifecycle {
     replace_triggered_by = [terraform_data.scaling[each.key]]
   }
@@ -28,6 +34,12 @@ resource "aws_appautoscaling_target" "scheduled" {
   min_capacity       = local.service[each.key].min
   max_capacity       = local.service[each.key].max
   tags               = local.service[each.key].tags
+
+  suspended_state {
+    dynamic_scaling_in_suspended  = each.value.scaling.paused
+    dynamic_scaling_out_suspended = each.value.scaling.paused
+    scheduled_scaling_suspended   = each.value.scaling.paused
+  }
 
   lifecycle {
     ignore_changes       = [min_capacity, max_capacity]
@@ -48,6 +60,7 @@ resource "aws_appautoscaling_policy" "cpu" {
     target_value       = local.service[each.key].cpu_target
     scale_out_cooldown = each.value.wait_after_adding_seconds
     scale_in_cooldown  = each.value.wait_after_removing_seconds
+    disable_scale_in   = each.value.only_add
 
     predefined_metric_specification {
       predefined_metric_type = "ECSServiceAverageCPUUtilization"
@@ -72,6 +85,7 @@ resource "aws_appautoscaling_policy" "memory" {
     target_value       = each.value.memory
     scale_out_cooldown = each.value.wait_after_adding_seconds
     scale_in_cooldown  = each.value.wait_after_removing_seconds
+    disable_scale_in   = each.value.only_add
 
     predefined_metric_specification {
       predefined_metric_type = "ECSServiceAverageMemoryUtilization"
@@ -96,6 +110,7 @@ resource "aws_appautoscaling_policy" "requests" {
     target_value       = each.value.requests.per_copy
     scale_out_cooldown = each.value.wait_after_adding_seconds
     scale_in_cooldown  = each.value.wait_after_removing_seconds
+    disable_scale_in   = each.value.only_add
 
     predefined_metric_specification {
       predefined_metric_type = "ALBRequestCountPerTarget"
@@ -121,6 +136,7 @@ resource "aws_appautoscaling_policy" "queue" {
     target_value       = each.value.queue.messages_per_copy
     scale_out_cooldown = each.value.wait_after_adding_seconds
     scale_in_cooldown  = each.value.wait_after_removing_seconds
+    disable_scale_in   = each.value.only_add
 
     customized_metric_specification {
       metrics {
@@ -194,6 +210,7 @@ resource "aws_appautoscaling_policy" "forecast" {
   predictive_scaling_policy_configuration {
     mode                         = each.value.forecast == "on" ? "ForecastAndScale" : "ForecastOnly"
     max_capacity_breach_behavior = "HonorMaxCapacity"
+    scheduling_buffer_time       = each.value.forecast_lead_seconds
 
     metric_specification {
       target_value = local.service[each.key].cpu_target
@@ -224,6 +241,8 @@ resource "aws_appautoscaling_scheduled_action" "this" {
   resource_id        = local.scaling_targets[each.value.service].resource_id
   schedule           = each.value.expression
   timezone           = each.value.timezone
+  start_time         = each.value.start_time
+  end_time           = each.value.end_time
 
   scalable_target_action {
     min_capacity = each.value.min

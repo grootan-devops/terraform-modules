@@ -44,6 +44,7 @@ resource "aws_eks_cluster" "this" {
   enabled_cluster_log_types     = var.logs.create ? var.logs.types : []
   bootstrap_self_managed_addons = false
   deletion_protection           = var.deletion_protection
+  force_update_version          = var.control_plane.force_update ? true : null
   tags                          = local.tags
 
   access_config {
@@ -52,11 +53,12 @@ resource "aws_eks_cluster" "this" {
   }
 
   vpc_config {
-    subnet_ids              = var.subnet_ids
-    security_group_ids      = var.security_group_ids
-    endpoint_private_access = true
-    endpoint_public_access  = var.api.public
-    public_access_cidrs     = var.api.public ? var.api.public_cidrs : null
+    subnet_ids                = var.subnet_ids
+    security_group_ids        = var.security_group_ids
+    endpoint_private_access   = true
+    endpoint_public_access    = var.api.public
+    public_access_cidrs       = var.api.public ? var.api.public_cidrs : null
+    control_plane_egress_mode = var.control_plane.own_egress ? "CUSTOMER_ROUTED" : null
   }
 
   kubernetes_network_config {
@@ -106,11 +108,23 @@ resource "aws_eks_cluster" "this" {
   }
 
   dynamic "kube_controller_manager_config" {
-    for_each = var.control_plane.finished_pods[*]
+    for_each = var.control_plane.finished_pods != null || var.control_plane.pod_scaling_interval != null ? [var.control_plane] : []
 
     content {
-      pod_gc_controller_config {
-        terminated_pod_gc_threshold = kube_controller_manager_config.value
+      dynamic "pod_gc_controller_config" {
+        for_each = kube_controller_manager_config.value.finished_pods[*]
+
+        content {
+          terminated_pod_gc_threshold = pod_gc_controller_config.value
+        }
+      }
+
+      dynamic "horizontal_pod_autoscaler_controller_config" {
+        for_each = kube_controller_manager_config.value.pod_scaling_interval[*]
+
+        content {
+          horizontal_pod_autoscaler_sync_period = horizontal_pod_autoscaler_controller_config.value
+        }
       }
     }
   }
@@ -134,6 +148,11 @@ resource "aws_eks_cluster" "this" {
       condition     = length(distinct(data.aws_subnet.this[*].availability_zone)) >= 2
       error_message = "subnet_ids are in ${join(", ", distinct(data.aws_subnet.this[*].availability_zone))}. EKS needs at least two zones."
     }
+
+    postcondition {
+      condition     = var.control_plane.own_egress || self.vpc_config[0].control_plane_egress_mode != "CUSTOMER_ROUTED"
+      error_message = "control_plane.own_egress cannot go back to false, because AWS keeps this choice for the life of the cluster. Put own_egress = true back."
+    }
   }
 }
 
@@ -142,7 +161,8 @@ resource "aws_vpc_security_group_ingress_rule" "api_cidr" {
 
   security_group_id = local.cluster_security_group_id
   description       = "Kubernetes API for ${each.key}"
-  cidr_ipv4         = each.value
+  cidr_ipv4         = strcontains(each.value, ":") ? null : each.value
+  cidr_ipv6         = strcontains(each.value, ":") ? each.value : null
   ip_protocol       = "tcp"
   from_port         = 443
   to_port           = 443
@@ -159,4 +179,16 @@ resource "aws_vpc_security_group_ingress_rule" "api_group" {
   from_port                    = 443
   to_port                      = 443
   tags                         = merge(local.tags, { Name = "${local.rendered_name}-api-${each.key}" })
+}
+
+resource "aws_vpc_security_group_ingress_rule" "api_prefix_list" {
+  for_each = var.api.from_prefix_lists
+
+  security_group_id = local.cluster_security_group_id
+  description       = "Kubernetes API for ${each.key}"
+  prefix_list_id    = each.value
+  ip_protocol       = "tcp"
+  from_port         = 443
+  to_port           = 443
+  tags              = merge(local.tags, { Name = "${local.rendered_name}-api-${each.key}" })
 }

@@ -135,7 +135,7 @@ variable "linked_databases" {
 }
 
 variable "tables" {
-  description = "Tables that Terraform defines, by label. Tables that a job or crawler makes do not belong here. database is a label of databases or the name of another one, name is the label by default. format is iceberg (default, a real table that jobs change) or parquet, json, csv, orc or avro for files that lie in location. columns are name, type (Iceberg or Hive type), comment and required (only iceberg). partition_by is for iceberg: column and transform (identity, day, bucket[16] ...). partition_keys is for the others. properties and serde_parameters are passed on. optimize is only for iceberg and on by default: AWS joins small files, deletes snapshots older than snapshot_days (5) except keep_snapshots (1), and files in location that the table does not know after orphan_days (3), so nothing else may write there; enabled = false switches it off, and is needed in Regions without it. kms_key = { arn } is the key of the bucket, for optimize. Location, columns and partition_by of an Iceberg table are only for the first time: later use ALTER TABLE in a job."
+  description = "Tables that Terraform defines, by label. Tables that a job or crawler makes do not belong here. database is a label of databases or the name of another one, name is the label by default. format is iceberg (default, a real table that jobs change) or parquet, json, csv, orc or avro for files that lie in location. columns are name, type (Iceberg or Hive type), comment and required (only iceberg). partition_by is for iceberg: column and transform (identity, day, bucket[16] ...). sort_by is for iceberg too: column, direction (asc or desc), nulls (first or last) and transform. key_columns name the columns, all required, that make a row unique, for engines that update rows; AWS does not check it. partition_keys is for the others. properties and serde_parameters are passed on. optimize is only for iceberg and on by default: AWS joins small files, deletes snapshots older than snapshot_days (5) except keep_snapshots (1), and files in location that the table does not know after orphan_days (3), so nothing else may write there. every_hours (24, from 3 to 168) says how often it cleans up. compaction = { strategy, min_files, min_deletes } is for how files are joined: binpack (default), or sort or z-order for a table with sort_by, from 100 files in a partition or files with 1 deleted row. enabled = false switches it off, and is needed in Regions without it. kms_key = { arn } is the key of the bucket, for optimize. Location, columns, partition_by, sort_by and key_columns of an Iceberg table are only for the first time: later use ALTER TABLE in a job."
   type = map(object({
     database    = string
     name        = optional(string, null)
@@ -152,6 +152,13 @@ variable "tables" {
       column    = string
       transform = optional(string, "identity")
     })), [])
+    sort_by = optional(list(object({
+      column    = string
+      direction = optional(string, "asc")
+      nulls     = optional(string, "first")
+      transform = optional(string, "identity")
+    })), [])
+    key_columns = optional(list(string), [])
     partition_keys = optional(list(object({
       name = string
       type = string
@@ -159,8 +166,14 @@ variable "tables" {
     properties       = optional(map(string), {})
     serde_parameters = optional(map(string), {})
     optimize = optional(object({
-      enabled        = optional(bool, true)
-      snapshot_days  = optional(number, 5)
+      enabled       = optional(bool, true)
+      snapshot_days = optional(number, 5)
+      every_hours   = optional(number, 24)
+      compaction = optional(object({
+        strategy    = optional(string, "binpack")
+        min_files   = optional(number, 100)
+        min_deletes = optional(number, 1)
+      }), null)
       keep_snapshots = optional(number, 1)
       orphan_days    = optional(number, 3)
     }), {})
@@ -202,6 +215,16 @@ variable "tables" {
   validation {
     condition     = length([for label, item in var.tables : label if try(item.format == "iceberg" && item.optimize.enabled && anytrue([for other, table in var.tables : other != label && (startswith(item.location, table.location) || startswith(table.location, item.location))]), false)]) == 0
     error_message = "tables: an iceberg table with optimize needs its own location, not the folder of another table, and not inside or above it, because AWS would delete the files of the other table. Use another location or optimize = { enabled = false }. Wrong: ${join(", ", [for label, item in var.tables : label if try(item.format == "iceberg" && item.optimize.enabled && anytrue([for other, table in var.tables : other != label && (startswith(item.location, table.location) || startswith(table.location, item.location))]), false)])}."
+  }
+
+  validation {
+    condition     = length([for label, item in var.tables : label if !try(item.optimize.every_hours >= 3 && item.optimize.every_hours <= 168 && floor(item.optimize.every_hours) == item.optimize.every_hours && (item.optimize.compaction == null ? true : contains(["binpack", "sort", "z-order"], item.optimize.compaction.strategy) && alltrue([for count in [item.optimize.compaction.min_files, item.optimize.compaction.min_deletes] : count >= 1 && floor(count) == count])), false)]) == 0
+    error_message = "tables[*].optimize.every_hours must be a whole number from 3 to 168. compaction takes strategy binpack, sort or z-order, and min_files and min_deletes from 1. Wrong: ${join(", ", [for label, item in var.tables : label if !try(item.optimize.every_hours >= 3 && item.optimize.every_hours <= 168 && floor(item.optimize.every_hours) == item.optimize.every_hours && (item.optimize.compaction == null ? true : contains(["binpack", "sort", "z-order"], item.optimize.compaction.strategy) && alltrue([for count in [item.optimize.compaction.min_files, item.optimize.compaction.min_deletes] : count >= 1 && floor(count) == count])), false)])}."
+  }
+
+  validation {
+    condition     = length([for label, item in var.tables : label if !try((item.format == "iceberg" || length(item.sort_by) + length(item.key_columns) == 0) && alltrue([for sort in item.sort_by : contains([for column in item.columns : column.name], sort.column) && contains(["asc", "desc"], sort.direction) && contains(["first", "last"], sort.nulls) && can(regex("^(identity|year|month|day|hour|bucket\\[[0-9]+\\]|truncate\\[[0-9]+\\])$", sort.transform))]) && length(setsubtract(item.key_columns, [for column in item.columns : column.name if column.required])) == 0 && length(distinct(item.key_columns)) == length(item.key_columns), false)]) == 0
+    error_message = "tables: sort_by and key_columns are only for iceberg. sort_by takes a name of columns, direction asc or desc, nulls first or last, and a known transform. key_columns are names of columns with required = true. Wrong: ${join(", ", [for label, item in var.tables : label if !try((item.format == "iceberg" || length(item.sort_by) + length(item.key_columns) == 0) && alltrue([for sort in item.sort_by : contains([for column in item.columns : column.name], sort.column) && contains(["asc", "desc"], sort.direction) && contains(["first", "last"], sort.nulls) && can(regex("^(identity|year|month|day|hour|bucket\\[[0-9]+\\]|truncate\\[[0-9]+\\])$", sort.transform))]) && length(setsubtract(item.key_columns, [for column in item.columns : column.name if column.required])) == 0 && length(distinct(item.key_columns)) == length(item.key_columns), false)])}."
   }
 }
 
@@ -289,7 +312,7 @@ variable "connections" {
 }
 
 variable "jobs" {
-  description = "Spark jobs, by label. script is the file in S3, which your pipeline uploads. type is etl (default) or streaming. glue_version is 6.1 (default), 6.0 or 5.1. workers is the most that a run may use (5): with auto_scaling (true) AWS takes only as many as it needs. worker_type is null (default) for G.1X.GRAVITON with Arm, or G.1X with x86 for streaming, flex and 5.1; or G.1X, G.2X, R.1X and bigger, for streaming only G.025X, G.1X and G.2X. timeout_minutes ends a run (60; for streaming null lets AWS restart it after 7 days). retries (0), concurrent_runs (1; AWS allows 4,000 until you ask for more), flex for cheaper runs that may start late, queue to wait for free capacity. bookmarks remembers which files were read. arguments are for your script and start with --. spark_conf are Spark settings. python_modules, python_files and jars add libraries. temp_folder and spark_ui_folder are S3 folders. scala_class is for a Scala script. table_format is iceberg (default), hudi, delta or none. connections are labels of connections. maintenance_window, such as Sun:10, is for streaming. access is what the role of the job may use, see the README. role = { arn } takes your own role, without access."
+  description = "Spark jobs, by label. script is the file in S3, which your pipeline uploads. type is etl (default) or streaming. glue_version is 6.1 (default), 6.0 or 5.1. workers is the most that a run may use (5): with auto_scaling (true) AWS takes only as many as it needs. worker_type is null (default) for G.1X.GRAVITON with Arm, or G.1X with x86 for streaming, flex and 5.1; or G.1X, G.2X, R.1X and bigger, for streaming only G.025X, G.1X and G.2X. timeout_minutes ends a run (60; for streaming null lets AWS restart it after 7 days). late_after_minutes says when a run is late, for the event job_late of alerts. retries (0), concurrent_runs (1; AWS allows 4,000 until you ask for more), flex for cheaper runs that may start late, queue to wait for free capacity. bookmarks remembers which files were read. arguments are for your script and start with --. fixed_arguments are the same, but nobody can change them when a run starts. spark_conf are Spark settings. python_modules, python_files and jars add libraries. temp_folder and spark_ui_folder are S3 folders. scala_class is for a Scala script. table_format is iceberg (default), hudi, delta or none. connections are labels of connections. maintenance_window, such as Sun:10, is for streaming. access is what the role of the job may use, see the README. role = { arn } takes your own role, without access."
   type = map(object({
     script             = string
     description        = optional(string, null)
@@ -299,6 +322,7 @@ variable "jobs" {
     worker_type        = optional(string, null)
     auto_scaling       = optional(bool, true)
     timeout_minutes    = optional(number, null)
+    late_after_minutes = optional(number, null)
     retries            = optional(number, 0)
     concurrent_runs    = optional(number, 1)
     flex               = optional(bool, false)
@@ -306,6 +330,7 @@ variable "jobs" {
     bookmarks          = optional(bool, false)
     maintenance_window = optional(string, null)
     arguments          = optional(map(string), {})
+    fixed_arguments    = optional(map(string), {})
     spark_conf         = optional(map(string), {})
     python_modules     = optional(list(string), [])
     python_files       = optional(list(string), [])
@@ -443,10 +468,20 @@ variable "jobs" {
     condition     = length([for label, item in var.jobs : label if !try(alltrue([for arn in concat(item.managed_policy_arns, compact([item.permissions_boundary_arn])) : can(regex("^arn:aws[a-z-]*:iam::(aws|[0-9]{12}):policy/.+$", arn))]), false)]) == 0
     error_message = "jobs[*].managed_policy_arns and permissions_boundary_arn must be ARNs of IAM policies. Wrong: ${join(", ", [for label, item in var.jobs : label if !try(alltrue([for arn in concat(item.managed_policy_arns, compact([item.permissions_boundary_arn])) : can(regex("^arn:aws[a-z-]*:iam::(aws|[0-9]{12}):policy/.+$", arn))]), false)])}."
   }
+
+  validation {
+    condition     = length([for label, item in var.jobs : label if !try(item.late_after_minutes == null ? true : item.late_after_minutes >= 1 && floor(item.late_after_minutes) == item.late_after_minutes, false)]) == 0
+    error_message = "jobs[*].late_after_minutes must be a whole number from 1. Wrong: ${join(", ", [for label, item in var.jobs : label if !try(item.late_after_minutes == null ? true : item.late_after_minutes >= 1 && floor(item.late_after_minutes) == item.late_after_minutes, false)])}."
+  }
+
+  validation {
+    condition     = length([for label, item in var.jobs : label if !try(length([for key in keys(item.fixed_arguments) : key if !startswith(key, "--") || contains(local.reserved_arguments, key) || contains(keys(item.arguments), key)]) == 0, false)]) == 0
+    error_message = "jobs[*].fixed_arguments start with --, are not in arguments too, and must not have one that the module sets: ${join(", ", local.reserved_arguments)}. Wrong: ${join(", ", [for label, item in var.jobs : label if !try(length([for key in keys(item.fixed_arguments) : key if !startswith(key, "--") || contains(local.reserved_arguments, key) || contains(keys(item.arguments), key)]) == 0, false)])}."
+  }
 }
 
 variable "crawlers" {
-  description = "Crawlers that look at data and write its tables into the catalog, by label. database is a label of databases or a name. One or more kinds of source: s3 (path, exclude, sample_size, queue = { arn } for only what S3 reports, then as the only source and without sample_size, connection), iceberg, hudi and delta (paths in S3), jdbc and mongodb (connection, path, such as shop/public/%), dynamodb (table, scan_all) and catalog (database, tables), which goes with no other. schedule is a cron expression in UTC; without it something else starts the crawler. on_change is update (default) or log, on_delete is log (default), deprecate or delete. new_folders_only looks only at folders that are new, and then changes no table. table_prefix, configuration (JSON of AWS). kms_key_arns are the keys of the data. role, managed_policy_arns and permissions_boundary_arn as for jobs."
+  description = "Crawlers that look at data and write its tables into the catalog, by label. database is a label of databases or a name. One or more kinds of source: s3 (path, exclude, sample_size, queue = { arn } for only what S3 reports, then as the only source and without sample_size, connection), iceberg, hudi and delta (paths in S3), jdbc and mongodb (connection, path, such as shop/public/%; for jdbc also metadata: COMMENTS and RAWTYPES, the comments and types of the database), dynamodb (table, scan_all, and scan_rate, the share of the read capacity that it may take, 0.1 to 1.5) and catalog (database, tables), which goes with no other. schedule is a cron expression in UTC; without it something else starts the crawler. on_change is update (default) or log, on_delete is log (default), deprecate or delete. new_folders_only looks only at folders that are new, and then changes no table. table_prefix, configuration (JSON of AWS). kms_key_arns are the keys of the data. role, managed_policy_arns and permissions_boundary_arn as for jobs."
   type = map(object({
     database         = string
     description      = optional(string, null)
@@ -471,6 +506,7 @@ variable "crawlers" {
       connection = string
       path       = string
       exclude    = optional(list(string), [])
+      metadata   = optional(list(string), [])
     })), [])
     mongodb = optional(list(object({
       connection = string
@@ -478,8 +514,9 @@ variable "crawlers" {
       scan_all   = optional(bool, false)
     })), [])
     dynamodb = optional(list(object({
-      table    = string
-      scan_all = optional(bool, false)
+      table     = string
+      scan_all  = optional(bool, false)
+      scan_rate = optional(number, null)
     })), [])
     catalog = optional(list(object({
       database = string
@@ -563,6 +600,11 @@ variable "crawlers" {
   validation {
     condition     = length([for label, item in var.crawlers : label if !try(alltrue([for arn in concat(item.managed_policy_arns, compact([item.permissions_boundary_arn])) : can(regex("^arn:aws[a-z-]*:iam::(aws|[0-9]{12}):policy/.+$", arn))]), false)]) == 0
     error_message = "crawlers[*].managed_policy_arns and permissions_boundary_arn must be ARNs of IAM policies. Wrong: ${join(", ", [for label, item in var.crawlers : label if !try(alltrue([for arn in concat(item.managed_policy_arns, compact([item.permissions_boundary_arn])) : can(regex("^arn:aws[a-z-]*:iam::(aws|[0-9]{12}):policy/.+$", arn))]), false)])}."
+  }
+
+  validation {
+    condition     = length([for label, item in var.crawlers : label if !try(alltrue([for source in item.jdbc : length(setsubtract(source.metadata, ["COMMENTS", "RAWTYPES"])) == 0]) && alltrue([for source in item.dynamodb : source.scan_rate == null ? true : source.scan_rate >= 0.1 && source.scan_rate <= 1.5]), false)]) == 0
+    error_message = "crawlers: jdbc metadata takes COMMENTS and RAWTYPES, and dynamodb scan_rate must be 0.1 to 1.5. Wrong: ${join(", ", [for label, item in var.crawlers : label if !try(alltrue([for source in item.jdbc : length(setsubtract(source.metadata, ["COMMENTS", "RAWTYPES"])) == 0]) && alltrue([for source in item.dynamodb : source.scan_rate == null ? true : source.scan_rate >= 0.1 && source.scan_rate <= 1.5]), false)])}."
   }
 }
 
@@ -737,7 +779,7 @@ variable "alarms" {
 }
 
 variable "alerts" {
-  description = "Messages to an SNS topic, by label, off by default. events: job_failed, job_timeout, job_stopped, job_succeeded, crawler_failed and quality_failed; the default is all but job_stopped and job_succeeded. Only for jobs, crawlers and rules of this call. enabled = false pauses it. The topic and its key must allow events.amazonaws.com."
+  description = "Messages to an SNS topic, by label, off by default. events: job_failed, job_timeout, job_stopped, job_succeeded, job_late, crawler_failed and quality_failed; the default is all but job_stopped, job_succeeded and job_late. Only for jobs, crawlers and rules of this call. enabled = false pauses it. The topic and its key must allow events.amazonaws.com."
   type = map(object({
     sns_topic_arn = string
     events        = optional(set(string), ["job_failed", "job_timeout", "crawler_failed", "quality_failed"])
@@ -752,7 +794,12 @@ variable "alerts" {
   }
 
   validation {
-    condition     = length([for label, item in var.alerts : label if !try(length(item.events) > 0 && length(setsubtract(item.events, ["job_failed", "job_timeout", "job_stopped", "job_succeeded", "crawler_failed", "quality_failed"])) == 0, false)]) == 0
-    error_message = "alerts[*].events must be job_failed, job_timeout, job_stopped, job_succeeded, crawler_failed or quality_failed. Wrong: ${join(", ", [for label, item in var.alerts : label if !try(length(item.events) > 0 && length(setsubtract(item.events, ["job_failed", "job_timeout", "job_stopped", "job_succeeded", "crawler_failed", "quality_failed"])) == 0, false)])}."
+    condition     = length([for label, item in var.alerts : label if !try(length(item.events) > 0 && length(setsubtract(item.events, ["job_failed", "job_timeout", "job_stopped", "job_succeeded", "job_late", "crawler_failed", "quality_failed"])) == 0, false)]) == 0
+    error_message = "alerts[*].events must be job_failed, job_timeout, job_stopped, job_succeeded, job_late, crawler_failed or quality_failed. Wrong: ${join(", ", [for label, item in var.alerts : label if !try(length(item.events) > 0 && length(setsubtract(item.events, ["job_failed", "job_timeout", "job_stopped", "job_succeeded", "job_late", "crawler_failed", "quality_failed"])) == 0, false)])}."
+  }
+
+  validation {
+    condition     = length([for label, item in var.alerts : label if !try(!contains(item.events, "job_late") || length([for job in values(var.jobs) : job if job.late_after_minutes != null]) > 0, false)]) == 0
+    error_message = "alerts with job_late need late_after_minutes in at least one job. Wrong: ${join(", ", [for label, item in var.alerts : label if !try(!contains(item.events, "job_late") || length([for job in values(var.jobs) : job if job.late_after_minutes != null]) > 0, false)])}."
   }
 }

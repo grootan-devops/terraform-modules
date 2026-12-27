@@ -105,6 +105,8 @@ Checked with provider 6.75.0 on 2026-12-25.
 | Entity lists with domain names | Console or CLI | Better than the IP lists |
 | Malware scan of backups | `malware_scan` of `storage/backup` | |
 
+Not covered: `destination_type` of `findings_export`. AWS can export only to S3.
+
 ## Security & Compliance Guardrails
 
 - The role of a scan reaches only its bucket, and the key only through S3.
@@ -160,7 +162,10 @@ Checked on 2026-12-25: no resource is deprecated in provider 6.75.0. The old `da
 
 The code: [`examples/main.tf`](examples/main.tf).
 
-The security account of an organization, with extras, an export, a filter, a list, a scan of uploads and alerts.
+- `delegation`: the management account names the security account.
+- `guardduty`: the security account of the organization, with extras, an export, a filter, lists, a scan of uploads, a partner account and alerts.
+- `partner`: the account outside of the organization that accepts the invitation.
+- `app_scan`: an app in an account where GuardDuty is on already.
 
 These cannot be combined: `create_detector` and `existing_detector_id`; `runtime_agents` without `runtime_monitoring`.
 

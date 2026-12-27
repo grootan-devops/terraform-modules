@@ -232,6 +232,7 @@ module "support_agent" {
 
   memory = {
     retention_days = 90
+    messages       = 20
 
     strategies = {
       facts    = { type = "semantic" }
@@ -263,7 +264,7 @@ module "support_agent" {
       polite = {
         description  = "Is the answer friendly?"
         instructions = "Read the conversation: {context}. Was the assistant polite and helpful?"
-        model        = { id = "eu.amazon.nova-2-lite-v1:0" }
+        model        = { id = "eu.amazon.nova-2-lite-v1:0", max_tokens = 1000, temperature = 0 }
         ratings = {
           Polite = { value = 1, definition = "Friendly, and the question is answered." }
           Cold   = { value = 0.5, definition = "Correct, but short or unfriendly." }
@@ -272,7 +273,7 @@ module "support_agent" {
       }
     }
 
-    online = { endpoint = "live", builtin = ["Builtin.Helpfulness"], sampling_percent = 5 }
+    online = { endpoint = "live", builtin = ["Builtin.Helpfulness"], sampling_percent = 5, filters = [{ key = "environment", text = "prod" }] }
   }
 
   shared_with = {
@@ -337,6 +338,13 @@ module "reports_agent" {
   kms_key_arn = module.kms.arn
   type        = "runtime"
 
+  inline_policies = {
+    read-numbers = jsonencode({
+      Version   = "2012-10-17"
+      Statement = [{ Effect = "Allow", Action = ["dynamodb:GetItem", "dynamodb:Query"], Resource = ["arn:aws:dynamodb:${local.region}:${local.account_id}:table/shop-prod-numbers"] }]
+    })
+  }
+
   runtime = {
     image_uri       = "${local.account_id}.dkr.ecr.${local.region}.amazonaws.com/shop-reports:1.4.0"
     protocol        = "a2a"
@@ -361,4 +369,24 @@ module "scheduler_role" {
   name             = "nightly-reports"
   trusted_services = ["lambda.amazonaws.com"]
   inline_policies  = { ask-agent = { json = module.reports_agent.invoke_policy_json } }
+}
+
+module "portal_agent" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/ai/agentcore/agent?ref=<version>"
+
+  application   = "shop"
+  environment   = "prod"
+  name          = "customer-portal"
+  agent_name    = "shop_portal"
+  system_prompt = "You help customers of the shop with their account."
+  model         = { id = "eu.anthropic.claude-sonnet-5-5" }
+  memory        = {}
+  encryption    = "aws_key"
+  role          = { arn = "arn:aws:iam::${local.account_id}:role/shop-prod-portal-agent" }
+
+  jwt = {
+    discovery_url = "https://login.example.com/.well-known/openid-configuration"
+    audiences     = ["shop-portal"]
+    claims        = { plan = { value = "premium" } }
+  }
 }

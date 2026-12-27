@@ -72,7 +72,7 @@ flowchart LR
 | Resource | Created | Controlled by |
 | --- | --- | --- |
 | `aws_eks_cluster.this`, `module.cluster_role`, `terraform_data.fixed` | Always | The inputs below |
-| `aws_vpc_security_group_ingress_rule.api_cidr["<label>"]`, `.api_group["<label>"]` | Off | `api` |
+| `aws_vpc_security_group_ingress_rule.api_cidr["<label>"]`, `.api_group["<label>"]`, `.api_prefix_list["<label>"]` | Off | `api` |
 | `aws_eks_access_entry.this["<label>"]`, `aws_eks_access_policy_association.this["<label>/<permission>"]` | One per entry | `access` |
 | `aws_eks_node_group.this["<name>"]`, `aws_launch_template.node["<name>"]` | One per entry | `node_groups` |
 | `module.node_role` ([`security/iam/role`](../../security/iam/role/README.md)) | Unless `node_role.arn` is set | `node_role`, `session_manager` |
@@ -189,8 +189,33 @@ Pods with this service account get the role, and no other pod does. Pod Identity
 | Always the newest patches | `newest_image = true`. Each new image replaces the nodes step by step at the next apply |
 | Only some pods on them | `labels` and `taints` |
 | Apps with disks | One group for each zone, with one subnet each, because a disk cannot change its zone |
+| Rare servers, such as GPUs | `capacity_reservation` with the room that you reserved, `subnet_ids` in its zone, and `update_strategy = "MINIMAL"`, because no spare server is free for an update |
+| Servers close together | `placement = { group_name }`, with one subnet |
+| Large images that start fast | Bottlerocket and `disk.snapshot_id`: a snapshot of its second disk, with the images on it |
+| Software that is paid by core | `cpu = { cores, threads_per_core = 1 }`, with one type |
+| Virtual machines inside pods | `cpu = { nested_virtualization = true }`, on [these Intel types](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/amazon-ec2-nested-virtualization.html), such as `m7i`, `c8i` or `r8i-flex` |
+| `t` types that never cost extra | `cpu_credits = "standard"` |
+| Another reaction to broken nodes | `repair_settings`, see [Repair of nodes](#repair-of-nodes) |
 
 **`disk` and `metadata` can be weaker for one group** when an app needs it: `disk.encryption = "off"`, `metadata.imdsv2_only = false`. With `hop_limit = 2` every pod on the node can use the rights of the node.
+
+### Repair of nodes
+
+AWS replaces a broken node after 10 to 30 minutes, and stops when more than 20 percent of a group with more than five nodes are broken. `repair_settings` changes that:
+
+```hcl
+repair_settings = {
+  parallel_count     = 1
+  stop_above_percent = 40
+  rules              = [{ condition = "AcceleratedHardwareReady", reason = "NvidiaXID79Error", wait_minutes = 10, action = "Reboot" }]
+}
+```
+
+`action` is `Replace`, `Reboot` or `NoAction`. `wait_minutes` must be 10 to 120, in steps of 10. The conditions and reasons are in the [list of AWS](https://docs.aws.amazon.com/eks/latest/userguide/node-health-nma.html).
+
+### Way out of the control plane
+
+Webhooks and the login with `oidc_provider` need a way from the control plane to their address. AWS gives one. With `control_plane.own_egress = true` this traffic goes through your subnets, such as to a firewall. Then the subnets need a route out, their network ACLs must allow it, and the VPC must use the DNS of AWS. **It cannot go back.** [More at AWS](https://docs.aws.amazon.com/eks/latest/userguide/control-plane-egress.html).
 
 ### Accounts and Regions
 
@@ -209,7 +234,33 @@ Checked with provider 6.75.0 on 2026-12-25.
 | --- | --- | --- |
 | Things inside Kubernetes, such as a `StorageClass` or a namespace | Argo CD, `kubectl` or Helm | Not with Terraform: a broken chart would stop changes to the cluster |
 
-Not covered: Auto Mode, Outposts and nodes in your own data center, as decided; Karpenter, because it makes nodes outside these groups.
+### Not covered
+
+| Left out | Reason |
+| --- | --- |
+| Auto Mode (`compute_config`, `storage_config`, `elastic_load_balancing`), Outposts (`outpost_config`), nodes in your own data center (`remote_network_config`) | As decided |
+| Karpenter | It makes nodes outside these groups |
+| `service_account_role_arn` of an add-on | Pod Identity gives the same rights without an IAM identity provider |
+| `policy` of an app | It narrows a role that several apps share. Here each app has its own role |
+| `remote_access`, `disk_size` of a node group | AWS does not allow them with a launch template. `disk.size` sets the size, and people log in with Session Manager |
+| `node_group_name_prefix` | Names are fixed, so that you find a group again |
+| `iam_instance_profile`, `instance_initiated_shutdown_behavior`, `hibernation_options`, `instance_requirements` of the launch template | EKS does not allow or support them in the template of a node group |
+| `instance_market_options` | `spot` does it |
+| `default_version` | The newest version is always the default |
+| `network_interfaces`, `secondary_interfaces` | Only for special network cards, such as EFA for training on many servers. The groups in `security_group_ids` go on the normal card |
+| `security_group_names` | IDs do it |
+| `private_dns_name_options` | The setting of the subnet counts |
+| `disable_api_stop`, `disable_api_termination` | EKS must be able to replace nodes, and the second one does not hold back Auto Scaling |
+| `maintenance_options` | It only switches the recovery of AWS off |
+| `ebs_optimized` | Always on for current types |
+| `instance_metadata_tags` | AWS then allows no `/` in the names of tags, and tags of Kubernetes have one |
+| `http_protocol_ipv6` | The IPv4 address of the metadata works on every node |
+| `kernel_id`, `ram_disk_id`, `virtual_name`, `no_device` | For old kinds of images and for changing the disks of an image |
+| `volume_initialization_rate` | Costs extra, and Terraform cannot take it away again |
+| `host_id`, `host_resource_group_arn`, `affinity`, `partition_number`, `spread_domain`, `group_id`, `availability_zone` of the placement | Dedicated Hosts and single parts of a partition group are for servers that you place one by one. `group_name` and `subnet_ids` say the rest |
+| `capacity_reservation_preference` | Naming a reservation is enough: nodes then use only that one |
+| `amd_sev_snp` | Works only with a few older AMD types |
+| `enclave_options`, `license_specification`, `network_performance_options` | Rare needs: Nitro Enclaves, licenses in AWS License Manager, and more bandwidth on some types |
 
 ## Security & Compliance Guardrails
 
@@ -284,17 +335,19 @@ Without `events` you get the two that failed.
 | Change | What happens |
 | --- | --- |
 | `application`, `environment`, `name`, `ip_family`, `service_cidr`, `encryption`, `kms_key_arn` | **The plan stops**, because AWS would make a new, empty cluster |
-| Taking away `event_ttl`, `node_ports`, `finished_pods` or `pack_nodes` of `control_plane` | **Nothing changes in AWS.** Write the value that you want in its place |
+| Taking away `event_ttl`, `node_ports`, `finished_pods`, `pod_scaling_interval` or `pack_nodes` of `control_plane`, or `update_strategy` of a group | **Nothing changes in AWS.** Write the value that you want in its place |
 | `kubernetes_version` | The control plane first, then the network add-ons, the nodes and the other add-ons. One version at a time |
 | One entry in `instance_types`, `disk`, `metadata`, `user_data` | New nodes step by step |
 | Setting or taking away `image_id` of a group | The update fails. **Add a new group first, move the pods, then remove the old one** |
 | `ami_type`, `spot`, `subnet_ids`, or a change of several `instance_types` of a group | AWS deletes the group and makes it again. **Add a new group first, move the pods, then remove the old one** |
+| `control_plane.own_egress` from `true` to `false` | **The plan stops**, because AWS cannot go back |
+| `namespace` of an add-on | AWS removes the add-on and makes it again |
 | Removing a group | Its pods move to other nodes if there is room |
-| Removing an add-on | Its software and its role go. Pods that use it stop working |
+| Removing an add-on | Its software and its role go. Pods that use it stop working. With `preserve = true`, set one apply before, the software stays, without updates and without its role |
 
 - `desired_size` counts only at the start, because the autoscaler changes it. So a `min_size` above the number of nodes that run now fails, see
   [below](#if-something-fails).
-- To go back from a higher `control_plane.tier` to `standard`, first apply `finished_pods = 12500`, if you had changed it.
+- To go back from a higher `control_plane.tier` to `standard`, first apply `finished_pods = 12500` and `pod_scaling_interval = "15s"`, if you had changed them, and take the second one away together with the tier. Not confirmed in AWS.
 - **At the end of the standard support** AWS upgrades the cluster by itself, and then the plan stops until you raise `kubernetes_version` too. Look at the [calendar](https://docs.aws.amazon.com/eks/latest/userguide/kubernetes-versions.html).
 - Before an upgrade look at the upgrade insights of the cluster in the EKS console.
 - **Do not set `depends_on` on the module.** Terraform would read versions and zones only during the apply.
@@ -310,10 +363,42 @@ Without `events` you get the two that failed.
 | An add-on stays `DEGRADED` | No node has room for it, or a taint keeps it away | One group without taints |
 | `kubectl` times out | You are not in the network | `api.from_cidrs` |
 | `kubectl` says `Unauthorized` | Your role is not in `access` | Add it. Check with `aws sts get-caller-identity` |
+| An app gets `PackedPolicyTooLarge` | Its policies and session tags are too large together | `session_tags = false` of the app |
+| `kubernetes_version` is refused because of upgrade insights | AWS found something that the new version breaks | Fix it. If you are sure that it does not count: `control_plane.force_update = true` |
 | An app gets `AccessDenied` | Wrong namespace or service account, or the pod is older than the entry | Compare with `apps`, and restart the pod |
 | A node group update stops with `PodEvictionFailure` | A pod disruption budget lets no pod go | Fix the budget, or `force_update = true` |
 
 Quotas: 100 clusters for each Region, 30 node groups for each cluster, 450 nodes for each group. [All of them](https://docs.aws.amazon.com/eks/latest/userguide/service-quotas.html) can be raised.
+
+### Sandbox test
+
+`tests/sandbox` makes a VPC with a NAT gateway, a prefix list, a placement group, reserved room for one server, and one cluster with three node groups. How to run it: [module standard, file 07](../../../../docs/module-standard/07-verification-and-rollout.md#run-the-sandbox-test). It proves:
+
+| Part | Settings |
+| --- | --- |
+| Cluster | `control_plane.own_egress`, `api.from_prefix_lists`, and an entry in `access` |
+| Node group `main` | `cpu_credits`, `placement.group_name`, `update_count`, `update_strategy`, and `repair_settings` with a rule |
+| Node group `reserved` | `capacity_reservation.id`, and the other two limits of `repair_settings` |
+| Node group `virtual` | `cpu` with one thread and nested virtualization |
+| Add-on `metrics_server` | `namespace`. `preserve` counts only at the end, when Terraform takes the add-on away |
+| App `reader` | `session_tags = false` |
+
+The run `cluster_again` must plan no change.
+
+- It works only in `us-east-1`, because the zones are in the file. The version in `kubernetes_version` must still be in standard support.
+- You pay for the cluster, four nodes, their disks and the NAT gateway while the test runs. The reserved room costs as much as a server from the start, also before its node runs.
+- The service-linked roles of EKS and Auto Scaling stay. If the run breaks off, cancel the capacity reservation first: it costs money without a server too.
+
+Not in the test:
+
+| Setting | Reason |
+| --- | --- |
+| `control_plane.pod_scaling_interval` | Needs a tier above `standard`, which is expensive |
+| `control_plane.force_update` | Counts only in an upgrade that AWS refuses because of its checks. The test cannot make such a problem |
+| `node_groups[*].disk.snapshot_id` | Needs a snapshot of a Bottlerocket disk that is already filled with images |
+| `node_groups[*].placement.tenancy` | Hardware of your own costs much more |
+| `node_groups[*].capacity_reservation.resource_group_arn` | Needs a resource group with reservations. The test uses `id` |
+| IPv6 ranges in `api` | Need a second cluster with `ip_family = "ipv6"` |
 
 ## Requirements & Providers
 
@@ -330,6 +415,8 @@ The code: [`examples/main.tf`](examples/main.tf).
 
 A cluster with two node groups, one of them cheap and for batch work, rights for two teams and a pipeline, a bucket and a file system for pods, one app that reads a secret, Fargate for reports, backup, logs, alarms and messages.
 
+`test_cluster` is a small second one with the settings that exclude those of the first or are rare: keys of AWS, no deletion protection, an own service range, a second login, a boundary for the roles, more policies for the nodes, longer support and Argo CD.
+
 ## Inputs Specification
 
 | Name | Description | Type | Default | Required |
@@ -344,20 +431,20 @@ A cluster with two node groups, one of them cheap and for batch work, rights for
 | `security_group_ids` | Up to 4 more groups for the control plane. | `list(string)` | `[]` | No |
 | `ip_family` | `ipv4` or `ipv6`. Cannot change. | `string` | `"ipv4"` | No |
 | `service_cidr` | Range of the Kubernetes services. Cannot change. | `string` | `null` | No |
-| `api` | `{ from_cidrs = {}, from_security_groups = {}, public = false, public_cidrs = [] }`. | `object({...})` | `{}` | No |
+| `api` | `{ from_cidrs = {}, from_prefix_lists = {}, from_security_groups = {}, public = false, public_cidrs = [] }`. | `object({...})` | `{}` | No |
 | `encryption` | `customer_key` or `aws_key`. Cannot change. | `string` | `"customer_key"` | No |
 | `kms_key_arn` | Your key. Cannot change. | `string` | `null` | With `customer_key` |
 | `deletion_protection` | AWS refuses to delete the cluster. | `bool` | `true` | No |
 | `zonal_shift` | Lets `network/arc` move traffic out of a zone. | `bool` | `false` | No |
-| `control_plane` | `{ tier = "standard", event_ttl, node_ports = { from, to }, finished_pods, pack_nodes = false }`. | `object({...})` | `{}` | No |
+| `control_plane` | `{ tier = "standard", event_ttl, node_ports = { from, to }, finished_pods, pack_nodes = false, pod_scaling_interval, force_update = false, own_egress = false }`. | `object({...})` | `{}` | No |
 | `logs` | `{ create = false, types, retention_in_days = 3 }`. | `object({...})` | `{}` | No |
 | `access` | Label to `{ principal_arn, permissions = {}, kubernetes_groups = [], user_name }`. | `map(object({...}))` | `**Required**` | Yes |
 | `oidc_provider` | `{ name, issuer_url, client_id, username_claim, username_prefix, groups_claim, groups_prefix, required_claims }`. | `object({...})` | `null` | No |
-| `node_groups` | Name to `{ instance_types, subnet_ids, spot = false, min_size = 2, max_size = 4, desired_size, ami_type, image_id, newest_image = false, release_version, user_data, labels, taints, security_group_ids, key_name, detailed_monitoring = false, disk = { size = 50, type = "gp3", iops, throughput, encryption, kms_key_arn, device_name }, metadata = { imdsv2_only = true, hop_limit = 1 }, update_percent = 33, force_update = false, repair = true, warm_pool = { state = "STOPPED", min_size = 0, max_prepared, reuse = false } }`. | `map(object({...}))` | `**Required**` | Yes |
+| `node_groups` | Name to `{ instance_types, subnet_ids, spot = false, min_size = 2, max_size = 4, desired_size, ami_type, image_id, newest_image = false, release_version, user_data, labels, taints, security_group_ids, key_name, detailed_monitoring = false, disk = { size = 50, type = "gp3", iops, throughput, encryption, kms_key_arn, device_name, snapshot_id }, metadata = { imdsv2_only = true, hop_limit = 1 }, update_percent = 33, update_count, update_strategy, force_update = false, repair = true, repair_settings = { parallel_count, parallel_percent, stop_above_count, stop_above_percent, rules = [{ condition, reason, wait_minutes, action }] }, capacity_reservation = { id, resource_group_arn }, placement = { group_name, tenancy = "default" }, cpu = { cores, threads_per_core, nested_virtualization = false }, cpu_credits, warm_pool = { state = "STOPPED", min_size = 0, max_prepared, reuse = false } }`. | `map(object({...}))` | `**Required**` | Yes |
 | `node_role` | `{ arn, managed_policy_arns = [] }`. | `object({...})` | `null` | No |
 | `session_manager` | Login to the nodes with Session Manager. | `bool` | `true` | No |
-| `addons` | Name to `{ enabled = true, version, configuration, buckets, file_system_arns, certificate_authority_arns, kms_key_arns, service_accounts, managed_policy_arns, inline_policies }`. | `map(object({...}))` | `{}` | No |
-| `apps` | Label to `{ namespace, service_account, managed_policy_arns, inline_policies, secret_arns, parameter_arns, kms_key_arns, role = { arn }, target_role_arn }`. | `map(object({...}))` | `{}` | No |
+| `addons` | Name to `{ enabled = true, version, configuration, namespace, preserve = false, buckets, file_system_arns, certificate_authority_arns, kms_key_arns, service_accounts, managed_policy_arns, inline_policies }`. | `map(object({...}))` | `{}` | No |
+| `apps` | Label to `{ namespace, service_account, managed_policy_arns, inline_policies, secret_arns, parameter_arns, kms_key_arns, role = { arn }, target_role_arn, session_tags = true }`. | `map(object({...}))` | `{}` | No |
 | `cluster_autoscaler` | `{ namespace = "kube-system", service_account = "cluster-autoscaler" }`. Null makes no role. | `object({...})` | `{}` | No |
 | `fargate_profiles` | Name to `{ selectors = [{ namespace, labels }], subnet_ids }`. | `map(object({...}))` | `{}` | No |
 | `capabilities` | `{ argocd = { identity_center_arn, identity_center_region, namespace, admins, editors, viewers, vpc_endpoint_ids, managed_policy_arns, inline_policies }, ack = { managed_policy_arns, inline_policies }, kro = {} }`. `admins`, `editors` and `viewers` are `{ groups, users }`. | `object({...})` | `{}` | No |

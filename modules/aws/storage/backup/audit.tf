@@ -19,6 +19,15 @@ resource "aws_backup_framework" "this" {
           value = input_parameter.value
         }
       }
+
+      dynamic "scope" {
+        for_each = contains(local.audit_scoped_controls, control.key) ? local.audit_scope : []
+
+        content {
+          tags                      = length(scope.value.tags) == 0 ? null : scope.value.tags
+          compliance_resource_types = length(scope.value.types) == 0 ? null : scope.value.types
+        }
+      }
     }
   }
 }
@@ -40,5 +49,8 @@ resource "aws_backup_report_plan" "this" {
     report_template      = local.report_templates[each.key]
     framework_arns       = each.key == "compliance" ? [aws_backup_framework.this[0].arn] : null
     number_of_frameworks = each.key == "compliance" ? 1 : null
+    accounts             = each.key == "compliance" || length(var.reports.accounts) == 0 ? null : var.reports.accounts
+    organization_units   = each.key == "compliance" || length(var.reports.organization_units) == 0 ? null : var.reports.organization_units
+    regions              = each.key == "compliance" || length(var.reports.regions) == 0 ? null : var.reports.regions
   }
 }

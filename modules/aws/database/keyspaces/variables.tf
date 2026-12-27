@@ -153,25 +153,33 @@ variable "tables" {
     point_in_time_recovery = optional(bool, true)
     capacity = optional(object({
       read = object({
-        min            = number
-        max            = number
-        target_percent = optional(number, 70)
+        min                         = number
+        max                         = number
+        target_percent              = optional(number, 70)
+        wait_after_adding_seconds   = optional(number, null)
+        wait_after_removing_seconds = optional(number, null)
         schedules = optional(map(object({
           expression = string
           timezone   = optional(string, "UTC")
           min        = number
           max        = number
+          start      = optional(string, null)
+          end        = optional(string, null)
         })), {})
       })
       write = object({
-        min            = number
-        max            = number
-        target_percent = optional(number, 70)
+        min                         = number
+        max                         = number
+        target_percent              = optional(number, 70)
+        wait_after_adding_seconds   = optional(number, null)
+        wait_after_removing_seconds = optional(number, null)
         schedules = optional(map(object({
           expression = string
           timezone   = optional(string, "UTC")
           min        = number
           max        = number
+          start      = optional(string, null)
+          end        = optional(string, null)
         })), {})
       })
     }))
@@ -236,6 +244,16 @@ variable "tables" {
   validation {
     condition     = alltrue(flatten([for table in values(var.tables) : [for scaling in [table.capacity.read, table.capacity.write] : [for label, item in scaling.schedules : try(can(regex("^[a-z0-9]+(-[a-z0-9]+)*$", label)) && length(label) <= 64 && can(regex("^(cron|rate|at)[(].+[)]$", item.expression)) && can(regex("^[A-Za-z0-9_+/-]{1,50}$", item.timezone)) && floor(item.min) == item.min && floor(item.max) == item.max && item.min <= item.max && item.min >= 1, false)]] if try(table.capacity, null) != null]))
     error_message = "tables[*].capacity.read.schedules and write.schedules need labels of lowercase letters, digits and single -, expression cron(...), rate(...) or at(...), a timezone such as Europe/Berlin, and whole numbers min and max from 1. Got ${jsonencode({ for name, table in var.tables : name => [table.capacity.read.schedules, table.capacity.write.schedules] if try(table.capacity, null) != null })}."
+  }
+
+  validation {
+    condition     = alltrue(flatten([for table in values(var.tables) : [for scaling in [table.capacity.read, table.capacity.write] : [for item in values(scaling.schedules) : alltrue([for time in [item.start, item.end] : time == null ? true : can(regex("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$", time)) && can(formatdate("YYYY", time))]) && (item.start == null || item.end == null ? true : try(timecmp(item.start, item.end) < 0, false))]] if try(table.capacity, null) != null]))
+    error_message = "tables[*].capacity schedules take start and end in UTC, such as 2027-11-20T00:00:00Z, and start must be before end. Got ${jsonencode({ for name, table in var.tables : name => [table.capacity.read.schedules, table.capacity.write.schedules] if try(table.capacity, null) != null })}."
+  }
+
+  validation {
+    condition     = alltrue(flatten([for table in values(var.tables) : [for scaling in [table.capacity.read, table.capacity.write] : alltrue([for seconds in [scaling.wait_after_adding_seconds, scaling.wait_after_removing_seconds] : seconds == null ? true : seconds >= 0 && seconds <= 86400 && floor(seconds) == seconds])] if try(table.capacity, null) != null]))
+    error_message = "tables[*].capacity wait_after_adding_seconds and wait_after_removing_seconds must be whole numbers from 0 to 86400. Got ${jsonencode({ for name, table in var.tables : name => table.capacity if try(table.capacity, null) != null })}."
   }
 }
 

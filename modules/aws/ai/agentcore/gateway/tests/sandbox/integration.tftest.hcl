@@ -35,8 +35,13 @@ run "complete" {
     kms_key_arn = run.setup.kms_key_arn
     mcp         = { instructions = "Test only.", streaming = true, session_timeout_seconds = 900 }
 
-    api_keys      = { shop = { secret_arn = run.setup.secret_arns["api"], kms_key_arn = run.setup.kms_key_arn } }
-    oauth_clients = { crm = { client_id = "sandbox", secret_arn = run.setup.secret_arns["client"], kms_key_arn = run.setup.kms_key_arn, endpoints = { issuer = "https://login.example.com", authorization = "https://login.example.com/authorize", token = "https://login.example.com/token" } } }
+    api_keys = { shop = { secret_arn = run.setup.secret_arns["api"], kms_key_arn = run.setup.kms_key_arn } }
+
+    oauth_clients = {
+      crm    = { client_id = "sandbox", secret_arn = run.setup.secret_arns["client"], kms_key_arn = run.setup.kms_key_arn, endpoints = { issuer = "https://login.example.com", authorization = "https://login.example.com/authorize", token = "https://login.example.com/token" } }
+      header = { client_id = "sandbox", client_authentication = "CLIENT_SECRET_BASIC", secret_arn = run.setup.secret_arns["client"], kms_key_arn = run.setup.kms_key_arn, endpoints = { issuer = "https://login.example.com", authorization = "https://login.example.com/authorize", token = "https://login.example.com/token" } }
+      body   = { client_id = "sandbox", client_authentication = "CLIENT_SECRET_POST", secret_arn = run.setup.secret_arns["client"], kms_key_arn = run.setup.kms_key_arn, endpoints = { issuer = "https://login.example.com", authorization = "https://login.example.com/authorize", token = "https://login.example.com/token" } }
+    }
 
     targets = {
       web = { web_search = { exclude_domains = ["example.net"] } }
@@ -71,6 +76,11 @@ run "complete" {
   assert {
     condition     = length(output.target_ids) == 2 && can(regex(":policy-engine/gateway_sbx_dev_tools_", output.policy_engine_arn)) && length(output.alarm_arns) == 3
     error_message = "AWS must take the key, targets, logins, policy, limits, sharing, logs and alarms."
+  }
+
+  assert {
+    condition     = length(distinct([for client in aws_bedrockagentcore_oauth2_credential_provider.this : client.credential_provider_arn])) == 3
+    error_message = "AWS must take a client secret in a header, in the body, and without a choice."
   }
 }
 

@@ -312,14 +312,70 @@ run "mysql" {
     security_group_ids = [run.setup_security_group.id]
     master_user        = { name = "root1", secret_arn = run.setup_password.arn }
     instance_class     = "db.t4g.medium"
-    instances          = { a = {} }
     parameters         = { long_query_time = "2" }
     logs               = { create = true, types = ["audit", "error", "slowquery"] }
+
+    # One reader is the least and the most, so AWS never adds one that Terraform does not know.
+    reader_auto_scaling = {
+      max_readers                 = 1
+      wait_after_adding_seconds   = 120
+      wait_after_removing_seconds = 900
+
+      schedules = {
+        sale  = { expression = "cron(0 6 * * ? *)", timezone = "Europe/Berlin", min = 1, max = 1, start = "2035-01-01T00:00:00Z", end = "2035-02-01T00:00:00Z" }
+        later = { expression = "rate(1 day)", min = 1, max = 1, start = "2035-01-01T00:00:00Z" }
+      }
+    }
   }
 
   assert {
     condition     = output.port == 3306 && length(aws_rds_cluster.this.enabled_cloudwatch_logs_exports) == 3
     error_message = "AWS must make a MySQL cluster with its logs."
+  }
+
+  assert {
+    condition     = aws_appautoscaling_policy.readers[0].target_tracking_scaling_policy_configuration[0].scale_out_cooldown == 120 && aws_appautoscaling_policy.readers[0].target_tracking_scaling_policy_configuration[0].scale_in_cooldown == 900
+    error_message = "AWS must keep the waiting times of the scaling."
+  }
+
+  assert {
+    condition     = startswith(aws_appautoscaling_scheduled_action.readers["later"].arn, "arn:") && aws_appautoscaling_scheduled_action.readers["sale"].start_time == "2035-01-01T00:00:00Z" && aws_appautoscaling_scheduled_action.readers["sale"].end_time == "2035-02-01T00:00:00Z"
+    error_message = "AWS must accept the schedules and return their dates in UTC."
+  }
+}
+
+run "mysql_no_change" {
+  command   = plan
+  state_key = "mysql"
+
+  variables {
+    name               = "my"
+    engine             = "aurora-mysql"
+    engine_version     = "8.0.mysql_aurora.3.10.0"
+    kms_key_arn        = run.setup_kms.arn
+    subnet_ids         = run.setup_vpc.subnet_ids["database"]
+    security_group_ids = [run.setup_security_group.id]
+    master_user        = { name = "root1", secret_arn = run.setup_password.arn }
+    instance_class     = "db.t4g.medium"
+    parameters         = { long_query_time = "2" }
+    logs               = { create = true, types = ["audit", "error", "slowquery"] }
+
+    # One reader is the least and the most, so AWS never adds one that Terraform does not know.
+    reader_auto_scaling = {
+      max_readers                 = 1
+      wait_after_adding_seconds   = 120
+      wait_after_removing_seconds = 900
+
+      schedules = {
+        sale  = { expression = "cron(0 6 * * ? *)", timezone = "Europe/Berlin", min = 1, max = 1, start = "2035-01-01T00:00:00Z", end = "2035-02-01T00:00:00Z" }
+        later = { expression = "rate(1 day)", min = 1, max = 1, start = "2035-01-01T00:00:00Z" }
+      }
+    }
+  }
+
+  assert {
+    condition     = output.resource_id == run.mysql.resource_id && length(aws_appautoscaling_scheduled_action.readers) == 2
+    error_message = "A second plan must keep the cluster, its scaling and its schedules."
   }
 }
 

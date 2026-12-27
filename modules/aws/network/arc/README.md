@@ -230,7 +230,7 @@ in maintenance. The sandbox test has not run in AWS yet.
 
 The code: [`examples/main.tf`](examples/main.tf).
 
-A shop in Ireland and Virginia: autoshift for its load balancer, a plan with approval, database, containers, a test and DNS, and routing controls for payments. The ARNs of the app are placeholders.
+A shop in Ireland and Virginia: autoshift for its load balancer, a plan with approval, database, containers, a test and DNS, routing controls for payments, and one more policy and a boundary for the role of the plan. The ARNs of the app and the policies are placeholders.
 **This example costs money by the hour, because it creates a cluster.**
 
 These cannot be combined: `routing_control_cluster.create` and `.arn`; `allowed_windows` and `blocked_windows`; two kinds in one step; `parallel` inside `parallel`; `asserted_controls` and

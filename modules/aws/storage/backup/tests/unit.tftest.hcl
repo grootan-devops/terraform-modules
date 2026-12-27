@@ -856,3 +856,322 @@ run "air_gapped_days_fail" {
 
   expect_failures = [var.plans]
 }
+
+run "tags_with_a_star" {
+  command   = apply
+  state_key = "choose"
+
+  variables {
+    plans = {
+      main = {
+        resources = {
+          tags             = { Backup = "yes" }
+          tags_like        = { Level = "prod*" }
+          arns             = ["arn:aws:dynamodb:eu-west-1:111122223333:table/orders"]
+          except_tags      = { Environment = "dev" }
+          except_tags_like = { Owner = "test-*" }
+        }
+      }
+      like-only = { resources = { tags_like = { Backup = "*daily*" } } }
+    }
+  }
+
+  assert {
+    condition     = jsonencode(keys(aws_backup_selection.this)) == jsonencode(["like-only-tags", "main-arns", "main-tags"]) && jsonencode(tolist(aws_backup_selection.this["like-only-tags"].resources)) == jsonencode(["*"]) && one(one(aws_backup_selection.this["like-only-tags"].condition).string_like).value == "*daily*" && length(one(aws_backup_selection.this["like-only-tags"].condition).string_equals) == 0
+    error_message = "A value with * is enough to choose."
+  }
+
+  assert {
+    condition     = one(one(aws_backup_selection.this["main-tags"].condition).string_equals).key == "aws:ResourceTag/Backup" && one(one(aws_backup_selection.this["main-tags"].condition).string_like).key == "aws:ResourceTag/Level" && one(one(aws_backup_selection.this["main-tags"].condition).string_not_equals).value == "dev" && one(one(aws_backup_selection.this["main-tags"].condition).string_not_like).value == "test-*"
+    error_message = "Each kind of tag must reach the selection."
+  }
+
+  assert {
+    condition     = length(one(aws_backup_selection.this["main-arns"].condition).string_equals) + length(one(aws_backup_selection.this["main-arns"].condition).string_like) == 0 && one(one(aws_backup_selection.this["main-arns"].condition).string_not_equals).key == "aws:ResourceTag/Environment" && one(one(aws_backup_selection.this["main-arns"].condition).string_not_like).key == "aws:ResourceTag/Owner"
+    error_message = "ARNs need no tag, but the exceptions count for them too."
+  }
+}
+
+run "tags_without_a_star" {
+  command   = apply
+  state_key = "choose"
+
+  variables {
+    plans = { main = { resources = { tags = { Backup = "yes" }, arns = ["arn:aws:dynamodb:eu-west-1:111122223333:table/orders"] } } }
+  }
+
+  assert {
+    condition     = length(aws_backup_selection.this["main-arns"].condition) == 0 && length(one(aws_backup_selection.this["main-tags"].condition).string_like) + length(one(aws_backup_selection.this["main-tags"].condition).string_not_equals) + length(one(aws_backup_selection.this["main-tags"].condition).string_not_like) == 0
+    error_message = "Without the fields nothing is sent."
+  }
+}
+
+run "restore_tests_by_tag" {
+  command   = apply
+  state_key = "restore_by_tag"
+
+  variables {
+    restore_tests = { orders = { resource_type = "DynamoDB", tags = { Critical = "yes" }, except_tags = { Environment = "dev" } }, all = { resource_type = "EFS" } }
+  }
+
+  assert {
+    condition     = one(aws_backup_restore_testing_selection.this["orders"].protected_resource_conditions[0].string_equals).key == "aws:ResourceTag/Critical" && one(aws_backup_restore_testing_selection.this["orders"].protected_resource_conditions[0].string_not_equals).value == "dev"
+    error_message = "The tags must choose what is tested."
+  }
+
+  assert {
+    condition     = length(aws_backup_restore_testing_selection.this["all"].protected_resource_conditions) == 0 && jsonencode(tolist(aws_backup_restore_testing_selection.this["all"].protected_resource_arns)) == jsonencode(["*"])
+    error_message = "Without tags there is no condition."
+  }
+}
+
+run "air_gapped_vault_with_a_key" {
+  command   = apply
+  state_key = "air_gapped_key"
+
+  variables {
+    air_gapped_vault = { kms_key = { arn = "arn:aws:kms:eu-west-1:444455556666:key/22222222-2222-4222-8222-222222222222" } }
+    plans            = { main = { schedules = { daily = { air_gapped = true } }, resources = { tags = { Backup = "yes" } } } }
+  }
+
+  assert {
+    condition     = aws_backup_logically_air_gapped_vault.this[0].encryption_key_arn == "arn:aws:kms:eu-west-1:444455556666:key/22222222-2222-4222-8222-222222222222"
+    error_message = "The vault must get the key."
+  }
+
+  assert {
+    condition     = local.role_statements["use-air-gapped-key"].statements["UseAirGappedKey"].resources == ["arn:aws:kms:eu-west-1:444455556666:key/22222222-2222-4222-8222-222222222222"] && local.role_statements["use-air-gapped-key"].statements["GrantAirGappedKey"].actions == ["kms:CreateGrant"] && length(local.role_statements["use-air-gapped-key"].statements["GrantAirGappedKey"].conditions) == 2 && contains(keys(local.role_statements), "use-key")
+    error_message = "The role may use this key, and only through AWS Backup."
+  }
+}
+
+run "air_gapped_vault_with_the_key_of_aws" {
+  command = plan
+
+  variables {
+    encryption       = "aws_key"
+    kms_key_arn      = null
+    air_gapped_vault = { kms_key = null }
+  }
+
+  assert {
+    condition     = length(local.role_statements) == 0
+    error_message = "Without keys the role has no right on a key."
+  }
+}
+
+run "audit_by_tag" {
+  command   = apply
+  state_key = "audit_scope"
+
+  variables {
+    audit = { only_tags = { Critical = "yes" }, locked = true, other_region = true, other_account = true }
+  }
+
+  assert {
+    condition     = toset([for control in aws_backup_framework.this[0].control : control.name if length(control.scope) > 0]) == toset(["BACKUP_LAST_RECOVERY_POINT_CREATED", "BACKUP_RESOURCES_PROTECTED_BY_BACKUP_PLAN", "BACKUP_RESOURCES_PROTECTED_BY_BACKUP_VAULT_LOCK", "BACKUP_RESOURCES_PROTECTED_BY_CROSS_REGION", "BACKUP_RESOURCES_PROTECTED_BY_CROSS_ACCOUNT"]) && alltrue([for control in aws_backup_framework.this[0].control : control.scope[0].tags == tomap({ Critical = "yes" }) if length(control.scope) > 0])
+    error_message = "The tag limits the checks of resources, and not those of backups and vaults."
+  }
+}
+
+run "audit_by_type" {
+  command   = apply
+  state_key = "audit_scope"
+
+  variables {
+    audit = { only_types = ["RDS", "S3"] }
+  }
+
+  assert {
+    condition     = one([for control in aws_backup_framework.this[0].control : join(",", sort(control.scope[0].compliance_resource_types)) if control.name == "BACKUP_RESOURCES_PROTECTED_BY_BACKUP_PLAN"]) == "RDS,S3"
+    error_message = "The types limit the checks."
+  }
+}
+
+run "audit_of_everything" {
+  command   = apply
+  state_key = "audit_scope"
+
+  variables {
+    audit = {}
+  }
+
+  assert {
+    condition     = alltrue([for control in aws_backup_framework.this[0].control : length(control.scope) == 0])
+    error_message = "By default the checks look at everything."
+  }
+}
+
+run "reports_of_the_organization" {
+  command   = apply
+  state_key = "reports_scope"
+
+  variables {
+    audit   = {}
+    reports = { bucket_name = "shop-dev-reports", about = ["backups", "compliance"], accounts = ["ROOT"], organization_units = ["ou-ab12-c3d4e5f6"], regions = ["*"] }
+  }
+
+  assert {
+    condition     = one(aws_backup_report_plan.this["backups"].report_setting[0].accounts) == "ROOT" && one(aws_backup_report_plan.this["backups"].report_setting[0].organization_units) == "ou-ab12-c3d4e5f6" && one(aws_backup_report_plan.this["backups"].report_setting[0].regions) == "*"
+    error_message = "The report must cover the organization."
+  }
+
+  assert {
+    condition     = aws_backup_report_plan.this["compliance"].report_setting[0].accounts == null && aws_backup_report_plan.this["compliance"].report_setting[0].organization_units == null && aws_backup_report_plan.this["compliance"].report_setting[0].regions == null
+    error_message = "AWS has the report about compliance only for one account."
+  }
+}
+
+run "reports_of_this_account" {
+  command   = apply
+  state_key = "reports_scope"
+
+  variables {
+    reports = { bucket_name = "shop-dev-reports", about = ["backups"] }
+  }
+
+  assert {
+    condition     = aws_backup_report_plan.this["backups"].report_setting[0].accounts == null && aws_backup_report_plan.this["backups"].report_setting[0].organization_units == null && aws_backup_report_plan.this["backups"].report_setting[0].regions == null
+    error_message = "Without the fields nothing is sent."
+  }
+}
+
+run "tags_like_without_star_fails" {
+  command = plan
+
+  variables {
+    plans = { a = { resources = { tags_like = { Backup = "daily" } } } }
+  }
+
+  expect_failures = [var.plans]
+}
+
+run "except_tags_like_without_star_fails" {
+  command = plan
+
+  variables {
+    plans = { a = { resources = { tags = { Backup = "daily" }, except_tags_like = { Owner = "test" } } } }
+  }
+
+  expect_failures = [var.plans]
+}
+
+run "except_tags_alone_fails" {
+  command = plan
+
+  variables {
+    plans = { a = { resources = { except_tags = { Owner = "test" } } } }
+  }
+
+  expect_failures = [var.plans]
+}
+
+run "air_gapped_key_fails" {
+  command = plan
+
+  variables {
+    air_gapped_vault = { kms_key = { arn = "alias/backup" } }
+  }
+
+  expect_failures = [var.air_gapped_vault]
+}
+
+run "restore_tags_with_arns_fails" {
+  command = plan
+
+  variables {
+    restore_tests = { a = { resource_type = "EBS", arns = ["arn:aws:ec2:eu-west-1:111122223333:volume/vol-0123456789abcdef0"], tags = { Critical = "yes" } } }
+  }
+
+  expect_failures = [var.restore_tests]
+}
+
+run "restore_too_many_arns_fails" {
+  command = plan
+
+  variables {
+    restore_tests = { a = { resource_type = "EBS", arns = [for number in range(31) : "arn:aws:ec2:eu-west-1:111122223333:volume/vol-${number}"] } }
+  }
+
+  expect_failures = [var.restore_tests]
+}
+
+run "reports_account_fails" {
+  command = plan
+
+  variables {
+    reports = { bucket_name = "b-1", accounts = ["root"] }
+  }
+
+  expect_failures = [var.reports]
+}
+
+run "reports_unit_fails" {
+  command = plan
+
+  variables {
+    reports = { bucket_name = "b-1", organization_units = ["dev"] }
+  }
+
+  expect_failures = [var.reports]
+}
+
+run "reports_region_fails" {
+  command = plan
+
+  variables {
+    reports = { bucket_name = "b-1", regions = ["Ireland"] }
+  }
+
+  expect_failures = [var.reports]
+}
+
+run "reports_json_of_regions_fails" {
+  command = plan
+
+  variables {
+    reports = { bucket_name = "b-1", formats = ["JSON"], regions = ["*"] }
+  }
+
+  expect_failures = [var.reports]
+}
+
+run "audit_two_tags_fails" {
+  command = plan
+
+  variables {
+    audit = { only_tags = { a = "b", c = "d" } }
+  }
+
+  expect_failures = [var.audit]
+}
+
+run "audit_tag_without_value_fails" {
+  command = plan
+
+  variables {
+    audit = { only_tags = { a = "" } }
+  }
+
+  expect_failures = [var.audit]
+}
+
+run "audit_tags_and_types_fails" {
+  command = plan
+
+  variables {
+    audit = { only_tags = { a = "b" }, only_types = ["RDS"] }
+  }
+
+  expect_failures = [var.audit]
+}
+
+run "audit_type_fails" {
+  command = plan
+
+  variables {
+    audit = { only_types = ["AWS::RDS::DBInstance"] }
+  }
+
+  expect_failures = [var.audit]
+}

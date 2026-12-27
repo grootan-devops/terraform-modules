@@ -336,7 +336,7 @@ variable "own_servers" {
 }
 
 variable "daemons" {
-  description = "Agents that run once on every managed server, by your own label, such as a security or metrics agent. When a daemon stops, AWS replaces the server. servers: labels of managed_servers, all when null. vcpus and memory_mib: size of one agent. read_only = true: it cannot change its own disk. secrets: name to the ARN of a secret or parameter, secrets_kms_key_arns: keys of these secrets other than kms_key_arn. host_folders: folders of the server that the agent sees. privileged and capabilities give it power over the server. drain_percent: share of the servers replaced at the same time in an update. wait_minutes and alarm_names: after an update AWS waits so long and goes back when an alarm fires. managed_policy_arns and inline_policies (name to JSON): rights of the agent, or an own role: arn. execution_role: own role that starts the agent, execution_policy_arns: more policies for the one of the module. logs: own log group, 3 days."
+  description = "Agents that run once on every managed server, by your own label, such as a security or metrics agent. When a daemon stops, AWS replaces the server. servers: labels of managed_servers, all when null. vcpus and memory_mib: size of one agent. read_only = true: it cannot change its own disk. secrets: name to the ARN of a secret or parameter, secrets_kms_key_arns: keys of these secrets other than kms_key_arn. host_folders: folders of the server that the agent sees. temp_folders: path to MiB, folders in memory that the agent may write, such as { \"/tmp\" = 64 }. limits: such as nofile = { soft, hard }. stop_timeout_seconds: time to finish work after the stop signal. restart = {}: AWS starts an agent again that stopped after running at least after_seconds (300), and does not replace the server; not after ignored_exit_codes. drop_capabilities takes rights of Linux away, ALL takes all. privileged and capabilities give it power over the server. drain_percent: share of the servers replaced at the same time in an update. wait_minutes and alarm_names: after an update AWS waits so long and goes back when an alarm fires. managed_policy_arns and inline_policies (name to JSON): rights of the agent, or an own role: arn. execution_role: own role that starts the agent, execution_policy_arns: more policies for the one of the module. logs: own log group, 3 days."
   type = map(object({
     image                 = string
     servers               = optional(set(string))
@@ -351,6 +351,11 @@ variable "daemons" {
     read_only             = optional(bool, true)
     privileged            = optional(bool, false)
     capabilities          = optional(set(string), [])
+    drop_capabilities     = optional(set(string), [])
+    temp_folders          = optional(map(number), {})
+    limits                = optional(map(object({ soft = number, hard = number })), {})
+    stop_timeout_seconds  = optional(number)
+    restart               = optional(object({ after_seconds = optional(number, 300), ignored_exit_codes = optional(list(number), []) }))
     host_folders          = optional(map(object({ host_path = string, path = string, read_only = optional(bool, true) })), {})
     drain_percent         = optional(number, 25)
     wait_minutes          = optional(number, 0)
@@ -433,6 +438,26 @@ variable "daemons" {
   validation {
     condition     = length([for label, item in var.daemons : label if !(contains([0, 1, 3, 5, 7, 14, 30, 60, 90, 120, 150, 180, 365, 400, 545, 731, 1096, 1827, 2192, 2557, 2922, 3288, 3653], item.logs.retention_in_days))]) == 0
     error_message = "daemons logs.retention_in_days must be a value that CloudWatch Logs offers, such as 3, 7, 14, 30, 90 or 365. Invalid: ${join(", ", [for label, item in var.daemons : label if !(contains([0, 1, 3, 5, 7, 14, 30, 60, 90, 120, 150, 180, 365, 400, 545, 731, 1096, 1827, 2192, 2557, 2922, 3288, 3653], item.logs.retention_in_days))])}."
+  }
+
+  validation {
+    condition     = length([for label, item in var.daemons : label if !(alltrue([for capability in item.drop_capabilities : can(regex("^[A-Z][A-Z_]+$", capability)) && !startswith(capability, "CAP_")]) && length(setintersection(item.capabilities, item.drop_capabilities)) == 0 && (length(item.drop_capabilities) == 0 || !item.privileged))]) == 0
+    error_message = "daemons drop_capabilities must be names such as NET_RAW or ALL, without CAP_, not in capabilities too, and do nothing with privileged = true. Invalid: ${join(", ", [for label, item in var.daemons : label if !(alltrue([for capability in item.drop_capabilities : can(regex("^[A-Z][A-Z_]+$", capability)) && !startswith(capability, "CAP_")]) && length(setintersection(item.capabilities, item.drop_capabilities)) == 0 && (length(item.drop_capabilities) == 0 || !item.privileged))])}."
+  }
+
+  validation {
+    condition     = length([for label, item in var.daemons : label if !(alltrue([for path, size in item.temp_folders : can(regex("^/[^:]+$", path)) && size >= 1 && floor(size) == size && !contains(values(item.host_folders)[*].path, path)]))]) == 0
+    error_message = "daemons temp_folders need paths that start with /, not the path of a host folder, and a size in MiB as a whole number from 1. Invalid: ${join(", ", [for label, item in var.daemons : label if !(alltrue([for path, size in item.temp_folders : can(regex("^/[^:]+$", path)) && size >= 1 && floor(size) == size && !contains(values(item.host_folders)[*].path, path)]))])}."
+  }
+
+  validation {
+    condition     = length([for label, item in var.daemons : label if !(alltrue([for name, limit in item.limits : contains(["core", "cpu", "data", "fsize", "locks", "memlock", "msgqueue", "nice", "nofile", "nproc", "rss", "rtprio", "rttime", "sigpending", "stack"], name) && limit.soft <= limit.hard]))]) == 0
+    error_message = "daemons limits must be names such as nofile or nproc, and soft must not be above hard. Invalid: ${join(", ", [for label, item in var.daemons : label if !(alltrue([for name, limit in item.limits : contains(["core", "cpu", "data", "fsize", "locks", "memlock", "msgqueue", "nice", "nofile", "nproc", "rss", "rtprio", "rttime", "sigpending", "stack"], name) && limit.soft <= limit.hard]))])}."
+  }
+
+  validation {
+    condition     = length([for label, item in var.daemons : label if !((item.stop_timeout_seconds == null ? true : floor(item.stop_timeout_seconds) == item.stop_timeout_seconds && item.stop_timeout_seconds >= 2 && item.stop_timeout_seconds <= 86400) && (item.restart == null ? true : floor(item.restart.after_seconds) == item.restart.after_seconds && item.restart.after_seconds >= 60 && item.restart.after_seconds <= 1800 && length(item.restart.ignored_exit_codes) <= 50))]) == 0
+    error_message = "daemons stop_timeout_seconds must be a whole number from 2 to 86400, restart.after_seconds from 60 to 1800, and restart.ignored_exit_codes takes at most 50. Invalid: ${join(", ", [for label, item in var.daemons : label if !((item.stop_timeout_seconds == null ? true : floor(item.stop_timeout_seconds) == item.stop_timeout_seconds && item.stop_timeout_seconds >= 2 && item.stop_timeout_seconds <= 86400) && (item.restart == null ? true : floor(item.restart.after_seconds) == item.restart.after_seconds && item.restart.after_seconds >= 60 && item.restart.after_seconds <= 1800 && length(item.restart.ignored_exit_codes) <= 50))])}."
   }
 
   validation {
@@ -535,6 +560,10 @@ variable "services" {
       base   = optional(number, 0)
     })))
     run_on_every_server = optional(bool, false)
+    placement = optional(object({
+      pack_by = optional(string)
+      only_on = optional(list(string), [])
+    }), {})
     network = optional(object({
       subnet_ids         = optional(list(string))
       security_group_ids = optional(list(string))
@@ -611,8 +640,13 @@ variable "services" {
         name              = string
         messages_per_copy = number
       }))
-      forecast = optional(string, "off")
+      forecast              = optional(string, "off")
+      forecast_lead_seconds = optional(number, 300)
+      only_add              = optional(bool, false)
+      paused                = optional(bool, false)
       schedules = optional(map(object({
+        start_time = optional(string)
+        end_time   = optional(string)
         expression = string
         timezone   = optional(string, "UTC")
         min        = number
@@ -918,6 +952,26 @@ variable "services" {
   validation {
     condition     = length([for label, item in var.services : label if !(alltrue([for seconds in [item.scaling.wait_after_adding_seconds, item.scaling.wait_after_removing_seconds] : floor(seconds) == seconds && seconds >= 0 && seconds <= 3600]))]) == 0
     error_message = "services scaling.wait_after_adding_seconds and wait_after_removing_seconds must be whole numbers from 0 to 3600. Invalid: ${join(", ", [for label, item in var.services : label if !(alltrue([for seconds in [item.scaling.wait_after_adding_seconds, item.scaling.wait_after_removing_seconds] : floor(seconds) == seconds && seconds >= 0 && seconds <= 3600]))])}."
+  }
+
+  validation {
+    condition     = length([for label, item in var.services : label if !((item.placement.pack_by == null && length(item.placement.only_on) == 0) || ((item.run_on_every_server ? "own_servers" : lookup(local.capacity_kinds, try(keys((item.capacity == null ? local.default_capacity : item.capacity))[0], "fargate"), "fargate")) == "own_servers" && (item.placement.pack_by == null ? true : contains(["cpu", "memory"], item.placement.pack_by) && !item.run_on_every_server) && length(item.placement.only_on) <= 10 && alltrue([for rule in item.placement.only_on : length(trimspace(rule)) > 0 && length(rule) <= 2000])))]) == 0
+    error_message = "services placement works only on own_servers. pack_by must be cpu or memory, and not with run_on_every_server. only_on takes at most 10 rules, such as attribute:ecs.instance-type =~ m7g.*. Invalid: ${join(", ", [for label, item in var.services : label if !((item.placement.pack_by == null && length(item.placement.only_on) == 0) || ((item.run_on_every_server ? "own_servers" : lookup(local.capacity_kinds, try(keys((item.capacity == null ? local.default_capacity : item.capacity))[0], "fargate"), "fargate")) == "own_servers" && (item.placement.pack_by == null ? true : contains(["cpu", "memory"], item.placement.pack_by) && !item.run_on_every_server) && length(item.placement.only_on) <= 10 && alltrue([for rule in item.placement.only_on : length(trimspace(rule)) > 0 && length(rule) <= 2000])))])}."
+  }
+
+  validation {
+    condition     = length([for label, item in var.services : label if !((item.scaling.forecast_lead_seconds == 300 || item.scaling.forecast != "off") && floor(item.scaling.forecast_lead_seconds) == item.scaling.forecast_lead_seconds && item.scaling.forecast_lead_seconds >= 1 && item.scaling.forecast_lead_seconds <= 3600)]) == 0
+    error_message = "services scaling.forecast_lead_seconds must be a whole number from 1 to 3600, and needs forecast. Invalid: ${join(", ", [for label, item in var.services : label if !((item.scaling.forecast_lead_seconds == 300 || item.scaling.forecast != "off") && floor(item.scaling.forecast_lead_seconds) == item.scaling.forecast_lead_seconds && item.scaling.forecast_lead_seconds >= 1 && item.scaling.forecast_lead_seconds <= 3600)])}."
+  }
+
+  validation {
+    condition     = length([for label, item in var.services : label if !((!item.scaling.only_add || (coalesce(item.copies.max, item.copies.min) > item.copies.min || anytrue([for schedule in values(item.scaling.schedules) : schedule.max > schedule.min]))) && !(item.scaling.paused && item.run_on_every_server))]) == 0
+    error_message = "services scaling.only_add needs copies.max above copies.min, or a schedule with max above min. scaling.paused does nothing with run_on_every_server. Invalid: ${join(", ", [for label, item in var.services : label if !((!item.scaling.only_add || (coalesce(item.copies.max, item.copies.min) > item.copies.min || anytrue([for schedule in values(item.scaling.schedules) : schedule.max > schedule.min]))) && !(item.scaling.paused && item.run_on_every_server))])}."
+  }
+
+  validation {
+    condition     = length([for label, item in var.services : label if !(alltrue([for schedule in values(item.scaling.schedules) : alltrue([for time in compact([schedule.start_time, schedule.end_time]) : can(timeadd(time, "0s"))]) && (schedule.start_time == null || schedule.end_time == null ? true : try(timecmp(schedule.start_time, schedule.end_time) < 0, false))]))]) == 0
+    error_message = "services scaling.schedules start_time and end_time look like 2027-01-31T00:00:00Z, and end_time is after start_time. Invalid: ${join(", ", [for label, item in var.services : label if !(alltrue([for schedule in values(item.scaling.schedules) : alltrue([for time in compact([schedule.start_time, schedule.end_time]) : can(timeadd(time, "0s"))]) && (schedule.start_time == null || schedule.end_time == null ? true : try(timecmp(schedule.start_time, schedule.end_time) < 0, false))]))])}."
   }
 
   validation {

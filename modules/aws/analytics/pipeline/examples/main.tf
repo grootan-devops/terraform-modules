@@ -281,3 +281,37 @@ module "analyst" {
     start = { json = module.orders.start_policy_json }
   }
 }
+
+module "finance" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/analytics/athena?ref=<version>"
+
+  application = "shop"
+  environment = "prod"
+  name        = "finance"
+  encryption  = "aws_key"
+}
+
+module "monthly" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/analytics/pipeline?ref=<version>"
+
+  application = "shop"
+  environment = "prod"
+  name        = "monthly"
+  encryption  = "aws_key"
+  role        = { arn = "arn:aws:iam::111122223333:role/finance-pipeline" }
+
+  workgroups = {
+    finance = { name = module.finance.name, policy_json = module.finance.writer_policy_json }
+  }
+
+  triggers = {
+    monthly = { schedule = { expression = "cron(0 6 1 * ? *)", timezone = "Europe/Berlin" } }
+  }
+
+  stages = [
+    {
+      name  = "report"
+      steps = { revenue = { athena = { workgroup = "finance", database = "gold", query = "SELECT sum(total) FROM sales" } } }
+    },
+  ]
+}

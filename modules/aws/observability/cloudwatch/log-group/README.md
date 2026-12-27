@@ -142,7 +142,8 @@ Every argument of the ten resources in `hashicorp/aws` v6.75.0, and the input th
 | | `deletion_protection_enabled`, `skip_destroy` | Same name in `protection` |
 | | `retention_in_days`, `log_group_class`, `tags` | Same name |
 | `aws_cloudwatch_log_stream` | `name` | `log_streams` |
-| `aws_cloudwatch_log_resource_policy` | `policy_document` | `producers` |
+| `aws_cloudwatch_log_resource_policy` | `policy_document`, `resource_arn` | `producers`, always for this log group |
+| | `policy_name` | Not an input: only for a policy of the whole account, and AWS allows either it or `resource_arn` |
 | `aws_cloudwatch_log_transformer` | `transformer_config` | `transformer` |
 | `aws_cloudwatch_log_metric_filter` | All | `metric_filters` |
 | `aws_cloudwatch_log_subscription_filter` | All | Same name in `subscription_filters` |

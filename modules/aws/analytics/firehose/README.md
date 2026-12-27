@@ -37,7 +37,7 @@ With only the required inputs you get an encrypted stream that apps send to. It 
 
 | Output | Goes to |
 | --- | --- |
-| `arn` | 13 inputs of other modules, such as `account-settings/cloudwatch` `log_policies[*].document`, `integration/api-gateway/rest` `access_logs.firehose.arn`, `integration/eventbridge/pipe` `target.arn`, `integration/ses/sending` `event_destinations[*].firehose.stream_arn`, `integration/sns` `subscriptions[*].endpoint_arn`, `network/route53/resolver` `query_logs.destination.arn`, `network/vpc` `flow_logs.firehose.stream_arn`, `network/vpc-lattice` `access_logs.firehose.stream_arn`. All are in `catalog.json` |
+| `arn` | 14 inputs of other modules, such as `account-settings/cloudwatch` `log_policies[*].document`, `integration/api-gateway/rest` `access_logs.firehose.arn`, `integration/eventbridge/pipe` `target.arn`, `integration/ses/sending` `event_destinations[*].firehose.stream_arn`, `integration/sns` `subscriptions[*].endpoint_arn`, `network/route53/resolver` `query_logs.destination.arn`, `network/vpc` `flow_logs.firehose.stream_arn`, `network/vpc-lattice` `access_logs.firehose.stream_arn`. All are in `catalog.json` |
 
 ## Values by environment
 
@@ -103,6 +103,8 @@ flowchart LR
 | `splunk` | `url`, `secret`, `type` (`raw`), `wait_seconds` (180) | Set `only_message = true` for logs |
 | `https` | `url`, `name`, `secret`, `gzip` (`true`), `attributes` | Datadog, New Relic, Dynatrace, Elastic and others give you the address. Not for an address in a VPC |
 
+**`format`** has `type` (`parquet` or `orc`), `database`, `table`, `catalog_id`, `table_version` (`LATEST`), and how JSON fields become columns: `key_mappings`, `case_sensitive` (`false`: capital letters do not matter) and `dots_to_underscores` (`a.b` becomes `a_b`), or `timestamp_formats` for other kinds of times.
+
 **Secrets:** only `secret = { arn, kms_key_arn }`, a secret of `security/secrets-manager`. Its JSON is `{"username", "password"}` for Redshift, `{"hec_token"}` for Splunk and `{"api_key"}` for HTTPS.
 
 ### Iceberg tables
@@ -117,6 +119,7 @@ flowchart LR
 - `route` has [jq](https://jqlang.github.io/jq/manual/v1.6/) expressions: `table = ".kind"` takes a field, and a fixed text needs quotes inside: `database = "\"bronze\""`.
 - **Only new rows by default** (`append_only = true`), and AWS then raises the speed by itself. To change or delete rows set `append_only = false`, `unique_keys` and `route.operation`. A change of `append_only` makes a new stream.
 - The table must exist, in format version 2, with the names and types of the JSON fields. Unknown fields are dropped, and wrong types go to the errors. Send one JSON object in each record.
+- `error_path` of a table puts its failed records into a folder of their own in `bucket`.
 - Use only one stream for a table. Not in China, GovCloud and a few [other Regions](https://docs.aws.amazon.com/firehose/latest/dev/apache-iceberg-considerations.html).
 - S3 Tables compact small files by themselves. For normal buckets use `optimize` of `analytics/glue`.
 
@@ -163,11 +166,17 @@ Checked with provider 6.75.0 on 2026-12-26.
 
 | Left out | Reason |
 | --- | --- |
-| Snowflake | AWS closes it for new customers on 2027-01-14 and ends it on 2027-12-15 |
-| Elasticsearch | The old name. Use `opensearch` |
+| Snowflake (`snowflake_configuration`) | AWS closes it for new customers on 2027-01-14 and ends it on 2027-12-15 |
+| Elasticsearch (`elasticsearch_configuration`) | The old name. Use `opensearch` |
+| `cluster_endpoint` of OpenSearch | `domain_arn` names the domain |
+| `type_name` of OpenSearch | OpenSearch has no types any more, and it must be empty |
 | A database as the source | The preview of AWS ended |
-| User names, passwords and keys as inputs | They would be in the state |
+| User names, passwords and keys as inputs, such as `access_key` | They would be in the state |
 | Iceberg tables of another account | Use a stream there |
+| Fine tuning of Parquet and ORC files: `block_size_bytes`, `page_size_bytes`, `stripe_size_bytes`, `row_index_stride`, `enable_dictionary_compression`, `dictionary_key_threshold`, `bloom_filter_columns`, `bloom_filter_false_positive_probability` | The defaults of AWS fit files of this size. For more, write the files again with `analytics/glue` |
+| `enable_padding`, `padding_tolerance`, `max_padding_bytes` | Only for a copy to HDFS |
+| `writer_version`, `format_version` | The defaults, `V1` for Parquet and `V0_12` for ORC |
+| `destination_id`, `version_id` of the stream | AWS counts them by itself |
 
 ### Lifecycle and recreation
 
@@ -291,11 +300,11 @@ These cannot be combined: two kinds of `destination`; `kinesis` and `msk`; `msk`
 
 ### Sandbox test
 
-`tests/sandbox` makes a key, a bucket and a table bucket, then a stream with folders by a field, one to S3 Tables and one to an HTTPS address. How to run it: [module standard, file 07](../../../../docs/module-standard/07-verification-and-rollout.md#run-the-sandbox-test).
+`tests/sandbox` makes a key, a bucket and a table bucket, then a stream with folders by a field, one that writes Parquet with the first version of a Glue table, one to S3 Tables with a folder for failed records, and one to an HTTPS address. How to run it: [module standard, file 07](../../../../docs/module-standard/07-verification-and-rollout.md#run-the-sandbox-test).
 
 - `s3_tables_catalog` of `account-settings/s3` must be on in the Region, in IAM mode.
 - The key stays in "Pending deletion" for 7 days.
-- It sends no records.
+- It sends no records, so it does not show how fields become columns, or where failed records go.
 
 ## AWS References
 

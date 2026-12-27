@@ -606,12 +606,22 @@ run "scaling_schedules" {
     cluster_mode = "enabled"
     shards       = 2
     replicas     = 1
-    auto_scaling = { shards = { min = 2, max = 10, schedules = { morning = { expression = "cron(0 7 ? * MON-FRI *)", timezone = "Europe/Berlin", min = 4, max = 20 }, night = { expression = "cron(0 20 * * ? *)", min = 1, max = 2 } } }, replicas = { min = 1, max = 5, target_percent = 35, schedules = { sale = { expression = "at(2027-11-26T06:00:00)", min = 3, max = 5 } } } }
+    auto_scaling = { shards = { min = 2, max = 10, schedules = { morning = { expression = "cron(0 7 ? * MON-FRI *)", timezone = "Europe/Berlin", min = 4, max = 20 }, night = { expression = "cron(0 20 * * ? *)", min = 1, max = 2 } } }, replicas = { min = 1, max = 5, target_percent = 35, wait_after_adding_seconds = 0, wait_after_removing_seconds = 900, schedules = { sale = { expression = "at(2027-11-26T06:00:00)", min = 3, max = 5, start = "2027-11-20T00:00:00Z", end = "2027-11-30T00:00:00Z" } } } }
   }
 
   assert {
     condition     = { for key, action in aws_appautoscaling_scheduled_action.this : key => [action.name, action.schedule, action.timezone, tostring(action.scalable_target_action[0].min_capacity), tostring(action.scalable_target_action[0].max_capacity)] } == { "replicas/sale" = ["shop-prod-orders-elasticache-replicas-sale", "at(2027-11-26T06:00:00)", "UTC", "3", "5"], "shards/morning" = ["shop-prod-orders-elasticache-shards-morning", "cron(0 7 ? * MON-FRI *)", "Europe/Berlin", "4", "20"], "shards/night" = ["shop-prod-orders-elasticache-shards-night", "cron(0 20 * * ? *)", "UTC", "1", "2"] }
     error_message = "The schedules must set their own limits."
+  }
+
+  assert {
+    condition     = aws_appautoscaling_scheduled_action.this["replicas/sale"].start_time == "2027-11-20T00:00:00Z" && aws_appautoscaling_scheduled_action.this["replicas/sale"].end_time == "2027-11-30T00:00:00Z" && aws_appautoscaling_scheduled_action.this["shards/night"].start_time == null && aws_appautoscaling_scheduled_action.this["shards/night"].end_time == null
+    error_message = "Only the named schedule may have a first and a last day."
+  }
+
+  assert {
+    condition     = aws_appautoscaling_policy.this["replicas"].target_tracking_scaling_policy_configuration[0].scale_out_cooldown == 0 && aws_appautoscaling_policy.this["replicas"].target_tracking_scaling_policy_configuration[0].scale_in_cooldown == 900 && aws_appautoscaling_policy.this["shards"].target_tracking_scaling_policy_configuration[0].scale_out_cooldown == 600 && aws_appautoscaling_policy.this["shards"].target_tracking_scaling_policy_configuration[0].scale_in_cooldown == 600
+    error_message = "The waiting times must reach the policy, and AWS decides without them."
   }
 
   assert {
@@ -3489,4 +3499,37 @@ run "type_cluster_makes_no_serverless" {
     condition     = length(aws_elasticache_serverless_cache.this) == 0 && length(aws_cloudwatch_event_rule.alert) == 0 && output.reader_port == output.port
     error_message = "A cluster has nothing of a serverless cache, and one port."
   }
+}
+
+run "schedule_day_without_time" {
+  command = plan
+
+  variables {
+    cluster_mode = "enabled"
+    auto_scaling = { replicas = { min = 1, max = 2, schedules = { sale = { expression = "cron(0 7 * * ? *)", min = 1, max = 2, start = "2027-11-20" } } } }
+  }
+
+  expect_failures = [var.auto_scaling]
+}
+
+run "schedule_end_before_start" {
+  command = plan
+
+  variables {
+    cluster_mode = "enabled"
+    auto_scaling = { replicas = { min = 1, max = 2, schedules = { sale = { expression = "cron(0 7 * * ? *)", min = 1, max = 2, start = "2027-11-30T00:00:00Z", end = "2027-11-20T00:00:00Z" } } } }
+  }
+
+  expect_failures = [var.auto_scaling]
+}
+
+run "wait_too_long" {
+  command = plan
+
+  variables {
+    cluster_mode = "enabled"
+    auto_scaling = { replicas = { min = 1, max = 2, wait_after_removing_seconds = 86401 } }
+  }
+
+  expect_failures = [var.auto_scaling]
 }

@@ -391,9 +391,10 @@ The code: [`examples/main.tf`](examples/main.tf).
 1. `orders_api`: users sign in with Cognito, a worker puts jobs into a queue with IAM, `/stock` goes to a load balancer in the VPC, and
    `/weather` is open for everybody.
 2. `partner_api`: partners need a client certificate and a key. It uses a function of another account and the VPC link of `orders_api`.
-3. `chat_api`: a WebSocket API. `chat_function_role` is for your function `chat`, which sends messages to the clients.
+3. `events_api`: puts events into the queue with your own `role`.
+4. `chat_api`: a WebSocket API. `chat_function_role` is for your function `chat`, which sends messages to the clients.
 
-Before the apply, the functions, certificates, load balancer, Cloud Map service, state machine, the two IAM policies and the files in S3
+Before the apply, the functions, certificates, load balancer, Cloud Map service, state machine, the role `shop-prod-events-api`, the two IAM policies and the files in S3
 must exist, and `account-settings/api-gateway` for the logs of `chat_api`. All IDs are placeholders.
 
 These cannot be combined: `role` with `managed_policy_arns` or `permissions_boundary_arn`, `kms_key_arn` with

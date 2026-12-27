@@ -890,3 +890,67 @@ run "grant_twice_opt_in_fails" {
 
   expect_failures = [terraform_data.principals]
 }
+
+run "database_creators" {
+  command   = apply
+  state_key = "database_creators"
+
+  variables {
+    database_creators = { etl = "arn:aws:iam::111122223333:role/etl", people = "arn:aws:identitystore:::group/a1b2c3d4-5678-90ab-cdef-1234567890ab" }
+  }
+
+  assert {
+    condition     = jsonencode({ for label, grant in aws_lakeformation_permissions.database_creators : label => [grant.principal, one(grant.permissions), grant.catalog_resource] }) == jsonencode({ etl = ["arn:aws:iam::111122223333:role/etl", "CREATE_DATABASE", true], people = ["arn:aws:identitystore:::group/a1b2c3d4-5678-90ab-cdef-1234567890ab", "CREATE_DATABASE", true] })
+    error_message = "They may make databases, and nothing else."
+  }
+}
+
+run "database_creators_removed" {
+  command   = apply
+  state_key = "database_creators"
+
+  assert {
+    condition     = length(aws_lakeformation_permissions.database_creators) == 0
+    error_message = "Without the input nobody gets the right."
+  }
+}
+
+run "database_creators_of_another_account_fail" {
+  command = plan
+
+  variables {
+    database_creators = { etl = "arn:aws:iam::444455556666:role/etl" }
+  }
+
+  expect_failures = [terraform_data.principals]
+}
+
+run "database_creators_admin_fails" {
+  command = plan
+
+  variables {
+    database_creators = { etl = "arn:aws:iam::111122223333:role/terraform" }
+  }
+
+  expect_failures = [terraform_data.principals]
+}
+
+run "database_creators_account_fails" {
+  command = plan
+
+  variables {
+    database_creators = { partner = "444455556666" }
+  }
+
+  expect_failures = [var.database_creators]
+}
+
+run "database_creators_twice_fails" {
+  command = plan
+
+  variables {
+    database_creators = { a = "arn:aws:iam::111122223333:role/etl", b = "arn:aws:iam::111122223333:role/etl" }
+  }
+
+  expect_failures = [var.database_creators]
+}

@@ -261,6 +261,9 @@ resource "aws_pipes_pipe" "this" {
           group                  = ecs_task_parameters.value.group
           enable_execute_command = ecs_task_parameters.value.execute_command
 
+          propagate_tags          = ecs_task_parameters.value.propagate_tags ? "TASK_DEFINITION" : null
+          enable_ecs_managed_tags = ecs_task_parameters.value.managed_tags
+
           dynamic "capacity_provider_strategy" {
             for_each = ecs_task_parameters.value.capacity_providers
 

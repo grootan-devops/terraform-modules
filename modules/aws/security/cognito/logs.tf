@@ -1,6 +1,6 @@
 module "log_group" {
   source   = "../../observability/cloudwatch/log-group"
-  for_each = toset(local.log_types)
+  for_each = toset(local.log_group_types)
 
   application       = var.application
   environment       = var.environment
@@ -24,8 +24,28 @@ resource "aws_cognito_log_delivery_configuration" "this" {
       event_source = local.log_sources[log_configurations.value].source
       log_level    = local.log_sources[log_configurations.value].level
 
-      cloud_watch_logs_configuration {
-        log_group_arn = module.log_group[log_configurations.value].arn
+      dynamic "cloud_watch_logs_configuration" {
+        for_each = contains(local.log_group_types, log_configurations.value) ? [log_configurations.value] : []
+
+        content {
+          log_group_arn = module.log_group[cloud_watch_logs_configuration.value].arn
+        }
+      }
+
+      dynamic "firehose_configuration" {
+        for_each = log_configurations.value == "sign_ins" && local.log_receiver == "firehose" ? [var.user_pool_logs.sign_ins_destination.arn] : []
+
+        content {
+          stream_arn = firehose_configuration.value
+        }
+      }
+
+      dynamic "s3_configuration" {
+        for_each = log_configurations.value == "sign_ins" && local.log_receiver == "s3" ? [var.user_pool_logs.sign_ins_destination.arn] : []
+
+        content {
+          bucket_arn = s3_configuration.value
+        }
       }
     }
   }

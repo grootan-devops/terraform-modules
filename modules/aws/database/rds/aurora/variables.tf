@@ -184,15 +184,19 @@ variable "limitless" {
 }
 
 variable "reader_auto_scaling" {
-  description = "AWS adds and removes readers, off by default. max_readers counts all readers, also those in instances, which always stay. cpu_percent: the CPU to keep, as the average of all readers. New readers have the class of the writer. Not with db.serverless. schedules: another min and max number of readers at the time in expression, such as cron(0 7 ? * MON-FRI *), in timezone, by a label of yours."
+  description = "AWS adds and removes readers, off by default. max_readers counts all readers, also those in instances, which always stay. cpu_percent: the CPU to keep, as the average of all readers. wait_after_adding_seconds and wait_after_removing_seconds: how long AWS waits after it added or removed a reader, 0 to 86400, 300 by default. New readers have the class of the writer. Not with db.serverless. schedules: another min and max number of readers at the time in expression, such as cron(0 7 ? * MON-FRI *), in timezone, by a label of yours. start and end, in UTC such as 2027-11-20T00:00:00Z, limit a schedule to these dates."
   type = object({
-    max_readers = number
-    cpu_percent = optional(number, 60)
+    max_readers                 = number
+    cpu_percent                 = optional(number, 60)
+    wait_after_removing_seconds = optional(number, 300)
+    wait_after_adding_seconds   = optional(number, 300)
     schedules = optional(map(object({
       expression = string
       timezone   = optional(string, "UTC")
       min        = number
       max        = number
+      start      = optional(string, null)
+      end        = optional(string, null)
     })), {})
   })
   default = null
@@ -200,6 +204,19 @@ variable "reader_auto_scaling" {
   validation {
     condition     = var.reader_auto_scaling == null ? true : alltrue([for label, item in var.reader_auto_scaling.schedules : try(can(regex("^[a-z0-9]+(-[a-z0-9]+)*$", label)) && length(label) <= 64 && can(regex("^(cron|rate|at)[(].+[)]$", item.expression)) && can(regex("^[A-Za-z0-9_+/-]{1,50}$", item.timezone)) && floor(item.min) == item.min && floor(item.max) == item.max && item.min <= item.max && item.min >= length(local.instances) - 1 && item.max <= 15, false)])
     error_message = "reader_auto_scaling.schedules need labels of lowercase letters, digits and single -, expression cron(...), rate(...) or at(...), a timezone such as Europe/Berlin, and whole numbers min and max: min not below the readers in instances, max not above 15. Got ${jsonencode(try(var.reader_auto_scaling.schedules, null))}."
+  }
+
+  validation {
+    condition = var.reader_auto_scaling == null ? true : alltrue([
+      for schedule in values(var.reader_auto_scaling.schedules) : alltrue([for time in [schedule.start, schedule.end] : time == null ? true : can(regex("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$", time)) && can(formatdate("YYYY", time))])
+      && (schedule.start == null || schedule.end == null ? true : try(timecmp(schedule.start, schedule.end) < 0, false))
+    ])
+    error_message = "reader_auto_scaling.schedules take start and end in UTC, such as 2027-11-20T00:00:00Z, and start must be before end. Got ${jsonencode(try({ for label, schedule in var.reader_auto_scaling.schedules : label => [schedule.start, schedule.end] }, null))}."
+  }
+
+  validation {
+    condition     = var.reader_auto_scaling == null ? true : alltrue([for seconds in [var.reader_auto_scaling.wait_after_removing_seconds, var.reader_auto_scaling.wait_after_adding_seconds] : seconds == null ? true : seconds >= 0 && seconds <= 86400 && floor(seconds) == seconds])
+    error_message = "reader_auto_scaling.wait_after_removing_seconds and wait_after_adding_seconds must be whole numbers from 0 to 86400. Got ${jsonencode(var.reader_auto_scaling)}."
   }
 
   validation {

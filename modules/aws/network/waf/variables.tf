@@ -95,11 +95,13 @@ variable "default_action" {
 }
 
 variable "managed_rules" {
-  description = "Rule sets of AWS, by name: anti_ddos, ip_reputation, anonymous_ip, known_bad_inputs, common, admin_protection, sql_database, linux, posix, windows, php, wordpress, account_creation, account_takeover, bot_control. The default has common, known_bad_inputs and ip_reputation; your map replaces it. count_only = true only counts, to try a set first. actions changes single rules, such as { SizeRestrictions_BODY = \"count\" }. version fixes a version. anti_ddos, bot_control, account_takeover and account_creation have their own settings and can cost extra, see the README."
+  description = "Rule sets of AWS, by name: anti_ddos, ip_reputation, anonymous_ip, known_bad_inputs, common, admin_protection, sql_database, linux, posix, windows, php, wordpress, account_creation, account_takeover, bot_control. The default has common, known_bad_inputs and ip_reputation; your map replaces it. count_only = true only counts, to try a set first. actions changes single rules, such as { SizeRestrictions_BODY = \"count\" }. version fixes a version. paths looks only at requests whose path starts with one of them, and except_paths at all others: this saves money with the sets that you pay by request. anti_ddos, bot_control, account_takeover and account_creation have their own settings and can cost extra, see the README."
   type = map(object({
-    count_only = optional(bool, false)
-    actions    = optional(map(string), {})
-    version    = optional(string, null)
+    count_only   = optional(bool, false)
+    actions      = optional(map(string), {})
+    version      = optional(string, null)
+    paths        = optional(list(string), [])
+    except_paths = optional(list(string), [])
     bot_control = optional(object({
       level            = optional(string, "COMMON")
       machine_learning = optional(bool, true)
@@ -108,6 +110,7 @@ variable "managed_rules" {
       block_sensitivity     = optional(string, "LOW")
       challenge             = optional(bool, true)
       challenge_sensitivity = optional(string, "HIGH")
+      challenge_exempt      = optional(list(string), ["\\/api(\\/|$)|\\.(aac|avi|css|gif|jpe?g|js|mp[34]|ogg|otf|pdf|png|tiff?|ttf|webm|webp|woff2?)$"])
     }), null)
     login = optional(object({
       path              = string
@@ -116,6 +119,15 @@ variable "managed_rules" {
       password_field    = optional(string, "/password")
       email_field       = optional(string, "/email")
       registration_page = optional(string, null)
+      regex             = optional(bool, false)
+      address_fields    = optional(list(string), [])
+      phone_fields      = optional(list(string), [])
+      response = optional(object({
+        success_codes = optional(set(number), [])
+        failure_codes = optional(set(number), [])
+        success_texts = optional(set(string), [])
+        failure_texts = optional(set(string), [])
+      }), null)
     }), null)
   }))
   default  = { common = {}, known_bad_inputs = {}, ip_reputation = {} }
@@ -142,8 +154,28 @@ variable "managed_rules" {
   }
 
   validation {
-    condition     = length([for key, value in var.managed_rules : key if !try(value.login == null ? true : startswith(value.login.path, "/") && contains(["JSON", "FORM_ENCODED"], value.login.payload) && (key == "account_creation") == (value.login.registration_page != null), false)]) == 0
-    error_message = "managed_rules[*].login needs a path that starts with /, payload JSON or FORM_ENCODED, and registration_page only for account_creation. Invalid keys: ${join(", ", [for key, value in var.managed_rules : key if !try(value.login == null ? true : startswith(value.login.path, "/") && contains(["JSON", "FORM_ENCODED"], value.login.payload) && (key == "account_creation") == (value.login.registration_page != null), false)])}."
+    condition     = length([for key, value in var.managed_rules : key if !try(value.login == null ? true : (value.login.regex || startswith(value.login.path, "/")) && contains(["JSON", "FORM_ENCODED"], value.login.payload) && (key == "account_creation") == (value.login.registration_page != null), false)]) == 0
+    error_message = "managed_rules[*].login needs a path that starts with / (or regex = true), payload JSON or FORM_ENCODED, and registration_page only for account_creation. Invalid keys: ${join(", ", [for key, value in var.managed_rules : key if !try(value.login == null ? true : (value.login.regex || startswith(value.login.path, "/")) && contains(["JSON", "FORM_ENCODED"], value.login.payload) && (key == "account_creation") == (value.login.registration_page != null), false)])}."
+  }
+
+  validation {
+    condition     = length([for key, value in var.managed_rules : key if length(value.paths) > 0 && length(value.except_paths) > 0 || length([for path in concat(value.paths, value.except_paths) : path if !can(regex("^/[A-Za-z0-9/_.~-]{0,199}$", path))]) > 0 || length(join("|", concat(value.paths, value.except_paths))) > 400]) == 0
+    error_message = "managed_rules takes paths or except_paths, not both. Each starts with /, has only letters, digits and / _ . ~ -, and all together have at most 400 characters. Invalid keys: ${join(", ", [for key, value in var.managed_rules : key if length(value.paths) > 0 && length(value.except_paths) > 0 || length([for path in concat(value.paths, value.except_paths) : path if !can(regex("^/[A-Za-z0-9/_.~-]{0,199}$", path))]) > 0 || length(join("|", concat(value.paths, value.except_paths))) > 400])}."
+  }
+
+  validation {
+    condition     = length([for key, value in var.managed_rules : key if value.anti_ddos == null ? false : value.anti_ddos.challenge && (length(value.anti_ddos.challenge_exempt) < 1 || length(value.anti_ddos.challenge_exempt) > 5) || length([for pattern in value.anti_ddos.challenge_exempt : pattern if length(pattern) < 1 || length(pattern) > 512]) > 0]) == 0
+    error_message = "managed_rules.anti_ddos.challenge_exempt needs 1 to 5 regular expressions of at most 512 characters while challenge is on. AWS asks for them. Invalid keys: ${join(", ", [for key, value in var.managed_rules : key if value.anti_ddos == null ? false : value.anti_ddos.challenge && (length(value.anti_ddos.challenge_exempt) < 1 || length(value.anti_ddos.challenge_exempt) > 5) || length([for pattern in value.anti_ddos.challenge_exempt : pattern if length(pattern) < 1 || length(pattern) > 512]) > 0])}."
+  }
+
+  validation {
+    condition     = length([for key, value in var.managed_rules : key if value.login == null ? false : key != "account_creation" && length(value.login.address_fields) + length(value.login.phone_fields) > 0]) == 0
+    error_message = "managed_rules[*].login.address_fields and phone_fields work only with account_creation. Invalid keys: ${join(", ", [for key, value in var.managed_rules : key if value.login == null ? false : key != "account_creation" && length(value.login.address_fields) + length(value.login.phone_fields) > 0])}."
+  }
+
+  validation {
+    condition     = length([for key, value in var.managed_rules : key if value.login == null ? false : value.login.response == null ? false : var.scope != "cloudfront" || (length(value.login.response.success_codes) > 0) == (length(value.login.response.success_texts) > 0) || (length(value.login.response.success_codes) > 0) != (length(value.login.response.failure_codes) > 0) || (length(value.login.response.success_texts) > 0) != (length(value.login.response.failure_texts) > 0) || length(value.login.response.success_codes) > 10 || length(value.login.response.failure_codes) > 10 || length(value.login.response.success_texts) > 5 || length(value.login.response.failure_texts) > 5 || length(setintersection(value.login.response.success_codes, value.login.response.failure_codes)) + length(setintersection(value.login.response.success_texts, value.login.response.failure_texts)) > 0]) == 0
+    error_message = "managed_rules[*].login.response works only with scope cloudfront. It takes success_codes and failure_codes, at most 10 each, or success_texts and failure_texts, at most 5 each, and no value on both sides. Invalid keys: ${join(", ", [for key, value in var.managed_rules : key if value.login == null ? false : value.login.response == null ? false : var.scope != "cloudfront" || (length(value.login.response.success_codes) > 0) == (length(value.login.response.success_texts) > 0) || (length(value.login.response.success_codes) > 0) != (length(value.login.response.failure_codes) > 0) || (length(value.login.response.success_texts) > 0) != (length(value.login.response.failure_texts) > 0) || length(value.login.response.success_codes) > 10 || length(value.login.response.failure_codes) > 10 || length(value.login.response.success_texts) > 5 || length(value.login.response.failure_texts) > 5 || length(setintersection(value.login.response.success_codes, value.login.response.failure_codes)) + length(setintersection(value.login.response.success_texts, value.login.response.failure_texts)) > 0])}."
   }
 }
 
@@ -238,11 +270,12 @@ variable "rate_limits" {
 }
 
 variable "rules" {
-  description = "Your own rules, by a name, in the order of priority. action is block (default), allow, count, captcha or challenge. All conditions must match. A condition has field: path, query, method, body, cookies, header:<name>, ip (keys of ip_sets), country, label or asn; compare: equals, starts_with, ends_with, contains, contains_word, regex, larger_than (bytes), sql_injection or cross_site_scripting; values, where one is enough; and not = true to turn it around. Letters count as lowercase, unless case_sensitive = true. labels are added to the request for later rules."
+  description = "Your own rules, by a name, in the order of priority. action is block (default), allow, count, captcha or challenge. All conditions must match. A condition has field: path, query, query:<name> for one argument, method, body, cookies, header:<name>, ja4 (the fingerprint of the TLS client, only for CloudFront and load balancers), ip (keys of ip_sets), country, label or asn; compare: equals, starts_with, ends_with, contains, contains_word, regex, larger_than (bytes), sql_injection or cross_site_scripting; values, where one is enough; and not = true to turn it around. Letters count as lowercase, unless case_sensitive = true. labels are added to the request for later rules. insert_headers gives your app headers with the request, for every action except block; AWS puts x-amzn-waf- in front of each name."
   type = map(object({
-    priority = number
-    action   = optional(string, "block")
-    labels   = optional(list(string), [])
+    priority       = number
+    action         = optional(string, "block")
+    labels         = optional(list(string), [])
+    insert_headers = optional(map(string), {})
     conditions = list(object({
       field          = string
       compare        = optional(string, "equals")
@@ -265,8 +298,13 @@ variable "rules" {
   }
 
   validation {
-    condition     = length([for key, value in var.rules : key if length([for condition in value.conditions : condition if !contains(["path", "query", "method", "body", "cookies", "ip", "country", "label", "asn"], condition.field) && !can(regex("^header:[A-Za-z0-9_-]+$", condition.field)) || !contains(["equals", "starts_with", "ends_with", "contains", "contains_word", "regex", "larger_than", "sql_injection", "cross_site_scripting"], condition.compare)]) > 0]) == 0
-    error_message = "rules[*].conditions need field path, query, method, body, cookies, header:<name>, ip, country, label or asn, and a compare from the README. Invalid keys: ${join(", ", [for key, value in var.rules : key if length([for condition in value.conditions : condition if !contains(["path", "query", "method", "body", "cookies", "ip", "country", "label", "asn"], condition.field) && !can(regex("^header:[A-Za-z0-9_-]+$", condition.field)) || !contains(["equals", "starts_with", "ends_with", "contains", "contains_word", "regex", "larger_than", "sql_injection", "cross_site_scripting"], condition.compare)]) > 0])}."
+    condition     = length([for key, value in var.rules : key if value.action == "block" && length(value.insert_headers) > 0 || length([for name, text in value.insert_headers : name if !can(regex("^[a-zA-Z0-9._$-]{1,64}$", name)) || length(text) < 1 || length(text) > 255]) > 0]) == 0
+    error_message = "rules[*].insert_headers do not work with action block. Names have 1 to 64 letters, digits and . _ $ -, and values 1 to 255 characters. Invalid keys: ${join(", ", [for key, value in var.rules : key if value.action == "block" && length(value.insert_headers) > 0 || length([for name, text in value.insert_headers : name if !can(regex("^[a-zA-Z0-9._$-]{1,64}$", name)) || length(text) < 1 || length(text) > 255]) > 0])}."
+  }
+
+  validation {
+    condition     = length([for key, value in var.rules : key if length([for condition in value.conditions : condition if !contains(["path", "query", "method", "body", "cookies", "ja4", "ip", "country", "label", "asn"], condition.field) && !can(regex("^(header|query):[A-Za-z0-9_.-]+$", condition.field)) || !contains(["equals", "starts_with", "ends_with", "contains", "contains_word", "regex", "larger_than", "sql_injection", "cross_site_scripting"], condition.compare)]) > 0]) == 0
+    error_message = "rules[*].conditions need field path, query, query:<name>, method, body, cookies, header:<name>, ja4, ip, country, label or asn, and a compare from the README. Invalid keys: ${join(", ", [for key, value in var.rules : key if length([for condition in value.conditions : condition if !contains(["path", "query", "method", "body", "cookies", "ja4", "ip", "country", "label", "asn"], condition.field) && !can(regex("^(header|query):[A-Za-z0-9_.-]+$", condition.field)) || !contains(["equals", "starts_with", "ends_with", "contains", "contains_word", "regex", "larger_than", "sql_injection", "cross_site_scripting"], condition.compare)]) > 0])}."
   }
 
   validation {
@@ -275,8 +313,8 @@ variable "rules" {
   }
 
   validation {
-    condition     = length([for key, value in var.rules : key if length([for condition in value.conditions : condition if contains(["ip", "country", "label", "asn"], condition.field) && condition.compare != "equals"]) > 0]) == 0
-    error_message = "rules[*].conditions with ip, country, label and asn work only with compare equals. Invalid keys: ${join(", ", [for key, value in var.rules : key if length([for condition in value.conditions : condition if contains(["ip", "country", "label", "asn"], condition.field) && condition.compare != "equals"]) > 0])}."
+    condition     = length([for key, value in var.rules : key if length([for condition in value.conditions : condition if contains(["ip", "country", "label", "asn"], condition.field) && condition.compare != "equals" || condition.field == "ja4" && contains(["sql_injection", "cross_site_scripting"], condition.compare)]) > 0]) == 0
+    error_message = "rules[*].conditions with ip, country, label and asn work only with compare equals, and ja4 not with sql_injection and cross_site_scripting. Invalid keys: ${join(", ", [for key, value in var.rules : key if length([for condition in value.conditions : condition if contains(["ip", "country", "label", "asn"], condition.field) && condition.compare != "equals" || condition.field == "ja4" && contains(["sql_injection", "cross_site_scripting"], condition.compare)]) > 0])}."
   }
 
   validation {
@@ -332,11 +370,12 @@ variable "own_rules_capacity" {
 }
 
 variable "rule_groups" {
-  description = "Rule groups that exist already, such as one of AWS Marketplace or of your security team, by a label: arn, priority from 500 to 9999 (after the rules of this module), and count_only."
+  description = "Rule groups that exist already, such as one of AWS Marketplace or of your security team, by a label: arn, priority from 500 to 9999 (after the rules of this module), count_only, and actions, which changes single rules, such as { BadBots = \"count\" }."
   type = map(object({
     arn        = string
     priority   = number
     count_only = optional(bool, false)
+    actions    = optional(map(string), {})
   }))
   default  = {}
   nullable = false
@@ -349,6 +388,11 @@ variable "rule_groups" {
   validation {
     condition     = length(distinct([for group in values(var.rule_groups) : group.priority])) == length(var.rule_groups)
     error_message = "rule_groups have the same priority twice."
+  }
+
+  validation {
+    condition     = length([for key, value in var.rule_groups : key if length([for action in values(value.actions) : action if !contains(["count", "allow", "block", "captcha", "challenge"], action)]) > 0]) == 0
+    error_message = "rule_groups[*].actions must map the name of a rule to count, allow, block, captcha or challenge. Invalid keys: ${join(", ", [for key, value in var.rule_groups : key if length([for action in values(value.actions) : action if !contains(["count", "allow", "block", "captcha", "challenge"], action)]) > 0])}."
   }
 }
 
@@ -364,11 +408,13 @@ variable "client_ip_header" {
 }
 
 variable "block_page" {
-  description = "Answer for requests that your own rules block, in place of the empty 403 of AWS: status, content_type TEXT_HTML, TEXT_PLAIN or APPLICATION_JSON, and body."
+  description = "Answer for requests that your own rules block, in place of the empty 403 of AWS: status, content_type TEXT_HTML, TEXT_PLAIN or APPLICATION_JSON, body, and headers, such as { Retry-After = \"60\" }. for_default_action = true sends it also when default_action blocks."
   type = object({
-    status       = optional(number, 403)
-    content_type = optional(string, "TEXT_HTML")
-    body         = string
+    status             = optional(number, 403)
+    content_type       = optional(string, "TEXT_HTML")
+    body               = string
+    headers            = optional(map(string), {})
+    for_default_action = optional(bool, false)
   })
   default = null
 
@@ -376,10 +422,20 @@ variable "block_page" {
     condition     = try(var.block_page == null ? true : var.block_page.status >= 200 && var.block_page.status <= 599 && contains(["TEXT_HTML", "TEXT_PLAIN", "APPLICATION_JSON"], var.block_page.content_type) && length(var.block_page.body) >= 1 && length(var.block_page.body) <= 4096, false)
     error_message = "block_page needs a status from 200 to 599, content_type TEXT_HTML, TEXT_PLAIN or APPLICATION_JSON, and a body of 1 to 4096 characters."
   }
+
+  validation {
+    condition     = var.block_page == null ? true : length([for name, text in var.block_page.headers : name if lower(name) == "content-type" || !can(regex("^[a-zA-Z0-9._$-]{1,64}$", name)) || length(text) < 1 || length(text) > 255]) == 0
+    error_message = "block_page.headers need names of 1 to 64 letters, digits and . _ $ -, but not content-type, and values of 1 to 255 characters."
+  }
+
+  validation {
+    condition     = var.block_page == null ? true : !var.block_page.for_default_action || var.default_action == "block"
+    error_message = "block_page.for_default_action needs default_action = \"block\"."
+  }
 }
 
 variable "body_limit_kb" {
-  description = "How much of a body WAF looks at, for CloudFront, API Gateway and Cognito: 16, 32, 48 or 64. PAID above 16 until 2027-01-31. An application load balancer has 8, which the provider cannot change yet."
+  description = "How much of a body WAF looks at, for CloudFront, API Gateway, Cognito and Verified Access: 16, 32, 48 or 64. PAID above 16 until 2027-01-31. An application load balancer has 8, which the provider cannot change yet."
   type        = number
   default     = 16
   nullable    = false
@@ -402,6 +458,37 @@ variable "token_domains" {
   }
 }
 
+variable "token_valid_seconds" {
+  description = "How long a visitor who solved a captcha, or whose browser passed a challenge, is not asked again. Null is 300 seconds, the value of AWS. captcha takes 60 to 259200 and challenge 300 to 259200. It counts for all rules of the web ACL."
+  type = object({
+    captcha   = optional(number, null)
+    challenge = optional(number, null)
+  })
+  default  = {}
+  nullable = false
+
+  validation {
+    condition     = alltrue([for entry in [[var.token_valid_seconds.captcha, 60], [var.token_valid_seconds.challenge, 300]] : entry[0] == null ? true : entry[0] >= entry[1] && entry[0] <= 259200 && floor(entry[0]) == entry[0]])
+    error_message = "token_valid_seconds.captcha must be a whole number from 60 to 259200, and challenge from 300 to 259200. Got ${jsonencode(var.token_valid_seconds)}."
+  }
+}
+
+variable "hidden_data" {
+  description = "Data that WAF never shows, not in logs and not in the sampled requests, by a label, at most 26. field is header, cookie or query_argument with their names in keys, or query or body for all of it. hash = true writes a hash in place of REDACTED, so that equal values can still be found. Less data also makes it harder to find out why a request was blocked."
+  type = map(object({
+    field = string
+    keys  = optional(set(string), [])
+    hash  = optional(bool, false)
+  }))
+  default  = {}
+  nullable = false
+
+  validation {
+    condition     = length(var.hidden_data) <= 26 && length([for key, value in var.hidden_data : key if !contains(["header", "cookie", "query_argument", "query", "body"], value.field) || contains(["query", "body"], value.field) != (length(value.keys) == 0) || length(value.keys) > 100 || length([for name in value.keys : name if length(trimspace(name)) < 1 || length(name) > 64]) > 0]) == 0
+    error_message = "hidden_data takes at most 26 entries. field must be header, cookie or query_argument with 1 to 100 keys of at most 64 characters, or query or body without keys. Got ${jsonencode(var.hidden_data)}."
+  }
+}
+
 variable "captcha_key_domains" {
   description = "Domains where your own page shows the captcha with JavaScript. Makes the key in the output captcha_api_key."
   type        = set(string)
@@ -415,7 +502,7 @@ variable "captcha_key_domains" {
 }
 
 variable "logs" {
-  description = "Log of the requests, off by default: set create = true. It goes to a new log group with retention_in_days (3), or to destination, as { arn }: a bucket or Firehose stream with a name that starts with aws-waf-logs-. actions keeps only these results, such as [\"BLOCK\", \"COUNT\"]. hidden_headers are not written; authorization and cookie are hidden by default. hide_query also hides the query."
+  description = "Log of the requests, off by default: set create = true. It goes to a new log group with retention_in_days (3), or to destination, as { arn }: a bucket or Firehose stream with a name that starts with aws-waf-logs-. actions keeps only these results, such as [\"BLOCK\", \"COUNT\"]. hidden_headers are not written; authorization and cookie are hidden by default. hide_query also hides the query, and hide_path the path. labels also keeps requests with one of these full names of a label, such as awswaf:managed:aws:bot-control:bot:verified."
   type = object({
     create            = optional(bool, false)
     retention_in_days = optional(number, 3)
@@ -423,6 +510,8 @@ variable "logs" {
     actions           = optional(set(string), [])
     hidden_headers    = optional(set(string), ["authorization", "cookie"])
     hide_query        = optional(bool, false)
+    hide_path         = optional(bool, false)
+    labels            = optional(set(string), [])
   })
   default  = {}
   nullable = false
@@ -440,6 +529,11 @@ variable "logs" {
   validation {
     condition     = length(setsubtract(var.logs.actions, ["ALLOW", "BLOCK", "COUNT", "CAPTCHA", "CHALLENGE", "EXCLUDED_AS_COUNT"])) == 0
     error_message = "logs.actions must be ALLOW, BLOCK, COUNT, CAPTCHA, CHALLENGE or EXCLUDED_AS_COUNT."
+  }
+
+  validation {
+    condition     = alltrue([for label in var.logs.labels : can(regex("^[0-9A-Za-z_:-]+$", label)) && length(label) <= 1024 && strcontains(label, ":")])
+    error_message = "logs.labels must be full names of labels with their prefix, such as awswaf:managed:aws:bot-control:bot:verified. Got ${join(", ", var.logs.labels)}."
   }
 }
 

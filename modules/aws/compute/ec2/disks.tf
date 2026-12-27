@@ -24,19 +24,20 @@ resource "terraform_data" "disks" {
 resource "aws_ebs_volume" "this" {
   for_each = local.single_disks
 
-  availability_zone = terraform_data.disks[0].output.zone
-  encrypted         = true
-  kms_key_id        = terraform_data.disks[0].output.key == "aws_key" ? null : terraform_data.disks[0].output.key
-  size              = each.value.size
-  type              = each.value.type
-  iops              = each.value.iops
-  throughput        = each.value.throughput
-  snapshot_id       = each.value.snapshot_id
-  final_snapshot    = var.single.final_snapshots
-  tags              = merge(local.tags, { Name = "${local.rendered_name}-${each.key}" })
+  availability_zone          = terraform_data.disks[0].output.zone
+  encrypted                  = true
+  kms_key_id                 = terraform_data.disks[0].output.key == "aws_key" ? null : terraform_data.disks[0].output.key
+  size                       = each.value.size
+  type                       = each.value.type
+  iops                       = each.value.iops
+  throughput                 = each.value.throughput
+  snapshot_id                = each.value.snapshot_id
+  volume_initialization_rate = each.value.initialization_rate
+  final_snapshot             = var.single.final_snapshots
+  tags                       = merge(local.tags, { Name = "${local.rendered_name}-${each.key}" })
 
   lifecycle {
-    ignore_changes = [snapshot_id]
+    ignore_changes = [snapshot_id, volume_initialization_rate]
   }
 }
 

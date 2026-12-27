@@ -29,6 +29,14 @@ locals {
   image_id        = var.image.id != null ? var.image.id : one(data.aws_ssm_parameter.image[*].insecure_value)
   image_owners    = concat(["self", "amazon", "aws-marketplace"], var.image.owner_id[*])
 
+  cpu_switches = {
+    for name in ["nested_virtualization", "sev_snp"] : name =>
+    var.cpu_options == null ? null : var.cpu_options[name] == null ? null : var.cpu_options[name] ? "enabled" : "disabled"
+  }
+
+  metadata_ipv6 = var.metadata.ipv6 == null ? null : var.metadata.ipv6 ? "enabled" : "disabled"
+  primary_ipv6  = try(var.ipv6.primary, false) ? true : null
+
   disk_limits = {
     gp3 = { min_size = 1, max_size = 65536, min_iops = 3000, max_iops = 80000, iops_per_gib = 500 }
     io2 = { min_size = 4, max_size = 65536, min_iops = 100, max_iops = 256000, iops_per_gib = 1000 }

@@ -25,7 +25,7 @@ resource "aws_scheduler_schedule" "this" {
   target {
     arn      = local.target_arns[each.key]
     role_arn = local.role_arn
-    input    = each.value.target.input
+    input    = local.inputs[each.key]
 
     retry_policy {
       maximum_event_age_in_seconds = each.value.retry.max_age_seconds

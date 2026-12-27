@@ -43,6 +43,20 @@ run "setup" {
   }
 }
 
+run "setup_vpc" {
+  state_key = "vpc"
+
+  module {
+    source = "../../../network/vpc"
+  }
+
+  variables {
+    cidr_block = "10.90.0.0/24"
+    encryption = "aws_key"
+    subnets    = { tasks = { type = "isolated", cidr_blocks = { us-east-1a = "10.90.0.0/28" } } }
+  }
+}
+
 run "stream" {
   state_key = "stream"
 
@@ -61,6 +75,32 @@ run "stream" {
   assert {
     condition     = startswith(output.arn, "arn:aws:pipes:us-east-1:") && aws_pipes_pipe.this.source_parameters[0].kinesis_stream_parameters[0].batch_size == 10
     error_message = "AWS must start a pipe from a stream, with the rights of its role."
+  }
+}
+
+run "task" {
+  state_key = "task"
+
+  variables {
+    name         = "task"
+    encryption   = "aws_key"
+    event_source = { arn = run.setup.source_arn }
+
+    target = {
+      arn = run.setup.cluster_arn
+
+      task = {
+        task_definition_arn = run.setup.task_definition_arn
+        subnet_ids          = run.setup_vpc.subnet_ids["tasks"]
+        propagate_tags      = true
+        managed_tags        = true
+      }
+    }
+  }
+
+  assert {
+    condition     = startswith(output.arn, "arn:aws:pipes:us-east-1:") && aws_pipes_pipe.this.target_parameters[0].ecs_task_parameters[0].propagate_tags == "TASK_DEFINITION" && aws_pipes_pipe.this.target_parameters[0].ecs_task_parameters[0].enable_ecs_managed_tags
+    error_message = "AWS must accept a task with its tags, and the rights of the role."
   }
 }
 

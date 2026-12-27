@@ -92,15 +92,42 @@ resource "aws_backup_selection" "this" {
   not_resources = each.value.except
 
   dynamic "condition" {
-    for_each = length(each.value.tags) > 0 ? [each.value.tags] : []
+    for_each = length(each.value.tags) + length(each.value.tags_like) + length(each.value.except_tags) + length(each.value.except_tags_like) > 0 ? [each.value] : []
 
     content {
       dynamic "string_equals" {
-        for_each = condition.value
+        for_each = condition.value.tags
 
         content {
           key   = "aws:ResourceTag/${string_equals.key}"
           value = string_equals.value
+        }
+      }
+
+      dynamic "string_like" {
+        for_each = condition.value.tags_like
+
+        content {
+          key   = "aws:ResourceTag/${string_like.key}"
+          value = string_like.value
+        }
+      }
+
+      dynamic "string_not_equals" {
+        for_each = condition.value.except_tags
+
+        content {
+          key   = "aws:ResourceTag/${string_not_equals.key}"
+          value = string_not_equals.value
+        }
+      }
+
+      dynamic "string_not_like" {
+        for_each = condition.value.except_tags_like
+
+        content {
+          key   = "aws:ResourceTag/${string_not_like.key}"
+          value = string_not_like.value
         }
       }
     }

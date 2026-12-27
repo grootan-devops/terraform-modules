@@ -22,6 +22,15 @@ provider "aws" {
   }
 }
 
+provider "aws" {
+  alias  = "partner"
+  region = "us-east-1"
+
+  assume_role {
+    role_arn = "arn:aws:iam::123456789012:role/terraform"
+  }
+}
+
 module "detective_admin" {
   source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/detective?ref=<version>"
   providers = { aws = aws.management }
@@ -55,4 +64,18 @@ module "detective" {
   }
 
   depends_on = [module.detective_admin]
+}
+
+module "detective_partner" {
+  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/detective?ref=<version>"
+  providers = { aws = aws.partner }
+
+  application = "partner"
+  environment = "prod"
+  name        = "graph"
+
+  enabled                = false
+  accept_invitation_from = { graph_arn = module.detective.arn }
+
+  depends_on = [module.detective]
 }

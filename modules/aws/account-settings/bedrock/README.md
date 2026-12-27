@@ -370,8 +370,8 @@ does not use.
 
 The code: [`examples/main.tf`](examples/main.tf).
 
-Every input but `role`, which does not go together with `managed_policy_arns` and `permissions_boundary_arn`. A second call logs the calls in
-Ireland. IDs are placeholders: take the guardrail from [`ai/bedrock`](../../ai/bedrock).
+The first call has every input but `role`, which does not go together with `managed_policy_arns` and `permissions_boundary_arn`. The second one
+logs the calls in Ireland, with the key of AWS and your own `role`, which must have the rights shown there. IDs are placeholders: take the guardrail from [`ai/bedrock`](../../ai/bedrock).
 
 ## Inputs Specification
 

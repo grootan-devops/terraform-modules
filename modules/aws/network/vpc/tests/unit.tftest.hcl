@@ -149,7 +149,7 @@ run "defaults_network" {
   }
 
   assert {
-    condition     = alltrue([for subnet in aws_subnet.this : !subnet.map_public_ip_on_launch && !subnet.assign_ipv6_address_on_creation])
+    condition     = alltrue([for subnet in aws_subnet.this : !subnet.map_public_ip_on_launch && !subnet.assign_ipv6_address_on_creation && subnet.private_dns_hostname_type_on_launch == "ip-name" && !subnet.enable_resource_name_dns_a_record_on_launch && !subnet.enable_resource_name_dns_aaaa_record_on_launch])
     error_message = "No subnet may give addresses by itself, also not a public one."
   }
 
@@ -1158,7 +1158,7 @@ run "null_fields" {
     alarms            = { create = null, sns_topic_arn = null, disabled = null, thresholds = null }
 
     subnets = {
-      app = { type = "private", cidr_blocks = { us-east-1a = "10.20.16.0/20" }, ipv6_subnet_numbers = null, assign_public_ipv4 = null, assign_ipv6 = null, route_table_per_zone = null, cidr_reservations = null, tags = null }
+      app = { type = "private", cidr_blocks = { us-east-1a = "10.20.16.0/20" }, ipv6_subnet_numbers = null, assign_public_ipv4 = null, assign_ipv6 = null, resource_name_dns = null, route_table_per_zone = null, cidr_reservations = null, tags = null }
     }
   }
 
@@ -2907,5 +2907,27 @@ run "flow_logs_firehose_own_role" {
   assert {
     condition     = length(module.flow_log_firehose_role) == 0 && aws_flow_log.this["firehose"].iam_role_arn == "arn:aws:iam::111122223333:role/own"
     error_message = "The delivery must use the role of the caller, and the module must create none."
+  }
+}
+
+run "names_from_the_id" {
+  command = plan
+
+  variables {
+    ipv6 = { enabled = true }
+    subnets = {
+      app  = { type = "private", cidr_blocks = { us-east-1a = "10.20.16.0/20" }, ipv6_subnet_numbers = { us-east-1a = 1 }, resource_name_dns = true }
+      pods = { type = "private", cidr_blocks = { us-east-1a = "10.20.32.0/20" }, resource_name_dns = true }
+    }
+  }
+
+  assert {
+    condition     = alltrue([for subnet in aws_subnet.this : subnet.private_dns_hostname_type_on_launch == "resource-name" && subnet.enable_resource_name_dns_a_record_on_launch])
+    error_message = "resource_name_dns must reach both subnets."
+  }
+
+  assert {
+    condition     = aws_subnet.this["app/us-east-1a"].enable_resource_name_dns_aaaa_record_on_launch && !aws_subnet.this["pods/us-east-1a"].enable_resource_name_dns_aaaa_record_on_launch
+    error_message = "Only a tier with IPv6 has AAAA records."
   }
 }

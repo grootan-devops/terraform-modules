@@ -147,7 +147,8 @@ resource "aws_bedrockagentcore_harness" "this" {
       for_each = var.memory == null ? [] : [true]
 
       content {
-        arn = local.memory_arn
+        arn            = local.memory_arn
+        messages_count = var.memory.messages
 
         dynamic "retrieval_config" {
           for_each = local.memory_search

@@ -447,3 +447,71 @@ run "alarms_threshold_fails" {
 
   expect_failures = [var.alarms]
 }
+
+run "fixed_ips" {
+  command = plan
+
+  variables {
+    ip_type   = "dualstack"
+    fixed_ips = { eu-west-1a = { ipv4 = "10.0.10.10", ipv6 = "2001:db8::10" }, eu-west-1b = { ipv4 = "10.0.11.10" } }
+  }
+
+  assert {
+    condition     = aws_efs_mount_target.this["eu-west-1a"].ip_address == "10.0.10.10" && aws_efs_mount_target.this["eu-west-1a"].ipv6_address == "2001:db8::10" && aws_efs_mount_target.this["eu-west-1b"].ip_address == "10.0.11.10"
+    error_message = "Each entrance must have its own address."
+  }
+}
+
+run "fixed_ips_ipv6_only" {
+  command = plan
+
+  variables {
+    ip_type   = "ipv6"
+    fixed_ips = { eu-west-1a = { ipv4 = null, ipv6 = "2001:db8::10" } }
+  }
+
+  assert {
+    condition     = aws_efs_mount_target.this["eu-west-1a"].ipv6_address == "2001:db8::10"
+    error_message = "An entrance with only IPv6 must take its address."
+  }
+}
+
+run "fixed_ips_zone_fails" {
+  command = plan
+
+  variables {
+    fixed_ips = { eu-west-1c = { ipv4 = "10.0.10.10" } }
+  }
+
+  expect_failures = [var.fixed_ips]
+}
+
+run "fixed_ips_address_fails" {
+  command = plan
+
+  variables {
+    fixed_ips = { eu-west-1a = { ipv4 = "10.0.10.300" } }
+  }
+
+  expect_failures = [var.fixed_ips]
+}
+
+run "fixed_ips_empty_fails" {
+  command = plan
+
+  variables {
+    fixed_ips = { eu-west-1a = {} }
+  }
+
+  expect_failures = [var.fixed_ips]
+}
+
+run "fixed_ips_type_fails" {
+  command = plan
+
+  variables {
+    fixed_ips = { eu-west-1a = { ipv6 = "2001:db8::10" } }
+  }
+
+  expect_failures = [var.fixed_ips]
+}

@@ -113,7 +113,7 @@ locals {
         [length(item.vpc_lattice) > 0],
         [for hook in values(item.release.hooks) : hook.pause == null],
       ))
-      release_minutes = 30 + coalesce(item.release.keep_old_minutes, 10) + local.release_steps[label] * coalesce(item.release.wait_minutes, contains(["canary", "linear"], item.release.type) ? 10 : 0) + (item.release.type == "rolling" ? 0 : 30) + (anytrue([for balancer in values(item.load_balancers) : try(strcontains(balancer.release.listener_rule_arn, ":listener/net/"), false)]) ? 10 * (local.release_steps[label] + 1) : 0) + sum(concat([0], [for hook in values(item.release.hooks) : (hook.pause == null ? 60 : hook.pause.timeout_minutes) * sum([for stage in hook.stages : contains(["before_traffic", "during_traffic"], stage) ? local.release_steps[label] : 1])]))
+      release_minutes = 30 + coalesce(item.release.keep_old_minutes, 10) + local.release_steps[label] * coalesce(item.release.wait_minutes, contains(["canary", "linear"], item.release.type) ? 10 : 0) + (item.release.type == "rolling" ? 0 : 30) + (anytrue([for balancer in values(item.load_balancers) : balancer.release != null]) ? 10 * (local.release_steps[label] + 1) : 0) + sum(concat([0], [for hook in values(item.release.hooks) : (hook.pause == null ? 60 : hook.pause.timeout_minutes) * sum([for stage in hook.stages : contains(["before_traffic", "during_traffic"], stage) ? local.release_steps[label] : 1])]))
     }
   }
 

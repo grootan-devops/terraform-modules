@@ -176,6 +176,8 @@ module "stock_pipe" {
     task = {
       task_definition_arn = "arn:aws:ecs:${local.region}:${local.account_id}:task-definition/shop-prod-stock-report"
       count               = 1
+      propagate_tags      = true
+      managed_tags        = true
       launch_type         = "FARGATE"
       subnet_ids          = ["subnet-0a1b2c3d4e5f60718", "subnet-0a1b2c3d4e5f60719"]
       security_group_ids  = ["sg-0a1b2c3d4e5f60718"]

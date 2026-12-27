@@ -11,6 +11,7 @@ resource "aws_lambda_layer_version" "this" {
   s3_bucket                = try(each.value.s3.bucket, null)
   s3_key                   = try(each.value.s3.key, null)
   s3_object_version        = try(each.value.s3.version, null)
+  skip_destroy             = each.value.keep_old_versions
 
   lifecycle {
     create_before_destroy = true
@@ -26,4 +27,5 @@ resource "aws_lambda_layer_version_permission" "this" {
   action          = "lambda:GetLayerVersion"
   principal       = each.value.principal
   organization_id = each.value.organization_id
+  skip_destroy    = var.layers[each.value.label].keep_old_versions
 }

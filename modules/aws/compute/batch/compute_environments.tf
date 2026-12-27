@@ -27,6 +27,14 @@ resource "aws_launch_template" "this" {
     }
   }
 
+  dynamic "monitoring" {
+    for_each = each.value.detailed_monitoring ? [true] : []
+
+    content {
+      enabled = true
+    }
+  }
+
   dynamic "tag_specifications" {
     for_each = toset(["instance", "volume"])
 

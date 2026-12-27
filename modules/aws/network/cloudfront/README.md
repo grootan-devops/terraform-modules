@@ -143,9 +143,24 @@ Checked with provider 6.75.0 on 2026-12-25.
 | --- | --- | --- |
 | Remove copies after a release | `aws cloudfront create-invalidation --distribution-id <id> --paths "/*"` in your pipeline | New file names are better |
 | Fixed monthly plans of CloudFront | Console | |
-| Approval for `static_ips` | Ask in the console, **Static IPs**. AWS needs up to two days | Before the first apply. Not confirmed: if AWS refuses the list for a site with IPv6, set `ipv6 = false` |
+| Approval for `static_ips` | Ask in the console, **Static IPs**. AWS needs up to two days | Before the first apply |
+| Fixed addresses with IPv6 | Make a list of the type **Dualstack** in the console | Then set `static_ips = { existing = { id } }`. The provider cannot choose the type. AWS refuses a list with only IPv4 for a site with IPv6, so set `ipv6 = false` for a list of the module. Not confirmed: which type AWS takes when nobody chooses one |
 
-Left out because AWS calls it old: origin access identities (`aws_cloudfront_origin_access_identity`), `forwarded_values`, signers by account, logs to a bucket with ACL, and TLS below 1.2.
+### Not covered
+
+| Left out | Reason |
+| --- | --- |
+| Origin access identities (`aws_cloudfront_origin_access_identity`, `s3_origin_config`) | Old. The module signs requests to a bucket with an origin access control |
+| `forwarded_values`, and `default_ttl`, `min_ttl`, `max_ttl` of a rule | Old, and without effect next to a cache policy. `cache_policies` has the times |
+| Signers by account (`trusted_signers`) | Old. AWS recommends key groups: `key_groups` |
+| `logging_config` | The old logs to a bucket with ACL. `logs` uses the new ones |
+| `iam_certificate_id`, TLS below 1.2 | Certificates in IAM do not renew. Use `security/acm` |
+| `smooth_streaming` | Only for video in the old Smooth Streaming format of Microsoft |
+| `xss_protection` | Browsers of today ignore this header. Use `content_security_policy` |
+| `query_arg_profiles` | The address would choose the key for `field_encryption`. The rule for the path chooses it here |
+| `wait_for_deployment` of tenants and connection groups | The apply always waits, so that what comes next can use them |
+| `max_batch_size` of the key value stores | 50 keys in one call is already the limit of AWS |
+| `active_trusted_key_groups` | Not a setting: AWS only shows there which key groups are in use |
 
 ## Security & Compliance Guardrails
 
@@ -200,9 +215,17 @@ Checked on 2026-12-25: no resource is deprecated in provider 6.75.0. The sandbox
 
 The code: [`examples/main.tf`](examples/main.tf).
 
-An app in a bucket, a private API, a function, a web ACL, own headers, redirects from a table, logs, alarms and DNS.
+| Call | Shows |
+| --- | --- |
+| `site` | An app in a bucket with a spare one, a private API, a function, a web ACL, own headers, redirects from a table, signed downloads, encrypted card numbers, logs, live logs, alarms and DNS |
+| `docs`, `docs_staging` | A change that 5 percent of the visitors see first. **Two steps:** apply without `rollout`, then add it |
+| `partners` | Only partners with a certificate of your CA get in, and a table of blocked certificates |
+| `fixed` | Fixed addresses for the firewalls of customers. **Paid by the hour**, and AWS must approve them first |
+| `portals` | One setup for many customers with own domains |
 
-These cannot be combined: `single_page_app` and pages for 403 or 404; `only` and `except` in `countries`; `staging` and `domain_names` or `rollout`; HTTP/3 (the default of `http_version`) and `client_certificates`, `rollout` or `staging`; `client_certificates` and `http = "allow"`; `rollout` and `complete_seconds`; `functions` and the viewer events of `lambda_functions` in the same rule; `multi_tenant` and the inputs that say "only for type standard".
+`extra_metrics` and `realtime_logs` of `site` are paid too. Leave out what you do not need.
+
+These cannot be combined: a list with only IPv4 in `static_ips` and `ipv6 = true`; `single_page_app` and pages for 403 or 404; `only` and `except` in `countries`; `staging` and `domain_names` or `rollout`; HTTP/3 (the default of `http_version`) and `client_certificates`, `rollout` or `staging`; `client_certificates` and `http = "allow"`; `rollout` and `complete_seconds`; `functions` and the viewer events of `lambda_functions` in the same rule; `multi_tenant` and the inputs that say "only for type standard".
 
 ## Inputs Specification
 
@@ -241,7 +264,7 @@ These cannot be combined: `single_page_app` and pages for 403 or 404; `only` and
 | `client_certificates` | `{ bucket, key, region = "us-east-1", version, trust_store = { id }, mode = "required", show_ca_names = false, allow_expired = false }`. Needs `http_version = "http2"`. | `object({...})` | `null` | No |
 | `connection_function` | `{ code, comment, key_value_store }`. | `object({...})` | `null` | No |
 | `cache_tag_header` | Header with tags for copies. | `string` | `null` | No |
-| `static_ips` | `{ ip_count = 21, existing = { id } }`. **Paid by the hour for each address.** | `object({...})` | `null` | No |
+| `static_ips` | `{ ip_count = 21, existing = { id } }`. **Paid by the hour for each address.** Set `ipv6 = false` with it. | `object({...})` | `null` | No |
 | `staging` | This is the test copy of another site. Needs `http_version = "http2"`. | `bool` | `false` | No |
 | `rollout` | `{ staging_domain_name, percent = 5, header, value, sticky_seconds, enabled = true }`. Needs `http_version = "http2"`. | `object({...})` | `null` | No |
 | `tenant_parameters` | Name to `{ required = true, default, description }`. | `map(object({...}))` | `{}` | No |

@@ -87,6 +87,23 @@ variable "locations" {
   }
 }
 
+variable "database_creators" {
+  description = "Who may make databases in the catalog of this account, by a label: the ARN of a role, user or group of this account, such as a job that makes its own databases. Who makes a database may do everything with it. For a database in a guarded folder the role must also be in creators of the location."
+  type        = map(string)
+  default     = {}
+  nullable    = false
+
+  validation {
+    condition     = alltrue([for label, who in var.database_creators : can(regex("^[a-z][a-z0-9-]*$", label)) && can(regex("^(arn:aws[a-z-]*:iam::[0-9]{12}:((role|user)/.+|saml-provider/[^:]+:(user|group)/.+)|arn:aws[a-z-]*:identitystore:::group/.+)$", who))])
+    error_message = "database_creators must be ARNs of IAM roles or users, or of groups of IAM Identity Center, with labels of lowercase letters, digits and -."
+  }
+
+  validation {
+    condition     = length(distinct(values(var.database_creators))) == length(var.database_creators)
+    error_message = "database_creators names the same role, user or group twice."
+  }
+}
+
 variable "location_role" {
   description = "Role with which Lake Formation reads and writes the locations. The module makes one with only these folders and keys. role = { arn } uses your own. managed_policy_arns and permissions_boundary_arn are for the role of the module. Another role registers the locations again."
   type = object({

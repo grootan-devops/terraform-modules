@@ -24,8 +24,9 @@ resource "aws_bedrockagentcore_oauth2_credential_provider" "this" {
 
   oauth2_provider_config {
     custom_oauth2_provider_config {
-      client_id            = each.value.client_id
-      client_secret_source = "EXTERNAL"
+      client_id                    = each.value.client_id
+      client_secret_source         = "EXTERNAL"
+      client_authentication_method = each.value.client_authentication
 
       client_secret_config {
         secret_id = each.value.secret_arn

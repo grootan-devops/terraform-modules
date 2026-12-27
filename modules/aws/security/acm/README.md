@@ -89,7 +89,12 @@ Checked with provider 6.75.0 on 2026-12-24.
 | Validation through CloudFront (HTTP) | CloudFront does it itself | |
 | ACME endpoints | Console or CLI | |
 
-Not covered: your own imported certificate, because its private key would have to pass through Terraform.
+### Not covered
+
+| Left out | Reason |
+| --- | --- |
+| Your own imported certificate: `certificate_body`, `certificate_chain`, `private_key`, `private_key_wo`, `private_key_wo_version` | Its private key would have to pass through Terraform, and [AWS does not renew it](https://docs.aws.amazon.com/acm/latest/userguide/import-certificate.html) |
+| Routing of the validation records: `set_identifier`, `health_check_id` and `weighted_routing_policy`, `failover_routing_policy`, `latency_routing_policy`, `geolocation_routing_policy`, `geoproximity_routing_policy`, `cidr_routing_policy`, `multivalue_answer_routing_policy` | AWS must always see the same answer. For your own records use [`network/route53/zone`](../../network/route53/zone/README.md) |
 
 ## Security & Compliance Guardrails
 
@@ -134,7 +139,10 @@ Checked on 2026-12-24: no resource is deprecated in provider 6.75.0, and ACM is 
 
 The code: [`examples/main.tf`](examples/main.tf).
 
-A certificate for names in two zones, one for CloudFront, and one for a domain at another DNS service.
+- `certificate` is for names in two zones, with an alarm and alerts, and `cloudfront_certificate` is for CloudFront in us-east-1.
+- `partner_certificate` is for a domain at another DNS service.
+- `mail_certificate` is proved by a mail to the owner of `example.org`. **Only for a domain whose DNS you cannot change:** AWS ends this during 2027.
+- `internal_certificate` comes from your own AWS Private CA, for a name that exists only inside your networks.
 
 These cannot be combined: `zone_id` with `dns_elsewhere`, `email` or `private_ca`; `exportable` and `private_ca`; `email_domain` without `email`.
 

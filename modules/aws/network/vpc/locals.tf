@@ -25,6 +25,7 @@ locals {
         ipv6_subnet_number = lookup(subnet.ipv6_subnet_numbers, zone, null)
         assign_public_ipv4 = subnet.assign_public_ipv4
         assign_ipv6        = subnet.assign_ipv6
+        resource_name_dns  = subnet.resource_name_dns
         route_table        = subnet.route_table_per_zone ? "${tier}-${zone}" : tier
         tags               = subnet.tags
       }

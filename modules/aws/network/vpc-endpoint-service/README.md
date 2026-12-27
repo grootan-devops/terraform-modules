@@ -199,7 +199,8 @@ other Region from which at least one endpoint is connected, per hour. Consumers 
 The code: [`examples/main.tf`](examples/main.tf).
 
 Provider and consumer in one account: two VPCs, an internal Network Load Balancer, an encrypted topic, the service with
-every input, and the consumer endpoint that it accepts.
+every input that fits a Network Load Balancer, and the consumer endpoint that it accepts. `firewall_service` is a second
+service, for the Gateway Load Balancer of a firewall.
 
 **Replace** `Z0123456789ABCDEFGHIJ` with the ID of your public zone, `orders.example.com` with your domain and
 `444455556666` with the consumer account.

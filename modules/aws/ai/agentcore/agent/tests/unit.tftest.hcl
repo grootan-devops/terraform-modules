@@ -571,6 +571,21 @@ run "memory_for_messages_only" {
   }
 }
 
+run "memory_with_the_last_messages" {
+  command   = apply
+  state_key = "memory_with_the_last_messages"
+
+  variables {
+    memory      = { messages = 24 }
+    kms_key_arn = "arn:aws:kms:us-east-1:111122223333:key/11111111-1111-4111-8111-111111111111"
+  }
+
+  assert {
+    condition     = aws_bedrockagentcore_harness.this[0].memory[0].agentcore_memory_configuration[0].messages_count == 24
+    error_message = "The harness must get as many messages as you say."
+  }
+}
+
 run "memory_with_strategies" {
   command   = apply
   state_key = "memory"
@@ -1166,6 +1181,20 @@ run "evaluation_with_own_role_and_log_group" {
   }
 }
 
+run "evaluation_of_own_traces" {
+  command   = apply
+  state_key = "evaluation_of_own_traces"
+
+  variables {
+    evaluation = { online = { builtin = ["Builtin.Helpfulness"], log_group_names = ["/shop-prod/runs"], service_name = "shop-prod" } }
+  }
+
+  assert {
+    condition     = aws_bedrockagentcore_online_evaluation_config.this[0].data_source_config[0].cloudwatch_logs[0].service_names == tolist(["shop-prod"]) && aws_bedrockagentcore_online_evaluation_config.this[0].data_source_config[0].cloudwatch_logs[0].log_group_names == tolist(["/shop-prod/runs"])
+    error_message = "Traces of your own app must be found by the name in them."
+  }
+}
+
 run "logs_of_the_memory" {
   command   = apply
   state_key = "logs_of_the_memory"
@@ -1236,12 +1265,13 @@ run "more_rights_for_the_role" {
   state_key = "more_rights_for_the_role"
 
   variables {
+    inline_policies          = { orders = jsonencode({ Version = "2012-10-17", Statement = [{ Effect = "Allow", Action = ["dynamodb:GetItem"], Resource = "arn:aws:dynamodb:us-east-1:111122223333:table/orders" }] }) }
     managed_policy_arns      = ["arn:aws:iam::111122223333:policy/orders"]
     permissions_boundary_arn = "arn:aws:iam::111122223333:policy/boundary"
   }
 
   assert {
-    condition     = length(module.role) == 1
+    condition     = length(module.role) == 1 && keys(local.role_policies) == ["orders", "run-agent"] && jsondecode(local.role_policies.orders.json).Statement[0].Action[0] == "dynamodb:GetItem"
     error_message = "The role must take more policies and a boundary."
   }
 }
@@ -1279,6 +1309,7 @@ run "null_inputs" {
     encryption               = null
     type                     = null
     managed_policy_arns      = null
+    inline_policies          = null
     logs                     = { create = null, types = null, retention_in_days = null }
     alarms                   = null
   }
@@ -2677,6 +2708,95 @@ run "refuses_long_endpoint_text" {
   expect_failures = [var.endpoints]
 }
 
+run "refuses_messages_below_one" {
+  command   = plan
+  state_key = "refuses_messages_below_one"
+
+  variables {
+    memory      = { messages = 0 }
+    kms_key_arn = "arn:aws:kms:us-east-1:111122223333:key/11111111-1111-4111-8111-111111111111"
+  }
+
+  expect_failures = [var.memory]
+}
+
+run "refuses_service_name_without_log_group" {
+  command   = plan
+  state_key = "refuses_service_name_without_log_group"
+
+  variables {
+    evaluation = { online = { builtin = ["Builtin.Helpfulness"], service_name = "shop-prod" } }
+  }
+
+  expect_failures = [var.evaluation]
+}
+
+run "refuses_service_name_with_a_slash" {
+  command   = plan
+  state_key = "refuses_service_name_with_a_slash"
+
+  variables {
+    evaluation = { online = { builtin = ["Builtin.Helpfulness"], log_group_names = ["/shop-prod/runs"], service_name = "shop/prod" } }
+  }
+
+  expect_failures = [var.evaluation]
+}
+
+run "client_authentication_reaches_the_gateway" {
+  command   = plan
+  state_key = "client_authentication_reaches_the_gateway"
+
+  variables {
+    kms_key_arn = "arn:aws:kms:us-east-1:111122223333:key/11111111-1111-4111-8111-111111111111"
+
+    gateway = {
+      targets = { docs = { mcp_server = { url = "https://mcp.example.com/mcp" }, login = { type = "none" } } }
+      oauth_clients = {
+        crm = { client_id = "agent", secret_arn = "arn:aws:secretsmanager:us-east-1:111122223333:secret:shop/crm-AbCdEf", discovery_url = "https://login.example.com/.well-known/openid-configuration", client_authentication = "CLIENT_SECRET_POST" }
+      }
+    }
+  }
+
+  assert {
+    condition     = var.gateway.oauth_clients["crm"].client_authentication == "CLIENT_SECRET_POST"
+    error_message = "Terraform drops a field that the type of gateway does not have."
+  }
+}
+
+run "refuses_the_taken_policy_name" {
+  command   = plan
+  state_key = "refuses_the_taken_policy_name"
+
+  variables {
+    inline_policies = { run-agent = "{}" }
+  }
+
+  expect_failures = [var.inline_policies]
+}
+
+run "refuses_a_policy_that_is_no_json" {
+  command   = plan
+  state_key = "refuses_a_policy_that_is_no_json"
+
+  variables {
+    inline_policies = { a = "x" }
+  }
+
+  expect_failures = [var.inline_policies]
+}
+
+run "refuses_inline_policies_with_own_role" {
+  command   = plan
+  state_key = "refuses_inline_policies_with_own_role"
+
+  variables {
+    role            = { arn = "arn:aws:iam::111122223333:role/agent" }
+    inline_policies = { a = "{}" }
+  }
+
+  expect_failures = [var.role]
+}
+
 run "refuses_empty_evaluation" {
   command   = plan
   state_key = "refuses_empty_evaluation"
@@ -3246,4 +3366,140 @@ run "own_gateway_with_knowledge_base" {
     condition     = length(module.gateway) == 1
     error_message = "A knowledge base with and without rerank and a limit for one tool must reach the gateway."
   }
+}
+
+run "evaluation_with_model_settings_and_filters" {
+  command   = apply
+  state_key = "evaluation_filters"
+
+  variables {
+    kms_key_arn = "arn:aws:kms:us-east-1:111122223333:key/11111111-1111-4111-8111-111111111111"
+    evaluation = {
+      evaluators = {
+        exact = { instructions = "Rate {context}", model = { id = "a", max_tokens = 1, temperature = 0, top_p = 1 }, ratings = { a = { definition = "a" }, b = { definition = "b" } } }
+        plain = { instructions = "Rate {context}", model = { id = "a" }, ratings = { a = { definition = "a" }, b = { definition = "b" } } }
+      }
+      online = { filters = [{ key = "environment", text = "prod" }, { key = "turns", operator = "GreaterThan", number = 2 }, { key = "test", operator = "NotEquals", flag = true }] }
+    }
+  }
+
+  assert {
+    condition     = aws_bedrockagentcore_evaluator.this["exact"].evaluator_config[0].llm_as_a_judge[0].model_config[0].bedrock_evaluator_model_config[0].inference_config[0].max_tokens == 1 && aws_bedrockagentcore_evaluator.this["exact"].evaluator_config[0].llm_as_a_judge[0].model_config[0].bedrock_evaluator_model_config[0].inference_config[0].temperature == 0 && aws_bedrockagentcore_evaluator.this["exact"].evaluator_config[0].llm_as_a_judge[0].model_config[0].bedrock_evaluator_model_config[0].inference_config[0].top_p == 1 && length(aws_bedrockagentcore_evaluator.this["plain"].evaluator_config[0].llm_as_a_judge[0].model_config[0].bedrock_evaluator_model_config[0].inference_config) == 0
+    error_message = "The settings of the model must reach only their own evaluator."
+  }
+
+  assert {
+    condition     = [for filter in aws_bedrockagentcore_online_evaluation_config.this[0].rule[0].filter : "${filter.key} ${filter.operator}"] == ["environment Equals", "turns GreaterThan", "test NotEquals"] && aws_bedrockagentcore_online_evaluation_config.this[0].rule[0].filter[0].value[0].string_value == "prod" && aws_bedrockagentcore_online_evaluation_config.this[0].rule[0].filter[1].value[0].double_value == 2 && aws_bedrockagentcore_online_evaluation_config.this[0].rule[0].filter[2].value[0].boolean_value
+    error_message = "Each filter must have its operator and its kind of value."
+  }
+}
+
+run "evaluation_without_filters" {
+  command   = apply
+  state_key = "evaluation_filters"
+
+  variables {
+    evaluation = { online = { builtin = ["Builtin.Helpfulness"], filters = null } }
+  }
+
+  assert {
+    condition     = length(aws_bedrockagentcore_online_evaluation_config.this[0].rule[0].filter) == 0
+    error_message = "Without filters every trace can get a score."
+  }
+}
+
+run "refuses_evaluator_max_tokens" {
+  command   = plan
+  state_key = "refuses_evaluator_max_tokens"
+
+  variables {
+    kms_key_arn = "arn:aws:kms:us-east-1:111122223333:key/11111111-1111-4111-8111-111111111111"
+    evaluation  = { evaluators = { a = { instructions = "Rate {context}", model = { id = "a", max_tokens = 0 }, ratings = { a = { definition = "a" }, b = { definition = "b" } } } } }
+  }
+
+  expect_failures = [var.evaluation]
+}
+
+run "refuses_evaluator_temperature" {
+  command   = plan
+  state_key = "refuses_evaluator_temperature"
+
+  variables {
+    kms_key_arn = "arn:aws:kms:us-east-1:111122223333:key/11111111-1111-4111-8111-111111111111"
+    evaluation  = { evaluators = { a = { instructions = "Rate {context}", model = { id = "a", temperature = 1.1 }, ratings = { a = { definition = "a" }, b = { definition = "b" } } } } }
+  }
+
+  expect_failures = [var.evaluation]
+}
+
+run "refuses_evaluator_top_p" {
+  command   = plan
+  state_key = "refuses_evaluator_top_p"
+
+  variables {
+    kms_key_arn = "arn:aws:kms:us-east-1:111122223333:key/11111111-1111-4111-8111-111111111111"
+    evaluation  = { evaluators = { a = { instructions = "Rate {context}", model = { id = "a", top_p = -0.1 }, ratings = { a = { definition = "a" }, b = { definition = "b" } } } } }
+  }
+
+  expect_failures = [var.evaluation]
+}
+
+run "refuses_filter_without_value" {
+  command   = plan
+  state_key = "refuses_filter_without_value"
+
+  variables {
+    kms_key_arn = "arn:aws:kms:us-east-1:111122223333:key/11111111-1111-4111-8111-111111111111"
+    evaluation  = { online = { builtin = ["Builtin.Helpfulness"], filters = [{ key = "a" }] } }
+  }
+
+  expect_failures = [var.evaluation]
+}
+
+run "refuses_filter_with_two_values" {
+  command   = plan
+  state_key = "refuses_filter_with_two_values"
+
+  variables {
+    kms_key_arn = "arn:aws:kms:us-east-1:111122223333:key/11111111-1111-4111-8111-111111111111"
+    evaluation  = { online = { builtin = ["Builtin.Helpfulness"], filters = [{ key = "a", text = "a", number = 1 }] } }
+  }
+
+  expect_failures = [var.evaluation]
+}
+
+run "refuses_filter_operator_of_another_kind" {
+  command   = plan
+  state_key = "refuses_filter_operator_of_another_kind"
+
+  variables {
+    kms_key_arn = "arn:aws:kms:us-east-1:111122223333:key/11111111-1111-4111-8111-111111111111"
+    evaluation  = { online = { builtin = ["Builtin.Helpfulness"], filters = [{ key = "a", operator = "Contains", number = 1 }] } }
+  }
+
+  expect_failures = [var.evaluation]
+}
+
+run "refuses_filter_key" {
+  command   = plan
+  state_key = "refuses_filter_key"
+
+  variables {
+    kms_key_arn = "arn:aws:kms:us-east-1:111122223333:key/11111111-1111-4111-8111-111111111111"
+    evaluation  = { online = { builtin = ["Builtin.Helpfulness"], filters = [{ key = "a b", text = "a" }] } }
+  }
+
+  expect_failures = [var.evaluation]
+}
+
+run "refuses_six_filters" {
+  command   = plan
+  state_key = "refuses_six_filters"
+
+  variables {
+    kms_key_arn = "arn:aws:kms:us-east-1:111122223333:key/11111111-1111-4111-8111-111111111111"
+    evaluation  = { online = { builtin = ["Builtin.Helpfulness"], filters = [{ key = "a0", flag = true }, { key = "a1", flag = true }, { key = "a2", flag = true }, { key = "a3", flag = true }, { key = "a4", flag = true }, { key = "a5", flag = true }] } }
+  }
+
+  expect_failures = [var.evaluation]
 }

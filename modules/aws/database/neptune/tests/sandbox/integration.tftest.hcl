@@ -204,7 +204,7 @@ run "everything" {
     parameters          = { neptune_query_timeout = "60000", neptune_streams = "1", neptune_slow_query_log_threshold = "1000", neptune_result_cache = "1" }
     backup_window       = "01:00-02:00"
     maintenance_window  = "sun:03:00-sun:04:00"
-    reader_auto_scaling = { max_readers = 2 }
+    reader_auto_scaling = { max_readers = 1, scale_in = false }
     logs                = { create = true }
     alarms              = { create = true, thresholds = { cache_hit_ratio = 99, client_errors = 1, free_memory = 1, global_lag = 60000 } }
     alerts = {
@@ -223,6 +223,11 @@ run "everything" {
   assert {
     condition     = output.arn == run.defaults.arn && length(output.custom_endpoints) == 2 && length(output.alarm_arns) == 10
     error_message = "AWS must change the same cluster and accept every part."
+  }
+
+  assert {
+    condition     = startswith(aws_appautoscaling_policy.readers[0].arn, "arn:") && aws_appautoscaling_policy.readers[0].target_tracking_scaling_policy_configuration[0].disable_scale_in
+    error_message = "AWS must keep that no reader is taken away."
   }
 }
 

@@ -30,6 +30,8 @@ resource "aws_redshift_scheduled_action" "this" {
   description = "${title(each.value.action)}s the Redshift cluster ${local.warehouse_name}"
   schedule    = each.value.schedule
   enable      = each.value.enabled
+  start_time  = each.value.start_time
+  end_time    = each.value.end_time
   iam_role    = module.schedule_role[0].arn
 
   target_action {

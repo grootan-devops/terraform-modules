@@ -43,7 +43,7 @@ run "jobs" {
 
     compute_environments = {
       main    = { subnet_ids = run.setup_vpc.subnet_ids["jobs"], security_group_ids = [run.setup_security_group.id], max_vcpus = 1 }
-      servers = { runs_on = "ec2", subnet_ids = run.setup_vpc.subnet_ids["jobs"], security_group_ids = [run.setup_security_group.id], max_vcpus = 2, spot = true }
+      servers = { runs_on = "ec2", subnet_ids = run.setup_vpc.subnet_ids["jobs"], security_group_ids = [run.setup_security_group.id], max_vcpus = 2, spot = true, detailed_monitoring = true }
     }
 
     scheduling_policies = { teams = { weights = { a = 0.5 } } }
@@ -57,6 +57,7 @@ run "jobs" {
       hello    = { image = "public.ecr.aws/docker/library/busybox:stable", command = ["echo", "hello"], volumes = { scratch = { path = "/tmp" } } }
       sidecar  = { image = "public.ecr.aws/docker/library/busybox:stable", vcpus = 0.5, memory_mib = 1024, sidecars = { helper = { image = "public.ecr.aws/docker/library/busybox:stable", vcpus = 0.5, memory_mib = 1024 } } }
       parallel = { image = "public.ecr.aws/docker/library/busybox:stable", runs_on = "ec2", nodes = 2 }
+      cluster  = { image = "public.ecr.aws/docker/library/busybox:stable", runs_on = "eks", user = "1000:3000", run_as_non_root = true, volumes = { cache = { path = "/cache", in_memory = true, size_gib = 1 } } }
     }
 
     schedules = { yearly = { expression = "cron(0 0 1 1 ? *)", job_queue = "main", job_definition = "hello", environment = { FROM = "schedule" }, enabled = false } }
@@ -83,7 +84,7 @@ run "no_change" {
 
     compute_environments = {
       main    = { subnet_ids = run.setup_vpc.subnet_ids["jobs"], security_group_ids = [run.setup_security_group.id], max_vcpus = 1 }
-      servers = { runs_on = "ec2", subnet_ids = run.setup_vpc.subnet_ids["jobs"], security_group_ids = [run.setup_security_group.id], max_vcpus = 2, spot = true }
+      servers = { runs_on = "ec2", subnet_ids = run.setup_vpc.subnet_ids["jobs"], security_group_ids = [run.setup_security_group.id], max_vcpus = 2, spot = true, detailed_monitoring = true }
     }
 
     scheduling_policies = { teams = { weights = { a = 0.5 } } }
@@ -97,6 +98,7 @@ run "no_change" {
       hello    = { image = "public.ecr.aws/docker/library/busybox:stable", command = ["echo", "hello"], volumes = { scratch = { path = "/tmp" } } }
       sidecar  = { image = "public.ecr.aws/docker/library/busybox:stable", vcpus = 0.5, memory_mib = 1024, sidecars = { helper = { image = "public.ecr.aws/docker/library/busybox:stable", vcpus = 0.5, memory_mib = 1024 } } }
       parallel = { image = "public.ecr.aws/docker/library/busybox:stable", runs_on = "ec2", nodes = 2 }
+      cluster  = { image = "public.ecr.aws/docker/library/busybox:stable", runs_on = "eks", user = "1000:3000", run_as_non_root = true, volumes = { cache = { path = "/cache", in_memory = true, size_gib = 1 } } }
     }
 
     schedules = { yearly = { expression = "cron(0 0 1 1 ? *)", job_queue = "main", job_definition = "hello", environment = { FROM = "schedule" }, enabled = false } }

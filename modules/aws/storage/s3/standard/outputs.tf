@@ -45,6 +45,12 @@ output "writer_policy_json" {
   value       = local.role_policy_json.writer
 }
 
+output "file_versions" {
+  description = "Path in files to the version ID of the file, for code.s3.version of compute/lambda and other settings that name one version. It waits until the file is there."
+  type        = map(string)
+  value       = { for path, file in aws_s3_object.this : path => file.version_id }
+}
+
 output "replication_role_arn" {
   description = "ARN of the role that copies files, for replication_sources of the target and for its key policy. It is built from the name, so it is known before the role exists, and also without replication."
   type        = string

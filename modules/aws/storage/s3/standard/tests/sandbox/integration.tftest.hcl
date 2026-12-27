@@ -225,3 +225,66 @@ run "bucket_with_access_grants" {
     error_message = "AWS must join the bucket and the path to s3://<bucket>/reports/*."
   }
 }
+
+run "files" {
+  state_key = "files"
+
+  variables {
+    name        = "files"
+    kms_key_arn = run.setup_kms.arn
+
+    files = {
+      "settings/prices.json" = { content = "{}" }
+      "notes/versions.tf"    = { source = "versions.tf", source_hash = filemd5("versions.tf") }
+
+      "settings/rules.gz" = {
+        content_base64      = base64gzip("{\"rules\":[]}")
+        content_encoding    = "gzip"
+        content_type        = "application/json"
+        content_disposition = "attachment; filename=\"rules.json\""
+        content_language    = "en"
+        cache_control       = "max-age=60"
+        metadata            = { owner = "sandbox" }
+      }
+    }
+  }
+
+  assert {
+    condition     = length(distinct(values(output.file_versions))) == 3 && aws_s3_object.this["notes/versions.tf"].server_side_encryption == "aws:kms"
+    error_message = "S3 must take the files, give each a version, and encrypt them with your key."
+  }
+}
+
+run "only_the_changed_file_gets_a_new_version" {
+  state_key = "files"
+
+  variables {
+    name        = "files"
+    kms_key_arn = run.setup_kms.arn
+
+    files = {
+      "settings/prices.json" = { content = "{\"tea\":3}" }
+      "notes/versions.tf"    = { source = "versions.tf", source_hash = filemd5("versions.tf") }
+    }
+  }
+
+  assert {
+    condition     = output.file_versions["settings/prices.json"] != run.files.file_versions["settings/prices.json"] && output.file_versions["notes/versions.tf"] == run.files.file_versions["notes/versions.tf"]
+    error_message = "A new text must make a new version, and the other file must keep its own."
+  }
+}
+
+run "empty_bucket_with_object_lock" {
+  state_key = "locked"
+
+  variables {
+    name        = "locked"
+    kms_key_arn = run.setup_kms.arn
+    object_lock = { mode = "GOVERNANCE", days = 1, event_hold = { days = 1 } }
+  }
+
+  assert {
+    condition     = output.ready.name == output.id && aws_s3_bucket_object_lock_configuration.this[0].rule[0].default_retention[0].default_event_hold[0].days == 1
+    error_message = "S3 must accept a hold until an event for every new file."
+  }
+}

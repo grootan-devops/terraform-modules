@@ -143,6 +143,7 @@ document the full name of such a secret.
 | A tested version, and a gradual change | `alias_arns["live"]` |
 | To read the state of an execution | Your own statement with `states:DescribeExecution` on `arn:aws:states:<region>:<account>:execution:<name>:*`, and `kms:Decrypt` on the key |
 | To answer a step with `.waitForTaskToken` | `states:SendTaskSuccess` and `states:SendTaskFailure` on `*` |
+| To react when an execution ends | A rule of [`integration/eventbridge/rules`](../eventbridge/rules/README.md) for `Step Functions Execution Status Change`. **With `customer_key` this event has [no input, output, error and cause](https://docs.aws.amazon.com/step-functions/latest/dg/encryption-at-rest.html)**: read them with `DescribeExecution`, see above |
 
 ### Versions and gradual changes
 
@@ -303,7 +304,8 @@ The code: [`examples/main.tf`](examples/main.tf).
    function of a partner account, an event bus, a distributed Map, a Glue job and a topic.
 2. `validate_order` is an Express workflow that `order_flow` starts and waits for. The call succeeds also when that workflow fails, so `IsValid`
    looks at its `Status`.
-3. `shop_role` starts the workflow, `fraud_worker_role` answers the activity.
+3. `cleanup` is a small workflow with the key of AWS and your own `role`, made by `cleanup_role`.
+4. `shop_role` starts the workflow, `fraud_worker_role` answers the activity.
 
 **A gradual change:** change the definition and set `old_version` to the version that is live. The new one gets 10 percent. Remove
 `old_version` to finish.

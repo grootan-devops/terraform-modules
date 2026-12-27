@@ -6,7 +6,8 @@ resource "aws_autoscaling_policy" "cpu" {
   policy_type            = "TargetTrackingScaling"
 
   target_tracking_configuration {
-    target_value = var.scaling.cpu
+    target_value     = var.scaling.cpu
+    disable_scale_in = !var.scaling.scale_in
 
     predefined_metric_specification {
       predefined_metric_type = "ASGAverageCPUUtilization"
@@ -22,7 +23,8 @@ resource "aws_autoscaling_policy" "requests" {
   policy_type            = "TargetTrackingScaling"
 
   target_tracking_configuration {
-    target_value = var.scaling.requests.per_server
+    target_value     = var.scaling.requests.per_server
+    disable_scale_in = !var.scaling.scale_in
 
     predefined_metric_specification {
       predefined_metric_type = "ALBRequestCountPerTarget"
@@ -39,7 +41,8 @@ resource "aws_autoscaling_policy" "queue" {
   policy_type            = "TargetTrackingScaling"
 
   target_tracking_configuration {
-    target_value = var.scaling.queue.messages_per_server
+    target_value     = var.scaling.queue.messages_per_server
+    disable_scale_in = !var.scaling.scale_in
 
     customized_metric_specification {
       metrics {
@@ -92,6 +95,36 @@ resource "aws_autoscaling_policy" "queue" {
   }
 }
 
+resource "aws_autoscaling_policy" "metric" {
+  for_each = var.scaling.metrics
+
+  name                   = "metric-${each.key}"
+  autoscaling_group_name = aws_autoscaling_group.this["this"].name
+  policy_type            = "TargetTrackingScaling"
+
+  target_tracking_configuration {
+    target_value     = each.value.target
+    disable_scale_in = !var.scaling.scale_in
+
+    customized_metric_specification {
+      namespace   = each.value.namespace
+      metric_name = each.value.name
+      statistic   = each.value.statistic
+      unit        = each.value.unit
+      period      = each.value.period
+
+      dynamic "metric_dimension" {
+        for_each = each.value.dimensions == null ? { AutoScalingGroupName = aws_autoscaling_group.this["this"].name } : each.value.dimensions
+
+        content {
+          name  = metric_dimension.key
+          value = metric_dimension.value
+        }
+      }
+    }
+  }
+}
+
 resource "aws_autoscaling_policy" "forecast" {
   count = var.scaling.forecast == "off" ? 0 : 1
 
@@ -100,7 +133,8 @@ resource "aws_autoscaling_policy" "forecast" {
   policy_type            = "PredictiveScaling"
 
   predictive_scaling_configuration {
-    mode = var.scaling.forecast == "on" ? "ForecastAndScale" : "ForecastOnly"
+    mode                   = var.scaling.forecast == "on" ? "ForecastAndScale" : "ForecastOnly"
+    scheduling_buffer_time = var.scaling.forecast_lead_seconds
 
     metric_specification {
       target_value = var.scaling.cpu

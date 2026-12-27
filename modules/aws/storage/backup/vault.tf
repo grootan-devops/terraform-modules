@@ -29,5 +29,6 @@ resource "aws_backup_logically_air_gapped_vault" "this" {
   name               = length("${local.rendered_name}-air-gapped") > 50 ? "${substr("${local.rendered_name}-air-gapped", 0, 44)}-${substr(md5("${local.rendered_name}-air-gapped"), 0, 5)}" : "${local.rendered_name}-air-gapped"
   min_retention_days = var.air_gapped_vault.min_days
   max_retention_days = var.air_gapped_vault.max_days
+  encryption_key_arn = one(var.air_gapped_vault.kms_key[*].arn)
   tags               = merge(local.tags, { Name = "${local.rendered_name}-air-gapped" })
 }

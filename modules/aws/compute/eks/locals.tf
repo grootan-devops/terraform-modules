@@ -45,8 +45,8 @@ locals {
 
   node_disks = {
     for name, group in local.node_groups : name => concat(
-      group.bottle ? [{ device = "/dev/xvda", size = null }] : [],
-      [{ device = coalesce(group.disk.device_name, group.bottle ? "/dev/xvdb" : group.windows ? "/dev/sda1" : "/dev/xvda"), size = group.disk.size }],
+      group.bottle ? [{ device = "/dev/xvda", size = null, snapshot = null }] : [],
+      [{ device = coalesce(group.disk.device_name, group.bottle ? "/dev/xvdb" : group.windows ? "/dev/sda1" : "/dev/xvda"), size = group.disk.size, snapshot = group.disk.snapshot_id }],
     )
   }
 
@@ -88,6 +88,8 @@ locals {
       version          = try(coalesce(var.addons[key].version), "default")
       configuration    = try(jsondecode(var.addons[key].configuration), {})
       service_accounts = setunion(try(local.addon_catalog[key].service_accounts, []), try(var.addons[key].service_accounts, []))
+      namespace        = contains(keys(var.addons), key) ? var.addons[key].namespace : null
+      preserve         = contains(keys(var.addons), key) ? var.addons[key].preserve : false
       managed          = concat(lookup(local.addon_managed_policies, key, []), contains(keys(var.addons), key) ? var.addons[key].managed_policy_arns : [])
       inline           = contains(keys(var.addons), key) ? var.addons[key].inline_policies : {}
     } if try(var.addons[key].enabled, true)
@@ -260,8 +262,10 @@ locals {
 
   addon_settings = {
     for key, addon in local.addons : key => {
-      name    = addon.name
-      version = startswith(addon.version, "v") ? addon.version : data.aws_eks_addon_version.this[key].version
+      name      = addon.name
+      namespace = addon.namespace
+      preserve  = addon.preserve
+      version   = startswith(addon.version, "v") ? addon.version : data.aws_eks_addon_version.this[key].version
       values = key == "ebs" ? jsonencode(merge(addon.configuration, {
         for section, defaults in local.ebs_defaults : section => merge(defaults, try(addon.configuration[section], {}))
       })) : length(addon.configuration) > 0 ? jsonencode(addon.configuration) : null

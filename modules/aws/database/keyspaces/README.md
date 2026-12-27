@@ -102,7 +102,7 @@ flowchart LR
 | `ttl` | `null` | Turns on Time to Live. **AWS cannot turn it off again**, only the default time can go |
 | `client_side_timestamps` | `false` | **AWS cannot turn it off again**, so back to `false` stops the plan |
 | `point_in_time_recovery` | `true` | Restore to any second of the last 35 days. `false` deletes the backup at once |
-| `capacity` | `null` | `{ read, write }`, each `{ min, max, target_percent = 70, schedules = { <label> = { expression, timezone = "UTC", min, max } } }`. `null`: you pay for each request |
+| `capacity` | `null` | `{ read, write }`, each `{ min, max, target_percent = 70, schedules = { <label> = { expression, timezone = "UTC", min, max, start, end } }, wait_after_adding_seconds, wait_after_removing_seconds }`. `null`: you pay for each request |
 
 - **Types:** `ascii`, `bigint`, `blob`, `boolean`, `counter`, `date`, `decimal`, `double`, `float`, `inet`, `int`, `smallint`, `text`,
   `time`, `timestamp`, `timeuuid`, `tinyint`, `uuid`, `varint`, and `list<type>`, `set<type>` and `map<type, type>`
@@ -148,6 +148,8 @@ flowchart LR
 - For a fixed capacity, use the same `min` and `max`.
 - **By time:** `schedules` set another `min` and `max` at a time, such as more in the morning and less at night. They stay until the next schedule. A higher `min` works at once, without waiting for load,
   and a lower `max` takes units away. `expression` is `cron(...)` with six fields, `rate(...)` or `at(...)` for one time.
+  `start` and `end`, in UTC such as `2027-11-20T00:00:00Z`, limit a schedule to these dates.
+- **Waiting time:** AWS changes the units again as soon as it wants. `wait_after_removing_seconds = 300` keeps them for the next peak, and `wait_after_adding_seconds` slows the way up.
 - Terraform does not set back what a schedule changed. A new `min` or `max` makes the scaling again with the normal limits, until the next schedule runs. The units of the table stay as they are.
 - **To add or remove `capacity` later**, the plan stops and shows an AWS CLI command. Run it, then apply again. The table and its data
   stay. Why: the provider cannot change the mode and leave the units to the scaling at the same time.
@@ -257,9 +259,10 @@ Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that s
 | `aws_appautoscaling_target` | `min_capacity`, `max_capacity`, and the names of the table | `capacity` |
 | | `role_arn`, `suspended_state` | Not used, see [Not covered](#not-covered) |
 | `aws_appautoscaling_scheduled_action` | `schedule`, `timezone`, `scalable_target_action` | `capacity.*.schedules` |
-| | `start_time`, `end_time` | Not used: remove the schedule when it is over |
+| | `start_time`, `end_time` | `start`, `end` of a schedule |
 | `aws_appautoscaling_policy` | `target_tracking_scaling_policy_configuration` | `capacity.*.target_percent` |
-| | Cooldowns, `disable_scale_in`, step and predictive scaling | Not used, see [Not covered](#not-covered) |
+| | `scale_out_cooldown`, `scale_in_cooldown` | `capacity.*.wait_after_adding_seconds`, `wait_after_removing_seconds` |
+| | `disable_scale_in`, `customized_metric_specification`, `resource_label`, `step_scaling_policy_configuration`, `predictive_scaling_policy_configuration` | Not used, see [Not covered](#not-covered) |
 | All | `tags` | `tags` plus the governance tags |
 | | `region` | Not an input: the Region of the provider |
 
@@ -269,7 +272,11 @@ Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that s
 | --- | --- |
 | `comment` of a table | **Every change of the text would delete the table.** Use `tags` |
 | `timeouts` of a table | 10 and 30 minutes are the default |
-| Cooldowns, `disable_scale_in`, step and predictive scaling | The default is good for most tables. `role_arn` is always the role of AWS |
+| `disable_scale_in` | Units that AWS added would stay and cost money. A schedule with a higher `min` keeps them for a time |
+| `customized_metric_specification`, `step_scaling_policy_configuration`, `predictive_scaling_policy_configuration` | `target_percent` follows the use of the units, which is the number that counts here. `schedules` are for a load that you know before |
+| `resource_label` | Only for metrics of a load balancer |
+| `role_arn` of the scaling | It is always the role of AWS |
+| `suspended_state` | A pause for an incident. A schedule with the same `min` and `max` holds the number |
 | `varchar` | The same as `text`. It is not confirmed which name AWS returns, and another name would look like a change |
 
 ### What this module cannot set
@@ -442,13 +449,14 @@ second. The quotas for keyspaces, tables and units can be raised. 200 Metrics In
 
 ### Sandbox test
 
-`tests/sandbox` creates a keyspace with the key of AWS, one with a KMS key, scaling, alarms, alerts and a role, changes it in place, adds
+`tests/sandbox` creates a keyspace with the key of AWS, one with a KMS key, scaling with waiting times and a schedule, alarms, alerts and a role, changes it in place, adds
 a table from a second call, and makes a copy in another Region. After each part a second plan must show that no table is replaced. How to
 run it: [module standard, file 07](../../../../docs/module-standard/07-verification-and-rollout.md#run-the-sandbox-test).
 
 - It uses `us-east-1` and `us-west-2`.
 - The KMS key stays in "Pending deletion" for 7 days, the backup of the deleted tables for 35 days, and the roles
   `AWSServiceRoleForAmazonKeyspacesReplication` and `AWSServiceRoleForApplicationAutoScaling_CassandraTable` stay.
+- The schedule starts in 2035, so it never runs.
 - It does not test a client, another account, if messages arrive, or the change of the capacity mode with the AWS CLI.
 
 ## AWS References

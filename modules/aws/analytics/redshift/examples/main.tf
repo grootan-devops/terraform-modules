@@ -245,14 +245,15 @@ module "finance" {
     change_zone           = true
     maintenance_window    = "sun:03:00-sun:04:00"
     backup_retention_days = 14
+    manual_snapshot_days  = 180
     backup_schedule       = ["rate(12 hours)"]
-    backup_copy           = { region = "eu-central-1", kms_key_arn = module.kms_spare.arn, retention_days = 7 }
+    backup_copy           = { region = "eu-central-1", kms_key_arn = module.kms_spare.arn, retention_days = 7, manual_snapshot_days = 90 }
     final_snapshot        = true
     endpoint_accounts     = { partner = { account_id = "444455556666", vpc_ids = ["vpc-0123456789abcdef0"] } }
 
     schedules = {
       evening = { action = "pause", schedule = "cron(0 20 ? * MON-FRI *)", enabled = true }
-      morning = { action = "resume", schedule = "cron(0 5 ? * MON-FRI *)" }
+      morning = { action = "resume", schedule = "cron(0 5 ? * MON-FRI *)", start_time = "2027-01-01T00:00:00Z", end_time = "2027-12-31T00:00:00Z" }
     }
 
     schedule_role = {

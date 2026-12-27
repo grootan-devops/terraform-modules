@@ -256,7 +256,7 @@ Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that s
 | SMTP user names and passwords | They come from an IAM access key, which would be in the state |
 | A set with no suppression at all (`suppressed_reasons = []`) | The provider sends it only when it creates the set, not on a change |
 | DKIM with 1024 bits | Weaker. AWS always prefers 2048 |
-| `role_arn` and `type_version_id` of `aws_cloudcontrolapi_resource` | Not needed: the provider's own role makes the template |
+| `role_arn`, `schema` and `type_version_id` of `aws_cloudcontrolapi_resource` | Not needed: the role that runs Terraform makes the template, and the provider reads the current version of the type |
 
 ### What this module cannot set
 

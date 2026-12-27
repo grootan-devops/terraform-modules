@@ -116,16 +116,18 @@ variable "serverless" {
 }
 
 variable "cluster" {
-  description = "Only for type cluster. node_type (rg.large) and nodes (1) are the size; you pay for each node and hour. multi_az (false): nodes in two zones at the same time, twice the price. change_zone (true): AWS may move the cluster to another zone. schedules, by label, pause and resume it by the clock in UTC, not with multi_az: action, schedule such as cron(0 20 ? * MON-FRI *), enabled. schedule_role: managed_policy_arns and permissions_boundary_arn of the role for that. endpoint_accounts, by label: account_id and vpc_ids (all) that may make a private entrance. maintenance_window such as sun:03:00-sun:04:00. backup_retention_days (7) of automatic snapshots, backup_schedule such as [\"rate(12 hours)\"], backup_copy to another Region: region, kms_key_arn there, retention_days (7). final_snapshot (true) makes <warehouse>-final on delete. restore makes a new cluster from a snapshot: snapshot_id or snapshot_arn, cluster, owner_account."
+  description = "Only for type cluster. node_type (rg.large) and nodes (1) are the size; you pay for each node and hour. multi_az (false): nodes in two zones at the same time, twice the price. change_zone (true): AWS may move the cluster to another zone. schedules, by label, pause and resume it by the clock in UTC, not with multi_az: action, schedule such as cron(0 20 ? * MON-FRI *), enabled, and start_time and end_time such as 2027-01-31T00:00:00Z, between which it counts. schedule_role: managed_policy_arns and permissions_boundary_arn of the role for that. endpoint_accounts, by label: account_id and vpc_ids (all) that may make a private entrance. maintenance_window such as sun:03:00-sun:04:00. backup_retention_days (7) of automatic snapshots, manual_snapshot_days (-1, for ever) of new snapshots that somebody makes by hand outside of this module, backup_schedule such as [\"rate(12 hours)\"], backup_copy to another Region: region, kms_key_arn there, retention_days (7), and manual_snapshot_days there for the copies of snapshots made by hand (for ever when left out). final_snapshot (true) makes <warehouse>-final on delete. restore makes a new cluster from a snapshot: snapshot_id or snapshot_arn, cluster, owner_account."
   type = object({
     node_type   = optional(string, "rg.large")
     nodes       = optional(number, 1)
     multi_az    = optional(bool, false)
     change_zone = optional(bool, true)
     schedules = optional(map(object({
-      action   = string
-      schedule = string
-      enabled  = optional(bool, true)
+      action     = string
+      schedule   = string
+      enabled    = optional(bool, true)
+      start_time = optional(string, null)
+      end_time   = optional(string, null)
     })), {})
     schedule_role = optional(object({
       managed_policy_arns      = optional(list(string), [])
@@ -137,11 +139,13 @@ variable "cluster" {
     })), {})
     maintenance_window    = optional(string, null)
     backup_retention_days = optional(number, 7)
+    manual_snapshot_days  = optional(number, -1)
     backup_schedule       = optional(list(string), [])
     backup_copy = optional(object({
-      region         = string
-      kms_key_arn    = optional(string, null)
-      retention_days = optional(number, 7)
+      region               = string
+      kms_key_arn          = optional(string, null)
+      retention_days       = optional(number, 7)
+      manual_snapshot_days = optional(number, null)
     }), null)
     final_snapshot = optional(bool, true)
     restore = optional(object({
@@ -196,6 +200,16 @@ variable "cluster" {
   validation {
     condition     = var.cluster == null ? true : contains(range(1, 36), var.cluster.backup_retention_days)
     error_message = "cluster.backup_retention_days must be a whole number from 1 to 35. Got ${try(var.cluster.backup_retention_days, "null")}."
+  }
+
+  validation {
+    condition     = var.cluster == null ? true : alltrue([for days in compact([var.cluster.manual_snapshot_days, try(var.cluster.backup_copy.manual_snapshot_days, null)]) : tonumber(days) == -1 || tonumber(days) >= 1 && tonumber(days) <= 3653 && floor(tonumber(days)) == tonumber(days)])
+    error_message = "cluster.manual_snapshot_days and cluster.backup_copy.manual_snapshot_days must be whole numbers from 1 to 3653, or -1 for ever."
+  }
+
+  validation {
+    condition     = var.cluster == null ? true : alltrue([for schedule in values(var.cluster.schedules) : alltrue([for time in compact([schedule.start_time, schedule.end_time]) : can(timeadd(time, "0s"))]) && (schedule.start_time == null || schedule.end_time == null ? true : try(timecmp(schedule.start_time, schedule.end_time) < 0, false))])
+    error_message = "cluster.schedules: start_time and end_time look like 2027-01-31T00:00:00Z, and end_time is after start_time. Got ${jsonencode(try(var.cluster.schedules, "null"))}."
   }
 
   validation {

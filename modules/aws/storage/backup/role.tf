@@ -19,23 +19,5 @@ module "role" {
   managed_policy_arns      = local.role_policies
   permissions_boundary_arn = var.permissions_boundary_arn
 
-  inline_policies = var.encryption == "customer_key" ? {
-    use-key = {
-      statements = {
-        UseVaultKey = {
-          actions   = ["kms:Decrypt", "kms:DescribeKey", "kms:GenerateDataKey"]
-          resources = [data.aws_kms_key.this[0].arn]
-        }
-        GrantVaultKey = {
-          actions   = ["kms:CreateGrant"]
-          resources = [data.aws_kms_key.this[0].arn]
-          conditions = [
-            { test = "Bool", variable = "kms:GrantIsForAWSResource", values = ["true"] },
-            { test = "StringLike", variable = "kms:ViaService", values = ["backup.*.amazonaws.com"] },
-            { test = "ForAnyValue:StringEquals", variable = "kms:EncryptionContextKeys", values = ["aws:backup:backup-vault"] },
-          ]
-        }
-      }
-    }
-  } : {}
+  inline_policies = local.role_statements
 }

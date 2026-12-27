@@ -1295,3 +1295,72 @@ run "alarms_threshold_fails" {
 
   expect_failures = [var.alarms]
 }
+
+run "how_json_becomes_columns" {
+  command = plan
+
+  variables {
+    destination = { s3 = { format = { database = "a", table = "b", table_version = "7", case_sensitive = true, dots_to_underscores = true } } }
+  }
+
+  assert {
+    condition     = aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].data_format_conversion_configuration[0].schema_configuration[0].version_id == "7" && !aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].data_format_conversion_configuration[0].input_format_configuration[0].deserializer[0].open_x_json_ser_de[0].case_insensitive && aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].data_format_conversion_configuration[0].input_format_configuration[0].deserializer[0].open_x_json_ser_de[0].convert_dots_in_json_keys_to_underscores
+    error_message = "The version of the table and the names of the fields must reach the stream."
+  }
+}
+
+run "how_json_becomes_columns_by_default" {
+  command = plan
+
+  variables {
+    destination = { s3 = { format = { database = "a", table = "b" } } }
+  }
+
+  assert {
+    condition     = aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].data_format_conversion_configuration[0].schema_configuration[0].version_id == "LATEST" && aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].data_format_conversion_configuration[0].input_format_configuration[0].deserializer[0].open_x_json_ser_de[0].case_insensitive && !aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].data_format_conversion_configuration[0].input_format_configuration[0].deserializer[0].open_x_json_ser_de[0].convert_dots_in_json_keys_to_underscores && aws_kinesis_firehose_delivery_stream.this.extended_s3_configuration[0].data_format_conversion_configuration[0].input_format_configuration[0].deserializer[0].open_x_json_ser_de[0].column_to_json_key_mappings == null
+    error_message = "By default AWS takes the newest table and does not look at capital letters."
+  }
+}
+
+run "errors_of_one_table" {
+  command = plan
+
+  variables {
+    destination = { iceberg = { route = { database = ".a", table = ".b" }, tables = { clicks = { database = "a", table = "clicks" }, orders = { database = "a", table = "orders", error_path = "errors/orders/" } } } }
+  }
+
+  assert {
+    condition     = jsonencode(aws_kinesis_firehose_delivery_stream.this.iceberg_configuration[0].destination_table_configuration[*].s3_error_output_prefix) == jsonencode([null, "errors/orders/"])
+    error_message = "Only the named table may have its own folder for errors."
+  }
+}
+
+run "table_version_fails" {
+  command = plan
+
+  variables {
+    destination = { s3 = { format = { database = "a", table = "b", table_version = "new" } } }
+  }
+
+  expect_failures = [var.destination]
+}
+
+run "case_sensitive_with_own_times_fails" {
+  command = plan
+
+  variables {
+    destination = { s3 = { format = { database = "a", table = "b", timestamp_formats = ["millis"], case_sensitive = true } } }
+  }
+
+  expect_failures = [var.destination]
+}
+
+run "table_error_path_fails" {
+  command = plan
+
+  variables {
+    destination = { iceberg = { tables = { a = { database = "a", table = "b", error_path = "/errors" } } } }
+  }
+
+  expect_failures = [var.destination]
+}

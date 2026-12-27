@@ -2538,3 +2538,620 @@ run "refuses_one_zone" {
 
   expect_failures = [aws_eks_cluster.this]
 }
+
+run "settings_that_few_need" {
+  state_key = "few"
+  command   = apply
+
+  variables {
+    control_plane = { tier = "tier-xl", pod_scaling_interval = "10s", force_update = true, own_egress = true }
+    api           = { from_prefix_lists = { offices = "pl-0a1b2c3d4e5f60001" } }
+    addons        = { metrics_server = { namespace = "metrics", preserve = true }, cert_manager = { namespace = "certs" }, adot = { namespace = "adot", preserve = true }, kube_proxy = { preserve = true } }
+    apps          = { checkout = { namespace = "shop", service_account = "checkout", role = { arn = "arn:aws:iam::111122223333:role/own" }, session_tags = false }, cart = { namespace = "shop", service_account = "cart", role = { arn = "arn:aws:iam::111122223333:role/own" } } }
+    node_groups = {
+      main = {
+        instance_types       = ["m7i-flex.large"], update_count = 1, update_strategy = "MINIMAL"
+        repair_settings      = { parallel_count = 1, stop_above_percent = 40, rules = [{ condition = "AcceleratedHardwareReady", reason = "NvidiaXID79Error", wait_minutes = 10, action = "Reboot" }] }
+        capacity_reservation = { id = "cr-0a1b2c3d4e5f60001" }
+        placement            = { group_name = "close" }
+        cpu                  = { cores = 1, threads_per_core = 1, nested_virtualization = true }
+      }
+      burst  = { instance_types = ["t4g.medium"], cpu_credits = "standard", placement = { tenancy = "dedicated" }, repair_settings = { parallel_percent = 10, stop_above_count = 3 } }
+      bottle = { instance_types = ["m7g.large"], ami_type = "BOTTLEROCKET_ARM_64", disk = { snapshot_id = "snap-0a1b2c3d4e5f60001" }, capacity_reservation = { resource_group_arn = "arn:aws:resource-groups:us-east-1:111122223333:group/gpu" } }
+    }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[0]
+    values = { availability_zone = "us-east-1a" }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[1]
+    values = { availability_zone = "us-east-1b" }
+  }
+
+  assert {
+    condition     = aws_eks_cluster.this.kube_controller_manager_config[0].horizontal_pod_autoscaler_controller_config[0].horizontal_pod_autoscaler_sync_period == "10s" && length(aws_eks_cluster.this.kube_controller_manager_config[0].pod_gc_controller_config) == 0 && aws_eks_cluster.this.force_update_version && aws_eks_cluster.this.vpc_config[0].control_plane_egress_mode == "CUSTOMER_ROUTED"
+    error_message = "The control plane settings must reach the cluster."
+  }
+
+  assert {
+    condition     = aws_vpc_security_group_ingress_rule.api_prefix_list["offices"].prefix_list_id == "pl-0a1b2c3d4e5f60001" && aws_vpc_security_group_ingress_rule.api_prefix_list["offices"].from_port == 443
+    error_message = "A prefix list must reach the API."
+  }
+
+  assert {
+    condition     = aws_eks_addon.main["metrics_server"].namespace_config[0].namespace == "metrics" && aws_eks_addon.main["metrics_server"].preserve && aws_eks_addon.last["adot"].namespace_config[0].namespace == "adot" && aws_eks_addon.last["adot"].preserve && aws_eks_addon.first["kube_proxy"].preserve && aws_eks_addon.first["vpc_cni"].preserve == null && length(aws_eks_addon.first["vpc_cni"].namespace_config) == 0
+    error_message = "An add-on can have another namespace, and its software can stay."
+  }
+
+  assert {
+    condition     = aws_eks_pod_identity_association.app["checkout"].disable_session_tags && !aws_eks_pod_identity_association.app["cart"].disable_session_tags
+    error_message = "The session tags must be on until an app switches them off."
+  }
+
+  assert {
+    condition     = aws_eks_node_group.this["main"].update_config[0].max_unavailable == 1 && aws_eks_node_group.this["main"].update_config[0].max_unavailable_percentage == null && aws_eks_node_group.this["main"].update_config[0].update_strategy == "MINIMAL" && aws_eks_node_group.this["burst"].update_config[0].update_strategy == null
+    error_message = "The update settings must reach the group."
+  }
+
+  assert {
+    condition     = aws_eks_node_group.this["main"].node_repair_config[0].max_parallel_nodes_repaired_count == 1 && aws_eks_node_group.this["main"].node_repair_config[0].max_unhealthy_node_threshold_percentage == 40 && aws_eks_node_group.this["burst"].node_repair_config[0].max_parallel_nodes_repaired_percentage == 10 && aws_eks_node_group.this["burst"].node_repair_config[0].max_unhealthy_node_threshold_count == 3
+    error_message = "The limits of the repair must reach the group."
+  }
+
+  assert {
+    condition     = aws_eks_node_group.this["main"].node_repair_config[0].node_repair_config_overrides[0].node_monitoring_condition == "AcceleratedHardwareReady" && aws_eks_node_group.this["main"].node_repair_config[0].node_repair_config_overrides[0].node_unhealthy_reason == "NvidiaXID79Error" && aws_eks_node_group.this["main"].node_repair_config[0].node_repair_config_overrides[0].min_repair_wait_time_mins == 10 && aws_eks_node_group.this["main"].node_repair_config[0].node_repair_config_overrides[0].repair_action == "Reboot"
+    error_message = "The rules of the repair must reach the group."
+  }
+
+  assert {
+    condition     = aws_launch_template.node["main"].capacity_reservation_specification[0].capacity_reservation_target[0].capacity_reservation_id == "cr-0a1b2c3d4e5f60001" && aws_launch_template.node["bottle"].capacity_reservation_specification[0].capacity_reservation_target[0].capacity_reservation_resource_group_arn == "arn:aws:resource-groups:us-east-1:111122223333:group/gpu" && length(aws_launch_template.node["burst"].capacity_reservation_specification) == 0
+    error_message = "The reserved room must reach the template."
+  }
+
+  assert {
+    condition     = aws_launch_template.node["main"].placement[0].group_name == "close" && aws_launch_template.node["main"].placement[0].tenancy == "default" && aws_launch_template.node["burst"].placement[0].tenancy == "dedicated" && length(aws_launch_template.node["bottle"].placement) == 0
+    error_message = "The place of the servers must reach the template."
+  }
+
+  assert {
+    condition     = aws_launch_template.node["main"].cpu_options[0].core_count == 1 && aws_launch_template.node["main"].cpu_options[0].threads_per_core == 1 && aws_launch_template.node["main"].cpu_options[0].nested_virtualization == "enabled" && length(aws_launch_template.node["burst"].cpu_options) == 0 && aws_launch_template.node["burst"].credit_specification[0].cpu_credits == "standard" && length(aws_launch_template.node["main"].credit_specification) == 0
+    error_message = "The settings of the CPU must reach the template."
+  }
+
+  assert {
+    condition     = aws_launch_template.node["bottle"].block_device_mappings[1].ebs[0].snapshot_id == "snap-0a1b2c3d4e5f60001" && aws_launch_template.node["bottle"].block_device_mappings[0].ebs[0].snapshot_id == null
+    error_message = "Only the disk for containers may start from the snapshot."
+  }
+}
+
+run "own_egress_cannot_go_back" {
+  state_key = "few"
+  command   = plan
+
+  variables {
+    control_plane = { own_egress = false }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[0]
+    values = { availability_zone = "us-east-1a" }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[1]
+    values = { availability_zone = "us-east-1b" }
+  }
+
+  expect_failures = [aws_eks_cluster.this]
+}
+
+run "ipv6_ranges_of_an_ipv6_cluster" {
+  state_key = "limits"
+  command   = plan
+
+  variables {
+    ip_family = "ipv6"
+    api       = { from_cidrs = { vpn = "2001:db8::/32", office = "10.1.0.0/16" }, public = true, public_cidrs = ["2001:db8:1::/48"] }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[0]
+    values = { availability_zone = "us-east-1a" }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[1]
+    values = { availability_zone = "us-east-1b" }
+  }
+
+  assert {
+    condition     = aws_vpc_security_group_ingress_rule.api_cidr["vpn"].cidr_ipv6 == "2001:db8::/32" && aws_vpc_security_group_ingress_rule.api_cidr["vpn"].cidr_ipv4 == null && aws_vpc_security_group_ingress_rule.api_cidr["office"].cidr_ipv4 == "10.1.0.0/16" && aws_vpc_security_group_ingress_rule.api_cidr["office"].cidr_ipv6 == null
+    error_message = "Each range must be in its own field."
+  }
+}
+
+run "refuses_ipv6_range_with_ipv4" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    api = { from_cidrs = { vpn = "2001:db8::/32" } }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[0]
+    values = { availability_zone = "us-east-1a" }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[1]
+    values = { availability_zone = "us-east-1b" }
+  }
+
+  expect_failures = [var.api]
+}
+
+run "refuses_bad_prefix_list" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    api = { from_prefix_lists = { vpn = "x" } }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[0]
+    values = { availability_zone = "us-east-1a" }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[1]
+    values = { availability_zone = "us-east-1b" }
+  }
+
+  expect_failures = [var.api]
+}
+
+run "refuses_pod_scaling_interval_of_standard_tier" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    control_plane = { pod_scaling_interval = "10s" }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[0]
+    values = { availability_zone = "us-east-1a" }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[1]
+    values = { availability_zone = "us-east-1b" }
+  }
+
+  expect_failures = [var.control_plane]
+}
+
+run "refuses_long_pod_scaling_interval" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    control_plane = { tier = "tier-xl", pod_scaling_interval = "16s" }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[0]
+    values = { availability_zone = "us-east-1a" }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[1]
+    values = { availability_zone = "us-east-1b" }
+  }
+
+  expect_failures = [var.control_plane]
+}
+
+run "refuses_bad_addon_namespace" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    addons = { metrics_server = { namespace = "A" } }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[0]
+    values = { availability_zone = "us-east-1a" }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[1]
+    values = { availability_zone = "us-east-1b" }
+  }
+
+  expect_failures = [var.addons]
+}
+
+run "refuses_update_count_of_zero" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    node_groups = { main = { instance_types = ["m7g.large"], update_count = 0 } }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[0]
+    values = { availability_zone = "us-east-1a" }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[1]
+    values = { availability_zone = "us-east-1b" }
+  }
+
+  expect_failures = [var.node_groups]
+}
+
+run "refuses_bad_update_strategy" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    node_groups = { main = { instance_types = ["m7g.large"], update_strategy = "FAST" } }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[0]
+    values = { availability_zone = "us-east-1a" }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[1]
+    values = { availability_zone = "us-east-1b" }
+  }
+
+  expect_failures = [var.node_groups]
+}
+
+run "refuses_repair_with_count_and_percent" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    node_groups = { main = { instance_types = ["m7g.large"], repair_settings = { parallel_count = 1, parallel_percent = 1 } } }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[0]
+    values = { availability_zone = "us-east-1a" }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[1]
+    values = { availability_zone = "us-east-1b" }
+  }
+
+  expect_failures = [var.node_groups]
+}
+
+run "refuses_repair_settings_without_repair" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    node_groups = { main = { instance_types = ["m7g.large"], repair = false, repair_settings = { stop_above_count = 1 } } }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[0]
+    values = { availability_zone = "us-east-1a" }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[1]
+    values = { availability_zone = "us-east-1b" }
+  }
+
+  expect_failures = [var.node_groups]
+}
+
+run "refuses_repair_percent_above_100" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    node_groups = { main = { instance_types = ["m7g.large"], repair_settings = { stop_above_percent = 101 } } }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[0]
+    values = { availability_zone = "us-east-1a" }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[1]
+    values = { availability_zone = "us-east-1b" }
+  }
+
+  expect_failures = [var.node_groups]
+}
+
+run "refuses_unknown_repair_action" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    node_groups = { main = { instance_types = ["m7g.large"], repair_settings = { rules = [{ condition = "Ready", reason = "x", wait_minutes = 10, action = "Wait" }] } } }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[0]
+    values = { availability_zone = "us-east-1a" }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[1]
+    values = { availability_zone = "us-east-1b" }
+  }
+
+  expect_failures = [var.node_groups]
+}
+
+run "refuses_a_short_repair_wait" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    node_groups = { main = { instance_types = ["m7g.large"], repair_settings = { rules = [{ condition = "Ready", reason = "x", wait_minutes = 5, action = "Reboot" }] } } }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[0]
+    values = { availability_zone = "us-east-1a" }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[1]
+    values = { availability_zone = "us-east-1b" }
+  }
+
+  expect_failures = [var.node_groups]
+}
+
+run "refuses_a_uneven_repair_wait" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    node_groups = { main = { instance_types = ["m7g.large"], repair_settings = { rules = [{ condition = "Ready", reason = "x", wait_minutes = 15, action = "Reboot" }] } } }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[0]
+    values = { availability_zone = "us-east-1a" }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[1]
+    values = { availability_zone = "us-east-1b" }
+  }
+
+  expect_failures = [var.node_groups]
+}
+
+run "refuses_a_long_repair_wait" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    node_groups = { main = { instance_types = ["m7g.large"], repair_settings = { rules = [{ condition = "Ready", reason = "x", wait_minutes = 130, action = "Reboot" }] } } }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[0]
+    values = { availability_zone = "us-east-1a" }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[1]
+    values = { availability_zone = "us-east-1b" }
+  }
+
+  expect_failures = [var.node_groups]
+}
+
+run "refuses_nested_virtualization_on_old_intel" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    node_groups = { main = { instance_types = ["m6i.large"], cpu = { nested_virtualization = true } } }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[0]
+    values = { availability_zone = "us-east-1a" }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[1]
+    values = { availability_zone = "us-east-1b" }
+  }
+
+  expect_failures = [var.node_groups]
+}
+
+run "refuses_two_capacity_reservations" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    node_groups = { main = { instance_types = ["m7g.large"], capacity_reservation = { id = "cr-0a1b2c3d4e5f60001", resource_group_arn = "arn:aws:resource-groups:us-east-1:111122223333:group/gpu" } } }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[0]
+    values = { availability_zone = "us-east-1a" }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[1]
+    values = { availability_zone = "us-east-1b" }
+  }
+
+  expect_failures = [var.node_groups]
+}
+
+run "refuses_capacity_reservation_with_spot" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    node_groups = { main = { instance_types = ["m7g.large"], spot = true, capacity_reservation = { id = "cr-0a1b2c3d4e5f60001" } } }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[0]
+    values = { availability_zone = "us-east-1a" }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[1]
+    values = { availability_zone = "us-east-1b" }
+  }
+
+  expect_failures = [var.node_groups]
+}
+
+run "refuses_cores_without_threads" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    node_groups = { main = { instance_types = ["m7g.large"], cpu = { cores = 1 } } }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[0]
+    values = { availability_zone = "us-east-1a" }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[1]
+    values = { availability_zone = "us-east-1b" }
+  }
+
+  expect_failures = [var.node_groups]
+}
+
+run "refuses_cores_with_several_types" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    node_groups = { main = { instance_types = ["m7g.large", "m8g.large"], cpu = { cores = 1, threads_per_core = 1 } } }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[0]
+    values = { availability_zone = "us-east-1a" }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[1]
+    values = { availability_zone = "us-east-1b" }
+  }
+
+  expect_failures = [var.node_groups]
+}
+
+run "refuses_nested_virtualization_on_arm" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    node_groups = { main = { instance_types = ["m7g.large"], cpu = { nested_virtualization = true } } }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[0]
+    values = { availability_zone = "us-east-1a" }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[1]
+    values = { availability_zone = "us-east-1b" }
+  }
+
+  expect_failures = [var.node_groups]
+}
+
+run "refuses_cpu_credits_without_t_type" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    node_groups = { main = { instance_types = ["m7g.large"], cpu_credits = "standard" } }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[0]
+    values = { availability_zone = "us-east-1a" }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[1]
+    values = { availability_zone = "us-east-1b" }
+  }
+
+  expect_failures = [var.node_groups]
+}
+
+run "refuses_empty_placement" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    node_groups = { main = { instance_types = ["m7g.large"], placement = {} } }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[0]
+    values = { availability_zone = "us-east-1a" }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[1]
+    values = { availability_zone = "us-east-1b" }
+  }
+
+  expect_failures = [var.node_groups]
+}
+
+run "refuses_snapshot_without_bottlerocket" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    node_groups = { main = { instance_types = ["m7g.large"], disk = { snapshot_id = "snap-0a1b2c3d4e5f60001" } } }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[0]
+    values = { availability_zone = "us-east-1a" }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[1]
+    values = { availability_zone = "us-east-1b" }
+  }
+
+  expect_failures = [var.node_groups]
+}

@@ -97,6 +97,18 @@ module "security_hub" {
         }]
       })
     }
+
+    critical-ticket = {
+      description          = "Opens a ticket for critical findings."
+      order                = 2
+      ticket_connector_arn = "arn:aws:securityhub:us-east-1:111122223333:connectorv2/a1b2c3d4-5678-90ab-cdef-111122223333"
+      criteria_json = jsonencode({
+        CompositeOperator = "AND"
+        CompositeFilters = [{
+          StringFilters = [{ FieldName = "severity", Filter = { Comparison = "EQUALS", Value = "Critical" } }]
+        }]
+      })
+    }
   }
 
   alerts = {

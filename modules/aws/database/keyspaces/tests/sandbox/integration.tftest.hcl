@@ -81,7 +81,11 @@ run "customer_key" {
       stock = {
         columns       = { id = "uuid", amount = "int" }
         partition_key = ["id"]
-        capacity      = { read = { min = 1, max = 2 }, write = { min = 1, max = 2 } }
+
+        capacity = {
+          read  = { min = 1, max = 2, wait_after_adding_seconds = 0, wait_after_removing_seconds = 300 }
+          write = { min = 1, max = 2, wait_after_adding_seconds = 60, schedules = { sale = { expression = "cron(0 7 * * ? *)", timezone = "Europe/Berlin", min = 2, max = 2, start = "2035-01-01T00:00:00Z", end = "2035-02-01T00:00:00Z" } } }
+        }
       }
     }
 
@@ -97,6 +101,11 @@ run "customer_key" {
   assert {
     condition     = length(aws_appautoscaling_policy.this) == 2 && startswith(aws_appautoscaling_policy.this["stock/read"].arn, "arn:")
     error_message = "AWS must scale the table."
+  }
+
+  assert {
+    condition     = aws_appautoscaling_policy.this["stock/read"].target_tracking_scaling_policy_configuration[0].scale_in_cooldown == 300 && aws_appautoscaling_policy.this["stock/write"].target_tracking_scaling_policy_configuration[0].scale_out_cooldown == 60 && aws_appautoscaling_scheduled_action.this["stock/write/sale"].start_time == "2035-01-01T00:00:00Z" && aws_appautoscaling_scheduled_action.this["stock/write/sale"].end_time == "2035-02-01T00:00:00Z"
+    error_message = "AWS must keep the waiting times and the dates of the schedule."
   }
 
   assert {
@@ -140,8 +149,12 @@ run "changed_in_place" {
       stock = {
         columns       = { id = "uuid", amount = "int" }
         partition_key = ["id"]
-        capacity      = { read = { min = 2, max = 2 }, write = { min = 1, max = 2 } }
         ttl           = { default_seconds = 3600 }
+
+        capacity = {
+          read  = { min = 2, max = 2, wait_after_adding_seconds = 0, wait_after_removing_seconds = 300 }
+          write = { min = 1, max = 2, wait_after_adding_seconds = 60, wait_after_removing_seconds = 600, schedules = { sale = { expression = "cron(0 7 * * ? *)", timezone = "Europe/Berlin", min = 2, max = 2, start = "2035-01-02T00:00:00Z", end = "2035-02-01T00:00:00Z" } } }
+        }
       }
     }
   }
@@ -149,6 +162,11 @@ run "changed_in_place" {
   assert {
     condition     = output.table_arns == run.customer_key.table_arns && length(output.alarm_arns) == 0
     error_message = "A first ttl and another capacity must keep the tables."
+  }
+
+  assert {
+    condition     = aws_appautoscaling_policy.this["stock/write"].target_tracking_scaling_policy_configuration[0].scale_in_cooldown == 600 && aws_appautoscaling_scheduled_action.this["stock/write/sale"].start_time == "2035-01-02T00:00:00Z" && aws_appautoscaling_scheduled_action.this["stock/write/sale"].end_time == "2035-02-01T00:00:00Z"
+    error_message = "AWS must change a waiting time and one date of the schedule."
   }
 }
 
@@ -171,8 +189,12 @@ run "changed_no_change" {
       stock = {
         columns       = { id = "uuid", amount = "int" }
         partition_key = ["id"]
-        capacity      = { read = { min = 2, max = 2 }, write = { min = 1, max = 2 } }
         ttl           = { default_seconds = 3600 }
+
+        capacity = {
+          read  = { min = 2, max = 2, wait_after_adding_seconds = 0, wait_after_removing_seconds = 300 }
+          write = { min = 1, max = 2, wait_after_adding_seconds = 60, wait_after_removing_seconds = 600, schedules = { sale = { expression = "cron(0 7 * * ? *)", timezone = "Europe/Berlin", min = 2, max = 2, start = "2035-01-02T00:00:00Z", end = "2035-02-01T00:00:00Z" } } }
+        }
       }
     }
   }

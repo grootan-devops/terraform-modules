@@ -325,7 +325,8 @@ Every argument of `aws_vpc_endpoint` and `aws_ec2_instance_connect_endpoint` in 
 | `region`, `timeouts` | Not inputs: pass a provider; the provider defaults are enough |
 | Instance Connect: `subnet_id`, `security_group_ids`, `preserve_client_ip`, `ip_address_type` | `instance_connect` |
 
-**Not covered:** endpoints of type `Tunnel` (only for clients that send GENEVE), Route 53 Profiles (`network/route53/profile`), the
+**Not covered:** `vpc_endpoint_service_id` of the connection notification (it watches a service that you offer, and belongs to
+`network/vpc-endpoint-service`), endpoints of type `Tunnel` (only for clients that send GENEVE), Route 53 Profiles (`network/route53/profile`), the
 association resources of the provider (the module sets subnets and groups on the endpoint).
 
 ### What this module cannot set

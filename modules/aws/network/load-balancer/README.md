@@ -168,7 +168,14 @@ Checked with provider 6.75.0 on 2026-12-24.
 | --- | --- | --- |
 | Shift traffic out of a zone now | Console or CLI, with `zonal_shift = true` | Or `network/arc` |
 
-Not covered: sign-in with an own OIDC provider, because its client secret would be in the Terraform state. Connect the provider to Cognito, or use `jwt`. The old Classic Load Balancer is never used.
+Not covered:
+
+| Left out | Why |
+| --- | --- |
+| Sign-in with an own OIDC provider (`authenticate_oidc`) | Its client secret would be in the Terraform state. Connect the provider to Cognito, or use `jwt` |
+| `customer_owned_ipv4_pool` | Only for AWS Outposts |
+| `cidr_block` of the Global Accelerator attachment | It shares your own address ranges, not a load balancer |
+| Classic Load Balancer | The old kind |
 
 ## Security & Compliance Guardrails
 
@@ -217,7 +224,7 @@ Checked on 2026-12-24: no argument used here is deprecated in provider 6.75.0, a
 
 The code: [`examples/main.tf`](examples/main.tf).
 
-A public website with login, a new version for 10 percent of the visitors, partners with client certificates, a function, a private database address, and a firewall. The ARNs of targets and the buckets are placeholders.
+A public website with login, a new version for 10 percent of the visitors, partners with client certificates, a function, a private database address, a firewall, and target groups without a load balancer for a second app. The website has IPv6, capacity that is reserved, which costs by the hour, and another account may use it with Global Accelerator. The ARNs of targets and the buckets are placeholders.
 
 These cannot be combined: two actions in one rule; `login` and `jwt`; `fixed_addresses` without `type = "network"`; `hosts` and `host_patterns`; `slow_start_seconds` and an `algorithm` other than `round_robin`.
 

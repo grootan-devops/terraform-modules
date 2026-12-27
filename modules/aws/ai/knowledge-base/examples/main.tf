@@ -291,3 +291,14 @@ module "sync" {
     }
   }
 }
+
+module "rules" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/ai/knowledge-base?ref=<version>"
+
+  application  = "shop"
+  environment  = "prod"
+  name         = "rules"
+  kms_key_arn  = module.kms.arn
+  role         = { arn = "arn:aws:iam::${local.account_id}:role/shop-prod-knowledge" }
+  data_sources = { rules = { s3 = { bucket_arn = module.documents.arn, kms_key_arn = module.kms.arn, prefixes = ["rules/"] } } }
+}

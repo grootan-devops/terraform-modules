@@ -174,7 +174,7 @@ Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that s
 | | `block_public_policy` | Always `true` |
 | `aws_secretsmanager_secret_rotation` | `rotation_lambda_arn`, `rotate_immediately` | `rotation.lambda_arn`, `rotation.rotate_immediately` |
 | | `rotation_rules` | `rotation.every_days`, `schedule` and `window_hours` |
-| | `rotation_enabled`, `external_secret_rotation_*` | Not used, see [Not covered](#not-covered) |
+| | `rotation_enabled`, `external_secret_rotation_metadata`, `external_secret_rotation_role_arn` | Not used, see [Not covered](#not-covered) |
 | All | `region` | Not an input: the Region of the provider |
 
 ### Not covered
@@ -184,7 +184,7 @@ Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that s
 | `aws_secretsmanager_secret_version` | The module never handles a value or a version. See [Store the value](#store-the-value) |
 | `aws_secretsmanager_tag` | For single tags on a secret that somebody else created. This module sets all tags of its own secret |
 | Secrets that AWS manages for a database | They belong to the database module. `rotation_enabled` exists only for them |
-| Managed external secrets of partners such as Salesforce (`type`, `external_secret_rotation_*`) | No project needs them |
+| Managed external secrets of partners such as Salesforce (`type`, `external_secret_rotation_metadata`, `external_secret_rotation_role_arn`) | No project needs them |
 | `policy` on the secret, `name_prefix` | The separate policy resource shows changes better, and names are fixed |
 
 ### What this module cannot set

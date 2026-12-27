@@ -459,14 +459,15 @@ variable "api_keys" {
 }
 
 variable "oauth_clients" {
-  description = "OAuth clients that targets use to log in, by label: client_id, secret_arn with json_key for the client secret, and discovery_url or endpoints of the identity provider. token_exchange is for the grant of the same name, which passes on who the user is."
+  description = "OAuth clients that targets use to log in, by label: client_id, secret_arn with json_key for the client secret, and discovery_url or endpoints of the identity provider. client_authentication says how the client secret is sent: CLIENT_SECRET_BASIC in a header or CLIENT_SECRET_POST in the body; left out, AWS decides. token_exchange is for the grant of the same name, which passes on who the user is."
   type = map(object({
-    client_id     = string
-    secret_arn    = string
-    json_key      = optional(string, "client_secret")
-    kms_key_arn   = optional(string)
-    discovery_url = optional(string)
-    endpoints     = optional(object({ issuer = string, authorization = string, token = string }))
+    client_id             = string
+    secret_arn            = string
+    json_key              = optional(string, "client_secret")
+    client_authentication = optional(string)
+    kms_key_arn           = optional(string)
+    discovery_url         = optional(string)
+    endpoints             = optional(object({ issuer = string, authorization = string, token = string }))
     token_exchange = optional(object({
       grant        = optional(string, "TOKEN_EXCHANGE")
       actor_token  = optional(string, "NONE")
@@ -494,6 +495,11 @@ variable "oauth_clients" {
   validation {
     condition     = alltrue([for client in values(var.oauth_clients) : client.token_exchange == null ? true : contains(["TOKEN_EXCHANGE", "JWT_AUTHORIZATION_GRANT"], client.token_exchange.grant) && contains(["NONE", "M2M", "AWS_IAM_ID_TOKEN_JWT"], client.token_exchange.actor_token) && (client.token_exchange.grant == "TOKEN_EXCHANGE" || client.token_exchange.actor_token == "NONE") && (client.token_exchange.actor_token == "M2M" || length(client.token_exchange.actor_scopes) == 0)])
     error_message = "oauth_clients token_exchange: grant is TOKEN_EXCHANGE or JWT_AUTHORIZATION_GRANT, actor_token is NONE, M2M or AWS_IAM_ID_TOKEN_JWT and works only with TOKEN_EXCHANGE, and actor_scopes only with M2M. Invalid: ${join(", ", [for label, client in var.oauth_clients : label if !(client.token_exchange == null ? true : contains(["TOKEN_EXCHANGE", "JWT_AUTHORIZATION_GRANT"], client.token_exchange.grant) && contains(["NONE", "M2M", "AWS_IAM_ID_TOKEN_JWT"], client.token_exchange.actor_token) && (client.token_exchange.grant == "TOKEN_EXCHANGE" || client.token_exchange.actor_token == "NONE") && (client.token_exchange.actor_token == "M2M" || length(client.token_exchange.actor_scopes) == 0))])}."
+  }
+
+  validation {
+    condition     = alltrue([for client in values(var.oauth_clients) : client.client_authentication == null ? true : contains(["CLIENT_SECRET_BASIC", "CLIENT_SECRET_POST"], client.client_authentication)])
+    error_message = "oauth_clients client_authentication must be null, CLIENT_SECRET_BASIC or CLIENT_SECRET_POST. Invalid: ${join(", ", [for label, client in var.oauth_clients : label if !(client.client_authentication == null ? true : contains(["CLIENT_SECRET_BASIC", "CLIENT_SECRET_POST"], client.client_authentication))])}."
   }
 }
 

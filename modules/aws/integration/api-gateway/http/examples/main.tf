@@ -261,6 +261,26 @@ module "partner_api" {
   }
 }
 
+module "events_api" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/api-gateway/http?ref=<version>"
+
+  application = "shop"
+  environment = "prod"
+  name        = "events"
+  role        = { arn = "arn:aws:iam::${local.account_id}:role/shop-prod-events-api" }
+
+  routes = {
+    "POST /events" = {
+      authorizer = "iam"
+      aws_service = {
+        action     = "sqs:SendMessage"
+        arn        = module.jobs.arn
+        parameters = { MessageBody = "$request.body" }
+      }
+    }
+  }
+}
+
 module "chat_api" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/api-gateway/http?ref=<version>"
 

@@ -18,10 +18,25 @@ resource "terraform_data" "principals" {
     }
 
     precondition {
+      condition     = length(local.creators_outside) == 0
+      error_message = "database_creators must be of account ${local.account_id}. These are not: ${join(", ", local.creators_outside)}."
+    }
+
+    precondition {
       condition     = length(local.opt_in_from_outside) == 0
       error_message = "opt_in works only for roles and users of account ${local.account_id}. The provider cannot read the opt-in of others again: ${join(", ", local.opt_in_from_outside)}."
     }
   }
+}
+
+resource "aws_lakeformation_permissions" "database_creators" {
+  for_each = var.database_creators
+
+  principal        = each.value
+  permissions      = ["CREATE_DATABASE"]
+  catalog_resource = true
+
+  depends_on = [terraform_data.principals]
 }
 
 resource "aws_lakeformation_permissions" "database" {

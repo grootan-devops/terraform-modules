@@ -153,6 +153,24 @@ resource "aws_ecs_service" "terraform" {
     }
   }
 
+  dynamic "ordered_placement_strategy" {
+    for_each = each.value.placement.pack_by == null ? [] : [{ type = "spread", field = "attribute:ecs.availability-zone" }, { type = "binpack", field = each.value.placement.pack_by }]
+
+    content {
+      type  = ordered_placement_strategy.value.type
+      field = ordered_placement_strategy.value.field
+    }
+  }
+
+  dynamic "placement_constraints" {
+    for_each = toset(each.value.placement.only_on)
+
+    content {
+      type       = "memberOf"
+      expression = placement_constraints.value
+    }
+  }
+
   network_configuration {
     subnets          = local.service[each.key].subnet_ids
     security_groups  = local.service[each.key].security_group_ids
@@ -410,6 +428,24 @@ resource "aws_ecs_service" "pipeline" {
       capacity_provider = local.capacity_providers[capacity_provider_strategy.key].name
       weight            = capacity_provider_strategy.value.weight
       base              = capacity_provider_strategy.value.base
+    }
+  }
+
+  dynamic "ordered_placement_strategy" {
+    for_each = each.value.placement.pack_by == null ? [] : [{ type = "spread", field = "attribute:ecs.availability-zone" }, { type = "binpack", field = each.value.placement.pack_by }]
+
+    content {
+      type  = ordered_placement_strategy.value.type
+      field = ordered_placement_strategy.value.field
+    }
+  }
+
+  dynamic "placement_constraints" {
+    for_each = toset(each.value.placement.only_on)
+
+    content {
+      type       = "memberOf"
+      expression = placement_constraints.value
     }
   }
 

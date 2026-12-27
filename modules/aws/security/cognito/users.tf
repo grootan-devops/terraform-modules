@@ -16,6 +16,7 @@ resource "aws_cognito_user" "this" {
   enabled                  = each.value.enabled
   attributes               = merge(each.value.attributes, { email = each.value.email, email_verified = "true" })
   desired_delivery_mediums = ["EMAIL"]
+  message_action           = each.value.invitation ? null : "SUPPRESS"
 
   depends_on = [aws_lambda_permission.trigger]
 }

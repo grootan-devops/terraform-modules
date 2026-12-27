@@ -150,13 +150,16 @@ variable "management_events" {
 }
 
 variable "data_events" {
-  description = "Work with data, such as reading a file, by a label. PAID for each event. type is AWS::S3::Object, AWS::Lambda::Function, AWS::DynamoDB::Table or another type of AWS. arns are the start of the ARNs, such as arn:aws:s3:::my-bucket/, all without it. except_arns leaves some out, event_names takes only some calls, and only is read or write."
+  description = "Work with data, such as reading a file, by a label. PAID for each event. type is AWS::S3::Object, AWS::Lambda::Function, AWS::DynamoDB::Table or another type of AWS. arns are the start of the ARNs, such as arn:aws:s3:::my-bucket/, all without it. arn_endings are the ends, such as .csv: with arns too, one of both is enough. except_arns and except_arn_endings leave some out, event_names takes only some calls, and only is read or write."
   type = map(object({
     type        = string
     arns        = optional(list(string), [])
     except_arns = optional(list(string), [])
     event_names = optional(list(string), [])
     only        = optional(string, null)
+
+    arn_endings        = optional(list(string), [])
+    except_arn_endings = optional(list(string), [])
   }))
   default  = {}
   nullable = false
@@ -169,6 +172,11 @@ variable "data_events" {
   validation {
     condition     = length([for key, value in var.data_events : key if length([for arn in concat(value.arns, value.except_arns) : arn if !startswith(arn, "arn:aws")]) > 0]) == 0
     error_message = "data_events[*].arns and except_arns must start with arn:aws. Invalid keys: ${join(", ", [for key, value in var.data_events : key if length([for arn in concat(value.arns, value.except_arns) : arn if !startswith(arn, "arn:aws")]) > 0])}."
+  }
+
+  validation {
+    condition     = length([for key, value in var.data_events : key if length([for ending in concat(value.arn_endings, value.except_arn_endings) : ending if !try(length(ending) >= 1 && length(ending) <= 2048, false)]) > 0]) == 0
+    error_message = "data_events[*].arn_endings and except_arn_endings must have 1 to 2048 characters. Invalid keys: ${join(", ", [for key, value in var.data_events : key if length([for ending in concat(value.arn_endings, value.except_arn_endings) : ending if !try(length(ending) >= 1 && length(ending) <= 2048, false)]) > 0])}."
   }
 }
 

@@ -8,6 +8,15 @@ mock_provider "aws" {
   }
 }
 
+run "task_parts" {
+  command = apply
+
+  assert {
+    condition     = output.cluster_arn == aws_ecs_cluster.this.arn && output.task_definition_arn == aws_ecs_task_definition.this.arn
+    error_message = "The helper returns the parts of the task."
+  }
+}
+
 run "helper" {
   command = apply
 

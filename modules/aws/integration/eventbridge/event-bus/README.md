@@ -248,6 +248,7 @@ need no key of your own.
 | Left out | Reason |
 | --- | --- |
 | Webhook event sources | A secret in the account, and the URL in the state. See [Webhooks](#webhooks) |
+| `schema`, `type_version_id` of the Cloud Control resources | The provider reads the current schema of AWS by itself. A fixed version would miss new settings |
 | Events of SaaS partners | The partner must offer the source first, and AWS then makes a hidden Classic bus with its own key policy |
 | Amazon MSK as a target | Rarely needed. It wants a policy on the cluster and a paid private connection |
 | `DelaySeconds`, `Subject`, `MessageStructure`, `ExplicitHashKey`, `TenantId`, `DurableExecutionName`, trace headers, metadata for another bus | Rarely needed. Use `transform`, or an API call with `api_call` |

@@ -123,6 +123,9 @@ run "every_feature" {
         location     = "s3://shop-lake/raw/orders/"
         columns      = [{ name = "id", type = "long", required = true }, { name = "placed", type = "timestamptz", comment = "UTC" }, { name = "box", type = "{\"type\":\"list\"}" }]
         partition_by = [{ column = "placed", transform = "day" }, { column = "id", transform = "bucket[16]" }, { column = "id" }]
+        sort_by      = [{ column = "placed", direction = "desc", nulls = "last" }, { column = "id", transform = "bucket[16]" }]
+        key_columns  = ["id"]
+        optimize     = { every_hours = 12, compaction = { strategy = "sort", min_files = 5, min_deletes = 2 } }
         properties   = { "write.format.default" = "parquet" }
         kms_key      = { arn = "arn:aws:kms:eu-west-1:111122223333:key/1e5c4d8f-9a2b-4c3d-8e4f-6a7b8c9d0e1f" }
       }
@@ -150,25 +153,27 @@ run "every_feature" {
 
     jobs = {
       silver = {
-        script          = "s3://shop-code/jobs/silver.py"
-        description     = "Clean"
-        workers         = 10
-        worker_type     = "G.2X"
-        flex            = true
-        auto_scaling    = false
-        timeout_minutes = 30
-        retries         = 1
-        concurrent_runs = 2
-        queue           = true
-        bookmarks       = true
-        arguments       = { "--day" = "today" }
-        spark_conf      = { "spark.sql.shuffle.partitions" = "10" }
-        python_modules  = ["pandas==2.3.0", "s3://shop-code/libs/a.whl"]
-        python_files    = ["s3://shop-code/libs/b.zip"]
-        jars            = ["s3://shop-code/libs/c.jar"]
-        temp_folder     = "s3://shop-temp/glue/"
-        spark_ui_folder = "s3://shop-temp/spark/"
-        connections     = ["shop", "vpc", "kafka"]
+        script             = "s3://shop-code/jobs/silver.py"
+        description        = "Clean"
+        workers            = 10
+        worker_type        = "G.2X"
+        flex               = true
+        auto_scaling       = false
+        timeout_minutes    = 30
+        retries            = 1
+        concurrent_runs    = 2
+        queue              = true
+        bookmarks          = true
+        arguments          = { "--day" = "today" }
+        fixed_arguments    = { "--stage" = "dev" }
+        late_after_minutes = 20
+        spark_conf         = { "spark.sql.shuffle.partitions" = "10" }
+        python_modules     = ["pandas==2.3.0", "s3://shop-code/libs/a.whl"]
+        python_files       = ["s3://shop-code/libs/b.zip"]
+        jars               = ["s3://shop-code/libs/c.jar"]
+        temp_folder        = "s3://shop-temp/glue/"
+        spark_ui_folder    = "s3://shop-temp/spark/"
+        connections        = ["shop", "vpc", "kafka"]
 
         access = {
           read_s3         = ["arn:aws:s3:::shop-landing/orders/", "arn:aws:s3:::shop-open"]
@@ -203,9 +208,9 @@ run "every_feature" {
       }
       databases = {
         database         = "other"
-        jdbc             = [{ connection = "shop", path = "shop/public/%", exclude = ["tmp*"] }]
+        jdbc             = [{ connection = "shop", path = "shop/public/%", exclude = ["tmp*"], metadata = ["COMMENTS", "RAWTYPES"] }]
         mongodb          = [{ connection = "mongo", path = "shop/orders" }]
-        dynamodb         = [{ table = "orders" }, { table = "arn:aws:dynamodb:eu-west-1:444455556666:table/x", scan_all = true }]
+        dynamodb         = [{ table = "orders" }, { table = "arn:aws:dynamodb:eu-west-1:444455556666:table/x", scan_all = true, scan_rate = 0.5 }]
         new_folders_only = true
         role             = { arn = "arn:aws:iam::111122223333:role/own" }
       }
@@ -234,7 +239,37 @@ run "every_feature" {
     log_retention_in_days = 7
     optimizer_role        = { permissions_boundary_arn = "arn:aws:iam::111122223333:policy/boundary" }
     alarms                = { create = true, disabled = ["scala_failed"], thresholds = { silver_memory = 80, stream_batch_time = 60000 } }
-    alerts                = { team = { sns_topic_arn = "arn:aws:sns:eu-west-1:111122223333:team" }, one = { sns_topic_arn = "arn:aws:sns:eu-west-1:111122223333:team", events = ["job_succeeded"], enabled = false } }
+    alerts                = { team = { sns_topic_arn = "arn:aws:sns:eu-west-1:111122223333:team" }, one = { sns_topic_arn = "arn:aws:sns:eu-west-1:111122223333:team", events = ["job_succeeded"], enabled = false }, late = { sns_topic_arn = "arn:aws:sns:eu-west-1:111122223333:team", events = ["job_late"] } }
+  }
+
+  assert {
+    condition     = jsonencode([for field in aws_glue_catalog_table.iceberg["orders"].open_table_format_input[0].iceberg_input[0].iceberg_table_input[0].sort_order[0].fields : [field.source_id, field.direction, field.null_order, field.transform]]) == jsonencode([[2, "desc", "nulls-last", "identity"], [1, "asc", "nulls-first", "bucket[16]"]]) && jsonencode(aws_glue_catalog_table.iceberg["orders"].open_table_format_input[0].iceberg_input[0].iceberg_table_input[0].schema[0].identifier_field_ids) == jsonencode([1])
+    error_message = "The order and the key of the rows must reach Iceberg."
+  }
+
+  assert {
+    condition     = length(aws_glue_catalog_table.iceberg["no-clean"].open_table_format_input[0].iceberg_input[0].iceberg_table_input[0].sort_order) == 0 && aws_glue_catalog_table.iceberg["no-clean"].open_table_format_input[0].iceberg_input[0].iceberg_table_input[0].schema[0].identifier_field_ids == null && !strcontains(terraform_data.iceberg_table["no-clean"].output, "sort_by") && strcontains(terraform_data.iceberg_table["orders"].output, "key_columns")
+    error_message = "A table without them stays as it was, also in the note of the first time."
+  }
+
+  assert {
+    condition     = jsonencode(one(one(one(aws_glue_catalog_table_optimizer.compaction["orders"].configuration).compaction_configuration).iceberg_configuration)) == jsonencode({ delete_file_threshold = 2, min_input_files = 5, strategy = "sort" }) && one(one(one(aws_glue_catalog_table_optimizer.retention["orders"].configuration).retention_configuration).iceberg_configuration).run_rate_in_hours == 12 && one(one(one(aws_glue_catalog_table_optimizer.orphan_files["orders"].configuration).orphan_file_deletion_configuration).iceberg_configuration).run_rate_in_hours == 12
+    error_message = "How and how often AWS cleans up must reach it."
+  }
+
+  assert {
+    condition     = jsonencode(aws_glue_job.this["silver"].non_overridable_arguments) == jsonencode({ "--stage" = "dev" }) && one(aws_glue_job.this["silver"].notification_property).notify_delay_after == 20 && aws_glue_job.this["scala"].non_overridable_arguments == null && length(aws_glue_job.this["scala"].notification_property) == 0
+    error_message = "Fixed arguments and the time when a run is late are only there when set."
+  }
+
+  assert {
+    condition     = jsonencode(one(aws_glue_crawler.this["databases"].jdbc_target).enable_additional_metadata) == jsonencode(["COMMENTS", "RAWTYPES"]) && jsonencode([for target in aws_glue_crawler.this["databases"].dynamodb_target : target.scan_rate]) == jsonencode([null, 0.5])
+    error_message = "Metadata and the read rate must reach the crawler."
+  }
+
+  assert {
+    condition     = jsonencode(jsondecode(aws_cloudwatch_event_rule.alert["late-late"].event_pattern)) == jsonencode({ detail = { jobName = ["shop-dev-lake-silver"], state = ["RUNNING"] }, "detail-type" = ["Glue Job Run Status"], source = ["aws.glue"] })
+    error_message = "A late run must send a message, only for jobs with late_after_minutes."
   }
 
   assert {
@@ -383,7 +418,7 @@ run "every_feature" {
   }
 
   assert {
-    condition     = jsonencode(keys(output.alert_rule_arns)) == jsonencode(["one-jobs", "team-crawlers", "team-jobs", "team-quality-jobs", "team-quality-tables"]) && jsonencode(jsondecode(aws_cloudwatch_event_rule.alert["one-jobs"].event_pattern)) == jsonencode({ detail = { jobName = ["shop-dev-lake-scala", "shop-dev-lake-silver", "shop-dev-lake-stream"], state = ["SUCCEEDED"] }, "detail-type" = ["Glue Job State Change"], source = ["aws.glue"] }) && aws_cloudwatch_event_rule.alert["one-jobs"].state == "DISABLED" && jsonencode(jsondecode(aws_cloudwatch_event_rule.alert["team-jobs"].event_pattern).detail.state) == jsonencode(["FAILED", "TIMEOUT"]) && jsondecode(aws_cloudwatch_event_rule.alert["team-quality-tables"].event_pattern).detail.context.contextType[0] == "GLUE_DATA_CATALOG" && !strcontains(aws_cloudwatch_event_rule.alert["one-jobs"].event_pattern, "$or")
+    condition     = jsonencode(keys(output.alert_rule_arns)) == jsonencode(["late-late", "one-jobs", "team-crawlers", "team-jobs", "team-quality-jobs", "team-quality-tables"]) && jsonencode(jsondecode(aws_cloudwatch_event_rule.alert["one-jobs"].event_pattern)) == jsonencode({ detail = { jobName = ["shop-dev-lake-scala", "shop-dev-lake-silver", "shop-dev-lake-stream"], state = ["SUCCEEDED"] }, "detail-type" = ["Glue Job State Change"], source = ["aws.glue"] }) && aws_cloudwatch_event_rule.alert["one-jobs"].state == "DISABLED" && jsonencode(jsondecode(aws_cloudwatch_event_rule.alert["team-jobs"].event_pattern).detail.state) == jsonencode(["FAILED", "TIMEOUT"]) && jsondecode(aws_cloudwatch_event_rule.alert["team-quality-tables"].event_pattern).detail.context.contextType[0] == "GLUE_DATA_CATALOG" && !strcontains(aws_cloudwatch_event_rule.alert["one-jobs"].event_pattern, "$or")
     error_message = "One event must work without $or, and only for own jobs."
   }
 
@@ -1573,6 +1608,152 @@ run "alerts_event_fails" {
 
   variables {
     alerts = { a = { sns_topic_arn = "arn:aws:sns:eu-west-1:111122223333:a", events = ["x"] } }
+  }
+
+  expect_failures = [var.alerts]
+}
+
+run "clean_up_defaults" {
+  command   = apply
+  state_key = "clean"
+
+  variables {
+    tables = { a = { database = "x", location = "s3://b/a/", columns = [{ name = "id", type = "long" }] }, b = { database = "x", location = "s3://b/b/", columns = [{ name = "id", type = "long" }], optimize = { compaction = {} } } }
+  }
+
+  assert {
+    condition     = length(one(aws_glue_catalog_table_optimizer.compaction["a"].configuration).compaction_configuration) == 0 && jsonencode(one(one(one(aws_glue_catalog_table_optimizer.compaction["b"].configuration).compaction_configuration).iceberg_configuration)) == jsonencode({ delete_file_threshold = 1, min_input_files = 100, strategy = "binpack" }) && one(one(one(aws_glue_catalog_table_optimizer.retention["a"].configuration).retention_configuration).iceberg_configuration).run_rate_in_hours == 24
+    error_message = "Left out, AWS decides how to join files. Empty sends the defaults of AWS."
+  }
+}
+
+run "table_every_hours_fails" {
+  command = plan
+
+  variables {
+    tables = { a = { database = "x", location = "s3://b/a/", columns = [{ name = "id", type = "long" }, { name = "key", type = "long", required = true }], optimize = { every_hours = 2 } } }
+  }
+
+  expect_failures = [var.tables]
+}
+
+run "table_strategy_fails" {
+  command = plan
+
+  variables {
+    tables = { a = { database = "x", location = "s3://b/a/", columns = [{ name = "id", type = "long" }, { name = "key", type = "long", required = true }], optimize = { compaction = { strategy = "x" } } } }
+  }
+
+  expect_failures = [var.tables]
+}
+
+run "table_min_files_fails" {
+  command = plan
+
+  variables {
+    tables = { a = { database = "x", location = "s3://b/a/", columns = [{ name = "id", type = "long" }, { name = "key", type = "long", required = true }], optimize = { compaction = { min_files = 0 } } } }
+  }
+
+  expect_failures = [var.tables]
+}
+
+run "table_sort_column_fails" {
+  command = plan
+
+  variables {
+    tables = { a = { database = "x", location = "s3://b/a/", columns = [{ name = "id", type = "long" }, { name = "key", type = "long", required = true }], sort_by = [{ column = "no" }] } }
+  }
+
+  expect_failures = [var.tables]
+}
+
+run "table_sort_direction_fails" {
+  command = plan
+
+  variables {
+    tables = { a = { database = "x", location = "s3://b/a/", columns = [{ name = "id", type = "long" }, { name = "key", type = "long", required = true }], sort_by = [{ column = "id", direction = "up" }] } }
+  }
+
+  expect_failures = [var.tables]
+}
+
+run "table_sort_format_fails" {
+  command = plan
+
+  variables {
+    tables = { a = { database = "x", location = "s3://b/a/", columns = [{ name = "id", type = "long" }, { name = "key", type = "long", required = true }], format = "json", sort_by = [{ column = "id" }] } }
+  }
+
+  expect_failures = [var.tables]
+}
+
+run "table_key_optional_fails" {
+  command = plan
+
+  variables {
+    tables = { a = { database = "x", location = "s3://b/a/", columns = [{ name = "id", type = "long" }, { name = "key", type = "long", required = true }], key_columns = ["id"] } }
+  }
+
+  expect_failures = [var.tables]
+}
+
+run "job_late_fails" {
+  command = plan
+
+  variables {
+    jobs = { a = { script = "s3://b/a.py", late_after_minutes = 0 } }
+  }
+
+  expect_failures = [var.jobs]
+}
+
+run "job_fixed_arguments_twice_fails" {
+  command = plan
+
+  variables {
+    jobs = { a = { script = "s3://b/a.py", arguments = { "--a" = "1" }, fixed_arguments = { "--a" = "2" } } }
+  }
+
+  expect_failures = [var.jobs]
+}
+
+run "job_fixed_arguments_reserved_fails" {
+  command = plan
+
+  variables {
+    jobs = { a = { script = "s3://b/a.py", fixed_arguments = { "--conf" = "x" } } }
+  }
+
+  expect_failures = [var.jobs]
+}
+
+run "crawler_metadata_fails" {
+  command = plan
+
+  variables {
+    connections = { db = { url = "jdbc:postgresql://db.example.com:5432/shop", secret = { arn = "arn:aws:secretsmanager:eu-west-1:111122223333:secret:shop-abc" } } }
+    crawlers    = { a = { database = "x", jdbc = [{ connection = "db", path = "a/%", metadata = ["X"] }] } }
+  }
+
+  expect_failures = [var.crawlers]
+}
+
+run "crawler_scan_rate_fails" {
+  command = plan
+
+  variables {
+    crawlers = { a = { database = "x", dynamodb = [{ table = "t", scan_rate = 2 }] } }
+  }
+
+  expect_failures = [var.crawlers]
+}
+
+run "alert_late_without_job_fails" {
+  command = plan
+
+  variables {
+    jobs   = { a = { script = "s3://b/a.py" } }
+    alerts = { a = { sns_topic_arn = "arn:aws:sns:eu-west-1:111122223333:a", events = ["job_late"] } }
   }
 
   expect_failures = [var.alerts]

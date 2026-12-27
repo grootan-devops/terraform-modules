@@ -514,13 +514,14 @@ variable "gateway" {
     }))
     api_keys = optional(map(object({ secret_arn = string, json_key = optional(string), kms_key_arn = optional(string) })))
     oauth_clients = optional(map(object({
-      client_id      = string
-      secret_arn     = string
-      json_key       = optional(string)
-      kms_key_arn    = optional(string)
-      discovery_url  = optional(string)
-      endpoints      = optional(object({ issuer = string, authorization = string, token = string }))
-      token_exchange = optional(object({ grant = optional(string), actor_token = optional(string), actor_scopes = optional(set(string)) }))
+      client_id             = string
+      secret_arn            = string
+      json_key              = optional(string)
+      client_authentication = optional(string)
+      kms_key_arn           = optional(string)
+      discovery_url         = optional(string)
+      endpoints             = optional(object({ issuer = string, authorization = string, token = string }))
+      token_exchange        = optional(object({ grant = optional(string), actor_token = optional(string), actor_scopes = optional(set(string)) }))
     })))
     mcp = optional(object({
       instructions            = optional(string)
@@ -616,11 +617,12 @@ variable "mcp_servers" {
 }
 
 variable "memory" {
-  description = "Memory of conversations. Null is off. {} keeps the messages for 30 days. strategies make long-term memory, by label: type is semantic, summary, user_preference or episodic. search is the one strategy that a harness searches. prompts are your own instructions and need model. existing takes a memory that you have. The README has every field."
+  description = "Memory of conversations. Null is off. {} keeps the messages for 30 days. messages is how many of the last ones a harness gets with each call, null lets AWS choose. strategies make long-term memory, by label: type is semantic, summary, user_preference or episodic. search is the one strategy that a harness searches. prompts are your own instructions and need model. existing takes a memory that you have. The README has every field."
   type = object({
     existing       = optional(object({ arn = string, search = optional(object({ namespace = string, strategy_id = string })) }))
     name           = optional(string)
     retention_days = optional(number, 30)
+    messages       = optional(number)
     strategies = optional(map(object({
       type                 = string
       namespace            = optional(string)
@@ -658,6 +660,11 @@ variable "memory" {
   validation {
     condition     = var.memory == null ? true : length(distinct([for strategy in values(var.memory.strategies) : strategy.type if strategy.prompts == null])) == length([for strategy in values(var.memory.strategies) : strategy.type if strategy.prompts == null])
     error_message = "memory.strategies takes each type only once without prompts. Give the second one its own prompts."
+  }
+
+  validation {
+    condition     = try(var.memory.messages, null) == null ? true : var.type == "harness" && var.memory.messages >= 1 && floor(var.memory.messages) == var.memory.messages
+    error_message = "memory.messages must be a whole number from 1, and is only for a harness. Got ${try(coalesce(var.memory.messages), 0)}."
   }
 
   validation {
@@ -776,16 +783,30 @@ variable "evaluation" {
       description  = optional(string)
       instructions = optional(string)
       ratings      = optional(map(object({ definition = string, value = optional(number) })), {})
-      model        = optional(object({ id = string, invoke_arns = optional(list(string), []) }))
-      lambda       = optional(object({ arn = string, timeout_seconds = optional(number, 60) }))
+      model = optional(object({
+        id          = string
+        invoke_arns = optional(list(string), [])
+        max_tokens  = optional(number)
+        temperature = optional(number)
+        top_p       = optional(number)
+      }))
+      lambda = optional(object({ arn = string, timeout_seconds = optional(number, 60) }))
     })), {})
     online = optional(object({
       enabled                 = optional(bool, true)
       builtin                 = optional(set(string), [])
       sampling_percent        = optional(number, 10)
       session_timeout_minutes = optional(number, 15)
-      log_group_names         = optional(list(string))
-      endpoint                = optional(string, "DEFAULT")
+      filters = optional(list(object({
+        key      = string
+        operator = optional(string, "Equals")
+        text     = optional(string)
+        number   = optional(number)
+        flag     = optional(bool)
+      })), [])
+      log_group_names = optional(list(string))
+      service_name    = optional(string)
+      endpoint        = optional(string, "DEFAULT")
     }))
     role                = optional(object({ arn = string }))
     managed_policy_arns = optional(list(string), [])
@@ -820,6 +841,24 @@ variable "evaluation" {
   }
 
   validation {
+    condition = var.evaluation == null ? true : alltrue([
+      for evaluator in values(var.evaluation.evaluators) : evaluator.model == null ? true :
+      (evaluator.model.max_tokens == null ? true : evaluator.model.max_tokens >= 1 && floor(evaluator.model.max_tokens) == evaluator.model.max_tokens)
+      && alltrue([for value in [evaluator.model.temperature, evaluator.model.top_p] : value == null ? true : value >= 0 && value <= 1])
+    ])
+    error_message = "evaluation.evaluators[*].model takes max_tokens as a whole number from 1, and temperature and top_p from 0 to 1. Got ${jsonencode({ for label, evaluator in try(var.evaluation.evaluators, {}) : label => evaluator.model })}."
+  }
+
+  validation {
+    condition = try(var.evaluation.online, null) == null ? true : length(var.evaluation.online.filters) <= 5 && alltrue([
+      for filter in var.evaluation.online.filters : can(regex("^[a-zA-Z0-9._-]{1,256}$", filter.key)) && length([for value in [filter.text != null, filter.number != null, filter.flag != null] : value if value]) == 1
+      && contains(concat(["Equals", "NotEquals"], filter.text != null ? ["Contains", "NotContains"] : filter.number != null ? ["GreaterThan", "GreaterThanOrEqual", "LessThan", "LessThanOrEqual"] : []), filter.operator)
+      && (filter.text == null ? true : length(filter.text) >= 1 && length(filter.text) <= 1024)
+    ])
+    error_message = "evaluation.online.filters takes at most 5, each with a key of letters, digits and . _ -, and exactly one of text (1 to 1024 characters), number and flag. operator is Equals or NotEquals, with text also Contains or NotContains, with number also GreaterThan, GreaterThanOrEqual, LessThan or LessThanOrEqual. Got ${jsonencode(try(var.evaluation.online.filters, []))}."
+  }
+
+  validation {
     condition = try(var.evaluation.online, null) == null ? true : (
       alltrue([for name in var.evaluation.online.builtin : can(regex("^Builtin\\.[a-zA-Z0-9_-]+$", name))]) && length(var.evaluation.online.builtin) + length(var.evaluation.evaluators) >= 1 && length(var.evaluation.online.builtin) + length(var.evaluation.evaluators) <= 10
       && var.evaluation.online.sampling_percent >= 0.01 && var.evaluation.online.sampling_percent <= 100 && var.evaluation.online.session_timeout_minutes >= 1 && var.evaluation.online.session_timeout_minutes <= 60
@@ -841,6 +880,11 @@ variable "evaluation" {
   validation {
     condition     = var.evaluation == null ? true : var.evaluation.online == null ? true : contains(concat(["DEFAULT"], keys(var.endpoints)), var.evaluation.online.endpoint)
     error_message = "evaluation.online.endpoint must be DEFAULT or a name of endpoints. Got \"${try(var.evaluation.online.endpoint, "")}\", names: ${join(", ", keys(var.endpoints))}."
+  }
+
+  validation {
+    condition     = try(var.evaluation.online.service_name, null) == null ? true : var.evaluation.online.log_group_names != null && can(regex("^[a-zA-Z0-9._-]{1,256}$", var.evaluation.online.service_name))
+    error_message = "evaluation.online.service_name is for traces that your own app writes: it needs log_group_names, and has 1 to 256 letters, digits, dots, _ and -. Got ${jsonencode(try(var.evaluation.online.service_name, null))}."
   }
 }
 
@@ -899,8 +943,8 @@ variable "role" {
   default = null
 
   validation {
-    condition     = var.role == null ? true : can(regex("^arn:aws[a-z-]*:iam::[0-9]{12}:role/.+$", var.role.arn)) && length(var.managed_policy_arns) == 0
-    error_message = "role.arn must be the ARN of a role, and managed_policy_arns is only for the role of the module. Got \"${try(var.role.arn, "")}\"."
+    condition     = var.role == null ? true : can(regex("^arn:aws[a-z-]*:iam::[0-9]{12}:role/.+$", var.role.arn)) && length(var.managed_policy_arns) + length(var.inline_policies) == 0
+    error_message = "role.arn must be the ARN of a role, and managed_policy_arns and inline_policies are only for the role of the module. Got \"${try(var.role.arn, "")}\"."
   }
 }
 
@@ -909,6 +953,18 @@ variable "managed_policy_arns" {
   type        = list(string)
   default     = []
   nullable    = false
+}
+
+variable "inline_policies" {
+  description = "Name to JSON of own policies for the role of the agent, such as writer_policy_json of database/dynamodb. The name run-agent is taken."
+  type        = map(string)
+  default     = {}
+  nullable    = false
+
+  validation {
+    condition     = alltrue([for name, policy in var.inline_policies : name != "run-agent" && can(regex("^[A-Za-z0-9_+=,.@-]{1,128}$", name)) && can(keys(jsondecode(policy)))])
+    error_message = "inline_policies must be JSON policies with a name of 1 to 128 letters, digits and _ + = , . @ -, other than run-agent."
+  }
 }
 
 variable "permissions_boundary_arn" {

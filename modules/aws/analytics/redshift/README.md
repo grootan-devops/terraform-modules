@@ -226,14 +226,22 @@ Checked with provider 6.75.0 on 2026-12-26.
 
 | Left out | Reason |
 | --- | --- |
-| Password made by AWS (`manage_admin_password`, `manage_master_password`) | AWS would create a secret in the account. Use your own with `security/secrets-manager` |
+| Password made by AWS (`manage_admin_password`, `manage_master_password`) and the key of its secret (`admin_password_secret_kms_key_id`, `master_password_secret_kms_key_id`) | AWS would create a secret in the account. Use your own with `security/secrets-manager` |
+| Password as text (`admin_user_password`, `master_password`) | It would be in the state. The module sends the one of your secret, which never gets there |
 | Writing to S3 Tables from SQL | Use `analytics/glue`. `data_access.table_buckets` only reads |
 | Kafka (MSK) as a stream | Add its rights with `data_access.statements` |
 | Queries by the clock | `analytics/pipeline` with a `redshift` step |
-| Resize of a cluster by the clock | Terraform sets `nodes`, and would change it back. Use `max_concurrency_scaling_clusters` in `parameters` |
-| HSM, partner integrations, Elastic IP, `availability_zone` | Niche. AWS picks the zone |
+| Resize of a cluster by the clock (`resize_cluster`) | Terraform sets `nodes`, and would change it back. Use `max_concurrency_scaling_clusters` in `parameters` |
+| HSM, partner integrations, `elastic_ip`, `availability_zone` | Niche. AWS picks the zone and the address |
+| `cluster_type`, `cluster_version` | The type follows from `nodes`, and AWS has only version 1.0. `track` chooses between newer and older releases |
+| `allow_version_upgrade = false` | The cluster would stay behind. `track = "trailing"` gives you time to test |
+| A received share for all warehouses (`associate_entire_account`, `consumer_region`) | Each warehouse names its own in `received_shares`, so that no other gets the data by accident |
+| `resource_owner` of an entrance | For a cluster of another account: use `redshift_endpoints` of `network/vpc-endpoint` there |
+| `force_delete` in `cluster.endpoint_accounts` | It would delete the entrances of the other account. They remove them first |
+| `additional_encryption_context` of `integrations` | Rare. The key policy already limits the use by `aws:SourceArn` |
+| `force_destroy` and `identifier_prefix` of the snapshot schedule | The module takes the schedule from the cluster before it deletes it, and names are fixed |
 | `apply_immediately` | The provider does not send it: changes happen at once |
-| Audit logs in a bucket | CloudWatch has the key and the retention |
+| Audit logs in a bucket (`bucket_name`, `s3_key_prefix`) | CloudWatch has the key and the retention |
 | Resource policy of the serverless API | AWS uses it only to share snapshots. `storage/backup` does this |
 
 ### What Terraform does not show
@@ -255,6 +263,9 @@ Checked with provider 6.75.0 on 2026-12-26.
 | `case_sensitive`, `fips`, some `parameters` | In a cluster they count only after a restart, by hand |
 | `cluster.restore` | Ignored after the first apply |
 | `snapshots` | A label that you take out deletes its snapshot |
+| `cluster.manual_snapshot_days` | Counts only for new snapshots |
+| `cluster.backup_copy.manual_snapshot_days` | The setting for the copy is made again. What AWS does with the copies that exist then is not confirmed. To go back to "for ever" set `-1` |
+| `cluster.schedules[*].start_time` or `end_time` taken away | **The provider does not send it, and the plan shows it again and again.** Give the schedule a new label |
 | Destroy of serverless | **All data and all recovery points are gone.** Make a snapshot first |
 | Destroy of a cluster | The snapshot `<warehouse>-final` stays. A second destroy with the same name fails until you delete it |
 
@@ -333,7 +344,7 @@ These cannot be combined: `serverless` with type `cluster`, and `cluster` or `al
 | `warehouse_name` | Own name of the warehouse, for when `<application>-<environment>-<name>` is longer than 63 characters. Cannot change for a running warehouse. | `string` | `null` | No |
 | `tags` | Additional tags. At most 46. The governance tags Application, Environment, Name and ManagedBy always win. | `map(string)` | `{}` | No |
 | `serverless` | Only for type serverless. Compute in RPU, one is 16 GB of memory: base_capacity is where each query starts, 4 (few Regions, small data), 8 (default) to 512 in steps of 8, or to 1024 in steps of 32. max_capacity is the most that AWS adds under load (32). price_performance lets AWS choose the size in place of base_capacity: 1 is the cheapest, 25, 50, 75, and 100 the fastest. custom_domain is an own host name: name, and certificate_arn of its certificate in this Region; make a CNAME record from it to endpoint. | `object({...})` | `null` | No |
-| `cluster` | Only for type cluster. node_type (rg.large) and nodes (1) are the size; you pay for each node and hour. multi_az (false): nodes in two zones at the same time, twice the price. change_zone (true): AWS may move the cluster to another zone. schedules, by label, pause and resume it by the clock in UTC, not with multi_az: action, schedule such as `cron(0 20 ? * MON-FRI *)`, enabled. schedule_role: managed_policy_arns and permissions_boundary_arn of the role for that. endpoint_accounts, by label: account_id and vpc_ids (all) that may make a private entrance. maintenance_window such as sun:03:00-sun:04:00. backup_retention_days (7) of automatic snapshots, backup_schedule such as ["rate(12 hours)"], backup_copy to another Region: region, kms_key_arn there, retention_days (7). final_snapshot (true) makes `<warehouse>-final` on delete. restore makes a new cluster from a snapshot: snapshot_id or snapshot_arn, cluster, owner_account. | `object({...})` | `null` | No |
+| `cluster` | Only for type cluster. node_type (rg.large) and nodes (1) are the size; you pay for each node and hour. multi_az (false): nodes in two zones at the same time, twice the price. change_zone (true): AWS may move the cluster to another zone. schedules, by label, pause and resume it by the clock in UTC, not with multi_az: action, schedule such as `cron(0 20 ? * MON-FRI *)`, enabled, and start_time and end_time such as 2027-01-31T00:00:00Z, between which it counts. schedule_role: managed_policy_arns and permissions_boundary_arn of the role for that. endpoint_accounts, by label: account_id and vpc_ids (all) that may make a private entrance. maintenance_window such as sun:03:00-sun:04:00. backup_retention_days (7) of automatic snapshots, manual_snapshot_days (-1, for ever) of new snapshots that somebody makes by hand outside of this module, backup_schedule such as ["rate(12 hours)"], backup_copy to another Region: region, kms_key_arn there, retention_days (7), and manual_snapshot_days there for the copies of snapshots made by hand (for ever when left out). final_snapshot (true) makes `<warehouse>-final` on delete. restore makes a new cluster from a snapshot: snapshot_id or snapshot_arn, cluster, owner_account. | `object({...})` | `null` | No |
 | `database_name` | Name of the first database: lowercase letters, digits and _, at most 64. Make more databases with SQL. Cannot change for a running warehouse. | `string` | `"analytics"` | No |
 | `master_user` | Main user: name (cannot change later), secret_arn (your secret in Secrets Manager, as JSON with the key password, or only the password), secret_version_id (default: the newest) and password_version (raise it to send a new password). The password needs 8 to 64 characters with an uppercase letter, a lowercase letter and a digit, and is never in the state. Required, except with cluster.restore. | `object({...})` | `null` | Without `cluster.restore` |
 | `subnet_ids` | Private subnets of one VPC in at least three zones. Two zones are enough for serverless with vpc_routing = false, and for a cluster without multi_az. Serverless with vpc_routing needs free addresses in each: 9 for up to 8 units, 37 for 128. Subnets of another VPC need a new cluster. | `list(string)` | `**Required**` | Yes |
@@ -396,10 +407,11 @@ These cannot be combined: `serverless` with type `cluster`, and `cluster` or `al
 
 ### Sandbox test
 
-`tests/sandbox` makes a key and a serverless warehouse with a role and alarms, then allows a source and sets a limit, and at the end a cluster with one node, an alert and a schedule. How to run it: [module standard, file 07](../../../../docs/module-standard/07-verification-and-rollout.md#run-the-sandbox-test).
+`tests/sandbox` makes a key and a serverless warehouse with a role and alarms, then allows a source and sets a limit, and at the end a cluster with one node, an alert, two schedules, and copies of its snapshots in a second Region. A second plan must keep the cluster. How to run it: [module standard, file 07](../../../../docs/module-standard/07-verification-and-rollout.md#run-the-sandbox-test).
 
-- Pass `-var` for `sandbox_subnet_ids` (three zones), `sandbox_security_group_id`, `sandbox_secret_arn` (a secret with a password), `sandbox_table_arn` (a DynamoDB table) and `sandbox_topic_arn`.
-- The cluster costs one small node for about an hour. No query runs. The key stays in "Pending deletion" for 7 days.
+- Pass `-var` for `sandbox_subnet_ids` (three zones), `sandbox_security_group_id`, `sandbox_secret_arn` (a secret with a password), `sandbox_table_arn` (a DynamoDB table), `sandbox_topic_arn` and `sandbox_second_region`, another Region than the one of the test.
+- The cluster costs one small node for about an hour. No query runs. The schedules are off, and nobody makes a snapshot by hand, so the test shows only that AWS keeps these settings. The copy of an automatic snapshot can cost a little.
+- The two keys, one in each Region, stay in "Pending deletion" for 7 days.
 
 ## AWS References
 

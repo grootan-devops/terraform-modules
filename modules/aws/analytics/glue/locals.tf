@@ -35,6 +35,13 @@ locals {
 
   optimized_tables = { for label, table in local.iceberg_tables : label => table if table.optimize.enabled }
 
+  iceberg_first = {
+    for label, table in local.iceberg_tables : label => jsonencode(merge(
+      { database = lookup(local.wanted_database_names, table.database, table.database), name = local.table_names[label], location = table.location, columns = table.columns, partition_by = table.partition_by },
+      { for key, value in { sort_by = table.sort_by, key_columns = table.key_columns } : key => value if length(value) > 0 },
+    ))
+  }
+
   file_formats = {
     parquet = {
       input  = "org.apache.hadoop.hive.ql.io.parquet.MapredParquetInputFormat"

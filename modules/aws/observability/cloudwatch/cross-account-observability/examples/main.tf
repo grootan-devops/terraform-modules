@@ -192,6 +192,8 @@ module "log_archive" {
     }
   }
 
+  receiver_role = { permissions_boundary_arn = "arn:aws:iam::222233334444:policy/security-boundary" }
+
   central_logs = {
     functions = {
       from           = ["o-a1b2c3d4e5"]

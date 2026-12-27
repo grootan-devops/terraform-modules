@@ -26,10 +26,11 @@ resource "aws_redshift_snapshot_copy_grant" "this" {
 resource "aws_redshift_snapshot_copy" "this" {
   count = local.cluster.backup_copy == null ? 0 : 1
 
-  cluster_identifier       = aws_redshift_cluster.this[0].cluster_identifier
-  destination_region       = local.cluster.backup_copy.region
-  retention_period         = local.cluster.backup_copy.retention_days
-  snapshot_copy_grant_name = one(aws_redshift_snapshot_copy_grant.this[*].snapshot_copy_grant_name)
+  cluster_identifier               = aws_redshift_cluster.this[0].cluster_identifier
+  destination_region               = local.cluster.backup_copy.region
+  retention_period                 = local.cluster.backup_copy.retention_days
+  manual_snapshot_retention_period = local.cluster.backup_copy.manual_snapshot_days
+  snapshot_copy_grant_name         = one(aws_redshift_snapshot_copy_grant.this[*].snapshot_copy_grant_name)
 
   lifecycle {
     precondition {

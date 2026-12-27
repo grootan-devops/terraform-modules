@@ -163,12 +163,15 @@ variable "destination" {
       partition_retry_seconds = optional(number, 300)
       lambda_partitions       = optional(bool, false)
       format = optional(object({
-        type              = optional(string, "parquet")
-        database          = string
-        table             = string
-        catalog_id        = optional(string, null)
-        timestamp_formats = optional(list(string), [])
-        key_mappings      = optional(map(string), {})
+        type                = optional(string, "parquet")
+        database            = string
+        table               = string
+        catalog_id          = optional(string, null)
+        table_version       = optional(string, "LATEST")
+        timestamp_formats   = optional(list(string), [])
+        key_mappings        = optional(map(string), {})
+        case_sensitive      = optional(bool, false)
+        dots_to_underscores = optional(bool, false)
       }), null)
     }), null)
     iceberg = optional(object({
@@ -184,6 +187,7 @@ variable "destination" {
         database    = string
         table       = string
         unique_keys = optional(list(string), [])
+        error_path  = optional(string, null)
       }))
       route = optional(object({
         database  = string
@@ -261,6 +265,16 @@ variable "destination" {
   validation {
     condition     = try(var.destination.s3.format, null) == null ? true : contains(["parquet", "orc"], var.destination.s3.format.type) && length(var.destination.s3.format.database) > 0 && length(var.destination.s3.format.table) > 0 && (length(var.destination.s3.format.timestamp_formats) == 0 || length(var.destination.s3.format.key_mappings) == 0)
     error_message = "destination.s3.format: type must be parquet or orc, with database and table of the Glue schema, and timestamp_formats or key_mappings, not both. Got ${jsonencode(try(var.destination.s3.format, null))}."
+  }
+
+  validation {
+    condition     = try(var.destination.s3.format, null) == null ? true : can(regex("^(LATEST|[0-9]{1,10})$", var.destination.s3.format.table_version)) && (length(var.destination.s3.format.timestamp_formats) == 0 || (!var.destination.s3.format.case_sensitive && !var.destination.s3.format.dots_to_underscores))
+    error_message = "destination.s3.format: table_version must be LATEST or a number, and case_sensitive and dots_to_underscores do not work with timestamp_formats. Got ${jsonencode(try(var.destination.s3.format, null))}."
+  }
+
+  validation {
+    condition     = var.destination.iceberg == null ? true : alltrue([for table in values(var.destination.iceberg.tables) : table.error_path == null ? true : length(table.error_path) >= 1 && length(table.error_path) <= 1024 && !startswith(table.error_path, "/")])
+    error_message = "destination.iceberg.tables error_path must have 1 to 1024 characters and not start with /."
   }
 
   validation {

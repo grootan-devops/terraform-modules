@@ -178,7 +178,7 @@ run "every_feature" {
     recording         = { record = "all_except", resource_types = ["AWS::EC2::NetworkInterface"], every = "day", change_types = ["AWS::S3::Bucket"], snapshot_every_hours = 6 }
     resources         = { sqs = {} }
     rules = {
-      guard    = { policy = "rule a { true }", resource_types = ["AWS::S3::Bucket"], debug_logs = true }
+      guard    = { policy = "rule a { true }", resource_types = ["AWS::S3::Bucket"], debug_logs = true, before_deploy = true }
       function = { lambda_function_arn = "arn:aws:lambda:eu-west-1:111122223333:function:check", every_hours = 6, tag_key = "Team", tag_value = "shop" }
       managed  = { managed_rule = "CLOUDFORMATION_TERMINATION_PROTECTION_CHECK", every_hours = 24, parameters = { a = "b" } }
     }
@@ -187,7 +187,7 @@ run "every_feature" {
       guard                      = { document = "my-runbook" }
     }
     conformance_packs              = { cis = { template = "Resources: {}", parameters = { A = "1" } } }
-    organization_rules             = { managed = { managed_rule = "REQUIRED_TAGS", excluded_accounts = ["444455556666"] }, policy = { policy = "rule a { true }" }, function = { lambda_function_arn = "arn:aws:lambda:eu-west-1:111122223333:function:check", every_hours = 3 } }
+    organization_rules             = { managed = { managed_rule = "REQUIRED_TAGS", excluded_accounts = ["444455556666"] }, policy = { policy = "rule a { true }", debug_accounts = ["444455556666"] }, quiet = { policy = "rule a { true }" }, function = { lambda_function_arn = "arn:aws:lambda:eu-west-1:111122223333:function:check", every_hours = 3 } }
     organization_conformance_packs = { base = { template_s3_uri = "s3://packs/base.yaml" } }
     aggregator                     = { organization = true }
     allow_aggregation_by           = { audit = { account_id = "444455556666", region = "eu-west-1" } }
@@ -216,8 +216,13 @@ run "every_feature" {
   }
 
   assert {
-    condition     = length(aws_config_organization_managed_rule.this) + length(aws_config_organization_custom_policy_rule.this) + length(aws_config_organization_custom_rule.this) + length(aws_config_organization_conformance_pack.this) + length(aws_config_conformance_pack.this) == 5 && length(output.organization_rule_arns) == 3
+    condition     = length(aws_config_organization_managed_rule.this) + length(aws_config_organization_custom_policy_rule.this) + length(aws_config_organization_custom_rule.this) + length(aws_config_organization_conformance_pack.this) + length(aws_config_conformance_pack.this) == 6 && length(output.organization_rule_arns) == 4
     error_message = "Rules and packs of the organization."
+  }
+
+  assert {
+    condition     = aws_config_config_rule.own["guard"].evaluation_mode[*].mode == tolist(["DETECTIVE", "PROACTIVE"]) && one(aws_config_config_rule.own["managed"].evaluation_mode[*].mode) == "DETECTIVE" && aws_config_organization_custom_policy_rule.this["policy"].debug_log_delivery_accounts == toset(["444455556666"]) && aws_config_organization_custom_policy_rule.this["quiet"].debug_log_delivery_accounts == null
+    error_message = "Only the named rule may answer before a resource exists, and only the named account may write debug logs."
   }
 
   assert {
@@ -877,4 +882,24 @@ run "alert_with_one_event" {
     condition     = !can(jsondecode(aws_cloudwatch_event_rule.alert["one"].event_pattern)["$or"]) && jsondecode(aws_cloudwatch_event_rule.alert["one"].event_pattern).source[0] == "aws.config" && jsondecode(aws_cloudwatch_event_rule.alert["one"].event_pattern)["detail-type"][0] == "Config Configuration Snapshot Delivery Status"
     error_message = "EventBridge ignores $or with one entry, so one event stands alone."
   }
+}
+
+run "debug_accounts_without_policy_fails" {
+  command = plan
+
+  variables {
+    organization_rules = { a = { managed_rule = "REQUIRED_TAGS", debug_accounts = ["444455556666"] } }
+  }
+
+  expect_failures = [var.organization_rules]
+}
+
+run "debug_account_id_fails" {
+  command = plan
+
+  variables {
+    organization_rules = { a = { policy = "x", debug_accounts = ["x"] } }
+  }
+
+  expect_failures = [var.organization_rules]
 }

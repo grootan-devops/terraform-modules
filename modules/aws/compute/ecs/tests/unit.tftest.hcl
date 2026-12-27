@@ -273,6 +273,7 @@ run "null_fields" {
         logs            = null
         tags            = null
         volumes         = null
+        placement       = null
       }
     }
   }
@@ -967,7 +968,7 @@ run "scaling_by_load" {
         port           = 8080
         copies         = { min = 2, max = 10 }
         load_balancers = { main = { target_group_arn = "arn:aws:elasticloadbalancing:us-east-1:111122223333:targetgroup/a/0123456789abcdef" } }
-        scaling        = { cpu = 50, memory = 70, requests = { per_copy = 500, load_balancer_arn = "arn:aws:elasticloadbalancing:us-east-1:111122223333:loadbalancer/app/shop/0123456789abcdef" }, queue = { name = "orders", messages_per_copy = 20 }, forecast = "on", wait_after_adding_seconds = 60 }
+        scaling        = { cpu = 50, memory = 70, requests = { per_copy = 500, load_balancer_arn = "arn:aws:elasticloadbalancing:us-east-1:111122223333:loadbalancer/app/shop/0123456789abcdef" }, queue = { name = "orders", messages_per_copy = 20 }, forecast = "on", forecast_lead_seconds = 600, only_add = true, wait_after_adding_seconds = 60 }
       }
     }
   }
@@ -995,6 +996,16 @@ run "scaling_by_load" {
   assert {
     condition     = aws_appautoscaling_policy.forecast["web"].predictive_scaling_policy_configuration[0].mode == "ForecastAndScale" && aws_appautoscaling_policy.forecast["web"].predictive_scaling_policy_configuration[0].max_capacity_breach_behavior == "HonorMaxCapacity" && aws_appautoscaling_policy.forecast["web"].predictive_scaling_policy_configuration[0].metric_specification[0].target_value == "50" && aws_appautoscaling_policy.forecast["web"].predictive_scaling_policy_configuration[0].metric_specification[0].predefined_metric_pair_specification[0].predefined_metric_type == "ECSServiceCPUUtilization"
     error_message = "The forecast adds copies before the rush."
+  }
+
+  assert {
+    condition     = aws_appautoscaling_policy.forecast["web"].predictive_scaling_policy_configuration[0].scheduling_buffer_time == 600 && alltrue([for policy in [aws_appautoscaling_policy.cpu["web"], aws_appautoscaling_policy.memory["web"], aws_appautoscaling_policy.requests["web"], aws_appautoscaling_policy.queue["web"]] : policy.target_tracking_scaling_policy_configuration[0].disable_scale_in])
+    error_message = "Copies start 10 minutes early, and none of the rules may remove one."
+  }
+
+  assert {
+    condition     = !aws_appautoscaling_target.fixed_limits["web"].suspended_state[0].dynamic_scaling_in_suspended && !aws_appautoscaling_target.fixed_limits["web"].suspended_state[0].dynamic_scaling_out_suspended && !aws_appautoscaling_target.fixed_limits["web"].suspended_state[0].scheduled_scaling_suspended
+    error_message = "Scaling must not be paused by default."
   }
 }
 
@@ -1033,7 +1044,7 @@ run "scaling_by_schedule" {
       web = {
         image   = "111122223333.dkr.ecr.us-east-1.amazonaws.com/shop/web:1.0"
         copies  = { min = 2, max = 10 }
-        scaling = { schedules = { day = { expression = "cron(0 7 ? * MON-FRI *)", timezone = "Europe/Berlin", min = 4, max = 20 }, night = { expression = "cron(0 20 * * ? *)", min = 0, max = 2 } } }
+        scaling = { schedules = { day = { expression = "cron(0 7 ? * MON-FRI *)", timezone = "Europe/Berlin", min = 4, max = 20 }, night = { expression = "cron(0 20 * * ? *)", start_time = "2027-01-01T00:00:00Z", end_time = "2027-02-01T00:00:00Z", min = 0, max = 2 } } }
       }
     }
   }
@@ -1046,6 +1057,11 @@ run "scaling_by_schedule" {
   assert {
     condition     = aws_appautoscaling_scheduled_action.this["web/day"].schedule == "cron(0 7 ? * MON-FRI *)" && aws_appautoscaling_scheduled_action.this["web/day"].timezone == "Europe/Berlin" && aws_appautoscaling_scheduled_action.this["web/day"].scalable_target_action[0].min_capacity == "4" && aws_appautoscaling_scheduled_action.this["web/day"].scalable_target_action[0].max_capacity == "20" && aws_appautoscaling_scheduled_action.this["web/night"].timezone == "UTC" && aws_appautoscaling_scheduled_action.this["web/night"].scalable_target_action[0].min_capacity == "0"
     error_message = "Day and night have their limits."
+  }
+
+  assert {
+    condition     = aws_appautoscaling_scheduled_action.this["web/night"].start_time == "2027-01-01T00:00:00Z" && aws_appautoscaling_scheduled_action.this["web/night"].end_time == "2027-02-01T00:00:00Z" && aws_appautoscaling_scheduled_action.this["web/day"].start_time == null && aws_appautoscaling_scheduled_action.this["web/day"].end_time == null
+    error_message = "A schedule must count only between its two times."
   }
 
   assert {
@@ -1129,7 +1145,7 @@ run "forecast_watch" {
   }
 
   assert {
-    condition     = aws_appautoscaling_policy.forecast["web"].predictive_scaling_policy_configuration[0].mode == "ForecastOnly"
+    condition     = aws_appautoscaling_policy.forecast["web"].predictive_scaling_policy_configuration[0].mode == "ForecastOnly" && aws_appautoscaling_policy.forecast["web"].predictive_scaling_policy_configuration[0].scheduling_buffer_time == 300 && !aws_appautoscaling_policy.cpu["web"].target_tracking_scaling_policy_configuration[0].disable_scale_in
     error_message = "The forecast only shows."
   }
 }
@@ -3053,6 +3069,231 @@ run "bad_service_tags" {
       web = {
         image = "111122223333.dkr.ecr.us-east-1.amazonaws.com/shop/web:1.0"
         tags  = { "aws:x" = "y" }
+      }
+    }
+  }
+
+  expect_failures = [var.services]
+}
+
+run "placement" {
+  command   = apply
+  state_key = "placement"
+
+  variables {
+    own_servers = { mine = { auto_scaling_group_arn = "arn:aws:autoscaling:us-east-1:111122223333:autoScalingGroup:11111111-1111-4111-8111-111111111111:autoScalingGroupName/mine" } }
+    services = {
+      web = {
+        image     = "111122223333.dkr.ecr.us-east-1.amazonaws.com/shop/web:1.0"
+        capacity  = { mine = {} }
+        placement = { pack_by = "memory", only_on = ["attribute:ecs.instance-type =~ m7g.*"] }
+      }
+      jobs = {
+        image     = "111122223333.dkr.ecr.us-east-1.amazonaws.com/shop/web:1.0"
+        capacity  = { mine = {} }
+        release   = { managed_by = "pipeline" }
+        placement = { pack_by = "cpu" }
+      }
+      agent = {
+        image               = "111122223333.dkr.ecr.us-east-1.amazonaws.com/shop/web:1.0"
+        run_on_every_server = true
+        placement           = { only_on = ["attribute:ecs.os-type == linux"] }
+      }
+    }
+  }
+
+  assert {
+    condition     = jsonencode([for rule in aws_ecs_service.terraform["web"].ordered_placement_strategy : [rule.type, rule.field]]) == jsonencode([["spread", "attribute:ecs.availability-zone"], ["binpack", "memory"]]) && one(aws_ecs_service.terraform["web"].placement_constraints).type == "memberOf" && one(aws_ecs_service.terraform["web"].placement_constraints).expression == "attribute:ecs.instance-type =~ m7g.*" && aws_ecs_service.terraform["web"].availability_zone_rebalancing == "ENABLED"
+    error_message = "Zones come first, then few servers, and only the servers of the rule."
+  }
+
+  assert {
+    condition     = aws_ecs_service.pipeline["jobs"].ordered_placement_strategy[1].field == "cpu" && length(aws_ecs_service.pipeline["jobs"].placement_constraints) == 0 && length(aws_ecs_service.terraform["agent"].ordered_placement_strategy) == 0 && one(aws_ecs_service.terraform["agent"].placement_constraints).expression == "attribute:ecs.os-type == linux"
+    error_message = "Placement must work with a pipeline and on every server too."
+  }
+}
+
+run "placement_off" {
+  command   = apply
+  state_key = "placement"
+
+  variables {
+    own_servers = { mine = { auto_scaling_group_arn = "arn:aws:autoscaling:us-east-1:111122223333:autoScalingGroup:11111111-1111-4111-8111-111111111111:autoScalingGroupName/mine" } }
+    services = {
+      web = {
+        image    = "111122223333.dkr.ecr.us-east-1.amazonaws.com/shop/web:1.0"
+        capacity = { mine = {} }
+      }
+    }
+  }
+
+  assert {
+    condition     = length(aws_ecs_service.terraform["web"].ordered_placement_strategy) == 0 && length(aws_ecs_service.terraform["web"].placement_constraints) == 0
+    error_message = "Without placement AWS decides."
+  }
+}
+
+run "scaling_paused" {
+  command   = apply
+  state_key = "scaling_paused"
+
+  variables {
+    services = {
+      web = {
+        image   = "111122223333.dkr.ecr.us-east-1.amazonaws.com/shop/web:1.0"
+        copies  = { min = 2, max = 4 }
+        scaling = { paused = true }
+      }
+      night = {
+        image   = "111122223333.dkr.ecr.us-east-1.amazonaws.com/shop/web:1.0"
+        scaling = { paused = true, schedules = { off = { expression = "cron(0 20 * * ? *)", min = 0, max = 0 } } }
+      }
+    }
+  }
+
+  assert {
+    condition     = alltrue([for target in [aws_appautoscaling_target.fixed_limits["web"], aws_appautoscaling_target.scheduled["night"]] : target.suspended_state[0].dynamic_scaling_in_suspended && target.suspended_state[0].dynamic_scaling_out_suspended && target.suspended_state[0].scheduled_scaling_suspended])
+    error_message = "A pause must stop the rules and the schedules."
+  }
+}
+
+run "bad_placement_on_fargate" {
+  command = plan
+
+  variables {
+    services = {
+      web = {
+        image     = "111122223333.dkr.ecr.us-east-1.amazonaws.com/shop/web:1.0"
+        placement = { pack_by = "memory" }
+      }
+    }
+  }
+
+  expect_failures = [var.services]
+}
+
+run "bad_placement_field" {
+  command = plan
+
+  variables {
+    own_servers = { mine = { auto_scaling_group_arn = "arn:aws:autoscaling:us-east-1:111122223333:autoScalingGroup:11111111-1111-4111-8111-111111111111:autoScalingGroupName/mine" } }
+    services = {
+      web = {
+        image     = "111122223333.dkr.ecr.us-east-1.amazonaws.com/shop/web:1.0"
+        capacity  = { mine = {} }
+        placement = { pack_by = "disk" }
+      }
+    }
+  }
+
+  expect_failures = [var.services]
+}
+
+run "bad_placement_every_server" {
+  command = plan
+
+  variables {
+    own_servers = { mine = { auto_scaling_group_arn = "arn:aws:autoscaling:us-east-1:111122223333:autoScalingGroup:11111111-1111-4111-8111-111111111111:autoScalingGroupName/mine" } }
+    services = {
+      web = {
+        image               = "111122223333.dkr.ecr.us-east-1.amazonaws.com/shop/web:1.0"
+        run_on_every_server = true
+        placement           = { pack_by = "cpu" }
+      }
+    }
+  }
+
+  expect_failures = [var.services]
+}
+
+run "bad_placement_rule" {
+  command = plan
+
+  variables {
+    own_servers = { mine = { auto_scaling_group_arn = "arn:aws:autoscaling:us-east-1:111122223333:autoScalingGroup:11111111-1111-4111-8111-111111111111:autoScalingGroupName/mine" } }
+    services = {
+      web = {
+        image     = "111122223333.dkr.ecr.us-east-1.amazonaws.com/shop/web:1.0"
+        capacity  = { mine = {} }
+        placement = { only_on = [" "] }
+      }
+    }
+  }
+
+  expect_failures = [var.services]
+}
+
+run "bad_forecast_lead" {
+  command = plan
+
+  variables {
+    services = {
+      web = {
+        image   = "111122223333.dkr.ecr.us-east-1.amazonaws.com/shop/web:1.0"
+        copies  = { max = 4 }
+        scaling = { forecast_lead_seconds = 600 }
+      }
+    }
+  }
+
+  expect_failures = [var.services]
+}
+
+run "bad_only_add" {
+  command = plan
+
+  variables {
+    services = {
+      web = {
+        image   = "111122223333.dkr.ecr.us-east-1.amazonaws.com/shop/web:1.0"
+        scaling = { only_add = true }
+      }
+    }
+  }
+
+  expect_failures = [var.services]
+}
+
+run "bad_paused_every_server" {
+  command = plan
+
+  variables {
+    own_servers = { mine = { auto_scaling_group_arn = "arn:aws:autoscaling:us-east-1:111122223333:autoScalingGroup:11111111-1111-4111-8111-111111111111:autoScalingGroupName/mine" } }
+    services = {
+      web = {
+        image               = "111122223333.dkr.ecr.us-east-1.amazonaws.com/shop/web:1.0"
+        run_on_every_server = true
+        scaling             = { paused = true }
+      }
+    }
+  }
+
+  expect_failures = [var.services]
+}
+
+run "bad_schedule_time" {
+  command = plan
+
+  variables {
+    services = {
+      web = {
+        image   = "111122223333.dkr.ecr.us-east-1.amazonaws.com/shop/web:1.0"
+        scaling = { schedules = { a = { expression = "rate(1 day)", min = 1, max = 2, start_time = "tomorrow" } } }
+      }
+    }
+  }
+
+  expect_failures = [var.services]
+}
+
+run "bad_schedule_order" {
+  command = plan
+
+  variables {
+    services = {
+      web = {
+        image   = "111122223333.dkr.ecr.us-east-1.amazonaws.com/shop/web:1.0"
+        scaling = { schedules = { a = { expression = "rate(1 day)", min = 1, max = 2, start_time = "2027-02-01T00:00:00Z", end_time = "2027-01-01T00:00:00Z" } } }
       }
     }
   }

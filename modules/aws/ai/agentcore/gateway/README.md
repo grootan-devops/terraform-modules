@@ -156,6 +156,9 @@ tool name, so keep labels short. Each target has exactly one of these:
 `token_exchange` (a new token for the user who called; it needs `token_exchange` in `oauth_clients` and `authorizer = "jwt"`).
 For the list of tools of an `mcp_server` AWS then uses a token of the client itself. If your identity provider gives none, set `live_list = true`.
 
+If the identity provider answers `invalid_client`, it may want the client secret in the other place: set `client_authentication` in `oauth_clients` to
+`CLIENT_SECRET_BASIC` (in a header) or `CLIENT_SECRET_POST` (in the body).
+
 **Secrets.** `api_keys` and `oauth_clients` take only the ARN of a secret in Secrets Manager. The value never goes through Terraform.
 
 1. Create the secret with [`security/secrets-manager`](../../../security/secrets-manager/README.md).
@@ -320,15 +323,22 @@ because AWS has no resource for them. The second works only when the account all
 | | `mcp_server.resource_priority` | Not used: only for servers that offer the same file address. AWS takes 1000 |
 | | `connector.source.version` | Not used: AWS takes its default version for a new target and keeps it. Taking the argument away later would change nothing |
 | `aws_bedrockagentcore_api_key_credential_provider` | `api_key_secret_config`, `api_key_secret_source` | `api_keys` |
-| | `api_key`, `api_key_wo` | Never: the key would go through Terraform |
+| | `api_key`, `api_key_wo`, `api_key_wo_version` | Never: the key would go through Terraform |
 | `aws_bedrockagentcore_oauth2_credential_provider` | `custom_oauth2_provider_config` | `oauth_clients` |
-| | `client_secret`, `client_secret_wo`, the blocks of single vendors | Not used |
+| | `client_authentication_method` | `oauth_clients[*].client_authentication` |
+| | `client_secret`, `client_secret_wo`, `client_credentials_wo_version` | Never: the secret would go through Terraform |
+| | `client_id_wo` | Not used: AWS takes it only together with `client_secret_wo`, and the ID is no secret |
+| | `github_oauth2_provider_config`, `google_oauth2_provider_config`, `microsoft_oauth2_provider_config`, `slack_oauth2_provider_config`, `salesforce_oauth2_provider_config`, `atlassian_oauth2_provider_config`, `linkedin_oauth2_provider_config`, `included_oauth2_provider_config` | Not used: `discovery_url` or `endpoints` do the same for every vendor |
+| | `response_types`, `token_endpoint_auth_methods` in the endpoints | Not used: `client_authentication` says how the client logs in |
+| | `private_key_jwt_config`, `private_endpoint_override` | Not used, see [Not covered](#not-covered) |
 | `aws_bedrockagentcore_policy_engine`, `aws_bedrockagentcore_policy` | `encryption_key_arn`, `definition`, `validation_mode` | `kms_key_arn`, `policies`, `policy_checks` |
 | | `description` of a policy | Not used: write a comment with `//` in the text |
 | `aws_bedrockagentcore_gateway_rule` | `priority`, `description`, `condition`, `action.route_to_target` | `rules` |
 | | `action.configuration_bundle` | Not used |
+| | `description` and `metadata` in `traffic_split` | Not used: notes on one part of a split. The label of the target is its name |
 | `AWS::BedrockAgentCore::GatewayRateLimit` | `DimensionKeys`, `Entries`, `Description`, `RateLimitId` | `rate_limits` and its label |
 | | `Tokens` in an entry | Not used: only for models behind a gateway |
+| | `type_version_id` of `aws_cloudcontrolapi_resource` | Not used: AWS takes its current version of the type |
 | All | `region`, `timeouts` | Not inputs: the Region of the provider, and its waiting times |
 
 ### Not covered
@@ -484,7 +494,7 @@ and `principals` with `jwt`; `jwt`, `token` and `token_exchange` with `iam`; `ro
 | `jwt` | `{ discovery_url, audiences, clients, scopes, claims }`. `claims` is a name to `{ value }`, or `{ any_of }` for a claim that is a list | `object({...})` | `null` | No |
 | `targets` | Label to the target, its `login`, `forward` and `private_network`. See [Targets](#targets) and [Logins](#logins) | `map(object({...}))` | `{}` | No |
 | `api_keys` | Label to `{ secret_arn, json_key = "api_key", kms_key_arn }` | `map(object({...}))` | `{}` | No |
-| `oauth_clients` | Label to `{ client_id, secret_arn, json_key = "client_secret", kms_key_arn, discovery_url }`. In place of `discovery_url`: `endpoints = { issuer, authorization, token }`. `token_exchange = { grant = "TOKEN_EXCHANGE", actor_token = "NONE", actor_scopes }` | `map(object({...}))` | `{}` | No |
+| `oauth_clients` | Label to `{ client_id, secret_arn, json_key = "client_secret", kms_key_arn, discovery_url }`. In place of `discovery_url`: `endpoints = { issuer, authorization, token }`. `client_authentication`: `CLIENT_SECRET_BASIC` or `CLIENT_SECRET_POST`, when AWS shall not decide it. `token_exchange = { grant = "TOKEN_EXCHANGE", actor_token = "NONE", actor_scopes }` | `map(object({...}))` | `{}` | No |
 | `policies` | Name to Cedar text, see [Policies](#policies) | `map(string)` | `{}` | No |
 | `policy_mode` | `LOG_ONLY` or `ENFORCE` | `string` | `"LOG_ONLY"` | No |
 | `policy_checks` | `schema` or `strict` | `string` | `"schema"` | No |
@@ -552,14 +562,14 @@ policy of a role has at most 10,240 characters: with very many targets use an ow
 
 ### Sandbox test
 
-`tests/sandbox` creates a gateway with the key of AWS, then one with your key, a web search, an API with a saved key, an OAuth client, a
-policy, a rate limit, sharing, a log and alarms. It then enforces another policy, makes another gateway with a policy of the same
+`tests/sandbox` creates a gateway with the key of AWS, then one with your key, a web search, an API with a saved key, three OAuth clients (one for each
+`client_authentication` and one without), a policy, a rate limit, sharing, a log and alarms. It then enforces another policy, makes another gateway with a policy of the same
 label, and takes away the rest. The last gateway is replaced together with its rate limit. How to run it:
 [module standard, file 07](../../../../../docs/module-standard/07-verification-and-rollout.md#run-the-sandbox-test).
 
 - It uses `us-east-1`. A helper makes a KMS key, two secrets with a value that opens nothing, and a role.
 - The KMS key stays in "Pending deletion" for 7 days.
-- It calls no tool. It does not test functions, MCP servers, knowledge bases, runtimes, `jwt`, `traces` or another account.
+- It calls no tool, and no OAuth client logs in. It does not test functions, MCP servers, knowledge bases, runtimes, `jwt`, `traces` or another account.
 
 ## AWS References
 

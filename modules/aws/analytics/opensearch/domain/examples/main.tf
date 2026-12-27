@@ -224,3 +224,37 @@ module "search" {
     team = { sns_topic_arn = module.topic.arn, events = ["cluster", "domain", "software", "warnings"], enabled = true }
   }
 }
+
+module "support_login" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/cognito?ref=<version>"
+
+  application   = "shop"
+  environment   = "prod"
+  name          = "support-login"
+  sign_in       = { mfa = "required" }
+  domain        = { prefix = "shop-prod-support" }
+  clients       = { placeholder = {} }
+  identity_pool = { clients = ["placeholder"] }
+}
+
+module "support_search" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/analytics/opensearch/domain?ref=<version>"
+
+  application    = "shop"
+  environment    = "prod"
+  name           = "support"
+  engine_version = "3.9"
+  kms_key_arn    = module.kms.arn
+  admin_role_arn = module.admin_role.arn
+  public_access  = { zones = 2 }
+  data_nodes     = { type = "m7g.medium.search" }
+
+  cognito = {
+    user_pool_id     = module.support_login.id
+    identity_pool_id = module.support_login.identity_pool_id
+  }
+
+  clients = {
+    support = { principal_arns = [module.support_login.role_arns["signed-in"]], access = "read" }
+  }
+}

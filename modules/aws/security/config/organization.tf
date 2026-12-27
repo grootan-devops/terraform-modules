@@ -30,6 +30,8 @@ resource "aws_config_organization_custom_policy_rule" "this" {
   tag_key_scope        = each.value.tag_key
   tag_value_scope      = each.value.tag_value
 
+  debug_log_delivery_accounts = length(each.value.debug_accounts) > 0 ? each.value.debug_accounts : null
+
   depends_on = [aws_config_configuration_recorder.this]
 }
 

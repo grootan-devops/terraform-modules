@@ -192,6 +192,8 @@ Checked with provider 6.75.0 on 2026-12-25: nothing of what the module offers is
 | A free graph, as in Airflow | Terraform cannot turn any graph into a workflow. Split it into pipelines that start each other |
 | A quality check as its own block | Step Functions cannot wait for a rule run of Glue. Check in the `glue_job`, as `analytics/glue` shows, or use `aws_api` |
 | Lists with more than 40 entries at the same time, or thousands of entries | It needs a distributed Map, which cannot read `$input` and `$results`. Use a Glue or Batch job |
+| `path` of the policies for Athena | They are always in `/`. Choose them by their name or tags |
+| `delay_after_policy_creation_in_ms` | Only for accounts with a very high load, as the provider says |
 | ECS on own servers | Fargate and Fargate Spot fit jobs. Use `batch` for own servers |
 
 ### Lifecycle and recreation
@@ -255,7 +257,7 @@ Checked on 2026-12-25: Step Functions, EventBridge and Athena are on none of the
 
 The code: [`examples/main.tf`](examples/main.tf).
 
-A scraper for a list of pages, bronze and silver with Glue, gold with a saved query, a message, a message after an error, two triggers, and the query section with a role for analysts.
+A scraper for a list of pages, bronze and silver with Glue, gold with a saved query, a message, a message after an error, two triggers, and the query section with a role for analysts. `monthly` is a small second pipeline, with a role and an Athena workgroup that exist.
 
 These cannot be combined: two blocks in one step; two kinds in one trigger; `input` and `queue` or `stream`; `query` and `saved_query`; `workgroup` and `cluster`.
 

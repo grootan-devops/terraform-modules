@@ -11,7 +11,7 @@ locals {
   tags = merge(var.tags, local.governance_tags)
 
   custom_email_sender = contains(keys(var.lambda_triggers), "custom_email_sender")
-  uses_customer_key   = local.custom_email_sender || (var.user_pool_logs.create && var.encryption == "customer_key")
+  uses_customer_key   = local.custom_email_sender || (length(local.log_group_types) > 0 && var.encryption == "customer_key")
 
   mfa_modes = { required = "ON", optional = "OPTIONAL", off = "OFF" }
   email_mfa = var.sign_in.mfa != "off" && contains(var.sign_in.mfa_methods, "email")
@@ -162,7 +162,9 @@ locals {
     for key, role in local.roles : { for index, arn in role.managed_policy_arns : "${key}/${index}" => { role = key, arn = arn } }
   ]...)
 
-  log_types = var.user_pool_logs.create ? sort(var.user_pool_logs.types) : []
+  log_types       = var.user_pool_logs.create ? sort(var.user_pool_logs.types) : []
+  log_group_types = [for type in local.log_types : type if type != "sign_ins" || var.user_pool_logs.sign_ins_destination == null]
+  log_receiver    = var.user_pool_logs.sign_ins_destination == null ? "none" : strcontains(var.user_pool_logs.sign_ins_destination.arn, ":firehose:") ? "firehose" : "s3"
 
   log_sources = {
     message_errors = { source = "userNotification", level = "ERROR" }

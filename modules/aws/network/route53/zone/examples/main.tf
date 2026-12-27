@@ -345,3 +345,26 @@ module "partner_private_zone" {
 
   depends_on = [module.private_zone]
 }
+
+module "campaign_zone" {
+  source    = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/route53/zone?ref=<version>"
+  providers = { aws = aws, aws.us_east_1 = aws.us_east_1 }
+
+  application       = "shop"
+  environment       = "prod"
+  name              = "campaign"
+  domain_name       = "summer.example.net"
+  type              = "public"
+  force_destroy     = true
+  exclusive_records = true
+  encryption        = "aws_key"
+  query_logs        = { create = true }
+
+  records = {
+    page = {
+      description = "Page of the summer campaign"
+      type        = "A"
+      values      = ["203.0.113.70"]
+    }
+  }
+}

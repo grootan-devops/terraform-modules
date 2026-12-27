@@ -87,3 +87,18 @@ override_resource {
     username                 = "dbadmin"
   }
 }
+
+override_resource {
+  target = module.ledger_database.aws_db_instance.this
+  values = {
+    address                  = "shop-prod-ledger.c1a2b3c4d5e6.us-east-1.rds.amazonaws.com"
+    arn                      = "arn:aws:rds:us-east-1:111122223333:db:shop-prod-ledger"
+    availability_zone        = "us-east-1a"
+    engine                   = "db2-se"
+    engine_lifecycle_support = "open-source-rds-extended-support"
+    engine_version_actual    = "12.1.4.0.sb00080714.r1"
+    kms_key_id               = "arn:aws:kms:us-east-1:111122223333:key/11111111-1111-4111-8111-111111111111"
+    resource_id              = "db-ABCDEFGHIJKL01234"
+    username                 = "ledgeradmin"
+  }
+}

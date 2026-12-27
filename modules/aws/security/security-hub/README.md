@@ -95,6 +95,7 @@ AWS then takes the paid one. The Cloud Control resource of the same provider can
 | Findings of all Regions in one place | `aggregation = { mode = "ALL_REGIONS" }` |
 | To hide findings (suppress them) | `automation_rules` with `update = { status_id = 3 }` |
 | To change the severity or status of findings as they arrive | `automation_rules` |
+| A ticket in Jira Cloud or ServiceNow for some findings | `automation_rules` with `ticket_connector_arn`. AWS allows one action for each rule, so not together with `update` |
 | Exposure findings, attack paths or network scanning | `plan = "essentials"`, which is paid |
 | Findings by email or in a chat | `alerts`, see [below](#get-a-message) |
 | Every finding kept and searchable | `finding_logs = { create = true }`. AWS charges for each GB |
@@ -116,6 +117,8 @@ Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that s
 
 | Resource | Argument | Input |
 | --- | --- | --- |
+| `aws_cloudcontrolapi_resource` | `type_name`, `desired_state` | The next lines |
+| | `schema`, `type_version_id`, `role_arn` | Not used: the provider reads the newest schema by itself, and works with the rights of whoever runs Terraform |
 | `AWS::SecurityHub::HubV2` | `SecurityHubPlan` | `plan` |
 | | `Tags` | `tags` plus the governance tags, as for the resources below |
 | | `NetworkScanning` | Not used: `aws_securityhub_feature_v2` does it |
@@ -124,7 +127,7 @@ Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that s
 | `aws_securityhub_automation_rule_v2` | `rule_name` | Built from the name and the label |
 | | `description`, `rule_order`, `rule_status` | `automation_rules[*].description`, `.order`, `.enabled` |
 | | `criteria` | `automation_rules[*].criteria_json` |
-| | `action` | `automation_rules[*].update` |
+| | `action` | `automation_rules[*].update`, or `.ticket_connector_arn` (`external_integration_configuration`) |
 | `aws_cloudwatch_event_rule` | `name`, `description`, `tags` | Built from the name, the label and `tags` |
 | | `event_pattern` | `alerts[*].severities`, `.account_ids`, `.products` |
 | | `state` | `alerts[*].enabled` |
@@ -142,7 +145,7 @@ Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that s
 | Security Hub CSPM: `aws_securityhub_account`, standards, controls, insights, custom actions, products, members, organization and central configuration | Excluded from this repository, see [excluded active services](../../../../docs/aws-module-guide.md#security-identity--compliance). For checks of settings use AWS Config rules |
 | `aws_securityhub_organization_admin_account` | It names the administrator of CSPM, and **AWS then turns CSPM on in that account** |
 | `aws_securityhub_account_v2` | Cannot choose the plan, and AWS then takes the paid one ([source](https://docs.aws.amazon.com/securityhub/1.0/APIReference/API_EnableSecurityHubV2.html)) |
-| `aws_securityhub_connector_v2`, for Jira Cloud, ServiceNow and Microsoft Azure, and rules that open tickets | Not needed today |
+| `aws_securityhub_connector_v2`, for Jira Cloud, ServiceNow and Microsoft Azure | A person must open a page and allow the connection. Make it in the console, and give its ARN to `ticket_connector_arn` |
 
 ### What this module cannot set
 
@@ -197,7 +200,7 @@ or shutdown lists.
 
 The code: [`examples/main.tf`](examples/main.tf).
 
-On the free plan: findings of two Regions in one place, a rule that hides noise, and messages to an SNS topic with its key.
+On the free plan: findings of two Regions in one place, a rule that hides noise, a rule that opens tickets, and messages to an SNS topic with its key.
 All IDs are placeholders.
 
 - **Nobody gets the messages yet:** add `subscriptions` to the topic.
@@ -272,7 +275,7 @@ Each entry of `alerts` is an EventBridge rule that sends findings to an SNS topi
 | `plan` | `free`, or `essentials`, which is paid. See [Plans](#plans). | `string` | `"free"` | No |
 | `network_scanning` | Checks what the internet can reach. Needs `essentials`. `null` leaves it alone. | `bool` | `null` | No |
 | `aggregation` | `{ mode, regions = [] }`. `mode` is `ALL_REGIONS`, or `SPECIFIED_REGIONS` or `ALL_REGIONS_EXCEPT_SPECIFIED` with `regions`. | `object({...})` | `null` | No |
-| `automation_rules` | Label to `{ description, order, enabled = true, criteria_json, update }`. `order` is 1 to 1000, lowest first. `update` is `{ severity_id, status_id, comment }`, at least one. | `map(object({...}))` | `{}` | No |
+| `automation_rules` | Label to `{ description, order, enabled = true, criteria_json, update, ticket_connector_arn }`, with one of the last two. `order` is 1 to 1000, lowest first. `update` is `{ severity_id, status_id, comment }`, at least one. | `map(object({...}))` | `{}` | No |
 | `finding_logs` | `{ create = false, retention_in_days = 3 }`. **Costs money** for each GB. | `object({...})` | `{}` | No |
 | `encryption` | Key of the log group: `customer_key` or `aws_key`. | `string` | `"customer_key"` | No |
 | `kms_key_arn` | Your key. Needed exactly when `finding_logs.create` is true and `encryption` is `customer_key`. | `string` | `null` | No |
@@ -315,6 +318,7 @@ There is no `id` output: Security Hub has only an ARN.
 - **Use an account where Security Hub is off.** The test turns it off at the end.
 - It costs almost nothing, because it uses the free plan. Its KMS key stays in "Pending deletion" for 7 days.
 - It does not test the paid plan or an organization.
+- It does not test `ticket_connector_arn`. A connector needs an account in Jira Cloud or ServiceNow, and a person who allows the connection.
 
 ## AWS References
 

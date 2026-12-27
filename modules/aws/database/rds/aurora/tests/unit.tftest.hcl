@@ -3779,3 +3779,101 @@ run "wrong_schedule_high" {
 
   expect_failures = [var.reader_auto_scaling]
 }
+
+run "scaling_with_own_waits_and_dates" {
+  command   = apply
+  state_key = "scaling_waits"
+
+  variables {
+    instance_class = "db.r8g.large"
+    reader_auto_scaling = {
+      max_readers                 = 5
+      wait_after_removing_seconds = 86400
+      wait_after_adding_seconds   = 0
+      schedules = {
+        sale    = { expression = "cron(0 7 * * ? *)", min = 3, max = 5, start = "2027-11-20T00:00:00Z", end = "2027-11-30T00:00:00Z" }
+        morning = { expression = "cron(0 7 * * ? *)", min = 2, max = 5 }
+      }
+    }
+  }
+
+  assert {
+    condition     = aws_appautoscaling_policy.readers[0].target_tracking_scaling_policy_configuration[0].scale_in_cooldown == 86400 && aws_appautoscaling_policy.readers[0].target_tracking_scaling_policy_configuration[0].scale_out_cooldown == 0
+    error_message = "The waiting times must reach the policy."
+  }
+
+  assert {
+    condition     = aws_appautoscaling_scheduled_action.readers["sale"].start_time == "2027-11-20T00:00:00Z" && aws_appautoscaling_scheduled_action.readers["sale"].end_time == "2027-11-30T00:00:00Z" && aws_appautoscaling_scheduled_action.readers["morning"].start_time == null && aws_appautoscaling_scheduled_action.readers["morning"].end_time == null
+    error_message = "Dates must reach only their own schedule."
+  }
+}
+
+run "scaling_without_own_waits" {
+  command   = apply
+  state_key = "scaling_waits"
+
+  variables {
+    instance_class      = "db.r8g.large"
+    reader_auto_scaling = { max_readers = 5 }
+  }
+
+  assert {
+    condition     = aws_appautoscaling_policy.readers[0].target_tracking_scaling_policy_configuration[0].scale_in_cooldown == 300 && aws_appautoscaling_policy.readers[0].target_tracking_scaling_policy_configuration[0].scale_out_cooldown == 300 && length(aws_appautoscaling_scheduled_action.readers) == 0
+    error_message = "Without own waiting times it must be 300 seconds. The provider sends 0 for a missing one."
+  }
+}
+
+run "wrong_scale_in_cooldown" {
+  command = plan
+
+  variables {
+    instance_class      = "db.r8g.large"
+    reader_auto_scaling = { max_readers = 5, wait_after_removing_seconds = -1 }
+  }
+
+  expect_failures = [var.reader_auto_scaling]
+}
+
+run "wrong_scale_out_cooldown" {
+  command = plan
+
+  variables {
+    instance_class      = "db.r8g.large"
+    reader_auto_scaling = { max_readers = 5, wait_after_adding_seconds = 86401 }
+  }
+
+  expect_failures = [var.reader_auto_scaling]
+}
+
+run "wrong_schedule_start" {
+  command = plan
+
+  variables {
+    instance_class      = "db.r8g.large"
+    reader_auto_scaling = { max_readers = 5, schedules = { sale = { expression = "cron(0 7 * * ? *)", min = 1, max = 5, start = "2027-11-20" } } }
+  }
+
+  expect_failures = [var.reader_auto_scaling]
+}
+
+run "wrong_schedule_end" {
+  command = plan
+
+  variables {
+    instance_class      = "db.r8g.large"
+    reader_auto_scaling = { max_readers = 5, schedules = { sale = { expression = "cron(0 7 * * ? *)", min = 1, max = 5, end = "2027-13-20T00:00:00Z" } } }
+  }
+
+  expect_failures = [var.reader_auto_scaling]
+}
+
+run "schedule_that_ends_before_it_starts" {
+  command = plan
+
+  variables {
+    instance_class      = "db.r8g.large"
+    reader_auto_scaling = { max_readers = 5, schedules = { sale = { expression = "cron(0 7 * * ? *)", min = 1, max = 5, start = "2027-11-30T00:00:00Z", end = "2027-11-20T00:00:00Z" } } }
+  }
+
+  expect_failures = [var.reader_auto_scaling]
+}

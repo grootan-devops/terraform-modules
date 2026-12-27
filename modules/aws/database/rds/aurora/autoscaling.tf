@@ -32,7 +32,9 @@ resource "aws_appautoscaling_policy" "readers" {
   scalable_dimension = aws_appautoscaling_target.readers[0].scalable_dimension
 
   target_tracking_scaling_policy_configuration {
-    target_value = var.reader_auto_scaling.cpu_percent
+    target_value       = var.reader_auto_scaling.cpu_percent
+    scale_in_cooldown  = var.reader_auto_scaling.wait_after_removing_seconds
+    scale_out_cooldown = var.reader_auto_scaling.wait_after_adding_seconds
 
     predefined_metric_specification {
       predefined_metric_type = "RDSReaderAverageCPUUtilization"
@@ -53,6 +55,8 @@ resource "aws_appautoscaling_scheduled_action" "readers" {
   scalable_dimension = aws_appautoscaling_target.readers[0].scalable_dimension
   schedule           = each.value.expression
   timezone           = each.value.timezone
+  start_time         = each.value.start
+  end_time           = each.value.end
 
   scalable_target_action {
     min_capacity = each.value.min

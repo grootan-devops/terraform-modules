@@ -50,12 +50,14 @@ module "vpc" {
   environment = "prod"
   name        = "main"
   cidr_block  = "10.0.0.0/16"
+  ipv6        = { enabled = true }
   encryption  = "aws_key"
 
   subnets = {
     public = {
-      type        = "public"
-      cidr_blocks = { "eu-west-1a" = "10.0.0.0/24", "eu-west-1b" = "10.0.1.0/24" }
+      type                = "public"
+      cidr_blocks         = { "eu-west-1a" = "10.0.0.0/24", "eu-west-1b" = "10.0.1.0/24" }
+      ipv6_subnet_numbers = { "eu-west-1a" = 0, "eu-west-1b" = 1 }
     }
     private = {
       type        = "private"
@@ -76,6 +78,9 @@ module "web_security_group" {
   ingress = {
     https = { cidr_ipv4 = "0.0.0.0/0", from_port = 443, to_port = 443, description = "Visitors" }
     http  = { cidr_ipv4 = "0.0.0.0/0", from_port = 80, to_port = 80, description = "Visitors, sent to HTTPS" }
+
+    https-ipv6 = { cidr_ipv6 = "::/0", from_port = 443, to_port = 443, description = "Visitors with IPv6" }
+    http-ipv6  = { cidr_ipv6 = "::/0", from_port = 80, to_port = 80, description = "Visitors with IPv6, sent to HTTPS" }
   }
 
   egress = {
@@ -110,6 +115,12 @@ module "zone" {
       description = "Shop, behind the load balancer"
       name        = "shop"
       type        = "A"
+      alias       = { name = module.load_balancer.dns_name, zone_id = module.load_balancer.zone_id }
+    }
+    shop_ipv6 = {
+      description = "The same for visitors with IPv6"
+      name        = "shop"
+      type        = "AAAA"
       alias       = { name = module.load_balancer.dns_name, zone_id = module.load_balancer.zone_id }
     }
   }
@@ -157,7 +168,12 @@ module "load_balancer" {
   deletion_protection = true
   zonal_shift         = true
   redirect_http       = true
-  tags                = { Team = "web" }
+  ip_type             = "dualstack"
+
+  reserved_capacity_units        = 100
+  global_accelerator_account_ids = ["444455556666"]
+
+  tags = { Team = "web" }
 
   application_options = {
     idle_timeout_seconds = 120
@@ -245,6 +261,18 @@ module "load_balancer" {
     disabled      = ["rejected_connections"]
     thresholds    = { target_errors = 5, web_slow_responses = 2 }
   }
+}
+
+module "blog_target_groups" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/load-balancer?ref=<version>"
+
+  application          = "blog"
+  environment          = "prod"
+  name                 = "web"
+  type                 = "application"
+  create_load_balancer = false
+  vpc_id               = module.vpc.id
+  target_groups        = { web = { port = 8080, health_path = "/health" } }
 }
 
 module "database_load_balancer" {

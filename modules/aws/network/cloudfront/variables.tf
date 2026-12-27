@@ -632,7 +632,7 @@ variable "cache_tag_header" {
 }
 
 variable "static_ips" {
-  description = "Fixed IP addresses for the site. PAID by the hour for each address. AWS must approve them first, see the README. ip_count is 21, or 3 for a domain without www. Or existing = { id } of a list that exists. Needs edge_locations all."
+  description = "Fixed IP addresses for the site. PAID by the hour for each address. AWS must approve them first, see the README. ip_count is 21, or 3 for a domain without www. Or existing = { id } of a list that exists. Needs edge_locations all. AWS refuses a list with only IPv4 addresses for a site with IPv6: set ipv6 = false."
   type = object({
     ip_count = optional(number, 21)
     existing = optional(object({ id = string }), null)

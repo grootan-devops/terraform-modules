@@ -27,21 +27,22 @@ resource "aws_glue_security_configuration" "this" {
 resource "aws_glue_job" "this" {
   for_each = var.jobs
 
-  name                    = "${local.rendered_name}-${each.key}"
-  description             = each.value.description
-  role_arn                = each.value.role == null ? module.job_roles[each.key].arn : each.value.role.arn
-  glue_version            = each.value.glue_version
-  worker_type             = local.worker_types[each.key]
-  number_of_workers       = each.value.workers
-  execution_class         = each.value.type == "streaming" ? null : each.value.flex ? "FLEX" : "STANDARD"
-  max_retries             = each.value.retries
-  timeout                 = each.value.timeout_minutes != null ? each.value.timeout_minutes : each.value.type == "streaming" ? null : 60
-  job_run_queuing_enabled = each.value.queue
-  maintenance_window      = each.value.maintenance_window
-  connections             = [for connection in each.value.connections : aws_glue_connection.this[connection].name]
-  default_arguments       = local.job_arguments[each.key]
-  security_configuration  = aws_glue_security_configuration.this[0].name
-  tags                    = merge(local.tags, { Name = "${local.rendered_name}-${each.key}" })
+  name                      = "${local.rendered_name}-${each.key}"
+  description               = each.value.description
+  role_arn                  = each.value.role == null ? module.job_roles[each.key].arn : each.value.role.arn
+  glue_version              = each.value.glue_version
+  worker_type               = local.worker_types[each.key]
+  number_of_workers         = each.value.workers
+  execution_class           = each.value.type == "streaming" ? null : each.value.flex ? "FLEX" : "STANDARD"
+  max_retries               = each.value.retries
+  timeout                   = each.value.timeout_minutes != null ? each.value.timeout_minutes : each.value.type == "streaming" ? null : 60
+  job_run_queuing_enabled   = each.value.queue
+  maintenance_window        = each.value.maintenance_window
+  connections               = [for connection in each.value.connections : aws_glue_connection.this[connection].name]
+  default_arguments         = local.job_arguments[each.key]
+  non_overridable_arguments = length(each.value.fixed_arguments) == 0 ? null : each.value.fixed_arguments
+  security_configuration    = aws_glue_security_configuration.this[0].name
+  tags                      = merge(local.tags, { Name = "${local.rendered_name}-${each.key}" })
 
   command {
     name            = each.value.type == "streaming" ? "gluestreaming" : "glueetl"
@@ -51,6 +52,14 @@ resource "aws_glue_job" "this" {
 
   execution_property {
     max_concurrent_runs = each.value.concurrent_runs
+  }
+
+  dynamic "notification_property" {
+    for_each = each.value.late_after_minutes == null ? [] : [each.value.late_after_minutes]
+
+    content {
+      notify_delay_after = notification_property.value
+    }
   }
 
   depends_on = [module.job_logs, module.job_roles]
@@ -126,9 +135,10 @@ resource "aws_glue_crawler" "this" {
     for_each = each.value.jdbc
 
     content {
-      connection_name = aws_glue_connection.this[jdbc_target.value.connection].name
-      path            = jdbc_target.value.path
-      exclusions      = jdbc_target.value.exclude
+      connection_name            = aws_glue_connection.this[jdbc_target.value.connection].name
+      path                       = jdbc_target.value.path
+      exclusions                 = jdbc_target.value.exclude
+      enable_additional_metadata = length(jdbc_target.value.metadata) == 0 ? null : jdbc_target.value.metadata
     }
   }
 
@@ -146,8 +156,9 @@ resource "aws_glue_crawler" "this" {
     for_each = each.value.dynamodb
 
     content {
-      path     = dynamodb_target.value.table
-      scan_all = dynamodb_target.value.scan_all
+      path      = dynamodb_target.value.table
+      scan_all  = dynamodb_target.value.scan_all
+      scan_rate = dynamodb_target.value.scan_rate
     }
   }
 

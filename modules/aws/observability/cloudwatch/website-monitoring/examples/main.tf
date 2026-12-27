@@ -197,6 +197,24 @@ module "website_monitoring" {
   }
 }
 
+module "partner_monitoring" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/observability/cloudwatch/website-monitoring?ref=<version>"
+
+  application = "orders"
+  environment = "prod"
+  name        = "partners"
+
+  kms_key_arn     = module.kms.arn
+  artifact_bucket = module.results.name
+  canary_role     = { arn = "arn:aws:iam::111122223333:role/orders-prod-canaries" }
+
+  canaries = {
+    partner_login = {
+      zip_file = "partner-login-v1.zip"
+    }
+  }
+}
+
 output "app_monitor_ids" {
   description = "IDs for the code snippets in the pages."
   value       = module.website_monitoring.app_monitor_ids

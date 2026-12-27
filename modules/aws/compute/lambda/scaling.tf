@@ -50,7 +50,9 @@ resource "aws_appautoscaling_policy" "this" {
   resource_id        = aws_appautoscaling_target.this[0].resource_id
 
   target_tracking_scaling_policy_configuration {
-    target_value = var.provisioned_scaling.target_percent / 100
+    target_value       = var.provisioned_scaling.target_percent / 100
+    scale_out_cooldown = var.provisioned_scaling.wait_after_adding_seconds
+    scale_in_cooldown  = var.provisioned_scaling.wait_after_removing_seconds
 
     predefined_metric_specification {
       predefined_metric_type = "LambdaProvisionedConcurrencyUtilization"
@@ -71,6 +73,8 @@ resource "aws_appautoscaling_scheduled_action" "this" {
   resource_id        = aws_appautoscaling_target.this[0].resource_id
   schedule           = each.value.expression
   timezone           = each.value.timezone
+  start_time         = each.value.start_time
+  end_time           = each.value.end_time
 
   scalable_target_action {
     min_capacity = each.value.min

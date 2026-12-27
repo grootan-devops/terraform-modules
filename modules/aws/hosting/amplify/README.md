@@ -167,10 +167,13 @@ Every argument of the three resources in `hashicorp/aws` v6.75.0, and the input 
 
 | What | Why |
 | --- | --- |
-| Git connection, build settings, build variables, previews, webhooks and the build role | Your CI/CD builds |
+| Git connection: `repository`, `enable_branch_auto_build`, `enable_branch_auto_deletion`, webhooks | Your CI/CD builds and uploads. Amplify needs no access to your code |
+| Builds by Amplify: `build_spec`, `job_config`, `environment_variables`, `framework`, `iam_service_role_arn`, `enable_notification` | The same. Settings of the site go into the files when your CI/CD builds them |
+| Branches from Git: `enable_auto_branch_creation`, `auto_branch_creation_config`, `auto_branch_creation_patterns`, `enable_auto_sub_domain` | They need a Git connection. Each version is an entry of `branches`, and each address one of `subdomains` |
+| Previews: `enable_pull_request_preview`, `pull_request_environment_name` | They need a Git connection too. Use a second entry in `branches` |
 | Server-side rendering (`WEB_COMPUTE`), `compute_role_arn` | This module is for static files. AWS does not support uploads without Git for it |
-| `access_token`, `oauth_token`, `basic_auth_credentials` | They would be in the Terraform state |
-| `aws_amplify_backend_environment` | It belongs to Amplify Gen 1, which ends on 2027-05-01 |
+| `access_token`, `oauth_token`, `basic_auth_credentials`, `enable_basic_auth` | The token or password would be in the Terraform state. See [What this module cannot set](#what-this-module-cannot-set) |
+| `aws_amplify_backend_environment`, `backend_environment_arn` | It belongs to Amplify Gen 1, which ends on 2027-05-01 |
 
 ### What this module cannot set
 

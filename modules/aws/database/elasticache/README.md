@@ -243,6 +243,8 @@ Only for `type = "cluster"`.
   `scale_in = false` never takes any away.
 - **By time:** `schedules` set another `min` and `max` at a time, such as more in the morning and less at night. They stay until the next schedule. A higher `min` works at once, without waiting for load,
   and a lower `max` takes nodes away. `expression` is `cron(...)` with six fields, `rate(...)` or `at(...)` for one time.
+  `start` and `end`, in UTC such as `2027-11-20T00:00:00Z`, limit a schedule to these dates.
+- **Waiting time:** after a change AWS waits 600 seconds before the next one. `wait_after_adding_seconds` and `wait_after_removing_seconds` change that. A long wait before nodes go keeps them for the next peak.
 - Terraform does not set back what a schedule changed. A new `min` or `max` makes the scaling again with the normal limits, until the next schedule runs. The nodes stay as they are.
   A schedule with a lower `max` takes shards away also with `scale_in = false`.
 - AWS makes two alarms for each policy, and the role `AWSServiceRoleForApplicationAutoScaling_ElastiCacheRG`. Do not change them.
@@ -513,6 +515,9 @@ Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that s
 | `aws_elasticache_user_group` | `user_group_id`, `user_ids`, `engine`, `tags` | `users`, `engine`, `tags` |
 | `aws_elasticache_subnet_group` | `name`, `subnet_ids` | The name of the cache, and `subnet_ids` |
 | `aws_appautoscaling_target`, `aws_appautoscaling_policy` | Target tracking with the metrics of AWS | `auto_scaling` |
+| | `scale_out_cooldown`, `scale_in_cooldown` | `wait_after_adding_seconds`, `wait_after_removing_seconds` |
+| | `role_arn`, `suspended_state`, `resource_label` | Not used, see [Not covered](#not-covered) |
+| `aws_appautoscaling_scheduled_action` | `schedule`, `timezone`, `start_time`, `end_time`, `scalable_target_action` | `schedules` |
 | All | `tags`, `region` | `tags` plus the governance tags. The Region is the one of the provider |
 
 ### Not covered
@@ -525,7 +530,11 @@ Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that s
 | Outposts and Local Zones | Rare, and most features do not work there |
 | `cache.i8ge.48xlarge` (cache for language models) | It has other rules for nearly everything: no replicas, no backups, one zone, no change of the size |
 | Logs to Data Firehose, or as text | CloudWatch with JSON is enough. `observability/cloudwatch/log-group` can send them on |
-| Scaling with own metrics | Add an `aws_appautoscaling_policy` with the output `id` |
+| Scaling with own metrics or in steps (`customized_metric_specification`, `step_scaling_policy_configuration`) | Add an `aws_appautoscaling_policy` with the output `id` |
+| Scaling by a forecast (`predictive_scaling_policy_configuration`) | `schedules` are for a load that you know before |
+| `resource_label` | Only for metrics of a load balancer |
+| `role_arn` of the scaling | It is always the role of AWS |
+| `suspended_state` | A pause for an incident. A schedule with the same `min` and `max` holds the number |
 | Auto scaling of Memcached | Taking a node away loses its part of the items |
 | `aws_elasticache_user_group_association` | The group already lists its users. Both together would work against each other |
 | Reserved nodes (`aws_elasticache_reserved_cache_node`) | A purchase, not a setting |
@@ -779,10 +788,11 @@ Two files in `tests/sandbox`: `integration.tftest.hcl` for serverless and `clust
 
 - Needs `us-east-1` and `eu-west-1`, each with the zones `a` and `b`. It takes more than an hour, because AWS needs many minutes for each change. The nodes
   cost money while the test runs.
-- It creates two VPCs, then a small cache that it changes, tries to break with another port, and changes back, one with shards, `durability` and auto scaling, one with Redis OSS, one with
+- It creates two VPCs, then a small cache that it changes, tries to break with another port, and changes back, one with shards, `durability` and auto scaling with waiting times and schedules, one with Redis OSS, one with
   Memcached, and a global datastore over both Regions.
 - It checks that AWS accepts the names, users, parameter groups, logs and policies, and that the changes are in place. **It does not log in**, it has no
   user with a password, no key of yours and no `gd` type.
+- The schedules start in 2035, so none runs. The cache has no load, so the test does not show that nodes come or go.
 - The roles `AWSServiceRoleForElastiCache` and `AWSServiceRoleForApplicationAutoScaling_ElastiCacheRG` stay in the account and cost nothing.
 
 ### AWS references
@@ -869,7 +879,7 @@ These cannot be combined: inputs of one type with the other type; `users` with `
 | `port` | Only for type cluster. Port of every node. The default is 6379, or 11211 for Memcached. A change stops the plan: it needs a new cache. | `number` | `null` | No |
 | `parameters` | Only for type cluster. Settings of the engine, by name, such as { maxmemory-policy = "allkeys-lru" }. Most count at once, some only after a restart of the nodes: see the README. cluster-enabled is set by cluster_mode. | `map(string)` | `{}` | No |
 | `durability` | Only for type cluster. Valkey 9 keeps writes also in a log over several zones. sync: no confirmed write is lost, but writes are slower and each node costs more. async: up to 10 seconds can be lost. disabled: off. By default the module sends nothing, and AWS keeps it off. Needs cluster_mode enabled, a replica, and the families m6g, m7g, m8g, r6g, r7g, r8g, c7gn or c8gn. A change stops the plan: see the README. | `string` | `null` | No |
-| `auto_scaling` | Only for type cluster. Changes the number of shards or replicas by itself, off by default. min and max: the limits. target_percent: the use that AWS aims at. shards.metric: cpu (default) or memory. scale_in = false never takes nodes away. Needs cluster_mode enabled, a size of large, xlarge or 2xlarge, and no global datastore. Then shards and replicas are only the numbers at the start. schedules: another min and max at the time in expression, such as `cron(0 7 ? * MON-FRI *)`, in timezone, by a label of yours. | `object({...})` | `{}` | No |
+| `auto_scaling` | Only for type cluster. Changes the number of shards or replicas by itself, off by default. min and max: the limits. target_percent: the use that AWS aims at. shards.metric: cpu (default) or memory. scale_in = false never takes nodes away. wait_after_adding_seconds and wait_after_removing_seconds: how long AWS waits after a change, 600 by default. Needs cluster_mode enabled, a size of large, xlarge or 2xlarge, and no global datastore. Then shards and replicas are only the numbers at the start. schedules: another min and max at the time in expression, such as `cron(0 7 ? * MON-FRI *)`, in timezone, by a label of yours. start and end, in UTC, limit a schedule to these dates. | `object({...})` | `{}` | No |
 | `global` | Only for type cluster. Global datastore, off by default: a second cluster in another Region gets a copy of all writes. First call: create = true. Second call, with the provider of the other Region: id, the output global_id of the first call; this cluster can only be read. Needs a node_type of the size large or more, not t3 or t4g, and the same cluster_mode in both calls, both with replicas or both without. Setting or removing id later stops the plan. | `object({...})` | `null` | No |
 | `final_snapshot` | Only for type cluster. true (default): AWS makes a last backup with the name `<name of the cache>`-final-`<8 characters>` when the cache is deleted. It costs money until you delete it. Apply a change of this input before you delete the cache. Not for Memcached. | `bool` | `null` | No |
 | `maintenance_window` | Only for type cluster. Weekly time for updates in UTC, 1 to 24 hours, such as sun:03:00-sun:04:00. By default AWS picks an hour. Removing it later keeps the last window. | `string` | `null` | No |

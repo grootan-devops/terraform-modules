@@ -108,6 +108,17 @@ module "role" {
   create_instance_profile = true
 }
 
+module "fixed_name_role" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
+
+  application      = "security"
+  environment      = "prod"
+  name             = "lake-manager"
+  role_name        = "AmazonSecurityLakeMetaStoreManagerV2"
+  path             = "/service-role/"
+  trusted_services = ["lambda.amazonaws.com"]
+}
+
 output "role_arn" {
   description = "ARN of the role."
   value       = module.role.arn

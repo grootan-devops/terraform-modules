@@ -125,7 +125,7 @@ Checked with provider 6.75.0 on 2026-12-24.
 
 ## Security & Compliance Guardrails
 
-- **Scan on push is a setting of the registry.** AWS is retiring the setting on the repository, so the module leaves it out, and skips the rule `AWS-0030` of the scanner. Call
+- **Scan on push is a setting of the registry.** AWS is retiring the setting on the repository (`image_scanning_configuration`), so the module leaves it out, and skips the rule `AWS-0030` of the scanner. Call
   `account-settings/ecr` once: it scans every image.
 - The scanner rule `AWS-0031` (tags that can move) is skipped, because one repository may allow it with `immutable_tags = false`. The default stays fixed.
 - Tags are fixed, so nobody can swap an image that you have tested.

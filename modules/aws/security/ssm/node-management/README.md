@@ -189,7 +189,7 @@ Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that s
 | | `owner_information` | Not used: a free text for events |
 | `aws_ssm_maintenance_window_task` | `task_arn`, `task_type`, `priority`, `cutoff_behavior`, `max_*`, `service_role_arn` | `maintenance_windows[*].tasks`, `roles` |
 | | `run_command_parameters` | `parameters`, `document_version`, `timeout_seconds`, `output`, `task_logs` |
-| | `document_hash`, `comment`, `notification_config` and its `service_role_arn` | Not used: niche. `alerts` needs no extra role |
+| | `document_hash`, `document_hash_type`, `comment`, `notification_config` and its `service_role_arn` | Not used: niche. `alerts` needs no extra role |
 | | `lambda_parameters`, `step_functions_parameters` | Not used: `integration/eventbridge/scheduler` does it |
 | `aws_ssm_resource_data_sync` | All but `region` | `data_syncs`. `sync_format` has only one value |
 | All | `tags` | `tags` plus the governance tags |

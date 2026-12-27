@@ -88,12 +88,16 @@ variable "results_export" {
 }
 
 variable "jobs" {
-  description = "Scans of files for personal data, by a name. PAID by size. Choose buckets, buckets_of_accounts (account ID to bucket names) or bucket_tags. every: once (default), day, week or month, with on_weekday (MONDAY) and on_day (1). A repeated job reads only new files; scan_existing = false also skips the old ones at the start. sample_percent (100) reads only a part. prefixes, extensions, skip_prefixes and skip_extensions choose files. identifiers are labels of data_identifiers. Nearly every change makes a new job, which reads and costs again."
+  description = "Scans of files for personal data, by a name. PAID by size. Choose buckets or buckets_of_accounts (account ID to bucket names), or let rules choose at each run, and a bucket must match all that you give: bucket_tags, bucket_accounts, bucket_access (public, not_public, unknown) and bucket_sharing (external, internal, not_shared, unknown). skip_buckets leaves out buckets of these rules. every: once (default), day, week or month, with on_weekday (MONDAY) and on_day (1). A repeated job reads only new files; scan_existing = false also skips the old ones at the start. sample_percent (100) reads only a part. prefixes, extensions and object_tags choose files, which must match all that you give. skip_prefixes, skip_extensions and skip_object_tags leave out files that match all of them, not only one. identifiers are labels of data_identifiers. Nearly every change makes a new job, which reads and costs again."
   type = map(object({
     description         = optional(string, null)
     buckets             = optional(list(string), [])
     buckets_of_accounts = optional(map(list(string)), {})
     bucket_tags         = optional(map(string), {})
+    bucket_accounts     = optional(set(string), [])
+    bucket_access       = optional(set(string), [])
+    bucket_sharing      = optional(set(string), [])
+    skip_buckets        = optional(set(string), [])
     every               = optional(string, "once")
     on_weekday          = optional(string, "MONDAY")
     on_day              = optional(number, 1)
@@ -103,6 +107,8 @@ variable "jobs" {
     extensions          = optional(list(string), [])
     skip_prefixes       = optional(list(string), [])
     skip_extensions     = optional(list(string), [])
+    object_tags         = optional(map(string), {})
+    skip_object_tags    = optional(map(string), {})
     identifiers         = optional(set(string), [])
     paused              = optional(bool, false)
   }))
@@ -110,8 +116,13 @@ variable "jobs" {
   nullable = false
 
   validation {
-    condition     = length([for key, value in var.jobs : key if length([for given in [length(value.buckets) + length(value.buckets_of_accounts) > 0, length(value.bucket_tags) > 0] : given if given]) != 1]) == 0
-    error_message = "jobs need buckets or buckets_of_accounts, or bucket_tags, but not both kinds. Invalid keys: ${join(", ", [for key, value in var.jobs : key if length([for given in [length(value.buckets) + length(value.buckets_of_accounts) > 0, length(value.bucket_tags) > 0] : given if given]) != 1])}."
+    condition     = length([for key, value in var.jobs : key if(length(value.buckets) + length(value.buckets_of_accounts) > 0) == (length(value.bucket_tags) + length(value.bucket_accounts) + length(value.bucket_access) + length(value.bucket_sharing) > 0) || length(value.skip_buckets) > 0 && !(length(value.bucket_tags) + length(value.bucket_accounts) + length(value.bucket_access) + length(value.bucket_sharing) > 0)]) == 0
+    error_message = "jobs need buckets or buckets_of_accounts, or rules (bucket_tags, bucket_accounts, bucket_access, bucket_sharing), but not both kinds, and skip_buckets works only with rules. Invalid keys: ${join(", ", [for key, value in var.jobs : key if(length(value.buckets) + length(value.buckets_of_accounts) > 0) == (length(value.bucket_tags) + length(value.bucket_accounts) + length(value.bucket_access) + length(value.bucket_sharing) > 0) || length(value.skip_buckets) > 0 && !(length(value.bucket_tags) + length(value.bucket_accounts) + length(value.bucket_access) + length(value.bucket_sharing) > 0)])}."
+  }
+
+  validation {
+    condition     = length([for key, value in var.jobs : key if length(setsubtract(value.bucket_access, ["public", "not_public", "unknown"])) + length(setsubtract(value.bucket_sharing, ["external", "internal", "not_shared", "unknown"])) + length([for account in value.bucket_accounts : account if !can(regex("^[0-9]{12}$", account))]) > 0]) == 0
+    error_message = "jobs: bucket_access must be public, not_public or unknown, bucket_sharing external, internal, not_shared or unknown, and bucket_accounts 12-digit account IDs. Invalid keys: ${join(", ", [for key, value in var.jobs : key if length(setsubtract(value.bucket_access, ["public", "not_public", "unknown"])) + length(setsubtract(value.bucket_sharing, ["external", "internal", "not_shared", "unknown"])) + length([for account in value.bucket_accounts : account if !can(regex("^[0-9]{12}$", account))]) > 0])}."
   }
 
   validation {

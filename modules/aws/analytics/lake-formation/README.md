@@ -50,6 +50,7 @@ flowchart LR
 | `aws_lakeformation_resource.this["<label>"]` | One per entry | `locations` |
 | `module.location_role[0]` ([`security/iam/role`](../../security/iam/role/README.md)) | With `locations`, without an own role | `location_role` |
 | `aws_lakeformation_permissions.creators["<location>/<who>"]` | One per creator | `locations[*].creators` |
+| `aws_lakeformation_permissions.database_creators["<label>"]` | One per entry | `database_creators` |
 | `aws_lakeformation_lf_tag.this["<key>"]` | One per tag | `data_tags` |
 | `aws_lakeformation_resource_lf_tags.this["<label>"]` | One per entry | `tagged` |
 | `aws_lakeformation_permissions.database`, `.tables`, `.columns`, `.rows`, `.data_tags` | One for each principal and target | `grants` |
@@ -116,6 +117,7 @@ A grant alone protects nothing. A table is guarded only when all of this is true
 | Only some rows | `rows = "country = 'DE'"`, also together with columns |
 | S3 Tables | `table_bucket_arn`, with the namespace as `database` |
 | A job that makes tables | `database` with `access = "create_tables"`, and `creators` of the location |
+| A job that makes its own databases | Not here: `database_creators`, and `creators` of the location |
 | Another account | Its ID, the ARN of an organization or OU, or of one role in `to` |
 | Data that another account shares with you | `account_id` of the owner |
 
@@ -161,7 +163,7 @@ Checked with provider 6.75.0 on 2026-12-25.
 | --- | --- | --- |
 | Rights for single people of IAM Identity Center | AWS CLI. The provider makes the grant and then [fails to read it](https://github.com/hashicorp/terraform-provider-aws/issues/49319) | Use a group |
 | Saved LF-Tag expressions in a grant | AWS CLI (`LFTagPolicy.ExpressionName`) | List the tags in `data_tags`, at most 900 bytes |
-| Rights on a whole catalog, such as `s3tablescatalog` | AWS CLI ([issue](https://github.com/hashicorp/terraform-provider-aws/issues/46246)) | Grant each namespace |
+| Rights on a whole catalog, such as `s3tablescatalog`. Only making databases in the catalog of the account works, with `database_creators` | AWS CLI ([issue](https://github.com/hashicorp/terraform-provider-aws/issues/46246)) | Grant each namespace |
 | Taking away the right of `IAMAllowedPrincipals` | AWS CLI, see above | - |
 | Grants by attributes of the principal, row-level policies and functions | Console or AWS CLI | - |
 
@@ -171,8 +173,16 @@ Checked with provider 6.75.0 on 2026-12-25.
 | --- | --- |
 | Admins, default rights, Identity Center, sharing version | Once per account and Region: `account-settings/data-catalog` |
 | `ALL` (`Super`) | AWS gives it back in other words, and [every plan shows a change](https://github.com/hashicorp/terraform-provider-aws/issues/49453). `manage` names each right |
-| Rights for others to change or use tags | Only admins tag data here |
-| The service-linked role for locations | AWS recommends an own role. It also loses folders when [several are registered at once](https://github.com/hashicorp/terraform-provider-aws/issues/49685) |
+| Rights for others to change or use tags (`lf_tag`) | Only admins tag data here |
+| `opt_in` by `lf_tag`, `lf_tag_expression` or `lf_tag_policy` | Name the database or its tables in a grant with `opt_in` |
+| `opt_in` by `table_with_columns`, `data_cells_filter` or `data_location` | The opt-in for the table counts for its columns and rows too |
+| `all_rows_wildcard` of a row filter | The module makes a filter only for `rows`. Without `rows` the grant itself takes the columns |
+| `version_id` of a row filter | AWS counts the versions |
+| `catalog_id` of a tag | Tags are made in the catalog of this account |
+| `wildcard` and `excluded_column_names` in `tagged` | Tables take over the tags of the database, and columns those of the table. Give only the other columns another value |
+| `with_federation` of a location | For Glue connections to other databases, not for folders in S3 |
+| `with_privileged_access` of a location | It gives the role that runs Terraform all rights on the data |
+| The service-linked role for locations (`use_service_linked_role`) | AWS recommends an own role. It also loses folders when [several are registered at once](https://github.com/hashicorp/terraform-provider-aws/issues/49685) |
 
 ### Lifecycle and recreation
 
@@ -226,7 +236,7 @@ Checked on 2026-12-25: Lake Formation is on the AWS lists only with governed tab
 
 The code: [`examples/main.tf`](examples/main.tf).
 
-A guarded folder, tags for the layers, a job that writes bronze, analysts that see gold without emails and only German orders, S3 Tables, a partner account, and data that another account shares.
+A guarded folder, tags for the layers, a job that makes databases and writes bronze, analysts that see gold without emails and only German orders, S3 Tables, a partner account, and data that another account shares.
 
 These cannot be combined: `database` and `data_tags`; `tables` and `all_tables`; `table_bucket_arn` and `account_id`; `columns` and `without_columns`; `without_columns` and `can_grant`; `opt_in` and `data_tags`, groups or other accounts; `location_role.role` and its other fields.
 
@@ -239,6 +249,7 @@ These cannot be combined: `database` and `data_tags`; `tables` and `all_tables`;
 | `name` | Last part of every name `<application>-<environment>-<name>`. Letters, digits, _ and -. A change makes a new role and new row filters. | `string` | `**Required**` | Yes |
 | `tags` | Additional tags for the role, at most 46. The governance tags Application, Environment, Name and ManagedBy always win. For tags of data see data_tags. | `map(string)` | `{}` | No |
 | `locations` | Folders in S3 that Lake Formation guards, by label. bucket_arn, prefix (whole bucket) such as gold/, write (true) lets the role of the location also write, kms_key_arns of the files. hybrid = true (default) changes nothing for others: only roles with opt_in in grants are guarded, and everybody else goes on with IAM. **hybrid = false closes the folder for everybody without a grant.** creators, a label to an ARN, may make databases and tables there. A changed bucket_arn, prefix or hybrid registers the folder again. Not for S3 Tables: account-settings/s3 registers those. | `map(object({...}))` | `{}` | No |
+| `database_creators` | Who may make databases in the catalog of this account, by a label: the ARN of a role, user or group of this account, such as a job that makes its own databases. Who makes a database may do everything with it. For a database in a guarded folder the role must also be in creators of the location. | `map(string)` | `{}` | No |
 | `location_role` | Role with which Lake Formation reads and writes the locations. The module makes one with only these folders and keys. role = { arn } uses your own. managed_policy_arns and permissions_boundary_arn are for the role of the module. Another role registers the locations again. | `object({...})` | `{}` | No |
 | `data_tags` | Tags for data (LF-Tags) and the values that each may have, such as { layer = ["bronze", "silver", "gold"] }. Only lowercase. They exist once per account and Region, so define each one in only one call. They are not the tags of the bill. | `map(set(string))` | `{}` | No |
 | `tagged` | Which data has which tags, by label: database, table (null for the whole database), columns (null for the whole table), table_bucket_arn for S3 Tables, and tags with one value each, such as { layer = "gold" }. Tables take over the tags of their database, and columns those of their table. The tags must exist: in data_tags, or made elsewhere. | `map(object({...}))` | `{}` | No |
@@ -273,7 +284,7 @@ Call `account-settings/data-catalog` first. In the same configuration add `depen
 
 ### Sandbox test
 
-`tests/sandbox` makes a key, a bucket and a role, registers a folder, tags a database, and gives the role rights by name, tag, column and row. How to run it: [module standard, file 07](../../../../docs/module-standard/07-verification-and-rollout.md#run-the-sandbox-test).
+`tests/sandbox` makes a key, a bucket and a role, registers a folder, tags a database, and gives the role rights by name, tag, column and row, and the right to make databases, which it takes back. A second plan must keep the rights. How to run it: [module standard, file 07](../../../../docs/module-standard/07-verification-and-rollout.md#run-the-sandbox-test).
 
 - The role that runs it must be an admin of Lake Formation, and a Glue database with a table must exist. Pass `-var` for `sandbox_database`, `sandbox_table` and `sandbox_column`, a column of that table.
 - The key stays in "Pending deletion" for 7 days.

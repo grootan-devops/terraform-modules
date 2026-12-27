@@ -46,7 +46,7 @@ With only the required inputs you get a private, encrypted domain with one small
 | `logs.retention_in_days` | `3` | `14` | `30` | `90` |
 | `alarms.create` | `false` | `true` | `true` | `true` |
 
-In dev one zone with one server, in uat two zones, in preprod and prod three zones with `master_nodes`. `standby` only in prod. A domain cannot be paused: `analytics/opensearch/serverless` costs almost nothing in dev.
+In dev and uat one zone with one or two servers, in preprod and prod three zones with `master_nodes`. `standby` only in prod. A domain cannot be paused: `analytics/opensearch/serverless` costs almost nothing in dev.
 
 ## Architecture & Managed Resources
 
@@ -185,10 +185,12 @@ Checked with provider 6.75.0 on 2026-12-26.
 
 | Left out | Reason |
 | --- | --- |
-| A master user with a password | The provider keeps the password in the state. An IAM role is safer |
+| A master user with a password (`master_user_name`, `master_user_password`) | The provider keeps the password in the state. An IAM role is safer |
+| One user of the company login with all rights (`master_user_name` of the SAML settings) | AWS keeps this user in the internal user database, which this module leaves off. Use `admin_group` |
 | OpenSearch 1.x and 2.x, Elasticsearch, old server types | AWS ends their standard support in 2027 or before, or calls them previous generation |
 | `gp2`, `io1` and magnetic disks | `gp3` is newer and enough for all current types |
-| `snapshot_options`, windows for Auto-Tune | Deprecated. AWS makes a snapshot every hour, and uses the quiet hours |
+| Requests without a login (`anonymous_auth_enabled`) | Only for old domains that move to fine-grained access. Here it is on from the start |
+| `snapshot_options`, windows for Auto-Tune (`maintenance_schedule`) | Deprecated. AWS makes a snapshot every hour, and uses the quiet hours |
 | OpenSearch UI applications | They serve many domains, so they are not part of one |
 | Packages with a license or settings | Only for plugins of other companies |
 
@@ -268,7 +270,9 @@ The code: [`examples/main.tf`](examples/main.tf).
 
 A domain that survives the loss of a zone, with warm and cold storage, three kinds of login, an app and a partner, a dictionary, a connection to another domain, logs and alarms.
 
-These cannot be combined: `subnets` and `public_access`; `saml` and `cognito`; `warm_nodes` of the type `oi2` and `cold`; own disks and disk settings; T3 and `connections`. `cognito` and `public_access` are therefore not in the example.
+`support_search` is a small domain for a support team outside the VPC: on the internet, with a login through the user pool `support_login`. **Everybody can reach its address**, and only users of the pool get in.
+
+These cannot be combined: `subnets` and `public_access`; `saml` and `cognito`; `warm_nodes` of the type `oi2` and `cold`; own disks and disk settings; T3 and `connections`.
 
 ## Inputs Specification
 

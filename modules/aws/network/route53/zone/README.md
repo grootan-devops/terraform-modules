@@ -200,6 +200,13 @@ Checked with provider 6.75.0 on 2026-12-24.
 | Routing by Availability Zone (AZ affinity) in private zones | Console or API | |
 | Record set protection, which stops the deletion of single records | API `CreateResourceRecordSetProtections` | Good for records that must never go, such as `MX` |
 
+### Not covered
+
+| Left out | Reason |
+| --- | --- |
+| `reference_name` of a health check | Only an ID that AWS asks for when it makes one. The tag `Name` shows which check is which |
+| `traffic_policy_instance_id` of a record | Only for records that a traffic policy of Route 53 made. The module makes none: use `routing` |
+
 ### What Terraform does not show
 
 - Records that somebody added by hand. `exclusive_records = true` deletes them at the next apply, **also the records of other stacks**, such as
@@ -254,8 +261,10 @@ lists. The sandbox test has not run in AWS yet.
 
 The code: [`examples/main.tf`](examples/main.tf).
 
-A public zone with every kind of record, and a private zone for two VPCs and a VPC of another account. The IDs, addresses and the alarm are
-placeholders. A real zone needs far less.
+- `public_zone` has every kind of record. `private_zone` serves two VPCs, and `partner_private_zone` joins a VPC of another account to it.
+- `campaign_zone` is for a short time: only the records of the code may exist, and it can be deleted with all others. Its logs use the key of AWS.
+
+The IDs, addresses and the alarm are placeholders. A real zone needs far less.
 
 These cannot be combined: `values` and `alias`; two kinds of `routing` in one record; `existing_zone`
 and the settings of a new zone; `main_vpc` and `type = "public"`.

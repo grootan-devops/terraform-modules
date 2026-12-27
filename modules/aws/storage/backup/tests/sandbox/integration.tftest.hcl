@@ -18,6 +18,19 @@ run "setup_kms" {
   }
 }
 
+run "setup_reports_bucket" {
+  state_key = "reports"
+
+  module {
+    source = "../s3/standard"
+  }
+
+  variables {
+    encryption    = "aws_key"
+    force_destroy = true
+  }
+}
+
 run "vault_and_plans" {
   variables {
     kms_key_arn  = run.setup_kms.arn
@@ -26,17 +39,40 @@ run "vault_and_plans" {
     plans = {
       sbx = {
         schedules = { daily = {}, monthly = { every = "month", keep_days = 365, cold_after_days = 30 } }
-        resources = { tags = { Backup = "backup-sbx-nothing" }, arns = ["arn:aws:dynamodb:*:*:table/backup-sbx-*"] }
+
+        resources = {
+          tags             = { Backup = "backup-sbx-nothing" }
+          tags_like        = { Team = "backup-sbx-*" }
+          arns             = ["arn:aws:dynamodb:*:*:table/backup-sbx-*"]
+          except_tags      = { Environment = "test" }
+          except_tags_like = { Purpose = "scratch*" }
+        }
       }
     }
 
-    restore_tests = { orders = { resource_type = "DynamoDB", every = "month" } }
-    alarms        = { create = true }
+    restore_tests = {
+      orders = { resource_type = "DynamoDB", every = "month" }
+      tagged = { resource_type = "DynamoDB", every = "month", tags = { Backup = "backup-sbx-nothing" }, except_tags = { Environment = "test" } }
+    }
+
+    air_gapped_vault = { min_days = 7, max_days = 35, kms_key = { arn = run.setup_kms.arn } }
+    reports          = { bucket_name = run.setup_reports_bucket.name, regions = [split(":", run.setup_kms.arn)[3], "us-east-1", "eu-west-1"] }
+    alarms           = { create = true }
   }
 
   assert {
-    condition     = output.arn != null && output.plan_ids["sbx"] != "" && length(output.alarm_arns) == 5
-    error_message = "AWS must accept the vault, the plan with two selections, the restore test and the alarms."
+    condition     = output.arn != null && output.plan_ids["sbx"] != "" && length(output.alarm_arns) == 6
+    error_message = "AWS must accept the vault, the plan with two selections, the restore tests and the alarms."
+  }
+
+  assert {
+    condition     = strcontains(output.air_gapped_vault_arn, ":backup-vault:") && aws_backup_logically_air_gapped_vault.this[0].encryption_key_arn == run.setup_kms.arn
+    error_message = "AWS must encrypt the air-gapped vault with your key."
+  }
+
+  assert {
+    condition     = length(aws_backup_report_plan.this) == 3 && alltrue([for plan in aws_backup_report_plan.this : startswith(plan.arn, "arn:")])
+    error_message = "AWS must accept reports about several Regions."
   }
 }
 

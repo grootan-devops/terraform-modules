@@ -1,4 +1,10 @@
 locals {
+  content_types = {
+    css = "text/css", csv = "text/csv", gif = "image/gif", htm = "text/html", html = "text/html", ico = "image/x-icon", jpeg = "image/jpeg", jpg = "image/jpeg",
+    js  = "text/javascript", json = "application/json", md = "text/markdown", pdf = "application/pdf", png = "image/png", svg = "image/svg+xml", txt = "text/plain",
+    xml = "application/xml", yaml = "application/yaml", yml = "application/yaml", zip = "application/zip",
+  }
+
   rendered_name = "${var.application}-${var.environment}-${var.name}"
   account_id    = data.aws_caller_identity.current.account_id
   partition     = data.aws_partition.current.partition

@@ -75,6 +75,10 @@ module "spare_vault" {
   environment = "prod"
   name        = "spare"
   kms_key_arn = module.kms_spare.arn
+
+  accept_copies_from   = { finance = { account_id = "444455556666" } }
+  stop_manual_deletion = true
+  force_delete         = false
 }
 
 module "reports" {
@@ -101,10 +105,13 @@ module "backup" {
   application = "shop"
   environment = "prod"
   name        = "main"
+  tags        = { Team = "platform" }
+  encryption  = "customer_key"
   kms_key_arn = module.kms.arn
   timezone    = "Europe/Berlin"
 
-  lock = { min_days = 7, max_days = 2555 }
+  lock       = { min_days = 7, max_days = 2555 }
+  may_delete = ["arn:aws:iam::111122223333:role/break-glass"]
 
   plans = {
     databases = {
@@ -113,22 +120,55 @@ module "backup" {
         air_gapped = { at = "11:00", air_gapped = true }
         monthly    = { every = "month", at = "19:00", keep_days = 365, cold_after_days = 30 }
       }
-      resources = { tags = { Backup = "database" } }
+      resources = { tags = { Backup = "database" }, except_tags = { Environment = "test" } }
     }
 
     files = {
       schedules = { weekly = { every = "week", on_weekday = "SAT", keep_days = 90 } }
       resources = { arns = ["arn:aws:elasticfilesystem:*:*:file-system/*"] }
     }
+
+    servers = {
+      schedules = { daily = { at = "23:00", keep_days = 14 } }
+      resources = { tags_like = { Backup = "server*" } }
+    }
   }
 
   air_gapped_vault = { min_days = 7, max_days = 35 }
-  reports          = { bucket_name = module.reports.name }
+  audit            = { keep_days = 7, last_backup_hours = 26, locked = true, only_tags = { Backup = "database" } }
+
+  reports = {
+    bucket_name = module.reports.name
+    about       = ["backups", "copies", "restores", "compliance"]
+    regions     = ["eu-west-1", "eu-central-1"]
+  }
 
   restore_tests = {
-    orders = { resource_type = "DynamoDB", every = "month" }
+    orders = { resource_type = "DynamoDB", every = "month", tags = { Critical = "yes" } }
   }
+
+  include_s3   = true
+  windows_vss  = true
+  malware_scan = { scanner_role_arn = "arn:aws:iam::111122223333:role/backup-malware-scan", resource_types = ["EC2", "S3"] }
+
+  managed_policy_arns      = ["arn:aws:iam::111122223333:policy/backup-keys-of-databases"]
+  permissions_boundary_arn = "arn:aws:iam::111122223333:policy/platform-boundary"
 
   alarms = { create = true, sns_topic_arn = module.alerts.arn }
   alerts = { changes = { sns_topic_arn = module.alerts.arn, events = ["copy_failed", "vault_changed"] } }
+}
+
+module "warehouse_plans" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/backup?ref=<version>"
+
+  application    = "shop"
+  environment    = "prod"
+  name           = "warehouse"
+  encryption     = "aws_key"
+  existing_vault = { arn = "arn:aws:backup:eu-west-1:111122223333:backup-vault:Default" }
+  role           = { arn = "arn:aws:iam::111122223333:role/company-backup" }
+
+  plans = {
+    daily = { resources = { tags = { Backup = "warehouse" } } }
+  }
 }

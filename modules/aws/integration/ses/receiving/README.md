@@ -388,6 +388,7 @@ connection = {
 | `arn` | ARN of the endpoint, for the policy of a secret or key | No |
 | `hostname` | SMTP server name. `null` with a `vpc_endpoint` | No |
 | `dns_records` | Key `mx_<domain with _>` to `{ name, type, ttl, records }`, for `records` of `network/route53/zone`. Only for a public open endpoint | No |
+| `rule_set_arn` | ARN of the rule set, to send its log to another place with `observability/cloudwatch/export` | No |
 | `archive_arn` | ARN of the archive, for mail that you send. `null` without `archive` | No |
 | `role_arn` | ARN of the role, for the policy of a bucket or key in another account. `null` when the module makes none | No |
 | `alarm_arns` | Alarm key to ARN, for a composite alarm | No |

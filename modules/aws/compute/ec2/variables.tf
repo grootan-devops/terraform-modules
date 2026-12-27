@@ -54,12 +54,13 @@ variable "tags" {
 }
 
 variable "single" {
-  description = "One server without a launch template. Set this or group. subnet_id: where it runs. private_ip: its address, which AWS picks when null and which stays when the server is replaced. elastic_ip: {} makes a fixed public address, existing = { allocation_id } uses yours. network_cards: more cards by label, each with an index from 1. source_dest_check = false is for a router or NAT. termination_protection must be false before anything replaces or destroys the server. recovery moves it to healthy hardware. final_snapshots keeps a snapshot of each data disk that Terraform deletes. replace_on_user_data makes a new server when user_data changes, otherwise it only restarts. schedule: start and stop as cron(...) of EventBridge Scheduler."
+  description = "One server without a launch template. Set this or group. subnet_id: where it runs. private_ip: its address, which AWS picks when null and which stays when the server is replaced. elastic_ip: {} makes a fixed public address, existing = { allocation_id } uses yours. network_cards: more cards by label, each with an index from 1. source_dest_check = false is for a router or NAT. termination_protection must be false before anything replaces or destroys the server. recovery moves it to healthy hardware. final_snapshots keeps a snapshot of each data disk that Terraform deletes. replace_on_user_data makes a new server when user_data changes, otherwise it only restarts. schedule: start and stop as cron(...) of EventBridge Scheduler. elastic_ip.ipam_pool_id takes the new address from your pool of network/ipam. stop_protection refuses to stop or end the server, and does not work with schedule.stop."
   type = object({
     subnet_id  = string
     private_ip = optional(string, null)
     elastic_ip = optional(object({
-      existing = optional(object({ allocation_id = string }), null)
+      existing     = optional(object({ allocation_id = string }), null)
+      ipam_pool_id = optional(string, null)
     }), null)
     network_cards = optional(map(object({
       index              = number
@@ -69,6 +70,7 @@ variable "single" {
     })), {})
     source_dest_check      = optional(bool, true)
     termination_protection = optional(bool, true)
+    stop_protection        = optional(bool, false)
     recovery               = optional(bool, true)
     final_snapshots        = optional(bool, true)
     replace_on_user_data   = optional(bool, false)
@@ -101,6 +103,16 @@ variable "single" {
   }
 
   validation {
+    condition     = try(var.single.elastic_ip.ipam_pool_id, null) == null ? true : can(regex("^ipam-pool-[0-9a-f]+$", var.single.elastic_ip.ipam_pool_id)) && var.single.elastic_ip.existing == null
+    error_message = "single.elastic_ip.ipam_pool_id must be ipam-pool-..., and cannot be used with existing."
+  }
+
+  validation {
+    condition     = var.single == null ? true : !var.single.stop_protection || try(var.single.schedule.stop, null) == null
+    error_message = "single.stop_protection = true does not work with schedule.stop, because the schedule could not stop the server."
+  }
+
+  validation {
     condition     = var.single == null ? true : length([for label, card in var.single.network_cards : label if !(can(regex("^[a-z][a-z0-9-]{0,30}$", label)) && try(floor(card.index) == card.index && card.index >= 1 && card.index <= 15, false) && can(regex("^subnet-[0-9a-f]{8,17}$", card.subnet_id)) && length(card.security_group_ids) >= 1 && length(card.security_group_ids) <= 16)]) == 0
     error_message = "single.network_cards needs labels of lowercase letters, digits and -, an index of 1 to 15, a subnet_id and 1 to 16 security_group_ids. Invalid: ${join(", ", [for label, card in try(var.single.network_cards, {}) : label if !(can(regex("^[a-z][a-z0-9-]{0,30}$", label)) && try(floor(card.index) == card.index && card.index >= 1 && card.index <= 15, false) && can(regex("^subnet-[0-9a-f]{8,17}$", card.subnet_id)) && length(card.security_group_ids) >= 1 && length(card.security_group_ids) <= 16)])}."
   }
@@ -117,7 +129,7 @@ variable "single" {
 }
 
 variable "group" {
-  description = "Servers in an Auto Scaling group with a launch template. Set this or single. subnet_ids: in at least two zones, except with one_zone. desired_size null leaves the number to the scaling. other_instance_types may be used too, in this order. public_ips gives each server a changing public address. warmup_seconds: how long a new server needs before it counts. max_age_days replaces older servers, 0 is off. scale_in_protection keeps servers when the group shrinks. termination_policies: which server goes first. wait_for_capacity: how long Terraform waits for healthy servers, 0 does not wait."
+  description = "Servers in an Auto Scaling group with a launch template. Set this or single. subnet_ids: in at least two zones, except with one_zone. desired_size null leaves the number to the scaling. other_instance_types may be used too, in this order. public_ips gives each server a changing public address. warmup_seconds: how long a new server needs before it counts. max_age_days replaces older servers, 0 is off. scale_in_protection keeps servers when the group shrinks. termination_policies: which server goes first. wait_for_capacity: how long Terraform waits for healthy servers, 0 does not wait. bandwidth_weighting gives more of the bandwidth to the network (vpc-1) or the disks (ebs-1). license_arns count the servers in License Manager. suspended_processes pauses parts of the group while you look for a problem. on_abandoned_hook = retain keeps a server whose terminate hook ends with ABANDON, until you end it by hand, and terminate turns that off again."
   type = object({
     subnet_ids           = list(string)
     one_zone             = optional(bool, false)
@@ -132,6 +144,10 @@ variable "group" {
     scale_in_protection  = optional(bool, false)
     termination_policies = optional(list(string), [])
     wait_for_capacity    = optional(string, "10m")
+    bandwidth_weighting  = optional(string, null)
+    license_arns         = optional(list(string), [])
+    suspended_processes  = optional(set(string), [])
+    on_abandoned_hook    = optional(string, null)
   })
   default = null
 
@@ -173,6 +189,26 @@ variable "group" {
   validation {
     condition     = var.group == null ? true : can(regex("^(0|[0-9]+(s|m|h))$", var.group.wait_for_capacity))
     error_message = "group.wait_for_capacity must be 0 or a time such as 10m. Got \"${try(var.group.wait_for_capacity, "null")}\"."
+  }
+
+  validation {
+    condition     = try(var.group.bandwidth_weighting, null) == null ? true : contains(["default", "vpc-1", "ebs-1"], var.group.bandwidth_weighting)
+    error_message = "group.bandwidth_weighting must be null, default, vpc-1 or ebs-1. Got \"${try(coalesce(var.group.bandwidth_weighting, "null"), "null")}\"."
+  }
+
+  validation {
+    condition     = var.group == null ? true : alltrue([for arn in var.group.license_arns : can(regex("^arn:aws[a-z-]*:license-manager:[a-z0-9-]+:[0-9]{12}:license-configuration:lic-[0-9a-f]+$", arn))])
+    error_message = "group.license_arns must be ARNs of license configurations, from license_arns of management/license-manager."
+  }
+
+  validation {
+    condition     = var.group == null ? true : length(setsubtract(var.group.suspended_processes, ["AddToLoadBalancer", "AlarmNotification", "AZRebalance", "HealthCheck", "InstanceRefresh", "ReplaceUnhealthy", "ScheduledActions"])) == 0
+    error_message = "group.suspended_processes allows AddToLoadBalancer, AlarmNotification, AZRebalance, HealthCheck, InstanceRefresh, ReplaceUnhealthy and ScheduledActions. Without Launch or Terminate the group cannot work."
+  }
+
+  validation {
+    condition     = try(var.group.on_abandoned_hook, null) == null ? true : contains(["retain", "terminate"], var.group.on_abandoned_hook)
+    error_message = "group.on_abandoned_hook must be null, retain or terminate. Got \"${try(coalesce(var.group.on_abandoned_hook, "null"), "null")}\"."
   }
 }
 
@@ -374,14 +410,15 @@ variable "root_disk" {
 }
 
 variable "data_disks" {
-  description = "More disks by label. device_name: such as /dev/sdf. size in GiB, null only with snapshot_id. type gp3, io2, st1 or sc1. snapshot_id: start with the data of a snapshot, counts only when the disk is made. Disks of a single server stay when it is replaced. Taking one away, or changing its device_name, stops the server, and you start it again by hand. Disks of a group are deleted with each server."
+  description = "More disks by label. device_name: such as /dev/sdf. size in GiB, null only with snapshot_id. type gp3, io2, st1 or sc1. snapshot_id: start with the data of a snapshot, counts only when the disk is made. initialization_rate: 100 to 300 MiB/s, loads the snapshot at this speed, costs extra. Disks of a single server stay when it is replaced. Taking one away, or changing its device_name, stops the server, and you start it again by hand. Disks of a group are deleted with each server."
   type = map(object({
-    device_name = string
-    size        = optional(number, null)
-    type        = optional(string, "gp3")
-    iops        = optional(number, null)
-    throughput  = optional(number, null)
-    snapshot_id = optional(string, null)
+    device_name         = string
+    size                = optional(number, null)
+    type                = optional(string, "gp3")
+    iops                = optional(number, null)
+    throughput          = optional(number, null)
+    snapshot_id         = optional(string, null)
+    initialization_rate = optional(number, null)
   }))
   default  = {}
   nullable = false
@@ -410,13 +447,19 @@ variable "data_disks" {
     condition     = alltrue([for disk in values(var.data_disks) : disk.snapshot_id == null || can(regex("^snap-[0-9a-f]{8,17}$", disk.snapshot_id))])
     error_message = "data_disks snapshot_id must be a snapshot ID, snap-..."
   }
+
+  validation {
+    condition     = length([for label, disk in var.data_disks : label if disk.initialization_rate == null ? false : !try(disk.snapshot_id != null && floor(disk.initialization_rate) == disk.initialization_rate && disk.initialization_rate >= 100 && disk.initialization_rate <= 300, false)]) == 0
+    error_message = "data_disks initialization_rate must be a whole number from 100 to 300, and needs snapshot_id."
+  }
 }
 
 variable "metadata" {
-  description = "Metadata service of the servers. Only IMDSv2 with a token is allowed. hop_limit: 1, or 2 when containers on the server need it. tags = true lets the server read its own tags, and then no key in tags may have a space or /."
+  description = "Metadata service of the servers. Only IMDSv2 with a token is allowed. hop_limit: 1, or 2 when containers on the server need it. tags = true lets the server read its own tags, and then no key in tags may have a space or /. ipv6 = true opens the IPv6 address of the service too, for subnets with only IPv6. Set false to close it again."
   type = object({
     hop_limit = optional(number, 1)
     tags      = optional(bool, false)
+    ipv6      = optional(bool, null)
   })
   default  = {}
   nullable = false
@@ -433,7 +476,7 @@ variable "metadata" {
 }
 
 variable "cpu_credits" {
-  description = "For t types: standard slows down when the credits are used up, unlimited goes on and may cost extra. Null takes the default of AWS, which is unlimited for t3, t3a and t4g."
+  description = "For t types: standard slows down when the credits are used up, unlimited goes on and may cost extra. Null takes the default of AWS, which is unlimited for all of them but t2."
   type        = string
   default     = null
 
@@ -450,13 +493,76 @@ variable "detailed_monitoring" {
   nullable    = false
 }
 
-variable "placement" {
-  description = "Where the servers stand. strategy makes a placement group: cluster (close together, one zone), spread (each on other hardware) or partition with partitions from 1 to 7. group_name uses yours. tenancy = dedicated is hardware only for your account and costs extra, not with spread, and with at most 2 partitions."
+variable "cpu_options" {
+  description = "Changes the processor of the servers. Null takes the default of the type. cores and threads_per_core belong together: fewer cores for software that is paid for each core, or 1 thread for each core for heavy computing. The price of the server stays the same, only the fee for Windows or SQL Server in the image can get lower. nested_virtualization lets the server run virtual machines. sev_snp proves with AMD SEV-SNP on which hardware the server runs. Every type of a group must support it. A change of sev_snp replaces a single server, the others restart it."
   type = object({
-    strategy   = optional(string, null)
-    partitions = optional(number, null)
-    group_name = optional(string, null)
-    tenancy    = optional(string, "default")
+    cores                 = optional(number, null)
+    threads_per_core      = optional(number, null)
+    nested_virtualization = optional(bool, null)
+    sev_snp               = optional(bool, null)
+  })
+  default = null
+
+  validation {
+    condition     = var.cpu_options == null ? true : (var.cpu_options.cores == null) == (var.cpu_options.threads_per_core == null) && (var.cpu_options.cores == null ? true : try(floor(var.cpu_options.cores) == var.cpu_options.cores && var.cpu_options.cores >= 1 && contains([1, 2], var.cpu_options.threads_per_core), false))
+    error_message = "cpu_options needs cores and threads_per_core together: cores as a whole number from 1, and 1 or 2 threads."
+  }
+
+  validation {
+    condition     = var.cpu_options == null ? true : !(coalesce(var.cpu_options.sev_snp, false) && (coalesce(var.cpu_options.nested_virtualization, false) || var.nitro_enclaves))
+    error_message = "cpu_options.sev_snp needs an AMD type, so it does not work with nested_virtualization, which needs Intel. AWS does not allow it with nitro_enclaves either."
+  }
+}
+
+variable "nitro_enclaves" {
+  description = "Lets the server start Nitro Enclaves: closed areas without network or login, for work with keys and personal data. A change replaces a single server."
+  type        = bool
+  default     = false
+  nullable    = false
+}
+
+variable "ipv6" {
+  description = "IPv6 for the first network card, in a subnet that has IPv6. Null leaves it to the subnet. addresses: how many AWS gives to each server, null for what the subnet gives. primary = true makes the first one permanent, which an IPv6 target group needs. It cannot be turned off for a server that has it."
+  type = object({
+    addresses = optional(number, null)
+    primary   = optional(bool, false)
+  })
+  default = null
+
+  validation {
+    condition     = var.ipv6 == null ? true : var.ipv6.addresses == null ? var.ipv6.primary : try(floor(var.ipv6.addresses) == var.ipv6.addresses && var.ipv6.addresses >= 1, false)
+    error_message = "ipv6 needs addresses as a whole number from 1, primary = true, or both."
+  }
+}
+
+variable "connection_tracking" {
+  description = "How many seconds a security group remembers a quiet connection of the first network card, for servers with very many connections. tcp_established: 60 to 432000, AWS takes 432000, or 350 on types of Nitro v6. udp_stream: 60 to 180. udp: 30 to 60. Null keeps what AWS has, also when you take a value away."
+  type = object({
+    tcp_established = optional(number, null)
+    udp_stream      = optional(number, null)
+    udp             = optional(number, null)
+  })
+  default = null
+
+  validation {
+    condition     = var.connection_tracking == null ? true : length([for value in values(var.connection_tracking) : value if value != null]) > 0 && try(floor(coalesce(var.connection_tracking.tcp_established, 60)) == coalesce(var.connection_tracking.tcp_established, 60) && coalesce(var.connection_tracking.tcp_established, 60) >= 60 && coalesce(var.connection_tracking.tcp_established, 60) <= 432000, false)
+    error_message = "connection_tracking needs at least one value, and tcp_established must be a whole number from 60 to 432000."
+  }
+
+  validation {
+    condition     = var.connection_tracking == null ? true : try(floor(coalesce(var.connection_tracking.udp_stream, 60)) == coalesce(var.connection_tracking.udp_stream, 60) && coalesce(var.connection_tracking.udp_stream, 60) >= 60 && coalesce(var.connection_tracking.udp_stream, 60) <= 180 && floor(coalesce(var.connection_tracking.udp, 30)) == coalesce(var.connection_tracking.udp, 30) && coalesce(var.connection_tracking.udp, 30) >= 30 && coalesce(var.connection_tracking.udp, 30) <= 60, false)
+    error_message = "connection_tracking.udp_stream must be a whole number from 60 to 180, and udp from 30 to 60."
+  }
+}
+
+variable "placement" {
+  description = "Where the servers stand. strategy makes a placement group: cluster (close together, one zone), spread (each on other hardware) or partition with partitions from 1 to 7. group_name uses yours. tenancy = dedicated is hardware only for your account and costs extra, not with spread, and with at most 2 partitions. partition_number puts a single server into this partition, of strategy partition or of the group in group_name. A group spreads its servers over the partitions by itself."
+  type = object({
+    strategy         = optional(string, null)
+    partitions       = optional(number, null)
+    group_name       = optional(string, null)
+    partition_number = optional(number, null)
+    tenancy          = optional(string, "default")
   })
   default  = {}
   nullable = false
@@ -469,6 +575,11 @@ variable "placement" {
   validation {
     condition     = var.placement.partitions == null ? true : var.placement.strategy == "partition" && var.placement.partitions >= 1 && var.placement.partitions <= 7
     error_message = "placement.partitions must be 1 to 7, and needs strategy partition."
+  }
+
+  validation {
+    condition     = var.placement.partition_number == null ? true : var.single != null && (var.placement.group_name != null || var.placement.strategy == "partition") && try(floor(var.placement.partition_number) == var.placement.partition_number && var.placement.partition_number >= 1 && var.placement.partition_number <= (var.placement.strategy == "partition" ? coalesce(var.placement.partitions, 2) : 7), false)
+    error_message = "placement.partition_number is for single, with strategy partition or with group_name. It must be 1 to 7, and not above partitions, which is 2 when left out."
   }
 
   validation {
@@ -520,7 +631,7 @@ variable "capacity_reservation" {
 }
 
 variable "scaling" {
-  description = "How a group changes its number of servers. cpu: average CPU in percent to hold, 0 is off. requests: requests each minute for one server, with load_balancer_arn and the label in target_group_arns. queue: messages of an SQS queue for one server. forecast learns the daily pattern of the CPU: off, watch (only shows it) or on. schedules by label: cron with 5 fields, timezone, and min_size, max_size or desired_size."
+  description = "How a group changes its number of servers. cpu: average CPU in percent to hold, 0 is off. requests: requests each minute for one server, with load_balancer_arn and the label in target_group_arns. queue: messages of an SQS queue for one server. metrics by label: any other CloudWatch metric that falls when there are more servers, held at target. dimensions null means this group, period is 10, 30 or 60 seconds. scale_in = false lets all of these only add servers. forecast learns the daily pattern of the CPU: off, watch (only shows it) or on. forecast_lead_seconds: how long before the need the servers start, null is 300. schedules by label: cron with 5 fields, timezone, and min_size, max_size or desired_size."
   type = object({
     cpu = optional(number, 60)
     requests = optional(object({
@@ -532,7 +643,18 @@ variable "scaling" {
       name                = string
       messages_per_server = number
     }), null)
-    forecast = optional(string, "off")
+    metrics = optional(map(object({
+      target     = number
+      namespace  = string
+      name       = string
+      statistic  = optional(string, "Average")
+      dimensions = optional(map(string), null)
+      unit       = optional(string, null)
+      period     = optional(number, null)
+    })), {})
+    scale_in              = optional(bool, true)
+    forecast              = optional(string, "off")
+    forecast_lead_seconds = optional(number, null)
     schedules = optional(map(object({
       cron         = string
       timezone     = optional(string, "UTC")
@@ -545,7 +667,7 @@ variable "scaling" {
   nullable = false
 
   validation {
-    condition     = var.group != null || jsonencode(var.scaling) == jsonencode({ cpu = 60, forecast = "off", queue = null, requests = null, schedules = {} })
+    condition     = var.group != null || jsonencode(var.scaling) == jsonencode({ cpu = 60, forecast = "off", forecast_lead_seconds = null, metrics = {}, queue = null, requests = null, scale_in = true, schedules = {} })
     error_message = "scaling works only with group."
   }
 
@@ -567,6 +689,16 @@ variable "scaling" {
   validation {
     condition     = contains(["off", "watch", "on"], var.scaling.forecast) && (var.scaling.forecast == "off" || var.scaling.cpu > 0)
     error_message = "scaling.forecast must be off, watch or on, and needs scaling.cpu above 0. Got \"${var.scaling.forecast}\"."
+  }
+
+  validation {
+    condition     = var.scaling.forecast_lead_seconds == null ? true : var.scaling.forecast != "off" && try(floor(var.scaling.forecast_lead_seconds) == var.scaling.forecast_lead_seconds && var.scaling.forecast_lead_seconds >= 0 && var.scaling.forecast_lead_seconds < 3600, false)
+    error_message = "scaling.forecast_lead_seconds must be a whole number from 0 to 3599, and needs forecast watch or on."
+  }
+
+  validation {
+    condition     = length([for label, metric in var.scaling.metrics : label if !(can(regex("^[a-z][a-z0-9-]{0,62}$", label)) && metric.target > 0 && length(metric.namespace) > 0 && length(metric.name) > 0 && contains(["Average", "Maximum", "Minimum", "SampleCount", "Sum"], metric.statistic) && (metric.period == null ? true : contains([10, 30, 60], metric.period)))]) == 0
+    error_message = "scaling.metrics needs labels of lowercase letters, digits and -, a target above 0, a namespace and a name, statistic Average, Maximum, Minimum, SampleCount or Sum, and period 10, 30 or 60. Invalid: ${join(", ", [for label, metric in var.scaling.metrics : label if !(can(regex("^[a-z][a-z0-9-]{0,62}$", label)) && metric.target > 0 && length(metric.namespace) > 0 && length(metric.name) > 0 && contains(["Average", "Maximum", "Minimum", "SampleCount", "Sum"], metric.statistic) && (metric.period == null ? true : contains([10, 30, 60], metric.period)))])}."
   }
 
   validation {
@@ -601,7 +733,7 @@ variable "spot" {
 }
 
 variable "rolling_update" {
-  description = "Replaces the servers of a group step by step after each change of the template. min_healthy and max_healthy in percent of the group: 100 and 110 starts a new server before an old one goes, also when AWS replaces a broken one. auto_rollback goes back to the last template when it fails, or when one of alarm_names fires, such as alarms of your load balancer. checkpoints: stop at these percentages, the last is 100, and wait. protected_servers: Ignore, Refresh or Wait for servers with scale-in protection. enabled = false changes only new servers."
+  description = "Replaces the servers of a group step by step after each change of the template. min_healthy and max_healthy in percent of the group: 100 and 110 starts a new server before an old one goes, also when AWS replaces a broken one. auto_rollback goes back to the last template when it fails, or when one of alarm_names fires, such as alarms of your load balancer. checkpoints: stop at these percentages, the last is 100, and wait. protected_servers: Ignore, Refresh or Wait for servers with scale-in protection. standby_servers: Ignore, Terminate or Wait for servers that you put into standby. enabled = false changes only new servers."
   type = object({
     enabled       = optional(bool, true)
     min_healthy   = optional(number, 100)
@@ -613,12 +745,13 @@ variable "rolling_update" {
       wait_seconds = optional(number, 3600)
     }), null)
     protected_servers = optional(string, "Ignore")
+    standby_servers   = optional(string, "Ignore")
   })
   default  = {}
   nullable = false
 
   validation {
-    condition     = var.group != null || jsonencode(var.rolling_update) == jsonencode({ alarm_names = [], auto_rollback = true, checkpoints = null, enabled = true, max_healthy = 110, min_healthy = 100, protected_servers = "Ignore" })
+    condition     = var.group != null || jsonencode(var.rolling_update) == jsonencode({ alarm_names = [], auto_rollback = true, checkpoints = null, enabled = true, max_healthy = 110, min_healthy = 100, protected_servers = "Ignore", standby_servers = "Ignore" })
     error_message = "rolling_update works only with group."
   }
 
@@ -635,6 +768,11 @@ variable "rolling_update" {
   validation {
     condition     = contains(["Ignore", "Refresh", "Wait"], var.rolling_update.protected_servers)
     error_message = "rolling_update.protected_servers must be Ignore, Refresh or Wait. Got \"${var.rolling_update.protected_servers}\"."
+  }
+
+  validation {
+    condition     = contains(["Ignore", "Terminate", "Wait"], var.rolling_update.standby_servers)
+    error_message = "rolling_update.standby_servers must be Ignore, Terminate or Wait. Got \"${var.rolling_update.standby_servers}\"."
   }
 }
 
@@ -656,6 +794,11 @@ variable "lifecycle_hooks" {
   validation {
     condition     = length(var.lifecycle_hooks) == 0 || var.group != null
     error_message = "lifecycle_hooks work only with group."
+  }
+
+  validation {
+    condition     = try(var.group.on_abandoned_hook, null) != "retain" || anytrue([for hook in values(var.lifecycle_hooks) : hook.on == "terminate"])
+    error_message = "group.on_abandoned_hook = retain needs an entry of lifecycle_hooks with on = terminate."
   }
 
   validation {

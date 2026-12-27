@@ -319,6 +319,8 @@ variable "target" {
       public_ip           = optional(bool, false)
       cpu                 = optional(string, null)
       memory              = optional(string, null)
+      propagate_tags      = optional(bool, false)
+      managed_tags        = optional(bool, false)
 
       capacity_providers = optional(map(object({
         weight = optional(number, 1)

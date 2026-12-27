@@ -180,6 +180,11 @@ locals {
     [for sid, statement in local.possible_statements : { Sid = sid, Effect = "Allow", Action = statement.actions, Resource = statement.resources } if statement.on],
     local.decrypt_statements,
   )
+
+  role_policies = merge(
+    { for name, policy in var.inline_policies : name => { json = policy } },
+    { run-agent = { json = jsonencode({ Version = "2012-10-17", Statement = local.role_statements }) } },
+  )
 }
 
 module "role" {
@@ -196,7 +201,5 @@ module "role" {
   managed_policy_arns      = var.managed_policy_arns
   permissions_boundary_arn = var.permissions_boundary_arn
 
-  inline_policies = {
-    run-agent = { json = jsonencode({ Version = "2012-10-17", Statement = local.role_statements }) }
-  }
+  inline_policies = local.role_policies
 }

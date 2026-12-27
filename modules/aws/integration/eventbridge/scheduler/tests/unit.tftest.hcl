@@ -195,6 +195,22 @@ run "settings" {
   }
 }
 
+run "placeholders_inside_jsonencode" {
+  command = apply
+
+  variables {
+    schedules = {
+      job   = { expression = "rate(1 minute)", target = { type = "sqs", arn = "arn:aws:sqs:us-east-1:111122223333:jobs.fifo", sqs = { message_group_id = "a" }, input = jsonencode({ planned = "<aws.scheduler.scheduled-time>", run = "<aws.scheduler.execution-id>", text = "a < b" }) } }
+      plain = { expression = "rate(1 minute)", target = { type = "sqs", arn = "arn:aws:sqs:us-east-1:111122223333:jobs", input = "{\"planned\":\"<aws.scheduler.scheduled-time>\"}" } }
+    }
+  }
+
+  assert {
+    condition     = strcontains(aws_scheduler_schedule.this["job"].target[0].input, "\"planned\":\"<aws.scheduler.scheduled-time>\"") && strcontains(aws_scheduler_schedule.this["job"].target[0].input, "\"run\":\"<aws.scheduler.execution-id>\"") && strcontains(aws_scheduler_schedule.this["job"].target[0].input, "a \\u003c b") && aws_scheduler_schedule.this["plain"].target[0].input == "{\"planned\":\"<aws.scheduler.scheduled-time>\"}"
+    error_message = "AWS must find its placeholders, and other text stays as it is."
+  }
+}
+
 run "target_types" {
   command = apply
 

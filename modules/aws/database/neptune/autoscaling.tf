@@ -35,6 +35,7 @@ resource "aws_appautoscaling_policy" "readers" {
     target_value       = var.reader_auto_scaling.cpu_percent
     scale_in_cooldown  = 300
     scale_out_cooldown = 300
+    disable_scale_in   = !var.reader_auto_scaling.scale_in
 
     predefined_metric_specification {
       predefined_metric_type = "NeptuneReaderAverageCPUUtilization"

@@ -1040,3 +1040,47 @@ run "logs_name_with_dot" {
 
   expect_failures = [var.finding_logs]
 }
+
+run "automation_rules_open_tickets" {
+  command = plan
+
+  variables {
+    aggregation = { mode = "ALL_REGIONS" }
+    automation_rules = {
+      hide   = { description = "d", order = 1, criteria_json = "{}", update = { status_id = 3 } }
+      ticket = { description = "d", order = 2, criteria_json = "{}", ticket_connector_arn = "arn:aws:securityhub:us-east-1:111122223333:connectorv2/a1b2c3d4" }
+    }
+  }
+
+  assert {
+    condition     = aws_securityhub_automation_rule_v2.this["ticket"].action[0].type == "EXTERNAL_INTEGRATION" && aws_securityhub_automation_rule_v2.this["ticket"].action[0].external_integration_configuration[0].connector_arn == "arn:aws:securityhub:us-east-1:111122223333:connectorv2/a1b2c3d4" && length(aws_securityhub_automation_rule_v2.this["ticket"].action[0].finding_fields_update) == 0
+    error_message = "The rule must open a ticket and change nothing."
+  }
+
+  assert {
+    condition     = aws_securityhub_automation_rule_v2.this["hide"].action[0].type == "FINDING_FIELDS_UPDATE" && aws_securityhub_automation_rule_v2.this["hide"].action[0].finding_fields_update[0].status_id == 3 && length(aws_securityhub_automation_rule_v2.this["hide"].action[0].external_integration_configuration) == 0
+    error_message = "A rule with update must open no ticket."
+  }
+}
+
+run "automation_rules_ticket_with_update" {
+  command = plan
+
+  variables {
+    aggregation      = { mode = "ALL_REGIONS" }
+    automation_rules = { r = { description = "d", order = 1, criteria_json = "{}", update = { status_id = 3 }, ticket_connector_arn = "arn:aws:securityhub:us-east-1:111122223333:connectorv2/a1b2c3d4" } }
+  }
+
+  expect_failures = [var.automation_rules]
+}
+
+run "automation_rules_bad_connector" {
+  command = plan
+
+  variables {
+    aggregation      = { mode = "ALL_REGIONS" }
+    automation_rules = { r = { description = "d", order = 1, criteria_json = "{}", ticket_connector_arn = "x" } }
+  }
+
+  expect_failures = [var.automation_rules]
+}

@@ -156,3 +156,15 @@ output "alias" {
   description = "Alias name."
   value       = module.kms.alias
 }
+
+module "external_key" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/kms?ref=<version>"
+
+  application = "orders"
+  environment = "prod"
+  name        = "external"
+  description = "Key material stays in the key manager of the company."
+
+  custom_key_store_id = "cks-1234567890abcdef0"
+  xks_key_id          = "bb8562717f809024"
+}

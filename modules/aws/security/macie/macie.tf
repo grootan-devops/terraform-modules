@@ -62,7 +62,7 @@ resource "aws_macie2_classification_job" "this" {
     }
 
     dynamic "bucket_criteria" {
-      for_each = length(each.value.bucket_tags) > 0 ? [each.value.bucket_tags] : []
+      for_each = length(local.job_bucket_rules[each.key]) > 0 ? [local.job_bucket_rules[each.key]] : []
 
       content {
         includes {
@@ -70,13 +70,41 @@ resource "aws_macie2_classification_job" "this" {
             for_each = bucket_criteria.value
 
             content {
-              tag_criterion {
-                comparator = "EQ"
+              dynamic "tag_criterion" {
+                for_each = and.value.tag[*]
 
-                tag_values {
-                  key   = and.key
-                  value = and.value
+                content {
+                  comparator = "EQ"
+
+                  tag_values {
+                    key   = tag_criterion.value.key
+                    value = tag_criterion.value.value
+                  }
                 }
+              }
+
+              dynamic "simple_criterion" {
+                for_each = and.value.property[*]
+
+                content {
+                  comparator = "EQ"
+                  key        = simple_criterion.value.key
+                  values     = simple_criterion.value.values
+                }
+              }
+            }
+          }
+        }
+
+        dynamic "excludes" {
+          for_each = length(each.value.skip_buckets) > 0 ? [sort(each.value.skip_buckets)] : []
+
+          content {
+            and {
+              simple_criterion {
+                comparator = "EQ"
+                key        = "S3_BUCKET_NAME"
+                values     = excludes.value
               }
             }
           }
@@ -85,11 +113,11 @@ resource "aws_macie2_classification_job" "this" {
     }
 
     dynamic "scoping" {
-      for_each = length(local.job_includes[each.key]) + length(local.job_excludes[each.key]) > 0 ? [true] : []
+      for_each = length(local.job_includes[each.key]) + length(local.job_excludes[each.key]) + length(each.value.object_tags) + length(each.value.skip_object_tags) > 0 ? [true] : []
 
       content {
         dynamic "includes" {
-          for_each = length(local.job_includes[each.key]) > 0 ? [local.job_includes[each.key]] : []
+          for_each = length(local.job_includes[each.key]) + length(each.value.object_tags) > 0 ? [local.job_includes[each.key]] : []
 
           content {
             dynamic "and" {
@@ -103,11 +131,28 @@ resource "aws_macie2_classification_job" "this" {
                 }
               }
             }
+
+            dynamic "and" {
+              for_each = each.value.object_tags
+
+              content {
+                tag_scope_term {
+                  comparator = "EQ"
+                  key        = "TAG"
+                  target     = "S3_OBJECT"
+
+                  tag_values {
+                    key   = and.key
+                    value = and.value
+                  }
+                }
+              }
+            }
           }
         }
 
         dynamic "excludes" {
-          for_each = length(local.job_excludes[each.key]) > 0 ? [local.job_excludes[each.key]] : []
+          for_each = length(local.job_excludes[each.key]) + length(each.value.skip_object_tags) > 0 ? [local.job_excludes[each.key]] : []
 
           content {
             dynamic "and" {
@@ -118,6 +163,23 @@ resource "aws_macie2_classification_job" "this" {
                   key        = and.value.key
                   comparator = and.value.comparator
                   values     = and.value.values
+                }
+              }
+            }
+
+            dynamic "and" {
+              for_each = each.value.skip_object_tags
+
+              content {
+                tag_scope_term {
+                  comparator = "EQ"
+                  key        = "TAG"
+                  target     = "S3_OBJECT"
+
+                  tag_values {
+                    key   = and.key
+                    value = and.value
+                  }
                 }
               }
             }

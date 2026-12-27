@@ -540,6 +540,20 @@ run "from_file" {
   }
 }
 
+run "from_file_that_terraform_makes" {
+  command   = plan
+  state_key = "from_file_that_terraform_makes"
+
+  variables {
+    code = { managed_by = "terraform", file = "tests/not-there-yet.zip", file_hash = "47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=" }
+  }
+
+  assert {
+    condition     = aws_lambda_function.terraform[0].filename == "tests/not-there-yet.zip" && aws_lambda_function.terraform[0].source_code_hash == "47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU="
+    error_message = "With file_hash the plan must not read the file."
+  }
+}
+
 run "canary" {
   command   = apply
   state_key = "canary"
@@ -2244,6 +2258,36 @@ run "wrong_description_1" {
   expect_failures = [var.description]
 }
 
+run "wrong_code_hash_1" {
+  command = plan
+
+  variables {
+    code = { managed_by = "terraform", file = "tests/code.zip", file_hash = "abc" }
+  }
+
+  expect_failures = [var.code]
+}
+
+run "wrong_code_hash_2" {
+  command = plan
+
+  variables {
+    code = { file = "tests/code.zip", file_hash = "47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=" }
+  }
+
+  expect_failures = [var.code]
+}
+
+run "wrong_code_hash_3" {
+  command = plan
+
+  variables {
+    code = { managed_by = "terraform", s3 = { bucket = "b", key = "k" }, file_hash = "47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=" }
+  }
+
+  expect_failures = [var.code]
+}
+
 run "wrong_code_1" {
   command = plan
 
@@ -3511,6 +3555,27 @@ run "wrong_invocation_2" {
   expect_failures = [var.invocation]
 }
 
+run "wrong_invocation_tenant_without_isolation" {
+  command = plan
+
+  variables {
+    invocation = { tenant_id = "blue" }
+  }
+
+  expect_failures = [var.invocation]
+}
+
+run "wrong_invocation_tenant_name" {
+  command = plan
+
+  variables {
+    invocation       = { tenant_id = "blue#1" }
+    tenant_isolation = true
+  }
+
+  expect_failures = [var.invocation]
+}
+
 run "wrong_deployer_1" {
   command = plan
 
@@ -3953,4 +4018,366 @@ run "bucket_key_without_bucket_fails" {
   }
 
   expect_failures = [var.file_system]
+}
+
+run "scaling_waits_and_seasons" {
+  command   = apply
+  state_key = "scaling_waits"
+
+  variables {
+    provisioned_concurrency = 2
+    provisioned_scaling = {
+      max                         = 20
+      wait_after_adding_seconds   = 60
+      wait_after_removing_seconds = 600
+      schedules                   = { sale = { expression = "cron(0 7 * * ? *)", min = 10, max = 20, start_time = "2026-11-20T00:00:00Z", end_time = "2026-12-01T00:00:00Z" } }
+    }
+  }
+
+  assert {
+    condition     = aws_appautoscaling_policy.this[0].target_tracking_scaling_policy_configuration[0].scale_out_cooldown == 60 && aws_appautoscaling_policy.this[0].target_tracking_scaling_policy_configuration[0].scale_in_cooldown == 600
+    error_message = "The pauses must reach the policy."
+  }
+
+  assert {
+    condition     = aws_appautoscaling_scheduled_action.this["sale"].start_time == "2026-11-20T00:00:00Z" && aws_appautoscaling_scheduled_action.this["sale"].end_time == "2026-12-01T00:00:00Z"
+    error_message = "The season must reach the schedule."
+  }
+}
+
+run "scaling_without_waits_and_seasons" {
+  command   = apply
+  state_key = "scaling_waits"
+
+  variables {
+    provisioned_concurrency = 2
+    provisioned_scaling     = { max = 20, schedules = { sale = { expression = "cron(0 7 * * ? *)", min = 10, max = 20 } } }
+  }
+
+  assert {
+    condition     = aws_appautoscaling_policy.this[0].target_tracking_scaling_policy_configuration[0].scale_out_cooldown == null && aws_appautoscaling_policy.this[0].target_tracking_scaling_policy_configuration[0].scale_in_cooldown == null && aws_appautoscaling_scheduled_action.this["sale"].start_time == null && aws_appautoscaling_scheduled_action.this["sale"].end_time == null
+    error_message = "Without the fields nothing is sent."
+  }
+}
+
+run "layers_keep_old_versions" {
+  command = apply
+
+  variables {
+    layers = {
+      kept    = { file = "tests/code.zip", accounts = ["444455556666"], keep_old_versions = true }
+      deleted = { file = "tests/code.zip", accounts = ["444455556666"] }
+    }
+  }
+
+  assert {
+    condition     = aws_lambda_layer_version.this["kept"].skip_destroy && aws_lambda_layer_version_permission.this["kept/444455556666"].skip_destroy && !aws_lambda_layer_version.this["deleted"].skip_destroy && !aws_lambda_layer_version_permission.this["deleted/444455556666"].skip_destroy
+    error_message = "Only the layer that asks for it keeps its old versions, and who may use them."
+  }
+}
+
+run "groups_on_destroy" {
+  command = apply
+
+  variables {
+    network = { subnet_ids = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"], security_group_ids = ["sg-0a1b2c3d4e5f60001"], security_group_ids_on_destroy = ["sg-0a1b2c3d4e5f60009"] }
+  }
+
+  assert {
+    condition     = aws_lambda_function.pipeline[0].replace_security_groups_on_destroy && one(aws_lambda_function.pipeline[0].replacement_security_group_ids) == "sg-0a1b2c3d4e5f60009" && one(aws_lambda_function.pipeline[0].vpc_config[0].security_group_ids) == "sg-0a1b2c3d4e5f60001"
+    error_message = "The groups for the end must reach the function."
+  }
+}
+
+run "groups_on_destroy_terraform" {
+  command = apply
+
+  variables {
+    code    = { managed_by = "terraform", s3 = { bucket = "shop-code", key = "orders/1.zip" } }
+    network = { subnet_ids = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"], security_group_ids = ["sg-0a1b2c3d4e5f60001"], security_group_ids_on_destroy = ["sg-0a1b2c3d4e5f60009"] }
+  }
+
+  assert {
+    condition     = aws_lambda_function.terraform[0].replace_security_groups_on_destroy && one(aws_lambda_function.terraform[0].replacement_security_group_ids) == "sg-0a1b2c3d4e5f60009"
+    error_message = "The groups for the end must reach the function."
+  }
+}
+
+run "groups_on_destroy_left_out" {
+  command = apply
+
+  variables {
+    network = { subnet_ids = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"], security_group_ids = ["sg-0a1b2c3d4e5f60001"] }
+  }
+
+  assert {
+    condition     = aws_lambda_function.pipeline[0].replace_security_groups_on_destroy == null && aws_lambda_function.pipeline[0].replacement_security_group_ids == null
+    error_message = "Without the field nothing is sent."
+  }
+}
+
+run "source_schema_registry" {
+  command   = apply
+  state_key = "source_schema_registry"
+
+  variables {
+    event_sources = {
+      glue      = { type = "msk", arn = "arn:aws:kafka:us-east-1:111122223333:cluster/shop/abc-1", topic = "orders", pollers = { min = 1, max = 2 }, schema_registry = { uri = "arn:aws:glue:us-east-1:111122223333:registry/shop" } }
+      confluent = { type = "kafka", topic = "clicks", brokers = ["b1.example.com:9096"], login = "BASIC_AUTH", secret_arn = "arn:aws:secretsmanager:us-east-1:111122223333:secret:kafka-a1b2c3", consumer_group_id = "shop", pollers = { min = 1, max = 2 }, schema_registry = { uri = "https://schemas.example.com", validate = ["KEY", "VALUE"], format = "SOURCE", login = "BASIC_AUTH", secret_arn = "arn:aws:secretsmanager:us-east-1:111122223333:secret:schemas-a1b2c3", root_ca_secret_arn = "arn:aws:secretsmanager:us-east-1:111122223333:secret:ca-a1b2c3" } }
+    }
+  }
+
+  assert {
+    condition     = aws_lambda_event_source_mapping.this["glue"].amazon_managed_kafka_event_source_config[0].schema_registry_config[0].schema_registry_uri == "arn:aws:glue:us-east-1:111122223333:registry/shop" && aws_lambda_event_source_mapping.this["glue"].amazon_managed_kafka_event_source_config[0].schema_registry_config[0].event_record_format == "JSON" && one(aws_lambda_event_source_mapping.this["glue"].amazon_managed_kafka_event_source_config[0].schema_registry_config[0].schema_validation_config).attribute == "VALUE" && length(aws_lambda_event_source_mapping.this["glue"].amazon_managed_kafka_event_source_config[0].schema_registry_config[0].access_config) == 0
+    error_message = "The Glue registry is wrong."
+  }
+
+  assert {
+    condition     = aws_lambda_event_source_mapping.this["confluent"].self_managed_kafka_event_source_config[0].consumer_group_id == "shop" && aws_lambda_event_source_mapping.this["confluent"].self_managed_kafka_event_source_config[0].schema_registry_config[0].event_record_format == "SOURCE" && length(aws_lambda_event_source_mapping.this["confluent"].self_managed_kafka_event_source_config[0].schema_registry_config[0].schema_validation_config) == 2 && { for item in aws_lambda_event_source_mapping.this["confluent"].self_managed_kafka_event_source_config[0].schema_registry_config[0].access_config : item.type => item.uri } == { BASIC_AUTH = "arn:aws:secretsmanager:us-east-1:111122223333:secret:schemas-a1b2c3", SERVER_ROOT_CA_CERTIFICATE = "arn:aws:secretsmanager:us-east-1:111122223333:secret:ca-a1b2c3" }
+    error_message = "The Confluent registry is wrong."
+  }
+
+  assert {
+    condition     = jsonencode(one([for item in local.statements : item if try(item.Sid, "-") == "ReadSchemaRegistry"]).Resource) == jsonencode(["arn:aws:glue:us-east-1:111122223333:registry/shop"]) && jsonencode(one([for item in local.statements : item if try(item.Sid, "-") == "ReadSchemas"]).Action) == jsonencode(["glue:GetSchemaVersion"]) && length(one([for item in local.statements : item if try(item.Sid, "-") == "ReadSecrets"]).Resource) == 3
+    error_message = "The rights for the registries are wrong."
+  }
+}
+
+run "source_schema_registry_other_logins" {
+  command = apply
+
+  variables {
+    event_sources = {
+      token       = { type = "msk", arn = "arn:aws:kafka:us-east-1:111122223333:cluster/shop/abc-1", topic = "orders", pollers = { min = 1, max = 2 }, schema_registry = { uri = "https://schemas.example.com", login = "OAUTHBEARER_AUTH", secret_arn = "arn:aws:secretsmanager:us-east-1:111122223333:secret:token-a1b2c3" } }
+      certificate = { type = "msk", arn = "arn:aws:kafka:us-east-1:111122223333:cluster/shop/abc-1", topic = "orders", pollers = { min = 1, max = 2 }, schema_registry = { uri = "https://schemas.example.com", login = "CLIENT_CERTIFICATE_TLS_AUTH", secret_arn = "arn:aws:secretsmanager:us-east-1:111122223333:secret:certificate-a1b2c3" } }
+    }
+  }
+
+  assert {
+    condition     = { for label, source in aws_lambda_event_source_mapping.this : label => one(source.amazon_managed_kafka_event_source_config[0].schema_registry_config[0].access_config).type } == { token = "OAUTHBEARER_AUTH", certificate = "CLIENT_CERTIFICATE_TLS_AUTH" }
+    error_message = "Each login must reach the registry."
+  }
+}
+
+run "source_without_schema_registry" {
+  command   = apply
+  state_key = "source_schema_registry"
+
+  variables {
+    event_sources = { glue = { type = "msk", arn = "arn:aws:kafka:us-east-1:111122223333:cluster/shop/abc-1", topic = "orders", consumer_group_id = "shop" }, plain = { type = "msk", arn = "arn:aws:kafka:us-east-1:111122223333:cluster/shop/abc-1", topic = "orders" } }
+  }
+
+  assert {
+    condition     = length(aws_lambda_event_source_mapping.this["glue"].amazon_managed_kafka_event_source_config[0].schema_registry_config) == 0 && !contains([for item in local.statements : try(item.Sid, "-")], "ReadSchemaRegistry") && !contains([for item in local.statements : try(item.Sid, "-")], "ReadSchemas")
+    error_message = "Without a registry there is no block and no right."
+  }
+}
+
+run "invocation_for_a_tenant" {
+  command = apply
+
+  variables {
+    tenant_isolation = true
+    invocation       = { tenant_id = "blue" }
+  }
+
+  assert {
+    condition     = aws_lambda_invocation.this[0].tenant_id == "blue"
+    error_message = "The call must name its tenant."
+  }
+}
+
+run "invocation_without_a_tenant" {
+  command = apply
+
+  variables {
+    invocation = {}
+  }
+
+  assert {
+    condition     = aws_lambda_invocation.this[0].tenant_id == null
+    error_message = "Without the field nothing is sent."
+  }
+}
+
+run "release_alerts" {
+  command   = apply
+  state_key = "release_alerts"
+
+  variables {
+    release = {
+      alerts = {
+        team = { sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:on-call", kms_key_arn = "arn:aws:kms:us-east-1:111122223333:key/22222222-2222-4222-8222-222222222222" }
+        chat = { sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:chat", events = ["started", "succeeded"] }
+      }
+    }
+  }
+
+  assert {
+    condition     = { for item in aws_codedeploy_deployment_group.this[0].trigger_configuration : item.trigger_name => [item.trigger_target_arn, join(",", sort(item.trigger_events))] } == { team = ["arn:aws:sns:us-east-1:111122223333:on-call", "DeploymentFailure,DeploymentRollback,DeploymentStop"], chat = ["arn:aws:sns:us-east-1:111122223333:chat", "DeploymentStart,DeploymentSuccess"] }
+    error_message = "Each alert must have its topic and events."
+  }
+
+  assert {
+    condition     = jsonencode(one([for item in local.release_statements : item if item.Sid == "SendAlerts"]).Resource) == jsonencode(["arn:aws:sns:us-east-1:111122223333:chat", "arn:aws:sns:us-east-1:111122223333:on-call"]) && jsonencode(one([for item in local.release_statements : item if item.Sid == "UseAlertKeys"]).Resource) == jsonencode(["arn:aws:kms:us-east-1:111122223333:key/22222222-2222-4222-8222-222222222222"])
+    error_message = "The role of the release may only send to these topics."
+  }
+}
+
+run "release_without_alerts" {
+  command   = apply
+  state_key = "release_alerts"
+
+  variables {
+    release = {}
+  }
+
+  assert {
+    condition     = length(aws_codedeploy_deployment_group.this[0].trigger_configuration) == 0 && jsonencode(local.release_statements[*].Sid) == jsonencode(["MoveAlias", "ReadAlarms"])
+    error_message = "Without alerts there is no trigger and no right to send."
+  }
+}
+
+run "wrong_scaling_wait" {
+  command = plan
+
+  variables {
+    provisioned_concurrency = 2
+    provisioned_scaling     = { max = 20, wait_after_adding_seconds = 3601 }
+  }
+
+  expect_failures = [var.provisioned_scaling]
+}
+
+run "wrong_scaling_wait_by_time_only" {
+  command = plan
+
+  variables {
+    provisioned_concurrency = 2
+    provisioned_scaling     = { max = 20, by_load = false, wait_after_removing_seconds = 60, schedules = { day = { expression = "cron(0 7 * * ? *)", min = 2, max = 3 } } }
+  }
+
+  expect_failures = [var.provisioned_scaling]
+}
+
+run "wrong_scaling_start_time" {
+  command = plan
+
+  variables {
+    provisioned_concurrency = 2
+    provisioned_scaling     = { max = 20, schedules = { day = { expression = "cron(0 7 * * ? *)", min = 2, max = 3, start_time = "tomorrow" } } }
+  }
+
+  expect_failures = [var.provisioned_scaling]
+}
+
+run "wrong_scaling_end_before_start" {
+  command = plan
+
+  variables {
+    provisioned_concurrency = 2
+    provisioned_scaling     = { max = 20, schedules = { day = { expression = "cron(0 7 * * ? *)", min = 2, max = 3, start_time = "2026-12-01T00:00:00Z", end_time = "2026-11-01T00:00:00Z" } } }
+  }
+
+  expect_failures = [var.provisioned_scaling]
+}
+
+run "wrong_network_groups_on_destroy" {
+  command = plan
+
+  variables {
+    network = { subnet_ids = ["subnet-0a1b2c3d4e5f60001"], security_group_ids = ["sg-0a1b2c3d4e5f60001"], multi_az = false, security_group_ids_on_destroy = ["default"] }
+  }
+
+  expect_failures = [var.network]
+}
+
+run "wrong_schema_registry_without_pollers" {
+  command = plan
+
+  variables {
+    event_sources = { a = { type = "msk", arn = "arn:aws:kafka:us-east-1:111122223333:cluster/shop/abc-1", topic = "orders", schema_registry = { uri = "arn:aws:glue:us-east-1:111122223333:registry/shop" } } }
+  }
+
+  expect_failures = [var.event_sources]
+}
+
+run "wrong_schema_registry_address" {
+  command = plan
+
+  variables {
+    event_sources = { a = { type = "msk", arn = "arn:aws:kafka:us-east-1:111122223333:cluster/shop/abc-1", topic = "orders", pollers = { min = 1, max = 2 }, schema_registry = { uri = "http://schemas.example.com" } } }
+  }
+
+  expect_failures = [var.event_sources]
+}
+
+run "wrong_schema_registry_validate" {
+  command = plan
+
+  variables {
+    event_sources = { a = { type = "msk", arn = "arn:aws:kafka:us-east-1:111122223333:cluster/shop/abc-1", topic = "orders", pollers = { min = 1, max = 2 }, schema_registry = { uri = "arn:aws:glue:us-east-1:111122223333:registry/shop", validate = [] } } }
+  }
+
+  expect_failures = [var.event_sources]
+}
+
+run "wrong_schema_registry_format" {
+  command = plan
+
+  variables {
+    event_sources = { a = { type = "msk", arn = "arn:aws:kafka:us-east-1:111122223333:cluster/shop/abc-1", topic = "orders", pollers = { min = 1, max = 2 }, schema_registry = { uri = "arn:aws:glue:us-east-1:111122223333:registry/shop", format = "AVRO" } } }
+  }
+
+  expect_failures = [var.event_sources]
+}
+
+run "wrong_schema_registry_login_for_glue" {
+  command = plan
+
+  variables {
+    event_sources = { a = { type = "msk", arn = "arn:aws:kafka:us-east-1:111122223333:cluster/shop/abc-1", topic = "orders", pollers = { min = 1, max = 2 }, schema_registry = { uri = "arn:aws:glue:us-east-1:111122223333:registry/shop", login = "BASIC_AUTH", secret_arn = "arn:aws:secretsmanager:us-east-1:111122223333:secret:a-a1b2c3" } } }
+  }
+
+  expect_failures = [var.event_sources]
+}
+
+run "wrong_schema_registry_login_without_secret" {
+  command = plan
+
+  variables {
+    event_sources = { a = { type = "msk", arn = "arn:aws:kafka:us-east-1:111122223333:cluster/shop/abc-1", topic = "orders", pollers = { min = 1, max = 2 }, schema_registry = { uri = "https://schemas.example.com", login = "BASIC_AUTH" } } }
+  }
+
+  expect_failures = [var.event_sources]
+}
+
+run "wrong_schema_registry_secret" {
+  command = plan
+
+  variables {
+    event_sources = { a = { type = "msk", arn = "arn:aws:kafka:us-east-1:111122223333:cluster/shop/abc-1", topic = "orders", pollers = { min = 1, max = 2 }, schema_registry = { uri = "https://schemas.example.com", root_ca_secret_arn = "ca" } } }
+  }
+
+  expect_failures = [var.event_sources]
+}
+
+run "wrong_release_alert_event" {
+  command = plan
+
+  variables {
+    release = { alerts = { team = { sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:on-call", events = ["ready"] } } }
+  }
+
+  expect_failures = [var.release]
+}
+
+run "wrong_release_alert_topic" {
+  command = plan
+
+  variables {
+    release = { alerts = { team = { sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:on-call.fifo" } } }
+  }
+
+  expect_failures = [var.release]
 }

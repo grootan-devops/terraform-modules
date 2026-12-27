@@ -12,12 +12,24 @@ resource "aws_securityhub_automation_rule_v2" "this" {
   }
 
   action {
-    type = "FINDING_FIELDS_UPDATE"
+    type = each.value.update == null ? "EXTERNAL_INTEGRATION" : "FINDING_FIELDS_UPDATE"
 
-    finding_fields_update {
-      severity_id = each.value.update.severity_id
-      status_id   = each.value.update.status_id
-      comment     = each.value.update.comment
+    dynamic "finding_fields_update" {
+      for_each = each.value.update[*]
+
+      content {
+        severity_id = finding_fields_update.value.severity_id
+        status_id   = finding_fields_update.value.status_id
+        comment     = finding_fields_update.value.comment
+      }
+    }
+
+    dynamic "external_integration_configuration" {
+      for_each = each.value.update == null ? [each.value.ticket_connector_arn] : []
+
+      content {
+        connector_arn = external_integration_configuration.value
+      }
     }
   }
 

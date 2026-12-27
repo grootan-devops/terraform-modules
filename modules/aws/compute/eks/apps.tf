@@ -1,12 +1,13 @@
 resource "aws_eks_pod_identity_association" "app" {
   for_each = var.apps
 
-  cluster_name    = aws_eks_cluster.this.name
-  namespace       = each.value.namespace
-  service_account = each.value.service_account
-  role_arn        = each.value.role == null ? module.app_role[each.key].arn : each.value.role.arn
-  target_role_arn = each.value.target_role_arn
-  tags            = local.tags
+  cluster_name         = aws_eks_cluster.this.name
+  namespace            = each.value.namespace
+  service_account      = each.value.service_account
+  role_arn             = each.value.role == null ? module.app_role[each.key].arn : each.value.role.arn
+  target_role_arn      = each.value.target_role_arn
+  disable_session_tags = !each.value.session_tags
+  tags                 = local.tags
 }
 
 resource "aws_eks_pod_identity_association" "autoscaler" {

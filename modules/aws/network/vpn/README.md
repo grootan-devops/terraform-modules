@@ -324,7 +324,16 @@ Every argument of the resources in `hashicorp/aws` v6.75.0 and of `AWS::EC2::VPN
 | `aws_cloudformation_stack` | `template_body`, `policy_body` | Written by the module. The policy forbids CloudFormation to replace a connection |
 | | `tags` | The same tags as the connection |
 | | `iam_role_arn` | Not an input: CloudFormation uses the role that runs Terraform |
-| | All others | Not used |
+| | `template_url`, `policy_url` | Not used: both texts are written by the module and small |
+| | `parameters`, `capabilities` | Not used: the template has no parameters and makes no roles |
+| | `on_failure`, `disable_rollback` | Not used: CloudFormation removes a connection that it could not make |
+| | `timeout_in_minutes` | Not used: Terraform waits up to 60 minutes |
+| | `notification_arns` | Not used: Terraform shows the errors of a stack. For messages about tunnels use `alerts` |
+| `aws_route` | `route_table_id`, `destination_cidr_block` | `routes.route_table_ids`, `routes.destination_cidr_blocks` |
+| | `gateway_id` | Always the virtual private gateway of this call |
+| | `destination_prefix_list_id` | Not an input: write the ranges into `routes.destination_cidr_blocks` |
+| | `destination_ipv6_cidr_block` | Not used: a virtual private gateway has no IPv6 |
+| | `carrier_gateway_id`, `core_network_arn`, `egress_only_gateway_id`, `local_gateway_id`, `nat_gateway_id`, `network_interface_id`, `odb_network_arn`, `vpc_endpoint_id`, `vpc_peering_connection_id` | Not used: other targets than a VPN. Their routes belong to the module that makes the target or the VPC |
 | `aws_vpn_gateway` | `amazon_side_asn` | `target.amazon_side_asn` |
 | | `vpc_id` | Not used: `aws_vpn_gateway_attachment` does it |
 | | `availability_zone` | Not an input: AWS chooses |

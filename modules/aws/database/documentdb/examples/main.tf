@@ -151,10 +151,18 @@ module "documents" {
   application        = "shop"
   environment        = "prod"
   name               = "documents"
+  cluster_name       = "shop-prod-documents"
+  tags               = { Team = "shop" }
   engine_version     = "8.0.3"
+  updates            = { immediately = false, allow_major = false }
   instance_class     = "db.r8g.large"
   subnet_ids         = module.vpc.subnet_ids["data"]
   security_group_ids = [module.security_group.id]
+  port               = 27017
+  ip_type            = "ipv4"
+  minimum_tls        = "1.2"
+  ca_certificate     = "rds-ca-rsa2048-g1"
+  encryption         = "customer_key"
   kms_key_arn        = module.kms.arn
   master_user        = { name = "root1", secret_arn = module.secret.arn }
 
@@ -168,6 +176,8 @@ module "documents" {
   backup_retention_days = 14
   backup_window         = "01:00-02:00"
   maintenance_window    = "sun:03:00-sun:04:00"
+  deletion_protection   = true
+  final_snapshot        = true
   performance_insights  = true
   snapshots             = ["before-launch"]
   parameters            = { change_stream_log_retention_duration = "86400" }
@@ -193,4 +203,22 @@ module "documents_spare" {
   instances          = { a = {} }
 
   global = { id = module.documents.global_id }
+}
+
+module "documents_test" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/documentdb?ref=<version>"
+
+  application         = "shop"
+  environment         = "dev"
+  name                = "documents"
+  engine_version      = "8.0.3"
+  instance_class      = "db.serverless"
+  serverless          = { min_capacity = 0.5, max_capacity = 4 }
+  instances           = { a = {} }
+  subnet_ids          = module.vpc.subnet_ids["data"]
+  security_group_ids  = [module.security_group.id]
+  kms_key_arn         = module.kms.arn
+  restore             = { source_cluster = module.documents.id, clone = true }
+  deletion_protection = false
+  final_snapshot      = false
 }

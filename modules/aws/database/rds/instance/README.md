@@ -948,6 +948,10 @@ Standard Edition 2 with the license of AWS, a second tenant database, files from
 
 Standard Edition with the license of AWS, a faster disk, Windows login, backup files in S3 and audits in CloudWatch. In the example: `billing_database`.
 
+### Db2 in the example
+
+Standard Edition with your IBM license, the port for TLS and the time zone of Berlin. `ledger_security_group` opens only the port for TLS. In the example: `ledger_database`.
+
 ## Inputs Specification
 
 | Name | Description | Type | Default | Required |

@@ -38,6 +38,7 @@ nothing, may use no tool except a to-do list, and costs nothing while nobody cal
 | `api_keys[*].secret_arn` | `security/secrets-manager` `arn` | Logins of other systems. You write the value |
 | `api_keys[*].kms_key_arn` | `security/kms` `arn` | Reads these encrypted secrets |
 | `skills.s3[*].kms_key_arn` | `security/kms` `arn` | Reads encrypted skills |
+| `inline_policies` | `database/dynamodb` `writer_policy_json`, `storage/s3/standard` `reader_policy_json`, `integration/sqs` `producer_policy_json` | What the code or a call of the agent may use besides. Any output that ends with `_policy_json` fits |
 | `browser.recording.kms_key_arn` | `security/kms` `arn` | Encrypts the recordings |
 | `container.image_uri` | `compute/ecr` `repository_urls` | Your own image |
 | `kms_key_arn` | `security/kms` `arn` | Encrypts memory, tools and logs |
@@ -142,7 +143,7 @@ All take `max_tokens` (for each answer), `temperature`, `top_p` and `additional_
 | Input | Fields |
 | --- | --- |
 | `model` | See [Model](#model). `api_key = { secret_arn, json_key, kms_key_arn }` |
-| `memory` | `existing = { arn, search = { namespace, strategy_id } }`, `name`, `search`, `retention_days` (7 to 365), `strategies[*] = { type, namespace, reflection_namespace, prompts = { extraction, consolidation, reflection } }`, `model = { id, invoke_arns }`, `role.arn`, `managed_policy_arns`, `shared_with[*] = { role_arn, write }` |
+| `memory` | `existing = { arn, search = { namespace, strategy_id } }`, `name`, `search`, `retention_days` (7 to 365), `messages` (how many of the last ones a harness gets with each call), `strategies[*] = { type, namespace, reflection_namespace, prompts = { extraction, consolidation, reflection } }`, `model = { id, invoke_arns }`, `role.arn`, `managed_policy_arns`, `shared_with[*] = { role_arn, write }` |
 | `browser` | `existing.arn`, `recording = { bucket, prefix, kms_key_arn }`, `signing` (tells web sites that it is a known bot), `in_vpc`, `role.arn`, `managed_policy_arns` |
 | `code_interpreter` | `existing.arn`, `internet`, `in_vpc`, `role.arn` |
 | `evaluation` | See [Scores](#scores). `role.arn` and `managed_policy_arns` are for `online` |
@@ -274,13 +275,15 @@ image or zip, and start with `opentelemetry-instrument`, such as `entry_point = 
 
 | Field | Meaning |
 | --- | --- |
-| `evaluators` | Your own. A model reads the conversation: `instructions` with a placeholder such as `{context}`, `ratings` (all with `value`, or none), `model`. Or `lambda`, a function that scores. `{assertions}`, `{expected_response}` and `{expected_tool_trajectory}` work only without `online` |
+| `evaluators` | Your own. A model reads the conversation: `instructions` with a placeholder such as `{context}`, `ratings` (all with `value`, or none), `model`. `model` also takes `max_tokens`, `temperature` and `top_p`: with `temperature = 0` the scores change less from run to run, if the model accepts it. Or `lambda`, a function that scores. `{assertions}`, `{expected_response}` and `{expected_tool_trajectory}` work only without `online` |
 | `evaluators[*].level` | `session` (default), `trace` (one question and answer) or `tool_call`. Each has its [placeholders](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/create-evaluator.html) |
 | `online.builtin` | Evaluators of AWS, such as `Builtin.Helpfulness` and `Builtin.GoalSuccessRate`, [list](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/built-in-evaluators-overview.html) |
 | `online.sampling_percent` | How many sessions get a score, 10 by default |
+| `online.filters` | At most 5: score only traces with these values, such as `{ key = "environment", text = "prod" }`. `operator` is `Equals` by default. The value is `text`, `number` or `flag` |
 | `online.endpoint` | Which calls get a score: `DEFAULT`, or one name of `endpoints`. AWS takes only one. **Name the endpoint that your apps use** |
 | `online.enabled` | `false` pauses it |
 | `online.log_group_names` | Where the traces are. At most 10. Default: the log group of `online.endpoint`. In a Region where AWS still collects them for the account: `["aws/spans"]` |
+| `online.service_name` | Only with `log_group_names`, when your own app writes the traces: the `service.name` in them. Default: this agent. **With a wrong name there are no scores and no error** |
 
 - **AWS locks an evaluator while it is used.** To change one: `enabled = false` and apply, change it and apply, then turn it on again. Or use a new label: the module
   first takes the old one out of `online` and then deletes it.
@@ -387,11 +390,11 @@ Every argument of the resources in `hashicorp/aws` v6.75.0.
 | `aws_bedrockagentcore_harness` | `harness_name`, `execution_role_arn`, `tags` | `agent_name`, `role`, `tags` |
 | | `model` | `model`, `guardrail` |
 | | `system_prompt`, `allowed_tools`, `tool`, `skill` | `system_prompt`, `tools`, `gateway`, `gateways`, `mcp_servers`, `browser`, `code_interpreter`, `functions`, `skills` |
-| | `memory.agentcore_memory_configuration.arn`, `retrieval_config`, `memory.disabled` | `memory`, `memory.search`, `memory.existing.search` |
+| | `memory.agentcore_memory_configuration.arn`, `messages_count`, `retrieval_config`, `memory.disabled` | `memory`, `memory.messages`, `memory.search`, `memory.existing.search` |
 | | `max_iterations`, `max_tokens`, `timeout_seconds`, `lifecycle_configuration` | `limits` |
 | | `truncation` | Not an input: old messages become a summary, the last 10 stay |
 | | `environment_artifact`, `environment_variables`, `network_configuration`, `authorizer_configuration` | `container`, `environment_variables`, `network`, `jwt` |
-| | Not used: `managed_memory_configuration`, `actor_id`, `messages_count`, `outbound_auth.oauth`, `filesystem_configuration`, `private_endpoint`, `allowed_workload_configuration` | See [Not covered](#not-covered) |
+| | Not used: `managed_memory_configuration`, `actor_id`, `outbound_auth.oauth`, `filesystem_configuration`, `private_endpoint`, `allowed_workload_configuration` | See [Not covered](#not-covered) |
 | `aws_bedrockagentcore_agent_runtime` | `agent_runtime_artifact`, `protocol_configuration`, `request_header_configuration` | `runtime` |
 | | `description`, `environment_variables`, `lifecycle_configuration`, `network_configuration`, `authorizer_configuration` | Set by the module, `environment_variables`, `limits`, `network`, `jwt` |
 | `aws_bedrockagentcore_agent_runtime_endpoint` | All | `endpoints` |
@@ -399,8 +402,8 @@ Every argument of the resources in `hashicorp/aws` v6.75.0.
 | `aws_bedrockagentcore_memory_strategy` | `type`, `namespace_templates`, `reflection_configuration`, `configuration` | `memory.strategies`, `memory.model` |
 | `aws_bedrockagentcore_browser` | `network_configuration`, `recording`, `browser_signing`, `execution_role_arn` | `browser`, `network` |
 | `aws_bedrockagentcore_code_interpreter` | `network_configuration`, `execution_role_arn` | `code_interpreter`, `network` |
-| `aws_bedrockagentcore_evaluator` | `level`, `llm_as_a_judge`, `code_based`, `kms_key_arn` | `evaluation.evaluators`, `kms_key_arn` |
-| `aws_bedrockagentcore_online_evaluation_config` | `evaluator`, `sampling_config`, `session_config`, `execution_status`, `log_group_names` | `evaluation.online` |
+| `aws_bedrockagentcore_evaluator` | `level`, `llm_as_a_judge`, `inference_config`, `code_based`, `kms_key_arn` | `evaluation.evaluators`, `kms_key_arn` |
+| `aws_bedrockagentcore_online_evaluation_config` | `evaluator`, `sampling_config`, `session_config`, `filter`, `execution_status`, `log_group_names` | `evaluation.online` |
 | `aws_bedrockagentcore_resource_policy` | All | `shared_with`, `memory.shared_with` |
 | `aws_bedrockagentcore_api_key_credential_provider` | `api_key_secret_config` | `api_keys`, `model.api_key` |
 
@@ -409,16 +412,18 @@ Every argument of the resources in `hashicorp/aws` v6.75.0.
 | Left out | Reason |
 | --- | --- |
 | Memory that AWS makes with the harness (`managed_memory_configuration`) | It is deleted with the harness, takes no own prompts, and cannot be shared by this module |
-| `messages_count`, `actor_id` of the harness, number and score of the results | AWS chooses the first two. The module sends 10 results and 0.25 |
+| `actor_id` of the harness, number and score of the results | AWS chooses the first one. The module sends 10 results and 0.25 |
 | `truncation` | The summary fits most agents. A call can bring its own setting |
 | `runtime.platform_version` | AWS chooses the newest one of the Region |
 | Gateways with a login by token | The own gateway and `gateways` use IAM. The role is the safer login |
 | Headers of MCP servers as text | They would tempt to write a key into the state |
 | Files that stay between sessions | The storage of AWS for this is in preview. EFS and S3 Files need more rights, and for a harness a VPC. Use S3 through a tool |
-| Login service in a private network (`private_endpoint`), `allowed_workload_configuration` | Rare. Use IAM or a gateway |
-| Memory: `indexed_key`, `memory_record_schema`, `stream_delivery_resources`, self-managed strategies | Rare, and a removed `indexed_key` deletes the memory |
+| Login service in a private network (`private_endpoint`, `private_endpoint_overrides`), `allowed_workload_configuration` | Rare. Use IAM or a gateway |
+| Memory: `indexed_key`, `memory_record_schema`, `stream_delivery_resources`, self-managed strategies (`self_managed_configuration`) | Rare: a self-managed one needs a bucket, a topic and your own program, and a removed `indexed_key` deletes the memory |
 | Browser: `certificate`, `enterprise_policy`, profiles (`aws_bedrockagentcore_browser_profile`). Code interpreter: `certificate` | Rare |
-| Filters for scores, `stop_sequences` and other model settings of an evaluator | Rare |
+| `stop_sequences`, `additional_model_request_fields` of an evaluator | They belong to one model, and AWS expects its own format of the answer |
+| `api_key_wo`, `api_key_wo_version` | AWS would make a secret of its own. Here the key stays in your secret |
+| `type_version_id` of the Cloud Control API | AWS uses its current version |
 
 ### What this module cannot set
 
@@ -541,7 +546,7 @@ need the key for the memory and the memory for the role.
 | Encryption in transit | Always. MCP servers and login services only with `https` |
 | Logging | The agent always writes its own log group. More logs are off, 3 days |
 | Alarms | Off. No alerts, because AWS sends no events |
-| IAM | One role with only the rights of the parts that are on. More with `managed_policy_arns`, a boundary, or your own `role` |
+| IAM | One role with only the rights of the parts that are on. More with `managed_policy_arns` and `inline_policies`, a boundary, or your own `role` |
 | Public access | None. The address is reachable from the internet, but only with IAM, or a token with `jwt` |
 | High availability | AgentCore is Regional. `network` needs two subnets |
 | Secrets | Only ARNs. None in the state, none is created |
@@ -595,10 +600,13 @@ Tested with Terraform 1.17.3 and provider 6.75.0, without AWS: the sandbox test 
 The code: [`examples/main.tf`](examples/main.tf).
 
 A harness with everything that works together: a model profile and guardrail, a gateway of its own and one of another account, an MCP server with a key, memory, browser, code interpreter, scores,
-an endpoint, and a partner in another account. Not in it, because it excludes something else: `type = "runtime"` (the second agent), `jwt` (not with `shared_with`), `existing` parts, `role`,
-`encryption = "aws_key"` and `agent_name`.
+an endpoint, and a partner in another account.
 
 `reports_agent` is the second agent, with your own code as an image: one that other agents call with A2A, with memory, a shared gateway and a key for an API.
+
+`portal_agent` is for customers who sign in at your login service: `jwt`, an own `role`, an own `agent_name` and keys of AWS. The role and the login service must exist.
+
+These cannot be combined: `jwt` with `shared_with`; `role` with `managed_policy_arns` or `inline_policies`; `kms_key_arn` with `encryption = "aws_key"`; `existing` parts with the fields of new ones.
 
 ## Inputs Specification
 
@@ -626,7 +634,7 @@ an endpoint, and a partner in another account. Not in it, because it excludes so
 | `gateway` | Turns on a gateway of its own for this agent: tools from Lambda, OpenAPI, MCP servers, knowledge bases and others behind one address. The fields are the inputs of ai/agentcore/gateway with the same names, see its README. It takes only IAM, and only protocol mcp. Null is off. | `object({...})` | `null` | No |
 | `gateways` | Gateways that exist already, by label, also of another account that shares them with this agent. They must take IAM. tools allows only some tools of a harness, by name or pattern; empty allows all of them. | `map(object({...}))` | `{}` | No |
 | `mcp_servers` | MCP servers by address, by label. headers: name of a header to a label of api_keys; the secret holds the whole value, such as Bearer abc. tools allows only some tools of a harness, by name or pattern; empty allows all of them. | `map(object({...}))` | `{}` | No |
-| `memory` | Memory of conversations. Null is off. {} keeps the messages for 30 days. strategies make long-term memory, by label: type is semantic, summary, user_preference or episodic. search is the one strategy that a harness searches. prompts are your own instructions and need model. existing takes a memory that you have. The README has every field. | `object({...})` | `null` | No |
+| `memory` | Memory of conversations. Null is off. {} keeps the messages for 30 days. messages is how many of the last ones a harness gets with each call, null lets AWS choose. strategies make long-term memory, by label: type is semantic, summary, user_preference or episodic. search is the one strategy that a harness searches. prompts are your own instructions and need model. existing takes a memory that you have. The README has every field. | `object({...})` | `null` | No |
 | `browser` | A browser for web pages. Null is off, {} is the one of AWS. recording (S3), signing or in_vpc makes an own one. existing takes one that you have. Changing a setting makes a new browser. | `object({...})` | `null` | No |
 | `code_interpreter` | A sandbox that runs code. Null is off, {} is the one of AWS. internet, in_vpc or role makes an own one. role is a role of yours for code that uses AWS. existing takes one that you have. Changing a setting makes a new one. | `object({...})` | `null` | No |
 | `endpoints` | Named addresses that stay on one version of the agent, by name, next to DEFAULT, which always runs the newest one. version null takes the newest version at the first apply and stays there. | `map(object({...}))` | `{}` | No |
@@ -636,6 +644,7 @@ an endpoint, and a partner in another account. Not in it, because it excludes so
 | `kms_key_arn` | ARN of your KMS key. Needed as soon as something is stored: memory, own evaluators, own gateway or logs. The key of a memory cannot be changed later. | `string` | `null` | No |
 | `role` | Own role for the agent, in place of the one that the module makes. The README lists the rights that it needs. | `object({...})` | `null` | No |
 | `managed_policy_arns` | More policies for the role of the agent, for example for tables or buckets that the code uses. | `list(string)` | `[]` | No |
+| `inline_policies` | Name to JSON of own policies for the role of the agent, such as writer_policy_json of database/dynamodb. The name run-agent is taken. | `map(string)` | `{}` | No |
 | `permissions_boundary_arn` | Permissions boundary for every role that the module makes. | `string` | `null` | No |
 | `logs` | Logs that AWS sends to log groups of this module, off by default. types: application and usage (only runtime) and memory; empty takes all that fit. The agent always writes its own log group, see the README. | `object({...})` | `{}` | No |
 | `alarms` | CloudWatch alarms, off by default. disabled turns off single alarms, thresholds changes their limits. The README lists the keys. | `object({...})` | `{}` | No |
@@ -668,7 +677,8 @@ an endpoint, and a partner in another account. Not in it, because it excludes so
 - Access to `amazon.nova-micro-v1:0`, and Transaction Search turned on.
 - Look after the run for log groups that start with `/aws/bedrock-agentcore/` and `agent_sbx` in the name, and for the KMS key, which AWS deletes after 7 days.
 
-It checks what a mock cannot show: that AWS takes every policy and part, the ARNs of endpoints, and that a second plan is empty. The own code of the test is in `tests/sandbox/agent-code`.
+It checks what a mock cannot show: that AWS takes every policy and part, the ARNs of endpoints, and that a second plan is empty. Among the parts are `memory.messages`, a policy in `inline_policies`,
+and scores with settings of the model, with each kind of filter, and with `service_name` for the traces of an own app. The scores are paused, so it does not show if a filter finds the right traces. The own code of the test is in `tests/sandbox/agent-code`.
 
 Run it with `-verbose`: Terraform does not fail a test when a plan has changes, so read that each run with `has_no_change` in its name says "No changes".
 

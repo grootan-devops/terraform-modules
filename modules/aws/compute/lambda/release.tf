@@ -81,5 +81,15 @@ resource "aws_codedeploy_deployment_group" "this" {
     }
   }
 
+  dynamic "trigger_configuration" {
+    for_each = var.release.alerts
+
+    content {
+      trigger_name       = trigger_configuration.key
+      trigger_target_arn = trigger_configuration.value.sns_topic_arn
+      trigger_events     = [for event in trigger_configuration.value.events : local.release_events[event]]
+    }
+  }
+
   depends_on = [module.release_role, module.alarms]
 }

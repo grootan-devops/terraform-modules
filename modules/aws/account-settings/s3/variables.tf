@@ -60,7 +60,7 @@ variable "block_public_access" {
 }
 
 variable "storage_lens" {
-  description = "S3 Storage Lens dashboards by your own label, none by default. The dashboard is named <application>-<environment>-<name>-<label> and lives in the Region of the provider. tier is free (default) or advanced, which costs money. advanced_metrics chooses activity, cost_optimization, data_protection, performance and status_code; prefix_metrics adds numbers for large prefixes. organization covers every account of the organization. include or exclude limits buckets and Regions. export writes a daily file to your bucket, to the S3 Tables bucket aws-s3 (table) and daily metrics to CloudWatch (advanced only). Changing a label replaces the dashboard and loses its history."
+  description = "S3 Storage Lens dashboards by your own label, none by default. The dashboard is named <application>-<environment>-<name>-<label> and lives in the Region of the provider. tier is free (default) or advanced, which costs money. advanced_metrics chooses activity, cost_optimization, data_protection, performance and status_code; prefix_metrics adds numbers for large prefixes. organization covers every account of the organization. include or exclude limits buckets and Regions. export writes a daily file to your bucket, to the S3 Tables bucket aws-s3 (table) and daily metrics to CloudWatch (advanced only). all_prefixes_export (advanced only) writes a second report with the numbers of every prefix, also to bucket or table; delimiter is the character between folders, / by default or the one of prefix_metrics. Changing a label replaces the dashboard and loses its history."
   type = map(object({
     enabled          = optional(bool, true)
     tier             = optional(string, "free")
@@ -88,6 +88,16 @@ variable "storage_lens" {
       }))
       table      = optional(bool, false)
       cloudwatch = optional(bool, false)
+    }))
+    all_prefixes_export = optional(object({
+      bucket = optional(object({
+        arn        = string
+        account_id = optional(string)
+        prefix     = optional(string)
+        format     = optional(string, "Parquet")
+      }))
+      table     = optional(bool, false)
+      delimiter = optional(string)
     }))
   }))
   default  = {}
@@ -152,6 +162,26 @@ variable "storage_lens" {
     condition     = alltrue([for dashboard in values(var.storage_lens) : try(dashboard.export.bucket, null) == null ? true : can(regex("^arn:aws[a-z-]*:s3:::[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$", dashboard.export.bucket.arn)) && contains(["CSV", "Parquet"], dashboard.export.bucket.format) && (dashboard.export.bucket.account_id == null ? true : can(regex("^[0-9]{12}$", dashboard.export.bucket.account_id))) && (dashboard.export.bucket.prefix == null ? true : can(regex("^[^/].*$", dashboard.export.bucket.prefix)))])
     error_message = "storage_lens[*].export.bucket: arn is arn:<partition>:s3:::<bucket>, format is CSV or Parquet, account_id has 12 digits, and prefix is not empty and does not start with /."
   }
+
+  validation {
+    condition     = alltrue([for dashboard in values(var.storage_lens) : try(dashboard.all_prefixes_export, null) == null ? true : dashboard.tier == "advanced"])
+    error_message = "storage_lens[*].all_prefixes_export needs tier = \"advanced\", which costs money. Invalid labels: ${join(", ", [for key, dashboard in var.storage_lens : key if try(dashboard.all_prefixes_export, null) == null ? false : !(dashboard.tier == "advanced")])}."
+  }
+
+  validation {
+    condition     = alltrue([for dashboard in values(var.storage_lens) : try(dashboard.all_prefixes_export, null) == null ? true : dashboard.all_prefixes_export.bucket != null || dashboard.all_prefixes_export.table])
+    error_message = "storage_lens[*].all_prefixes_export needs bucket or table = true. Invalid labels: ${join(", ", [for key, dashboard in var.storage_lens : key if try(dashboard.all_prefixes_export, null) == null ? false : !(dashboard.all_prefixes_export.bucket != null || dashboard.all_prefixes_export.table)])}."
+  }
+
+  validation {
+    condition     = alltrue([for dashboard in values(var.storage_lens) : try(dashboard.all_prefixes_export, null) == null ? true : dashboard.all_prefixes_export.delimiter == null ? true : length(dashboard.all_prefixes_export.delimiter) == 1 && (dashboard.prefix_metrics == null ? true : dashboard.prefix_metrics.delimiter == dashboard.all_prefixes_export.delimiter)])
+    error_message = "storage_lens[*].all_prefixes_export.delimiter must be one character, and the same as prefix_metrics.delimiter, because AWS refuses two different ones. Invalid labels: ${join(", ", [for key, dashboard in var.storage_lens : key if try(dashboard.all_prefixes_export, null) == null ? false : !(dashboard.all_prefixes_export.delimiter == null ? true : length(dashboard.all_prefixes_export.delimiter) == 1 && (dashboard.prefix_metrics == null ? true : dashboard.prefix_metrics.delimiter == dashboard.all_prefixes_export.delimiter))])}."
+  }
+
+  validation {
+    condition     = alltrue([for dashboard in values(var.storage_lens) : try(dashboard.all_prefixes_export, null) == null ? true : dashboard.all_prefixes_export.bucket == null ? true : can(regex("^arn:aws[a-z-]*:s3:::[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$", dashboard.all_prefixes_export.bucket.arn)) && contains(["CSV", "Parquet"], dashboard.all_prefixes_export.bucket.format) && (dashboard.all_prefixes_export.bucket.account_id == null ? true : can(regex("^[0-9]{12}$", dashboard.all_prefixes_export.bucket.account_id))) && (dashboard.all_prefixes_export.bucket.prefix == null ? true : can(regex("^[^/].*$", dashboard.all_prefixes_export.bucket.prefix)))])
+    error_message = "storage_lens[*].all_prefixes_export.bucket: arn is arn:<partition>:s3:::<bucket>, format is CSV or Parquet, account_id has 12 digits, and prefix is not empty and does not start with /. Invalid labels: ${join(", ", [for key, dashboard in var.storage_lens : key if try(dashboard.all_prefixes_export, null) == null ? false : !(dashboard.all_prefixes_export.bucket == null ? true : can(regex("^arn:aws[a-z-]*:s3:::[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$", dashboard.all_prefixes_export.bucket.arn)) && contains(["CSV", "Parquet"], dashboard.all_prefixes_export.bucket.format) && (dashboard.all_prefixes_export.bucket.account_id == null ? true : can(regex("^[0-9]{12}$", dashboard.all_prefixes_export.bucket.account_id))) && (dashboard.all_prefixes_export.bucket.prefix == null ? true : can(regex("^[^/].*$", dashboard.all_prefixes_export.bucket.prefix))))])}."
+  }
 }
 
 variable "encryption" {
@@ -177,7 +207,7 @@ variable "kms_key_arn" {
   }
 
   validation {
-    condition     = (var.encryption == "customer_key" && anytrue([for dashboard in values(var.storage_lens) : try(dashboard.export.bucket, null) != null || try(dashboard.export.table, false)])) == (var.kms_key_arn != null)
+    condition     = (var.encryption == "customer_key" && anytrue([for dashboard in values(var.storage_lens) : try(dashboard.export.bucket, null) != null || try(dashboard.export.table, false) || try(dashboard.all_prefixes_export.bucket, null) != null || try(dashboard.all_prefixes_export.table, false)])) == (var.kms_key_arn != null)
     error_message = "kms_key_arn is \"${coalesce(var.kms_key_arn, "null")}\". Set it when a dashboard exports to a bucket or a table and encryption is customer_key, and leave it out in every other case."
   }
 }

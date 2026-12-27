@@ -232,6 +232,10 @@ Left out on purpose:
 | `master_password` | It would be in the state |
 | TLS off | Nobody should send data and passwords unencrypted |
 | `auto_minor_version_upgrade`, `availability_zones` | The first does nothing in DocumentDB, the second would replace the cluster |
+| `certificate_rotation_restart` | A new certificate counts only after a restart. AWS says to skip it only without TLS, and here TLS is always on |
+| `cluster_identifier_prefix`, `identifier_prefix` | Names are fixed |
+| `cluster_members` | The instances are resources of their own, from `instances` |
+| `database_name`, `engine`, `storage_encrypted` of the global cluster | It takes them from the first cluster, which is always encrypted. The app makes its databases |
 
 ## Security & Compliance Guardrails
 
@@ -332,7 +336,7 @@ Checked on 2026-12-25: no resource is deprecated in provider 6.75.0. The sandbox
 
 The code: [`examples/main.tf`](examples/main.tf).
 
-A network and a key in two Regions, a cluster with three instances, a copy in another Region, logs, alarms and alerts. The secret needs its value before the cluster is made: apply `module.secret` first, store the password, then apply the rest.
+A network and a key in two Regions, a cluster with three instances, a copy in another Region, logs, alarms and alerts. `documents_test` is a small serverless clone of the cluster for tests. The secret needs its value before the cluster is made: apply `module.secret` first, store the password, then apply the rest.
 
 These cannot be combined: `master_user` and `restore` or `global.id`; `restore` and `global.id`; `global.create` and `global.id`; `snapshot_id` and `source_cluster`; `clone` and `time`; `global` and `db.t3` or `db.t4g`.
 

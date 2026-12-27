@@ -106,6 +106,8 @@ Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that s
 | `aws_verifiedpermissions_identity_source` | `principal_entity_type` | `identity_source.user_type` |
 | | `cognito_user_pool_configuration` | `identity_source.cognito` |
 | | `open_id_connect_configuration` | `identity_source.oidc` |
+| `aws_cloudcontrolapi_resource` | `role_arn` | Not an input: Cloud Control uses the rights of whoever runs Terraform |
+| | `type_version_id` | Not an input: always the current version of the type |
 | All | `region` | Not an input: the provider's Region |
 
 ### Why the store has two resources

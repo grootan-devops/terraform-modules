@@ -361,9 +361,13 @@ module "sessions_cache" {
       max            = 3
       target_percent = 60
 
+      wait_after_adding_seconds   = 300
+      wait_after_removing_seconds = 1800
+
       schedules = {
         morning = { expression = "cron(0 7 ? * MON-FRI *)", timezone = "Europe/Berlin", min = 2, max = 3 }
         evening = { expression = "cron(0 20 * * ? *)", timezone = "Europe/Berlin", min = 1, max = 2 }
+        sale    = { expression = "cron(0 7 * * ? *)", timezone = "Europe/Berlin", min = 3, max = 3, start = "2027-11-20T00:00:00Z", end = "2027-11-30T00:00:00Z" }
       }
     }
   }

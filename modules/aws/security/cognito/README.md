@@ -25,6 +25,7 @@ It is not for the people who work in your AWS accounts: that is [`security/iam/i
 | `domain.custom.certificate_arn` | `security/acm` `arn` | A sign-in page with your name. The certificate must be in `us-east-1` |
 | `lambda_triggers[*].lambda_arn` | `compute/lambda` `alias_arn` | Your own code at sign-in or registration |
 | `identity_providers[*].client_secret.arn` | `security/secrets-manager` `arn` | Login with Google or another provider. You write the value |
+| `user_pool_logs.sign_ins_destination.arn` | `storage/s3/standard` `ready`, `analytics/firehose` `arn` | The log of sign-ins in a bucket or stream, in place of CloudWatch. The bucket needs `log_delivery = ["cloudwatch_delivery"]` |
 | `kms_key_arn` | `security/kms` `arn` | Encrypts the secrets of the triggers and the logs |
 | `alarms.sns_topic_arn` | `integration/sns` `arn` | Who gets the alarms |
 | `alerts[*].sns_topic_arn` | `integration/sns` `arn` | Who hears of attacks on accounts |
@@ -86,7 +87,7 @@ flowchart LR
 | `aws_cognito_identity_pool.this[0]` and its roles attachment | With `identity_pool` | `identity_pool` |
 | `aws_cognito_identity_pool_provider_principal_tag.this[0]` | With `principal_tags` | `identity_pool.principal_tags` |
 | `aws_iam_role.this["signed-in"]`, `["guest"]`, `["group-<name>"]` and policies | With `identity_pool` | `identity_pool`, `groups[*].role` |
-| `aws_cognito_log_delivery_configuration.this[0]`, `module.log_group` | With `user_pool_logs.create` | `user_pool_logs` |
+| `aws_cognito_log_delivery_configuration.this[0]`, `module.log_group` | With `user_pool_logs.create`. No log group for `sign_ins` with `sign_ins_destination` | `user_pool_logs` |
 | `module.alarms`, `aws_cloudwatch_event_rule.alert` | When set | `alarms`, `alerts` |
 
 Clients wait for providers and APIs, and users for the permission of the triggers, because AWS checks or calls them at once.
@@ -212,6 +213,8 @@ No secret is in the Terraform code, plan or state.
 - That is why these two are CloudFormation stacks: `aws_cognito_identity_provider` and `aws_cognito_user_pool_client` would save the
   secret in the state. Terraform needs `cloudformation:*Stack*`, and `secretsmanager:GetSecretValue` on the secret.
 - **A new value in your secret:** set the new `version_id`. Without `version_id`, AWS reads the secret only when something else changes.
+- **A user without an invitation** (`users[*].invitation = false`) has no password that somebody knows. With `email_otp` in `sign_in.first_factors` they sign in with a code. Else an administrator sets
+  the password: `aws cognito-idp admin-set-user-password`.
 - Copy the secret of a client with `aws cognito-idp describe-user-pool-client --user-pool-id <id> --client-id <id>`.
 
 ### Sign in through others
@@ -287,15 +290,26 @@ Every resource of Cognito in `hashicorp/aws` v6.75.0.
 | Left out | Reason |
 | --- | --- |
 | `aws_cognito_user_pool_ui_customization` | Only for the old sign-in page (hosted UI, classic). `clients[*].branding` replaces it |
+| `capabilities`, `parameters`, `template_url` of the CloudFormation stacks | The module writes the template itself. It has one resource, no parameters and no role |
+| `iam_role_arn`, `policy_body`, `policy_url`, `notification_arns` of the stacks | A stack works with the rights of whoever runs Terraform, and nobody else changes it |
+| `disable_rollback`, `on_failure`, `timeout_in_minutes` of the stacks | CloudFormation takes a failed change back by itself |
 | `analytics_configuration` of a client | AWS ended Amazon Pinpoint on 2026-10-30. It has no effect |
 | `implicit`, plain password flows, legacy flow names, classic flow of the identity pool | Security risk, see [Login flows](#login-flows) |
 | `pre_token_generation` with `V1_0` | Older. It changes only ID tokens |
-| SMS: `sms_configuration`, `custom_sms_sender`, phone numbers for sign-in | The provider has only the older way through SNS, and AWS cannot remove it from a pool. See below |
+| `default_redirect_uri` of a client | An app always sends its own address, which must be in `callback_urls` |
+| `resource_id` of a branding image | The module sends the image itself, not the ID of one |
+| Everything else of `aws_service_clients`: `allowed_oauth_flows`, `allowed_oauth_flows_user_pool_client`, `allowed_oauth_scopes`, `explicit_auth_flows`, `auth_session_validity`, `refresh_token_rotation`, `enable_token_revocation`, `prevent_user_existence_errors`, `enable_propagate_additional_user_context_data` | The AWS service sets what its login needs. A change here can break it |
+| `name_pattern` of `aws_service_clients` | `name_prefix` finds the client too, and is easier to read |
+| `client_metadata`, `validation_data` of a user | Only for your triggers, and AWS does not keep them. Use `attributes` |
+| `force_alias_creation` of a user | It takes the address away from the user who has it |
+| SMS: `sms_configuration`, `sms_authentication_message`, `sms_verification_message`, `custom_sms_sender`, phone numbers for sign-in | The provider has only the older way through SNS, and AWS cannot remove it from a pool. See below |
 | `password` and `temporary_password` of a user | They would be in the state |
 | Sign-in with a free user name (`alias_attributes`) | Email is simpler, and cannot be changed later |
-| Verification by link | A code also works in your own form |
+| Verification by link (`email_message_by_link`, `email_subject_by_link`) | A code also works in your own form |
+| `email_verification_message`, `email_verification_subject` | `messages.verification` sets the same text |
 | `threat_protection` for one client | One setting for all is simpler |
-| Other providers directly in the identity pool | Connect them to the user pool |
+| Other providers directly in the identity pool (`openid_connect_provider_arns`, `saml_provider_arns`, `supported_login_providers`), your own login server (`developer_provider_name`) | Connect them to the user pool with `identity_providers` |
+| Roles by a claim of the token (`mapping_rule`) | `groups[*].role` gives a role to a group, and `principal_tags` rights by a claim |
 
 ### What this module cannot set
 
@@ -378,6 +392,17 @@ With MFA by email, a user cannot also reset the password by email. Offer `authen
 
 Alerts need a CloudTrail trail (`security/cloudtrail`). That the pool ID is always in `requestParameters.userPoolId` is not confirmed.
 
+### Emails about risky sign-ins
+
+`threat_protection.emails` has your own words for `allowed`, `second_factor` and `blocked`. AWS fills in `{ip-address}`, `{city}`, `{country}`, `{login-time}`, `{device-name}`, `{event-id}` and `{feedback-token}`.
+With `domain` also `{one-click-link-valid}` and `{one-click-link-invalid}`, with which the user says if it was them. See [message templates](https://docs.aws.amazon.com/cognito/latest/developerguide/cognito-user-pool-settings-message-customizations.html).
+
+### Where the log of sign-ins goes
+
+`user_pool_logs.sign_ins_destination = { arn }` takes a bucket or a Firehose stream, in place of the log group. Take a bucket to keep them for long, and a stream to send them to other tools.
+AWS allows one place, and `message_errors` always go to CloudWatch. `retention_in_days` does not count there: the bucket has its own rules. Whoever runs Terraform needs `logs:CreateLogDelivery`, and `s3:PutBucketPolicy` or
+`firehose:TagDeliveryStream`. Not confirmed: that AWS leaves a bucket policy alone that allows `cloudwatch_delivery` already.
+
 ### What can fail
 
 | Problem | What to do |
@@ -402,7 +427,7 @@ user pools and identity pools were not on the lists of retired AWS services.
 
 The code: [`examples/main.tf`](examples/main.tf).
 
-1. `login` uses every input except `aws_service_clients`, on the paid plan. `web` is a website, `admin` an app behind a load balancer with
+1. `login` uses every input except `aws_service_clients`, on the paid plan. Its sign-ins go to a bucket. `web` is a website, `admin` an app behind a load balancer with
    the company login, `nightly-export` a program.
 2. `search_login` is for OpenSearch Dashboards, on the free plan. **Two steps:** apply without `aws_service_clients`, create the OpenSearch
    domain, then add it.
@@ -436,11 +461,11 @@ These cannot be combined: required MFA with `email_otp` or `passkey`, and `kms_k
 | `clients` | Your apps, by label. See [Clients](#clients) | `map(object({...}))` | `{}` | No |
 | `domain` | Sign-in page: `prefix`, `custom` (`name`, `certificate_arn`), or both | `object({...})` | `null` | No |
 | `groups` | Name to `description`, `precedence` and `role` (`inline_policies`, `managed_policy_arns`, `permissions_boundary_arn`) | `map(object({...}))` | `{}` | No |
-| `users` | A few fixed users, by label: `email`, `groups`, `attributes`, `enabled` | `map(object({...}))` | `{}` | No |
-| `threat_protection` | **Needs `plus`.** `mode`, `custom_auth_mode`, `block_stolen_passwords`, `low_risk`, `medium_risk`, `high_risk`, `notify_users`, `blocked_ip_ranges`, `trusted_ip_ranges` | `object({...})` | `null` | No |
+| `users` | A few fixed users, by label: `email`, `groups`, `attributes`, `enabled`, `invitation` | `map(object({...}))` | `{}` | No |
+| `threat_protection` | **Needs `plus`.** `mode`, `custom_auth_mode`, `block_stolen_passwords`, `low_risk`, `medium_risk`, `high_risk`, `notify_users`, `blocked_ip_ranges`, `trusted_ip_ranges`, `emails` (`allowed`, `second_factor`, `blocked`, each with `subject`, `text`, `html`) | `object({...})` | `null` | No |
 | `identity_pool` | AWS credentials for users: `clients`, `signed_in_role`, `guest_role` (**public**), `principal_tags` | `object({...})` | `null` | No |
-| `aws_service_clients` | Clients that an AWS service made here, by label: `name_prefix`, `cognito_users`, `identity_providers`, `access_token_minutes`, `id_token_minutes` | `map(object({...}))` | `{}` | No |
-| `user_pool_logs` | `create`, `types` (`message_errors`, `sign_ins`), `retention_in_days` | `object({...})` | `{}` | No |
+| `aws_service_clients` | Clients that an AWS service made here, by label: `name_prefix`, `cognito_users`, `identity_providers`, `access_token_minutes`, `id_token_minutes`, `refresh_token_days` | `map(object({...}))` | `{}` | No |
+| `user_pool_logs` | `create`, `types` (`message_errors`, `sign_ins`), `retention_in_days`, `sign_ins_destination` (`arn`) | `object({...})` | `{}` | No |
 | `alarms` | `create`, `sns_topic_arn`, `disabled`, `thresholds`. See [Alarms and alerts](#alarms-and-alerts) | `object({...})` | `{}` | No |
 | `alerts` | Messages about changes, by label: `sns_topic_arn`, `events`, `enabled` | `map(object({...}))` | `{}` | No |
 
@@ -460,10 +485,14 @@ These cannot be combined: required MFA with `email_otp` or `passkey`, and `kms_k
 
 ### Sandbox test
 
-`tests/sandbox` creates a pool with three clients, a page, an API, a group with a role, an identity pool and logs. Then it changes to the
-paid plan and back. How to run it: [module standard, file 07](../../../../docs/module-standard/07-verification-and-rollout.md#run-the-sandbox-test).
+`tests/sandbox` creates a pool with three clients, a page, an API, a group with a role, a user without an invitation, an identity pool and logs. Then it changes
+to the paid plan, sends the sign-ins to CloudWatch, to a bucket and to a Firehose stream, takes over a client with the name of an AWS service, and goes back. How to run it: [module standard, file 07](../../../../docs/module-standard/07-verification-and-rollout.md#run-the-sandbox-test).
 
 - It uses `us-east-1`. The KMS key stays in "Pending deletion" for 7 days.
+- It costs a little: the paid plan for the time of the test, and the bucket. No user signs in, so nothing arrives in the logs.
+- Run it with `-verbose`, and read that `bucket_has_no_change` says "No changes". If not, AWS changed the policy of the bucket.
+- The client of the AWS service is a copy from a helper, because a real one needs an OpenSearch domain, which is expensive.
+- It does not test `threat_protection.emails`: they need a sender in SES that is verified, with your own domain or mailbox.
 - It does not test other providers, your own domain, SES, triggers, or if messages arrive.
 
 ## AWS References

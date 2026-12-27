@@ -109,7 +109,7 @@ module "events" {
       append_only      = true
       tables = {
         events = { database = "bronze", table = "events" }
-        clicks = { database = "bronze", table = "clicks" }
+        clicks = { database = "bronze", table = "clicks", error_path = "events/clicks/" }
       }
       route = { database = "\"bronze\"", table = "if .kind == \"click\" then \"clicks\" else \"events\" end" }
     }
@@ -171,7 +171,7 @@ module "orders" {
       path         = "orders/country=!{partitionKeyFromQuery:country}/day=!{timestamp:yyyy-MM-dd}/"
       time_zone    = "Europe/Berlin"
       partition_by = { country = ".country" }
-      format       = { type = "parquet", database = "shop", table = "orders" }
+      format       = { type = "parquet", database = "shop", table = "orders", dots_to_underscores = true }
     }
   }
 

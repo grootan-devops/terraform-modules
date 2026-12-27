@@ -111,10 +111,11 @@ locals {
     ]
   ]])
 
-  principals          = distinct(concat(flatten([for grant in values(var.grants) : values(grant.to)]), [for creator in values(local.creators) : creator.principal]))
+  principals          = distinct(concat(flatten([for grant in values(var.grants) : values(grant.to)]), [for creator in values(local.creators) : creator.principal], values(var.database_creators)))
   admins              = setunion(data.aws_lakeformation_data_lake_settings.this.admins, data.aws_lakeformation_data_lake_settings.this.read_only_admins)
   named_admins        = [for principal in local.principals : principal if contains(local.admins, principal)]
   other_accounts      = [for principal in local.principals : principal if can(regex("^([0-9]{12}$|arn:aws[a-z-]*:organizations::)", principal)) || (can(regex("^arn:aws[a-z-]*:iam::", principal)) && try(split(":", principal)[4], "") != data.aws_caller_identity.current.account_id)]
   sharing_version     = try(tonumber(data.aws_lakeformation_data_lake_settings.this.parameters["CROSS_ACCOUNT_VERSION"]), 1)
+  creators_outside    = [for principal in values(var.database_creators) : principal if contains(local.other_accounts, principal)]
   opt_in_from_outside = [for opt_in in values(local.opt_ins) : opt_in.principal if try(split(":", opt_in.principal)[4], "") != data.aws_caller_identity.current.account_id]
 }

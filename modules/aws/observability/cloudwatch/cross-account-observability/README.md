@@ -234,7 +234,7 @@ Four accounts in one Region. All IDs are placeholders.
 | `security_monitoring` | Security, `222233334444` | Allows the whole organization to share logs |
 | `orders` | `444455556666`, in the OU | Shares a part with the platform, and its audit logs with security |
 | `payments` | `777788889999`, outside the OU | Shares all metrics and logs with the platform |
-| `log_archive` | Security | Takes log lines of two organizations, and copies the logs of all functions of one organization |
+| `log_archive` | Security | Takes log lines of two organizations, and copies the logs of all functions of one organization. The role that writes has a boundary |
 | `dashboard`, `alarms` | Platform | Use metrics of the other accounts, with `account_id` |
 
 - The SNS topic, the Firehose stream and the key must exist already.

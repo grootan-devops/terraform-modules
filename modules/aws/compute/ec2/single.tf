@@ -1,12 +1,24 @@
 resource "aws_network_interface" "this" {
   for_each = local.single
 
-  description       = "First network card of ${local.rendered_name}"
-  subnet_id         = each.value.subnet_id
-  private_ips       = each.value.private_ip == null ? null : [each.value.private_ip]
-  security_groups   = var.security_group_ids
-  source_dest_check = each.value.source_dest_check
-  tags              = local.tags
+  description         = "First network card of ${local.rendered_name}"
+  subnet_id           = each.value.subnet_id
+  private_ips         = each.value.private_ip == null ? null : [each.value.private_ip]
+  security_groups     = var.security_group_ids
+  source_dest_check   = each.value.source_dest_check
+  ipv6_address_count  = try(var.ipv6.addresses, null)
+  enable_primary_ipv6 = local.primary_ipv6
+  tags                = local.tags
+
+  dynamic "connection_tracking_specification" {
+    for_each = var.connection_tracking[*]
+
+    content {
+      tcp_established_timeout = connection_tracking_specification.value.tcp_established
+      udp_stream_timeout      = connection_tracking_specification.value.udp_stream
+      udp_timeout             = connection_tracking_specification.value.udp
+    }
+  }
 }
 
 resource "terraform_data" "image" {
@@ -26,8 +38,10 @@ resource "aws_instance" "this" {
   iam_instance_profile                 = aws_iam_instance_profile.this.name
   monitoring                           = var.detailed_monitoring
   disable_api_termination              = each.value.termination_protection
+  disable_api_stop                     = each.value.stop_protection
   instance_initiated_shutdown_behavior = "stop"
   placement_group                      = local.placement_group
+  placement_partition_number           = var.placement.partition_number
   tenancy                              = var.placement.tenancy
   tags                                 = local.tags
 
@@ -40,6 +54,7 @@ resource "aws_instance" "this" {
     http_tokens                 = "required"
     http_put_response_hop_limit = var.metadata.hop_limit
     instance_metadata_tags      = var.metadata.tags ? "enabled" : "disabled"
+    http_protocol_ipv6          = coalesce(local.metadata_ipv6, "disabled")
   }
 
   maintenance_options {
@@ -55,6 +70,21 @@ resource "aws_instance" "this" {
     throughput            = var.root_disk.throughput
     delete_on_termination = true
     tags                  = local.tags
+  }
+
+  enclave_options {
+    enabled = var.nitro_enclaves
+  }
+
+  dynamic "cpu_options" {
+    for_each = var.cpu_options[*]
+
+    content {
+      core_count            = cpu_options.value.cores
+      threads_per_core      = cpu_options.value.threads_per_core
+      nested_virtualization = local.cpu_switches.nested_virtualization
+      amd_sev_snp           = local.cpu_switches.sev_snp
+    }
   }
 
   dynamic "credit_specification" {
@@ -87,8 +117,9 @@ resource "aws_instance" "this" {
 resource "aws_eip" "this" {
   count = var.single == null ? 0 : var.single.elastic_ip == null ? 0 : var.single.elastic_ip.existing == null ? 1 : 0
 
-  domain = "vpc"
-  tags   = local.tags
+  domain       = "vpc"
+  ipam_pool_id = var.single.elastic_ip.ipam_pool_id
+  tags         = local.tags
 }
 
 resource "aws_eip_association" "this" {

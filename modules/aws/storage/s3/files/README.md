@@ -154,6 +154,7 @@ Checked with provider 6.75.0 on 2026-12-25.
 - Every connection uses TLS and IAM. AWS allows nothing else.
 - Without `allow_outside_vpc` the policy refuses the S3 Files Endpoints for everybody, also for admins.
 - The sync role trusts only S3 Files in this account and Region. It may use only the objects below `prefix`, and the keys only through S3 and for this bucket.
+- **With a bucket of `storage/s3/standard` set `notifications = { eventbridge = true }`**, because that module owns all notifications of the bucket, and S3 Files hears of new files through EventBridge. If AWS turns it on by itself is not confirmed.
 - AWS documents the rights of this role with `*` in the actions. The module names each action, without those for ACLs, legal holds and retention. Do not change the role by hand, and leave the EventBridge rule `DO-NOT-DELETE-S3-Files...` alone: without it the file system does not see new objects.
 - `events:ListRules` and similar read actions work on `rule/*` of this account and Region, as AWS asks for it.
 

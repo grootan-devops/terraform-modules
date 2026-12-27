@@ -27,7 +27,7 @@ permissions and one-hour sessions.
 
 | Output | Goes to |
 | --- | --- |
-| `arn` | 40 inputs of other modules, such as `account-settings/cloudwatch` `log_policies[*].document`, `account-settings/data-catalog` `lake_formation.admins`, `ai/agentcore/gateway` `role.arn`, `analytics/athena` `identity_center.role.arn`, `analytics/kinesis` `allow[*].principal_arns`, `analytics/kinesis` `consumers[*].principal_arns`, `analytics/lake-formation` `grants[*].to[*]`, `analytics/lake-formation` `locations[*].creators[*]`. All are in `catalog.json` |
+| `arn` | 41 inputs of other modules, such as `account-settings/cloudwatch` `log_policies[*].document`, `account-settings/data-catalog` `lake_formation.admins`, `ai/agentcore/gateway` `role.arn`, `analytics/athena` `identity_center.role.arn`, `analytics/kinesis` `allow[*].principal_arns`, `analytics/kinesis` `consumers[*].principal_arns`, `analytics/lake-formation` `grants[*].to[*]`, `analytics/lake-formation` `locations[*].creators[*]`. All are in `catalog.json` |
 
 ## Values by environment
 
@@ -224,7 +224,7 @@ none of the AWS maintenance, sunset or shutdown lists.
 
 The code: [`examples/main.tf`](examples/main.tf).
 
-Every input but `role_name`. The partner account, external ID, GitHub repository, bucket and policy names are placeholders;
+`role` shows every input but `role_name`. `fixed_name_role` has a name that an AWS service prescribes, here the one of Security Lake (`security/security-lake` makes this role itself). The partner account, external ID, GitHub repository, bucket and policy names are placeholders;
 the OIDC and SAML providers and the boundary policy must exist.
 
 ### Use the instance profile

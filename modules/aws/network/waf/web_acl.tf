@@ -13,7 +13,75 @@ resource "aws_wafv2_web_acl" "this" {
 
     dynamic "block" {
       for_each = var.default_action == "block" ? [true] : []
-      content {}
+
+      content {
+        dynamic "custom_response" {
+          for_each = local.default_block_page
+
+          content {
+            response_code            = custom_response.value.status
+            custom_response_body_key = "block-page"
+
+            dynamic "response_header" {
+              for_each = custom_response.value.headers
+
+              content {
+                name  = response_header.key
+                value = response_header.value
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  dynamic "custom_response_body" {
+    for_each = local.default_block_page
+
+    content {
+      key          = "block-page"
+      content_type = custom_response_body.value.content_type
+      content      = custom_response_body.value.body
+    }
+  }
+
+  dynamic "captcha_config" {
+    for_each = var.token_valid_seconds.captcha[*]
+
+    content {
+      immunity_time_property {
+        immunity_time = captcha_config.value
+      }
+    }
+  }
+
+  dynamic "challenge_config" {
+    for_each = var.token_valid_seconds.challenge[*]
+
+    content {
+      immunity_time_property {
+        immunity_time = challenge_config.value
+      }
+    }
+  }
+
+  dynamic "data_protection_config" {
+    for_each = length(var.hidden_data) == 0 ? [] : [var.hidden_data]
+
+    content {
+      dynamic "data_protection" {
+        for_each = data_protection_config.value
+
+        content {
+          action = data_protection.value.hash ? "HASH" : "SUBSTITUTION"
+
+          field {
+            field_type = { header = "SINGLE_HEADER", cookie = "SINGLE_COOKIE", query_argument = "SINGLE_QUERY_ARGUMENT", query = "QUERY_STRING", body = "BODY" }[data_protection.value.field]
+            field_keys = length(data_protection.value.keys) == 0 ? null : data_protection.value.keys
+          }
+        }
+      }
     }
   }
 
@@ -43,6 +111,14 @@ resource "aws_wafv2_web_acl" "this" {
 
           content {
             default_size_inspection_limit = cognito_user_pool.value
+          }
+        }
+
+        dynamic "verified_access_instance" {
+          for_each = var.scope == "regional" ? [association_config.value] : []
+
+          content {
+            default_size_inspection_limit = verified_access_instance.value
           }
         }
       }

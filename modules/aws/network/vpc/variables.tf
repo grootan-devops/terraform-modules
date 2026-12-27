@@ -165,13 +165,14 @@ variable "ipv6" {
 }
 
 variable "subnets" {
-  description = "The tiers of the VPC, by a name that you choose. type: public has a route to the internet gateway, private goes out through nat, isolated has no internet. cidr_blocks: zone name to IPv4 range, every range by hand. ipv6_subnet_numbers: zone name to the number of the /64 inside the IPv6 range. assign_public_ipv4 and assign_ipv6 give new instances an address by themselves. route_table_per_zone makes one route table for each zone, for a firewall. cidr_reservations keeps addresses free. tags go on the subnets. Changing a tier name, a zone or a range replaces that subnet and no other."
+  description = "The tiers of the VPC, by a name that you choose. type: public has a route to the internet gateway, private goes out through nat, isolated has no internet. cidr_blocks: zone name to IPv4 range, every range by hand. ipv6_subnet_numbers: zone name to the number of the /64 inside the IPv6 range. assign_public_ipv4 and assign_ipv6 give new instances an address by themselves. resource_name_dns = true gives new instances a private DNS name from their ID instead of their IPv4 address, with an AAAA record too when the tier has IPv6. route_table_per_zone makes one route table for each zone, for a firewall. cidr_reservations keeps addresses free. tags go on the subnets. Changing a tier name, a zone or a range replaces that subnet and no other."
   type = map(object({
     type                 = string
     cidr_blocks          = map(string)
     ipv6_subnet_numbers  = optional(map(number), {})
     assign_public_ipv4   = optional(bool, false)
     assign_ipv6          = optional(bool, false)
+    resource_name_dns    = optional(bool, false)
     route_table_per_zone = optional(bool, false)
     cidr_reservations = optional(map(object({
       zone        = string

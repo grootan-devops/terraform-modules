@@ -334,7 +334,7 @@ run "capacity_with_schedules" {
       orders = {
         columns       = { id = "uuid", at = "timestamp", note = "text" }
         partition_key = ["id"]
-        capacity      = { read = { min = 50, max = 200, schedules = { morning = { expression = "cron(0 7 ? * MON-FRI *)", timezone = "Europe/Berlin", min = 100, max = 400 }, night = { expression = "cron(0 20 * * ? *)", min = 1, max = 10 } } }, write = { min = 1, max = 1, target_percent = 90 } }
+        capacity      = { read = { min = 50, max = 200, schedules = { morning = { expression = "cron(0 7 ? * MON-FRI *)", timezone = "Europe/Berlin", min = 100, max = 400 }, night = { expression = "cron(0 20 * * ? *)", min = 1, max = 10, start = "2027-11-20T00:00:00Z", end = "2027-11-30T00:00:00Z" } } }, write = { min = 1, max = 1, target_percent = 90, wait_after_adding_seconds = 60, wait_after_removing_seconds = 300 } }
       }
     }
     alarms = { create = true }
@@ -343,6 +343,16 @@ run "capacity_with_schedules" {
   assert {
     condition     = { for key, action in aws_appautoscaling_scheduled_action.this : key => [action.name, action.schedule, action.timezone, tostring(action.scalable_target_action[0].min_capacity), tostring(action.scalable_target_action[0].max_capacity)] } == { "orders/read/morning" = ["${aws_appautoscaling_policy.this["orders/read"].name}-morning", "cron(0 7 ? * MON-FRI *)", "Europe/Berlin", "100", "400"], "orders/read/night" = ["${aws_appautoscaling_policy.this["orders/read"].name}-night", "cron(0 20 * * ? *)", "UTC", "1", "10"] }
     error_message = "The schedules must set their own limits."
+  }
+
+  assert {
+    condition     = aws_appautoscaling_scheduled_action.this["orders/read/night"].start_time == "2027-11-20T00:00:00Z" && aws_appautoscaling_scheduled_action.this["orders/read/night"].end_time == "2027-11-30T00:00:00Z" && aws_appautoscaling_scheduled_action.this["orders/read/morning"].start_time == null && aws_appautoscaling_scheduled_action.this["orders/read/morning"].end_time == null
+    error_message = "Only the named schedule may have a first and a last day."
+  }
+
+  assert {
+    condition     = aws_appautoscaling_policy.this["orders/write"].target_tracking_scaling_policy_configuration[0].scale_out_cooldown == 60 && aws_appautoscaling_policy.this["orders/write"].target_tracking_scaling_policy_configuration[0].scale_in_cooldown == 300 && aws_appautoscaling_policy.this["orders/read"].target_tracking_scaling_policy_configuration[0].scale_in_cooldown == null
+    error_message = "The waiting times must reach the policy, and AWS decides without them."
   }
 
   assert {
@@ -1870,6 +1880,54 @@ run "schedule_wrong_low" {
         columns       = { id = "uuid", at = "timestamp", note = "text" }
         partition_key = ["id"]
         capacity      = { read = { min = 50, max = 200 }, write = { min = 1, max = 1, target_percent = 90, schedules = { day = { expression = "cron(0 7 ? * MON-FRI *)", min = 0, max = 5 } } } }
+      }
+    }
+  }
+
+  expect_failures = [var.tables]
+}
+
+run "schedule_day_without_time" {
+  command = plan
+
+  variables {
+    tables = {
+      orders = {
+        columns       = { id = "uuid" }
+        partition_key = ["id"]
+        capacity      = { read = { min = 1, max = 2 }, write = { min = 1, max = 2, schedules = { sale = { expression = "cron(0 7 * * ? *)", min = 1, max = 2, start = "2027-11-20" } } } }
+      }
+    }
+  }
+
+  expect_failures = [var.tables]
+}
+
+run "schedule_end_before_start" {
+  command = plan
+
+  variables {
+    tables = {
+      orders = {
+        columns       = { id = "uuid" }
+        partition_key = ["id"]
+        capacity      = { read = { min = 1, max = 2 }, write = { min = 1, max = 2, schedules = { sale = { expression = "cron(0 7 * * ? *)", min = 1, max = 2, start = "2027-11-30T00:00:00Z", end = "2027-11-20T00:00:00Z" } } } }
+      }
+    }
+  }
+
+  expect_failures = [var.tables]
+}
+
+run "wait_too_long" {
+  command = plan
+
+  variables {
+    tables = {
+      orders = {
+        columns       = { id = "uuid" }
+        partition_key = ["id"]
+        capacity      = { read = { min = 1, max = 2 }, write = { min = 1, max = 2, wait_after_removing_seconds = 86401 } }
       }
     }
   }
