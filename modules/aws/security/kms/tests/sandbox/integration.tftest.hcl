@@ -68,12 +68,46 @@ run "policy_and_grant" {
   }
 }
 
+run "aws_services" {
+  variables {
+    aws_services = {
+      defaults = { services = ["s3", "events", "delivery.logs", "logs"] }
+      limited = {
+        services   = ["cloudwatch.amazonaws.com"]
+        actions    = ["kms:Decrypt", "kms:GenerateDataKey*"]
+        conditions = [{ test = "StringEquals", variable = "aws:SourceAccount", values = [split(":", run.setup_role.arn)[4]] }]
+      }
+    }
+  }
+
+  assert {
+    condition     = strcontains(aws_kms_key_policy.this.policy, "AwsService-defaults") && aws_kms_key_policy.this.id == output.id
+    error_message = "AWS must accept short names, the principal of CloudWatch Logs in this Region and an entry without conditions."
+  }
+}
+
+run "aws_services_wildcards" {
+  variables {
+    aws_services = {
+      any-action   = { services = ["sns"], actions = ["*"] }
+      any-kms      = { services = ["sns"], actions = ["kms:*", "kms:Generate*"] }
+      any-resource = { services = ["sns"], resources = ["arn:${split(":", run.setup_role.arn)[1]}:kms:*:${split(":", run.setup_role.arn)[4]}:key/*"] }
+    }
+  }
+
+  assert {
+    condition     = strcontains(aws_kms_key_policy.this.policy, "AwsService-any-resource") && aws_kms_key_policy.this.id == output.id
+    error_message = "AWS must accept * as an action and an ARN as a resource."
+  }
+}
+
 run "replica" {
   state_key = "multi_region"
 
   variables {
     name         = "global"
     multi_region = true
+    aws_services = { logs = { services = ["logs"] } }
 
     replicas = {
       west = {

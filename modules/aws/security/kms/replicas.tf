@@ -15,8 +15,8 @@ resource "aws_kms_replica_key" "this" {
 
   lifecycle {
     precondition {
-      condition     = each.value.region != data.aws_region.current[0].region
-      error_message = "replicas[\"${each.key}\"].region (${each.value.region}) must differ from the primary key's Region (${data.aws_region.current[0].region})."
+      condition     = each.value.region != data.aws_region.current.region
+      error_message = "replicas[\"${each.key}\"].region (${each.value.region}) must differ from the primary key's Region (${data.aws_region.current.region})."
     }
   }
 }

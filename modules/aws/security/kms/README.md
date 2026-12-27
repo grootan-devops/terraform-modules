@@ -27,7 +27,7 @@ With only `application`, `environment` and `name` set, you get an enabled symmet
 
 | Output | Goes to |
 | --- | --- |
-| `arn` | 162 inputs of other modules, such as `account-settings/bedrock` `kms_key_arn`, `account-settings/cloudwatch` `kms_key_arn`, `account-settings/data-catalog` `kms_key_arn`, `account-settings/data-catalog` `password_key.arn`, `account-settings/ec2` `kms_key_arn`, `account-settings/s3` `kms_key_arn`, `account-settings/s3` `s3_tables_catalog.lake_formation.kms_key_arns[*]`, `account-settings/sns` `kms_key_arn`. All are in `catalog.json` |
+| `arn` | 164 inputs of other modules, such as `account-settings/bedrock` `kms_key_arn`, `account-settings/cloudwatch` `kms_key_arn`, `account-settings/data-catalog` `kms_key_arn`, `account-settings/data-catalog` `password_key.arn`, `account-settings/ec2` `kms_key_arn`, `account-settings/s3` `kms_key_arn`, `account-settings/s3` `s3_tables_catalog.lake_formation.kms_key_arns[*]`, `account-settings/sns` `kms_key_arn`. All are in `catalog.json` |
 
 ## Values by environment
 
@@ -46,6 +46,7 @@ flowchart LR
     keyopts[key_usage, key_spec, rotation, enabled, multi_region, ...]
     presets[administrator_arns, key_user_arns, decrypt_only_arns, grant_user_arns]
     services[service_principals]
+    awsservices[aws_services]
     custom[key_policy_statements]
     grantsin[grants]
     replicasin[replicas]
@@ -74,6 +75,7 @@ flowchart LR
   keyopts --> key
   presets --> policy
   services --> policy
+  awsservices --> policy
   custom --> policy
   policy -->|key_id| key
   alias -->|target_key_id| key
@@ -96,13 +98,13 @@ flowchart LR
 | --- | --- | --- |
 | `aws_kms_key.this` | Always | The key inputs |
 | `aws_kms_alias.this` | Always | `alias`; default `alias/<application>-<environment>-<name>` |
-| `aws_kms_key_policy.this` | Always | The five principal inputs and `key_policy_statements` |
+| `aws_kms_key_policy.this` | Always | The six principal inputs and `key_policy_statements` |
 | `aws_kms_grant.this["<grant name>"]` | One per `grants` entry | `grants` |
 | `aws_kms_replica_key.this["<label>"]` | One per `replicas` entry | `replicas` |
 | `aws_kms_alias.replica["<label>"]` | One per `replicas` entry | Same alias name as the primary |
 | `module.alarms`: `aws_cloudwatch_metric_alarm` | When asked | `alarms` |
 
-The module also reads the caller's account, partition and, with replicas, Region.
+The module also reads the caller's account, partition and Region.
 
 The key policy is its own resource, `aws_kms_key_policy.this`, not an argument of the key. Until it is
 applied, the key has the AWS default policy, which trusts only the account root.
@@ -121,7 +123,8 @@ Follow these rules when you write a call to this module, by hand or with an AI a
 | Let a role in this account only read | `decrypt_only_arns` |
 | Let a role manage the key | `administrator_arns` |
 | Let a role hand the key to AWS services such as EBS | `grant_user_arns` |
-| Let an AWS service use the key directly | `service_principals`, with `source_accounts` and `source_arns` |
+| Let AWS services use the key, with little to write | `aws_services`, see [AWS services by name](#aws-services-by-name) |
+| Let an AWS service use the key, and have the plan refuse an entry without a limit | `service_principals`, with `source_accounts` and `source_arns` |
 | Let another account or the organization use the key | `key_policy_statements` |
 | Deny something, or use a condition the other inputs lack | `key_policy_statements` |
 | Give access to a role created by a module that takes this key's `arn` | `grants` |
@@ -141,10 +144,67 @@ Follow these rules when you write a call to this module, by hand or with an AI a
    Changing any of them replaces the key, and data encrypted with the old key is lost once it is deleted.
 6. For EventBridge messages to an encrypted SNS topic, use only
    `encryption_context = { "aws:sns:topicArn" = "<topic ARN>" }` in `service_principals`. AWS does not support
-   `source_accounts` and `source_arns` there, and no message would arrive.
+   `source_accounts` and `source_arns` there, and no message would arrive. The same is true for conditions in `aws_services`.
 7. Leave `bypass_policy_lockout_safety_check` at `false`.
 8. Replicas need no second provider. Add `providers = { aws = aws.<alias> }` only to create the primary
    key in another Region than your default provider, as a Route 53 DNSSEC key needs outside `us-east-1`.
+
+### AWS services by name
+
+`aws_services` writes the key policy for AWS services. Only `services` is required.
+
+```hcl
+aws_services = {
+  app = { services = ["sns", "events", "cloudwatch", "logs"] }
+}
+```
+
+Limited to your account, with fewer actions:
+
+```hcl
+aws_services = {
+  files = {
+    services   = ["s3", "scheduler"]
+    actions    = ["kms:Decrypt", "kms:GenerateDataKey*"]
+    conditions = [{ test = "StringEquals", variable = "aws:SourceAccount", values = ["111122223333"] }]
+  }
+}
+```
+
+Every action, for a service that you trust with the whole key:
+
+```hcl
+aws_services = {
+  all = { services = ["sns"], actions = ["kms:*"] }
+}
+```
+
+| Field | What it does |
+| --- | --- |
+| `services` | A short name gets `.amazonaws.com`: `sns`, `events`, `delivery.logs`. A full principal stays as it is |
+| `actions` | Default: `kms:Decrypt`, `kms:DescribeKey`, `kms:Encrypt`, `kms:GenerateDataKey*`, `kms:ReEncrypt*`. `*` is allowed, also alone. For a signing or HMAC key, write the actions yourself |
+| `resources` | Default `*`, which means this key only. Leave it: AWS documents no other value for a key policy. An ARN that is not this key gives no access, and the `arn` of this module here is a cycle |
+| `conditions` | Default none. All conditions of an entry count for all its services and actions |
+| `include_replicas` | `false` keeps the entry off the replica keys |
+
+- **An entry without conditions does not limit the account.** If the service works for somebody in another account, it could use this key for them too.
+  Add `aws:SourceAccount` in `conditions` to limit it to your account.
+- **Not every service sends `aws:SourceAccount`.** With EventBridge to an encrypted SNS topic, no message would arrive. Leave the condition out, or
+  use `StringEquals` on `kms:EncryptionContext:aws:sns:topicArn` with the ARN of the topic
+  ([SNS](https://docs.aws.amazon.com/sns/latest/dg/sns-key-management.html)). For `logs`, use `ArnLike` on `kms:EncryptionContext:aws:logs:arn`
+  ([CloudWatch Logs](https://docs.aws.amazon.com/AmazonCloudWatch/latest/logs/encrypt-log-data-kms.html)). Give each of them its own entry.
+- **`kms:*` and `*` include changing the key policy and deleting the key.** Prefer the default actions.
+- **Regions:** `logs` becomes `logs.<region>.amazonaws.com`, with the Region of each key, also on replicas and in China. It is the only regional
+  name that the module knows. Write others in full, such as `codedeploy.<region>.amazonaws.com`. A service in an opt-in Region that calls a key in another
+  Region is also regional, such as `s3.ap-east-1.amazonaws.com`
+  ([service principals](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_elements_principal.html)). In China some services end in
+  `.amazonaws.com.cn`, such as `ec2`: write them in full.
+- **Grants:** `kms:CreateGrant` is not in the default, because a grant lets the service pass its rights on. Put it in its own entry with
+  `conditions = [{ test = "Bool", variable = "kms:GrantIsForAWSResource", values = ["true"] }]`, next to an entry with the other actions. AWS does this for
+  `dnssec-route53` ([Route 53](https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/access-control-managing-permissions.html)). `service_principals`
+  adds that condition by itself.
+- **EBS and EC2 Auto Scaling use a role, not a service name.** Put the role, such as `AWSServiceRoleForAutoScaling`, in `key_user_arns` and `grant_user_arns`
+  ([Auto Scaling](https://docs.aws.amazon.com/autoscaling/ec2/userguide/key-policy-requirements-EBS-encryption.html)).
 
 ### One for many, or one each?
 
@@ -236,7 +296,7 @@ Every argument of the five resources in `hashicorp/aws` v6.75.0, and the input t
 | `enabled` | `replicas[*].enabled` |
 | `deletion_window_in_days` | `replicas[*].deletion_window_in_days` |
 | `bypass_policy_lockout_safety_check` | `replicas[*].bypass_policy_lockout_safety_check` |
-| `policy` | The primary's statements, with `replicas[*].service_principals` when set |
+| `policy` | The primary's statements, with `replicas[*].service_principals` when set, and `logs` in `aws_services` for the Region of the replica |
 | `tags` | `tags`, `replicas[*].tags` and the governance tags |
 
 ## Security & Compliance Guardrails
@@ -254,6 +314,7 @@ Statements appear in this order. `Resource = "*"` in a key policy means this key
 | `GrantUsers` | `grant_user_arns` | Create, list and revoke grants, only for AWS resources |
 | `Service-<label>` | `service_principals` | The listed actions, under the source or encryption context conditions |
 | `Service-<label>-CreateGrant` | `service_principals` with `kms:CreateGrant` | `kms:CreateGrant`, only for AWS resources, or only for `grant_operations` when given |
+| `AwsService-<label>` | `aws_services` | The listed actions, by default those for encrypting and decrypting. Only the conditions that you write |
 | `Custom-<label>` | `key_policy_statements` | What you write |
 
 The account root statement keeps the key manageable. It also means that any principal in the account
@@ -271,6 +332,9 @@ whose IAM policy allows KMS actions on the key can use it, so control access to 
 
 - An `Allow` in `key_policy_statements` needs exact action names. `*` as principal is accepted only
   with a condition that limits it to named accounts or an organization, so the key is never public.
+- `aws_services` is checked only for mistakes: an empty list, a wrong form of a service, action, resource or condition, and the same condition twice.
+  It does not ask for a condition, and it accepts `*` and administrator actions. The next two rules are for the strict inputs, `service_principals` and
+  `key_policy_statements`.
 - An `Allow` for an AWS service needs a source account, source ARN, organization or encryption context
   condition, and cannot include administrator actions.
 - A service needs a source condition such as `aws:SourceAccount`. Only for a service that sends none, such as the mail archive of SES, write
@@ -412,6 +476,7 @@ module "dnssec_key" {
 | `decrypt_only_arns` | Label to role ARN: decrypt only. | `map(string)` | `{}` | No |
 | `grant_user_arns` | Label to role ARN: manage grants for AWS resources. | `map(string)` | `{}` | No |
 | `service_principals` | Label to `{ service, actions, source_accounts, source_arns, encryption_context, grant_operations }`. At least one of the three before the last. `source_arns` may have a `*`. `encryption_context` must match exactly: for a pattern such as `log-group:/aws/ecs/*` use `key_policy_statements` with `ArnLike`. `grant_operations` is for Fargate, see `compute/ecs`. | `map(object({...}))` | `{}` | No |
+| `aws_services` | Label to `{ services, actions = [...], resources = ["*"], conditions = [], include_replicas = true }`. Default actions: those for encrypting and decrypting. See [AWS services by name](#aws-services-by-name). | `map(object({...}))` | `{}` | No |
 | `key_policy_statements` | Label to `{ effect = "Allow", principals, actions, conditions = [], include_replicas = true }`. `principals` is `{ AWS = [...], Service = [...] }`; a condition is `{ test, variable, values }`. | `map(object({...}))` | `{}` | No |
 | `grants` | Grant name to `{ grantee_principal, operations, constraints = null, retiring_principal = null, retire_on_delete = false, grant_creation_tokens = null, replica = null }`. `constraints` is `{ encryption_context_equals }` or `{ encryption_context_subset }`. | `map(object({...}))` | `{}` | No |
 | `replicas` | Label to `{ region, description = null, enabled = true, deletion_window_in_days = 30, bypass_policy_lockout_safety_check = false, tags = {}, service_principals = null }`. Null `service_principals` reuses the primary's. | `map(object({...}))` | `{}` | No |
@@ -500,6 +565,7 @@ alarms = {
 [module standard, file 07](../../../../docs/module-standard/07-verification-and-rollout.md#run-the-sandbox-test).
 
 - Use any Region except `us-west-2`: the test puts its replica there.
+- It tries `*` as an action and an ARN as a resource in `aws_services`. The AWS docs do not say if a key policy accepts these two.
 - Its keys stay in "Pending deletion" for 7 days. The multi-Region primary takes longer, because its 7
   days start once the replica is gone.
 

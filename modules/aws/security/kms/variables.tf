@@ -370,6 +370,48 @@ variable "service_principals" {
   }
 }
 
+variable "aws_services" {
+  description = "Map of stable label to AWS services that may use the key, rendered with Sid AwsService-<label>. A service is a short name such as sns, which gets .amazonaws.com, or a full principal. logs becomes the principal of the Region of each key. The default actions are those for encrypting and decrypting. Wildcards are allowed in actions and resources, and conditions are optional: without one, the entry does not limit the account. include_replicas = false keeps the entry off replica keys."
+  type = map(object({
+    services  = list(string)
+    actions   = optional(list(string), ["kms:Decrypt", "kms:DescribeKey", "kms:Encrypt", "kms:GenerateDataKey*", "kms:ReEncrypt*"])
+    resources = optional(list(string), ["*"])
+    conditions = optional(list(object({
+      test     = string
+      variable = string
+      values   = list(string)
+    })), [])
+    include_replicas = optional(bool, true)
+  }))
+  default  = {}
+  nullable = false
+
+  validation {
+    condition     = alltrue([for key in keys(var.aws_services) : can(regex("^[a-zA-Z0-9_-]+$", key))])
+    error_message = "aws_services keys must match ^[a-zA-Z0-9_-]+$. Got: ${join(", ", keys(var.aws_services))}."
+  }
+
+  validation {
+    condition     = alltrue([for entry in values(var.aws_services) : length(entry.services) > 0 && alltrue([for service in entry.services : can(regex("^([a-z0-9-]+\\.)+amazonaws\\.com(\\.cn)?$", service)) || can(regex("^[a-z0-9-]+(\\.[a-z0-9-]+)*$", service)) && !can(regex("amazonaws|\\.(com|cn|aws)$", service))])])
+    error_message = "aws_services[*].services must hold at least one short name such as sns or delivery.logs, or a full principal such as sns.amazonaws.com, in lower case. AWS accepts no * here. Invalid keys: ${join(", ", [for key, entry in var.aws_services : key if !(length(entry.services) > 0 && alltrue([for service in entry.services : can(regex("^([a-z0-9-]+\\.)+amazonaws\\.com(\\.cn)?$", service)) || can(regex("^[a-z0-9-]+(\\.[a-z0-9-]+)*$", service)) && !can(regex("amazonaws|\\.(com|cn|aws)$", service))]))])}."
+  }
+
+  validation {
+    condition     = alltrue([for entry in values(var.aws_services) : length(entry.actions) > 0 && alltrue([for action in entry.actions : can(regex("^(\\*|kms:[A-Za-z0-9*?]+)$", action))])])
+    error_message = "aws_services[*].actions must hold at least one action: kms:<name>, with * where you want it, or * alone. Invalid keys: ${join(", ", [for key, entry in var.aws_services : key if !(length(entry.actions) > 0 && alltrue([for action in entry.actions : can(regex("^(\\*|kms:[A-Za-z0-9*?]+)$", action))]))])}."
+  }
+
+  validation {
+    condition     = alltrue([for entry in values(var.aws_services) : length(entry.resources) > 0 && alltrue([for resource in entry.resources : can(regex("^(\\*|arn:[a-z*-]+:kms:[a-z0-9*?-]*:[0-9*?]*:.+)$", resource))])])
+    error_message = "aws_services[*].resources must hold at least one * or KMS ARN, which may have a *. Invalid keys: ${join(", ", [for key, entry in var.aws_services : key if !(length(entry.resources) > 0 && alltrue([for resource in entry.resources : can(regex("^(\\*|arn:[a-z*-]+:kms:[a-z0-9*?-]*:[0-9*?]*:.+)$", resource))]))])}."
+  }
+
+  validation {
+    condition     = alltrue([for entry in values(var.aws_services) : alltrue([for condition in entry.conditions : can(regex("^((ForAllValues|ForAnyValue):)?[A-Za-z]+$", condition.test)) && can(regex("^[A-Za-z0-9-]+:.+$", condition.variable)) && length(condition.values) > 0]) && length(distinct([for condition in entry.conditions : "${condition.test} ${lower(condition.variable)}"])) == length(entry.conditions)])
+    error_message = "aws_services[*].conditions need a test such as StringEquals, a variable such as aws:SourceAccount and at least one value, and each test and variable pair may appear once. Invalid keys: ${join(", ", [for key, entry in var.aws_services : key if !(alltrue([for condition in entry.conditions : can(regex("^((ForAllValues|ForAnyValue):)?[A-Za-z]+$", condition.test)) && can(regex("^[A-Za-z0-9-]+:.+$", condition.variable)) && length(condition.values) > 0]) && length(distinct([for condition in entry.conditions : "${condition.test} ${lower(condition.variable)}"])) == length(entry.conditions))])}."
+  }
+}
+
 variable "key_policy_statements" {
   description = "Map of stable label to an extra key policy statement, rendered with Sid Custom-<label>. For what the other principal inputs cannot express: other accounts, IAM users, custom actions, custom conditions, Deny. principals maps AWS or Service to a list. Resource is always this key. include_replicas = false keeps the statement off replica keys."
   type = map(object({

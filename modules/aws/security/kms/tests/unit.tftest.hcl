@@ -11,7 +11,8 @@ mock_provider "aws" {
 
   mock_data "aws_partition" {
     defaults = {
-      partition = "aws"
+      partition  = "aws"
+      dns_suffix = "amazonaws.com"
     }
   }
 
@@ -1101,6 +1102,7 @@ run "null_inputs" {
     decrypt_only_arns                  = null
     grant_user_arns                    = null
     service_principals                 = null
+    aws_services                       = null
     key_policy_statements              = null
     grants = {
       reader = {
@@ -1172,6 +1174,320 @@ run "china_partition" {
   }
 }
 
+run "aws_services_defaults" {
+  command = plan
+
+  variables {
+    aws_services = {
+      app = { services = ["sns", "events", "delivery.logs", "logs", "s3.ap-east-1.amazonaws.com", "ec2.amazonaws.com.cn", "sns.amazonaws.com"] }
+    }
+  }
+
+  assert {
+    condition     = [for s in jsondecode(aws_kms_key_policy.this.policy).Statement : s if s.Sid == "AwsService-app"][0].Principal.Service == ["sns.amazonaws.com", "events.amazonaws.com", "delivery.logs.amazonaws.com", "logs.us-east-1.amazonaws.com", "s3.ap-east-1.amazonaws.com", "ec2.amazonaws.com.cn"]
+    error_message = "Short names must be completed, logs must get the Region, full principals must stay, and a service must appear once."
+  }
+
+  assert {
+    condition = (
+      [for s in jsondecode(aws_kms_key_policy.this.policy).Statement : s if s.Sid == "AwsService-app"][0].Effect == "Allow" &&
+      [for s in jsondecode(aws_kms_key_policy.this.policy).Statement : s if s.Sid == "AwsService-app"][0].Action == ["kms:Decrypt", "kms:DescribeKey", "kms:Encrypt", "kms:GenerateDataKey*", "kms:ReEncrypt*"] &&
+      [for s in jsondecode(aws_kms_key_policy.this.policy).Statement : s if s.Sid == "AwsService-app"][0].Resource == ["*"] &&
+      !can([for s in jsondecode(aws_kms_key_policy.this.policy).Statement : s if s.Sid == "AwsService-app"][0].Condition)
+    )
+    error_message = "Only services is required: the actions for encrypting and decrypting, this key, and no condition."
+  }
+
+  assert {
+    condition     = length(jsondecode(aws_kms_key_policy.this.policy).Statement) == 2
+    error_message = "One entry must make one statement."
+  }
+}
+
+run "aws_services_wildcards_and_conditions" {
+  command = plan
+
+  variables {
+    aws_services = {
+      any = { services = ["sns"], actions = ["*"] }
+      kms = { services = ["sns"], actions = ["kms:*", "kms:Generate*", "kms:CreateGrant"], resources = ["*", "arn:aws:kms:*:111122223333:key/*"] }
+      limited = {
+        services = ["s3"]
+        conditions = [
+          { test = "StringEquals", variable = "aws:SourceAccount", values = ["111122223333"] },
+          { test = "StringEquals", variable = "aws:SourceOrgID", values = ["o-a1b2c3d4e5"] },
+          { test = "ArnLike", variable = "aws:SourceArn", values = ["arn:aws:s3:::orders-*"] },
+        ]
+      }
+    }
+    service_principals = {
+      limited = { service = "sns.amazonaws.com", actions = ["kms:Decrypt"], source_accounts = ["111122223333"] }
+    }
+  }
+
+  assert {
+    condition     = [for s in jsondecode(aws_kms_key_policy.this.policy).Statement : s if s.Sid == "AwsService-any"][0].Action == ["*"] && [for s in jsondecode(aws_kms_key_policy.this.policy).Statement : s if s.Sid == "AwsService-kms"][0].Action == ["kms:*", "kms:Generate*", "kms:CreateGrant"]
+    error_message = "Wildcards and kms:CreateGrant must reach the policy as written."
+  }
+
+  assert {
+    condition     = [for s in jsondecode(aws_kms_key_policy.this.policy).Statement : s if s.Sid == "AwsService-kms"][0].Resource == ["*", "arn:aws:kms:*:111122223333:key/*"]
+    error_message = "Resources must reach the policy as written."
+  }
+
+  assert {
+    condition = (
+      [for s in jsondecode(aws_kms_key_policy.this.policy).Statement : s if s.Sid == "AwsService-limited"][0].Condition.StringEquals["aws:SourceAccount"] == ["111122223333"] &&
+      [for s in jsondecode(aws_kms_key_policy.this.policy).Statement : s if s.Sid == "AwsService-limited"][0].Condition.StringEquals["aws:SourceOrgID"] == ["o-a1b2c3d4e5"] &&
+      [for s in jsondecode(aws_kms_key_policy.this.policy).Statement : s if s.Sid == "AwsService-limited"][0].Condition.ArnLike["aws:SourceArn"] == ["arn:aws:s3:::orders-*"]
+    )
+    error_message = "Every condition must reach the policy, also two with the same test."
+  }
+
+  assert {
+    condition     = length(distinct(jsondecode(aws_kms_key_policy.this.policy).Statement[*].Sid)) == 5
+    error_message = "The same label in service_principals must not give the same Sid."
+  }
+}
+
+run "aws_services_replicas" {
+  command = apply
+
+  variables {
+    multi_region = true
+    aws_services = {
+      everywhere   = { services = ["logs", "sns"] }
+      primary-only = { services = ["s3"], include_replicas = false }
+    }
+    replicas = { dr = { region = "us-west-2", service_principals = {} } }
+  }
+
+  assert {
+    condition     = [for s in jsondecode(aws_kms_key_policy.this.policy).Statement : s if s.Sid == "AwsService-everywhere"][0].Principal.Service == ["logs.us-east-1.amazonaws.com", "sns.amazonaws.com"] && length(jsondecode(aws_kms_key_policy.this.policy).Statement) == 3
+    error_message = "The primary key must have both entries, with its own Region for logs."
+  }
+
+  assert {
+    condition     = [for s in jsondecode(aws_kms_replica_key.this["dr"].policy).Statement : s if s.Sid == "AwsService-everywhere"][0].Principal.Service == ["logs.us-west-2.amazonaws.com", "sns.amazonaws.com"]
+    error_message = "logs on a replica must be the principal of the Region of the replica."
+  }
+
+  assert {
+    condition     = length(jsondecode(aws_kms_replica_key.this["dr"].policy).Statement) == 2
+    error_message = "include_replicas = false must keep the entry off the replica."
+  }
+}
+
+run "aws_services_null_fields" {
+  command = plan
+
+  variables {
+    aws_services = { app = { services = ["sns"], actions = null, resources = null, conditions = null, include_replicas = null } }
+  }
+
+  assert {
+    condition     = length([for s in jsondecode(aws_kms_key_policy.this.policy).Statement : s if s.Sid == "AwsService-app"][0].Action) == 5 && [for s in jsondecode(aws_kms_key_policy.this.policy).Statement : s if s.Sid == "AwsService-app"][0].Resource == ["*"] && !can([for s in jsondecode(aws_kms_key_policy.this.policy).Statement : s if s.Sid == "AwsService-app"][0].Condition)
+    error_message = "A null field must behave like a field that is not set."
+  }
+}
+
+run "aws_services_china" {
+  command = plan
+
+  override_data {
+    target = data.aws_partition.current
+    values = { partition = "aws-cn", dns_suffix = "amazonaws.com.cn" }
+  }
+
+  override_data {
+    target = data.aws_region.current
+    values = { region = "cn-north-1" }
+  }
+
+  variables {
+    aws_services = { app = { services = ["logs", "sns"] } }
+  }
+
+  assert {
+    condition     = [for s in jsondecode(aws_kms_key_policy.this.policy).Statement : s if s.Sid == "AwsService-app"][0].Principal.Service == ["logs.cn-north-1.amazonaws.com.cn", "sns.amazonaws.com"]
+    error_message = "In China logs must have the ending of the partition."
+  }
+}
+
+run "aws_services_bad_key_fails" {
+  command = plan
+
+  variables {
+    aws_services = {
+      "my app" = { services = ["sns"] }
+    }
+  }
+
+  expect_failures = [var.aws_services]
+}
+
+run "aws_services_no_services_fails" {
+  command = plan
+
+  variables {
+    aws_services = {
+      app = { services = [] }
+    }
+  }
+
+  expect_failures = [var.aws_services]
+}
+
+run "aws_services_star_service_fails" {
+  command = plan
+
+  variables {
+    aws_services = {
+      app = { services = ["*"] }
+    }
+  }
+
+  expect_failures = [var.aws_services]
+}
+
+run "aws_services_upper_case_service_fails" {
+  command = plan
+
+  variables {
+    aws_services = {
+      app = { services = ["SNS"] }
+    }
+  }
+
+  expect_failures = [var.aws_services]
+}
+
+run "aws_services_misspelled_principal_fails" {
+  command = plan
+
+  variables {
+    aws_services = {
+      app = { services = ["sns.amazonaws.con"] }
+    }
+  }
+
+  expect_failures = [var.aws_services]
+}
+
+run "aws_services_wrong_domain_fails" {
+  command = plan
+
+  variables {
+    aws_services = {
+      app = { services = ["sns.amazon.com"] }
+    }
+  }
+
+  expect_failures = [var.aws_services]
+}
+
+run "aws_services_no_actions_fails" {
+  command = plan
+
+  variables {
+    aws_services = {
+      app = { services = ["sns"], actions = [] }
+    }
+  }
+
+  expect_failures = [var.aws_services]
+}
+
+run "aws_services_other_service_action_fails" {
+  command = plan
+
+  variables {
+    aws_services = {
+      app = { services = ["sns"], actions = ["s3:GetObject"] }
+    }
+  }
+
+  expect_failures = [var.aws_services]
+}
+
+run "aws_services_no_resources_fails" {
+  command = plan
+
+  variables {
+    aws_services = {
+      app = { services = ["sns"], resources = [] }
+    }
+  }
+
+  expect_failures = [var.aws_services]
+}
+
+run "aws_services_other_service_resource_fails" {
+  command = plan
+
+  variables {
+    aws_services = {
+      app = { services = ["sns"], resources = ["arn:aws:s3:::orders"] }
+    }
+  }
+
+  expect_failures = [var.aws_services]
+}
+
+run "aws_services_empty_condition_fails" {
+  command = plan
+
+  variables {
+    aws_services = {
+      app = { services = ["sns"], conditions = [{ test = "StringEquals", variable = "aws:SourceAccount", values = [] }] }
+    }
+  }
+
+  expect_failures = [var.aws_services]
+}
+
+run "aws_services_bad_condition_test_fails" {
+  command = plan
+
+  variables {
+    aws_services = {
+      app = { services = ["sns"], conditions = [{ test = "", variable = "aws:SourceAccount", values = ["111122223333"] }] }
+    }
+  }
+
+  expect_failures = [var.aws_services]
+}
+
+run "aws_services_bad_condition_variable_fails" {
+  command = plan
+
+  variables {
+    aws_services = {
+      app = { services = ["sns"], conditions = [{ test = "StringEquals", variable = "SourceAccount", values = ["111122223333"] }] }
+    }
+  }
+
+  expect_failures = [var.aws_services]
+}
+
+run "aws_services_duplicate_condition_fails" {
+  command = plan
+
+  variables {
+    aws_services = {
+      app = {
+        services = ["sns"]
+        conditions = [
+          { test = "StringEquals", variable = "aws:SourceAccount", values = ["111122223333"] },
+          { test = "StringEquals", variable = "aws:sourceaccount", values = ["444455556666"] },
+        ]
+      }
+    }
+  }
+
+  expect_failures = [var.aws_services]
+}
+
 run "options_on" {
   command   = apply
   state_key = "on_off"
@@ -1180,6 +1496,7 @@ run "options_on" {
     multi_region       = true
     administrator_arns = ["arn:aws:iam::111122223333:role/kms-admin"]
     replicas           = { dr = { region = "us-west-2" } }
+    aws_services       = { app = { services = ["sns"] } }
     key_policy_statements = {
       partner = { principals = { AWS = ["444455556666"] }, actions = ["kms:Decrypt"] }
     }
@@ -1192,8 +1509,8 @@ run "options_on" {
   }
 
   assert {
-    condition     = length(aws_kms_replica_key.this) == 1 && length(aws_kms_grant.this) == 1 && length(jsondecode(aws_kms_key_policy.this.policy).Statement) == 3
-    error_message = "The replica, the grant, the administrator statement and the statement for another account must exist."
+    condition     = length(aws_kms_replica_key.this) == 1 && length(aws_kms_grant.this) == 1 && length(jsondecode(aws_kms_key_policy.this.policy).Statement) == 4
+    error_message = "The replica, the grant, the administrator statement, the statement for a service and the statement for another account must exist."
   }
 }
 

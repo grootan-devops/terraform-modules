@@ -221,6 +221,38 @@ locals {
     ])
   }
 
+  key_regions = merge(
+    { primary = data.aws_region.current.region },
+    { for key, replica in var.replicas : key => replica.region },
+  )
+
+  aws_service_statements = {
+    for scope, region in local.key_regions : scope => [
+      for key, entry in var.aws_services : merge(
+        {
+          Sid    = "AwsService-${key}"
+          Effect = "Allow"
+          Principal = {
+            Service = distinct([
+              for service in entry.services :
+              service == "logs" ? "logs.${region}.${data.aws_partition.current.dns_suffix}" :
+              can(regex("\\.amazonaws\\.com(\\.cn)?$", service)) ? service : "${service}.amazonaws.com"
+            ])
+          }
+          Action   = entry.actions
+          Resource = entry.resources
+        },
+        length(entry.conditions) > 0 ? {
+          Condition = {
+            for test in distinct(entry.conditions[*].test) : test => {
+              for condition in entry.conditions : condition.variable => condition.values if condition.test == test
+            }
+          }
+        } : {},
+      ) if scope == "primary" || entry.include_replicas
+    ]
+  }
+
   custom_statements = {
     for key, statement in var.key_policy_statements : key => merge(
       {
@@ -245,6 +277,7 @@ locals {
     Statement = concat(
       local.principal_statements,
       local.service_statements["primary"],
+      local.aws_service_statements["primary"],
       values(local.custom_statements),
     )
   })
@@ -255,6 +288,7 @@ locals {
       Statement = concat(
         local.principal_statements,
         local.service_statements[key],
+        local.aws_service_statements[key],
         [for name, statement in local.custom_statements : statement if var.key_policy_statements[name].include_replicas],
       )
     })

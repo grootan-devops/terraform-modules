@@ -65,6 +65,26 @@ module "kms" {
     }
   }
 
+  aws_services = {
+    alerts = {
+      services   = ["events"]
+      conditions = [{ test = "StringEquals", variable = "kms:EncryptionContext:aws:sns:topicArn", values = ["arn:aws:sns:us-east-1:${data.aws_caller_identity.current.account_id}:orders-prod-key-alerts"] }]
+    }
+
+    logs = {
+      services   = ["logs"]
+      conditions = [{ test = "ArnLike", variable = "kms:EncryptionContext:aws:logs:arn", values = ["arn:aws:logs:*:${data.aws_caller_identity.current.account_id}:log-group:*"] }]
+    }
+
+    files-and-schedules = {
+      services         = ["s3", "scheduler.amazonaws.com"]
+      actions          = ["kms:Decrypt", "kms:GenerateDataKey*"]
+      resources        = ["*"]
+      conditions       = [{ test = "StringEquals", variable = "aws:SourceAccount", values = [data.aws_caller_identity.current.account_id] }]
+      include_replicas = false
+    }
+  }
+
   key_policy_statements = {
     org-decrypt = {
       principals = { AWS = ["*"] }
