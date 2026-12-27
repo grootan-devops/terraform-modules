@@ -12,4 +12,7 @@ locals {
   deploy_role_arn = null
 
   people_ready = false
+
+  # AWS Backup has other services in other Regions. When a plan wants to remove a name, add it. When the apply names one, set it to null.
+  backup_services = { Timestream = true }
 }

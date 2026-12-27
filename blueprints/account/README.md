@@ -80,7 +80,7 @@ Some services have settings that exist once for an account and Region. Name in `
 | `ai` | A log of each call of a model in Bedrock: who, which model, question and answer. **They can hold personal data**, so they stay 7 days | By size |
 
 `data_lake = true` sets up the catalog for tables in S3. With `lake_admin_arns` in `env.hcl` **Lake Formation decides who sees which table and column, and every job then
-needs a grant**: turn it on before the first lake, as [`online-shop`](../online-shop/README.md) needs it. `lake_key_arns` has the key of each lake.
+needs a grant**: turn it on before the first lake, as [`online-shop`](../online-shop/README.md) needs it. Jobs of Glue may then read whole tables that they have a grant for. `lake_key_arns` has the key of each lake.
 
 ## What differs
 

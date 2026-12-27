@@ -56,6 +56,7 @@ module "backup" {
   application  = var.application
   environment  = var.environment
   name         = "company"
+  services     = var.backup_services
   organization = { cross_account_backup = true }
 
   depends_on = [module.organization]

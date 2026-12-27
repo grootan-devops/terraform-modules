@@ -79,6 +79,7 @@ module "backup" {
   application = var.application
   environment = var.environment
   name        = "account"
+  services    = var.backup_services
 }
 
 module "catalog_key" {
@@ -99,7 +100,7 @@ module "data_catalog" {
   name        = "account"
   kms_key_arn = module.catalog_key[0].arn
 
-  lake_formation = local.guarded_lake ? { admins = var.lake_admin_arns } : null
+  lake_formation = local.guarded_lake ? { admins = var.lake_admin_arns, full_table_access_engines = true } : null
 }
 
 module "inventory" {

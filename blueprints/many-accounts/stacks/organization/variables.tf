@@ -32,3 +32,8 @@ variable "people_ready" {
   type        = bool
   nullable    = false
 }
+
+variable "backup_services" {
+  description = "Services of AWS Backup by name, on top of the list of the module: true turns one on, null leaves one out that this Region lacks."
+  type        = map(bool)
+}

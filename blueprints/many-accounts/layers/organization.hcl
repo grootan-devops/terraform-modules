@@ -11,4 +11,6 @@ inputs = {
   account_emails = local.project.account_emails
   regions        = [local.project.home_region, local.project.second_region]
   people_ready   = local.env.people_ready
+
+  backup_services = local.env.backup_services
 }

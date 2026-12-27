@@ -24,6 +24,9 @@ locals {
   lake_admin_arns = []
   lake_key_arns   = {}
 
+  # AWS Backup has other services in other Regions. When a plan wants to remove a name, add it. When the apply names one, set it to null.
+  backup_services = { Timestream = true }
+
   # More that costs by use: detective, macie.
   watch                = ["cloudtrail", "config", "guardduty", "inspector", "security-hub"]
   record_changes_every = "change"

@@ -4,6 +4,7 @@ run "every_choice" {
   state_key = "every_choice"
 
   variables {
+    backup_services = { Timestream = true, DSQL = null }
     application     = "gate"
     environment     = "prod"
     account_alias   = "every-choice"
