@@ -18,6 +18,8 @@ its other ones are, and use the check of that project.
    - `sets logs.retention, which log-group does not have` means a wrong field name. Terraform itself drops such a field without a message, and the default stays. Take the name
      from the README of the module, never from memory.
    - `Invalid for_each argument` or `Invalid count argument`, "cannot be determined until apply", is a [bug of the module](../SKILL.md#report-to-devops). No `-target`.
+   - **Small files or items that belong to the infrastructure**, such as settings, rules or a mapping: `files` of `storage/s3/standard` and `items` of `database/dynamodb`, and no script. Never
+     secrets, because they would be in the state, and never data that the app changes: the next apply writes the old value again.
 5. **Rights:** an output that ends with `_policy_json` goes to `inline_policies` of the role that needs it.
 6. **Key:** read "Key policy" in its README. The KMS key of the layer must allow the AWS service, and a module that sends into something encrypted needs that key too, such as
    `target_kms_key_arns` of a bus. The check finds a role without any key and a log group that the key does not allow, and nothing else of this kind.

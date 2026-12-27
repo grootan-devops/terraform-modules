@@ -724,7 +724,10 @@ def main(argv: Optional[List[str]] = None) -> int:
         return 0
     if args.command == "fit":
         starts = fit(args.library, args.modules)
-        for name, has, add, remove in starts[:3]:
+        # The one with the most of the wanted modules is worth a look, also when much must go from it.
+        most = max(starts, key=lambda start: len(start[1]), default=None)
+        shown = starts[:3] + ([most] if most and most[1] and all(len(start[1]) < len(most[1]) for start in starts[:3]) else [])
+        for name, has, add, remove in shown:
             print(f"{name}\n  has: {', '.join(has) or 'only keys and alarms'}\n  add: {', '.join(add) or 'nothing'}\n  take away: {', '.join(remove) or 'nothing'}")
         places = wired_in(args.library, starts[0][2]) if starts else {}
         if places:

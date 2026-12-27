@@ -79,11 +79,11 @@ python3 scripts/catalog.py --library <library> code database/rds/aurora --input 
 | Take from | What | Why |
 | --- | --- | --- |
 | The **blueprint** | The call, how it is connected, its key policy, variables, and the values of each environment | It works together with the other modules, and is checked for dev to prod |
-| The **example** of the module, `examples/main.tf` | A feature that the need asks for and no blueprint has | It shows nearly every feature of one module, checked too |
+| The **example** of the module, `examples/main.tf` | A feature that the need asks for and no blueprint has | It shows every input of one module, checked too |
 | The **README** of the module | What an input means, limits, "Key policy", "Connects to", and what neither of them has | It decides when they differ |
 
 Read the example before you say that a module cannot do something. **Never copy an example as a whole:** it turns on everything, for one invented prod.
-Leave out its features that nobody asked for, its `provider` blocks, and every fixed name, account, Region and ARN. A module that no blueprint wires comes from its example.
+Leave out its features that nobody asked for, its `provider` blocks, and every fixed name, account, Region and ARN.
 
 Exit code 2 means that this release has no catalog: read the READMEs, and offer the user the newest release.
 
@@ -92,7 +92,8 @@ layout, the names and the states of a project that exists, unless the user asks 
 
 ## Report to DevOps
 
-For a bug, a missing input or output, or a service without a module. Write it ready to send:
+For a bug, a missing input or output, or a service without a module. **Is a setting of AWS missing?** Search its name in the README of the module first: it says what was left
+out on purpose, why, and what to take in its place. Then there is nothing to report, unless the need is a new one. Write it ready to send:
 
 ```markdown
 **Module:** <path>, release <version>

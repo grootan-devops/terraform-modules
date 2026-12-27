@@ -78,9 +78,10 @@ Work from what the developer needs, never from what a blueprint has.
    python3 scripts/catalog.py --library <library> fit <all modules that you need>
    ```
 
-   It names the nearest blueprint, what to add and what to **take away**, and in which stack of a blueprint the missing modules are wired already: [copy from there](../SKILL.md#5-look-things-up). `blank` has only keys, alarms and states: take it when the others have more to take away than they help. Read the
-   README of the blueprint too: it may solve the need in another way than you planned. One app of one team is one project, also when it needs parts of two blueprints. Two systems that live
-   apart are two projects.
+   It names the nearest blueprints and the one that has most of what you need, what to add and what to **take away**, and in which stack of a blueprint the missing modules are wired
+   already: [copy from there](../SKILL.md#5-look-things-up). `blank` has only keys, alarms and states: take it when the others have more to take away than they help. In `databases` you
+   take away with one word in `uses`, so a long list there is no work. Read the README of the blueprint too: it may solve the need in another way than you planned. One app of one team is
+   one project, also when it needs parts of two blueprints. Two systems that live apart are two projects.
 
 5. See how they fit:
 

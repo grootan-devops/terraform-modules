@@ -187,6 +187,17 @@ class CatalogTests(unittest.TestCase):
         self.assertIn("  blueprints/worker/stacks/app: integration/sqs", text, "blank is the nearest, and worker shows how the queue is wired")
         self.assertNotIn("wired in", self.ask("fit", "integration/sqs", "compute/app")[1])
 
+    def test_a_blueprint_with_all_that_is_needed_is_always_shown(self):
+        source = 'module "%s" {\n  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/%s?ref=<version>"\n}\n'
+        for blueprint, modules in (("a", ["one"]), ("b", ["one"]), ("c", ["one"]), ("whole", ["integration/sqs", "one", "two", "three"])):
+            path = self.library / "blueprints" / blueprint
+            (path / "stacks/app").mkdir(parents=True)
+            (path / "project.hcl").write_text("locals {\n}\n")
+            (path / "stacks/app/main.tf").write_text("".join(source % (f"m{i}", name) for i, name in enumerate(modules)))
+        text = self.ask("fit", "integration/sqs")[1]
+        self.assertEqual([line for line in text.splitlines() if line and not line.startswith((" ", "What"))], ["a", "b", "c", "whole"])
+        self.assertNotIn("whole\n", self.ask("fit", "compute/app")[1], "nobody has it, so the three nearest are enough")
+
     def write_code(self):
         """A queue that a blueprint wires, and its example with one more input."""
         call = 'module "jobs" {\n  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/integration/sqs?ref=<version>"\n\n%s}\n'

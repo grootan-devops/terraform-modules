@@ -45,15 +45,16 @@ Always read `docs/module-standard/README.md` (who owns which rule) and `10-check
 1. **Scope.** Check that no other module creates the resource, and that nothing is retired: file 09 section 8a. Prefer
    few, simple modules. If the service is retired, stop and report it.
 2. **Facts.** List every argument of every resource from the provider docs, and the limits, principals and condition
-   keys from the AWS docs.
+   keys from the AWS docs. Each argument becomes an input or a fixed value, or the README says why not: `docs/arguments.md`.
+   `python3 -B tests/arguments.py modules/aws/<family>/<module>` lists what is open. It needs the provider, but no AWS login.
 3. **Code.** Follow file 08 section 8.8 for the files and file 13 for the code.
 4. **Unit tests.** Cover every case in file 07. Then disable a validation or remove an argument in a scratch copy, and
    check that a test fails.
-5. **Sandbox test.** Write it, and run only `terraform validate -test-directory=tests/sandbox` in the scratch copy.
-6. **Example.** `examples/main.tf` is the only one: every main feature, and the modules it needs, such as the key, role
+5. **Sandbox test.** Write it, with each new input that AWS can refuse, and run only `terraform validate -test-directory=tests/sandbox` in the scratch copy.
+6. **Example.** `examples/main.tf` is the only one: every input, and the modules it needs, such as the key, role
    and topic. List what cannot be combined in the README. The gate applies it with mock answers.
 7. **README.** Follow file 11, first the contract: At a glance, Connects to, Values by environment. Then run
-   `python3 tests/catalog.py --write`. Use short sentences and plain words. The README shows the same code as the example.
+   `python3 tests/catalog.py --write`. Use short sentences and plain words. The README links to the example and never repeats it.
 8. **Shared files.** Update the root `CHANGELOG.md` (a module has none), the README of the group, `docs/repository-layout.md` and `TODO.md` where
    the change affects them. Search the repository for the old name after you rename or remove something.
 9. **Gate.** Run it for the module you changed, not for all modules:
