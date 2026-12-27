@@ -46,8 +46,10 @@ alerts of the database need, and turns on Aurora DSQL in AWS Backup. Take a Regi
 3. `cd ../data && terragrunt apply`. Then turn on point-in-time recovery, which Terraform cannot do yet:
 
    ```bash
-   aws dsql update-cluster --identifier <database_id> --recovery-period-in-days 7
+   aws dsql update-cluster --identifier <database_id> --recovery-period-in-days <days>
    ```
+
+   Do it **in every environment**. Take the same days as `keep_days` in `env.hcl`: 1 in dev, 7 in uat, 14 in preprod, 35 in prod.
 
 4. `cd ../api && terragrunt apply`. Both functions have a starter that answers with an error. Release your code, first `migrate`, and start
    it: see [`compute/lambda`](../../modules/aws/compute/lambda/README.md). Then release `api`.

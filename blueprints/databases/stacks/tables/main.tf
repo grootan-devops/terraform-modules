@@ -59,11 +59,10 @@ module "wide_tables" {
 
   tables = {
     for name, table in var.wide_tables : name => {
-      columns                = table.columns
-      partition_key          = table.partition_key
-      clustering_key         = table.clustering_key
-      ttl                    = table.ttl_seconds == null ? null : { default_seconds = table.ttl_seconds }
-      point_in_time_recovery = var.protect_data
+      columns        = table.columns
+      partition_key  = table.partition_key
+      clustering_key = table.clustering_key
+      ttl            = table.ttl_seconds == null ? null : { default_seconds = table.ttl_seconds }
     }
   }
 

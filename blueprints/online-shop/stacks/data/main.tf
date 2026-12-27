@@ -11,7 +11,8 @@ locals {
   base_name  = "${var.application}-${var.environment}"
 
   # With the environment in it, because one account may have several environments.
-  backup_tag = { Backup = "${local.base_name}-daily" }
+  backup_tag        = { Backup = "${local.base_name}-daily" }
+  bucket_backup_tag = { Backup = "${local.base_name}-buckets" }
 
   supplier_api = "https://suppliers.${var.domain_name}"
 
@@ -150,11 +151,13 @@ module "invoices" {
   application   = var.application
   environment   = var.environment
   name          = "invoices"
-  tags          = { PersonalData = "yes" }
+  tags          = merge(local.bucket_backup_tag, { PersonalData = "yes" })
   kms_key_arn   = module.key.arn
   force_destroy = !var.protect
   retention     = { delete_old_versions_after_days = var.old_file_versions_days }
-  backup        = { plan_id = module.backup.plan_ids["daily"], role_arn = module.backup.role_arn }
+
+  # Without these events the backup of the bucket misses all new files.
+  notifications = { eventbridge = true }
 }
 
 module "files" {
@@ -421,9 +424,16 @@ module "backup" {
   lock        = var.protect ? { min_days = 1 } : null
 
   plans = {
+    # The databases have their own point-in-time recovery. This is one more backup each day.
     daily = {
-      schedules = { daily = { keep_days = var.backup_days } }
+      schedules = { daily = { keep_days = var.backup_days, continuous = false } }
       resources = { tags = local.backup_tag }
+    }
+
+    # Back to any second of these days.
+    buckets = {
+      schedules = { daily = { keep_days = var.backup_days, continuous = true } }
+      resources = { tags = local.bucket_backup_tag }
     }
   }
 

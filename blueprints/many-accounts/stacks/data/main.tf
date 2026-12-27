@@ -83,6 +83,9 @@ module "pictures" {
   force_destroy     = !var.protect
   policy_statements = local.through_access_point
 
+  # Without these events the backup of the bucket misses all new files.
+  notifications = { eventbridge = true }
+
   replication = {
     for region, copy in local.copies : "second" => {
       bucket_arn     = module.pictures_second[0].ready.arn
@@ -139,9 +142,10 @@ module "backup" {
   include_s3  = true
 
   # Another account, in both Regions: who breaks into this account cannot delete these copies.
+  # Here the pictures can go back to any second. A copy goes back only to its own time.
   plans = {
     daily = {
-      schedules = { daily = { keep_days = var.backup_days, copy_to = { for name, arn in var.copy_vault_arns : name => { vault_arn = arn } } } }
+      schedules = { daily = { keep_days = var.backup_days, continuous = true, copy_to = { for name, arn in var.copy_vault_arns : name => { vault_arn = arn } } } }
       resources = { tags = local.backup_tag }
     }
   }

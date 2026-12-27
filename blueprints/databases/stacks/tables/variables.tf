@@ -58,13 +58,13 @@ variable "items_cache" {
 }
 
 variable "backup_days" {
-  description = "Days that you can go back with items, 1 to 35. In Keyspaces it is always 35."
+  description = "Days that you can go back with items, 1 to 35. For wide-tables it is always 35."
   type        = number
   nullable    = false
 }
 
 variable "protect_data" {
-  description = "Refuse to delete the table items, and keep a backup of wide-tables. false only where the data may go."
+  description = "Refuse to delete the table items. false only where the data may go."
   type        = bool
   nullable    = false
 }

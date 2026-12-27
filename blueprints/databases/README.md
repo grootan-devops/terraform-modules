@@ -126,7 +126,7 @@ The network has no internet gateway and no NAT. Apps reach S3, and DynamoDB with
 `project.hcl`, such as `ecr.api` and `ecr.dkr` for containers. Each one costs by the hour in each zone. Do your apps call partners? Then add a tier `public`, `nat` and a rule in
 the group `apps`, as [`web-app`](../web-app/README.md) has them. The databases stay isolated.
 
-**Apps in another network** need a connection, such as [`network/transit-gateway`](../../modules/aws/network/transit-gateway/README.md), and a rule with their range in the group of the database.
+**Apps in another network** need a connection, such as [`network/transit-gateway/hub`](../../modules/aws/network/transit-gateway/hub/README.md), and a rule with their range in the group of the database.
 
 ## What differs
 
@@ -134,7 +134,8 @@ Only what is in `env.hcl`: [dev](envs/dev/env.hcl), [uat](envs/uat/env.hcl), [pr
 [prod](envs/prod/env.hcl). That is the number of zones, the size and copies of each database, how long logs and backups stay, alarms, and
 `protect` (only dev can be destroyed).
 
-**The same everywhere:** encryption with your keys, TLS, IAM login, security groups, isolated subnets, logs of the databases, audit logs and flow logs.
+**The same everywhere:** encryption with your keys, TLS, IAM login, security groups, isolated subnets, logs of the databases, audit logs and flow logs. **Point-in-time recovery is on everywhere**
+for `postgres`, `documents`, `graph`, `items` and `wide-tables`; dev only keeps fewer days, except `wide-tables`, where it is always 35.
 
 - **The cache of `items` is encrypted with a key of AWS.** DAX takes no other. The table behind it has your key.
 - `documents` stays at version 5.0.0, because there the login with a role is sure to work. The pages of AWS do not agree about 8.0.
