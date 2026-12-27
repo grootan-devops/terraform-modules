@@ -126,7 +126,7 @@ module "names" {
 
 module "shared_apps" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/vpc-endpoint?ref=<version>"
-  count  = var.shared_apps_arn == null ? 0 : 1
+  count  = var.shared_apps == null ? 0 : 1
 
   application = var.application
   environment = var.environment
@@ -137,7 +137,7 @@ module "shared_apps" {
   endpoints = {
     apps = {
       type               = "ServiceNetwork"
-      service_network    = { arn = var.shared_apps_arn }
+      service_network    = { arn = var.shared_apps.arn }
       security_group_ids = { apps = module.shared_apps_group[0].id }
       private_dns        = { enabled = true }
     }
@@ -234,7 +234,7 @@ module "database_group" {
 
 module "shared_apps_group" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/security-group?ref=<version>"
-  count  = var.shared_apps_arn == null ? 0 : 1
+  count  = var.shared_apps == null ? 0 : 1
 
   application = var.application
   environment = var.environment

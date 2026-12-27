@@ -69,9 +69,9 @@ variable "dns_profile_id" {
   nullable    = false
 }
 
-variable "shared_apps_arn" {
+variable "shared_apps" {
   description = "Network of the shared apps, in the network account. Null where this Region has none."
-  type        = string
+  type        = object({ arn = string })
   default     = null
 }
 

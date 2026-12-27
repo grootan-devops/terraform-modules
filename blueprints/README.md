@@ -20,6 +20,9 @@ as the account and the domain. Then follow the `README.md` in the new project. H
 | Tables and reports from files, every night | [`data-lake`](data-lake/README.md) | S3, S3 Tables, Glue, Athena, a pipeline, alarms |
 | An AI assistant that answers from your documents and uses your functions | [`ai-agent`](ai-agent/README.md) | Bedrock guardrail and knowledge base, AgentCore, S3, alarms |
 | A web app or API in containers with a SQL database and file uploads | [`web-app`](web-app/README.md) | VPC, load balancer with HTTPS and WAF, ECS on Fargate, Aurora PostgreSQL, S3, secrets, alarms |
+| A phone app and website with a GraphQL API, login, SQL database and admin page, without servers | [`mobile-app`](mobile-app/README.md) | Amplify, AppSync, Lambda, Aurora DSQL, Cognito, WAF, backups, alarms |
+| Private databases and a search that projects pick from | [`databases`](databases/README.md) | PostgreSQL with a proxy, DocumentDB, Neptune, MemoryDB, DynamoDB with DAX, Keyspaces, OpenSearch, private endpoints, alarms |
+| An inbox for documents that companies send by mail, with unsafe files opened in isolation | [`document-inbox`](document-inbox/README.md) | SES, Lambda and MicroVMs, S3, S3 Files, S3 Express, SQS, a VPC without internet, long-term logs, alarms |
 | **A whole company in AWS**, or parts of it: a shop with EKS, events, AI, search, reports, a VPN to a warehouse and all the security around it | [`online-shop`](online-shop/README.md) | 67 modules in 12 layers. Big and expensive: take it as an example, or take layers away |
 | Something that none of them fits | [`blank`](blank/README.md) | Only keys, a topic for alarms, states and environments. You add the modules |
 
@@ -30,9 +33,9 @@ These exist once, not for each environment:
 
 | You need | Blueprint | It has |
 | --- | --- | --- |
-| The base of each AWS account: settings, security services, zone, images, logins of pipelines. **Start here** | [`account`](account/README.md) | IAM, S3 and EC2 settings, CloudTrail, Config, GuardDuty, Inspector, Security Hub, Route 53, ECR |
+| The base of each AWS account: settings, security services, zone, images, logins of pipelines. **Start here** | [`account`](account/README.md) | IAM, S3, EC2, ECS and SMS settings, CloudTrail, Config, GuardDuty, Inspector, Security Hub, Route 53, ECR, users for programs outside AWS, license counters |
 | **Several accounts and Regions that work together:** one organization, a shared network, one place for logs and backups, and prod in two Regions | [`many-accounts`](many-accounts/README.md) | Organization, transit gateway, IPAM, RAM, VPC peering, VPC Lattice, PrivateLink, Aurora and DynamoDB in two Regions, Global Accelerator, Security Lake |
-| One firewall for the traffic of all VPCs | [`central-firewall`](central-firewall/README.md) | Transit gateway, AWS Network Firewall, one way to the internet |
+| One firewall for the traffic of all VPCs | [`central-firewall`](central-firewall/README.md) | Transit gateway, AWS Network Firewall, one way to the internet, copies of traffic for an inspection tool |
 
 **You need parts of two of them?** For one app of one team extend the nearest one with the stacks of the other: it stays one project. Two
 systems that live apart are two projects, **each with its own `--application`**, such as `shop-api` and `shop-jobs`: names and states start

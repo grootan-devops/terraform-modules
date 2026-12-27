@@ -48,7 +48,7 @@ inputs = {
   sink_arn       = dependency.watch.outputs.sink_arns[local.side]
 
   # The shared apps are only in the home Region: such a network ends at the border of its Region.
-  shared_apps_arn = local.side == "home" ? dependency.services.outputs.shared_apps.arn : null
+  shared_apps = local.side == "home" ? { arn = dependency.services.outputs.shared_apps.arn } : null
 
   network            = local.env.network
   company_cidr_block = local.project.address_plan.company

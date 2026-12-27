@@ -29,14 +29,20 @@ variable "main_region" {
 }
 
 variable "uses" {
-  description = "What the projects in this account use, and what must be set once for it: inventory finds every resource, zone-shifts tells when AWS moves traffic out of a zone, mail keeps the list of dead addresses, traces brings traces to CloudWatch, and ai logs each call of a model."
+  description = "What the projects in this account use, and what must be set once for it: inventory finds every resource, zone-shifts tells when AWS moves traffic out of a zone, containers fixes how AWS updates Fargate and what happens when logs cannot be sent, mail keeps the list of dead addresses, text-messages limits what SMS may cost, traces brings traces to CloudWatch, and ai logs each call of a model."
   type        = set(string)
   nullable    = false
 
   validation {
-    condition     = length(setsubtract(var.uses, ["ai", "inventory", "mail", "traces", "zone-shifts"])) == 0
-    error_message = "uses takes ai, inventory, mail, traces and zone-shifts. Got ${join(", ", var.uses)}."
+    condition     = length(setsubtract(var.uses, ["ai", "containers", "inventory", "mail", "text-messages", "traces", "zone-shifts"])) == 0
+    error_message = "uses takes ai, containers, inventory, mail, text-messages, traces and zone-shifts. Got ${join(", ", var.uses)}."
   }
+}
+
+variable "sms_monthly_limit" {
+  description = "Most US dollars a month for all SMS of this account and Region, with text-messages in uses. AWS refuses more than the quota of the account, which starts at 1."
+  type        = number
+  nullable    = false
 }
 
 variable "lake_admin_arns" {

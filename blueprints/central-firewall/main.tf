@@ -16,6 +16,12 @@ provider "aws" {
 locals {
   zones  = ["eu-central-1a", "eu-central-1b"]
   spokes = { orders = 1, billing = 2 }
+
+  # Copies all traffic of these network interfaces to the Network Load Balancer of your inspection tool. No interfaces means no copies: {}.
+  mirror = {
+    load_balancer_arn = "arn:aws:elasticloadbalancing:eu-central-1:111122223333:loadbalancer/net/inspection/0123456789abcdef"
+    interfaces        = { orders-api = "eni-0123456789abcdef0" }
+  }
 }
 
 module "hub" {
@@ -64,6 +70,11 @@ module "firewall_vpc" {
     firewall = {
       type        = "isolated"
       cidr_blocks = { eu-central-1a = "10.250.0.32/28", eu-central-1b = "10.250.0.48/28" }
+    }
+    # For the inspection tool of mirror. The copies reach it from the hub, without the firewall.
+    tools = {
+      type        = "isolated"
+      cidr_blocks = { eu-central-1a = "10.250.0.64/28", eu-central-1b = "10.250.0.80/28" }
     }
   }
 }
@@ -315,7 +326,46 @@ module "spoke_attachment" {
   }
 }
 
+module "mirror" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/traffic-mirror?ref=<version>"
+  count  = length(local.mirror.interfaces) == 0 ? 0 : 1
+
+  application = "platform"
+  environment = "prod"
+  name        = "inspection"
+
+  targets = { tool = { network_load_balancer_arn = local.mirror.load_balancer_arn } }
+
+  filters = {
+    all = {
+      ingress_rules = { all = { rule_number = 100, rule_action = "accept", source_cidr_block = "0.0.0.0/0", destination_cidr_block = "0.0.0.0/0" } }
+      egress_rules  = { all = { rule_number = 100, rule_action = "accept", source_cidr_block = "0.0.0.0/0", destination_cidr_block = "0.0.0.0/0" } }
+    }
+  }
+
+  sessions = {
+    for label, id in local.mirror.interfaces : label => {
+      network_interface_id = id
+      session_number       = 1
+      target               = "tool"
+      filter               = "all"
+      # The transit gateway drops packets above 8500 bytes, and each copy gets 54 bytes more.
+      packet_length = 8400
+    }
+  }
+}
+
 output "hub_id" {
   description = "ID of the transit gateway."
   value       = module.hub.id
+}
+
+output "firewall_vpc_id" {
+  description = "VPC of the firewall, for the inspection tool."
+  value       = module.firewall_vpc.id
+}
+
+output "tool_subnet_ids" {
+  description = "Subnets for the inspection tool and its Network Load Balancer."
+  value       = module.firewall_vpc.subnet_ids["tools"]
 }

@@ -12,4 +12,6 @@ inputs = {
   images                   = local.env.images
   image_reader_account_ids = local.env.image_reader_account_ids
   pipelines                = local.env.main_region ? local.env.pipelines : {}
+  outside_programs         = local.env.main_region ? local.env.outside_programs : {}
+  licenses                 = local.env.licenses
 }

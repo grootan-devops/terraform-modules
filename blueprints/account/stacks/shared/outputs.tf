@@ -21,3 +21,15 @@ output "pipeline_role_arns" {
   type        = map(string)
   value       = { for label, role in module.pipeline_role : label => role.arn }
 }
+
+output "outside_program_users" {
+  description = "User of each program outside AWS, by group and program. A person makes its key, never Terraform."
+  type        = map(string)
+  value       = { for label, user in module.outside_program : label => user.id }
+}
+
+output "license_arns" {
+  description = "Counter of each license, by label."
+  type        = map(string)
+  value       = merge(module.licenses[*].license_arns...)
+}

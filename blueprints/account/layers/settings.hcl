@@ -8,11 +8,12 @@ terraform {
 }
 
 inputs = {
-  account_alias   = local.env.account_alias
-  backup_services = local.env.backup_services
-  data_lake       = local.project.data_lake
-  uses            = local.project.uses
-  lake_admin_arns = local.env.lake_admin_arns
-  lake_key_arns   = local.env.lake_key_arns
-  main_region     = local.env.main_region
+  account_alias     = local.env.account_alias
+  backup_services   = local.env.backup_services
+  data_lake         = local.project.data_lake
+  uses              = local.project.uses
+  sms_monthly_limit = local.env.sms_monthly_limit
+  lake_admin_arns   = local.env.lake_admin_arns
+  lake_key_arns     = local.env.lake_key_arns
+  main_region       = local.env.main_region
 }

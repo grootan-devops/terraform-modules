@@ -13,6 +13,7 @@ locals {
   # The Glue catalog for tables in S3, Athena, Glue and Redshift.
   data_lake = false
 
-  # What the projects use, and what exists once for it. These two are free. mail, traces and ai cost by use: see the README.
+  # What the projects use, and what exists once for it. These two are free, and so is containers.
+  # mail, text-messages, traces and ai cost by use: see the README.
   uses = ["inventory", "zone-shifts"]
 }

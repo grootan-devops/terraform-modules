@@ -132,6 +132,30 @@ module "mail" {
   name        = "mail"
 }
 
+module "containers" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/account-settings/ecs?ref=<version>"
+  count  = contains(var.uses, "containers") ? 1 : 0
+
+  application = var.application
+  environment = var.environment
+  name        = "account"
+
+  # A week to see an update of Fargate coming, and an app that runs on when its logs cannot be sent.
+  fargate_update_wait_days = 7
+  default_log_mode         = "non-blocking"
+}
+
+module "text_messages" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/account-settings/sns?ref=<version>"
+  count  = contains(var.uses, "text-messages") ? 1 : 0
+
+  application         = var.application
+  environment         = var.environment
+  name                = "sms"
+  monthly_spend_limit = var.sms_monthly_limit
+  default_sms_type    = "Transactional"
+}
+
 module "traces" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/account-settings/cloudwatch?ref=<version>"
   count  = contains(var.uses, "traces") ? 1 : 0
