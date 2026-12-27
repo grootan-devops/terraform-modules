@@ -341,6 +341,13 @@ class RebuiltModuleStandardTests(unittest.TestCase):
             self.assertEqual(len(verify_modules.alert_key_errors(key(alarms + bad if bad is not loop else bad) + topic)), 1)
         self.assertEqual(verify_modules.alert_key_errors(key(loop)), [], "without a topic there is no alert")
 
+        def by_name(conditions):
+            return key(alarms).replace("service_principals", "aws_services", 1).replace(alarms, f'    alerts = {{\n      services   = ["sns", "events"]\n{conditions}    }}\n')
+
+        account = '      conditions = [{ test = "StringEquals", variable = "aws:SourceAccount", values = [local.account_id] }]\n'
+        self.assertEqual(verify_modules.alert_key_errors(by_name("") + topic), [])
+        self.assertEqual(len(verify_modules.alert_key_errors(by_name(account) + topic)), 1)
+
     def test_standard_requires_name_variable(self):
         self.add("variables.tf", 'variable "application" {}\nvariable "environment" {}\n')
         self.assertTrue(any("'name'" in item for item in self.findings()))

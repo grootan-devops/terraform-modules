@@ -204,11 +204,12 @@ def alert_key_errors(text):
         for entry in re.findall(r"(?s)(?:=|=>) \{\n((?:(?!\{\n).)*?)\n *\}", body):
             loop = re.search(rf'for \w+ in \[([^\]]*)\] : \w+ => \{{\n{re.escape(entry)}', body)
             events = "events.amazonaws.com" in entry or loop and '"events"' in loop.group(1)
-            if "security/kms" in body and events and "source_accounts" in entry:
+            events = events or re.search(r'(?s)services\s*=\s*\[[^\]]*"events"', entry)
+            if "security/kms" in body and events and ("source_accounts" in entry or "aws:sourceaccount" in entry.lower()):
                 wrong.add(name)
     return [
-        f"the topic {name!r} gets alerts of EventBridge, and its key {key!r} allows events.amazonaws.com with source_accounts, which AWS does "
-        'not support: no alert arrives. Use encryption_context = { "aws:sns:topicArn" = <ARN> }'
+        f"the topic {name!r} gets alerts of EventBridge, and its key {key!r} allows EventBridge only with aws:SourceAccount, which AWS does "
+        'not support: no alert arrives. Use the encryption context aws:sns:topicArn with the ARN of the topic'
         for name, body in calls.items() for key in sorted(wrong)
         if "integration/sns" in body and f"module.{key}.arn" in body and "events.amazonaws.com" in body
     ]
