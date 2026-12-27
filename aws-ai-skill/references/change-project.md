@@ -21,7 +21,9 @@ its other ones are, and use the check of that project.
    - **Small files or items that belong to the infrastructure**, such as settings, rules or a mapping: `files` of `storage/s3/standard` and `items` of `database/dynamodb`, and no script. Never
      secrets, because they would be in the state, and never data that the app changes: the next apply writes the old value again.
 5. **Rights:** an output that ends with `_policy_json` goes to `inline_policies` of the role that needs it.
-6. **Key:** read "Key policy" in its README. The KMS key of the layer must allow the AWS service, and a module that sends into something encrypted needs that key too, such as
+   - **A bucket in a backup plan** needs `notifications = { eventbridge = true }`, or its backup misses new files without a message.
+   - **Several agents that share what they know** use one memory: `memory.existing` of `ai/agentcore/agent`. Share only between agents that may know the same.
+6. **Key:** read "Key policy" in its README. The KMS key of the layer must allow the AWS service, best with `aws_services` of `security/kms` and the condition that its README names for this service, and a module that sends into something encrypted needs that key too, such as
    `target_kms_key_arns` of a bus. The check finds a role without any key and a log group that the key does not allow, and nothing else of this kind.
 7. **Values that differ** go into **every** `env.hcl`, with the same names in the same order: `catalog.py values <environment> <module>`. Values that belong to
    the code go into `project.hcl`.

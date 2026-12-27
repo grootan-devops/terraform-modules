@@ -12,13 +12,15 @@ standard wins.
 ## Hard stops
 
 - **Nothing in live AWS.** No `apply`, `plan` or test against an account, and no AWS CLI calls. Only mock providers.
-  Write the sandbox test and validate it. Only a person runs it.
+  Write the sandbox test and validate it. Only a person runs it. One exception: a `plan`, and nothing else, when the user
+  allows it and names the profile. Then follow file 07, "Plans against a real account".
 - **No `terraform init`, `validate`, `plan` or `test` in the working tree.** Copy the module and every module it calls
   through `../` to a scratch directory. `terraform fmt` is fine in the working tree.
 - **Do not commit, push or open a pull request** unless the user asks.
 - **Do not change other modules** without asking. For a caller that your change breaks, say so.
 - **Do not read or copy `samples/aws/`.**
 - **No real account IDs, organization IDs, emails or URLs** in the repository. Use placeholders such as `111122223333`.
+- **No `awscc` provider, and nothing deprecated or legacy.** For a gap of the provider: file 06.
 - **Do not guess an AWS fact.** Read the provider docs and the AWS docs, or say that it is not confirmed.
 
 ## Read first
@@ -57,6 +59,7 @@ Always read `docs/module-standard/README.md` (who owns which rule) and `10-check
    `python3 tests/catalog.py --write`. Use short sentences and plain words. The README links to the example and never repeats it.
 8. **Shared files.** Update the root `CHANGELOG.md` (a module has none), the README of the group, `docs/repository-layout.md` and `TODO.md` where
    the change affects them. Search the repository for the old name after you rename or remove something.
+   File 11, "Where a change is written down", has the full list.
 9. **Gate.** Run it for the module you changed, not for all modules:
 
    ```bash
@@ -85,3 +88,8 @@ module. Run at most four gates at the same time.
 
 Say what changed, the result of the gate and the tests, what was not checked, and that the sandbox test has not run. If
 something failed, show the output.
+
+- Say that something is done only after its check has ended. A run that has not finished has no result.
+- "End to end" means the whole way: every line for a review, and every layer of a blueprint in one plan. Name with numbers what was left out.
+- "Not proven in AWS" belongs in the report as long as no sandbox test has run.
+- Use short sentences and plain words, and put questions to the user at the end, each with a proposal.

@@ -20,8 +20,8 @@ The standard wins over every other document.
 | Environment is a label: allowed values, no default, precondition or flag (`is_prod`) depends on it | [02](02-consumer-contract.md) section 2 and Defaults |
 | What is mandatory, on by default or offered; services that do not support a feature | [03](03-baseline-features.md) section 3 |
 | The eleven points to check in every module | [03](03-baseline-features.md) section 3.0 |
-| Alarms object, keys, thresholds | [03](03-baseline-features.md) section 3.1 |
-| Backup and recovery, exemptions | [03](03-baseline-features.md) section 3.2 |
+| Alarms object, keys, thresholds, proof of names | [03](03-baseline-features.md) section 3.1 |
+| Backup and point-in-time recovery, exemptions | [03](03-baseline-features.md) section 3.2 |
 | KMS: encryption on by default with the caller's key, `encryption` to choose the AWS key or off, no key created by a service module, inline key check, caller key policy statements | [03](03-baseline-features.md) section 3.3 |
 | IAM least privilege, no `*`, `permissions_boundary_arn` and more policies on every role, no guardrails | [03](03-baseline-features.md) section 3.4 |
 | High availability default | [03](03-baseline-features.md) section 3.5 |
@@ -36,6 +36,10 @@ The standard wins over every other document.
 | No `region` variable, no `provider` block, `configuration_aliases` | [06](06-provider-terraform.md) Region and providers |
 | Latest Terraform version | [06](06-provider-terraform.md) Terraform version |
 | Latest provider version | [06](06-provider-terraform.md) Provider version |
+| Settings that the provider lacks: Cloud Control, no `awscc` | [06](06-provider-terraform.md) A setting that the provider lacks |
+| Every argument of the provider is used or explained, every input is in the example | [Arguments](../arguments.md) |
+| Plans against a real account | [07](07-verification-and-rollout.md) Plans against a real account |
+| Where a change is written down | [11](11-module-readme.md) Where a change is written down |
 | Secrets | [08](08-design-considerations.md) section 8.3 |
 | Verification gate, scanner rules and skips, unit and sandbox tests, examples | [07](07-verification-and-rollout.md) section 7 |
 | Owned and referenced resources | [08](08-design-considerations.md) section 8.1 |

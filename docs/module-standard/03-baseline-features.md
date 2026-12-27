@@ -70,6 +70,9 @@ variable "alarms" {
   such as the number of requests, the alarm exists only with an entry in `thresholds`, and the README says so.
 - The caller can turn off all alarms (`create = false`) or single ones (`disabled`), and `disabled` wins over `thresholds`.
 - With several entries of a resource in one call, the key is `<label>_<alarm>`.
+- **No guessed names.** A wrong metric, dimension or event field gives an alarm that stays silent for ever, and nobody notices. Look for proof in this order: the AWS page, the API reference, code of AWS (samples, CDK),
+  recorded tests of public projects. Link the proof in the README.
+- **No proof?** Then the alarm must not depend on the unclear name, or the README says it in one sentence and `TODO.md` has an item. An alarm that rings too early is better than one that never rings.
 - If AWS does not document every dimension, use a Metrics Insights query with the dimensions that are known. Only then: AWS allows 200 alarms with such a query
   in a Region, for all modules together, and does not raise it.
 - **No metric, but events:** if the service only sends events to EventBridge, such as Security Hub, offer `alerts` instead: a map
@@ -86,6 +89,9 @@ variable "alarms" {
 
 - **Native recovery is on by default**: point-in-time recovery, automated backups, snapshots or
   versioning, with a retention input.
+- **Point-in-time recovery is on in every environment, also in dev**, for each service that has it. Dev may keep fewer days, but it is never off by default, and a blueprint never ties it to an environment.
+- **The provider cannot turn it on?** Then the README says so at the top, with the command, and the guide of each blueprint has the command as a step.
+- The README says how to restore: an input, or the exact commands.
 - **No native recovery, but AWS Backup supports the resource**: offer a `backup` input, off by default. It takes the ID of an
   existing plan and the ARN of its role: `backup = { plan_id, role_arn }`. The module only adds its own resource to that plan.
   It never creates a vault, a plan or a role, and never calls `storage/backup`. The caller does that once.
@@ -197,6 +203,7 @@ How `security/kms` itself builds key policies, grants and rotation is in
   Pass both to `security/iam/role`. If the module creates several kinds of roles, put the role into the name, such as
   `canary_policy_arns`, or put both fields into the map entry that creates the role.
 - Where the service takes a role ARN, the caller can also bring an own role, and the module then creates none.
+- What the module writes is narrow. What the caller writes may be wide, when the input is made for that: `aws_services` of `security/kms` takes `*` and asks for no condition. Then the README says what that opens and how to limit it.
 - Modules create no SCP, RCP or account-wide deny.
 
 ## 3.5 High availability

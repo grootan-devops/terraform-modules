@@ -45,6 +45,22 @@ not tested.
 
 It does not find any other missing right, and not what only AWS knows. For that a person [tries it in a sandbox account](../../tests/blueprints/SANDBOX.md).
 
+**Every module has a place in at least one blueprint.** A blueprint shows how modules work together, with the inputs that this needs. All inputs are in the example of the module, so a blueprint does not repeat them.
+A blueprint holds only Terraform, its wiring, its values and a README: no programs and no tests.
+
+After a change in a module, check the blueprints that use it too: "Used by" in its README names them.
+
+## Plans against a real account
+
+Mock answers accept much that AWS does not. A plan with a real login finds more, such as a `count` that depends on an ARN that does not exist yet. It is **never part of the gate**.
+
+- Only when the owner allows it and names the profile. **Only `terraform plan`:** no `apply`, `destroy`, `import`, state command or call of the AWS CLI. In a scratch copy, without a backend and with `-lock=false`.
+- The real account ID stays in the scratch copy, never in the repository.
+- **Plan a blueprint as a whole:** all layers of an environment in one plan, connected by their real outputs. Layer by layer with invented answers hides mistakes between two layers.
+- A module that names something that must exist, such as a secret, gets a stand-in for exactly that.
+- After a change repeat it for each changed module **and** for each blueprint that uses it.
+- Say what a plan does not show: if AWS accepts each setting, if the rights are enough, and if an alarm gets data. Only the sandbox test shows that.
+
 ## Scanner rules
 
 - `trivy` is the only security scanner. `tflint` checks code quality and invalid AWS values.

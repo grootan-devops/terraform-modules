@@ -22,6 +22,9 @@ in the README of its group: [the overview](../modules/aws/README.md) links to th
 | A server, or a group of servers | `compute/ec2`, with `network/vpc`, `network/security-group` and `security/kms` |
 | Servers with the newest patches | `security/ssm/patching`. For your own rules on every server: `account-settings/ssm` |
 | Logs and alarms | `observability/cloudwatch/log-group`, `observability/cloudwatch/alarm`, `integration/sns` |
+| An alarm that rings when a search finds something in the logs | `log_alarms` in `observability/cloudwatch/alarm` |
+| Log searches at fixed times, with the results in a bucket | `scheduled_queries` in `observability/cloudwatch/log-group`, and `storage/s3/standard` |
+| An index inside an OpenSearch collection, also the vector index of a knowledge base | `indexes` in `analytics/opensearch/serverless`, and `ai/knowledge-base` |
 | Many VPCs, accounts or offices connected | `network/ipam`, `network/transit-gateway/hub`, `network/transit-gateway/vpc-attachment`, `network/vpn`, `security/ram` |
 | Many AWS accounts, or one system in two Regions | The blueprint [`many-accounts`](../blueprints/many-accounts/README.md): `organization`, `security/iam/identity-center`, `security/ram` and all that connects them |
 | Basic security for an account, a zone, a registry and logins for pipelines | The blueprint [`account`](../blueprints/account/README.md) |
@@ -48,6 +51,7 @@ These have a fixed price, also without traffic, and one can serve many. Look for
 | `network/transit-gateway/hub`, `network/client-vpn`, `network/vpn`, `network/vpc-lattice` | Many VPCs and accounts | Networks that must never meet |
 | `network/global-accelerator` | Several apps on different ports | An app needs its own addresses |
 | `network/route53/resolver` with `endpoints` | All VPCs and accounts of a Region, through shared rules | Networks that must never meet |
+| `network/route53/zone` with `health_check_sources` | 200 private health checks. AWS allows 5 sources for each account | Another VPC that cannot reach the addresses |
 | `network/route53/profile` | All VPCs and accounts of a Region, through `security/ram` | `prod` and `dev`, both in the same account so that the fixed price is paid once |
 | `network/load-balancer` | Several apps, with a rule for each name or path | Another kind, much load, or apps that must not share a security group |
 | `network/waf` | Many load balancers and APIs of a Region, through `association_arns` | An app needs other rules |
@@ -113,7 +117,7 @@ AWS still offers these, but we decided against a module. Most are niche, or a mo
 | Private Certificate Authority | Own private certificates. No project needs it | `security/acm` for public certificates |
 | CloudHSM | Own hardware for keys. No project needs it | `security/kms` |
 | Directory Service | Microsoft Active Directory. No project needs it | `security/iam/identity-center` |
-| Artifact, Continuum, Payment Cryptography, Security Agent, Security Incident Response, Signer | Niche. No project needs them | - |
+| Artifact, Continuum, Payment Cryptography, Security Agent, Security Incident Response | Niche. No project needs them | - |
 | Verified Access | Access to single web apps without a VPN, paid for each app and hour. No project needs it | `network/client-vpn` |
 
 ### Other services

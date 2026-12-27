@@ -15,6 +15,8 @@ It writes commands that only read: placeholders that are left, the right account
 - **A limit that is too low** is the most common surprise: a new account may allow 6 vCPUs on Fargate. The user raises it in Service Quotas, and that can take days, so
   say it first. Lower `max_copies` or `max_vcpus` until then.
 - Ask the toolkit if every service is in the Region: `aws___get_regional_availability`.
+- **Steps that Terraform cannot do** belong into the list for the first start: search the READMEs of the modules for "after the first apply" and "What this module cannot set". Example: a new Aurora DSQL database has no point-in-time recovery until
+  somebody runs one command, in every environment.
 - Then follow the steps in `README.md` of the project, one at a time, lower environments first. Wait for the result of each.
 
 ## Explain a plan

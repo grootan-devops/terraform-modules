@@ -145,6 +145,7 @@ environment has, and the picture from `catalog.py picture --project <folder>`.
 - Sizes, numbers of copies, zones, days and schedules.
 - **What costs by the hour counts most:** NAT gateways, load balancers, VPN attachments and copies that always run. Let dev sleep: destroy its layer `app` when nobody works, the data stays. Or make a switch in
   `env.hcl` that takes these modules away with `count`.
+- Never turn off point-in-time recovery to save money. Keep fewer days.
 - Never the things above, and never a network that dev shares with prod.
 
 An account may be shared by all environments. A **network or cluster** may be shared only by lower ones, or by preprod

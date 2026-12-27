@@ -85,6 +85,23 @@ changed, and AWS builds many resources again.** Read the README of a module befo
   the apply. `integration/eventbridge/scheduler` keeps `<aws.scheduler.scheduled-time>` and the other placeholders of AWS readable inside `jsonencode`, which wrote them as `\u003c...`. `ai/agentcore/agent` takes
   `inline_policies` like `compute/lambda`, `memory.messages` for how many messages a harness gets, and `evaluation.online.service_name` to score traces that your own app writes. The README of
   `integration/step-functions` says that events have no input and output with your own key.
+- **Point-in-time recovery is on by default** for every service where Terraform can set it, also in dev, which only keeps fewer days. `storage/backup`: `include_s3` turns on continuous backups of buckets, and `restore_tests` also use
+  them. Only Aurora DSQL still needs one command after the first apply, see its README.
+- `ai/agentcore/agent`: **memory for several agents.** Many agents share one memory (`memory.existing`, `memory.shared_with`), a runtime uses many (`memories`), and rights can be limited to `actor_ids` and `namespaces`. A harness searches all
+  strategies of its memory, with `top_k` and `relevance_score` for each. For that the module makes the harness with Cloud Control. `memory.search` and `memory.existing.search` are gone.
+- **New features through Cloud Control**, all off by default: `security/guardduty` `trusted_entity_lists` and `threat_entity_lists` with domain names (`threat_lists` is now `threat_ip_lists`), `security/inspector` `cis_scans`, and
+  `security/acm` `acme`, so that servers get and renew certificates by themselves, `compute/ec2` `maintenance_times`, `account-settings/ecr` `signing`,
+  `network/route53/zone` `records[*].protected` and health checks of private addresses, `integration/ses/receiving` `address_lists`,
+  `storage/backup` `legal_holds`, `observability/cloudwatch/alarm` `log_alarms`, `observability/cloudwatch/log-group` `scheduled_queries`, `analytics/opensearch/serverless` `indexes` (also the vector index of a knowledge base), `database/keyspaces` `types`, and `analytics/glue` `zero_etl` with `zero_etl` in `account-settings/data-catalog`. The certificate of `security/acm` has a new address in the state, `aws_acm_certificate.this[0]`.
+- `database/dynamodb`: a policy statement with `dynamodb:DescribeExport` uses the resource `*`, as AWS documents. Before, zero-ETL could not read its export. `database/rds/instance` and `database/rds/aurora` have the steps of a
+  blue/green update in their READMEs.
+- **Alarms with unclear names are checked**, about 25 of them. Two would probably never have rung: the alarms of `network/vpc-lattice` now cover all zones (`server_errors` and `latency` in place of `error_rate` and
+  `latency_p99`), and the rollback alert of `management/appconfig` uses the event name of AWS. `database/documentdb` has one `capacity` alarm for each serverless instance, and `node_missing` of
+  `analytics/opensearch/domain` no longer counts coordinator nodes, because it could have rung for ever.
+- The module standard and both skills have the rules for gaps of the provider (Cloud Control, no `awscc`), proof of alarm names, point-in-time recovery in every environment, plans against a real account, and where a change is written down.
+- `security/kms`: the new input `aws_services` allows AWS services by name, such as `["sns", "events", "logs"]`, with optional actions, resources and conditions, and `*` where you want it. Without conditions it does not
+  limit the account.
+- `modules/aws/README.md` lists what only Cloud Control and `awscc` can set, compared with the schemas of AWS. `observability/cloudwatch/cross-account-observability` says how to keep private data out of the central logs.
 - `modules/aws/catalog.json` also has the AWS service and the resources of each module, and the services that have no module on purpose.
 - `storage/s3/standard`: new outputs `reader_policy_json` and `writer_policy_json`.
 - `network/waf`: `upload_paths` names the paths that may take files and bodies above 8 KB. They stay blocked everywhere else.

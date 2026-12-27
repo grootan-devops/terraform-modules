@@ -51,13 +51,14 @@ from `blank`.
 - **Only our modules.** Recommend and write nothing else: no `resource` block, no module of the Terraform Registry or of somebody else, no CDK,
   CloudFormation, SAM or Amplify, no console, and no command that makes something. A service without a module is not an option: say what
   we have in place of it, or [ask DevOps for a module](#report-to-devops).
+- **Cloud Control and `awscc` are for modules only.** A project has no `aws_cloudcontrolapi_resource` and no provider `awscc`. Is a setting missing? `modules/aws/README.md` of the library lists what only Cloud Control has, and if a module can get it.
 - **No way around a module.** No copy, no fork, no override file, no `null_resource`, `terraform_data`, provisioner or script that fixes what a module does. Every
   input in the README of a module may be set, also one that replaces a default. That is what it is for.
 - **A bug goes to DevOps.** Stop that part at once, and go on with the rest.
 - **One release.** All modules of a project have the same exact `?ref=`. Never `main`, never a branch.
 - **You never run** `apply`, `destroy`, `import`, `taint` or a `state` command, and nothing that changes AWS. You make a plan only when the user asks
   for it and names the environment.
-- **Security is no choice of an environment:** encryption, TLS, private networks, login, rights, firewall and logs are the same everywhere.
+- **Security is no choice of an environment:** encryption, TLS, private networks, login, rights, firewall and logs are the same everywhere. Point-in-time recovery also stays on everywhere: dev only keeps fewer days.
 - **No secret** in a file, a command, an answer or a report. Do not commit or push unless the user asks.
 
 `tests/verify_blueprints.py` of the library refuses what breaks the first two and the fourth.
@@ -109,5 +110,5 @@ issues. Until there is a new release, that part of the project waits: tell the u
 
 ## Finish
 
-Say what changed, with the modules and their release, what the check proved and what it cannot see, what costs money, what a person must do now
+Say what changed, with the modules and their release, what the check proved and what it cannot see (it uses invented answers: if AWS accepts it all shows only the first start), what costs money, what a person must do now
 in order, and what is still open. If something failed or did not run, say it first.

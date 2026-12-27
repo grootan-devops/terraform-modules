@@ -69,6 +69,22 @@ Every fact has one place, and all others link to it. An AI that finds two versio
 | Which modules belong together, what to create only once, alternatives to a missing service | [`docs/aws-module-guide.md`](../aws-module-guide.md) |
 | A whole project | [`blueprints/`](../../blueprints/README.md) |
 
+## Where a change is written down
+
+A feature that nobody finds does not exist. A new, changed or removed feature is written in each of these:
+
+| Place | What |
+| --- | --- |
+| README and example of the module | The input, how to use it, limits, cost, and what happens when it goes |
+| Root `CHANGELOG.md` | One line, with old and new names |
+| [Module index](../../modules/aws/README.md) | When it is made with Cloud Control, or was in the list of what is missing |
+| [Module guide](../aws-module-guide.md) | When it answers "I need this, which module?", or is made only once and shared |
+| `TODO.md` | What only AWS can prove. Take out what is done |
+| Blueprints | When a blueprint needs it, or worked around it before |
+| `aws-ai-skill` | When the skill gave another answer before. It finds inputs by itself |
+
+Say honestly what is not proven: "AWS does not say", "not tried yet". Never write that something works because the gate is green.
+
 ## Accounts and Regions
 
 Every README says how the module works across accounts and across Regions. If one does not apply, it says why, so

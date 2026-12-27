@@ -100,6 +100,14 @@ one for something you can check earlier.
 | `replace_triggered_by` | Only when AWS needs a replacement that the provider does not plan by itself. |
 | `prevent_destroy` | Never in a module: a caller cannot turn it off. Use deletion protection (file 03 section 3.8). |
 
+**An input that is not set can become 0 or `false`.** The provider sends some arguments always, so `null` does not mean "the default of AWS". Example: a missing waiting time of `aws_appautoscaling_policy` was sent
+as 0 seconds. Read the expand function in the source of the provider. When it sends the value anyway, give the input the default of AWS, and test it.
+
+**A `check` block with a value that is known only after the apply** prints a warning at every first plan, and `terraform test` counts it as a failure. Use a `precondition` or `postcondition` then.
+
+**A check that compares AWS with the code needs a way out.** AWS may write a value in another form. Give the caller an input that names what is not compared, and put the line to copy into the error message.
+Example: `uncompared_settings` in `ai/agentcore/agent`.
+
 **Empty lists.** Some arguments of the provider refuse an empty list. Two optional lists in one block fail as soon as only one is set, so send `null` for an empty
 one: `skipped_ip_range_list = length(var.trusted) == 0 ? null : var.trusted`. Test each of the two alone.
 
